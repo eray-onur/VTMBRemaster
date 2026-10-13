@@ -11,6 +11,7 @@ endif()
 
 if(OPENBL_BUILD_VIEWER)
     add_subdirectory(platform)
+    add_subdirectory(audio)
     add_subdirectory(rhi)
     add_subdirectory(render)
     add_subdirectory(ui)

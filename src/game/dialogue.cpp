@@ -83,8 +83,9 @@ ReplyKind kind_of_trait(std::string_view trait) {
 
 } // namespace
 
-Dialogue::Dialogue(formats::DlgFile file, sim::World& world, script::PythonHost& scripts, sim::EntityId npc)
-    : file_(std::move(file)), world_(world), scripts_(scripts), npc_(npc) {
+Dialogue::Dialogue(formats::DlgFile file, sim::World& world, script::PythonHost& scripts, sim::EntityId npc,
+                   std::string voices)
+    : file_(std::move(file)), world_(world), scripts_(scripts), npc_(npc), voices_(std::move(voices)) {
     sim::Entity* e = world_.entity(npc_);
     if (!e) {
         active_ = false;
@@ -187,6 +188,7 @@ void Dialogue::say(int line) {
         return;
     }
     npc_line_ = line;
+    ++said_;
     const formats::DlgLine& npc = file_.lines[*at];
     // The condition column of an NPC line holds statements (dispositions,
     // camera shots); then its action.
@@ -218,6 +220,27 @@ void Dialogue::say(int line) {
     }
 }
 
+std::vector<std::string> Dialogue::voice_files() const {
+    std::vector<std::string> out;
+    if (voices_.empty() || !active_) {
+        return out;
+    }
+    const sim::Player* player = world_.player();
+    const sim::Character* c = player ? player->character() : nullptr;
+    std::string columns;
+    if (c && c->current("Clan") == *sim::clan_number("Malkavian")) {
+        columns += 'm';
+    }
+    if (c && !c->male()) {
+        columns += 'f';
+    }
+    columns += "en";
+    for (const char col : columns) {
+        out.push_back(voices_ + "/line" + std::to_string(npc_line_) + "_col_" + col + ".mp3");
+    }
+    return out;
+}
+
 void Dialogue::follow(const formats::DlgLine& reply) {
     run(reply.action);
     if (!active_) {
@@ -241,6 +264,7 @@ void Dialogue::choose(std::size_t i) {
     }
     const DialogueReply picked = replies_[i];
     last_pick_ = picked.text;
+    last_pick_number_ = i + 1;
     follow(file_.lines[picked.record]);
 }
 

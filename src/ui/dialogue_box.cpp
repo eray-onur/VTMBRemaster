@@ -25,6 +25,7 @@ constexpr float kCorner = 64;
 // Measured on the original's text (video, so within a few levels).
 const UiColor kNpcColor = UiColor::rgba8(172, 144, 12);
 const UiColor kReplyColor = UiColor::rgba8(192, 192, 192);
+const UiColor kLastPickColor = UiColor::rgba8(118, 118, 118);
 
 struct Entry {
     std::vector<std::string> lines;
@@ -50,7 +51,7 @@ void DialogueBox::draw_frame(const UiRect& p, float s) {
     ui_.image(kFrame, {x1 - c, y0 + c, c, mh}, {}, {0.5f, 0.5f, 0.5f, 0});
 }
 
-void DialogueBox::draw(const game::Dialogue& dialogue, bool malkavian) {
+void DialogueBox::draw(const game::Dialogue& dialogue, bool malkavian, bool speaking) {
     const float s = ui_.height() / 720.0f;
     const render::UiFont* base = ui_.font("Dlg_Base");
     if (!base) {
@@ -79,13 +80,20 @@ void DialogueBox::draw(const game::Dialogue& dialogue, bool malkavian) {
     };
 
     std::vector<Entry> entries;
-    if (show_npc_line || dialogue.waits()) {
+    if (show_npc_line || (dialogue.waits() && !speaking)) {
         entries.push_back({ui_.wrap(*base, dialogue.npc_text(), text_w), base, kNpcColor, true});
     }
-    if (dialogue.waits()) {
+    if (speaking) {
+        // While the NPC answers: the reply that led here, dimmed.
+        if (!dialogue.last_pick().empty()) {
+            entries.push_back({ui_.wrap(*base, std::to_string(dialogue.last_pick_number()) + ". " + dialogue.last_pick(),
+                                        text_w),
+                               base, kLastPickColor, false});
+        }
+    } else if (dialogue.waits()) {
         entries.push_back({{"(press 1 to continue)"}, base, kReplyColor, false});
     }
-    for (std::size_t i = 0; i < dialogue.replies().size(); ++i) {
+    for (std::size_t i = 0; i < (speaking ? 0 : dialogue.replies().size()); ++i) {
         const auto& r = dialogue.replies()[i];
         const auto [font, color] = font_for(r.kind);
         entries.push_back(

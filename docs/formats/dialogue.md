@@ -36,6 +36,10 @@ From the shipped files, the names in `vampire.dll` (`CDialog::GetStartingLine`, 
 - Text: the female column for a female player, the Malkavian column for a Malkavian when it has one. Acting directions in brackets (`[rote politeness, put out]`) are not shown.
 - Scripts see the NPC and the player as `npc` and `pc` in `__main__` while the conversation runs.
 
+## Voice lines
+
+Each NPC line's voice is `sound/character/<the dialogue file's path without .dlg>/line<N>_col_<c>.mp3` (`dlg/Santa Monica/Doris.dlg` line 11: `sound/character/dlg/santa monica/doris/line11_col_e.mp3`; the DLL builds `sound/character/%s` and `/line%d_col_%c.%s`). The letter is the spreadsheet column of the text it reads: `e` the normal text (14,609 files), `f` the female text (659, where it differs: Doris's "What'll it be, honey?"), `m` the Malkavian text (25), `n` lines outside conversations (160: the newscaster, a hostess). OpenBL plays the first that exists of m (for a Malkavian), f (for a female player), e and n. Each voice has a `.lip` (lip-sync) and a `.vcd` (choreography) beside it.
+
 
 ## Quirks in the shipped files
 

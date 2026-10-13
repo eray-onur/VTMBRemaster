@@ -19,7 +19,9 @@ public:
     bool show_npc_line = false;
 
     // malkavian: the player is a Malkavian, whose replies use their own font.
-    void draw(const game::Dialogue& dialogue, bool malkavian);
+    // speaking: the NPC's voice line is playing; the replies wait for it, and
+    // the player's last pick shows dimmed meanwhile.
+    void draw(const game::Dialogue& dialogue, bool malkavian, bool speaking = false);
 
 private:
     void draw_frame(const render::UiRect& panel, float s);

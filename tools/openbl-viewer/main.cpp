@@ -24,6 +24,8 @@
 #include "openbl/render/rope_renderer.hpp"
 #include "openbl/render/sprite_renderer.hpp"
 #include "openbl/render/world_renderer.hpp"
+#include "openbl/audio/mixer.hpp"
+#include "openbl/formats/mp3.hpp"
 #include "openbl/game/session.hpp"
 #include "openbl/render/ui_renderer.hpp"
 #include "openbl/rhi/vulkan.hpp"
@@ -1002,6 +1004,11 @@ int run(const Options& options) {
         std::unique_ptr<render::UiRenderer> ui_renderer; // The in-game UI, kept through level changes.
         std::unique_ptr<ui::Hud> hud;
         std::unique_ptr<ui::DialogueBox> dialogue_box;
+        audio::Mixer mixer;
+        std::cout << "audio: " << (mixer.has_device() ? "playing on the default device" : "no device, silent") << "\n";
+        // The voice of the NPC line being said, and which line it is.
+        audio::Mixer::Sound voice = 0;
+        std::uint64_t voiced = 0;
         double hud_clock = 0.0; // Seconds, for the HUD's messages.
         std::unique_ptr<game::Session> session; // Outlives the scene drawing its map.
         std::unique_ptr<Scene> scene;
@@ -1131,7 +1138,48 @@ int run(const Options& options) {
             // with none), the left mouse button shows or hides the NPC's line;
             // the player and the camera stay put.
             game::Dialogue* talk = session ? session->dialogue() : nullptr;
-            if (talk) {
+            mixer.update();
+            if (talk && talk->said() != voiced) {
+                // A new NPC line: its voice, the best one the game has.
+                voiced = talk->said();
+                mixer.stop(voice);
+                voice = 0;
+                for (const std::string& path : talk->voice_files()) {
+                    if (const auto data = gfs->read(path)) {
+                        try {
+                            voice = mixer.play(formats::decode_mp3(*data));
+                            std::cout << "voice " << path << (voice ? "" : " (not played)") << "\n";
+                        } catch (const std::exception& e) {
+                            std::cout << path << ": " << e.what() << "\n";
+                        }
+                        break;
+                    }
+                }
+            } else if (!talk && voice) {
+                mixer.stop(voice);
+                voice = 0;
+            }
+            const bool speaking = talk && mixer.playing(voice);
+            if (talk && voice && !speaking && talk->waits()) {
+                // A line that ends or leads on by itself, once it has been said.
+                voice = 0;
+                talk->continue_();
+                talk = session->dialogue();
+            }
+            if (talk && speaking) {
+                // A number key cuts the line short (the original's dlg_interrupt).
+                for (const platform::Key k : {platform::Key::Num1, platform::Key::Num2, platform::Key::Num3,
+                                              platform::Key::Num4, platform::Key::Num5, platform::Key::Num6,
+                                              platform::Key::Num7, platform::Key::Num8, platform::Key::Num9}) {
+                    if (input.pressed(k)) {
+                        mixer.stop(voice);
+                        break;
+                    }
+                }
+                if (input.pressed(platform::MouseButton::Left) && !options.dialogue_npc_lines) {
+                    dialogue_box->show_npc_line = !dialogue_box->show_npc_line;
+                }
+            } else if (talk) {
                 const platform::Key numbers[] = {platform::Key::Num1, platform::Key::Num2, platform::Key::Num3,
                                                  platform::Key::Num4, platform::Key::Num5, platform::Key::Num6,
                                                  platform::Key::Num7, platform::Key::Num8, platform::Key::Num9};
@@ -1213,7 +1261,8 @@ int run(const Options& options) {
                 if (game::Dialogue* conversation = session->dialogue()) {
                     // The original hides the HUD while talking.
                     const sim::Character* pc = world.player() ? world.player()->character() : nullptr;
-                    dialogue_box->draw(*conversation, pc && pc->current("Clan") == *sim::clan_number("Malkavian"));
+                    dialogue_box->draw(*conversation, pc && pc->current("Clan") == *sim::clan_number("Malkavian"),
+                                       mixer.playing(voice));
                 } else {
                     hud->draw(&world, target, time);
                 }

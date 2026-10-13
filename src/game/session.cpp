@@ -90,7 +90,12 @@ bool Session::start_dialogue(sim::EntityId npc) {
         return false;
     }
     auto file = formats::parse_dlg({reinterpret_cast<const char*>(data->data()), data->size()});
-    dialogue_ = std::make_unique<Dialogue>(std::move(file), *current_->world, *scripts_, npc);
+    // Voice lines: sound/character/<the file's path without .dlg>/line<N>_col_<c>.mp3.
+    std::string voices = "sound/character/" + formats::normalize_game_path(e->value("dialogname"));
+    if (voices.ends_with(".dlg")) {
+        voices.resize(voices.size() - 4);
+    }
+    dialogue_ = std::make_unique<Dialogue>(std::move(file), *current_->world, *scripts_, npc, std::move(voices));
     return dialogue();
 }
 

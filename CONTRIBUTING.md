@@ -22,7 +22,8 @@ src/game/      A game being played: the session, its maps and level changes
 src/platform/  Window and input (SDL3)
 src/rhi/       Rendering hardware interface and its Vulkan backend
 src/render/    Renderer building blocks (texture uploads, ..., the UI's drawing)
-src/ui/        The in-game UI: the HUD
+src/ui/        The in-game UI: the HUD, the dialogue box
+src/audio/     Sound output
 shaders/       HLSL shaders, compiled at build time
 tools/         Command-line tools (openbl-cli) and the viewer (openbl-viewer)
 tests/         doctest unit tests and integration tests

@@ -126,7 +126,13 @@ TEST_CASE("Dialogue: the Santa Monica diner as the original shows it to a Gangre
     game::Dialogue* d = session.dialogue();
     CHECK(d->npc_text() == "What'll it be?");
     CHECK(texts(*d) == std::vector<std::string>{"Your walls are crawling with rats. Did you know that?"});
+    // Her voice: the first of the line's files the game has (a male player: column e).
+    const auto voices = d->voice_files();
+    REQUIRE_FALSE(voices.empty());
+    CHECK(voices.front() == "sound/character/dlg/santa monica/doris/line1_col_e.mp3");
+    CHECK(fs.exists(voices.front()));
     d->choose(0);
+    CHECK(d->last_pick_number() == 1);
     CHECK(d->npc_text() == "You the health inspector?");
     CHECK(texts(*d) == std::vector<std::string>{"Yes, I am.", "Naw. Just having a little fun. Alright, I'm done here."});
     d->end();
@@ -146,4 +152,20 @@ TEST_CASE("Dialogue: the Santa Monica diner as the original shows it to a Gangre
     d->choose(0);
     CHECK(d->npc_text() == "I don't see how that's any business of yours.");
     CHECK(d->last_pick() == "You seem preoccupied; you OK?");
+    CHECK(fs.exists(d->voice_files().front()));
+}
+
+TEST_CASE("Dialogue: a female player hears Doris's other recording") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session her(fs, {"Gangrel", true, [](std::string_view) {}, {}});
+    her.start("sm_diner_1");
+    her.advance(0.1);
+    REQUIRE(her.start_dialogue(her.world().find_by_name("Doris").front()));
+    CHECK(her.dialogue()->npc_text() == "What'll it be, honey?");
+    CHECK(her.dialogue()->voice_files().front() == "sound/character/dlg/santa monica/doris/line1_col_f.mp3");
+    CHECK(fs.exists(her.dialogue()->voice_files().front()));
 }

@@ -161,7 +161,8 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] HUD: health and blood bars in their frames with their emblems, placed by overlaying footage of the original (within a pixel or two); the crosshair and the use cursor over usable things; script output and events as fading message lines
 - [ ] HUD: weapon and discipline icons, the stealth meter, infobar icons; text spacing confirmed against the original
 - [x] Dialogue: conversations run as the original runs them (starting conditions, reply blocks up to the first empty row, `Trait N`/`Trait -N` conditions, NPC-line statements, actions, links and scripted links, auto-end and auto-link, female and Malkavian text, `npc`/`pc` in scripts, `times_talked`); the original's dialogue box measured from footage (panel, frame, fill, fonts, colours, spacing; text matches letter for letter); use talks to NPCs; number keys pick, the left mouse button shows the NPC's line. The Santa Monica diner's two conversations match footage of the original line for line ([formats/dialogue.md](formats/dialogue.md), [UI.md](UI.md#dialogue))
-- [ ] Dialogue: voice lines and their timing, the dialogue camera (`default_camera`, `pc.SetCamera`), lip-sync and gestures, dispositions, barter, dialogue disciplines (`DialogDiscipline`, `SeductiveFeed`), mouse selection
+- [x] Sound output (`audio::Mixer`, SDL3 streams); dialogue voice lines (`line<N>_col_<e|f|m|n>.mp3`, the female and Malkavian recordings where they exist), replies after the voice, the last pick dimmed meanwhile, a number key interrupting, auto-end and auto-link lines continuing when said; checked against the original's speaking state
+- [ ] Dialogue: the dialogue camera (`default_camera`, `pc.SetCamera`), lip-sync and gestures, dispositions, barter, dialogue disciplines (`DialogDiscipline`, `SeductiveFeed`), mouse selection
 - [ ] UI screens: inventory, character sheet, journal, menus
 - [ ] Input bindings, audio
 

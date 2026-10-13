@@ -53,6 +53,8 @@ The NPC's line is shown above the replies when the player asks for it: the left 
 
 The scheme's sizes are named for the 4:3 modes 640×480 … 1600×1200; the original takes the size for the tallest of them the screen reaches: at 1280×720, the `_800` size, which the footage's text matches letter for letter. (The HUD's message lines use `HudFont` the same way.)
 
-Not yet: the last pick shown dimmed while the NPC speaks (it needs the voice lines' timing), the `[P]`/`[S]` markers from `vdata/system/dialog.txt` (unconfirmed on screen), mouse selection of replies, the dialogue camera and lip-sync.
+While the NPC's voice line plays, the replies wait: the box shows the NPC's line (if shown) and the player's last pick, numbered as it was offered and dimmed; footage of the original shows the same. A number key cuts the line short (the DLL's `dlg_interrupt`). A line that ends or leads on by itself does so when its voice ends; without a voice it waits for "(press 1 to continue)".
+
+Not yet: the `[P]`/`[S]` markers from `vdata/system/dialog.txt` (unconfirmed on screen), mouse selection of replies, the dialogue camera and lip-sync.
 
 Not yet: the weapon and discipline icons, the stealth meter and the infobar icons (`materials/hud/infobar_icons`), the dialogue box (`hud/dialogfrmcrnrs`, `dialogfrmedgs`), the inventory, character sheet and other screens.

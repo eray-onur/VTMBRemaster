@@ -22,6 +22,7 @@
 #include "openbl/script/python_host.hpp"
 #include "openbl/sim/world.hpp"
 
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
@@ -41,8 +42,10 @@ struct DialogueReply {
 class Dialogue {
 public:
     // Starts talking with `npc` (the player is the world's player). Ends at
-    // once (active() false) if no starting condition holds.
-    Dialogue(formats::DlgFile file, sim::World& world, script::PythonHost& scripts, sim::EntityId npc);
+    // once (active() false) if no starting condition holds. `voices`: where
+    // the NPC's voice lines are ("sound/character/dlg/santa monica/doris").
+    Dialogue(formats::DlgFile file, sim::World& world, script::PythonHost& scripts, sim::EntityId npc,
+             std::string voices = {});
 
     bool active() const { return active_; }
     sim::EntityId npc() const { return npc_; }
@@ -54,8 +57,15 @@ public:
     const std::vector<DialogueReply>& replies() const { return replies_; }
     // The NPC line has no replies to offer: continue() ends or follows it.
     bool waits() const { return active_ && replies_.empty(); }
-    // The reply the player chose last.
+    // The reply the player chose last, and its number as it was offered (1-based).
     const std::string& last_pick() const { return last_pick_; }
+    std::size_t last_pick_number() const { return last_pick_number_; }
+    // Counts the NPC lines said so far: changes when a new line starts.
+    std::uint64_t said() const { return said_; }
+    // The current line's voice files, best first: line<N>_col_m.mp3 for a
+    // Malkavian, _col_f for a female player, then _col_e and _col_n (the
+    // spreadsheet columns of the Malkavian, female and normal text).
+    std::vector<std::string> voice_files() const;
 
     // Picks reply `i` (0-based); out of range does nothing.
     void choose(std::size_t i);
@@ -81,6 +91,9 @@ private:
     std::vector<DialogueReply> replies_;
     std::optional<std::size_t> pending_; // The auto-end or auto-link reply to follow on continue_().
     std::string last_pick_;
+    std::size_t last_pick_number_ = 0;
+    std::string voices_;
+    std::uint64_t said_ = 0;
 };
 
 } // namespace openbl::game
