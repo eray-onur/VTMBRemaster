@@ -138,10 +138,37 @@ void CharacterRenderer::apply_flex(Instance& inst, const std::map<std::string, f
 
 void CharacterRenderer::set_face(std::int32_t entity, const std::map<std::string, float>& controllers) {
     for (Instance& inst : instances_) {
-        if (inst.entity == entity && (inst.has_face || !controllers.empty())) {
-            apply_flex(inst, controllers);
-            inst.has_face = !controllers.empty();
+        if (inst.entity == entity && (!inst.face.empty() || !controllers.empty())) {
+            inst.face = controllers;
+            apply_flex(inst, inst.face);
+            inst.blinking = false;
         }
+    }
+}
+
+void CharacterRenderer::update_blink(Instance& inst, float time) const {
+    if (!inst.blinks) {
+        return;
+    }
+    const auto random = [&] {
+        inst.blink_seed = inst.blink_seed * 1664525u + 1013904223u;
+        return static_cast<float>(inst.blink_seed >> 8) / static_cast<float>(1u << 24);
+    };
+    if (inst.next_blink <= 0.0f || inst.next_blink - time > 6.0f) {
+        // The first blink (or after the clock went back): within 6 s, so
+        // crowds do not blink together.
+        inst.next_blink = time + 6.0f * random();
+        inst.blink_start = -1.0f;
+    } else if (time >= inst.next_blink) {
+        inst.blink_start = inst.next_blink;
+        inst.next_blink = std::max(inst.next_blink, time) + 2.5f + 3.5f * random();
+    }
+    const float b = inst.blink_start >= 0.0f ? anim::blink_weight(time - inst.blink_start) : 0.0f;
+    if (b > 0.0f || inst.blinking) {
+        auto controllers = inst.face;
+        controllers["blink"] = b;
+        apply_flex(inst, controllers);
+        inst.blinking = b > 0.0f;
     }
 }
 
@@ -443,6 +470,10 @@ CharacterRenderer::CharacterRenderer(rhi::Device& device, MaterialSystem& materi
         }
         apply_flex(inst, {});
         seed = seed * 1664525u + 1013904223u;
+        inst.blink_seed = seed;
+        for (const auto& c : model->mdl->flex_controllers) {
+            inst.blinks = inst.blinks || (formats::iequals(c.name, "blink") && !model->flexes.empty());
+        }
         if (found) {
             inst.player.emplace(model->mdl->bones);
             for (const auto& [name, value] : options.pose_parameters) {
@@ -845,6 +876,7 @@ void CharacterRenderer::update(float time, const formats::ViewVisibility* visibl
                 inst.player.reset();
             }
         }
+        update_blink(inst, time);
         if (!inst.cloth.empty()) {
             // After a gap (unseen, or the first frame), settle as on the first frame.
             update_cloth(inst, inst.cloth_time ? std::min(time - *inst.cloth_time, kClothSettleTime) : kClothSettleTime);

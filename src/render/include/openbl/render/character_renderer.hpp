@@ -206,7 +206,14 @@ private:
         std::optional<anim::AnimationPlayer> player; // Empty: bind pose.
         bool posed = false; // The skinning holds its pose (no animation, or updated once).
         std::vector<float> flex_deltas; // Per flex slot: position and normal offsets (2 float4); empty when no flex is active.
-        bool has_face = false;          // set_face() gave it controllers.
+        std::map<std::string, float> face; // set_face()'s controllers.
+        // Blinking: characters with a "blink" controller blink every 2.5 to
+        // 6 seconds (dispositiontable.txt), each blink 0.3 s.
+        bool blinks = false;
+        std::uint32_t blink_seed = 0;
+        float next_blink = 0.0f;
+        float blink_start = -1.0f;
+        bool blinking = false; // Its flexes hold a blink.
         std::vector<formats::MdlMatrix> skinning;    // Updated by update().
         std::vector<anim::ClothSimulation> cloth;    // One per Model::cloth piece.
         std::vector<float> cloth_data; // Positions, then normals: float4 per particle; updated by update().
@@ -222,6 +229,7 @@ private:
     const Model* load_model(const std::string& path);
     // Morphs the instance's flexes by the options' controllers plus `face`.
     void apply_flex(Instance& inst, const std::map<std::string, float>& face) const;
+    void update_blink(Instance& inst, float time) const;
     void update_cloth(Instance& inst, float dt);
     void draw_pass(rhi::CommandList& cmd, const std::array<float, 16>& vp, const CharacterDrawSettings& settings,
                    bool translucent);

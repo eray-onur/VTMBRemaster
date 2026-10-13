@@ -45,6 +45,10 @@ Code: `openbl/anim/lipsync.hpp`. Read from the original's `client.dll` (the per-
 - **Timing.** At `t` seconds into the voice (less `phoneme_delay`, 0), each phoneme of the `.lip` file counts for the share of the window [t, t + w] it covers, w being its own length held between the model's phoneme filter limits (header 0xe8: 0.065 to 0.1 s on most heads; the cvars `phonemefilter_min` and `phonemefilter_max` replace them when both are set, default 0). Its setting's values, times that share, are added to the controllers of its keys. Phonemes ahead of the window, or behind it, count nothing.
 - OpenBL takes `t` from how much of the voice has gone to the sound device.
 
+## Blinking
+
+Characters whose heads have a `blink` controller blink every 2.5 to 6 seconds (`vdata/system/dispositiontable.txt`: "Min Blink Interval" and "Max Blink Interval", 2.5 and 6.0 in every disposition that sets them under that name; the five entries written `"MinBlinkInterval` lack a quote and the DLL reads only the spaced name). Each blink is the client's: 0.3 seconds, the controller at 2√cos x folded back below 1 (2 − v above it), x running from π/2 to 0, so the lids close fully a little past half way and reopen. Each character's first blink falls within its first 6 seconds, at a time seeded per character so crowds do not blink together.
+
 Checked against the original: the killer's and Doris's mouths in footage of the diner open and close over the same range; the keys of every phoneme of their lines are controllers of their heads.
 
 ## Cloth
@@ -69,5 +73,5 @@ Unknown and unused: the piece parameter (0.3 to 8; 0.3 on furniture cloth), the 
 
 - **Layers** (`MdlSequence::layers`; `openbl-cli mdl sequences` lists them): every layered sequence is a weapon sequence, and every layer a weapon overlay: `*_aim_layer` on the aiming sequences of the firearms, crossbow and throwing stars, `*_idle_layer`, `*_bobble_layer` on weapon runs, `*_relaxed_move_layer` on weapon walks. They play only once characters carry weapons (Phase 2), and how they combine with the base sequence (added or replacing) has to be seen in combat in the original.
 - **Root motion** (`MdlAnimation::movements`), which needs entities that move.
-- **Flex drivers**: expressions (`.vfe`, `expressions/*.txt`) and choreography (`.vcd`: expressions, gestures, head turns); blinking (the client drives the `blink` controller); eyes and lids following a look target.
+- **Flex drivers**: expressions (`.vfe`, `expressions/*.txt`) and choreography (`.vcd`: expressions, gestures, head turns); eyes and lids following a look target.
 - **Confirmation against the original**: fade timing, cycle convention ((N − 1) / fps), and the third fade time.

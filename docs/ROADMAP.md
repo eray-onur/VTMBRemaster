@@ -164,8 +164,8 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] Sound output (`audio::Mixer`, SDL3 streams); dialogue voice lines (`line<N>_col_<e|f|m|n>.mp3`, the female and Malkavian recordings where they exist), replies after the voice, the last pick dimmed meanwhile, a number key interrupting, auto-end and auto-link lines continuing when said; checked against the original's speaking state
 - [x] Dialogue camera: camera shots (`vdata/camerashots`, every file read), the NPC's `default_camera` shot or one a line asks for (`pc.SetCamera`), flown to from the player's eyes and back, looking at the head bone; NPCs turn to the player; the killer's close-up matches footage of the original ([formats/camera_shots.md](formats/camera_shots.md))
 - [ ] Dialogue camera: turn limits, `DialogPOV` and `AutoPositionFromTarget`, attachments and named entities; NPCs turning over time; the box and HUD fading
-- [x] Lip-sync, as the original's client does it: phonemes of the voice's `.lip` blended over the model's phoneme filter window, through the default and the character's own phoneme sets, onto its flex controllers in step with the voice; eyelids from the eyeballs' lid heights ([ANIMATION.md](ANIMATION.md#lip-sync))
-- [ ] Dialogue: gestures and expressions (`.vcd`), blinking, dispositions, barter, dialogue disciplines (`DialogDiscipline`, `SeductiveFeed`), mouse selection
+- [x] Lip-sync, as the original's client does it: phonemes of the voice's `.lip` blended over the model's phoneme filter window, through the default and the character's own phoneme sets, onto its flex controllers in step with the voice; eyelids from the eyeballs' lid heights; blinking every 2.5 to 6 s with the client's 0.3 s curve ([ANIMATION.md](ANIMATION.md#lip-sync))
+- [ ] Dialogue: gestures and expressions (`.vcd`), dispositions (`dispositiontable.txt`: stances, expressions, eye targets, loud expressions), barter, dialogue disciplines (`DialogDiscipline`, `SeductiveFeed`), mouse selection
 - [ ] UI screens: inventory, character sheet, journal, menus
 - [ ] Input bindings, audio
 

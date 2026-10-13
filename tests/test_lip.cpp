@@ -11,6 +11,7 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <cmath>
 #include <map>
 
 using namespace openbl;
@@ -208,4 +209,18 @@ TEST_CASE("Lip-sync integration: the diner's speakers move their own mouths") {
         }
         CHECK(jaw > 0.2f);
     }
+}
+
+TEST_CASE("Blinks: closed fully once in 0.3 s, open before and after") {
+    CHECK(anim::blink_weight(-0.1f) == 0.0f);
+    CHECK(anim::blink_weight(0.0f) == doctest::Approx(0.0f).epsilon(0.01));
+    CHECK(anim::blink_weight(0.3f) == 0.0f);
+    CHECK(anim::blink_weight(0.5f) == 0.0f);
+    float most = 0.0f;
+    for (float s = 0.0f; s < 0.3f; s += 0.001f) {
+        most = std::max(most, anim::blink_weight(s));
+    }
+    CHECK(most == doctest::Approx(1.0f).epsilon(0.01));
+    // Shut when cos x = 1/4: x = acos(0.25), 0.3 - x * 0.6 / pi seconds in.
+    CHECK(anim::blink_weight(0.3f - std::acos(0.25f) * 0.6f / 3.14159265f) == doctest::Approx(1.0f));
 }

@@ -31,6 +31,12 @@ std::vector<float> evaluate_flex_rules(const formats::MdlFile& file, std::span<c
 // evaluate_flex_rules ends with it.
 void apply_eyelids(const formats::MdlFile& file, std::span<float> weights);
 
+// The "blink" controller `since` seconds into a blink, as the original's
+// client drives it: 2 sqrt(cos x), folded back below 1, x running from pi/2
+// down to 0 over the blink's 0.3 seconds. 0 outside it.
+constexpr float kBlinkSeconds = 0.3f;
+float blink_weight(float since);
+
 // How much of a mesh flex applies at a flex weight: ramps up from targets[0]
 // to targets[1], holds until targets[2], ramps down to targets[3].
 float mesh_flex_scale(const std::array<float, 4>& targets, float weight);

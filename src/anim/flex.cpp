@@ -105,6 +105,19 @@ void apply_eyelids(const formats::MdlFile& file, std::span<float> weights) {
     }
 }
 
+float blink_weight(float since) {
+    const float x = (kBlinkSeconds - since) * 3.14159265f / 0.6f;
+    if (since < 0.0f || x <= 0.0f) {
+        return 0.0f;
+    }
+    const float c = std::cos(x);
+    if (c <= 0.0f) {
+        return 0.0f;
+    }
+    const float b = 2.0f * std::sqrt(c);
+    return b > 1.0f ? 2.0f - b : b;
+}
+
 float mesh_flex_scale(const std::array<float, 4>& t, float w) {
     if (w <= t[0] || w >= t[3]) {
         return 0.0f;
