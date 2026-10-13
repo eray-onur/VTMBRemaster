@@ -50,6 +50,57 @@ bool ILess::operator()(std::string_view a, std::string_view b) const {
     });
 }
 
+std::string Character::power_name(std::string_view discipline, int level) const {
+    static constexpr std::pair<std::string_view, std::string_view> targeting[] = {
+        {"Animalism", "UI_Animalism_Targeting"},
+        {"Dementation", "UI_Dem_Targeting"},
+        {"Dominate", "UI_Dom_Targeting"},
+        {"Thaumaturgy", "UI_Thaum_Targeting"},
+    };
+    for (const auto& [name, table] : targeting) {
+        if (formats::iequals(name, discipline)) {
+            if (const auto it = rules().name_tables.find(table);
+                it != rules().name_tables.end() && level >= 1 && static_cast<std::size_t>(level) <= it->second.size()) {
+                return it->second[static_cast<std::size_t>(level - 1)];
+            }
+        }
+    }
+    const formats::StatDef* stat = rules().stat(discipline);
+    if (!stat) {
+        return std::string(discipline);
+    }
+    if (level >= 1 && static_cast<std::size_t>(level) <= stat->level_help.size()) {
+        std::string_view h = stat->level_help[static_cast<std::size_t>(level - 1)];
+        if (const auto colon = h.find(':'); colon != std::string_view::npos) {
+            h.remove_prefix(colon + 1);
+        }
+        while (!h.empty() && (h.front() == ' ' || h.front() == '\t')) {
+            h.remove_prefix(1);
+        }
+        if (!h.empty()) {
+            return std::string(h);
+        }
+    }
+    return stat->name;
+}
+
+std::optional<DisciplinePower> Character::shown_discipline() const {
+    for (const formats::StatCategory& category : rules().stats) {
+        if (!formats::iequals(category.key, "Disciplines")) {
+            continue;
+        }
+        for (const formats::StatDef& d : category.stats) {
+            if (d.disabled || formats::iequals(d.internal_name, "Fortitude")) {
+                continue;
+            }
+            if (const int level = current(d.internal_name); level >= 1) {
+                return DisciplinePower{d.internal_name, level, power_name(d.internal_name, level)};
+            }
+        }
+    }
+    return std::nullopt;
+}
+
 std::optional<int> clan_number(std::string_view clan) {
     for (std::size_t i = 0; i < kClans.size(); ++i) {
         if (!kClans[i].empty() && iequals(kClans[i], clan)) {

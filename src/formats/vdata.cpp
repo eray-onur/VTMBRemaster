@@ -122,6 +122,13 @@ std::vector<StatCategory> parse_stats(const KvDocument& doc) {
                 d.max = number(s, "Max");
                 d.default_value = number(s, "Default");
                 d.disabled = flag(s, "Disabled");
+                for (int level = 1;; ++level) {
+                    const KvNode* h = s.find("HelpTextH" + std::to_string(level));
+                    if (!h) {
+                        break;
+                    }
+                    d.level_help.push_back(h->value);
+                }
                 if (const KvNode* costs = s.find("Costs")) {
                     d.raise_cost = text(*costs, "Raise");
                 }

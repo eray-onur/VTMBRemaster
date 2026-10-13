@@ -172,3 +172,31 @@ TEST_CASE("Characters: the game's rules, and a new Malkavian as the original sav
         CHECK(Character::from_template(rules, std::string("Player_") + clan, 1).current("Clan") == number++);
     }
 }
+
+TEST_CASE("Character: the discipline the HUD shows, and its power's name") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    // Footage of the original: a new Gangrel shows Animalism, "Nightwisp Ravens".
+    const auto gangrel = sim::Character::from_template(rules, "Player_Gangrel", 1).shown_discipline();
+    REQUIRE(gangrel);
+    CHECK(gangrel->discipline == "Animalism");
+    CHECK(gangrel->level == 1);
+    CHECK(gangrel->name == "Nightwisp Ravens");
+    const auto c = sim::Character::from_template(rules, "Player_Tremere", 1);
+    CHECK(c.power_name("Thaumaturgy", 1) == "Bloodshot"); // strings.txt, not stats.txt's "Blood Strike".
+    CHECK(c.power_name("Dominate", 2) == "Brainwipe");
+    CHECK(c.power_name("Protean", 1) == "Gleam of Red Eyes"); // stats.txt's level names.
+    CHECK(c.power_name("Celerity", 1) == "Celerity");         // None given: the discipline's.
+    // Every clan shows one of its disciplines; Fortitude never.
+    for (const char* clan : {"Brujah", "Gangrel", "Malkavian", "Nosferatu", "Toreador", "Tremere", "Ventrue"}) {
+        CAPTURE(clan);
+        const auto shown = sim::Character::from_template(rules, std::string("Player_") + clan, 1).shown_discipline();
+        REQUIRE(shown);
+        CHECK(shown->discipline != "Fortitude");
+        CHECK_FALSE(shown->name.empty());
+    }
+}

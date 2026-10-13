@@ -30,6 +30,7 @@ struct StatDef {
     std::string name, internal_name, help_text;
     std::string name_mapping; // String table used to display values, if any.
     std::string raise_cost;   // Formula; empty to use the category's.
+    std::vector<std::string> level_help; // HelpTextH1..: "Level 1: Nightwisp Ravens".
     int min = 0, max = 0, default_value = 0;
     bool disabled = false;
 };

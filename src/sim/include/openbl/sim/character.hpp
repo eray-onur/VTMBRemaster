@@ -57,6 +57,13 @@ struct Rules {
     std::optional<int> value_of_name(const formats::StatDef& stat, std::string_view name) const;
 };
 
+// A discipline power as the HUD names it.
+struct DisciplinePower {
+    std::string discipline; // Internal name: "Animalism".
+    int level = 0;
+    std::string name;       // "Nightwisp Ravens".
+};
+
 // The original's numbers for clans, as scripts (vamputil.IsClan) and saves use
 // them. Templates and OpenBL name clans by string.
 std::optional<int> clan_number(std::string_view clan);
@@ -93,6 +100,14 @@ public:
     bool set_field(std::string_view name, int value);
 
     bool male() const { return current("Gender") == 1; }
+    // The discipline the HUD shows in the blood ring: the first (in
+    // stats.txt order) the character has and can use, at its level;
+    // Fortitude, which works by itself, is never shown. nullopt: none.
+    std::optional<DisciplinePower> shown_discipline() const;
+    // A discipline power's name at `level`: the targeting names of
+    // strings.txt for the four targeted disciplines (UI_Animalism_Targeting,
+    // ...), else stats.txt's "Level N: <name>", else the discipline's name.
+    std::string power_name(std::string_view discipline, int level) const;
     // A trait as dialogue tests it ("Persuasion 2", "Humanity -5"): a feat's
     // value (the sum of its base stats' current values) or a stat's current
     // value, by name without case; nullopt if neither exists.

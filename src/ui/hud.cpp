@@ -3,7 +3,9 @@
 #include "openbl/sim/player.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
+#include <string>
 
 namespace openbl::ui {
 
@@ -58,7 +60,41 @@ constexpr float kFrameScale = 0.92f / 720.0f;
 constexpr float kBottomMargin = 11.0f / 720.0f;
 constexpr float kTubeInset = 28.0f / 720.0f;
 
-void draw_bar(render::UiRenderer& ui, const BarArt& art, bool right, float fraction) {
+// In frame pixels: the health frame's top ring (its hole's middle at
+// (27, 246); footage puts the icon 3 lower), where the area icon sits, 50
+// across; the discipline orb, 85 across, its
+// circle's middle at (64, 54) of its 128x128 texture (the paw lines up with
+// the footage's there); the power's name under
+// the orb, baselines 42.4 below the ring's middle and 15.2 apart. Footage puts the icon, the orb and
+// the name 3 pixels right of the rings' middles.
+constexpr float kTopRingX = 27, kTopRingY = 249, kAreaIcon = 50;
+constexpr float kOrb = 85, kOrbCircleX = 64, kOrbCircleY = 54;
+constexpr float kNudge = 3.3f;
+constexpr float kNameBaseline = 42.4f, kNameStep = 15.2f, kNameWidth = 90;
+
+// worldspawn's "safearea": 0 (or none) combat, 1 the Masquerade's (the
+// masks), 2 Elysium; the client picks the icon from this table.
+constexpr const char* kAreaIcons[] = {"hud/area_icons/area_icon_combat", "hud/area_icons/area_icon_safearea",
+                                      "hud/area_icons/area_icon_elysium"};
+
+// A discipline's orb: hud/disciplines/<name>_hud.
+std::string orb_material(std::string_view discipline) {
+    static constexpr std::pair<std::string_view, std::string_view> art[] = {
+        {"Blood_Healing", "bloodheal"}, {"Shield_of_Faith", "shieldoffaith"}, {"Divine_Vision", "holysight"},
+        {"Holy_Light", "divinelight"},  {"Mind_Shield", "mindshield"},
+    };
+    std::string base(discipline);
+    for (const auto& [name, file] : art) {
+        if (name == discipline) {
+            base = file;
+        }
+    }
+    std::transform(base.begin(), base.end(), base.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return "hud/disciplines/" + base + "_hud";
+}
+
+void draw_bar(render::UiRenderer& ui, const BarArt& art, bool right, float fraction,
+              const sim::DisciplinePower* power = nullptr) {
     const float h = ui.height();
     const float k = h * kFrameScale;
     const float x0 = right ? ui.width() - h * kTubeInset - art.tube_middle * k : h * kTubeInset - art.tube_middle * k;
@@ -79,8 +115,38 @@ void draw_bar(render::UiRenderer& ui, const BarArt& art, bool right, float fract
     const float emblem = 128.0f * k * kRingInside / kEmblemCircle;
     const float rx = x0 + art.ring_x * k, ry = y0 + art.ring_y * k;
     ui.image(art.emblem, {rx - emblem * 0.5f, ry - emblem * 0.5f, emblem, emblem});
+    if (power) {
+        // The shown discipline's orb over the emblem (additive: the
+        // emblem's dark disc is its backing).
+        const float cx = rx + kNudge * k, orb = kOrb * k;
+        ui.image(orb_material(power->discipline),
+                 {cx - kOrbCircleX / 128.0f * orb, ry - kOrbCircleY / 128.0f * orb, orb, orb});
+    }
 
     ui.image(art.frame, {x0, y0, kFrameWidth * k, kFrameHeight * k});
+
+    if (power) {
+        // Its power's name under it, a word or two a line.
+        if (const render::UiFont* font = ui.font("Copperplate")) {
+            float y = ry + kNameBaseline * k;
+            for (const std::string& line : ui.wrap(*font, power->name, kNameWidth * k)) {
+                const float w = ui.text_width(*font, line);
+                ui.text(*font, std::round(rx + kNudge * k - w * 0.5f), std::round(y), line,
+                        UiColor::rgba8(250, 248, 245));
+                y += kNameStep * k;
+            }
+        }
+    }
+}
+
+void draw_area_icon(render::UiRenderer& ui, int area) {
+    const float h = ui.height();
+    const float k = h * kFrameScale;
+    const float x0 = h * kTubeInset - kHealth.tube_middle * k;
+    const float y0 = h - h * kBottomMargin - kFrameArtBottom * k;
+    const float size = kAreaIcon * k;
+    const float cx = x0 + (kTopRingX + kNudge) * k, cy = y0 + kTopRingY * k;
+    ui.image(kAreaIcons[std::clamp(area, 0, 2)], {cx - size * 0.5f, cy - size * 0.5f, size, size});
 }
 
 } // namespace
@@ -111,7 +177,13 @@ void Hud::draw_bars(const sim::World& world) {
     // Health is full until the player can be hurt (combat comes later).
     draw_bar(ui_, kHealth, false, 1.0f);
     const int blood_max = std::max(1, c->current("BloodPool_Max"));
-    draw_bar(ui_, kBlood, true, static_cast<float>(c->current("BloodPool")) / static_cast<float>(blood_max));
+    const auto power = c->shown_discipline();
+    draw_bar(ui_, kBlood, true, static_cast<float>(c->current("BloodPool")) / static_cast<float>(blood_max),
+             power ? &*power : nullptr);
+    // The area the player is in, from the map's worldspawn.
+    const auto world_spawn = world.find_by_class("worldspawn");
+    const sim::Entity* ws = world_spawn.empty() ? nullptr : world.entity(world_spawn.front());
+    draw_area_icon(ui_, ws ? static_cast<int>(ws->number("safearea", 0.0f)) : 0);
 }
 
 void Hud::draw_crosshair(const sim::World& world, sim::EntityId use_target) {
