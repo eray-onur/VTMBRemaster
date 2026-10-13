@@ -1152,7 +1152,7 @@ int run(const Options& options) {
                                                                              camera.position.z},
                                                       {f.x, f.y, f.z})
                                    : sim::kNoEntity;
-                ui_renderer->begin(device->frame_width(), device->frame_height());
+                ui_renderer->begin(device->frame_width(), device->frame_height(), time);
                 hud->draw(&world, target, time);
                 ui_renderer->draw(*cmd);
             }

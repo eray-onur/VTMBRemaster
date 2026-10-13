@@ -58,8 +58,9 @@ public:
     UiRenderer(const UiRenderer&) = delete;
     UiRenderer& operator=(const UiRenderer&) = delete;
 
-    // Starts collecting a frame's UI for a screen of this size.
-    void begin(std::uint32_t width, std::uint32_t height);
+    // Starts collecting a frame's UI for a screen of this size; `time`
+    // (seconds) runs animated materials (AnimatedTexture proxies).
+    void begin(std::uint32_t width, std::uint32_t height, double time = 0.0);
     float width() const { return width_; }
     float height() const { return height_; }
 
@@ -98,11 +99,15 @@ private:
         float data[12]; // Rectangle, texture coordinates, colour.
     };
     struct MaterialInfo {
-        const rhi::Texture* texture = nullptr;
+        const rhi::Texture* texture = nullptr; // The first frame.
+        std::vector<const rhi::Texture*> frames;
+        float frame_rate = 0; // AnimatedTexture's frames per second; 0: still.
         bool additive = false;
     };
     const MaterialInfo& material(std::string_view name);
     const rhi::Texture* load_texture(const std::string& path);
+    // Every frame of a texture (one if it is not animated; empty if missing).
+    const std::vector<std::unique_ptr<rhi::Texture>>& load_frames(const std::string& path);
     const rhi::BindGroup& bind_group(const rhi::Texture* texture, bool additive);
     void push(const rhi::Texture* texture, bool additive, const UiRect& rect, const UiRect& uv, UiColor color);
     void load_scheme();
@@ -113,7 +118,7 @@ private:
     std::unique_ptr<rhi::Sampler> sampler_;
     std::unique_ptr<rhi::Buffer> corners_, indices_;
     std::unique_ptr<rhi::Texture> white_;
-    std::map<std::string, std::unique_ptr<rhi::Texture>> textures_; // By texture path; null if missing.
+    std::map<std::string, std::vector<std::unique_ptr<rhi::Texture>>> textures_; // Frames by texture path.
     std::map<std::string, MaterialInfo, std::less<>> materials_;
     std::map<std::pair<const rhi::Texture*, bool>, std::unique_ptr<rhi::BindGroup>> bind_groups_;
     std::map<std::string, SchemeFont, std::less<>> scheme_fonts_; // Lowercase names.
@@ -121,6 +126,7 @@ private:
     std::map<std::string, std::unique_ptr<UiFont>, std::less<>> fonts_; // By scheme name and screen bucket.
     std::vector<Quad> quads_;
     float width_ = 0, height_ = 0;
+    double time_ = 0;
     Stats stats_;
 };
 

@@ -17,22 +17,31 @@ constexpr double kMessageSeconds = 6.0;
 constexpr double kMessageFade = 1.0;
 constexpr std::size_t kMaxLines = 6;
 
-// The bar art (128x1024 frames, 64x512 fills), in its texture's pixels, as
-// measured from its alpha. Health on the left, blood on the right.
+// The bar art, in its textures' pixels as measured from their alpha, and
+// placed as overlaying footage of the original shows. The frames are
+// 128x1024. The fills are the animated textures (64x512; health 10 frames a
+// second, blood 15) drawn at the frames' scale, their opaque strip over the
+// frame's tube: `fill_x`, `fill_y` is where the fill texture's corner falls in
+// the frame's pixels, and `strip_top`..`strip_bottom` the strip's rows.
 struct BarArt {
     const char* frame;
     const char* fill;
     const char* emblem;
-    float tube_left, tube_right;  // The inside of the tube, between its walls.
-    float tube_top, tube_bottom;
-    float ring_x, ring_y;         // The bottom ring the emblem sits in.
+    float tube_middle;          // The tube's middle, across.
+    float fill_x, fill_y;
+    float strip_top, strip_bottom;
+    float ring_x, ring_y;       // The bottom ring the emblem sits in.
+    int tint_r, tint_g, tint_b; // The fill's colour (the health art is grey).
 };
-constexpr BarArt kHealth{"hud/new_ui/healthbarframe", "hud/new_ui/healthbarfill", "hud/new_ui/healthbariconbg",
-                         19, 35, 330, 715, 57, 770};
-constexpr BarArt kBlood{"hud/new_ui/bloodbarframe", "hud/new_ui/bloodbarfill", "hud/new_ui/bloodbariconbg",
-                        90, 106, 305, 690, 64, 765};
-// The fills' opaque strip in their 64x512 textures.
-constexpr float kFillU0 = 21.0f / 64, kFillU1 = 42.0f / 64, kFillV0 = 50.0f / 512, kFillV1 = 470.0f / 512;
+constexpr BarArt kHealth{"hud/new_ui/healthbarframe", "hud/new_ui/healthbar/healthbar", "hud/new_ui/healthbariconbg",
+                         27, -7, 276, 46, 464, 57, 770, 135, 250, 255};
+constexpr BarArt kBlood{"hud/new_ui/bloodbarframe", "hud/new_ui/bloodbar/bloodbar", "hud/new_ui/bloodbariconbg",
+                        98, 64, 280, 62, 450, 64, 765, 255, 255, 255};
+// The health tint is measured from the footage: the original's bar is the
+// grey art times (135, 250, 255) at every height.
+// The empty part of a tube.
+constexpr const char* kFillBlack = "hud/new_ui/healthbarfillblack";
+constexpr float kFillWidth = 64, kFillHeight = 512;
 constexpr float kFrameWidth = 128, kFrameHeight = 1024, kFrameArtBottom = 830;
 // The emblem circle's diameter in its 128x128 texture, and the ring's inside.
 constexpr float kEmblemCircle = 95, kRingInside = 92;
@@ -44,33 +53,26 @@ constexpr float kFrameScale = 0.92f / 720.0f;
 constexpr float kBottomMargin = 11.0f / 720.0f;
 constexpr float kTubeInset = 28.0f / 720.0f;
 
-// gradient: the fill art is a colour scale (health: teal when full, red when
-// nearly gone); the bar takes the colour at its level. Otherwise the art is
-// shown as it is, its bottom part (blood).
-void draw_bar(render::UiRenderer& ui, const BarArt& art, bool right, float fraction, bool gradient) {
+void draw_bar(render::UiRenderer& ui, const BarArt& art, bool right, float fraction) {
     const float h = ui.height();
     const float k = h * kFrameScale;
-    const float tube_middle = (art.tube_left + art.tube_right) * 0.5f;
-    const float x0 = right ? ui.width() - h * kTubeInset - tube_middle * k : h * kTubeInset - tube_middle * k;
+    const float x0 = right ? ui.width() - h * kTubeInset - art.tube_middle * k : h * kTubeInset - art.tube_middle * k;
     const float y0 = h - h * kBottomMargin - kFrameArtBottom * k;
-    auto at = [&](float tx, float ty) { return std::pair{x0 + tx * k, y0 + ty * k}; };
 
     // The emblem first, in the ring the frame then draws over.
     const float emblem = 128.0f * k * kRingInside / kEmblemCircle;
-    const auto [rx, ry] = at(art.ring_x, art.ring_y);
+    const float rx = x0 + art.ring_x * k, ry = y0 + art.ring_y * k;
     ui.image(art.emblem, {rx - emblem * 0.5f, ry - emblem * 0.5f, emblem, emblem});
 
-    // The tube: black, then the fill from the bottom up to the fraction.
-    const auto [tx0, ty0] = at(art.tube_left, art.tube_top);
-    const auto [tx1, ty1] = at(art.tube_right, art.tube_bottom);
-    ui.fill({tx0, ty0, tx1 - tx0, ty1 - ty0}, {0, 0, 0, 0.85f});
+    // The tube: black where it is empty, the fill below its level.
+    const UiRect fill{x0 + art.fill_x * k, y0 + art.fill_y * k, kFillWidth * k, kFillHeight * k};
+    ui.image(kFillBlack, fill);
     fraction = std::clamp(fraction, 0.0f, 1.0f);
     if (fraction > 0) {
-        const float top = ty1 - (ty1 - ty0) * fraction;
-        const float v0 = kFillV1 - (kFillV1 - kFillV0) * fraction;
-        const render::UiRect uv = gradient ? render::UiRect{kFillU0, v0, kFillU1 - kFillU0, 0.0f}
-                                           : render::UiRect{kFillU0, v0, kFillU1 - kFillU0, kFillV1 - v0};
-        ui.image(art.fill, {tx0, top, tx1 - tx0, ty1 - top}, {}, uv);
+        const float top = art.strip_bottom - (art.strip_bottom - art.strip_top) * fraction;
+        ui.image(art.fill, {fill.x, fill.y + top * k, fill.w, (kFillHeight - top) * k},
+                 UiColor::rgba8(art.tint_r, art.tint_g, art.tint_b),
+                 {0, top / kFillHeight, 1, 1 - top / kFillHeight});
     }
     ui.image(art.frame, {x0, y0, kFrameWidth * k, kFrameHeight * k});
 }
@@ -101,9 +103,9 @@ void Hud::draw_bars(const sim::World& world) {
         return;
     }
     // Health is full until the player can be hurt (combat comes later).
-    draw_bar(ui_, kHealth, false, 1.0f, true);
+    draw_bar(ui_, kHealth, false, 1.0f);
     const int blood_max = std::max(1, c->current("BloodPool_Max"));
-    draw_bar(ui_, kBlood, true, static_cast<float>(c->current("BloodPool")) / static_cast<float>(blood_max), false);
+    draw_bar(ui_, kBlood, true, static_cast<float>(c->current("BloodPool")) / static_cast<float>(blood_max));
 }
 
 void Hud::draw_crosshair(const sim::World& world, sim::EntityId use_target) {

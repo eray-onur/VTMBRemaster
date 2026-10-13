@@ -122,29 +122,42 @@ void UiRenderer::load_scheme() {
     }
 }
 
-const rhi::Texture* UiRenderer::load_texture(const std::string& path) {
+const std::vector<std::unique_ptr<rhi::Texture>>& UiRenderer::load_frames(const std::string& path) {
     auto [it, inserted] = textures_.try_emplace(path);
     if (!inserted) {
-        return it->second.get();
+        return it->second;
     }
     try {
+        std::optional<formats::VtfTexture> vtf;
         if (auto tth = files_.read(path + ".tth")) {
             const auto ttz = files_.read(path + ".ttz");
             auto assembled =
                 formats::assemble_vtf(*tth, ttz ? std::optional(std::span<const std::byte>(*ttz)) : std::nullopt);
-            it->second = upload_vtf(device_, formats::VtfTexture::parse(std::move(assembled.data)));
-        } else if (auto vtf = files_.read(path + ".vtf")) {
-            it->second = upload_vtf(device_, formats::VtfTexture::parse(std::move(*vtf)));
+            vtf = formats::VtfTexture::parse(std::move(assembled.data));
+        } else if (auto raw = files_.read(path + ".vtf")) {
+            vtf = formats::VtfTexture::parse(std::move(*raw));
+        }
+        if (vtf) {
+            const std::uint32_t frames = std::max<std::uint32_t>(1, vtf->header().frame_count);
+            for (std::uint32_t f = 0; f < frames; ++f) {
+                it->second.push_back(upload_vtf(device_, *vtf, f));
+            }
         }
     } catch (const formats::FormatError& e) {
         std::fprintf(stderr, "ui texture %s: %s\n", path.c_str(), e.what());
+        it->second.clear();
     }
-    if (it->second) {
+    if (!it->second.empty()) {
         ++stats_.textures;
     } else {
         ++stats_.missing;
     }
-    return it->second.get();
+    return it->second;
+}
+
+const rhi::Texture* UiRenderer::load_texture(const std::string& path) {
+    const auto& frames = load_frames(path);
+    return frames.empty() ? nullptr : frames.front().get();
 }
 
 const rhi::BindGroup& UiRenderer::bind_group(const rhi::Texture* texture, bool additive) {
@@ -156,9 +169,10 @@ const rhi::BindGroup& UiRenderer::bind_group(const rhi::Texture* texture, bool a
     return *g;
 }
 
-void UiRenderer::begin(std::uint32_t width, std::uint32_t height) {
+void UiRenderer::begin(std::uint32_t width, std::uint32_t height, double time) {
     width_ = static_cast<float>(width);
     height_ = static_cast<float>(height);
+    time_ = time;
     quads_.clear();
 }
 
@@ -179,9 +193,18 @@ const UiRenderer::MaterialInfo& UiRenderer::material(std::string_view name) {
             if (!vmt.empty()) {
                 const auto m = formats::parse_vmt(vmt);
                 if (const auto path = m.texture_path("$basetexture")) {
-                    info.texture = load_texture(*path);
+                    for (const auto& frame : load_frames(*path)) {
+                        info.frames.push_back(frame.get());
+                    }
+                    info.texture = info.frames.empty() ? nullptr : info.frames.front();
                 }
                 info.additive = m.param("$additive").value_or("0") == "1";
+                for (const auto& proxy : m.proxies) {
+                    if (formats::iequals(proxy.key, "AnimatedTexture")) {
+                        const auto* rate = proxy.find("animatedTextureFrameRate");
+                        info.frame_rate = rate ? static_cast<float>(std::atof(rate->value.c_str())) : 15.0f;
+                    }
+                }
             }
         } catch (const formats::FormatError&) {
         }
@@ -195,9 +218,16 @@ const UiRenderer::MaterialInfo& UiRenderer::material(std::string_view name) {
 }
 
 void UiRenderer::image(std::string_view name, const UiRect& rect, UiColor tint, const UiRect& uv) {
-    if (const MaterialInfo& m = material(name); m.texture) {
-        push(m.texture, m.additive, rect, uv, tint);
+    const MaterialInfo& m = material(name);
+    if (!m.texture) {
+        return;
     }
+    const rhi::Texture* texture = m.texture;
+    if (m.frame_rate > 0 && m.frames.size() > 1) {
+        const auto frame = static_cast<std::size_t>(std::max(0.0, time_ * m.frame_rate)) % m.frames.size();
+        texture = m.frames[frame];
+    }
+    push(texture, m.additive, rect, uv, tint);
 }
 
 std::optional<std::pair<float, float>> UiRenderer::image_size(std::string_view name) {
