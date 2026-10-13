@@ -1,0 +1,6 @@
+add_library(openbl_ui
+    hud.cpp)
+add_library(openbl::ui ALIAS openbl_ui)
+
+target_include_directories(openbl_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(openbl_ui PUBLIC openbl::render openbl::sim PRIVATE openbl_options)

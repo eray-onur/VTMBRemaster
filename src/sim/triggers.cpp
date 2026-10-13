@@ -110,6 +110,7 @@ public:
         Trigger::start_touch(world, activator);
         change(world, activator, {});
     }
+    bool can_use() const override { return usable(); }
     bool use(World& world, EntityId activator) override {
         if (!usable()) {
             return false;

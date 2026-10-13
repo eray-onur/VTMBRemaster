@@ -1,0 +1,47 @@
+#pragma once
+
+// The in-game HUD (docs/UI.md): the health bar on the left and the blood bar
+// on the right in their frames, with their emblems below; the crosshair, which
+// turns into the use cursor over something the player can use; and a few
+// lines of messages at the top left (script prints, events), which fade.
+//
+// The art is the game's (materials/hud/new_ui, materials/hud/crosshairs); its
+// placement is measured from footage of the original at 1280x720 and scales
+// with the screen height.
+
+#include "openbl/render/ui_renderer.hpp"
+#include "openbl/sim/world.hpp"
+
+#include <deque>
+#include <string>
+#include <string_view>
+
+namespace openbl::ui {
+
+class Hud {
+public:
+    explicit Hud(render::UiRenderer& ui) : ui_(ui) {}
+
+    // Adds message lines (split at newlines; empty lines dropped), shown from
+    // `now` (seconds) for a few seconds.
+    void message(std::string_view text, double now);
+
+    // Draws the HUD for the player of `world` (none if null) at time `now`.
+    // `use_target`: what the player is looking at within use reach.
+    void draw(const sim::World* world, sim::EntityId use_target, double now);
+
+private:
+    struct Line {
+        std::string text;
+        double shown;
+    };
+    void draw_bars(const sim::World& world);
+    void draw_crosshair(const sim::World& world, sim::EntityId use_target);
+    void draw_messages(double now);
+
+    render::UiRenderer& ui_;
+    std::deque<Line> lines_;
+    std::string partial_; // Text after the last newline, waiting for the rest of its line.
+};
+
+} // namespace openbl::ui

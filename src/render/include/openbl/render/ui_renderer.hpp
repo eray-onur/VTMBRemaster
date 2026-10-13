@@ -1,0 +1,127 @@
+#pragma once
+
+// The in-game UI's drawing: screen-space images of the game's HUD materials,
+// solid fills and text in its bitmap fonts, drawn over the 3D frame in the
+// order they are given. Coordinates are pixels from the top left.
+//
+// Fonts are named as the game's UI scheme names them (resource/
+// trackerscheme.res: "Dlg_Base", "HudFont", ...). The scheme defines each
+// for screen widths 640, 800, 1024, 1280 and 1600 ("Dlg_Base_1280"); the
+// renderer takes the one for the widest of those the screen reaches, as a
+// bitmap font file (materials/fonts/<face>_<tall>_<weight>_000.fnt). See
+// docs/formats/fonts.md.
+
+#include "openbl/formats/fnt.hpp"
+#include "openbl/rhi/rhi.hpp"
+#include "openbl/vfs/game_filesystem.hpp"
+
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace openbl::render {
+
+struct UiColor {
+    float r = 1, g = 1, b = 1, a = 1; // Gamma-encoded, 0..1.
+    static UiColor rgba8(int r, int g, int b, int a = 255) {
+        return {static_cast<float>(r) / 255.0f, static_cast<float>(g) / 255.0f, static_cast<float>(b) / 255.0f,
+                static_cast<float>(a) / 255.0f};
+    }
+};
+
+struct UiRect {
+    float x = 0, y = 0, w = 0, h = 0;
+};
+
+class UiFont {
+public:
+    const std::string& file() const { return file_; } // "vamp_dialog_base_15_900_000".
+    float line_height() const;
+    float ascent() const;
+
+private:
+    friend class UiRenderer;
+    std::string file_;
+    formats::FntFile fnt_;
+    std::vector<const rhi::Texture*> pages_;
+};
+
+class UiRenderer {
+public:
+    UiRenderer(rhi::Device& device, const vfs::GameFileSystem& files);
+    ~UiRenderer();
+    UiRenderer(const UiRenderer&) = delete;
+    UiRenderer& operator=(const UiRenderer&) = delete;
+
+    // Starts collecting a frame's UI for a screen of this size.
+    void begin(std::uint32_t width, std::uint32_t height);
+    float width() const { return width_; }
+    float height() const { return height_; }
+
+    // A UI material ("hud/new_ui/healthbarframe", under materials/), stretched
+    // over `rect`; `uv` picks part of its texture. Missing materials draw nothing.
+    void image(std::string_view material, const UiRect& rect, UiColor tint = {}, const UiRect& uv = {0, 0, 1, 1});
+    void fill(const UiRect& rect, UiColor color);
+    // A UI material's texture size in pixels; nullopt if it is missing.
+    std::optional<std::pair<float, float>> image_size(std::string_view material);
+
+    // A scheme font by name, sized for the screen; null if the scheme or the
+    // font file lacks it.
+    const UiFont* font(std::string_view name);
+    // Draws `text` (Windows-1252) with its baseline at `y`; returns its width.
+    float text(const UiFont& font, float x, float y, std::string_view text, UiColor color);
+    float text_width(const UiFont& font, std::string_view text) const;
+    // A colour from the scheme ("Dlg_Base", "Dlg_Persuasion", ...).
+    std::optional<UiColor> scheme_color(std::string_view name) const;
+
+    // Draws what was collected since begin().
+    void draw(rhi::CommandList& cmd);
+
+    struct Stats {
+        std::size_t quads = 0, draws = 0, textures = 0, fonts = 0, missing = 0;
+    };
+    const Stats& stats() const { return stats_; }
+
+private:
+    struct SchemeFont {
+        std::string face;
+        int tall = 0, weight = 0;
+    };
+    struct Quad {
+        const rhi::Texture* texture;
+        bool additive;
+        float data[12]; // Rectangle, texture coordinates, colour.
+    };
+    struct MaterialInfo {
+        const rhi::Texture* texture = nullptr;
+        bool additive = false;
+    };
+    const MaterialInfo& material(std::string_view name);
+    const rhi::Texture* load_texture(const std::string& path);
+    const rhi::BindGroup& bind_group(const rhi::Texture* texture, bool additive);
+    void push(const rhi::Texture* texture, bool additive, const UiRect& rect, const UiRect& uv, UiColor color);
+    void load_scheme();
+
+    rhi::Device& device_;
+    const vfs::GameFileSystem& files_;
+    std::unique_ptr<rhi::Pipeline> alpha_pipeline_, additive_pipeline_;
+    std::unique_ptr<rhi::Sampler> sampler_;
+    std::unique_ptr<rhi::Buffer> corners_, indices_;
+    std::unique_ptr<rhi::Texture> white_;
+    std::map<std::string, std::unique_ptr<rhi::Texture>> textures_; // By texture path; null if missing.
+    std::map<std::string, MaterialInfo, std::less<>> materials_;
+    std::map<std::pair<const rhi::Texture*, bool>, std::unique_ptr<rhi::BindGroup>> bind_groups_;
+    std::map<std::string, SchemeFont, std::less<>> scheme_fonts_; // Lowercase names.
+    std::map<std::string, UiColor, std::less<>> scheme_colors_;   // Lowercase names.
+    std::map<std::string, std::unique_ptr<UiFont>, std::less<>> fonts_; // By scheme name and screen bucket.
+    std::vector<Quad> quads_;
+    float width_ = 0, height_ = 0;
+    Stats stats_;
+};
+
+} // namespace openbl::render

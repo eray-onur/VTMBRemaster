@@ -410,6 +410,15 @@ Player& World::arrive(const LevelChange& change, Character character) {
 }
 
 EntityId World::use(EntityId activator, const formats::Vec3& eye, const formats::Vec3& direction) {
+    const EntityId target = use_target(activator, eye, direction);
+    Entity* e = entity(target);
+    if (!e || !e->use(*this, activator)) {
+        return kNoEntity;
+    }
+    return target;
+}
+
+EntityId World::use_target(EntityId activator, const formats::Vec3& eye, const formats::Vec3& direction) const {
     constexpr float kReach = 96.0f; // Source's use distance is about 80 units.
     const formats::Vec3 end{eye[0] + direction[0] * kReach, eye[1] + direction[1] * kReach,
                             eye[2] + direction[2] * kReach};
@@ -456,10 +465,6 @@ EntityId World::use(EntityId activator, const formats::Vec3& eye, const formats:
             best = along;
             target = e->id();
         }
-    }
-    Entity* e = entity(target);
-    if (!e || !e->use(*this, activator)) {
-        return kNoEntity;
     }
     return target;
 }

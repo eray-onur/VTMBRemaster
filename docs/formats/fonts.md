@@ -29,4 +29,8 @@ UI fonts are pre-rendered bitmap fonts in `materials/fonts/`, one file per face,
 
 **Page names.** The names stored after the page sizes are unreliable: a two-page font stores `…-page1` followed by a garbled `…-page2`. The page textures that exist always follow the `<font>-page<N>` pattern, which is evidently how the engine finds them. All 141 fonts have every page.
 
-**Still to confirm by rendering text against the original:** how the advance between characters is computed (width plus the bearings, or something in the undecoded bytes) and the line height.
+**Header.** In `vamp_dialog_base_15_900_000` the five values are 5, 12, 2, 12, 15: the last is the font's height (the scheme's `tall`), the second its ascent. The 18 undecoded glyph bytes look like 8 rows of left extents, 8 of right extents and two more values; the last of them equals the glyph's pixel width (`H` 8, `i` 2, `W` 12, `m` 10). The space maps to a placeholder glyph (the same as `.` in that font).
+
+**Which font the UI uses** is decided by the UI scheme ([UI.md](../UI.md#drawing)).
+
+**Still to confirm by rendering text against the original:** how the advance between characters is computed (OpenBL uses the width plus one pixel, and a third of the line for a space) and the line height.

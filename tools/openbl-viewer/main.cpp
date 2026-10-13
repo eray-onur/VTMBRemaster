@@ -25,7 +25,9 @@
 #include "openbl/render/sprite_renderer.hpp"
 #include "openbl/render/world_renderer.hpp"
 #include "openbl/game/session.hpp"
+#include "openbl/render/ui_renderer.hpp"
 #include "openbl/rhi/vulkan.hpp"
+#include "openbl/ui/hud.hpp"
 #include "openbl/script/python_host.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/world.hpp"
@@ -58,7 +60,7 @@ namespace {
 constexpr const char* kUsage =
     "usage: openbl-viewer [--game DIR] [--mod NAME]... [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH]\n"
     "                     [--light-scale F] [--fullbright] [--no-fog] [--no-water] [--no-envmap] [--no-bump] [--no-sprites] [--no-ropes] [--no-detail-props] [--no-cull] [--no-area-portals] [--no-prop-fade] [--no-cloth] [--no-shadows] [--no-light-styles] [--no-props] [--no-characters] [--screenshot out.png [--frames N]] [--time T] [--sequence N [--fps F]] [--shots FILE --out DIR]\n"
-    "                     [--validation] [--no-vsync]";
+    "                     [--validation] [--no-vsync] [--no-hud]";
 
 struct Options {
     std::optional<std::filesystem::path> game_dir;
@@ -101,6 +103,7 @@ struct Options {
     float sequence_fps = 30.0f;
     bool validation = false;
     bool vsync = true;
+    bool hud = true; // false: --no-hud.
 };
 
 Options parse_args(int argc, char** argv) {
@@ -218,6 +221,8 @@ Options parse_args(int argc, char** argv) {
             o.sequence_fps = std::stof(next());
         } else if (a == "--validation") {
             o.validation = true;
+        } else if (a == "--no-hud") {
+            o.hud = false;
         } else if (a == "--no-vsync") {
             o.vsync = false;
         } else {
@@ -972,10 +977,21 @@ int run(const Options& options) {
         // 4:3 aspect, whatever the window shape. The camera takes the vertical
         // angle (59.86 degrees for 75), confirmed against original screenshots.
         camera.fov = glm::degrees(2.0f * std::atan(std::tan(glm::radians(options.fov) * 0.5f) * 0.75f));
+        std::unique_ptr<render::UiRenderer> ui_renderer; // The in-game UI, kept through level changes.
+        std::unique_ptr<ui::Hud> hud;
+        double hud_clock = 0.0; // Seconds, for the HUD's messages.
         std::unique_ptr<game::Session> session; // Outlives the scene drawing its map.
         std::unique_ptr<Scene> scene;
         if (options.map) {
-            session = std::make_unique<game::Session>(*gfs, game::SessionOptions{options.clan, options.female, {}, {}});
+            ui_renderer = std::make_unique<render::UiRenderer>(*device, *gfs);
+            hud = std::make_unique<ui::Hud>(*ui_renderer);
+            game::SessionOptions session_options{options.clan, options.female, {}, {}};
+            // Script output: the console and the HUD's message lines.
+            session_options.output = [&hud, &hud_clock](std::string_view text) {
+                std::fwrite(text.data(), 1, text.size(), stdout);
+                hud->message(text, hud_clock);
+            };
+            session = std::make_unique<game::Session>(*gfs, session_options);
             session->start(*options.map);
             auto map = std::make_unique<MapScene>(*device, *gfs, *session, options, true);
             map->place_camera(camera);
@@ -1072,6 +1088,7 @@ int run(const Options& options) {
                 title = "OpenBL Viewer - " + session->map();
                 window.set_title(title);
                 std::cout << "level change to " << session->map() << "\n";
+                hud->message("Entering " + session->map() + "\n", hud_clock);
             }
             // A long frame (loading, dragging the window) must not throw the camera across the map.
             if (scene->walking()) {
@@ -1125,6 +1142,20 @@ int run(const Options& options) {
                 in_sequence ? options.time.value_or(0.0f) + static_cast<float>(frame - options.frames) / options.sequence_fps
                             : options.time.value_or(scene_clock);
             scene->draw(*cmd, camera.projection(aspect), camera.view(), camera, time);
+            if (session && hud && options.hud) {
+                // What use would reach from the camera, for the use cursor.
+                hud_clock = time;
+                sim::World& world = session->world();
+                const glm::vec3 f = camera.forward();
+                const sim::EntityId target =
+                    world.player() ? world.use_target(world.player()->id(), {camera.position.x, camera.position.y,
+                                                                             camera.position.z},
+                                                      {f.x, f.y, f.z})
+                                   : sim::kNoEntity;
+                ui_renderer->begin(device->frame_width(), device->frame_height());
+                hud->draw(&world, target, time);
+                ui_renderer->draw(*cmd);
+            }
             device->end_frame();
 
             if (capture) {

@@ -163,6 +163,11 @@ TEST_CASE("Level changes: using the White Cloud's door") {
         if (world.trace(eye, eye, {0, 0, 0}, {0, 0, 0}).start_solid) {
             continue;
         }
+        // The HUD's use cursor: what use would reach, and that it can be used.
+        const EntityId target = world.use_target(world.player()->id(), eye, d);
+        if (target == door) {
+            CHECK(world.entity(target)->can_use());
+        }
         if (world.use(world.player()->id(), eye, d) == door) {
             used = true;
             break;

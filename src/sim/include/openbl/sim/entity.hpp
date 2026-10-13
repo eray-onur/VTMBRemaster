@@ -67,6 +67,8 @@ public:
     virtual void think(World& world);
     // The player pressed use on it; false if this class cannot be used.
     virtual bool use(World& world, EntityId activator);
+    // Whether use would do something now (the HUD shows the use cursor).
+    virtual bool can_use() const { return false; }
     // Usable from a distance without solid geometry (props): within this
     // radius of its origin. 0: only brush entities hit by the use ray.
     virtual float use_radius() const { return 0.0f; }

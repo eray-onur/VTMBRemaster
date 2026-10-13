@@ -21,7 +21,8 @@ src/script/    The Python script host (runs the game's scripts)
 src/game/      A game being played: the session, its maps and level changes
 src/platform/  Window and input (SDL3)
 src/rhi/       Rendering hardware interface and its Vulkan backend
-src/render/    Renderer building blocks (texture uploads, ...)
+src/render/    Renderer building blocks (texture uploads, ..., the UI's drawing)
+src/ui/        The in-game UI: the HUD
 shaders/       HLSL shaders, compiled at build time
 tools/         Command-line tools (openbl-cli) and the viewer (openbl-viewer)
 tests/         doctest unit tests and integration tests

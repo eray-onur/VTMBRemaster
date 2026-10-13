@@ -17,6 +17,7 @@ class DoorKnob final : public Entity {
 public:
     using Entity::Entity;
     float use_radius() const override { return kPropUseRadius; }
+    bool can_use() const override { return parent() != kNoEntity; }
     bool use(World& world, EntityId activator) override {
         fire_output(world, "OnUseBegin", activator);
         Entity* door = world.entity(parent());
@@ -34,6 +35,7 @@ public:
     FuncButton(EntityId id, formats::BspEntityPairs kv) : Entity(id, std::move(kv)) {
         locked_ = (spawnflags() & 2048) != 0;
     }
+    bool can_use() const override { return true; }
     bool use(World& world, EntityId activator) override {
         if (locked_) {
             fire_output(world, "OnUseLocked", activator);
@@ -81,6 +83,7 @@ public:
         locked_ = (spawnflags() & 2048) != 0;
     }
     float use_radius() const override { return kPropUseRadius; }
+    bool can_use() const override { return true; }
     bool use(World& world, EntityId activator) override {
         if (classname() == "prop_switch") {
             fire_output(world, "OnUse", activator);

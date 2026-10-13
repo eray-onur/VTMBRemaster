@@ -166,6 +166,9 @@ public:
     // nearest usable thing within reach, a brush entity the ray hits or a
     // small prop it passes close to. Returns what was used, or kNoEntity.
     EntityId use(EntityId activator, const formats::Vec3& eye, const formats::Vec3& direction);
+    // What use would reach from `eye` along `direction`, used or not: the
+    // nearest brush entity, door volume or small prop; kNoEntity if nothing.
+    EntityId use_target(EntityId activator, const formats::Vec3& eye, const formats::Vec3& direction) const;
 
     // Area portals by portalnumber: open or closed (func_areaportal, and the
     // doors they name as their target).

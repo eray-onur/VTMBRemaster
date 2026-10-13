@@ -1,0 +1,345 @@
+#include "openbl/render/ui_renderer.hpp"
+
+#include "openbl/formats/error.hpp"
+#include "openbl/formats/keyvalues.hpp"
+#include "openbl/formats/tth.hpp"
+#include "openbl/formats/vmt.hpp"
+#include "openbl/formats/vtf.hpp"
+#include "openbl/render/texture_upload.hpp"
+
+#include "openbl_ui_ps.h"
+#include "openbl_ui_vs.h"
+
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <cstdio>
+#include <span>
+
+namespace openbl::render {
+
+namespace {
+
+// Largest number of quads in one draw (shader data holds 48 bytes each).
+constexpr std::size_t kMaxQuads = 4096;
+
+std::string lower(std::string_view s) {
+    std::string out(s);
+    for (char& c : out) {
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    return out;
+}
+
+std::string text_of(const std::optional<std::vector<std::byte>>& data) {
+    return data ? std::string(reinterpret_cast<const char*>(data->data()), data->size()) : std::string();
+}
+
+} // namespace
+
+float UiFont::line_height() const {
+    return static_cast<float>(fnt_.header[4]);
+}
+
+float UiFont::ascent() const {
+    return static_cast<float>(fnt_.header[1]);
+}
+
+UiRenderer::UiRenderer(rhi::Device& device, const vfs::GameFileSystem& files) : device_(device), files_(files) {
+    rhi::PipelineDesc pd;
+    pd.vertex.spirv = openbl_ui_vs;
+    pd.pixel.spirv = openbl_ui_ps;
+    pd.vertex_stride = 3 * sizeof(float);
+    pd.attributes = {{0, rhi::Format::RGB32_Float, 0}};
+    pd.texture_count = 1;
+    pd.push_constant_size = 4 * sizeof(float);
+    pd.shader_data = true;
+    pd.cull = rhi::CullMode::None;
+    pd.depth_test = false;
+    pd.depth_write = false;
+    pd.blend = rhi::BlendMode::Alpha;
+    alpha_pipeline_ = device.create_pipeline(pd);
+    pd.blend = rhi::BlendMode::Additive;
+    additive_pipeline_ = device.create_pipeline(pd);
+    rhi::SamplerDesc sd;
+    sd.address = rhi::AddressMode::Clamp;
+    sd.max_anisotropy = 1.0f;
+    sampler_ = device.create_sampler(sd);
+
+    std::vector<float> corners;
+    std::vector<std::uint32_t> indices;
+    corners.reserve(kMaxQuads * 12);
+    indices.reserve(kMaxQuads * 6);
+    for (std::uint32_t q = 0; q < kMaxQuads; ++q) {
+        const auto f = static_cast<float>(q);
+        corners.insert(corners.end(), {0, 0, f, 1, 0, f, 1, 1, f, 0, 1, f});
+        const std::uint32_t b = q * 4;
+        indices.insert(indices.end(), {b, b + 1, b + 2, b, b + 2, b + 3});
+    }
+    corners_ = device.create_buffer({corners.size() * sizeof(float), rhi::BufferUsage::Vertex},
+                                    std::as_bytes(std::span(corners)));
+    indices_ = device.create_buffer({indices.size() * sizeof(std::uint32_t), rhi::BufferUsage::Index},
+                                    std::as_bytes(std::span(indices)));
+    const std::uint8_t white[] = {255, 255, 255, 255};
+    const std::span<const std::byte> mip = std::as_bytes(std::span(white));
+    white_ = device.create_texture({1, 1, 1, rhi::Format::RGBA8_UNorm, false}, std::span(&mip, 1));
+    load_scheme();
+}
+
+UiRenderer::~UiRenderer() = default;
+
+void UiRenderer::load_scheme() {
+    const auto doc = formats::parse_keyvalues(text_of(files_.read("resource/trackerscheme.res")));
+    for (const auto& root : doc.roots) {
+        if (const auto* fonts = root.find("Fonts")) {
+            for (const auto& f : fonts->children) {
+                const auto* first = f.find("1");
+                if (!first) {
+                    continue;
+                }
+                SchemeFont font;
+                if (const auto* n = first->find("name")) {
+                    font.face = n->value;
+                }
+                if (const auto* t = first->find("tall")) {
+                    font.tall = std::atoi(t->value.c_str());
+                }
+                if (const auto* w = first->find("weight")) {
+                    font.weight = std::atoi(w->value.c_str());
+                }
+                scheme_fonts_[lower(f.key)] = font;
+            }
+        }
+        if (const auto* colors = root.find("Colors")) {
+            for (const auto& c : colors->children) {
+                int r = 255, g = 255, b = 255, a = 0;
+                if (!c.is_block && std::sscanf(c.value.c_str(), "%d %d %d %d", &r, &g, &b, &a) >= 3) {
+                    // The scheme's alpha counts transparency (0 = opaque).
+                    scheme_colors_[lower(c.key)] = UiColor::rgba8(r, g, b, 255 - a);
+                }
+            }
+        }
+    }
+}
+
+const rhi::Texture* UiRenderer::load_texture(const std::string& path) {
+    auto [it, inserted] = textures_.try_emplace(path);
+    if (!inserted) {
+        return it->second.get();
+    }
+    try {
+        if (auto tth = files_.read(path + ".tth")) {
+            const auto ttz = files_.read(path + ".ttz");
+            auto assembled =
+                formats::assemble_vtf(*tth, ttz ? std::optional(std::span<const std::byte>(*ttz)) : std::nullopt);
+            it->second = upload_vtf(device_, formats::VtfTexture::parse(std::move(assembled.data)));
+        } else if (auto vtf = files_.read(path + ".vtf")) {
+            it->second = upload_vtf(device_, formats::VtfTexture::parse(std::move(*vtf)));
+        }
+    } catch (const formats::FormatError& e) {
+        std::fprintf(stderr, "ui texture %s: %s\n", path.c_str(), e.what());
+    }
+    if (it->second) {
+        ++stats_.textures;
+    } else {
+        ++stats_.missing;
+    }
+    return it->second.get();
+}
+
+const rhi::BindGroup& UiRenderer::bind_group(const rhi::Texture* texture, bool additive) {
+    auto& g = bind_groups_[{texture, additive}];
+    if (!g) {
+        const rhi::Texture* textures[] = {texture};
+        g = device_.create_bind_group(additive ? *additive_pipeline_ : *alpha_pipeline_, *sampler_, textures);
+    }
+    return *g;
+}
+
+void UiRenderer::begin(std::uint32_t width, std::uint32_t height) {
+    width_ = static_cast<float>(width);
+    height_ = static_cast<float>(height);
+    quads_.clear();
+}
+
+void UiRenderer::push(const rhi::Texture* texture, bool additive, const UiRect& rect, const UiRect& uv,
+                      UiColor color) {
+    quads_.push_back({texture,
+                      additive,
+                      {rect.x, rect.y, rect.x + rect.w, rect.y + rect.h, uv.x, uv.y, uv.x + uv.w, uv.y + uv.h, color.r,
+                       color.g, color.b, color.a}});
+}
+
+const UiRenderer::MaterialInfo& UiRenderer::material(std::string_view name) {
+    auto it = materials_.find(name);
+    if (it == materials_.end()) {
+        MaterialInfo info;
+        try {
+            const std::string vmt = text_of(files_.read("materials/" + lower(name) + ".vmt"));
+            if (!vmt.empty()) {
+                const auto m = formats::parse_vmt(vmt);
+                if (const auto path = m.texture_path("$basetexture")) {
+                    info.texture = load_texture(*path);
+                }
+                info.additive = m.param("$additive").value_or("0") == "1";
+            }
+        } catch (const formats::FormatError&) {
+        }
+        if (!info.texture) {
+            // A texture named directly ("hud/crosshairs/...") rather than a material.
+            info.texture = load_texture("materials/" + lower(name));
+        }
+        it = materials_.emplace(std::string(name), info).first;
+    }
+    return it->second;
+}
+
+void UiRenderer::image(std::string_view name, const UiRect& rect, UiColor tint, const UiRect& uv) {
+    if (const MaterialInfo& m = material(name); m.texture) {
+        push(m.texture, m.additive, rect, uv, tint);
+    }
+}
+
+std::optional<std::pair<float, float>> UiRenderer::image_size(std::string_view name) {
+    const MaterialInfo& m = material(name);
+    if (!m.texture) {
+        return std::nullopt;
+    }
+    return std::pair{static_cast<float>(m.texture->desc().width), static_cast<float>(m.texture->desc().height)};
+}
+
+void UiRenderer::fill(const UiRect& rect, UiColor color) {
+    push(white_.get(), false, rect, {0, 0, 1, 1}, color);
+}
+
+const UiFont* UiRenderer::font(std::string_view name) {
+    // The scheme's size for the widest of its screen widths the screen reaches.
+    int bucket = 640;
+    for (const int w : {800, 1024, 1280, 1600}) {
+        if (width_ >= static_cast<float>(w)) {
+            bucket = w;
+        }
+    }
+    const std::string key = lower(name) + "_" + std::to_string(bucket);
+    if (const auto it = fonts_.find(key); it != fonts_.end()) {
+        return it->second.get();
+    }
+    auto& slot = fonts_[key];
+    auto def = scheme_fonts_.find(key);
+    if (def == scheme_fonts_.end()) {
+        def = scheme_fonts_.find(lower(name));
+    }
+    if (def == scheme_fonts_.end()) {
+        return nullptr;
+    }
+    std::string face = lower(def->second.face);
+    std::replace(face.begin(), face.end(), ' ', '_');
+    // The file of that face, weight and size; or the nearest size there is.
+    for (int delta = 0; delta <= 4 && !slot; ++delta) {
+        for (const int tall : {def->second.tall - delta, def->second.tall + delta}) {
+            char file[128];
+            std::snprintf(file, sizeof(file), "%s_%02d_%03d_000", face.c_str(), tall, def->second.weight);
+            const auto data = files_.read(std::string("materials/fonts/") + file + ".fnt");
+            if (!data || slot) {
+                continue;
+            }
+            try {
+                auto f = std::make_unique<UiFont>();
+                f->file_ = file;
+                f->fnt_ = formats::parse_fnt(*data);
+                for (std::size_t p = 0; p < f->fnt_.pages.size(); ++p) {
+                    f->pages_.push_back(load_texture("materials/fonts/" + f->file_ + "-page" + std::to_string(p)));
+                }
+                slot = std::move(f);
+                ++stats_.fonts;
+            } catch (const formats::FormatError& e) {
+                std::fprintf(stderr, "font %s: %s\n", file, e.what());
+            }
+        }
+    }
+    return slot.get();
+}
+
+namespace {
+
+// Glyph advance: its pixel width and one pixel between letters; spaces are
+// a third of the line (the font files map them to a placeholder glyph).
+float advance(const UiFont& font, const formats::FntFile& fnt, unsigned char c) {
+    if (c == ' ') {
+        return std::round(font.line_height() / 3.0f);
+    }
+    const formats::FntGlyph* g = fnt.glyph_for(c);
+    return g ? static_cast<float>(g->width) + 1.0f : 0.0f;
+}
+
+} // namespace
+
+float UiRenderer::text(const UiFont& font, float x, float y, std::string_view text, UiColor color) {
+    float pen = std::round(x);
+    const float baseline = std::round(y);
+    for (const char ch : text) {
+        const auto c = static_cast<unsigned char>(ch);
+        const formats::FntGlyph* g = font.fnt_.glyph_for(c);
+        if (c != ' ' && g && g->page >= 0 && static_cast<std::size_t>(g->page) < font.pages_.size() &&
+            font.pages_[static_cast<std::size_t>(g->page)]) {
+            const auto& page = font.fnt_.pages[static_cast<std::size_t>(g->page)];
+            const float h = std::round((g->uv[3] - g->uv[1]) * static_cast<float>(page.height));
+            push(font.pages_[static_cast<std::size_t>(g->page)], false,
+                 {pen + g->x_offset, baseline + g->y_offset, static_cast<float>(g->width), h},
+                 {g->uv[0], g->uv[1], g->uv[2] - g->uv[0], g->uv[3] - g->uv[1]}, color);
+        }
+        pen += advance(font, font.fnt_, c);
+    }
+    return pen - std::round(x);
+}
+
+float UiRenderer::text_width(const UiFont& font, std::string_view text) const {
+    float w = 0;
+    for (const char ch : text) {
+        w += advance(font, font.fnt_, static_cast<unsigned char>(ch));
+    }
+    return w;
+}
+
+std::optional<UiColor> UiRenderer::scheme_color(std::string_view name) const {
+    const auto it = scheme_colors_.find(lower(name));
+    return it == scheme_colors_.end() ? std::nullopt : std::optional<UiColor>(it->second);
+}
+
+void UiRenderer::draw(rhi::CommandList& cmd) {
+    stats_.quads = quads_.size();
+    stats_.draws = 0;
+    if (quads_.empty()) {
+        return;
+    }
+    const float screen[4] = {2.0f / width_, 2.0f / height_, 0, 0};
+    std::vector<float> data;
+    const rhi::Pipeline* bound = nullptr;
+    // Runs of quads with the same texture and blending, in order.
+    for (std::size_t start = 0; start < quads_.size();) {
+        std::size_t end = start + 1;
+        while (end < quads_.size() && end - start < kMaxQuads && quads_[end].texture == quads_[start].texture &&
+               quads_[end].additive == quads_[start].additive) {
+            ++end;
+        }
+        const rhi::Pipeline& pipeline = quads_[start].additive ? *additive_pipeline_ : *alpha_pipeline_;
+        if (bound != &pipeline) {
+            cmd.set_pipeline(pipeline);
+            cmd.set_vertex_buffer(*corners_);
+            cmd.set_index_buffer(*indices_);
+            cmd.push_constants(screen, sizeof(screen));
+            bound = &pipeline;
+        }
+        cmd.set_bind_group(bind_group(quads_[start].texture, quads_[start].additive));
+        data.clear();
+        for (std::size_t q = start; q < end; ++q) {
+            data.insert(data.end(), std::begin(quads_[q].data), std::end(quads_[q].data));
+        }
+        cmd.set_shader_data(data.data(), data.size() * sizeof(float));
+        cmd.draw_indexed(static_cast<std::uint32_t>((end - start) * 6), 0);
+        ++stats_.draws;
+        start = end;
+    }
+}
+
+} // namespace openbl::render

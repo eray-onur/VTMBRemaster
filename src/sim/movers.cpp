@@ -105,6 +105,7 @@ public:
 
     // Doors with "use opens" (spawnflag 256): toggled by the player, unless
     // locked (the original then plays the locked sound).
+    bool can_use() const override { return (spawnflags() & kUseOpens) != 0; }
     bool use(World& world, EntityId activator) override {
         if (!(spawnflags() & kUseOpens)) {
             return false;
