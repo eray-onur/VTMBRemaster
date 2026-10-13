@@ -2,7 +2,8 @@ add_library(openbl_anim
     animation.cpp
     cloth.cpp
     rope.cpp
-    flex.cpp)
+    flex.cpp
+    lipsync.cpp)
 add_library(openbl::anim ALIAS openbl_anim)
 
 target_include_directories(openbl_anim PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)

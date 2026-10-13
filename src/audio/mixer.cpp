@@ -2,6 +2,7 @@
 
 #include <SDL3/SDL.h>
 
+#include <algorithm>
 #include <cstdio>
 
 namespace openbl::audio {
@@ -18,8 +19,8 @@ Mixer::Mixer() {
 }
 
 Mixer::~Mixer() {
-    for (auto& [sound, stream] : streams_) {
-        SDL_DestroyAudioStream(stream);
+    for (auto& [sound, s] : streams_) {
+        SDL_DestroyAudioStream(s.stream);
     }
     if (device_) {
         SDL_CloseAudioDevice(device_);
@@ -48,7 +49,8 @@ Mixer::Sound Mixer::play(const formats::AudioClip& clip, float volume) {
     }
     SDL_FlushAudioStream(stream);
     const Sound sound = next_++;
-    streams_[sound] = stream;
+    streams_[sound] = {stream, static_cast<int>(clip.samples.size() * sizeof(std::int16_t)),
+                       static_cast<float>(clip.sample_rate * clip.channels * sizeof(std::int16_t))};
     return sound;
 }
 
@@ -57,12 +59,21 @@ bool Mixer::playing(Sound sound) const {
     if (it == streams_.end()) {
         return false;
     }
-    return SDL_GetAudioStreamQueued(it->second) > 0 || SDL_GetAudioStreamAvailable(it->second) > 0;
+    return SDL_GetAudioStreamQueued(it->second.stream) > 0 || SDL_GetAudioStreamAvailable(it->second.stream) > 0;
+}
+
+float Mixer::position(Sound sound) const {
+    const auto it = streams_.find(sound);
+    if (it == streams_.end() || it->second.bytes_per_second <= 0) {
+        return 0.0f;
+    }
+    const int queued = SDL_GetAudioStreamQueued(it->second.stream);
+    return static_cast<float>(it->second.bytes - std::max(queued, 0)) / it->second.bytes_per_second;
 }
 
 void Mixer::stop(Sound sound) {
     if (const auto it = streams_.find(sound); it != streams_.end()) {
-        SDL_DestroyAudioStream(it->second);
+        SDL_DestroyAudioStream(it->second.stream);
         streams_.erase(it);
     }
 }
@@ -70,7 +81,7 @@ void Mixer::stop(Sound sound) {
 void Mixer::update() {
     for (auto it = streams_.begin(); it != streams_.end();) {
         if (!playing(it->first)) {
-            SDL_DestroyAudioStream(it->second);
+            SDL_DestroyAudioStream(it->second.stream);
             it = streams_.erase(it);
         } else {
             ++it;

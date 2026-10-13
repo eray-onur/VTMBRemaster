@@ -51,4 +51,6 @@ All five sections appear in every shipped file, in this order.
 - **`CLOSECAPTION`**: a language name (always `english`), then a block of `PHRASE <encoding> <byte count> <text> <start> <end>` lines. The encoding is always `unicode`, and the text is exactly `byte count` bytes of UTF-16LE. Those bytes can include `0x0a`, so the phrase must be read by byte count and not by line. Each shipped file has one phrase; 65 of them use characters outside Latin-1, such as curly quotes.
 - **`OPTIONS`**: `key value` pairs. `voice_duck 0|1` and `speaker_name <name, may contain spaces>` are the ones seen so far.
 
+Playback: [ANIMATION.md](../ANIMATION.md#lip-sync) (which phoneme set a code is looked up in, and how phonemes are blended over time).
+
 Steam release totals: 111,469 words and 357,640 phonemes. 58 words end before they start, which looks like authoring noise.

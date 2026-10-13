@@ -33,7 +33,19 @@ Code: `openbl/anim/flex.hpp`. A face is driven by **flex controllers** (44 on a 
 
 On the GPU, every vertex any flex can move has a slot (a vertex attribute); a character's summed position and normal offsets go into its per-draw shader data, two float4 per slot, and the vertex shader adds them to the bind-pose position and normal before skinning (the lighting renormalises the normal), so creases of a smile shade as they move.
 
-Nothing drives the controllers until expressions, dialogue and lip-sync exist (Phase 2). `openbl-viewer --flex NAME=VALUE` sets a controller on every NPC, e.g. `--flex smile=1 --flex jaw_drop=0.6` or `--flex blink=1`.
+After the rules, each eyelid flex is set to its lid's height from its lowerer, neutral and raiser flexes ([formats/models.md](formats/models.md), "Eyeball").
+
+Lip-sync drives the controllers while an NPC speaks (below). `openbl-viewer --flex NAME=VALUE` sets a controller on every NPC, e.g. `--flex smile=1 --flex jaw_drop=0.6` or `--flex blink=1`.
+
+## Lip-sync
+
+Code: `openbl/anim/lipsync.hpp`. Read from the original's `client.dll` (the per-frame flex setup, the phoneme loop and its viseme function):
+
+- **Phoneme sets.** A character speaks with two: the default, `expressions/phonemes_male.vfe` for a man (the NPC's `base_gender` set) or `expressions/phonemes.vfe`, and its own, `expressions/<model name>_phonemes.vfe` (`doris.mdl`: `doris_phonemes.vfe`; the client builds `expressions/%s_%s.vfe` from the model's name and `phonemes`). A phoneme's code finds its setting in the default set; if the character's own set has a setting of the same name, that one is used.
+- **Timing.** At `t` seconds into the voice (less `phoneme_delay`, 0), each phoneme of the `.lip` file counts for the share of the window [t, t + w] it covers, w being its own length held between the model's phoneme filter limits (header 0xe8: 0.065 to 0.1 s on most heads; the cvars `phonemefilter_min` and `phonemefilter_max` replace them when both are set, default 0). Its setting's values, times that share, are added to the controllers of its keys. Phonemes ahead of the window, or behind it, count nothing.
+- OpenBL takes `t` from how much of the voice has gone to the sound device.
+
+Checked against the original: the killer's and Doris's mouths in footage of the diner open and close over the same range; the keys of every phoneme of their lines are controllers of their heads.
 
 ## Cloth
 
@@ -57,5 +69,5 @@ Unknown and unused: the piece parameter (0.3 to 8; 0.3 on furniture cloth), the 
 
 - **Layers** (`MdlSequence::layers`; `openbl-cli mdl sequences` lists them): every layered sequence is a weapon sequence, and every layer a weapon overlay: `*_aim_layer` on the aiming sequences of the firearms, crossbow and throwing stars, `*_idle_layer`, `*_bobble_layer` on weapon runs, `*_relaxed_move_layer` on weapon walks. They play only once characters carry weapons (Phase 2), and how they combine with the base sequence (added or replacing) has to be seen in combat in the original.
 - **Root motion** (`MdlAnimation::movements`), which needs entities that move.
-- **Flex drivers**: expressions (`.vfe`, `expressions/*.txt`), lip-sync (`.lip`), choreography (`.vcd`).
+- **Flex drivers**: expressions (`.vfe`, `expressions/*.txt`) and choreography (`.vcd`: expressions, gestures, head turns); blinking (the client drives the `blink` controller); eyes and lids following a look target.
 - **Confirmation against the original**: fade timing, cycle convention ((N − 1) / fps), and the third fade time.

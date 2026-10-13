@@ -26,6 +26,11 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdio>
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
 #include <charconv>
 #include <optional>
 #include <span>
@@ -1504,6 +1509,9 @@ int cmd_fs(const std::vector<std::string_view>& args) {
             std::cerr << "not found: " << args[2] << "\n";
             return 1;
         }
+#ifdef _WIN32
+        _setmode(_fileno(stdout), _O_BINARY); // Text mode would turn each 0a into 0d 0a.
+#endif
         std::fwrite(data->data(), 1, data->size(), stdout);
         return 0;
     }

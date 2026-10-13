@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <array>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -133,6 +134,10 @@ public:
     // Whether a map entity's character has its pose: after its first update()
     // (at once for one without animation). nullopt: no such character.
     std::optional<bool> posed(std::int32_t entity) const;
+    // Facial flex controller values for a map entity's character from now on
+    // (lip-sync), by controller name, over CharacterOptions::flex_controllers;
+    // empty: back to those alone.
+    void set_face(std::int32_t entity, const std::map<std::string, float>& controllers);
 
 private:
     struct Mesh {
@@ -201,6 +206,7 @@ private:
         std::optional<anim::AnimationPlayer> player; // Empty: bind pose.
         bool posed = false; // The skinning holds its pose (no animation, or updated once).
         std::vector<float> flex_deltas; // Per flex slot: position and normal offsets (2 float4); empty when no flex is active.
+        bool has_face = false;          // set_face() gave it controllers.
         std::vector<formats::MdlMatrix> skinning;    // Updated by update().
         std::vector<anim::ClothSimulation> cloth;    // One per Model::cloth piece.
         std::vector<float> cloth_data; // Positions, then normals: float4 per particle; updated by update().
@@ -214,6 +220,8 @@ private:
     };
 
     const Model* load_model(const std::string& path);
+    // Morphs the instance's flexes by the options' controllers plus `face`.
+    void apply_flex(Instance& inst, const std::map<std::string, float>& face) const;
     void update_cloth(Instance& inst, float dt);
     void draw_pass(rhi::CommandList& cmd, const std::array<float, 16>& vp, const CharacterDrawSettings& settings,
                    bool translucent);
@@ -228,6 +236,7 @@ private:
     const AssetSource& assets_;
     ModelLibrary library_;
     CharacterStats stats_;
+    std::vector<std::pair<std::string, float>> flex_controllers_; // CharacterOptions::flex_controllers.
     std::unique_ptr<rhi::Sampler> sampler_;
     std::array<std::array<std::unique_ptr<rhi::Pipeline>, 2>, 3> pipelines_; // [blend][cull]
     std::unique_ptr<rhi::Pipeline> shadow_pipeline_;

@@ -21,9 +21,15 @@ std::vector<float> default_flex_controllers(const formats::MdlFile& file);
 bool set_flex_controller(const formats::MdlFile& file, std::vector<float>& controllers, std::string_view name, float value);
 
 // Weight of every flex (MdlFile::flex_names order). Rules run in file order,
-// so a rule can read flexes computed before it; flexes without a rule weigh 0.
+// so a rule can read flexes computed before it; flexes without a rule weigh 0,
+// except the eyelids (apply_eyelids).
 // Division by zero gives 0.
 std::vector<float> evaluate_flex_rules(const formats::MdlFile& file, std::span<const float> controllers);
+
+// Sets each eyelid flex (MdlEyeball::upper_lid_flex, lower_lid_flex) to its
+// lid's height from the weights of its lowerer, neutral and raiser flexes;
+// evaluate_flex_rules ends with it.
+void apply_eyelids(const formats::MdlFile& file, std::span<float> weights);
 
 // How much of a mesh flex applies at a flex weight: ramps up from targets[0]
 // to targets[1], holds until targets[2], ramps down to targets[3].

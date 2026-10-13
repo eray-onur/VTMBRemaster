@@ -288,8 +288,22 @@ struct MdlClothCapsule {
     std::array<float, 3> start{}, end{};
 };
 
+// An eye: where it sits, and how its lids move. Each lid is a flex (the
+// "upper_right" morph) whose weight is the lid's height, set from the
+// weights of three posed flexes (lowerer, neutral, raiser) and the height
+// each stands for.
+struct MdlEyeball {
+    std::int32_t bone = 0;
+    std::array<float, 3> origin{}; // In the bone's space.
+    float radius = 0;
+    std::array<std::int32_t, 3> upper_flexes{}, lower_flexes{}; // Lowerer, neutral, raiser: MdlFile::flex_names.
+    std::array<float, 3> upper_targets{}, lower_targets{};      // Their lid heights.
+    std::int32_t upper_lid_flex = -1, lower_lid_flex = -1;
+};
+
 struct MdlModel {
     std::string name;
+    std::vector<MdlEyeball> eyeballs;
     MdlVertexFormat vertex_format = MdlVertexFormat::Float;
     std::vector<MdlVertex> vertices;
     bool has_tangents = false; // The model stores a tangent per vertex (offset 0x98 non-zero).
@@ -312,6 +326,10 @@ struct MdlFile {
     std::array<float, 3> hull_min{};
     std::array<float, 3> hull_max{};
     std::uint32_t flags = 0;
+    // Lip-sync: each phoneme is blended over its own length, held between
+    // these (seconds; 0.065 and 0.1 on most characters).
+    float phoneme_filter_min = 0.0f;
+    float phoneme_filter_max = 0.0f;
     std::vector<MdlBone> bones;
     std::vector<std::string> textures;     // Material names without directory.
     std::vector<std::string> texture_dirs; // Directories searched under materials/.

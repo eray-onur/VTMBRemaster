@@ -1,10 +1,16 @@
+#include "openbl/anim/flex.hpp"
+#include "openbl/anim/lipsync.hpp"
 #include "openbl/formats/lip.hpp"
+#include "openbl/formats/expressions.hpp"
+#include "openbl/formats/keyvalues.hpp"
+#include "openbl/formats/mdl.hpp"
 #include "openbl/formats/text_encoding.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
 #include "test_support.hpp"
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <map>
 
 using namespace openbl;
@@ -99,4 +105,107 @@ TEST_CASE("LIP integration: every lip-sync file in the real install parses") {
     CHECK(files == 5441);
     CHECK(captions == files);
     CHECK(diagnostics == 0);
+}
+
+TEST_CASE("Lip-sync: phonemes blended over their filtered length, own sets by name") {
+    LipFile lip;
+    LipWord word;
+    word.phonemes.push_back({U'a', "aa", 0.0f, 0.2f, 1.0f, 0});
+    word.phonemes.push_back({U'm', "m", 0.2f, 0.25f, 1.0f, 0});
+    lip.words.push_back(word);
+    ExpressionSet defaults;
+    defaults.keys = {"Jaw_Drop", "lip_closer"};
+    defaults.expressions.push_back({"aa", U'a', {0.8f, 0.0f}, {1.0f, 1.0f}, {}});
+    defaults.expressions.push_back({"m", U'm', {0.0f, 1.0f}, {1.0f, 1.0f}, {}});
+    ExpressionSet own;
+    own.keys = {"jaw_drop"};
+    own.expressions.push_back({"AA", U'?', {0.5f}, {1.0f}, {}});
+
+    // Window: "aa" lasts 0.2, held to 0.1; "m" lasts 0.05, raised to 0.065.
+    // At 0.05 "aa" covers its whole window [0.05, 0.15]; "m" starts after it.
+    auto f = anim::lip_sync(lip, {&defaults, nullptr}, 0.05f, 0.065f, 0.1f);
+    CHECK(f["jaw_drop"] == doctest::Approx(0.8f));
+    CHECK(f.count("lip_closer") == 0);
+    // At 0.15: "aa" covers [0.15, 0.2] of [0.15, 0.25], half; "m" covers
+    // (0.2 - 0.15) / 0.065 of its window up to its end... clipped at 1.
+    f = anim::lip_sync(lip, {&defaults, nullptr}, 0.15f, 0.065f, 0.1f);
+    CHECK(f["jaw_drop"] == doctest::Approx(0.4f));
+    CHECK(f["lip_closer"] == doctest::Approx(1.0f - (0.2f - 0.15f) / 0.065f));
+    // The model's own set replaces "aa" by name, whatever its code.
+    f = anim::lip_sync(lip, {&defaults, &own}, 0.05f, 0.065f, 0.1f);
+    CHECK(f["jaw_drop"] == doctest::Approx(0.5f));
+    // After the last phoneme: nothing.
+    CHECK(anim::lip_sync(lip, {&defaults, &own}, 0.3f, 0.065f, 0.1f).empty());
+}
+
+TEST_CASE("Lip-sync integration: the diner's speakers move their own mouths") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const auto read = [&](const std::string& path) {
+        const auto data = fs.read(path);
+        REQUIRE(data);
+        return *data;
+    };
+    struct Speaker {
+        std::string model, own, defaults, line;
+        float min, max;
+    };
+    for (const Speaker& s : {
+             Speaker{"models/character/npc/unique/santa_monica/serial_killer/serial_killer.mdl",
+                     "expressions/serial_killer_phonemes.vfe", "expressions/phonemes_male.vfe",
+                     "sound/character/dlg/santa monica/killer/line161_col_e.lip", 0.065f, 0.1f},
+             Speaker{"models/character/npc/unique/santa_monica/doris/doris.mdl", "expressions/doris_phonemes.vfe",
+                     "expressions/phonemes.vfe", "sound/character/dlg/santa monica/doris/line1_col_e.lip", 0.08f,
+                     0.1f},
+         }) {
+        CAPTURE(s.model);
+        const auto mdl = parse_mdl(read(s.model));
+        CHECK(mdl.phoneme_filter_min == doctest::Approx(s.min));
+        CHECK(mdl.phoneme_filter_max == doctest::Approx(s.max));
+        // At rest the eyelids sit at their neutral heights, where no lid
+        // morph applies: the face is the model's own.
+        REQUIRE_FALSE(mdl.body_parts.front().models.front().eyeballs.empty());
+        const auto rest = anim::evaluate_flex_rules(mdl, anim::default_flex_controllers(mdl));
+        for (const auto& part : mdl.body_parts) {
+            for (const auto& model : part.models) {
+                for (const auto& eye : model.eyeballs) {
+                    CHECK(rest[static_cast<std::size_t>(eye.upper_lid_flex)] == doctest::Approx(eye.upper_targets[1]));
+                    CHECK(rest[static_cast<std::size_t>(eye.lower_lid_flex)] == doctest::Approx(eye.lower_targets[1]));
+                }
+                for (const auto& mesh : model.meshes) {
+                    for (const auto& f : mesh.flexes) {
+                        CAPTURE(mdl.flex_names[static_cast<std::size_t>(f.flex)]);
+                        CHECK(anim::mesh_flex_scale(f.targets, rest[static_cast<std::size_t>(f.flex)]) ==
+                              doctest::Approx(0.0f));
+                    }
+                }
+            }
+        }
+        const auto defaults = parse_vfe(read(s.defaults));
+        const auto own = parse_vfe(read(s.own));
+        const auto lip_data = read(s.line);
+        const auto lip = parse_lip({reinterpret_cast<const char*>(lip_data.data()), lip_data.size()});
+        REQUIRE_FALSE(lip.words.empty());
+        // Through the line: every key is one of the model's controllers, and
+        // the jaw opens somewhere.
+        float jaw = 0.0f;
+        for (float t = 0.0f; t < lip.words.back().end; t += 0.02f) {
+            for (const auto& [key, value] : anim::lip_sync(lip, {&defaults, &own}, t, mdl.phoneme_filter_min,
+                                                           mdl.phoneme_filter_max)) {
+                bool found = false;
+                for (const auto& c : mdl.flex_controllers) {
+                    found = found || iequals(c.name, key);
+                }
+                CAPTURE(key);
+                CHECK(found);
+                if (key == "jaw_drop") {
+                    jaw = std::max(jaw, value);
+                }
+            }
+        }
+        CHECK(jaw > 0.2f);
+    }
 }

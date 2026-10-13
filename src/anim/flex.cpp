@@ -3,6 +3,7 @@
 #include "openbl/formats/keyvalues.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 namespace openbl::anim {
 
@@ -69,7 +70,39 @@ std::vector<float> evaluate_flex_rules(const formats::MdlFile& file, std::span<c
             weights[static_cast<std::size_t>(rule.flex)] = stack.back();
         }
     }
+    apply_eyelids(file, weights);
     return weights;
+}
+
+void apply_eyelids(const formats::MdlFile& file, std::span<float> weights) {
+    const auto at = [&](std::int32_t i) { return i >= 0 && static_cast<std::size_t>(i) < weights.size(); };
+    for (const auto& part : file.body_parts) {
+        for (const auto& model : part.models) {
+            for (const formats::MdlEyeball& eye : model.eyeballs) {
+                if (eye.radius <= 0.0f) {
+                    continue;
+                }
+                // Source's eyelids: the posed heights as angles on the eye,
+                // mixed by their flexes' weights, back to a height.
+                const auto lid = [&](std::int32_t lid_flex, const std::array<std::int32_t, 3>& flexes,
+                                     const std::array<float, 3>& targets) {
+                    if (!at(lid_flex)) {
+                        return;
+                    }
+                    float angle = 0.0f;
+                    for (std::size_t k = 0; k < 3; ++k) {
+                        if (at(flexes[k])) {
+                            angle += weights[static_cast<std::size_t>(flexes[k])] *
+                                     std::asin(std::clamp(targets[k] / eye.radius, -1.0f, 1.0f));
+                        }
+                    }
+                    weights[static_cast<std::size_t>(lid_flex)] = eye.radius * std::sin(angle);
+                };
+                lid(eye.upper_lid_flex, eye.upper_flexes, eye.upper_targets);
+                lid(eye.lower_lid_flex, eye.lower_flexes, eye.lower_targets);
+            }
+        }
+    }
 }
 
 float mesh_flex_scale(const std::array<float, 4>& t, float w) {

@@ -99,6 +99,52 @@ std::optional<std::array<float, 3>> CharacterRenderer::bone_position(std::int32_
     return std::nullopt;
 }
 
+void CharacterRenderer::apply_flex(Instance& inst, const std::map<std::string, float>& face) const {
+    inst.flex_deltas.clear();
+    const Model* model = inst.model;
+    if ((flex_controllers_.empty() && face.empty()) || !model || !model->mdl || model->flexes.empty()) {
+        return;
+    }
+    const auto& mdl = *model->mdl;
+    auto controllers = anim::default_flex_controllers(mdl);
+    for (const auto& [name, value] : flex_controllers_) {
+        anim::set_flex_controller(mdl, controllers, name, value);
+    }
+    for (const auto& [name, value] : face) {
+        anim::set_flex_controller(mdl, controllers, name, value);
+    }
+    const auto weights = anim::evaluate_flex_rules(mdl, controllers);
+    inst.flex_deltas.assign(std::size_t{model->flex_slots} * 8, 0.0f);
+    bool any = false;
+    for (const ModelFlex& f : model->flexes) {
+        const float w =
+            f.flex >= 0 && static_cast<std::size_t>(f.flex) < weights.size() ? weights[static_cast<std::size_t>(f.flex)] : 0.0f;
+        const float scale = anim::mesh_flex_scale(f.targets, w);
+        if (scale == 0.0f) {
+            continue;
+        }
+        any = true;
+        for (const ModelFlex::Delta& d : f.deltas) {
+            for (std::size_t k = 0; k < 3; ++k) {
+                inst.flex_deltas[std::size_t{d.slot} * 8 + k] += scale * d.position[k];
+                inst.flex_deltas[std::size_t{d.slot} * 8 + 4 + k] += scale * d.normal[k];
+            }
+        }
+    }
+    if (!any) {
+        inst.flex_deltas.clear();
+    }
+}
+
+void CharacterRenderer::set_face(std::int32_t entity, const std::map<std::string, float>& controllers) {
+    for (Instance& inst : instances_) {
+        if (inst.entity == entity && (inst.has_face || !controllers.empty())) {
+            apply_flex(inst, controllers);
+            inst.has_face = !controllers.empty();
+        }
+    }
+}
+
 std::optional<bool> CharacterRenderer::posed(std::int32_t entity) const {
     for (const Instance& inst : instances_) {
         if (inst.entity == entity) {
@@ -283,7 +329,8 @@ std::shared_ptr<const formats::MdlFile> ModelLibrary::load(const std::string& pa
 
 CharacterRenderer::CharacterRenderer(rhi::Device& device, MaterialSystem& materials, const AssetSource& assets,
                                      const formats::BspFile& bsp, const CharacterOptions& options)
-    : device_(device), materials_(materials), assets_(assets), library_(assets) {
+    : device_(device), materials_(materials), assets_(assets), library_(assets),
+      flex_controllers_(options.flex_controllers) {
     rhi::PipelineDesc pd;
     pd.vertex.spirv = openbl_skinned_vs;
     pd.pixel.spirv = openbl_skinned_ps;
@@ -394,35 +441,7 @@ CharacterRenderer::CharacterRenderer(rhi::Device& device, MaterialSystem& materi
                 return label.find("idle") != std::string::npos;
             });
         }
-        if (!options.flex_controllers.empty() && !model->flexes.empty()) {
-            const auto& mdl = *model->mdl;
-            auto controllers = anim::default_flex_controllers(mdl);
-            for (const auto& [name, value] : options.flex_controllers) {
-                anim::set_flex_controller(mdl, controllers, name, value);
-            }
-            const auto weights = anim::evaluate_flex_rules(mdl, controllers);
-            inst.flex_deltas.assign(std::size_t{model->flex_slots} * 8, 0.0f);
-            bool any = false;
-            for (const ModelFlex& f : model->flexes) {
-                const float w = f.flex >= 0 && static_cast<std::size_t>(f.flex) < weights.size()
-                                    ? weights[static_cast<std::size_t>(f.flex)]
-                                    : 0.0f;
-                const float scale = anim::mesh_flex_scale(f.targets, w);
-                if (scale == 0.0f) {
-                    continue;
-                }
-                any = true;
-                for (const ModelFlex::Delta& d : f.deltas) {
-                    for (std::size_t k = 0; k < 3; ++k) {
-                        inst.flex_deltas[std::size_t{d.slot} * 8 + k] += scale * d.position[k];
-                        inst.flex_deltas[std::size_t{d.slot} * 8 + 4 + k] += scale * d.normal[k];
-                    }
-                }
-            }
-            if (!any) {
-                inst.flex_deltas.clear();
-            }
-        }
+        apply_flex(inst, {});
         seed = seed * 1664525u + 1013904223u;
         if (found) {
             inst.player.emplace(model->mdl->bones);

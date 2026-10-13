@@ -26,6 +26,7 @@ All integers are little-endian. "rel" means an offset relative to the start of t
 | 0x8c | `i32` | file length |
 | 0xb4 | `f32[3]`, `f32[3]` | bounds min/max (see note below) |
 | 0xe4 | `i32` | flags |
+| 0xe8 | `f32, f32` | lip-sync phoneme filter: the shortest and longest window a phoneme is blended over, in seconds (0.065 and 0.1 on most characters; Doris 0.08 and 0.1) |
 | 0xf0 | `i32, i32` | bone count, bone offset (always 0x1a8) |
 | 0xf8 | `i32, i32` | bone controller count (0 in every file), offset |
 | 0x100 | `i32, i32` | hitbox set count, offset (12-byte sets) |
@@ -79,14 +80,34 @@ Hair, skirts, coats, fur and a few props (curtains, a lantern, `temple/panel_clo
 
 | Offset | Field |
 |---|---|
-| 0xc0 | flex vertex format (see "Mesh flex") |
-| 0xc4 | offset of 140-byte cloth settings records, which end where the cloth table starts (0 or 2 records; layout unknown: floats, then a count and a short bone list) |
+| 0xc0 | eyeball count (0 or 2). Every model with eyes packs its flex vertices and every one without stores them as floats, so the reader also takes the flex vertex format from it (see "Mesh flex") |
+| 0xc4 | offset of the eyeballs, 140 bytes each (below) |
 | 0xc8 | number of cloth pieces (1, or 2 on `tremere_female_armor_3`) |
 | 0xcc | offset of the cloth table |
 | 0xd0, 0xd4 | collision capsule count, offset |
-| 0xd8, 0xdc | count, offset of a further array (1–2 records, not decoded; probably eyes, as the records carry eyelid-style flex ramps) |
+| 0xd8, 0xdc | count, offset of a further array (1–2 records, not decoded) |
 
 All offsets are relative to the model.
+
+**Eyeball** (140 bytes; HL2's `mstudioeyeball_t` up to its lid flexes):
+
+| Offset | Field |
+|---|---|
+| 0x00 | name offset (0: unnamed) |
+| 0x04 | bone |
+| 0x08 | origin in the bone's space (3 floats) |
+| 0x14 | z offset |
+| 0x18 | radius (0.5 on the heads checked) |
+| 0x1c, 0x28 | up and forward (3 floats each) |
+| 0x34, 0x38, 0x3c, 0x40 | texture, iris material, iris scale, glint material |
+| 0x44 | upper lid: lowerer, neutral and raiser flexes (3 × `i32`, flex indices) |
+| 0x50 | lower lid: the same |
+| 0x5c | upper lid: the height each of those stands for (3 floats; the killer's −0.244, 0.167, 0.385) |
+| 0x68 | lower lid: the same (−0.264, −0.193, −0.09) |
+| 0x74, 0x78 | the upper and lower lid flexes (`upper_right`, `lower_right`) |
+| 0x7c | unused |
+
+A lid flex has no rule. Its weight is the lid's height: radius × sin(Σ wᵢ · asin(heightᵢ / radius)) over its three posed flexes, as Source's `R_StudioEyelidFACS` sets it (without the lids following the eyes' pitch). At rest the neutral flex weighs 1, the lid sits at its neutral height and neither of its mesh flexes (−11 −10 −0.244 0.167 lowering, 0.167 0.385 10 11 raising) applies. Left at 0, the lids would close 40%.
 
 **Cloth table:** model-relative `i32` pointers to cloth bodies, ending where the first body starts. A slot holds one piece at one LOD, and 0 marks an LOD without cloth. There are 1, 2, 6 or 7 slots, and slot *p* is piece *p* at LOD 0.
 

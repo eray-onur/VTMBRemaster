@@ -18,6 +18,7 @@ constexpr std::size_t kNameSize = 128;
 constexpr std::size_t kLengthOffset = 0x8c;
 constexpr std::size_t kHullOffset = 0xb4;
 constexpr std::size_t kFlagsOffset = 0xe4;
+constexpr std::size_t kPhonemeFilterOffset = 0xe8;
 constexpr std::size_t kBonesOffset = 0xf0;
 constexpr std::size_t kAnimationsOffset = 0x108;
 constexpr std::size_t kSequencesOffset = 0x110;
@@ -97,6 +98,8 @@ public:
         mdl.hull_min = vec3(kHullOffset);
         mdl.hull_max = vec3(kHullOffset + 12);
         mdl.flags = u32(kFlagsOffset);
+        mdl.phoneme_filter_min = f32(kPhonemeFilterOffset);
+        mdl.phoneme_filter_max = f32(kPhonemeFilterOffset + 4);
 
         parse_bones(mdl);
         parse_textures(mdl);
@@ -646,7 +649,29 @@ private:
         model.vertex_format = static_cast<MdlVertexFormat>(format);
         const auto origin = vec3(at + 0xa0);
         const auto scale = vec3(at + 0xac);
+        // 0xc0 counts the eyeballs (records of 0x8c bytes at 0xc4). Every
+        // model with eyes packs its flex vertices and every one without
+        // stores them as floats, so it also tells the flex format apart.
         const std::int32_t flex_format = i32(at + 0xc0);
+        if (flex_format > 0) {
+            const std::size_t base = rel(at, i32(at + 0xc4));
+            for (std::int32_t e = 0; e < flex_format; ++e) {
+                const std::size_t r = base + static_cast<std::size_t>(e) * 0x8c;
+                MdlEyeball eye;
+                eye.bone = i32(r + 0x04);
+                eye.origin = vec3(r + 0x08);
+                eye.radius = f32(r + 0x18);
+                for (std::size_t k = 0; k < 3; ++k) {
+                    eye.upper_flexes[k] = i32(r + 0x44 + 4 * k);
+                    eye.lower_flexes[k] = i32(r + 0x50 + 4 * k);
+                    eye.upper_targets[k] = f32(r + 0x5c + 4 * k);
+                    eye.lower_targets[k] = f32(r + 0x68 + 4 * k);
+                }
+                eye.upper_lid_flex = i32(r + 0x74);
+                eye.lower_lid_flex = i32(r + 0x78);
+                model.eyeballs.push_back(eye);
+            }
+        }
         if (flex_format != 0 && flex_format != 2) {
             in_.fail("unknown flex vertex format " + std::to_string(flex_format));
         }

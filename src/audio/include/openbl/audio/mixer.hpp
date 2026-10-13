@@ -27,13 +27,21 @@ public:
     Sound play(const formats::AudioClip& clip, float volume = 1.0f);
     // Whether it is still playing (false for 0, stopped or finished sounds).
     bool playing(Sound sound) const;
+    // How far it has played, in seconds (what has left the stream for the
+    // device); 0 for a sound that is not playing.
+    float position(Sound sound) const;
     void stop(Sound sound);
     // Frees finished sounds' streams (call once a frame).
     void update();
 
 private:
     std::uint32_t device_ = 0;
-    std::map<Sound, SDL_AudioStream*> streams_;
+    struct Stream {
+        SDL_AudioStream* stream = nullptr;
+        int bytes = 0;            // Put into it.
+        float bytes_per_second = 0;
+    };
+    std::map<Sound, Stream> streams_;
     Sound next_ = 1;
 };
 
