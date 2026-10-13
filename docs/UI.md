@@ -22,7 +22,7 @@ Its art is in `materials/hud/new_ui`. Positions are not in any data file (the cl
 
 | Art | Texture | Measured |
 |---|---|---|
-| `healthbarframe`, `bloodbarframe` | 128×1024 | art in rows 230–830; health tube inside x 19–35, blood tube x 90–106; bottom rings centred at (57, 770) and (64, 765) |
+| `healthbarframe`, `bloodbarframe` | 128×1024 | art in rows 230–830; health tube inside x 19–35, blood tube x 90–106; bottom rings' holes centred at (61.5, 768) and (63.5, 744), 87 pixels across: the blood ring sits higher, so the blood fill's end runs into it, under the emblem |
 | `healthbar/healthbar`, `bloodbar/bloodbar` | 64×512, animated (30 frames at 10 per second; 35 at 15) | opaque x 21–43; rows 46–464 and 62–450 |
 | `healthbariconbg`, `bloodbariconbg` | 128×128 | a circle 95 pixels across |
 

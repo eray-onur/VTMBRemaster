@@ -30,20 +30,21 @@ struct BarArt {
     float tube_middle;          // The tube's middle, across.
     float fill_x, fill_y;
     float strip_top, strip_bottom;
-    float ring_x, ring_y;       // The bottom ring the emblem sits in.
+    float ring_x, ring_y;       // The middle of the bottom ring's hole, where the emblem sits.
     int tint_r, tint_g, tint_b; // The fill's colour (the health art is grey).
 };
 constexpr BarArt kHealth{"hud/new_ui/healthbarframe", "hud/new_ui/healthbar/healthbar", "hud/new_ui/healthbariconbg",
-                         27, -7, 276, 46, 464, 57, 770, 135, 250, 255};
+                         27, -7, 276, 46, 464, 61.5f, 768, 135, 250, 255};
 constexpr BarArt kBlood{"hud/new_ui/bloodbarframe", "hud/new_ui/bloodbar/bloodbar", "hud/new_ui/bloodbariconbg",
-                        98, 64, 280, 62, 450, 64, 765, 255, 255, 255};
+                        98, 64, 280, 62, 450, 63.5f, 744, 255, 255, 255};
 // The health tint is measured from the footage: the original's bar is the
 // grey art times (135, 250, 255) at every height.
 // The empty part of a tube.
 constexpr const char* kFillBlack = "hud/new_ui/healthbarfillblack";
 constexpr float kFillWidth = 64, kFillHeight = 512;
 constexpr float kFrameWidth = 128, kFrameHeight = 1024, kFrameArtBottom = 830;
-// The emblem circle's diameter in its 128x128 texture, and the ring's inside.
+// The emblem circle's diameter in its 128x128 texture, and the ring's hole
+// (87 pixels across in both frames; the emblem fills it to the ring's middle).
 constexpr float kEmblemCircle = 95, kRingInside = 92;
 
 // Placement in the original at 720 lines: the frames drawn at 0.92 of their
@@ -59,11 +60,6 @@ void draw_bar(render::UiRenderer& ui, const BarArt& art, bool right, float fract
     const float x0 = right ? ui.width() - h * kTubeInset - art.tube_middle * k : h * kTubeInset - art.tube_middle * k;
     const float y0 = h - h * kBottomMargin - kFrameArtBottom * k;
 
-    // The emblem first, in the ring the frame then draws over.
-    const float emblem = 128.0f * k * kRingInside / kEmblemCircle;
-    const float rx = x0 + art.ring_x * k, ry = y0 + art.ring_y * k;
-    ui.image(art.emblem, {rx - emblem * 0.5f, ry - emblem * 0.5f, emblem, emblem});
-
     // The tube: black where it is empty, the fill below its level.
     const UiRect fill{x0 + art.fill_x * k, y0 + art.fill_y * k, kFillWidth * k, kFillHeight * k};
     ui.image(kFillBlack, fill);
@@ -74,6 +70,12 @@ void draw_bar(render::UiRenderer& ui, const BarArt& art, bool right, float fract
                  UiColor::rgba8(art.tint_r, art.tint_g, art.tint_b),
                  {0, top / kFillHeight, 1, 1 - top / kFillHeight});
     }
+    // The emblem over the fill's bottom (the blood ring sits higher in its
+    // frame than the tube's end), under the frame's ring.
+    const float emblem = 128.0f * k * kRingInside / kEmblemCircle;
+    const float rx = x0 + art.ring_x * k, ry = y0 + art.ring_y * k;
+    ui.image(art.emblem, {rx - emblem * 0.5f, ry - emblem * 0.5f, emblem, emblem});
+
     ui.image(art.frame, {x0, y0, kFrameWidth * k, kFrameHeight * k});
 }
 
