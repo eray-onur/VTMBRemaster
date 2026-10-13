@@ -52,6 +52,12 @@ public:
     // The entity named by "parentname", once the map has spawned.
     EntityId parent() const { return parent_; }
     formats::Vec3 origin() const;
+    // The way it faces, degrees about +Z: its map "angles" yaw, turned by
+    // its own motion.
+    float yaw() const;
+    // Turns it about its origin to face `yaw` (an NPC turning to whoever
+    // talks to it).
+    void face(World& world, float yaw);
 
     // After every entity of the map exists, in map order.
     virtual void spawn(World& world);

@@ -126,6 +126,13 @@ public:
                       const CharacterDrawSettings& settings);
 
     const CharacterStats& stats() const { return stats_; }
+    // Where a bone of a map entity's character is now, in the world (the pose
+    // of the last update); nullopt if there is no such character or bone, or
+    // it has not been posed yet.
+    std::optional<std::array<float, 3>> bone_position(std::int32_t entity, std::string_view bone) const;
+    // Whether a map entity's character has its pose: after its first update()
+    // (at once for one without animation). nullopt: no such character.
+    std::optional<bool> posed(std::int32_t entity) const;
 
 private:
     struct Mesh {
@@ -186,11 +193,13 @@ private:
         const Model* model = nullptr;
         std::size_t skin = 0;
         std::array<float, 16> transform{};
+        std::array<float, 16> map_transform{}; // Its pose in the map; transform adds the entity's motion.
         ModelLighting lighting;
         std::unique_ptr<StyledLighting> styled; // Set when styled lights reach it.
         std::int32_t entity = -1;               // Its map entity.
         bool hidden = false;
         std::optional<anim::AnimationPlayer> player; // Empty: bind pose.
+        bool posed = false; // The skinning holds its pose (no animation, or updated once).
         std::vector<float> flex_deltas; // Per flex slot: position and normal offsets (2 float4); empty when no flex is active.
         std::vector<formats::MdlMatrix> skinning;    // Updated by update().
         std::vector<anim::ClothSimulation> cloth;    // One per Model::cloth piece.

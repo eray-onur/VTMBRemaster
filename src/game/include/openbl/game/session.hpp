@@ -6,6 +6,7 @@
 // changes move the player, with their character, from one map to the next.
 
 #include "openbl/formats/bsp.hpp"
+#include "openbl/formats/camera_shot.hpp"
 #include "openbl/game/dialogue.hpp"
 #include "openbl/script/python_host.hpp"
 #include "openbl/sim/character.hpp"
@@ -67,6 +68,11 @@ public:
     bool start_dialogue(sim::EntityId npc);
     // The conversation going on, or null; it is dropped once it ends.
     Dialogue* dialogue();
+    // The camera shot an NPC's "default_camera" names: a shot
+    // ("DialogDefault") or a file ("vdata/CameraShots/Cabbie.txt", its first
+    // shot). DialogDefault for a name no file defines (a few maps name shots
+    // that were never written); null only if that is missing too.
+    const formats::CameraShot* camera_shot(std::string_view name);
     std::size_t maps_visited() const { return maps_.size(); }
     std::size_t level_changes() const { return level_changes_; }
 
@@ -88,6 +94,11 @@ private:
     std::unique_ptr<script::PythonHost> scripts_;
     Map* current_ = nullptr;
     std::unique_ptr<Dialogue> dialogue_;
+    // vdata/camerashots, read at the first camera_shot(): every shot, and
+    // each file's first.
+    std::vector<formats::CameraShot> shots_;
+    std::vector<std::pair<std::string, std::size_t>> shot_files_;
+    bool shots_loaded_ = false;
     std::size_t level_changes_ = 0;
 };
 

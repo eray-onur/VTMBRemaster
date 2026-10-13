@@ -11,6 +11,8 @@
 
 #include <doctest/doctest.h>
 
+#include <cmath>
+
 using namespace openbl;
 
 namespace {
@@ -48,7 +50,7 @@ TEST_CASE("Dialogue: starting conditions, reply blocks, traits, links, auto-end"
         row("6", "Kind.", "11", "Humanity 7", "", "Malkavian words.") +
         row("7", "", "") + // An empty row ends the replies:
         row("8", "Never offered.", "0") +
-        row("11", "Second line.", "#") +
+        row("11", "Second line.", "#", "pc.SetCamera('Chunk2')") +
         row("12", "Random on.", "RandomLine([21, 21])") +
         row("13", "Female only.", "0", "F_Seduction 0") +
         row("21", "Third line.", "#", "G.Said = G.Said + 1") +
@@ -89,8 +91,10 @@ TEST_CASE("Dialogue: starting conditions, reply blocks, traits, links, auto-end"
     CHECK(texts(d) == std::vector<std::string>{"Plain reply.", "Malkavian words."});
     CHECK(d.replies()[0].kind == game::ReplyKind::Normal);
 
+    CHECK_FALSE(world.take_camera_request());
     d.choose(0);
     CHECK(d.npc_line() == 11);
+    CHECK(world.take_camera_request() == "Chunk2");
     CHECK(d.last_pick() == "Plain reply.");
     CHECK(texts(d) == std::vector<std::string>{"Random on."}); // Not female.
     d.choose(0);
@@ -138,8 +142,18 @@ TEST_CASE("Dialogue: the Santa Monica diner as the original shows it to a Gangre
     d->end();
     CHECK_FALSE(session.dialogue());
 
-    // The killer: replies picked by the stats of a new character.
-    REQUIRE(session.start_dialogue(world.find_by_name("Killer").front()));
+    // The killer: replies picked by the stats of a new character. He turns
+    // from his map facing (66) to the player.
+    const sim::EntityId killer = world.find_by_name("Killer").front();
+    CHECK(world.entity(killer)->yaw() == doctest::Approx(66.0f));
+    REQUIRE(session.start_dialogue(killer));
+    {
+        const auto from = world.entity(killer)->origin();
+        const auto to = world.player()->feet();
+        CHECK(world.entity(killer)->yaw() ==
+              doctest::Approx(std::atan2(to[1] - from[1], to[0] - from[0]) * 57.29578f).epsilon(0.001));
+        CHECK(world.entity(killer)->origin() == from); // Turned where he stands.
+    }
     d = session.dialogue();
     CHECK(d->npc_text() == "Something I can help you with?");
     CHECK(texts(*d) == std::vector<std::string>{"Uh. . . Chilly out there tonight.", "So, how you doing?",

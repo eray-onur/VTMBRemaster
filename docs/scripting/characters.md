@@ -22,7 +22,8 @@ Characters are entities with more fields and methods ([README.md](README.md#enti
 
 **Fields** are the original's keyvalue names for the stats: the current value is the stat's name in lowercase (`pc.clan`, `pc.humanity`, `pc.stealth`, `pc.bloodpool`, `pc.masquerade`), the base value `base_` and that (`pc.base_animalism`), active disciplines `active_` and `base_active_`. Five differ from the stat's name: `computers` (Computer), `intimidate` (Intimidation), `vhealth` (Health), `vmax_health` (Max_Health) and `health_buffer` (HealthBuffer). Scripts can assign them.
 
-**Methods:** `HasItem(item)`, `GiveItem(item)` and `RemoveItem(item)` take an item's classname, which must exist in `vdata/items/` (else "invalid item name"); `SetQuest(quest, state)` and `GetQuestState(quest)` take a quest's title (else "invalid quest name"); `IsMale()`, `CurrentMoney()`, `GetMasqueradeLevel()`, `GiveAmmo(weapon, count)`, `AmmoCount(weapon)`.
+**Methods:** `HasItem(item)`, `GiveItem(item)` and `RemoveItem(item)` take an item's classname, which must exist in `vdata/items/` (else "invalid item name"); `SetQuest(quest, state)` and `GetQuestState(quest)` take a quest's title (else "invalid quest name"); `IsMale()`, `CurrentMoney()`, `GetMasqueradeLevel()`, `GiveAmmo(weapon, count)`, `AmmoCount(weapon)`; `SetCamera(shot)` moves the conversation's camera to a camera shot ([../formats/camera_shots.md](../formats/camera_shots.md)).
+
 
 **Inputs**, which maps can send too: `MoneyAdd`, `MoneyRemove`, `ChangeMasqueradeLevel`, `HumanityAdd`, `Bloodgain`, `Bloodloss` (blood stays within the blood pool's maximum, the others within their stat's range) and `AwardExperience` (an award's name in `experience_table.txt`).
 

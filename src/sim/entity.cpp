@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cctype>
 #include <charconv>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 
@@ -78,6 +79,32 @@ formats::Vec3 Entity::origin() const {
     const std::string text(value("origin"));
     std::sscanf(text.c_str(), "%f %f %f", &o[0], &o[1], &o[2]);
     return o;
+}
+
+float Entity::yaw() const {
+    formats::Vec3 angles{};
+    const std::string text(value("angles"));
+    std::sscanf(text.c_str(), "%f %f %f", &angles[0], &angles[1], &angles[2]);
+    if (!motion_) {
+        return angles[1];
+    }
+    const auto& r = motion_->rotation;
+    return angles[1] + std::atan2(r[3], r[0]) * 57.29577951308232f;
+}
+
+void Entity::face(World& world, float yaw) {
+    formats::Vec3 angles{};
+    const std::string text(value("angles"));
+    std::sscanf(text.c_str(), "%f %f %f", &angles[0], &angles[1], &angles[2]);
+    // A turn about the map origin, from the map's yaw.
+    const float turn = (yaw - angles[1]) / 57.29577951308232f;
+    const float c = std::cos(turn);
+    const float s = std::sin(turn);
+    const formats::Vec3 o = origin();
+    Transform t;
+    t.rotation = {c, -s, 0, s, c, 0, 0, 0, 1};
+    t.translation = {o[0] - (c * o[0] - s * o[1]), o[1] - (s * o[0] + c * o[1]), 0.0f};
+    set_motion(world, t);
 }
 
 void Entity::set_motion(World& world, std::optional<Transform> motion) {

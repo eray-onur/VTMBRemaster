@@ -2,6 +2,7 @@ add_library(openbl_formats
     ain.cpp
     bik.cpp
     bsp.cpp
+    camera_shot.cpp
     console_script.cpp
     dlg.cpp
     draw_order.cpp

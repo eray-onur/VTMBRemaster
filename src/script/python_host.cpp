@@ -507,6 +507,18 @@ PyObject* character_AmmoCount(PyObject* self, PyObject* args) {
     return PyInt_FromLong(it == c->ammo.end() ? 0 : it->second);
 }
 
+PyObject* character_SetCamera(PyObject* self, PyObject* args) {
+    char* shot = nullptr;
+    if (!PyArg_ParseTuple(args, cs("s:SetCamera"), &shot)) {
+        return nullptr;
+    }
+    if (!live_character(self)) {
+        return nullptr;
+    }
+    g_host->world->request_camera(shot);
+    return none();
+}
+
 PyMethodDef character_methods[] = {
     {cs("HasItem"), character_HasItem, METH_VARARGS, cs("HasItem(item) -> 1 if carried")},
     {cs("GiveItem"), character_GiveItem, METH_VARARGS, cs("GiveItem(item): adds an item to the inventory")},
@@ -519,6 +531,8 @@ PyMethodDef character_methods[] = {
      cs("GetMasqueradeLevel() -> masquerade violations, 0 to 5")},
     {cs("GiveAmmo"), character_GiveAmmo, METH_VARARGS, cs("GiveAmmo(weapon, count): adds ammunition")},
     {cs("AmmoCount"), character_AmmoCount, METH_VARARGS, cs("AmmoCount(weapon) -> ammunition for the weapon")},
+    {cs("SetCamera"), character_SetCamera, METH_VARARGS,
+     cs("SetCamera(shot): the conversation's camera moves to a camera shot")},
     {nullptr, nullptr, 0, nullptr},
 };
 

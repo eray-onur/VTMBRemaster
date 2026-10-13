@@ -17,7 +17,7 @@ Each line is a record of 13 fields. Every field is wrapped in braces, and fields
 | 1 | Text for a male player. On an NPC line, what the NPC says to a male player; on a reply, what the male player says. NPC text may start with an acting direction in `[brackets]`. |
 | 2 | Text for a female player (same rules). |
 | 3 | `#` marks an NPC line. On a player reply: the index of the NPC line it leads to, `0` to end the conversation, or occasionally a script expression (`RandomLine([571, 561])`). Empty on placeholder rows. |
-| 4 | Condition. On replies, a Python expression deciding whether the reply is offered, with some extra forms: `Humanity -5`, `IsClan(pc,"Nosferatu")`, `Haggle 3; pc.CurrentMoney() >= 100`. On NPC lines it mostly holds statements such as `npc.SetDisposition("Anger", 3)` or `pc.SetCamera(...)`; how the original treats those is unverified. |
+| 4 | Condition. On replies, a Python expression deciding whether the reply is offered, with some extra forms: `Humanity -5`, `IsClan(pc,"Nosferatu")`, `Haggle 3; pc.CurrentMoney() >= 100`. On NPC lines it mostly holds statements such as `npc.SetDisposition("Anger", 3)` or `pc.SetCamera("tTherese")` (a [camera shot](camera_shots.md)). |
 | 5 | Action: Python statements run when the line is chosen or spoken. |
 | 6–11 | Unused. Empty in shipped files apart from one designer note. |
 | 12 | Malkavian variant of the text. Used on replies (8,585) and some NPC lines (68). Empty means the normal text is used. |

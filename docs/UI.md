@@ -55,6 +55,8 @@ The scheme's sizes are named for the 4:3 modes 640×480 … 1600×1200; the orig
 
 While the NPC's voice line plays, the replies wait: the box shows the NPC's line (if shown) and the player's last pick, numbered as it was offered and dimmed; footage of the original shows the same. A number key cuts the line short (the DLL's `dlg_interrupt`). A line that ends or leads on by itself does so when its voice ends; without a voice it waits for "(press 1 to continue)".
 
-Not yet: the `[P]`/`[S]` markers from `vdata/system/dialog.txt` (unconfirmed on screen), mouse selection of replies, the dialogue camera and lip-sync.
+**Camera.** The NPC turns to the player and the camera flies from the player's eyes to the NPC's camera shot (`default_camera`; `DialogDefault`: a close-up of the face at 40 degrees); the HUD stays up while it flies and the dialogue box appears once it is there. When the talk ends the camera flies back to the player's eyes. See [formats/camera_shots.md](formats/camera_shots.md).
+
+Not yet: the `[P]`/`[S]` markers from `vdata/system/dialog.txt` (unconfirmed on screen), mouse selection of replies, lip-sync, the box and HUD fading in and out (the original fades them over about a second).
 
 Not yet: the weapon and discipline icons, the stealth meter and the infobar icons (`materials/hud/infobar_icons`), the dialogue box (`hud/dialogfrmcrnrs`, `dialogfrmedgs`), the inventory, character sheet and other screens.

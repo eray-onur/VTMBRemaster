@@ -91,6 +91,10 @@ public:
     void request_level_change(std::string_view map, std::string_view landmark);
     std::optional<LevelChange> take_level_change() { return std::exchange(level_change_, std::nullopt); }
     Player& arrive(const LevelChange& change, Character character);
+    // Camera shots scripts ask for (pc.SetCamera("tTherese") on a dialogue
+    // line): the last one until the game takes it.
+    void request_camera(std::string shot) { camera_request_ = std::move(shot); }
+    std::optional<std::string> take_camera_request() { return std::exchange(camera_request_, std::nullopt); }
     // An info_landmark's origin, by name.
     std::optional<formats::Vec3> landmark(std::string_view name) const;
     // Runs the clock `seconds` forward: queued inputs and thinks due by then,
@@ -214,6 +218,7 @@ private:
     const Rules* rules_ = nullptr;
     std::optional<Character> player_character_;
     std::optional<LevelChange> level_change_;
+    std::optional<std::string> camera_request_;
     bool new_game_ = true;
     // Touch triggers with their brush models, and whether the player is in each.
     struct TouchVolume {

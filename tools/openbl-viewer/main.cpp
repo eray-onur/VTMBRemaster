@@ -26,6 +26,7 @@
 #include "openbl/render/world_renderer.hpp"
 #include "openbl/audio/mixer.hpp"
 #include "openbl/formats/mp3.hpp"
+#include "openbl/game/camera.hpp"
 #include "openbl/game/session.hpp"
 #include "openbl/render/ui_renderer.hpp"
 #include "openbl/rhi/vulkan.hpp"
@@ -303,6 +304,10 @@ public:
     virtual void walk(const platform::Input&, viewer::Camera&, float) {}
     // The game moved to another map (a level change): the scene must be rebuilt.
     virtual bool map_changed() const { return false; }
+    // Where a camera shot's point is, `npc` being the one talked to.
+    virtual std::optional<game::ShotPlacement> shot_point(const formats::ShotPoint&, sim::EntityId) const {
+        return std::nullopt;
+    }
 };
 
 // --- Test cube -------------------------------------------------------------
@@ -505,6 +510,61 @@ public:
 
     bool walking() const override { return walking_; }
     bool map_changed() const override { return map_changed_; }
+
+    std::optional<game::ShotPlacement> shot_point(const formats::ShotPoint& point, sim::EntityId npc) const override {
+        sim::EntityId id = sim::kNoEntity;
+        switch (point.anchor) {
+        case formats::ShotAnchor::DialogTarget:
+            id = npc;
+            break;
+        case formats::ShotAnchor::Player:
+            id = simulation_->player() ? simulation_->player()->id() : sim::kNoEntity;
+            break;
+        case formats::ShotAnchor::World:
+            return game::ShotPlacement{};
+        default: // Grapples and named entities: not yet.
+            return std::nullopt;
+        }
+        const sim::Entity* e = simulation_->entity(id);
+        if (!e) {
+            return std::nullopt;
+        }
+        game::ShotPlacement at{e->origin(), e->yaw()};
+        if (const sim::Player* player = simulation_->player(); player && player->id() == id) {
+            at.position = player->feet();
+        }
+        const std::string_view pos = point.attach_pos;
+        const auto lift = [&](float z) { at.position[2] += z; };
+        // Characters stand on their origin, 72 units tall, eyes at 64.
+        if (formats::iequals(pos, "EyePosition")) {
+            if (const sim::Player* player = simulation_->player(); player && player->id() == id) {
+                const auto eye = player->eye();
+                at.position = {eye[0], eye[1], eye[2]};
+            } else {
+                lift(64.0f);
+            }
+        } else if (formats::iequals(pos, "Center")) {
+            lift(36.0f);
+        } else if (formats::iequals(pos, "Top") || formats::iequals(pos, "AbsMax")) {
+            lift(72.0f);
+        } else if (pos.size() > 5 && formats::iequals(pos.substr(0, 5), "Bone:")) {
+            std::string_view bone = pos.substr(5);
+            while (!bone.empty() && bone.front() == ' ') {
+                bone.remove_prefix(1);
+            }
+            const auto p = characters_ ? characters_->bone_position(static_cast<std::int32_t>(id), bone) : std::nullopt;
+            if (p) {
+                at.position = *p;
+            } else if (characters_ && characters_->posed(static_cast<std::int32_t>(id)) == false) {
+                return std::nullopt; // Not drawn yet: its bones are not where they will be.
+            } else {
+                lift(64.0f); // No such bone drawn: about the head.
+            }
+        } else if (pos.size() > 11 && formats::iequals(pos.substr(0, 11), "Attachment:")) {
+            lift(64.0f); // Attachments: not yet.
+        }
+        return at;
+    }
 
     // After a level change: the camera at the player's eye, walking or not.
     void follow_player(viewer::Camera& camera, bool walking) {
@@ -1009,6 +1069,11 @@ int run(const Options& options) {
         // The voice of the NPC line being said, and which line it is.
         audio::Mixer::Sound voice = 0;
         std::uint64_t voiced = 0;
+        // The dialogue camera: the NPC's shot while talking, then back to the
+        // player's eyes; and the view it left.
+        std::optional<game::ShotCamera> shot_camera;
+        sim::EntityId shot_npc = sim::kNoEntity;
+        game::CameraView player_view;
         double hud_clock = 0.0; // Seconds, for the HUD's messages.
         std::unique_ptr<game::Session> session; // Outlives the scene drawing its map.
         std::unique_ptr<Scene> scene;
@@ -1028,18 +1093,6 @@ int run(const Options& options) {
             auto map = std::make_unique<MapScene>(*device, *gfs, *session, options, true);
             map->place_camera(camera);
             scene = std::move(map);
-            if (options.talk) {
-                session->advance(0.1); // The map's start-up scripts first (who is there).
-                const auto found = session->world().find_by_name(*options.talk);
-                if (found.empty() || !session->start_dialogue(found.front())) {
-                    throw std::runtime_error("cannot talk with " + *options.talk);
-                }
-                for (const int pick : options.picks) {
-                    if (game::Dialogue* d = session->dialogue()) {
-                        d->waits() ? d->continue_() : d->choose(static_cast<std::size_t>(pick - 1));
-                    }
-                }
-            }
             window.set_title("OpenBL Viewer - " + *options.map + " - " + info.adapter);
         } else {
             scene = std::make_unique<CubeScene>(*device, gfs.get());
@@ -1057,6 +1110,19 @@ int run(const Options& options) {
         }
         if (options.walk) {
             scene->set_walking(true, camera);
+        }
+        if (options.talk && session) {
+            // After --pos and --walk: the NPC turns to where the player stands.
+            session->advance(0.1); // The map's start-up scripts first (who is there).
+            const auto found = session->world().find_by_name(*options.talk);
+            if (found.empty() || !session->start_dialogue(found.front())) {
+                throw std::runtime_error("cannot talk with " + *options.talk);
+            }
+            for (const int pick : options.picks) {
+                if (game::Dialogue* d = session->dialogue()) {
+                    d->waits() ? d->continue_() : d->choose(static_cast<std::size_t>(pick - 1));
+                }
+            }
         }
 
         const auto start_time = std::chrono::steady_clock::now();
@@ -1126,6 +1192,7 @@ int run(const Options& options) {
                 // A level change: draw the next map, the camera where the player arrived.
                 const bool walking = scene->walking();
                 scene.reset();
+                shot_camera.reset();
                 auto map = std::make_unique<MapScene>(*device, *gfs, *session, options, false);
                 map->follow_player(camera, walking);
                 scene = std::move(map);
@@ -1196,11 +1263,60 @@ int run(const Options& options) {
                 if (input.pressed(platform::MouseButton::Left) && !options.dialogue_npc_lines) {
                     dialogue_box->show_npc_line = !dialogue_box->show_npc_line;
                 }
+            } else if (shot_camera) {
+                // Flying back to the player's eyes.
             } else if (scene->walking()) {
                 camera.look(input);
                 scene->walk(input, camera, std::min(dt, 0.1f));
             } else {
                 camera.update(input, std::min(dt, 0.1f));
+            }
+            // The conversation's camera shot: the NPC's "default_camera", or
+            // one a line asks for (pc.SetCamera), moving on from where the
+            // camera is.
+            const auto requested = session ? session->world().take_camera_request() : std::nullopt;
+            if (talk && (!shot_camera || (requested && !shot_camera->returning()))) {
+                const sim::Entity* npc = session->world().entity(talk->npc());
+                std::string_view name = npc ? npc->value("default_camera") : std::string_view{};
+                if (requested) {
+                    name = *requested;
+                }
+                if (const formats::CameraShot* shot = session->camera_shot(name.empty() ? "DialogDefault" : name)) {
+                    const game::CameraView here{{camera.position.x, camera.position.y, camera.position.z},
+                                                camera.pitch, camera.yaw, camera.fov};
+                    if (!shot_camera) {
+                        player_view = here;
+                    }
+                    shot_npc = talk->npc();
+                    // The shot's field of view is the game's: horizontal at 4:3.
+                    const float fov = glm::degrees(2.0f * std::atan(std::tan(glm::radians(shot->fov) * 0.5f) * 0.75f));
+                    const bool reached = shot_camera && shot_camera->reached();
+                    shot_camera.emplace(*shot, here, fov);
+                    if (reached) {
+                        shot_camera->keep_reached();
+                    }
+                }
+            }
+            if (shot_camera) {
+                if (!talk && !shot_camera->returning()) {
+                    game::CameraView back = player_view;
+                    if (const sim::Player* player = session->world().player()) {
+                        const auto eye = player->eye();
+                        back.position = {eye[0], eye[1], eye[2]};
+                    }
+                    shot_camera->leave(back);
+                }
+                shot_camera->update(std::min(dt, 0.1f), [&](const formats::ShotPoint& p) {
+                    return scene->shot_point(p, shot_npc);
+                });
+                const game::CameraView& v = shot_camera->view();
+                camera.position = {v.position[0], v.position[1], v.position[2]};
+                camera.pitch = v.pitch;
+                camera.yaw = v.yaw;
+                camera.fov = v.fov;
+                if (shot_camera->returning() && shot_camera->reached()) {
+                    shot_camera.reset();
+                }
             }
             if (input.pressed(platform::Key::C)) {
                 char args[128];
@@ -1258,7 +1374,12 @@ int run(const Options& options) {
                                                       {f.x, f.y, f.z})
                                    : sim::kNoEntity;
                 ui_renderer->begin(device->frame_width(), device->frame_height(), time);
-                if (game::Dialogue* conversation = session->dialogue()) {
+                // The box once the camera has reached the NPC; the HUD
+                // while it flies.
+                game::Dialogue* conversation = session->dialogue();
+                if (conversation && shot_camera && !shot_camera->reached()) {
+                    hud->draw(&world, sim::kNoEntity, time);
+                } else if (conversation) {
                     // The original hides the HUD while talking.
                     const sim::Character* pc = world.player() ? world.player()->character() : nullptr;
                     dialogue_box->draw(*conversation, pc && pc->current("Clan") == *sim::clan_number("Malkavian"),

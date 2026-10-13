@@ -57,6 +57,59 @@ struct PushConstants {
 };
 static_assert(sizeof(PushConstants) == 112);
 
+} // namespace
+
+std::optional<std::array<float, 3>> CharacterRenderer::bone_position(std::int32_t entity, std::string_view bone) const {
+    for (const Instance& inst : instances_) {
+        if (inst.entity != entity || !inst.model || !inst.model->mdl) {
+            continue;
+        }
+        if (!inst.posed) {
+            return std::nullopt;
+        }
+        const auto& bones = inst.model->mdl->bones;
+        for (std::size_t b = 0; b < bones.size(); ++b) {
+            if (bones[b].name.size() != bone.size() ||
+                !std::equal(bone.begin(), bone.end(), bones[b].name.begin(), [](char x, char y) {
+                    return std::tolower(static_cast<unsigned char>(x)) == std::tolower(static_cast<unsigned char>(y));
+                })) {
+                continue;
+            }
+            // The bone's origin in the mesh's bind pose (the inverse of
+            // pose_to_bone, a rotation and translation, applied to zero),
+            // moved by its skinning matrix, then into the world by the
+            // instance's transform (column-major).
+            const auto& inv = bones[b].pose_to_bone;
+            std::array<float, 3> p{};
+            for (int r = 0; r < 3; ++r) {
+                p[r] = -(inv[0][r] * inv[0][3] + inv[1][r] * inv[1][3] + inv[2][r] * inv[2][3]);
+            }
+            if (b < inst.skinning.size()) {
+                const auto& m = inst.skinning[b];
+                p = {m[0][0] * p[0] + m[0][1] * p[1] + m[0][2] * p[2] + m[0][3],
+                     m[1][0] * p[0] + m[1][1] * p[1] + m[1][2] * p[2] + m[1][3],
+                     m[2][0] * p[0] + m[2][1] * p[1] + m[2][2] * p[2] + m[2][3]};
+            }
+            const auto& t = inst.transform;
+            return std::array<float, 3>{t[0] * p[0] + t[4] * p[1] + t[8] * p[2] + t[12],
+                                        t[1] * p[0] + t[5] * p[1] + t[9] * p[2] + t[13],
+                                        t[2] * p[0] + t[6] * p[1] + t[10] * p[2] + t[14]};
+        }
+    }
+    return std::nullopt;
+}
+
+std::optional<bool> CharacterRenderer::posed(std::int32_t entity) const {
+    for (const Instance& inst : instances_) {
+        if (inst.entity == entity) {
+            return inst.posed;
+        }
+    }
+    return std::nullopt;
+}
+
+namespace {
+
 // A bind-pose vertex moved by the current skinning matrices.
 anim::Vec3 skin(const std::vector<formats::MdlMatrix>& skinning, const formats::MdlVertex& v) {
     anim::Vec3 out{};
@@ -308,6 +361,7 @@ CharacterRenderer::CharacterRenderer(rhi::Device& device, MaterialSystem& materi
         glm::mat4 m = glm::translate(glm::mat4(1.0f), glm::vec3(origin[0], origin[1], origin[2]));
         m = glm::rotate(m, glm::radians(angles[1]), glm::vec3(0, 0, 1));
         std::memcpy(inst.transform.data(), glm::value_ptr(m), sizeof(inst.transform));
+        inst.map_transform = inst.transform;
         std::array<std::array<float, 3>, 3> rotation{};
         for (int r = 0; r < 3; ++r) {
             for (int k = 0; k < 3; ++k) {
@@ -382,6 +436,7 @@ CharacterRenderer::CharacterRenderer(rhi::Device& device, MaterialSystem& materi
         }
         inst.skinning = formats::mdl_skinning_matrices(
             model->mdl->bones, formats::mdl_world_transforms(model->mdl->bones, formats::mdl_bind_pose(model->mdl->bones)));
+        inst.posed = !inst.player;
         for (const ClothPiece& piece : model->cloth) {
             if (!options.cloth) {
                 break;
@@ -735,8 +790,15 @@ const CharacterRenderer::Model* CharacterRenderer::load_model(const std::string&
 
 void CharacterRenderer::set_entity_states(const std::vector<EntityState>& states) {
     for (Instance& inst : instances_) {
-        inst.hidden = inst.entity >= 0 && static_cast<std::size_t>(inst.entity) < states.size() &&
-                      states[static_cast<std::size_t>(inst.entity)].hidden;
+        if (inst.entity < 0 || static_cast<std::size_t>(inst.entity) >= states.size()) {
+            continue;
+        }
+        const EntityState& state = states[static_cast<std::size_t>(inst.entity)];
+        inst.hidden = state.hidden;
+        // Turned (an NPC facing whoever talks to it): the motion after the
+        // map pose. Its lighting stays as sampled in the map pose.
+        inst.transform = state.transform ? multiply(transform_matrix(*state.transform), inst.map_transform)
+                                         : inst.map_transform;
     }
 }
 
@@ -758,6 +820,7 @@ void CharacterRenderer::update(float time, const formats::ViewVisibility* visibl
             try {
                 inst.skinning =
                     formats::mdl_skinning_matrices(bones, formats::mdl_world_transforms(bones, inst.player->pose(time)));
+                inst.posed = true;
             } catch (const formats::FormatError& e) {
                 std::fprintf(stderr, "animation: %s\n", e.what());
                 inst.player.reset();

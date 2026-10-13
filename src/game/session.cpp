@@ -5,6 +5,7 @@
 #include "openbl/formats/path.hpp"
 #include "openbl/sim/player.hpp"
 
+#include <cmath>
 #include <cstdio>
 #include <stdexcept>
 
@@ -95,8 +96,63 @@ bool Session::start_dialogue(sim::EntityId npc) {
     if (voices.ends_with(".dlg")) {
         voices.resize(voices.size() - 4);
     }
+    // The NPC turns to face the player.
+    if (const sim::Player* player = current_->world->player()) {
+        const formats::Vec3 from = e->origin();
+        const formats::Vec3 to = player->feet();
+        if (to[0] != from[0] || to[1] != from[1]) {
+            current_->world->entity(npc)->face(*current_->world,
+                                               std::atan2(to[1] - from[1], to[0] - from[0]) * 57.29577951308232f);
+        }
+    }
     dialogue_ = std::make_unique<Dialogue>(std::move(file), *current_->world, *scripts_, npc, std::move(voices));
     return dialogue();
+}
+
+const formats::CameraShot* Session::camera_shot(std::string_view name) {
+    if (!shots_loaded_) {
+        shots_loaded_ = true;
+        for (const std::string& path : files_.list_files()) {
+            if (!path.starts_with("vdata/camerashots/") || !path.ends_with(".txt")) {
+                continue;
+            }
+            const auto data = files_.read(path);
+            if (!data) {
+                continue;
+            }
+            auto shots = formats::parse_camera_shots({reinterpret_cast<const char*>(data->data()), data->size()});
+            if (!shots.empty()) {
+                shot_files_.emplace_back(path, shots_.size());
+            }
+            // Several files (dynamic2.txt, johnny.txt, ...) define a shot
+            // named DialogDefault too.
+            for (auto& shot : shots) {
+                shots_.push_back(std::move(shot));
+            }
+        }
+    }
+    const std::string path = formats::normalize_game_path(name);
+    for (const auto& [file, index] : shot_files_) {
+        if (file == path) {
+            return &shots_[index];
+        }
+    }
+    for (const std::string_view n : {name, std::string_view("DialogDefault")}) {
+        // The shot's own file first (dialogdefault.txt for DialogDefault),
+        // then any other that defines it.
+        const std::string file = "vdata/camerashots/" + formats::normalize_game_path(n) + ".txt";
+        for (const auto& [f, index] : shot_files_) {
+            if (f == file && formats::iequals(shots_[index].name, n)) {
+                return &shots_[index];
+            }
+        }
+        for (const formats::CameraShot& shot : shots_) {
+            if (formats::iequals(shot.name, n)) {
+                return &shot;
+            }
+        }
+    }
+    return nullptr;
 }
 
 Dialogue* Session::dialogue() {
