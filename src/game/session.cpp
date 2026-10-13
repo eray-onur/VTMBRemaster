@@ -1,10 +1,14 @@
 #include "openbl/game/session.hpp"
 
 #include "openbl/formats/dlg.hpp"
+#include "openbl/formats/pickle.hpp"
+#include "openbl/formats/sav.hpp"
+#include "openbl/formats/save_state.hpp"
 #include "openbl/formats/keyvalues.hpp"
 #include "openbl/formats/path.hpp"
 #include "openbl/sim/player.hpp"
 
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <stdexcept>
@@ -79,6 +83,173 @@ void Session::start(std::string_view name) {
     map.world->start(true);
     // The player exists before the map's start-up outputs run, as in the game.
     map.world->spawn_player();
+}
+
+namespace {
+
+// A saved record's name, "m_iVAttributesBase[ v_attribute_strength ]", as
+// the character field it holds: "base_strength" (or "strength" for the
+// current values).
+std::optional<std::string> sheet_field(std::string_view record) {
+    for (const std::string_view kind : {"m_iVAttributes", "m_iVAbilities", "m_iVDisciplines"}) {
+        if (!record.starts_with(kind)) {
+            continue;
+        }
+        record.remove_prefix(kind.size());
+        const bool base = record.starts_with("Base[");
+        if (!base && !record.starts_with("Current[")) {
+            return std::nullopt;
+        }
+        const auto open = record.find("[ v_");
+        const auto close = record.find(" ]");
+        if (open == std::string_view::npos || close == std::string_view::npos || close < open) {
+            return std::nullopt;
+        }
+        std::string_view name = record.substr(open + 4, close - open - 4); // "attribute_strength"
+        const auto underscore = name.find('_');
+        if (underscore == std::string_view::npos) {
+            return std::nullopt;
+        }
+        name.remove_prefix(underscore + 1);
+        return (base ? "base_" : "") + std::string(name);
+    }
+    return std::nullopt;
+}
+
+// A pickled value as a Python 2 literal; nullopt for kinds G never holds.
+std::optional<std::string> python_literal(const formats::PickleValue& v) {
+    using Kind = formats::PickleValue::Kind;
+    switch (v.kind) {
+    case Kind::Int:
+        return std::to_string(v.integer);
+    case Kind::Bool:
+        return v.boolean ? "1" : "0";
+    case Kind::None:
+        return "None";
+    case Kind::Float: {
+        char buf[40];
+        std::snprintf(buf, sizeof(buf), "%.17g", v.real);
+        return std::string(buf);
+    }
+    case Kind::String: {
+        std::string out = "'";
+        for (const unsigned char c : v.text) {
+            if (c == '\\' || c == '\'') {
+                out += '\\';
+                out += static_cast<char>(c);
+            } else if (c >= 32 && c < 127) {
+                out += static_cast<char>(c);
+            } else {
+                char hex[8];
+                std::snprintf(hex, sizeof(hex), "\\x%02x", c);
+                out += hex;
+            }
+        }
+        return out + "'";
+    }
+    default:
+        return std::nullopt;
+    }
+}
+
+bool identifier(std::string_view s) {
+    if (s.empty() || std::isdigit(static_cast<unsigned char>(s.front()))) {
+        return false;
+    }
+    for (const char c : s) {
+        if (!std::isalnum(static_cast<unsigned char>(c)) && c != '_') {
+            return false;
+        }
+    }
+    return true;
+}
+
+} // namespace
+
+std::array<float, 2> Session::load_save(std::span<const std::byte> data) {
+    const formats::SaveFile sav = formats::parse_sav(data);
+    const formats::SaveField* map_field = sav.field("mapName");
+    if (!map_field || map_field->as_string().empty()) {
+        throw std::runtime_error("the save names no map");
+    }
+    const std::string map = map_name(map_field->as_string());
+    const formats::SaveEmbeddedFile* file = nullptr;
+    for (const auto& f : sav.files) {
+        if (formats::iequals(f.name, map + ".HL1")) {
+            file = &f;
+        }
+    }
+    if (!file) {
+        throw std::runtime_error("the save has no state for its map " + map);
+    }
+    const formats::SaveState saved = formats::parse_save_state(file->data);
+    const formats::SaveEntity* player = nullptr;
+    for (const auto& e : saved.entities) {
+        if (e.classname == "player") {
+            player = &e;
+        }
+    }
+    if (!player) {
+        throw std::runtime_error("the save has no player");
+    }
+
+    // The character sheet, base values before current ones.
+    sim::Character character(rules_);
+    std::optional<formats::Vec3> feet;
+    std::array<float, 2> view{0.0f, 0.0f};
+    for (const bool base : {true, false}) {
+        for (const formats::SaveStruct& s : player->data) {
+            for (const formats::SaveRecord& r : s.fields) {
+                const auto field = sheet_field(r.name);
+                const auto value = r.as_int();
+                if (field && value && field->starts_with("base_") == base) {
+                    character.set_field(*field, *value);
+                }
+            }
+        }
+    }
+    for (const formats::SaveStruct& s : player->data) {
+        for (const formats::SaveRecord& r : s.fields) {
+            if (r.name == "m_vecAbsOrigin") {
+                feet = r.as_vec3();
+            } else if (r.name == "pl") {
+                for (const formats::SaveStruct& n : r.nested) {
+                    for (const formats::SaveRecord& f : n.fields) {
+                        if (f.name == "v_angle") {
+                            if (const auto a = f.as_vec3()) {
+                                view = {(*a)[0], (*a)[1]};
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    scripts_->bind(nullptr);
+    current_ = nullptr;
+    dialogue_.reset();
+    maps_.clear();
+    Map& m = load(map);
+    m.world->set_player_character(std::move(character));
+    enter(m);
+    m.world->start(false);
+    sim::Player& p = m.world->spawn_player();
+    if (feet && !p.teleport(*m.world, *feet)) {
+        std::fprintf(stderr, "load: no room for the player where the save has it\n");
+    }
+
+    // The scripts' global variables: the first pickle of the Python block.
+    if (!saved.python_pickles.empty()) {
+        const formats::PickleValue g = formats::parse_pickle(saved.python_pickles.front());
+        for (const auto& [key, value] : g.dict) {
+            const auto literal = python_literal(value);
+            if (key.kind == formats::PickleValue::Kind::String && identifier(key.text) && literal) {
+                scripts_->exec("G." + key.text + " = " + *literal);
+            }
+        }
+    }
+    return view;
 }
 
 bool Session::start_dialogue(sim::EntityId npc) {

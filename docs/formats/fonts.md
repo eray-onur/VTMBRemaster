@@ -29,7 +29,7 @@ UI fonts are pre-rendered bitmap fonts in `materials/fonts/`, one file per face,
 
 **Page names.** The names stored after the page sizes are unreliable: a two-page font stores `…-page1` followed by a garbled `…-page2`. The page textures that exist always follow the `<font>-page<N>` pattern, which is evidently how the engine finds them. All 141 fonts have every page.
 
-**Header.** In `vamp_dialog_base_15_900_000` the five values are 5, 12, 2, 12, 15: the last is the font's height (the scheme's `tall`), the second its ascent. The 18 glyph bytes before the `u16` look like 8 rows of left extents and 8 of right extents, then the left bearing (byte 16) and the advance without it (byte 17, the pixel width except for glyphs that overhang, such as `y`). The space maps to a placeholder glyph (the same as `.`).
+**Header.** In `vamp_dialog_base_15_900_000` the five values are 5, 12, 2, 12, 15: the last is the font's height (the scheme's `tall`), the second its ascent. The 18 glyph bytes before the `u16` look like 8 rows of left extents and 8 of right extents, then the left bearing (byte 16, signed: `Vamp_Small`'s `y` overhangs to the left, −1) and the advance without it (byte 17, the pixel width except for glyphs that overhang, such as `y`). The space maps to a placeholder glyph (the same as `.`).
 
 **Which font the UI uses** is decided by the UI scheme ([UI.md](../UI.md#drawing)).
 

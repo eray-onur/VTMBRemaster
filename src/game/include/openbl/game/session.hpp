@@ -15,7 +15,9 @@
 #include "openbl/vfs/game_filesystem.hpp"
 
 #include <functional>
+#include <array>
 #include <memory>
+#include <span>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -52,6 +54,13 @@ public:
     // the player a new character. Throws std::runtime_error if there is no
     // such map.
     void start(std::string_view map);
+    // Loads a save of the original game (.sav): its current map, the player
+    // where it stood with its character sheet, and the scripts' global
+    // variables (G). Returns the player's view (pitch, yaw). The map's other
+    // entities start as the map has them, and money, quests and items are
+    // not restored yet. Throws std::runtime_error (or formats::FormatError)
+    // for a save it cannot use.
+    std::array<float, 2> load_save(std::span<const std::byte> sav);
     // Runs the current map's clock, then carries out a level change it asked
     // for. True if the map changed.
     bool advance(double seconds);

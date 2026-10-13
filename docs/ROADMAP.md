@@ -176,7 +176,8 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 ## Phase 3: single-player parity
 
 - [ ] Character creation through to every ending
-- [ ] Load original save games
+- [x] Load original saves, first part: the map, the player's position, view and character sheet, the scripts' `G` (`--load SAVE`; [formats/saves.md](formats/saves.md#loading-a-save))
+- [ ] Load original saves: the map's entities as saved, money, quests and items, the event queue, the other visited maps
 - [ ] Parity test suite passes for every map
 
 ## Phase 4: modding API

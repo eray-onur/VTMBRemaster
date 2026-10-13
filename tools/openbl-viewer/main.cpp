@@ -54,7 +54,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
+#include <span>
 #include <iostream>
 #include <memory>
 #include <optional>
@@ -69,7 +71,7 @@ namespace {
 constexpr const char* kUsage =
     "usage: openbl-viewer [--game DIR] [--mod NAME]... [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH]\n"
     "                     [--light-scale F] [--fullbright] [--no-fog] [--no-water] [--no-envmap] [--no-bump] [--no-sprites] [--no-ropes] [--no-detail-props] [--no-cull] [--no-area-portals] [--no-prop-fade] [--no-cloth] [--no-shadows] [--no-light-styles] [--no-props] [--no-characters] [--screenshot out.png [--frames N]] [--time T] [--sequence N [--fps F]] [--shots FILE --out DIR]\n"
-    "                     [--validation] [--no-vsync] [--no-hud] [--dialogue-npc-lines] [--talk NAME [--pick N,...]]";
+    "                     [--validation] [--no-vsync] [--no-hud] [--dialogue-npc-lines] [--talk NAME [--pick N,...]] [--load SAVE]";
 
 struct Options {
     std::optional<std::filesystem::path> game_dir;
@@ -81,6 +83,7 @@ struct Options {
     bool female = false;
     render::CharacterOptions characters_options; // --npc-sequence, --pose.
     std::optional<std::string> map;
+    std::optional<std::filesystem::path> load; // --load SAVE: an original save's map, player and globals.
     std::optional<glm::vec3> position;
     std::optional<glm::vec2> angles; // pitch, yaw
     float light_scale = 1.0f;
@@ -162,6 +165,8 @@ Options parse_args(int argc, char** argv) {
             o.characters_options.pose_parameters.emplace_back(spec.substr(0, eq), std::stof(spec.substr(eq + 1)));
         } else if (a == "--map") {
             o.map = next();
+        } else if (a == "--load") {
+            o.load = std::filesystem::path(next());
         } else if (a == "--pos") {
             glm::vec3 p;
             p.x = std::stof(next());
@@ -250,8 +255,8 @@ Options parse_args(int argc, char** argv) {
             throw std::runtime_error("unknown argument " + a + "\n" + kUsage);
         }
     }
-    if (o.map && !o.game_dir) {
-        throw std::runtime_error("--map needs game data: pass --game DIR or set OPENBL_GAME_DIR");
+    if ((o.map || o.load) && !o.game_dir) {
+        throw std::runtime_error("--map and --load need game data: pass --game DIR or set OPENBL_GAME_DIR");
     }
     return o;
 }
@@ -1157,7 +1162,7 @@ int run(const Options& options) {
         double hud_clock = 0.0; // Seconds, for the HUD's messages.
         std::unique_ptr<game::Session> session; // Outlives the scene drawing its map.
         std::unique_ptr<Scene> scene;
-        if (options.map) {
+        if (options.map || options.load) {
             ui_renderer = std::make_unique<render::UiRenderer>(*device, *gfs);
             hud = std::make_unique<ui::Hud>(*ui_renderer);
             dialogue_box = std::make_unique<ui::DialogueBox>(*ui_renderer);
@@ -1169,11 +1174,27 @@ int run(const Options& options) {
                 hud->message(text, hud_clock);
             };
             session = std::make_unique<game::Session>(*gfs, session_options);
-            session->start(*options.map);
-            auto map = std::make_unique<MapScene>(*device, *gfs, *session, options, true);
-            map->place_camera(camera);
-            scene = std::move(map);
-            window.set_title("OpenBL Viewer - " + *options.map + " - " + info.adapter);
+            if (options.load) {
+                // An original save: its map, walking where its player stood.
+                std::ifstream in(*options.load, std::ios::binary);
+                if (!in) {
+                    throw std::runtime_error("cannot read " + options.load->string());
+                }
+                std::vector<char> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+                const auto view = session->load_save(std::as_bytes(std::span(bytes)));
+                auto map = std::make_unique<MapScene>(*device, *gfs, *session, options, true);
+                map->follow_player(camera, true);
+                camera.pitch = view[0];
+                camera.yaw = view[1];
+                scene = std::move(map);
+                std::cout << "loaded " << options.load->filename().string() << ": " << session->map() << "\n";
+            } else {
+                session->start(*options.map);
+                auto map = std::make_unique<MapScene>(*device, *gfs, *session, options, true);
+                map->place_camera(camera);
+                scene = std::move(map);
+            }
+            window.set_title("OpenBL Viewer - " + session->map() + " - " + info.adapter);
         } else {
             scene = std::make_unique<CubeScene>(*device, gfs.get());
             camera.position = {-260.0f, -140.0f, 180.0f};
@@ -1238,7 +1259,7 @@ int run(const Options& options) {
                          "          V walk (Space jump, Ctrl crouch, Shift walk slowly, E use) or fly again,\n"
                          "          C copy the view as --pos/--angles, P pause the scene clock, Esc quit\n";
         }
-        std::string title = options.map ? "OpenBL Viewer - " + *options.map : "OpenBL Viewer";
+        std::string title = session ? "OpenBL Viewer - " + session->map() : "OpenBL Viewer";
         auto last = start_time;
         auto title_time = start_time;
         int title_frames = 0;

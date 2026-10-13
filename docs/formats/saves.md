@@ -44,6 +44,16 @@ These files describe themselves. Every value is a **record**, `{u16 size, u16 to
 
 The player entity holds the character sheet as array fields with readable element names: `m_iVAttributesBase[ v_attribute_strength ]`, `m_iVAbilitiesCurrent[ v_ability_stealth ]`, `m_iVDisciplinesBase[ v_discipline_auspex ]`, plus clan, generation, humanity, blood pool, health, position and hotkeys. `openbl-cli save entity SAVE player` prints them (any class works; `-` lists the globals and the classes present); [scripting/characters.md](../scripting/characters.md) explains the sheet.
 
+## Loading a save
+
+`game::Session::load_save` (the viewer's `--load SAVE`) loads the save's current map (`mapName`) as a loaded game, not a new one, and from its `.HL1`:
+
+- **The player** where it stood (`m_vecAbsOrigin`), looking as it looked (`pl` → `v_angle`).
+- **The character sheet**: every `m_iVAttributes`, `m_iVAbilities` and `m_iVDisciplines` record, base and current, through the character's keyvalue field names (`m_iVAttributesBase[ v_attribute_strength ]` sets `base_strength`).
+- **The scripts' globals**: the first Python pickle, a dictionary, assigned key by key to `G` (numbers, strings, `None`).
+
+Checked on the three test saves: the map, the player's position, the stats and every saved integer global come back. Not yet: the map's entities as saved (positions, removed and hidden entities, doors, elevators: the tutorial autosave stands the player on an elevator that the map starts at the bottom), the second, per-map pickle, money, quests and items (not among the player's saved fields: in its trailing bytes or other entities, to be found), the event queue, other visited maps.
+
 The light style strings saved here match the Quake patterns OpenBL uses for styles 1–12, which independently confirms them.
 
 Totals over the three test saves: 9 map states, 5,224 entities, 245,206 saved fields, 18 pickles. 162 entities carry class-specific trailing bytes, kept raw.

@@ -1,5 +1,9 @@
 #include "character_rules.hpp"
 #include "openbl/formats/bsp.hpp"
+#include "openbl/formats/keyvalues.hpp"
+#include "openbl/formats/pickle.hpp"
+#include "openbl/formats/sav.hpp"
+#include "openbl/formats/save_state.hpp"
 #include "openbl/game/session.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/world.hpp"
@@ -9,6 +13,10 @@
 #include <doctest/doctest.h>
 
 #include <cmath>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <span>
 #include <iostream>
 #include <map>
 #include <set>
@@ -230,4 +238,75 @@ TEST_CASE("Level changes: every door names a map and landmarks that exist") {
     std::cout << "level changes: " << doors.size() << " doors; " << taxi << " to the taxi, " << missing_map
               << " to missing maps, " << missing_here
               << " without their landmark, " << missing_there << " whose landmark the next map lacks\n";
+}
+
+TEST_CASE("Session: loading the original's saves") {
+    const auto dir = test::game_dir();
+    const char* saves = std::getenv("OPENBL_SAVE_DIR");
+    if (!dir || !saves) {
+        MESSAGE("OPENBL_GAME_DIR or OPENBL_SAVE_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {"Brujah", false, [](std::string_view) {}, {}});
+    std::size_t loaded = 0;
+    for (const auto& entry : std::filesystem::directory_iterator(saves)) {
+        if (entry.path().extension() != ".sav" || entry.file_size() == 0) {
+            continue;
+        }
+        CAPTURE(entry.path().filename().string());
+        std::ifstream in(entry.path(), std::ios::binary);
+        std::vector<char> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        const auto data = std::as_bytes(std::span(bytes));
+        // What the save holds, read directly.
+        const auto sav = formats::parse_sav(data);
+        const std::string map = game::map_name(sav.field("mapName")->as_string());
+        formats::Vec3 origin{};
+        int strength = -100;
+        std::vector<std::pair<std::string, std::int64_t>> globals;
+        for (const auto& f : sav.files) {
+            if (!formats::iequals(f.name, map + ".HL1")) {
+                continue;
+            }
+            const auto state = formats::parse_save_state(f.data);
+            if (!state.python_pickles.empty()) {
+                for (const auto& [k, v] : formats::parse_pickle(state.python_pickles.front()).dict) {
+                    if (v.kind == formats::PickleValue::Kind::Int) {
+                        globals.emplace_back(k.text, v.integer);
+                    }
+                }
+            }
+            for (const auto& e : state.entities) {
+                if (e.classname != "player") {
+                    continue;
+                }
+                for (const auto& s : e.data) {
+                    for (const auto& r : s.fields) {
+                        if (r.name == "m_vecAbsOrigin") {
+                            origin = *r.as_vec3();
+                        } else if (r.name == "m_iVAttributesCurrent[ v_attribute_strength ]") {
+                            strength = *r.as_int();
+                        }
+                    }
+                }
+            }
+        }
+
+        session.load_save(data);
+        ++loaded;
+        CHECK(session.map() == map);
+        const sim::Player* player = session.world().player();
+        REQUIRE(player);
+        for (int k = 0; k < 3; ++k) {
+            CHECK(player->feet()[k] == doctest::Approx(origin[k]).epsilon(0.001));
+        }
+        REQUIRE(player->character());
+        CHECK(player->character()->current("Strength") == strength);
+        // The scripts' globals came back.
+        for (const auto& [name, value] : globals) {
+            CAPTURE(name);
+            CHECK(session.scripts().eval("G." + name) == std::to_string(value));
+        }
+    }
+    MESSAGE(loaded << " saves loaded");
 }

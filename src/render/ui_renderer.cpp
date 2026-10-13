@@ -305,7 +305,8 @@ const UiFont* UiRenderer::font(std::string_view name) {
 
 namespace {
 
-// Glyph advance: its left bearing (the glyph record's 17th byte), its pixel
+// Glyph advance: its left bearing (the glyph record's 17th byte, signed: a
+// glyph that overhangs to the left, as Vamp_Small's y, has -1), its pixel
 // width and one pixel; spaces are a third of the line (the font files map
 // them to a placeholder glyph). Fitted to nine lines of the original's
 // dialogue at 1280x720 (all within 4 pixels; docs/formats/fonts.md).
@@ -314,7 +315,8 @@ float advance(const UiFont& font, const formats::FntFile& fnt, unsigned char c) 
         return std::round(font.line_height() / 3.0f);
     }
     const formats::FntGlyph* g = fnt.glyph_for(c);
-    return g ? static_cast<float>(g->unknown[16]) + static_cast<float>(g->width) + 1.0f : 0.0f;
+    const auto bearing = static_cast<std::int8_t>(g ? g->unknown[16] : 0);
+    return g ? static_cast<float>(bearing) + static_cast<float>(g->width) + 1.0f : 0.0f;
 }
 
 } // namespace
