@@ -28,15 +28,19 @@ struct BarArt {
     const char* fill;
     const char* emblem;
     float tube_middle;          // The tube's middle, across.
-    float fill_x, fill_y;
+    // How far the frame is drawn below the health frame's place: the blood
+    // frame's art sits 24 pixels higher in its texture, and the original
+    // draws the two rings (and top ornaments) level.
+    float drop;
+    float fill_x, fill_y;       // In the frame's pixels, once dropped.
     float strip_top, strip_bottom;
     float ring_x, ring_y;       // The middle of the bottom ring's hole, where the emblem sits.
     int tint_r, tint_g, tint_b; // The fill's colour (the health art is grey).
 };
 constexpr BarArt kHealth{"hud/new_ui/healthbarframe", "hud/new_ui/healthbar/healthbar", "hud/new_ui/healthbariconbg",
-                         27, -7, 276, 46, 464, 61.5f, 768, 135, 250, 255};
+                         27, 0, -7, 276, 46, 464, 61.5f, 768, 135, 250, 255};
 constexpr BarArt kBlood{"hud/new_ui/bloodbarframe", "hud/new_ui/bloodbar/bloodbar", "hud/new_ui/bloodbariconbg",
-                        98, 64, 280, 62, 450, 63.5f, 744, 255, 255, 255};
+                        98, 24, 64, 256, 62, 450, 63.5f, 744, 255, 255, 255};
 // The health tint is measured from the footage: the original's bar is the
 // grey art times (135, 250, 255) at every height.
 // The empty part of a tube.
@@ -58,7 +62,7 @@ void draw_bar(render::UiRenderer& ui, const BarArt& art, bool right, float fract
     const float h = ui.height();
     const float k = h * kFrameScale;
     const float x0 = right ? ui.width() - h * kTubeInset - art.tube_middle * k : h * kTubeInset - art.tube_middle * k;
-    const float y0 = h - h * kBottomMargin - kFrameArtBottom * k;
+    const float y0 = h - h * kBottomMargin - (kFrameArtBottom - art.drop) * k;
 
     // The tube: black where it is empty, the fill below its level.
     const UiRect fill{x0 + art.fill_x * k, y0 + art.fill_y * k, kFillWidth * k, kFillHeight * k};

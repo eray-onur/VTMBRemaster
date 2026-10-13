@@ -26,7 +26,7 @@ Its art is in `materials/hud/new_ui`. Positions are not in any data file (the cl
 | `healthbar/healthbar`, `bloodbar/bloodbar` | 64×512, animated (30 frames at 10 per second; 35 at 15) | opaque x 21–43; rows 46–464 and 62–450 |
 | `healthbariconbg`, `bloodbariconbg` | 128×128 | a circle 95 pixels across |
 
-On a 720-line screen the frames are drawn at 0.92 of their texture size, their art's bottom 11 lines above the screen's bottom and the tubes' middles 28 lines in from the sides; everything scales with the screen height. Overlaid on the footage, the left frame matches to a pixel or two.
+The blood frame's art sits 24 pixels higher in its texture than the health frame's; the original draws it that much lower, so the two rings and top ornaments are level. On a 720-line screen the frames are drawn at 0.92 of their texture size, the health art's bottom 11 lines above the screen's bottom and the tubes' middles 28 lines in from the sides; everything scales with the screen height. Overlaid on the footage, the left frame matches to a pixel or two.
 
 **Bars.** The fills are the animated textures, drawn at the frames' scale with their corner at (−7, 276) of the health frame's pixels and (64, 280) of the blood frame's: their opaque strips then cover the footage's bars exactly, wall to wall. A partly full bar shows the bottom of its strip, over `healthbarfillblack`. The health art is grey: the original's bar is that times a teal tint, (135, 250, 255), the same at every height of the footage's bar (sampled within about 5%). Blood is drawn as it is; its art darkens towards the bottom, as the original's bar does. Blood fills to the blood pool over its maximum (the character sheet's `BloodPool` and `BloodPool_Max`); health is full until the player can be hurt.
 
