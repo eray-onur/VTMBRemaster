@@ -27,13 +27,6 @@ const UiColor kNpcColor = UiColor::rgba8(172, 144, 12);
 const UiColor kReplyColor = UiColor::rgba8(192, 192, 192);
 const UiColor kLastPickColor = UiColor::rgba8(118, 118, 118);
 
-struct Entry {
-    std::vector<std::string> lines;
-    const render::UiFont* font;
-    UiColor color;
-    bool npc;
-};
-
 } // namespace
 
 void DialogueBox::draw_frame(const UiRect& p, float s) {
@@ -51,7 +44,7 @@ void DialogueBox::draw_frame(const UiRect& p, float s) {
     ui_.image(kFrame, {x1 - c, y0 + c, c, mh}, {}, {0.5f, 0.5f, 0.5f, 0});
 }
 
-void DialogueBox::draw(const game::Dialogue& dialogue, bool malkavian, bool speaking) {
+void DialogueBox::update(const game::Dialogue& dialogue, bool malkavian, bool speaking) {
     const float s = ui_.height() / 720.0f;
     const render::UiFont* base = ui_.font("Dlg_Base");
     if (!base) {
@@ -99,9 +92,20 @@ void DialogueBox::draw(const game::Dialogue& dialogue, bool malkavian, bool spea
         entries.push_back(
             {ui_.wrap(*font, std::to_string(i + 1) + ". " + r.text, text_w), font, color, false});
     }
-    if (entries.empty()) {
+    has_content_ = !entries.empty();
+    if (has_content_) {
+        entries_ = std::move(entries);
+    }
+}
+
+void DialogueBox::draw(float opacity) {
+    const float s = ui_.height() / 720.0f;
+    const std::vector<Entry>& entries = entries_;
+    if (entries.empty() || opacity <= 0.0f) {
         return;
     }
+    const float panel_w = std::round(kPanelWidth * s);
+    ui_.set_opacity(opacity);
 
     // Baselines from the panel's top, then the panel around them.
     std::vector<float> baselines;
@@ -127,6 +131,7 @@ void DialogueBox::draw(const game::Dialogue& dialogue, bool malkavian, bool spea
             ui_.text(*e.font, panel.x + kTextInset * s, panel.y + baselines[b++], line, e.color);
         }
     }
+    ui_.set_opacity(1.0f);
 }
 
 } // namespace openbl::ui

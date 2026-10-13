@@ -1147,6 +1147,7 @@ int run(const Options& options) {
         // The faces of the NPCs talked to: expressions, loud expressions and
         // lip-sync; and the disposition each was last given.
         std::map<sim::EntityId, game::Face> faces;
+        float hud_opacity = 1.0f, box_opacity = 0.0f; // Conversations fade one for the other.
         std::map<sim::EntityId, std::pair<std::string, int>> face_dispositions;
         // The dialogue camera: the NPC's shot while talking, then back to the
         // player's eyes; and the view it left.
@@ -1480,19 +1481,27 @@ int run(const Options& options) {
                                                       {f.x, f.y, f.z})
                                    : sim::kNoEntity;
                 ui_renderer->begin(device->frame_width(), device->frame_height(), time);
-                // The box once the camera has reached the NPC; the HUD
-                // while it flies.
+                // Footage of the original: in a conversation the HUD fades
+                // out over 2 s, and back in after; the box fades in over
+                // 0.8 s once it has something to show (with the camera at
+                // the NPC), and out the same way after the talk.
                 game::Dialogue* conversation = session->dialogue();
-                if (conversation && shot_camera && !shot_camera->reached()) {
-                    hud->draw(&world, sim::kNoEntity, time);
-                } else if (conversation) {
-                    // The original hides the HUD while talking.
+                if (conversation) {
                     const sim::Character* pc = world.player() ? world.player()->character() : nullptr;
-                    dialogue_box->draw(*conversation, pc && pc->current("Clan") == *sim::clan_number("Malkavian"),
-                                       mixer.playing(voice));
-                } else {
-                    hud->draw(&world, target, time);
+                    dialogue_box->update(*conversation, pc && pc->current("Clan") == *sim::clan_number("Malkavian"),
+                                         mixer.playing(voice));
                 }
+                const bool box_up = conversation && dialogue_box->has_content() &&
+                                    (!shot_camera || shot_camera->reached());
+                const float ui_dt = std::min(dt, 0.1f);
+                hud_opacity = std::clamp(hud_opacity + (conversation ? -ui_dt : ui_dt) / 2.0f, 0.0f, 1.0f);
+                box_opacity = std::clamp(box_opacity + (box_up ? ui_dt : -ui_dt) / 0.8f, 0.0f, 1.0f);
+                if (hud_opacity > 0.0f) {
+                    ui_renderer->set_opacity(hud_opacity);
+                    hud->draw(&world, conversation ? sim::kNoEntity : target, time);
+                    ui_renderer->set_opacity(1.0f);
+                }
+                dialogue_box->draw(box_opacity);
                 ui_renderer->draw(*cmd);
             }
             device->end_frame();

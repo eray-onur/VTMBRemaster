@@ -174,12 +174,21 @@ const rhi::BindGroup& UiRenderer::bind_group(const rhi::Texture* texture, bool a
 void UiRenderer::begin(std::uint32_t width, std::uint32_t height, double time) {
     width_ = static_cast<float>(width);
     height_ = static_cast<float>(height);
+    opacity_ = 1;
     time_ = time;
     quads_.clear();
 }
 
 void UiRenderer::push(const rhi::Texture* texture, bool additive, const UiRect& rect, const UiRect& uv,
                       UiColor color) {
+    if (additive) {
+        // Additive art fades by darkening.
+        color.r *= opacity_;
+        color.g *= opacity_;
+        color.b *= opacity_;
+    } else {
+        color.a *= opacity_;
+    }
     quads_.push_back({texture,
                       additive,
                       {rect.x, rect.y, rect.x + rect.w, rect.y + rect.h, uv.x, uv.y, uv.x + uv.w, uv.y + uv.h, color.r,

@@ -61,6 +61,9 @@ public:
     // Starts collecting a frame's UI for a screen of this size; `time`
     // (seconds) runs animated materials (AnimatedTexture proxies).
     void begin(std::uint32_t width, std::uint32_t height, double time = 0.0);
+    // Everything drawn from now on (until the next begin) at this opacity,
+    // 0..1: fades.
+    void set_opacity(float opacity) { opacity_ = opacity; }
     float width() const { return width_; }
     float height() const { return height_; }
 
@@ -131,6 +134,7 @@ private:
     std::map<std::string, std::unique_ptr<UiFont>, std::less<>> fonts_; // By scheme name and screen bucket.
     std::vector<Quad> quads_;
     float width_ = 0, height_ = 0;
+    float opacity_ = 1;
     double time_ = 0;
     Stats stats_;
 };

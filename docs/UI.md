@@ -55,8 +55,10 @@ The scheme's sizes are named for the 4:3 modes 640×480 … 1600×1200; the orig
 
 While the NPC's voice line plays, the replies wait: the box shows the NPC's line (if shown) and the player's last pick, numbered as it was offered and dimmed; footage of the original shows the same. A number key cuts the line short (the DLL's `dlg_interrupt`). A line that ends or leads on by itself does so when its voice ends; without a voice it waits for "(press 1 to continue)".
 
-**Camera.** The NPC turns to the player and the camera flies from the player's eyes to the NPC's camera shot (`default_camera`; `DialogDefault`: a close-up of the face at 40 degrees); the HUD stays up while it flies and the dialogue box appears once it is there. When the talk ends the camera flies back to the player's eyes. See [formats/camera_shots.md](formats/camera_shots.md).
+**Camera.** The NPC turns to the player and the camera flies from the player's eyes to the NPC's camera shot (`default_camera`; `DialogDefault`: a close-up of the face at 40 degrees); the HUD fades out as it flies and the dialogue box fades in once it is there and has something to show. When the talk ends the camera flies back to the player's eyes. See [formats/camera_shots.md](formats/camera_shots.md).
 
-Not yet: the `[P]`/`[S]` markers from `vdata/system/dialog.txt` (unconfirmed on screen), mouse selection of replies, lip-sync, the box and HUD fading in and out (the original fades them over about a second).
+**Fades**, measured on footage of the original (the blood emblem's red and the box's corner, at 20 frames a second): a conversation fades the HUD out linearly over 2 seconds, from its start (the killer's: 16.1 s to 18.1 s); the box fades in over 0.8 seconds once it has something to show, which with the NPC's line hidden is after the NPC's first line (18.1 s to 18.9 s). After the talk the box fades out over 0.8 seconds, showing what it last showed, and the HUD comes back at the same 2-second rate.
+
+Not yet: the `[P]`/`[S]` markers from `vdata/system/dialog.txt` (unconfirmed on screen); mouse selection of replies (the left mouse button toggles the NPC's line, so the original may have none).
 
 Not yet: the weapon and discipline icons, the stealth meter and the infobar icons (`materials/hud/infobar_icons`), the dialogue box (`hud/dialogfrmcrnrs`, `dialogfrmedgs`), the inventory, character sheet and other screens.
