@@ -45,6 +45,18 @@ Code: `openbl/anim/lipsync.hpp`. Read from the original's `client.dll` (the per-
 - **Timing.** At `t` seconds into the voice (less `phoneme_delay`, 0), each phoneme of the `.lip` file counts for the share of the window [t, t + w] it covers, w being its own length held between the model's phoneme filter limits (header 0xe8: 0.065 to 0.1 s on most heads; the cvars `phonemefilter_min` and `phonemefilter_max` replace them when both are set, default 0). Its setting's values, times that share, are added to the controllers of its keys. Phonemes ahead of the window, or behind it, count nothing.
 - OpenBL takes `t` from how much of the voice has gone to the sound device.
 
+## Faces
+
+Code: `openbl/game/face.hpp`. The face of an NPC being talked to is, each frame, in this order:
+
+1. **Its disposition's expression** (`vdata/system/dispositiontable.txt`): the resting one, or the talking one while it speaks (`Joy` and `Joy_NoDeform`), at the disposition's intensity, from its own `expressions/<model name>_expressions.vfe`. The disposition is the one a dialogue line set (`npc.SetDisposition("Anger", 3)`, 2,080 calls) or its `default_disposition`, at level 1.
+2. **A loud expression**: when the voice reaches a `loud` event of its choreography (`.vcd`, channel "Speech Triggers"; the diner's lines have one or two each), one of the disposition's `LoudExpressions` (Neutral's: Raised Both, Raised Right, Raised Left, Lowered Both), picked at random, unless one is already on. It fades in over 0.45 s, holds for the loud stretch clamped to 4–10 s (so 4 s, as the stretches are a few tenths of a second), and fades out over 0.5 s, at intensity 0.25.
+3. **Lip-sync** (below), added on top, as the client adds its visemes to the weights the server sends.
+
+Expressions layer as Source's flex settings do: each key moves from v to v (1 − min(1, s × weight)) + s × value, s being the intensity; the weight is the `.vfe`'s second column. That is HL2's `AddFlexSetting`; that VTMB's server does the same is unverified.
+
+**Dispositions.** An entry is chosen by name and `DispositionLevel` (the first of each pair: Anger level 1 appears twice), falling back to its level 1, then to the entry whose `Animation Name` it is (78 dialogue lines call Flirtatious "Flirt"), then to Neutral. It starts from Neutral's values ("The "Neutral" disposition must be the first on in the list, it is what the others will get their starting values from"), then those of the entry its `CopyDataFrom` names (the first of that name). An entry naming a resting expression but no talking one (Anger, Enraged) talks with its resting one; inheriting Neutral's would blank an angry face whenever it spoke, which is a guess, unverified. Not yet: the dispositions' stances and fidgets (`Animation Name`, the stance change chances) and eye targets.
+
 ## Blinking
 
 Characters whose heads have a `blink` controller blink every 2.5 to 6 seconds (`vdata/system/dispositiontable.txt`: "Min Blink Interval" and "Max Blink Interval", 2.5 and 6.0 in every disposition that sets them under that name; the five entries written `"MinBlinkInterval` lack a quote and the DLL reads only the spaced name). Each blink is the client's: 0.3 seconds, the controller at 2√cos x folded back below 1 (2 − v above it), x running from π/2 to 0, so the lids close fully a little past half way and reopen. Each character's first blink falls within its first 6 seconds, at a time seeded per character so crowds do not blink together.

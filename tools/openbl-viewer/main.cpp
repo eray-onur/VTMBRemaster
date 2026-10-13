@@ -26,7 +26,8 @@
 #include "openbl/render/world_renderer.hpp"
 #include "openbl/audio/mixer.hpp"
 #include "openbl/formats/mp3.hpp"
-#include "openbl/anim/lipsync.hpp"
+#include "openbl/formats/vcd.hpp"
+#include "openbl/game/face.hpp"
 #include "openbl/formats/expressions.hpp"
 #include "openbl/formats/lip.hpp"
 #include "openbl/formats/mdl.hpp"
@@ -1057,15 +1058,6 @@ private:
     std::vector<render::TranslucentItem> translucent_;
 };
 
-// A voice line's lip-sync: its phonemes, the speaker's phoneme sets and its
-// model's phoneme filter.
-struct LipSync {
-    sim::EntityId npc = sim::kNoEntity;
-    formats::LipFile lip;
-    std::optional<formats::ExpressionSet> defaults, own;
-    float filter_min = 0.0f, filter_max = 0.0f;
-};
-
 std::optional<formats::ExpressionSet> read_vfe(const vfs::GameFileSystem& gfs, const std::string& path) {
     const auto data = gfs.read(path);
     if (!data) {
@@ -1079,36 +1071,53 @@ std::optional<formats::ExpressionSet> read_vfe(const vfs::GameFileSystem& gfs, c
     }
 }
 
-// The lip file beside the voice (line11_col_e.mp3: line11_col_e.lip); the
-// default phoneme set by the speaker's gender (phonemes_male for men) and its
-// own, expressions/<model name>_phonemes.vfe.
-std::optional<LipSync> load_lip_sync(const vfs::GameFileSystem& gfs, const sim::World& world, sim::EntityId npc,
-                                     const std::string& voice) {
-    const sim::Entity* e = world.entity(npc);
-    const auto dot = voice.rfind('.');
-    const auto lip = gfs.read(voice.substr(0, dot) + ".lip");
-    if (!e || !lip) {
-        return std::nullopt;
-    }
-    LipSync out;
-    out.npc = npc;
-    out.lip = formats::parse_lip({reinterpret_cast<const char*>(lip->data()), lip->size()});
-    out.defaults = read_vfe(gfs, e->number("base_gender") != 0.0f ? "expressions/phonemes_male.vfe"
-                                                                   : "expressions/phonemes.vfe");
-    const std::string model = formats::normalize_game_path(e->value("model"));
+// An NPC's face: its expressions (expressions/<model name>_expressions.vfe),
+// the default phoneme set by its gender (phonemes_male for men) and its own
+// (<model name>_phonemes.vfe), and its model's phoneme filter.
+game::Face load_face(const vfs::GameFileSystem& gfs, const sim::Entity& npc) {
+    const std::string model = formats::normalize_game_path(npc.value("model"));
     std::string name = model.substr(model.rfind('/') + 1);
     name = name.substr(0, name.rfind('.'));
-    out.own = read_vfe(gfs, "expressions/" + name + "_phonemes.vfe");
+    float filter_min = 0.0f, filter_max = 0.0f;
     if (const auto data = gfs.read(model)) {
         try {
             const auto mdl = formats::parse_mdl(*data);
-            out.filter_min = mdl.phoneme_filter_min;
-            out.filter_max = mdl.phoneme_filter_max;
+            filter_min = mdl.phoneme_filter_min;
+            filter_max = mdl.phoneme_filter_max;
         } catch (const std::exception& e) {
             std::cout << model << ": " << e.what() << "\n";
         }
     }
-    return out;
+    return game::Face(read_vfe(gfs, "expressions/" + name + "_expressions.vfe"),
+                      read_vfe(gfs, npc.number("base_gender") != 0.0f ? "expressions/phonemes_male.vfe"
+                                                                       : "expressions/phonemes.vfe"),
+                      read_vfe(gfs, "expressions/" + name + "_phonemes.vfe"), filter_min, filter_max,
+                      static_cast<std::uint32_t>(npc.id()) * 2654435761u);
+}
+
+// The phonemes beside a voice (line11_col_e.mp3: line11_col_e.lip) and the
+// loud stretches its choreography marks (line11_col_e.vcd, "loud" events).
+std::pair<formats::LipFile, std::vector<std::pair<float, float>>> voice_line(const vfs::GameFileSystem& gfs,
+                                                                             const std::string& voice) {
+    const std::string stem = voice.substr(0, voice.rfind('.'));
+    formats::LipFile lip;
+    if (const auto data = gfs.read(stem + ".lip")) {
+        lip = formats::parse_lip({reinterpret_cast<const char*>(data->data()), data->size()});
+    }
+    std::vector<std::pair<float, float>> loud;
+    if (const auto data = gfs.read(stem + ".vcd")) {
+        const auto scene = formats::parse_vcd({reinterpret_cast<const char*>(data->data()), data->size()});
+        for (const auto& actor : scene.actors) {
+            for (const auto& channel : actor.channels) {
+                for (const auto& event : channel.events) {
+                    if (event.type == "loud") {
+                        loud.emplace_back(event.start, event.end);
+                    }
+                }
+            }
+        }
+    }
+    return {std::move(lip), std::move(loud)};
 }
 
 int run(const Options& options) {
@@ -1135,7 +1144,10 @@ int run(const Options& options) {
         // The voice of the NPC line being said, and which line it is.
         audio::Mixer::Sound voice = 0;
         std::uint64_t voiced = 0;
-        std::optional<LipSync> lip_sync; // The voice's.
+        // The faces of the NPCs talked to: expressions, loud expressions and
+        // lip-sync; and the disposition each was last given.
+        std::map<sim::EntityId, game::Face> faces;
+        std::map<sim::EntityId, std::pair<std::string, int>> face_dispositions;
         // The dialogue camera: the NPC's shot while talking, then back to the
         // player's eyes; and the view it left.
         std::optional<game::ShotCamera> shot_camera;
@@ -1260,6 +1272,8 @@ int run(const Options& options) {
                 const bool walking = scene->walking();
                 scene.reset();
                 shot_camera.reset();
+                faces.clear();
+                face_dispositions.clear();
                 auto map = std::make_unique<MapScene>(*device, *gfs, *session, options, false);
                 map->follow_player(camera, walking);
                 scene = std::move(map);
@@ -1278,10 +1292,6 @@ int run(const Options& options) {
                 voiced = talk->said();
                 mixer.stop(voice);
                 voice = 0;
-                if (lip_sync) {
-                    scene->set_face(lip_sync->npc, {});
-                    lip_sync.reset();
-                }
                 for (const std::string& path : talk->voice_files()) {
                     if (const auto data = gfs->read(path)) {
                         try {
@@ -1290,7 +1300,14 @@ int run(const Options& options) {
                         } catch (const std::exception& e) {
                             std::cout << path << ": " << e.what() << "\n";
                         }
-                        lip_sync = load_lip_sync(*gfs, session->world(), talk->npc(), path);
+                        if (const sim::Entity* npc = session->world().entity(talk->npc())) {
+                            auto it = faces.find(npc->id());
+                            if (it == faces.end()) {
+                                it = faces.emplace(npc->id(), load_face(*gfs, *npc)).first;
+                            }
+                            auto [lip, loud] = voice_line(*gfs, path);
+                            it->second.speak(std::move(lip), std::move(loud));
+                        }
                         break;
                     }
                 }
@@ -1299,17 +1316,22 @@ int run(const Options& options) {
                 voice = 0;
             }
             const bool speaking = talk && mixer.playing(voice);
-            if (lip_sync) {
-                // The NPC's mouth, from how far the voice has played.
-                if (speaking) {
-                    scene->set_face(lip_sync->npc,
-                                    anim::lip_sync(lip_sync->lip, {lip_sync->defaults ? &*lip_sync->defaults : nullptr,
-                                                                   lip_sync->own ? &*lip_sync->own : nullptr},
-                                                   mixer.position(voice), lip_sync->filter_min, lip_sync->filter_max));
-                } else {
-                    scene->set_face(lip_sync->npc, {});
-                    lip_sync.reset();
+            // Faces: each NPC talked to keeps its disposition's expression;
+            // the one speaking pulls loud expressions and moves its mouth in
+            // step with how far the voice has played.
+            for (auto& [id, face] : faces) {
+                const auto disposition = session->disposition_of(id);
+                if (face_dispositions[id] != disposition) {
+                    face_dispositions[id] = disposition;
+                    face.set_disposition(
+                        game::disposition_face(session->dispositions(), disposition.first, disposition.second));
                 }
+                const bool says = speaking && talk->npc() == id;
+                if (!says) {
+                    face.stop();
+                }
+                scene->set_face(id, face.controllers(std::chrono::duration<float>(now - start_time).count(),
+                                                     says ? std::optional(mixer.position(voice)) : std::nullopt));
             }
             if (talk && voice && !speaking && talk->waits()) {
                 // A line that ends or leads on by itself, once it has been said.

@@ -7,6 +7,7 @@
 
 #include "openbl/formats/bsp.hpp"
 #include "openbl/formats/camera_shot.hpp"
+#include "openbl/formats/vdata.hpp"
 #include "openbl/game/dialogue.hpp"
 #include "openbl/script/python_host.hpp"
 #include "openbl/sim/character.hpp"
@@ -15,8 +16,10 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace openbl::game {
@@ -73,6 +76,11 @@ public:
     // shot). DialogDefault for a name no file defines (a few maps name shots
     // that were never written); null only if that is missing too.
     const formats::CameraShot* camera_shot(std::string_view name);
+    // vdata/system/dispositiontable.txt, read at the first call.
+    const std::vector<formats::Disposition>& dispositions();
+    // An NPC's disposition now: the one a script set (npc.SetDisposition),
+    // else its "default_disposition" (level 1), else Neutral.
+    std::pair<std::string, int> disposition_of(sim::EntityId npc);
     std::size_t maps_visited() const { return maps_.size(); }
     std::size_t level_changes() const { return level_changes_; }
 
@@ -99,6 +107,7 @@ private:
     std::vector<formats::CameraShot> shots_;
     std::vector<std::pair<std::string, std::size_t>> shot_files_;
     bool shots_loaded_ = false;
+    std::optional<std::vector<formats::Disposition>> dispositions_;
     std::size_t level_changes_ = 0;
 };
 

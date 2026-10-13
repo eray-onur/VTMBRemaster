@@ -155,6 +155,31 @@ const formats::CameraShot* Session::camera_shot(std::string_view name) {
     return nullptr;
 }
 
+const std::vector<formats::Disposition>& Session::dispositions() {
+    if (!dispositions_) {
+        dispositions_.emplace();
+        if (const auto data = files_.read("vdata/system/dispositiontable.txt")) {
+            formats::KvOptions options;
+            options.escaped_quotes = true;
+            *dispositions_ = formats::parse_dispositions(
+                formats::parse_keyvalues({reinterpret_cast<const char*>(data->data()), data->size()}, options));
+        }
+    }
+    return *dispositions_;
+}
+
+std::pair<std::string, int> Session::disposition_of(sim::EntityId npc) {
+    const sim::Entity* e = current_ ? current_->world->entity(npc) : nullptr;
+    if (!e) {
+        return {"Neutral", 1};
+    }
+    if (const auto set = e->value("disposition"); !set.empty()) {
+        return {std::string(set), static_cast<int>(e->number("disposition_level", 1.0f))};
+    }
+    const auto d = e->value("default_disposition");
+    return {d.empty() ? std::string("Neutral") : std::string(d), 1};
+}
+
 Dialogue* Session::dialogue() {
     if (dialogue_ && !dialogue_->active()) {
         dialogue_.reset();

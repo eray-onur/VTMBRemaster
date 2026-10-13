@@ -302,6 +302,23 @@ PyObject* entity_IsAlive(PyObject* self, PyObject* args) {
     return live(self) ? PyInt_FromLong(1) : nullptr;
 }
 
+// npc.SetDisposition("Anger", 3): its mood, which its face and stance
+// follow (vdata/system/dispositiontable.txt).
+PyObject* entity_SetDisposition(PyObject* self, PyObject* args) {
+    char* name = nullptr;
+    int level = 1;
+    if (!PyArg_ParseTuple(args, cs("s|i:SetDisposition"), &name, &level)) {
+        return nullptr;
+    }
+    sim::Entity* e = live(self);
+    if (!e) {
+        return nullptr;
+    }
+    e->set_value("disposition", name);
+    e->set_value("disposition_level", std::to_string(level));
+    return none();
+}
+
 PyMethodDef entity_methods[] = {
     {cs("GetName"), entity_GetName, METH_VARARGS, cs("GetName() -> the targetname")},
     {cs("SetName"), entity_SetName, METH_VARARGS, cs("SetName(name): renames the entity")},
@@ -312,6 +329,8 @@ PyMethodDef entity_methods[] = {
      cs("GetAngleVectors() -> the unit vector it faces along")},
     {cs("GetModelName"), entity_GetModelName, METH_VARARGS, cs("GetModelName() -> its model's path")},
     {cs("IsAlive"), entity_IsAlive, METH_VARARGS, cs("IsAlive() -> 1 while the entity exists")},
+    {cs("SetDisposition"), entity_SetDisposition, METH_VARARGS,
+     cs("SetDisposition(name, level=1): its mood (dispositiontable.txt)")},
     {nullptr, nullptr, 0, nullptr},
 };
 

@@ -19,6 +19,7 @@ add_executable(openbl_tests
     test_dialogue.cpp
     test_dlg.cpp
     test_expressions.cpp
+    test_face.cpp
     test_fnt.cpp
     test_particle.cpp
     test_particle_system.cpp

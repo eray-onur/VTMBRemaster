@@ -1,8 +1,9 @@
 add_library(openbl_game
     camera.cpp
     dialogue.cpp
+    face.cpp
     session.cpp)
 add_library(openbl::game ALIAS openbl_game)
 
 target_include_directories(openbl_game PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
-target_link_libraries(openbl_game PUBLIC openbl::script openbl::sim openbl::vfs PRIVATE openbl_options)
+target_link_libraries(openbl_game PUBLIC openbl::anim openbl::script openbl::sim openbl::vfs PRIVATE openbl_options)
