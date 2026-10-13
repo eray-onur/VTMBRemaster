@@ -30,7 +30,9 @@
 #include <optional>
 #include <span>
 #include <unordered_map>
+#include "openbl/game/session.hpp"
 #include "openbl/script/python_host.hpp"
+#include "openbl/sim/player.hpp"
 #include "openbl/sim/world.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
 
@@ -77,7 +79,7 @@ void usage() {
                  "  openbl-cli bsp pak-cat <map> <path> [game-dir]\n"
                  "  openbl-cli bsp export <map> <out.obj> [game-dir]\n"
                  "  openbl-cli bsp trace <map> x0 y0 z0 x1 y1 z1 [player] [game-dir]   collision trace\n"
-                 "  openbl-cli sim <map> [seconds] [game-dir] [--clan NAME] [--female]\n"
+                 "  openbl-cli sim <map> [seconds] [game-dir] [--clan NAME] [--female] [--input TARGET,INPUT[,PARAM]]...\n"
                  "      run a map's entity I/O and scripts, printing each input and statement\n"
                  "  openbl-cli image compare <reference> <candidate> [x y w h]\n"
                  "  openbl-cli audio export <sound> <out.wav> [game-dir]\n"
@@ -1511,19 +1513,22 @@ int cmd_fs(const std::vector<std::string_view>& args) {
 
 } // namespace
 
-// sim <map> [seconds] [game-dir] [--clan NAME] [--female]: starts the map's
-// entities with the player as a new character of that clan (default Brujah,
-// male), and prints every input and script statement they deliver, then what
-// nobody handled.
+// sim <map> [seconds] [game-dir] [--clan NAME] [--female] [--input T,I[,P]]...:
+// starts a new game on the map, the player a new character of that clan
+// (default Brujah, male), sends the inputs, and prints every input and script
+// statement delivered, following level changes, then what nobody handled.
 int cmd_sim(const std::vector<std::string_view>& all_args) {
     std::string clan = "Brujah";
     bool female = false;
+    std::vector<std::string> inputs;
     std::vector<std::string_view> args;
     for (std::size_t i = 0; i < all_args.size(); ++i) {
         if (all_args[i] == "--clan" && i + 1 < all_args.size()) {
             clan = all_args[++i];
         } else if (all_args[i] == "--female") {
             female = true;
+        } else if (all_args[i] == "--input" && i + 1 < all_args.size()) {
+            inputs.emplace_back(all_args[++i]);
         } else {
             args.push_back(all_args[i]);
         }
@@ -1544,50 +1549,63 @@ int cmd_sim(const std::vector<std::string_view>& all_args) {
         }
     }
     const vfs::GameFileSystem gfs(game_dir_arg(args, dir_arg), game_mods());
-    const auto bsp = load_map(gfs, args[1]);
-    script::PythonHost scripts(script::read_from(gfs));
-    sim::World world(bsp, &scripts);
-    const auto rules = sim::Rules::load(gfs);
-    world.set_rules(&rules);
-    world.set_player_character(sim::Character::from_template(rules, "Player_" + clan, female ? 0 : 1));
-    scripts.bind(&world);
-    auto describe = [&](sim::EntityId id) {
-        const sim::Entity* e = world.entity(id);
-        if (!e) {
-            return std::string("-");
-        }
-        return e->targetname().empty() ? e->classname() + " #" + std::to_string(id)
-                                       : e->targetname() + " (" + e->classname() + ")";
+    game::SessionOptions options;
+    options.clan = clan;
+    options.female = female;
+    // Each map's I/O, as it runs.
+    options.on_new_world = [](sim::World& world) {
+        auto describe = [&world](sim::EntityId id) {
+            const sim::Entity* e = world.entity(id);
+            if (!e) {
+                return std::string("-");
+            }
+            return e->targetname().empty() ? e->classname() + " #" + std::to_string(id)
+                                           : e->targetname() + " (" + e->classname() + ")";
+        };
+        world.set_trace([describe](const sim::TraceEntry& t) {
+            char time[32];
+            std::snprintf(time, sizeof(time), "%8.2f  ", t.time);
+            std::cout << time;
+            if (t.script) {
+                std::cout << "python: " << t.input << "   [from " << describe(t.caller) << "]\n";
+                return;
+            }
+            std::cout << (t.entity == sim::kNoEntity ? std::string(t.target) + " (nothing)" : describe(t.entity))
+                      << "." << t.input;
+            if (!t.parameter.empty()) {
+                std::cout << "(" << t.parameter << ")";
+            }
+            std::cout << "   [from " << describe(t.caller) << "]"
+                      << (t.handled || t.entity == sim::kNoEntity ? "" : "  UNHANDLED") << "\n";
+        });
     };
-    world.set_trace([&](const sim::TraceEntry& t) {
-        char time[32];
-        std::snprintf(time, sizeof(time), "%8.2f  ", t.time);
-        std::cout << time;
-        if (t.script) {
-            std::cout << "python: " << t.input << "   [from " << describe(t.caller) << "]\n";
-            return;
+    game::Session session(gfs, options);
+    session.start(args[1]);
+    std::cout << "map " << session.map() << ", level script "
+              << session.world().entity(0)->value("levelscript") << "\n";
+    for (const std::string& spec : inputs) {
+        // As an output's fields: target, input, parameter.
+        const std::size_t c1 = spec.find(',');
+        const std::size_t c2 = c1 == std::string::npos ? c1 : spec.find(',', c1 + 1);
+        if (c1 == std::string::npos) {
+            throw std::runtime_error("--input expects TARGET,INPUT[,PARAM]");
         }
-        std::cout << (t.entity == sim::kNoEntity ? std::string(t.target) + " (nothing)" : describe(t.entity)) << "."
-                  << t.input;
-        if (!t.parameter.empty()) {
-            std::cout << "(" << t.parameter << ")";
-        }
-        std::cout << "   [from " << describe(t.caller) << "]" << (t.handled || t.entity == sim::kNoEntity ? "" : "  UNHANDLED")
-                  << "\n";
-    });
-    if (const std::string_view level = world.entity(0)->value("levelscript"); !level.empty()) {
-        std::cout << "level script: " << level << "\n";
-        scripts.load_level(level);
+        session.world().queue_input(spec.substr(0, c1), spec.substr(c1 + 1, c2 == std::string::npos ? c2 : c2 - c1 - 1),
+                                    c2 == std::string::npos ? "" : spec.substr(c2 + 1), 0.0, sim::kNoEntity,
+                                    sim::kNoEntity);
     }
-    world.start();
-    world.spawn_player();
     for (double t = 0; t < seconds; t += 0.1) {
-        world.advance(std::min(0.1, seconds - t));
+        if (session.advance(std::min(0.1, seconds - t))) {
+            const auto feet = session.world().player()->feet();
+            std::cout << "\nlevel change to " << session.map() << ", the player at " << feet[0] << " " << feet[1]
+                      << " " << feet[2] << "\n";
+        }
     }
-    const auto& st = world.stats();
-    std::cout << "\n" << st.entities << " entities, " << st.outputs << " outputs; " << st.inputs << " inputs ("
-              << st.unhandled << " unhandled), " << st.scripts << " script statements in " << seconds << " s\n";
-    const auto& ps = scripts.stats();
+    const auto& st = session.world().stats();
+    std::cout << "\n" << session.map() << ": " << st.entities << " entities, " << st.outputs << " outputs; "
+              << st.inputs << " inputs (" << st.unhandled << " unhandled), " << st.scripts
+              << " script statements; " << session.maps_visited() << " maps visited\n";
+    const auto& ps = session.scripts().stats();
     std::cout << ps.statements << " Python statements, " << ps.errors << " raised; " << ps.imports
               << " modules loaded\n";
     if (!ps.unhandled_inputs.empty()) {

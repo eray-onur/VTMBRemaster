@@ -33,7 +33,6 @@ struct PythonHost::Impl {
     PyObject* main_dict = nullptr; // Borrowed from __main__.
     PyObject* builtin_import = nullptr;
     ScriptStats stats;
-    std::vector<MapChangeRequest> map_changes;
 
     void write(std::string_view text) const { output(text); }
     void report_error(std::string_view what);
@@ -833,7 +832,12 @@ PyObject* vampire_ChangeMap(PyObject*, PyObject* args) {
     if (!PyArg_ParseTuple(args, cs("dss:ChangeMap"), &delay, &landmark, &trigger)) {
         return nullptr;
     }
-    g_host->map_changes.push_back({delay, landmark, trigger});
+    // The trigger_changelevel names the map; the player arrives at `landmark`.
+    sim::World* world = need_world();
+    if (!world) {
+        return nullptr;
+    }
+    world->queue_input(trigger, "ChangeLevel", landmark, delay, sim::kNoEntity, sim::kNoEntity);
     return none();
 }
 
@@ -1159,10 +1163,6 @@ FileReader read_from(const vfs::GameFileSystem& files) {
 
 const ScriptStats& PythonHost::stats() const {
     return impl_->stats;
-}
-
-std::vector<MapChangeRequest> PythonHost::take_map_changes() {
-    return std::exchange(impl_->map_changes, {});
 }
 
 } // namespace openbl::script

@@ -24,6 +24,7 @@
 #include "openbl/render/rope_renderer.hpp"
 #include "openbl/render/sprite_renderer.hpp"
 #include "openbl/render/world_renderer.hpp"
+#include "openbl/game/session.hpp"
 #include "openbl/rhi/vulkan.hpp"
 #include "openbl/script/python_host.hpp"
 #include "openbl/sim/player.hpp"
@@ -280,6 +281,8 @@ public:
     virtual bool walking() const { return false; }
     virtual void set_walking(bool, viewer::Camera&) {}
     virtual void walk(const platform::Input&, viewer::Camera&, float) {}
+    // The game moved to another map (a level change): the scene must be rebuilt.
+    virtual bool map_changed() const { return false; }
 };
 
 // --- Test cube -------------------------------------------------------------
@@ -356,21 +359,14 @@ private:
 
 class MapScene final : public Scene {
 public:
-    MapScene(rhi::Device& device, const vfs::GameFileSystem& gfs, const std::string& name, const Options& options)
-        : settings_{options.light_scale, options.fullbright, {}, 0.0f, options.light_styles}, device_(device) {
-        std::string path = formats::normalize_game_path(name);
-        if (!path.starts_with("maps/")) {
-            path.insert(0, "maps/");
-        }
-        if (!path.ends_with(".bsp")) {
-            path += ".bsp";
-        }
-        const auto data = gfs.read(path);
-        if (!data) {
-            throw std::runtime_error("map not found: " + path);
-        }
+    // Draws the session's current map. `first`: the map the viewer started on
+    // (--show and --input apply to it).
+    MapScene(rhi::Device& device, const vfs::GameFileSystem& gfs, game::Session& session, const Options& options,
+             bool first)
+        : settings_{options.light_scale, options.fullbright, {}, 0.0f, options.light_styles}, device_(device),
+          bsp_(session.bsp()), session_(session) {
+        const std::string path = "maps/" + session.map() + ".bsp";
         const auto start = std::chrono::steady_clock::now();
-        bsp_ = formats::parse_bsp(*data);
         light_styles_.emplace(bsp_);
         pak_ = std::make_unique<formats::ZipArchive>(bsp_.pakfile);
         assets_ = std::make_unique<render::AssetSource>(gfs, pak_.get());
@@ -453,26 +449,15 @@ public:
         }
         // The local server: the map's entities and their I/O. The renderers
         // draw what it reports (hidden entities, switchable light styles).
-        // The game's Python scripts: the map's level script, then what its
-        // outputs run.
-        scripts_ = std::make_unique<script::PythonHost>(script::read_from(gfs));
-        simulation_ = std::make_unique<sim::World>(bsp_, scripts_.get());
-        rules_ = std::make_unique<sim::Rules>(sim::Rules::load(gfs));
-        simulation_->set_rules(rules_.get());
-        simulation_->set_player_character(
-            sim::Character::from_template(*rules_, "Player_" + options.clan, options.female ? 0 : 1));
-        scripts_->bind(simulation_.get());
-        if (const std::string_view level = simulation_->entity(0)->value("levelscript"); !level.empty()) {
-            scripts_->load_level(level);
+        // The game session runs the map, with its scripts and the player.
+        simulation_ = &session.world();
+        if (!first) {
+            simulation_clock_.reset(); // Its clock carries on from the scene's.
         }
-        simulation_->start();
-        // The player exists before the map's start-up outputs run, as in the
-        // game (scripts look it up); walking moves it to the camera.
-        simulation_->spawn_player();
-        for (const std::string& target : options.shown) {
+        for (const std::string& target : first ? options.shown : std::vector<std::string>{}) {
             simulation_->queue_input(target, "ScriptUnhide", "", 0.0, sim::kNoEntity, sim::kNoEntity);
         }
-        for (const std::string& spec : options.inputs) {
+        for (const std::string& spec : first ? options.inputs : std::vector<std::string>{}) {
             // As an output's fields: target, input, parameter, delay.
             if (spec.find(',') == std::string::npos) {
                 throw std::runtime_error("--input expects TARGET,INPUT[,PARAM[,DELAY]]");
@@ -499,6 +484,16 @@ public:
     }
 
     bool walking() const override { return walking_; }
+    bool map_changed() const override { return map_changed_; }
+
+    // After a level change: the camera at the player's eye, walking or not.
+    void follow_player(viewer::Camera& camera, bool walking) {
+        walking_ = walking;
+        if (const sim::Player* player = simulation_->player()) {
+            const auto eye = player->eye();
+            camera.position = {eye[0], eye[1], eye[2]};
+        }
+    }
 
     void set_walking(bool walking, viewer::Camera& camera) override {
         if (!walking) {
@@ -564,8 +559,8 @@ public:
     void draw(rhi::CommandList& cmd, const glm::mat4& projection, const glm::mat4& view, const viewer::Camera& camera,
               float time) override {
         // The server runs on the scene clock (it stops while paused).
-        if (simulation_clock_ && time > *simulation_clock_) {
-            simulation_->advance(time - *simulation_clock_);
+        if (simulation_clock_ && time > *simulation_clock_ && !map_changed_) {
+            map_changed_ = session_.advance(time - *simulation_clock_);
         }
         simulation_clock_ = time;
         if (simulation_->revision() != simulation_revision_) {
@@ -934,7 +929,7 @@ private:
     rhi::Device& device_;
     bool water_targets_ = true; // false: water without reflection and refraction (--no-water).
     render::Fog world_fog_; // From worldspawn.
-    formats::BspFile bsp_;
+    const formats::BspFile& bsp_; // The session's.
     std::unique_ptr<formats::ZipArchive> pak_;
     std::unique_ptr<render::AssetSource> assets_;
     std::unique_ptr<render::MaterialSystem> materials_;
@@ -952,9 +947,9 @@ private:
     formats::BspDrawOrder draw_order_{bsp_};
     std::optional<render::LightStyles> light_styles_; // Set once the map is parsed.
     std::array<float, render::LightStyles::kCount> frame_styles_{};
-    std::unique_ptr<sim::Rules> rules_; // Before the world, which refers to them.
-    std::unique_ptr<sim::World> simulation_;
-    std::unique_ptr<script::PythonHost> scripts_; // After the world, so it goes first.
+    game::Session& session_;
+    sim::World* simulation_ = nullptr; // The session's world for this map.
+    bool map_changed_ = false;
     std::optional<float> simulation_clock_ = 0.0f; // Scene time it has run to (it starts at 0).
     std::uint64_t simulation_revision_ = UINT64_MAX;
     bool walking_ = false;
@@ -977,9 +972,12 @@ int run(const Options& options) {
         // 4:3 aspect, whatever the window shape. The camera takes the vertical
         // angle (59.86 degrees for 75), confirmed against original screenshots.
         camera.fov = glm::degrees(2.0f * std::atan(std::tan(glm::radians(options.fov) * 0.5f) * 0.75f));
+        std::unique_ptr<game::Session> session; // Outlives the scene drawing its map.
         std::unique_ptr<Scene> scene;
         if (options.map) {
-            auto map = std::make_unique<MapScene>(*device, *gfs, *options.map, options);
+            session = std::make_unique<game::Session>(*gfs, game::SessionOptions{options.clan, options.female, {}, {}});
+            session->start(*options.map);
+            auto map = std::make_unique<MapScene>(*device, *gfs, *session, options, true);
             map->place_camera(camera);
             scene = std::move(map);
             window.set_title("OpenBL Viewer - " + *options.map + " - " + info.adapter);
@@ -1034,7 +1032,7 @@ int run(const Options& options) {
                          "          V walk (Space jump, Ctrl crouch, Shift walk slowly, E use) or fly again,\n"
                          "          C copy the view as --pos/--angles, P pause the scene clock, Esc quit\n";
         }
-        const std::string title = options.map ? "OpenBL Viewer - " + *options.map : "OpenBL Viewer";
+        std::string title = options.map ? "OpenBL Viewer - " + *options.map : "OpenBL Viewer";
         auto last = start_time;
         auto title_time = start_time;
         int title_frames = 0;
@@ -1063,6 +1061,17 @@ int run(const Options& options) {
             }
             if (input.pressed(platform::Key::V)) {
                 scene->set_walking(!scene->walking(), camera);
+            }
+            if (scene->map_changed()) {
+                // A level change: draw the next map, the camera where the player arrived.
+                const bool walking = scene->walking();
+                scene.reset();
+                auto map = std::make_unique<MapScene>(*device, *gfs, *session, options, false);
+                map->follow_player(camera, walking);
+                scene = std::move(map);
+                title = "OpenBL Viewer - " + session->map();
+                window.set_title(title);
+                std::cout << "level change to " << session->map() << "\n";
             }
             // A long frame (loading, dragging the window) must not throw the camera across the map.
             if (scene->walking()) {

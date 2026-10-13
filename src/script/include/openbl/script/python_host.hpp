@@ -39,13 +39,6 @@ struct ScriptStats {
     std::map<std::string, std::size_t> unhandled_inputs;
 };
 
-// A level change a script asked for (ChangeMap); the game carries it out.
-struct MapChangeRequest {
-    double delay = 0;
-    std::string landmark; // Where the player arrives (info_landmark).
-    std::string trigger;  // The trigger_changelevel that names the map.
-};
-
 class PythonHost final : public sim::ScriptHost {
 public:
     // Starts the interpreter as the original does: python/ and python/lib/
@@ -76,8 +69,6 @@ public:
     std::optional<std::string> eval(std::string_view expression);
 
     const ScriptStats& stats() const;
-    // Map changes scripts have asked for since the last call, oldest first.
-    std::vector<MapChangeRequest> take_map_changes();
 
     struct Impl;
 

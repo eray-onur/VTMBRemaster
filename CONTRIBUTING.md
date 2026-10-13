@@ -18,6 +18,7 @@ src/formats/   Readers and writers for game file formats (no engine dependencies
 src/vfs/       Merged view of loose files and VPK archives
 src/sim/       The server simulation: entities, entity I/O, collision, the player
 src/script/    The Python script host (runs the game's scripts)
+src/game/      A game being played: the session, its maps and level changes
 src/platform/  Window and input (SDL3)
 src/rhi/       Rendering hardware interface and its Vulkan backend
 src/render/    Renderer building blocks (texture uploads, ...)

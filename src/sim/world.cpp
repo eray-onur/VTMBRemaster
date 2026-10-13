@@ -104,7 +104,8 @@ void World::spawn(EntityId id) {
     }
 }
 
-void World::start() {
+void World::start(bool new_game) {
+    new_game_ = new_game;
     // Parents by name (the first entity so named, as Source takes).
     for (const auto& e : entities_) {
         if (const std::string_view parent = e->value("parentname"); !parent.empty()) {
@@ -364,6 +365,50 @@ Player& World::spawn_player() {
     return *player_;
 }
 
+void World::revisit() {
+    new_game_ = false;
+    for (std::size_t i = 0; i < entities_.size(); ++i) { // Revisits may add entities.
+        if (!entities_[i]->removed()) {
+            entities_[i]->revisit(*this);
+        }
+    }
+    touch();
+}
+
+std::optional<formats::Vec3> World::landmark(std::string_view name) const {
+    for (EntityId id : find_by_name(name)) {
+        if (entities_[id]->classname() == "info_landmark") {
+            return entities_[id]->origin();
+        }
+    }
+    return std::nullopt;
+}
+
+void World::request_level_change(std::string_view map, std::string_view landmark_name) {
+    if (level_change_ || map.empty()) {
+        return;
+    }
+    LevelChange change{std::string(map), std::string(landmark_name), {}};
+    if (const auto mark = landmark(landmark_name); mark && player_) {
+        const auto feet = player_->feet();
+        change.offset = {feet[0] - (*mark)[0], feet[1] - (*mark)[1], feet[2] - (*mark)[2]};
+    }
+    level_change_ = std::move(change);
+}
+
+Player& World::arrive(const LevelChange& change, Character character) {
+    Player& player = spawn_player();
+    player.set_character(std::move(character));
+    if (const auto mark = landmark(change.landmark)) {
+        player.teleport(*this, {(*mark)[0] + change.offset[0], (*mark)[1] + change.offset[1],
+                                (*mark)[2] + change.offset[2]});
+    }
+    // Arriving in the next map's door back must not take the player back.
+    touch_volumes(false);
+    touch();
+    return player;
+}
+
 EntityId World::use(EntityId activator, const formats::Vec3& eye, const formats::Vec3& direction) {
     constexpr float kReach = 96.0f; // Source's use distance is about 80 units.
     const formats::Vec3 end{eye[0] + direction[0] * kReach, eye[1] + direction[1] * kReach,
@@ -372,6 +417,25 @@ EntityId World::use(EntityId activator, const formats::Vec3& eye, const formats:
     const Trace hit = trace(eye, end, {0, 0, 0}, {0, 0, 0}, contents::PlayerSolid, activator);
     float best = hit.fraction * kReach;
     EntityId target = hit.entity >= 0 ? static_cast<EntityId>(hit.entity) : kNoEntity;
+    // Usable volumes (doors to other maps) the ray enters, up to a little
+    // beyond what it hit: they wrap the door the ray stops at.
+    constexpr float kVolumeSlack = 16.0f;
+    const float wall = best;
+    for (const TouchVolume& v : triggers_) {
+        if (!v.trigger->usable()) {
+            continue;
+        }
+        Transform pose = Transform::translate(v.trigger->origin());
+        if (const auto moved = render_transform(v.trigger->id())) {
+            pose = moved->after(pose);
+        }
+        const Trace t = collision_->trace_moved(v.model, pose, eye, end, {0, 0, 0}, {0, 0, 0}, contents::Any);
+        const float distance = t.start_solid ? 0.0f : t.fraction * kReach;
+        if ((t.start_solid || t.fraction < 1.0f) && distance <= wall + kVolumeSlack && distance < best + kVolumeSlack) {
+            best = distance;
+            target = v.trigger->id();
+        }
+    }
     // Small props near the ray, nearer than what it hit.
     for (const auto& e : entities_) {
         const float radius = e->use_radius();
@@ -401,12 +465,19 @@ EntityId World::use(EntityId activator, const formats::Vec3& eye, const formats:
 }
 
 void World::update_touches() {
+    touch_volumes(true);
+}
+
+void World::touch_volumes(bool fire) {
     if (!player_) {
         return;
     }
     const EntityId who = player_->id();
     for (TouchVolume& v : triggers_) {
         Trigger& t = *v.trigger;
+        if (!fire && !t.usable()) {
+            continue;
+        }
         bool inside = false;
         if (t.active()) {
             Transform pose = Transform::translate(t.origin());
@@ -417,7 +488,9 @@ void World::update_touches() {
             inside = collision_->trace_moved(v.model, pose, feet, feet, player_->mins(), player_->maxs(), contents::Any)
                          .start_solid;
         }
-        if (inside && !v.touched) {
+        if (!fire) {
+            v.touched = inside;
+        } else if (inside && !v.touched) {
             v.touched = true;
             t.start_touch(*this, who);
         } else if (inside) {

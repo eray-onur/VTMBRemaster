@@ -25,6 +25,7 @@ add_executable(openbl_tests
     test_pickle.cpp
     test_rope.cpp
     test_sav.cpp
+    test_session.cpp
     test_script.cpp
     test_sim.cpp
     test_vpk.cpp
@@ -42,7 +43,7 @@ add_executable(openbl_tests
     test_vmt_proxies.cpp
     test_vtf.cpp
     test_wav.cpp)
-target_link_libraries(openbl_tests PRIVATE openbl::formats openbl::vfs openbl::anim openbl::particles openbl::sim openbl::script doctest::doctest ZLIB::ZLIB openbl_options)
+target_link_libraries(openbl_tests PRIVATE openbl::formats openbl::vfs openbl::anim openbl::particles openbl::sim openbl::script openbl::game doctest::doctest ZLIB::ZLIB openbl_options)
 # Include real std headers instead of doctest's forward declarations, which newer MSVC rejects.
 target_compile_definitions(openbl_tests PRIVATE DOCTEST_CONFIG_USE_STD_HEADERS)
 if(OPENBL_WITH_FFMPEG)

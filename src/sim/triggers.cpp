@@ -94,9 +94,50 @@ public:
     }
 };
 
+// trigger_changelevel: takes the player to another map ("map"), at the same
+// place relative to "landmark" (an info_landmark both maps have). Bloodlines'
+// doors to other maps are these: spawnflag 2 (284 of 331) turns touching off,
+// leaving use, the ChangeLevel input and scripts' ChangeMap. Hidden ones
+// (StartHidden) wait for ScriptUnhide.
+class TriggerChangeLevel final : public Trigger {
+public:
+    using Trigger::Trigger;
+    bool active() const override {
+        return enabled() && !hidden() && !removed() && (spawnflags() & 2) == 0;
+    }
+    bool usable() const override { return !hidden() && !removed(); }
+    void start_touch(World& world, EntityId activator) override {
+        Trigger::start_touch(world, activator);
+        change(world, activator, {});
+    }
+    bool use(World& world, EntityId activator) override {
+        if (!usable()) {
+            return false;
+        }
+        change(world, activator, {});
+        return true;
+    }
+    // ChangeLevel: the parameter, if any, names the landmark instead (ChangeMap).
+    bool input(World& world, std::string_view name, std::string_view parameter, EntityId activator,
+               EntityId caller) override {
+        if (iequals(name, "ChangeLevel")) {
+            change(world, activator, parameter);
+            return true;
+        }
+        return Trigger::input(world, name, parameter, activator, caller);
+    }
+
+private:
+    void change(World& world, EntityId activator, std::string_view landmark) {
+        fire_output(world, "OnChangeLevel", activator);
+        world.request_level_change(value("map"), landmark.empty() ? value("landmark") : landmark);
+    }
+};
+
 } // namespace
 
 void add_trigger_classes(EntityClasses& classes) {
+    classes["trigger_changelevel"] = make<TriggerChangeLevel>();
     classes["trigger_multiple"] = make<TriggerMultiple>();
     classes["trigger_once"] = make<TriggerOnce>();
     classes["trigger_teleport"] = make<TriggerTeleport>();

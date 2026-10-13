@@ -16,9 +16,11 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <queue>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace openbl::sim {
@@ -55,6 +57,14 @@ struct TraceEntry {
     bool handled = false;        // Some class or common input understood it.
 };
 
+// A level change an entity asked for (trigger_changelevel): the map, the
+// landmark both maps have, and where the player stood relative to it.
+struct LevelChange {
+    std::string map;
+    std::string landmark;
+    formats::Vec3 offset{};
+};
+
 class World {
 public:
     // Creates an entity per map entity; `scripts` (may be null) runs the
@@ -65,8 +75,24 @@ public:
     World(const World&) = delete;
     World& operator=(const World&) = delete;
 
-    // Spawns every entity, then activates them (logic_auto fires).
-    void start();
+    // Spawns every entity, then activates them (logic_auto fires). new_game:
+    // the map starts a game rather than being reached by a level change.
+    void start(bool new_game = true);
+    bool new_game() const { return new_game_; }
+    // Entering a map again after a level change: what fires on every load
+    // (logic_auto's OnMapLoad).
+    void revisit();
+
+    // Level changes: an entity asks for one (the first request until it is
+    // taken counts); the game takes it, keeps this world for a later visit,
+    // and brings the player into the next map with arrive(): as `character`,
+    // at the landmark plus the offset (the player start if it lacks the
+    // landmark).
+    void request_level_change(std::string_view map, std::string_view landmark);
+    std::optional<LevelChange> take_level_change() { return std::exchange(level_change_, std::nullopt); }
+    Player& arrive(const LevelChange& change, Character character);
+    // An info_landmark's origin, by name.
+    std::optional<formats::Vec3> landmark(std::string_view name) const;
     // Runs the clock `seconds` forward: queued inputs and thinks due by then,
     // in time order (inputs queued with no delay run in the same step).
     void advance(double seconds);
@@ -172,6 +198,8 @@ private:
     };
     std::vector<EntityId> resolve(std::string_view target, EntityId activator, EntityId caller) const;
     void deliver(const Event& event);
+    // fire false: only notes which doors to other maps the player stands in.
+    void touch_volumes(bool fire);
     // A map entity's object: its class's, or a plain Entity.
     std::unique_ptr<Entity> make_entity(EntityId id, formats::BspEntityPairs pairs);
 
@@ -182,6 +210,8 @@ private:
     Player* player_ = nullptr; // Owned by entities_.
     const Rules* rules_ = nullptr;
     std::optional<Character> player_character_;
+    std::optional<LevelChange> level_change_;
+    bool new_game_ = true;
     // Touch triggers with their brush models, and whether the player is in each.
     struct TouchVolume {
         Trigger* trigger;

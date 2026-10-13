@@ -57,6 +57,8 @@ public:
     virtual void spawn(World& world);
     // Once the map has spawned and is running (logic_auto fires here).
     virtual void activate(World& world);
+    // Each time the map is entered again after a level change.
+    virtual void revisit(World&) {}
     // Handles an input of this class; false if the class has no such input
     // (the world then tries the inputs every entity has).
     virtual bool input(World& world, std::string_view name, std::string_view parameter, EntityId activator,

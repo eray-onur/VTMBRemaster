@@ -13,16 +13,23 @@ namespace openbl::sim {
 
 namespace {
 
-// logic_auto: fires when the map starts. Spawnflag 1 removes it afterwards.
+// logic_auto: fires when the map starts. OnMapLoad, the only output the
+// shipped maps use (438 times), fires every time the map is entered, so hub
+// scripts run again on each visit; OnMapSpawn when it first spawns, and
+// OnNewGame when it starts a game. Spawnflag 1 removes it after firing.
+// Loading a save (OnLoadGame) comes with saves (Phase 3).
 class LogicAuto final : public Entity {
 public:
     using Entity::Entity;
     void activate(World& world) override {
-        // A map loaded fresh: what the original fires on a new game. Loading a
-        // save (OnLoadGame) and level transitions come with saves (Phase 3).
-        for (const char* output : {"OnMapSpawn", "OnMapLoad", "OnNewGame"}) {
-            fire_output(world, output, id());
+        fire_output(world, "OnMapSpawn", id());
+        if (world.new_game()) {
+            fire_output(world, "OnNewGame", id());
         }
+        revisit(world);
+    }
+    void revisit(World& world) override {
+        fire_output(world, "OnMapLoad", id());
         if (spawnflags() & 1) {
             world.remove(id());
         }

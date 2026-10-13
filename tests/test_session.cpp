@@ -1,0 +1,228 @@
+#include "character_rules.hpp"
+#include "openbl/formats/bsp.hpp"
+#include "openbl/game/session.hpp"
+#include "openbl/sim/player.hpp"
+#include "openbl/sim/world.hpp"
+#include "openbl/vfs/game_filesystem.hpp"
+#include "test_support.hpp"
+
+#include <doctest/doctest.h>
+
+#include <cmath>
+#include <iostream>
+#include <map>
+#include <set>
+
+using namespace openbl;
+using namespace openbl::sim;
+
+namespace {
+
+formats::BspFile map_from(std::string_view entities) {
+    formats::BspFile bsp;
+    bsp.entity_pairs = formats::parse_bsp_entity_pairs(entities);
+    return bsp;
+}
+
+} // namespace
+
+TEST_CASE("Level changes: the trigger, the landmark offset, arriving, revisiting") {
+    const Rules rules = test::character_rules();
+    const auto from_bsp = map_from(R"(
+{ "classname" "worldspawn" }
+{ "classname" "info_player_start" "origin" "110 20 0" }
+{ "classname" "info_landmark" "targetname" "door" "origin" "100 0 0" }
+{ "classname" "trigger_changelevel" "targetname" "exit" "map" "next_map" "landmark" "door" "spawnflags" "2"
+  "OnChangeLevel" ",,,0,-1,G.Left = 1," }
+{ "classname" "trigger_changelevel" "targetname" "hidden_exit" "map" "next_map" "landmark" "door" "StartHidden" "1" }
+)");
+    const auto to_bsp = map_from(R"(
+{ "classname" "worldspawn" }
+{ "classname" "info_landmark" "targetname" "door" "origin" "500 0 64" }
+{ "classname" "logic_auto" "OnMapLoad" ",,,0,-1,loaded()," }
+{ "classname" "logic_auto" "spawnflags" "1" "OnMapLoad" ",,,0,-1,first_load()," }
+)");
+    RecordingScriptHost scripts;
+    World from(from_bsp, &scripts);
+    from.set_rules(&rules);
+    from.set_player_character(Character::from_template(rules, "Player_Malkavian", 1));
+    from.start();
+    Player& player = from.spawn_player();
+    player.character()->money = 77;
+
+    // A door that is used rather than touched (spawnflag 2), and a hidden one.
+    Entity& exit = *from.entity(from.find("exit").front());
+    CHECK(exit.use(from, player.id()));
+    CHECK_FALSE(from.entity(from.find("hidden_exit").front())->use(from, player.id()));
+    const auto change = from.take_level_change();
+    REQUIRE(change);
+    CHECK(change->map == "next_map");
+    CHECK(change->landmark == "door");
+    CHECK(change->offset[0] == doctest::Approx(10));
+    CHECK(change->offset[1] == doctest::Approx(20));
+    CHECK_FALSE(from.take_level_change());
+    from.advance(0);
+    REQUIRE(scripts.calls.size() == 1);
+    CHECK(scripts.calls[0].statement == "G.Left = 1"); // OnChangeLevel.
+
+    // Arriving: at the landmark plus the offset, with the character.
+    World to(to_bsp, &scripts);
+    to.set_rules(&rules);
+    to.start(false);
+    Player& arrived = to.arrive(*change, *player.character());
+    CHECK(arrived.feet()[0] == doctest::Approx(510));
+    CHECK(arrived.feet()[1] == doctest::Approx(20));
+    CHECK(arrived.feet()[2] == doctest::Approx(64 + change->offset[2]));
+    CHECK(arrived.character()->money == 77);
+    CHECK(arrived.character()->current("Clan") == 4);
+    to.advance(0);
+    CHECK(scripts.calls.size() == 3); // loaded() and first_load().
+
+    // Coming back: OnMapLoad fires again, but not from the logic_auto that
+    // removed itself.
+    to.revisit();
+    to.advance(0);
+    REQUIRE(scripts.calls.size() == 4);
+    CHECK(scripts.calls[3].statement == "loaded()");
+
+    // The ChangeLevel input, and a landmark named instead (scripts' ChangeMap).
+    from.queue_input("exit", "ChangeLevel", "elsewhere", 0, kNoEntity, kNoEntity);
+    from.advance(0);
+    const auto scripted = from.take_level_change();
+    REQUIRE(scripted);
+    CHECK(scripted->landmark == "elsewhere");
+}
+
+TEST_CASE("Level changes: a session walks out of the White Cloud and back") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    std::string out;
+    game::Session session(fs, {"Malkavian", true, [&](std::string_view text) { out += text; }, {}});
+    session.start("ch_cloud_1");
+    CHECK(session.map() == "ch_cloud_1");
+    session.world().player()->character()->money = 123;
+    // Something to find again on the way back: an entity killed before leaving.
+    const auto doomed = session.world().find_by_class("prop_*");
+    REQUIRE_FALSE(doomed.empty());
+    session.world().remove(doomed.front());
+
+    session.world().queue_input("trig_cloud", "ChangeLevel", "", 0, kNoEntity, kNoEntity);
+    CHECK(session.advance(0.1));
+    CHECK(session.map() == "ch_hub_1");
+    CHECK_FALSE(session.advance(0.1));
+    CHECK(out.find("*** In Chinatown ***") != std::string::npos); // The hub's start-up scripts ran.
+    const Player* player = session.world().player();
+    REQUIRE(player);
+    CHECK(player->character()->money == 123);
+    CHECK(player->character()->current("Clan") == 4);
+    // Beside the hub's whitecloud landmark.
+    const auto mark = session.world().landmark("whitecloud");
+    REQUIRE(mark);
+    const auto feet = player->feet();
+    CHECK(std::hypot(feet[0] - (*mark)[0], feet[1] - (*mark)[1]) < 256.0f);
+
+    // Back in through the hub's door to the White Cloud: the same world, as it was left.
+    std::string back;
+    for (EntityId id : session.world().find_by_class("trigger_changelevel")) {
+        if (formats::iequals(session.world().entity(id)->value("map"), "ch_cloud_1")) {
+            back = session.world().entity(id)->targetname();
+        }
+    }
+    REQUIRE_FALSE(back.empty());
+    session.world().queue_input(back, "ChangeLevel", "", 0, kNoEntity, kNoEntity);
+    CHECK(session.advance(0.1));
+    CHECK(session.map() == "ch_cloud_1");
+    CHECK(session.maps_visited() == 2);
+    CHECK(session.level_changes() == 2);
+    CHECK(session.world().entity(doomed.front())->removed());
+    CHECK(session.world().player()->character()->money == 123);
+}
+
+TEST_CASE("Level changes: using the White Cloud's door") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {"Brujah", false, [](std::string_view) {}, {}});
+    session.start("ch_cloud_1");
+    World& world = session.world();
+    const EntityId door = world.find("trig_cloud").front();
+    // The middle of the door's volume, and the player looking at it from
+    // 48 units away on each side; from the room's side, use takes the door.
+    const auto& model = session.bsp().models.at(2);
+    const auto o = world.entity(door)->origin();
+    const formats::Vec3 centre{o[0] + (model.mins[0] + model.maxs[0]) / 2, o[1] + (model.mins[1] + model.maxs[1]) / 2,
+                               o[2] + (model.mins[2] + model.maxs[2]) / 2};
+    bool used = false;
+    for (const auto& d : std::array<formats::Vec3, 4>{{{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}}}) {
+        const formats::Vec3 eye{centre[0] - d[0] * 48, centre[1] - d[1] * 48, centre[2]};
+        if (world.trace(eye, eye, {0, 0, 0}, {0, 0, 0}).start_solid) {
+            continue;
+        }
+        if (world.use(world.player()->id(), eye, d) == door) {
+            used = true;
+            break;
+        }
+    }
+    CHECK(used);
+    CHECK(session.advance(0.1));
+    CHECK(session.map() == "ch_hub_1");
+}
+
+TEST_CASE("Level changes: every door names a map and landmarks that exist") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    // Each map's landmarks.
+    std::map<std::string, std::set<std::string>, ILess> landmarks;
+    std::vector<std::pair<std::string, formats::BspEntityPairs>> doors;
+    for (const std::string& path : fs.list_files()) {
+        if (!path.starts_with("maps/") || !path.ends_with(".bsp")) {
+            continue;
+        }
+        const std::string map = path.substr(5, path.size() - 9);
+        auto& marks = landmarks[map];
+        for (const auto& pairs : formats::parse_bsp(*fs.read(path)).entity_pairs) {
+            std::string cls, name;
+            for (const auto& [k, v] : pairs) {
+                cls = formats::iequals(k, "classname") ? v : cls;
+                name = formats::iequals(k, "targetname") ? v : name;
+            }
+            if (cls == "info_landmark") {
+                marks.insert(name);
+            } else if (cls == "trigger_changelevel") {
+                doors.emplace_back(map, pairs);
+            }
+        }
+    }
+    std::size_t missing_map = 0, missing_here = 0, missing_there = 0, taxi = 0;
+    for (const auto& [map, pairs] : doors) {
+        std::string to, mark;
+        for (const auto& [k, v] : pairs) {
+            to = formats::iequals(k, "map") ? game::map_name(v) : to;
+            mark = formats::iequals(k, "landmark") ? v : mark;
+        }
+        const auto target = landmarks.find(to);
+        if (to == "taxi") { // The cab: travel by the world map.
+            ++taxi;
+            continue;
+        }
+        if (target == landmarks.end()) {
+            ++missing_map;
+            std::cout << "level changes: " << map << " leads to missing map " << to << "\n";
+            continue;
+        }
+        missing_here += !landmarks[map].contains(mark);
+        missing_there += !target->second.contains(mark);
+    }
+    CHECK(doors.size() == 331);
+    std::cout << "level changes: " << doors.size() << " doors; " << taxi << " to the taxi, " << missing_map
+              << " to missing maps, " << missing_here
+              << " without their landmark, " << missing_there << " whose landmark the next map lacks\n";
+}

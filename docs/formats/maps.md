@@ -136,6 +136,14 @@ Keys can repeat: an entity has one `OnTrigger` line per connection of that outpu
 
 **Outputs** (keys starting with `On`, 176 different names) connect the entity to inputs on others. All 16,214 in the shipped maps have seven comma-separated fields: target, input, parameter, delay in seconds, how many more times it may fire (`-1` always: 15,015; `1` once: 1,199), a Python statement, and an empty field. The Python field is Bloodlines' own: it runs in the game's interpreter when the output fires, after the delay like the input (`,,,3,-1,YukieFloat(421),` waits three seconds), and 1,535 connections have only it (an empty target and input), such as `OnDeath` running `G.Yukie_Quest = 2`. No statement contains a comma. Targets are a targetname or classname, compared without case; 214 end in `*`, matching any ending; keywords are `!activator` (25), `!playercontroller` (20), `!caller` (4) and `!player` (2). `formats::parse_entity_output` reads them; the simulation's entity I/O is in `src/sim` ([ARCHITECTURE.md](../ARCHITECTURE.md)).
 
+## Level changes
+
+A `trigger_changelevel` (331 in the shipped maps) takes the player to the map its `map` key names, at the same place relative to the `info_landmark` its `landmark` key names, which both maps have (347 landmarks in all). Map names are written three ways (`hw_hub_1`, `hw_hub_1.bsp`, `maps/la_hub_1.bsp`). The original's server DLL fires them by touch, by use and by being executed directly. Spawnflag 2 (284 of them) turns touch off, as in Source: these are Bloodlines' doors, which the player uses. 62 start hidden until a script shows them, and 193 fire `OnChangeLevel`. Scripts change level with `ChangeMap(delay, landmark, trigger)`, which names the trigger and the landmark.
+
+Checked across every door: 18 lead to `taxi`, the cab ride over the world map, and 6 to maps that do not exist: `sewer_map` (the sewer travel screen) twice, and cut maps (`sp_lonewolf_1`, `la_chambers_1` twice, `temp_mingxiao_launcher`). 3 doors' own maps lack their landmark, and 5 name a landmark the next map lacks; the player then arrives at the player start. The DLL also names `taxi_landmark`, `sewer_map_landmark` and `masq_landmark`.
+
+Every `logic_auto` in the shipped maps uses `OnMapLoad` (438), which fires each time the map is entered, so a hub's scripts run again on each visit; spawnflag 1 removes a `logic_auto` after its first firing. A map the player returns to keeps its state (`game::Session` keeps each visited map's world; the original keeps them in its save).
+
 ## Leafs (32 bytes)
 
 | Offset | Field |

@@ -39,6 +39,8 @@ Bloodlines' game logic is largely written in Python and ships in the game data. 
 
 The interpreter is **Python 2.1, the version the game embeds** (its compiled scripts carry magic 60202), built from CPython 2.1.3's source for today's 64-bit compilers; the PSF licence of 2.1.1 and later is GPL-compatible. The game's own `vampire_python21.dll` cannot be used: it is 32-bit and an original binary. Running the same version means the scripts, the Python state pickled in saves and statements in entity outputs and dialogue behave exactly as in the original, with no translation layer. The simulation hands statements to the host through `sim::ScriptHost`, so the host can be built and replaced on its own.
 
+The game layer (`src/game`) holds a game being played: `game::Session` owns the rules, the script host and every visited map's world, and carries out level changes, moving the player with their character from one world to the next. A map the player returns to is the world they left, as the original keeps each visited map's state.
+
 **Current shape.** `cmake/Python21.cmake` builds the interpreter as a static library with OpenBL's own `config.h` and module table: no threads, no dynamic loading, no modules that reach the operating system. `script::PythonHost` (`src/script`) embeds it, one per process for the whole session as in the original. It imports modules through the game's file system (so packs and mods layer as for every other asset), provides the engine's `vampire` module and `G`, and acts on the `sim::World` it is bound to. [scripting/README.md](scripting/README.md) records the API and what is implemented of it.
 
 ### 4. Rendering goes through an RHI

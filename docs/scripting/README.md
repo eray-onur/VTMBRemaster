@@ -52,7 +52,7 @@ Every name below is imported into `__main__`, so scripts call them bare or as `_
 | `FindEntitiesByClass(classname)` | A list of the entities of that class. | Yes |
 | `FindPlayer()` | The player, or `None` before one is spawned. | Yes |
 | `ScheduleTask(delay, statement)` | Runs a statement after `delay` seconds (41 calls in the scripts). | Yes, through the simulation's event queue |
-| `ChangeMap(delay, landmark, trigger)` | Changes level: the player arrives at the `info_landmark`, through the named `trigger_changelevel`. | Recorded for the game to carry out (`take_map_changes`); level changes are not implemented yet |
+| `ChangeMap(delay, landmark, trigger)` | Changes level after `delay` seconds through the named `trigger_changelevel`, which names the map; the player arrives at `landmark`. | Yes: the trigger's `ChangeLevel` input with the landmark as its parameter ([formats/maps.md](../formats/maps.md#level-changes)) |
 | `CreateEntityNoSpawn(classname, origin, angles)` | Creates an entity without spawning it. | Yes |
 | `CallEntitySpawn(entity)` | Spawns an entity made by `CreateEntityNoSpawn`. | Yes |
 | `SquadSeesPlayer`, `IsPCMalk`, `OneOfSet`, the `*_Open` flags | Named in the DLL; unused by the shipped scripts or not yet understood. | No |

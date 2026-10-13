@@ -13,7 +13,10 @@ public:
     Trigger(EntityId id, formats::BspEntityPairs kv);
 
     // Whether the player can touch it now.
-    bool active() const;
+    virtual bool active() const;
+    // Whether the player can use it from a distance (looking at its volume
+    // and pressing use), as Bloodlines' doors to other maps.
+    virtual bool usable() const { return false; }
     bool input(World& world, std::string_view name, std::string_view parameter, EntityId activator,
                EntityId caller) override;
 
@@ -21,6 +24,9 @@ public:
     virtual void start_touch(World& world, EntityId activator);
     virtual void touching(World& world, EntityId activator);
     virtual void end_touch(World& world, EntityId activator);
+
+protected:
+    bool enabled() const { return enabled_; }
 
 private:
     bool enabled_ = true;

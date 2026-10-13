@@ -174,6 +174,7 @@ TEST_CASE("Python host: scripts find entities, call their inputs and read their 
   "health" "25" "origin" "1 2 3" "angles" "0 90 0" }
 { "classname" "info_target" "targetname" "spot" }
 { "classname" "info_target" "targetname" "spot" }
+{ "classname" "trigger_changelevel" "targetname" "trig" "map" "other_map" "landmark" "door" "spawnflags" "2" }
 )");
     sim::World world(bsp, &host);
     host.bind(&world);
@@ -228,12 +229,16 @@ TEST_CASE("Python host: scripts find entities, call their inputs and read their 
                     "e.SetName('made')"));
     CHECK(host.eval("Find('made').GetOrigin()") == "(4.0, 5.0, 6.0)");
 
+    // ChangeMap: the named trigger_changelevel, after the delay, to its map,
+    // arriving at the landmark the script names.
     CHECK(host.exec("ChangeMap(2.5, 'land', 'trig')"));
-    const auto changes = host.take_map_changes();
-    REQUIRE(changes.size() == 1);
-    CHECK(changes[0].landmark == "land");
-    CHECK(changes[0].trigger == "trig");
-    CHECK(host.take_map_changes().empty());
+    world.advance(2.0);
+    CHECK_FALSE(world.take_level_change());
+    world.advance(1.0);
+    const auto change = world.take_level_change();
+    REQUIRE(change);
+    CHECK(change->map == "other_map");
+    CHECK(change->landmark == "land");
 
     CHECK(host.eval("FindPlayer()") == "None");
     world.spawn_player();
