@@ -1,0 +1,88 @@
+#pragma once
+
+// The Python script host (docs/ARCHITECTURE.md, decision 3): the game's own
+// scripts run unmodified in the Python 2.1 that OpenBL embeds, with the module
+// API the original engine gives them (docs/scripting/README.md).
+//
+// Like the original, the host keeps one interpreter for the whole session:
+// modules imported on one map (and their globals) are still there on the
+// next. Modules come from the game's file system (loose files, packs and
+// mods), never from the disk directly.
+
+#include "openbl/sim/script_host.hpp"
+#include "openbl/sim/world.hpp"
+#include "openbl/vfs/game_filesystem.hpp"
+
+#include <cstddef>
+#include <functional>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace openbl::script {
+
+// Reads a game file by its path ("python/vamputil.py"), or nullopt.
+using FileReader = std::function<std::optional<std::string>(std::string_view path)>;
+// Reads through a game file system, which must outlive the reader.
+FileReader read_from(const vfs::GameFileSystem& files);
+// Where print statements, warnings and tracebacks go.
+using OutputSink = std::function<void(std::string_view text)>;
+
+struct ScriptStats {
+    std::size_t statements = 0; // Run through run(), exec() and eval().
+    std::size_t errors = 0;     // Statements, expressions and level scripts that raised.
+    std::size_t imports = 0;    // Modules loaded from the game's files.
+    // Inputs scripts called on entities that no class understood, by "class.Input".
+    std::map<std::string, std::size_t> unhandled_inputs;
+};
+
+// A level change a script asked for (ChangeMap); the game carries it out.
+struct MapChangeRequest {
+    double delay = 0;
+    std::string landmark; // Where the player arrives (info_landmark).
+    std::string trigger;  // The trigger_changelevel that names the map.
+};
+
+class PythonHost final : public sim::ScriptHost {
+public:
+    // Starts the interpreter as the original does: python/ and python/lib/
+    // on the module search path, the engine's `vampire` module built in, the
+    // global variables object `G`, then `from vampire import *` and
+    // `from vamputil import *` in __main__. Python 2.1 keeps its state in
+    // process globals, so one host may exist at a time (a second throws
+    // std::logic_error). `output` defaults to standard output.
+    explicit PythonHost(FileReader read, OutputSink output = {});
+    ~PythonHost() override;
+    PythonHost(const PythonHost&) = delete;
+    PythonHost& operator=(const PythonHost&) = delete;
+
+    // The world whose entities scripts see; null for none. Entity objects
+    // scripts kept from an earlier world report it as deleted. Unbind (or
+    // bind another) before the world is destroyed.
+    void bind(sim::World* world);
+    // A map's level script (worldspawn's "levelscript"): adds python/<name>/
+    // to the search path and runs `from <name> import *` in __main__. False if
+    // it raised (the traceback goes to the output).
+    bool load_level(std::string_view name);
+
+    // sim::ScriptHost: an entity output's statement, run in __main__.
+    void run(std::string_view statement, const sim::ScriptContext& context) override;
+    // Runs Python source in __main__; false if it raised.
+    bool exec(std::string_view source);
+    // Evaluates an expression in __main__: its str(), or nullopt if it raised.
+    std::optional<std::string> eval(std::string_view expression);
+
+    const ScriptStats& stats() const;
+    // Map changes scripts have asked for since the last call, oldest first.
+    std::vector<MapChangeRequest> take_map_changes();
+
+    struct Impl;
+
+private:
+    std::unique_ptr<Impl> impl_;
+};
+
+} // namespace openbl::script

@@ -16,6 +16,8 @@
 cmake/         Third-party dependencies (pinned and hash-checked)
 src/formats/   Readers and writers for game file formats (no engine dependencies; zlib only)
 src/vfs/       Merged view of loose files and VPK archives
+src/sim/       The server simulation: entities, entity I/O, collision, the player
+src/script/    The Python script host (runs the game's scripts)
 src/platform/  Window and input (SDL3)
 src/rhi/       Rendering hardware interface and its Vulkan backend
 src/render/    Renderer building blocks (texture uploads, ...)

@@ -36,6 +36,8 @@ public:
     float number(std::string_view key, float fallback = 0.0f) const;
     int spawnflags() const { return static_cast<int>(number("spawnflags")); }
     const formats::BspEntityPairs& keyvalues() const { return keyvalues_; }
+    // Sets a keyvalue (its last value if it has several); "targetname" renames.
+    void set_value(std::string_view key, std::string value);
 
     // Hidden entities are not drawn ("StartHidden", ScriptHide / ScriptUnhide).
     bool hidden() const { return hidden_; }

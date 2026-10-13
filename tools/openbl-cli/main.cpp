@@ -29,6 +29,7 @@
 #include <optional>
 #include <span>
 #include <unordered_map>
+#include "openbl/script/python_host.hpp"
 #include "openbl/sim/world.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
 
@@ -1440,8 +1441,9 @@ int cmd_sim(const std::vector<std::string_view>& args) {
     }
     const vfs::GameFileSystem gfs(game_dir_arg(args, dir_arg), game_mods());
     const auto bsp = load_map(gfs, args[1]);
-    sim::RecordingScriptHost scripts;
+    script::PythonHost scripts(script::read_from(gfs));
     sim::World world(bsp, &scripts);
+    scripts.bind(&world);
     auto describe = [&](sim::EntityId id) {
         const sim::Entity* e = world.entity(id);
         if (!e) {
@@ -1466,13 +1468,28 @@ int cmd_sim(const std::vector<std::string_view>& args) {
         std::cout << "   [from " << describe(t.caller) << "]" << (t.handled || t.entity == sim::kNoEntity ? "" : "  UNHANDLED")
                   << "\n";
     });
+    if (const std::string_view level = world.entity(0)->value("levelscript"); !level.empty()) {
+        std::cout << "level script: " << level << "\n";
+        scripts.load_level(level);
+    }
     world.start();
+    world.spawn_player();
     for (double t = 0; t < seconds; t += 0.1) {
         world.advance(std::min(0.1, seconds - t));
     }
     const auto& st = world.stats();
     std::cout << "\n" << st.entities << " entities, " << st.outputs << " outputs; " << st.inputs << " inputs ("
               << st.unhandled << " unhandled), " << st.scripts << " script statements in " << seconds << " s\n";
+    const auto& ps = scripts.stats();
+    std::cout << ps.statements << " Python statements, " << ps.errors << " raised; " << ps.imports
+              << " modules loaded\n";
+    if (!ps.unhandled_inputs.empty()) {
+        std::cout << "inputs scripts called that nothing handled:";
+        for (const auto& [name, n] : ps.unhandled_inputs) {
+            std::cout << " " << name << " " << n;
+        }
+        std::cout << "\n";
+    }
     std::cout << "classes without behaviour yet:";
     for (const auto& [cls, n] : st.generic_classes) {
         std::cout << " " << cls << " " << n;

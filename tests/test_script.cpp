@@ -1,0 +1,319 @@
+#include "openbl/formats/bsp.hpp"
+#include "openbl/script/python_host.hpp"
+#include "openbl/sim/player.hpp"
+#include "openbl/sim/world.hpp"
+#include "openbl/vfs/game_filesystem.hpp"
+#include "test_support.hpp"
+
+#include <doctest/doctest.h>
+
+#include <algorithm>
+#include <iostream>
+#include <map>
+#include <set>
+
+using namespace openbl;
+using script::PythonHost;
+
+namespace {
+
+// A game file system of a few files, for the host to import from.
+struct Files {
+    std::map<std::string, std::string, std::less<>> files;
+    script::FileReader reader() {
+        return [this](std::string_view path) -> std::optional<std::string> {
+            const auto it = files.find(path);
+            return it == files.end() ? std::nullopt : std::optional<std::string>(it->second);
+        };
+    }
+};
+
+formats::BspFile map_from(std::string_view entities) {
+    formats::BspFile bsp;
+    bsp.entity_pairs = formats::parse_bsp_entity_pairs(entities);
+    return bsp;
+}
+
+} // namespace
+
+TEST_CASE("Python host: the interpreter is Python 2.1") {
+    Files files;
+    std::string out;
+    PythonHost host(files.reader(), [&](std::string_view text) { out += text; });
+    REQUIRE(host.exec("import sys"));
+    CHECK(host.eval("sys.version[:5]") == "2.1.3");
+    // Integer division, and ints of 32 bits as in the 32-bit original.
+    CHECK(host.eval("7/2") == "3");
+    CHECK(host.eval("-7/2") == "-4");
+#ifdef _WIN32
+    CHECK(host.eval("sys.maxint") == "2147483647");
+#endif
+    // Print statements reach the output.
+    CHECK(host.exec("print 'hello', 1"));
+    CHECK(out == "hello 1\n");
+
+    // Built-in modules the scripts use.
+    CHECK(host.eval("__import__('math').floor(2.5)") == "2.0");
+    CHECK(host.eval("__import__('strop').upper('abc')") == "ABC");
+    CHECK(host.eval("__import__('time').time() > 0") == "1");
+
+    // Errors are reported, not fatal: a traceback, exit.
+    out.clear();
+    CHECK_FALSE(host.exec("undefined_name"));
+    CHECK(out.find("NameError") != std::string::npos);
+    CHECK_FALSE(host.exec("raise SystemExit"));
+    CHECK(host.stats().errors == 2);
+    // Nothing reaches the disk or the operating system.
+    CHECK_FALSE(host.exec("import os"));
+    CHECK_FALSE(host.exec("import nt"));
+}
+
+TEST_CASE("Python host: runaway recursion raises instead of overflowing the stack") {
+    Files files;
+    std::string out;
+    PythonHost host(files.reader(), [&](std::string_view text) { out += text; });
+    // Plain calls, methods, __getattr__, calls from C, and __repr__ (the
+    // deepest C frames per level), each twice: the stack must survive both.
+    const char* runaways[] = {
+        "def f(n): return f(n + 1)\nf(0)",
+        "class A:\n    def f(self, n): return self.f(n + 1)\nA().f(0)",
+        "class B:\n    def __getattr__(self, name): return getattr(self, name + 'x')\nB().y",
+        "def g(n): return apply(g, (n + 1,))\ng(0)",
+        "class C:\n    def __repr__(self): return repr(C())\nrepr(C())",
+    };
+    for (const char* code : runaways) {
+        for (int round = 0; round < 2; ++round) {
+            out.clear();
+            CHECK_FALSE(host.exec(code));
+            INFO(out.substr(out.size() > 300 ? out.size() - 300 : 0));
+            CHECK((out.find("RuntimeError: maximum recursion depth") != std::string::npos ||
+                   out.find("MemoryError: ") != std::string::npos));
+        }
+    }
+    CHECK(host.eval("1 + 1") == "2");
+}
+
+TEST_CASE("Python host: one at a time, and a fresh one after") {
+    Files files;
+    {
+        PythonHost host(files.reader(), [](std::string_view) {});
+        CHECK_THROWS_AS(PythonHost(files.reader()), std::logic_error);
+        CHECK(host.exec("x = 1"));
+    }
+    PythonHost host(files.reader(), [](std::string_view) {});
+    CHECK_FALSE(host.eval("x"));
+    CHECK(host.eval("1 + 1") == "2");
+}
+
+TEST_CASE("Python host: modules from the game's files, level scripts, G") {
+    Files files;
+    files.files["python/vamputil.py"] = "import __main__\n"
+                                        "Find = __main__.FindEntityByName\n"
+                                        "def Twice(x):\n"
+                                        "    return x * 2\n";
+    files.files["python/lib/helper.py"] = "VALUE = 5\n";
+    // Shipped with Windows line ends.
+    files.files["python/mylevel/mylevel.py"] = "from __main__ import *\r\n"
+                                               "import helper\r\n"
+                                               "started = G.Counter\r\n"
+                                               "def Bump():\r\n"
+                                               "    G.Counter = G.Counter + helper.VALUE\r\n";
+    std::string out;
+    PythonHost host(files.reader(), [&](std::string_view text) { out += text; });
+    // vamputil is imported into __main__ at start, as the original does.
+    CHECK(host.eval("Twice(4)") == "8");
+    CHECK(host.eval("Find('nobody')") == "None");
+
+    REQUIRE(host.load_level("mylevel"));
+    CHECK(host.eval("started") == "0");
+    CHECK(host.exec("Bump()"));
+    CHECK(host.eval("G.Counter") == "5");
+    CHECK(host.eval("G.NeverSet") == "0");
+    CHECK(host.exec("G.morgue['Bob'] = 1"));
+    CHECK(host.eval("G.morgue.has_key('Bob')") == "1");
+    CHECK_FALSE(host.exec("G.morgue = {}"));
+    CHECK(host.stats().imports == 3);
+
+    // Modules stay loaded, with their state, from map to map.
+    CHECK(host.exec("import helper\nhelper.VALUE = 7"));
+    host.bind(nullptr);
+    CHECK(host.load_level("mylevel"));
+    CHECK(host.eval("helper.VALUE") == "7");
+    CHECK(host.stats().imports == 3);
+
+    // Compiled modules (.pyc) load too.
+    const auto pyc = host.eval("__import__('imp').get_magic() + '\\0\\0\\0\\0' + "
+                               "__import__('marshal').dumps(compile('X = 42\\n', 'compiled.py', 'exec'))");
+    REQUIRE(pyc);
+    files.files["python/compiled.pyc"] = *pyc;
+    CHECK(host.exec("import compiled"));
+    CHECK(host.eval("compiled.X") == "42");
+
+    CHECK_FALSE(host.exec("import missing"));
+    CHECK(out.find("No module named missing") != std::string::npos);
+    CHECK_FALSE(host.load_level("bad name"));
+}
+
+TEST_CASE("Python host: scripts find entities, call their inputs and read their fields") {
+    Files files;
+    files.files["python/vamputil.py"] = "import __main__\nFind = __main__.FindEntityByName\n";
+    files.files["python/testmap/testmap.py"] = "from __main__ import *\n"
+                                               "def Relayed():\n"
+                                               "    G.Relayed = G.Relayed + 1\n"
+                                               "def ShowCrate():\n"
+                                               "    crate = Find('crate')\n"
+                                               "    crate.ScriptUnhide()\n"
+                                               "    crate.skin = 2\n";
+    std::string out;
+    PythonHost host(files.reader(), [&](std::string_view text) { out += text; });
+    const auto bsp = map_from(R"(
+{ "classname" "worldspawn" "levelscript" "testmap" }
+{ "classname" "logic_relay" "targetname" "relay" "OnTrigger" ",,,0,-1,Relayed()," }
+{ "classname" "prop_dynamic" "targetname" "crate" "StartHidden" "1" "model" "models/box.mdl" "skin" "0"
+  "health" "25" "origin" "1 2 3" "angles" "0 90 0" }
+{ "classname" "info_target" "targetname" "spot" }
+{ "classname" "info_target" "targetname" "spot" }
+)");
+    sim::World world(bsp, &host);
+    host.bind(&world);
+    REQUIRE(host.load_level(world.entity(0)->value("levelscript")));
+    world.start();
+
+    const sim::Entity& crate = *world.entity(2);
+    CHECK(host.exec("ShowCrate()"));
+    CHECK_FALSE(crate.hidden());
+    CHECK(crate.skin() == 2);
+    CHECK(host.eval("Find('crate').skin") == "2");
+    CHECK(host.eval("Find('crate').health") == "25");
+    CHECK(host.eval("Find('crate').classname") == "prop_dynamic");
+    CHECK(host.eval("Find('crate').GetModelName()") == "models/box.mdl");
+    CHECK(host.eval("Find('crate').GetOrigin()") == "(1.0, 2.0, 3.0)");
+    CHECK(host.eval("Find('crate').GetAngles()") == "(0.0, 90.0, 0.0)");
+    CHECK(host.eval("Find('CRATE') is Find('crate')") == "1");
+    CHECK_FALSE(host.eval("Find('crate').nothing"));
+    CHECK(host.exec("Find('crate').health = 10"));
+    CHECK(crate.value("health") == "10");
+
+    CHECK(host.eval("len(FindEntitiesByName('spot'))") == "2");
+    CHECK(host.eval("len(FindEntitiesByClass('info_target'))") == "2");
+    out.clear();
+    CHECK(host.eval("FindEntityByName('spot') is not None") == "1");
+    CHECK(out == "multiple entities named 'spot'\n");
+
+    // Inputs run at once; the outputs they fire, and their statements, in order.
+    CHECK(host.exec("Find('relay').Trigger()"));
+    CHECK(host.eval("G.Relayed") == "0");
+    world.advance(0.0);
+    CHECK(host.eval("G.Relayed") == "1");
+    CHECK(host.exec("Find('crate').Explode('now')"));
+    CHECK(host.stats().unhandled_inputs.at("prop_dynamic.Explode") == 1);
+
+    CHECK(host.exec("ScheduleTask(1.5, 'G.Later = 1')"));
+    world.advance(1.0);
+    CHECK(host.eval("G.Later") == "0");
+    world.advance(1.0);
+    CHECK(host.eval("G.Later") == "1");
+
+    // A killed entity (inputs match without case): no longer found, and
+    // objects kept for it say so.
+    CHECK(host.exec("kept = Find('relay')\nkept.kill()"));
+    CHECK(host.eval("Find('relay')") == "None");
+    out.clear();
+    CHECK_FALSE(host.eval("kept.GetName()"));
+    CHECK(out.find("game entity has been deleted") != std::string::npos);
+
+    CHECK(host.exec("e = CreateEntityNoSpawn('info_target', (4, 5, 6), (0, 90, 0))\n"
+                    "CallEntitySpawn(e)\n"
+                    "e.SetName('made')"));
+    CHECK(host.eval("Find('made').GetOrigin()") == "(4.0, 5.0, 6.0)");
+
+    CHECK(host.exec("ChangeMap(2.5, 'land', 'trig')"));
+    const auto changes = host.take_map_changes();
+    REQUIRE(changes.size() == 1);
+    CHECK(changes[0].landmark == "land");
+    CHECK(changes[0].trigger == "trig");
+    CHECK(host.take_map_changes().empty());
+
+    CHECK(host.eval("FindPlayer()") == "None");
+    world.spawn_player();
+    CHECK(host.eval("FindPlayer() is FindPlayer()") == "1");
+
+    // Entities kept from another world are gone with it.
+    CHECK(host.exec("old = Find('crate')"));
+    host.bind(nullptr);
+    CHECK_FALSE(host.eval("old.GetName()"));
+    CHECK(host.eval("Find('crate')") == "None");
+}
+
+TEST_CASE("Python host: the game's level scripts load, and every map's statements run") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    vfs::GameFileSystem fs(*dir);
+    std::string out;
+    PythonHost host(script::read_from(fs), [&](std::string_view text) { out += text; });
+    CHECK(host.stats().errors == 0);
+    CHECK(host.eval("IsClan.__name__") == "IsClan"); // From vamputil.
+    // cPickle, which saves the scripts' state, with the game's copy_reg and string.
+    CHECK(host.eval("__import__('cPickle').loads(__import__('cPickle').dumps({'a': [1, 2]}))['a'][1]") == "2");
+
+    // One session through every map, as the game keeps one interpreter.
+    std::set<std::string> levels;
+    std::size_t maps = 0, statements = 0, load_errors = 0;
+    std::map<std::string, std::size_t> unhandled;
+    for (const std::string& path : fs.list_files()) {
+        if (!path.starts_with("maps/") || !path.ends_with(".bsp")) {
+            continue;
+        }
+        const auto bsp = formats::parse_bsp(*fs.read(path));
+        sim::World world(bsp, &host);
+        host.bind(&world);
+        const std::string level(world.entity(0)->value("levelscript"));
+        if (!level.empty()) {
+            levels.insert(level);
+            const auto before = host.stats().errors;
+            if (!host.load_level(level)) {
+                std::cout << path << ": level script " << level << " failed\n";
+            }
+            load_errors += host.stats().errors - before;
+        }
+        world.start();
+        world.spawn_player();
+        const auto before = host.stats().statements;
+        for (int step = 0; step < 300; ++step) {
+            world.advance(0.1);
+        }
+        statements += host.stats().statements - before;
+        host.bind(nullptr);
+        ++maps;
+    }
+    CHECK(maps == 101);
+    CHECK(levels.size() == 22);
+    CHECK(load_errors == 0);
+    for (const auto& [name, n] : host.stats().unhandled_inputs) {
+        unhandled[name] += n;
+    }
+    // What the statements raised, by exception line.
+    std::map<std::string, std::size_t> raised;
+    for (std::size_t at = out.find("Error: "); at != std::string::npos; at = out.find("Error: ", at + 1)) {
+        const std::size_t start = out.rfind('\n', at) + 1;
+        ++raised[out.substr(start, out.find('\n', at) - start)];
+    }
+    std::vector<std::pair<std::size_t, std::string>> top;
+    for (const auto& [line, n] : raised) {
+        top.emplace_back(n, line);
+    }
+    std::sort(top.rbegin(), top.rend());
+    std::cout << "python: " << levels.size() << " level scripts, " << host.stats().imports << " modules; "
+              << statements << " statements in the first 30 s of " << maps << " maps, " << host.stats().errors
+              << " raised. Most common:\n";
+    for (std::size_t i = 0; i < std::min<std::size_t>(top.size(), 12); ++i) {
+        std::cout << "  " << top[i].first << "  " << top[i].second << "\n";
+    }
+    std::cout << "  inputs scripts called that nothing handled:";
+    for (const auto& [name, n] : unhandled) {
+        std::cout << " " << name << " " << n;
+    }
+    std::cout << "\n";
+}

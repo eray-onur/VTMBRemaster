@@ -77,12 +77,28 @@ public:
     // Entities whose targetname matches `name` (case-insensitive; a trailing
     // '*' matches any ending), else those of that classname.
     std::vector<EntityId> find(std::string_view name) const;
+    // Only by targetname, or only by classname (as scripts look them up).
+    std::vector<EntityId> find_by_name(std::string_view name) const;
+    std::vector<EntityId> find_by_class(std::string_view classname) const;
+
+    // Creates an entity once the map runs (scripts' CreateEntityNoSpawn): of
+    // the class `pairs` names, not yet spawned. spawn() then spawns and
+    // activates it. Scripts create point entities (keys, inspection nodes);
+    // created brush entities would neither block nor be touched yet.
+    EntityId create(formats::BspEntityPairs pairs);
+    void spawn(EntityId id);
 
     // Queues `input` on every entity `target` names, after `delay` seconds.
     // Keywords: !self and !caller (the caller), !activator, !player and
     // !playercontroller (the player, once spawned).
     void queue_input(std::string_view target, std::string_view input, std::string_view parameter, double delay,
                      EntityId activator, EntityId caller);
+    // Delivers `input` to one entity now (scripts calling inputs as methods);
+    // the outputs it fires are queued as usual. False if neither its class
+    // nor the common inputs understood it, or the entity is gone. `named`:
+    // how the sender named it, for the trace (default: its targetname).
+    bool fire_input(EntityId target, std::string_view input, std::string_view parameter, EntityId activator,
+                    EntityId caller, std::string_view named = {});
     // Queues a Python statement for the script host, after `delay` seconds.
     void queue_script(std::string_view statement, double delay, const ScriptContext& context);
     void remove(EntityId id);
@@ -149,6 +165,8 @@ private:
     };
     std::vector<EntityId> resolve(std::string_view target, EntityId activator, EntityId caller) const;
     void deliver(const Event& event);
+    // A map entity's object: its class's, or a plain Entity.
+    std::unique_ptr<Entity> make_entity(EntityId id, formats::BspEntityPairs pairs);
 
     const formats::BspFile& bsp_;
     std::vector<std::unique_ptr<Entity>> entities_;

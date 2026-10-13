@@ -42,6 +42,19 @@ std::string_view Entity::value(std::string_view key) const {
     return {};
 }
 
+void Entity::set_value(std::string_view key, std::string value) {
+    if (iequals(key, "targetname")) {
+        targetname_ = value;
+    }
+    for (auto it = keyvalues_.rbegin(); it != keyvalues_.rend(); ++it) {
+        if (iequals(it->first, key)) {
+            it->second = std::move(value);
+            return;
+        }
+    }
+    keyvalues_.emplace_back(std::string(key), std::move(value));
+}
+
 float Entity::number(std::string_view key, float fallback) const {
     const std::string text(value(key));
     if (text.empty()) {

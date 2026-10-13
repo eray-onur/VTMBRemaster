@@ -1,9 +1,9 @@
 #pragma once
 
 // Where the simulation hands Python statements: the ones entity outputs carry
-// (Bloodlines' seventh output field). The Python 3 host with its translator
-// for the game's Python 2.1 scripts implements this (docs/ARCHITECTURE.md);
-// RecordingScriptHost keeps the statements for tests and tools.
+// (Bloodlines' seventh output field). script::PythonHost runs them in the
+// game's Python 2.1 (docs/scripting/README.md); RecordingScriptHost keeps
+// them for tests and tools.
 
 #include <cstdint>
 #include <string>

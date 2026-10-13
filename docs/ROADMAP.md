@@ -151,7 +151,8 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [ ] Triggers: filters (`filter_activator_name` and the others), NPCs touching, `trigger_changelevel` (level transitions), `trigger_hurt` (needs health), `trigger_look`, the Bloodlines-specific ones (stealth, werewolf zones, discipline context)
 - [ ] Player: speeds and jump height measured against the original (provisional 190 run, 90 walk, 45-unit jump); static props and models as obstacles; ladders, water
 - [ ] Physics: props, ragdolls and constraints (the `.phy` and lump 29 collision models)
-- [ ] Python scripting host that runs the game's original scripts unmodified
+- [x] Python scripting host: CPython 2.1.3 built as a 64-bit static library (32-bit ints on Windows, as in the original); modules imported through the game's file system; the original's start-up (`vampire`, `vamputil`, `G`) and per-map level scripts; entity outputs' statements run in `__main__`; `FindEntityByName`/`FindEntitiesByName`/`FindEntitiesByClass`/`FindPlayer`, `ScheduleTask`, `CreateEntityNoSpawn`/`CallEntitySpawn`; entity objects with their keyvalues as fields and inputs as methods. All 22 level scripts load; one session through all 101 maps ([scripting/README.md](scripting/README.md))
+- [ ] Python: the characters' fields and methods (`clan`, `HasItem`, `SetQuest`, `GetMasqueradeLevel`, …, which need stats, inventory and quests), `ChangeMap` carried out, `G` saved and restored, `SetOrigin`/`SetAngles`/`SetModel`, `npc` and `pc` for dialogue
 - [ ] Dialogue system, with lip-sync and choreography playback
 - [ ] Input, audio, UI
 

@@ -38,25 +38,10 @@ constexpr std::size_t kMaxStepsPerAdvance = 1'000'000;
 
 World::World(const formats::BspFile& bsp, ScriptHost* scripts)
     : bsp_(bsp), collision_(std::make_unique<Collision>(bsp)), scripts_(scripts) {
-    const auto& classes = entity_classes();
     entities_.reserve(bsp.entity_pairs.size());
     for (const formats::BspEntityPairs& pairs : bsp.entity_pairs) {
-        const auto id = static_cast<EntityId>(entities_.size());
-        std::string classname;
-        for (const auto& [key, value] : pairs) {
-            if (iequals(key, "classname")) {
-                classname = lower(value);
-            }
-        }
-        if (auto it = classes.find(classname); it != classes.end()) {
-            entities_.push_back(it->second(id, pairs));
-        } else {
-            entities_.push_back(std::make_unique<Entity>(id, pairs));
-            ++stats_.generic_classes[classname];
-        }
-        stats_.outputs += entities_.back()->output_count();
+        entities_.push_back(make_entity(static_cast<EntityId>(entities_.size()), pairs));
     }
-    stats_.entities = entities_.size();
 
     // Switchable styles start on, unless every light using one starts dark
     // (spawnflag 1), as the lightmaps were compiled.
@@ -77,6 +62,47 @@ World::World(const formats::BspFile& bsp, ScriptHost* scripts)
 }
 
 World::~World() = default;
+
+std::unique_ptr<Entity> World::make_entity(EntityId id, formats::BspEntityPairs pairs) {
+    std::string classname;
+    for (const auto& [key, value] : pairs) {
+        if (iequals(key, "classname")) {
+            classname = lower(value);
+        }
+    }
+    const auto& classes = entity_classes();
+    std::unique_ptr<Entity> e;
+    if (auto it = classes.find(classname); it != classes.end()) {
+        e = it->second(id, std::move(pairs));
+    } else {
+        e = std::make_unique<Entity>(id, std::move(pairs));
+        ++stats_.generic_classes[classname];
+    }
+    stats_.outputs += e->output_count();
+    stats_.entities = id + 1;
+    return e;
+}
+
+EntityId World::create(formats::BspEntityPairs pairs) {
+    const auto id = static_cast<EntityId>(entities_.size());
+    entities_.push_back(make_entity(id, std::move(pairs)));
+    return id;
+}
+
+void World::spawn(EntityId id) {
+    if (Entity* e = entity(id); e && !e->removed()) {
+        if (const std::string_view parent = e->value("parentname"); !parent.empty()) {
+            if (const auto found = find(parent); !found.empty() && found.front() != id) {
+                e->parent_ = found.front();
+            }
+        }
+        e->spawn(*this);
+        if (!e->removed()) {
+            e->activate(*this);
+        }
+        touch();
+    }
+}
 
 void World::start() {
     // Parents by name (the first entity so named, as Source takes).
@@ -184,6 +210,26 @@ std::vector<EntityId> World::find(std::string_view name) const {
     return out;
 }
 
+std::vector<EntityId> World::find_by_name(std::string_view name) const {
+    std::vector<EntityId> out;
+    for (const auto& e : entities_) {
+        if (!name.empty() && !e->removed() && !e->targetname().empty() && name_matches(name, e->targetname())) {
+            out.push_back(e->id());
+        }
+    }
+    return out;
+}
+
+std::vector<EntityId> World::find_by_class(std::string_view classname) const {
+    std::vector<EntityId> out;
+    for (const auto& e : entities_) {
+        if (!classname.empty() && !e->removed() && name_matches(classname, e->classname())) {
+            out.push_back(e->id());
+        }
+    }
+    return out;
+}
+
 std::vector<EntityId> World::resolve(std::string_view target, EntityId activator, EntityId caller) const {
     auto alive = [&](EntityId id) {
         const Entity* e = entity(id);
@@ -244,21 +290,28 @@ void World::deliver(const Event& event) {
         trace_({time_, false, kNoEntity, event.target, event.input, event.parameter, event.caller, false});
     }
     for (EntityId id : targets) {
-        Entity& e = *entities_[id];
-        if (e.removed()) {
-            continue;
-        }
-        ++stats_.inputs;
-        const bool handled = e.input(*this, event.input, event.parameter, event.activator, event.caller) ||
-                             e.common_input(*this, event.input, event.parameter, event.activator);
-        if (!handled) {
-            ++stats_.unhandled;
-            ++stats_.unhandled_inputs[lower(e.classname()) + "." + event.input];
-        }
-        if (trace_) {
-            trace_({time_, false, id, event.target, event.input, event.parameter, event.caller, handled});
-        }
+        fire_input(id, event.input, event.parameter, event.activator, event.caller, event.target);
     }
+}
+
+bool World::fire_input(EntityId target, std::string_view input, std::string_view parameter, EntityId activator,
+                       EntityId caller, std::string_view named) {
+    Entity* e = entity(target);
+    if (!e || e->removed()) {
+        return false;
+    }
+    ++stats_.inputs;
+    const bool handled =
+        e->input(*this, input, parameter, activator, caller) || e->common_input(*this, input, parameter, activator);
+    if (!handled) {
+        ++stats_.unhandled;
+        ++stats_.unhandled_inputs[lower(e->classname()) + "." + std::string(input)];
+    }
+    if (trace_) {
+        trace_({time_, false, target, named.empty() ? std::string_view(e->targetname()) : named, input, parameter,
+                caller, handled});
+    }
+    return handled;
 }
 
 void World::remove(EntityId id) {

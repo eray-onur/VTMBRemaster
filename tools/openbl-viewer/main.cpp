@@ -25,6 +25,7 @@
 #include "openbl/render/sprite_renderer.hpp"
 #include "openbl/render/world_renderer.hpp"
 #include "openbl/rhi/vulkan.hpp"
+#include "openbl/script/python_host.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/world.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
@@ -446,8 +447,18 @@ public:
         }
         // The local server: the map's entities and their I/O. The renderers
         // draw what it reports (hidden entities, switchable light styles).
-        simulation_ = std::make_unique<sim::World>(bsp_);
+        // The game's Python scripts: the map's level script, then what its
+        // outputs run.
+        scripts_ = std::make_unique<script::PythonHost>(script::read_from(gfs));
+        simulation_ = std::make_unique<sim::World>(bsp_, scripts_.get());
+        scripts_->bind(simulation_.get());
+        if (const std::string_view level = simulation_->entity(0)->value("levelscript"); !level.empty()) {
+            scripts_->load_level(level);
+        }
         simulation_->start();
+        // The player exists before the map's start-up outputs run, as in the
+        // game (scripts look it up); walking moves it to the camera.
+        simulation_->spawn_player();
         for (const std::string& target : options.shown) {
             simulation_->queue_input(target, "ScriptUnhide", "", 0.0, sim::kNoEntity, sim::kNoEntity);
         }
@@ -932,6 +943,7 @@ private:
     std::optional<render::LightStyles> light_styles_; // Set once the map is parsed.
     std::array<float, render::LightStyles::kCount> frame_styles_{};
     std::unique_ptr<sim::World> simulation_;
+    std::unique_ptr<script::PythonHost> scripts_; // After the world, so it goes first.
     std::optional<float> simulation_clock_ = 0.0f; // Scene time it has run to (it starts at 0).
     std::uint64_t simulation_revision_ = UINT64_MAX;
     bool walking_ = false;

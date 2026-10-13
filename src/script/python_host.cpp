@@ -1,0 +1,978 @@
+// Python.h first: it sets macros the C library headers read.
+#include "Python.h"
+#include "compile.h"
+#include "marshal.h"
+
+#include "openbl/script/python_host.hpp"
+
+#include "openbl/sim/player.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <cerrno>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <stdexcept>
+#include <utility>
+
+namespace openbl::script {
+
+struct PythonHost::Impl {
+    FileReader read;
+    OutputSink output;
+    sim::World* world = nullptr;
+    // Changes with every bind(): entity objects made for an earlier world
+    // report their entity as deleted.
+    std::uint64_t generation = 0;
+    // Where modules are looked for, in the game's file system.
+    std::vector<std::string> search_path{"python", "python/lib"};
+    // One object per entity, so scripts can compare them with `is`.
+    std::map<sim::EntityId, PyObject*> entities;
+    PyObject* main_dict = nullptr; // Borrowed from __main__.
+    PyObject* builtin_import = nullptr;
+    ScriptStats stats;
+    std::vector<MapChangeRequest> map_changes;
+
+    void write(std::string_view text) const { output(text); }
+    void report_error(std::string_view what);
+    void clear_entities();
+    int load_module(const std::string& name);
+};
+
+namespace {
+
+PythonHost::Impl* g_host = nullptr;
+
+// Python 2.1 takes names and code as char* but never writes to them.
+char* cs(const char* s) {
+    return const_cast<char*>(s);
+}
+
+PyObject* none() {
+    Py_INCREF(Py_None);
+    return Py_None;
+}
+
+// ---------------------------------------------------------------------------
+// Keyvalues as Python values: what reads as an integer becomes an int, a
+// number a float, three numbers a tuple of floats (origins, angles), the rest
+// a string.
+
+PyObject* to_python(std::string_view text) {
+    const std::string s(text);
+    if (!s.empty() && !std::isspace(static_cast<unsigned char>(s[0]))) {
+        char* end = nullptr;
+        errno = 0;
+        const long i = std::strtol(s.c_str(), &end, 10);
+        if (*end == 0 && errno == 0) {
+            return PyInt_FromLong(i);
+        }
+        const double d = std::strtod(s.c_str(), &end);
+        if (*end == 0) {
+            return PyFloat_FromDouble(d);
+        }
+        double v[3];
+        char tail = 0;
+        if (std::sscanf(s.c_str(), "%lf %lf %lf %c", &v[0], &v[1], &v[2], &tail) == 3) {
+            return Py_BuildValue(cs("(ddd)"), v[0], v[1], v[2]);
+        }
+    }
+    return PyString_FromStringAndSize(s.data(), static_cast<int>(s.size()));
+}
+
+// A Python value as keyvalue text: str(), with tuples joined by spaces.
+std::optional<std::string> to_text(PyObject* v) {
+    if (PyTuple_Check(v)) {
+        std::string out;
+        for (int i = 0; i < PyTuple_Size(v); ++i) {
+            auto item = to_text(PyTuple_GET_ITEM(v, i));
+            if (!item) {
+                return std::nullopt;
+            }
+            out += (i ? " " : "") + *item;
+        }
+        return out;
+    }
+    PyObject* s = PyObject_Str(v);
+    if (!s) {
+        return std::nullopt;
+    }
+    std::string out(PyString_AsString(s), static_cast<std::size_t>(PyString_Size(s)));
+    Py_DECREF(s);
+    return out;
+}
+
+PyObject* vector3(const formats::Vec3& v) {
+    return Py_BuildValue(cs("(ddd)"), static_cast<double>(v[0]), static_cast<double>(v[1]), static_cast<double>(v[2]));
+}
+
+std::string format_vector(const float (&v)[3]) {
+    char buf[96];
+    std::snprintf(buf, sizeof(buf), "%g %g %g", v[0], v[1], v[2]);
+    return buf;
+}
+
+// ---------------------------------------------------------------------------
+// Entity: a game entity as scripts see it. Methods of its own (GetName,
+// GetOrigin, ...), its keyvalues as attributes (lowercase, as the original's
+// fields are), and any other capitalised name as one of its inputs, called
+// like a method: ent.ScriptUnhide(), ent.Skin(2).
+
+struct EntityObject {
+    PyObject_HEAD
+    sim::EntityId id;
+    std::uint64_t generation;
+};
+
+PyTypeObject EntityType;
+
+bool is_entity(PyObject* o) {
+    return o && o->ob_type == &EntityType;
+}
+
+// The live entity behind an object, or null with the original's error set.
+sim::Entity* live(PyObject* self) {
+    const auto* o = reinterpret_cast<EntityObject*>(self);
+    sim::Entity* e = g_host && g_host->world && o->generation == g_host->generation ? g_host->world->entity(o->id)
+                                                                                     : nullptr;
+    if (!e || e->removed()) {
+        PyErr_SetString(PyExc_RuntimeError, "game entity has been deleted");
+        return nullptr;
+    }
+    return e;
+}
+
+PyObject* wrap(sim::EntityId id) {
+    auto& cache = g_host->entities;
+    if (auto it = cache.find(id); it != cache.end()) {
+        Py_INCREF(it->second);
+        return it->second;
+    }
+    auto* o = PyObject_NEW(EntityObject, &EntityType);
+    if (!o) {
+        return nullptr;
+    }
+    o->id = id;
+    o->generation = g_host->generation;
+    auto* obj = reinterpret_cast<PyObject*>(o);
+    cache[id] = obj;
+    Py_INCREF(obj); // The cache's reference.
+    return obj;
+}
+
+PyObject* wrap_all(const std::vector<sim::EntityId>& ids) {
+    PyObject* list = PyList_New(0);
+    for (sim::EntityId id : ids) {
+        PyObject* o = wrap(id);
+        if (!o || PyList_Append(list, o) < 0) {
+            Py_XDECREF(o);
+            Py_DECREF(list);
+            return nullptr;
+        }
+        Py_DECREF(o);
+    }
+    return list;
+}
+
+bool has_value(const sim::Entity& e, const char* key) {
+    for (const auto& [k, v] : e.keyvalues()) {
+        if (sim::iequals(k, key)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Where the entity is now: the player's feet, else its map origin moved as
+// it has moved (doors, things carried by their parents).
+formats::Vec3 current_origin(const sim::Entity& e) {
+    if (const auto* player = dynamic_cast<const sim::Player*>(&e)) {
+        return player->feet();
+    }
+    formats::Vec3 o = e.origin();
+    if (const auto moved = g_host->world->render_transform(e.id())) {
+        o = moved->apply(o);
+    }
+    return o;
+}
+
+formats::Vec3 angles_of(const sim::Entity& e) {
+    formats::Vec3 a{};
+    const std::string text(e.value("angles"));
+    std::sscanf(text.c_str(), "%f %f %f", &a[0], &a[1], &a[2]);
+    return a;
+}
+
+PyObject* entity_GetName(PyObject* self, PyObject* args) {
+    if (!PyArg_ParseTuple(args, cs(":GetName"))) {
+        return nullptr;
+    }
+    const sim::Entity* e = live(self);
+    return e ? PyString_FromString(e->targetname().c_str()) : nullptr;
+}
+
+PyObject* entity_SetName(PyObject* self, PyObject* args) {
+    char* name = nullptr;
+    if (!PyArg_ParseTuple(args, cs("s:SetName"), &name)) {
+        return nullptr;
+    }
+    sim::Entity* e = live(self);
+    if (!e) {
+        return nullptr;
+    }
+    e->set_value("targetname", name);
+    return none();
+}
+
+PyObject* entity_GetOrigin(PyObject* self, PyObject* args) {
+    if (!PyArg_ParseTuple(args, cs(":GetOrigin"))) {
+        return nullptr;
+    }
+    const sim::Entity* e = live(self);
+    return e ? vector3(current_origin(*e)) : nullptr;
+}
+
+PyObject* entity_GetCenter(PyObject* self, PyObject* args) {
+    if (!PyArg_ParseTuple(args, cs(":GetCenter"))) {
+        return nullptr;
+    }
+    const sim::Entity* e = live(self);
+    if (!e) {
+        return nullptr;
+    }
+    if (const auto* player = dynamic_cast<const sim::Player*>(e)) {
+        const auto feet = player->feet();
+        return vector3({feet[0], feet[1], feet[2] + player->maxs()[2] * 0.5f});
+    }
+    // Brush entities: the middle of their model's bounds.
+    const std::string_view model = e->value("model");
+    const auto& models = g_host->world->bsp().models;
+    if (model.size() > 1 && model[0] == '*') {
+        const auto index = std::strtoul(std::string(model.substr(1)).c_str(), nullptr, 10);
+        if (index < models.size()) {
+            const auto& m = models[index];
+            const auto o = e->origin();
+            formats::Vec3 c{o[0] + (m.mins[0] + m.maxs[0]) * 0.5f, o[1] + (m.mins[1] + m.maxs[1]) * 0.5f,
+                            o[2] + (m.mins[2] + m.maxs[2]) * 0.5f};
+            if (const auto moved = g_host->world->render_transform(e->id())) {
+                c = moved->apply(c);
+            }
+            return vector3(c);
+        }
+    }
+    return vector3(current_origin(*e));
+}
+
+PyObject* entity_GetAngles(PyObject* self, PyObject* args) {
+    if (!PyArg_ParseTuple(args, cs(":GetAngles"))) {
+        return nullptr;
+    }
+    const sim::Entity* e = live(self);
+    return e ? vector3(angles_of(*e)) : nullptr;
+}
+
+// The direction the entity faces (pitch and yaw of its angles), as a unit vector.
+PyObject* entity_GetAngleVectors(PyObject* self, PyObject* args) {
+    if (!PyArg_ParseTuple(args, cs(":GetAngleVectors"))) {
+        return nullptr;
+    }
+    const sim::Entity* e = live(self);
+    if (!e) {
+        return nullptr;
+    }
+    const auto a = angles_of(*e);
+    const double pitch = a[0] * 3.14159265358979 / 180.0, yaw = a[1] * 3.14159265358979 / 180.0;
+    return Py_BuildValue(cs("(ddd)"), std::cos(pitch) * std::cos(yaw), std::cos(pitch) * std::sin(yaw),
+                         -std::sin(pitch));
+}
+
+PyObject* entity_GetModelName(PyObject* self, PyObject* args) {
+    if (!PyArg_ParseTuple(args, cs(":GetModelName"))) {
+        return nullptr;
+    }
+    const sim::Entity* e = live(self);
+    return e ? PyString_FromString(std::string(e->value("model")).c_str()) : nullptr;
+}
+
+PyObject* entity_IsAlive(PyObject* self, PyObject* args) {
+    if (!PyArg_ParseTuple(args, cs(":IsAlive"))) {
+        return nullptr;
+    }
+    return live(self) ? PyInt_FromLong(1) : nullptr;
+}
+
+PyMethodDef entity_methods[] = {
+    {cs("GetName"), entity_GetName, METH_VARARGS, cs("GetName() -> the targetname")},
+    {cs("SetName"), entity_SetName, METH_VARARGS, cs("SetName(name): renames the entity")},
+    {cs("GetOrigin"), entity_GetOrigin, METH_VARARGS, cs("GetOrigin() -> (x, y, z) where it is now")},
+    {cs("GetCenter"), entity_GetCenter, METH_VARARGS, cs("GetCenter() -> (x, y, z) of its middle")},
+    {cs("GetAngles"), entity_GetAngles, METH_VARARGS, cs("GetAngles() -> (pitch, yaw, roll)")},
+    {cs("GetAngleVectors"), entity_GetAngleVectors, METH_VARARGS,
+     cs("GetAngleVectors() -> the unit vector it faces along")},
+    {cs("GetModelName"), entity_GetModelName, METH_VARARGS, cs("GetModelName() -> its model's path")},
+    {cs("IsAlive"), entity_IsAlive, METH_VARARGS, cs("IsAlive() -> 1 while the entity exists")},
+    {nullptr, nullptr, 0, nullptr},
+};
+
+// An input called as a method: `self` is (entity, input name). Its
+// arguments become the parameter, as str() (several are joined by spaces).
+PyObject* entity_input(PyObject* self, PyObject* args) {
+    PyObject* entity = PyTuple_GET_ITEM(self, 0);
+    const char* input = PyString_AsString(PyTuple_GET_ITEM(self, 1));
+    sim::Entity* e = live(entity);
+    if (!e) {
+        return nullptr;
+    }
+    const auto parameter = to_text(args);
+    if (!parameter) {
+        return nullptr;
+    }
+    if (!g_host->world->fire_input(e->id(), input, *parameter, sim::kNoEntity, sim::kNoEntity)) {
+        ++g_host->stats.unhandled_inputs[e->classname() + "." + input];
+    }
+    return none();
+}
+
+PyMethodDef entity_input_def = {cs("entity_input"), entity_input, METH_VARARGS,
+                                cs("Delivers the input to the entity now; the arguments are its parameter.")};
+
+// Inputs are matched without case, as in Source, so `ent.kill()` kills
+// (hollywood.py does). Lowercase names are otherwise fields; these are the
+// inputs every entity takes.
+bool is_common_input(const char* name) {
+    for (const char* input : {"kill", "killhierarchy", "scripthide", "scriptunhide", "addoutput", "fireuser1",
+                              "fireuser2", "fireuser3", "fireuser4"}) {
+        if (sim::iequals(name, input)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+PyObject* entity_getattr(PyObject* self, char* name) {
+    for (PyMethodDef* m = entity_methods; m->ml_name; ++m) {
+        if (std::strcmp(name, m->ml_name) == 0) {
+            return PyCFunction_New(m, self);
+        }
+    }
+    if (name[0] == '_' && name[1] == '_') {
+        PyErr_SetString(PyExc_AttributeError, name);
+        return nullptr;
+    }
+    const sim::Entity* e = live(self);
+    if (!e) {
+        return nullptr;
+    }
+    if (std::strcmp(name, "skin") == 0 && e->skin() >= 0) {
+        return PyInt_FromLong(e->skin());
+    }
+    if (has_value(*e, name)) {
+        return to_python(e->value(name));
+    }
+    if (std::isupper(static_cast<unsigned char>(name[0])) || is_common_input(name)) {
+        PyObject* bound = Py_BuildValue(cs("(Os)"), self, name);
+        if (!bound) {
+            return nullptr;
+        }
+        PyObject* f = PyCFunction_New(&entity_input_def, bound);
+        Py_DECREF(bound);
+        return f;
+    }
+    PyErr_Format(PyExc_AttributeError, "%s (%s) has no attribute '%s'", e->targetname().c_str(),
+                 e->classname().c_str(), name);
+    return nullptr;
+}
+
+int entity_setattr(PyObject* self, char* name, PyObject* value) {
+    sim::Entity* e = live(self);
+    if (!e) {
+        return -1;
+    }
+    if (!value) {
+        PyErr_Format(PyExc_AttributeError, "cannot delete %s", name);
+        return -1;
+    }
+    const auto text = to_text(value);
+    if (!text) {
+        return -1;
+    }
+    if (std::strcmp(name, "skin") == 0 && e->skin() >= 0) {
+        g_host->world->fire_input(e->id(), "Skin", *text, sim::kNoEntity, sim::kNoEntity);
+    } else {
+        e->set_value(name, *text);
+    }
+    return 0;
+}
+
+PyObject* entity_repr(PyObject* self) {
+    const auto* o = reinterpret_cast<EntityObject*>(self);
+    const sim::Entity* e = g_host && g_host->world && o->generation == g_host->generation
+                               ? g_host->world->entity(o->id)
+                               : nullptr;
+    char buf[256];
+    if (!e || e->removed()) {
+        std::snprintf(buf, sizeof(buf), "<deleted entity #%u>", static_cast<unsigned>(o->id));
+    } else {
+        std::snprintf(buf, sizeof(buf), "<entity '%.100s' (%.100s) #%u>", e->targetname().c_str(),
+                      e->classname().c_str(), static_cast<unsigned>(o->id));
+    }
+    return PyString_FromString(buf);
+}
+
+void entity_dealloc(PyObject* self) {
+    PyObject_DEL(self);
+}
+
+// ---------------------------------------------------------------------------
+// G: the scripts' global variables, kept across maps and saved with the game.
+// A variable never set reads as 0 (the shipped scripts read some 340 names
+// without ever setting them first); `morgue` is a dictionary of the dead.
+
+struct GlobalsObject {
+    PyObject_HEAD
+    PyObject* vars;
+    PyObject* morgue;
+};
+
+PyTypeObject GlobalsType;
+
+PyObject* globals_ClearAll(PyObject* self, PyObject* args) {
+    if (!PyArg_ParseTuple(args, cs(":ClearAll"))) {
+        return nullptr;
+    }
+    auto* g = reinterpret_cast<GlobalsObject*>(self);
+    PyDict_Clear(g->vars);
+    PyDict_Clear(g->morgue);
+    return none();
+}
+
+PyMethodDef globals_methods[] = {
+    {cs("ClearAll"), globals_ClearAll, METH_VARARGS, cs("ClearAll(): forgets every variable and the morgue")},
+    {nullptr, nullptr, 0, nullptr},
+};
+
+PyObject* globals_getattr(PyObject* self, char* name) {
+    auto* g = reinterpret_cast<GlobalsObject*>(self);
+    if (std::strcmp(name, "morgue") == 0) {
+        Py_INCREF(g->morgue);
+        return g->morgue;
+    }
+    for (PyMethodDef* m = globals_methods; m->ml_name; ++m) {
+        if (std::strcmp(name, m->ml_name) == 0) {
+            return PyCFunction_New(m, self);
+        }
+    }
+    if (name[0] == '_' && name[1] == '_') {
+        PyErr_SetString(PyExc_AttributeError, name);
+        return nullptr;
+    }
+    if (PyObject* v = PyDict_GetItemString(g->vars, name)) {
+        Py_INCREF(v);
+        return v;
+    }
+    return PyInt_FromLong(0);
+}
+
+int globals_setattr(PyObject* self, char* name, PyObject* value) {
+    auto* g = reinterpret_cast<GlobalsObject*>(self);
+    if (std::strcmp(name, "morgue") == 0) {
+        PyErr_SetString(PyExc_TypeError, "morgue cannot directly modified");
+        return -1;
+    }
+    if (std::strcmp(name, "ClearAll") == 0) {
+        PyErr_SetString(PyExc_TypeError, "Cannot set method of PyDataManager");
+        return -1;
+    }
+    if (!value) {
+        if (PyDict_DelItemString(g->vars, name) < 0) {
+            PyErr_Clear();
+        }
+        return 0;
+    }
+    return PyDict_SetItemString(g->vars, name, value);
+}
+
+void globals_dealloc(PyObject* self) {
+    auto* g = reinterpret_cast<GlobalsObject*>(self);
+    Py_XDECREF(g->vars);
+    Py_XDECREF(g->morgue);
+    PyObject_DEL(self);
+}
+
+// ---------------------------------------------------------------------------
+// sys.stdout and sys.stderr: print statements and tracebacks go to the host's
+// output. `softspace` is the attribute print keeps on its file.
+
+struct OutputObject {
+    PyObject_HEAD
+    int softspace;
+};
+
+PyTypeObject OutputType;
+
+PyObject* output_write(PyObject*, PyObject* args) {
+    char* text = nullptr;
+    int size = 0;
+    if (!PyArg_ParseTuple(args, cs("s#:write"), &text, &size)) {
+        return nullptr;
+    }
+    g_host->write(std::string_view(text, static_cast<std::size_t>(size)));
+    return none();
+}
+
+PyObject* output_flush(PyObject*, PyObject* args) {
+    if (!PyArg_ParseTuple(args, cs(":flush"))) {
+        return nullptr;
+    }
+    return none();
+}
+
+PyMethodDef output_methods[] = {
+    {cs("write"), output_write, METH_VARARGS, nullptr},
+    {cs("flush"), output_flush, METH_VARARGS, nullptr},
+    {nullptr, nullptr, 0, nullptr},
+};
+
+PyObject* output_getattr(PyObject* self, char* name) {
+    if (std::strcmp(name, "softspace") == 0) {
+        return PyInt_FromLong(reinterpret_cast<OutputObject*>(self)->softspace);
+    }
+    return Py_FindMethod(output_methods, self, name);
+}
+
+int output_setattr(PyObject* self, char* name, PyObject* value) {
+    if (std::strcmp(name, "softspace") == 0 && value) {
+        reinterpret_cast<OutputObject*>(self)->softspace = PyInt_AsLong(value);
+        return PyErr_Occurred() ? -1 : 0;
+    }
+    PyErr_SetString(PyExc_AttributeError, name);
+    return -1;
+}
+
+void output_dealloc(PyObject* self) {
+    PyObject_DEL(self);
+}
+
+void init_type(PyTypeObject& t, const char* name, int size, destructor dealloc, getattrfunc get, setattrfunc set,
+               reprfunc repr) {
+    std::memset(&t, 0, sizeof(t));
+    t.ob_refcnt = 1;
+    t.ob_type = &PyType_Type;
+    t.tp_name = cs(name);
+    t.tp_basicsize = size;
+    t.tp_dealloc = dealloc;
+    t.tp_getattr = get;
+    t.tp_setattr = set;
+    t.tp_repr = repr;
+    t.tp_flags = Py_TPFLAGS_DEFAULT;
+}
+
+// ---------------------------------------------------------------------------
+// The `vampire` module: the engine functions scripts call.
+
+sim::World* need_world() {
+    if (!g_host->world) {
+        PyErr_SetString(PyExc_RuntimeError, "no map is running");
+    }
+    return g_host->world;
+}
+
+PyObject* vampire_FindEntityByName(PyObject*, PyObject* args) {
+    char* name = nullptr;
+    if (!PyArg_ParseTuple(args, cs("s:FindEntityByName"), &name)) {
+        return nullptr;
+    }
+    if (!g_host->world) {
+        return none();
+    }
+    const auto found = g_host->world->find_by_name(name);
+    if (found.empty()) {
+        return none();
+    }
+    if (found.size() > 1) {
+        // The original reports this too; the first one is taken.
+        g_host->write("multiple entities named '" + std::string(name) + "'\n");
+    }
+    return wrap(found.front());
+}
+
+PyObject* vampire_FindEntitiesByName(PyObject*, PyObject* args) {
+    char* name = nullptr;
+    if (!PyArg_ParseTuple(args, cs("s:FindEntitiesByName"), &name)) {
+        return nullptr;
+    }
+    return wrap_all(g_host->world ? g_host->world->find_by_name(name) : std::vector<sim::EntityId>{});
+}
+
+PyObject* vampire_FindEntitiesByClass(PyObject*, PyObject* args) {
+    char* name = nullptr;
+    if (!PyArg_ParseTuple(args, cs("s:FindEntitiesByClass"), &name)) {
+        return nullptr;
+    }
+    return wrap_all(g_host->world ? g_host->world->find_by_class(name) : std::vector<sim::EntityId>{});
+}
+
+PyObject* vampire_FindPlayer(PyObject*, PyObject* args) {
+    if (!PyArg_ParseTuple(args, cs(":FindPlayer"))) {
+        return nullptr;
+    }
+    const sim::Player* player = g_host->world ? g_host->world->player() : nullptr;
+    return player ? wrap(player->id()) : none();
+}
+
+PyObject* vampire_ScheduleTask(PyObject*, PyObject* args) {
+    double delay = 0;
+    char* statement = nullptr;
+    if (!PyArg_ParseTuple(args, cs("ds:ScheduleTask"), &delay, &statement)) {
+        return nullptr;
+    }
+    sim::World* world = need_world();
+    if (!world) {
+        return nullptr;
+    }
+    world->queue_script(statement, delay, {});
+    return none();
+}
+
+PyObject* vampire_ChangeMap(PyObject*, PyObject* args) {
+    double delay = 0;
+    char* landmark = nullptr;
+    char* trigger = nullptr;
+    if (!PyArg_ParseTuple(args, cs("dss:ChangeMap"), &delay, &landmark, &trigger)) {
+        return nullptr;
+    }
+    g_host->map_changes.push_back({delay, landmark, trigger});
+    return none();
+}
+
+PyObject* vampire_CreateEntityNoSpawn(PyObject*, PyObject* args) {
+    char* classname = nullptr;
+    float origin[3], angles[3];
+    if (!PyArg_ParseTuple(args, cs("s(fff)(fff):CreateEntityNoSpawn"), &classname, &origin[0], &origin[1],
+                          &origin[2], &angles[0], &angles[1], &angles[2])) {
+        return nullptr;
+    }
+    sim::World* world = need_world();
+    if (!world) {
+        return nullptr;
+    }
+    return wrap(world->create({{"classname", classname}, {"origin", format_vector(origin)},
+                               {"angles", format_vector(angles)}}));
+}
+
+PyObject* vampire_CallEntitySpawn(PyObject*, PyObject* args) {
+    PyObject* entity = nullptr;
+    if (!PyArg_ParseTuple(args, cs("O:CallEntitySpawn"), &entity)) {
+        return nullptr;
+    }
+    if (!is_entity(entity)) {
+        PyErr_SetString(PyExc_TypeError, "object is not an entity");
+        return nullptr;
+    }
+    const sim::Entity* e = live(entity);
+    if (!e) {
+        return nullptr;
+    }
+    g_host->world->spawn(e->id());
+    return none();
+}
+
+PyMethodDef vampire_functions[] = {
+    {cs("FindEntityByName"), vampire_FindEntityByName, METH_VARARGS,
+     cs("FindEntityByName(name) -> the entity so named, or None")},
+    {cs("FindEntitiesByName"), vampire_FindEntitiesByName, METH_VARARGS,
+     cs("FindEntitiesByName(name) -> a list of the entities so named")},
+    {cs("FindEntitiesByClass"), vampire_FindEntitiesByClass, METH_VARARGS,
+     cs("FindEntitiesByClass(classname) -> a list of the entities of that class")},
+    {cs("FindPlayer"), vampire_FindPlayer, METH_VARARGS, cs("FindPlayer() -> the player, or None")},
+    {cs("ScheduleTask"), vampire_ScheduleTask, METH_VARARGS,
+     cs("ScheduleTask(delay, statement): runs the statement after delay seconds")},
+    {cs("ChangeMap"), vampire_ChangeMap, METH_VARARGS,
+     cs("ChangeMap(delay, landmark, trigger): goes to the trigger's map, arriving at the landmark")},
+    {cs("CreateEntityNoSpawn"), vampire_CreateEntityNoSpawn, METH_VARARGS,
+     cs("CreateEntityNoSpawn(classname, origin, angles) -> a new entity, not yet spawned")},
+    {cs("CallEntitySpawn"), vampire_CallEntitySpawn, METH_VARARGS,
+     cs("CallEntitySpawn(entity): spawns an entity made by CreateEntityNoSpawn")},
+    {nullptr, nullptr, 0, nullptr},
+};
+
+// ---------------------------------------------------------------------------
+// Imports: __import__ is wrapped so that modules not yet loaded are looked
+// for in the game's file system (each search directory's NAME.py, else
+// NAME.pyc) before Python's own import runs; sys.path stays empty, so Python
+// never reads the disk itself. Built-in modules go straight through.
+
+bool is_builtin_module(const std::string& name) {
+    for (const _inittab* p = PyImport_Inittab; p->name; ++p) {
+        if (name == p->name) {
+            return true;
+        }
+    }
+    return false;
+}
+
+PyObject* host_import(PyObject*, PyObject* args) {
+    char* name = nullptr;
+    PyObject *globals = nullptr, *locals = nullptr, *fromlist = nullptr;
+    if (!PyArg_ParseTuple(args, cs("s|OOO:__import__"), &name, &globals, &locals, &fromlist)) {
+        return nullptr;
+    }
+    std::string top(name);
+    top = top.substr(0, top.find('.'));
+    if (!top.empty() && !PyDict_GetItemString(PyImport_GetModuleDict(), cs(top.c_str())) && !is_builtin_module(top)) {
+        if (g_host->load_module(top) < 0) {
+            return nullptr;
+        }
+    }
+    return PyObject_CallObject(g_host->builtin_import, args);
+}
+
+PyMethodDef host_import_def = {cs("__import__"), host_import, METH_VARARGS, nullptr};
+
+// Python 2.1 compiles source with \n line ends only, ending in a newline.
+std::string unix_lines(std::string_view text) {
+    std::string out;
+    out.reserve(text.size() + 1);
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        if (text[i] == '\r') {
+            out += '\n';
+            if (i + 1 < text.size() && text[i + 1] == '\n') {
+                ++i;
+            }
+        } else {
+            out += text[i];
+        }
+    }
+    if (out.empty() || out.back() != '\n') {
+        out += '\n';
+    }
+    return out;
+}
+
+bool is_identifier(std::string_view name) {
+    if (name.empty() || std::isdigit(static_cast<unsigned char>(name[0]))) {
+        return false;
+    }
+    for (char c : name) {
+        if (!std::isalnum(static_cast<unsigned char>(c)) && c != '_') {
+            return false;
+        }
+    }
+    return true;
+}
+
+} // namespace
+
+// Loads NAME from the search path into sys.modules: 1 if loaded, 0 if no
+// such file, -1 if it raised (the exception is set).
+int PythonHost::Impl::load_module(const std::string& name) {
+    for (const std::string& dir : search_path) {
+        const std::string base = dir + "/" + name;
+        PyObject* code = nullptr;
+        std::string path;
+        if (auto source = read(base + ".py")) {
+            path = base + ".py";
+            code = Py_CompileString(cs(unix_lines(*source).c_str()), cs(path.c_str()), Py_file_input);
+            if (!code) {
+                return -1;
+            }
+        } else if (auto compiled = read(base + ".pyc")) {
+            path = base + ".pyc";
+            const auto magic = static_cast<unsigned long>(PyImport_GetMagicNumber());
+            const auto* bytes = reinterpret_cast<const unsigned char*>(compiled->data());
+            if (compiled->size() < 8 ||
+                (bytes[0] | bytes[1] << 8 | static_cast<unsigned long>(bytes[2]) << 16 |
+                 static_cast<unsigned long>(bytes[3]) << 24) != magic) {
+                PyErr_Format(PyExc_ImportError, "Bad magic number in %s", path.c_str());
+                return -1;
+            }
+            code = PyMarshal_ReadObjectFromString(cs(compiled->data() + 8), static_cast<int>(compiled->size() - 8));
+            if (!code) {
+                return -1;
+            }
+            if (!PyCode_Check(code)) {
+                Py_DECREF(code);
+                PyErr_Format(PyExc_ImportError, "Non-code object in %s", path.c_str());
+                return -1;
+            }
+        } else {
+            continue;
+        }
+        PyObject* module = PyImport_ExecCodeModuleEx(cs(name.c_str()), code, cs(path.c_str()));
+        Py_DECREF(code);
+        if (!module) {
+            return -1;
+        }
+        Py_DECREF(module);
+        ++stats.imports;
+        return 1;
+    }
+    return 0;
+}
+
+void PythonHost::Impl::report_error(std::string_view what) {
+    ++stats.errors;
+    write("Python error in " + std::string(what) + ":\n");
+    // SystemExit would end the process (PyErr_Print calls exit).
+    if (PyErr_ExceptionMatches(PyExc_SystemExit)) {
+        PyErr_Clear();
+        write("SystemExit ignored\n");
+        return;
+    }
+    PyErr_Print();
+}
+
+void PythonHost::Impl::clear_entities() {
+    for (auto& [id, object] : entities) {
+        Py_DECREF(object);
+    }
+    entities.clear();
+}
+
+PythonHost::PythonHost(FileReader read, OutputSink output) : impl_(std::make_unique<Impl>()) {
+    if (g_host) {
+        throw std::logic_error("only one Python host may exist at a time");
+    }
+    impl_->read = std::move(read);
+    impl_->output = output ? std::move(output) : [](std::string_view text) {
+        std::fwrite(text.data(), 1, text.size(), stdout);
+    };
+    g_host = impl_.get();
+
+    static bool types_ready = false;
+    if (!types_ready) {
+        init_type(EntityType, "Entity", sizeof(EntityObject), entity_dealloc, entity_getattr, entity_setattr,
+                  entity_repr);
+        init_type(GlobalsType, "PyDataManager", sizeof(GlobalsObject), globals_dealloc, globals_getattr,
+                  globals_setattr, nullptr);
+        init_type(OutputType, "output", sizeof(OutputObject), output_dealloc, output_getattr, output_setattr,
+                  nullptr);
+        types_ready = true;
+    }
+
+    Py_NoSiteFlag = 1;
+    Py_Initialize();
+
+    PyObject* out = reinterpret_cast<PyObject*>(PyObject_NEW(OutputObject, &OutputType));
+    reinterpret_cast<OutputObject*>(out)->softspace = 0;
+    PySys_SetObject(cs("stdout"), out);
+    PySys_SetObject(cs("stderr"), out);
+    Py_DECREF(out);
+    PyObject* path = PyList_New(0);
+    PySys_SetObject(cs("path"), path);
+    Py_DECREF(path);
+    PyObject* argv = Py_BuildValue(cs("[s]"), "");
+    PySys_SetObject(cs("argv"), argv);
+    Py_DECREF(argv);
+
+    PyObject* builtins = PyImport_ImportModule(cs("__builtin__"));
+    PyObject* builtins_dict = PyModule_GetDict(builtins);
+    impl_->builtin_import = PyDict_GetItemString(builtins_dict, cs("__import__"));
+    Py_INCREF(impl_->builtin_import);
+    PyObject* hook = PyCFunction_New(&host_import_def, nullptr);
+    PyDict_SetItemString(builtins_dict, cs("__import__"), hook);
+    Py_DECREF(hook);
+    Py_DECREF(builtins);
+
+    Py_InitModule4(cs("vampire"), vampire_functions, cs("The engine's functions for game scripts."), nullptr,
+                   PYTHON_API_VERSION);
+
+    impl_->main_dict = PyModule_GetDict(PyImport_AddModule(cs("__main__")));
+    auto* g = PyObject_NEW(GlobalsObject, &GlobalsType);
+    g->vars = PyDict_New();
+    g->morgue = PyDict_New();
+    PyDict_SetItemString(impl_->main_dict, cs("G"), reinterpret_cast<PyObject*>(g));
+    Py_DECREF(g);
+
+    if (PyErr_Occurred()) {
+        impl_->report_error("the interpreter's start");
+    }
+    exec("import __main__");
+    exec("from vampire import *");
+    if (impl_->read("python/vamputil.py") || impl_->read("python/vamputil.pyc")) {
+        exec("from vamputil import *");
+    }
+}
+
+PythonHost::~PythonHost() {
+    impl_->clear_entities();
+    Py_XDECREF(impl_->builtin_import);
+    impl_->builtin_import = nullptr;
+    Py_Finalize();
+    g_host = nullptr;
+}
+
+void PythonHost::bind(sim::World* world) {
+    impl_->clear_entities();
+    impl_->world = world;
+    ++impl_->generation;
+}
+
+bool PythonHost::load_level(std::string_view name) {
+    if (!is_identifier(name)) {
+        impl_->write("level script name is not a module name: " + std::string(name) + "\n");
+        ++impl_->stats.errors;
+        return false;
+    }
+    const std::string dir = "python/" + std::string(name);
+    if (std::find(impl_->search_path.begin(), impl_->search_path.end(), dir) == impl_->search_path.end()) {
+        impl_->search_path.push_back(dir);
+    }
+    return exec("from " + std::string(name) + " import *");
+}
+
+void PythonHost::run(std::string_view statement, const sim::ScriptContext&) {
+    exec(statement);
+}
+
+bool PythonHost::exec(std::string_view source) {
+    ++impl_->stats.statements;
+    PyObject* result =
+        PyRun_String(cs(unix_lines(source).c_str()), Py_file_input, impl_->main_dict, impl_->main_dict);
+    if (!result) {
+        impl_->report_error("'" + std::string(source) + "'");
+        return false;
+    }
+    Py_DECREF(result);
+    return true;
+}
+
+std::optional<std::string> PythonHost::eval(std::string_view expression) {
+    ++impl_->stats.statements;
+    const std::string code(expression);
+    PyObject* result = PyRun_String(cs(code.c_str()), Py_eval_input, impl_->main_dict, impl_->main_dict);
+    std::optional<std::string> text;
+    if (result) {
+        if (PyObject* str = PyObject_Str(result)) {
+            text.emplace(PyString_AsString(str), static_cast<std::size_t>(PyString_Size(str)));
+            Py_DECREF(str);
+        }
+        Py_DECREF(result);
+    }
+    if (!text) {
+        impl_->report_error("'" + code + "'");
+    }
+    return text;
+}
+
+FileReader read_from(const vfs::GameFileSystem& files) {
+    return [&files](std::string_view path) -> std::optional<std::string> {
+        auto data = files.read(path);
+        if (!data) {
+            return std::nullopt;
+        }
+        return std::string(reinterpret_cast<const char*>(data->data()), data->size());
+    };
+}
+
+const ScriptStats& PythonHost::stats() const {
+    return impl_->stats;
+}
+
+std::vector<MapChangeRequest> PythonHost::take_map_changes() {
+    return std::exchange(impl_->map_changes, {});
+}
+
+} // namespace openbl::script
