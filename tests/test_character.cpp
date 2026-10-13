@@ -1,0 +1,174 @@
+#include "character_rules.hpp"
+#include "openbl/formats/bsp.hpp"
+#include "openbl/sim/character.hpp"
+#include "openbl/sim/player.hpp"
+#include "openbl/sim/world.hpp"
+#include "openbl/vfs/game_filesystem.hpp"
+#include "test_support.hpp"
+
+#include <doctest/doctest.h>
+
+#include <iostream>
+
+using namespace openbl;
+using namespace openbl::sim;
+
+TEST_CASE("Characters: a new character from a clan template") {
+    const Rules rules = test::character_rules();
+    const Character c = Character::from_template(rules, "Player_Malkavian", 0);
+    CHECK(c.current("Clan") == 4); // The original's number for Malkavian.
+    CHECK(c.current("Attrib_Order") == 4); // Mental_Social_Physical, through its name table.
+    CHECK(c.current("Strength") == 2);
+    CHECK(c.current("BloodPool") == 8);
+    CHECK(c.current("Humanity") == 7);  // Not in the template: the stat's default.
+    CHECK(c.current("Auspex") == 1);
+    CHECK(c.current("Obfuscate") == -1); // Disciplines the clan lacks are unavailable.
+    CHECK(c.current("Starting_Equipment") == 1);
+    CHECK(c.money == 5);
+    CHECK(c.items.at("item_w_fists") == 1);
+    CHECK_FALSE(c.male());
+    CHECK(Character::from_template(rules, "Player_Malkavian", 1).male());
+    CHECK_THROWS_AS(Character::from_template(rules, "Player_Nobody", 1), std::invalid_argument);
+
+    CHECK(clan_number("ventrue") == 8);
+    CHECK(clan_name(2) == "Brujah");
+    CHECK_FALSE(clan_number("Caitiff"));
+}
+
+TEST_CASE("Characters: fields by the original's keyvalue names, and limits") {
+    const Rules rules = test::character_rules();
+    Character c = Character::from_template(rules, "Player_Malkavian", 1);
+    CHECK(c.field("clan") == 4);
+    CHECK(c.field("auspex") == 1);
+    CHECK(c.field("base_auspex") == 1);
+    CHECK(c.field("computers") == 0); // Not "computer".
+    CHECK(c.field("vhealth") == 0);   // Not "health".
+    CHECK_FALSE(c.field("times_talked"));
+    CHECK(c.set_field("stealth", 3));
+    CHECK(c.field("stealth") == 3);
+    CHECK(c.field("base_stealth") == 0);
+    CHECK(c.set_field("base_stealth", 2));
+    CHECK(c.field("base_stealth") == 2);
+
+    CHECK(c.add("Humanity", 5) == 10);   // The stat's maximum.
+    CHECK(c.add("Masquerade", -1) == 0); // Its minimum.
+    CHECK(c.add("BloodPool", 5) == 10);  // No more than BloodPool_Max.
+    CHECK(c.add("Experience", 250) == 250); // A range of 0..0 means unbounded.
+}
+
+TEST_CASE("Characters: the player's inputs, quests and experience awards") {
+    const Rules rules = test::character_rules();
+    formats::BspFile bsp;
+    bsp.entity_pairs = formats::parse_bsp_entity_pairs(R"({ "classname" "worldspawn" })");
+    RecordingScriptHost scripts;
+    World world(bsp, &scripts);
+    world.set_rules(&rules);
+    world.set_player_character(Character::from_template(rules, "Player_Malkavian", 1));
+    world.start();
+    Player& player = world.spawn_player();
+    Character& c = *player.character();
+    CHECK(c.current("Clan") == 4);
+
+    auto send = [&](std::string_view input, std::string_view parameter) {
+        world.queue_input("!player", input, parameter, 0, kNoEntity, kNoEntity);
+        world.advance(0);
+    };
+    send("MoneyAdd", "250");
+    send("MoneyRemove", "5");
+    CHECK(c.money == 250);
+    send("MoneyRemove", "1000");
+    CHECK(c.money == 0);
+    send("ChangeMasqueradeLevel", "2");
+    send("ChangeMasqueradeLevel", "-1");
+    CHECK(c.current("Masquerade") == 1);
+    send("HumanityAdd", "-1");
+    CHECK(c.current("Humanity") == 6);
+    send("Bloodloss", "3");
+    send("Bloodgain", "1");
+    CHECK(c.current("BloodPool") == 6);
+    send("AwardExperience", "Museum04");
+    send("AwardExperience", "Museum04"); // Each award pays once.
+    send("AwardExperience", "NoSuchAward");
+    CHECK(c.current("Experience") == 2);
+    CHECK(world.stats().unhandled == 0);
+
+    // Quests: a state reached the first time pays its experience (an award's
+    // name, or a number) and money, and runs its event.
+    CHECK(player.quest_state("knox") == 0);
+    CHECK(player.set_quest(world, "Knox", 1));
+    CHECK(player.quest_state("KNOX") == 1);
+    CHECK(c.current("Experience") == 5);
+    CHECK(player.set_quest(world, "Knox", 2));
+    CHECK(player.set_quest(world, "Knox", 2));
+    CHECK(c.current("Experience") == 45);
+    CHECK(c.money == 100);
+    world.advance(0);
+    REQUIRE(scripts.calls.size() == 1);
+    CHECK(scripts.calls[0].statement == "G.KnoxDone = 1");
+    CHECK_FALSE(player.set_quest(world, "Nobody", 1));
+    // Carson01 was paid through the quest, so awarding it again pays nothing.
+    CHECK_FALSE(player.award_experience("Carson01"));
+}
+
+TEST_CASE("Characters: the game's rules, and a new Malkavian as the original saves one") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const Rules rules = Rules::load(fs);
+    CHECK(rules.stats.size() == 4);
+    CHECK(rules.quests.size() == 62);
+    CHECK(rules.experience.rows.size() == 167);
+    CHECK(rules.item_names.size() == 216);
+    CHECK(rules.item_names.contains("item_g_wallet"));
+    CHECK(rules.name_tables.at("Gender") == std::vector<std::string>{"Female", "Male"});
+
+    // Every quest state's experience award exists.
+    std::size_t awards = 0, unknown = 0;
+    for (const auto& q : rules.quests) {
+        for (const auto& s : q.states) {
+            if (!s.award_xp.empty()) {
+                ++awards;
+                unknown += std::atoi(s.award_xp.c_str()) <= 0 && !rules.experience_award(s.award_xp);
+            }
+        }
+    }
+    CHECK(awards == 139);
+    CHECK(unknown == 0);
+
+    // A female Malkavian fresh from character creation, as a tutorial save
+    // holds her (before any points are spent): the clan's numbers, orders,
+    // blood, generation, humanity, disciplines and starting kit.
+    const Character malk = Character::from_template(rules, "Player_Malkavian", 0);
+    CHECK(malk.current("Clan") == 4);
+    CHECK(malk.current("Attrib_Order") == 4);
+    CHECK(malk.current("Ability_Order") == 5);
+    CHECK(malk.current("BloodPool") == 8);
+    CHECK(malk.current("BloodPool_Max") == 10);
+    CHECK(malk.current("Generation") == 10);
+    CHECK(malk.current("Humanity") == 7);
+    CHECK(malk.current("Max_Health") == 100);
+    CHECK(malk.current("Level") == 1);
+    CHECK(malk.current("Starting_Equipment") == 1);
+    CHECK(malk.current("AutoLevel_Template") == -1);
+    for (const char* d : {"Auspex", "Corpus_Vampirus", "Dementation", "Obfuscate"}) {
+        CHECK(malk.current(d) == 1);
+    }
+    for (const char* d : {"Animalism", "Celerity", "Dominate", "Fortitude", "Potence", "Presence", "Protean",
+                          "Thaumaturgy", "Blood_Healing"}) {
+        CHECK(malk.current(d) == -1);
+    }
+    CHECK_FALSE(malk.male());
+    std::cout << "characters: Malkavian starts with " << malk.money << " money and";
+    for (const auto& [item, n] : malk.items) {
+        std::cout << " " << item;
+    }
+    std::cout << "\n";
+
+    // Every playable clan's template builds, with the original's clan number.
+    int number = 2;
+    for (const char* clan : {"Brujah", "Gangrel", "Malkavian", "Nosferatu", "Toreador", "Tremere", "Ventrue"}) {
+        CHECK(Character::from_template(rules, std::string("Player_") + clan, 1).current("Clan") == number++);
+    }
+}

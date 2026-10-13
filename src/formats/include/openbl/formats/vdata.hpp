@@ -76,7 +76,10 @@ struct QuestState {
     int id = 0;
     std::string description;
     std::string type; // success, failure or incomplete.
-    int award_xp = 0, award_money = 0;
+    // Experience: an award's title in experience_table.txt ("Carson01"), as
+    // all but one state gives it, or a number.
+    std::string award_xp;
+    int award_money = 0;
     std::string event; // Script run on reaching the state, if any.
 };
 

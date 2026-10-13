@@ -9,7 +9,10 @@
 // sv_accelerate 10, sv_stepsize 18); the run and walk speeds are provisional
 // until measured against the original (docs/ROADMAP.md).
 
+#include "openbl/sim/character.hpp"
 #include "openbl/sim/entity.hpp"
+
+#include <optional>
 
 namespace openbl::sim {
 
@@ -58,6 +61,23 @@ public:
 
     MoveSettings settings;
 
+    // The character sheet, once the world has rules (World::spawn_player).
+    using Entity::character;
+    Character* character() override { return character_ ? &*character_ : nullptr; }
+    void set_character(Character character) { character_.emplace(std::move(character)); }
+    // The character inputs scripts and maps send: MoneyAdd, MoneyRemove,
+    // ChangeMasqueradeLevel, HumanityAdd, Bloodgain, Bloodloss and
+    // AwardExperience (an award's name in experience_table.txt).
+    bool input(World& world, std::string_view name, std::string_view parameter, EntityId activator,
+               EntityId caller) override;
+    // Moves a quest to `state`. A state reached for the first time pays its
+    // experience and money and runs its event script. False if there is no
+    // such quest.
+    bool set_quest(World& world, std::string_view title, int state);
+    int quest_state(std::string_view title) const;
+    // Pays a named experience award once; false if unknown or already paid.
+    bool award_experience(std::string_view title);
+
 private:
     void categorize(World& world);
     void slide(World& world, float dt); // TryPlayerMove: move, clipping velocity against what it hits.
@@ -69,6 +89,7 @@ private:
     bool on_ground_ = false;
     bool crouched_ = false;
     bool jump_held_ = false;
+    std::optional<Character> character_;
 };
 
 } // namespace openbl::sim

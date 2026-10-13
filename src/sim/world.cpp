@@ -351,6 +351,12 @@ Player& World::spawn_player() {
     }
     auto player = std::make_unique<Player>(static_cast<EntityId>(entities_.size()), feet);
     player_ = player.get();
+    if (player_character_) {
+        player_->set_character(std::move(*player_character_));
+        player_character_.reset();
+    } else if (rules_) {
+        player_->set_character(Character(*rules_));
+    }
     entities_.push_back(std::move(player));
     stats_.entities = entities_.size();
     player_->teleport(*this, {feet[0], feet[1], feet[2] + 1.0f});

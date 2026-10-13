@@ -63,8 +63,8 @@ Entities reach scripts as objects of one Python class per entity, so `Find("a") 
 
 - **Methods** (the original's docstrings): `GetName`, `SetName`, `GetOrigin`, `GetCenter`, `GetAngles`, `GetAngleVectors`, `GetModelName`, `IsAlive` are implemented. `SetOrigin`, `SetAngles` and `SetModel` exist in the original and are not implemented yet.
 - **Inputs as methods:** any other capitalised name is the entity's input of that name, delivered at once (`ent.ScriptUnhide()`, `ent.Skin(2)`); the arguments become the parameter. Source matches input names without case, and `hollywood.py` calls `offwork.kill()`, so the inputs every entity takes (`Kill`, `ScriptHide`, `FireUser1`, …) are also recognised in lowercase. The outputs the input fires are queued as usual. Inputs nothing understands are counted by `class.Input` in the host's stats.
-- **Fields:** the original's `__getattr__` "gets attributes of C++ object by their keyvalue name". In OpenBL, lowercase names read the entity's keyvalues, as an int, a float, a tuple of three floats, or a string; `skin` is the model's current skin. Assigning sets the keyvalue (`switch.skin = 1` switches the skin). Fields the original keeps on its C++ objects without a keyvalue (`clan`, `times_talked`, `base_dementation`, …) raise `AttributeError` until the systems that own them exist.
-- **Characters:** the player and NPCs have many more methods (`HasItem`, `GiveItem`, `SetQuest`, `GetQuestState`, `GetMasqueradeLevel`, `SetDisposition`, `React`, `SeductiveFeed`, `CalcFeat`, `BumpStat`, …; the DLL's list is the reference). They need the inventory, quest, stats and dialogue systems. Until then they are treated as inputs, so a call returns `None` and is counted as unhandled.
+- **Fields:** the original's `__getattr__` "gets attributes of C++ object by their keyvalue name". In OpenBL, lowercase names read the entity's keyvalues, as an int, a float, a tuple of three floats, or a string; `skin` is the model's current skin. Assigning sets the keyvalue (`switch.skin = 1` switches the skin). Other fields the original keeps on its C++ objects (`times_talked`, …) raise `AttributeError` until the systems that own them exist.
+- **Characters:** the player has a character sheet. Its stats are fields by the original's keyvalue names (`pc.clan`, `pc.base_animalism`, `pc.stealth`), and it has the methods `HasItem`, `GiveItem`, `RemoveItem`, `SetQuest`, `GetQuestState`, `IsMale`, `CurrentMoney`, `GetMasqueradeLevel`, `GiveAmmo` and `AmmoCount` and the character inputs (`MoneyAdd`, `HumanityAdd`, `AwardExperience`, …). [characters.md](characters.md) has the details. The DLL lists more character methods (`SetDisposition`, `React`, `SeductiveFeed`, `CalcFeat`, `BumpStat`, …); until they exist they are treated as inputs, so a call returns `None` and is counted as unhandled. NPCs have no sheets yet.
 
 ## `G`
 
@@ -72,10 +72,8 @@ Entities reach scripts as objects of one Python class per entity, so `Find("a") 
 
 ## What the shipped scripts do in OpenBL today
 
-`openbl-cli sim MAP` runs a map with its level script and prints each statement as it runs, with any traceback. In the integration test, one session runs through all 101 maps. All 22 level scripts import without errors. In the first 30 seconds of each map 163 statements run; 26 of them raise:
+`openbl-cli sim MAP [--clan NAME] [--female]` runs a map with its level script, the player a new character of that clan, and prints each statement as it runs, with any traceback. In the integration test, one session runs through all 101 maps with a new Malkavian. All 22 level scripts import without errors. In the first 30 seconds of each map 163 statements run; 4 of them raise:
 
-- 19 read the player's `clan`, which character creation will provide;
-- 4 format the result of `GetMasqueradeLevel`, a character method;
 - 1 reads an NPC's `times_talked` (dialogue);
-- 1 looks up `ghouls_pits2_s_1` in `la_malkavian_3`, which no entity in the map is named, and calls a method on the `None` it gets back;
-- 1 calls `changeLevelCheck`, which only the Unofficial Patch's `vamputil.py` defines, from `sp_giovanni_3`.
+- 1 calls `changeLevelCheck`, which only the Unofficial Patch's `vamputil.py` defines, from `sp_giovanni_3`;
+- 2 look up entities the map does not have and call a method on the `None` they get back, which the original would do too: `ghouls_pits2_s_1` in `la_malkavian_3`, and in `hw_jewelry_1`, for Malkavians and Nosferatu only, `studiodoor1-trigger_event`, which `hollywood.py`'s `malkNosCatchAll` expects (it is in `hw_609_1` and `hw_netcafe_1`).

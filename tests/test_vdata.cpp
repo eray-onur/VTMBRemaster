@@ -159,7 +159,7 @@ TEST_CASE("vdata integration: the rule tables load and cross-reference") {
     for (const auto& q : quests) {
         for (const auto& s : q.states) {
             ++states;
-            xp += static_cast<std::size_t>(s.award_xp);
+            xp += !s.award_xp.empty();
             // Two states write "Success" and "Failure"; the game ignores case.
             bad_types += !iequals(s.type, "success") && !iequals(s.type, "failure") && !iequals(s.type, "incomplete");
         }
@@ -178,7 +178,7 @@ TEST_CASE("vdata integration: the rule tables load and cross-reference") {
 
     MESSAGE("stats: " << categories << "; " << feats.size() << " feats; " << templates.size() << " templates ("
                       << missing_parents << " missing parents); " << quests.size() << " quests with " << states
-                      << " states (" << bad_types << " odd types, " << xp << " XP); " << vendors.size()
+                      << " states (" << bad_types << " odd types, " << xp << " awarding experience); " << vendors.size()
                       << " vendors selling " << vendor_items << " items (" << unknown_items << " without vdata); "
                       << powers.size() << " discipline powers; " << leveling.size() << " leveling templates; "
                       << histories.size() << " histories; " << items.item_types.size() << " item types, "

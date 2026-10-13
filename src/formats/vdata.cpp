@@ -232,7 +232,7 @@ std::vector<Quest> parse_quests(const KvDocument& doc) {
             quest.display_name = text(q, "DisplayName");
             each_block(q, "CompletionState", [&](const KvNode& s) {
                 quest.states.push_back({number(s, "ID"), text(s, "Description"), text(s, "Type"),
-                                        number(s, "AwardXP"), number(s, "AwardMoney"), text(s, "Event")});
+                                        text(s, "AwardXP"), number(s, "AwardMoney"), text(s, "Event")});
             });
             out.push_back(std::move(quest));
         });

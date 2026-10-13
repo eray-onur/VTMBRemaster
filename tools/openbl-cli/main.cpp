@@ -10,6 +10,7 @@
 #include "openbl/formats/mdl.hpp"
 #include "openbl/formats/mp3.hpp"
 #include "openbl/formats/sav.hpp"
+#include "openbl/formats/save_state.hpp"
 #ifdef OPENBL_WITH_FFMPEG
 #include "openbl/media/video.hpp"
 #endif
@@ -76,10 +77,12 @@ void usage() {
                  "  openbl-cli bsp pak-cat <map> <path> [game-dir]\n"
                  "  openbl-cli bsp export <map> <out.obj> [game-dir]\n"
                  "  openbl-cli bsp trace <map> x0 y0 z0 x1 y1 z1 [player] [game-dir]   collision trace\n"
-                 "  openbl-cli sim <map> [seconds] [game-dir]   run a map's entity I/O, printing each input\n"
+                 "  openbl-cli sim <map> [seconds] [game-dir] [--clan NAME] [--female]\n"
+                 "      run a map's entity I/O and scripts, printing each input and statement\n"
                  "  openbl-cli image compare <reference> <candidate> [x y w h]\n"
                  "  openbl-cli audio export <sound> <out.wav> [game-dir]\n"
                  "  openbl-cli save rewrite <in.sav> <out.sav>\n"
+                 "  openbl-cli save entity <in.sav> <classname|-> [map]   saved fields (- : globals, classes)\n"
                  "  openbl-cli video frame <movie> <n> <out.png> [game-dir]\n"
                  "\n"
                  "<texture> and <material> are game paths with or without extension, e.g.\n"
@@ -1106,7 +1109,94 @@ int cmd_video(const std::vector<std::string_view>& args) {
 }
 
 // Parses a save and writes it back with OpenBL's writer (round-trip testing).
+// A saved field's value: text if it reads as text, else its 4-byte int and
+// float, three floats, or the leading bytes in hex.
+std::string describe_save_value(const formats::SaveRecord& r) {
+    if (!r.nested.empty()) {
+        return "<" + std::to_string(r.nested.size()) + " structs>";
+    }
+    const auto& d = r.data;
+    const std::string text = r.as_string();
+    if (text.size() >= 2 && std::all_of(text.begin(), text.end(), [](char c) { return c >= 0x20 && c < 0x7f; })) {
+        return "\"" + text + "\"";
+    }
+    char buf[96];
+    if (d.size() == 4) {
+        std::snprintf(buf, sizeof(buf), "%d (%g)", *r.as_int(), static_cast<double>(*r.as_float()));
+        return buf;
+    }
+    if (d.size() == 12) {
+        const auto v = *r.as_vec3();
+        std::snprintf(buf, sizeof(buf), "(%g %g %g)", v[0], v[1], v[2]);
+        return buf;
+    }
+    std::string hex;
+    for (std::size_t i = 0; i < std::min<std::size_t>(d.size(), 24); ++i) {
+        std::snprintf(buf, sizeof(buf), "%02x", static_cast<unsigned>(d[i]));
+        hex += buf;
+    }
+    return std::to_string(d.size()) + " bytes " + hex + (d.size() > 24 ? "..." : "");
+}
+
+// A saved struct's fields, and the structs nested in them, indented.
+void print_save_fields(const formats::SaveStruct& s, int indent) {
+    for (const auto& r : s.fields) {
+        std::cout << std::string(static_cast<std::size_t>(indent), ' ') << r.name << " = " << describe_save_value(r)
+                  << "\n";
+        for (const auto& n : r.nested) {
+            std::cout << std::string(static_cast<std::size_t>(indent + 2), ' ') << n.name << "\n";
+            print_save_fields(n, indent + 4);
+        }
+    }
+}
+
 int cmd_save(const std::vector<std::string_view>& args) {
+    if (args.size() >= 4 && args[1] == "entity") {
+        // save entity <in.sav> <classname> [map]: the saved fields of every
+        // entity of that class, in the save's current map (or the one named).
+        std::ifstream in{fs::path(args[2]), std::ios::binary};
+        const std::vector<char> raw{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+        const auto save = formats::parse_sav(std::as_bytes(std::span(raw.data(), raw.size())));
+        std::string map = args.size() >= 5 ? std::string(args[4]) : "";
+        if (map.empty()) {
+            if (const auto* f = save.field("mapName")) {
+                map = f->as_string();
+            }
+        }
+        for (const auto& file : save.files) {
+            if (!formats::iequals(file.name, map + ".hl1")) {
+                continue;
+            }
+            const auto state = formats::parse_save_state(file.data);
+            if (args[3] == "-") { // The save-wide structs and the classes present.
+                for (const auto& s : state.globals) {
+                    std::cout << "global " << s.name << "\n";
+                    print_save_fields(s, 4);
+                }
+                std::map<std::string, int> classes;
+                for (const auto& e : state.entities) {
+                    ++classes[e.classname];
+                }
+                for (const auto& [name, n] : classes) {
+                    std::cout << "class " << name << " " << n << "\n";
+                }
+                return 0;
+            }
+            for (const auto& e : state.entities) {
+                if (!formats::iequals(e.classname, args[3])) {
+                    continue;
+                }
+                std::cout << e.classname << " (entity " << e.id << ") in " << file.name << "\n";
+                for (const auto& s : e.data) {
+                    std::cout << "  " << s.name << "\n";
+                    print_save_fields(s, 4);
+                }
+            }
+            return 0;
+        }
+        std::cerr << "no state for map '" << map << "' in the save\n";
+        return 1;
+    }
     if (args.size() < 4 || args[1] != "rewrite") {
         usage();
         return 2;
@@ -1421,9 +1511,23 @@ int cmd_fs(const std::vector<std::string_view>& args) {
 
 } // namespace
 
-// sim <map> [seconds] [game-dir]: starts the map's entities and prints every
-// input and script statement they deliver, then what nobody handled.
-int cmd_sim(const std::vector<std::string_view>& args) {
+// sim <map> [seconds] [game-dir] [--clan NAME] [--female]: starts the map's
+// entities with the player as a new character of that clan (default Brujah,
+// male), and prints every input and script statement they deliver, then what
+// nobody handled.
+int cmd_sim(const std::vector<std::string_view>& all_args) {
+    std::string clan = "Brujah";
+    bool female = false;
+    std::vector<std::string_view> args;
+    for (std::size_t i = 0; i < all_args.size(); ++i) {
+        if (all_args[i] == "--clan" && i + 1 < all_args.size()) {
+            clan = all_args[++i];
+        } else if (all_args[i] == "--female") {
+            female = true;
+        } else {
+            args.push_back(all_args[i]);
+        }
+    }
     if (args.size() < 2) {
         usage();
         return 2;
@@ -1443,6 +1547,9 @@ int cmd_sim(const std::vector<std::string_view>& args) {
     const auto bsp = load_map(gfs, args[1]);
     script::PythonHost scripts(script::read_from(gfs));
     sim::World world(bsp, &scripts);
+    const auto rules = sim::Rules::load(gfs);
+    world.set_rules(&rules);
+    world.set_player_character(sim::Character::from_template(rules, "Player_" + clan, female ? 0 : 1));
     scripts.bind(&world);
     auto describe = [&](sim::EntityId id) {
         const sim::Entity* e = world.entity(id);

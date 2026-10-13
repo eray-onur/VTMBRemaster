@@ -1,0 +1,111 @@
+#pragma once
+
+// Characters' sheets and the rules behind them (docs/scripting/characters.md).
+//
+// The rules come from the game data (vdata/system): the stats every character
+// has (stats.txt), clan templates (clandoc000.txt), quests, experience awards,
+// starting kits and the items that exist. A Character holds one character's
+// values: every stat with a base and a current value, as the original keeps
+// them, plus money, quests, inventory and ammunition.
+
+#include "openbl/formats/script_text.hpp"
+#include "openbl/formats/vdata.hpp"
+
+#include <functional>
+#include <map>
+#include <optional>
+#include <set>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace openbl::vfs {
+class GameFileSystem;
+}
+
+namespace openbl::sim {
+
+// Case-insensitive ordering, for names the game compares without case.
+struct ILess {
+    using is_transparent = void;
+    bool operator()(std::string_view a, std::string_view b) const;
+};
+
+struct Rules {
+    std::vector<formats::StatCategory> stats;
+    std::vector<formats::CharTemplate> templates;
+    std::vector<formats::Quest> quests;
+    formats::ExperienceTable experience;
+    formats::ItemTables items;
+    // Classnames of the items that exist (vdata/items/<name>.txt).
+    std::set<std::string, ILess> item_names;
+    // The name tables stats map their values through ("Gender", "AttributeOrder", ...).
+    std::map<std::string, std::vector<std::string>, ILess> name_tables;
+
+    // Reads the rules from the game's vdata/system files and vdata/items.
+    static Rules load(const vfs::GameFileSystem& files);
+
+    const formats::StatDef* stat(std::string_view internal_name) const;
+    const formats::Quest* quest(std::string_view title) const;
+    // Experience for a named award (experience_table.txt); nullopt if unknown.
+    std::optional<int> experience_award(std::string_view title) const;
+    // A value's position in a stat's name table ("Mental_Social_Physical" in
+    // AttributeOrder is 4), or a starting kit's in items.txt.
+    std::optional<int> value_of_name(const formats::StatDef& stat, std::string_view name) const;
+};
+
+// The original's numbers for clans, as scripts (vamputil.IsClan) and saves use
+// them. Templates and OpenBL name clans by string.
+std::optional<int> clan_number(std::string_view clan);
+std::string_view clan_name(int number);
+
+class Character {
+public:
+    struct Value {
+        int base = 0;
+        int current = 0;
+    };
+
+    // Every stat at its default.
+    explicit Character(const Rules& rules);
+    // A new character from a clan template ("Player_Malkavian"): its stats,
+    // clan, and starting kit (money and items). Disciplines the template does
+    // not give are -1, unavailable. gender: 0 female, 1 male. Throws
+    // std::invalid_argument if there is no such template.
+    static Character from_template(const Rules& rules, std::string_view template_name, int gender);
+
+    // A stat by its internal name ("Strength", "Stealth", "Active_Auspex").
+    std::optional<Value> stat(std::string_view internal_name) const;
+    int current(std::string_view internal_name) const; // 0 if no such stat.
+    // Sets both values, clamped to the stat's range.
+    void set(std::string_view internal_name, int value);
+    // Adds to both values, clamped to the stat's range (and bloodpool to
+    // bloodpool_max); returns the new current value.
+    int add(std::string_view internal_name, int amount);
+
+    // Fields by the original's keyvalue names, as scripts read and write
+    // them: "stealth" is the current value, "base_stealth" the base one; a
+    // few differ from the stat's name ("computers", "intimidate", "vhealth").
+    std::optional<int> field(std::string_view name) const;
+    bool set_field(std::string_view name, int value);
+
+    bool male() const { return current("Gender") == 1; }
+
+    int money = 0;
+    // Quest states by quest title.
+    std::map<std::string, int, ILess> quests;
+    // Items carried, by classname, with how many.
+    std::map<std::string, int, ILess> items;
+    std::map<std::string, int, ILess> ammo; // By weapon classname.
+    // Experience awards and quest states already paid out ("Museum04",
+    // "Quest/State"), so each pays once.
+    std::set<std::string, ILess> awarded;
+
+    const Rules& rules() const { return *rules_; }
+
+private:
+    const Rules* rules_;
+    std::map<std::string, Value, ILess> stats_;
+};
+
+} // namespace openbl::sim

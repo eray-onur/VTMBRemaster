@@ -6,6 +6,7 @@
 // styles) instead of reading the map directly.
 
 #include "openbl/formats/bsp.hpp"
+#include "openbl/sim/character.hpp"
 #include "openbl/sim/collision.hpp"
 #include "openbl/sim/entity.hpp"
 #include "openbl/sim/script_host.hpp"
@@ -122,8 +123,14 @@ public:
     const Collision& collision() const { return *collision_; }
 
     // The player, created at the first info_player_start (a unit above it,
-    // lifted out of anything solid) the first time it is asked for.
+    // lifted out of anything solid) the first time it is asked for. With
+    // rules set, it is the character given to set_player_character, or one
+    // with every stat at its default.
     Player& spawn_player();
+    // The character rules from the game data; must outlive the world.
+    void set_rules(const Rules* rules) { rules_ = rules; }
+    const Rules* rules() const { return rules_; }
+    void set_player_character(Character character) { player_character_.emplace(std::move(character)); }
     Player* player() { return player_; }
     const Player* player() const { return player_; }
     // Fires the touch triggers the player has entered, is in, or has left
@@ -173,6 +180,8 @@ private:
     std::map<int, bool> portals_;
     std::unique_ptr<Collision> collision_;
     Player* player_ = nullptr; // Owned by entities_.
+    const Rules* rules_ = nullptr;
+    std::optional<Character> player_character_;
     // Touch triggers with their brush models, and whether the player is in each.
     struct TouchVolume {
         Trigger* trigger;

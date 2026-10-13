@@ -19,6 +19,7 @@
 
 namespace openbl::sim {
 
+class Character;
 class World;
 
 class Entity {
@@ -67,6 +68,9 @@ public:
     // Usable from a distance without solid geometry (props): within this
     // radius of its origin. 0: only brush entities hit by the use ray.
     virtual float use_radius() const { return 0.0f; }
+    // Characters' sheets (stats, money, quests, inventory); null for the rest.
+    virtual Character* character() { return nullptr; }
+    const Character* character() const { return const_cast<Entity*>(this)->character(); }
     std::optional<double> next_think() const { return next_think_; }
 
     // The inputs every entity has: Kill, ScriptHide, ScriptUnhide,

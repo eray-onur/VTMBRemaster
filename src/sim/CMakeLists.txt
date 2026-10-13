@@ -1,4 +1,5 @@
 add_library(openbl_sim
+    character.cpp
     classes.cpp
     collision.cpp
     effects.cpp
@@ -12,4 +13,4 @@ add_library(openbl_sim
 add_library(openbl::sim ALIAS openbl_sim)
 
 target_include_directories(openbl_sim PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
-target_link_libraries(openbl_sim PUBLIC openbl::formats PRIVATE openbl_options)
+target_link_libraries(openbl_sim PUBLIC openbl::formats PRIVATE openbl::vfs openbl_options)

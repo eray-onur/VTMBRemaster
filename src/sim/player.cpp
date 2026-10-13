@@ -4,6 +4,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
+#include <string>
 
 namespace openbl::sim {
 
@@ -231,6 +233,79 @@ void Player::stay_on_ground(World& world) {
     if (t.fraction > 0 && t.fraction < 1 && !t.start_solid && t.normal[2] >= kFloorNormal) {
         feet_ = t.end;
     }
+}
+
+bool Player::input(World&, std::string_view name, std::string_view parameter, EntityId, EntityId) {
+    Character* c = character();
+    if (!c) {
+        return false;
+    }
+    const int amount = std::atoi(std::string(parameter).c_str());
+    if (iequals(name, "MoneyAdd")) {
+        c->money += amount;
+    } else if (iequals(name, "MoneyRemove")) {
+        c->money = std::max(0, c->money - amount);
+    } else if (iequals(name, "ChangeMasqueradeLevel")) {
+        c->add("Masquerade", amount);
+    } else if (iequals(name, "HumanityAdd")) {
+        c->add("Humanity", amount);
+    } else if (iequals(name, "Bloodgain")) {
+        c->add("BloodPool", amount);
+    } else if (iequals(name, "Bloodloss")) {
+        c->add("BloodPool", -amount);
+    } else if (iequals(name, "AwardExperience")) {
+        award_experience(parameter);
+    } else {
+        return false;
+    }
+    return true;
+}
+
+bool Player::set_quest(World& world, std::string_view title, int state) {
+    Character* c = character();
+    const formats::Quest* quest = c ? c->rules().quest(title) : nullptr;
+    if (!quest) {
+        return false;
+    }
+    c->quests[quest->title] = state;
+    for (const formats::QuestState& s : quest->states) {
+        if (s.id != state || !c->awarded.insert(quest->title + "/" + std::to_string(state)).second) {
+            continue;
+        }
+        if (!s.award_xp.empty()) {
+            // Usually an award's name in the experience table; once a number.
+            const int xp = std::atoi(s.award_xp.c_str());
+            if (xp > 0) {
+                c->add("Experience", xp);
+            } else {
+                award_experience(s.award_xp);
+            }
+        }
+        c->money += s.award_money;
+        if (!s.event.empty()) {
+            world.queue_script(s.event, 0.0, {id(), id()});
+        }
+    }
+    return true;
+}
+
+int Player::quest_state(std::string_view title) const {
+    const Character* c = character();
+    if (!c) {
+        return 0;
+    }
+    const auto it = c->quests.find(title);
+    return it == c->quests.end() ? 0 : it->second;
+}
+
+bool Player::award_experience(std::string_view title) {
+    Character* c = character();
+    const auto xp = c ? c->rules().experience_award(title) : std::nullopt;
+    if (!xp || !c->awarded.insert(std::string(title)).second) {
+        return false;
+    }
+    c->add("Experience", *xp);
+    return true;
 }
 
 } // namespace openbl::sim

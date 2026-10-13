@@ -55,7 +55,7 @@ using namespace openbl;
 namespace {
 
 constexpr const char* kUsage =
-    "usage: openbl-viewer [--game DIR] [--mod NAME]... [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH]\n"
+    "usage: openbl-viewer [--game DIR] [--mod NAME]... [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH]\n"
     "                     [--light-scale F] [--fullbright] [--no-fog] [--no-water] [--no-envmap] [--no-bump] [--no-sprites] [--no-ropes] [--no-detail-props] [--no-cull] [--no-area-portals] [--no-prop-fade] [--no-cloth] [--no-shadows] [--no-light-styles] [--no-props] [--no-characters] [--screenshot out.png [--frames N]] [--time T] [--sequence N [--fps F]] [--shots FILE --out DIR]\n"
     "                     [--validation] [--no-vsync]";
 
@@ -65,6 +65,8 @@ struct Options {
     std::vector<std::string> shown; // Targetnames of StartHidden brush entities to draw anyway.
     std::vector<std::string> inputs; // "target,Input,param,delay" sent to the map's entities at the start.
     bool walk = false; // Start walking at the player start instead of flying.
+    std::string clan = "Brujah"; // The player's clan (template Player_<clan>).
+    bool female = false;
     render::CharacterOptions characters_options; // --npc-sequence, --pose.
     std::optional<std::string> map;
     std::optional<glm::vec3> position;
@@ -122,6 +124,10 @@ Options parse_args(int argc, char** argv) {
             o.characters_options.shown.push_back(o.shown.back());
         } else if (a == "--walk") {
             o.walk = true;
+        } else if (a == "--clan") {
+            o.clan = next();
+        } else if (a == "--female") {
+            o.female = true;
         } else if (a == "--input") {
             o.inputs.push_back(next());
         } else if (a == "--flex") {
@@ -451,6 +457,10 @@ public:
         // outputs run.
         scripts_ = std::make_unique<script::PythonHost>(script::read_from(gfs));
         simulation_ = std::make_unique<sim::World>(bsp_, scripts_.get());
+        rules_ = std::make_unique<sim::Rules>(sim::Rules::load(gfs));
+        simulation_->set_rules(rules_.get());
+        simulation_->set_player_character(
+            sim::Character::from_template(*rules_, "Player_" + options.clan, options.female ? 0 : 1));
         scripts_->bind(simulation_.get());
         if (const std::string_view level = simulation_->entity(0)->value("levelscript"); !level.empty()) {
             scripts_->load_level(level);
@@ -942,6 +952,7 @@ private:
     formats::BspDrawOrder draw_order_{bsp_};
     std::optional<render::LightStyles> light_styles_; // Set once the map is parsed.
     std::array<float, render::LightStyles::kCount> frame_styles_{};
+    std::unique_ptr<sim::Rules> rules_; // Before the world, which refers to them.
     std::unique_ptr<sim::World> simulation_;
     std::unique_ptr<script::PythonHost> scripts_; // After the world, so it goes first.
     std::optional<float> simulation_clock_ = 0.0f; // Scene time it has run to (it starts at 0).

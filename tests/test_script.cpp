@@ -1,3 +1,4 @@
+#include "character_rules.hpp"
 #include "openbl/formats/bsp.hpp"
 #include "openbl/script/python_host.hpp"
 #include "openbl/sim/player.hpp"
@@ -245,6 +246,60 @@ TEST_CASE("Python host: scripts find entities, call their inputs and read their 
     CHECK(host.eval("Find('crate')") == "None");
 }
 
+TEST_CASE("Python host: the player's character") {
+    Files files;
+    files.files["python/vamputil.py"] = "import __main__\n"
+                                        "def IsClan(char, ClanName):\n"
+                                        "    return char.clan == 4 and ClanName == 'Malkavian'\n";
+    std::string out;
+    PythonHost host(files.reader(), [&](std::string_view text) { out += text; });
+    const sim::Rules rules = test::character_rules();
+    sim::World world(map_from(R"({ "classname" "worldspawn" })"), &host);
+    world.set_rules(&rules);
+    world.set_player_character(sim::Character::from_template(rules, "Player_Malkavian", 0));
+    host.bind(&world);
+    world.start();
+    world.spawn_player();
+    REQUIRE(host.exec("pc = FindPlayer()"));
+
+    // Fields by the original's keyvalue names.
+    CHECK(host.eval("IsClan(pc, 'Malkavian')") == "1");
+    CHECK(host.eval("pc.humanity") == "7");
+    CHECK(host.eval("pc.base_auspex") == "1");
+    CHECK(host.eval("pc.base_obfuscate") == "-1");
+    CHECK(host.exec("pc.stealth = 3"));
+    CHECK(host.eval("pc.stealth") == "3");
+    CHECK(host.eval("pc.IsMale()") == "0");
+
+    // Inventory, money, quests, masquerade.
+    CHECK(host.eval("pc.HasItem('item_w_fists')") == "1");
+    CHECK(host.eval("pc.HasItem('item_k_key')") == "0");
+    CHECK(host.exec("pc.GiveItem('item_k_key')"));
+    CHECK(host.eval("pc.HasItem('item_k_key')") == "1");
+    CHECK(host.exec("pc.RemoveItem('item_k_key')"));
+    CHECK(host.eval("pc.HasItem('item_k_key')") == "0");
+    out.clear();
+    CHECK_FALSE(host.exec("pc.GiveItem('item_k_nothing')"));
+    CHECK(out.find("invalid item name") != std::string::npos);
+    CHECK(host.exec("pc.GiveAmmo('item_w_thirtyeight', 12)"));
+    CHECK(host.eval("pc.AmmoCount('item_w_thirtyeight')") == "12");
+
+    CHECK(host.exec("pc.MoneyAdd(250)"));
+    CHECK(host.eval("pc.CurrentMoney()") == "255");
+    CHECK(host.eval("pc.GetQuestState('Knox')") == "0");
+    CHECK(host.exec("pc.SetQuest('Knox', 2)"));
+    CHECK(host.eval("pc.GetQuestState('Knox')") == "2");
+    CHECK(host.eval("pc.CurrentMoney()") == "355");
+    world.advance(0);
+    CHECK(host.eval("G.KnoxDone") == "1"); // The quest state's event.
+    CHECK_FALSE(host.exec("pc.SetQuest('Nobody', 1)"));
+    CHECK_FALSE(host.eval("pc.GetQuestState('Nobody')"));
+    CHECK(host.exec("pc.ChangeMasqueradeLevel(2)"));
+    CHECK(host.eval("pc.GetMasqueradeLevel()") == "2");
+    CHECK(host.eval("pc.masquerade") == "2");
+    CHECK(host.stats().unhandled_inputs.empty());
+}
+
 TEST_CASE("Python host: the game's level scripts load, and every map's statements run") {
     const auto dir = test::game_dir();
     if (!dir) {
@@ -258,7 +313,9 @@ TEST_CASE("Python host: the game's level scripts load, and every map's statement
     // cPickle, which saves the scripts' state, with the game's copy_reg and string.
     CHECK(host.eval("__import__('cPickle').loads(__import__('cPickle').dumps({'a': [1, 2]}))['a'][1]") == "2");
 
-    // One session through every map, as the game keeps one interpreter.
+    // One session through every map, as the game keeps one interpreter; the
+    // player a new Malkavian on each.
+    const sim::Rules rules = sim::Rules::load(fs);
     std::set<std::string> levels;
     std::size_t maps = 0, statements = 0, load_errors = 0;
     std::map<std::string, std::size_t> unhandled;
@@ -268,6 +325,8 @@ TEST_CASE("Python host: the game's level scripts load, and every map's statement
         }
         const auto bsp = formats::parse_bsp(*fs.read(path));
         sim::World world(bsp, &host);
+        world.set_rules(&rules);
+        world.set_player_character(sim::Character::from_template(rules, "Player_Malkavian", 1));
         host.bind(&world);
         const std::string level(world.entity(0)->value("levelscript"));
         if (!level.empty()) {

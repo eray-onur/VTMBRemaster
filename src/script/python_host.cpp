@@ -351,6 +351,178 @@ bool is_common_input(const char* name) {
     return false;
 }
 
+// ---------------------------------------------------------------------------
+// Characters (the player for now): their sheet's methods. The character
+// inputs (MoneyAdd, HumanityAdd, ...) go through the input path.
+
+// The live character behind an object, or null with an error set.
+sim::Character* live_character(PyObject* self, sim::Entity** entity = nullptr) {
+    sim::Entity* e = live(self);
+    if (!e) {
+        return nullptr;
+    }
+    sim::Character* c = e->character();
+    if (!c) {
+        PyErr_SetString(PyExc_TypeError, "invalid combat character");
+    }
+    if (entity) {
+        *entity = e;
+    }
+    return c;
+}
+
+// An item's classname, checked against the game's items.
+bool known_item(const sim::Character& c, const char* name) {
+    if (!c.rules().item_names.empty() && !c.rules().item_names.contains(name)) {
+        PyErr_Format(PyExc_ValueError, "invalid item name: %s", name);
+        return false;
+    }
+    return true;
+}
+
+PyObject* character_HasItem(PyObject* self, PyObject* args) {
+    char* item = nullptr;
+    if (!PyArg_ParseTuple(args, cs("s:HasItem"), &item)) {
+        return nullptr;
+    }
+    const sim::Character* c = live_character(self);
+    if (!c) {
+        return nullptr;
+    }
+    const auto it = c->items.find(item);
+    return PyInt_FromLong(it != c->items.end() && it->second > 0);
+}
+
+PyObject* character_GiveItem(PyObject* self, PyObject* args) {
+    char* item = nullptr;
+    if (!PyArg_ParseTuple(args, cs("s:GiveItem"), &item)) {
+        return nullptr;
+    }
+    sim::Character* c = live_character(self);
+    if (!c || !known_item(*c, item)) {
+        return nullptr;
+    }
+    ++c->items[item];
+    return none();
+}
+
+PyObject* character_RemoveItem(PyObject* self, PyObject* args) {
+    char* item = nullptr;
+    if (!PyArg_ParseTuple(args, cs("s:RemoveItem"), &item)) {
+        return nullptr;
+    }
+    sim::Character* c = live_character(self);
+    if (!c) {
+        return nullptr;
+    }
+    if (const auto it = c->items.find(item); it != c->items.end() && --it->second <= 0) {
+        c->items.erase(it);
+    }
+    return none();
+}
+
+PyObject* character_SetQuest(PyObject* self, PyObject* args) {
+    char* quest = nullptr;
+    int state = 0;
+    if (!PyArg_ParseTuple(args, cs("si:SetQuest"), &quest, &state)) {
+        return nullptr;
+    }
+    sim::Entity* e = nullptr;
+    if (!live_character(self, &e)) {
+        return nullptr;
+    }
+    auto* player = dynamic_cast<sim::Player*>(e);
+    if (player && !player->set_quest(*g_host->world, quest, state)) {
+        PyErr_Format(PyExc_ValueError, "invalid quest name: %s", quest);
+        return nullptr;
+    }
+    return none();
+}
+
+PyObject* character_GetQuestState(PyObject* self, PyObject* args) {
+    char* quest = nullptr;
+    if (!PyArg_ParseTuple(args, cs("s:GetQuestState"), &quest)) {
+        return nullptr;
+    }
+    sim::Entity* e = nullptr;
+    const sim::Character* c = live_character(self, &e);
+    if (!c) {
+        return nullptr;
+    }
+    if (!c->rules().quest(quest)) {
+        PyErr_Format(PyExc_ValueError, "invalid quest name: %s", quest);
+        return nullptr;
+    }
+    const auto* player = dynamic_cast<const sim::Player*>(e);
+    return PyInt_FromLong(player ? player->quest_state(quest) : 0); // NPCs have none.
+}
+
+PyObject* character_IsMale(PyObject* self, PyObject* args) {
+    if (!PyArg_ParseTuple(args, cs(":IsMale"))) {
+        return nullptr;
+    }
+    const sim::Character* c = live_character(self);
+    return c ? PyInt_FromLong(c->male()) : nullptr;
+}
+
+PyObject* character_CurrentMoney(PyObject* self, PyObject* args) {
+    if (!PyArg_ParseTuple(args, cs(":CurrentMoney"))) {
+        return nullptr;
+    }
+    const sim::Character* c = live_character(self);
+    return c ? PyInt_FromLong(c->money) : nullptr;
+}
+
+PyObject* character_GetMasqueradeLevel(PyObject* self, PyObject* args) {
+    if (!PyArg_ParseTuple(args, cs(":GetMasqueradeLevel"))) {
+        return nullptr;
+    }
+    const sim::Character* c = live_character(self);
+    return c ? PyInt_FromLong(c->current("Masquerade")) : nullptr;
+}
+
+PyObject* character_GiveAmmo(PyObject* self, PyObject* args) {
+    char* weapon = nullptr;
+    int count = 0;
+    if (!PyArg_ParseTuple(args, cs("si:GiveAmmo"), &weapon, &count)) {
+        return nullptr;
+    }
+    sim::Character* c = live_character(self);
+    if (!c || !known_item(*c, weapon)) {
+        return nullptr;
+    }
+    c->ammo[weapon] += count;
+    return none();
+}
+
+PyObject* character_AmmoCount(PyObject* self, PyObject* args) {
+    char* weapon = nullptr;
+    if (!PyArg_ParseTuple(args, cs("s:AmmoCount"), &weapon)) {
+        return nullptr;
+    }
+    const sim::Character* c = live_character(self);
+    if (!c) {
+        return nullptr;
+    }
+    const auto it = c->ammo.find(weapon);
+    return PyInt_FromLong(it == c->ammo.end() ? 0 : it->second);
+}
+
+PyMethodDef character_methods[] = {
+    {cs("HasItem"), character_HasItem, METH_VARARGS, cs("HasItem(item) -> 1 if carried")},
+    {cs("GiveItem"), character_GiveItem, METH_VARARGS, cs("GiveItem(item): adds an item to the inventory")},
+    {cs("RemoveItem"), character_RemoveItem, METH_VARARGS, cs("RemoveItem(item): takes one away, if carried")},
+    {cs("SetQuest"), character_SetQuest, METH_VARARGS, cs("SetQuest(quest, state): moves a quest on")},
+    {cs("GetQuestState"), character_GetQuestState, METH_VARARGS, cs("GetQuestState(quest) -> its state, 0 if none")},
+    {cs("IsMale"), character_IsMale, METH_VARARGS, cs("IsMale() -> 1 for a male character")},
+    {cs("CurrentMoney"), character_CurrentMoney, METH_VARARGS, cs("CurrentMoney() -> the money carried")},
+    {cs("GetMasqueradeLevel"), character_GetMasqueradeLevel, METH_VARARGS,
+     cs("GetMasqueradeLevel() -> masquerade violations, 0 to 5")},
+    {cs("GiveAmmo"), character_GiveAmmo, METH_VARARGS, cs("GiveAmmo(weapon, count): adds ammunition")},
+    {cs("AmmoCount"), character_AmmoCount, METH_VARARGS, cs("AmmoCount(weapon) -> ammunition for the weapon")},
+    {nullptr, nullptr, 0, nullptr},
+};
+
 PyObject* entity_getattr(PyObject* self, char* name) {
     for (PyMethodDef* m = entity_methods; m->ml_name; ++m) {
         if (std::strcmp(name, m->ml_name) == 0) {
@@ -364,6 +536,16 @@ PyObject* entity_getattr(PyObject* self, char* name) {
     const sim::Entity* e = live(self);
     if (!e) {
         return nullptr;
+    }
+    if (const sim::Character* c = e->character()) {
+        for (PyMethodDef* m = character_methods; m->ml_name; ++m) {
+            if (std::strcmp(name, m->ml_name) == 0) {
+                return PyCFunction_New(m, self);
+            }
+        }
+        if (const auto v = c->field(name)) {
+            return PyInt_FromLong(*v);
+        }
     }
     if (std::strcmp(name, "skin") == 0 && e->skin() >= 0) {
         return PyInt_FromLong(e->skin());
@@ -393,6 +575,14 @@ int entity_setattr(PyObject* self, char* name, PyObject* value) {
     if (!value) {
         PyErr_Format(PyExc_AttributeError, "cannot delete %s", name);
         return -1;
+    }
+    if (sim::Character* c = e->character(); c && c->field(name)) {
+        const long v = PyInt_AsLong(value);
+        if (PyErr_Occurred()) {
+            return -1;
+        }
+        c->set_field(name, static_cast<int>(v));
+        return 0;
     }
     const auto text = to_text(value);
     if (!text) {

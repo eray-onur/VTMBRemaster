@@ -61,7 +61,7 @@ These tables define the game's rules. Phase 2's data-driven registries are built
 | `parse_stats` | `stats.txt` | 4 categories: Attributes (35), Abilities (13), Disciplines (17), ActiveDisciplines (17) |
 | `parse_feats` | `feats.txt` | 23 feats, each with its base stats and dice weighting |
 | `parse_char_templates`, `resolve_char_template` | `clandoc000.txt`, `npctemplate*.txt` | 160 clan and NPC templates. Every `ParentTemplateName` exists, and a child's fields override its parent's |
-| `parse_quests` | `quests_*.txt` | 62 quests, 334 completion states, 401 XP in all. Two states write the type capitalised (`Success`, `Failure`) |
+| `parse_quests` | `quests_*.txt` | 62 quests, 334 completion states. 139 states award experience: 138 name an award in `experience_table.txt` (`"AwardXP" "Carson01"`), one gives a number. No shipped state has an `Event` script. Two states write the type capitalised (`Success`, `Failure`) |
 | `parse_vendors` | `vendors.txt` | 10 vendors, 127 stock entries. 7 entries are the cut stake and rocket launchers, which have no `vdata/items` file |
 | `parse_discipline_powers` | `disciplinetgt_*.txt` | 30 targeted powers; effect blocks kept as KeyValues |
 | `parse_leveling_templates` | `levelingtemplate_000.txt` | 15 NPC leveling templates |
