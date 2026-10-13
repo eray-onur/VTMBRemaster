@@ -22,7 +22,20 @@ Each line is a record of 13 fields. Every field is wrapped in braces, and fields
 | 6–11 | Unused. Empty in shipped files apart from one designer note. |
 | 12 | Malkavian variant of the text. Used on replies (8,585) and some NPC lines (68). Empty means the normal text is used. |
 
-Which replies belong to an NPC line is not stored. Replies are the records that follow an NPC line up to the next NPC line. Indices are usually laid out in blocks of ten (NPC line 11, replies 12–15), with empty placeholder rows in between.
+Which replies belong to an NPC line is not stored. Replies are the unbroken run of records after an NPC line, up to the first empty row (or the next NPC line): Doris's opening offers its replies 2–4 but never 6, which follows an empty row 5, as footage of the original confirms. Indices are usually laid out in blocks of ten (NPC line 11, replies 12–15), with empty placeholder rows in between.
+
+## How the original runs a conversation
+
+From the shipped files, the names in `vampire.dll` (`CDialog::GetStartingLine`, "Checking starting conditions for line: %d") and footage of the original, which `game::Dialogue` reproduces (`tests/test_dialogue.cpp` checks the Santa Monica diner against it):
+
+- **Starting conditions.** Rows whose text is `(Starting Condition)` (741, at the end of 120 files) each name an NPC line and a condition. The conversation opens at the first one, in file order, whose condition holds. The NPC's `times_talked` already counts this conversation, so a first meeting tests `npc.times_talked == 1`. The killer in the Santa Monica diner opens at 161 through `G.Story_State < 5 and npc.times_talked == 1`.
+- **Conditions** on replies are Python, with one extra form: `Trait N` holds when the trait is at least N, `Trait -N` when it is at most N (1,231 of them; parts are separated by `;`, as in `Haggle 3; pc.CurrentMoney() >= 100`). The traits are feats (Persuasion, Seduction, Intimidate, Haggle, Research; a feat is the sum of its base stats in `feats.txt`), disciplines (Dominate, Dementation), abilities (Intimidation, Firearms, Brawl) and attributes (Humanity, Wits, Intelligence, Appearance). `F_` and `M_` versions (`F_Seduction 1`) are only offered to that gender. The feat or discipline a reply tests decides how it is shown (below).
+- **NPC lines'** condition column holds statements, run when the line is said (`npc.SetDisposition("Neutral", 1)` 2,080 times, `pc.SetCamera(...)` 100), then the action column.
+- **Replies' links** name an NPC line, `0` to end, or a script expression that gives the line (`RandomLine([571, 561])`). A chosen reply's action runs before its link is followed.
+- `(Auto-End)` (464, also spelt `(Auto_End)`) and `(Auto-Link)` (450, once `(Auo-Link)`) replies are not offered: the NPC line ends the conversation, or leads on, once it has been said. The client holds the text "(press 1 to continue)".
+- Text: the female column for a female player, the Malkavian column for a Malkavian when it has one. Acting directions in brackets (`[rote politeness, put out]`) are not shown.
+- Scripts see the NPC and the player as `npc` and `pc` in `__main__` while the conversation runs.
+
 
 ## Quirks in the shipped files
 

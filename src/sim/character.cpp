@@ -77,6 +77,7 @@ Rules Rules::load(const vfs::GameFileSystem& files) {
     Rules r;
     r.stats = formats::parse_stats(doc("vdata/system/stats.txt"));
     r.items = formats::parse_item_tables(doc("vdata/system/items.txt"));
+    r.feats = formats::parse_feats(doc("vdata/system/feats.txt"));
     r.experience = formats::parse_experience_table(text("vdata/system/experience_table.txt"));
     for (const std::string& path : files.list_files()) {
         if (path.starts_with("vdata/items/") && path.ends_with(".txt")) {
@@ -246,6 +247,20 @@ int Character::add(std::string_view internal_name, int amount) {
     it->second.current = std::clamp(it->second.current + amount, lo, hi);
     it->second.base = std::clamp(it->second.base + amount, lo, hi);
     return it->second.current;
+}
+
+std::optional<int> Character::trait(std::string_view name) const {
+    for (const auto& feat : rules_->feats) {
+        if (iequals(feat.internal_name, name)) {
+            int sum = 0;
+            for (const std::string& base : feat.bases) {
+                sum += std::max(0, current(base)); // Unknown bases ("Armor_Rating / 2") count nothing.
+            }
+            return sum;
+        }
+    }
+    const auto v = stat(name);
+    return v ? std::optional<int>(v->current) : std::nullopt;
 }
 
 std::optional<int> Character::field(std::string_view name) const {

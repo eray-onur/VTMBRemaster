@@ -6,10 +6,10 @@
 //
 // Fonts are named as the game's UI scheme names them (resource/
 // trackerscheme.res: "Dlg_Base", "HudFont", ...). The scheme defines each
-// for screen widths 640, 800, 1024, 1280 and 1600 ("Dlg_Base_1280"); the
-// renderer takes the one for the widest of those the screen reaches, as a
-// bitmap font file (materials/fonts/<face>_<tall>_<weight>_000.fnt). See
-// docs/formats/fonts.md.
+// for the 4:3 modes 640x480 ... 1600x1200 ("Dlg_Base_1280"); the renderer
+// takes the one for the tallest of those the screen reaches, as a bitmap
+// font file (materials/fonts/<face>_<tall>_<weight>_000.fnt). See
+// docs/UI.md.
 
 #include "openbl/formats/fnt.hpp"
 #include "openbl/rhi/rhi.hpp"
@@ -75,9 +75,14 @@ public:
     // font file lacks it.
     const UiFont* font(std::string_view name);
     // Draws `text` (Windows-1252) with its baseline at `y`; returns its width.
+    // Wraps nothing: see wrap().
     float text(const UiFont& font, float x, float y, std::string_view text, UiColor color);
     float text_width(const UiFont& font, std::string_view text) const;
-    // A colour from the scheme ("Dlg_Base", "Dlg_Persuasion", ...).
+    // `text` broken into lines no wider than `width`, at spaces (a word longer
+    // than the line is left whole).
+    std::vector<std::string> wrap(const UiFont& font, std::string_view text, float width) const;
+    // A colour from the scheme ("Dlg_Base", "Dlg_Persuasion", ...); its alpha as
+    // written, which only some colours mean (Dlg_FillBkg's is the fill's opacity).
     std::optional<UiColor> scheme_color(std::string_view name) const;
 
     // Draws what was collected since begin().

@@ -552,6 +552,10 @@ PyObject* entity_getattr(PyObject* self, char* name) {
     if (has_value(*e, name)) {
         return to_python(e->value(name));
     }
+    // Conversations count themselves on the NPC (game::Dialogue); none yet is 0.
+    if (e->talks() && std::strcmp(name, "times_talked") == 0) {
+        return PyInt_FromLong(0);
+    }
     if (std::isupper(static_cast<unsigned char>(name[0])) || is_common_input(name)) {
         PyObject* bound = Py_BuildValue(cs("(Os)"), self, name);
         if (!bound) {
@@ -1159,6 +1163,33 @@ FileReader read_from(const vfs::GameFileSystem& files) {
         }
         return std::string(reinterpret_cast<const char*>(data->data()), data->size());
     };
+}
+
+std::optional<bool> PythonHost::test(std::string_view expression) {
+    ++impl_->stats.statements;
+    const std::string code(expression);
+    PyObject* result = PyRun_String(cs(code.c_str()), Py_eval_input, impl_->main_dict, impl_->main_dict);
+    if (!result) {
+        impl_->report_error("'" + code + "'");
+        return std::nullopt;
+    }
+    const int truth = PyObject_IsTrue(result);
+    Py_DECREF(result);
+    if (truth < 0) {
+        impl_->report_error("'" + code + "'");
+        return std::nullopt;
+    }
+    return truth != 0;
+}
+
+void PythonHost::set_entity(std::string_view name, sim::EntityId id) {
+    PyObject* object = impl_->world && impl_->world->entity(id) ? wrap(id) : none();
+    if (object) {
+        PyDict_SetItemString(impl_->main_dict, cs(std::string(name).c_str()), object);
+        Py_DECREF(object);
+    } else {
+        PyErr_Clear();
+    }
 }
 
 const ScriptStats& PythonHost::stats() const {

@@ -1,0 +1,149 @@
+#include "character_rules.hpp"
+#include "openbl/formats/bsp.hpp"
+#include "openbl/formats/dlg.hpp"
+#include "openbl/game/dialogue.hpp"
+#include "openbl/game/session.hpp"
+#include "openbl/script/python_host.hpp"
+#include "openbl/sim/player.hpp"
+#include "openbl/sim/world.hpp"
+#include "openbl/vfs/game_filesystem.hpp"
+#include "test_support.hpp"
+
+#include <doctest/doctest.h>
+
+using namespace openbl;
+
+namespace {
+
+// A dialogue record line: index, text, next, condition, action, Malkavian text.
+std::string row(std::string_view index, std::string_view text, std::string_view next, std::string_view condition = {},
+                std::string_view action = {}, std::string_view malk = {}) {
+    std::string r;
+    for (const std::string_view f : {index, text, text, next, condition, action}) {
+        r += "{\t" + std::string(f) + "\t}";
+    }
+    for (int i = 0; i < 6; ++i) {
+        r += "{\t}";
+    }
+    return r + "{\t" + std::string(malk) + "\t}\r\n";
+}
+
+std::vector<std::string> texts(const game::Dialogue& d) {
+    std::vector<std::string> out;
+    for (const auto& r : d.replies()) {
+        out.push_back(r.text);
+    }
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("Dialogue: starting conditions, reply blocks, traits, links, auto-end") {
+    const std::string dlg =
+        row("1", "[surly]What'll it be?", "#", "", "G.Opened = 1") +
+        row("2", "Plain reply.", "11") +
+        row("3", "Only for Gangrel.", "11", "IsClan(pc, 'Gangrel')") +
+        row("4", "Persuade.", "21", "Persuasion 2") +
+        row("5", "Humble.", "11", "Humanity -5") +
+        row("6", "Kind.", "11", "Humanity 7", "", "Malkavian words.") +
+        row("7", "", "") + // An empty row ends the replies:
+        row("8", "Never offered.", "0") +
+        row("11", "Second line.", "#") +
+        row("12", "Random on.", "RandomLine([21, 21])") +
+        row("13", "Female only.", "0", "F_Seduction 0") +
+        row("21", "Third line.", "#", "G.Said = G.Said + 1") +
+        row("22", "(Auto-End)", "0", "", "G.Ended = 1") +
+        row("31", "Once more.", "#") +
+        row("32", "(Auto-Link)", "11") +
+        row("41", "(Starting Condition)", "31", "npc.times_talked > 1") +
+        row("42", "(Starting Condition)", "1", "npc.times_talked == 1");
+    std::map<std::string, std::string, std::less<>> files{
+        {"python/vamputil.py",
+         "import __main__\n"
+         "def IsClan(char, name):\n    return char.clan == 4 and name == 'Malkavian'\n"
+         "def RandomLine(lines):\n    return lines[0]\n"}};
+    script::PythonHost host([&](std::string_view p) -> std::optional<std::string> {
+        const auto it = files.find(p);
+        return it == files.end() ? std::nullopt : std::optional(it->second);
+    }, [](std::string_view) {});
+    const sim::Rules rules = test::character_rules();
+    formats::BspFile bsp;
+    bsp.entity_pairs = formats::parse_bsp_entity_pairs(
+        R"({ "classname" "worldspawn" } { "classname" "npc_VPedestrian" "targetname" "doris" "dialogname" "x.dlg" })");
+    sim::World world(bsp, &host);
+    world.set_rules(&rules);
+    world.set_player_character(sim::Character::from_template(rules, "Player_Malkavian", 1));
+    host.bind(&world);
+    world.start();
+    world.spawn_player();
+    CHECK(world.entity(1)->talks());
+    CHECK(world.entity(1)->can_use());
+
+    game::Dialogue d(formats::parse_dlg(dlg), world, host, 1);
+    REQUIRE(d.active());
+    CHECK(d.npc_line() == 1);
+    CHECK(d.npc_text() == "What'll it be?"); // Acting direction left out.
+    CHECK(host.eval("G.Opened") == "1");
+    // Malkavian text where the record has one; the trait and Python conditions
+    // filter; nothing after the empty row.
+    CHECK(texts(d) == std::vector<std::string>{"Plain reply.", "Malkavian words."});
+    CHECK(d.replies()[0].kind == game::ReplyKind::Normal);
+
+    d.choose(0);
+    CHECK(d.npc_line() == 11);
+    CHECK(d.last_pick() == "Plain reply.");
+    CHECK(texts(d) == std::vector<std::string>{"Random on."}); // Not female.
+    d.choose(0);
+    CHECK(d.npc_line() == 21); // Through RandomLine.
+    CHECK(host.eval("G.Said") == "1");
+    CHECK(d.waits()); // Its only reply is (Auto-End).
+    d.continue_();
+    CHECK_FALSE(d.active());
+    CHECK(host.eval("G.Ended") == "1");
+
+    // Talking again: the second starting condition no longer holds.
+    game::Dialogue again(formats::parse_dlg(dlg), world, host, 1);
+    CHECK(again.npc_line() == 31);
+    CHECK(again.waits());
+    again.continue_(); // (Auto-Link) to line 11.
+    CHECK(again.npc_line() == 11);
+    CHECK(world.entity(1)->value("times_talked") == "2");
+}
+
+TEST_CASE("Dialogue: the Santa Monica diner as the original shows it to a Gangrel") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {"Gangrel", false, [](std::string_view) {}, {}});
+    session.start("sm_diner_1");
+    session.advance(0.1);
+    sim::World& world = session.world();
+
+    // Doris: her opening, the one reply a Gangrel gets, and the next line.
+    REQUIRE(session.start_dialogue(world.find_by_name("Doris").front()));
+    game::Dialogue* d = session.dialogue();
+    CHECK(d->npc_text() == "What'll it be?");
+    CHECK(texts(*d) == std::vector<std::string>{"Your walls are crawling with rats. Did you know that?"});
+    d->choose(0);
+    CHECK(d->npc_text() == "You the health inspector?");
+    CHECK(texts(*d) == std::vector<std::string>{"Yes, I am.", "Naw. Just having a little fun. Alright, I'm done here."});
+    d->end();
+    CHECK_FALSE(session.dialogue());
+
+    // The killer: replies picked by the stats of a new character.
+    REQUIRE(session.start_dialogue(world.find_by_name("Killer").front()));
+    d = session.dialogue();
+    CHECK(d->npc_text() == "Something I can help you with?");
+    CHECK(texts(*d) == std::vector<std::string>{"Uh. . . Chilly out there tonight.", "So, how you doing?",
+                                                "Umm. . . Do you like Santa Monica?", "No. Nothing."});
+    d->choose(0);
+    CHECK(d->npc_text() == "I guess.");
+    CHECK(texts(*d) == std::vector<std::string>{"You seem preoccupied; you OK?", "How are you doing?",
+                                                "Are you waiting for someone? You're not eating.",
+                                                "I'll leave you alone."});
+    d->choose(0);
+    CHECK(d->npc_text() == "I don't see how that's any business of yours.");
+    CHECK(d->last_pick() == "You seem preoccupied; you OK?");
+}

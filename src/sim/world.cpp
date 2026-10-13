@@ -451,7 +451,7 @@ EntityId World::use_target(EntityId activator, const formats::Vec3& eye, const f
         if (radius <= 0 || e->removed() || e->hidden()) {
             continue;
         }
-        formats::Vec3 o = e->origin();
+        formats::Vec3 o = e->use_point();
         if (const auto moved = render_transform(e->id())) {
             o = moved->apply(o);
         }

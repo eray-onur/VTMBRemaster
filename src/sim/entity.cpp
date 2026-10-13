@@ -65,6 +65,14 @@ float Entity::number(std::string_view key, float fallback) const {
     return end == text.c_str() ? fallback : v;
 }
 
+formats::Vec3 Entity::use_point() const {
+    formats::Vec3 o = origin();
+    if (talks()) {
+        o[2] += 48.0f;
+    }
+    return o;
+}
+
 formats::Vec3 Entity::origin() const {
     formats::Vec3 o{};
     const std::string text(value("origin"));

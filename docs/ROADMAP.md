@@ -157,11 +157,12 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [ ] Characters: character creation (points, histories), feats, levelling, NPC sheets, the other character methods (`CalcFeat`, `SetDisposition`, `React`, …), the character kept through level changes and saves
 - [ ] Level changes: the taxi and sewer map (travel screens), keeping visited maps through saves, the loading screen
 - [ ] Python: `G` saved and restored, `SetOrigin`/`SetAngles`/`SetModel`, `npc` and `pc` for dialogue
-- [ ] Dialogue system, with lip-sync and choreography playback
 - [x] UI drawing: screen-space images of the game's UI materials, fills, and text in its bitmap fonts, named as the UI scheme names them and sized for the screen as the original picks ([UI.md](UI.md))
 - [x] HUD: health and blood bars in their frames with their emblems, placed by overlaying footage of the original (within a pixel or two); the crosshair and the use cursor over usable things; script output and events as fading message lines
 - [ ] HUD: weapon and discipline icons, the stealth meter, infobar icons; text spacing confirmed against the original
-- [ ] UI screens: dialogue box, inventory, character sheet, journal, menus
+- [x] Dialogue: conversations run as the original runs them (starting conditions, reply blocks up to the first empty row, `Trait N`/`Trait -N` conditions, NPC-line statements, actions, links and scripted links, auto-end and auto-link, female and Malkavian text, `npc`/`pc` in scripts, `times_talked`); the original's dialogue box measured from footage (panel, frame, fill, fonts, colours, spacing; text matches letter for letter); use talks to NPCs; number keys pick, the left mouse button shows the NPC's line. The Santa Monica diner's two conversations match footage of the original line for line ([formats/dialogue.md](formats/dialogue.md), [UI.md](UI.md#dialogue))
+- [ ] Dialogue: voice lines and their timing, the dialogue camera (`default_camera`, `pc.SetCamera`), lip-sync and gestures, dispositions, barter, dialogue disciplines (`DialogDiscipline`, `SeductiveFeed`), mouse selection
+- [ ] UI screens: inventory, character sheet, journal, menus
 - [ ] Input bindings, audio
 
 ## Phase 3: single-player parity

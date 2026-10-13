@@ -1,0 +1,264 @@
+#include "openbl/game/dialogue.hpp"
+
+#include "openbl/formats/keyvalues.hpp"
+#include "openbl/sim/player.hpp"
+
+#include <cctype>
+#include <cstdlib>
+#include <regex>
+
+namespace openbl::game {
+
+namespace {
+
+using formats::iequals;
+
+std::string lower_trim(std::string_view s) {
+    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front()))) {
+        s.remove_prefix(1);
+    }
+    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back()))) {
+        s.remove_suffix(1);
+    }
+    std::string out(s);
+    for (char& c : out) {
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    return out;
+}
+
+bool is_starting_condition(const formats::DlgLine& line) {
+    return lower_trim(line.male_text) == "(starting condition)";
+}
+
+// "(Auto-End)" and "(Auto-Link)", as the shipped files spell them.
+enum class Auto { No, End, Link };
+Auto auto_kind(const formats::DlgLine& line) {
+    const std::string t = lower_trim(line.male_text);
+    if (t == "(auto-end)" || t == "(auto_end)" || t == "(auto end)") {
+        return Auto::End;
+    }
+    if (t == "(auto-link)" || t == "(auto_link)" || t == "(auto link)" || t == "(auo-link)") {
+        return Auto::Link;
+    }
+    return Auto::No;
+}
+
+// Acting directions ("[Tortured]") are for the actors, not the screen.
+std::string without_directions(const std::string& text) {
+    std::string out;
+    int depth = 0;
+    for (const char c : text) {
+        if (c == '[') {
+            ++depth;
+        } else if (c == ']' && depth > 0) {
+            --depth;
+        } else if (depth == 0) {
+            out += c;
+        }
+    }
+    const auto first = out.find_first_not_of(" \t");
+    const auto last = out.find_last_not_of(" \t");
+    return first == std::string::npos ? std::string() : out.substr(first, last - first + 1);
+}
+
+ReplyKind kind_of_trait(std::string_view trait) {
+    if (iequals(trait, "persuasion")) {
+        return ReplyKind::Persuasion;
+    }
+    if (iequals(trait, "seduction")) {
+        return ReplyKind::Seduction;
+    }
+    if (iequals(trait, "intimidate") || iequals(trait, "intimidation")) {
+        return ReplyKind::Intimidate;
+    }
+    if (iequals(trait, "dominate")) {
+        return ReplyKind::Dominate;
+    }
+    if (iequals(trait, "dementation")) {
+        return ReplyKind::Dementation;
+    }
+    return ReplyKind::Normal;
+}
+
+} // namespace
+
+Dialogue::Dialogue(formats::DlgFile file, sim::World& world, script::PythonHost& scripts, sim::EntityId npc)
+    : file_(std::move(file)), world_(world), scripts_(scripts), npc_(npc) {
+    sim::Entity* e = world_.entity(npc_);
+    if (!e) {
+        active_ = false;
+        return;
+    }
+    // This conversation counts: the starting conditions test times_talked == 1
+    // on a first meeting.
+    e->set_value("times_talked", std::to_string(std::atoi(std::string(e->value("times_talked")).c_str()) + 1));
+    scripts_.set_entity("npc", npc_);
+    scripts_.set_entity("pc", world_.player() ? world_.player()->id() : sim::kNoEntity);
+    for (const formats::DlgLine& line : file_.lines) {
+        if (is_starting_condition(line) && holds(line.condition, nullptr)) {
+            if (const auto next = line.next_number()) {
+                say(*next);
+                return;
+            }
+        }
+    }
+    active_ = false;
+}
+
+std::optional<std::size_t> Dialogue::find_npc_line(int line) const {
+    for (std::size_t i = 0; i < file_.lines.size(); ++i) {
+        if (file_.lines[i].is_npc() && file_.lines[i].number() == line) {
+            return i;
+        }
+    }
+    return std::nullopt;
+}
+
+std::string Dialogue::text_of(const formats::DlgLine& line) const {
+    const sim::Player* player = world_.player();
+    const sim::Character* c = player ? player->character() : nullptr;
+    if (c && c->current("Clan") == *sim::clan_number("Malkavian") && !line.malkavian_text.empty()) {
+        return line.malkavian_text;
+    }
+    if (c && !c->male() && !line.female_text.empty()) {
+        return line.female_text;
+    }
+    return line.male_text;
+}
+
+void Dialogue::run(const std::string& statements) {
+    if (statements.find_first_not_of(" \t") != std::string::npos) {
+        scripts_.exec(statements);
+    }
+}
+
+bool Dialogue::holds(const std::string& condition, ReplyKind* kind) {
+    static const std::regex trait(R"(^\s*([A-Za-z_]+)\s*(-)?\s*(\d+)\s*$)");
+    const sim::Player* player = world_.player();
+    const sim::Character* c = player ? player->character() : nullptr;
+    std::size_t start = 0;
+    while (start <= condition.size()) {
+        std::size_t end = condition.find(';', start);
+        if (end == std::string::npos) {
+            end = condition.size();
+        }
+        const std::string part = condition.substr(start, end - start);
+        start = end + 1;
+        if (part.find_first_not_of(" \t") == std::string::npos) {
+            continue;
+        }
+        std::smatch m;
+        if (std::regex_match(part, m, trait)) {
+            // "Trait N": at least N; "Trait -N": at most N. F_ and M_ traits
+            // are offered to that gender only.
+            std::string name = m[1].str();
+            if (name.size() > 2 && (name[0] == 'F' || name[0] == 'f' || name[0] == 'M' || name[0] == 'm') &&
+                name[1] == '_') {
+                const bool female = name[0] == 'F' || name[0] == 'f';
+                if (!c || c->male() == female) {
+                    return false;
+                }
+                name.erase(0, 2);
+            }
+            const auto value = c ? c->trait(name) : std::nullopt;
+            const int n = std::atoi(m[3].str().c_str());
+            if (!value || (m[2].matched ? *value > n : *value < n)) {
+                return false;
+            }
+            if (kind && kind_of_trait(name) != ReplyKind::Normal) {
+                *kind = kind_of_trait(name);
+            }
+            continue;
+        }
+        if (!scripts_.test(part).value_or(false)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+void Dialogue::say(int line) {
+    replies_.clear();
+    pending_.reset();
+    const auto at = find_npc_line(line);
+    if (!at) {
+        end();
+        return;
+    }
+    npc_line_ = line;
+    const formats::DlgLine& npc = file_.lines[*at];
+    // The condition column of an NPC line holds statements (dispositions,
+    // camera shots); then its action.
+    run(npc.condition);
+    run(npc.action);
+    npc_text_ = without_directions(text_of(npc));
+    for (std::size_t i = *at + 1; i < file_.lines.size(); ++i) {
+        const formats::DlgLine& r = file_.lines[i];
+        if (r.is_npc() || r.is_placeholder()) {
+            break; // The replies end at the first empty row.
+        }
+        if (is_starting_condition(r)) {
+            continue;
+        }
+        ReplyKind kind = ReplyKind::Normal;
+        if (!holds(r.condition, &kind)) {
+            continue;
+        }
+        if (auto_kind(r) != Auto::No) {
+            if (!pending_) {
+                pending_ = i;
+            }
+            continue;
+        }
+        replies_.push_back({without_directions(text_of(r)), kind, i});
+    }
+    if (!replies_.empty()) {
+        pending_.reset();
+    }
+}
+
+void Dialogue::follow(const formats::DlgLine& reply) {
+    run(reply.action);
+    if (!active_) {
+        return;
+    }
+    if (reply.next == "0") {
+        end();
+    } else if (const auto n = reply.next_number()) {
+        say(*n);
+    } else if (const auto value = scripts_.eval(reply.next)) {
+        // A script picks the line (RandomLine([571, 561])).
+        say(std::atoi(value->c_str()));
+    } else {
+        end();
+    }
+}
+
+void Dialogue::choose(std::size_t i) {
+    if (!active_ || i >= replies_.size()) {
+        return;
+    }
+    const DialogueReply picked = replies_[i];
+    last_pick_ = picked.text;
+    follow(file_.lines[picked.record]);
+}
+
+void Dialogue::continue_() {
+    if (!active_ || !replies_.empty()) {
+        return;
+    }
+    if (pending_) {
+        follow(file_.lines[*pending_]);
+    } else {
+        end();
+    }
+}
+
+void Dialogue::end() {
+    active_ = false;
+    replies_.clear();
+    pending_.reset();
+}
+
+} // namespace openbl::game

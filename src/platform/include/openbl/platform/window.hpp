@@ -15,6 +15,7 @@ namespace openbl::platform {
 
 enum class Key : std::uint8_t {
     W, A, S, D, Q, E, C, P, V, Space, Ctrl, Shift, Escape, Tab, F1, F2, F3, F4,
+    Num1, Num2, Num3, Num4, Num5, Num6, Num7, Num8, Num9, // The number row (and keypad).
     Count
 };
 
@@ -25,6 +26,8 @@ public:
     bool down(Key k) const { return keys_[static_cast<std::size_t>(k)]; }
     bool pressed(Key k) const { return pressed_[static_cast<std::size_t>(k)]; }
     bool down(MouseButton b) const { return buttons_[static_cast<std::size_t>(b)]; }
+    // Went down since the previous poll.
+    bool pressed(MouseButton b) const { return buttons_pressed_[static_cast<std::size_t>(b)]; }
     // Mouse movement since the previous poll, in pixels.
     float mouse_dx() const { return mouse_dx_; }
     float mouse_dy() const { return mouse_dy_; }
@@ -35,6 +38,7 @@ private:
     std::array<bool, static_cast<std::size_t>(Key::Count)> keys_{};
     std::array<bool, static_cast<std::size_t>(Key::Count)> pressed_{};
     std::array<bool, static_cast<std::size_t>(MouseButton::Count)> buttons_{};
+    std::array<bool, static_cast<std::size_t>(MouseButton::Count)> buttons_pressed_{};
     float mouse_dx_ = 0;
     float mouse_dy_ = 0;
     float wheel_ = 0;

@@ -14,10 +14,12 @@
 namespace openbl::formats {
 
 struct FntGlyph {
-    std::array<std::uint8_t, 18> unknown{}; // Small per-glyph values (perhaps per-row extents).
+    // Small per-glyph values: 8 rows of left and 8 of right extents (perhaps),
+    // then the left bearing (byte 16) and the advance width without it (17).
+    std::array<std::uint8_t, 18> unknown{};
     std::uint16_t unknown2 = 0;              // 0-255.
     std::int16_t y_offset = 0;               // Top of the glyph relative to the baseline (negative = above).
-    std::int16_t x_offset = 0;               // Probably the left bearing.
+    std::int16_t y_bottom = 0;               // Its bottom: 3 for descenders, -8 for an apostrophe.
     std::int16_t page = 0;                   // Page texture index.
     std::int16_t width = 0;                  // Pixel width; matches the texture rectangle.
     std::array<float, 4> uv{};               // u0, v0, u1, v1 on the page texture.

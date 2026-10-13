@@ -72,8 +72,7 @@ Entities reach scripts as objects of one Python class per entity, so `Find("a") 
 
 ## What the shipped scripts do in OpenBL today
 
-`openbl-cli sim MAP [--clan NAME] [--female]` runs a map with its level script, the player a new character of that clan, and prints each statement as it runs, with any traceback. In the integration test, one session runs through all 101 maps with a new Malkavian. All 22 level scripts import without errors. In the first 30 seconds of each map 163 statements run; 4 of them raise:
+`openbl-cli sim MAP [--clan NAME] [--female]` runs a map with its level script, the player a new character of that clan, and prints each statement as it runs, with any traceback. In the integration test, one session runs through all 101 maps with a new Malkavian. All 22 level scripts import without errors. In the first 30 seconds of each map 163 statements run; 3 of them raise:
 
-- 1 reads an NPC's `times_talked` (dialogue);
 - 1 calls `changeLevelCheck`, which only the Unofficial Patch's `vamputil.py` defines, from `sp_giovanni_3`;
 - 2 look up entities the map does not have and call a method on the `None` they get back, which the original would do too: `ghouls_pits2_s_1` in `la_malkavian_3`, and in `hw_jewelry_1`, for Malkavians and Nosferatu only, `studiodoor1-trigger_event`, which `hollywood.py`'s `malkNosCatchAll` expects (it is in `hw_609_1` and `hw_netcafe_1`).

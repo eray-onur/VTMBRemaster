@@ -6,6 +6,7 @@
 // changes move the player, with their character, from one map to the next.
 
 #include "openbl/formats/bsp.hpp"
+#include "openbl/game/dialogue.hpp"
 #include "openbl/script/python_host.hpp"
 #include "openbl/sim/character.hpp"
 #include "openbl/sim/world.hpp"
@@ -59,6 +60,13 @@ public:
     sim::World& world() { return *current_->world; }
     script::PythonHost& scripts() { return *scripts_; }
     const sim::Rules& rules() const { return rules_; }
+
+    // Starts talking with an NPC that has a dialogue file ("dialogname").
+    // False if it has none, the file is missing, or no starting condition
+    // holds.
+    bool start_dialogue(sim::EntityId npc);
+    // The conversation going on, or null; it is dropped once it ends.
+    Dialogue* dialogue();
     std::size_t maps_visited() const { return maps_.size(); }
     std::size_t level_changes() const { return level_changes_; }
 
@@ -79,6 +87,7 @@ private:
     // After the maps: it goes first, while the worlds it is bound to exist.
     std::unique_ptr<script::PythonHost> scripts_;
     Map* current_ = nullptr;
+    std::unique_ptr<Dialogue> dialogue_;
     std::size_t level_changes_ = 0;
 };
 

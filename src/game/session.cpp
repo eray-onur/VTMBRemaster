@@ -1,5 +1,6 @@
 #include "openbl/game/session.hpp"
 
+#include "openbl/formats/dlg.hpp"
 #include "openbl/formats/keyvalues.hpp"
 #include "openbl/formats/path.hpp"
 #include "openbl/sim/player.hpp"
@@ -79,6 +80,27 @@ void Session::start(std::string_view name) {
     map.world->spawn_player();
 }
 
+bool Session::start_dialogue(sim::EntityId npc) {
+    const sim::Entity* e = current_ ? current_->world->entity(npc) : nullptr;
+    if (!e || !e->talks()) {
+        return false;
+    }
+    const auto data = files_.read(formats::normalize_game_path(e->value("dialogname")));
+    if (!data) {
+        return false;
+    }
+    auto file = formats::parse_dlg({reinterpret_cast<const char*>(data->data()), data->size()});
+    dialogue_ = std::make_unique<Dialogue>(std::move(file), *current_->world, *scripts_, npc);
+    return dialogue();
+}
+
+Dialogue* Session::dialogue() {
+    if (dialogue_ && !dialogue_->active()) {
+        dialogue_.reset();
+    }
+    return dialogue_.get();
+}
+
 bool Session::advance(double seconds) {
     current_->world->advance(seconds);
     return change_level();
@@ -89,6 +111,7 @@ bool Session::change_level() {
     if (!change) {
         return false;
     }
+    dialogue_.reset();
     sim::World& from = *current_->world;
     const sim::Player* player = from.player();
     sim::Character character = player && player->character()

@@ -43,7 +43,7 @@ FntFile parse_fnt(std::span<const std::byte> data) {
         }
         glyph.unknown2 = r.u16();
         glyph.y_offset = static_cast<std::int16_t>(r.u16());
-        glyph.x_offset = static_cast<std::int16_t>(r.u16());
+        glyph.y_bottom = static_cast<std::int16_t>(r.u16());
         glyph.page = static_cast<std::int16_t>(r.u16());
         glyph.width = static_cast<std::int16_t>(r.u16());
         for (auto& f : glyph.uv) {

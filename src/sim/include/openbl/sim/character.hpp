@@ -37,6 +37,9 @@ struct Rules {
     std::vector<formats::Quest> quests;
     formats::ExperienceTable experience;
     formats::ItemTables items;
+    // Feats (feats.txt): skills worked out from stats, such as Persuasion
+    // (Charisma + Academics).
+    std::vector<formats::FeatDef> feats;
     // Classnames of the items that exist (vdata/items/<name>.txt).
     std::set<std::string, ILess> item_names;
     // The name tables stats map their values through ("Gender", "AttributeOrder", ...).
@@ -90,6 +93,10 @@ public:
     bool set_field(std::string_view name, int value);
 
     bool male() const { return current("Gender") == 1; }
+    // A trait as dialogue tests it ("Persuasion 2", "Humanity -5"): a feat's
+    // value (the sum of its base stats' current values) or a stat's current
+    // value, by name without case; nullopt if neither exists.
+    std::optional<int> trait(std::string_view name) const;
 
     int money = 0;
     // Quest states by quest title.

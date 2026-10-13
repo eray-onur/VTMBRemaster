@@ -8,11 +8,11 @@ The UI is drawn after the 3D frame, in screen pixels from the top left. Everythi
 
 **Materials.** The HUD materials (`materials/hud/...`) are `UnlitGeneric` with `$translucent`, `$vertexcolor`, `$vertexalpha` and `$ignorez`: the texture times a colour, alpha-blended over everything. `$additive` materials are added instead. Materials with an `AnimatedTexture` proxy play their texture's frames at its frame rate. Colours stay gamma-encoded, as everywhere in OpenBL's rendering.
 
-**Fonts.** The UI scheme, `resource/trackerscheme.res`, names every font the UI uses, once per screen width: `Dlg_Base_640` is `Vamp_Dialog_Base` 15 pixels tall at weight 900, with `_800`, `_1024`, `_1280` and `_1600` variants growing with the screen. OpenBL takes the variant for the widest of those widths the screen reaches (the plain name if the scheme has no variants), and its bitmap font file is the face in lowercase with spaces as underscores, the height in two digits, the weight in three and `000`: `materials/fonts/vamp_dialog_base_15_900_000.fnt` ([formats/fonts.md](formats/fonts.md)). If that exact size is missing, the nearest within four pixels is used. The scheme also holds the UI's colours (`Dlg_Persuasion` blue, `Dlg_Seduction` pink, `Dlg_Intimidate` green, …; its alpha counts transparency, so 0 is opaque).
+**Fonts.** The UI scheme, `resource/trackerscheme.res`, names every font the UI uses, once per screen mode: `Dlg_Base_640` is `Vamp_Dialog_Base` 15 pixels tall at weight 900, with `_800`, `_1024`, `_1280` and `_1600` variants growing with the screen. OpenBL takes the variant for the tallest of the modes 640×480 … 1600×1200 the screen reaches (the plain name if the scheme has no variants), and its bitmap font file is the face in lowercase with spaces as underscores, the height in two digits, the weight in three and `000`: `materials/fonts/vamp_dialog_base_15_900_000.fnt` ([formats/fonts.md](formats/fonts.md)). If that exact size is missing, the nearest within four pixels is used. The scheme also holds the UI's colours (`Dlg_Persuasion` blue, `Dlg_Seduction` pink, `Dlg_Intimidate` green, …). Their alpha only matters for some: `Dlg_FillBkg` is "0 0 0 175" with the comment "Here we care about the alpha!", while text colours write 0 and are drawn opaque.
 
 The client code names some fonts too: `HudFont` for HUD text, `Dlg_Base` and the persuasion, seduction, dominate, dementation and intimidate fonts for dialogue (`Dlg_Malk` for Malkavians), `Font_640` … `Font_1600` for signs.
 
-**Text.** A glyph is drawn at its pixel size, its top `y_offset` above the baseline, and the pen moves on by its width and one pixel. Spaces move it by a third of the line height: the font files map the space to a placeholder glyph. Both rules are provisional until text is compared with the original letter by letter.
+**Text.** A glyph is drawn at the pen at its pixel size, its top `y_offset` above the baseline, and the pen moves on by its left bearing, its width and one pixel; spaces move it by a third of the line height (the font files map the space to a placeholder glyph). Fitted to the original's dialogue text ([formats/fonts.md](formats/fonts.md)).
 
 ## The HUD
 
@@ -35,5 +35,24 @@ The other `new_ui` bar textures (`healthbarfill`, a teal-to-red scale; `bloodbar
 **Crosshair.** `hud/crosshairs/unarmed` at its own size (scaled with the screen height), or `crosshair_interactive` when what the player looks at within use reach can be used (`World::use_target`, `Entity::can_use`): doors that open on use, buttons, switches, door knobs, doors to other maps.
 
 **Messages.** Script output (`print` statements) and events (entering a map) show at the top left in `HudFont` for six seconds, fading over the last, six lines at most.
+
+## Dialogue
+
+The original's dialogue box, measured on footage at 1280×720 (four frames of two conversations in the Santa Monica diner), all distances scaling with the screen height:
+
+| Part | At 720 lines |
+|---|---|
+| Panel | 780 wide, centred; its bottom 20 above the screen's; it grows upwards with its lines |
+| Fill | the scheme's `Dlg_FillBkg`, black at 175 of 255 |
+| Frame | `hud/dialogfrmcrnrs` (additive white, its shape in alpha), nine-sliced: its 64×64 quarters as the corners (ornaments top left and bottom right), its middle row and column stretched along the edges |
+| Text | 35 in from the panel's left, wrapped 35 from its right; first baseline 45 below the panel's top; 27 from the NPC's line to the first reply, 23 from reply to reply and between wrapped lines; 52 from the last baseline to the panel's bottom |
+| Fonts | `Dlg_Base` (`Vamp_Dialog_Base` 18 at 720 lines); a Malkavian's replies in `Dlg_Malk`; replies resting on a feat or discipline in `Dlg_Persuasion`, `Dlg_Seduction`, `Dlg_Intimidate`, `Dlg_Dominate` or `Dlg_Dementation`, in the scheme's colour of that name |
+| Colours | the NPC's line gold, about (172, 144, 12); replies light grey, about (192, 192, 192); the last pick, while the NPC answers, dimmer, about (118, 118, 118) |
+
+The NPC's line is shown above the replies when the player asks for it: the left mouse button shows and hides it, and a game option keeps it shown (the viewer's `--dialogue-npc-lines`). A line waiting to be continued (an auto-end or auto-link) shows it with "(press 1 to continue)". The HUD is hidden while talking. Number keys pick a reply.
+
+The scheme's sizes are named for the 4:3 modes 640×480 … 1600×1200; the original takes the size for the tallest of them the screen reaches: at 1280×720, the `_800` size, which the footage's text matches letter for letter. (The HUD's message lines use `HudFont` the same way.)
+
+Not yet: the last pick shown dimmed while the NPC speaks (it needs the voice lines' timing), the `[P]`/`[S]` markers from `vdata/system/dialog.txt` (unconfirmed on screen), mouse selection of replies, the dialogue camera and lip-sync.
 
 Not yet: the weapon and discipline icons, the stealth meter and the infobar icons (`materials/hud/infobar_icons`), the dialogue box (`hud/dialogfrmcrnrs`, `dialogfrmedgs`), the inventory, character sheet and other screens.

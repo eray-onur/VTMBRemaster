@@ -27,6 +27,7 @@
 #include "openbl/game/session.hpp"
 #include "openbl/render/ui_renderer.hpp"
 #include "openbl/rhi/vulkan.hpp"
+#include "openbl/ui/dialogue_box.hpp"
 #include "openbl/ui/hud.hpp"
 #include "openbl/script/python_host.hpp"
 #include "openbl/sim/player.hpp"
@@ -60,7 +61,7 @@ namespace {
 constexpr const char* kUsage =
     "usage: openbl-viewer [--game DIR] [--mod NAME]... [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH]\n"
     "                     [--light-scale F] [--fullbright] [--no-fog] [--no-water] [--no-envmap] [--no-bump] [--no-sprites] [--no-ropes] [--no-detail-props] [--no-cull] [--no-area-portals] [--no-prop-fade] [--no-cloth] [--no-shadows] [--no-light-styles] [--no-props] [--no-characters] [--screenshot out.png [--frames N]] [--time T] [--sequence N [--fps F]] [--shots FILE --out DIR]\n"
-    "                     [--validation] [--no-vsync] [--no-hud]";
+    "                     [--validation] [--no-vsync] [--no-hud] [--dialogue-npc-lines] [--talk NAME [--pick N,...]]";
 
 struct Options {
     std::optional<std::filesystem::path> game_dir;
@@ -104,6 +105,9 @@ struct Options {
     bool validation = false;
     bool vsync = true;
     bool hud = true; // false: --no-hud.
+    bool dialogue_npc_lines = false; // --dialogue-npc-lines: always show the NPC's line (the original's option).
+    std::optional<std::string> talk;   // --talk NAME: start talking with that NPC once the map runs.
+    std::vector<int> picks;            // --pick N[,N...]: then choose those replies (1-based).
 };
 
 Options parse_args(int argc, char** argv) {
@@ -223,6 +227,15 @@ Options parse_args(int argc, char** argv) {
             o.validation = true;
         } else if (a == "--no-hud") {
             o.hud = false;
+        } else if (a == "--dialogue-npc-lines") {
+            o.dialogue_npc_lines = true;
+        } else if (a == "--talk") {
+            o.talk = next();
+        } else if (a == "--pick") {
+            std::istringstream list(next());
+            for (std::string n; std::getline(list, n, ',');) {
+                o.picks.push_back(std::atoi(n.c_str()));
+            }
         } else if (a == "--no-vsync") {
             o.vsync = false;
         } else {
@@ -531,6 +544,15 @@ public:
         camera.position = {eye[0], eye[1], eye[2]};
         if (input.pressed(Key::E)) {
             const glm::vec3 f = camera.forward();
+            const sim::EntityId target = simulation_->use_target(player.id(), eye, {f.x, f.y, f.z});
+            if (const sim::Entity* npc = simulation_->entity(target); npc && npc->talks()) {
+                if (session_.start_dialogue(target)) {
+                    std::cout << "talking to " << npc->targetname() << "\n";
+                } else {
+                    std::cout << npc->targetname() << " has nothing to say\n";
+                }
+                return;
+            }
             const sim::EntityId used = simulation_->use(player.id(), eye, {f.x, f.y, f.z});
             if (const sim::Entity* e = simulation_->entity(used)) {
                 std::cout << "used " << (e->targetname().empty() ? e->classname() : e->targetname() + " (" + e->classname() + ")")
@@ -979,12 +1001,15 @@ int run(const Options& options) {
         camera.fov = glm::degrees(2.0f * std::atan(std::tan(glm::radians(options.fov) * 0.5f) * 0.75f));
         std::unique_ptr<render::UiRenderer> ui_renderer; // The in-game UI, kept through level changes.
         std::unique_ptr<ui::Hud> hud;
+        std::unique_ptr<ui::DialogueBox> dialogue_box;
         double hud_clock = 0.0; // Seconds, for the HUD's messages.
         std::unique_ptr<game::Session> session; // Outlives the scene drawing its map.
         std::unique_ptr<Scene> scene;
         if (options.map) {
             ui_renderer = std::make_unique<render::UiRenderer>(*device, *gfs);
             hud = std::make_unique<ui::Hud>(*ui_renderer);
+            dialogue_box = std::make_unique<ui::DialogueBox>(*ui_renderer);
+            dialogue_box->show_npc_line = options.dialogue_npc_lines;
             game::SessionOptions session_options{options.clan, options.female, {}, {}};
             // Script output: the console and the HUD's message lines.
             session_options.output = [&hud, &hud_clock](std::string_view text) {
@@ -996,6 +1021,18 @@ int run(const Options& options) {
             auto map = std::make_unique<MapScene>(*device, *gfs, *session, options, true);
             map->place_camera(camera);
             scene = std::move(map);
+            if (options.talk) {
+                session->advance(0.1); // The map's start-up scripts first (who is there).
+                const auto found = session->world().find_by_name(*options.talk);
+                if (found.empty() || !session->start_dialogue(found.front())) {
+                    throw std::runtime_error("cannot talk with " + *options.talk);
+                }
+                for (const int pick : options.picks) {
+                    if (game::Dialogue* d = session->dialogue()) {
+                        d->waits() ? d->continue_() : d->choose(static_cast<std::size_t>(pick - 1));
+                    }
+                }
+            }
             window.set_title("OpenBL Viewer - " + *options.map + " - " + info.adapter);
         } else {
             scene = std::make_unique<CubeScene>(*device, gfs.get());
@@ -1090,8 +1127,28 @@ int run(const Options& options) {
                 std::cout << "level change to " << session->map() << "\n";
                 hud->message("Entering " + session->map() + "\n", hud_clock);
             }
-            // A long frame (loading, dragging the window) must not throw the camera across the map.
-            if (scene->walking()) {
+            // In a conversation: number keys pick a reply (1 also continues a line
+            // with none), the left mouse button shows or hides the NPC's line;
+            // the player and the camera stay put.
+            game::Dialogue* talk = session ? session->dialogue() : nullptr;
+            if (talk) {
+                const platform::Key numbers[] = {platform::Key::Num1, platform::Key::Num2, platform::Key::Num3,
+                                                 platform::Key::Num4, platform::Key::Num5, platform::Key::Num6,
+                                                 platform::Key::Num7, platform::Key::Num8, platform::Key::Num9};
+                for (std::size_t n = 0; n < std::size(numbers); ++n) {
+                    if (input.pressed(numbers[n])) {
+                        if (talk->waits() && n == 0) {
+                            talk->continue_();
+                        } else {
+                            talk->choose(n);
+                        }
+                        break;
+                    }
+                }
+                if (input.pressed(platform::MouseButton::Left) && !options.dialogue_npc_lines) {
+                    dialogue_box->show_npc_line = !dialogue_box->show_npc_line;
+                }
+            } else if (scene->walking()) {
                 camera.look(input);
                 scene->walk(input, camera, std::min(dt, 0.1f));
             } else {
@@ -1153,7 +1210,13 @@ int run(const Options& options) {
                                                       {f.x, f.y, f.z})
                                    : sim::kNoEntity;
                 ui_renderer->begin(device->frame_width(), device->frame_height(), time);
-                hud->draw(&world, target, time);
+                if (game::Dialogue* conversation = session->dialogue()) {
+                    // The original hides the HUD while talking.
+                    const sim::Character* pc = world.player() ? world.player()->character() : nullptr;
+                    dialogue_box->draw(*conversation, pc && pc->current("Clan") == *sim::clan_number("Malkavian"));
+                } else {
+                    hud->draw(&world, target, time);
+                }
                 ui_renderer->draw(*cmd);
             }
             device->end_frame();

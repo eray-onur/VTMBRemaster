@@ -22,15 +22,15 @@ UI fonts are pre-rendered bitmap fonts in `materials/fonts/`, one file per face,
 | 0 | 18 bytes of small per-glyph values; not decoded (perhaps per-row extents) |
 | 18 | `u16`, 0–255; not decoded |
 | 20 | `i16` vertical offset of the glyph's top from the baseline (negative = above) |
-| 22 | `i16` horizontal offset, probably the left bearing |
+| 22 | `i16` its bottom (3 for descenders such as `g`, −8 for an apostrophe): with the top, the glyph's height on its page |
 | 24 | `i16` page index |
 | 26 | `i16` pixel width: matches the texture rectangle for all 26,524 glyphs |
 | 28 | `f32` u0, v0, u1, v1 on the page texture |
 
 **Page names.** The names stored after the page sizes are unreliable: a two-page font stores `…-page1` followed by a garbled `…-page2`. The page textures that exist always follow the `<font>-page<N>` pattern, which is evidently how the engine finds them. All 141 fonts have every page.
 
-**Header.** In `vamp_dialog_base_15_900_000` the five values are 5, 12, 2, 12, 15: the last is the font's height (the scheme's `tall`), the second its ascent. The 18 undecoded glyph bytes look like 8 rows of left extents, 8 of right extents and two more values; the last of them equals the glyph's pixel width (`H` 8, `i` 2, `W` 12, `m` 10). The space maps to a placeholder glyph (the same as `.` in that font).
+**Header.** In `vamp_dialog_base_15_900_000` the five values are 5, 12, 2, 12, 15: the last is the font's height (the scheme's `tall`), the second its ascent. The 18 glyph bytes before the `u16` look like 8 rows of left extents and 8 of right extents, then the left bearing (byte 16) and the advance without it (byte 17, the pixel width except for glyphs that overhang, such as `y`). The space maps to a placeholder glyph (the same as `.`).
 
 **Which font the UI uses** is decided by the UI scheme ([UI.md](../UI.md#drawing)).
 
-**Still to confirm by rendering text against the original:** how the advance between characters is computed (OpenBL uses the width plus one pixel, and a third of the line for a space) and the line height.
+**Spacing,** fitted to nine lines of the original's dialogue at 1280×720 (`Vamp_Dialog_Base` 18): a glyph is drawn at the pen, and the pen moves on by its left bearing, its pixel width and one pixel; a space moves it by a third of the line height (6 pixels). Every line's width comes out within 4 pixels, and the text overlaid on the footage matches letter for letter.

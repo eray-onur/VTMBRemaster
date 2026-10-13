@@ -67,6 +67,11 @@ public:
     bool exec(std::string_view source);
     // Evaluates an expression in __main__: its str(), or nullopt if it raised.
     std::optional<std::string> eval(std::string_view expression);
+    // Evaluates an expression for its truth (Python's), or nullopt if it raised.
+    std::optional<bool> test(std::string_view expression);
+    // Sets a name in __main__ to an entity's object (None for kNoEntity):
+    // dialogue's `npc` and `pc`.
+    void set_entity(std::string_view name, sim::EntityId id);
 
     const ScriptStats& stats() const;
 

@@ -1,4 +1,5 @@
 add_library(openbl_game
+    dialogue.cpp
     session.cpp)
 add_library(openbl::game ALIAS openbl_game)
 

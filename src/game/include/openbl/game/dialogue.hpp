@@ -1,0 +1,86 @@
+#pragma once
+
+// A conversation with an NPC, run from its dialogue file (.dlg, the NPC's
+// "dialogname" key) as the original runs it (docs/formats/dialogue.md):
+//
+// - It opens at the NPC line the first "(Starting Condition)" row that holds
+//   names; the NPC's times_talked already counts this conversation.
+// - An NPC line's replies are the unbroken run of records after it, up to the
+//   first empty row, that the player may choose: their conditions hold
+//   (Python, with "Trait N" for at least N and "Trait -N" for at most N),
+//   and F_/M_ traits match the player's gender.
+// - An NPC line's condition column runs as statements when it is said
+//   (npc.SetDisposition, pc.SetCamera), then its action column; a chosen
+//   reply's action runs, then its link: an NPC line, 0 to end, or a script
+//   expression giving the line.
+// - "(Auto-End)" and "(Auto-Link)" replies are not offered: the NPC line
+//   waits for the player to continue, then ends or follows the link.
+//
+// Scripts see the NPC and the player as `npc` and `pc` in __main__.
+
+#include "openbl/formats/dlg.hpp"
+#include "openbl/script/python_host.hpp"
+#include "openbl/sim/world.hpp"
+
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace openbl::game {
+
+// How a reply is shown: the discipline or feat it rests on picks its font
+// and colour in the original's UI scheme (Dlg_Persuasion, ...).
+enum class ReplyKind { Normal, Persuasion, Seduction, Intimidate, Dominate, Dementation };
+
+struct DialogueReply {
+    std::string text;
+    ReplyKind kind = ReplyKind::Normal;
+    std::size_t record = 0; // Index into the file's records.
+};
+
+class Dialogue {
+public:
+    // Starts talking with `npc` (the player is the world's player). Ends at
+    // once (active() false) if no starting condition holds.
+    Dialogue(formats::DlgFile file, sim::World& world, script::PythonHost& scripts, sim::EntityId npc);
+
+    bool active() const { return active_; }
+    sim::EntityId npc() const { return npc_; }
+    // What the NPC is saying (its acting directions, such as "[Tortured]",
+    // left out), and its line's index in the file.
+    const std::string& npc_text() const { return npc_text_; }
+    int npc_line() const { return npc_line_; }
+    // The replies offered; empty while the NPC line waits to be continued.
+    const std::vector<DialogueReply>& replies() const { return replies_; }
+    // The NPC line has no replies to offer: continue() ends or follows it.
+    bool waits() const { return active_ && replies_.empty(); }
+    // The reply the player chose last.
+    const std::string& last_pick() const { return last_pick_; }
+
+    // Picks reply `i` (0-based); out of range does nothing.
+    void choose(std::size_t i);
+    // After an NPC line with nothing to reply (auto-end, auto-link).
+    void continue_();
+    void end();
+
+private:
+    void say(int line);
+    void follow(const formats::DlgLine& reply);
+    std::optional<std::size_t> find_npc_line(int line) const;
+    bool holds(const std::string& condition, ReplyKind* kind);
+    std::string text_of(const formats::DlgLine& line) const;
+    void run(const std::string& statements);
+
+    formats::DlgFile file_;
+    sim::World& world_;
+    script::PythonHost& scripts_;
+    sim::EntityId npc_;
+    bool active_ = true;
+    int npc_line_ = 0;
+    std::string npc_text_;
+    std::vector<DialogueReply> replies_;
+    std::optional<std::size_t> pending_; // The auto-end or auto-link reply to follow on continue_().
+    std::string last_pick_;
+};
+
+} // namespace openbl::game

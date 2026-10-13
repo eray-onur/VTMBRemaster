@@ -114,8 +114,10 @@ void UiRenderer::load_scheme() {
             for (const auto& c : colors->children) {
                 int r = 255, g = 255, b = 255, a = 0;
                 if (!c.is_block && std::sscanf(c.value.c_str(), "%d %d %d %d", &r, &g, &b, &a) >= 3) {
-                    // The scheme's alpha counts transparency (0 = opaque).
-                    scheme_colors_[lower(c.key)] = UiColor::rgba8(r, g, b, 255 - a);
+                    // Alpha is opacity where it matters ("Dlg_FillBkg" "0 0 0 175",
+                    // "Here we care about the alpha!"); text colours write 0 and
+                    // are drawn opaque, so callers decide.
+                    scheme_colors_[lower(c.key)] = UiColor::rgba8(r, g, b, a);
                 }
             }
         }
@@ -243,10 +245,12 @@ void UiRenderer::fill(const UiRect& rect, UiColor color) {
 }
 
 const UiFont* UiRenderer::font(std::string_view name) {
-    // The scheme's size for the widest of its screen widths the screen reaches.
+    // The scheme's sizes are named for the 4:3 modes (640x480 ... 1600x1200);
+    // the original takes the one for the tallest of them the screen reaches
+    // (at 1280x720, "_800": dialogue measured against footage).
     int bucket = 640;
-    for (const int w : {800, 1024, 1280, 1600}) {
-        if (width_ >= static_cast<float>(w)) {
+    for (const auto [w, h] : {std::pair{800, 600}, {1024, 768}, {1280, 1024}, {1600, 1200}}) {
+        if (height_ >= static_cast<float>(h)) {
             bucket = w;
         }
     }
@@ -292,14 +296,16 @@ const UiFont* UiRenderer::font(std::string_view name) {
 
 namespace {
 
-// Glyph advance: its pixel width and one pixel between letters; spaces are
-// a third of the line (the font files map them to a placeholder glyph).
+// Glyph advance: its left bearing (the glyph record's 17th byte), its pixel
+// width and one pixel; spaces are a third of the line (the font files map
+// them to a placeholder glyph). Fitted to nine lines of the original's
+// dialogue at 1280x720 (all within 4 pixels; docs/formats/fonts.md).
 float advance(const UiFont& font, const formats::FntFile& fnt, unsigned char c) {
     if (c == ' ') {
         return std::round(font.line_height() / 3.0f);
     }
     const formats::FntGlyph* g = fnt.glyph_for(c);
-    return g ? static_cast<float>(g->width) + 1.0f : 0.0f;
+    return g ? static_cast<float>(g->unknown[16]) + static_cast<float>(g->width) + 1.0f : 0.0f;
 }
 
 } // namespace
@@ -315,7 +321,7 @@ float UiRenderer::text(const UiFont& font, float x, float y, std::string_view te
             const auto& page = font.fnt_.pages[static_cast<std::size_t>(g->page)];
             const float h = std::round((g->uv[3] - g->uv[1]) * static_cast<float>(page.height));
             push(font.pages_[static_cast<std::size_t>(g->page)], false,
-                 {pen + g->x_offset, baseline + g->y_offset, static_cast<float>(g->width), h},
+                 {pen, baseline + g->y_offset, static_cast<float>(g->width), h},
                  {g->uv[0], g->uv[1], g->uv[2] - g->uv[0], g->uv[3] - g->uv[1]}, color);
         }
         pen += advance(font, font.fnt_, c);
@@ -329,6 +335,31 @@ float UiRenderer::text_width(const UiFont& font, std::string_view text) const {
         w += advance(font, font.fnt_, static_cast<unsigned char>(ch));
     }
     return w;
+}
+
+std::vector<std::string> UiRenderer::wrap(const UiFont& font, std::string_view text, float width) const {
+    std::vector<std::string> lines;
+    std::string line;
+    std::size_t at = 0;
+    while (at < text.size()) {
+        std::size_t end = text.find(' ', at);
+        if (end == std::string_view::npos) {
+            end = text.size();
+        }
+        const std::string_view word = text.substr(at, end - at);
+        const std::string candidate = line.empty() ? std::string(word) : line + " " + std::string(word);
+        if (!line.empty() && text_width(font, candidate) > width) {
+            lines.push_back(line);
+            line = std::string(word);
+        } else {
+            line = candidate;
+        }
+        at = end + 1;
+    }
+    if (!line.empty() || lines.empty()) {
+        lines.push_back(line);
+    }
+    return lines;
 }
 
 std::optional<UiColor> UiRenderer::scheme_color(std::string_view name) const {

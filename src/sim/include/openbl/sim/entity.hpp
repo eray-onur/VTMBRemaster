@@ -68,10 +68,16 @@ public:
     // The player pressed use on it; false if this class cannot be used.
     virtual bool use(World& world, EntityId activator);
     // Whether use would do something now (the HUD shows the use cursor).
-    virtual bool can_use() const { return false; }
+    virtual bool can_use() const { return talks(); }
+    // NPCs with a dialogue file ("dialogname"): using them starts talking,
+    // which the game layer runs.
+    bool talks() const { return !value("dialogname").empty(); }
     // Usable from a distance without solid geometry (props): within this
     // radius of its origin. 0: only brush entities hit by the use ray.
-    virtual float use_radius() const { return 0.0f; }
+    virtual float use_radius() const { return talks() ? 24.0f : 0.0f; }
+    // Where that radius is measured from: the origin, or a talker's chest
+    // (characters stand on their origin).
+    virtual formats::Vec3 use_point() const;
     // Characters' sheets (stats, money, quests, inventory); null for the rest.
     virtual Character* character() { return nullptr; }
     const Character* character() const { return const_cast<Entity*>(this)->character(); }

@@ -29,6 +29,15 @@ int key_index(SDL_Scancode code) {
     case SDL_SCANCODE_F2: return static_cast<int>(Key::F2);
     case SDL_SCANCODE_F3: return static_cast<int>(Key::F3);
     case SDL_SCANCODE_F4: return static_cast<int>(Key::F4);
+    case SDL_SCANCODE_1: case SDL_SCANCODE_KP_1: return static_cast<int>(Key::Num1);
+    case SDL_SCANCODE_2: case SDL_SCANCODE_KP_2: return static_cast<int>(Key::Num2);
+    case SDL_SCANCODE_3: case SDL_SCANCODE_KP_3: return static_cast<int>(Key::Num3);
+    case SDL_SCANCODE_4: case SDL_SCANCODE_KP_4: return static_cast<int>(Key::Num4);
+    case SDL_SCANCODE_5: case SDL_SCANCODE_KP_5: return static_cast<int>(Key::Num5);
+    case SDL_SCANCODE_6: case SDL_SCANCODE_KP_6: return static_cast<int>(Key::Num6);
+    case SDL_SCANCODE_7: case SDL_SCANCODE_KP_7: return static_cast<int>(Key::Num7);
+    case SDL_SCANCODE_8: case SDL_SCANCODE_KP_8: return static_cast<int>(Key::Num8);
+    case SDL_SCANCODE_9: case SDL_SCANCODE_KP_9: return static_cast<int>(Key::Num9);
     default: return -1;
     }
 }
@@ -64,6 +73,7 @@ Window::~Window() {
 
 bool Window::poll_events() {
     input_.pressed_.fill(false);
+    input_.buttons_pressed_.fill(false);
     input_.mouse_dx_ = 0;
     input_.mouse_dy_ = 0;
     input_.wheel_ = 0;
@@ -92,6 +102,9 @@ bool Window::poll_events() {
             const int b = button_index(event.button.button);
             if (b >= 0) {
                 input_.buttons_[static_cast<std::size_t>(b)] = event.type == SDL_EVENT_MOUSE_BUTTON_DOWN;
+                if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
+                    input_.buttons_pressed_[static_cast<std::size_t>(b)] = true;
+                }
             }
             break;
         }
