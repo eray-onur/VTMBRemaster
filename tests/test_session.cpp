@@ -267,11 +267,23 @@ TEST_CASE("Session: loading the original's saves") {
         formats::Vec3 origin{};
         int strength = -100;
         std::vector<std::pair<std::string, std::int64_t>> globals;
+        std::vector<formats::Vec3> props; // Saved prop_physics places.
         for (const auto& f : sav.files) {
             if (!formats::iequals(f.name, map + ".HL1")) {
                 continue;
             }
             const auto state = formats::parse_save_state(f.data);
+            for (const auto& e : state.entities) {
+                if (e.classname == "prop_physics") {
+                    for (const auto& st : e.data) {
+                        for (const auto& r : st.fields) {
+                            if (r.name == "m_vecAbsOrigin") {
+                                props.push_back(*r.as_vec3());
+                            }
+                        }
+                    }
+                }
+            }
             if (!state.python_pickles.empty()) {
                 for (const auto& [k, v] : formats::parse_pickle(state.python_pickles.front()).dict) {
                     if (v.kind == formats::PickleValue::Kind::Int) {
@@ -314,6 +326,20 @@ TEST_CASE("Session: loading the original's saves") {
         CHECK(entities.removed < entities.restored / 10);
         MESSAGE(map << ": " << entities.restored << " entities restored, " << entities.removed << " removed, "
                     << entities.unmatched_saved << " saved entities spawned while playing");
+        // Every physics prop is where the save has it (54 in the tutorial,
+        // most knocked about).
+        std::size_t placed = 0;
+        for (const formats::Vec3& want : props) {
+            for (const sim::EntityId id : session.world().find_by_class("prop_physics")) {
+                const formats::Vec3 at = session.world().entity(id)->position();
+                if (std::abs(at[0] - want[0]) < 0.5f && std::abs(at[1] - want[1]) < 0.5f &&
+                    std::abs(at[2] - want[2]) < 0.5f) {
+                    ++placed;
+                    break;
+                }
+            }
+        }
+        CHECK(placed == props.size());
         // Where the save stood the player is solid ground (an elevator where
         // the save has it): a second later it is still there.
         for (int t = 0; t < 60; ++t) {

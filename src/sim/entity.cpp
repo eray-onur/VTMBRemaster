@@ -92,18 +92,24 @@ float Entity::yaw() const {
     return angles[1] + std::atan2(r[3], r[0]) * 57.29577951308232f;
 }
 
+formats::Vec3 Entity::position() const {
+    return motion_ ? motion_->apply(origin()) : origin();
+}
+
 void Entity::face(World& world, float yaw) {
     formats::Vec3 angles{};
     const std::string text(value("angles"));
     std::sscanf(text.c_str(), "%f %f %f", &angles[0], &angles[1], &angles[2]);
-    // A turn about the map origin, from the map's yaw.
+    // The turn from the map's yaw, about the map origin, then carried to
+    // where it stands now.
     const float turn = (yaw - angles[1]) / 57.29577951308232f;
     const float c = std::cos(turn);
     const float s = std::sin(turn);
     const formats::Vec3 o = origin();
+    const formats::Vec3 p = position();
     Transform t;
     t.rotation = {c, -s, 0, s, c, 0, 0, 0, 1};
-    t.translation = {o[0] - (c * o[0] - s * o[1]), o[1] - (s * o[0] + c * o[1]), 0.0f};
+    t.translation = {p[0] - (c * o[0] - s * o[1]), p[1] - (s * o[0] + c * o[1]), p[2] - o[2]};
     set_motion(world, t);
 }
 
@@ -139,7 +145,56 @@ std::optional<formats::Vec3> saved_vec3(const SavedFields& fields, std::string_v
     return it == fields.end() ? std::nullopt : it->second->as_vec3();
 }
 
+namespace {
+
+// Source's angles (pitch, yaw, roll) as a rotation, row-major: its columns
+// are the forward, left and up axes (AngleMatrix).
+std::array<float, 9> angle_matrix(const formats::Vec3& a) {
+    const float k = 3.14159265358979f / 180.0f;
+    const float sp = std::sin(a[0] * k), cp = std::cos(a[0] * k);
+    const float sy = std::sin(a[1] * k), cy = std::cos(a[1] * k);
+    const float sr = std::sin(a[2] * k), cr = std::cos(a[2] * k);
+    return {cp * cy, sr * sp * cy - cr * sy, cr * sp * cy + sr * sy,
+            cp * sy, sr * sp * sy + cr * cy, cr * sp * sy - sr * cy,
+            -sp,     sr * cp,                cr * cp};
+}
+
+} // namespace
+
 void Entity::restore(World& world, const SavedFields& saved) {
+    // Where it is, as a motion from its map pose, unless a parent carries it.
+    const auto at = saved_vec3(saved, "m_vecAbsOrigin");
+    const auto turned = saved_vec3(saved, "m_angAbsRotation");
+    if (at && saved_int(saved, "m_pMoveParent", -1) < 0) {
+        formats::Vec3 map_angles{};
+        const std::string text(value("angles"));
+        if (text.empty()) {
+            map_angles[1] = number("angle");
+        } else {
+            std::sscanf(text.c_str(), "%f %f %f", &map_angles[0], &map_angles[1], &map_angles[2]);
+        }
+        const formats::Vec3 o = origin();
+        const formats::Vec3 a = turned.value_or(map_angles);
+        float moved = 0;
+        for (int k = 0; k < 3; ++k) {
+            moved = std::max({moved, std::abs((*at)[k] - o[k]), std::abs(std::remainder(a[k] - map_angles[k], 360.0f))});
+        }
+        if (moved > 0.05f) {
+            const auto now = angle_matrix(a);
+            const auto then = angle_matrix(map_angles);
+            Transform t;
+            for (int i = 0; i < 3; ++i) {
+                for (int j = 0; j < 3; ++j) {
+                    // now * then^T
+                    t.rotation[i * 3 + j] = now[i * 3] * then[j * 3] + now[i * 3 + 1] * then[j * 3 + 1] +
+                                            now[i * 3 + 2] * then[j * 3 + 2];
+                }
+            }
+            const formats::Vec3 ro = Transform{t.rotation, {}}.apply(o);
+            t.translation = {(*at)[0] - ro[0], (*at)[1] - ro[1], (*at)[2] - ro[2]};
+            set_motion(world, t);
+        }
+    }
     if (const auto it = saved.find("m_iName"); it != saved.end()) {
         if (const std::string name = it->second->as_string(); !iequals(name, targetname())) {
             set_value("targetname", name);

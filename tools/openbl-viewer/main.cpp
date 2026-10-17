@@ -547,7 +547,7 @@ public:
         if (!e) {
             return std::nullopt;
         }
-        game::ShotPlacement at{e->origin(), e->yaw()};
+        game::ShotPlacement at{e->position(), e->yaw()};
         if (const sim::Player* player = simulation_->player(); player && player->id() == id) {
             at.position = player->feet();
         }

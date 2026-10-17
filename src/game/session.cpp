@@ -398,7 +398,7 @@ bool Session::start_dialogue(sim::EntityId npc) {
     }
     // The NPC turns to face the player.
     if (const sim::Player* player = current_->world->player()) {
-        const formats::Vec3 from = e->origin();
+        const formats::Vec3 from = e->position();
         const formats::Vec3 to = player->feet();
         if (to[0] != from[0] || to[1] != from[1]) {
             current_->world->entity(npc)->face(*current_->world,

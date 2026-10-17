@@ -62,10 +62,13 @@ public:
     // The entity named by "parentname", once the map has spawned.
     EntityId parent() const { return parent_; }
     formats::Vec3 origin() const;
+    // Where it is now: its map origin moved by its own motion (a door's
+    // brush origin, an NPC where a save left it).
+    formats::Vec3 position() const;
     // The way it faces, degrees about +Z: its map "angles" yaw, turned by
     // its own motion.
     float yaw() const;
-    // Turns it about its origin to face `yaw` (an NPC turning to whoever
+    // Turns it where it stands to face `yaw` (an NPC turning to whoever
     // talks to it).
     void face(World& world, float yaw);
 
@@ -76,8 +79,9 @@ public:
     // Each time the map is entered again after a level change.
     virtual void revisit(World&) {}
     // Takes the state an original save holds for it (a loaded game): its
-    // name and whether a script hid it; classes add their own (doors where
-    // they were, triggers and relays disabled).
+    // name, whether a script hid it, and where it is (props, NPCs and other
+    // entities that move, unless their parent carries them); classes add
+    // their own (doors where they were, triggers and relays disabled).
     virtual void restore(World& world, const SavedFields& saved);
     // Handles an input of this class; false if the class has no such input
     // (the world then tries the inputs every entity has).
