@@ -2,6 +2,7 @@ add_library(openbl_sim
     character.cpp
     classes.cpp
     collision.cpp
+    creation.cpp
     effects.cpp
     entity.cpp
     logic.cpp

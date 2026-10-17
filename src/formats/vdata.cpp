@@ -1,5 +1,6 @@
 #include "openbl/formats/vdata.hpp"
 
+#include <cctype>
 #include <charconv>
 #include <cstdlib>
 #include <set>
@@ -132,6 +133,19 @@ std::vector<StatCategory> parse_stats(const KvDocument& doc) {
                 if (const KvNode* costs = s.find("Costs")) {
                     d.raise_cost = text(*costs, "Raise");
                 }
+                each_block(s, "Table", [&](const KvNode& t) {
+                    std::vector<int>& values = d.tables[text(t, "InternalName")];
+                    for (const KvNode& v : t.children) {
+                        if (v.is_block || v.key.empty() || !std::isdigit(static_cast<unsigned char>(v.key[0]))) {
+                            continue;
+                        }
+                        const auto index = static_cast<std::size_t>(std::atoi(v.key.c_str()));
+                        if (values.size() <= index) {
+                            values.resize(index + 1);
+                        }
+                        values[index] = std::atoi(v.value.c_str());
+                    }
+                });
                 c.stats.push_back(std::move(d));
             });
             out.push_back(std::move(c));
@@ -331,6 +345,14 @@ std::vector<LevelingTemplate> parse_leveling_templates(const KvDocument& doc) {
                 each_block(g, "Level", [&](const KvNode& l) { group.levels.push_back(fields(&l)); });
                 lt.level_groups.push_back(std::move(group));
             });
+            for (const KvNode& c : t.children) {
+                if (c.is_block && iequals(c.key, "Level")) {
+                    lt.steps.push_back({{}, fields(&c)});
+                } else if (c.is_block && iequals(c.key, "LevelGroup")) {
+                    const std::string dependency = text(c, "Dependency");
+                    each_block(c, "Level", [&](const KvNode& l) { lt.steps.push_back({dependency, fields(&l)}); });
+                }
+            }
             out.push_back(std::move(lt));
         });
     });

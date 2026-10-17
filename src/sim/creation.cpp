@@ -1,0 +1,196 @@
+#include "openbl/sim/creation.hpp"
+
+#include "openbl/formats/keyvalues.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <cstdlib>
+#include <sstream>
+
+namespace openbl::sim {
+
+const std::array<StatGroup, 6> kStatGroups = {{
+    {Pool::Physical, "Physical", {"Strength", "Dexterity", "Stamina", nullptr}},
+    {Pool::Social, "Social", {"Charisma", "Manipulation", "Appearance", nullptr}},
+    {Pool::Mental, "Mental", {"Perception", "Intelligence", "Wits", nullptr}},
+    {Pool::Talents, "Talents", {"Brawl", "Dodge", "Intimidation", "Subterfuge"}},
+    {Pool::Skills, "Skills", {"Firearms", "Melee", "Security", "Stealth"}},
+    {Pool::Knowledges, "Knowledges", {"Computer", "Finance", "Investigation", "Academics"}},
+}};
+
+namespace {
+
+constexpr const char* kPoolTables[] = {"Subpool_Physical", "Subpool_Social",     "Subpool_Mental",
+                                       "Subpool_Talents",  "Subpool_Skills",     "Subpool_Knowledges",
+                                       "Subpool_Disciplines"};
+
+bool is_discipline(const Rules& rules, std::string_view stat) {
+    for (const auto& category : rules.stats) {
+        if (formats::iequals(category.key, "Disciplines")) {
+            for (const auto& d : category.stats) {
+                if (formats::iequals(d.internal_name, stat)) {
+                    return !d.disabled;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+// The template's general field (Kindred, ...) and its attribute fields
+// (CharGen_AutoLevel_Template, ...).
+std::string template_field(const Rules& rules, const std::string& name, std::string_view key) {
+    const auto t = formats::resolve_char_template(rules.templates, name);
+    for (const auto* fields : {&t.general, &t.attributes}) {
+        if (const std::string_view v = formats::vdata_field(*fields, key); !v.empty()) {
+            return std::string(v);
+        }
+    }
+    return {};
+}
+
+} // namespace
+
+std::optional<Pool> pool_of(const Character& character, std::string_view stat) {
+    for (const StatGroup& g : kStatGroups) {
+        for (const char* s : g.stats) {
+            if (s && formats::iequals(s, stat)) {
+                return g.pool;
+            }
+        }
+    }
+    if (formats::iequals(stat, "Corpus_Vampirus") || formats::iequals(stat, "Blood_Healing")) {
+        return std::nullopt;
+    }
+    if (is_discipline(character.rules(), stat) && character.current(stat) >= 0) {
+        return Pool::Disciplines;
+    }
+    return std::nullopt;
+}
+
+Creation::Creation(const Rules& rules, std::string template_name, int gender)
+    : rules_(&rules), template_(std::move(template_name)),
+      character_(Character::from_template(rules, template_, gender)), start_(character_) {
+    reset();
+}
+
+void Creation::set_template(std::string template_name, int gender) {
+    template_ = std::move(template_name);
+    start_ = Character::from_template(*rules_, template_, gender);
+    reset();
+}
+
+void Creation::reset() {
+    character_ = start_;
+    const int clan = character_.current("Clan");
+    for (std::size_t p = 0; p < kPoolCount; ++p) {
+        points_[p] = static_cast<int>(rules_->table(kPoolTables[p], clan, 0.0f));
+    }
+    // The orders' first, second and third groups (client.dll: Kindred take
+    // the Subpool_*_Primary_Secondary_Tertiary tables, others the _Kine ones).
+    const bool kindred = template_field(*rules_, template_, "Kindred") != "0";
+    auto add = [&](const char* order_stat, const char* lookups, const char* pools, std::size_t first_group) {
+        const formats::StatDef* s = rules_->stat(order_stat);
+        if (!s) {
+            return;
+        }
+        const auto look = s->tables.find(lookups);
+        const auto pool = s->tables.find(std::string(pools) + (kindred ? "" : "_Kine"));
+        if (look == s->tables.end() || pool == s->tables.end() || look->second.empty()) {
+            return;
+        }
+        const int order = character_.current(order_stat);
+        for (std::size_t rank = 0; rank < 3 && rank < pool->second.size(); ++rank) {
+            const std::size_t at = std::min(static_cast<std::size_t>(std::max(order, 0)) * 3 + rank, look->second.size() - 1);
+            const auto group = static_cast<std::size_t>(std::clamp(look->second[at], 0, 2));
+            points_[first_group + group] += pool->second[rank];
+        }
+    };
+    add("Attrib_Order", "Attribute_Order_Lookups", "Subpool_Attribute_Primary_Secondary_Tertiary", 0);
+    add("Ability_Order", "Ability_Order_Lookups", "Subpool_Ability_Primary_Secondary_Tertiary", 3);
+}
+
+bool Creation::raise(std::string_view stat) {
+    const auto pool = pool_of(character_, stat);
+    const formats::StatDef* def = rules_->stat(stat);
+    if (!pool || !def || points_[static_cast<std::size_t>(*pool)] <= 0) {
+        return false;
+    }
+    const int now = character_.current(stat);
+    if (now >= std::min(def->max, 5)) {
+        return false; // The sheet's five dots.
+    }
+    character_.set(stat, now + 1);
+    --points_[static_cast<std::size_t>(*pool)];
+    return true;
+}
+
+bool Creation::lower(std::string_view stat) {
+    const auto pool = pool_of(character_, stat);
+    const int now = character_.current(stat);
+    if (!pool || now <= start_.current(stat)) {
+        return false;
+    }
+    character_.set(stat, now - 1);
+    ++points_[static_cast<std::size_t>(*pool)];
+    return true;
+}
+
+const formats::LevelingTemplate* Creation::chargen_template() const {
+    const std::string name = template_field(*rules_, template_, "CharGen_AutoLevel_Template");
+    for (const auto& t : rules_->leveling) {
+        if (!name.empty() && formats::iequals(t.internal_name, name)) {
+            return &t;
+        }
+    }
+    return nullptr;
+}
+
+void Creation::auto_level(const formats::LevelingTemplate& levels) {
+    // "<Trait> <comparison> <value>", the value a number or a name in the
+    // stat's name table.
+    auto holds = [&](const std::string& dependency) {
+        if (dependency.empty()) {
+            return true;
+        }
+        std::istringstream in(dependency);
+        std::string stat, op, value;
+        in >> stat >> op >> value;
+        const formats::StatDef* s = rules_->stat(stat);
+        if (!s) {
+            return false;
+        }
+        std::optional<int> want;
+        if (!value.empty() && (std::isdigit(static_cast<unsigned char>(value[0])) || value[0] == '-')) {
+            want = std::atoi(value.c_str());
+        } else {
+            want = rules_->value_of_name(*s, value);
+        }
+        if (!want) {
+            return false;
+        }
+        const int have = character_.current(stat);
+        return op == "==" ? have == *want
+               : op == "!=" ? have != *want
+               : op == "<"  ? have < *want
+               : op == "<=" ? have <= *want
+               : op == ">"  ? have > *want
+               : op == ">=" ? have >= *want
+                            : false;
+    };
+    for (const auto& step : levels.steps) {
+        if (!holds(step.dependency)) {
+            continue;
+        }
+        for (const auto& [stat, value] : step.level) {
+            const int target = std::atoi(value.c_str());
+            while (character_.current(stat) < target) {
+                if (!raise(stat)) {
+                    return; // It waits for points it does not have.
+                }
+            }
+        }
+    }
+}
+
+} // namespace openbl::sim

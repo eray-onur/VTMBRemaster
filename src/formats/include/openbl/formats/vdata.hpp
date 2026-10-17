@@ -11,6 +11,7 @@
 
 #include "openbl/formats/keyvalues.hpp"
 
+#include <map>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -33,6 +34,9 @@ struct StatDef {
     std::vector<std::string> level_help; // HelpTextH1..: "Level 1: Nightwisp Ravens".
     int min = 0, max = 0, default_value = 0;
     bool disabled = false;
+    // Its Table blocks by InternalName, values by index ("Attribute_Order_Lookups":
+    // which attribute group each order puts first, second and third).
+    std::map<std::string, std::vector<int>> tables;
 };
 
 struct StatCategory {
@@ -134,6 +138,13 @@ struct LevelingTemplate {
         std::vector<VdataFields> levels;
     };
     std::vector<Group> level_groups;
+    // Both in file order, as the original processes them: each Level with the
+    // dependency of its LevelGroup (empty outside one).
+    struct Step {
+        std::string dependency;
+        VdataFields level;
+    };
+    std::vector<Step> steps;
 };
 std::vector<LevelingTemplate> parse_leveling_templates(const KvDocument& doc);
 

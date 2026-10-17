@@ -132,6 +132,7 @@ Rules Rules::load(const vfs::GameFileSystem& files) {
     r.experience = formats::parse_experience_table(text("vdata/system/experience_table.txt"));
     r.vendors = formats::parse_vendors(doc("vdata/system/vendors.txt"));
     r.tables = formats::parse_rule_tables(doc("vdata/system/rules_tables.txt"));
+    r.leveling = formats::parse_leveling_templates(doc("vdata/system/levelingtemplate_000.txt"));
     for (const std::string& path : files.list_files()) {
         if (path.starts_with("vdata/items/") && path.ends_with(".txt")) {
             r.item_names.insert(path.substr(12, path.size() - 16));

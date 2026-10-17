@@ -1,6 +1,7 @@
 #include "character_rules.hpp"
 #include "openbl/formats/bsp.hpp"
 #include "openbl/sim/character.hpp"
+#include "openbl/sim/creation.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/world.hpp"
 #include "openbl/game/barter.hpp"
@@ -272,4 +273,52 @@ TEST_CASE("Barter: what a vendor sells, and at what price") {
     CHECK(game::sell_price(gangrel, rules.item_defs.at("item_w_colt_anaconda")) == 125);
     // Later in the story, more.
     CHECK(game::stock(*slater, 65, 0).size() == 7);
+}
+
+TEST_CASE("Creation: a new character's points, spent as the wizard spends them") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const Rules rules = Rules::load(fs);
+    Creation c(rules, "Player_Brujah", 1);
+    // Physical_Mental_Social and Talents_Skills_Knowledges: 2, 1 and 0
+    // attribute points, 3, 2 and 1 ability points, and one discipline point.
+    CHECK(c.points(Pool::Physical) == 2);
+    CHECK(c.points(Pool::Social) == 0);
+    CHECK(c.points(Pool::Mental) == 1);
+    CHECK(c.points(Pool::Talents) == 3);
+    CHECK(c.points(Pool::Skills) == 2);
+    CHECK(c.points(Pool::Knowledges) == 1);
+    CHECK(c.points(Pool::Disciplines) == 1);
+    // Raising and lowering, not below the template.
+    CHECK_FALSE(c.lower("Strength"));
+    CHECK(c.raise("Strength"));
+    CHECK(c.points(Pool::Physical) == 1);
+    CHECK(c.lower("Strength"));
+    CHECK_FALSE(c.raise("Charisma")); // No social points.
+    CHECK_FALSE(c.raise("Corpus_Vampirus"));
+    // The wizard: Brujah_CharGen. Footage of the original's sheet after it,
+    // a male Brujah, every point spent.
+    const formats::LevelingTemplate* chargen = c.chargen_template();
+    REQUIRE(chargen);
+    CHECK(chargen->internal_name == "Brujah_CharGen");
+    c.auto_level(*chargen);
+    const Character& p = c.character();
+    const std::pair<const char*, int> expected[] = {
+        {"Strength", 2}, {"Dexterity", 1}, {"Stamina", 2}, {"Charisma", 1}, {"Manipulation", 1}, {"Appearance", 1},
+        {"Perception", 1}, {"Intelligence", 1}, {"Wits", 2}, {"Brawl", 1}, {"Dodge", 1}, {"Intimidation", 1},
+        {"Subterfuge", 0}, {"Firearms", 1}, {"Melee", 1}, {"Security", 0}, {"Stealth", 0}, {"Computer", 0},
+        {"Finance", 1}, {"Investigation", 0}, {"Academics", 0}, {"Celerity", 1}, {"Potence", 2}, {"Presence", 1}};
+    for (const auto& [stat, value] : expected) {
+        CAPTURE(stat);
+        CHECK(p.current(stat) == value);
+    }
+    for (std::size_t pool = 0; pool < kPoolCount; ++pool) {
+        CHECK(c.points(static_cast<Pool>(pool)) == 0);
+    }
+    c.reset();
+    CHECK(c.character().current("Strength") == 1);
+    CHECK(c.points(Pool::Physical) == 2);
 }

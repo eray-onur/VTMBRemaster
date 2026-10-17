@@ -1,0 +1,75 @@
+#pragma once
+
+// Character creation (docs/scripting/characters.md#creation): a new
+// character of a clan and the points it has to spend, as client.dll keeps
+// them. Each attribute group (Physical, Social, Mental), ability group
+// (Talents, Skills, Knowledges) and the disciplines has a pool: rules_tables'
+// Subpool_<group> for the clan (0, but 1 for the disciplines), plus, by the
+// template's Attrib_Order and Ability_Order, 2, 1 and 0 attribute points and
+// 3, 2 and 1 ability points for its first, second and third group. A point
+// raises a stat in the group by one; lowering gives it back, down to the
+// template's value. The wizard spends them with the clan's leveling template
+// (CharGen_AutoLevel_Template).
+
+#include "openbl/sim/character.hpp"
+
+#include <array>
+#include <optional>
+#include <string>
+#include <string_view>
+
+namespace openbl::sim {
+
+enum class Pool { Physical, Social, Mental, Talents, Skills, Knowledges, Disciplines };
+inline constexpr std::size_t kPoolCount = 7;
+
+// The character screen's attribute and ability groups, in its order.
+struct StatGroup {
+    Pool pool;
+    const char* title;
+    std::array<const char*, 4> stats; // Internal names; null past the end.
+};
+extern const std::array<StatGroup, 6> kStatGroups;
+
+// The pool that pays for a stat: its group, or Disciplines for a discipline
+// the character has (not the blood powers Corpus Vampirus and Blood Healing);
+// nullopt for anything else.
+std::optional<Pool> pool_of(const Character& character, std::string_view stat);
+
+class Creation {
+public:
+    // A new character from a clan template ("Player_Brujah"), every point
+    // unspent. gender: 0 female, 1 male. Throws as Character::from_template.
+    Creation(const Rules& rules, std::string template_name, int gender);
+
+    const Character& character() const { return character_; }
+    Character& character() { return character_; }
+    const std::string& template_name() const { return template_; }
+
+    int points(Pool pool) const { return points_[static_cast<std::size_t>(pool)]; }
+    // Raises a stat by one with a point of its pool; false if it cannot.
+    bool raise(std::string_view stat);
+    // Lowers it by one and gives the point back; false below the template's value.
+    bool lower(std::string_view stat);
+    // The template again, every point unspent (the screen's Reset Stats).
+    void reset();
+    // Another clan or gender, from the start.
+    void set_template(std::string template_name, int gender);
+
+    // The clan's CharGen_AutoLevel_Template ("Brujah_CharGen"), if any.
+    const formats::LevelingTemplate* chargen_template() const;
+    // Spends points as a leveling template lists them: each Level, in order,
+    // raises its stat to its value (those in a LevelGroup only if the group's
+    // Dependency holds, as "Attrib_Order == Physical_Mental_Social"),
+    // stopping at the first it cannot pay for.
+    void auto_level(const formats::LevelingTemplate& levels);
+
+private:
+    const Rules* rules_;
+    std::string template_;
+    Character character_;
+    Character start_; // As the template made it.
+    std::array<int, kPoolCount> points_{};
+};
+
+} // namespace openbl::sim

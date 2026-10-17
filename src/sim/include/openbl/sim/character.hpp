@@ -46,6 +46,8 @@ struct Rules {
     std::map<std::string, formats::ItemDef, ILess> item_defs;
     // vendors.txt: who sells what.
     std::vector<formats::Vendor> vendors;
+    // levelingtemplate_000.txt: how AutoLevel and the creation wizard spend points.
+    std::vector<formats::LevelingTemplate> leveling;
     // rules_tables.txt: number tables by name (Barter_Buy_Adjustment, ...).
     std::vector<formats::RuleTable> tables;
     // A table's value at `index` (clamped to its ends); `fallback` if there
