@@ -13,7 +13,7 @@ Bloodlines writes saves to `save/` in the active game folder: `Vampire/save`, or
 | Header block | records `{u16 size, u16 token}` followed by `size` bytes; the token is a slot in the token table |
 | Embedded files | repeated to the end of the file: `char name[260]`, `i32` size, `i32` compressed size of the first chunk, then the data (below) |
 
-**Header block.** `GameHeader` holds 4 (the number of fields that follow), then `mapCount`, `mapName` (32 bytes, the current map), `comment` (80 bytes: the map path and play time, as shown in the load menu), `userName` (80 bytes: the location name shown in the menu) and `GLOBAL` (0).
+**Header block.** `GameHeader` holds 4 (the number of fields that follow), then `mapCount`, `mapName` (32 bytes, the current map), `comment` (80 bytes: the map path and play time, as shown in the load menu; `openbl-cli save info` prints these), `userName` (80 bytes: the location name shown in the menu) and `GLOBAL` (0).
 
 **Compression.** Embedded files are zlib-compressed in chunks of 512 KiB of uncompressed data. The first chunk's compressed size is in the entry header. Each later chunk is preceded by its own `i32` compressed size.
 

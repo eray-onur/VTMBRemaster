@@ -88,7 +88,8 @@ void usage() {
                  "      run a map's entity I/O and scripts, printing each input and statement\n"
                  "  openbl-cli image compare <reference> <candidate> [x y w h]\n"
                  "  openbl-cli audio export <sound> <out.wav> [game-dir]\n"
-                 "  openbl-cli save rewrite <in.sav> <out.sav>\n"
+                 "  openbl-cli save info <in.sav>   what the load menu lists\n"
+                  "  openbl-cli save rewrite <in.sav> <out.sav>\n"
                  "  openbl-cli save entity <in.sav> <classname|-> [map]   saved fields (- : globals, classes)\n"
                  "  openbl-cli video frame <movie> <n> <out.png> [game-dir]\n"
                  "\n"
@@ -1158,6 +1159,18 @@ void print_save_fields(const formats::SaveStruct& s, int indent) {
 }
 
 int cmd_save(const std::vector<std::string_view>& args) {
+    if (args.size() >= 3 && args[1] == "info") {
+        // save info <in.sav>: what the load menu lists (the header's map,
+        // comment and location name).
+        std::ifstream in{fs::path(args[2]), std::ios::binary};
+        const std::vector<char> raw{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+        const auto save = formats::parse_sav(std::as_bytes(std::span(raw.data(), raw.size())));
+        for (const char* name : {"mapName", "comment", "userName"}) {
+            const auto* f = save.field(name);
+            std::cout << name << ": " << (f ? f->as_string() : std::string("(none)")) << "\n";
+        }
+        return 0;
+    }
     if (args.size() >= 4 && args[1] == "entity") {
         // save entity <in.sav> <classname> [map]: the saved fields of every
         // entity of that class, in the save's current map (or the one named).

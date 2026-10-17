@@ -120,7 +120,26 @@ The viewer opens on it when given game data but no map or save, and Escape opens
 | In a game that cannot be saved now | Continue, Reload, Load Game, Options, Main Menu |
 | Dead | Reload, Load Game, Main Menu |
 
-New Game starts `sp_tutorial_1` with the `--clan` character until character creation exists; Reload loads the save last loaded, or starts the map again; Main Menu ends the game. Not yet: the load, save and options dialogs, the confirmations (`#GameUI_ConfirmProgress`), `mm_cursor_loop.wav` and `mm_cursor_left.wav`, which list a game that cannot be saved or a dead player uses.
+New Game starts `sp_tutorial_1` with the `--clan` character until character creation exists; Reload loads the save last loaded, or starts the map again; Main Menu ends the game. Not yet: the save and options dialogs, the confirmations (`#GameUI_ConfirmProgress`), `mm_cursor_loop.wav` and `mm_cursor_left.wav`, which list a game that cannot be saved or a dead player uses.
+
+## Load game
+
+The main menu's Load Game opens `gameui.dll`'s `CLoadGameDialog` over it (the title stays, the buttons go); Escape or Cancel closes it. Code: the list in `openbl/game/saves.hpp`, the dialog in `openbl/ui/load_dialog.hpp`. The viewer looks in `--save-dir`, else `OPENBL_SAVE_DIR`, else `<game>/<last --mod, or Vampire>/save`; `--load-menu` opens it at start. Saves made with a mod load over that mod (`--mod Unofficial_Patch` for the Unofficial Patch's).
+
+**The list.** Every readable `*.sav` in the folder, the newest file first (empty or damaged ones are left out), in four columns from the save's header ([formats/saves.md](formats/saves.md)):
+
+| Column | From |
+|---|---|
+| Saved Game | `userName`: "Auto Save", "Quick Save" or the name the player gave |
+| Map | `mapName`'s title in `vdata/system/MapNames_Localized.txt` ("HollyWood (Hub)", "Special( Tutorial )"), else the map's name |
+| Elapsed Time | the play time at the end of `comment` ("maps/hw_hub_1.bsp … 00:57") |
+| Time Stamp | when the file was written, as `asctime` writes it: "Mon Oct 12 16:06:19 2026" |
+
+A click selects a row; Load game or a second click on the selected row within 0.4 s loads it; the wheel or the arrows scroll.
+
+**Layout.** `resource/LoadGameDialog.res` in 1024×768 units stretched to the screen (×1.25 and ×0.9375 at 1280×720), the 786×390 frame centred: the help label at (20, 50), the list at (20, 98) 750×244, Delete (20, 352) 206×24, Load (286, 352) 136×24, Cancel (430, 352) 90×24. From footage: the title `#GameUI_LoadGame` red (163 0 12) centred with its baseline 28 down, `interface/charactermaintenance/cm_divider` under it, the help `#GameUI_LoadGameHelp` in two lines; the list's header 17 high with the columns at 0, 260, 463 and 557, rows 21.3 apart (20 pixels at 720), the selected one dark red (85 16 21); a scroll bar 14.4 wide at the right. Colours are the scheme's: the frame 55 44 37, VGUI's sunken border (`BorderDark` 40 30 21 above and to the left, `BorderBright` 145 128 128 below and to the right), the list 77 63 47, row text 232 221 206, white when selected. Fonts, by text widths on the footage: `Vamp_MainFont` 26 for the title, help and buttons, Tahoma 20 (weight 500) for the rows and Tahoma 16 for the header, about 1.25 times the scheme's sizes for 720.
+
+Not yet: deleting a save (its button is dim; the original asks `#GameUI_ConfirmDelete` first), the scroll bar's thumb, sorting by a column, the loading screen and its tips (`vloadtips`).
 
 ## Barter
 

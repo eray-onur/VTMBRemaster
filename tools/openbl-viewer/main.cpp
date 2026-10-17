@@ -40,6 +40,8 @@
 #include "openbl/ui/dialogue_box.hpp"
 #include "openbl/ui/hud.hpp"
 #include "openbl/ui/main_menu.hpp"
+#include "openbl/ui/load_dialog.hpp"
+#include "openbl/game/saves.hpp"
 #include "openbl/formats/keyvalues.hpp"
 #include "openbl/formats/localization.hpp"
 #include "openbl/formats/wav.hpp"
@@ -90,6 +92,10 @@ struct Options {
     render::CharacterOptions characters_options; // --npc-sequence, --pose.
     std::optional<std::string> map;
     std::optional<std::filesystem::path> load; // --load SAVE: an original save's map, player and globals.
+    // --save-dir DIR: where the load menu looks (else OPENBL_SAVE_DIR, else
+    // <game>/<last --mod, or Vampire>/save).
+    std::optional<std::filesystem::path> save_dir;
+    bool load_menu = false; // --load-menu: open the load menu.
     std::optional<glm::vec3> position;
     std::optional<glm::vec2> angles; // pitch, yaw
     float light_scale = 1.0f;
@@ -178,6 +184,10 @@ Options parse_args(int argc, char** argv) {
             o.map = next();
         } else if (a == "--load") {
             o.load = std::filesystem::path(next());
+        } else if (a == "--save-dir") {
+            o.save_dir = std::filesystem::path(next());
+        } else if (a == "--load-menu") {
+            o.load_menu = true;
         } else if (a == "--pos") {
             glm::vec3 p;
             p.x = std::stof(next());
@@ -1326,6 +1336,20 @@ int run(const Options& options) {
         float menu_clock = 0.0f;
         audio::Mixer::Sound music = 0;
         std::optional<std::filesystem::path> last_save;
+        // The load menu over the main menu, and where the saves are.
+        formats::Localization ui_strings; // resource/gameui_english.txt.
+        std::unique_ptr<ui::LoadDialog> load_dialog;
+        bool load_open = false;
+        std::map<std::string, std::string> map_titles;
+        auto last_click = std::chrono::steady_clock::now() - std::chrono::seconds(10);
+        std::filesystem::path save_dir;
+        if (options.save_dir) {
+            save_dir = *options.save_dir;
+        } else if (const char* env = std::getenv("OPENBL_SAVE_DIR")) {
+            save_dir = env;
+        } else if (options.game_dir) {
+            save_dir = *options.game_dir / (options.mods.empty() ? std::string("Vampire") : options.mods.back()) / "save";
+        }
         bool first_map = true; // --show and --input apply to the first map only.
         // The game ends: its scene and session gone.
         auto end_game = [&]() {
@@ -1387,11 +1411,12 @@ int run(const Options& options) {
             dialogue_box = std::make_unique<ui::DialogueBox>(*ui_renderer);
             sheet = std::make_unique<ui::CharacterSheet>(*ui_renderer);
             inventory = std::make_unique<ui::Inventory>(*ui_renderer);
-            formats::Localization strings;
             if (const auto data = gfs->read("resource/gameui_english.txt")) {
-                strings = formats::parse_localization(*data);
+                ui_strings = formats::parse_localization(*data);
             }
-            main_menu = std::make_unique<ui::MainMenu>(*ui_renderer, std::move(strings));
+            main_menu = std::make_unique<ui::MainMenu>(*ui_renderer, ui_strings);
+            load_dialog = std::make_unique<ui::LoadDialog>(*ui_renderer, ui_strings);
+            map_titles = game::map_titles(*gfs);
             if (options.sheet) {
                 sheet_open = true;
                 sheet->tab = *options.sheet == "info"     ? ui::CharacterSheet::Tab::Info
@@ -1426,6 +1451,11 @@ int run(const Options& options) {
             camera.yaw = 28.0f;
             camera.pitch = -22.0f;
             window.set_title("OpenBL Viewer - " + info.adapter);
+        }
+        if (gfs && options.load_menu) {
+            menu_open = true;
+            load_open = true;
+            load_dialog->open(game::list_saves(save_dir, map_titles));
         }
         if (options.position) {
             camera.position = *options.position;
@@ -1504,7 +1534,9 @@ int run(const Options& options) {
                 if (!main_menu) {
                     break;
                 }
-                if (sheet_open || inventory_open) {
+                if (load_open) {
+                    load_open = false;
+                } else if (sheet_open || inventory_open) {
                     sheet_open = false;
                     inventory_open = false;
                 } else if (session && !session->dialogue()) {
@@ -1531,9 +1563,41 @@ int run(const Options& options) {
                         }
                     }
                 };
+                // The load menu over it: its list and buttons take the mouse.
+                if (load_open) {
+                    main_menu->point(-1, -1);
+                    if (input.wheel() != 0) {
+                        load_dialog->scroll(input.wheel() > 0 ? -1 : 1);
+                    }
+                    if (input.pressed(platform::MouseButton::Left)) {
+                        const auto now_click = std::chrono::steady_clock::now();
+                        const bool double_click = now_click - last_click < std::chrono::milliseconds(400);
+                        last_click = now_click;
+                        switch (load_dialog->click(mx, my, double_click)) {
+                        case ui::LoadDialog::Action::Load: {
+                            const std::filesystem::path path = load_dialog->selected()->path;
+                            load_open = false;
+                            menu_open = false;
+                            try {
+                                load_game(path);
+                            } catch (const std::exception& e) {
+                                std::cout << "cannot load " << path.filename().string() << ": " << e.what() << "\n";
+                                menu_open = true;
+                            }
+                            break;
+                        }
+                        case ui::LoadDialog::Action::Cancel:
+                            load_open = false;
+                            break;
+                        case ui::LoadDialog::Action::None:
+                            break;
+                        }
+                    }
+                }
                 const auto before = main_menu->hovered();
-                const auto over = options.point ? main_menu->point(options.point->x, options.point->y)
-                                                : main_menu->point(mx, my);
+                const auto over = load_open      ? std::nullopt
+                                  : options.point ? main_menu->point(options.point->x, options.point->y)
+                                                  : main_menu->point(mx, my);
                 if (over && over != before) {
                     play_ui("interface/mm_cursor_over.wav");
                 }
@@ -1567,6 +1631,11 @@ int run(const Options& options) {
                         break;
                     case B::Quit:
                         quit = true;
+                        break;
+                    case B::LoadGame:
+                        load_dialog->open(game::list_saves(save_dir, map_titles));
+                        load_open = true;
+                        std::cout << "load menu: " << load_dialog->saves().size() << " saves in " << save_dir.string() << "\n";
                         break;
                     default:
                         std::cout << "main menu: not yet\n";
@@ -1884,14 +1953,17 @@ int run(const Options& options) {
                 const auto [ww, wh] = window.size();
                 const float mx = input.mouse_x() * static_cast<float>(device->frame_width()) / static_cast<float>(std::max(ww, 1));
                 const float my = input.mouse_y() * static_cast<float>(device->frame_height()) / static_cast<float>(std::max(wh, 1));
-                menu_scene->point(main_menu->hovered_label(), options.point ? options.point->x : mx,
+                menu_scene->point(load_open ? std::nullopt : main_menu->hovered_label(), options.point ? options.point->x : mx,
                                   options.point ? options.point->y : my, static_cast<float>(device->frame_width()),
                                   static_cast<float>(device->frame_height()), std::min(dt, 0.1f));
                 const float menu_time = in_sequence ? options.time.value_or(0.0f) + static_cast<float>(frame - options.frames) / options.sequence_fps
                                                     : options.time.value_or(menu_clock);
                 menu_scene->draw(*cmd, aspect, menu_time);
                 ui_renderer->begin(device->frame_width(), device->frame_height(), menu_time);
-                main_menu->draw();
+                main_menu->draw(!load_open);
+                if (load_open) {
+                    load_dialog->draw();
+                }
                 ui_renderer->draw(*cmd);
             } else {
                 scene->draw(*cmd, camera.projection(aspect), camera.view(), camera, time);

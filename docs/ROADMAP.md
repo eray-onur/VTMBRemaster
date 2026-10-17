@@ -170,7 +170,8 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] Barter (`npc.StartBarter`): the vendor's stock by story stage and vendor state, prices with Haggle, buying and selling ([UI.md](UI.md#barter))
 - [ ] Inventory: the info model in the panel, weapons' figures, equipping and dropping
 - [x] Main menu: the turning skybox, the glow under the mouse, the title and buttons as `CVMainMenu` lays them out; Escape opens it over a game ([UI.md](UI.md#main-menu))
-- [ ] Menus: load, save and options dialogs, confirmations
+- [x] Load menu: the saves with their name, map title, play time and date, loaded from the list ([UI.md](UI.md#load-game))
+- [ ] Menus: save and options dialogs, confirmations, the loading screen
 - [ ] Character screen: spending experience, AutoLevel, the player's model, scrolling quests; character creation
 - [ ] HUD: choosing and using disciplines, the status line while one is on, `SetSafeArea`, the stealth meter, the infobar icons
 - [ ] Dialogue camera: turn limits, `DialogPOV` and `AutoPositionFromTarget`, attachments and named entities; NPCs turning over time

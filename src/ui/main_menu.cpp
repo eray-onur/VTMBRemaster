@@ -100,12 +100,12 @@ std::optional<render::UiRect> MainMenu::hovered_label() const {
     return std::nullopt;
 }
 
-void MainMenu::draw() {
+void MainMenu::draw(bool buttons) {
     const float s = ui_.height() / 768.0f;
     const float tw = std::floor(636 * s), th = std::floor(256 * s);
     ui_.image("interface/mainmenu/vtm_title", {std::floor(ui_.width() / 2 - tw / 2), std::floor(35 * s), tw, th});
     const render::UiFont* font = ui_.font("MainMenu");
-    if (!font) {
+    if (!font || !buttons) {
         return;
     }
     // Each label in a black outline one pixel wide (footage of the original;

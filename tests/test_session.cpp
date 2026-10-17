@@ -5,6 +5,7 @@
 #include "openbl/formats/pickle.hpp"
 #include "openbl/formats/sav.hpp"
 #include "openbl/formats/save_state.hpp"
+#include "openbl/game/saves.hpp"
 #include "openbl/game/session.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/world.hpp"
@@ -239,6 +240,38 @@ TEST_CASE("Level changes: every door names a map and landmarks that exist") {
     std::cout << "level changes: " << doors.size() << " doors; " << taxi << " to the taxi, " << missing_map
               << " to missing maps, " << missing_here
               << " without their landmark, " << missing_there << " whose landmark the next map lacks\n";
+}
+
+TEST_CASE("Saves as the load menu lists them") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const auto titles = game::map_titles(fs);
+    CHECK(titles.at("hw_hub_1") == "HollyWood (Hub)");
+    CHECK(titles.at("ch_hub_1") == "ChinaTown (Hub)");
+    const char* saves = std::getenv("OPENBL_SAVE_DIR");
+    if (!saves) {
+        MESSAGE("OPENBL_SAVE_DIR not set; skipping the listing");
+        return;
+    }
+    const auto list = game::list_saves(saves, titles);
+    REQUIRE_FALSE(list.empty());
+    for (std::size_t i = 0; i < list.size(); ++i) {
+        const auto& s = list[i];
+        CAPTURE(s.path.filename().string());
+        CHECK_FALSE(s.name.empty());
+        CHECK_FALSE(s.map.empty());
+        CHECK(s.map.find('_') == std::string::npos); // A title, not a map name.
+        REQUIRE(s.elapsed.size() == 5);              // "01:36".
+        CHECK(s.elapsed[2] == ':');
+        CHECK(s.stamp.size() == 24);                 // "Mon Oct 12 16:06:19 2026".
+        if (i > 0) {
+            CHECK(list[i - 1].written >= s.written); // The newest first.
+        }
+    }
 }
 
 TEST_CASE("Session: loading the original's saves") {

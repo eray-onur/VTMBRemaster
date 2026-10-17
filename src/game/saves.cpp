@@ -1,0 +1,104 @@
+#include "openbl/game/saves.hpp"
+
+#include "openbl/formats/keyvalues.hpp"
+#include "openbl/formats/sav.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <chrono>
+#include <ctime>
+#include <fstream>
+#include <iterator>
+
+namespace openbl::game {
+
+namespace {
+
+std::string lower(std::string s) {
+    for (char& c : s) {
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    return s;
+}
+
+std::string trim(std::string_view s) {
+    const auto b = s.find_first_not_of(" \t");
+    const auto e = s.find_last_not_of(" \t");
+    return b == std::string_view::npos ? std::string() : std::string(s.substr(b, e - b + 1));
+}
+
+// As the C library's asctime, without the newline: "Mon Oct 12 16:06:19 2026".
+std::string stamp_of(std::filesystem::file_time_type t) {
+    const auto system = std::chrono::clock_cast<std::chrono::system_clock>(t);
+    const std::time_t tt = std::chrono::system_clock::to_time_t(system);
+    std::tm local{};
+#ifdef _WIN32
+    localtime_s(&local, &tt);
+#else
+    localtime_r(&tt, &local);
+#endif
+    char text[64];
+    std::strftime(text, sizeof(text), "%a %b %d %H:%M:%S %Y", &local);
+    return text;
+}
+
+} // namespace
+
+std::map<std::string, std::string> map_titles(const vfs::GameFileSystem& files) {
+    std::map<std::string, std::string> out;
+    const auto data = files.read("vdata/system/MapNames_Localized.txt");
+    if (!data) {
+        return out;
+    }
+    const auto doc = formats::parse_keyvalues(std::string_view(reinterpret_cast<const char*>(data->data()), data->size()));
+    for (const auto& root : doc.roots) {
+        for (const auto& entry : root.children) {
+            if (!entry.is_block) {
+                out[lower(entry.key)] = entry.value;
+            }
+        }
+    }
+    return out;
+}
+
+std::vector<SaveSummary> list_saves(const std::filesystem::path& dir,
+                                    const std::map<std::string, std::string>& titles) {
+    std::vector<SaveSummary> out;
+    std::error_code ec;
+    for (const auto& file : std::filesystem::directory_iterator(dir, ec)) {
+        if (!file.is_regular_file() || lower(file.path().extension().string()) != ".sav") {
+            continue;
+        }
+        std::ifstream in(file.path(), std::ios::binary);
+        const std::vector<char> raw{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+        SaveSummary s;
+        try {
+            const auto save = formats::parse_sav(std::as_bytes(std::span(raw.data(), raw.size())));
+            if (const auto* f = save.field("userName")) {
+                s.name = f->as_string();
+            }
+            std::string map;
+            if (const auto* f = save.field("mapName")) {
+                map = f->as_string();
+            }
+            const auto title = titles.find(lower(map));
+            s.map = title != titles.end() ? title->second : map;
+            // "maps/hw_hub_1.bsp    ...    00:57": the play time is the last word.
+            if (const auto* f = save.field("comment")) {
+                const std::string comment = trim(f->as_string());
+                const auto space = comment.find_last_of(" \t");
+                s.elapsed = space == std::string::npos ? std::string() : comment.substr(space + 1);
+            }
+        } catch (const std::exception&) {
+            continue;
+        }
+        s.path = file.path();
+        s.written = file.last_write_time();
+        s.stamp = stamp_of(s.written);
+        out.push_back(std::move(s));
+    }
+    std::sort(out.begin(), out.end(), [](const SaveSummary& a, const SaveSummary& b) { return a.written > b.written; });
+    return out;
+}
+
+} // namespace openbl::game

@@ -39,8 +39,9 @@ public:
     // The button at (x, y), if any.
     std::optional<Button> at(float x, float y) const;
 
-    // Lays out for the screen and draws the title and the buttons.
-    void draw();
+    // Lays out for the screen and draws the title and (unless a dialog is
+    // up over the menu) the buttons.
+    void draw(bool buttons = true);
 
 private:
     struct Placed {

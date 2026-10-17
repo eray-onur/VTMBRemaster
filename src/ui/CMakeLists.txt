@@ -1,6 +1,7 @@
 add_library(openbl_ui
     character_sheet.cpp
     main_menu.cpp
+    load_dialog.cpp
     inventory.cpp
     dialogue_box.cpp
     hud.cpp)
