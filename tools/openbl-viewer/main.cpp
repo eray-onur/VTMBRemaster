@@ -119,6 +119,7 @@ struct Options {
     bool hud = true; // false: --no-hud.
     bool dialogue_npc_lines = false; // --dialogue-npc-lines: always show the NPC's line (the original's option).
     std::optional<std::string> sheet; // --sheet [sheet|info|quests]: open the character screen at that tab.
+    std::optional<glm::vec2> point;   // --point X,Y: the character screen's pointer there (screenshots).
     std::optional<std::string> talk;   // --talk NAME: start talking with that NPC once the map runs.
     std::vector<int> picks;            // --pick N[,N...]: then choose those replies (1-based).
 };
@@ -246,6 +247,10 @@ Options parse_args(int argc, char** argv) {
             o.dialogue_npc_lines = true;
         } else if (a == "--sheet") {
             o.sheet = next();
+        } else if (a == "--point") {
+            const std::string p = next();
+            const auto comma = p.find(',');
+            o.point = glm::vec2(std::stof(p.substr(0, comma)), std::stof(p.substr(comma + 1)));
         } else if (a == "--talk") {
             o.talk = next();
         } else if (a == "--pick") {
@@ -1302,12 +1307,18 @@ int run(const Options& options) {
                     sheet_open = !sheet_open || sheet->tab != ui::CharacterSheet::Tab::QuestLog;
                     sheet->tab = ui::CharacterSheet::Tab::QuestLog;
                 }
-                if (sheet_open && input.pressed(platform::MouseButton::Left)) {
+                if (sheet_open) {
                     const auto [ww, wh] = window.size();
                     const float sx = static_cast<float>(device->frame_width()) / static_cast<float>(std::max(ww, 1));
                     const float sy = static_cast<float>(device->frame_height()) / static_cast<float>(std::max(wh, 1));
-                    if (const auto tab = sheet->tab_at(input.mouse_x() * sx, input.mouse_y() * sy)) {
-                        sheet->tab = *tab;
+                    sheet->point(input.mouse_x() * sx, input.mouse_y() * sy);
+                    if (options.point) {
+                        sheet->point(options.point->x, options.point->y);
+                    }
+                    if (input.pressed(platform::MouseButton::Left)) {
+                        if (const auto tab = sheet->tab_at(input.mouse_x() * sx, input.mouse_y() * sy)) {
+                            sheet->tab = *tab;
+                        }
                     }
                 }
             }

@@ -165,8 +165,8 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] Dialogue camera: camera shots (`vdata/camerashots`, every file read), the NPC's `default_camera` shot or one a line asks for (`pc.SetCamera`), flown to from the player's eyes and back, looking at the head bone; NPCs turn to the player; the killer's close-up matches footage of the original ([formats/camera_shots.md](formats/camera_shots.md))
 - [x] Conversation fades, measured on footage: the HUD out over 2 s and back, the box in and out over 0.8 s
 - [x] HUD: the area icon (`worldspawn` `safearea`: combat, Masquerade, Elysium, as the client's table maps it) and the selected discipline's orb and power name, placed from footage
-- [x] Character screen (C, L): Sheet, Info and Quest Log tabs from the original's art, laid out as footage shows it ([UI.md](UI.md#character-sheet))
-- [ ] Character screen: stat help under the mouse, spending experience, AutoLevel, the player's model, scrolling quests; the inventory, barter, menus and character creation
+- [x] Character screen (C, L): Sheet, Info and Quest Log tabs from the original's art, laid out as footage shows it, with the help of the stat under the mouse ([UI.md](UI.md#character-sheet))
+- [ ] Character screen: spending experience, AutoLevel, the player's model, scrolling quests; the inventory, barter, menus and character creation
 - [ ] HUD: choosing and using disciplines, the status line while one is on, `SetSafeArea`, the stealth meter, the infobar icons
 - [ ] Dialogue camera: turn limits, `DialogPOV` and `AutoPositionFromTarget`, attachments and named entities; NPCs turning over time
 - [x] Lip-sync, as the original's client does it: phonemes of the voice's `.lip` blended over the model's phoneme filter window, through the default and the character's own phoneme sets, onto its flex controllers in step with the voice; eyelids from the eyeballs' lid heights; blinking every 2.5 to 6 s with the client's 0.3 s curve ([ANIMATION.md](ANIMATION.md#lip-sync))

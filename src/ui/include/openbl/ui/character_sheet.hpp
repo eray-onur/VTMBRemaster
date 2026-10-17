@@ -11,6 +11,8 @@
 
 #include <optional>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace openbl::ui {
 
@@ -30,6 +32,9 @@ public:
 
     // The tab under a point of the screen, if any (clicking it switches).
     std::optional<Tab> tab_at(float x, float y) const;
+    // The mouse is at (x, y) on the screen: a stat under it fills the
+    // description box, which keeps the last one pointed at.
+    void point(float x, float y);
 
     void draw(const sim::Character& character);
 
@@ -50,7 +55,18 @@ private:
     float Y(float y) const { return y * ui_.height() / 720.0f; }
     const render::UiFont* font(std::string_view face, int tall_at_720) const;
 
+    void draw_description(const sim::Character& character);
+
     render::UiRenderer& ui_;
+    // Each stat row as last drawn: where (screen), which stat, which group
+    // (0-2 the attributes' columns, 3-5 the abilities', 6 disciplines).
+    struct Row {
+        float x0, y0, x1, y1;
+        std::string stat;
+        int group;
+    };
+    std::vector<Row> rows_;
+    std::optional<std::pair<std::string, int>> described_;
 };
 
 } // namespace openbl::ui

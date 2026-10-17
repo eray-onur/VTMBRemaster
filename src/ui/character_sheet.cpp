@@ -6,6 +6,7 @@
 #include <array>
 #include <cctype>
 #include <cmath>
+#include <cstdlib>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -101,6 +102,79 @@ std::optional<CharacterSheet::Tab> CharacterSheet::tab_at(float x, float y) cons
     return std::nullopt;
 }
 
+void CharacterSheet::point(float x, float y) {
+    if (tab != Tab::Sheet) {
+        return;
+    }
+    for (const Row& r : rows_) {
+        if (x >= r.x0 && x <= r.x1 && y >= r.y0 && y <= r.y1) {
+            described_ = std::pair{r.stat, r.group};
+        }
+    }
+}
+
+void CharacterSheet::draw_description(const sim::Character& character) {
+    if (!described_) {
+        return;
+    }
+    const auto& rules = character.rules();
+    const auto& [stat, group] = *described_;
+    const auto name_of = [&](std::string_view table, int i) -> std::string {
+        const auto it = rules.name_tables.find(table);
+        return it != rules.name_tables.end() && i >= 0 && static_cast<std::size_t>(i) < it->second.size()
+                   ? it->second[static_cast<std::size_t>(i)]
+                   : std::string();
+    };
+    const render::UiFont* head = font("Vamp_MainFont", 26);
+    const render::UiFont* body = font("Vamp_Dialog_Base", 15);
+    if (!head || !body) {
+        return;
+    }
+    // The group: its title and line (strings.txt StatCategoryTitles,
+    // StatCategoryLine1), and what raising the stat costs.
+    ui_.text(*head, X(47), Y(521), name_of("StatCategoryTitles", group), kTitle);
+    float y = 541;
+    for (const std::string& line : ui_.wrap(*body, name_of("StatCategoryLine1", group), X(880))) {
+        ui_.text(*body, X(48), Y(y), line, kText);
+        y += 17;
+    }
+    const formats::StatDef* def = rules.stat(stat);
+    std::string formula = def ? def->raise_cost : std::string();
+    std::string new_cost;
+    for (const auto& c : rules.stats) {
+        for (const auto& d : c.stats) {
+            if (&d == def) {
+                if (formula.empty()) {
+                    formula = c.raise_cost;
+                }
+                new_cost = c.new_cost;
+            }
+        }
+    }
+    // "Current_Rating * 4": four times the rating; from nothing, the
+    // category's "New" cost.
+    const int rating = character.current(stat);
+    int cost = 0;
+    if (rating <= 0 && !new_cost.empty()) {
+        cost = std::atoi(new_cost.c_str());
+    } else if (const auto star = formula.find('*'); star != std::string::npos) {
+        cost = std::max(rating, 1) * std::atoi(formula.c_str() + star + 1);
+    }
+    if (cost > 0) {
+        const std::string text = "Cost: " + std::to_string(cost);
+        ui_.text(*head, std::round(X(946) - ui_.text_width(*head, text)), Y(521), text, kTitle);
+    }
+    // The stat: its name and help.
+    if (def) {
+        ui_.text(*head, X(47), Y(602), def->name, kTitle);
+        y = 621;
+        for (const std::string& line : ui_.wrap(*body, def->help_text, X(880))) {
+            ui_.text(*body, X(48), Y(y), line, kText);
+            y += 17;
+        }
+    }
+}
+
 void CharacterSheet::title(float cx, float x0, float x1, float y, std::string_view text) {
     // The divider (its art's line between rows 11 and 25 of 32), the title
     // on a black patch over its middle.
@@ -192,6 +266,8 @@ void CharacterSheet::draw_sheet(const sim::Character& character) {
         return;
     }
     const auto& rules = character.rules();
+    rows_.clear();
+    int current_group = 0;
     const auto row = [&](float col, float y, std::string_view stat) {
         const formats::StatDef* def = rules.stat(stat);
         const std::string text = def ? def->name : std::string(stat);
@@ -202,9 +278,12 @@ void CharacterSheet::draw_sheet(const sim::Character& character) {
         ui_.fill({x + w + X(2), Y(y + 7), X(col + kLeaderEnd) - (x + w + X(2)), std::max(1.0f, Y(1))}, kLeader);
         const auto value = character.stat(stat);
         bubbles(col + kFirstBubble, y, 5, value ? value->current : 0, value ? value->base : 0);
+        rows_.push_back({x, Y(y - 12), X(col + kFirstBubble + 4 * kBubbleStep + kBubbleW * 0.5f), Y(y + 12),
+                         std::string(stat), current_group});
     };
     const auto group = [&](const Group (&groups)[3], float title_y, float columns_y, float first_row) {
         for (int c = 0; c < 3; ++c) {
+            current_group = (&groups[0] == &kAttributes[0] ? 0 : 3) + c;
             const float w = ui_.text_width(*column, groups[c].title);
             ui_.text(*column, std::round(X(kColumns[c] + 152) - w * 0.5f), Y(columns_y), groups[c].title, kTitle);
             for (int r = 0; r < 4 && groups[c].stats[r]; ++r) {
@@ -234,12 +313,14 @@ void CharacterSheet::draw_sheet(const sim::Character& character) {
             }
         }
     }
+    current_group = 6;
     for (std::size_t i = 0; i < disciplines.size(); ++i) {
         row(kColumns[i % 3], 441 + 27.0f * static_cast<float>(i / 3), disciplines[i]);
     }
 
     // The description box (empty until a stat is pointed at).
     art("infowindow", -150, 477);
+    draw_description(character);
 
     // Feats.
     art("featwindow", 960, 94);
