@@ -166,6 +166,8 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] Conversation fades, measured on footage: the HUD out over 2 s and back, the box in and out over 0.8 s
 - [x] HUD: the area icon (`worldspawn` `safearea`: combat, Masquerade, Elysium, as the client's table maps it) and the selected discipline's orb and power name, placed from footage
 - [x] Character screen (C, L): Sheet, Info and Quest Log tabs from the original's art, laid out as footage shows it, with the help of the stat under the mouse ([UI.md](UI.md#character-sheet))
+- [x] Inventory (I): categories, tiles and the selected item's panel from the original's art, laid out as footage shows it ([UI.md](UI.md#inventory))
+- [ ] Inventory: the info model in the panel, weapons' figures, equipping and dropping
 - [ ] Character screen: spending experience, AutoLevel, the player's model, scrolling quests; the inventory, barter, menus and character creation
 - [ ] HUD: choosing and using disciplines, the status line while one is on, `SetSafeArea`, the stealth meter, the infobar icons
 - [ ] Dialogue camera: turn limits, `DialogPOV` and `AutoPositionFromTarget`, attachments and named entities; NPCs turning over time

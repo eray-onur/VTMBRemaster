@@ -42,6 +42,8 @@ struct Rules {
     std::vector<formats::FeatDef> feats;
     // Classnames of the items that exist (vdata/items/<name>.txt).
     std::set<std::string, ILess> item_names;
+    // Each item's own file, by classname.
+    std::map<std::string, formats::ItemDef, ILess> item_defs;
     // The name tables stats map their values through ("Gender", "AttributeOrder", ...).
     std::map<std::string, std::vector<std::string>, ILess> name_tables;
 

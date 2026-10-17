@@ -140,6 +140,30 @@ std::vector<StatCategory> parse_stats(const KvDocument& doc) {
     return out;
 }
 
+ItemDef parse_item_def(const KvDocument& doc) {
+    ItemDef d;
+    each_root(doc, "WeaponData", [&](const KvNode& root) {
+        d.print_name = text(root, "printname");
+        d.description = text(root, "description");
+        d.type = text(root, "item_type");
+        d.droppable = !root.find("is_droppable") || number(root, "is_droppable") != 0;
+        d.info_model = text(root, "infomodel");
+        if (const KvNode* sprites = root.find("SpriteData")) {
+            for (const char* key : {"weapon", "weapon_s"}) {
+                const KvNode* s = sprites->find(key);
+                const KvNode* size = s ? s->find("640") : nullptr;
+                if (!size) {
+                    continue;
+                }
+                (std::string_view(key) == "weapon" ? d.sprite : d.sprite_unselected) = text(*size, "file");
+                d.sprite_width = static_cast<float>(number(*size, "width"));
+                d.sprite_height = static_cast<float>(number(*size, "height"));
+            }
+        }
+    });
+    return d;
+}
+
 std::vector<FeatDef> parse_feats(const KvDocument& doc) {
     std::vector<FeatDef> out;
     each_root(doc, "FeatData", [&](const KvNode& root) {

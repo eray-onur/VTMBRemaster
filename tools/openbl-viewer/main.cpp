@@ -36,6 +36,7 @@
 #include "openbl/render/ui_renderer.hpp"
 #include "openbl/rhi/vulkan.hpp"
 #include "openbl/ui/character_sheet.hpp"
+#include "openbl/ui/inventory.hpp"
 #include "openbl/ui/dialogue_box.hpp"
 #include "openbl/ui/hud.hpp"
 #include "openbl/script/python_host.hpp"
@@ -120,6 +121,7 @@ struct Options {
     bool dialogue_npc_lines = false; // --dialogue-npc-lines: always show the NPC's line (the original's option).
     std::optional<std::string> sheet; // --sheet [sheet|info|quests]: open the character screen at that tab.
     std::optional<glm::vec2> point;   // --point X,Y: the character screen's pointer there (screenshots).
+    bool inventory = false;           // --inventory: open the inventory.
     std::optional<std::string> talk;   // --talk NAME: start talking with that NPC once the map runs.
     std::vector<int> picks;            // --pick N[,N...]: then choose those replies (1-based).
 };
@@ -245,6 +247,8 @@ Options parse_args(int argc, char** argv) {
             o.hud = false;
         } else if (a == "--dialogue-npc-lines") {
             o.dialogue_npc_lines = true;
+        } else if (a == "--inventory") {
+            o.inventory = true;
         } else if (a == "--sheet") {
             o.sheet = next();
         } else if (a == "--point") {
@@ -1156,6 +1160,8 @@ int run(const Options& options) {
         // The character screen (C; L opens its quest log), and whether it is open.
         std::unique_ptr<ui::CharacterSheet> sheet;
         bool sheet_open = false;
+        std::unique_ptr<ui::Inventory> inventory; // I.
+        bool inventory_open = options.inventory;
         audio::Mixer mixer;
         std::cout << "audio: " << (mixer.has_device() ? "playing on the default device" : "no device, silent") << "\n";
         // The voice of the NPC line being said, and which line it is.
@@ -1179,6 +1185,7 @@ int run(const Options& options) {
             hud = std::make_unique<ui::Hud>(*ui_renderer);
             dialogue_box = std::make_unique<ui::DialogueBox>(*ui_renderer);
             sheet = std::make_unique<ui::CharacterSheet>(*ui_renderer);
+            inventory = std::make_unique<ui::Inventory>(*ui_renderer);
             if (options.sheet) {
                 sheet_open = true;
                 sheet->tab = *options.sheet == "info"     ? ui::CharacterSheet::Tab::Info
@@ -1292,14 +1299,37 @@ int run(const Options& options) {
             last = now;
             const platform::Input& input = window.input();
             if (input.pressed(platform::Key::Escape)) {
-                if (!sheet_open) {
+                if (!sheet_open && !inventory_open) {
                     break;
                 }
                 sheet_open = false;
+                inventory_open = false;
+            }
+            // The inventory: I opens and closes it; the mouse works its
+            // arrows, tiles and Exit.
+            if (inventory && session && !session->dialogue() && session->world().player() &&
+                session->world().player()->character()) {
+                if (input.pressed(platform::Key::I)) {
+                    inventory_open = !inventory_open;
+                    sheet_open = false;
+                }
+                const auto [ww, wh] = window.size();
+                const float sx = static_cast<float>(device->frame_width()) / static_cast<float>(std::max(ww, 1));
+                const float sy = static_cast<float>(device->frame_height()) / static_cast<float>(std::max(wh, 1));
+                inventory->point(input.mouse_x() * sx, input.mouse_y() * sy);
+                if (inventory_open && input.pressed(platform::MouseButton::Left)) {
+                    if (inventory->click(*session->world().player()->character(), input.mouse_x() * sx,
+                                         input.mouse_y() * sy)) {
+                        inventory_open = false;
+                    }
+                }
             }
             // The character screen: C opens and closes it, L opens its quest
             // log; the mouse picks its tabs.
             if (sheet && session && !session->dialogue()) {
+                if (input.pressed(platform::Key::C) || input.pressed(platform::Key::L)) {
+                    inventory_open = false;
+                }
                 if (input.pressed(platform::Key::C)) {
                     sheet_open = !sheet_open || sheet->tab != ui::CharacterSheet::Tab::Sheet;
                     sheet->tab = ui::CharacterSheet::Tab::Sheet;
@@ -1323,7 +1353,7 @@ int run(const Options& options) {
                 }
             }
             // Hold the cursor while looking, so turning does not stop at the screen's edge.
-            if (!sheet_open && input.down(platform::MouseButton::Right) != looking) {
+            if (!sheet_open && !inventory_open && input.down(platform::MouseButton::Right) != looking) {
                 looking = !looking;
                 window.set_relative_mouse(looking);
             }
@@ -1438,8 +1468,8 @@ int run(const Options& options) {
                 if (input.pressed(platform::MouseButton::Left) && !options.dialogue_npc_lines) {
                     dialogue_box->show_npc_line = !dialogue_box->show_npc_line;
                 }
-            } else if (sheet_open) {
-                // The character screen is up: the player stands still.
+            } else if (sheet_open || inventory_open) {
+                // A screen is up: the player stands still.
             } else if (shot_camera) {
                 // Flying back to the player's eyes.
             } else if (scene->walking()) {
@@ -1575,6 +1605,8 @@ int run(const Options& options) {
                                     : m.starts_with("ch_") ? "chinatown"
                                                            : "santamonica";
                     sheet->draw(*pc);
+                } else if (inventory_open && pc) {
+                    inventory->draw(*pc);
                 } else if (hud_opacity > 0.0f) {
                     ui_renderer->set_opacity(hud_opacity);
                     hud->draw(&world, conversation ? sim::kNoEntity : target, time);

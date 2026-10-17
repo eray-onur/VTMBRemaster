@@ -228,3 +228,26 @@ TEST_CASE("Character screen data: quest regions and the clans' short texts") {
     CHECK(gangrel->short_description == "+5 to Strength, Wits, and Stamina during Frenzy.");
     CHECK(gangrel->short_penalty == "-1 on all Frenzy checks.");
 }
+
+TEST_CASE("Item definitions: what the inventory shows of an item") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    CHECK(rules.item_defs.size() == rules.item_names.size());
+    const auto& fists = rules.item_defs.at("item_w_fists");
+    CHECK(fists.print_name == "Unarmed");
+    CHECK(fists.description == "No weapon readied.");
+    CHECK(fists.type == "weapon_melee hidden");
+    CHECK_FALSE(fists.droppable);
+    CHECK(fists.sprite == "hud/Inventory_Images/Weapons_Melee/Fists_sel");
+    CHECK(fists.sprite_unselected == "hud/Inventory_Images/Weapons_Melee/Fists");
+    CHECK(fists.sprite_width == 100.0f);
+    CHECK(fists.sprite_height == 64.0f);
+    const auto& cloth = rules.item_defs.at("item_a_lt_cloth");
+    CHECK(cloth.print_name == "Light Clothing");
+    CHECK(cloth.type == "armor");
+    CHECK(cloth.sprite == "hud/Inventory_Images/Armors/BrujahF/Brujah_F_A0");
+}

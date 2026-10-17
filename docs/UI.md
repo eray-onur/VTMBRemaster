@@ -88,3 +88,16 @@ The original's "character editor": `C` opens it on its Sheet tab, `L` on its Que
 
 Overlaid on the footage the bubbles, leader lines, frames and titles land within a pixel or two; the Quest Log shows the Romero quest of a save word for word. The name is the original's `name` setting ("unnamed" in `default.cfg`; "Bailey" in the footage is a player's own). Not yet: spending experience, AutoLevel, the player's model in the background, scrolling the quest boxes.
 
+## Inventory
+
+`I` opens and closes it (`slot6`, "General Inventory"), Escape or Exit closes it. Code: `openbl/ui/inventory.hpp`. Measured on footage of the original at 1280×720; the game stays in view behind it.
+
+| Part | At 1280×720 |
+|---|---|
+| Category | its icon (`hud/catagory_icons/<meleeweapons, rangedweapons, thrownweapons, armors, generalinven>`) at (96, 0), 96×90, between barter's cycle buttons (`hud/barter_loot/bart_catcycle_l_up`, `_r_up`; `_dwn`, lit red, under the mouse) at (40, 15) and (193, 15). Only categories with items; an item's category is the first word of its `item_type` (`weapon_melee`, `weapon_firearm`, `weapon_thrown`, `armor`, `generic` and `bloodpack`; one that is only `hidden`, as `item_w_unarmed`, has none) |
+| Tiles | the category's items from (92, 88) down, 105 wide: each its `SpriteData` art (`weapon` when selected, `weapon_s` not; the used 100×64 of a 128×64 texture, all 128 high for armor), the selected one on red in `hud/selectionframe`. Armor art is per clan and sex: the files name Brujah's female pictures (`Armors/BrujahF/Brujah_F_A0`), the game shows the player's (`Armors/GangrelM/Gangrel_M_A0`) |
+| Panel | `hud/infowindow` (its art 27..480 × 0..981 of 512×1024) on 447..829 × 48..627; the item's `printname` in `Vamp_MainFont` 26 at (468, 303), its `description` in `Vamp_Plain` 20 from (468, 360), 21 apart |
+| Buttons | Equip / Can't Equip, Drop / Can't drop (`is_droppable`), Exit, 123×50 at x 445, 579, 713, y 642, in `buttonmid`'s frame; a disabled one grey |
+
+Not yet: the item's `infomodel` turned in the panel's picture (its tile art stands in), a weapon's figures (Brawl Combat Requirement, Damage Potential, Lethality, Feat Adjustment, Base Damage, in yellow above its description), equipping, dropping, the wallet's picture by the money carried.
+

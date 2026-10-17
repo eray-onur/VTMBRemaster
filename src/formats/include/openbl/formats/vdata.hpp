@@ -147,6 +147,21 @@ struct HistoryDef {
 // HistoryData blocks only; UNUSED_HistoryData is skipped.
 std::vector<HistoryDef> parse_histories(const KvDocument& doc);
 
+// --- vdata/items/<class>.txt ---------------------------------------------------
+
+// An item's own file ("WeaponData"): what the inventory shows of it.
+struct ItemDef {
+    std::string print_name, description;
+    std::string type; // item_type: "weapon_melee", "weapon_firearm", "weapon_thrown", "armor", "generic", "hidden", ...
+    bool droppable = true;
+    std::string info_model; // The model the inventory turns in its window.
+    // SpriteData: the inventory tile when selected ("weapon") and not
+    // ("weapon_s"), with their size in a 640x480 layout.
+    std::string sprite, sprite_unselected;
+    float sprite_width = 100, sprite_height = 64;
+};
+ItemDef parse_item_def(const KvDocument& doc);
+
 // --- items.txt ---------------------------------------------------------------
 
 struct ItemTypeDef {

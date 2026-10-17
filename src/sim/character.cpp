@@ -133,6 +133,7 @@ Rules Rules::load(const vfs::GameFileSystem& files) {
     for (const std::string& path : files.list_files()) {
         if (path.starts_with("vdata/items/") && path.ends_with(".txt")) {
             r.item_names.insert(path.substr(12, path.size() - 16));
+            r.item_defs.emplace(path.substr(12, path.size() - 16), formats::parse_item_def(doc(path)));
         }
         if (!path.starts_with("vdata/system/") || !path.ends_with(".txt")) {
             continue;
