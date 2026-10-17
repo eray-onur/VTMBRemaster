@@ -5,6 +5,10 @@
 // cycled with its arrows; its items as tiles under it, one selected; the
 // selected item's picture, name and description in the middle, with Equip,
 // Drop and Exit under it. Measured on footage of the original at 1280x720.
+//
+// Bartering (npc.StartBarter) is the same screen with the vendor's goods in
+// a column on the right, the money carried at the top, the selected item's
+// price, and Buy or Sell.
 
 #include "openbl/render/ui_renderer.hpp"
 #include "openbl/sim/character.hpp"
@@ -27,9 +31,14 @@ public:
     };
     static std::vector<Category> categories(const sim::Character& character);
 
+    // Bartering with a vendor (game/barter.hpp: its stock and prices), or not.
+    void open_shop(const formats::Vendor& vendor, int stage, int vendor_state);
+    void close_shop() { shop_.reset(); }
+    bool shopping() const { return shop_.has_value(); }
+
     // A click at (x, y): an arrow changes the category, a tile selects its
-    // item. True if it was on Exit (the inventory closes).
-    bool click(const sim::Character& character, float x, float y);
+    // item, Buy and Sell trade. True if it was on Exit (the screen closes).
+    bool click(sim::Character& character, float x, float y);
 
     // The mouse is at (x, y): the arrow under it lights.
     void point(float x, float y) { mouse_ = {x, y}; }
@@ -43,13 +52,26 @@ private:
     // An item's tile art for this character: armor pictures are per clan
     // and sex (the files name Brujah's female ones).
     std::string sprite(const sim::Character& character, const formats::ItemDef& item, bool selected) const;
+    // A column of tiles from x down; returns their screen spans.
+    std::vector<std::pair<float, float>> column(const sim::Character& character, const std::vector<std::string>& items,
+                                                float x, std::optional<std::size_t> selected);
+    // The selected item, and whether it is the vendor's.
+    std::optional<std::pair<std::string, bool>> selection(const sim::Character& character) const;
+
+    struct Shop {
+        std::string image; // The vendor's VendorImage.
+        std::vector<std::string> items;
+    };
 
     render::UiRenderer& ui_;
     std::pair<float, float> mouse_{-1.0f, -1.0f};
     std::size_t category_ = 0;
     std::size_t selected_ = 0;
+    std::optional<Shop> shop_;
+    bool vendor_side_ = false; // The selection is in the vendor's column.
+    std::size_t vendor_selected_ = 0;
     // The tiles as last drawn (screen), for clicks.
-    std::vector<std::pair<float, float>> tiles_; // Top, bottom.
+    std::vector<std::pair<float, float>> tiles_, vendor_tiles_; // Top, bottom.
 };
 
 } // namespace openbl::ui

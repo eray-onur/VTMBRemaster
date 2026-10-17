@@ -1,6 +1,7 @@
 #include "openbl/ui/inventory.hpp"
 
 #include "openbl/formats/keyvalues.hpp"
+#include "openbl/game/barter.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -15,6 +16,7 @@ using render::UiRect;
 
 const UiColor kTitle = UiColor::rgba8(238, 228, 196);
 const UiColor kText = UiColor::rgba8(236, 236, 236);
+const UiColor kMoney = UiColor::rgba8(250, 224, 40); // "Current Money: $99999".
 const UiColor kButtonOn = UiColor::rgba8(236, 236, 236);
 const UiColor kButtonOff = UiColor::rgba8(120, 120, 120);
 const UiColor kSelected = UiColor::rgba8(200, 0, 0, 230); // The selected tile's fill.
@@ -26,16 +28,20 @@ constexpr std::pair<const char*, const char*> kCategories[] = {
     {"armor", "armors"},              {"generic", "generalinven"},         {"bloodpack", "generalinven"},
 };
 
-// At 1280x720: the category icon and its arrows; the tiles' column; the
-// middle panel (infowindow's art, 27..480 x 0..981 of 512x1024, onto
-// 447..829 x 48..627); its picture, name and text; the three buttons.
+// At 1280x720: the category icon and its arrows; the tiles' column (the
+// vendor's mirrored on the right, under the cash register and its own
+// picture); the middle panel (infowindow's art, 27..480 x 0..981 of
+// 512x1024, onto 447..829 x 48..627); its picture, name and text; the
+// three buttons; the money carried, at the top.
 constexpr UiRect kIcon{96, 0, 96, 90};
 constexpr UiRect kLeft{40, 15, 55, 55}, kRight{193, 15, 55, 55};
-constexpr float kTileX = 92, kTileW = 105, kTileTop = 88, kTileGap = 4;
+constexpr float kTileX = 92, kVendorTileX = 1093, kTileW = 105, kTileTop = 88, kTileGap = 4;
+constexpr UiRect kVendorIcon{1093, 0, 96, 90}, kVendorImage{1186, 50, 58, 58};
 constexpr UiRect kPanel{424.3f, 48, 430.8f, 603.8f};
 constexpr UiRect kPicture{460, 95, 355, 165};
 constexpr float kTextX = 468, kTitleBaseline = 303, kTextBaseline = 360, kLineStep = 21, kTextWidth = 335;
 constexpr UiRect kButtons[] = {{445, 642, 123, 50}, {579, 642, 123, 50}, {713, 642, 123, 50}};
+constexpr float kMoneyX = 642, kMoneyBaseline = 25;
 
 std::string first_word(std::string_view s) {
     const auto space = s.find(' ');
@@ -71,6 +77,12 @@ std::vector<Inventory::Category> Inventory::categories(const sim::Character& cha
     return out;
 }
 
+void Inventory::open_shop(const formats::Vendor& vendor, int stage, int vendor_state) {
+    shop_ = Shop{vendor.image, game::stock(vendor, stage, vendor_state)};
+    vendor_side_ = !shop_->items.empty();
+    vendor_selected_ = 0;
+}
+
 std::string Inventory::sprite(const sim::Character& character, const formats::ItemDef& item, bool selected) const {
     std::string file = selected || item.sprite_unselected.empty() ? item.sprite : item.sprite_unselected;
     std::replace(file.begin(), file.end(), '\\', '/');
@@ -85,53 +97,82 @@ std::string Inventory::sprite(const sim::Character& character, const formats::It
     return lower;
 }
 
-bool Inventory::click(const sim::Character& character, float x, float y) {
+std::optional<std::pair<std::string, bool>> Inventory::selection(const sim::Character& character) const {
+    if (shop_ && vendor_side_ && vendor_selected_ < shop_->items.size()) {
+        return std::pair{shop_->items[vendor_selected_], true};
+    }
+    const auto cats = categories(character);
+    if (cats.empty()) {
+        return std::nullopt;
+    }
+    const Category& cat = cats[std::min(category_, cats.size() - 1)];
+    return std::pair{cat.items[std::min(selected_, cat.items.size() - 1)], false};
+}
+
+bool Inventory::click(sim::Character& character, float x, float y) {
     const auto cats = categories(character);
     const auto in = [&](const UiRect& r) { return x >= X(r.x) && x <= X(r.x + r.w) && y >= Y(r.y) && y <= Y(r.y + r.h); };
     if (!cats.empty() && in(kLeft)) {
         category_ = (category_ + cats.size() - 1) % cats.size();
         selected_ = 0;
+        vendor_side_ = false;
     } else if (!cats.empty() && in(kRight)) {
         category_ = (category_ + 1) % cats.size();
         selected_ = 0;
+        vendor_side_ = false;
     } else if (in(kButtons[2])) {
         return true;
+    } else if (in(kButtons[0]) && shop_) {
+        // Buy what the vendor's column has selected, or sell ours.
+        const auto picked = selection(character);
+        const auto def = picked ? character.rules().item_defs.find(picked->first) : character.rules().item_defs.end();
+        if (def != character.rules().item_defs.end()) {
+            if (picked->second) {
+                const int price = game::buy_price(character, def->second);
+                if (character.money >= price) {
+                    character.money -= price;
+                    ++character.items[picked->first];
+                }
+            } else if (def->second.droppable) {
+                character.money += game::sell_price(character, def->second);
+                if (--character.items[picked->first] <= 0) {
+                    character.items.erase(picked->first);
+                }
+            }
+        }
     } else if (x >= X(kTileX) && x <= X(kTileX + kTileW)) {
         for (std::size_t i = 0; i < tiles_.size(); ++i) {
             if (y >= tiles_[i].first && y <= tiles_[i].second) {
                 selected_ = i;
+                vendor_side_ = false;
+            }
+        }
+    } else if (shop_ && x >= X(kVendorTileX) && x <= X(kVendorTileX + kTileW)) {
+        for (std::size_t i = 0; i < vendor_tiles_.size(); ++i) {
+            if (y >= vendor_tiles_[i].first && y <= vendor_tiles_[i].second) {
+                vendor_selected_ = i;
+                vendor_side_ = true;
             }
         }
     }
     return false;
 }
 
-void Inventory::draw(const sim::Character& character) {
-    const auto cats = categories(character);
-    tiles_.clear();
-    if (cats.empty()) {
-        return;
-    }
-    category_ = std::min(category_, cats.size() - 1);
-    const Category& cat = cats[category_];
-    selected_ = std::min(selected_, cat.items.size() - 1);
+std::vector<std::pair<float, float>> Inventory::column(const sim::Character& character,
+                                                       const std::vector<std::string>& items, float x,
+                                                       std::optional<std::size_t> selected) {
     const auto rect = [&](const UiRect& r) { return UiRect{X(r.x), Y(r.y), X(r.w), Y(r.h)}; };
-
-    // The category and its arrows (barter's cycle buttons; lit red under the mouse).
-    const auto over = [&](const UiRect& r) {
-        return mouse_.first >= X(r.x) && mouse_.first <= X(r.x + r.w) && mouse_.second >= Y(r.y) &&
-               mouse_.second <= Y(r.y + r.h);
-    };
-    ui_.image(over(kLeft) ? "hud/barter_loot/bart_catcycle_l_dwn" : "hud/barter_loot/bart_catcycle_l_up", rect(kLeft));
-    ui_.image(over(kRight) ? "hud/barter_loot/bart_catcycle_r_dwn" : "hud/barter_loot/bart_catcycle_r_up", rect(kRight));
-    ui_.image("hud/catagory_icons/" + cat.icon, rect(kIcon));
-
-    // Its items, top down: the selected one on red in the selection frame.
+    std::vector<std::pair<float, float>> spans;
     float y = kTileTop;
-    for (std::size_t i = 0; i < cat.items.size(); ++i) {
-        const formats::ItemDef& def = character.rules().item_defs.at(cat.items[i]);
-        const bool selected = i == selected_;
-        const std::string art = sprite(character, def, selected);
+    for (std::size_t i = 0; i < items.size(); ++i) {
+        const auto found = character.rules().item_defs.find(items[i]);
+        if (found == character.rules().item_defs.end()) {
+            spans.emplace_back(Y(y), Y(y));
+            continue;
+        }
+        const formats::ItemDef& def = found->second;
+        const bool on = selected && *selected == i;
+        const std::string art = sprite(character, def, on);
         const auto size = ui_.image_size(art);
         const float tw = size ? size->first : 128, th = size ? size->second : 64;
         // The art's used part: 100 wide; the sprite's height, or all of it
@@ -139,22 +180,80 @@ void Inventory::draw(const sim::Character& character) {
         const float uw = std::min(def.sprite_width, tw);
         const float uh = th > 64 ? th : std::min(def.sprite_height, th);
         const float h = kTileW * uh / uw;
-        const UiRect tile{kTileX, y, kTileW, h};
-        if (selected) {
+        const UiRect tile{x, y, kTileW, h};
+        if (on) {
             ui_.fill(rect(tile), kSelected);
         }
         ui_.image(art, rect(tile), {}, {0, 0, uw / tw, uh / th});
-        if (selected) {
+        if (on) {
             ui_.image("hud/selectionframe", rect({tile.x - 6, tile.y - 6, tile.w + 12, tile.h + 12}), {},
                       {0, 55.0f / 256, 191.0f / 256, 127.0f / 256});
         }
-        tiles_.emplace_back(Y(y), Y(y + h));
-        y += h + kTileGap + (selected ? 6 : 0);
+        spans.emplace_back(Y(y), Y(y + h));
+        y += h + kTileGap + (on ? 6 : 0);
+    }
+    return spans;
+}
+
+void Inventory::draw(const sim::Character& character) {
+    const auto cats = categories(character);
+    const auto rect = [&](const UiRect& r) { return UiRect{X(r.x), Y(r.y), X(r.w), Y(r.h)}; };
+    tiles_.clear();
+    vendor_tiles_.clear();
+    if (cats.empty() && !shop_) {
+        return;
+    }
+    if (shop_ && shop_->items.empty()) {
+        vendor_side_ = false;
+    }
+    if (cats.empty()) {
+        vendor_side_ = true;
+    }
+
+    // Ours: the category, its arrows (lit red under the mouse) and its items.
+    if (!cats.empty()) {
+        category_ = std::min(category_, cats.size() - 1);
+        const Category& cat = cats[category_];
+        selected_ = std::min(selected_, cat.items.size() - 1);
+        const auto over = [&](const UiRect& r) {
+            return mouse_.first >= X(r.x) && mouse_.first <= X(r.x + r.w) && mouse_.second >= Y(r.y) &&
+                   mouse_.second <= Y(r.y + r.h);
+        };
+        ui_.image(over(kLeft) ? "hud/barter_loot/bart_catcycle_l_dwn" : "hud/barter_loot/bart_catcycle_l_up", rect(kLeft));
+        ui_.image(over(kRight) ? "hud/barter_loot/bart_catcycle_r_dwn" : "hud/barter_loot/bart_catcycle_r_up", rect(kRight));
+        ui_.image("hud/catagory_icons/" + cat.icon, rect(kIcon));
+        tiles_ = column(character, cat.items, kTileX, vendor_side_ ? std::nullopt : std::optional(selected_));
+    }
+
+    // The vendor's: the cash register, its picture, its goods; the money.
+    if (shop_) {
+        ui_.image("hud/catagory_icons/cashregister", rect(kVendorIcon));
+        if (!shop_->image.empty() && !formats::iequals(shop_->image, "hud/catagory_icons/cashregister") &&
+            ui_.image_size(shop_->image)) {
+            ui_.image(shop_->image, rect(kVendorImage));
+        }
+        vendor_selected_ = std::min(vendor_selected_, shop_->items.empty() ? 0 : shop_->items.size() - 1);
+        vendor_tiles_ = column(character, shop_->items, kVendorTileX,
+                               vendor_side_ ? std::optional(vendor_selected_) : std::nullopt);
+        // (Vamp_MainFont has no digits.)
+        if (const render::UiFont* f = ui_.face("Vamp_Ammo", static_cast<int>(std::lround(24 * ui_.height() / 720.0f)), 900)) {
+            // "Current Money:" (strings.txt UI_Wallet_Strings).
+            const auto table = character.rules().name_tables.find("UI_Wallet_Strings");
+            const std::string label =
+                table != character.rules().name_tables.end() && !table->second.empty() ? table->second[0] : "Current Money:";
+            const std::string text = label + " $" + std::to_string(character.money);
+            ui_.text(*f, std::round(X(kMoneyX) - ui_.text_width(*f, text) * 0.5f), Y(kMoneyBaseline), text, kMoney);
+        }
     }
 
     // The selected item.
-    const std::string& item = cat.items[selected_];
-    const formats::ItemDef& def = character.rules().item_defs.at(item);
+    const auto picked = selection(character);
+    const auto found = picked ? character.rules().item_defs.find(picked->first) : character.rules().item_defs.end();
+    if (found == character.rules().item_defs.end()) {
+        return;
+    }
+    const formats::ItemDef& def = found->second;
+    const bool vendors = picked->second;
     ui_.image("hud/infowindow", rect(kPanel));
     {
         // Its picture: the original turns its info model here; until that
@@ -173,17 +272,31 @@ void Inventory::draw(const sim::Character& character) {
     }
     if (const render::UiFont* f = font("Vamp_Plain", 20)) {
         float ty = kTextBaseline;
+        if (shop_) {
+            // What it costs us, or what the vendor pays.
+            const int price = vendors ? game::buy_price(character, def) : game::sell_price(character, def);
+            ui_.text(*f, X(kTextX), Y(ty), "Value: $" + std::to_string(price), kText);
+            ty += kLineStep;
+        }
         for (const std::string& line : ui_.wrap(*f, def.description, X(kTextWidth))) {
             ui_.text(*f, X(kTextX), Y(ty), line, kText);
             ty += kLineStep;
         }
     }
 
-    // Equip (weapons; the armor worn cannot be), Drop (if it can be), Exit.
+    // Equip (weapons; the armor worn cannot be) or, bartering, Buy or Sell;
+    // Drop (if it can be); Exit.
     const std::string type = first_word(def.type);
-    const bool equips = type.starts_with("weapon_");
-    const std::pair<std::string, bool> labels[] = {
-        {equips ? "Equip" : "Can't Equip", equips}, {def.droppable ? "Drop" : "Can't drop", def.droppable}, {"Exit", true}};
+    std::pair<std::string, bool> first;
+    if (shop_ && vendors) {
+        first = {"Buy", character.money >= game::buy_price(character, def)};
+    } else if (shop_) {
+        first = {def.droppable ? "Sell" : "Can't Sell", def.droppable};
+    } else {
+        first = {type.starts_with("weapon_") ? "Equip" : "Can't Equip", type.starts_with("weapon_")};
+    }
+    const bool drops = !vendors && def.droppable;
+    const std::pair<std::string, bool> labels[] = {first, {drops ? "Drop" : "Can't drop", drops}, {"Exit", true}};
     const render::UiFont* small = font("Vamp_Small", 14);
     for (std::size_t b = 0; b < 3; ++b) {
         // The button art (charactermaintenance's: 61..192 x 33..98 of 256x128).

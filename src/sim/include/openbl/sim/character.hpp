@@ -44,6 +44,14 @@ struct Rules {
     std::set<std::string, ILess> item_names;
     // Each item's own file, by classname.
     std::map<std::string, formats::ItemDef, ILess> item_defs;
+    // vendors.txt: who sells what.
+    std::vector<formats::Vendor> vendors;
+    // rules_tables.txt: number tables by name (Barter_Buy_Adjustment, ...).
+    std::vector<formats::RuleTable> tables;
+    // A table's value at `index` (clamped to its ends); `fallback` if there
+    // is no such table.
+    float table(std::string_view name, int index, float fallback = 0.0f) const;
+    const formats::Vendor* vendor(std::string_view name) const;
     // The name tables stats map their values through ("Gender", "AttributeOrder", ...).
     std::map<std::string, std::vector<std::string>, ILess> name_tables;
 

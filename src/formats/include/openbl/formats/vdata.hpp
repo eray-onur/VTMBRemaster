@@ -154,6 +154,7 @@ struct ItemDef {
     std::string print_name, description;
     std::string type; // item_type: "weapon_melee", "weapon_firearm", "weapon_thrown", "armor", "generic", "hidden", ...
     bool droppable = true;
+    int worth = 0;          // item_worth: barter prices start from it.
     std::string info_model; // The model the inventory turns in its window.
     // SpriteData: the inventory tile when selected ("weapon") and not
     // ("weapon_s"), with their size in a 640x480 layout.

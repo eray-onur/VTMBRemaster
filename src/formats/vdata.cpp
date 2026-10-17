@@ -148,6 +148,7 @@ ItemDef parse_item_def(const KvDocument& doc) {
         d.type = text(root, "item_type");
         d.droppable = !root.find("is_droppable") || number(root, "is_droppable") != 0;
         d.info_model = text(root, "infomodel");
+        d.worth = number(root, "item_worth");
         if (const KvNode* sprites = root.find("SpriteData")) {
             for (const char* key : {"weapon", "weapon_s"}) {
                 const KvNode* s = sprites->find(key);

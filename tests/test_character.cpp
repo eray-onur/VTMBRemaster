@@ -3,6 +3,7 @@
 #include "openbl/sim/character.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/world.hpp"
+#include "openbl/game/barter.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
 #include "test_support.hpp"
 
@@ -250,4 +251,25 @@ TEST_CASE("Item definitions: what the inventory shows of an item") {
     CHECK(cloth.print_name == "Light Clothing");
     CHECK(cloth.type == "armor");
     CHECK(cloth.sprite == "hud/Inventory_Images/Armors/BrujahF/Brujah_F_A0");
+}
+
+TEST_CASE("Barter: what a vendor sells, and at what price") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    // Footage of the original: the Red Spot's Slater at the story's start
+    // sells these four, the Anaconda at $450 to a character with Haggle 1.
+    const formats::Vendor* slater = rules.vendor("Slater");
+    REQUIRE(slater);
+    CHECK(game::stock(*slater, 0, 0) ==
+          std::vector<std::string>{"item_w_colt_anaconda", "item_w_mac_10", "item_w_sledgehammer", "item_a_lt_leather"});
+    const auto gangrel = sim::Character::from_template(rules, "Player_Gangrel", 1);
+    CHECK(gangrel.trait("Haggle") == 1);
+    CHECK(game::buy_price(gangrel, rules.item_defs.at("item_w_colt_anaconda")) == 450);
+    CHECK(game::sell_price(gangrel, rules.item_defs.at("item_w_colt_anaconda")) == 125);
+    // Later in the story, more.
+    CHECK(game::stock(*slater, 65, 0).size() == 7);
 }

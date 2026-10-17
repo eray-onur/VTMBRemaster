@@ -122,6 +122,7 @@ struct Options {
     std::optional<std::string> sheet; // --sheet [sheet|info|quests]: open the character screen at that tab.
     std::optional<glm::vec2> point;   // --point X,Y: the character screen's pointer there (screenshots).
     bool inventory = false;           // --inventory: open the inventory.
+    std::optional<std::string> barter; // --barter VENDOR: barter with a vendor (vendors.txt) at story stage 0.
     std::optional<std::string> talk;   // --talk NAME: start talking with that NPC once the map runs.
     std::vector<int> picks;            // --pick N[,N...]: then choose those replies (1-based).
 };
@@ -249,6 +250,8 @@ Options parse_args(int argc, char** argv) {
             o.dialogue_npc_lines = true;
         } else if (a == "--inventory") {
             o.inventory = true;
+        } else if (a == "--barter") {
+            o.barter = next();
         } else if (a == "--sheet") {
             o.sheet = next();
         } else if (a == "--point") {
@@ -1221,6 +1224,14 @@ int run(const Options& options) {
                 scene = std::move(map);
             }
             window.set_title("OpenBL Viewer - " + session->map() + " - " + info.adapter);
+            if (options.barter) {
+                if (const formats::Vendor* v = session->rules().vendor(*options.barter)) {
+                    inventory->open_shop(*v, 0, 0);
+                    inventory_open = true;
+                } else {
+                    throw std::runtime_error("no vendor " + *options.barter);
+                }
+            }
         } else {
             scene = std::make_unique<CubeScene>(*device, gfs.get());
             camera.position = {-260.0f, -140.0f, 180.0f};
@@ -1307,9 +1318,26 @@ int run(const Options& options) {
             }
             // The inventory: I opens and closes it; the mouse works its
             // arrows, tiles and Exit.
-            if (inventory && session && !session->dialogue() && session->world().player() &&
+            // Barter a dialogue line opened (npc.StartBarter): the vendor named
+            // as the NPC, over the conversation.
+            if (inventory && session) {
+                if (const auto barter = session->world().take_barter_request()) {
+                    const sim::Entity* npc = session->world().entity(barter->npc);
+                    if (const formats::Vendor* v = npc ? session->rules().vendor(npc->targetname()) : nullptr) {
+                        inventory->open_shop(*v, barter->stage, barter->vendor_state);
+                        inventory_open = true;
+                        sheet_open = false;
+                    } else {
+                        std::cout << "barter: no vendor named " << (npc ? npc->targetname() : "?") << "\n";
+                    }
+                }
+                if (!inventory_open) {
+                    inventory->close_shop();
+                }
+            }
+            if (inventory && session && (!session->dialogue() || inventory->shopping()) && session->world().player() &&
                 session->world().player()->character()) {
-                if (input.pressed(platform::Key::I)) {
+                if (input.pressed(platform::Key::I) && !inventory->shopping()) {
                     inventory_open = !inventory_open;
                     sheet_open = false;
                 }
@@ -1451,6 +1479,8 @@ int run(const Options& options) {
                 if (input.pressed(platform::MouseButton::Left) && !options.dialogue_npc_lines) {
                     dialogue_box->show_npc_line = !dialogue_box->show_npc_line;
                 }
+            } else if (talk && inventory_open) {
+                // Bartering over the conversation: it waits.
             } else if (talk) {
                 const platform::Key numbers[] = {platform::Key::Num1, platform::Key::Num2, platform::Key::Num3,
                                                  platform::Key::Num4, platform::Key::Num5, platform::Key::Num6,

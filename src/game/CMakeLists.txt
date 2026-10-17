@@ -1,4 +1,5 @@
 add_library(openbl_game
+    barter.cpp
     camera.cpp
     dialogue.cpp
     face.cpp

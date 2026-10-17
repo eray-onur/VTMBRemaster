@@ -130,6 +130,8 @@ Rules Rules::load(const vfs::GameFileSystem& files) {
     r.items = formats::parse_item_tables(doc("vdata/system/items.txt"));
     r.feats = formats::parse_feats(doc("vdata/system/feats.txt"));
     r.experience = formats::parse_experience_table(text("vdata/system/experience_table.txt"));
+    r.vendors = formats::parse_vendors(doc("vdata/system/vendors.txt"));
+    r.tables = formats::parse_rule_tables(doc("vdata/system/rules_tables.txt"));
     for (const std::string& path : files.list_files()) {
         if (path.starts_with("vdata/items/") && path.ends_with(".txt")) {
             r.item_names.insert(path.substr(12, path.size() - 16));
@@ -178,6 +180,24 @@ const formats::StatDef* Rules::stat(std::string_view internal_name) const {
             if (iequals(s.internal_name, internal_name)) {
                 return &s;
             }
+        }
+    }
+    return nullptr;
+}
+
+float Rules::table(std::string_view name, int index, float fallback) const {
+    for (const auto& t : tables) {
+        if (iequals(t.internal_name, name) && !t.values.empty()) {
+            return t.values[static_cast<std::size_t>(std::clamp(index, 0, static_cast<int>(t.values.size()) - 1))];
+        }
+    }
+    return fallback;
+}
+
+const formats::Vendor* Rules::vendor(std::string_view name) const {
+    for (const auto& v : vendors) {
+        if (iequals(v.internal_name, name) || iequals(v.name, name)) {
+            return &v;
         }
     }
     return nullptr;

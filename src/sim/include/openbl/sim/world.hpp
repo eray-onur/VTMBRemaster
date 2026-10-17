@@ -95,6 +95,14 @@ public:
     // line): the last one until the game takes it.
     void request_camera(std::string shot) { camera_request_ = std::move(shot); }
     std::optional<std::string> take_camera_request() { return std::exchange(camera_request_, std::nullopt); }
+    // Barter a script opened (npc.StartBarter(G.Story_State, 0) on a
+    // dialogue line): with whom, at which story stage and vendor state.
+    struct BarterRequest {
+        EntityId npc = kNoEntity;
+        int stage = 0, vendor_state = 0;
+    };
+    void request_barter(BarterRequest b) { barter_request_ = b; }
+    std::optional<BarterRequest> take_barter_request() { return std::exchange(barter_request_, std::nullopt); }
     // An info_landmark's origin, by name.
     std::optional<formats::Vec3> landmark(std::string_view name) const;
     // Runs the clock `seconds` forward: queued inputs and thinks due by then,
@@ -219,6 +227,7 @@ private:
     std::optional<Character> player_character_;
     std::optional<LevelChange> level_change_;
     std::optional<std::string> camera_request_;
+    std::optional<BarterRequest> barter_request_;
     bool new_game_ = true;
     // Touch triggers with their brush models, and whether the player is in each.
     struct TouchVolume {

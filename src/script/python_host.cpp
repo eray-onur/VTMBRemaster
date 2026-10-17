@@ -319,6 +319,22 @@ PyObject* entity_SetDisposition(PyObject* self, PyObject* args) {
     return none();
 }
 
+// npc.StartBarter(G.Story_State, 0): the vendor's barter screen, with what
+// it sells by that story stage (and vendor state). A third argument (a
+// special offer: G.Larry_Special) is accepted and not used yet.
+PyObject* entity_StartBarter(PyObject* self, PyObject* args) {
+    int stage = 0, vendor_state = 0, special = 0;
+    if (!PyArg_ParseTuple(args, cs("|iii:StartBarter"), &stage, &vendor_state, &special)) {
+        return nullptr;
+    }
+    sim::Entity* e = live(self);
+    if (!e) {
+        return nullptr;
+    }
+    g_host->world->request_barter({e->id(), stage, vendor_state});
+    return none();
+}
+
 PyMethodDef entity_methods[] = {
     {cs("GetName"), entity_GetName, METH_VARARGS, cs("GetName() -> the targetname")},
     {cs("SetName"), entity_SetName, METH_VARARGS, cs("SetName(name): renames the entity")},
@@ -329,6 +345,8 @@ PyMethodDef entity_methods[] = {
      cs("GetAngleVectors() -> the unit vector it faces along")},
     {cs("GetModelName"), entity_GetModelName, METH_VARARGS, cs("GetModelName() -> its model's path")},
     {cs("IsAlive"), entity_IsAlive, METH_VARARGS, cs("IsAlive() -> 1 while the entity exists")},
+    {cs("StartBarter"), entity_StartBarter, METH_VARARGS,
+     cs("StartBarter(stage, vendor_state=0): the barter screen with this vendor")},
     {cs("SetDisposition"), entity_SetDisposition, METH_VARARGS,
      cs("SetDisposition(name, level=1): its mood (dispositiontable.txt)")},
     {nullptr, nullptr, 0, nullptr},
