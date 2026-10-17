@@ -4,6 +4,7 @@ add_library(openbl_game
     dialogue.cpp
     face.cpp
     options.cpp
+    wizard.cpp
     saves.cpp
     session.cpp)
 add_library(openbl::game ALIAS openbl_game)

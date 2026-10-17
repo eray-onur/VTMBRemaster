@@ -7,6 +7,7 @@
 #include "openbl/formats/save_state.hpp"
 #include "openbl/game/options.hpp"
 #include "openbl/game/saves.hpp"
+#include "openbl/game/wizard.hpp"
 #include "openbl/game/session.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/world.hpp"
@@ -444,4 +445,62 @@ TEST_CASE("Session: loading the original's saves") {
         }
     }
     MESSAGE(loaded << " saves loaded");
+}
+
+TEST_CASE("Creation wizard: questions to a clan, then its help") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const auto data = fs.read("vdata/system/charcreatewizard.txt");
+    REQUIRE(data);
+    const auto doc = formats::parse_keyvalues(std::string_view(reinterpret_cast<const char*>(data->data()), data->size()));
+    for (const std::uint32_t seed : {1u, 2u, 3u}) {
+        CAPTURE(seed);
+        game::Wizard w(doc, seed);
+        w.start();
+        REQUIRE(w.running());
+        CHECK(w.current()->name == "Help_Popup0");
+        // Always the first answer: questions, male, the fighting ones.
+        int steps = 0;
+        std::vector<std::string> path;
+        while (w.running() && steps < 40) {
+            const auto shown = w.shown_actions();
+            REQUIRE_FALSE(shown.empty());
+            path.push_back(w.current()->name);
+            // The one numbered 1 (an action shown in another's place when
+            // its prerequisites hold, as the third of the Combat questions).
+            std::size_t pick = shown.front();
+            for (const std::size_t a : shown) {
+                if (w.current()->actions[a].text.starts_with("1.")) {
+                    pick = a;
+                    break;
+                }
+            }
+            w.choose(pick);
+            ++steps;
+        }
+        CHECK_FALSE(w.running());
+        CHECK(w.gender() == 1);
+        CHECK(w.trait_count("Combat") >= 1);
+        CHECK(w.trait_count("Unarmed") >= 1);
+        // Footage of the original answering 1 throughout: the same questions,
+        // then Brujah or Gangrel, Brujah, and his help.
+        REQUIRE(path.size() >= 9);
+        CHECK(std::vector<std::string>(path.begin(), path.begin() + 9) ==
+              std::vector<std::string>{"Help_Popup0", "Trait_Male_vs_Female", "Trait_Combat_vs_Non-Combat",
+                                       "Trait_Social_vs_Stealth_vs_Intellect", "Trait_Unarmed_vs_Armed_vs_Ranged",
+                                       "Trait_Combat_vs_Non-Combat", "Trait_Unarmed_vs_Armed_vs_Ranged", "Clan_Chooser",
+                                       "Help_Popup0b"});
+        CHECK(w.picked_clans() == std::pair<std::string, std::string>{"Player_Brujah", "Player_Gangrel"});
+        CHECK(w.clan() == "Player_Brujah");
+    }
+    // The other way: straight to the sheet, nothing decided.
+    game::Wizard w(doc);
+    w.start();
+    w.choose(w.shown_actions().at(1));
+    CHECK_FALSE(w.running());
+    CHECK(w.clan().empty());
 }
