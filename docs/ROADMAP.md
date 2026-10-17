@@ -169,7 +169,9 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] Inventory (I): categories, tiles and the selected item's panel from the original's art, laid out as footage shows it ([UI.md](UI.md#inventory))
 - [x] Barter (`npc.StartBarter`): the vendor's stock by story stage and vendor state, prices with Haggle, buying and selling ([UI.md](UI.md#barter))
 - [ ] Inventory: the info model in the panel, weapons' figures, equipping and dropping
-- [ ] Character screen: spending experience, AutoLevel, the player's model, scrolling quests; the menus and character creation
+- [x] Main menu: the turning skybox, the glow under the mouse, the title and buttons as `CVMainMenu` lays them out; Escape opens it over a game ([UI.md](UI.md#main-menu))
+- [ ] Menus: load, save and options dialogs, confirmations
+- [ ] Character screen: spending experience, AutoLevel, the player's model, scrolling quests; character creation
 - [ ] HUD: choosing and using disciplines, the status line while one is on, `SetSafeArea`, the stealth meter, the infobar icons
 - [ ] Dialogue camera: turn limits, `DialogPOV` and `AutoPositionFromTarget`, attachments and named entities; NPCs turning over time
 - [x] Lip-sync, as the original's client does it: phonemes of the voice's `.lip` blended over the model's phoneme filter window, through the default and the character's own phoneme sets, onto its flex controllers in step with the voice; eyelids from the eyeballs' lid heights; blinking every 2.5 to 6 s with the client's 0.3 s curve ([ANIMATION.md](ANIMATION.md#lip-sync))

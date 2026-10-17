@@ -102,6 +102,26 @@ Overlaid on the footage the bubbles, leader lines, frames and titles land within
 Not yet: the item's `infomodel` turned in the panel's picture (its tile art stands in), a weapon's figures (Brawl Combat Requirement, Damage Potential, Lethality, Feat Adjustment, Base Damage, in yellow above its description), equipping, dropping, the wallet's picture by the money carried.
 
 
+## Main menu
+
+The viewer opens on it when given game data but no map or save, and Escape opens it over a game (not while talking); the game stops meanwhile, and Escape or Continue goes back. Code: `openbl/ui/main_menu.hpp` (title and buttons), the viewer's `MenuScene` (behind them). Read from `client.dll`'s `CVMainMenu` and measured on footage of the original at 1280×720.
+
+**Behind it.** `resource/MainMenuParticles.txt` gives the camera (`camera_fov` 50, horizontal at 4:3; `camera_near` 2; `camera_rotation` −4, degrees a second about the vertical), the skybox (`default_skybox` `MM_Skybox`: dark red smoke with "BLOODLINES" written round it) and the music (`music/Vampire_Theme.mp3`, otherwise `music/Vampire_Theme_Mono.wav`; played again when it ends). Its `Particle` entries (clouds, clan names, embers) are read but never added: the original's loop drops them, so they are not drawn here either. It adds two effects of its own, each placed on the plane 1.5 × `camera_near` in front of the camera:
+
+- `MM_menu_emitter`, a red glow (`MM_menu_fx1`, `d_thaumcast2` sprites, `red 9000`) whose particles start at random points over the label under the mouse, each scaled as it starts by the glow's level times K over the label's area in pixels. The level fades in and out (a quarter second here). `CVMainMenu`'s K is 500; with our particles that is about five times brighter than the footage, so K is 60, measured (mean red over the glow 87 against the footage's 83). Many dim, rotated copies of the sprite make the original's noisy cloud.
+- `MM_cursor_emitter`, small rings (`d_target_ring2`) at the mouse, which follow it.
+
+**Title and buttons.** In 1024×768 units scaled by the screen's height: `interface/mainmenu/vtm_title` 636×256 at y 35, centred. Under it (2 below) the buttons, each the widest label plus 20 wide and the font's height plus 4 tall, 2 apart; the labels are centred on the widest one, which puts them 10 left of the middle. Labels are `VMainMenu_BTN_*` from `resource/gameui_english.txt` without the `&`, in the scheme's `MainMenu` font (`Vamp_MainFont` 55 at 720, whose height is its ascent plus descent, 54), colour 168 0 0 at alpha 192, with a black outline one pixel wide (the footage's; the font's pages are white). A sound plays as the mouse comes over a button (`interface/mm_cursor_over.wav`) and on a click (`interface/mm_click_on.wav`).
+
+| Shown | Buttons |
+|---|---|
+| Before a game | New Game, Load Game, Options, Quit |
+| In a game | Continue, Reload, Load Game, Save Game, Options, Main Menu |
+| In a game that cannot be saved now | Continue, Reload, Load Game, Options, Main Menu |
+| Dead | Reload, Load Game, Main Menu |
+
+New Game starts `sp_tutorial_1` with the `--clan` character until character creation exists; Reload loads the save last loaded, or starts the map again; Main Menu ends the game. Not yet: the load, save and options dialogs, the confirmations (`#GameUI_ConfirmProgress`), `mm_cursor_loop.wav` and `mm_cursor_left.wav`, which list a game that cannot be saved or a dead player uses.
+
 ## Barter
 
 A vendor's dialogue opens it with `npc.StartBarter(G.Story_State, vendor_state[, special])`: the inventory screen with the vendor's goods. The vendor is the one in `vendors.txt` named as the NPC's targetname (`Slater`); `--barter VENDOR` opens one at stage 0. Code: the rules in `openbl/game/barter.hpp`, the screen in `openbl/ui/inventory.hpp`.

@@ -169,6 +169,42 @@ TEST_CASE("Particle precipitation, volumes and ramp scale") {
     }
 }
 
+TEST_CASE("Particle placement for the main menu: an area, a colour scale and moving") {
+    auto lib = library({
+        {"particles/glow.txt", R"(Particle { loop "1" spawn { particle "spot" rate "300" } })"},
+        {"particles/spot.txt", R"(Particle { frames "300" sprite "spot" red "9000" green "0" blue "0" color "255" parent_speed "1" })"},
+    });
+    SUBCASE("children start on the parallelogram, their colour scaled") {
+        ParticleSystem s(lib, "glow", {0, 0, 0});
+        particles::SystemPlacement placement;
+        // A corner and two edges: a 2 x 1 rectangle standing in the y-z plane at x 3.
+        placement.area = std::array<particles::Vec3, 3>{{{3, -1, 0}, {0, 2, 0}, {0, 0, 1}}};
+        placement.color_scale = 0.01f;
+        s.set_placement(placement, nullptr);
+        s.advance(0.2f);
+        const auto q = quads(s);
+        REQUIRE(q.size() > 20);
+        for (const auto& d : q) {
+            CHECK(d.position[0] == doctest::Approx(3));
+            CHECK(d.position[1] >= -1);
+            CHECK(d.position[1] <= 1);
+            CHECK(d.position[2] >= 0);
+            CHECK(d.position[2] <= 1);
+            // 9000 / 255 x 0.01, unclamped.
+            CHECK(d.color[0] == doctest::Approx(9000.0f / 255.0f * 0.01f));
+        }
+    }
+    SUBCASE("moving the system carries its children along") {
+        ParticleSystem s(lib, "glow", {0, 0, 0});
+        s.advance(0.2f);
+        s.move_to({0, 0, 100});
+        s.advance(0.1f);
+        for (const auto& d : quads(s)) {
+            CHECK(d.position[2] == doctest::Approx(100));
+        }
+    }
+}
+
 TEST_CASE("Particle integration: every effect in the real install runs") {
     auto game = test::game_dir();
     if (!game) {

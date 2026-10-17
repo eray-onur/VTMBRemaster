@@ -31,7 +31,9 @@ struct FntPage {
 };
 
 struct FntFile {
-    std::array<std::int32_t, 5> header{}; // Size-related values; header[1] is the point size.
+    // Size-related values: [1] the ascent and [2] the descent, which add up to
+    // the font's size (Vamp_MainFont 26: 20 + 6); [4] the line height.
+    std::array<std::int32_t, 5> header{};
     std::array<std::uint8_t, 256> char_map{}; // Character code -> glyph index.
     std::vector<FntGlyph> glyphs;
     std::vector<FntPage> pages; // Page textures are named <font file name>-page<N>.

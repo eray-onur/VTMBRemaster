@@ -147,6 +147,15 @@ void ParticleSystem::set_placement(const SystemPlacement& placement, const Parti
     world_ = world;
 }
 
+void ParticleSystem::move_to(const Vec3& origin) {
+    origin_ = origin;
+    for (Particle& p : particles_) {
+        if (!p.parent_id) {
+            p.anchor = origin;
+        }
+    }
+}
+
 float ParticleSystem::initial(const SpawnDefinition& spawn, SpawnKey key, float fallback) {
     const Curve& c = spawn.curves[static_cast<std::size_t>(key)];
     return c ? c->at(0.0f, 1.0f, std::uniform_real_distribution<float>(0.0f, 1.0f)(rng_)) : fallback;
@@ -165,6 +174,11 @@ ParticleSystem::Particle* ParticleSystem::spawn(const Definition& def, const Par
         if (placement_.volume) {
             const auto& [lo, hi] = *placement_.volume;
             start = Vec3{uniform(lo[0], hi[0]), uniform(lo[1], hi[1]), uniform(lo[2], hi[2])};
+        } else if (placement_.area) {
+            const auto& [corner, u, v] = *placement_.area;
+            const float a = uniform(0.0f, 1.0f), b = uniform(0.0f, 1.0f);
+            start = Vec3{corner[0] + u[0] * a + v[0] * b, corner[1] + u[1] * a + v[1] * b,
+                         corner[2] + u[2] * a + v[2] * b};
         } else if (placement_.precipitation_bounds > 0 && def.precipitation) {
             const float b = placement_.precipitation_bounds;
             start = Vec3{viewer_[0] + uniform(-b, b), viewer_[1] + uniform(-b, b), viewer_[2] + uniform(0.0f, b)};
@@ -224,6 +238,9 @@ ParticleSystem::Particle* ParticleSystem::spawn(const Definition& def, const Par
                        spawn_value(*parent, *spawn, SpawnKey::Green, 255) / 255 * parent->rgb_scale[1],
                        spawn_value(*parent, *spawn, SpawnKey::Blue, 255) / 255 * parent->rgb_scale[2]};
         p.color_scale = spawn_value(*parent, *spawn, SpawnKey::Color, 255) / 255 * parent->color_scale;
+        if (parent->parent_id == 0) {
+            p.color_scale *= placement_.color_scale;
+        }
         p.mask_scale = spawn_value(*parent, *spawn, SpawnKey::Mask, 255) / 255 * parent->mask_scale;
         p.size_scale = spawn_value(*parent, *spawn, SpawnKey::Size, 1) * parent->size_scale;
         p.width_scale = spawn_value(*parent, *spawn, SpawnKey::Width, 1) * parent->width_scale;

@@ -39,6 +39,10 @@
 #include "openbl/ui/inventory.hpp"
 #include "openbl/ui/dialogue_box.hpp"
 #include "openbl/ui/hud.hpp"
+#include "openbl/ui/main_menu.hpp"
+#include "openbl/formats/keyvalues.hpp"
+#include "openbl/formats/localization.hpp"
+#include "openbl/formats/wav.hpp"
 #include "openbl/script/python_host.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/world.hpp"
@@ -122,6 +126,7 @@ struct Options {
     std::optional<std::string> sheet; // --sheet [sheet|info|quests]: open the character screen at that tab.
     std::optional<glm::vec2> point;   // --point X,Y: the character screen's pointer there (screenshots).
     bool inventory = false;           // --inventory: open the inventory.
+    bool menu = false;                // --menu: open the main menu over the game.
     std::optional<std::string> barter; // --barter VENDOR: barter with a vendor (vendors.txt) at story stage 0.
     std::optional<std::string> talk;   // --talk NAME: start talking with that NPC once the map runs.
     std::vector<int> picks;            // --pick N[,N...]: then choose those replies (1-based).
@@ -250,6 +255,8 @@ Options parse_args(int argc, char** argv) {
             o.dialogue_npc_lines = true;
         } else if (a == "--inventory") {
             o.inventory = true;
+        } else if (a == "--menu") {
+            o.menu = true;
         } else if (a == "--barter") {
             o.barter = next();
         } else if (a == "--sheet") {
@@ -336,6 +343,12 @@ public:
     virtual std::optional<game::ShotPlacement> shot_point(const formats::ShotPoint&, sim::EntityId) const {
         return std::nullopt;
     }
+};
+
+// Nothing: no game is running (the main menu before one).
+class EmptyScene final : public Scene {
+public:
+    void draw(rhi::CommandList&, const glm::mat4&, const glm::mat4&, const viewer::Camera&, float) override {}
 };
 
 // --- Test cube -------------------------------------------------------------
@@ -1079,6 +1092,127 @@ private:
     std::vector<render::TranslucentItem> translucent_;
 };
 
+// --- Main menu -------------------------------------------------------------
+
+// The main menu's scene (client.dll's CVMainMenu): resource/
+// MainMenuParticles.txt's skybox turning about the camera, and two effects
+// 1.5 x camera_near in front of it: MM_menu_emitter's red glow over the label
+// under the mouse and MM_cursor_emitter's sparks at the mouse. The file's own
+// Particle entries (clouds, clan names, embers) are read by the original but
+// never added (its loop drops them), so they are not drawn here either.
+class MenuScene {
+public:
+    MenuScene(rhi::Device& device, const vfs::GameFileSystem& gfs) : assets_(gfs) {
+        if (const auto data = gfs.read("resource/MainMenuParticles.txt")) {
+            const auto doc = formats::parse_keyvalues(
+                std::string_view(reinterpret_cast<const char*>(data->data()), data->size()));
+            for (const auto& root : doc.roots) {
+                auto number = [&](const char* key, float fallback) {
+                    const formats::KvNode* n = root.find(key);
+                    return n ? static_cast<float>(std::atof(n->value.c_str())) : fallback;
+                };
+                fov_ = number("camera_fov", fov_);
+                near_ = number("camera_near", near_);
+                rotation_ = number("camera_rotation", rotation_);
+                if (const formats::KvNode* n = root.find("default_skybox")) {
+                    sky_name_ = n->value;
+                }
+                if (const formats::KvNode* n = root.find("music")) {
+                    music_ = n->value;
+                }
+            }
+        }
+        materials_ = std::make_unique<render::MaterialSystem>(device, assets_);
+        try {
+            sky_ = std::make_unique<render::SkyRenderer>(device, *materials_, sky_name_);
+        } catch (const std::exception& e) {
+            std::cout << "main menu sky: " << e.what() << "\n";
+        }
+        particles_ = std::make_unique<render::ParticleRenderer>(device, assets_);
+        cursor_ = particles_->add("MM_cursor_emitter", {});
+        glow_ = particles_->add("MM_menu_emitter", {});
+        // The game's fov is horizontal at 4:3; the camera takes the vertical angle.
+        camera_.fov = glm::degrees(2.0f * std::atan(std::tan(glm::radians(fov_) * 0.5f) * 0.75f));
+    }
+
+    const std::string& music() const { return music_; }
+
+    // The label under the mouse (none: the glow fades) and the mouse, in
+    // pixels of a `width` x `height` screen.
+    void point(std::optional<render::UiRect> label, float mouse_x, float mouse_y, float width, float height,
+               float dt) {
+        // Both effects fade in and out (CVMainMenu: a 0..255 level, 4 x it as
+        // the strength of each particle as it starts); a quarter second
+        // either way here.
+        glow_level_ = std::clamp(glow_level_ + (label ? dt : -dt) * 4.0f, 0.0f, 1.0f);
+        if (label) {
+            label_ = *label;
+        }
+        auto at = [&](float x, float y) {
+            // A screen point on the plane 1.5 x camera_near in front of the camera.
+            const float d = 1.5f * near_;
+            const float tv = std::tan(glm::radians(camera_.fov) * 0.5f), th = tv * width / height;
+            const glm::vec3 f = camera_.forward();
+            const glm::vec3 r = glm::normalize(glm::cross(f, glm::vec3(0, 0, 1)));
+            const glm::vec3 u = glm::cross(r, f);
+            return camera_.position + f * d + r * ((2 * x / width - 1) * th * d) - u * ((2 * y / height - 1) * tv * d);
+        };
+        auto vec = [](const glm::vec3& v) { return particles::Vec3{v.x, v.y, v.z}; };
+        if (glow_) {
+            particles::SystemPlacement p;
+            const glm::vec3 corner = at(label_.x, label_.y);
+            const glm::vec3 right = at(label_.x + label_.w, label_.y) - corner;
+            const glm::vec3 down = at(label_.x, label_.y + label_.h) - corner;
+            p.area = std::array<particles::Vec3, 3>{vec(corner), vec(right), vec(down)};
+            // Each particle as it starts: the fade times K over the label's
+            // area in pixels, so a dense, dim cloud. CVMainMenu's K is 500,
+            // which here comes out about five times brighter than footage of
+            // the original (its particle manager must scale by something we
+            // do not); K is measured instead (docs/UI.md#main-menu).
+            constexpr float kGlow = 60.0f;
+            p.color_scale = glow_level_ * kGlow / std::max(label_.w * label_.h, 1.0f);
+            particles_->place(*glow_, vec(corner + right * 0.5f + down * 0.5f), p);
+        }
+        if (cursor_) {
+            particles::SystemPlacement p;
+            particles_->place(*cursor_, vec(at(mouse_x, mouse_y)), p);
+        }
+    }
+
+    void draw(rhi::CommandList& cmd, float aspect, float time) {
+        camera_.yaw = rotation_ * time;
+        const glm::mat4 projection = camera_.projection(aspect), view = camera_.view();
+        if (sky_) {
+            sky_->draw(cmd, to_array(projection * glm::mat4(glm::mat3(view))));
+        }
+        const glm::vec3 eye = camera_.position;
+        particles_->update(time, {eye.x, eye.y, eye.z});
+        translucent_.clear();
+        particles_->collect_translucent({eye.x, eye.y, eye.z}, 0, translucent_);
+        render::sort_back_to_front(translucent_);
+        const auto m = to_array(projection * view);
+        const auto v = to_array(view);
+        particles_->begin_translucent(m, {v[0], v[4], v[8]}, {v[1], v[5], v[9]}, {eye.x, eye.y, eye.z});
+        for (const render::TranslucentItem& item : translucent_) {
+            particles_->draw_translucent_item(cmd, item.index);
+        }
+    }
+
+private:
+    render::AssetSource assets_;
+    std::unique_ptr<render::MaterialSystem> materials_;
+    std::unique_ptr<render::SkyRenderer> sky_;
+    std::unique_ptr<render::ParticleRenderer> particles_;
+    std::optional<std::size_t> cursor_, glow_;
+    std::vector<render::TranslucentItem> translucent_;
+    viewer::Camera camera_;
+    std::string sky_name_ = "MM_Skybox";
+    std::string music_ = "music/Vampire_Theme_Mono.wav";
+    float fov_ = 45.0f, near_ = 2.0f, rotation_ = 0.0f;
+    float glow_level_ = 0.0f;
+    render::UiRect label_;
+};
+
 std::optional<formats::ExpressionSet> read_vfe(const vfs::GameFileSystem& gfs, const std::string& path) {
     const auto data = gfs.read(path);
     if (!data) {
@@ -1183,19 +1317,30 @@ int run(const Options& options) {
         double hud_clock = 0.0; // Seconds, for the HUD's messages.
         std::unique_ptr<game::Session> session; // Outlives the scene drawing its map.
         std::unique_ptr<Scene> scene;
-        if (options.map || options.load) {
-            ui_renderer = std::make_unique<render::UiRenderer>(*device, *gfs);
-            hud = std::make_unique<ui::Hud>(*ui_renderer);
-            dialogue_box = std::make_unique<ui::DialogueBox>(*ui_renderer);
-            sheet = std::make_unique<ui::CharacterSheet>(*ui_renderer);
-            inventory = std::make_unique<ui::Inventory>(*ui_renderer);
-            if (options.sheet) {
-                sheet_open = true;
-                sheet->tab = *options.sheet == "info"     ? ui::CharacterSheet::Tab::Info
-                             : *options.sheet == "quests" ? ui::CharacterSheet::Tab::QuestLog
-                                                          : ui::CharacterSheet::Tab::Sheet;
-            }
-            dialogue_box->show_npc_line = options.dialogue_npc_lines;
+        // The main menu: before a game, and over one with Escape (the game
+        // stops meanwhile); its scene, its music, and the save last loaded
+        // (Reload).
+        std::unique_ptr<MenuScene> menu_scene;
+        std::unique_ptr<ui::MainMenu> main_menu;
+        bool menu_open = false;
+        float menu_clock = 0.0f;
+        audio::Mixer::Sound music = 0;
+        std::optional<std::filesystem::path> last_save;
+        bool first_map = true; // --show and --input apply to the first map only.
+        // The game ends: its scene and session gone.
+        auto end_game = [&]() {
+            scene.reset();
+            shot_camera.reset();
+            faces.clear();
+            face_dispositions.clear();
+            mixer.stop(voice);
+            voice = 0;
+            sheet_open = inventory_open = false;
+            session.reset();
+        };
+        // A new game's session, the last one ended.
+        auto new_session = [&]() {
+            end_game();
             game::SessionOptions session_options{options.clan, options.female, {}, {}};
             // Script output: the console and the HUD's message lines.
             session_options.output = [&hud, &hud_clock](std::string_view text) {
@@ -1203,27 +1348,67 @@ int run(const Options& options) {
                 hud->message(text, hud_clock);
             };
             session = std::make_unique<game::Session>(*gfs, session_options);
-            if (options.load) {
-                // An original save: its map, walking where its player stood.
-                std::ifstream in(*options.load, std::ios::binary);
-                if (!in) {
-                    throw std::runtime_error("cannot read " + options.load->string());
-                }
-                std::vector<char> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-                const auto view = session->load_save(std::as_bytes(std::span(bytes)));
-                auto map = std::make_unique<MapScene>(*device, *gfs, *session, options, true);
+        };
+        auto begin_map = [&](bool from_save) {
+            auto map = std::make_unique<MapScene>(*device, *gfs, *session, options, first_map);
+            first_map = false;
+            if (from_save) {
                 map->follow_player(camera, true);
-                camera.pitch = view[0];
-                camera.yaw = view[1];
-                scene = std::move(map);
-                std::cout << "loaded " << options.load->filename().string() << ": " << session->map() << "\n";
             } else {
-                session->start(*options.map);
-                auto map = std::make_unique<MapScene>(*device, *gfs, *session, options, true);
                 map->place_camera(camera);
-                scene = std::move(map);
             }
+            scene = std::move(map);
             window.set_title("OpenBL Viewer - " + session->map() + " - " + info.adapter);
+        };
+        auto start_map = [&](const std::string& name) {
+            new_session();
+            session->start(name);
+            begin_map(false);
+            last_save.reset();
+        };
+        auto load_game = [&](const std::filesystem::path& path) {
+            // An original save: its map, walking where its player stood.
+            std::ifstream in(path, std::ios::binary);
+            if (!in) {
+                throw std::runtime_error("cannot read " + path.string());
+            }
+            std::vector<char> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            new_session();
+            const auto view = session->load_save(std::as_bytes(std::span(bytes)));
+            begin_map(true);
+            camera.pitch = view[0];
+            camera.yaw = view[1];
+            last_save = path;
+            std::cout << "loaded " << path.filename().string() << ": " << session->map() << "\n";
+        };
+        if (gfs) {
+            ui_renderer = std::make_unique<render::UiRenderer>(*device, *gfs);
+            hud = std::make_unique<ui::Hud>(*ui_renderer);
+            dialogue_box = std::make_unique<ui::DialogueBox>(*ui_renderer);
+            sheet = std::make_unique<ui::CharacterSheet>(*ui_renderer);
+            inventory = std::make_unique<ui::Inventory>(*ui_renderer);
+            formats::Localization strings;
+            if (const auto data = gfs->read("resource/gameui_english.txt")) {
+                strings = formats::parse_localization(*data);
+            }
+            main_menu = std::make_unique<ui::MainMenu>(*ui_renderer, std::move(strings));
+            if (options.sheet) {
+                sheet_open = true;
+                sheet->tab = *options.sheet == "info"     ? ui::CharacterSheet::Tab::Info
+                             : *options.sheet == "quests" ? ui::CharacterSheet::Tab::QuestLog
+                                                          : ui::CharacterSheet::Tab::Sheet;
+            }
+            dialogue_box->show_npc_line = options.dialogue_npc_lines;
+        }
+        if (options.map || options.load) {
+            if (options.load) {
+                load_game(*options.load);
+            } else {
+                start_map(*options.map);
+            }
+            menu_open = options.menu;
+            sheet_open = options.sheet.has_value();
+            inventory_open = options.inventory;
             if (options.barter) {
                 if (const formats::Vendor* v = session->rules().vendor(*options.barter)) {
                     inventory->open_shop(*v, 0, 0);
@@ -1232,6 +1417,9 @@ int run(const Options& options) {
                     throw std::runtime_error("no vendor " + *options.barter);
                 }
             }
+        } else if (gfs) {
+            scene = std::make_unique<EmptyScene>();
+            menu_open = true;
         } else {
             scene = std::make_unique<CubeScene>(*device, gfs.get());
             camera.position = {-260.0f, -140.0f, 180.0f};
@@ -1294,7 +1482,7 @@ int run(const Options& options) {
         if (interactive) {
             std::cout << "controls: right mouse look, WASD move, E/Q or Space/Ctrl up and down, Shift fast, wheel speed,\n"
                          "          V walk (Space jump, Ctrl crouch, Shift walk slowly, E use) or fly again,\n"
-                         "          C copy the view as --pos/--angles, P pause the scene clock, Esc quit\n";
+                         "          C copy the view as --pos/--angles, P pause the scene clock, Esc the main menu (quits the test cube)\n";
         }
         std::string title = session ? "OpenBL Viewer - " + session->map() : "OpenBL Viewer";
         auto last = start_time;
@@ -1309,18 +1497,105 @@ int run(const Options& options) {
             const float dt = std::chrono::duration<float>(now - last).count();
             last = now;
             const platform::Input& input = window.input();
+            // Escape closes a screen; otherwise it opens and closes the main
+            // menu over the game (not while talking). Without game data (the
+            // test cube) it quits.
             if (input.pressed(platform::Key::Escape)) {
-                if (!sheet_open && !inventory_open) {
+                if (!main_menu) {
                     break;
                 }
-                sheet_open = false;
-                inventory_open = false;
+                if (sheet_open || inventory_open) {
+                    sheet_open = false;
+                    inventory_open = false;
+                } else if (session && !session->dialogue()) {
+                    menu_open = !menu_open;
+                }
+            }
+            // The main menu: the mouse lights a button (a sound as it comes
+            // over one) and clicks it.
+            bool quit = false;
+            if (main_menu && menu_open) {
+                if (!menu_scene) {
+                    menu_scene = std::make_unique<MenuScene>(*device, *gfs);
+                }
+                const auto [ww, wh] = window.size();
+                const float mx = input.mouse_x() * static_cast<float>(device->frame_width()) / static_cast<float>(std::max(ww, 1));
+                const float my = input.mouse_y() * static_cast<float>(device->frame_height()) / static_cast<float>(std::max(wh, 1));
+                main_menu->set_mode(session ? ui::MainMenu::Mode::InGame : ui::MainMenu::Mode::Start);
+                auto play_ui = [&](const std::string& path) {
+                    if (const auto data = gfs->read("sound/" + path)) {
+                        try {
+                            mixer.play(formats::decode_wav(*data));
+                        } catch (const std::exception& e) {
+                            std::cout << path << ": " << e.what() << "\n";
+                        }
+                    }
+                };
+                const auto before = main_menu->hovered();
+                const auto over = options.point ? main_menu->point(options.point->x, options.point->y)
+                                                : main_menu->point(mx, my);
+                if (over && over != before) {
+                    play_ui("interface/mm_cursor_over.wav");
+                }
+                if (input.pressed(platform::MouseButton::Left) && over) {
+                    play_ui("interface/mm_click_on.wav");
+                    using B = ui::MainMenu::Button;
+                    switch (*over) {
+                    case B::Continue:
+                        menu_open = false;
+                        break;
+                    case B::NewGame:
+                        // Character creation is not there yet: the tutorial
+                        // with the --clan character.
+                        start_map("sp_tutorial_1");
+                        menu_open = false;
+                        break;
+                    case B::Reload:
+                        if (last_save) {
+                            load_game(*last_save);
+                        } else if (session) {
+                            start_map(std::string(session->map()));
+                        }
+                        menu_open = false;
+                        break;
+                    case B::MainMenu:
+                        // The game ends; the menu stays, as before one.
+                        end_game();
+                        scene = std::make_unique<EmptyScene>();
+                        last_save.reset();
+                        window.set_title("OpenBL Viewer - " + info.adapter);
+                        break;
+                    case B::Quit:
+                        quit = true;
+                        break;
+                    default:
+                        std::cout << "main menu: not yet\n";
+                        break;
+                    }
+                }
+            }
+            if (quit) {
+                break;
+            }
+            // The menu's music, while it is up (again when it ends).
+            if (menu_open && menu_scene && !mixer.playing(music)) {
+                std::string path = menu_scene->music();
+                if (const auto data = gfs->read("sound/" + path)) {
+                    try {
+                        music = mixer.play(path.ends_with(".mp3") ? formats::decode_mp3(*data) : formats::decode_wav(*data));
+                    } catch (const std::exception& e) {
+                        std::cout << path << ": " << e.what() << "\n";
+                    }
+                }
+            } else if (!menu_open && music) {
+                mixer.stop(music);
+                music = 0;
             }
             // The inventory: I opens and closes it; the mouse works its
             // arrows, tiles and Exit.
             // Barter a dialogue line opened (npc.StartBarter): the vendor named
             // as the NPC, over the conversation.
-            if (inventory && session) {
+            if (inventory && session && !menu_open) {
                 if (const auto barter = session->world().take_barter_request()) {
                     const sim::Entity* npc = session->world().entity(barter->npc);
                     if (const formats::Vendor* v = npc ? session->rules().vendor(npc->targetname()) : nullptr) {
@@ -1335,7 +1610,8 @@ int run(const Options& options) {
                     inventory->close_shop();
                 }
             }
-            if (inventory && session && (!session->dialogue() || inventory->shopping()) && session->world().player() &&
+            if (inventory && session && !menu_open && (!session->dialogue() || inventory->shopping()) &&
+                session->world().player() &&
                 session->world().player()->character()) {
                 if (input.pressed(platform::Key::I) && !inventory->shopping()) {
                     inventory_open = !inventory_open;
@@ -1354,7 +1630,7 @@ int run(const Options& options) {
             }
             // The character screen: C opens and closes it, L opens its quest
             // log; the mouse picks its tabs.
-            if (sheet && session && !session->dialogue()) {
+            if (sheet && session && !menu_open && !session->dialogue()) {
                 if (input.pressed(platform::Key::C) || input.pressed(platform::Key::L)) {
                     inventory_open = false;
                 }
@@ -1388,7 +1664,10 @@ int run(const Options& options) {
             if (input.pressed(platform::Key::P)) {
                 paused = !paused;
             }
-            if (!paused) {
+            // The game's clock stops while the menu is up; the menu has its own.
+            if (menu_open) {
+                menu_clock += dt;
+            } else if (!paused) {
                 scene_clock += dt;
             }
             if (input.pressed(platform::Key::V)) {
@@ -1466,7 +1745,9 @@ int run(const Options& options) {
                 talk->continue_();
                 talk = session->dialogue();
             }
-            if (talk && speaking) {
+            if (menu_open) {
+                // The game waits.
+            } else if (talk && speaking) {
                 // A number key cuts the line short (the original's dlg_interrupt).
                 for (const platform::Key k : {platform::Key::Num1, platform::Key::Num2, platform::Key::Num3,
                                               platform::Key::Num4, platform::Key::Num5, platform::Key::Num6,
@@ -1599,8 +1880,23 @@ int run(const Options& options) {
             const float time =
                 in_sequence ? options.time.value_or(0.0f) + static_cast<float>(frame - options.frames) / options.sequence_fps
                             : options.time.value_or(scene_clock);
-            scene->draw(*cmd, camera.projection(aspect), camera.view(), camera, time);
-            if (session && hud && options.hud) {
+            if (menu_open && menu_scene) {
+                const auto [ww, wh] = window.size();
+                const float mx = input.mouse_x() * static_cast<float>(device->frame_width()) / static_cast<float>(std::max(ww, 1));
+                const float my = input.mouse_y() * static_cast<float>(device->frame_height()) / static_cast<float>(std::max(wh, 1));
+                menu_scene->point(main_menu->hovered_label(), options.point ? options.point->x : mx,
+                                  options.point ? options.point->y : my, static_cast<float>(device->frame_width()),
+                                  static_cast<float>(device->frame_height()), std::min(dt, 0.1f));
+                const float menu_time = in_sequence ? options.time.value_or(0.0f) + static_cast<float>(frame - options.frames) / options.sequence_fps
+                                                    : options.time.value_or(menu_clock);
+                menu_scene->draw(*cmd, aspect, menu_time);
+                ui_renderer->begin(device->frame_width(), device->frame_height(), menu_time);
+                main_menu->draw();
+                ui_renderer->draw(*cmd);
+            } else {
+                scene->draw(*cmd, camera.projection(aspect), camera.view(), camera, time);
+            }
+            if (!menu_open && session && hud && options.hud) {
                 // What use would reach from the camera, for the use cursor.
                 hud_clock = time;
                 sim::World& world = session->world();

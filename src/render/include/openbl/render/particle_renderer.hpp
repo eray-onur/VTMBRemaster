@@ -15,6 +15,7 @@
 
 #include <array>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -34,7 +35,14 @@ public:
     // `shown`: targetnames of StartHidden or inactive emitters to run anyway.
     ParticleRenderer(rhi::Device& device, const AssetSource& assets, const formats::BspFile& bsp,
                      const std::vector<std::string>& shown = {});
+    // No map: effects are placed with add() and place() (the main menu).
+    ParticleRenderer(rhi::Device& device, const AssetSource& assets);
     ~ParticleRenderer();
+
+    // Adds an effect at `origin`; its index, or nothing if its definition is missing.
+    std::optional<std::size_t> add(const std::string& definition, const particles::Vec3& origin);
+    // Moves an effect and sets where its particles start and how fast they come.
+    void place(std::size_t index, const particles::Vec3& origin, const particles::SystemPlacement& placement);
 
     // Advances every effect to `time` (seconds); going back in time restarts
     // them. `eye`: the viewer, whom rain and other attached effects follow.
@@ -46,6 +54,8 @@ public:
     void collect_translucent(const formats::BspDrawOrder& order, const std::array<float, 3>& eye, bool skybox,
                              std::uint32_t source, std::vector<TranslucentItem>& out,
                              const formats::ViewVisibility* visibility = nullptr);
+    // Without a map: one item per effect, by its distance from `eye`.
+    void collect_translucent(const std::array<float, 3>& eye, std::uint32_t source, std::vector<TranslucentItem>& out);
     // `right`/`up`: camera axes in world space; `eye`: camera position.
     void begin_translucent(const std::array<float, 16>& view_projection, const std::array<float, 3>& right,
                            const std::array<float, 3>& up, const std::array<float, 3>& eye, const Fog& fog = {});
@@ -54,6 +64,7 @@ public:
     const ParticleStats& stats() const { return stats_; }
 
 private:
+    void create_pipeline();
     const rhi::Texture* sprite(const std::string& name);
 
     struct Emitter {
@@ -69,7 +80,7 @@ private:
 
     rhi::Device& device_;
     const AssetSource& assets_;
-    const formats::BspFile& bsp_;
+    const formats::BspFile* bsp_ = nullptr; // Null without a map.
     particles::ParticleLibrary library_;
     particles::ParticleWorld world_; // Collisions and open sky, from the map.
     ParticleStats stats_;

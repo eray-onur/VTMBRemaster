@@ -116,6 +116,12 @@ struct SystemPlacement {
     float rate_scale = 1.0f;
     // func_particle: the root's children start at random points in this world box.
     std::optional<std::array<Vec3, 2>> volume;
+    // The main menu's effects: the root's children start at random points of
+    // this parallelogram (a corner and its two edges), set each frame.
+    std::optional<std::array<Vec3, 3>> area;
+    // Scales the colour of the root's children as they start (the main
+    // menu's glow fades in and dims with its label's size).
+    float color_scale = 1.0f;
     // env_particle attached to the player ("attach_type" 11) with "bounds":
     // the root follows the viewer, and its precipitation children start at
     // random points under open sky up to this far from it horizontally and
@@ -136,6 +142,8 @@ public:
     void set_placement(const SystemPlacement& placement, const ParticleWorld* world);
     // The viewer, for effects that follow it.
     void set_viewer(const Vec3& eye) { viewer_ = eye; }
+    // Moves the system (its root; children follow by their parent_speed).
+    void move_to(const Vec3& origin);
     // Advances by `dt` seconds (internally in steps of at most 1/30 s).
     void advance(float dt);
     float time() const { return time_; }

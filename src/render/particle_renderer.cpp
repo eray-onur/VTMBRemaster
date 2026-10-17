@@ -48,7 +48,7 @@ std::string value(const formats::BspEntity& e, const char* key) {
 
 ParticleRenderer::ParticleRenderer(rhi::Device& device, const AssetSource& assets, const formats::BspFile& bsp,
                                    const std::vector<std::string>& shown)
-    : device_(device), assets_(assets), bsp_(bsp), library_([&assets](const std::string& path) -> std::optional<std::string> {
+    : device_(device), assets_(assets), bsp_(&bsp), library_([&assets](const std::string& path) -> std::optional<std::string> {
           auto data = assets.read(path);
           if (!data) {
               return std::nullopt;
@@ -128,7 +128,45 @@ ParticleRenderer::ParticleRenderer(rhi::Device& device, const AssetSource& asset
         emitters_.push_back(std::move(em));
     }
     stats_.systems = emitters_.size();
+    create_pipeline();
+}
 
+ParticleRenderer::ParticleRenderer(rhi::Device& device, const AssetSource& assets)
+    : device_(device), assets_(assets), library_([&assets](const std::string& path) -> std::optional<std::string> {
+          auto data = assets.read(path);
+          if (!data) {
+              return std::nullopt;
+          }
+          return std::string(reinterpret_cast<const char*>(data->data()), data->size());
+      }) {
+    create_pipeline();
+}
+
+std::optional<std::size_t> ParticleRenderer::add(const std::string& definition, const particles::Vec3& origin) {
+    Emitter em;
+    em.definition = definition;
+    em.origin = origin;
+    em.seed = static_cast<std::uint32_t>(emitters_.size() + 1);
+    em.system = std::make_unique<particles::ParticleSystem>(library_, em.definition, em.origin, em.seed, em.angles);
+    if (!em.system->valid()) {
+        ++stats_.missing_definitions;
+        return std::nullopt;
+    }
+    emitters_.push_back(std::move(em));
+    stats_.systems = emitters_.size();
+    return emitters_.size() - 1;
+}
+
+void ParticleRenderer::place(std::size_t index, const particles::Vec3& origin,
+                             const particles::SystemPlacement& placement) {
+    Emitter& em = emitters_.at(index);
+    em.origin = origin;
+    em.placement = placement;
+    em.system->move_to(origin);
+    em.system->set_placement(placement, &world_);
+}
+
+void ParticleRenderer::create_pipeline() {
     rhi::PipelineDesc pd;
     pd.vertex.spirv = openbl_particle_vs;
     pd.pixel.spirv = openbl_particle_ps;
@@ -140,10 +178,10 @@ ParticleRenderer::ParticleRenderer(rhi::Device& device, const AssetSource& asset
     pd.cull = rhi::CullMode::None;
     pd.depth_write = false;
     pd.blend = rhi::BlendMode::Premultiplied;
-    pipeline_ = device.create_pipeline(pd);
+    pipeline_ = device_.create_pipeline(pd);
     rhi::SamplerDesc sd;
     sd.address = rhi::AddressMode::Clamp;
-    sampler_ = device.create_sampler(sd);
+    sampler_ = device_.create_sampler(sd);
 
     // One quad per particle slot: corners (-1,-1), (1,-1), (1,1), (-1,1) and the slot index.
     std::vector<float> corners;
@@ -156,13 +194,13 @@ ParticleRenderer::ParticleRenderer(rhi::Device& device, const AssetSource& asset
         const auto b = static_cast<std::uint32_t>(i * 4);
         indices.insert(indices.end(), {b, b + 1, b + 2, b, b + 2, b + 3});
     }
-    corners_ = device.create_buffer({corners.size() * sizeof(float), rhi::BufferUsage::Vertex},
+    corners_ = device_.create_buffer({corners.size() * sizeof(float), rhi::BufferUsage::Vertex},
                                     std::as_bytes(std::span(corners)));
-    indices_ = device.create_buffer({indices.size() * sizeof(std::uint32_t), rhi::BufferUsage::Index},
+    indices_ = device_.create_buffer({indices.size() * sizeof(std::uint32_t), rhi::BufferUsage::Index},
                                     std::as_bytes(std::span(indices)));
     const std::uint8_t white[4] = {255, 255, 255, 255};
     const std::span<const std::byte> mip = std::as_bytes(std::span(white));
-    white_ = device.create_texture({1, 1, 1, rhi::Format::RGBA8_UNorm}, std::span(&mip, 1));
+    white_ = device_.create_texture({1, 1, 1, rhi::Format::RGBA8_UNorm}, std::span(&mip, 1));
 }
 
 ParticleRenderer::~ParticleRenderer() = default;
@@ -259,7 +297,7 @@ void ParticleRenderer::collect_translucent(const formats::BspDrawOrder& order, c
                 hi[k] = std::max(hi[k], q.position[k] + r);
             }
         }
-        const auto leaves = formats::leaves_in_box(bsp_, lo, hi);
+        const auto leaves = formats::leaves_in_box(*bsp_, lo, hi);
         if (visibility && !visibility->object(leaves, lo, hi)) {
             em.quads.clear();
             continue;
@@ -269,6 +307,24 @@ void ParticleRenderer::collect_translucent(const formats::BspDrawOrder& order, c
         // Effects around the viewer (rain) are nearest of all.
         const float dx = em.origin[0] - eye[0], dy = em.origin[1] - eye[1], dz = em.origin[2] - eye[2];
         item.distance = em.placement.precipitation_bounds > 0 ? 0.0f : std::sqrt(dx * dx + dy * dy + dz * dz);
+        item.source = source;
+        item.index = static_cast<std::uint32_t>(i);
+        out.push_back(item);
+    }
+}
+
+void ParticleRenderer::collect_translucent(const std::array<float, 3>& eye, std::uint32_t source,
+                                           std::vector<TranslucentItem>& out) {
+    for (std::size_t i = 0; i < emitters_.size(); ++i) {
+        Emitter& em = emitters_[i];
+        em.quads.clear();
+        em.system->collect(em.quads);
+        if (em.quads.empty()) {
+            continue;
+        }
+        TranslucentItem item;
+        const float dx = em.origin[0] - eye[0], dy = em.origin[1] - eye[1], dz = em.origin[2] - eye[2];
+        item.distance = std::sqrt(dx * dx + dy * dy + dz * dz);
         item.source = source;
         item.index = static_cast<std::uint32_t>(i);
         out.push_back(item);

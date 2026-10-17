@@ -45,6 +45,10 @@ float UiFont::ascent() const {
     return static_cast<float>(fnt_.header[1]);
 }
 
+float UiFont::descent() const {
+    return static_cast<float>(fnt_.header[2]);
+}
+
 UiRenderer::UiRenderer(rhi::Device& device, const vfs::GameFileSystem& files) : device_(device), files_(files) {
     rhi::PipelineDesc pd;
     pd.vertex.spirv = openbl_ui_vs;

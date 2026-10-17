@@ -30,7 +30,7 @@ A definition with a `collide` block ends where it meets the world (lightmapped f
 
 Each particle with a `sprite` (`particles/<sprite>.tga`) is a quad facing the camera, `size` × `width` by `size` × `height` units, rolled by `rotation`; `movealign` stretches it along its motion instead, and collision decals lie flat on their surface. The sprite keeps its shape: its larger side spans the size and the other is scaled down (36 of the 309 sprites are not square, such as the rain's 5 × 25 `DropletFast` and the 32 × 64 flames). Sprites get a full mip chain (2 × 2 box filter), so small, distant particles average out instead of sampling their brightest texels. It is drawn with premultiplied blending. Each effect is one item in the translucent queue ([RENDERING.md](RENDERING.md#translucent-order)), placed by the leaves its particles reach, with its particles back to front:
 
-- **added light** = the sprite's colour × (`red`, `green`, `blue`) / 255 × `color` / 255, on gamma-encoded values (the sprites are already dark where transparent, so their alpha is not applied again);
+- **added light** = the sprite's colour × (`red`, `green`, `blue`) / 255 × `color` / 255, on gamma-encoded values; none of them is clamped (the main menu's glow is `red 9000`, which its placement scales down to under 1, see [UI.md](UI.md#main-menu)) (the sprites are already dark where transparent, so their alpha is not applied again);
 - **darkening** = sprite alpha × `mask` / 255: the background is scaled by one minus that (smoke darkens what is behind it).
 
 Blending happens in gamma space, as in the original (see [RENDERING.md](RENDERING.md)).

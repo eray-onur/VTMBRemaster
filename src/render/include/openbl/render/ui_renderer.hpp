@@ -43,6 +43,8 @@ public:
     const std::string& file() const { return file_; } // "vamp_dialog_base_15_900_000".
     float line_height() const;
     float ascent() const;
+    // Below the baseline; ascent + descent is the font's size (its "tall").
+    float descent() const;
 
 private:
     friend class UiRenderer;
