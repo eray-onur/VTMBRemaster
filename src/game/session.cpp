@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <map>
 #include <vector>
 #include <stdexcept>
@@ -177,7 +178,7 @@ bool may_have_moved(std::string_view classname) {
 // entities in the order the map spawns them (those it drops at spawn, such
 // as unnamed lights and info_nodes, left out), so the two lists align class
 // by class: the longest run of pairs in order with the same name (and, for
-// entities that stay put, the same place). A map entity left without a pair,
+// entities that stay put, the same place; and the same model). A map entity left without a pair,
 // of a class the save holds at all, was removed; classes the save holds
 // none of are left as they are (the engine never saves some: info_node,
 // infodecal). Lights are never removed: the engine drops the unnamed ones
@@ -187,6 +188,7 @@ LoadedEntities restore_entities(sim::World& world, const formats::SaveState& sav
     struct Saved {
         sim::SavedFields fields;
         std::string name;
+        std::string model; // Normalised; empty if not saved.
         formats::Vec3 origin{};
     };
     std::map<std::string, std::vector<Saved>> by_class;
@@ -199,6 +201,9 @@ LoadedEntities restore_entities(sim::World& world, const formats::SaveState& sav
             s.name = lower(it->second->as_string());
         }
         s.origin = sim::saved_vec3(s.fields, "m_vecAbsOrigin").value_or(formats::Vec3{});
+        if (const auto it = s.fields.find("m_ModelName"); it != s.fields.end()) {
+            s.model = formats::normalize_game_path(it->second->as_string());
+        }
         by_class[lower(e.classname)].push_back(std::move(s));
     }
     std::map<std::string, std::vector<sim::EntityId>> map_by_class;
@@ -218,6 +223,11 @@ LoadedEntities restore_entities(sim::World& world, const formats::SaveState& sav
         const auto pairs = [&](std::size_t i, std::size_t j) {
             const sim::Entity* e = world.entity(ids[i]);
             if (lower(e->targetname()) != sv[j].name) {
+                return false;
+            }
+            // The same model (a broken prop's gibs are other props).
+            if (!sv[j].model.empty() && !e->value("model").empty() &&
+                formats::normalize_game_path(e->value("model")) != sv[j].model) {
                 return false;
             }
             if (moves || !sv[j].name.empty()) {
@@ -263,6 +273,42 @@ LoadedEntities restore_entities(sim::World& world, const formats::SaveState& sav
                 ++out.removed;
             }
         }
+    }
+    return out;
+}
+
+// The quest titles in a saved m_QuestList: an i32, then records {u16 size,
+// u16 token, data} ("uv": the count; "elems": the ASSIGNED_QUEST structs,
+// records again), the titles in their "szTitle" records.
+void collect_titles(std::span<const std::byte> data, const std::vector<std::string>& tokens,
+                    std::vector<std::string>& out) {
+    std::size_t at = 0;
+    while (at + 4 <= data.size()) {
+        const auto u16 = [&](std::size_t o) {
+            return static_cast<std::uint16_t>(static_cast<unsigned>(data[o]) | static_cast<unsigned>(data[o + 1]) << 8);
+        };
+        const std::size_t size = u16(at);
+        const std::size_t token = u16(at + 2);
+        if (at + 4 + size > data.size()) {
+            return;
+        }
+        const auto body = data.subspan(at + 4, size);
+        const std::string_view name = token < tokens.size() ? std::string_view(tokens[token]) : std::string_view{};
+        if (name == "elems") {
+            collect_titles(body, tokens, out);
+        } else if (name == "szTitle") {
+            std::string title(reinterpret_cast<const char*>(body.data()), body.size());
+            title.resize(std::strlen(title.c_str()));
+            out.push_back(std::move(title));
+        }
+        at += 4 + size;
+    }
+}
+
+std::vector<std::string> quest_titles(std::span<const std::byte> data, const std::vector<std::string>& tokens) {
+    std::vector<std::string> out;
+    if (data.size() > 4) {
+        collect_titles(data.subspan(4), tokens, out);
     }
     return out;
 }
@@ -335,6 +381,26 @@ std::array<float, 2> Session::load_save(std::span<const std::byte> data) {
                                 view = {(*a)[0], (*a)[1]};
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+
+    // Money, and the journal's quests: m_QuestList holds an ASSIGNED_QUEST
+    // per quest given (szTitle, idxQuestTable: its place in the game's own
+    // quest table, iOrder: the journal's). Its state is not written while it
+    // is the first (fields at zero are left out), and no test save has a
+    // quest past that yet: each is taken at its first state.
+    for (const formats::SaveStruct& s : player->data) {
+        for (const formats::SaveRecord& r : s.fields) {
+            if (r.name == "m_iMoney") {
+                character.money = r.as_int().value_or(0);
+            } else if (r.name == "m_QuestList") {
+                for (const std::string& title : quest_titles(r.data, saved.tokens)) {
+                    const formats::Quest* quest = rules_.quest(title);
+                    if (quest && !quest->states.empty()) {
+                        character.quests[quest->title] = quest->states.front().id;
                     }
                 }
             }

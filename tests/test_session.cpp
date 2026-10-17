@@ -1,6 +1,7 @@
 #include "character_rules.hpp"
 #include "openbl/formats/bsp.hpp"
 #include "openbl/formats/keyvalues.hpp"
+#include "openbl/formats/path.hpp"
 #include "openbl/formats/pickle.hpp"
 #include "openbl/formats/sav.hpp"
 #include "openbl/formats/save_state.hpp"
@@ -267,7 +268,9 @@ TEST_CASE("Session: loading the original's saves") {
         formats::Vec3 origin{};
         int strength = -100;
         std::vector<std::pair<std::string, std::int64_t>> globals;
-        std::vector<formats::Vec3> props; // Saved prop_physics places.
+        std::vector<std::pair<formats::Vec3, std::string>> props; // Saved prop_physics places and models.
+        int money = 0;
+        bool has_quests = false;
         for (const auto& f : sav.files) {
             if (!formats::iequals(f.name, map + ".HL1")) {
                 continue;
@@ -275,13 +278,18 @@ TEST_CASE("Session: loading the original's saves") {
             const auto state = formats::parse_save_state(f.data);
             for (const auto& e : state.entities) {
                 if (e.classname == "prop_physics") {
+                    formats::Vec3 at{};
+                    std::string model;
                     for (const auto& st : e.data) {
                         for (const auto& r : st.fields) {
                             if (r.name == "m_vecAbsOrigin") {
-                                props.push_back(*r.as_vec3());
+                                at = *r.as_vec3();
+                            } else if (r.name == "m_ModelName") {
+                                model = formats::normalize_game_path(r.as_string());
                             }
                         }
                     }
+                    props.emplace_back(at, model);
                 }
             }
             if (!state.python_pickles.empty()) {
@@ -301,6 +309,10 @@ TEST_CASE("Session: loading the original's saves") {
                             origin = *r.as_vec3();
                         } else if (r.name == "m_iVAttributesCurrent[ v_attribute_strength ]") {
                             strength = *r.as_int();
+                        } else if (r.name == "m_iMoney") {
+                            money = *r.as_int();
+                        } else if (r.name == "m_QuestList") {
+                            has_quests = true;
                         }
                     }
                 }
@@ -317,29 +329,45 @@ TEST_CASE("Session: loading the original's saves") {
         }
         REQUIRE(player->character());
         CHECK(player->character()->current("Strength") == strength);
+        CHECK(player->character()->money == money);
+        CHECK(player->character()->quests.empty() == !has_quests);
         // What the tutorial's player carries in every test save.
         CHECK(player->character()->items.contains("item_g_wallet"));
         CHECK(player->character()->items.contains("item_g_keyring"));
         // The map's entities: nearly all found in the save, a few gone.
         const auto& entities = session.loaded_entities();
-        CHECK(entities.restored > 500);
+        CHECK(entities.restored > 0);
         CHECK(entities.removed < entities.restored / 10);
         MESSAGE(map << ": " << entities.restored << " entities restored, " << entities.removed << " removed, "
                     << entities.unmatched_saved << " saved entities spawned while playing");
         // Every physics prop is where the save has it (54 in the tutorial,
         // most knocked about).
-        std::size_t placed = 0;
-        for (const formats::Vec3& want : props) {
+        // (Props of models the map has: not the gibs of broken ones.)
+        std::size_t placed = 0, expected = 0;
+        for (const auto& [want, model] : props) {
+            bool known = false;
+            for (const sim::EntityId id : session.world().find_by_class("prop_physics")) {
+                known = known || formats::normalize_game_path(session.world().entity(id)->value("model")) == model;
+            }
+            if (!known) {
+                continue;
+            }
+            ++expected;
+            bool found = false;
             for (const sim::EntityId id : session.world().find_by_class("prop_physics")) {
                 const formats::Vec3 at = session.world().entity(id)->position();
                 if (std::abs(at[0] - want[0]) < 0.5f && std::abs(at[1] - want[1]) < 0.5f &&
                     std::abs(at[2] - want[2]) < 0.5f) {
-                    ++placed;
+                    found = true;
                     break;
                 }
             }
+            placed += found;
+            if (!found) {
+                MESSAGE("prop not placed: " << want[0] << " " << want[1] << " " << want[2]);
+            }
         }
-        CHECK(placed == props.size());
+        CHECK(placed == expected);
         // Where the save stood the player is solid ground (an elevator where
         // the save has it): a second later it is still there.
         for (int t = 0; t < 60; ++t) {

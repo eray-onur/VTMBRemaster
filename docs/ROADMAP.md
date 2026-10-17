@@ -180,7 +180,8 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] Load original saves, second part: the map's entities aligned with the save's class by class (names, hidden, removed, doors where they were, triggers, relays and timers disabled); checked over the Unofficial Patch's maps the test saves were made on
 - [x] Load original saves: the player's items (the entities it owns)
 - [x] Load original saves: props, NPCs and other moving entities where the save has them
-- [ ] Load original saves: entities spawned while playing, money and quests (needs a save that has some), ammunition, the event queue, the other visited maps
+- [x] Load original saves: money (`m_iMoney`) and the journal's quests (`m_QuestList`); 14 saves of the unpatched game load over the Steam maps
+- [ ] Load original saves: quests past their first state, entities spawned while playing, ammunition, the event queue, the other visited maps
 - [ ] Mods: the Unofficial Patch's textures that the TTH reader rejects, its Python's `import nt`
 - [ ] Parity test suite passes for every map
 
