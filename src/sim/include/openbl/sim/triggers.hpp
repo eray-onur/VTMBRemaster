@@ -19,6 +19,8 @@ public:
     virtual bool usable() const { return false; }
     bool input(World& world, std::string_view name, std::string_view parameter, EntityId activator,
                EntityId caller) override;
+    // m_bDisabled.
+    void restore(World& world, const SavedFields& saved) override;
 
     // The player entered, is still inside (each check), left.
     virtual void start_touch(World& world, EntityId activator);

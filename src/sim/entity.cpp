@@ -112,6 +112,46 @@ void Entity::set_motion(World& world, std::optional<Transform> motion) {
     world.touch();
 }
 
+SavedFields saved_fields(const formats::SaveEntity& saved) {
+    SavedFields out;
+    for (const formats::SaveStruct& s : saved.data) {
+        for (const formats::SaveRecord& r : s.fields) {
+            out.emplace(r.name, &r);
+        }
+    }
+    return out;
+}
+
+int saved_int(const SavedFields& fields, std::string_view name, int fallback) {
+    const auto it = fields.find(name);
+    if (it == fields.end()) {
+        return fallback;
+    }
+    // Booleans are one byte.
+    if (it->second->data.size() == 1) {
+        return static_cast<int>(it->second->data[0]);
+    }
+    return it->second->as_int().value_or(fallback);
+}
+
+std::optional<formats::Vec3> saved_vec3(const SavedFields& fields, std::string_view name) {
+    const auto it = fields.find(name);
+    return it == fields.end() ? std::nullopt : it->second->as_vec3();
+}
+
+void Entity::restore(World& world, const SavedFields& saved) {
+    if (const auto it = saved.find("m_iName"); it != saved.end()) {
+        if (const std::string name = it->second->as_string(); !iequals(name, targetname())) {
+            set_value("targetname", name);
+        }
+    }
+    const bool hidden = saved_int(saved, "m_bScriptHidden") != 0;
+    if (hidden != hidden_) {
+        set_hidden(hidden);
+        world.touch();
+    }
+}
+
 void Entity::spawn(World&) {}
 
 void Entity::activate(World&) {}

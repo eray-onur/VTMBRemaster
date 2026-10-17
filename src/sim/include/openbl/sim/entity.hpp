@@ -8,9 +8,11 @@
 
 #include "openbl/formats/bsp.hpp"
 #include "openbl/formats/entity_io.hpp"
+#include "openbl/formats/save_state.hpp"
 #include "openbl/sim/script_host.hpp"
 #include "openbl/sim/transform.hpp"
 
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -21,6 +23,14 @@ namespace openbl::sim {
 
 class Character;
 class World;
+
+// A saved entity's fields by name (all its classes' structs together; the
+// first of a name), as the original's save holds them. A field the save
+// leaves out has its default: zero.
+using SavedFields = std::map<std::string, const formats::SaveRecord*, std::less<>>;
+SavedFields saved_fields(const formats::SaveEntity& saved);
+int saved_int(const SavedFields& fields, std::string_view name, int fallback = 0);
+std::optional<formats::Vec3> saved_vec3(const SavedFields& fields, std::string_view name);
 
 class Entity {
 public:
@@ -65,6 +75,10 @@ public:
     virtual void activate(World& world);
     // Each time the map is entered again after a level change.
     virtual void revisit(World&) {}
+    // Takes the state an original save holds for it (a loaded game): its
+    // name and whether a script hid it; classes add their own (doors where
+    // they were, triggers and relays disabled).
+    virtual void restore(World& world, const SavedFields& saved);
     // Handles an input of this class; false if the class has no such input
     // (the world then tries the inputs every entity has).
     virtual bool input(World& world, std::string_view name, std::string_view parameter, EntityId activator,

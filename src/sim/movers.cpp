@@ -103,6 +103,31 @@ public:
 
     bool locked() const { return locked_; }
 
+    // Where the save has it, and which way it was going (m_toggle_state:
+    // Source's 0 open, 1 closed, 2 opening, 3 closing). How far open comes
+    // from the saved origin or angles.
+    void restore(World& world, const SavedFields& saved) override {
+        Entity::restore(world, saved);
+        const int state = saved_int(saved, "m_toggle_state");
+        target_ = state == 0 || state == 2 ? 1.0 : 0.0;
+        position_ = std::clamp(saved_position(saved).value_or(target_), 0.0, 1.0);
+        if (state == 0) {
+            position_ = 1.0;
+        } else if (state == 1) {
+            position_ = 0.0;
+        }
+        locked_ = saved_int(saved, "m_bLocked") != 0 || locked_;
+        update_motion(world);
+        set_portals(world, position_ > 0);
+        if (position_ != target_) {
+            set_next_think(world.time() + kMoveStep);
+        } else if (position_ == 1.0 && wait_ >= 0) {
+            set_next_think(world.time() + wait_);
+        } else {
+            set_next_think(std::nullopt);
+        }
+    }
+
     // Doors with "use opens" (spawnflag 256): toggled by the player, unless
     // locked (the original then plays the locked sound).
     bool can_use() const override { return (spawnflags() & kUseOpens) != 0; }
@@ -131,6 +156,8 @@ protected:
     virtual double travel(World& world) const = 0;
     // The motion at `position` (0 closed, 1 open).
     virtual Transform motion_at(double position) const = 0;
+    // How far open a saved door is, from its saved place.
+    virtual std::optional<double> saved_position(const SavedFields& saved) const = 0;
 
 private:
     void move(World& world, double target, EntityId activator) {
@@ -208,6 +235,15 @@ protected:
         const float d = static_cast<float>(position) * distance_;
         return Transform::translate({dir_[0] * d, dir_[1] * d, dir_[2] * d});
     }
+    std::optional<double> saved_position(const SavedFields& saved) const override {
+        const auto at = saved_vec3(saved, "m_vecAbsOrigin");
+        if (!at || distance_ <= 0) {
+            return std::nullopt;
+        }
+        const formats::Vec3 o = origin();
+        const double along = dir_[0] * ((*at)[0] - o[0]) + dir_[1] * ((*at)[1] - o[1]) + dir_[2] * ((*at)[2] - o[2]);
+        return along / distance_;
+    }
 
 private:
     mutable formats::Vec3 dir_{};
@@ -255,6 +291,22 @@ protected:
         degrees_ = number("distance", 90.0f) * ((spawnflags() & 2) ? -1.0f : 1.0f);
         pivot_ = origin();
         return std::abs(degrees_);
+    }
+    // The saved angles against the map's, about its axis (z: yaw, x: roll,
+    // y: pitch); the way it swung sets the direction.
+    std::optional<double> saved_position(const SavedFields& saved) const override {
+        const auto at = saved_vec3(saved, "m_angAbsRotation");
+        if (!at || degrees_ == 0) {
+            return std::nullopt;
+        }
+        const formats::Vec3 map = parse_vec3(value("angles"));
+        const int k = axis_[2] != 0 ? 1 : axis_[0] != 0 ? 2 : 0;
+        double delta = std::fmod((*at)[k] - map[k] + 540.0, 360.0) - 180.0;
+        if (std::abs(delta) < 1e-3) {
+            return 0.0;
+        }
+        degrees_ = static_cast<float>(delta > 0 ? std::abs(degrees_) : -std::abs(degrees_));
+        return std::abs(delta) / std::abs(degrees_);
     }
     Transform motion_at(double position) const override {
         return Transform::rotate(axis_, static_cast<float>(position) * degrees_, pivot_);

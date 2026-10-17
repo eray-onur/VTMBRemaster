@@ -31,6 +31,13 @@ namespace openbl::game {
 // "hw_hub_1", lowercase.
 std::string map_name(std::string_view name);
 
+// What loading a save did to the map's entities.
+struct LoadedEntities {
+    std::size_t restored = 0;        // Map entities given their saved state.
+    std::size_t removed = 0;         // Map entities the save no longer has.
+    std::size_t unmatched_saved = 0; // Saved entities not from the map (spawned while playing): not restored yet.
+};
+
 struct SessionOptions {
     // The player's character at the start: a new character of this clan.
     std::string clan = "Brujah";
@@ -56,11 +63,15 @@ public:
     void start(std::string_view map);
     // Loads a save of the original game (.sav): its current map, the player
     // where it stood with its character sheet, and the scripts' global
-    // variables (G). Returns the player's view (pitch, yaw). The map's other
-    // entities start as the map has them, and money, quests and items are
-    // not restored yet. Throws std::runtime_error (or formats::FormatError)
+    // variables (G), and the map's entities as saved: names, hidden, doors
+    // where they were, triggers, relays and timers disabled, the ones gone
+    // removed (loaded_entities()). Returns the player's view (pitch, yaw).
+    // Entities spawned while playing, money, quests and items are not
+    // restored yet. The save must be loaded over the map it was made on
+    // (with the mod it was made with). Throws std::runtime_error (or formats::FormatError)
     // for a save it cannot use.
     std::array<float, 2> load_save(std::span<const std::byte> sav);
+    const LoadedEntities& loaded_entities() const { return loaded_; }
     // Runs the current map's clock, then carries out a level change it asked
     // for. True if the map changed.
     bool advance(double seconds);
@@ -118,6 +129,7 @@ private:
     bool shots_loaded_ = false;
     std::optional<std::vector<formats::Disposition>> dispositions_;
     std::size_t level_changes_ = 0;
+    LoadedEntities loaded_;
 };
 
 } // namespace openbl::game

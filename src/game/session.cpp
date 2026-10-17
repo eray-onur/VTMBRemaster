@@ -8,9 +8,13 @@
 #include "openbl/formats/path.hpp"
 #include "openbl/sim/player.hpp"
 
+#include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
+#include <map>
+#include <vector>
 #include <stdexcept>
 
 namespace openbl::game {
@@ -152,6 +156,117 @@ std::optional<std::string> python_literal(const formats::PickleValue& v) {
     }
 }
 
+std::string lower(std::string_view s) {
+    std::string out(s);
+    std::transform(out.begin(), out.end(), out.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return out;
+}
+
+// Entities that move about (or are carried): matched by name and order
+// alone, not by where they are.
+bool may_have_moved(std::string_view classname) {
+    for (const std::string_view prefix : {"npc_", "prop_", "func_", "item_", "weapon_"}) {
+        if (classname.starts_with(prefix)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// The map's entities as a save has them. The original saves the map's
+// entities in the order the map spawns them (those it drops at spawn, such
+// as unnamed lights and info_nodes, left out), so the two lists align class
+// by class: the longest run of pairs in order with the same name (and, for
+// entities that stay put, the same place). A map entity left without a pair,
+// of a class the save holds at all, was removed; classes the save holds
+// none of are left as they are (the engine never saves some: info_node,
+// infodecal). Lights are never removed: the engine drops the unnamed ones
+// at spawn, and the map's light styles do not depend on them.
+LoadedEntities restore_entities(sim::World& world, const formats::SaveState& saved) {
+    LoadedEntities out;
+    struct Saved {
+        sim::SavedFields fields;
+        std::string name;
+        formats::Vec3 origin{};
+    };
+    std::map<std::string, std::vector<Saved>> by_class;
+    for (const formats::SaveEntity& e : saved.entities) {
+        if (e.classname.empty() || e.classname == "player") {
+            continue;
+        }
+        Saved s{sim::saved_fields(e), {}, {}};
+        if (const auto it = s.fields.find("m_iName"); it != s.fields.end()) {
+            s.name = lower(it->second->as_string());
+        }
+        s.origin = sim::saved_vec3(s.fields, "m_vecAbsOrigin").value_or(formats::Vec3{});
+        by_class[lower(e.classname)].push_back(std::move(s));
+    }
+    std::map<std::string, std::vector<sim::EntityId>> map_by_class;
+    for (sim::EntityId id = 1; id < static_cast<sim::EntityId>(world.entity_count()); ++id) {
+        const sim::Entity* e = world.entity(id);
+        if (e && !e->removed() && !dynamic_cast<const sim::Player*>(e)) {
+            map_by_class[lower(e->classname())].push_back(id);
+        }
+    }
+    for (const auto& [classname, ids] : map_by_class) {
+        const auto found = by_class.find(classname);
+        if (found == by_class.end()) {
+            continue;
+        }
+        const std::vector<Saved>& sv = found->second;
+        const bool moves = may_have_moved(classname);
+        const auto pairs = [&](std::size_t i, std::size_t j) {
+            const sim::Entity* e = world.entity(ids[i]);
+            if (lower(e->targetname()) != sv[j].name) {
+                return false;
+            }
+            if (moves || !sv[j].name.empty()) {
+                return true;
+            }
+            const formats::Vec3 o = e->origin();
+            float d = 0;
+            for (int k = 0; k < 3; ++k) {
+                d = std::max(d, std::abs(o[k] - sv[j].origin[k]));
+            }
+            return d <= 2.0f;
+        };
+        // Longest common subsequence.
+        const std::size_t n = ids.size(), m = sv.size();
+        std::vector<std::uint32_t> dp((n + 1) * (m + 1), 0);
+        const auto at = [&](std::size_t i, std::size_t j) -> std::uint32_t& { return dp[i * (m + 1) + j]; };
+        for (std::size_t i = n; i-- > 0;) {
+            for (std::size_t j = m; j-- > 0;) {
+                at(i, j) = pairs(i, j) ? at(i + 1, j + 1) + 1 : std::max(at(i + 1, j), at(i, j + 1));
+            }
+        }
+        std::vector<bool> matched(n, false);
+        for (std::size_t i = 0, j = 0; i < n && j < m;) {
+            if (pairs(i, j) && at(i, j) == at(i + 1, j + 1) + 1) {
+                world.entity(ids[i])->restore(world, sv[j].fields);
+                matched[i] = true;
+                ++out.restored;
+                ++i;
+                ++j;
+            } else if (at(i + 1, j) >= at(i, j + 1)) {
+                ++i;
+            } else {
+                ++j;
+            }
+        }
+        out.unmatched_saved += m - static_cast<std::size_t>(at(0, 0));
+        if (classname == "light" || classname == "light_spot") {
+            continue;
+        }
+        for (std::size_t i = 0; i < n; ++i) {
+            if (!matched[i]) {
+                world.remove(ids[i]);
+                ++out.removed;
+            }
+        }
+    }
+    return out;
+}
+
 bool identifier(std::string_view s) {
     if (s.empty() || std::isdigit(static_cast<unsigned char>(s.front()))) {
         return false;
@@ -234,6 +349,7 @@ std::array<float, 2> Session::load_save(std::span<const std::byte> data) {
     m.world->set_player_character(std::move(character));
     enter(m);
     m.world->start(false);
+    loaded_ = restore_entities(*m.world, saved);
     sim::Player& p = m.world->spawn_player();
     if (feet && !p.teleport(*m.world, *feet)) {
         std::fprintf(stderr, "load: no room for the player where the save has it\n");

@@ -241,13 +241,16 @@ TEST_CASE("Level changes: every door names a map and landmarks that exist") {
 }
 
 TEST_CASE("Session: loading the original's saves") {
-    const auto dir = test::game_dir();
     const char* saves = std::getenv("OPENBL_SAVE_DIR");
-    if (!dir || !saves) {
-        MESSAGE("OPENBL_GAME_DIR or OPENBL_SAVE_DIR not set; skipping");
+    if (!saves) {
+        MESSAGE("OPENBL_SAVE_DIR not set; skipping");
         return;
     }
-    const vfs::GameFileSystem fs(*dir);
+    // Over the maps they were made on: the install the save folder is in,
+    // with its mod (<install>/Unofficial_Patch/save: the Unofficial Patch).
+    const std::filesystem::path save_dir(saves);
+    const std::filesystem::path mod_dir = save_dir.parent_path();
+    const vfs::GameFileSystem fs(mod_dir.parent_path(), {mod_dir.filename().string()});
     game::Session session(fs, {"Brujah", false, [](std::string_view) {}, {}});
     std::size_t loaded = 0;
     for (const auto& entry : std::filesystem::directory_iterator(saves)) {
@@ -302,6 +305,18 @@ TEST_CASE("Session: loading the original's saves") {
         }
         REQUIRE(player->character());
         CHECK(player->character()->current("Strength") == strength);
+        // The map's entities: nearly all found in the save, a few gone.
+        const auto& entities = session.loaded_entities();
+        CHECK(entities.restored > 500);
+        CHECK(entities.removed < entities.restored / 10);
+        MESSAGE(map << ": " << entities.restored << " entities restored, " << entities.removed << " removed, "
+                    << entities.unmatched_saved << " saved entities spawned while playing");
+        // Where the save stood the player is solid ground (an elevator where
+        // the save has it): a second later it is still there.
+        for (int t = 0; t < 60; ++t) {
+            session.world().player()->move(session.world(), sim::UserCommand{}, 1.0f / 60.0f);
+        }
+        CHECK(std::abs(session.world().player()->feet()[2] - origin[2]) < 2.0f);
         // The scripts' globals came back.
         for (const auto& [name, value] : globals) {
             CAPTURE(name);

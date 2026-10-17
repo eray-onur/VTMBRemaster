@@ -21,6 +21,11 @@ bool Trigger::active() const {
     return enabled_ && !hidden() && !removed() && (spawnflags() & 1) && value("filtername").empty();
 }
 
+void Trigger::restore(World& world, const SavedFields& saved) {
+    Entity::restore(world, saved);
+    enabled_ = saved_int(saved, "m_bDisabled") == 0;
+}
+
 bool Trigger::input(World&, std::string_view name, std::string_view, EntityId, EntityId) {
     if (iequals(name, "Enable")) {
         enabled_ = true;

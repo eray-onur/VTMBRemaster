@@ -43,6 +43,10 @@ public:
     void spawn(World& world) override {
         fire_output(world, "OnSpawn", id());
     }
+    void restore(World& world, const SavedFields& saved) override {
+        Entity::restore(world, saved);
+        enabled_ = saved_int(saved, "m_bDisabled") == 0;
+    }
     bool input(World& world, std::string_view name, std::string_view, EntityId activator, EntityId) override {
         if (iequals(name, "Trigger")) {
             if (enabled_) {
@@ -87,6 +91,16 @@ public:
     void think(World& world) override {
         fire(world);
         schedule(world);
+    }
+    // m_iDisabled; a running timer starts its wait again.
+    void restore(World& world, const SavedFields& saved) override {
+        Entity::restore(world, saved);
+        enabled_ = saved_int(saved, "m_iDisabled") == 0;
+        if (enabled_) {
+            schedule(world);
+        } else {
+            set_next_think(std::nullopt);
+        }
     }
     bool input(World& world, std::string_view name, std::string_view parameter, EntityId, EntityId) override {
         if (iequals(name, "Enable") || (iequals(name, "Toggle") && !enabled_)) {
