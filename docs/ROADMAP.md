@@ -178,7 +178,8 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [ ] Character creation through to every ending
 - [x] Load original saves, first part: the map, the player's position, view and character sheet, the scripts' `G` (`--load SAVE`; [formats/saves.md](formats/saves.md#loading-a-save))
 - [x] Load original saves, second part: the map's entities aligned with the save's class by class (names, hidden, removed, doors where they were, triggers, relays and timers disabled); checked over the Unofficial Patch's maps the test saves were made on
-- [ ] Load original saves: entities spawned while playing, props and NPCs where they were, money, quests and items, the event queue, the other visited maps
+- [x] Load original saves: the player's items (the entities it owns)
+- [ ] Load original saves: entities spawned while playing, props and NPCs where they were, money and quests (needs a save that has some), ammunition, the event queue, the other visited maps
 - [ ] Mods: the Unofficial Patch's textures that the TTH reader rejects, its Python's `import nt`
 - [ ] Parity test suite passes for every map
 

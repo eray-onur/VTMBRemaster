@@ -305,6 +305,9 @@ TEST_CASE("Session: loading the original's saves") {
         }
         REQUIRE(player->character());
         CHECK(player->character()->current("Strength") == strength);
+        // What the tutorial's player carries in every test save.
+        CHECK(player->character()->items.contains("item_g_wallet"));
+        CHECK(player->character()->items.contains("item_g_keyring"));
         // The map's entities: nearly all found in the save, a few gone.
         const auto& entities = session.loaded_entities();
         CHECK(entities.restored > 500);

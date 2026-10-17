@@ -341,6 +341,19 @@ std::array<float, 2> Session::load_save(std::span<const std::byte> data) {
         }
     }
 
+    // What it carries: the items the player owns (m_hOwnerEntity is the
+    // owner's slot in the entity table), each m_iItemCount of it (at least
+    // one).
+    for (const auto& e : saved.entities) {
+        if (!e.classname.starts_with("item_")) {
+            continue;
+        }
+        const sim::SavedFields fields = sim::saved_fields(e);
+        if (sim::saved_int(fields, "m_hOwnerEntity", -1) == player->id) {
+            character.items[e.classname] += std::max(1, sim::saved_int(fields, "m_iItemCount"));
+        }
+    }
+
     scripts_->bind(nullptr);
     current_ = nullptr;
     dialogue_.reset();

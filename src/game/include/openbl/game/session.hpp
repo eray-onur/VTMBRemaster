@@ -66,8 +66,8 @@ public:
     // variables (G), and the map's entities as saved: names, hidden, doors
     // where they were, triggers, relays and timers disabled, the ones gone
     // removed (loaded_entities()). Returns the player's view (pitch, yaw).
-    // Entities spawned while playing, money, quests and items are not
-    // restored yet. The save must be loaded over the map it was made on
+    // The player's items too. Entities spawned while playing, money and
+    // quests are not restored yet. The save must be loaded over the map it was made on
     // (with the mod it was made with). Throws std::runtime_error (or formats::FormatError)
     // for a save it cannot use.
     std::array<float, 2> load_save(std::span<const std::byte> sav);
