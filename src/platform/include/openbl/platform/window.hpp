@@ -14,7 +14,7 @@ struct SDL_Window;
 namespace openbl::platform {
 
 enum class Key : std::uint8_t {
-    W, A, S, D, Q, E, C, P, V, Space, Ctrl, Shift, Escape, Tab, F1, F2, F3, F4,
+    W, A, S, D, Q, E, C, I, L, P, V, Space, Ctrl, Shift, Escape, Tab, F1, F2, F3, F4, F8,
     Num1, Num2, Num3, Num4, Num5, Num6, Num7, Num8, Num9, // The number row (and keypad).
     Count
 };
@@ -32,6 +32,9 @@ public:
     float mouse_dx() const { return mouse_dx_; }
     float mouse_dy() const { return mouse_dy_; }
     float wheel() const { return wheel_; }
+    // Where the cursor is, in window pixels from the top left.
+    float mouse_x() const { return mouse_x_; }
+    float mouse_y() const { return mouse_y_; }
 
 private:
     friend class Window;
@@ -42,6 +45,7 @@ private:
     float mouse_dx_ = 0;
     float mouse_dy_ = 0;
     float wheel_ = 0;
+    float mouse_x_ = 0, mouse_y_ = 0;
 };
 
 struct WindowDesc {
@@ -63,6 +67,8 @@ public:
 
     const Input& input() const { return input_; }
     std::pair<std::uint32_t, std::uint32_t> framebuffer_size() const;
+    // In window points, as the mouse position is (the framebuffer may be larger).
+    std::pair<int, int> size() const;
     bool minimized() const;
     void set_title(const std::string& title);
     // Hides the cursor and reports unbounded relative motion while enabled.

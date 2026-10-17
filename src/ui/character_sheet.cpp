@@ -1,0 +1,378 @@
+#include "openbl/ui/character_sheet.hpp"
+
+#include "openbl/formats/keyvalues.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <cmath>
+#include <string>
+#include <tuple>
+#include <vector>
+
+namespace openbl::ui {
+
+namespace {
+
+using render::UiColor;
+using render::UiRect;
+
+// All positions are the footage's, at 1280x720 (the screen's client area).
+constexpr const char* kArt = "interface/charactermaintenance/";
+
+const UiColor kTitle = UiColor::rgba8(238, 228, 196);  // Section and column titles.
+const UiColor kLabel = UiColor::rgba8(206, 184, 146);  // Stat names, feats.
+const UiColor kTab = UiColor::rgba8(240, 240, 240);
+const UiColor kTabOn = UiColor::rgba8(110, 190, 236);  // The open tab.
+const UiColor kLeader = UiColor::rgba8(150, 146, 136); // The line from a name to its bubbles.
+const UiColor kButton = UiColor::rgba8(140, 140, 140);
+const UiColor kQuest = UiColor::rgba8(70, 230, 70);    // The journal's entries.
+const UiColor kText = UiColor::rgba8(236, 236, 236);
+
+// The tabs: their names' left edges and baseline.
+struct TabPlace {
+    CharacterSheet::Tab tab;
+    const char* text;
+    float x;
+};
+constexpr TabPlace kTabs[] = {{CharacterSheet::Tab::Sheet, "Sheet", 65},
+                              {CharacterSheet::Tab::Info, "Info", 240},
+                              {CharacterSheet::Tab::QuestLog, "Quest Log", 387}};
+constexpr float kTabBaseline = 85;
+
+// The sheet's three columns: their left edges; the first bubble's middle
+// is 206.5 in, the next ones 21.9 apart; the name's baseline is 8 below the
+// bubbles' middle.
+constexpr float kColumns[] = {27, 342, 657};
+constexpr float kFirstBubble = 206.5f, kBubbleStep = 21.9f, kLeaderEnd = 193;
+constexpr float kBubbleW = 20, kBubbleH = 15; // 16x16 art at 1.25 x 0.9375.
+
+struct Group {
+    const char* title;
+    std::array<const char*, 4> stats; // Internal names; null past the end.
+};
+constexpr Group kAttributes[] = {{"Physical", {"Strength", "Dexterity", "Stamina", nullptr}},
+                                 {"Social", {"Charisma", "Manipulation", "Appearance", nullptr}},
+                                 {"Mental", {"Perception", "Intelligence", "Wits", nullptr}}};
+constexpr Group kAbilities[] = {{"Talents", {"Brawl", "Dodge", "Intimidation", "Subterfuge"}},
+                                {"Skills", {"Firearms", "Melee", "Security", "Stealth"}},
+                                {"Knowledges", {"Computer", "Finance", "Investigation", "Academics"}}};
+
+// The feats window's groups: name and the feats (internal names).
+struct FeatGroup {
+    const char* title;
+    std::vector<std::pair<const char*, const char*>> feats; // Shown name, internal name.
+};
+const FeatGroup kFeats[] = {
+    {"Combat",
+     {{"Unarmed", "Close_Combat_Brawl"}, {"Melee", "Close_Combat_Melee"}, {"Ranged", "Ranged_Combat"},
+      {"Defense", "Defensive_Maneuvers"}}},
+    {"Covert",
+     {{"Lockpicking", "Intrusion"}, {"Sneaking", "Sneaking"}, {"Hacking", "Hacking"}, {"Inspection", "Inspection"},
+      {"Research", "Research"}}},
+    {"Mental", {{"Haggle", "Haggle"}, {"Intimidate", "Intimidate"}, {"Persuasion", "Persuasion"}, {"Seduction", "Seduction"}}},
+    {"Soak", {{"Bashing", "Soak_vs_Bashing"}, {"Lethal", "Soak_vs_Lethal"}, {"Aggravated", "Soak_vs_Aggravated"}}},
+};
+constexpr float kFeatTitles[] = {148, 251, 378, 481};
+constexpr float kFeatStep = 19.7f;
+
+std::string lower(std::string_view s) {
+    std::string out(s);
+    std::transform(out.begin(), out.end(), out.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return out;
+}
+
+} // namespace
+
+const render::UiFont* CharacterSheet::font(std::string_view face, int tall_at_720) const {
+    return ui_.face(face, static_cast<int>(std::lround(tall_at_720 * ui_.height() / 720.0f)));
+}
+
+std::optional<CharacterSheet::Tab> CharacterSheet::tab_at(float x, float y) const {
+    const render::UiFont* f = font("Vamp_Small", 14);
+    if (!f || y < Y(kTabBaseline - 14) || y > Y(kTabBaseline + 4)) {
+        return std::nullopt;
+    }
+    for (const TabPlace& t : kTabs) {
+        if (x >= X(t.x) - 4 && x <= X(t.x) + ui_.text_width(*f, t.text) + 4) {
+            return t.tab;
+        }
+    }
+    return std::nullopt;
+}
+
+void CharacterSheet::title(float cx, float x0, float x1, float y, std::string_view text) {
+    // The divider (its art's line between rows 11 and 25 of 32), the title
+    // on a black patch over its middle.
+    // (Its curls sit 26 pixels in from the art's ends at this stretch.)
+    ui_.image(std::string(kArt) + "cm_divider", {X(x0 - 23), Y(y) - Y(15), X(x1 + 19) - X(x0 - 23), Y(30)});
+    const render::UiFont* f = font("Vamp_MainFont", 26);
+    if (!f) {
+        return;
+    }
+    const float w = ui_.text_width(*f, text);
+    ui_.fill({X(cx) - w * 0.5f - X(6), Y(y) - Y(12), w + X(12), Y(22)}, UiColor{0, 0, 0, 1});
+    ui_.text(*f, std::round(X(cx) - w * 0.5f), std::round(Y(y + 6)), text, kTitle);
+}
+
+void CharacterSheet::art(std::string_view file, float x, float y) {
+    const std::string material = std::string(kArt) + std::string(file);
+    const auto size = ui_.image_size(material);
+    if (!size) {
+        return;
+    }
+    ui_.image(material, {X(x), Y(y), X(static_cast<float>(size->first) * 1.25f), Y(static_cast<float>(size->second) * 0.9375f)});
+}
+
+void CharacterSheet::bubbles(float x, float y, int count, int filled, int base) {
+    for (int i = 0; i < count; ++i) {
+        // Filled to the base value, then the bonus (current over base) in blue.
+        const char* art = i < std::min(filled, base) ? "cm_bubble_filled" : i < filled ? "cm_bubble_bonus" : "cm_bubble_empty";
+        const float cx = x + kBubbleStep * static_cast<float>(i);
+        ui_.image(std::string(kArt) + art, {X(cx - kBubbleW * 0.5f), Y(y - kBubbleH * 0.5f), X(kBubbleW), Y(kBubbleH)});
+    }
+}
+
+void CharacterSheet::draw(const sim::Character& character) {
+    // The street behind it all, stretched to the screen; the sheet and the
+    // quest log show it only faintly, the Info tab through a fog darker on
+    // the left.
+    ui_.image(std::string(kArt) + "background", {0, 0, ui_.width(), ui_.height()});
+    if (tab != Tab::Info) {
+        ui_.fill({0, 0, ui_.width(), ui_.height()}, UiColor{0, 0, 0, 0.93f});
+    } else {
+        ui_.image(std::string(kArt) + "cm_fogging", {0, 0, ui_.width(), ui_.height()});
+    }
+    draw_header(character);
+    switch (tab) {
+    case Tab::Sheet: draw_sheet(character); break;
+    case Tab::Info: draw_info(character); break;
+    case Tab::QuestLog: draw_quests(character); break;
+    }
+}
+
+void CharacterSheet::draw_header(const sim::Character& character) {
+    ui_.image(std::string(kArt) + "cm_topbar", {0, 0, X(1280), Y(120)});
+    const std::string clan = lower(sim::clan_name(character.current("Clan")));
+    if (!clan.empty()) {
+        ui_.image(std::string(kArt) + "cm_clan_symbol_" + clan, {X(15), Y(7), X(80), Y(60)});
+    }
+    if (const render::UiFont* f = font("Vamp_MainFont", 20)) {
+        ui_.text(*f, X(96), Y(45), name, kTitle);
+    }
+    if (const render::UiFont* f = font("Vamp_MainFont", 16)) {
+        for (const auto& [label, cx] : {std::pair{"Humanity", 738.0f}, {"Masquerade", 1120.0f}}) {
+            ui_.text(*f, std::round(X(cx) - ui_.text_width(*f, label) * 0.5f), Y(29), label, kTitle);
+        }
+    }
+    // Humanity: ten bubbles; the Masquerade: the bar's five masks, struck
+    // through one by one as it is broken.
+    const int humanity = character.current("Humanity");
+    for (int i = 0; i < 10; ++i) {
+        const float cx = 637 + 22.4f * static_cast<float>(i);
+        ui_.image(std::string(kArt) + (i < humanity ? "cm_bubble_filled" : "cm_bubble_empty"),
+                  {X(cx - kBubbleW * 0.5f), Y(44 - kBubbleH * 0.5f), X(kBubbleW), Y(kBubbleH)});
+    }
+    const int broken = std::clamp(character.current("Masquerade"), 0, 5);
+    for (int i = 0; i < broken; ++i) {
+        const float cx = 1012 + 52.5f * static_cast<float>(i);
+        ui_.image(std::string(kArt) + "cm_masquerade_strike", {X(cx - 20), Y(56 - 15), X(40), Y(30)});
+    }
+    if (const render::UiFont* f = font("Vamp_Small", 14)) {
+        for (const TabPlace& t : kTabs) {
+            ui_.text(*f, X(t.x), Y(kTabBaseline), t.text, t.tab == tab ? kTabOn : kTab);
+        }
+    }
+}
+
+void CharacterSheet::draw_sheet(const sim::Character& character) {
+    const render::UiFont* label = font("Vamp_Small", 14);
+    const render::UiFont* column = font("Vamp_MainFont", 16);
+    if (!label || !column) {
+        return;
+    }
+    const auto& rules = character.rules();
+    const auto row = [&](float col, float y, std::string_view stat) {
+        const formats::StatDef* def = rules.stat(stat);
+        const std::string text = def ? def->name : std::string(stat);
+        const float x = X(col);
+        const float w = ui_.text_width(*label, text);
+        ui_.text(*label, x, Y(y + 8), text, kLabel);
+        // The leader: a grey line from the name to the bubbles.
+        ui_.fill({x + w + X(2), Y(y + 7), X(col + kLeaderEnd) - (x + w + X(2)), std::max(1.0f, Y(1))}, kLeader);
+        const auto value = character.stat(stat);
+        bubbles(col + kFirstBubble, y, 5, value ? value->current : 0, value ? value->base : 0);
+    };
+    const auto group = [&](const Group (&groups)[3], float title_y, float columns_y, float first_row) {
+        for (int c = 0; c < 3; ++c) {
+            const float w = ui_.text_width(*column, groups[c].title);
+            ui_.text(*column, std::round(X(kColumns[c] + 152) - w * 0.5f), Y(columns_y), groups[c].title, kTitle);
+            for (int r = 0; r < 4 && groups[c].stats[r]; ++r) {
+                row(kColumns[c], first_row + 27.0f * static_cast<float>(r), groups[c].stats[r]);
+            }
+        }
+        (void)title_y;
+    };
+    title(502, 52, 968, 110, "Attributes");
+    group(kAttributes, 110, 140, 156.5f);
+    title(502, 52, 968, 251, "Abilities");
+    group(kAbilities, 251, 281, 296);
+    title(502, 52, 968, 417, "Disciplines");
+    // The disciplines it has, three to a row.
+    std::vector<std::string> disciplines;
+    for (const auto& category : rules.stats) {
+        if (!formats::iequals(category.key, "Disciplines")) {
+            continue;
+        }
+        for (const auto& d : category.stats) {
+            const auto value = character.stat(d.internal_name);
+            // Not the blood powers every vampire has (shown elsewhere).
+            const bool blood = formats::iequals(d.internal_name, "Corpus_Vampirus") ||
+                               formats::iequals(d.internal_name, "Blood_Healing");
+            if (!d.disabled && !blood && value && value->current >= 1) {
+                disciplines.push_back(d.internal_name);
+            }
+        }
+    }
+    for (std::size_t i = 0; i < disciplines.size(); ++i) {
+        row(kColumns[i % 3], 441 + 27.0f * static_cast<float>(i / 3), disciplines[i]);
+    }
+
+    // The description box (empty until a stat is pointed at).
+    art("infowindow", -150, 477);
+
+    // Feats.
+    art("featwindow", 960, 94);
+    const render::UiFont* big = font("Vamp_MainFont", 20);
+    if (big) {
+        ui_.text(*big, std::round(X(1117) - ui_.text_width(*big, "Feats") * 0.5f), Y(118), "Feats", kTitle);
+    }
+    for (std::size_t g = 0; g < std::size(kFeats); ++g) {
+        const float ty = kFeatTitles[g];
+        ui_.text(*column, std::round(X(1117) - ui_.text_width(*column, kFeats[g].title) * 0.5f), Y(ty), kFeats[g].title,
+                 kTitle);
+        for (std::size_t i = 0; i < kFeats[g].feats.size(); ++i) {
+            const auto& [shown, internal] = kFeats[g].feats[i];
+            const std::string text = std::string(shown) + " ~ " + std::to_string(character.trait(internal).value_or(0));
+            ui_.text(*label, std::round(X(1117) - ui_.text_width(*label, text) * 0.5f),
+                     Y(ty + 20 + kFeatStep * static_cast<float>(i)), text, kLabel);
+        }
+    }
+
+    // Experience and the buttons.
+    if (column) {
+        ui_.text(*column, std::round(X(1125) - ui_.text_width(*column, "Experience") * 0.5f), Y(590), "Experience",
+                 kTitle);
+    }
+    art("experience", 970.5f, 588.8f);
+    if (const render::UiFont* f = font("Vamp_MainFont", 26)) {
+        const std::string xp = std::to_string(std::max(0, character.current("Experience")));
+        ui_.text(*f, std::round(X(1129) - ui_.text_width(*f, xp) * 0.5f), Y(628), xp, kTitle);
+    }
+    const auto button = [&](float x0, float y0, float x1, float y1, std::string_view text) {
+        const UiColor edge = UiColor::rgba8(96, 96, 96);
+        ui_.fill({X(x0), Y(y0), X(x1) - X(x0), 1}, edge);
+        ui_.fill({X(x0), Y(y1), X(x1) - X(x0), 1}, edge);
+        ui_.fill({X(x0), Y(y0), 1, Y(y1) - Y(y0)}, edge);
+        ui_.fill({X(x1), Y(y0), 1, Y(y1) - Y(y0) + 1}, edge);
+        ui_.text(*label, std::round(X((x0 + x1) * 0.5f) - ui_.text_width(*label, text) * 0.5f), Y(y1 - 7), text, kButton);
+    };
+    button(1000, 650, 1259, 673, "Turn AutoLevel On");
+    button(1000, 680, 1122, 703, "Accept");
+    button(1136, 680, 1259, 703, "Cancel");
+}
+
+void CharacterSheet::draw_info(const sim::Character& character) {
+    title(342, 45, 657, 119, "Info");
+    art("infowindow2", 30, 141);
+    // The clan's advantage and penalty (clandoc000.txt).
+    const std::string clan(sim::clan_name(character.current("Clan")));
+    const formats::CharTemplate* t = nullptr;
+    // (clandoc000.txt names each player template twice: its stats, then a
+    // text-only entry with these.)
+    for (const auto& c : character.rules().templates) {
+        if (formats::iequals(c.template_name, "Player_" + clan) && !c.short_description.empty()) {
+            t = &c;
+        }
+    }
+    if (const render::UiFont* f = font("Vamp_Small", 18)) {
+        ui_.text(*f, X(50), Y(193), "Clan: " + (t ? t->name : clan), kText);
+    }
+    if (const render::UiFont* f = font("Vamp_Dialog_Base", 15); f && t) {
+        ui_.text(*f, X(53), Y(218), t->short_description, kText);
+        ui_.text(*f, X(53), Y(280), t->short_penalty, kText);
+    }
+    const render::UiFont* label = font("Vamp_Small", 14);
+    if (label) {
+        const UiColor edge = UiColor::rgba8(96, 96, 96);
+        ui_.fill({X(1136), Y(680), X(123), 1}, edge);
+        ui_.fill({X(1136), Y(703), X(123), 1}, edge);
+        ui_.fill({X(1136), Y(680), 1, Y(23)}, edge);
+        ui_.fill({X(1259), Y(680), 1, Y(24)}, edge);
+        ui_.text(*label, std::round(X(1197) - ui_.text_width(*label, "Accept") * 0.5f), Y(696), "Accept", kButton);
+    }
+}
+
+void CharacterSheet::draw_quests(const sim::Character& character) {
+    const render::UiFont* label = font("Vamp_Small", 14);
+    if (!label) {
+        return;
+    }
+    // The regions, the one being played lit.
+    constexpr std::pair<const char*, const char*> regions[] = {
+        {"santamonica", "Santa Monica"}, {"downtown", "Downtown"}, {"hollywood", "Hollywood"}, {"chinatown", "Chinatown"}};
+    for (std::size_t i = 0; i < std::size(regions); ++i) {
+        ui_.text(*label, X(54 + 250.0f * static_cast<float>(i)), Y(120), regions[i].second,
+                 region == regions[i].first ? kTabOn : kTab);
+    }
+    title(403, 47, 780, 142, "Active Quests");
+    title(1034, 815, 1270, 142, "Completed");
+    title(1034, 815, 1270, 431, "Failed");
+    art("activequestwindow", 33, 165);
+    art("completedquest", 808, 165);
+    art("failedquest", 808, 454);
+    // The boxes' scroll buttons: the art points down; the top ones are it
+    // turned over ("_up" is the button not pressed).
+    for (const auto& [x, y, top] : {std::tuple{762.0f, 182.0f, true}, {762.0f, 679.0f, false}, {1242.0f, 182.0f, true},
+                                    {1242.0f, 392.0f, false}, {1242.0f, 470.0f, true}, {1242.0f, 679.0f, false}}) {
+        ui_.image(std::string(kArt) + "cm_dropdownbutton_up", {X(x - 8), Y(y - 7), X(16), Y(14)}, {},
+                  top ? UiRect{0, 1, 1, -1} : UiRect{0, 0, 1, 1});
+    }
+    // This region's quests: the active ones in the big box, title then the
+    // state's text; finished ones (success or failure) in the others.
+    const render::UiFont* head = font("Vamp_Small", 16);
+    const render::UiFont* body = font("Vamp_Dialog_Base", 15);
+    if (!head || !body) {
+        return;
+    }
+    float active_y = 186, done_y = 186, failed_y = 475;
+    for (const auto& [title_text, state] : character.quests) {
+        const formats::Quest* q = character.rules().quest(title_text);
+        if (!q || q->region != region) {
+            continue;
+        }
+        const formats::QuestState* s = nullptr;
+        for (const auto& st : q->states) {
+            if (st.id == state) {
+                s = &st;
+            }
+        }
+        const std::string heading = q->display_name.empty() ? q->title : q->display_name;
+        const bool done = s && formats::iequals(s->type, "success");
+        const bool failed = s && formats::iequals(s->type, "failure");
+        float& y = failed ? failed_y : done ? done_y : active_y;
+        const float x = failed || done ? 815.0f : 43.0f;
+        const float width = failed || done ? 410.0f : 700.0f;
+        ui_.text(*head, X(x), Y(y), heading, kQuest);
+        y += 18;
+        if (s && !done && !failed) {
+            for (const std::string& line : ui_.wrap(*body, s->description, X(width))) {
+                ui_.text(*body, X(x), Y(y), line, kQuest);
+                y += 17;
+            }
+        }
+        y += 8;
+    }
+}
+
+} // namespace openbl::ui

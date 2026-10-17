@@ -1,4 +1,5 @@
 add_library(openbl_ui
+    character_sheet.cpp
     dialogue_box.cpp
     hud.cpp)
 add_library(openbl::ui ALIAS openbl_ui)

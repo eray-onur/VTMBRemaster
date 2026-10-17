@@ -77,6 +77,10 @@ public:
     // A scheme font by name, sized for the screen; null if the scheme or the
     // font file lacks it.
     const UiFont* font(std::string_view name);
+    // A bitmap font by face and size in pixels ("Vamp_Small", 14), for
+    // screens whose fonts the scheme does not name; the nearest size within
+    // four pixels. Null if there is none.
+    const UiFont* face(std::string_view face, int tall, int weight = 1000);
     // Draws `text` (Windows-1252) with its baseline at `y`; returns its width.
     // Wraps nothing: see wrap().
     float text(const UiFont& font, float x, float y, std::string_view text, UiColor color);
@@ -119,6 +123,7 @@ private:
     const rhi::BindGroup& bind_group(const rhi::Texture* texture, bool additive);
     void push(const rhi::Texture* texture, bool additive, const UiRect& rect, const UiRect& uv, UiColor color);
     void load_scheme();
+    void load_font(std::unique_ptr<UiFont>& slot, std::string_view face, int tall, int weight);
 
     rhi::Device& device_;
     const vfs::GameFileSystem& files_;

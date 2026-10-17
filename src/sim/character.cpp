@@ -143,6 +143,9 @@ Rules Rules::load(const vfs::GameFileSystem& files) {
             r.templates.insert(r.templates.end(), t.begin(), t.end());
         } else if (file.starts_with("quests_")) {
             auto q = formats::parse_quests(doc(path));
+            for (auto& quest : q) {
+                quest.region = file.substr(7, file.size() - 7 - 4); // quests_<region>.txt
+            }
             r.quests.insert(r.quests.end(), q.begin(), q.end());
         } else if (file == "strings.txt" || file == "strings_internal.txt") {
             // StringData/Strings/<table>/Name0, Name1, ...

@@ -18,6 +18,8 @@ int key_index(SDL_Scancode code) {
     case SDL_SCANCODE_Q: return static_cast<int>(Key::Q);
     case SDL_SCANCODE_E: return static_cast<int>(Key::E);
     case SDL_SCANCODE_C: return static_cast<int>(Key::C);
+    case SDL_SCANCODE_I: return static_cast<int>(Key::I);
+    case SDL_SCANCODE_L: return static_cast<int>(Key::L);
     case SDL_SCANCODE_P: return static_cast<int>(Key::P);
     case SDL_SCANCODE_V: return static_cast<int>(Key::V);
     case SDL_SCANCODE_SPACE: return static_cast<int>(Key::Space);
@@ -29,6 +31,7 @@ int key_index(SDL_Scancode code) {
     case SDL_SCANCODE_F2: return static_cast<int>(Key::F2);
     case SDL_SCANCODE_F3: return static_cast<int>(Key::F3);
     case SDL_SCANCODE_F4: return static_cast<int>(Key::F4);
+    case SDL_SCANCODE_F8: return static_cast<int>(Key::F8);
     case SDL_SCANCODE_1: case SDL_SCANCODE_KP_1: return static_cast<int>(Key::Num1);
     case SDL_SCANCODE_2: case SDL_SCANCODE_KP_2: return static_cast<int>(Key::Num2);
     case SDL_SCANCODE_3: case SDL_SCANCODE_KP_3: return static_cast<int>(Key::Num3);
@@ -111,6 +114,8 @@ bool Window::poll_events() {
         case SDL_EVENT_MOUSE_MOTION:
             input_.mouse_dx_ += event.motion.xrel;
             input_.mouse_dy_ += event.motion.yrel;
+            input_.mouse_x_ = event.motion.x;
+            input_.mouse_y_ = event.motion.y;
             break;
         case SDL_EVENT_MOUSE_WHEEL:
             input_.wheel_ += event.wheel.y;
@@ -124,6 +129,12 @@ bool Window::poll_events() {
         }
     }
     return keep_running;
+}
+
+std::pair<int, int> Window::size() const {
+    int w = 0, h = 0;
+    SDL_GetWindowSize(window_, &w, &h);
+    return {w, h};
 }
 
 std::pair<std::uint32_t, std::uint32_t> Window::framebuffer_size() const {

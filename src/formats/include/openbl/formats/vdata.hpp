@@ -60,6 +60,8 @@ std::vector<FeatDef> parse_feats(const KvDocument& doc);
 struct CharTemplate {
     std::string template_name, parent; // parent: ParentTemplateName, or empty.
     std::string name, description;
+    // The character screen's Info tab: the clan's advantage and penalty.
+    std::string short_description, short_penalty;
     VdataFields general, attributes, abilities, disciplines, numina, resistances;
     VdataFields reactions_to;     // Reactions/To: clan -> reaction.
     VdataFields loiter_activities; // Activity -> weight.
@@ -86,6 +88,9 @@ struct QuestState {
 
 struct Quest {
     std::string title;        // Used by dialogue and scripts.
+    // The journal's region tab: "santamonica", "downtown", "hollywood",
+    // "chinatown" (the quests_<region>.txt it comes from); "main" otherwise.
+    std::string region;
     std::string display_name; // Journal heading.
     std::vector<QuestState> states;
 };

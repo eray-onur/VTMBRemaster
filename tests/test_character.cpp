@@ -200,3 +200,31 @@ TEST_CASE("Character: the discipline the HUD shows, and its power's name") {
         CHECK_FALSE(shown->name.empty());
     }
 }
+
+TEST_CASE("Character screen data: quest regions and the clans' short texts") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    REQUIRE(rules.quest("Romero"));
+    CHECK(rules.quest("Romero")->region == "hollywood");
+    CHECK(rules.quest("Romero")->display_name == "You Only Die Once A Night");
+    for (const auto& q : rules.quests) {
+        CAPTURE(q.title);
+        CHECK((q.region == "santamonica" || q.region == "downtown" || q.region == "hollywood" ||
+               q.region == "chinatown" || q.region == "main"));
+    }
+    // clandoc000.txt names each player template twice: its stats, then a
+    // text-only entry with the descriptions.
+    const formats::CharTemplate* gangrel = nullptr;
+    for (const auto& t : rules.templates) {
+        if (t.template_name == "Player_Gangrel" && !t.short_description.empty()) {
+            gangrel = &t;
+        }
+    }
+    REQUIRE(gangrel);
+    CHECK(gangrel->short_description == "+5 to Strength, Wits, and Stamina during Frenzy.");
+    CHECK(gangrel->short_penalty == "-1 on all Frenzy checks.");
+}

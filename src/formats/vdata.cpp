@@ -171,6 +171,8 @@ std::vector<CharTemplate> parse_char_templates(const KvDocument& doc) {
                 t.parent = text(*tx, "ParentTemplateName");
                 t.name = text(*tx, "Name");
                 t.description = text(*tx, "Description");
+                t.short_description = text(*tx, "ShortDescription");
+                t.short_penalty = text(*tx, "ShortPenaltyDescription");
             }
             t.general = fields(c.find("General"));
             t.attributes = fields(c.find("Attributes"));
@@ -215,6 +217,12 @@ CharTemplate resolve_char_template(const std::vector<CharTemplate>& templates, s
         }
         if (!t.description.empty()) {
             out.description = t.description;
+        }
+        if (!t.short_description.empty()) {
+            out.short_description = t.short_description;
+        }
+        if (!t.short_penalty.empty()) {
+            out.short_penalty = t.short_penalty;
         }
         merge(out.general, t.general);
         merge(out.attributes, t.attributes);

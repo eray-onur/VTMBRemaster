@@ -275,13 +275,27 @@ const UiFont* UiRenderer::font(std::string_view name) {
     if (def == scheme_fonts_.end()) {
         return nullptr;
     }
-    std::string face = lower(def->second.face);
+    load_font(slot, def->second.face, def->second.tall, def->second.weight);
+    return slot.get();
+}
+
+const UiFont* UiRenderer::face(std::string_view face, int tall, int weight) {
+    const std::string key = "face:" + lower(face) + "_" + std::to_string(tall) + "_" + std::to_string(weight);
+    auto& slot = fonts_[key];
+    if (!slot) {
+        load_font(slot, face, tall, weight);
+    }
+    return slot.get();
+}
+
+void UiRenderer::load_font(std::unique_ptr<UiFont>& slot, std::string_view face_name, int wanted, int weight) {
+    std::string face = lower(face_name);
     std::replace(face.begin(), face.end(), ' ', '_');
     // The file of that face, weight and size; or the nearest size there is.
     for (int delta = 0; delta <= 4 && !slot; ++delta) {
-        for (const int tall : {def->second.tall - delta, def->second.tall + delta}) {
+        for (const int tall : {wanted - delta, wanted + delta}) {
             char file[128];
-            std::snprintf(file, sizeof(file), "%s_%02d_%03d_000", face.c_str(), tall, def->second.weight);
+            std::snprintf(file, sizeof(file), "%s_%02d_%03d_000", face.c_str(), tall, weight);
             const auto data = files_.read(std::string("materials/fonts/") + file + ".fnt");
             if (!data || slot) {
                 continue;
@@ -300,7 +314,6 @@ const UiFont* UiRenderer::font(std::string_view name) {
             }
         }
     }
-    return slot.get();
 }
 
 namespace {

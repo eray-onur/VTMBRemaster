@@ -68,3 +68,22 @@ Replies are picked with the number keys only: the original has no mouse selectio
 Not yet: the `[P]`/`[S]` markers from `vdata/system/dialog.txt` (unconfirmed on screen); the replies fading in after the NPC's line (footage of the Red Spot clerk shows them brightening from dim).
 
 Not yet: the weapon and discipline icons, the stealth meter and the infobar icons (`materials/hud/infobar_icons`), the dialogue box (`hud/dialogfrmcrnrs`, `dialogfrmedgs`), the inventory, character sheet and other screens.
+
+## Character sheet
+
+The original's "character editor": `C` opens it on its Sheet tab, `L` on its Quest Log (`cfg/default.cfg`: `+chareditor`, `+questlog`); Escape or the same key closes it; the mouse picks the tabs. Code: `openbl/ui/character_sheet.hpp`. Its layout is in the client's code, not in a data file (the `resource/*.res` layouts are the menus'), so it is measured on footage of the original at 1280×720. It is a 1024×768 layout stretched to the screen: a 16×16 bubble is drawn 20×15, and every window texture at its own size times 1.25 by 0.9375 (the Feats frame spans 276 pixels for its 220 of art). The art is `materials/interface/charactermaintenance`.
+
+| Part | At 1280×720 |
+|---|---|
+| Behind | `background` stretched to the screen; the Sheet and Quest Log show it faintly (black at 93%), the Info tab through `cm_fogging` |
+| Header | `cm_topbar` across the top (1280×120; its five masks are the Masquerade's, struck through by `cm_masquerade_strike` per violation); the clan's `cm_clan_symbol_<clan>` at (15, 7); the name in `Vamp_MainFont` 20; Humanity's ten bubbles from x 637, 22.4 apart; the tabs Sheet, Info, Quest Log in `Vamp_Small` 14 at x 65, 240, 387 (the open one light blue) |
+| Sections | titles in `Vamp_MainFont` 26 over a stretched `cm_divider` (Attributes, Abilities, Disciplines at y 110, 251, 417); column titles in `Vamp_MainFont` 16 |
+| Stats | three columns from x 27, 342, 657; a row every 27 lines; the name in `Vamp_Small` 14 (tan), a grey line to x +193, five bubbles from x +206.5, 21.9 apart (`cm_bubble_filled` to the base value, `cm_bubble_bonus` above it, `cm_bubble_empty`) |
+| Disciplines | the ones the character has, three to a row (not the blood powers, `Blood_Healing` and `Corpus_Vampirus`) |
+| Feats | `featwindow` at (960, 94); Combat, Covert, Mental, Soak with their feats as "Unarmed ~ 1" (feats.txt's sums: `Close_Combat_Brawl`, `Intrusion`, `Soak_vs_Bashing`, …) |
+| Below | `infowindow` at (−150, 477), for the pointed-at stat's help; Experience in `experience` at (970.5, 588.8); the buttons Turn AutoLevel On, Accept, Cancel |
+| Info tab | `infowindow2` at (30, 141); "Clan: <name>", then the clan's advantage and penalty (`clandoc000.txt`'s `ShortDescription`, `ShortPenaltyDescription`, on the clan's text-only template entry) |
+| Quest Log | the regions Santa Monica, Downtown, Hollywood, Chinatown (the one being played lit); Active Quests (`activequestwindow`), Completed and Failed boxes with scroll buttons (`cm_dropdownbutton_up`, turned over for the top ones); a quest is its journal name in green small caps and its state's text, wrapped |
+
+Overlaid on the footage the bubbles, leader lines, frames and titles land within a pixel or two; the Quest Log shows the Romero quest of a save word for word. The name is the original's `name` setting ("unnamed" in `default.cfg`; "Bailey" in the footage is a player's own). Not yet: the help text of the stat under the mouse, spending experience, AutoLevel, the player's model in the background, scrolling the quest boxes.
+
