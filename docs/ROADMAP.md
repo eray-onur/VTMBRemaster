@@ -173,7 +173,8 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] Load menu: the saves with their name, map title, play time and date, loaded from the list ([UI.md](UI.md#load-game))
 - [x] Options menu: the six pages as the original lays them out; the mouse, volume and subtitles applied ([UI.md](UI.md#options))
 - [ ] Menus: the save dialog, confirmations, the loading screen; saving the options, applying the rest of them, setting keys
-- [ ] Character screen: spending experience, AutoLevel, the player's model, scrolling quests; character creation
+- [x] Character creation: the wizard's questions, clan pick and help as the original runs `charcreatewizard.txt`, its points spent as the clan's CharGen template says, the sheet's creation mode (Base and Sheet tabs, name, Reset Stats, Accept, Cancel); New Game starts the tutorial with the character made ([UI.md](UI.md#character-creation), [characters.md](scripting/characters.md#creation))
+- [ ] Character screen: spending experience, AutoLevel, the player's model (also on creation's Base tab), scrolling quests
 - [ ] HUD: choosing and using disciplines, the status line while one is on, `SetSafeArea`, the stealth meter, the infobar icons
 - [ ] Dialogue camera: turn limits, `DialogPOV` and `AutoPositionFromTarget`, attachments and named entities; NPCs turning over time
 - [x] Lip-sync, as the original's client does it: phonemes of the voice's `.lip` blended over the model's phoneme filter window, through the default and the character's own phoneme sets, onto its flex controllers in step with the voice; eyelids from the eyeballs' lid heights; blinking every 2.5 to 6 s with the client's 0.3 s curve ([ANIMATION.md](ANIMATION.md#lip-sync))

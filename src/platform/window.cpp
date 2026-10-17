@@ -32,6 +32,8 @@ int key_index(SDL_Scancode code) {
     case SDL_SCANCODE_F3: return static_cast<int>(Key::F3);
     case SDL_SCANCODE_F4: return static_cast<int>(Key::F4);
     case SDL_SCANCODE_F8: return static_cast<int>(Key::F8);
+    case SDL_SCANCODE_BACKSPACE: return static_cast<int>(Key::Backspace);
+    case SDL_SCANCODE_RETURN: case SDL_SCANCODE_KP_ENTER: return static_cast<int>(Key::Enter);
     case SDL_SCANCODE_1: case SDL_SCANCODE_KP_1: return static_cast<int>(Key::Num1);
     case SDL_SCANCODE_2: case SDL_SCANCODE_KP_2: return static_cast<int>(Key::Num2);
     case SDL_SCANCODE_3: case SDL_SCANCODE_KP_3: return static_cast<int>(Key::Num3);
@@ -80,6 +82,7 @@ bool Window::poll_events() {
     input_.mouse_dx_ = 0;
     input_.mouse_dy_ = 0;
     input_.wheel_ = 0;
+    input_.text_.clear();
     bool keep_running = true;
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
@@ -120,6 +123,9 @@ bool Window::poll_events() {
         case SDL_EVENT_MOUSE_WHEEL:
             input_.wheel_ += event.wheel.y;
             break;
+        case SDL_EVENT_TEXT_INPUT:
+            input_.text_ += event.text.text;
+            break;
         case SDL_EVENT_WINDOW_FOCUS_LOST:
             input_.keys_.fill(false);
             input_.buttons_.fill(false);
@@ -154,6 +160,14 @@ void Window::set_title(const std::string& title) {
 
 void Window::set_relative_mouse(bool enabled) {
     SDL_SetWindowRelativeMouseMode(window_, enabled);
+}
+
+void Window::set_text_input(bool enabled) {
+    if (enabled) {
+        SDL_StartTextInput(window_);
+    } else {
+        SDL_StopTextInput(window_);
+    }
 }
 
 bool Window::set_clipboard_text(const std::string& text) {

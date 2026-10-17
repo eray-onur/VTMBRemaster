@@ -8,6 +8,7 @@
 
 #include "openbl/render/ui_renderer.hpp"
 #include "openbl/sim/character.hpp"
+#include "openbl/sim/creation.hpp"
 
 #include <optional>
 #include <string>
@@ -18,7 +19,7 @@ namespace openbl::ui {
 
 class CharacterSheet {
 public:
-    enum class Tab { Sheet, Info, QuestLog };
+    enum class Tab { Sheet, Info, QuestLog, Base };
 
     explicit CharacterSheet(render::UiRenderer& ui) : ui_(ui) {}
 
@@ -30,8 +31,21 @@ public:
     // "chinatown" (the one being played is lit).
     std::string region = "santamonica";
 
+    // Character creation (docs/UI.md#character-creation): the sheet edits a
+    // new character, with Base (clan, gender) and Sheet tabs; its name is
+    // typed in, the bubbles raise and lower stats with its points, and
+    // Reset Stats, Accept and Cancel end it. Null: the game's sheet.
+    sim::Creation* creation = nullptr;
+    bool typing_name = false; // The name field has the keyboard.
+
     // The tab under a point of the screen, if any (clicking it switches).
     std::optional<Tab> tab_at(float x, float y) const;
+    // A click in creation mode: tabs, the name field, the Base tab's lists
+    // and Next, the bubbles, and the buttons (which the caller acts on).
+    enum class Action { None, Accept, Cancel, ResetStats, AutoLevel };
+    Action click(float x, float y);
+    // Typing into the name field.
+    void type(std::string_view text, bool backspace, bool enter);
     // The mouse is at (x, y) on the screen: a stat under it fills the
     // description box, which keeps the last one pointed at.
     void point(float x, float y);
@@ -43,6 +57,8 @@ private:
     void draw_sheet(const sim::Character& character);
     void draw_info(const sim::Character& character);
     void draw_quests(const sim::Character& character);
+    void draw_base(const sim::Character& character);
+    void button(float x0, float y0, float x1, float y1, std::string_view text);
     // A section title over a divider, centred on `cx`, the divider from x0 to x1.
     void title(float cx, float x0, float x1, float y, std::string_view text);
     void bubbles(float x, float y, int count, int filled, int base);
@@ -67,6 +83,7 @@ private:
     };
     std::vector<Row> rows_;
     std::optional<std::pair<std::string, int>> described_;
+    std::optional<int> open_list_; // The Base tab's open drop-down: 0 clan, 1 gender.
 };
 
 } // namespace openbl::ui

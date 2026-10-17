@@ -41,6 +41,9 @@
 #include "openbl/ui/hud.hpp"
 #include "openbl/ui/main_menu.hpp"
 #include "openbl/ui/load_dialog.hpp"
+#include "openbl/ui/wizard_screen.hpp"
+#include "openbl/game/wizard.hpp"
+#include "openbl/sim/creation.hpp"
 #include "openbl/ui/options_dialog.hpp"
 #include "openbl/game/options.hpp"
 #include "openbl/game/saves.hpp"
@@ -98,6 +101,8 @@ struct Options {
     // <game>/<last --mod, or Vampire>/save).
     std::optional<std::filesystem::path> save_dir;
     bool load_menu = false; // --load-menu: open the load menu.
+    bool create = false;    // --create: start with character creation (New Game).
+    std::vector<int> wizard_picks; // --wizard-picks N[,N...]: then answer its pop-ups so (1-based).
     std::optional<std::string> options_menu; // --options [keyboard|mouse|audio|video|visual|gameplay]: open the options.
     std::optional<glm::vec3> position;
     std::optional<glm::vec2> angles; // pitch, yaw
@@ -191,6 +196,13 @@ Options parse_args(int argc, char** argv) {
             o.save_dir = std::filesystem::path(next());
         } else if (a == "--load-menu") {
             o.load_menu = true;
+        } else if (a == "--create") {
+            o.create = true;
+        } else if (a == "--wizard-picks") {
+            std::stringstream list(next());
+            for (std::string n; std::getline(list, n, ',');) {
+                o.wizard_picks.push_back(std::stoi(n));
+            }
         } else if (a == "--options") {
             o.options_menu = next();
         } else if (a == "--pos") {
@@ -1345,6 +1357,14 @@ int run(const Options& options) {
         formats::Localization ui_strings; // resource/gameui_english.txt.
         std::unique_ptr<ui::LoadDialog> load_dialog;
         bool load_open = false;
+        // Character creation (New Game): the wizard's pop-ups, then the sheet
+        // editing the new character; its session gets a map on Accept.
+        formats::KvDocument wizard_doc; // charcreatewizard.txt.
+        std::unique_ptr<game::Wizard> wizard;
+        std::unique_ptr<ui::WizardScreen> wizard_screen;
+        std::unique_ptr<sim::Creation> creation;
+        std::unique_ptr<game::Session> creation_session;
+        bool creating = false;
         // The options menu and the settings it edits (the original's
         // defaults; kept for this run only).
         std::unique_ptr<ui::OptionsDialog> options_dialog;
@@ -1431,6 +1451,73 @@ int run(const Options& options) {
             last_save = path;
             std::cout << "loaded " << path.filename().string() << ": " << session->map() << "\n";
         };
+        // A pop-up of the wizard by name (its questions, or a warning).
+        auto open_wizard = [&](const std::string& name) {
+            wizard = std::make_unique<game::Wizard>(
+                wizard_doc, static_cast<std::uint32_t>(std::chrono::steady_clock::now().time_since_epoch().count()));
+            wizard->start(name);
+            wizard_screen->next();
+        };
+        // New Game: the game ends and creation starts at the wizard's first question.
+        auto start_creation = [&]() {
+            end_game();
+            scene = std::make_unique<EmptyScene>();
+            game::SessionOptions session_options{options.clan, options.female, {}, {}};
+            session_options.output = [&hud, &hud_clock](std::string_view text) {
+                std::fwrite(text.data(), 1, text.size(), stdout);
+                hud->message(text, hud_clock);
+            };
+            creation_session = std::make_unique<game::Session>(*gfs, session_options);
+            creation.reset();
+            sheet->creation = nullptr;
+            sheet->name.clear();
+            sheet->tab = ui::CharacterSheet::Tab::Sheet;
+            creating = true;
+            menu_open = false;
+            open_wizard("Help_Popup0");
+        };
+        // What an answer decided: a clan (the sheet then shows it, its points
+        // spent as the wizard spends them), or, at the end, the sheet as it is.
+        auto after_answer = [&]() {
+            if (!creation_session) {
+                return;
+            }
+            const sim::Rules& rules = creation_session->rules();
+            if (!wizard->clan().empty() && (!creation || !formats::iequals(creation->template_name(), wizard->clan()))) {
+                creation = std::make_unique<sim::Creation>(rules, wizard->clan(), wizard->gender().value_or(1));
+                if (const formats::LevelingTemplate* t = creation->chargen_template()) {
+                    creation->auto_level(*t);
+                }
+                sheet->creation = creation.get();
+                sheet->tab = ui::CharacterSheet::Tab::Sheet;
+            }
+            if (wizard->running()) {
+                return;
+            }
+            const bool cancel = wizard->cancelled();
+            const int gender = wizard->gender().value_or(1);
+            if (wizard->reset_stats() && creation) {
+                creation->reset();
+            }
+            wizard.reset();
+            if (cancel) {
+                // Back to the main menu, nothing made.
+                creating = false;
+                creation.reset();
+                creation_session.reset();
+                sheet->creation = nullptr;
+                menu_open = true;
+                window.set_text_input(false);
+                return;
+            }
+            if (!creation) {
+                // Straight to the sheet: the default character (cfg/default.cfg's
+                // default_clan, player_brujah), points unspent, the Base tab.
+                creation = std::make_unique<sim::Creation>(rules, "Player_Brujah", gender);
+                sheet->creation = creation.get();
+                sheet->tab = ui::CharacterSheet::Tab::Base;
+            }
+        };
         if (gfs) {
             ui_renderer = std::make_unique<render::UiRenderer>(*device, *gfs);
             hud = std::make_unique<ui::Hud>(*ui_renderer);
@@ -1449,6 +1536,11 @@ int run(const Options& options) {
             options_dialog =
                 std::make_unique<ui::OptionsDialog>(*ui_renderer, ui_strings, game::key_bindings(*gfs), resolutions);
             map_titles = game::map_titles(*gfs);
+            if (const auto data = gfs->read("vdata/system/charcreatewizard.txt")) {
+                wizard_doc = formats::parse_keyvalues(
+                    std::string_view(reinterpret_cast<const char*>(data->data()), data->size()));
+            }
+            wizard_screen = std::make_unique<ui::WizardScreen>(*ui_renderer);
             if (options.sheet) {
                 sheet_open = true;
                 sheet->tab = *options.sheet == "info"     ? ui::CharacterSheet::Tab::Info
@@ -1485,6 +1577,21 @@ int run(const Options& options) {
             window.set_title("OpenBL Viewer - " + info.adapter);
         }
         apply_settings();
+        if (gfs && options.create) {
+            start_creation();
+            // Answers given on the command line (screenshots).
+            for (const int pick : options.wizard_picks) {
+                if (!wizard) {
+                    break;
+                }
+                if (const auto a = wizard_screen->key(*wizard, pick)) {
+                    wizard->choose(*a);
+                } else if (!wizard->shown_actions().empty()) {
+                    wizard->choose(wizard->shown_actions().front());
+                }
+                after_answer();
+            }
+        }
         if (gfs && options.options_menu) {
             const std::string names[] = {"keyboard", "mouse", "audio", "video", "visual", "gameplay"};
             const auto at = std::find(std::begin(names), std::end(names), *options.options_menu);
@@ -1671,10 +1778,7 @@ int run(const Options& options) {
                         menu_open = false;
                         break;
                     case B::NewGame:
-                        // Character creation is not there yet: the tutorial
-                        // with the --clan character.
-                        start_map("sp_tutorial_1");
-                        menu_open = false;
+                        start_creation();
                         break;
                     case B::Reload:
                         if (last_save) {
@@ -1711,6 +1815,69 @@ int run(const Options& options) {
             }
             if (quit) {
                 break;
+            }
+            // Character creation: the wizard's pop-ups take the mouse and the
+            // number keys; then the sheet, its name typed in.
+            if (creating && sheet) {
+                const auto [ww, wh] = window.size();
+                const float mx = input.mouse_x() * static_cast<float>(device->frame_width()) / static_cast<float>(std::max(ww, 1));
+                const float my = input.mouse_y() * static_cast<float>(device->frame_height()) / static_cast<float>(std::max(wh, 1));
+                if (wizard) {
+                    std::optional<std::size_t> pick;
+                    if (input.pressed(platform::MouseButton::Left)) {
+                        pick = wizard_screen->click(*wizard, mx, my);
+                    }
+                    const platform::Key numbers[] = {platform::Key::Num1, platform::Key::Num2, platform::Key::Num3,
+                                                     platform::Key::Num4, platform::Key::Num5};
+                    for (int n = 0; n < 5 && !pick; ++n) {
+                        if (input.pressed(numbers[n])) {
+                            pick = wizard_screen->key(*wizard, n + 1);
+                        }
+                    }
+                    if (pick) {
+                        wizard->choose(*pick, wizard_screen->ticked());
+                        wizard_screen->next();
+                        after_answer();
+                    }
+                } else if (creation) {
+                    sheet->point(mx, my);
+                    if (input.pressed(platform::MouseButton::Left)) {
+                        switch (sheet->click(mx, my)) {
+                        case ui::CharacterSheet::Action::Accept: {
+                            if (sheet->name.empty()) {
+                                open_wizard("Misc_Popup_NoName");
+                                break;
+                            }
+                            // The game starts with the character made.
+                            sim::Character made = creation->character();
+                            session = std::move(creation_session);
+                            sheet->creation = nullptr;
+                            sheet->typing_name = false;
+                            sheet->tab = ui::CharacterSheet::Tab::Sheet;
+                            creation.reset();
+                            creating = false;
+                            window.set_text_input(false);
+                            session->start("sp_tutorial_1", std::move(made));
+                            begin_map(false);
+                            last_save.reset();
+                            break;
+                        }
+                        case ui::CharacterSheet::Action::Cancel:
+                            open_wizard("Misc_Popup_WarnCancel");
+                            break;
+                        case ui::CharacterSheet::Action::ResetStats:
+                            open_wizard("Misc_Popup_WarnResetStats");
+                            break;
+                        case ui::CharacterSheet::Action::AutoLevel:
+                        case ui::CharacterSheet::Action::None:
+                            break;
+                        }
+                    }
+                    if (sheet) {
+                        window.set_text_input(sheet->typing_name);
+                        sheet->type(input.text(), input.pressed(platform::Key::Backspace), input.pressed(platform::Key::Enter));
+                    }
+                }
             }
             // The menu's music, while it is up (again when it ends).
             if (menu_open && menu_scene && !mixer.playing(music)) {
@@ -1800,7 +1967,7 @@ int run(const Options& options) {
                 paused = !paused;
             }
             // The game's clock stops while the menu is up; the menu has its own.
-            if (menu_open) {
+            if (menu_open || creating) {
                 menu_clock += dt;
             } else if (!paused) {
                 scene_clock += dt;
@@ -1880,7 +2047,7 @@ int run(const Options& options) {
                 talk->continue_();
                 talk = session->dialogue();
             }
-            if (menu_open) {
+            if (menu_open || creating) {
                 // The game waits.
             } else if (talk && speaking) {
                 // A number key cuts the line short (the original's dlg_interrupt).
@@ -2034,10 +2201,21 @@ int run(const Options& options) {
                     load_dialog->draw();
                 }
                 ui_renderer->draw(*cmd);
+            } else if (creating && sheet) {
+                // Black, then the sheet once there is a character, then the
+                // wizard's pop-up over it.
+                ui_renderer->begin(device->frame_width(), device->frame_height(), menu_clock);
+                if (creation) {
+                    sheet->draw(creation->character());
+                }
+                if (wizard) {
+                    wizard_screen->draw(*wizard);
+                }
+                ui_renderer->draw(*cmd);
             } else {
                 scene->draw(*cmd, camera.projection(aspect), camera.view(), camera, time);
             }
-            if (!menu_open && session && hud && options.hud) {
+            if (!menu_open && !creating && session && hud && options.hud) {
                 // What use would reach from the camera, for the use cursor.
                 hud_clock = time;
                 sim::World& world = session->world();

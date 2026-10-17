@@ -14,7 +14,7 @@ struct SDL_Window;
 namespace openbl::platform {
 
 enum class Key : std::uint8_t {
-    W, A, S, D, Q, E, C, I, L, P, V, Space, Ctrl, Shift, Escape, Tab, F1, F2, F3, F4, F8,
+    W, A, S, D, Q, E, C, I, L, P, V, Space, Ctrl, Shift, Escape, Tab, F1, F2, F3, F4, F8, Backspace, Enter,
     Num1, Num2, Num3, Num4, Num5, Num6, Num7, Num8, Num9, // The number row (and keypad).
     Count
 };
@@ -35,6 +35,8 @@ public:
     // Where the cursor is, in window pixels from the top left.
     float mouse_x() const { return mouse_x_; }
     float mouse_y() const { return mouse_y_; }
+    // Text typed since the previous poll (UTF-8), while text input is on.
+    const std::string& text() const { return text_; }
 
 private:
     friend class Window;
@@ -46,6 +48,7 @@ private:
     float mouse_dy_ = 0;
     float wheel_ = 0;
     float mouse_x_ = 0, mouse_y_ = 0;
+    std::string text_;
 };
 
 struct WindowDesc {
@@ -73,6 +76,8 @@ public:
     void set_title(const std::string& title);
     // Hides the cursor and reports unbounded relative motion while enabled.
     void set_relative_mouse(bool enabled);
+    // Typing into a field: Input::text() gets what is typed.
+    void set_text_input(bool enabled);
     // Puts UTF-8 text on the system clipboard. Returns false on failure.
     bool set_clipboard_text(const std::string& text);
 

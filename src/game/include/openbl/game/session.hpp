@@ -61,6 +61,9 @@ public:
     // the player a new character. Throws std::runtime_error if there is no
     // such map.
     void start(std::string_view map);
+    // The same with a character already made (character creation; made
+    // with this session's rules()).
+    void start(std::string_view map, sim::Character character);
     // Loads a save of the original game (.sav): its current map, the player
     // where it stood with its character sheet, and the scripts' global
     // variables (G), and the map's entities as saved: names, hidden, doors

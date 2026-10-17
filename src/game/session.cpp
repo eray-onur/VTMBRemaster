@@ -78,12 +78,15 @@ void Session::enter(Map& map) {
 }
 
 void Session::start(std::string_view name) {
+    start(name, sim::Character::from_template(rules_, "Player_" + options_.clan, options_.female ? 0 : 1));
+}
+
+void Session::start(std::string_view name, sim::Character character) {
     scripts_->bind(nullptr);
     current_ = nullptr;
     maps_.clear();
     Map& map = load(name);
-    map.world->set_player_character(
-        sim::Character::from_template(rules_, "Player_" + options_.clan, options_.female ? 0 : 1));
+    map.world->set_player_character(std::move(character));
     enter(map);
     map.world->start(true);
     // The player exists before the map's start-up outputs run, as in the game.
