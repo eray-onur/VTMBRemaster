@@ -63,6 +63,8 @@ While the NPC's voice line plays, the replies wait: the box shows the NPC's line
 
 **Fades**, measured on footage of the original (the blood emblem's red and the box's corner, at 20 frames a second): a conversation fades the HUD out linearly over 2 seconds, from its start (the killer's: 16.1 s to 18.1 s); the box fades in over 0.8 seconds once it has something to show, which with the NPC's line hidden is after the NPC's first line (18.1 s to 18.9 s). After the talk the box fades out over 0.8 seconds, showing what it last showed, and the HUD comes back at the same 2-second rate.
 
-Not yet: the `[P]`/`[S]` markers from `vdata/system/dialog.txt` (unconfirmed on screen); mouse selection of replies (the left mouse button toggles the NPC's line, so the original may have none).
+Replies are picked with the number keys only: the original has no mouse selection (checked in the game), and the left mouse button only shows and hides the NPC's line. OpenBL keeps it that way for now.
+
+Not yet: the `[P]`/`[S]` markers from `vdata/system/dialog.txt` (unconfirmed on screen); the replies fading in after the NPC's line (footage of the Red Spot clerk shows them brightening from dim).
 
 Not yet: the weapon and discipline icons, the stealth meter and the infobar icons (`materials/hud/infobar_icons`), the dialogue box (`hud/dialogfrmcrnrs`, `dialogfrmedgs`), the inventory, character sheet and other screens.

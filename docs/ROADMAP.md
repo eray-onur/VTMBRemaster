@@ -169,7 +169,7 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [ ] Dialogue camera: turn limits, `DialogPOV` and `AutoPositionFromTarget`, attachments and named entities; NPCs turning over time
 - [x] Lip-sync, as the original's client does it: phonemes of the voice's `.lip` blended over the model's phoneme filter window, through the default and the character's own phoneme sets, onto its flex controllers in step with the voice; eyelids from the eyeballs' lid heights; blinking every 2.5 to 6 s with the client's 0.3 s curve ([ANIMATION.md](ANIMATION.md#lip-sync))
 - [x] Faces in conversation: the disposition's resting and talking expressions (`npc.SetDisposition`, `dispositiontable.txt` with its Neutral and CopyDataFrom inheritance), loud expressions on the voice's `loud` stretches, lip-sync on top ([ANIMATION.md](ANIMATION.md#faces))
-- [ ] Dialogue: the choreography's gestures, expressions and sequences (`.vcd`), dispositions' stances, fidgets and eye targets; faces of NPCs not talked to, barter, dialogue disciplines (`DialogDiscipline`, `SeductiveFeed`), mouse selection
+- [ ] Dialogue: the choreography's gestures, expressions and sequences (`.vcd`), dispositions' stances, fidgets and eye targets; faces of NPCs not talked to, barter, dialogue disciplines (`DialogDiscipline`, `SeductiveFeed`), replies fading in (no mouse selection: the original picks replies by number only)
 - [ ] UI screens: inventory, character sheet, journal, menus
 - [ ] Input bindings, audio
 
