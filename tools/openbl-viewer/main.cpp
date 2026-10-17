@@ -41,6 +41,8 @@
 #include "openbl/ui/hud.hpp"
 #include "openbl/ui/main_menu.hpp"
 #include "openbl/ui/load_dialog.hpp"
+#include "openbl/ui/options_dialog.hpp"
+#include "openbl/game/options.hpp"
 #include "openbl/game/saves.hpp"
 #include "openbl/formats/keyvalues.hpp"
 #include "openbl/formats/localization.hpp"
@@ -96,6 +98,7 @@ struct Options {
     // <game>/<last --mod, or Vampire>/save).
     std::optional<std::filesystem::path> save_dir;
     bool load_menu = false; // --load-menu: open the load menu.
+    std::optional<std::string> options_menu; // --options [keyboard|mouse|audio|video|visual|gameplay]: open the options.
     std::optional<glm::vec3> position;
     std::optional<glm::vec2> angles; // pitch, yaw
     float light_scale = 1.0f;
@@ -188,6 +191,8 @@ Options parse_args(int argc, char** argv) {
             o.save_dir = std::filesystem::path(next());
         } else if (a == "--load-menu") {
             o.load_menu = true;
+        } else if (a == "--options") {
+            o.options_menu = next();
         } else if (a == "--pos") {
             glm::vec3 p;
             p.x = std::stof(next());
@@ -1340,6 +1345,27 @@ int run(const Options& options) {
         formats::Localization ui_strings; // resource/gameui_english.txt.
         std::unique_ptr<ui::LoadDialog> load_dialog;
         bool load_open = false;
+        // The options menu and the settings it edits (the original's
+        // defaults; kept for this run only).
+        std::unique_ptr<ui::OptionsDialog> options_dialog;
+        bool options_open = false;
+        game::Settings settings;
+        const std::vector<std::pair<int, int>> sizes = {{640, 480},   {800, 600},   {1024, 768}, {1280, 720},
+                                                        {1280, 1024}, {1600, 1200}, {1920, 1080}};
+        for (std::size_t i = 0; i < sizes.size(); ++i) {
+            if (sizes[i].first == static_cast<int>(options.width) && sizes[i].second == static_cast<int>(options.height)) {
+                settings.resolution = static_cast<int>(i);
+            }
+        }
+        // What the viewer does with them: the mouse, the volume, subtitles.
+        auto apply_settings = [&]() {
+            camera.degrees_per_pixel = game::degrees_per_pixel(settings);
+            camera.reverse = settings.reverse_mouse;
+            mixer.set_volume(settings.volume);
+            if (dialogue_box) {
+                dialogue_box->show_npc_line = options.dialogue_npc_lines || settings.subtitles;
+            }
+        };
         std::map<std::string, std::string> map_titles;
         auto last_click = std::chrono::steady_clock::now() - std::chrono::seconds(10);
         std::filesystem::path save_dir;
@@ -1416,6 +1442,12 @@ int run(const Options& options) {
             }
             main_menu = std::make_unique<ui::MainMenu>(*ui_renderer, ui_strings);
             load_dialog = std::make_unique<ui::LoadDialog>(*ui_renderer, ui_strings);
+            std::vector<std::string> resolutions;
+            for (const auto& [w, h] : sizes) {
+                resolutions.push_back(std::to_string(w) + " x " + std::to_string(h));
+            }
+            options_dialog =
+                std::make_unique<ui::OptionsDialog>(*ui_renderer, ui_strings, game::key_bindings(*gfs), resolutions);
             map_titles = game::map_titles(*gfs);
             if (options.sheet) {
                 sheet_open = true;
@@ -1451,6 +1483,14 @@ int run(const Options& options) {
             camera.yaw = 28.0f;
             camera.pitch = -22.0f;
             window.set_title("OpenBL Viewer - " + info.adapter);
+        }
+        apply_settings();
+        if (gfs && options.options_menu) {
+            const std::string names[] = {"keyboard", "mouse", "audio", "video", "visual", "gameplay"};
+            const auto at = std::find(std::begin(names), std::end(names), *options.options_menu);
+            menu_open = true;
+            options_open = true;
+            options_dialog->open(settings, static_cast<ui::OptionsDialog::Tab>(at == std::end(names) ? 0 : at - names));
         }
         if (gfs && options.load_menu) {
             menu_open = true;
@@ -1534,8 +1574,8 @@ int run(const Options& options) {
                 if (!main_menu) {
                     break;
                 }
-                if (load_open) {
-                    load_open = false;
+                if (load_open || options_open) {
+                    load_open = options_open = false;
                 } else if (sheet_open || inventory_open) {
                     sheet_open = false;
                     inventory_open = false;
@@ -1563,6 +1603,28 @@ int run(const Options& options) {
                         }
                     }
                 };
+                // The options over it: OK keeps what they edited.
+                if (options_open) {
+                    main_menu->point(-1, -1);
+                    options_dialog->point(mx, my, input.down(platform::MouseButton::Left));
+                    if (input.wheel() != 0) {
+                        options_dialog->scroll(input.wheel() > 0 ? -1 : 1);
+                    }
+                    if (input.pressed(platform::MouseButton::Left)) {
+                        switch (options_dialog->click(mx, my)) {
+                        case ui::OptionsDialog::Action::Ok:
+                            settings = options_dialog->settings();
+                            apply_settings();
+                            options_open = false;
+                            break;
+                        case ui::OptionsDialog::Action::Cancel:
+                            options_open = false;
+                            break;
+                        case ui::OptionsDialog::Action::None:
+                            break;
+                        }
+                    }
+                }
                 // The load menu over it: its list and buttons take the mouse.
                 if (load_open) {
                     main_menu->point(-1, -1);
@@ -1595,7 +1657,7 @@ int run(const Options& options) {
                     }
                 }
                 const auto before = main_menu->hovered();
-                const auto over = load_open      ? std::nullopt
+                const auto over = load_open || options_open ? std::nullopt
                                   : options.point ? main_menu->point(options.point->x, options.point->y)
                                                   : main_menu->point(mx, my);
                 if (over && over != before) {
@@ -1631,6 +1693,10 @@ int run(const Options& options) {
                         break;
                     case B::Quit:
                         quit = true;
+                        break;
+                    case B::Options:
+                        options_dialog->open(settings);
+                        options_open = true;
                         break;
                     case B::LoadGame:
                         load_dialog->open(game::list_saves(save_dir, map_titles));
@@ -1953,14 +2019,17 @@ int run(const Options& options) {
                 const auto [ww, wh] = window.size();
                 const float mx = input.mouse_x() * static_cast<float>(device->frame_width()) / static_cast<float>(std::max(ww, 1));
                 const float my = input.mouse_y() * static_cast<float>(device->frame_height()) / static_cast<float>(std::max(wh, 1));
-                menu_scene->point(load_open ? std::nullopt : main_menu->hovered_label(), options.point ? options.point->x : mx,
+                menu_scene->point(load_open || options_open ? std::nullopt : main_menu->hovered_label(), options.point ? options.point->x : mx,
                                   options.point ? options.point->y : my, static_cast<float>(device->frame_width()),
                                   static_cast<float>(device->frame_height()), std::min(dt, 0.1f));
                 const float menu_time = in_sequence ? options.time.value_or(0.0f) + static_cast<float>(frame - options.frames) / options.sequence_fps
                                                     : options.time.value_or(menu_clock);
                 menu_scene->draw(*cmd, aspect, menu_time);
                 ui_renderer->begin(device->frame_width(), device->frame_height(), menu_time);
-                main_menu->draw(!load_open);
+                main_menu->draw(!load_open && !options_open);
+                if (options_open) {
+                    options_dialog->draw();
+                }
                 if (load_open) {
                     load_dialog->draw();
                 }

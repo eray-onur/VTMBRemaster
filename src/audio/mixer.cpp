@@ -28,6 +28,12 @@ Mixer::~Mixer() {
     SDL_QuitSubSystem(SDL_INIT_AUDIO);
 }
 
+void Mixer::set_volume(float volume) {
+    if (device_) {
+        SDL_SetAudioDeviceGain(device_, volume);
+    }
+}
+
 Mixer::Sound Mixer::play(const formats::AudioClip& clip, float volume) {
     if (!device_ || clip.samples.empty() || clip.channels == 0 || clip.sample_rate == 0) {
         return 0;

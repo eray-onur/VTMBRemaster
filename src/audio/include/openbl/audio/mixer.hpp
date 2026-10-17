@@ -31,6 +31,8 @@ public:
     // device); 0 for a sound that is not playing.
     float position(Sound sound) const;
     void stop(Sound sound);
+    // Every sound's loudness, 0..1 (the options' Volume).
+    void set_volume(float volume);
     // Frees finished sounds' streams (call once a frame).
     void update();
 

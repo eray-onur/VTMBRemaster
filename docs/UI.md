@@ -120,7 +120,7 @@ The viewer opens on it when given game data but no map or save, and Escape opens
 | In a game that cannot be saved now | Continue, Reload, Load Game, Options, Main Menu |
 | Dead | Reload, Load Game, Main Menu |
 
-New Game starts `sp_tutorial_1` with the `--clan` character until character creation exists; Reload loads the save last loaded, or starts the map again; Main Menu ends the game. Not yet: the save and options dialogs, the confirmations (`#GameUI_ConfirmProgress`), `mm_cursor_loop.wav` and `mm_cursor_left.wav`, which list a game that cannot be saved or a dead player uses.
+New Game starts `sp_tutorial_1` with the `--clan` character until character creation exists; Reload loads the save last loaded, or starts the map again; Main Menu ends the game. Not yet: the save dialog, the confirmations (`#GameUI_ConfirmProgress`), `mm_cursor_loop.wav` and `mm_cursor_left.wav`, which list a game that cannot be saved or a dead player uses.
 
 ## Load game
 
@@ -140,6 +140,32 @@ A click selects a row; Load game or a second click on the selected row within 0.
 **Layout.** `resource/LoadGameDialog.res` in 1024×768 units stretched to the screen (×1.25 and ×0.9375 at 1280×720), the 786×390 frame centred: the help label at (20, 50), the list at (20, 98) 750×244, Delete (20, 352) 206×24, Load (286, 352) 136×24, Cancel (430, 352) 90×24. From footage: the title `#GameUI_LoadGame` red (163 0 12) centred with its baseline 28 down, `interface/charactermaintenance/cm_divider` under it, the help `#GameUI_LoadGameHelp` in two lines; the list's header 17 high with the columns at 0, 260, 463 and 557, rows 21.3 apart (20 pixels at 720), the selected one dark red (85 16 21); a scroll bar 14.4 wide at the right. Colours are the scheme's: the frame 55 44 37, VGUI's sunken border (`BorderDark` 40 30 21 above and to the left, `BorderBright` 145 128 128 below and to the right), the list 77 63 47, row text 232 221 206, white when selected. Fonts, by text widths on the footage: `Vamp_MainFont` 26 for the title, help and buttons, Tahoma 20 (weight 500) for the rows and Tahoma 16 for the header, about 1.25 times the scheme's sizes for 720.
 
 Not yet: deleting a save (its button is dim; the original asks `#GameUI_ConfirmDelete` first), the scroll bar's thumb, sorting by a column, the loading screen and its tips (`vloadtips`).
+
+## Options
+
+The main menu's Options opens `gameui.dll`'s `COptionsDialog` over it: a tab per page, each laid out by its `resource/OptionsSub*.res`, and OK (keep what was changed) and Cancel (or Escape: drop it). Code: `openbl/ui/options_dialog.hpp`, the settings in `openbl/game/options.hpp` with the original's defaults (`cfg/default.cfg`). `--options PAGE` opens it at start (`keyboard`, `mouse`, `audio`, `video`, `visual`, `gameplay`).
+
+**Layout.** Measured on footage at 1280×720: the frame 1000×380 centred, its title `#GameUI_Options` in `BloodNormal` (168 9 9) centred, six tabs 137 wide and 138 apart from (147, 201), 23 high, the active one open onto the page with its name in the footage's yellow (179 172 111); the page from (147, 224) to (1133, 514); OK at (859, 519) and Cancel at (996, 519), 127×22. A page's `.res` units start at the page's inner corner (148, 225), 1.25 × 0.9375 pixels each. Text is `Vamp_MainFont` 26, as in the load menu; the drop-down lists' text Tahoma 20, the sliders' end labels Tahoma 13.
+
+| Control | Drawn (pixels at 720, from the control's `.res` place) |
+|---|---|
+| Check box | a 14-pixel box 7 in, centred on the control's height, light (160 166 150) with a black tick when set; the label 33 in with its baseline 19 down, yellow when set |
+| Slider | the label 5 in, baseline 22 down; a sunken track from 3 in to 6 short of the right, 32 down, with eleven ticks under it; an 11×17 thumb at the value; the end labels under it, 57 down |
+| Drop-down list | the label 3 in, baseline 14 down; an 18-high box (32 32 32) 17 down, the choice in it and an arrow at the right; its choices open under it, the current one dark red |
+| Note | the label's lines 23 apart, centred on its height |
+
+| Page | Controls |
+|---|---|
+| Keyboard | `scripts/kb_act.lst`'s 39 actions in a list with each one's key and alternate from `cfg/default.cfg`, the higher key number first (`scripts/kb_keys.lst`: UPARROW before w, a before the comma, as the footage shows); Use Defaults, Set New Key and Clear Key (dim) |
+| Mouse | Reverse mouse, Mouse look, Mouse filter; Mouse sensitivity 1 to 20 (default 3: the view turns 0.022° × 3 a pixel) |
+| Audio | Volume (made in code, not in its `.res`: placed as in the footage), View Subtitles (`cl_captions`, default off), Environmental Effects, High Quality Audio |
+| Video | the note `#GameUI_NotifyVideo`; Resolution; Bump Mapping |
+| Visual | the note `#GameUI_NotifyVisual`; Shadows (None, Simple, Complex, Soft); Geometric Detail (Low…High); Combat Effects; Gamma (1.00…3.00, 1.5 as in the footage); Particles (Min…Normal) |
+| Gameplay | Auto Renew Disciplines, Show Damage Floaters |
+
+The `.res` files also place controls the footage does not show (Video's Lighting and Image Quality, Visual's Shadow Count); they are left out. The first tab is "Keyboard" (`#GameUI_Keyboard`, Steam's text); the footage's "Controls" is from GOG's copy of `gameui_english.txt`, which differs there.
+
+**What OK changes in OpenBL.** The mouse (sensitivity and Reverse mouse turn the view), the volume (every sound) and View Subtitles (the NPC's line stays in the dialogue box, as `--dialogue-npc-lines` makes it). The rest is kept but not used yet: Mouse look and filter, the audio quality and effects, the resolution and bump mapping, the visual settings and the gameplay options. Settings last for the run: they are not saved yet.
 
 ## Barter
 

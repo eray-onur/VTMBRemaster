@@ -14,6 +14,8 @@ struct Camera {
     float pitch = 0.0f; // Degrees.
     float speed = 400.0f; // Units per second.
     float fov = 75.0f;
+    float degrees_per_pixel = 0.15f; // Mouse look (the options' sensitivity).
+    bool reverse = false;            // Mouse up looks down (the options' Reverse mouse).
 
     glm::vec3 forward() const;
     glm::mat4 view() const;

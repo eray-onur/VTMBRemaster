@@ -1,5 +1,7 @@
 #include "openbl/ui/load_dialog.hpp"
 
+#include "openbl/ui/vgui.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <sstream>
@@ -10,6 +12,7 @@ namespace {
 
 using render::UiColor;
 using render::UiRect;
+using namespace vgui;
 
 // LoadGameDialog.res: the frame, 786x390 (centred on the screen), and its
 // controls, in 1024x768 units from the frame's corner.
@@ -28,21 +31,6 @@ constexpr float kTextInset = 3.5f;
 constexpr float kColumns[] = {0, 260.4f, 462.8f, 557.2f}; // From the list's left.
 constexpr float kScrollWidth = 14.4f;
 constexpr float kButtonTextX = 6, kButtonBaseline = 18.7f;
-
-// The scheme's (trackerscheme.res) and the footage's colours.
-const UiColor kFrame = UiColor::rgba8(55, 44, 37);
-const UiColor kBorderDark = UiColor::rgba8(40, 30, 21);
-const UiColor kBorderBright = UiColor::rgba8(145, 128, 128);
-const UiColor kListBg = UiColor::rgba8(77, 63, 47);
-const UiColor kSelected = UiColor::rgba8(85, 16, 21);
-const UiColor kRowText = UiColor::rgba8(232, 221, 206);
-const UiColor kBright = UiColor::rgba8(255, 255, 255);
-const UiColor kDim = UiColor::rgba8(150, 159, 142);
-const UiColor kTitle = UiColor::rgba8(163, 0, 12);
-
-bool inside(const UiRect& r, float x, float y) {
-    return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
-}
 
 } // namespace
 
@@ -113,16 +101,7 @@ LoadDialog::Action LoadDialog::click(float x, float y, bool double_click) {
 }
 
 void LoadDialog::draw() {
-    auto box = [&](const UiRect& r, std::optional<UiColor> fill) {
-        // VGUI's sunken border: dark above and to the left, bright below and to the right.
-        if (fill) {
-            ui_.fill(r, *fill);
-        }
-        ui_.fill({r.x, r.y, r.w, 1}, kBorderDark);
-        ui_.fill({r.x, r.y, 1, r.h}, kBorderDark);
-        ui_.fill({r.x, r.y + r.h - 1, r.w, 1}, kBorderBright);
-        ui_.fill({r.x + r.w - 1, r.y, 1, r.h}, kBorderBright);
-    };
+    auto box = [&](const UiRect& r, std::optional<UiColor> fill) { vgui::box(ui_, r, fill); };
     // Fonts measured on the footage at 720 (text widths): Vamp_MainFont 26
     // for the title, help and buttons, Tahoma 20 for the rows and 16 for
     // the header; larger than the scheme's sizes for 720 by about 1.25.

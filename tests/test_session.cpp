@@ -5,6 +5,7 @@
 #include "openbl/formats/pickle.hpp"
 #include "openbl/formats/sav.hpp"
 #include "openbl/formats/save_state.hpp"
+#include "openbl/game/options.hpp"
 #include "openbl/game/saves.hpp"
 #include "openbl/game/session.hpp"
 #include "openbl/sim/player.hpp"
@@ -14,6 +15,7 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
@@ -240,6 +242,34 @@ TEST_CASE("Level changes: every door names a map and landmarks that exist") {
     std::cout << "level changes: " << doors.size() << " doors; " << taxi << " to the taxi, " << missing_map
               << " to missing maps, " << missing_here
               << " without their landmark, " << missing_there << " whose landmark the next map lacks\n";
+}
+
+TEST_CASE("Options: the keys as the Keyboard page lists them") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const auto keys = game::key_bindings(fs);
+    REQUIRE(keys.size() == 39); // scripts/kb_act.lst.
+    // As footage of the original shows them: the higher key number first.
+    auto find = [&](std::string_view command) {
+        const auto it = std::find_if(keys.begin(), keys.end(), [&](const auto& k) { return k.command == command; });
+        REQUIRE(it != keys.end());
+        return *it;
+    };
+    CHECK(keys[0].action == "Move forward");
+    CHECK(find("+forward").key == "UPARROW");
+    CHECK(find("+forward").alternate == "w");
+    CHECK(find("+moveleft").key == "a");
+    CHECK(find("+moveleft").alternate == ",");
+    CHECK(find("+moveup").key == "b");
+    CHECK(find("+moveup").alternate == "'");
+    CHECK(find("+left").alternate.empty());
+    CHECK(find("+strafe").key.empty());
+    // The defaults: m_yaw 0.022 x sensitivity 3.
+    CHECK(game::degrees_per_pixel(game::Settings{}) == doctest::Approx(0.066));
 }
 
 TEST_CASE("Saves as the load menu lists them") {
