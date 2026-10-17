@@ -103,6 +103,7 @@ struct Options {
     bool load_menu = false; // --load-menu: open the load menu.
     bool create = false;    // --create: start with character creation (New Game).
     std::vector<int> wizard_picks; // --wizard-picks N[,N...]: then answer its pop-ups so (1-based).
+    std::optional<std::string> accept; // --accept NAME: then name the character and accept it.
     std::optional<std::string> options_menu; // --options [keyboard|mouse|audio|video|visual|gameplay]: open the options.
     std::optional<glm::vec3> position;
     std::optional<glm::vec2> angles; // pitch, yaw
@@ -198,6 +199,8 @@ Options parse_args(int argc, char** argv) {
             o.load_menu = true;
         } else if (a == "--create") {
             o.create = true;
+        } else if (a == "--accept") {
+            o.accept = next();
         } else if (a == "--wizard-picks") {
             std::stringstream list(next());
             for (std::string n; std::getline(list, n, ',');) {
@@ -1518,6 +1521,24 @@ int run(const Options& options) {
                 sheet->tab = ui::CharacterSheet::Tab::Base;
             }
         };
+        // Accept: the game starts with the character made (a name first).
+        auto accept_creation = [&]() {
+            if (sheet->name.empty()) {
+                open_wizard("Misc_Popup_NoName");
+                return;
+            }
+            sim::Character made = creation->character();
+            session = std::move(creation_session);
+            sheet->creation = nullptr;
+            sheet->typing_name = false;
+            sheet->tab = ui::CharacterSheet::Tab::Sheet;
+            creation.reset();
+            creating = false;
+            window.set_text_input(false);
+            session->start("sp_tutorial_1", std::move(made));
+            begin_map(false);
+            last_save.reset();
+        };
         if (gfs) {
             ui_renderer = std::make_unique<render::UiRenderer>(*device, *gfs);
             hud = std::make_unique<ui::Hud>(*ui_renderer);
@@ -1590,6 +1611,10 @@ int run(const Options& options) {
                     wizard->choose(wizard->shown_actions().front());
                 }
                 after_answer();
+            }
+            if (options.accept && creation && !wizard) {
+                sheet->name = *options.accept;
+                accept_creation();
             }
         }
         if (gfs && options.options_menu) {
@@ -1843,25 +1868,9 @@ int run(const Options& options) {
                     sheet->point(mx, my);
                     if (input.pressed(platform::MouseButton::Left)) {
                         switch (sheet->click(mx, my)) {
-                        case ui::CharacterSheet::Action::Accept: {
-                            if (sheet->name.empty()) {
-                                open_wizard("Misc_Popup_NoName");
-                                break;
-                            }
-                            // The game starts with the character made.
-                            sim::Character made = creation->character();
-                            session = std::move(creation_session);
-                            sheet->creation = nullptr;
-                            sheet->typing_name = false;
-                            sheet->tab = ui::CharacterSheet::Tab::Sheet;
-                            creation.reset();
-                            creating = false;
-                            window.set_text_input(false);
-                            session->start("sp_tutorial_1", std::move(made));
-                            begin_map(false);
-                            last_save.reset();
+                        case ui::CharacterSheet::Action::Accept:
+                            accept_creation();
                             break;
-                        }
                         case ui::CharacterSheet::Action::Cancel:
                             open_wizard("Misc_Popup_WarnCancel");
                             break;
