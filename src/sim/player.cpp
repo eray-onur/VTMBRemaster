@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <string>
 
@@ -31,6 +32,44 @@ formats::BspEntityPairs player_keyvalues() {
 } // namespace
 
 Player::Player(EntityId id, const Vec3& feet) : Entity(id, player_keyvalues()), feet_(feet) {}
+
+namespace {
+
+std::string vec_text(const Vec3& v) {
+    char text[80];
+    std::snprintf(text, sizeof(text), "%.9g %.9g %.9g", v[0], v[1], v[2]);
+    return text;
+}
+
+Vec3 vec_of(std::string_view text) {
+    Vec3 v{};
+    std::sscanf(std::string(text).c_str(), "%f %f %f", &v[0], &v[1], &v[2]);
+    return v;
+}
+
+} // namespace
+
+void Player::save_state(formats::KvNode& out) const {
+    Entity::save_state(out);
+    formats::add_value(out, "feet", vec_text(feet_));
+    formats::add_value(out, "velocity", vec_text(velocity_));
+    formats::add_value(out, "on_ground", on_ground_ ? "1" : "0");
+    formats::add_value(out, "crouched", crouched_ ? "1" : "0");
+    if (character_) {
+        character_->save_state(formats::add_block(out, "character"));
+    }
+}
+
+void Player::load_state(World& world, const formats::KvNode& in) {
+    Entity::load_state(world, in);
+    feet_ = vec_of(formats::value_of(in, "feet"));
+    velocity_ = vec_of(formats::value_of(in, "velocity"));
+    on_ground_ = formats::value_of(in, "on_ground") == "1";
+    crouched_ = formats::value_of(in, "crouched") == "1";
+    if (const formats::KvNode* c = formats::block_of(in, "character"); c && character_) {
+        character_->load_state(*c);
+    }
+}
 
 bool Player::teleport(World& world, const Vec3& feet) {
     feet_ = feet;

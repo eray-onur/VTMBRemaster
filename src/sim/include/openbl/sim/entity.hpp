@@ -9,6 +9,7 @@
 #include "openbl/formats/bsp.hpp"
 #include "openbl/formats/entity_io.hpp"
 #include "openbl/formats/save_state.hpp"
+#include "openbl/formats/state_tree.hpp"
 #include "openbl/sim/script_host.hpp"
 #include "openbl/sim/transform.hpp"
 
@@ -83,6 +84,17 @@ public:
     // entities that move, unless their parent carries them); classes add
     // their own (doors where they were, triggers and relays disabled).
     virtual void restore(World& world, const SavedFields& saved);
+    // OpenBL's own saves (docs/formats/openbl_saves.md): what a fresh copy
+    // of the map would not know. The base saves whether it is hidden or
+    // removed, its skin, motion and next think, and its keyvalues and
+    // outputs once they changed; classes add their own fields, calling the
+    // base first. load_state takes them back onto an entity the map (or
+    // World::create) made.
+    virtual void save_state(formats::KvNode& out) const;
+    virtual void load_state(World& world, const formats::KvNode& in);
+    // Spawned: map entities when the map starts, created ones by World::spawn.
+    bool spawned() const { return spawned_; }
+
     // Handles an input of this class; false if the class has no such input
     // (the world then tries the inputs every entity has).
     virtual bool input(World& world, std::string_view name, std::string_view parameter, EntityId activator,
@@ -140,6 +152,11 @@ private:
     std::int32_t skin_ = -1;
     std::optional<Transform> motion_;
     EntityId parent_ = kNoEntity;
+    bool spawned_ = false;
+    bool initial_hidden_ = false; // As the world made it.
+    std::int32_t initial_skin_ = -1;
+    bool keyvalues_changed_ = false; // Since the map (or create) made it.
+    bool outputs_changed_ = false;
 };
 
 // Case-insensitive comparison, as entity names, classes and inputs use.

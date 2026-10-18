@@ -128,6 +128,24 @@ public:
         }
     }
 
+    // OpenBL's saves: how far open, where it is going, locked, who opened it.
+    // (The portals are the world's.)
+    void save_state(formats::KvNode& out) const override {
+        Entity::save_state(out);
+        formats::add_number(out, "position", position_);
+        formats::add_number(out, "target", target_);
+        formats::add_value(out, "locked", locked_ ? "1" : "0");
+        formats::add_number(out, "activator", activator_);
+    }
+    void load_state(World& world, const formats::KvNode& in) override {
+        Entity::load_state(world, in);
+        position_ = formats::number_of(in, "position");
+        target_ = formats::number_of(in, "target");
+        locked_ = formats::value_of(in, "locked") == "1";
+        activator_ = static_cast<EntityId>(formats::number_of(in, "activator", kNoEntity));
+        update_motion(world);
+    }
+
     // Doors with "use opens" (spawnflag 256): toggled by the player, unless
     // locked (the original then plays the locked sound).
     bool can_use() const override { return (spawnflags() & kUseOpens) != 0; }
@@ -284,6 +302,17 @@ public:
         degrees_ = (toward > 0 ? -1.0f : 1.0f) * std::abs(degrees_);
     }
 
+    // Which way it swings, as the last opening chose (before the door's own
+    // state, which places it).
+    void save_state(formats::KvNode& out) const override {
+        Door::save_state(out);
+        formats::add_number(out, "degrees", degrees_);
+    }
+    void load_state(World& world, const formats::KvNode& in) override {
+        degrees_ = static_cast<float>(formats::number_of(in, "degrees", degrees_));
+        Door::load_state(world, in);
+    }
+
 protected:
     double travel(World&) const override {
         axis_ = (spawnflags() & 64) ? formats::Vec3{1, 0, 0} : (spawnflags() & 128) ? formats::Vec3{0, 1, 0}
@@ -343,6 +372,18 @@ public:
         if (speed_ != 0) {
             set_next_think(world.time() + kMoveStep);
         }
+    }
+    void save_state(formats::KvNode& out) const override {
+        Entity::save_state(out);
+        formats::add_number(out, "speed", speed_);
+        formats::add_number(out, "max_speed", max_speed_);
+        formats::add_number(out, "angle", angle_);
+    }
+    void load_state(World& world, const formats::KvNode& in) override {
+        Entity::load_state(world, in);
+        speed_ = static_cast<float>(formats::number_of(in, "speed", speed_));
+        max_speed_ = static_cast<float>(formats::number_of(in, "max_speed", max_speed_));
+        angle_ = formats::number_of(in, "angle", angle_);
     }
     bool input(World& world, std::string_view name, std::string_view parameter, EntityId, EntityId) override {
         if (iequals(name, "Start")) {

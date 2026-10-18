@@ -3,6 +3,7 @@
 #include "openbl/sim/world.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <charconv>
 #include <cmath>
@@ -44,6 +45,7 @@ std::string_view Entity::value(std::string_view key) const {
 }
 
 void Entity::set_value(std::string_view key, std::string value) {
+    keyvalues_changed_ = true;
     if (iequals(key, "targetname")) {
         targetname_ = value;
     }
@@ -207,6 +209,127 @@ void Entity::restore(World& world, const SavedFields& saved) {
     }
 }
 
+namespace {
+
+// A connection's fields, joined by unit separators (the file encodes them).
+constexpr char kSep = '\x1f';
+
+std::string join_output(const std::string& output, const formats::EntityOutput& o) {
+    char numbers[64];
+    std::snprintf(numbers, sizeof(numbers), "%.9g%c%d", o.delay, kSep, o.times);
+    return output + kSep + o.target + kSep + o.input + kSep + o.parameter + kSep + numbers + kSep + o.python;
+}
+
+std::vector<std::string> split(std::string_view text, char sep) {
+    std::vector<std::string> out(1);
+    for (const char c : text) {
+        if (c == sep) {
+            out.emplace_back();
+        } else {
+            out.back() += c;
+        }
+    }
+    return out;
+}
+
+} // namespace
+
+void Entity::save_state(formats::KvNode& out) const {
+    if (hidden_ != initial_hidden_) {
+        formats::add_value(out, "hidden", hidden_ ? "1" : "0");
+    }
+    if (removed_) {
+        formats::add_value(out, "removed", "1");
+    }
+    if (!spawned_) {
+        formats::add_value(out, "unspawned", "1");
+    }
+    if (skin_ != initial_skin_) {
+        formats::add_number(out, "skin", skin_);
+    }
+    if (motion_) {
+        std::string text;
+        for (const float f : motion_->rotation) {
+            char n[24];
+            std::snprintf(n, sizeof(n), "%.9g ", f);
+            text += n;
+        }
+        for (const float f : motion_->translation) {
+            char n[24];
+            std::snprintf(n, sizeof(n), "%.9g ", f);
+            text += n;
+        }
+        text.pop_back();
+        formats::add_value(out, "motion", text);
+    }
+    if (next_think_) {
+        formats::add_number(out, "next_think", *next_think_);
+    }
+    if (keyvalues_changed_) {
+        formats::KvNode& kv = formats::add_block(out, "keyvalues");
+        for (const auto& [key, val] : keyvalues_) {
+            formats::add_value(kv, key, val);
+        }
+    }
+    if (outputs_changed_) {
+        formats::KvNode& outputs = formats::add_block(out, "outputs");
+        for (const Connection& c : outputs_) {
+            formats::add_value(outputs, "connection", join_output(c.output, c.target));
+        }
+    }
+}
+
+void Entity::load_state(World& world, const formats::KvNode& in) {
+    if (const formats::KvNode* kv = formats::block_of(in, "keyvalues")) {
+        keyvalues_.clear();
+        for (const formats::KvNode& pair : kv->children) {
+            keyvalues_.emplace_back(pair.key, pair.value);
+        }
+        targetname_ = std::string(value("targetname"));
+        keyvalues_changed_ = true;
+    }
+    if (const formats::KvNode* outputs = formats::block_of(in, "outputs")) {
+        outputs_.clear();
+        for (const formats::KvNode& c : outputs->children) {
+            const auto f = split(c.value, kSep);
+            if (f.size() < 7) {
+                continue;
+            }
+            formats::EntityOutput o;
+            o.target = f[1];
+            o.input = f[2];
+            o.parameter = f[3];
+            o.delay = std::strtof(f[4].c_str(), nullptr);
+            o.times = static_cast<int>(std::strtol(f[5].c_str(), nullptr, 10));
+            o.python = f[6];
+            outputs_.push_back({f[0], std::move(o)});
+        }
+        outputs_changed_ = true;
+    }
+    if (const std::string_view hidden = formats::value_of(in, "hidden"); !hidden.empty()) {
+        hidden_ = hidden == "1";
+    }
+    skin_ = static_cast<std::int32_t>(formats::number_of(in, "skin", skin_));
+    motion_.reset();
+    if (const std::string text(formats::value_of(in, "motion")); !text.empty()) {
+        Transform t;
+        std::array<float, 12> v{};
+        std::sscanf(text.c_str(), "%f %f %f %f %f %f %f %f %f %f %f %f", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5],
+                    &v[6], &v[7], &v[8], &v[9], &v[10], &v[11]);
+        std::copy(v.begin(), v.begin() + 9, t.rotation.begin());
+        t.translation = {v[9], v[10], v[11]};
+        motion_ = t;
+    }
+    next_think_.reset();
+    if (!formats::value_of(in, "next_think").empty()) {
+        next_think_ = formats::number_of(in, "next_think");
+    }
+    if (formats::value_of(in, "removed") == "1") {
+        world.remove(id_);
+    }
+    world.touch();
+}
+
 void Entity::spawn(World&) {}
 
 void Entity::activate(World&) {}
@@ -263,9 +386,11 @@ bool Entity::common_input(World& world, std::string_view name, std::string_view 
             std::replace(rest.begin(), rest.end(), ':', ',');
             if (auto output = formats::parse_entity_output(rest)) {
                 outputs_.push_back({key, std::move(*output)});
+                outputs_changed_ = true;
             }
         } else {
             keyvalues_.emplace_back(key, rest);
+            keyvalues_changed_ = true;
         }
         return true;
     }
@@ -279,6 +404,7 @@ void Entity::fire_output(World& world, std::string_view name, EntityId activator
         }
         if (c.target.times > 0) {
             --c.target.times;
+            outputs_changed_ = true;
         }
         if (!c.target.input.empty()) {
             const std::string_view param = c.target.parameter.empty() ? parameter : std::string_view(c.target.parameter);

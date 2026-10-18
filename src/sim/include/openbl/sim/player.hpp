@@ -78,6 +78,10 @@ public:
     // Pays a named experience award once; false if unknown or already paid.
     bool award_experience(std::string_view title);
 
+    // OpenBL's own saves: also where it stands, how it moves, and its character.
+    void save_state(formats::KvNode& out) const override;
+    void load_state(World& world, const formats::KvNode& in) override;
+
 private:
     void categorize(World& world);
     void slide(World& world, float dt); // TryPlayerMove: move, clipping velocity against what it hits.

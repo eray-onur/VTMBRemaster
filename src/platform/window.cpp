@@ -32,6 +32,8 @@ int key_index(SDL_Scancode code) {
     case SDL_SCANCODE_F3: return static_cast<int>(Key::F3);
     case SDL_SCANCODE_F4: return static_cast<int>(Key::F4);
     case SDL_SCANCODE_F8: return static_cast<int>(Key::F8);
+    case SDL_SCANCODE_F9: return static_cast<int>(Key::F9);
+    case SDL_SCANCODE_F12: return static_cast<int>(Key::F12);
     case SDL_SCANCODE_BACKSPACE: return static_cast<int>(Key::Backspace);
     case SDL_SCANCODE_RETURN: case SDL_SCANCODE_KP_ENTER: return static_cast<int>(Key::Enter);
     case SDL_SCANCODE_1: case SDL_SCANCODE_KP_1: return static_cast<int>(Key::Num1);
@@ -57,6 +59,16 @@ int button_index(Uint8 button) {
 }
 
 } // namespace
+
+std::filesystem::path user_data_dir() {
+    char* path = SDL_GetPrefPath("OpenBL", "OpenBL");
+    if (!path) {
+        return {};
+    }
+    std::filesystem::path out(reinterpret_cast<const char8_t*>(path));
+    SDL_free(path);
+    return out;
+}
 
 Window::Window(const WindowDesc& desc) {
     if (!SDL_Init(SDL_INIT_VIDEO)) {

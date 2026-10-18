@@ -9,6 +9,8 @@
 #include <cmath>
 #include <cstdlib>
 #include <limits>
+#include <set>
+#include <sstream>
 
 namespace openbl::sim {
 
@@ -79,6 +81,9 @@ std::unique_ptr<Entity> World::make_entity(EntityId id, formats::BspEntityPairs 
         e = std::make_unique<Entity>(id, std::move(pairs));
         ++stats_.generic_classes[classname];
     }
+    // What saves compare against (its class may have changed them).
+    e->initial_hidden_ = e->hidden_;
+    e->initial_skin_ = e->skin_;
     stats_.outputs += e->output_count();
     stats_.entities = id + 1;
     return e;
@@ -97,6 +102,7 @@ void World::spawn(EntityId id) {
                 e->parent_ = found.front();
             }
         }
+        e->spawned_ = true;
         e->spawn(*this);
         if (!e->removed()) {
             e->activate(*this);
@@ -145,11 +151,135 @@ void World::start(bool new_game) {
         }
     }
     for (const auto& e : entities_) {
+        e->spawned_ = true;
         e->spawn(*this);
     }
     for (const auto& e : entities_) {
         if (!e->removed()) {
             e->activate(*this);
+        }
+    }
+    touch();
+}
+
+void World::save_state(formats::KvNode& out) const {
+    formats::add_number(out, "time", time_);
+    formats::add_number(out, "next_order", static_cast<double>(next_order_));
+    formats::add_value(out, "new_game", new_game_ ? "1" : "0");
+    std::string styles;
+    for (const bool on : style_on_) {
+        styles += on ? '1' : '0';
+    }
+    formats::add_value(out, "styles", styles);
+    formats::KvNode& portals = formats::add_block(out, "portals");
+    for (const auto& [portal, open] : portals_) {
+        formats::add_value(portals, std::to_string(portal), open ? "1" : "0");
+    }
+    std::string touched;
+    for (const TouchVolume& t : triggers_) {
+        if (t.touched) {
+            touched += std::to_string(t.trigger->id()) + " ";
+        }
+    }
+    formats::add_value(out, "touched", touched);
+    formats::KvNode& events = formats::add_block(out, "events");
+    auto queue = events_;
+    while (!queue.empty()) {
+        const Event& e = queue.top();
+        formats::KvNode& ev = formats::add_block(events, e.script ? "script" : "input");
+        formats::add_number(ev, "time", e.time);
+        formats::add_number(ev, "order", static_cast<double>(e.order));
+        formats::add_value(ev, "target", e.target);
+        formats::add_value(ev, "input", e.input);
+        formats::add_value(ev, "parameter", e.parameter);
+        formats::add_number(ev, "activator", e.activator);
+        formats::add_number(ev, "caller", e.caller);
+        queue.pop();
+    }
+    formats::KvNode& entities = formats::add_block(out, "entities");
+    for (const auto& e : entities_) {
+        formats::KvNode state;
+        state.key = std::to_string(e->id());
+        state.is_block = true;
+        const bool created = static_cast<std::size_t>(e->id()) >= bsp_.entity_pairs.size();
+        if (created && e.get() == player_) {
+            formats::add_value(state, "player", "1");
+        } else if (created) {
+            formats::KvNode& from = formats::add_block(state, "created");
+            for (const auto& [key, val] : e->keyvalues()) {
+                formats::add_value(from, key, val);
+            }
+        }
+        e->save_state(state);
+        if (created || !state.children.empty()) {
+            entities.children.push_back(std::move(state));
+        }
+    }
+}
+
+void World::load_state(const formats::KvNode& in) {
+    // The entities created while playing, in the order they were.
+    if (const formats::KvNode* entities = formats::block_of(in, "entities")) {
+        for (const formats::KvNode& state : entities->children) {
+            const auto id = static_cast<EntityId>(std::strtol(state.key.c_str(), nullptr, 10));
+            if (static_cast<std::size_t>(id) < entities_.size()) {
+                continue;
+            }
+            if (formats::value_of(state, "player") == "1") {
+                spawn_player();
+            } else if (const formats::KvNode* from = formats::block_of(state, "created")) {
+                formats::BspEntityPairs pairs;
+                for (const formats::KvNode& kv : from->children) {
+                    pairs.emplace_back(kv.key, kv.value);
+                }
+                const EntityId made = create(std::move(pairs));
+                if (formats::value_of(state, "unspawned") != "1") {
+                    spawn(made);
+                }
+            }
+        }
+    }
+    // Then the state: what starting and creating queued is dropped.
+    events_ = {};
+    time_ = formats::number_of(in, "time", time_);
+    next_order_ = static_cast<std::uint64_t>(formats::number_of(in, "next_order", static_cast<double>(next_order_)));
+    new_game_ = formats::value_of(in, "new_game") == "1";
+    const std::string_view styles = formats::value_of(in, "styles");
+    for (std::size_t s = 0; s < kLightStyleCount && s < styles.size(); ++s) {
+        style_on_[s] = styles[s] == '1';
+    }
+    if (const formats::KvNode* portals = formats::block_of(in, "portals")) {
+        for (const formats::KvNode& p : portals->children) {
+            portals_[static_cast<int>(std::strtol(p.key.c_str(), nullptr, 10))] = p.value == "1";
+        }
+    }
+    {
+        std::istringstream touched{std::string(formats::value_of(in, "touched"))};
+        std::set<EntityId> ids;
+        for (long id; touched >> id;) {
+            ids.insert(static_cast<EntityId>(id));
+        }
+        for (TouchVolume& t : triggers_) {
+            t.touched = ids.contains(t.trigger->id());
+        }
+    }
+    if (const formats::KvNode* entities = formats::block_of(in, "entities")) {
+        for (const formats::KvNode& state : entities->children) {
+            if (Entity* e = entity(static_cast<EntityId>(std::strtol(state.key.c_str(), nullptr, 10)))) {
+                e->load_state(*this, state);
+            }
+        }
+    }
+    if (const formats::KvNode* events = formats::block_of(in, "events")) {
+        for (const formats::KvNode& ev : events->children) {
+            events_.push(Event{formats::number_of(ev, "time"),
+                               static_cast<std::uint64_t>(formats::number_of(ev, "order")),
+                               ev.key == "script",
+                               std::string(formats::value_of(ev, "target")),
+                               std::string(formats::value_of(ev, "input")),
+                               std::string(formats::value_of(ev, "parameter")),
+                               static_cast<EntityId>(formats::number_of(ev, "activator", kNoEntity)),
+                               static_cast<EntityId>(formats::number_of(ev, "caller", kNoEntity))});
         }
     }
     touch();
@@ -353,6 +483,7 @@ Player& World::spawn_player() {
     }
     auto player = std::make_unique<Player>(static_cast<EntityId>(entities_.size()), feet);
     player_ = player.get();
+    player_->spawned_ = true;
     if (player_character_) {
         player_->set_character(std::move(*player_character_));
         player_character_.reset();

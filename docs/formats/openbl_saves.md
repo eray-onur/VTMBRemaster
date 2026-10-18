@@ -1,0 +1,46 @@
+# OpenBL saves
+
+OpenBL writes its own saves rather than the original's `.sav` ([ARCHITECTURE.md](../ARCHITECTURE.md), decision 8). It still loads the original's saves ([saves.md](saves.md)). Code: `game::Session::save_game` and `load_game`, each class's `save_state` / `load_state` in `src/sim`, the file format in `openbl/formats/state_tree.hpp`.
+
+## The file
+
+A tree of KeyValues text, `.oblsave`. Keys and values are always quoted, and `%`, `"`, `\`, `{`, `}` and control characters in them are percent-encoded (`%22`), so Python statements and any bytes survive; reading decodes them. Numbers are written to round-trip exactly (`%.17g`).
+
+```
+"OpenBLSave"
+{
+	"version" "1"           // Loading refuses other versions.
+	"title" "..."           // What a load menu lists.
+	"map" "ch_hub_1"        // The map the player is in.
+	"pitch" "-10"           // The player's view.
+	"yaw" "33"
+	"G" { "Story_State" "7" ... "morgue" "{}" }
+	"maps" { "<map>" { <world> } ... }   // Every map visited, in the order first visited.
+}
+```
+
+**G** holds the scripts' global variables as Python literals: each variable whose `repr()` evaluates back to an equal value (numbers, strings, and lists, tuples and dictionaries of them; the shipped scripts store nothing else), and the morgue. Loading empties `G` and sets each one.
+
+**A world** holds its clock (`time`), `next_order` (the event queue's tie-breaker), `new_game`, the 64 light styles on or off (`styles`), the area portals (`portals`), the touch triggers the player stands in (`touched`, entity ids), the queued inputs and statements (`events`: `input` or `script` blocks with their time, order, target, input or statement, parameter, activator and caller), and `entities`.
+
+**Entities** are blocks keyed by entity id, which is the entity's place in the world's table: map entities come first, in the map's order, then those created while playing (scripts' `CreateEntityNoSpawn`, the player), and removed ones stay in the table, so ids never move. A map entity is written only if it has something to say; a created one always, with `created` (the keyvalues it was made from) or `player`. Every entity can write:
+
+| Field | |
+|---|---|
+| `hidden` | when it differs from how the world made it (`StartHidden`, a sprite's start-on flag) |
+| `removed`, `unspawned` | killed; created and not yet spawned |
+| `skin` | when it differs from the map's |
+| `motion` | how far it has moved from its map pose (a 3×3 rotation and a translation) |
+| `next_think` | the world time it next thinks at |
+| `keyvalues` | all of them, once a script or AddOutput changed one |
+| `outputs` | all its connections, once AddOutput added one or one used up a fire count |
+
+and classes add theirs: `logic_relay` enabled; `logic_timer` enabled, refire time, random bounds, high/low; doors their position (0 closed, 1 open), target, lock and opener, `func_door_rotating` the way it swings; `func_rotating` speed and angle; triggers enabled, `trigger_multiple` its next firing; buttons locked, pressed and presser. The player writes where its feet are, its velocity, whether it is on the ground or crouched, and its `character`: every stat's base and current value, money, the experience hundredths waiting, quests, items, ammunition and the awards paid.
+
+## Loading
+
+`load_game` builds each saved map again and starts it as a loaded game (`World::start(false)`, the scripts bound to it and its level script imported), then lays the saved state over it: the entities created while playing are created again in order (the player among them), what starting queued is dropped for the saved queue, and each entity takes its state. Then `G` is restored and the player enters the current map, as after a level change: `OnMapLoad` fires there again. A save made in the middle of a conversation is not supported (the conversation is not saved).
+
+Not saved yet: the level scripts' own module variables (the shipped scripts keep their state in `G`), the random numbers' state (a random `logic_timer` draws new waits after loading), anything that only exists while a conversation, barter or menu is open.
+
+The viewer writes `save/quick.oblsave` in OpenBL's user folder (`%APPDATA%/OpenBL/OpenBL` on Windows; `--user-dir` changes it) on **F9** and loads it on **F12**, the original's quick save and quick load keys (`cfg/default.cfg`); `--load` takes either kind of save, and `--save PATH` writes one when a `--screenshot` run ends.

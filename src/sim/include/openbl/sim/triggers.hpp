@@ -21,6 +21,8 @@ public:
                EntityId caller) override;
     // m_bDisabled.
     void restore(World& world, const SavedFields& saved) override;
+    void save_state(formats::KvNode& out) const override;
+    void load_state(World& world, const formats::KvNode& in) override;
 
     // The player entered, is still inside (each check), left.
     virtual void start_touch(World& world, EntityId activator);

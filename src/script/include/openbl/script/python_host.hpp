@@ -20,6 +20,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace openbl::script {
@@ -69,6 +70,13 @@ public:
     std::optional<std::string> eval(std::string_view expression);
     // Evaluates an expression for its truth (Python's), or nullopt if it raised.
     std::optional<bool> test(std::string_view expression);
+    // G's variables as Python literals, by name, for OpenBL's saves: those
+    // whose repr() evaluates back to an equal value (numbers, strings, and
+    // lists, tuples and dictionaries of them); "morgue" is the morgue's.
+    std::vector<std::pair<std::string, std::string>> saved_globals();
+    // Empties G, then sets each variable (and the morgue) from its literal.
+    void restore_globals(const std::vector<std::pair<std::string, std::string>>& literals);
+
     // Sets a name in __main__ to an entity's object (None for kNoEntity):
     // dialogue's `npc` and `pc`.
     void set_entity(std::string_view name, sim::EntityId id);

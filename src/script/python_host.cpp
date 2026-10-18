@@ -1206,6 +1206,59 @@ std::optional<std::string> PythonHost::eval(std::string_view expression) {
     return text;
 }
 
+namespace {
+
+// repr(value) if it evaluates back to an equal value in `scope`.
+std::optional<std::string> literal_of(PyObject* value, PyObject* scope) {
+    PyObject* repr = PyObject_Repr(value);
+    if (!repr) {
+        PyErr_Clear();
+        return std::nullopt;
+    }
+    std::string text(PyString_AsString(repr), static_cast<std::size_t>(PyString_Size(repr)));
+    Py_DECREF(repr);
+    PyObject* back = PyRun_String(cs(text.c_str()), Py_eval_input, scope, scope);
+    bool same = false;
+    if (back) {
+        same = PyObject_Compare(back, value) == 0 && !PyErr_Occurred();
+        Py_DECREF(back);
+    }
+    PyErr_Clear();
+    return same ? std::optional<std::string>(std::move(text)) : std::nullopt;
+}
+
+} // namespace
+
+std::vector<std::pair<std::string, std::string>> PythonHost::saved_globals() {
+    std::vector<std::pair<std::string, std::string>> out;
+    auto* g = reinterpret_cast<GlobalsObject*>(PyDict_GetItemString(impl_->main_dict, cs("G")));
+    if (!g) {
+        return out;
+    }
+    PyObject* key = nullptr;
+    PyObject* value = nullptr;
+    int pos = 0;
+    while (PyDict_Next(g->vars, &pos, &key, &value)) {
+        if (PyString_Check(key)) {
+            if (auto literal = literal_of(value, impl_->main_dict)) {
+                out.emplace_back(PyString_AsString(key), std::move(*literal));
+            }
+        }
+    }
+    std::sort(out.begin(), out.end());
+    if (auto morgue = literal_of(g->morgue, impl_->main_dict)) {
+        out.emplace_back("morgue", std::move(*morgue));
+    }
+    return out;
+}
+
+void PythonHost::restore_globals(const std::vector<std::pair<std::string, std::string>>& literals) {
+    exec("G.ClearAll()");
+    for (const auto& [name, literal] : literals) {
+        exec(name == "morgue" ? "G.morgue.update(" + literal + ")" : "G." + name + " = " + literal);
+    }
+}
+
 FileReader read_from(const vfs::GameFileSystem& files) {
     return [&files](std::string_view path) -> std::optional<std::string> {
         auto data = files.read(path);

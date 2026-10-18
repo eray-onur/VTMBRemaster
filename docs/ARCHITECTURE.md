@@ -79,4 +79,8 @@ Constraints:
 - Results must not depend on thread scheduling (particle seeds, update order), for parity tests and multiplayer.
 - Visibility culling and moving skinning and cloth to GPU compute remove more work than threading spreads, so they come first.
 
+### 8. OpenBL saves in its own format
+
+OpenBL writes its own saves, a versioned text tree of what it simulates (every visited map's entities, the player and character, the scripts' `G`, the event queue), and loads both those and the original's `.sav` files. Writing the original's format would need every saved field of every entity class in the engine's own layout (some 245,000 fields across three test saves), most of which OpenBL does not model yet, so it would stay partial for a long time; its own format is complete for what OpenBL has. Each entity class saves and loads its own state, so new behaviour adds its fields where it is written. See [formats/openbl_saves.md](formats/openbl_saves.md).
+
 Until then, keep per-instance update code free of shared mutable state, so it can run in parallel later without a rewrite.

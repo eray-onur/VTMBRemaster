@@ -7,6 +7,7 @@
 #include <array>
 #include <cctype>
 #include <charconv>
+#include <cstdio>
 #include <limits>
 #include <stdexcept>
 
@@ -220,6 +221,61 @@ std::optional<int> Rules::experience_award(std::string_view title) const {
         }
     }
     return std::nullopt;
+}
+
+void Character::save_state(formats::KvNode& out) const {
+    formats::KvNode& stats = formats::add_block(out, "stats");
+    for (const auto& [name, v] : stats_) {
+        formats::add_value(stats, name, std::to_string(v.base) + " " + std::to_string(v.current));
+    }
+    formats::add_number(out, "money", money);
+    formats::add_number(out, "experience_hundredths", experience_hundredths);
+    formats::KvNode& q = formats::add_block(out, "quests");
+    for (const auto& [title, state] : quests) {
+        formats::add_number(q, title, state);
+    }
+    formats::KvNode& it = formats::add_block(out, "items");
+    for (const auto& [item, count] : items) {
+        formats::add_number(it, item, count);
+    }
+    formats::KvNode& am = formats::add_block(out, "ammo");
+    for (const auto& [weapon, count] : ammo) {
+        formats::add_number(am, weapon, count);
+    }
+    formats::KvNode& aw = formats::add_block(out, "awarded");
+    for (const std::string& award : awarded) {
+        formats::add_value(aw, "award", award);
+    }
+}
+
+void Character::load_state(const formats::KvNode& in) {
+    if (const formats::KvNode* stats = formats::block_of(in, "stats")) {
+        for (const formats::KvNode& s : stats->children) {
+            Value v;
+            if (std::sscanf(s.value.c_str(), "%d %d", &v.base, &v.current) == 2) {
+                stats_[s.key] = v;
+            }
+        }
+    }
+    money = static_cast<int>(formats::number_of(in, "money"));
+    experience_hundredths = static_cast<int>(formats::number_of(in, "experience_hundredths"));
+    auto counts = [&](std::string_view block, std::map<std::string, int, ILess>& out) {
+        out.clear();
+        if (const formats::KvNode* b = formats::block_of(in, block)) {
+            for (const formats::KvNode& c : b->children) {
+                out[c.key] = static_cast<int>(std::strtol(c.value.c_str(), nullptr, 10));
+            }
+        }
+    };
+    counts("quests", quests);
+    counts("items", items);
+    counts("ammo", ammo);
+    awarded.clear();
+    if (const formats::KvNode* b = formats::block_of(in, "awarded")) {
+        for (const formats::KvNode& c : b->children) {
+            awarded.insert(c.value);
+        }
+    }
 }
 
 int Character::award_experience(int hundredths) {

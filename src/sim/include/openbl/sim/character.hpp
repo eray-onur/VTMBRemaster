@@ -9,6 +9,7 @@
 // them, plus money, quests, inventory and ammunition.
 
 #include "openbl/formats/script_text.hpp"
+#include "openbl/formats/state_tree.hpp"
 #include "openbl/formats/vdata.hpp"
 
 #include <functional>
@@ -142,6 +143,12 @@ public:
     int award_experience(int hundredths);
 
     const Rules& rules() const { return *rules_; }
+
+    // OpenBL's own saves: every stat's base and current value, money,
+    // quests, items, ammunition, the awards paid and the experience waiting.
+    void save_state(formats::KvNode& out) const;
+    // Replaces all of it (stats the block lacks keep their values).
+    void load_state(const formats::KvNode& in);
 
 private:
     const Rules* rules_;

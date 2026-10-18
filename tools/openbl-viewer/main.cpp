@@ -102,6 +102,11 @@ struct Options {
     // --save-dir DIR: where the load menu looks (else OPENBL_SAVE_DIR, else
     // <game>/<last --mod, or Vampire>/save).
     std::optional<std::filesystem::path> save_dir;
+    // --user-dir DIR: where OpenBL's own saves go (else the system's
+    // per-user data folder): F9 writes save/quick.oblsave there, F12 loads it.
+    std::optional<std::filesystem::path> user_dir;
+    // --save PATH: write an OpenBL save of the game once a screenshot run ends.
+    std::optional<std::filesystem::path> save_to;
     bool load_menu = false; // --load-menu: open the load menu.
     bool create = false;    // --create: start with character creation (New Game).
     std::vector<int> wizard_picks; // --wizard-picks N[,N...]: then answer its pop-ups so (1-based).
@@ -200,6 +205,10 @@ Options parse_args(int argc, char** argv) {
             o.load = std::filesystem::path(next());
         } else if (a == "--save-dir") {
             o.save_dir = std::filesystem::path(next());
+        } else if (a == "--user-dir") {
+            o.user_dir = std::filesystem::path(next());
+        } else if (a == "--save") {
+            o.save_to = std::filesystem::path(next());
         } else if (a == "--load-menu") {
             o.load_menu = true;
         } else if (a == "--create") {
@@ -1465,12 +1474,25 @@ int run(const Options& options) {
             }
             std::vector<char> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
             new_session();
-            const auto view = session->load_save(std::as_bytes(std::span(bytes)));
+            // OpenBL's own saves are text starting with their root's name.
+            const std::string_view text(bytes.data(), bytes.size());
+            const bool own = text.substr(0, 12) == "\"OpenBLSave\"";
+            const auto view = own ? session->load_game(text) : session->load_save(std::as_bytes(std::span(bytes)));
             begin_map(true);
             camera.pitch = view[0];
             camera.yaw = view[1];
             last_save = path;
             std::cout << "loaded " << path.filename().string() << ": " << session->map() << "\n";
+        };
+        // OpenBL's own save of the game being played.
+        auto write_save = [&](const std::filesystem::path& path) {
+            std::error_code ec;
+            std::filesystem::create_directories(path.parent_path(), ec);
+            const std::string text = session->save_game({camera.pitch, camera.yaw}, session->map());
+            std::ofstream out(path, std::ios::binary);
+            out << text;
+            std::cout << (out ? "saved " : "could not save ") << path.string() << '\n';
+            hud->message(out ? "Game saved." : "Could not save the game.", hud_clock);
         };
         // A pop-up of the wizard by name (its questions, or a warning).
         auto open_wizard = [&](const std::string& name) {
@@ -2207,6 +2229,18 @@ int run(const Options& options) {
                     shot_camera.reset();
                 }
             }
+            // Quick save and load (the original's F9 "save quick", F12 "load
+            // quick"), as OpenBL's own saves in the user folder.
+            if (session && !creating && !menu_open && !session->dialogue() &&
+                (input.pressed(platform::Key::F9) || input.pressed(platform::Key::F12))) {
+                const std::filesystem::path dir = (options.user_dir ? *options.user_dir : platform::user_data_dir()) / "save";
+                const std::filesystem::path quick = dir / "quick.oblsave";
+                if (input.pressed(platform::Key::F9)) {
+                    write_save(quick);
+                } else if (std::filesystem::exists(quick)) {
+                    load_game(quick);
+                }
+            }
             if (input.pressed(platform::Key::F8)) {
                 char args[128];
                 std::snprintf(args, sizeof(args), "--pos %.2f %.2f %.2f --angles %.2f %.2f", camera.position.x,
@@ -2349,6 +2383,9 @@ int run(const Options& options) {
                           << camera.position.x << " " << camera.position.y << " " << camera.position.z << " angles "
                           << camera.pitch << " " << camera.yaw << "\n";
                 if (!shot_capture && (!in_sequence || frame + 1 >= options.frames + options.sequence)) {
+                    if (options.save_to && session) {
+                        write_save(*options.save_to);
+                    }
                     break;
                 }
                 if (!shot_capture) {

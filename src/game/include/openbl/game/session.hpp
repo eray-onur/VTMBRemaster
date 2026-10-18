@@ -75,6 +75,15 @@ public:
     // for a save it cannot use.
     std::array<float, 2> load_save(std::span<const std::byte> sav);
     const LoadedEntities& loaded_entities() const { return loaded_; }
+    // OpenBL's own saves (docs/formats/openbl_saves.md): every visited map's
+    // world as it is, which one the player is in, the player's view (pitch,
+    // yaw) and the scripts' global variables (G). `title` is what a load
+    // menu would list.
+    std::string save_game(std::array<float, 2> view, std::string_view title = {});
+    // Loads one: the maps again, each with its saved state, the player in the
+    // current one. Returns the view. Throws std::runtime_error for text that
+    // is not one of these saves, or a map that does not exist.
+    std::array<float, 2> load_game(std::string_view text);
     // Runs the current map's clock, then carries out a level change it asked
     // for. True if the map changed.
     bool advance(double seconds);

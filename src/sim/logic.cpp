@@ -47,6 +47,18 @@ public:
         Entity::restore(world, saved);
         enabled_ = saved_int(saved, "m_bDisabled") == 0;
     }
+    void save_state(formats::KvNode& out) const override {
+        Entity::save_state(out);
+        if (enabled_ != (number("StartDisabled") == 0)) {
+            formats::add_value(out, "enabled", enabled_ ? "1" : "0");
+        }
+    }
+    void load_state(World& world, const formats::KvNode& in) override {
+        Entity::load_state(world, in);
+        if (const std::string_view v = formats::value_of(in, "enabled"); !v.empty()) {
+            enabled_ = v == "1";
+        }
+    }
     bool input(World& world, std::string_view name, std::string_view, EntityId activator, EntityId) override {
         if (iequals(name, "Trigger")) {
             if (enabled_) {
@@ -101,6 +113,23 @@ public:
         } else {
             set_next_think(std::nullopt);
         }
+    }
+    // Its settings as inputs left them; its next firing is the base's think.
+    void save_state(formats::KvNode& out) const override {
+        Entity::save_state(out);
+        formats::add_value(out, "enabled", enabled_ ? "1" : "0");
+        formats::add_number(out, "refire", refire_);
+        formats::add_number(out, "lower", lower_);
+        formats::add_number(out, "upper", upper_);
+        formats::add_value(out, "high", high_ ? "1" : "0");
+    }
+    void load_state(World& world, const formats::KvNode& in) override {
+        Entity::load_state(world, in);
+        enabled_ = formats::value_of(in, "enabled") == "1";
+        refire_ = static_cast<float>(formats::number_of(in, "refire", refire_));
+        lower_ = static_cast<float>(formats::number_of(in, "lower", lower_));
+        upper_ = static_cast<float>(formats::number_of(in, "upper", upper_));
+        high_ = formats::value_of(in, "high") != "0";
     }
     bool input(World& world, std::string_view name, std::string_view parameter, EntityId, EntityId) override {
         if (iequals(name, "Enable") || (iequals(name, "Toggle") && !enabled_)) {

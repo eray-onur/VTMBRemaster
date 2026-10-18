@@ -4,6 +4,7 @@
 #include "openbl/formats/pickle.hpp"
 #include "openbl/formats/sav.hpp"
 #include "openbl/formats/save_state.hpp"
+#include "openbl/formats/state_tree.hpp"
 #include "openbl/formats/keyvalues.hpp"
 #include "openbl/formats/path.hpp"
 #include "openbl/sim/advancement.hpp"
@@ -452,6 +453,84 @@ std::array<float, 2> Session::load_save(std::span<const std::byte> data) {
         }
     }
     return view;
+}
+
+namespace {
+
+// The version of OpenBL's saves; loading refuses others.
+constexpr int kSaveVersion = 1;
+
+} // namespace
+
+std::string Session::save_game(std::array<float, 2> view, std::string_view title) {
+    formats::KvNode root;
+    root.key = "OpenBLSave";
+    root.is_block = true;
+    formats::add_number(root, "version", kSaveVersion);
+    formats::add_value(root, "title", std::string(title));
+    formats::add_value(root, "map", current_ ? current_->name : std::string());
+    formats::add_number(root, "pitch", view[0]);
+    formats::add_number(root, "yaw", view[1]);
+    formats::KvNode& g = formats::add_block(root, "G");
+    for (auto& [name, literal] : scripts_->saved_globals()) {
+        formats::add_value(g, name, literal);
+    }
+    formats::KvNode& maps = formats::add_block(root, "maps");
+    for (const auto& m : maps_) {
+        formats::KvNode& world = formats::add_block(maps, m->name);
+        m->world->save_state(world);
+    }
+    return formats::write_state_tree(root);
+}
+
+std::array<float, 2> Session::load_game(std::string_view text) {
+    const auto root = formats::read_state_tree(text);
+    if (!root || root->key != "OpenBLSave") {
+        throw std::runtime_error("not an OpenBL save");
+    }
+    if (const int version = static_cast<int>(formats::number_of(*root, "version")); version != kSaveVersion) {
+        throw std::runtime_error("OpenBL save version " + std::to_string(version) + " (this build reads " +
+                                 std::to_string(kSaveVersion) + ")");
+    }
+    const formats::KvNode* maps = formats::block_of(*root, "maps");
+    const std::string current = map_name(formats::value_of(*root, "map"));
+    if (!maps || current.empty()) {
+        throw std::runtime_error("OpenBL save without maps");
+    }
+    scripts_->bind(nullptr);
+    current_ = nullptr;
+    dialogue_.reset();
+    maps_.clear();
+    loaded_ = {};
+    // Each map as it was: built and started as a loaded game (each bound to
+    // the scripts while it starts), then given its state.
+    Map* now = nullptr;
+    for (const formats::KvNode& saved : maps->children) {
+        if (!saved.is_block) {
+            continue;
+        }
+        Map& m = load(saved.key);
+        enter(m);
+        m.world->start(false);
+        m.world->load_state(saved);
+        if (m.name == current) {
+            now = &m;
+        }
+    }
+    if (!now) {
+        throw std::runtime_error("OpenBL save's current map " + current + " is not among its maps");
+    }
+    enter(*now);
+    if (const formats::KvNode* g = formats::block_of(*root, "G")) {
+        std::vector<std::pair<std::string, std::string>> literals;
+        for (const formats::KvNode& v : g->children) {
+            literals.emplace_back(v.key, v.value);
+        }
+        scripts_->restore_globals(literals);
+    }
+    // Entering it, as a level change would: OnMapLoad fires again.
+    now->world->revisit();
+    return {static_cast<float>(formats::number_of(*root, "pitch")), static_cast<float>(formats::number_of(*root, "yaw"))};
 }
 
 bool Session::start_dialogue(sim::EntityId npc) {

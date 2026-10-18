@@ -57,6 +57,18 @@ public:
         in_ = false;
         fire_output(world, "OnOut", activator_);
     }
+    void save_state(formats::KvNode& out) const override {
+        Entity::save_state(out);
+        formats::add_value(out, "locked", locked_ ? "1" : "0");
+        formats::add_value(out, "in", in_ ? "1" : "0");
+        formats::add_number(out, "activator", activator_);
+    }
+    void load_state(World& world, const formats::KvNode& in) override {
+        Entity::load_state(world, in);
+        locked_ = formats::value_of(in, "locked") == "1";
+        in_ = formats::value_of(in, "in") == "1";
+        activator_ = static_cast<EntityId>(formats::number_of(in, "activator", kNoEntity));
+    }
     bool input(World& world, std::string_view name, std::string_view, EntityId activator, EntityId) override {
         if (iequals(name, "Lock")) {
             locked_ = true;
@@ -91,6 +103,14 @@ public:
             fire_output(world, locked_ ? "OnPressedLocked" : "OnPressed", activator);
         }
         return true;
+    }
+    void save_state(formats::KvNode& out) const override {
+        Entity::save_state(out);
+        formats::add_value(out, "locked", locked_ ? "1" : "0");
+    }
+    void load_state(World& world, const formats::KvNode& in) override {
+        Entity::load_state(world, in);
+        locked_ = formats::value_of(in, "locked") == "1";
     }
     bool input(World&, std::string_view name, std::string_view, EntityId, EntityId) override {
         if (iequals(name, "Lock") || iequals(name, "Unlock")) {

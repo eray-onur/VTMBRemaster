@@ -154,6 +154,80 @@ TEST_CASE("Level changes: a session walks out of the White Cloud and back") {
     CHECK(session.world().player()->character()->money == 123);
 }
 
+TEST_CASE("OpenBL saves: a game saved in one map and loaded, with the map left before") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    std::string text;
+    EntityId doomed = kNoEntity, made = kNoEntity, door = kNoEntity;
+    {
+        game::Session session(fs, {"Malkavian", true, [](std::string_view) {}, {}});
+        session.start("ch_cloud_1");
+        Character& c = *session.world().player()->character();
+        c.money = 123;
+        c.set("Experience", 9);
+        c.experience_hundredths = 42;
+        c.quests["Arthur Knox"] = 2;
+        // G, with what a file must escape.
+        CHECK(session.scripts().exec("G.Story_State = 7\nG.Odd = 'a \"q\" \\\\ {b}%\\n'\nG.Pairs = [1, (2, 'x')]"));
+        // An entity killed, one created, a door opened.
+        doomed = session.world().find_by_class("prop_*").front();
+        session.world().remove(doomed);
+        made = session.world().create({{"classname", "info_target"}, {"targetname", "made_here"}});
+        session.world().spawn(made);
+        const auto doors = session.world().find_by_class("func_door_rotating");
+        REQUIRE_FALSE(doors.empty());
+        door = doors.front();
+        session.world().fire_input(door, "Open", "", kNoEntity, kNoEntity);
+        session.advance(2.0); // Open, and waiting to close again.
+        REQUIRE(session.world().entity(door)->motion());
+        // Out to the hub, and saved there.
+        session.world().queue_input("trig_cloud", "ChangeLevel", "", 0, kNoEntity, kNoEntity);
+        REQUIRE(session.advance(0.1));
+        REQUIRE(session.map() == "ch_hub_1");
+        text = session.save_game({-10.0f, 33.0f}, "In Chinatown");
+    }
+    CHECK(text.starts_with("\"OpenBLSave\""));
+
+    game::Session session(fs, {"Brujah", false, [](std::string_view) {}, {}});
+    const auto view = session.load_game(text);
+    CHECK(view[0] == -10.0f);
+    CHECK(view[1] == 33.0f);
+    CHECK(session.map() == "ch_hub_1");
+    CHECK(session.maps_visited() == 2);
+    const Character& c = *session.world().player()->character();
+    CHECK(c.current("Clan") == 4); // The save's Malkavian, not the session's Brujah.
+    CHECK(c.money == 123);
+    CHECK(c.current("Experience") == 9);
+    CHECK(c.experience_hundredths == 42);
+    CHECK(c.quests.at("Arthur Knox") == 2);
+    CHECK(session.scripts().eval("G.Story_State") == "7");
+    CHECK(session.scripts().test("G.Odd == 'a \"q\" \\\\ {b}%\\n'") == true);
+    CHECK(session.scripts().test("G.Pairs == [1, (2, 'x')]") == true);
+    CHECK(session.scripts().eval("G.NeverSet") == "0");
+
+    // Back into the White Cloud: as it was left.
+    std::string back;
+    for (EntityId id : session.world().find_by_class("trigger_changelevel")) {
+        if (formats::iequals(session.world().entity(id)->value("map"), "ch_cloud_1")) {
+            back = session.world().entity(id)->targetname();
+        }
+    }
+    REQUIRE_FALSE(back.empty());
+    session.world().queue_input(back, "ChangeLevel", "", 0, kNoEntity, kNoEntity);
+    REQUIRE(session.advance(0.1));
+    CHECK(session.map() == "ch_cloud_1");
+    CHECK(session.maps_visited() == 2);
+    CHECK(session.world().entity(doomed)->removed());
+    REQUIRE(session.world().entity(made));
+    CHECK(session.world().entity(made)->targetname() == "made_here");
+    CHECK(session.world().find_by_name("made_here") == std::vector<EntityId>{made});
+    CHECK(session.world().entity(door)->motion());
+    CHECK(session.world().player()->character()->money == 123);
+}
+
 TEST_CASE("Level changes: using the White Cloud's door") {
     const auto dir = test::game_dir();
     if (!dir) {

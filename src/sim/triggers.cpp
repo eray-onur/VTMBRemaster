@@ -26,6 +26,16 @@ void Trigger::restore(World& world, const SavedFields& saved) {
     enabled_ = saved_int(saved, "m_bDisabled") == 0;
 }
 
+void Trigger::save_state(formats::KvNode& out) const {
+    Entity::save_state(out);
+    formats::add_value(out, "enabled", enabled_ ? "1" : "0");
+}
+
+void Trigger::load_state(World& world, const formats::KvNode& in) {
+    Entity::load_state(world, in);
+    enabled_ = formats::value_of(in, "enabled") != "0";
+}
+
 bool Trigger::input(World&, std::string_view name, std::string_view, EntityId, EntityId) {
     if (iequals(name, "Enable")) {
         enabled_ = true;
@@ -66,6 +76,14 @@ public:
         }
         fire_output(world, "OnTrigger", activator);
         next_trigger_ = world.time() + std::max(number("wait", 1.0f), 0.0f);
+    }
+    void save_state(formats::KvNode& out) const override {
+        Trigger::save_state(out);
+        formats::add_number(out, "next_trigger", next_trigger_);
+    }
+    void load_state(World& world, const formats::KvNode& in) override {
+        Trigger::load_state(world, in);
+        next_trigger_ = formats::number_of(in, "next_trigger");
     }
 
 private:

@@ -192,6 +192,16 @@ public:
     std::uint64_t revision() const { return revision_; }
     void touch() { ++revision_; }
 
+    // OpenBL's own saves (docs/formats/openbl_saves.md): the clock, the
+    // queued inputs and statements, switchable styles, portals, the triggers
+    // the player is in, and each entity's state; entities created while
+    // playing with what they were created from, the player by its place.
+    void save_state(formats::KvNode& out) const;
+    // Onto a world of the same map, started (start(false)): drops what
+    // starting queued, creates again the entities created while playing (the
+    // player too), then gives each its saved state.
+    void load_state(const formats::KvNode& in);
+
     const WorldStats& stats() const { return stats_; }
     void set_trace(std::function<void(const TraceEntry&)> trace) { trace_ = std::move(trace); }
 
