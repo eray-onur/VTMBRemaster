@@ -113,46 +113,43 @@ TEST_CASE("Third-person camera: walls pull it in and fade the player") {
     CHECK(low.body_alpha() == doctest::Approx((25.5f - 7 - 18) / 14));
 }
 
-TEST_CASE("Third-person camera: its height trails the eyes on a spring") {
+TEST_CASE("Third-person camera: a jump does not lift it") {
     game::ThirdPersonCamera camera;
     camera.settle(true);
     formats::Vec3 eye{0, 0, 64};
-    const float rest = camera.update(eye, 0, 0, true, 0.016f, open).position[2] - eye[2];
-    // On the ground the camera keeps to the eyes, up a step,
+    const game::CameraView rest_view = camera.update(eye, 0, 0, true, 0.016f, open);
+    const float rest = rest_view.position[2] - eye[2];
+    // On the ground the camera keeps to the eyes, up a step.
     eye[2] += 18;
     CHECK(camera.update(eye, 0, 0, true, 0.016f, open).position[2] == doctest::Approx(eye[2] + rest));
-    camera.update(eye, 0, 0, true, 0.016f, open);
-    // but off it, when the eyes go 40 units up, it stays below at first,
+    // A jump: the eyes rise 45 units, the camera stays where it was, its
+    // angles too.
+    const float ground = eye[2];
     camera.set_airborne(true);
-    eye[2] += 40;
+    for (float up : {10.0f, 30.0f, 45.0f, 20.0f}) {
+        eye[2] = ground + up;
+        const game::CameraView v = camera.update(eye, 0, 0, true, 0.016f, open);
+        CHECK(v.position[2] == doctest::Approx(ground + rest));
+        CHECK(v.pitch == doctest::Approx(rest_view.pitch).epsilon(0.02));
+    }
+    // Below the take-off (off a ledge) it follows.
+    eye[2] = ground - 30;
+    CHECK(camera.update(eye, 0, 0, true, 0.016f, open).position[2] == doctest::Approx(eye[2] + rest));
+    // Landed back on the ground at the take-off height: nothing to ease.
+    camera.set_airborne(false);
+    eye[2] = ground;
+    camera.set_airborne(true);
+    camera.update(eye, 0, 0, true, 0.016f, open);
+    eye[2] = ground + 40;
+    camera.update(eye, 0, 0, true, 0.016f, open);
+    // Landed 40 units higher (onto a ledge): it eases up there.
+    camera.set_airborne(false);
     float z = camera.update(eye, 0, 0, true, 0.016f, open).position[2];
-    CHECK(z < eye[2] + rest - 35);
-    // follows without overshooting (critically damped),
-    float last = z;
+    CHECK(z < eye[2] + rest - 30);
     for (int i = 0; i < 60; ++i) {
         z = camera.update(eye, 0, 0, true, 1.0f / 60.0f, open).position[2];
-        CHECK(z >= last - 1e-4f);
-        CHECK(z <= eye[2] + rest + 1e-3f);
-        last = z;
     }
-    // and has come more than half way after a second (critically damped at
-    // 2 radians a second: 3/e^2 of it is left), all the way after three.
-    CHECK(eye[2] + rest - z == doctest::Approx(40 * 3 * std::exp(-2.0f)).epsilon(0.03));
-    for (int i = 0; i < 120; ++i) {
-        z = camera.update(eye, 0, 0, true, 1.0f / 60.0f, open).position[2];
-    }
-    CHECK(std::abs(z - (eye[2] + rest)) < 1.0f);
-    // Never more than 50 units behind.
-    eye[2] += 500;
-    z = camera.update(eye, 0, 0, true, 0.016f, open).position[2];
-    CHECK(z == doctest::Approx(eye[2] + rest - 50));
-    // Landed and settled, it keeps to the eyes again.
-    camera.set_airborne(false);
-    for (int i = 0; i < 300; ++i) {
-        camera.update(eye, 0, 0, true, 1.0f / 60.0f, open);
-    }
-    eye[2] += 18;
-    CHECK(std::abs(camera.update(eye, 0, 0, true, 0.016f, open).position[2] - (eye[2] + rest)) < 0.1f);
+    CHECK(z == doctest::Approx(eye[2] + rest).epsilon(1e-3));
 }
 
 TEST_CASE("Third-person camera: the views blend over half a second") {
