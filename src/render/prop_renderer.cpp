@@ -1,6 +1,8 @@
 #include "openbl/render/prop_renderer.hpp"
 
 #include "openbl/formats/mesh_decal.hpp"
+#include "openbl/anim/animation.hpp"
+#include "openbl/formats/keyvalues.hpp"
 
 #include "openbl/formats/error.hpp"
 #include "openbl/formats/mdl.hpp"
@@ -117,8 +119,8 @@ PropRenderer::PropRenderer(rhi::Device& device, MaterialSystem& materials, const
     }
     auto add = [&](const std::string& path, const formats::Vec3& origin, const formats::Vec3& angles,
                    std::size_t skin, const std::optional<formats::Vec3>& lighting_origin,
-                   const formats::BspStaticProp* static_prop) {
-        const Model* model = load_model(path);
+                   const formats::BspStaticProp* static_prop, const std::string& pose = {}) {
+        const Model* model = load_model(path, pose);
         if (!model) {
             return;
         }
@@ -218,7 +220,14 @@ PropRenderer::PropRenderer(rhi::Device& device, MaterialSystem& materials, const
             skin = static_cast<std::size_t>(std::max(0, std::atoi(s->second.c_str())));
         }
         const auto origin = parse_vec3(e, "origin");
-        add(formats::normalize_game_path(model->second), origin, parse_vec3(e, "angles"), skin, std::nullopt, nullptr);
+        // Model entities are drawn posed by their animation: DefaultAnim, else
+        // the model's first sequence ("#0").
+        std::string pose = "#0";
+        if (auto a = e.find("DefaultAnim"); a != e.end() && !a->second.empty()) {
+            pose = a->second;
+        }
+        add(formats::normalize_game_path(model->second), origin, parse_vec3(e, "angles"), skin, std::nullopt, nullptr,
+            pose);
         if (instances_.size() > before) {
             instances_.back().entity = static_cast<std::int32_t>(&e - bsp.entities.data());
             instances_.back().hidden = hidden;
@@ -303,8 +312,9 @@ void PropRenderer::place_decals(const formats::BspFile& bsp) {
 
 PropRenderer::~PropRenderer() = default;
 
-const PropRenderer::Model* PropRenderer::load_model(const std::string& path) {
-    if (auto it = models_.find(path); it != models_.end()) {
+const PropRenderer::Model* PropRenderer::load_model(const std::string& path, const std::string& pose) {
+    const std::string key = pose.empty() ? path : path + "|" + pose;
+    if (auto it = models_.find(key); it != models_.end()) {
         return it->second.get();
     }
     std::unique_ptr<Model> model;
@@ -318,6 +328,57 @@ const PropRenderer::Model* PropRenderer::load_model(const std::string& path) {
             if (mdl.checksum != vtx.checksum || vtx.body_parts.size() != mdl.body_parts.size()) {
                 throw formats::FormatError("mdl/vtx mismatch");
             }
+            // The pose's skinning matrices, if a sequence poses the mesh and
+            // some bone of it moves the mesh from where it was modelled.
+            std::vector<formats::MdlMatrix> skinning;
+            if (!pose.empty() && !mdl.bones.empty()) {
+                std::optional<std::size_t> sequence;
+                for (std::size_t s = 0; s < mdl.sequences.size(); ++s) {
+                    if (mdl.sequences[s].animation >= 0 &&
+                        (pose == "#0" || formats::iequals(mdl.sequences[s].label, pose))) {
+                        sequence = s;
+                        break;
+                    }
+                }
+                if (sequence) {
+                    const std::vector<float> params(mdl.pose_parameters.size(), 0.0f);
+                    skinning = formats::mdl_skinning_matrices(
+                        mdl.bones, formats::mdl_world_transforms(mdl.bones, anim::sample_sequence(mdl, *sequence, 0.0f, params)));
+                    bool moved = false;
+                    for (const auto& m : skinning) {
+                        for (int r = 0; r < 3; ++r) {
+                            for (int c = 0; c < 4; ++c) {
+                                moved = moved || std::abs(m[r][c] - (r == c ? 1.0f : 0.0f)) > 1e-3f;
+                            }
+                        }
+                    }
+                    if (!moved) {
+                        skinning.clear();
+                    } else {
+                        ++stats_.posed_models;
+                    }
+                }
+            }
+            // A vertex (or, with `w` 0, a direction) moved by the pose.
+            auto skin = [&](const formats::MdlVertex& v, const std::array<float, 3>& p, float w) {
+                if (skinning.empty()) {
+                    return p;
+                }
+                std::array<float, 3> out{};
+                float total = 0;
+                for (std::size_t k = 0; k < 3; ++k) {
+                    if (v.weights[k] == 0 || v.bones[k] >= skinning.size()) {
+                        continue;
+                    }
+                    const auto& m = skinning[v.bones[k]];
+                    const float f = static_cast<float>(v.weights[k]) / 255.0f;
+                    total += f;
+                    for (std::size_t r = 0; r < 3; ++r) {
+                        out[r] += f * (m[r][0] * p[0] + m[r][1] * p[1] + m[r][2] * p[2] + m[r][3] * w);
+                    }
+                }
+                return total > 0 ? out : p;
+            };
             std::vector<Vertex> vertices;
             std::vector<std::uint32_t> indices;
             struct MeshRange {
@@ -338,10 +399,10 @@ const PropRenderer::Model* PropRenderer::load_model(const std::string& path) {
                                                               [](const formats::MdlVertex& v) { return !v.has_normal; });
                 for (const auto& v : mo.vertices) {
                     const auto t = mo.has_tangents ? v.tangent : std::array<float, 4>{};
-                    vertices.push_back({{v.position[0], v.position[1], v.position[2]},
-                                        {v.uv[0], v.uv[1]},
-                                        {v.normal[0], v.normal[1], v.normal[2]},
-                                        {t[0], t[1], t[2], t[3]}});
+                    const auto p = skin(v, v.position, 1.0f);
+                    const auto n = skin(v, v.normal, 0.0f);
+                    const auto u = skin(v, {t[0], t[1], t[2]}, 0.0f);
+                    vertices.push_back({{p[0], p[1], p[2]}, {v.uv[0], v.uv[1]}, {n[0], n[1], n[2]}, {u[0], u[1], u[2], t[3]}});
                 }
                 for (std::size_t me = 0; me < mo.meshes.size() && me < lod.meshes.size(); ++me) {
                     const auto tris = lod.meshes[me].triangles();
@@ -428,7 +489,7 @@ const PropRenderer::Model* PropRenderer::load_model(const std::string& path) {
     if (!model) {
         ++stats_.missing_models;
     }
-    return models_.emplace(path, std::move(model)).first->second.get();
+    return models_.emplace(key, std::move(model)).first->second.get();
 }
 
 const rhi::Pipeline& PropRenderer::pipeline_for(const RenderMaterial& m) const {

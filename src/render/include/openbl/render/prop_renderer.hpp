@@ -30,6 +30,9 @@ struct PropStats {
     std::size_t missing_models = 0;
     std::size_t triangles = 0;          // Per model, LOD 0, summed over unique models.
     std::size_t generated_normals = 0;  // Models whose normals were computed from geometry.
+    // Model entities drawn in their default animation's pose rather than the
+    // mesh's own (models whose bones move it, such as hw_cemetery_1's gates).
+    std::size_t posed_models = 0;
     std::size_t decals = 0;             // infodecals placed on props (those the world could not place).
     std::size_t unplaced_decals = 0;    // infodecals on neither the world nor a prop.
     std::size_t fading = 0;             // Static props with a distance fade.
@@ -133,7 +136,10 @@ private:
         float alpha = 1.0f;                 // This frame's fade: 0 hidden, 1 solid.
     };
 
-    const Model* load_model(const std::string& path);
+    // `pose`: the sequence (by label) whose first frame poses the mesh, as
+    // the original draws model entities; empty: the mesh as stored (static
+    // props). Each path and pose is loaded once.
+    const Model* load_model(const std::string& path, const std::string& pose = {});
     void place_decals(const formats::BspFile& bsp);
     // Fills shader_data_ and instance_blocks_ for `settings`; returns the material params rows held.
     std::size_t build_shader_data(const PropDrawSettings& settings);

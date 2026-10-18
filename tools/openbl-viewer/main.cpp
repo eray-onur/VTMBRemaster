@@ -631,7 +631,8 @@ public:
             const auto& p = props_->stats();
             std::cout << "props: " << p.instances << " instances of " << p.models << " models ("
                       << p.missing_models << " missing, " << p.triangles << " triangles), "
-                      << p.generated_normals << " models with generated normals, " << p.styled_lighting
+                      << p.generated_normals << " models with generated normals, " << p.posed_models
+                      << " posed by their animation, " << p.styled_lighting
                       << " lit by styled lights; " << bsp_.world_lights.size()
                       << " world lights; " << p.decals << " decals on props, " << p.unplaced_decals
                       << " decals placed nowhere\n";

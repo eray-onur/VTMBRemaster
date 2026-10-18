@@ -105,6 +105,10 @@ Self-illumination blends to base × tint by base alpha, as for the world. Alpha-
 
 **Environment maps on models** (1,071 `VertexLitGeneric` materials) are added the same way as on the world (the `v2` model shaders add envmap × mask × tint after lighting). A model with `$envmap env_cubemap` uses the map cubemap nearest to it: its lighting origin for props, its chest height for NPCs. Checked on `sm_hub_1`'s alley manhole (a prop, station 4 in [PROXY_CAPTURE.md](PROXY_CAPTURE.md)): mean colour 14.8 13.5 9.6 in the original, 13.9 12.4 9.6 in OpenBL, and 4.3 1.8 0.2 without the envmap. On characters it is mostly small parts, such as the police officers' sunglasses.
 
+### Model entities' pose
+
+Static props are drawn as their meshes are stored. Model entities (`prop_dynamic`, `prop_physics`, `prop_destructable`, `prop_switch`, …) are animated models in the original, so their meshes are drawn posed by their `DefaultAnim` sequence, else their first, at its first frame. For most models that changes nothing, but a few were modelled with their parts placed elsewhere than their animation holds them: `hw_cemetery_1`'s gates (`neogate.mdl`, modelled across X while its `idle` turns it 90° into its gateway, so OpenBL drew the gates sticking out across the paths), door knobs, manhole covers, switches, locks, a hanging corpse posed by its `ragdoll` sequence, palm trees, bats; 3 to 12 models a map (`posed by their animation` in the viewer's log). They stay in that pose: the props' own animations (a gate's `bang`) are not played yet.
+
 ### Normal maps on models
 
 94 `VertexLitGeneric` materials have a `$bumpmap`, 57 of them with an `$envmap`. They are mostly structural scenery props, monsters, furniture and weapons, plus a few characters (VV's body, the Chang brothers). The original draws them with `vertexlit_and_unlit_generic_bump`, which lights per pixel:
