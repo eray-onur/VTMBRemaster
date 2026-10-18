@@ -116,6 +116,7 @@ void Player::move(World& world, const UserCommand& cmd, float dt) {
     if (cmd.jump && !jump_held_ && on_ground_) {
         velocity_[2] = s.jump_speed;
         on_ground_ = false;
+        jumping_ = true;
     }
     jump_held_ = cmd.jump;
 
@@ -169,6 +170,7 @@ void Player::move(World& world, const UserCommand& cmd, float dt) {
     categorize(world);
     if (on_ground_) {
         velocity_[2] = 0;
+        jumping_ = false;
         if (airborne) {
             land(world, falling);
         }

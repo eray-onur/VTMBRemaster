@@ -176,28 +176,46 @@ TEST_CASE("Camera classes: togglecamera and weapon switches") {
 TEST_CASE("Player body: sequences from movement") {
     game::BodyAnimator body;
     const float dt = 0.016f;
-    CHECK(body.update({0, 0, 0}, 0, true, false, 90, 190, dt).sequence == "idle01");
-    CHECK(body.update({90, 0, 0}, 0, true, false, 90, 190, dt).sequence == "walk");
-    const auto run = body.update({0, 190, 0}, 0, true, false, 90, 190, dt);
+    // velocity, facing, on the ground, jumping, crouched.
+    auto step = [&](const formats::Vec3& v, float facing, bool ground, bool jumping, bool crouched, float seconds) {
+        return body.update(v, facing, ground, jumping, crouched, 90, 190, seconds);
+    };
+    CHECK(step({0, 0, 0}, 0, true, false, false, dt).sequence == "idle01");
+    CHECK(step({90, 0, 0}, 0, true, false, false, dt).sequence == "walk");
+    const auto run = step({0, 190, 0}, 0, true, false, false, dt);
     CHECK(run.sequence == "run");
     CHECK(run.speed == doctest::Approx(190));
     // Travelling to the left of the facing: move_yaw +90; backwards: 180.
     CHECK(run.move_yaw == doctest::Approx(90));
-    CHECK(std::abs(body.update({-100, 0, 0}, 0, true, false, 90, 190, dt).move_yaw) == doctest::Approx(180));
-    CHECK(std::abs(body.update({0, -100, 0}, 90, true, false, 90, 190, dt).move_yaw) == doctest::Approx(180));
-    CHECK(body.update({0, 0, 0}, 0, true, true, 90, 190, dt).sequence == "crouch");
-    CHECK(body.update({50, 0, 0}, 0, true, true, 90, 190, dt).sequence == "sneak");
+    // A dip in speed while turning keeps it running; slowing right down walks.
+    CHECK(step({137, 0, 0}, 0, true, false, false, dt).sequence == "run");
+    CHECK(step({120, 0, 0}, 0, true, false, false, dt).sequence == "walk");
+    CHECK(step({150, 0, 0}, 0, true, false, false, dt).sequence == "walk");
+    CHECK(step({160, 0, 0}, 0, true, false, false, dt).sequence == "run");
+    CHECK(std::abs(step({-100, 0, 0}, 0, true, false, false, dt).move_yaw) == doctest::Approx(180));
+    CHECK(std::abs(step({0, -100, 0}, 90, true, false, false, dt).move_yaw) == doctest::Approx(180));
+    // Pushed against a wall the speed jitters; it stays standing until it moves off.
+    CHECK(step({0, 0, 0}, 0, true, false, false, dt).sequence == "idle01");
+    CHECK(step({10, 0, 0}, 0, true, false, false, dt).sequence == "idle01");
+    CHECK(step({20, 0, 0}, 0, true, false, false, dt).sequence == "walk");
+    CHECK(step({10, 0, 0}, 0, true, false, false, dt).sequence == "walk");
+    CHECK(step({0, 0, 0}, 0, true, false, true, dt).sequence == "crouch");
+    CHECK(step({50, 0, 0}, 0, true, false, true, dt).sequence == "sneak");
 
     // A jump: up, then falling, then landing on the spot.
-    CHECK(body.update({0, 0, 230}, 0, false, false, 90, 190, dt).sequence == "jump");
-    CHECK(body.update({0, 0, -10}, 0, false, false, 90, 190, 0.5f).sequence == "falling");
-    CHECK(body.update({0, 0, 0}, 0, true, false, 90, 190, dt).sequence == "land");
-    CHECK(body.update({0, 0, 0}, 0, true, false, 90, 190, 1.0f).sequence == "idle01");
-    // Stepping down a little is not a fall.
-    CHECK(body.update({0, 0, -50}, 0, false, false, 90, 190, 0.05f).sequence == "idle01");
-    CHECK(body.update({0, 0, -100}, 0, false, false, 90, 190, 0.2f).sequence == "falling");
+    CHECK(step({0, 0, 230}, 0, false, true, false, dt).sequence == "jump");
+    CHECK(step({0, 0, -10}, 0, false, true, false, 0.5f).sequence == "falling");
+    CHECK(step({0, 0, 0}, 0, true, false, false, dt).sequence == "land");
+    CHECK(step({0, 0, 0}, 0, true, false, false, 1.0f).sequence == "idle01");
+    // Losing the ground running up a bump is no jump: it keeps running.
+    CHECK(step({190, 0, 0}, 0, true, false, false, dt).sequence == "run");
+    CHECK(step({190, 0, 40}, 0, false, false, false, 0.05f).sequence == "run");
+    CHECK(step({190, 0, 0}, 0, true, false, false, dt).sequence == "run");
+    // Stepping down a little is not a fall either; a long drop is.
+    CHECK(step({0, 0, -50}, 0, false, false, false, 0.1f).sequence == "idle01");
+    CHECK(step({0, 0, -100}, 0, false, false, false, 0.2f).sequence == "falling");
     // Landing on the run goes straight on running.
-    CHECK(body.update({190, 0, 0}, 0, true, false, 90, 190, dt).sequence == "run");
+    CHECK(step({190, 0, 0}, 0, true, false, false, dt).sequence == "run");
 }
 
 TEST_CASE("Player body integration: the clan's model, its sequences' speeds and playback rate") {

@@ -821,7 +821,7 @@ public:
         view_from(camera, view);
         // The body, while the view is not wholly at the eyes.
         const game::BodyAnimation animation =
-            body_animator_.update(player.velocity(), player.facing(), player.on_ground(), player.crouched(),
+            body_animator_.update(player.velocity(), player.facing(), player.on_ground(), player.jumping(), player.crouched(),
                                   player.settings.walk_speed, player.settings.run_speed, dt);
         body_.reset();
         if (third_person_.body_visible() && player.character() && simulation_->rules()) {

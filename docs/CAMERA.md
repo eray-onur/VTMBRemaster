@@ -40,12 +40,14 @@ It faces where the player looks and plays, by label (the models' include files h
 
 | State | Sequence |
 | --- | --- |
-| Standing | `idle01` |
+| Standing (it starts moving above 15 units a second, and stands again below 5) | `idle01` |
 | Moving slower than halfway between the walk and run speeds | `walk` |
 | Faster | `run` |
 | Crouched, still / moving | `crouch` / `sneak` |
-| Jumping: left the ground going up, still rising | `jump` |
-| Off the ground otherwise, after 0.15 s (not a step down) | `falling` |
-| Back on the ground, standing, after a fall of 0.4 s or more | `land` (its 20 frames) |
+| Jumped, still rising | `jump` |
+| Jumped and coming down, or off the ground without a jump for 0.25 s | `falling` |
+| Back on the ground, standing, after 0.4 s or more in the air | `land` (its 20 frames) |
+
+Each switch has a margin, so that the jitters of movement do not flicker the body between sequences (each change fades over the new sequence's fade-in, 0.2 s): running starts 15 units a second above halfway between the walk and run speeds and stops 15 below (turning dips the speed briefly), and pushing against a wall, which jitters between standing and a few units a second, stays standing. Losing the ground for a moment at a bump or the top of a slope keeps the sequence going; only a jump (`Player::jumping`) or a real fall leaves it. These came from recordings of the viewer on `hw_cemetery_1`'s paths, where running uphill lost the ground for a frame at bumps and the body flashed into the jump pose.
 
 `move_yaw` is the direction of travel against the facing (left positive), so the moving sequences' blend grids give the strafes and backwards steps. Moving sequences play at the player's ground speed over their own (`walk` 35 units a second, the shared `run` 123, Brujah's `run` 205, `sneak` 27), between a quarter and four times as fast, so the feet keep to the ground; switching between them keeps the step they were on. How the original's `vampire.dll` picks the player's activities and playback rate has not been read yet; these choices are OpenBL's.

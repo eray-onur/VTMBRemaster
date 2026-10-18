@@ -29,14 +29,16 @@ struct BodyAnimation {
 // and landing.
 class BodyAnimator {
 public:
-    // `facing`: the body's yaw in degrees. `walk_speed`, `run_speed`: the
-    // player's; above halfway between them it runs.
-    BodyAnimation update(const formats::Vec3& velocity, float facing, bool on_ground, bool crouched, float walk_speed,
-                         float run_speed, float seconds);
+    // `facing`: the body's yaw in degrees. `jumping`: off the ground by a
+    // jump. `walk_speed`, `run_speed`: the player's; it runs once clearly
+    // faster than halfway between them, and walks once clearly slower.
+    BodyAnimation update(const formats::Vec3& velocity, float facing, bool on_ground, bool jumping, bool crouched,
+                         float walk_speed, float run_speed, float seconds);
 
 private:
     float airborne_ = 0.0f; // Seconds off the ground.
-    bool jumped_ = false;   // Left the ground going up.
+    bool moving_ = false;
+    bool running_ = false;
     float landing_ = 0.0f;  // Seconds of "land" left to play.
 };
 

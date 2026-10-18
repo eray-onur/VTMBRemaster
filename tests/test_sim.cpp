@@ -398,11 +398,15 @@ TEST_CASE("Player: standing, falling, jumping, and walking every map without pas
         float top = player.feet()[2];
         UserCommand jump;
         jump.jump = true;
+        CHECK_FALSE(player.jumping());
+        player.move(world, jump, 1.0f / 60.0f);
+        CHECK(player.jumping()); // Until it lands.
         for (int i = 0; i < 90; ++i) {
             player.move(world, jump, 1.0f / 60.0f);
             top = std::max(top, player.feet()[2]);
         }
         CHECK(top - start[2] == doctest::Approx(45).epsilon(0.15));
+        CHECK_FALSE(player.jumping());
     }
     std::size_t maps = 0, walks = 0, inside = 0, moved = 0;
     for (const std::string& path : fs.list_files()) {
