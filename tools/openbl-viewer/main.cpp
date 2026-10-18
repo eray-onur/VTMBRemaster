@@ -814,9 +814,6 @@ public:
         cmd.crouch = input.down(Key::Ctrl);
         cmd.walk = input.down(Key::Shift);
         sim::Player& player = simulation_->spawn_player();
-        player.move(*simulation_, cmd, dt);
-        const auto eye = player.eye();
-        camera.position = {eye[0], eye[1], eye[2]};
         // The body's model, for its look and its moves.
         if (player.character() && simulation_->rules()) {
             const sim::Character& c = *player.character();
@@ -845,6 +842,16 @@ public:
             held |= input.down(Key::Space) ? game::buttons::Jump : 0;
             fighter_.attack(fist_moves_, held, !player.on_ground(), fight_clock_);
         }
+        // Committed to an attack, the player stands until it is over (as in
+        // the original): the movement keys and jump do nothing meanwhile.
+        if (fighter_.current()) {
+            cmd.forward = 0;
+            cmd.side = 0;
+            cmd.jump = false;
+        }
+        player.move(*simulation_, cmd, dt);
+        const auto eye = player.eye();
+        camera.position = {eye[0], eye[1], eye[2]};
         // The view: at the eyes, or the third-person camera behind them.
         // Unarmed (camera class noswitch), togglecamera (Z) flips it.
         if (input.pressed(Key::Z)) {
