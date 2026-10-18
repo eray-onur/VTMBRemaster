@@ -644,6 +644,20 @@ void list_sequences(const vfs::GameFileSystem& gfs, const std::string& path, int
             const auto& a = mdl.animations[static_cast<std::size_t>(s.animation)];
             std::cout << "  (" << a.frame_count << " frames @ " << a.fps << " fps"
                       << ((s.flags & formats::sequence_flags::Looping) ? ", loops" : "") << ")";
+            // Root motion's ground speed: the last piece's displacement is
+            // from the start, over the duration.
+            if (!a.movements.empty() && a.frame_count > 1 && a.fps > 0) {
+                const auto& d = a.movements.back().displacement;
+                std::cout << "  " << std::sqrt(d[0] * d[0] + d[1] * d[1]) * a.fps / static_cast<float>(a.frame_count - 1)
+                          << " units/s";
+            }
+        }
+        for (std::size_t k = 0; k < 2; ++k) {
+            const std::int32_t p = s.blend_param[k];
+            if (p >= 0 && static_cast<std::size_t>(p) < mdl.pose_parameters.size() && s.grid[k] > 1) {
+                std::cout << "  " << mdl.pose_parameters[static_cast<std::size_t>(p)].name << " " << s.blend_start[k]
+                          << ".." << s.blend_end[k] << " x" << s.grid[k];
+            }
         }
         std::cout << "  " << s.activity_name;
         if (s.flags != 0) {

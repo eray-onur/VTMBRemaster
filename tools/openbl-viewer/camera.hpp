@@ -6,6 +6,8 @@
 
 #include <glm/glm.hpp>
 
+#include <optional>
+
 namespace openbl::viewer {
 
 struct Camera {
@@ -17,8 +19,19 @@ struct Camera {
     float degrees_per_pixel = 0.15f; // Mouse look (the options' sensitivity).
     bool reverse = false;            // Mouse up looks down (the options' Reverse mouse).
 
+    // Where the picture is drawn from when that is not the camera itself
+    // (the third-person camera behind the player, while the camera stays at
+    // the eyes); empty: the camera.
+    struct Eye {
+        glm::vec3 position{0.0f};
+        float pitch = 0.0f, yaw = 0.0f;
+    };
+    std::optional<Eye> render_from;
+
     glm::vec3 forward() const;
+    // The view drawn: from render_from when set.
     glm::mat4 view() const;
+    glm::vec3 view_position() const { return render_from ? render_from->position : position; }
     glm::mat4 projection(float aspect) const;
 
     // Right mouse: look (the caller captures the cursor). WASD: move. E/Q or Space/Ctrl: up/down. Shift: fast.

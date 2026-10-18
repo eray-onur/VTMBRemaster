@@ -220,6 +220,7 @@ constexpr std::uint32_t kEnvmapMaskShift = 9;
 constexpr std::uint32_t kBump = 2048;
 constexpr std::uint32_t kDetail = 8192; // $detail.
 constexpr std::uint32_t kShadowBuild = 16384;
+constexpr std::uint32_t kFade = 32768;
 
 // Height above an NPC's origin at which its lighting is sampled (roughly chest height).
 constexpr float kLightingHeight = 40.0f;
@@ -356,7 +357,8 @@ std::shared_ptr<const formats::MdlFile> ModelLibrary::load(const std::string& pa
 
 CharacterRenderer::CharacterRenderer(rhi::Device& device, MaterialSystem& materials, const AssetSource& assets,
                                      const formats::BspFile& bsp, const CharacterOptions& options)
-    : device_(device), materials_(materials), assets_(assets), library_(assets),
+    : device_(device), materials_(materials), assets_(assets), bsp_(bsp),
+      lighting_(std::make_unique<PropLighting>(bsp)), cloth_(options.cloth), library_(assets),
       flex_controllers_(options.flex_controllers) {
     rhi::PipelineDesc pd;
     pd.vertex.spirv = openbl_skinned_vs;
@@ -401,7 +403,6 @@ CharacterRenderer::CharacterRenderer(rhi::Device& device, MaterialSystem& materi
     clamped.max_anisotropy = 1.0f;
     shadow_sampler_ = device.create_sampler(clamped);
 
-    const PropLighting lighting(bsp);
     std::uint32_t seed = 12345;
     for (const auto& e : bsp.entities) {
         auto cls = e.find("classname");
@@ -436,18 +437,8 @@ CharacterRenderer::CharacterRenderer(rhi::Device& device, MaterialSystem& materi
         m = glm::rotate(m, glm::radians(angles[1]), glm::vec3(0, 0, 1));
         std::memcpy(inst.transform.data(), glm::value_ptr(m), sizeof(inst.transform));
         inst.map_transform = inst.transform;
-        std::array<std::array<float, 3>, 3> rotation{};
-        for (int r = 0; r < 3; ++r) {
-            for (int k = 0; k < 3; ++k) {
-                rotation[static_cast<std::size_t>(r)][static_cast<std::size_t>(k)] = m[k][r];
-            }
-        }
-        LightingInputs inputs = lighting.gather({origin[0], origin[1], origin[2] + kLightingHeight}, rotation);
-        inst.lighting = resolve(inputs, lighting.default_styles());
-        if (inputs.styled()) {
-            inst.styled = std::make_unique<StyledLighting>(StyledLighting{std::move(inputs), lighting.default_styles()});
-            ++stats_.styled_lighting;
-        }
+        light_instance(inst, origin, angles[1]);
+        stats_.styled_lighting += inst.styled != nullptr;
 
         // The requested sequence, else the idle: the first ACT_IDLE sequence,
         // else any sequence named like an idle.
@@ -487,16 +478,7 @@ CharacterRenderer::CharacterRenderer(rhi::Device& device, MaterialSystem& materi
         inst.skinning = formats::mdl_skinning_matrices(
             model->mdl->bones, formats::mdl_world_transforms(model->mdl->bones, formats::mdl_bind_pose(model->mdl->bones)));
         inst.posed = !inst.player;
-        for (const ClothPiece& piece : model->cloth) {
-            if (!options.cloth) {
-                break;
-            }
-            std::vector<anim::Vec3> skinned;
-            for (const auto& v : piece.particles) {
-                skinned.push_back(skin(inst.skinning, v));
-            }
-            inst.cloth.emplace_back(*piece.cloth, skinned);
-        }
+        start_cloth(inst);
         stats_.with_cloth += !inst.cloth.empty();
         for (const Mesh& mesh : model->skins[inst.skin]) {
             inst.envmapped = inst.envmapped || mesh.material->envmap;
@@ -524,6 +506,123 @@ CharacterRenderer::CharacterRenderer(rhi::Device& device, MaterialSystem& materi
 }
 
 CharacterRenderer::~CharacterRenderer() = default;
+
+void CharacterRenderer::light_instance(Instance& inst, const formats::Vec3& origin, float yaw) {
+    const glm::mat4 m = glm::rotate(glm::mat4(1.0f), glm::radians(yaw), glm::vec3(0, 0, 1));
+    std::array<std::array<float, 3>, 3> rotation{};
+    for (int r = 0; r < 3; ++r) {
+        for (int k = 0; k < 3; ++k) {
+            rotation[static_cast<std::size_t>(r)][static_cast<std::size_t>(k)] = m[k][r];
+        }
+    }
+    LightingInputs inputs = lighting_->gather({origin[0], origin[1], origin[2] + kLightingHeight}, rotation);
+    inst.lighting = resolve(inputs, lighting_->default_styles());
+    inst.styled.reset();
+    if (inputs.styled()) {
+        inst.styled = std::make_unique<StyledLighting>(StyledLighting{std::move(inputs), lighting_->default_styles()});
+    }
+}
+
+void CharacterRenderer::start_cloth(Instance& inst) const {
+    inst.cloth.clear();
+    inst.cloth_data.clear();
+    inst.cloth_time.reset();
+    for (const ClothPiece& piece : inst.model->cloth) {
+        if (!cloth_) {
+            break;
+        }
+        std::vector<anim::Vec3> skinned;
+        for (const auto& v : piece.particles) {
+            skinned.push_back(skin(inst.skinning, v));
+        }
+        inst.cloth.emplace_back(*piece.cloth, skinned);
+    }
+}
+
+void CharacterRenderer::set_player_body(const std::optional<PlayerBody>& body, float time) {
+    if (!body || body->model.empty()) {
+        if (player_) {
+            instances_[player_->instance].hidden = true;
+        }
+        return;
+    }
+    if (!player_ || player_->model != body->model) {
+        const Model* model = load_model(body->model);
+        if (!model) {
+            if (player_) {
+                instances_[player_->instance].hidden = true;
+            }
+            return;
+        }
+        Instance inst;
+        inst.model = model;
+        inst.player.emplace(model->mdl->bones);
+        inst.skinning = formats::mdl_skinning_matrices(
+            model->mdl->bones, formats::mdl_world_transforms(model->mdl->bones, formats::mdl_bind_pose(model->mdl->bones)));
+        start_cloth(inst);
+        for (const Mesh& mesh : model->skins[inst.skin]) {
+            inst.envmapped = inst.envmapped || mesh.material->envmap;
+            inst.has_translucent = inst.has_translucent || mesh.material->translucent;
+        }
+        PlayerState state;
+        state.model = body->model;
+        if (player_) {
+            state.instance = player_->instance;
+            instances_[state.instance] = std::move(inst);
+        } else {
+            state.instance = instances_.size();
+            instances_.push_back(std::move(inst));
+        }
+        player_ = std::move(state);
+        // Lit below where it can be, so the first placing lights it.
+        player_->lit_at = {0.0f, 0.0f, -1e9f};
+    }
+    PlayerState& state = *player_;
+    Instance& inst = instances_[state.instance];
+    inst.hidden = body->alpha <= 0.0f;
+    inst.alpha = body->alpha;
+    const formats::Vec3& feet = body->feet;
+    glm::mat4 m = glm::translate(glm::mat4(1.0f), glm::vec3(feet[0], feet[1], feet[2]));
+    m = glm::rotate(m, glm::radians(body->yaw), glm::vec3(0, 0, 1));
+    std::memcpy(inst.transform.data(), glm::value_ptr(m), sizeof(inst.transform));
+    inst.map_transform = inst.transform;
+    inst.leaves = formats::leaves_in_box(bsp_, {feet[0] - 16, feet[1] - 16, feet[2]}, {feet[0] + 16, feet[1] + 16, feet[2] + 72});
+    inst.mins = {feet[0] - 48, feet[1] - 48, feet[2] - 16};
+    inst.maxs = {feet[0] + 48, feet[1] + 48, feet[2] + 96};
+    // Lit again as it moves or turns (sampling the lighting traces rays).
+    const float dx = feet[0] - state.lit_at[0], dy = feet[1] - state.lit_at[1], dz = feet[2] - state.lit_at[2];
+    const float turned = std::abs(std::remainder(body->yaw - state.lit_yaw, 360.0f));
+    if (dx * dx + dy * dy + dz * dz > 16.0f || turned > 5.0f) {
+        light_instance(inst, feet, body->yaw);
+        state.lit_at = feet;
+        state.lit_yaw = body->yaw;
+        if (inst.envmapped) {
+            inst.cubemap = materials_.nearest_cubemap({feet[0], feet[1], feet[2] + kLightingHeight});
+        }
+    }
+    if (body->sequence != state.sequence) {
+        const auto found = library_.find_sequence(body->model, [&](const formats::MdlSequence& s) {
+            return formats::iequals(s.label, body->sequence);
+        });
+        if (found) {
+            const formats::MdlSequence& seq = found->file->sequences[found->sequence];
+            const bool moving = (seq.flags & formats::sequence_flags::Looping) &&
+                                anim::sequence_ground_speed(*found->file, seq) > 0.0f;
+            // Walking into running (and back) keeps the step it was on.
+            const float cycle = moving && state.moving ? inst.player->cycle(time) : 0.0f;
+            inst.player->play(found->file, found->sequence, time, cycle);
+            state.ground_speed = anim::sequence_ground_speed(*found->file, seq);
+            state.moving = moving;
+        }
+        state.sequence = body->sequence;
+    }
+    inst.player->set_pose_parameter("move_yaw", body->move_yaw);
+    // Moving sequences keep their feet on the ground: they play as fast as
+    // the body moves over their own ground speed.
+    inst.player->set_rate(time, state.moving && state.ground_speed > 0.0f && body->speed > 0.0f
+                                    ? std::clamp(body->speed / state.ground_speed, 0.25f, 4.0f)
+                                    : 1.0f);
+}
 
 void CharacterRenderer::create_shadow(Instance& inst, const formats::BspFile& bsp, const formats::Vec3& origin) {
     // The local light that brings the most to the character.
@@ -955,12 +1054,16 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
         for (std::size_t b = 0; b < inst.skinning.size(); ++b) {
             std::memcpy(&data[32 + b * 12], inst.skinning[b].data(), 12 * sizeof(float));
         }
+        const bool fading = inst.alpha < 1.0f && !shadow_build;
         std::vector<std::uint32_t> params_rows;
         for (const Mesh& mesh : inst.model->skins[inst.skin]) {
             const std::uint32_t index = mesh.material->params_index;
-            const MaterialParams p = settings.material_params && index < settings.material_params->size()
-                                         ? (*settings.material_params)[index]
-                                         : MaterialParams{};
+            MaterialParams p = settings.material_params && index < settings.material_params->size()
+                                   ? (*settings.material_params)[index]
+                                   : MaterialParams{};
+            if (fading) {
+                p.color[3] *= inst.alpha;
+            }
             params_rows.push_back(static_cast<std::uint32_t>(data.size() / 4));
             const auto* f = reinterpret_cast<const float*>(&p);
             data.insert(data.end(), f, f + sizeof(p) / sizeof(float));
@@ -1013,7 +1116,7 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
             if (m.translucent != translucent) {
                 continue;
             }
-            const std::size_t blend_mode = !m.translucent ? 0 : (m.additive ? 2 : 1);
+            const std::size_t blend_mode = !m.translucent ? (fading ? 1 : 0) : (m.additive ? 2 : 1);
             // Silhouettes: opaque and two-sided (the original's ShadowBuild material is $nocull).
             const rhi::Pipeline& pipeline =
                 shadow_build ? *pipelines_[0][1] : *pipelines_[blend_mode][m.no_cull ? 1 : 0];
@@ -1028,7 +1131,7 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
             pc.flags = (m.alpha_test ? kAlphaTest : 0) | ((m.unlit || settings.fullbright) ? kUnlit : 0) |
                        (m.self_illum ? kSelfIllum : 0) | (m.translucent ? kTranslucent : 0) | (m.eyes ? kEyes : 0) |
                        (m.additive ? kAdditive : 0) | (m.bumpmap && settings.bumpmaps ? kBump : 0) |
-                       (m.detail ? kDetail : 0);
+                       (m.detail ? kDetail : 0) | (fading ? kFade : 0);
             if (shadow_build) {
                 pc.flags = (m.alpha_test ? kAlphaTest : 0) | kShadowBuild;
             }

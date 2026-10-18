@@ -22,6 +22,7 @@ int key_index(SDL_Scancode code) {
     case SDL_SCANCODE_L: return static_cast<int>(Key::L);
     case SDL_SCANCODE_P: return static_cast<int>(Key::P);
     case SDL_SCANCODE_V: return static_cast<int>(Key::V);
+    case SDL_SCANCODE_Z: return static_cast<int>(Key::Z);
     case SDL_SCANCODE_SPACE: return static_cast<int>(Key::Space);
     case SDL_SCANCODE_LCTRL: return static_cast<int>(Key::Ctrl);
     case SDL_SCANCODE_LSHIFT: return static_cast<int>(Key::Shift);

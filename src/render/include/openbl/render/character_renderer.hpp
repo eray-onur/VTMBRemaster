@@ -90,11 +90,28 @@ struct CharacterDrawSettings {
     const formats::ViewVisibility* visibility = nullptr;
 };
 
+// The player's body, drawn in third person (docs/CAMERA.md#the-players-body).
+struct PlayerBody {
+    std::string model; // Game path of the .mdl.
+    formats::Vec3 feet{};
+    float yaw = 0.0f;   // Degrees.
+    float alpha = 1.0f; // Fading out as the camera closes in; 0 is not drawn.
+    // The sequence it plays, by label; a new one fades in over the old.
+    std::string sequence;
+    float move_yaw = 0.0f; // Direction of travel against the facing (degrees, left positive).
+    // Ground speed: moving sequences play at this over their own ground speed.
+    float speed = 0.0f;
+};
+
 class CharacterRenderer {
 public:
     CharacterRenderer(rhi::Device& device, MaterialSystem& materials, const AssetSource& assets,
                       const formats::BspFile& bsp, const CharacterOptions& options = {});
     ~CharacterRenderer();
+
+    // The player's body as it is at `time` (call before update()); empty
+    // hides it. It casts no shadow yet.
+    void set_player_body(const std::optional<PlayerBody>& body, float time);
 
     // Advances every character's animation to `time` (seconds) and computes its skinning matrices.
     // `visible`: the main view's visibility; characters outside its PVS are
@@ -203,6 +220,7 @@ private:
         std::unique_ptr<StyledLighting> styled; // Set when styled lights reach it.
         std::int32_t entity = -1;               // Its map entity.
         bool hidden = false;
+        float alpha = 1.0f; // Below 1: drawn see-through (the player's body fading out).
         std::optional<anim::AnimationPlayer> player; // Empty: bind pose.
         bool posed = false; // The skinning holds its pose (no animation, or updated once).
         std::vector<float> flex_deltas; // Per flex slot: position and normal offsets (2 float4); empty when no flex is active.
@@ -238,10 +256,17 @@ private:
     void draw_instance(rhi::CommandList& cmd, const std::array<float, 16>& vp, const CharacterDrawSettings& settings,
                        const Instance& inst, bool translucent, bool shadow_build = false);
     void create_shadow(Instance& inst, const formats::BspFile& bsp, const formats::Vec3& origin);
+    // Its lighting at `origin` facing `yaw` (sampled at chest height).
+    void light_instance(Instance& inst, const formats::Vec3& origin, float yaw);
+    // Simulated cloth for an instance in its current skinning.
+    void start_cloth(Instance& inst) const;
 
     rhi::Device& device_;
     MaterialSystem& materials_;
     const AssetSource& assets_;
+    const formats::BspFile& bsp_;
+    std::unique_ptr<PropLighting> lighting_;
+    bool cloth_ = true; // CharacterOptions::cloth.
     ModelLibrary library_;
     CharacterStats stats_;
     std::vector<std::pair<std::string, float>> flex_controllers_; // CharacterOptions::flex_controllers.
@@ -251,6 +276,17 @@ private:
     std::unique_ptr<rhi::Sampler> shadow_sampler_;
     std::unordered_map<std::string, std::unique_ptr<Model>> models_;
     std::vector<Instance> instances_;
+    // The player's body: its instance, and what it was last set to.
+    struct PlayerState {
+        std::size_t instance = 0;
+        std::string model;
+        std::string sequence;
+        float ground_speed = 0.0f; // Of the sequence.
+        bool moving = false;       // The sequence loops with root motion (walk, run, sneak).
+        formats::Vec3 lit_at{};    // Where its lighting was sampled, and facing which way.
+        float lit_yaw = 0.0f;
+    };
+    std::optional<PlayerState> player_;
     // The translucent pass under way (begin_translucent).
     std::array<float, 16> pass_view_projection_{};
     CharacterDrawSettings pass_settings_;

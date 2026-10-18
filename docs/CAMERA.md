@@ -1,0 +1,51 @@
+# The player's view
+
+Where the player's view is drawn from: at the eyes (first person) or from a camera behind and above the player (third person), and the player's body that third person shows. Code: `openbl/game/player_view.hpp` (camera and view modes) and `openbl/game/player_body.hpp` (the body's model and sequences), drawn by `render::CharacterRenderer::set_player_body`. Tests: `tests/test_player_view.cpp`. The dialogue camera is separate ([formats/camera_shots.md](formats/camera_shots.md)).
+
+Everything here was read from the original `client.dll`: its ConVars, its camera object (vtable `0x10224d4c`, held at `0x1027ba58`), and its camera functions (`0x100ff130` each frame, `0x100fd350` placing the third-person camera).
+
+## First or third person
+
+Every item has a `"camera_class"` (`vdata/items/*.txt`). The client keeps it as a bit: ranged 2, thrown 4, force_1st 8, melee 0x10, and 0 for `noswitch` or anything else. Melee weapons and the fists are `melee`; lockpicks and the physics hand `force_1st`; the guns `ranged`; most items, the disciplines and `item_w_unarmed` (no weapon readied) `noswitch`.
+
+- **camera_prefs** is a mask of the classes shown in first person. The client's default is 6 (ranged and thrown); the shipped `default.cfg` sets 7.
+- **A weapon readied** (`camera_weaponswitch` 1): `force_1st` goes to first person, `melee` to third, `noswitch` keeps the view, and ranged or thrown follow `camera_prefs`.
+- **togglecamera** (Z in `default.cfg`) flips the view. For ranged and thrown it also keeps the choice in `camera_prefs` (a bit cleared for third person, set for first); then the class's rule above applies again, so a `force_1st` item stays in first person and a melee weapon in third. Unarmed, it simply flips. With a melee weapon the original also holsters it (`inven_holster`) under a condition on a weapon field not yet identified; OpenBL leaves the view in third person.
+- `thirdperson` and `firstperson` set the view directly.
+
+OpenBL has no readied weapons yet, so the player is unarmed: Z flips the view, which starts in first person and is kept over level changes. The viewer's `--third-person` starts in third person.
+
+The views blend into each other over half a second: a fraction moves 2 a second towards the view wanted, and is eased with smoothstep, (3 − 2t)t². The camera's arm grows by it and its angles turn by it from the eyes' angles.
+
+## The third-person camera
+
+Its ConVars: `cam_idealdist` 85, `cam_targetangle` 15, `cam_trace_radius` 9, `cam_fadestart` 32, `cam_fadeend` 18, `cam_idealpitch` 0, `cam_idealyaw` 0, `cam_yaw` 0, `cam_collide` 1. Each frame, in Source's angles (pitch down positive):
+
+1. **The aim point**: the line of sight is traced 2000 units from the eyes; *L* is how far it got.
+2. **The arm** from the eyes is turned back from the line of sight so that, seen from a camera at the ideal distance *D*, the eyes and the aim point are `cam_targetangle` *T* apart: its pitch is the view's pitch − (acos(*D* sin *T* / *L*) + 90 − *T*), taken into 0–360 and stopped at 270 (straight up). Its yaw is the view's. Looking level at something far, it rises 15.6° behind the player; looking down, it rises further, until it is overhead.
+3. The arm's angles follow with a lag: each frame they move the frame time / 0.1 s of the way, never more than 30° behind.
+4. **Collision**: a box 9 units each way is traced out along the arm to *D*. A floor or ceiling hit (a normal within 45° of vertical) brings it 7 units closer still, at once. The camera moves in at once and back out at 2*D* (170) units a second.
+5. **The view** looks halfway between the eyes and the aim point: it is turned from the arm by 180° less half their angle seen from the camera (eased with a 1 s time constant at 60° a second, never more than *T* behind). With nothing in the way that angle is *T*, so the eyes sit 7.5° below the middle of the screen and the aim point 7.5° above it. Looking level, the camera is 82 units behind the eyes and 23 above, looking 8° down.
+6. **The player fades** as the camera comes close: drawn opaque at 32 units from the eyes or more, gone at 18, see-through between.
+
+The framing matches the tutorial footage of the original (the player seen from behind in `sp_tutorial_1`'s back yard): the top of the head 20 pixels below the middle of a 720-pixel picture against the original's 15, the shoulders 95 against 93, and about as wide.
+
+Not yet: the client's spring on the camera's position (`cdamp_on` 1, `cdamp_hookesconstant` 4, `cdamp_hookesconstantwall` 15, `cdamp_maxdist` 50, `cdamp_springlength` 0.1), the vertical smoothing of the eyes over steps, the feeding, seduction and death cameras (`camfeed_*`, `camseduct_*`, `camdead_*`), and `cl_meleefaceattack`. The crosshair stays in the middle of the screen; in the footage it is drawn 18 pixels above the middle, where the client puts it is not yet known. The camera's traces see brushes but not NPCs or props.
+
+## The player's body
+
+The model comes from the clan's template in `clandoc000.txt` (`Player_<clan>`): `M_Body0` to `M_Body5` for a man, `F_Body0` to `F_Body5` for a woman, by the armour worn (the armour items' inventory images name the index). OpenBL has no armour slot yet and uses body 0, the clothes the game starts in. Its lighting is sampled as an NPC's is, again whenever it has moved 4 units or turned 5°. It casts no shadow yet.
+
+It faces where the player looks and plays, by label (the models' include files have them all; a clan's own `run` comes first, e.g. `runbrujah_pcidles_allsequences.mdl`):
+
+| State | Sequence |
+| --- | --- |
+| Standing | `idle01` |
+| Moving slower than halfway between the walk and run speeds | `walk` |
+| Faster | `run` |
+| Crouched, still / moving | `crouch` / `sneak` |
+| Jumping: left the ground going up, still rising | `jump` |
+| Off the ground otherwise, after 0.15 s (not a step down) | `falling` |
+| Back on the ground, standing, after a fall of 0.4 s or more | `land` (its 20 frames) |
+
+`move_yaw` is the direction of travel against the facing (left positive), so the moving sequences' blend grids give the strafes and backwards steps. Moving sequences play at the player's ground speed over their own (`walk` 35 units a second, the shared `run` 123, Brujah's `run` 205, `sneak` 27), between a quarter and four times as fast, so the feet keep to the ground; switching between them keeps the step they were on. How the original's `vampire.dll` picks the player's activities and playback rate has not been read yet; these choices are OpenBL's.

@@ -35,6 +35,9 @@ BlendSample blend_sample(const formats::MdlFile& file, const formats::MdlSequenc
 
 // Seconds for one pass through a sequence: (frames - 1) / fps of its first animation.
 float sequence_duration(const formats::MdlFile& file, const formats::MdlSequence& sequence);
+// How fast its first animation's root motion travels over the ground (units
+// per second, Source's GetSequenceGroundSpeed); 0 without root motion.
+float sequence_ground_speed(const formats::MdlFile& file, const formats::MdlSequence& sequence);
 
 // Local pose of every bone of `file` at `cycle` (0 to 1) of `sequence`,
 // interpolating between frames and across the blend grid. Throws
@@ -54,6 +57,8 @@ public:
     void play(std::shared_ptr<const formats::MdlFile> file, std::size_t sequence, float time, float cycle_offset = 0);
     // By name (case-insensitive), for the sequences' own files. Unknown names are ignored.
     void set_pose_parameter(std::string_view name, float value);
+    // The current sequence plays `rate` times as fast from `time` on (1: as authored).
+    void set_rate(float time, float rate);
 
     bool playing() const { return !tracks_.empty(); }
     // Cycle (0-1) of the current sequence at `time`; finished non-looping sequences stay at 1.
@@ -67,8 +72,10 @@ private:
         std::shared_ptr<const formats::MdlFile> file;
         std::size_t sequence = 0;
         float start = 0;        // Seconds.
-        float cycle_offset = 0;
+        float cycle_offset = 0; // The cycle at cycle_start (unwrapped).
         float fade_in = 0;      // Seconds to reach full weight.
+        float cycle_start = 0;  // Seconds; from here the cycle advances at `rate`.
+        float rate = 1;
     };
     float track_cycle(const Track& track, float time) const;
     const std::vector<int>& bone_map(const formats::MdlFile& file);

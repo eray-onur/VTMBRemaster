@@ -32,6 +32,8 @@
 #include "openbl/formats/lip.hpp"
 #include "openbl/formats/mdl.hpp"
 #include "openbl/game/camera.hpp"
+#include "openbl/game/player_body.hpp"
+#include "openbl/game/player_view.hpp"
 #include "openbl/game/session.hpp"
 #include "openbl/render/ui_renderer.hpp"
 #include "openbl/rhi/vulkan.hpp"
@@ -87,8 +89,8 @@ using namespace openbl;
 namespace {
 
 constexpr const char* kUsage =
-    "usage: openbl-viewer [--game DIR] [--mod NAME]... [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH]\n"
-    "                     [--light-scale F] [--fullbright] [--no-fog] [--no-water] [--no-envmap] [--no-bump] [--no-sprites] [--no-ropes] [--no-detail-props] [--no-cull] [--no-area-portals] [--no-prop-fade] [--no-cloth] [--no-shadows] [--no-light-styles] [--no-props] [--no-characters] [--screenshot out.png [--frames N]] [--time T] [--sequence N [--fps F]] [--shots FILE --out DIR]\n"
+    "usage: openbl-viewer [--game DIR] [--mod NAME]... [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH]\n"
+    "                     [--light-scale F] [--fullbright] [--no-fog] [--no-water] [--no-envmap] [--no-bump] [--no-sprites] [--no-ropes] [--no-detail-props] [--no-cull] [--no-area-portals] [--no-prop-fade] [--no-cloth] [--no-shadows] [--no-light-styles] [--no-props] [--no-characters] [--screenshot out.png [--frames N] [--hold KEY,...]] [--time T] [--sequence N [--fps F]] [--shots FILE --out DIR]\n"
     "                     [--validation] [--no-vsync] [--no-hud] [--dialogue-npc-lines] [--talk NAME [--pick N,...]] [--load SAVE]";
 
 struct Options {
@@ -100,6 +102,8 @@ struct Options {
     std::vector<std::string> hurts; // --hurt AMOUNT[,BITS]: plain damage to the player at the start (Source's hurtme).
     std::vector<std::string> python; // --python STATEMENT: run in __main__ at the start, as the console's "python".
     bool walk = false; // Start walking at the player start instead of flying.
+    bool third_person = false; // --third-person: start in the third-person view.
+    std::vector<platform::Key> held; // --hold W,Shift,...: keys held down all along (screenshot runs).
     std::string clan = "Brujah"; // The player's clan (template Player_<clan>).
     bool female = false;
     render::CharacterOptions characters_options; // --npc-sequence, --pose.
@@ -189,6 +193,26 @@ Options parse_args(int argc, char** argv) {
             o.characters_options.shown.push_back(o.shown.back());
         } else if (a == "--walk") {
             o.walk = true;
+        } else if (a == "--third-person") {
+            o.third_person = true;
+        } else if (a == "--hold") {
+            const std::string keys = next();
+            std::size_t at = 0;
+            while (at <= keys.size()) {
+                const std::size_t comma = std::min(keys.find(',', at), keys.size());
+                const std::string name = keys.substr(at, comma - at);
+                using platform::Key;
+                const std::pair<const char*, Key> names[] = {{"W", Key::W},         {"A", Key::A},       {"S", Key::S},
+                                                             {"D", Key::D},         {"E", Key::E},       {"Z", Key::Z},
+                                                             {"Space", Key::Space}, {"Ctrl", Key::Ctrl}, {"Shift", Key::Shift}};
+                const auto it = std::find_if(std::begin(names), std::end(names),
+                                             [&](const auto& n) { return formats::iequals(n.first, name); });
+                if (it == std::end(names)) {
+                    throw std::runtime_error("--hold: unknown key " + name);
+                }
+                o.held.push_back(it->second);
+                at = comma + 1;
+            }
         } else if (a == "--clan") {
             o.clan = next();
         } else if (a == "--female") {
@@ -417,6 +441,11 @@ public:
     virtual void walk(const platform::Input&, viewer::Camera&, float) {}
     // The game moved to another map (a level change): the scene must be rebuilt.
     virtual bool map_changed() const { return false; }
+    // The view drawn while walking (the eyes, or the third-person camera).
+    virtual std::optional<game::CameraView> player_view() const { return std::nullopt; }
+    // First or third person; kept over level changes.
+    virtual bool third_person() const { return false; }
+    virtual void set_third_person(bool) {}
     // Where a camera shot's point is, `npc` being the one talked to.
     virtual std::optional<game::ShotPlacement> shot_point(const formats::ShotPoint&, sim::EntityId) const {
         return std::nullopt;
@@ -595,6 +624,10 @@ public:
         // draw what it reports (hidden entities, switchable light styles).
         // The game session runs the map, with its scripts and the player.
         simulation_ = &session.world();
+        if (first && options.third_person) {
+            camera_mode_.set_third_person(true);
+            third_person_.settle(true);
+        }
         if (!first) {
             simulation_clock_.reset(); // Its clock carries on from the scene's.
         }
@@ -649,6 +682,14 @@ public:
 
     bool walking() const override { return walking_; }
     bool map_changed() const override { return map_changed_; }
+    std::optional<game::CameraView> player_view() const override {
+        return walking_ ? player_view_ : std::nullopt;
+    }
+    bool third_person() const override { return camera_mode_.third_person(); }
+    void set_third_person(bool on) override {
+        camera_mode_.set_third_person(on);
+        third_person_.settle(on);
+    }
 
     void set_face(sim::EntityId id, const std::map<std::string, float>& controllers) override {
         if (characters_) {
@@ -711,6 +752,18 @@ public:
         return at;
     }
 
+    // Draws from `view` when it is not the eyes (the camera keeps them).
+    void view_from(viewer::Camera& camera, const game::CameraView& view) {
+        player_view_ = view;
+        player_view_->fov = camera.fov;
+        if (third_person_.transition() > 0.0f) {
+            camera.render_from = viewer::Camera::Eye{{view.position[0], view.position[1], view.position[2]},
+                                                     view.pitch, view.yaw};
+        } else {
+            camera.render_from.reset();
+        }
+    }
+
     // After a level change: the camera at the player's eye, walking or not.
     void follow_player(viewer::Camera& camera, bool walking) {
         walking_ = walking;
@@ -723,6 +776,8 @@ public:
     void set_walking(bool walking, viewer::Camera& camera) override {
         if (!walking) {
             walking_ = false;
+            body_.reset();
+            camera.render_from.reset();
             return;
         }
         // Down to where the camera is: feet 64 units below the eye.
@@ -749,6 +804,36 @@ public:
         player.move(*simulation_, cmd, dt);
         const auto eye = player.eye();
         camera.position = {eye[0], eye[1], eye[2]};
+        // The view: at the eyes, or the third-person camera behind them.
+        // Unarmed (camera class noswitch), togglecamera (Z) flips it.
+        if (input.pressed(Key::Z)) {
+            camera_mode_.toggle(game::CameraClass::NoSwitch);
+        }
+        const sim::EntityId self = player.id();
+        const game::CameraView view = third_person_.update(
+            eye, camera.pitch, camera.yaw, camera_mode_.third_person(), dt,
+            [&](const formats::Vec3& from, const formats::Vec3& to, float r) {
+                constexpr std::int32_t mask =
+                    sim::contents::Solid | sim::contents::Window | sim::contents::Grate | sim::contents::Moveable;
+                const sim::Trace t = simulation_->trace(from, to, {-r, -r, -r}, {r, r, r}, mask, self);
+                return game::CameraHit{t.start_solid ? 0.0f : t.fraction, t.normal};
+            });
+        view_from(camera, view);
+        // The body, while the view is not wholly at the eyes.
+        const game::BodyAnimation animation =
+            body_animator_.update(player.velocity(), player.facing(), player.on_ground(), player.crouched(),
+                                  player.settings.walk_speed, player.settings.run_speed, dt);
+        body_.reset();
+        if (third_person_.body_visible() && player.character() && simulation_->rules()) {
+            const sim::Character& c = *player.character();
+            const std::pair<int, bool> key{c.current("Clan"), c.male()};
+            if (key != body_key_) {
+                body_key_ = key;
+                body_model_ = game::player_body_model(*simulation_->rules(), c);
+            }
+            body_ = render::PlayerBody{body_model_,  player.feet(),      player.facing(), third_person_.body_alpha(),
+                                       animation.sequence, animation.move_yaw, animation.speed};
+        }
         // Disciplines, as the original: the mouse wheel selects the next or
         // previous one, the right button uses it (MOUSE2, vdiscipline_last),
         // F8 ends them all (vdiscipline_endall). The left button is for
@@ -851,11 +936,12 @@ public:
         settings_.time = time;
         materials_->update({.time = time});
         settings_.material_params = &materials_->params();
+        const glm::vec3 viewpoint = camera.view_position();
         if (main_visibility_) {
-            main_visibility_->update({camera.position.x, camera.position.y, camera.position.z},
-                                     to_array(projection * view));
+            main_visibility_->update({viewpoint.x, viewpoint.y, viewpoint.z}, to_array(projection * view));
         }
         if (characters_) {
+            characters_->set_player_body(walking_ ? body_ : std::nullopt, time);
             characters_->update(time, main_visibility_.get());
         }
         // Models lit by styled lights follow them (as the world's lightmaps do).
@@ -874,10 +960,10 @@ public:
         if (characters_) {
             characters_->update_lighting(styles);
         }
-        particles_->update(time, {camera.position.x, camera.position.y, camera.position.z});
+        particles_->update(time, {viewpoint.x, viewpoint.y, viewpoint.z});
         // The static props' fade follows the main camera in every view, as in the original.
         if (props_ && prop_fade_) {
-            props_->update_fades({camera.position.x, camera.position.y, camera.position.z});
+            props_->update_fades({viewpoint.x, viewpoint.y, viewpoint.z});
         }
         // Character shadows' silhouettes, for the shadows the main view can see.
         if (characters_) {
@@ -900,12 +986,12 @@ public:
             draw_view(cmd, v);
             cmd.end_render_target();
         }
-        settings_.water_targets = water_targets_ && draw_water_targets(cmd, projection, view, camera.position);
-        View main{projection, projection, view, camera.position};
+        settings_.water_targets = water_targets_ && draw_water_targets(cmd, projection, view, viewpoint);
+        View main{projection, projection, view, viewpoint};
         // An eye under water sees everything through the water's fog.
-        if (const auto water = underwater(camera.position)) {
+        if (const auto water = underwater(viewpoint)) {
             const render::RenderMaterial& m = *water->material;
-            main.fog = render::Fog::underwater(m.fog_color, m.fog_start, m.fog_end, water->z, camera.position.z);
+            main.fog = render::Fog::underwater(m.fog_color, m.fog_start, m.fog_end, water->z, viewpoint.z);
         }
         draw_view(cmd, main);
     }
@@ -1208,6 +1294,14 @@ private:
     std::optional<float> simulation_clock_ = 0.0f; // Scene time it has run to (it starts at 0).
     std::uint64_t simulation_revision_ = UINT64_MAX;
     bool walking_ = false;
+    // The player's view and body (docs/CAMERA.md).
+    game::CameraMode camera_mode_;
+    game::ThirdPersonCamera third_person_;
+    std::optional<game::CameraView> player_view_;
+    game::BodyAnimator body_animator_;
+    std::optional<render::PlayerBody> body_;
+    std::pair<int, bool> body_key_{-1, false}; // Clan and gender the model was chosen for.
+    std::string body_model_;
     std::vector<render::TranslucentItem> translucent_;
 };
 
@@ -1535,6 +1629,7 @@ int run(const Options& options) {
         auto begin_map = [&](bool from_save) {
             auto map = std::make_unique<MapScene>(*device, *gfs, *session, options, first_map);
             first_map = false;
+            camera.render_from.reset(); // The new map's walking places it again.
             if (from_save) {
                 map->follow_player(camera, true);
             } else {
@@ -1817,7 +1912,7 @@ int run(const Options& options) {
         const bool interactive = !options.screenshot && shots.empty();
         if (interactive) {
             std::cout << "controls: right mouse look, WASD move, E/Q or Space/Ctrl up and down, Shift fast, wheel speed,\n"
-                         "          V walk (Space jump, Ctrl crouch, Shift walk slowly, E use) or fly again,\n"
+                         "          V walk (Space jump, Ctrl crouch, Shift walk slowly, E use, Z third person) or fly again,\n"
                          "          C copy the view as --pos/--angles, P pause the scene clock, Esc the main menu (quits the test cube)\n";
         }
         std::string title = session ? "OpenBL Viewer - " + session->map() : "OpenBL Viewer";
@@ -1832,7 +1927,11 @@ int run(const Options& options) {
             const auto now = std::chrono::steady_clock::now();
             const float dt = std::chrono::duration<float>(now - last).count();
             last = now;
-            const platform::Input& input = window.input();
+            platform::Input held_input = window.input();
+            for (const platform::Key k : options.held) {
+                held_input.hold(k);
+            }
+            const platform::Input& input = held_input;
             // Escape closes a screen; otherwise it opens and closes the main
             // menu over the game (not while talking). Without game data (the
             // test cube) it quits.
@@ -2299,12 +2398,15 @@ int run(const Options& options) {
             if (scene->map_changed()) {
                 // A level change: draw the next map, the camera where the player arrived.
                 const bool walking = scene->walking();
+                const bool third_person = scene->third_person();
                 scene.reset();
                 shot_camera.reset();
                 faces.clear();
                 face_dispositions.clear();
                 auto map = std::make_unique<MapScene>(*device, *gfs, *session, options, false);
                 map->follow_player(camera, walking);
+                map->set_third_person(third_person);
+                camera.render_from.reset();
                 scene = std::move(map);
                 title = "OpenBL Viewer - " + session->map();
                 window.set_title(title);
@@ -2423,10 +2525,19 @@ int run(const Options& options) {
                     name = *requested;
                 }
                 if (const formats::CameraShot* shot = session->camera_shot(name.empty() ? "DialogDefault" : name)) {
-                    const game::CameraView here{{camera.position.x, camera.position.y, camera.position.z},
+                    // The camera keeps the eyes and where they look, to go
+                    // back to; the shot starts from the view drawn.
+                    const game::CameraView eyes{{camera.position.x, camera.position.y, camera.position.z},
                                                 camera.pitch, camera.yaw, camera.fov};
+                    game::CameraView here = eyes;
+                    if (camera.render_from) {
+                        const glm::vec3 p = camera.render_from->position;
+                        here.position = {p.x, p.y, p.z};
+                        here.pitch = camera.render_from->pitch;
+                        here.yaw = camera.render_from->yaw;
+                    }
                     if (!shot_camera) {
-                        player_view = here;
+                        player_view = eyes;
                     }
                     shot_npc = talk->npc();
                     // The shot's field of view is the game's: horizontal at 4:3.
@@ -2439,11 +2550,18 @@ int run(const Options& options) {
                 }
             }
             if (shot_camera) {
+                camera.render_from.reset(); // The shot is drawn from the camera.
                 if (!talk && !shot_camera->returning()) {
+                    // Back to the view drawn before (the eyes, or behind the player).
                     game::CameraView back = player_view;
                     if (const sim::Player* player = session->world().player()) {
                         const auto eye = player->eye();
                         back.position = {eye[0], eye[1], eye[2]};
+                    }
+                    if (const auto drawn = scene->player_view()) {
+                        back.position = drawn->position;
+                        back.pitch = drawn->pitch;
+                        back.yaw = drawn->yaw;
                     }
                     shot_camera->leave(back);
                 }
@@ -2457,6 +2575,18 @@ int run(const Options& options) {
                 camera.fov = v.fov;
                 if (shot_camera->returning() && shot_camera->reached()) {
                     shot_camera.reset();
+                    // The eyes again, looking where they did.
+                    camera.pitch = player_view.pitch;
+                    camera.yaw = player_view.yaw;
+                    if (const sim::Player* player = session->world().player()) {
+                        const auto eye = player->eye();
+                        camera.position = {eye[0], eye[1], eye[2]};
+                    }
+                    // Drawn from where the shot left off until walking places the view again.
+                    if (const auto drawn = scene->player_view()) {
+                        camera.render_from = viewer::Camera::Eye{
+                            {drawn->position[0], drawn->position[1], drawn->position[2]}, drawn->pitch, drawn->yaw};
+                    }
                 }
             }
             // Quick save and load (the original's F9 "save quick", F12 "load

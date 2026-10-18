@@ -33,6 +33,7 @@ static const uint kEnvmapMaskShift = 9; // 2 bits, as for the world.
 static const uint kBump = 2048;         // $bumpmap: light and reflect about the bumped normal.
 static const uint kDetail = 8192;       // $detail, at the untransformed coordinates times $detailscale.
 static const uint kShadowBuild = 16384; // The silhouette for the character's shadow: alpha 1 where covered.
+static const uint kFade = 32768;        // Fading out (the player near the camera): alpha from the colour's alpha.
 
 // Iris size as a fraction of the eye mesh's UV square, measured on the
 // original (the iris spans about 0.58 of the eye opening; docs/RENDERING.md).
@@ -206,5 +207,5 @@ float4 ps_main(VSOutput input) : SV_Target {
                              shader_data[pc.params_row + 6], shader_data[pc.params_row + 7].x);
     }
     const float3 result = (pc.flags & kAdditive) ? encoded * (1.0 - fog) : fogged(encoded, fog_color, fog);
-    return float4(result, (pc.flags & kTranslucent) ? base.a * tint.a : 1.0);
+    return float4(result, (pc.flags & kTranslucent) ? base.a * tint.a : ((pc.flags & kFade) ? tint.a : 1.0));
 }

@@ -27,6 +27,7 @@ add_executable(openbl_tests
     test_path.cpp
     test_phy.cpp
     test_pickle.cpp
+    test_player_view.cpp
     test_rope.cpp
     test_sav.cpp
     test_session.cpp

@@ -122,6 +122,21 @@ float sequence_duration(const MdlFile& file, const MdlSequence& seq) {
     return a.frame_count > 1 && a.fps > 0 ? static_cast<float>(a.frame_count - 1) / a.fps : 0.0f;
 }
 
+float sequence_ground_speed(const MdlFile& file, const MdlSequence& seq) {
+    const float duration = sequence_duration(file, seq);
+    if (duration <= 0) {
+        return 0;
+    }
+    // Each movement piece's displacement is from the start of the animation:
+    // the last one's is the whole.
+    const auto& moves = file.animations[static_cast<std::size_t>(seq.animation)].movements;
+    if (moves.empty()) {
+        return 0;
+    }
+    const auto& d = moves.back().displacement;
+    return std::sqrt(d[0] * d[0] + d[1] * d[1]) / duration;
+}
+
 std::vector<MdlBonePose> sample_sequence(const MdlFile& file, std::size_t sequence, float cycle,
                                          std::span<const float> params) {
     const MdlSequence& seq = file.sequences.at(sequence);
@@ -171,11 +186,24 @@ void AnimationPlayer::play(std::shared_ptr<const MdlFile> file, std::size_t sequ
         return;
     }
     const float fade = tracks_.empty() ? 0.0f : std::max(file->sequences[sequence].fade_in, 0.0f);
-    tracks_.push_back({std::move(file), sequence, time, cycle_offset, fade});
+    tracks_.push_back({std::move(file), sequence, time, cycle_offset, fade, time, 1.0f});
 }
 
 void AnimationPlayer::set_pose_parameter(std::string_view name, float value) {
     params_[lower(name)] = value;
+}
+
+void AnimationPlayer::set_rate(float time, float rate) {
+    if (tracks_.empty()) {
+        return;
+    }
+    Track& t = tracks_.back();
+    const float duration = sequence_duration(*t.file, t.file->sequences[t.sequence]);
+    if (duration > 0) {
+        t.cycle_offset += (time - t.cycle_start) * t.rate / duration;
+    }
+    t.cycle_start = time;
+    t.rate = rate;
 }
 
 float AnimationPlayer::track_cycle(const Track& track, float time) const {
@@ -184,7 +212,7 @@ float AnimationPlayer::track_cycle(const Track& track, float time) const {
     if (duration <= 0) {
         return 0;
     }
-    const float c = track.cycle_offset + (time - track.start) / duration;
+    const float c = track.cycle_offset + (time - track.cycle_start) * track.rate / duration;
     if (seq.flags & formats::sequence_flags::Looping) {
         return c - std::floor(c);
     }

@@ -98,6 +98,7 @@ void Player::move(World& world, const UserCommand& cmd, float dt) {
         return;
     }
     dt = std::min(dt, 0.1f);
+    facing_ = cmd.yaw;
     const MoveSettings& s = settings;
 
     // Crouching: the hull shrinks from the top; standing needs room for it.

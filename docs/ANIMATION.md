@@ -19,6 +19,8 @@ Checked on Andrei's `run` (9 cells across `move_yaw` −180…180): both ends gi
 
 Sequences can come from the model's include files (e.g. `models/character/shared/male/*.mdl`); poses are mapped to the model's bones by name.
 
+`set_rate` changes how fast the current sequence plays from a moment on, keeping its cycle there. A sequence's **ground speed** (`sequence_ground_speed`, Source's `GetSequenceGroundSpeed`) is its first animation's root motion over its duration; each movement piece's displacement is from the start of the animation, so the last piece's is the whole. The player's body plays moving sequences at its speed over theirs ([CAMERA.md](CAMERA.md#the-players-body)).
+
 ## In the viewer
 
 NPCs play their idle (the first `ACT_IDLE` sequence), starting at a random cycle. Until AI drives them (Phase 2), `openbl-viewer --npc-sequence NAME` makes every NPC play a sequence by label or activity, and `--pose NAME=VALUE` sets pose parameters, e.g. `--npc-sequence ACT_RUN --pose move_yaw=90` for a sideways run. Root motion is not applied.

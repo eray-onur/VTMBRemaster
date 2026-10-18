@@ -60,6 +60,8 @@ public:
     const formats::Vec3& velocity() const { return velocity_; }
     formats::Vec3 eye() const { return {feet_[0], feet_[1], feet_[2] + (crouched_ ? 28.0f : 64.0f)}; }
     bool on_ground() const { return on_ground_; }
+    // The way the body faces: the yaw of the last command (degrees).
+    float facing() const { return facing_; }
     bool crouched() const { return crouched_; }
     formats::Vec3 mins() const { return {-16, -16, 0}; }
     formats::Vec3 maxs() const { return {16, 16, crouched_ ? 36.0f : 72.0f}; }
@@ -113,6 +115,7 @@ private:
     bool on_ground_ = false;
     bool crouched_ = false;
     bool jump_held_ = false;
+    float facing_ = 0;
     std::optional<Character> character_;
     std::mt19937 rng_{20040110}; // The dice; seeded so that runs repeat.
 };

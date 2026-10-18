@@ -1,0 +1,244 @@
+#include "openbl/anim/animation.hpp"
+#include "openbl/formats/keyvalues.hpp"
+#include "openbl/formats/mdl.hpp"
+#include "openbl/game/player_body.hpp"
+#include "openbl/game/player_view.hpp"
+#include "openbl/sim/character.hpp"
+#include "openbl/vfs/game_filesystem.hpp"
+#include "test_support.hpp"
+
+#include <doctest/doctest.h>
+
+#include <cmath>
+
+using namespace openbl;
+using game::CameraClass;
+
+namespace {
+
+constexpr float kDegrees = 57.29577951308232f;
+
+formats::Vec3 minus(const formats::Vec3& a, const formats::Vec3& b) {
+    return {a[0] - b[0], a[1] - b[1], a[2] - b[2]};
+}
+
+float angle_between(const formats::Vec3& a, const formats::Vec3& b) {
+    const float d = a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    const float la = std::sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]);
+    const float lb = std::sqrt(b[0] * b[0] + b[1] * b[1] + b[2] * b[2]);
+    return std::acos(std::clamp(d / (la * lb), -1.0f, 1.0f)) * kDegrees;
+}
+
+// The view direction (pitch up positive).
+formats::Vec3 looking(const game::CameraView& v) {
+    const float p = v.pitch / kDegrees, y = v.yaw / kDegrees;
+    return {std::cos(p) * std::cos(y), std::cos(p) * std::sin(y), std::sin(p)};
+}
+
+// Nothing in the way.
+game::CameraHit open(const formats::Vec3&, const formats::Vec3&, float) {
+    return {};
+}
+
+} // namespace
+
+TEST_CASE("Third-person camera: client.dll's easing") {
+    // A tenth of a second's time constant: a frame of 0.05 s goes half way.
+    CHECK(game::camera_approach(0, 10, 30, 60000, 0.1f, 0.05f, false) == doctest::Approx(5));
+    // Never more than the tolerance behind.
+    CHECK(game::camera_approach(0, 100, 30, 60000, 0.1f, 0.01f, false) == doctest::Approx(70));
+    // At most speed x seconds a step.
+    CHECK(game::camera_approach(0, 100, 1000, 170, 0, 0.1f, false) == doctest::Approx(17));
+    // Angles the short way round: 350 to 10 by way of 0.
+    CHECK(game::camera_approach(350, 10, 30, 60000, 0.1f, 0.05f, true) == doctest::Approx(0));
+}
+
+TEST_CASE("Third-person camera: behind and above the eyes, looking between them and the aim") {
+    game::ThirdPersonCamera camera;
+    camera.settle(true);
+    const formats::Vec3 eye{100, 200, 64};
+    const game::CameraView v = camera.update(eye, 0, 0, true, 0.016f, open);
+    // The arm: 85 units, 15.6 degrees above the line of sight going back
+    // (the target angle plus the aim point's angle 2000 units away).
+    const formats::Vec3 arm = minus(v.position, eye);
+    CHECK(std::sqrt(arm[0] * arm[0] + arm[1] * arm[1] + arm[2] * arm[2]) == doctest::Approx(85).epsilon(1e-4));
+    CHECK(arm[0] == doctest::Approx(-85 * std::cos(15.63f / kDegrees)).epsilon(2e-3));
+    CHECK(arm[1] == doctest::Approx(0).epsilon(1e-4));
+    CHECK(arm[2] == doctest::Approx(85 * std::sin(15.63f / kDegrees)).epsilon(2e-3));
+    // From the camera the eyes and the aim point are cam_targetangle apart,
+    // and the view is halfway between them: 8.1 degrees down.
+    const formats::Vec3 aim{eye[0] + 2000, eye[1], eye[2]};
+    const formats::Vec3 to_eye = minus(eye, v.position), to_aim = minus(aim, v.position);
+    CHECK(angle_between(to_eye, to_aim) == doctest::Approx(15).epsilon(1e-3));
+    CHECK(angle_between(looking(v), to_eye) == doctest::Approx(7.5f).epsilon(1e-3));
+    CHECK(angle_between(looking(v), to_aim) == doctest::Approx(7.5f).epsilon(1e-3));
+    CHECK(v.pitch == doctest::Approx(-8.1f).epsilon(5e-3));
+    CHECK(v.yaw == doctest::Approx(0));
+    CHECK(camera.body_visible());
+    CHECK(camera.body_alpha() == 1.0f);
+
+    // Looking steeply down, the arm stops at straight up.
+    game::ThirdPersonCamera down;
+    down.settle(true);
+    const game::CameraView d = down.update(eye, -85, 0, true, 0.016f, open);
+    CHECK(d.position[0] == doctest::Approx(eye[0]).epsilon(1e-4));
+    CHECK(d.position[2] == doctest::Approx(eye[2] + 85).epsilon(1e-4));
+}
+
+TEST_CASE("Third-person camera: walls pull it in and fade the player") {
+    const formats::Vec3 eye{0, 0, 64};
+    // A wall 30% of the way out.
+    game::ThirdPersonCamera camera;
+    camera.settle(true);
+    auto wall = [](const formats::Vec3&, const formats::Vec3&, float r) {
+        return r > 0 ? game::CameraHit{0.3f, {1, 0, 0}} : game::CameraHit{};
+    };
+    game::CameraView v = camera.update(eye, 0, 0, true, 0.016f, wall);
+    const formats::Vec3 arm = minus(v.position, eye);
+    CHECK(std::sqrt(arm[0] * arm[0] + arm[1] * arm[1] + arm[2] * arm[2]) == doctest::Approx(25.5f));
+    // Fading between 32 and 18 units.
+    CHECK(camera.body_alpha() == doctest::Approx((25.5f - 18) / 14));
+    // Once the wall is gone it goes back out at 170 units a second.
+    v = camera.update(eye, 0, 0, true, 0.1f, open);
+    const formats::Vec3 out = minus(v.position, eye);
+    CHECK(std::sqrt(out[0] * out[0] + out[1] * out[1] + out[2] * out[2]) == doctest::Approx(25.5f + 17).epsilon(1e-3));
+
+    // A floor or ceiling: 7 units closer still.
+    game::ThirdPersonCamera low;
+    low.settle(true);
+    low.update(eye, 0, 0, true, 0.016f, [](const formats::Vec3&, const formats::Vec3&, float r) {
+        return r > 0 ? game::CameraHit{0.3f, {0, 0, -1}} : game::CameraHit{};
+    });
+    CHECK(low.body_alpha() == doctest::Approx((25.5f - 7 - 18) / 14));
+}
+
+TEST_CASE("Third-person camera: the views blend over half a second") {
+    const formats::Vec3 eye{0, 0, 64};
+    game::ThirdPersonCamera camera;
+    game::CameraView v = camera.update(eye, 10, 30, false, 0.016f, open);
+    CHECK_FALSE(camera.body_visible());
+    CHECK(v.position == eye);
+    CHECK(v.pitch == 10.0f);
+    CHECK(v.yaw == 30.0f);
+    // A quarter of a second in: half way, eased (smoothstep 0.5 is 0.5).
+    camera.update(eye, 0, 0, true, 0.125f, open);
+    v = camera.update(eye, 0, 0, true, 0.125f, open);
+    CHECK(camera.transition() == doctest::Approx(0.5f));
+    const formats::Vec3 arm = minus(v.position, eye);
+    CHECK(std::sqrt(arm[0] * arm[0] + arm[1] * arm[1] + arm[2] * arm[2]) == doctest::Approx(42.5f).epsilon(1e-3));
+    // And back.
+    for (int i = 0; i < 40; ++i) {
+        v = camera.update(eye, 0, 0, false, 0.016f, open);
+    }
+    CHECK_FALSE(camera.body_visible());
+    CHECK(v.position == eye);
+}
+
+TEST_CASE("Camera classes: togglecamera and weapon switches") {
+    CHECK(game::parse_camera_class("melee") == CameraClass::Melee);
+    CHECK(game::parse_camera_class("force_1st") == CameraClass::ForceFirst);
+    CHECK(game::parse_camera_class("Ranged") == CameraClass::Ranged);
+    CHECK(game::parse_camera_class("thrown") == CameraClass::Thrown);
+    CHECK(game::parse_camera_class("noswitch") == CameraClass::NoSwitch);
+
+    game::CameraMode mode; // default.cfg's camera_prefs 7.
+    CHECK_FALSE(mode.third_person());
+    // Unarmed: Z flips the view, and nothing is remembered.
+    mode.toggle(CameraClass::NoSwitch);
+    CHECK(mode.third_person());
+    mode.toggle(CameraClass::NoSwitch);
+    CHECK_FALSE(mode.third_person());
+    CHECK(mode.prefs() == 7);
+    // Melee is always third person, force_1st first.
+    mode.wield(CameraClass::Melee);
+    CHECK(mode.third_person());
+    mode.toggle(CameraClass::Melee);
+    CHECK(mode.third_person());
+    mode.wield(CameraClass::ForceFirst);
+    CHECK_FALSE(mode.third_person());
+    mode.toggle(CameraClass::ForceFirst);
+    CHECK_FALSE(mode.third_person());
+    // Ranged: first person by the prefs; Z's choice is kept for next time.
+    mode.wield(CameraClass::Ranged);
+    CHECK_FALSE(mode.third_person());
+    mode.toggle(CameraClass::Ranged);
+    CHECK(mode.third_person());
+    CHECK(mode.prefs() == 5);
+    mode.wield(CameraClass::Thrown);
+    CHECK_FALSE(mode.third_person());
+    mode.wield(CameraClass::Ranged);
+    CHECK(mode.third_person());
+    // A noswitch item keeps whatever view there is.
+    mode.wield(CameraClass::NoSwitch);
+    CHECK(mode.third_person());
+}
+
+TEST_CASE("Player body: sequences from movement") {
+    game::BodyAnimator body;
+    const float dt = 0.016f;
+    CHECK(body.update({0, 0, 0}, 0, true, false, 90, 190, dt).sequence == "idle01");
+    CHECK(body.update({90, 0, 0}, 0, true, false, 90, 190, dt).sequence == "walk");
+    const auto run = body.update({0, 190, 0}, 0, true, false, 90, 190, dt);
+    CHECK(run.sequence == "run");
+    CHECK(run.speed == doctest::Approx(190));
+    // Travelling to the left of the facing: move_yaw +90; backwards: 180.
+    CHECK(run.move_yaw == doctest::Approx(90));
+    CHECK(std::abs(body.update({-100, 0, 0}, 0, true, false, 90, 190, dt).move_yaw) == doctest::Approx(180));
+    CHECK(std::abs(body.update({0, -100, 0}, 90, true, false, 90, 190, dt).move_yaw) == doctest::Approx(180));
+    CHECK(body.update({0, 0, 0}, 0, true, true, 90, 190, dt).sequence == "crouch");
+    CHECK(body.update({50, 0, 0}, 0, true, true, 90, 190, dt).sequence == "sneak");
+
+    // A jump: up, then falling, then landing on the spot.
+    CHECK(body.update({0, 0, 230}, 0, false, false, 90, 190, dt).sequence == "jump");
+    CHECK(body.update({0, 0, -10}, 0, false, false, 90, 190, 0.5f).sequence == "falling");
+    CHECK(body.update({0, 0, 0}, 0, true, false, 90, 190, dt).sequence == "land");
+    CHECK(body.update({0, 0, 0}, 0, true, false, 90, 190, 1.0f).sequence == "idle01");
+    // Stepping down a little is not a fall.
+    CHECK(body.update({0, 0, -50}, 0, false, false, 90, 190, 0.05f).sequence == "idle01");
+    CHECK(body.update({0, 0, -100}, 0, false, false, 90, 190, 0.2f).sequence == "falling");
+    // Landing on the run goes straight on running.
+    CHECK(body.update({190, 0, 0}, 0, true, false, 90, 190, dt).sequence == "run");
+}
+
+TEST_CASE("Player body integration: the clan's model, its sequences' speeds and playback rate") {
+    auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    const auto male = sim::Character::from_template(rules, "Player_Brujah", 1);
+    const auto female = sim::Character::from_template(rules, "Player_Malkavian", 0);
+    CHECK(game::player_body_model(rules, male) == "models/character/pc/male/brujah/armor0/brujah_male_armor_0.mdl");
+    CHECK(game::player_body_model(rules, female) ==
+          "models/character/pc/female/malkavian/armor0/malkavian_female_armor_0.mdl");
+    CHECK(game::player_body_model(rules, male, 4) == "models/character/pc/male/brujah/armor3/brujah_male_armor_3.mdl");
+
+    // The walk covers 52 units in its 1.5 s; the shared run 123 in 1 s.
+    const auto data = fs.read("models/character/shared/male/move_and_ranged.mdl");
+    REQUIRE(data);
+    const auto file = std::make_shared<formats::MdlFile>(formats::parse_mdl(*data));
+    auto find = [&](std::string_view label) {
+        for (std::size_t s = 0; s < file->sequences.size(); ++s) {
+            if (formats::iequals(file->sequences[s].label, label)) {
+                return s;
+            }
+        }
+        FAIL("sequence not found: " << label);
+        return std::size_t{0};
+    };
+    const std::size_t walk = find("walk"), run = find("run");
+    CHECK(anim::sequence_ground_speed(*file, file->sequences[walk]) == doctest::Approx(34.89f).epsilon(1e-3));
+    CHECK(anim::sequence_ground_speed(*file, file->sequences[run]) == doctest::Approx(123.32f).epsilon(1e-3));
+    CHECK(anim::sequence_ground_speed(*file, file->sequences[find("crouch")]) == 0.0f);
+
+    // Changing the rate keeps the cycle where it was.
+    anim::AnimationPlayer player(file->bones);
+    player.play(file, walk, 0.0f);
+    const float duration = anim::sequence_duration(*file, file->sequences[walk]);
+    CHECK(player.cycle(0.3f) == doctest::Approx(0.3f / duration));
+    player.set_rate(0.3f, 2.0f);
+    CHECK(player.cycle(0.3f) == doctest::Approx(0.3f / duration));
+    CHECK(player.cycle(0.5f) == doctest::Approx(0.7f / duration));
+}

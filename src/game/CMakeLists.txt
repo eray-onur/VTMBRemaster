@@ -4,6 +4,8 @@ add_library(openbl_game
     dialogue.cpp
     face.cpp
     options.cpp
+    player_body.cpp
+    player_view.cpp
     wizard.cpp
     saves.cpp
     session.cpp)
