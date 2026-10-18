@@ -92,6 +92,7 @@ struct Options {
     std::vector<std::string> mods; // Mod folders mounted over the game, e.g. Unofficial_Patch.
     std::vector<std::string> shown; // Targetnames of StartHidden brush entities to draw anyway.
     std::vector<std::string> inputs; // "target,Input,param,delay" sent to the map's entities at the start.
+    std::vector<std::string> python; // --python STATEMENT: run in __main__ at the start, as the console's "python".
     bool walk = false; // Start walking at the player start instead of flying.
     std::string clan = "Brujah"; // The player's clan (template Player_<clan>).
     bool female = false;
@@ -177,6 +178,8 @@ Options parse_args(int argc, char** argv) {
             o.female = true;
         } else if (a == "--input") {
             o.inputs.push_back(next());
+        } else if (a == "--python") {
+            o.python.push_back(next());
         } else if (a == "--flex") {
             const std::string spec = next();
             const auto eq = spec.find('=');
@@ -574,6 +577,9 @@ public:
             const std::string param = c2 == std::string::npos ? "" : spec.substr(c2 + 1, c3 == std::string::npos ? c3 : c3 - c2 - 1);
             const double delay = c3 == std::string::npos ? 0.0 : std::atof(spec.c_str() + c3 + 1);
             simulation_->queue_input(target, input, param, delay, sim::kNoEntity, sim::kNoEntity);
+        }
+        for (const std::string& statement : first ? options.python : std::vector<std::string>{}) {
+            simulation_->queue_script(statement, 0.0, {sim::kNoEntity, sim::kNoEntity});
         }
         simulation_->advance(0.0);
         const auto& st = simulation_->stats();

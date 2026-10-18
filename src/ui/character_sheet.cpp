@@ -55,6 +55,16 @@ constexpr float kAutoLevelY = 622, kResetY = 652, kAcceptY = 682, kButtonH = 23;
 // The game's: AutoLevel, then Accept and Cancel.
 constexpr float kGameAutoLevelY = 650, kGameAcceptY = 680;
 
+// The quest log's boxes (Active, Completed, Failed): where their text runs
+// (the first line's baseline to the last's), and their scroll buttons.
+struct QuestBox {
+    float x, top, bottom, width;
+    float button_x, up_y, down_y;
+};
+constexpr QuestBox kQuestBoxes[] = {{43, 186, 676, 700, 762, 182, 679},
+                                    {815, 186, 389, 410, 1242, 182, 392},
+                                    {815, 475, 676, 410, 1242, 470, 679}};
+
 // The sheet's three columns: their left edges; the first bubble's middle
 // is 206.5 in, the next ones 21.9 apart; the name's baseline is 8 below the
 // bubbles' middle.
@@ -117,9 +127,6 @@ std::optional<CharacterSheet::Tab> CharacterSheet::tab_at(float x, float y) cons
 }
 
 CharacterSheet::Action CharacterSheet::click(float x, float y) {
-    if (!creation && !advancement) {
-        return Action::None;
-    }
     auto in = [&](float x0, float y0, float x1, float y1) { return x >= X(x0) && x <= X(x1) && y >= Y(y0) && y <= Y(y1); };
     if (const auto t = tab_at(x, y)) {
         tab = *t;
@@ -127,6 +134,18 @@ CharacterSheet::Action CharacterSheet::click(float x, float y) {
         return Action::None;
     }
     if (!creation) {
+        if (tab == Tab::QuestLog) {
+            // A box's scroll buttons: a line up or down.
+            for (std::size_t box = 0; box < std::size(kQuestBoxes); ++box) {
+                const QuestBox& b = kQuestBoxes[box];
+                if (in(b.button_x - 9, b.up_y - 8, b.button_x + 9, b.up_y + 8)) {
+                    quest_scroll_[box] = std::max(0, quest_scroll_[box] - 1);
+                } else if (in(b.button_x - 9, b.down_y - 8, b.button_x + 9, b.down_y + 8) && quest_more_[box]) {
+                    ++quest_scroll_[box];
+                }
+            }
+            return Action::None;
+        }
         if (tab != Tab::Sheet) {
             return Action::None;
         }
@@ -195,6 +214,9 @@ CharacterSheet::Action CharacterSheet::click(float x, float y) {
 }
 
 void CharacterSheet::click_bubble(float x, float y) {
+    if (!creation && !advancement) {
+        return; // Only shown.
+    }
     // A bubble: raise the stat to it, or lower it below it, with creation's
     // points or experience, as far as they go.
     for (const Row& r : rows_) {
@@ -620,19 +642,26 @@ void CharacterSheet::draw_quests(const sim::Character& character) {
     art("failedquest", 808, 454);
     // The boxes' scroll buttons: the art points down; the top ones are it
     // turned over ("_up" is the button not pressed).
-    for (const auto& [x, y, top] : {std::tuple{762.0f, 182.0f, true}, {762.0f, 679.0f, false}, {1242.0f, 182.0f, true},
-                                    {1242.0f, 392.0f, false}, {1242.0f, 470.0f, true}, {1242.0f, 679.0f, false}}) {
-        ui_.image(std::string(kArt) + "cm_dropdownbutton_up", {X(x - 8), Y(y - 7), X(16), Y(14)}, {},
-                  top ? UiRect{0, 1, 1, -1} : UiRect{0, 0, 1, 1});
+    for (const QuestBox& b : kQuestBoxes) {
+        for (const auto& [y, top] : {std::pair{b.up_y, true}, std::pair{b.down_y, false}}) {
+            ui_.image(std::string(kArt) + "cm_dropdownbutton_up", {X(b.button_x - 8), Y(y - 7), X(16), Y(14)}, {},
+                      top ? UiRect{0, 1, 1, -1} : UiRect{0, 0, 1, 1});
+        }
     }
     // This region's quests: the active ones in the big box, title then the
-    // state's text; finished ones (success or failure) in the others.
+    // state's text; finished ones (success or failure) in the others. Each
+    // box shows the lines that fit from its scroll position.
     const render::UiFont* head = font("Vamp_Small", 16);
     const render::UiFont* body = font("Vamp_Dialog_Base", 15);
     if (!head || !body) {
         return;
     }
-    float active_y = 186, done_y = 186, failed_y = 475;
+    struct Line {
+        const render::UiFont* font;
+        std::string text;
+        float advance; // To the next line.
+    };
+    std::array<std::vector<Line>, 3> lines;
     for (const auto& [title_text, state] : character.quests) {
         const formats::Quest* q = character.rules().quest(title_text);
         if (!q || q->region != region) {
@@ -647,18 +676,26 @@ void CharacterSheet::draw_quests(const sim::Character& character) {
         const std::string heading = q->display_name.empty() ? q->title : q->display_name;
         const bool done = s && formats::iequals(s->type, "success");
         const bool failed = s && formats::iequals(s->type, "failure");
-        float& y = failed ? failed_y : done ? done_y : active_y;
-        const float x = failed || done ? 815.0f : 43.0f;
-        const float width = failed || done ? 410.0f : 700.0f;
-        ui_.text(*head, X(x), Y(y), heading, kQuest);
-        y += 18;
+        const std::size_t box = failed ? 2 : done ? 1 : 0;
+        auto& out = lines[box];
+        out.push_back({head, heading, 18});
         if (s && !done && !failed) {
-            for (const std::string& line : ui_.wrap(*body, s->description, X(width))) {
-                ui_.text(*body, X(x), Y(y), line, kQuest);
-                y += 17;
+            for (const std::string& line : ui_.wrap(*body, s->description, X(kQuestBoxes[box].width))) {
+                out.push_back({body, line, 17});
             }
         }
-        y += 8;
+        out.back().advance += 8;
+    }
+    for (std::size_t box = 0; box < lines.size(); ++box) {
+        const QuestBox& b = kQuestBoxes[box];
+        auto& first = quest_scroll_[box];
+        first = std::clamp(first, 0, std::max(0, static_cast<int>(lines[box].size()) - 1));
+        float y = b.top;
+        for (std::size_t i = static_cast<std::size_t>(first); i < lines[box].size() && y <= b.bottom; ++i) {
+            ui_.text(*lines[box][i].font, X(b.x), Y(y), lines[box][i].text, kQuest);
+            y += lines[box][i].advance;
+        }
+        quest_more_[box] = y > b.bottom;
     }
 }
 

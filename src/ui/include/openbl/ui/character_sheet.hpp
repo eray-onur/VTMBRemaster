@@ -11,6 +11,7 @@
 #include "openbl/sim/character.hpp"
 #include "openbl/sim/creation.hpp"
 
+#include <array>
 #include <optional>
 #include <string>
 #include <utility>
@@ -47,7 +48,8 @@ public:
     std::optional<Tab> tab_at(float x, float y) const;
     // A click in creation mode: tabs, the name field, the Base tab's lists
     // and Next, the bubbles, and the buttons (which the caller acts on). In
-    // the game, with an advancement: the tabs, bubbles and buttons.
+    // the game: the tabs, the quest log's scroll buttons and, with an
+    // advancement, the bubbles and buttons.
     enum class Action { None, Accept, Cancel, ResetStats, AutoLevel };
     Action click(float x, float y);
     // Typing into the name field.
@@ -92,6 +94,10 @@ private:
     std::vector<Row> rows_;
     std::optional<std::pair<std::string, int>> described_;
     std::optional<int> open_list_; // The Base tab's open drop-down: 0 clan, 1 gender.
+    // The quest log's boxes (Active, Completed, Failed): the first line
+    // shown, and whether lines are left below the box.
+    std::array<int, 3> quest_scroll_{};
+    std::array<bool, 3> quest_more_{};
 };
 
 } // namespace openbl::ui

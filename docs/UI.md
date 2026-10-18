@@ -86,7 +86,7 @@ The original's "character editor": `C` opens it on its Sheet tab, `L` on its Que
 | Info tab | `infowindow2` at (30, 141); "Clan: <name>", then the clan's advantage and penalty (`clandoc000.txt`'s `ShortDescription`, `ShortPenaltyDescription`, on the clan's text-only template entry) |
 | Quest Log | the regions Santa Monica, Downtown, Hollywood, Chinatown (the one being played lit); Active Quests (`activequestwindow`), Completed and Failed boxes with scroll buttons (`cm_dropdownbutton_up`, turned over for the top ones); a quest is its journal name in green small caps and its state's text, wrapped |
 
-Overlaid on the footage the bubbles, leader lines, frames and titles land within a pixel or two; the Quest Log shows the Romero quest of a save word for word. The name is the original's `name` setting ("unnamed" in `default.cfg`; "Bailey" in the footage is a player's own). Not yet: the player's model in the background, scrolling the quest boxes.
+Overlaid on the footage the bubbles, leader lines, frames and titles land within a pixel or two; the Quest Log shows the Romero quest of a save word for word. The name is the original's `name` setting ("unnamed" in `default.cfg`; "Bailey" in the footage is a player's own). The quest boxes show the lines that fit; their arrow buttons scroll them a line at a time (how far the original's move per click is not measured). The viewer's `--python STATEMENT` runs a statement in `__main__` at the start, like the original console's `python` (screenshots: 14 Santa Monica quests given with `FindPlayer().SetQuest`, the Active box scrolled 5 lines). Not yet: the player's model in the background.
 
 ### Spending experience
 
