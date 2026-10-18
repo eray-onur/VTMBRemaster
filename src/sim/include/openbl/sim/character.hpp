@@ -32,7 +32,30 @@ struct ILess {
     bool operator()(std::string_view a, std::string_view b) const;
 };
 
+// rules.txt's numbers for damage and healing (openbl/sim/damage.hpp); the
+// defaults are vampire.dll's, for a file without them.
+struct HealthRules {
+    // Jumping: falls up to SafeFallDist cause nothing; past it, a die per
+    // FallDistPerDmg.
+    float safe_fall_dist = 240, fall_dist_per_dmg = 120;
+    // VampHeal_Info: every `heal_rate` seconds, `heal_percent` percent of
+    // Max_Health heals (VampHeal_Type 0; 1 and 2 take it of the damage and of
+    // what is left); slower by Aggravated_Heal_Delay_Percent while aggravated
+    // damage is left.
+    float heal_rate = 1.5f;
+    int heal_percent = 5;
+    int aggravated_heal_delay_percent = 100;
+    int blood_to_health = 10; // VampFeedingHeal_Info: health a blood point heals.
+    int soak_difficulty_pc = 3; // Damage_Info.
+    // MakePlayerUnkillable: damage stops here (vampire.dll's constant).
+    int unkillable_cap = 75;
+
+    static HealthRules from_rules_txt(const formats::KvDocument& doc);
+};
+
 struct Rules {
+    // rules.txt.
+    HealthRules health;
     std::vector<formats::StatCategory> stats;
     std::vector<formats::CharTemplate> templates;
     std::vector<formats::Quest> quests;

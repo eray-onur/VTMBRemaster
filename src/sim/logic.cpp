@@ -2,6 +2,7 @@
 // lights that scripts switch on and off.
 
 #include "classes.hpp"
+#include "openbl/sim/player.hpp"
 #include "openbl/sim/world.hpp"
 
 #include <algorithm>
@@ -209,9 +210,29 @@ public:
     }
 };
 
+// events_player: the player's events and a few orders for the player.
+// MakePlayerUnkillable (the tutorial, on loading) keeps damage short of
+// death; MakePlayerKillable ends that. The player fires its outputs
+// (OnPlayerTookDamage, OnPlayerKilled: Player::hurt).
+class EventsPlayer final : public Entity {
+public:
+    using Entity::Entity;
+    bool input(World& world, std::string_view name, std::string_view, EntityId, EntityId) override {
+        Player* player = world.player();
+        if (iequals(name, "MakePlayerUnkillable") || iequals(name, "MakePlayerKillable")) {
+            if (player) {
+                player->unkillable = iequals(name, "MakePlayerUnkillable");
+            }
+            return true;
+        }
+        return false;
+    }
+};
+
 } // namespace
 
 void add_logic_classes(EntityClasses& classes) {
+    classes["events_player"] = make<EventsPlayer>();
     classes["logic_auto"] = make<LogicAuto>();
     classes["logic_relay"] = make<LogicRelay>();
     classes["logic_timer"] = make<LogicTimer>();

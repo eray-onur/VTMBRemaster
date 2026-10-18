@@ -40,6 +40,7 @@
 #include "openbl/ui/inventory.hpp"
 #include "openbl/ui/dialogue_box.hpp"
 #include "openbl/ui/hud.hpp"
+#include "openbl/ui/sign.hpp"
 #include "openbl/ui/main_menu.hpp"
 #include "openbl/ui/load_dialog.hpp"
 #include "openbl/ui/wizard_screen.hpp"
@@ -96,6 +97,7 @@ struct Options {
     std::vector<std::string> shown; // Targetnames of StartHidden brush entities to draw anyway.
     std::vector<std::string> inputs; // "target,Input,param,delay" sent to the map's entities at the start.
     std::vector<std::string> disciplines; // --discipline NAME[,LEVEL]: activated on the player at the start.
+    std::vector<std::string> hurts; // --hurt AMOUNT[,BITS]: plain damage to the player at the start (Source's hurtme).
     std::vector<std::string> python; // --python STATEMENT: run in __main__ at the start, as the console's "python".
     bool walk = false; // Start walking at the player start instead of flying.
     std::string clan = "Brujah"; // The player's clan (template Player_<clan>).
@@ -195,6 +197,8 @@ Options parse_args(int argc, char** argv) {
             o.inputs.push_back(next());
         } else if (a == "--discipline") {
             o.disciplines.push_back(next());
+        } else if (a == "--hurt") {
+            o.hurts.push_back(next());
         } else if (a == "--python") {
             o.python.push_back(next());
         } else if (a == "--flex") {
@@ -619,6 +623,14 @@ public:
             const auto a = c ? sim::activate_discipline(*c, name, level) : sim::Activation::Unknown;
             std::cout << "discipline " << name << ": "
                       << (sim::activation_message(a).empty() ? std::string_view("on") : sim::activation_message(a)) << "\n";
+        }
+        for (const std::string& spec : first ? options.hurts : std::vector<std::string>{}) {
+            if (sim::Player* player = simulation_->player()) {
+                const auto comma = spec.find(',');
+                const int bits = comma == std::string::npos ? 0 : std::atoi(spec.c_str() + comma + 1);
+                const int taken = player->hurt(*simulation_, static_cast<float>(std::atof(spec.c_str())), bits);
+                std::cout << "hurt: " << taken << " taken\n";
+            }
         }
         for (const std::string& statement : first ? options.python : std::vector<std::string>{}) {
             simulation_->queue_script(statement, 0.0, {sim::kNoEntity, sim::kNoEntity});
@@ -1427,6 +1439,15 @@ int run(const Options& options) {
         game::CameraView player_view;
         double hud_clock = 0.0; // Seconds, for the HUD's messages.
         std::unique_ptr<game::Session> session; // Outlives the scene drawing its map.
+        // Death: the death sign (vdata/signs/death.txt) over the game, then,
+        // once clicked away ("disconnect"), the main menu with Reload, Load
+        // Game and Main Menu. `death_shown`: this death has had its sign.
+        std::unique_ptr<ui::Sign> death_sign;
+        bool death_shown = false;
+        double wall_clock = 0.0; // Seconds, for the sign's MinShowTime.
+        auto player_dead = [&]() {
+            return session && session->world().player() && session->world().player()->dead();
+        };
         std::unique_ptr<Scene> scene;
         // The main menu: before a game, and over one with Escape (the game
         // stops meanwhile); its scene, its music, and the save last loaded
@@ -1644,6 +1665,7 @@ int run(const Options& options) {
         if (gfs) {
             ui_renderer = std::make_unique<render::UiRenderer>(*device, *gfs);
             hud = std::make_unique<ui::Hud>(*ui_renderer);
+            death_sign = std::make_unique<ui::Sign>(*ui_renderer);
             dialogue_box = std::make_unique<ui::DialogueBox>(*ui_renderer);
             sheet = std::make_unique<ui::CharacterSheet>(*ui_renderer);
             inventory = std::make_unique<ui::Inventory>(*ui_renderer);
@@ -1826,8 +1848,30 @@ int run(const Options& options) {
                 } else if (sheet_open || inventory_open) {
                     sheet_open = false;
                     inventory_open = false;
+                } else if (player_dead()) {
+                    // Dead: the sign stays until clicked, the menu until a choice.
                 } else if (session && !session->dialogue()) {
                     menu_open = !menu_open;
+                }
+            }
+            // Death: the sign, once; a left click after its MinShowTime
+            // closes it and runs its command, "disconnect": the menu.
+            wall_clock += dt;
+            if (death_sign) {
+                if (!player_dead()) {
+                    death_shown = false;
+                    death_sign->close();
+                } else if (!death_shown) {
+                    death_shown = true;
+                    if (const auto data = gfs->read("vdata/signs/death.txt")) {
+                        const std::string text(reinterpret_cast<const char*>(data->data()), data->size());
+                        death_sign->open(ui::SignData::parse(formats::parse_keyvalues(text)), wall_clock);
+                    } else {
+                        menu_open = true;
+                    }
+                } else if (death_sign->is_open() && !menu_open && input.pressed(platform::MouseButton::Left) &&
+                           death_sign->click(wall_clock)) {
+                    menu_open = true;
                 }
             }
             // The main menu: the mouse lights a button (a sound as it comes
@@ -1853,7 +1897,9 @@ int run(const Options& options) {
                     clicked = true;
                     ++menu_click;
                 }
-                main_menu->set_mode(session ? ui::MainMenu::Mode::InGame : ui::MainMenu::Mode::Start);
+                main_menu->set_mode(!session        ? ui::MainMenu::Mode::Start
+                                    : player_dead() ? ui::MainMenu::Mode::Dead
+                                                    : ui::MainMenu::Mode::InGame);
                 auto play_ui = [&](const std::string& path) {
                     if (const auto data = gfs->read("sound/" + path)) {
                         try {
@@ -2540,6 +2586,9 @@ int run(const Options& options) {
                     ui_renderer->set_opacity(hud_opacity);
                     hud->draw(&world, conversation ? sim::kNoEntity : target, time);
                     ui_renderer->set_opacity(1.0f);
+                }
+                if (death_sign) {
+                    death_sign->draw();
                 }
                 dialogue_box->draw(box_opacity);
                 ui_renderer->draw(*cmd);

@@ -133,6 +133,7 @@ Rules Rules::load(const vfs::GameFileSystem& files) {
         return formats::parse_keyvalues(text(path), formats::KvOptions{.escaped_quotes = true});
     };
     Rules r;
+    r.health = HealthRules::from_rules_txt(doc("vdata/system/rules.txt"));
     r.stats = formats::parse_stats(doc("vdata/system/stats.txt"));
     r.items = formats::parse_item_tables(doc("vdata/system/items.txt"));
     r.feats = formats::parse_feats(doc("vdata/system/feats.txt"));
@@ -432,6 +433,10 @@ int Character::add(std::string_view internal_name, int amount) {
     if (const formats::StatDef* s = rules_->stat(internal_name); s && s->max > s->min) {
         lo = s->min;
         hi = s->max;
+    } else if (s && !s->max_stat.empty()) {
+        // Up to another stat ("Health" up to "Max_Health").
+        lo = s->min;
+        hi = current(s->max_stat);
     }
     if (iequals(internal_name, "BloodPool")) {
         hi = std::min(hi, current("BloodPool_Max"));
@@ -556,7 +561,12 @@ std::optional<int> Character::trait(std::string_view name) const {
                 sum += mod->second; // Effects in force.
             }
             for (const std::string& base : feat.bases) {
-                sum += std::max(0, current(base)); // Unknown bases ("Armor_Rating / 2") count nothing.
+                // A stat, or a stat divided ("Armor_Rating / 2": the soak
+                // feats against falls).
+                const auto slash = base.find('/');
+                const std::string stat = base.substr(0, base.find_last_not_of(' ', slash - 1) + 1);
+                const int divisor = slash == std::string::npos ? 1 : std::atoi(base.c_str() + slash + 1);
+                sum += std::max(0, current(stat)) / std::max(divisor, 1);
             }
             return sum;
         }

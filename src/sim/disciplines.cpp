@@ -2,6 +2,7 @@
 
 #include "openbl/formats/keyvalues.hpp"
 #include "openbl/sim/creation.hpp"
+#include "openbl/sim/damage.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -79,8 +80,8 @@ void run_inc_actions(Character& character, const formats::StatDef& active, int v
             }
         }
         if (formats::iequals(a.function, "BloodHealFunc")) {
-            // Health counts damage taken.
-            character.add("Health", -10);
+            // A blood point's health, healed as feeding heals it.
+            heal(character, character.rules().health.blood_to_health);
         }
     }
 }

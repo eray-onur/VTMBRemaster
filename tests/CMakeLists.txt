@@ -15,6 +15,7 @@ add_executable(openbl_tests
     test_bsp.cpp
     test_camera_shot.cpp
     test_character.cpp
+    test_damage.cpp
     test_cloth.cpp
     test_dialogue.cpp
     test_dlg.cpp

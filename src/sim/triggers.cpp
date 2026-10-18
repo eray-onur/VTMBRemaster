@@ -117,6 +117,61 @@ public:
     }
 };
 
+// trigger_hurt: "damage" a second to the player inside, of the bits
+// "damagetype" (8, a burn, is aggravated), as vampire.dll hurts: half of it
+// on entering, then half again every half second while inside; each hurt
+// fires OnHurtPlayer. Negative damage heals. The push away
+// (damagevelocitymag) waits for knockbacks.
+class TriggerHurt final : public Trigger {
+public:
+    using Trigger::Trigger;
+    void start_touch(World& world, EntityId activator) override {
+        Trigger::start_touch(world, activator);
+        hurt(world, activator);
+    }
+    void touching(World& world, EntityId activator) override {
+        if (world.time() >= next_hurt_) {
+            hurt(world, activator);
+        }
+    }
+    bool input(World& world, std::string_view name, std::string_view parameter, EntityId activator,
+               EntityId caller) override {
+        if (iequals(name, "SetDamage")) {
+            set_value("damage", std::string(parameter));
+            return true;
+        }
+        return Trigger::input(world, name, parameter, activator, caller);
+    }
+    void save_state(formats::KvNode& out) const override {
+        Trigger::save_state(out);
+        formats::add_number(out, "next_hurt", next_hurt_);
+    }
+    void load_state(World& world, const formats::KvNode& in) override {
+        Trigger::load_state(world, in);
+        next_hurt_ = formats::number_of(in, "next_hurt");
+    }
+
+private:
+    static constexpr double kInterval = 0.5;
+    void hurt(World& world, EntityId activator) {
+        next_hurt_ = world.time() + kInterval;
+        Player* player = world.player();
+        if (!player || activator != player->id()) {
+            return;
+        }
+        const float amount = number("damage") * static_cast<float>(kInterval);
+        if (amount < 0) {
+            if (Character* c = player->character()) {
+                heal(*c, static_cast<int>(-amount));
+            }
+        } else {
+            player->hurt(world, amount, static_cast<int>(number("damagetype")));
+        }
+        fire_output(world, "OnHurtPlayer", activator);
+    }
+    double next_hurt_ = 0;
+};
+
 // trigger_changelevel: takes the player to another map ("map"), at the same
 // place relative to "landmark" (an info_landmark both maps have). Bloodlines'
 // doors to other maps are these: spawnflag 2 (284 of 331) turns touching off,
@@ -162,6 +217,7 @@ private:
 
 void add_trigger_classes(EntityClasses& classes) {
     classes["trigger_changelevel"] = make<TriggerChangeLevel>();
+    classes["trigger_hurt"] = make<TriggerHurt>();
     classes["trigger_multiple"] = make<TriggerMultiple>();
     classes["trigger_once"] = make<TriggerOnce>();
     classes["trigger_teleport"] = make<TriggerTeleport>();

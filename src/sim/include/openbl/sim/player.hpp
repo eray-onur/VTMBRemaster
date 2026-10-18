@@ -10,9 +10,11 @@
 // until measured against the original (docs/ROADMAP.md).
 
 #include "openbl/sim/character.hpp"
+#include "openbl/sim/damage.hpp"
 #include "openbl/sim/entity.hpp"
 
 #include <optional>
+#include <random>
 
 namespace openbl::sim {
 
@@ -78,6 +80,18 @@ public:
     // Pays a named experience award once; false if unknown or already paid.
     bool award_experience(std::string_view title);
 
+    // Damage (openbl/sim/damage.hpp): plain (trigger_hurt) or in dice
+    // (falls). Either restarts the slow healing; the events_player entities
+    // fire OnPlayerTookDamage, and OnPlayerKilled when it kills. Returns the
+    // points taken.
+    int hurt(World& world, float amount, int bits);
+    int hurt(World& world, const DiceDamage& damage);
+    bool dead() const;
+    // MakePlayerUnkillable (the tutorial): damage stops short of death.
+    bool unkillable = false;
+    // The slow healing: a point every few seconds (UpdateVampHeal_HOT).
+    void think(World& world) override;
+
     // OpenBL's own saves: also where it stands, how it moves, and its character.
     void save_state(formats::KvNode& out) const override;
     void load_state(World& world, const formats::KvNode& in) override;
@@ -87,6 +101,9 @@ private:
     void slide(World& world, float dt); // TryPlayerMove: move, clipping velocity against what it hits.
     void walk(World& world, float dt);  // Slide, and also try it a step up; keep the farther.
     void stay_on_ground(World& world);
+    void land(World& world, float speed); // Fall damage.
+    // After damage: healing starts over, the events fire.
+    void hurt_events(World& world, int taken);
 
     formats::Vec3 feet_;
     formats::Vec3 velocity_{};
@@ -94,6 +111,7 @@ private:
     bool crouched_ = false;
     bool jump_held_ = false;
     std::optional<Character> character_;
+    std::mt19937 rng_{20040110}; // The dice; seeded so that runs repeat.
 };
 
 } // namespace openbl::sim

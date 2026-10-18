@@ -35,13 +35,15 @@ private:
         std::string text;
         double shown;
     };
-    void draw_bars(const sim::World& world);
+    void draw_bars(const sim::World& world, double now);
     void draw_crosshair(const sim::World& world, sim::EntityId use_target);
     void draw_messages(const sim::World* world, double now);
 
     render::UiRenderer& ui_;
     std::deque<Line> lines_;
     std::string partial_; // Text after the last newline, waiting for the rest of its line.
+    float shown_health_ = -1; // The health bar's level, in percent (-1: not drawn yet).
+    double bars_clock_ = 0;
 };
 
 } // namespace openbl::ui

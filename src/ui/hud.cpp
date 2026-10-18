@@ -1,5 +1,6 @@
 #include "openbl/ui/hud.hpp"
 
+#include "openbl/sim/damage.hpp"
 #include "openbl/sim/disciplines.hpp"
 #include "openbl/sim/player.hpp"
 
@@ -94,7 +95,31 @@ std::string orb_material(std::string_view discipline) {
     return "hud/disciplines/" + base + "_hud";
 }
 
-void draw_bar(render::UiRenderer& ui, const BarArt& art, bool right, float fraction,
+// The art's own tint (the blood bar's).
+UiColor tint_of(const BarArt& art) {
+    return UiColor::rgba8(art.tint_r, art.tint_g, art.tint_b);
+}
+
+// The health bar's colour at `percent` health (client.dll's health bar):
+// from its full colour (124, 238, 255) to (111, 151, 156) at half and
+// (255, 41, 22) at none, in straight lines. Scaled so that full is the
+// tint measured on footage (kHealth's), which the art's grey needs.
+UiColor health_tint(float percent) {
+    static constexpr float kColours[3][3] = {{124, 238, 255}, {111, 151, 156}, {255, 41, 22}};
+    percent = std::clamp(percent, 0.0f, 100.0f);
+    const int hi = percent > 50 ? 0 : 1; // The colour it goes towards.
+    const float t = percent > 50 ? (2 * percent - 100) / 100 : 2 * percent / 100;
+    const float measured[3] = {static_cast<float>(kHealth.tint_r), static_cast<float>(kHealth.tint_g),
+                               static_cast<float>(kHealth.tint_b)};
+    float c[3];
+    for (int i = 0; i < 3; ++i) {
+        const float v = kColours[hi + 1][i] + (kColours[hi][i] - kColours[hi + 1][i]) * t;
+        c[i] = std::min(255.0f, v * measured[i] / kColours[0][i]);
+    }
+    return UiColor::rgba8(static_cast<int>(c[0]), static_cast<int>(c[1]), static_cast<int>(c[2]));
+}
+
+void draw_bar(render::UiRenderer& ui, const BarArt& art, bool right, float fraction, UiColor tint,
               const sim::DisciplinePower* power = nullptr) {
     const float h = ui.height();
     const float k = h * kFrameScale;
@@ -108,7 +133,7 @@ void draw_bar(render::UiRenderer& ui, const BarArt& art, bool right, float fract
     if (fraction > 0) {
         const float top = art.strip_bottom - (art.strip_bottom - art.strip_top) * fraction;
         ui.image(art.fill, {fill.x, fill.y + top * k, fill.w, (kFillHeight - top) * k},
-                 UiColor::rgba8(art.tint_r, art.tint_g, art.tint_b),
+                 tint,
                  {0, top / kFillHeight, 1, 1 - top / kFillHeight});
     }
     // The emblem over the fill's bottom (the blood ring sits higher in its
@@ -238,18 +263,31 @@ void Hud::message(std::string_view text, double now) {
     }
 }
 
-void Hud::draw_bars(const sim::World& world) {
+void Hud::draw_bars(const sim::World& world, double now) {
     const sim::Player* player = world.player();
     const sim::Character* c = player ? player->character() : nullptr;
     if (!c) {
         return;
     }
-    // Health is full until the player can be hurt (combat comes later).
-    draw_bar(ui_, kHealth, false, 1.0f);
+    // Health in percent of the most; the bar moves towards it 3 points a
+    // frame (client.dll's, at 60 frames a second), its level and colour
+    // from where it has got to.
+    const int max_health = std::max(1, c->current("Max_Health"));
+    const float health = 100.0f * static_cast<float>(sim::hit_points(*c)) / static_cast<float>(max_health);
+    const float step = static_cast<float>(std::max(0.0, now - bars_clock_)) * 180.0f;
+    bars_clock_ = now;
+    if (shown_health_ < 0) {
+        shown_health_ = health;
+    } else if (shown_health_ < health) {
+        shown_health_ = std::min(health, shown_health_ + step);
+    } else {
+        shown_health_ = std::max(health, shown_health_ - step);
+    }
+    draw_bar(ui_, kHealth, false, shown_health_ / 100.0f, health_tint(shown_health_));
     const int blood_max = std::max(1, c->current("BloodPool_Max"));
     const auto power = c->shown_discipline();
     draw_bar(ui_, kBlood, true, static_cast<float>(c->current("BloodPool")) / static_cast<float>(blood_max),
-             power ? &*power : nullptr);
+             tint_of(kBlood), power ? &*power : nullptr);
     draw_time_bars(ui_, *c);
     // The area the player is in, from the map's worldspawn.
     const auto world_spawn = world.find_by_class("worldspawn");
@@ -313,7 +351,7 @@ void Hud::draw_messages(const sim::World* world, double now) {
 
 void Hud::draw(const sim::World* world, sim::EntityId use_target, double now) {
     if (world) {
-        draw_bars(*world);
+        draw_bars(*world, now);
         draw_crosshair(*world, use_target);
     }
     draw_messages(world, now);

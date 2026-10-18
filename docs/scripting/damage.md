@@ -1,0 +1,58 @@
+# Damage, healing and death
+
+How the player is hurt, heals and dies, as `vampire.dll` does it (read from its code; addresses are the Steam build's). Code: `openbl/sim/damage.hpp`, `sim::Player::hurt`, `trigger_hurt` and `events_player` in `src/sim`.
+
+## Health
+
+The **Health** stat counts damage taken: 0 is unhurt, `Max_Health` (100) is dead. `Health_Aggravated_Dmg` counts how much of it is aggravated. The entity's hit points (`m_iHealth`, what saves and the HUD show) are `Max_Health − Health`. `CBaseCombatCharacter::HealthHeal` settles it: it heals while `0 < Health < Max_Health` by `CVStatList_t::SubBase(Health, 1)`, and `OnTakeDamage_Alive` adds damage with `AddBase(Health, n)`. So `IncPredependency "Health < Max_Health"` on every power means "alive" (see [disciplines.md](disciplines.md)).
+
+## Taking damage
+
+`CBaseCombatCharacter::OnTakeDamage_Alive` takes a damage's points:
+
+- The amount is Bloodlines' damage object's result (`CVDmg_t`, below) when there is one, else Source's plain float damage. Nothing happens at 0 or less.
+- `HealthBuffer` (Thaumaturgy's Blood Shield) absorbs a percentage first (not yet).
+- With the player made unkillable (`events_player`'s `MakePlayerUnkillable`, which the tutorial sends on loading and `tutorial.py` undoes on leaving), damage stops at 75.
+- Its whole points (truncated) go onto Health. Damage with any of the bits `0xC8000008` (`DMG_BURN` and three of Bloodlines' own) also goes onto `Health_Aggravated_Dmg`.
+- Then `OnTakeDamage` starts the slow healing over (`BeginVampHeal_HOT`), and if Health has reached `Max_Health` the character dies (`Event_Killed`). The `events_player` entities fire `OnPlayerTookDamage` and `OnPlayerKilled` (one map uses the latter).
+
+Plain damage, such as `trigger_hurt`'s, is not soaked at all.
+
+## Dice damage
+
+Weapons and falls make a `CVDmg_t`: a kind (0 bashing, 1 lethal, 2 aggravated), a number of dice, and Source damage bits. Its callback (`0x1022f640`) works out the points:
+
+1. **The attack:** the dice are rolled at difficulty 6 (melee adds `Automatic_Str_Successes`, Potence). If that gives no success and is not a botch, it counts as 1.
+2. **The soak:** the target's `Automatic_Soak_Successes` (Fortitude: +1 a level, `traiteffects000.txt`'s "Discipline (Fortitude)"). Unless the bits are aggravated, a roll of the target's soak feat is added, at `Damage_Info`'s `Soak_Difficulty_PC` (3) for the player or `_NPC` (7) for others. The soak is capped at the hits.
+3. **The damage:** hits less soak, never below 0, goes on as above with the same bits.
+
+**The soak feat** is chosen by number: from `Soak_vs_Bashing_Kindred` for vampires (or `Soak_vs_Bashing` for mortals), +1 for lethal, +3 for aggravated, and +1 more with `DMG_FALL`. That gives Bashing (Armor_Rating + Stamina + Soak_Pool), Lethal (Armor_Rating + Soak_Pool), Lethal Falling (Armor_Rating / 2 + Soak_Pool + Stamina) and Aggravated (Soak_Pool). A feat's value is the sum of its bases' current values, a base like `Armor_Rating / 2` divided.
+
+**The dice** are d10s. Each die is a number 0–99 mapped to a face through `dicerolls.txt`'s weighting tables; "Normal", which the feats name, is uniform. A face of 9 (a 10) succeeds and rolls another die; a face at or above difficulty − 1 succeeds; a face of 0 (a 1) counts against. At most 250 dice are rolled. A roll's successes are successes less ones, not below 0, and a botch is no success with a 1.
+
+## Falls
+
+`CheckFalling` passes the speed at landing to the game rules' `FlPlayerFallDamage`. That is `(v² / (2 · sv_gravity) − SafeFallDist) / FallDistPerDmg`: the fall's height past 240 units, a die per 20 (`rules.txt` `Jumping`). The whole number of dice becomes a `CVDmg_t`: bashing under 10 dice, lethal with `DMG_FALL` from 10, applied as above. So a fall of 500 units is 13 dice, about 4 damage to a new Brujah; 790 units, about 15. Landing in water hurts nothing (not yet: no water). `SupernaturalFallDist` (500) marks surviving a fall as a supernatural act; not yet.
+
+## trigger_hurt
+
+`damage` is per second. Entering hurts at once by half of it, and every half second after while inside (`HurtAllTouchers(dt)` with dt 0.5), as plain damage of `damagetype`'s bits. Each hit is truncated: the tutorial's fire (5, a burn) takes 2 aggravated a half second. Each hurt fires `OnHurtPlayer` (`OnHurt` for others), and negative damage heals. Of the 153 shipped volumes, 96 burn (`damagetype` 8). `damagevelocitymag`, `damagevelocitydir` and `damagevelocitypos` push the player away; not yet.
+
+## Healing
+
+**The slow healing** (`UpdateVampHeal_HOT`, players only) runs on `VampHeal_Info`:
+
+- **Amount:** `Percent` of `Max_Health` heals (1% of 100, at least 1). `VampHeal_Type` 1 and 2 take the percentage of the damage or of what is left instead.
+- **Delay:** each heal comes `Rate` seconds after the last (2). With aggravated damage left, it is `Aggravated_Heal_Delay_Percent` of that (220%: 4.4 s). Unhurt, the next look is 15 s later.
+- **Order:** a heal takes the plain damage first; the aggravated count goes down with it once Health is no more than it, so aggravated damage heals last.
+- **Restart:** damage restarts the clock, so healing begins 2 s (or 4.4 s) after the last hit.
+
+**Blood** heals 10 health a point (`BloodToHealthRatio`, with `UsesRatio`). Feeding and Blood Healing's `BloodHealFunc` both heal through `HealthHeal`.
+
+## Death
+
+Dead, the player stops moving. The client shows `vdata/signs/death.txt`: "You've suffered a Final Death." on `interface/Pop_Ups/death`. A left click closes it once it has shown for `MinShowTime` (3 s), and it runs `ClientCommand` `disconnect`. The main menu then offers Reload, Load Game and Main Menu ([UI.md](../UI.md#main-menu)).
+
+## Not yet
+
+Knockbacks, frenzy checks on big hits (`VampFrenzy_Info`'s `Dmg_Amount` 26, `AggrDmg_Amount` 22), Blood Shield's `HealthBuffer`, burning (a burn sets NPCs alight), the defence roll and melee's bonus soak rolls, damage to NPCs, and the weighting tables Heavy and Light. These belong with combat.

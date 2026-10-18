@@ -55,6 +55,7 @@ void Player::save_state(formats::KvNode& out) const {
     formats::add_value(out, "velocity", vec_text(velocity_));
     formats::add_value(out, "on_ground", on_ground_ ? "1" : "0");
     formats::add_value(out, "crouched", crouched_ ? "1" : "0");
+    formats::add_value(out, "unkillable", unkillable ? "1" : "0");
     if (character_) {
         character_->save_state(formats::add_block(out, "character"));
     }
@@ -66,6 +67,7 @@ void Player::load_state(World& world, const formats::KvNode& in) {
     velocity_ = vec_of(formats::value_of(in, "velocity"));
     on_ground_ = formats::value_of(in, "on_ground") == "1";
     crouched_ = formats::value_of(in, "crouched") == "1";
+    unkillable = formats::value_of(in, "unkillable") == "1";
     if (const formats::KvNode* c = formats::block_of(in, "character"); c && character_) {
         character_->load_state(*c);
     }
@@ -92,7 +94,7 @@ void Player::categorize(World& world) {
 }
 
 void Player::move(World& world, const UserCommand& cmd, float dt) {
-    if (dt <= 0) {
+    if (dt <= 0 || dead()) {
         return;
     }
     dt = std::min(dt, 0.1f);
@@ -152,19 +154,94 @@ void Player::move(World& world, const UserCommand& cmd, float dt) {
         velocity_[1] += gain * wish[1];
     }
 
+    const bool airborne = !on_ground_;
+    float falling = 0; // Downward speed as it may land.
     if (on_ground_) {
         velocity_[2] = 0;
         walk(world, dt);
         stay_on_ground(world);
     } else {
         velocity_[2] -= s.gravity * dt;
+        falling = -velocity_[2];
         slide(world, dt);
     }
     categorize(world);
     if (on_ground_) {
         velocity_[2] = 0;
+        if (airborne) {
+            land(world, falling);
+        }
     }
     world.update_touches();
+}
+
+void Player::land(World& world, float speed) {
+    // CheckFalling, then the game rules' FlPlayerFallDamage: past the safe
+    // distance the fall is dice of damage.
+    const Character* c = character();
+    if (!c) {
+        return;
+    }
+    const int dice = fall_dice(c->rules().health, speed, settings.gravity);
+    if (dice > 0) {
+        hurt(world, fall_damage(dice));
+    }
+}
+
+bool Player::dead() const {
+    const Character* c = character();
+    return c && sim::dead(*c);
+}
+
+int Player::hurt(World& world, float amount, int bits) {
+    Character* c = character();
+    if (!c || dead()) {
+        return 0;
+    }
+    const int taken = take_damage(*c, amount, bits, unkillable);
+    hurt_events(world, taken);
+    return taken;
+}
+
+int Player::hurt(World& world, const DiceDamage& damage) {
+    Character* c = character();
+    if (!c || dead()) {
+        return 0;
+    }
+    // The dice's points go on as plain damage (OnTakeDamage_Alive), with the
+    // damage's bits.
+    const int points = roll_damage(*c, damage, rng_);
+    const int taken = points > 0 ? take_damage(*c, static_cast<float>(points), damage.bits, unkillable) : 0;
+    hurt_events(world, taken);
+    return taken;
+}
+
+void Player::hurt_events(World& world, int taken) {
+    // OnTakeDamage: the healing starts over (BeginVampHeal_HOT) even when
+    // nothing went through; dying is Event_Killed.
+    set_next_think(world.time() + heal_delay(*character()));
+    if (taken <= 0) {
+        return;
+    }
+    for (const EntityId e : world.find_by_class("events_player")) {
+        world.entity(e)->fire_output(world, "OnPlayerTookDamage", id());
+        if (dead()) {
+            world.entity(e)->fire_output(world, "OnPlayerKilled", id());
+        }
+    }
+}
+
+void Player::think(World& world) {
+    Character* c = character();
+    if (!c || dead()) {
+        return;
+    }
+    // The next point's delay is the damage's before this one heals.
+    const double delay = heal_delay(*c);
+    if (c->current("Health") > 0) {
+        heal(*c, heal_amount(*c));
+    }
+    set_next_think(world.time() + delay);
 }
 
 void Player::slide(World& world, float dt) {

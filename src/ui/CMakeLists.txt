@@ -7,7 +7,8 @@ add_library(openbl_ui
     options_dialog.cpp
     inventory.cpp
     dialogue_box.cpp
-    hud.cpp)
+    hud.cpp
+    sign.cpp)
 add_library(openbl::ui ALIAS openbl_ui)
 
 target_include_directories(openbl_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
