@@ -36,6 +36,7 @@
 #include "openbl/render/ui_renderer.hpp"
 #include "openbl/rhi/vulkan.hpp"
 #include "openbl/ui/character_sheet.hpp"
+#include "openbl/ui/confirm_dialog.hpp"
 #include "openbl/ui/inventory.hpp"
 #include "openbl/ui/dialogue_box.hpp"
 #include "openbl/ui/hud.hpp"
@@ -70,6 +71,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <span>
 #include <iostream>
 #include <memory>
@@ -108,6 +110,12 @@ struct Options {
     // --save PATH: write an OpenBL save of the game once a screenshot run ends.
     std::optional<std::filesystem::path> save_to;
     bool load_menu = false; // --load-menu: open the load menu.
+    bool save_menu = false; // --save-menu: open the save menu over the game.
+    std::optional<std::string> confirm; // --confirm TOKEN: ask a question over the menu (screenshots).
+    // --menu-clicks X,Y;X,Y: clicks on the menus at 1280x720 points, one a
+    // frame (as the menu block sees the mouse), and --menu-text TEXT typed first.
+    std::vector<glm::vec2> menu_clicks;
+    std::string menu_text;
     bool create = false;    // --create: start with character creation (New Game).
     std::vector<int> wizard_picks; // --wizard-picks N[,N...]: then answer its pop-ups so (1-based).
     std::optional<std::string> accept; // --accept NAME: then name the character and accept it.
@@ -211,6 +219,18 @@ Options parse_args(int argc, char** argv) {
             o.save_to = std::filesystem::path(next());
         } else if (a == "--load-menu") {
             o.load_menu = true;
+        } else if (a == "--save-menu") {
+            o.save_menu = true;
+        } else if (a == "--confirm") {
+            o.confirm = next();
+        } else if (a == "--menu-clicks") {
+            std::istringstream list(next());
+            for (std::string p; std::getline(list, p, ';');) {
+                const auto comma = p.find(',');
+                o.menu_clicks.emplace_back(std::stof(p.substr(0, comma)), std::stof(p.substr(comma + 1)));
+            }
+        } else if (a == "--menu-text") {
+            o.menu_text = next();
         } else if (a == "--create") {
             o.create = true;
         } else if (a == "--accept") {
@@ -1386,6 +1406,11 @@ int run(const Options& options) {
         // The load menu over the main menu, and where the saves are.
         formats::Localization ui_strings; // resource/gameui_english.txt.
         std::unique_ptr<ui::LoadDialog> load_dialog;
+        // A question over the menus, and what OK then does.
+        std::unique_ptr<ui::ConfirmDialog> confirm_dialog;
+        std::function<void()> on_confirm;
+        bool quit_requested = false;
+        std::size_t menu_click = 0, menu_frames = 0; // --menu-clicks.
         bool load_open = false;
         // Character creation (New Game): the wizard's pop-ups, then the sheet
         // editing the new character; its session gets a map on Accept.
@@ -1417,6 +1442,9 @@ int run(const Options& options) {
             }
         };
         std::map<std::string, std::string> map_titles;
+        // OpenBL's own saves: the user folder's save/ (never the game's).
+        const std::filesystem::path user_saves =
+            (options.user_dir ? *options.user_dir : platform::user_data_dir()) / "save";
         auto last_click = std::chrono::steady_clock::now() - std::chrono::seconds(10);
         std::filesystem::path save_dir;
         if (options.save_dir) {
@@ -1485,10 +1513,10 @@ int run(const Options& options) {
             std::cout << "loaded " << path.filename().string() << ": " << session->map() << "\n";
         };
         // OpenBL's own save of the game being played.
-        auto write_save = [&](const std::filesystem::path& path) {
+        auto write_save = [&](const std::filesystem::path& path, const std::string& title) {
             std::error_code ec;
             std::filesystem::create_directories(path.parent_path(), ec);
-            const std::string text = session->save_game({camera.pitch, camera.yaw}, session->map());
+            const std::string text = session->save_game({camera.pitch, camera.yaw}, title);
             std::ofstream out(path, std::ios::binary);
             out << text;
             std::cout << (out ? "saved " : "could not save ") << path.string() << '\n';
@@ -1590,6 +1618,7 @@ int run(const Options& options) {
             }
             main_menu = std::make_unique<ui::MainMenu>(*ui_renderer, ui_strings);
             load_dialog = std::make_unique<ui::LoadDialog>(*ui_renderer, ui_strings);
+            confirm_dialog = std::make_unique<ui::ConfirmDialog>(*ui_renderer, ui_strings);
             std::vector<std::string> resolutions;
             for (const auto& [w, h] : sizes) {
                 resolutions.push_back(std::to_string(w) + " x " + std::to_string(h));
@@ -1667,7 +1696,16 @@ int run(const Options& options) {
         if (gfs && options.load_menu) {
             menu_open = true;
             load_open = true;
-            load_dialog->open(game::list_saves(save_dir, map_titles));
+            load_dialog->open(game::list_saves(std::vector<std::filesystem::path>{save_dir, user_saves}, map_titles));
+        }
+        if (gfs && options.save_menu && session) {
+            menu_open = true;
+            load_open = true;
+            load_dialog->open(game::list_saves(user_saves, map_titles), ui::LoadDialog::Mode::Save);
+        }
+        if (gfs && options.confirm) {
+            menu_open = true;
+            confirm_dialog->open(*options.confirm, *options.confirm);
         }
         if (options.position) {
             camera.position = *options.position;
@@ -1746,7 +1784,10 @@ int run(const Options& options) {
                 if (!main_menu) {
                     break;
                 }
-                if (load_open || options_open) {
+                if (confirm_dialog && confirm_dialog->is_open()) {
+                    confirm_dialog->close();
+                    on_confirm = {};
+                } else if (load_open || options_open) {
                     load_open = options_open = false;
                 } else if (sheet_open || inventory_open) {
                     sheet_open = false;
@@ -1763,8 +1804,21 @@ int run(const Options& options) {
                     menu_scene = std::make_unique<MenuScene>(*device, *gfs);
                 }
                 const auto [ww, wh] = window.size();
-                const float mx = input.mouse_x() * static_cast<float>(device->frame_width()) / static_cast<float>(std::max(ww, 1));
-                const float my = input.mouse_y() * static_cast<float>(device->frame_height()) / static_cast<float>(std::max(wh, 1));
+                float mx = input.mouse_x() * static_cast<float>(device->frame_width()) / static_cast<float>(std::max(ww, 1));
+                float my = input.mouse_y() * static_cast<float>(device->frame_height()) / static_cast<float>(std::max(wh, 1));
+                // A click: the mouse's, or the next of --menu-clicks (after a
+                // few frames, with --menu-text typed on the first).
+                bool clicked = input.pressed(platform::MouseButton::Left);
+                std::string typed(input.text());
+                if (++menu_frames == 3) {
+                    typed += options.menu_text;
+                }
+                if (!clicked && menu_frames > 3 && menu_click < options.menu_clicks.size()) {
+                    mx = options.menu_clicks[menu_click].x * static_cast<float>(device->frame_width()) / 1280.0f;
+                    my = options.menu_clicks[menu_click].y * static_cast<float>(device->frame_height()) / 720.0f;
+                    clicked = true;
+                    ++menu_click;
+                }
                 main_menu->set_mode(session ? ui::MainMenu::Mode::InGame : ui::MainMenu::Mode::Start);
                 auto play_ui = [&](const std::string& path) {
                     if (const auto data = gfs->read("sound/" + path)) {
@@ -1775,14 +1829,32 @@ int run(const Options& options) {
                         }
                     }
                 };
+                // A question over it all: OK does what it asked about.
+                const bool asking = confirm_dialog && confirm_dialog->is_open();
+                if (asking && clicked) {
+                    const auto answer = confirm_dialog->click(mx, my);
+                    if (answer != ui::ConfirmDialog::Action::None) {
+                        confirm_dialog->close();
+                        auto then = std::move(on_confirm);
+                        on_confirm = {};
+                        if (answer == ui::ConfirmDialog::Action::Ok && then) {
+                            then();
+                        }
+                    }
+                }
+                // Asks first, then does `then` on OK.
+                auto ask = [&](const char* token, const char* fallback, std::function<void()> then) {
+                    on_confirm = std::move(then);
+                    confirm_dialog->open(token, fallback);
+                };
                 // The options over it: OK keeps what they edited.
-                if (options_open) {
+                if (options_open && !asking) {
                     main_menu->point(-1, -1);
                     options_dialog->point(mx, my, input.down(platform::MouseButton::Left));
                     if (input.wheel() != 0) {
                         options_dialog->scroll(input.wheel() > 0 ? -1 : 1);
                     }
-                    if (input.pressed(platform::MouseButton::Left)) {
+                    if (clicked) {
                         switch (options_dialog->click(mx, my)) {
                         case ui::OptionsDialog::Action::Ok:
                             settings = options_dialog->settings();
@@ -1797,27 +1869,76 @@ int run(const Options& options) {
                         }
                     }
                 }
-                // The load menu over it: its list and buttons take the mouse.
-                if (load_open) {
+                // The load (or save) menu over it: its list and buttons take
+                // the mouse; a new save's name takes the keyboard.
+                window.set_text_input(load_open && load_dialog->new_save_selected());
+                if (load_open && !asking) {
                     main_menu->point(-1, -1);
+                    load_dialog->type(typed, input.pressed(platform::Key::Backspace));
                     if (input.wheel() != 0) {
                         load_dialog->scroll(input.wheel() > 0 ? -1 : 1);
                     }
-                    if (input.pressed(platform::MouseButton::Left)) {
+                    if (clicked) {
                         const auto now_click = std::chrono::steady_clock::now();
                         const bool double_click = now_click - last_click < std::chrono::milliseconds(400);
                         last_click = now_click;
                         switch (load_dialog->click(mx, my, double_click)) {
                         case ui::LoadDialog::Action::Load: {
                             const std::filesystem::path path = load_dialog->selected()->path;
-                            load_open = false;
-                            menu_open = false;
-                            try {
-                                load_game(path);
-                            } catch (const std::exception& e) {
-                                std::cout << "cannot load " << path.filename().string() << ": " << e.what() << "\n";
-                                menu_open = true;
+                            auto load_it = [&, path]() {
+                                load_open = false;
+                                menu_open = false;
+                                try {
+                                    load_game(path);
+                                } catch (const std::exception& e) {
+                                    std::cout << "cannot load " << path.filename().string() << ": " << e.what() << "\n";
+                                    menu_open = true;
+                                }
+                            };
+                            if (session) {
+                                ask("GameUI_ConfirmProgress", "Are you sure?\nAll progress since last save will be lost!", load_it);
+                            } else {
+                                load_it();
                             }
+                            break;
+                        }
+                        case ui::LoadDialog::Action::Save: {
+                            if (!session) {
+                                break;
+                            }
+                            // A new save named as typed (else after the map),
+                            // or one overwritten under its own name.
+                            auto save_it = [&](std::filesystem::path path, std::string title) {
+                                write_save(path, title);
+                                load_open = false;
+                                menu_open = false;
+                            };
+                            if (load_dialog->new_save_selected()) {
+                                std::string name = load_dialog->new_name();
+                                if (name.empty()) {
+                                    const auto it = map_titles.find(session->map());
+                                    name = it != map_titles.end() ? it->second : session->map();
+                                }
+                                save_it(game::new_save_path(user_saves), name);
+                            } else if (const game::SaveSummary* s = load_dialog->selected()) {
+                                ask("GameUI_ConfirmOverwrite", "Are you sure you want to overwrite?",
+                                    [save_it, path = s->path, name = s->name]() { save_it(path, name); });
+                            }
+                            break;
+                        }
+                        case ui::LoadDialog::Action::Delete: {
+                            const game::SaveSummary* s = load_dialog->selected();
+                            if (!s || !s->openbl) {
+                                break;
+                            }
+                            ask("GameUI_ConfirmDelete", "Are you sure you want to delete?", [&, path = s->path]() {
+                                std::error_code ec;
+                                std::filesystem::remove(path, ec);
+                                const bool saving = load_dialog->mode() == ui::LoadDialog::Mode::Save;
+                                load_dialog->open(saving ? game::list_saves(user_saves, map_titles)
+                                                         : game::list_saves(std::vector<std::filesystem::path>{save_dir, user_saves}, map_titles),
+                                                  load_dialog->mode());
+                            });
                             break;
                         }
                         case ui::LoadDialog::Action::Cancel:
@@ -1829,13 +1950,13 @@ int run(const Options& options) {
                     }
                 }
                 const auto before = main_menu->hovered();
-                const auto over = load_open || options_open ? std::nullopt
+                const auto over = load_open || options_open || asking ? std::nullopt
                                   : options.point ? main_menu->point(options.point->x, options.point->y)
                                                   : main_menu->point(mx, my);
                 if (over && over != before) {
                     play_ui("interface/mm_cursor_over.wav");
                 }
-                if (input.pressed(platform::MouseButton::Left) && over) {
+                if (clicked && over) {
                     play_ui("interface/mm_click_on.wav");
                     using B = ui::MainMenu::Button;
                     switch (*over) {
@@ -1843,32 +1964,45 @@ int run(const Options& options) {
                         menu_open = false;
                         break;
                     case B::NewGame:
-                        start_creation();
+                        if (session) {
+                            ask("GameUI_ConfirmProgress", "Are you sure?\nAll progress since last save will be lost!",
+                                [&]() { start_creation(); });
+                        } else {
+                            start_creation();
+                        }
                         break;
                     case B::Reload:
-                        if (last_save) {
-                            load_game(*last_save);
-                        } else if (session) {
-                            start_map(std::string(session->map()));
-                        }
-                        menu_open = false;
+                        ask("GameUI_ConfirmReload", "Are you sure?", [&]() {
+                            if (last_save) {
+                                load_game(*last_save);
+                            } else if (session) {
+                                start_map(std::string(session->map()));
+                            }
+                            menu_open = false;
+                        });
                         break;
                     case B::MainMenu:
                         // The game ends; the menu stays, as before one.
-                        end_game();
-                        scene = std::make_unique<EmptyScene>();
-                        last_save.reset();
-                        window.set_title("OpenBL Viewer - " + info.adapter);
+                        ask("GameUI_ConfirmProgress", "Are you sure?\nAll progress since last save will be lost!", [&]() {
+                            end_game();
+                            scene = std::make_unique<EmptyScene>();
+                            last_save.reset();
+                            window.set_title("OpenBL Viewer - " + info.adapter);
+                        });
                         break;
                     case B::Quit:
-                        quit = true;
+                        ask("GameUI_ConfirmQuit", "Are you sure you want to quit?", [&]() { quit_requested = true; });
+                        break;
+                    case B::SaveGame:
+                        load_dialog->open(game::list_saves(user_saves, map_titles), ui::LoadDialog::Mode::Save);
+                        load_open = true;
                         break;
                     case B::Options:
                         options_dialog->open(settings);
                         options_open = true;
                         break;
                     case B::LoadGame:
-                        load_dialog->open(game::list_saves(save_dir, map_titles));
+                        load_dialog->open(game::list_saves(std::vector<std::filesystem::path>{save_dir, user_saves}, map_titles));
                         load_open = true;
                         std::cout << "load menu: " << load_dialog->saves().size() << " saves in " << save_dir.string() << "\n";
                         break;
@@ -1878,8 +2012,11 @@ int run(const Options& options) {
                     }
                 }
             }
-            if (quit) {
+            if (quit || quit_requested) {
                 break;
+            }
+            if (!menu_open && !creating) {
+                window.set_text_input(false); // A save's name is typed only in the save menu.
             }
             // Character creation: the wizard's pop-ups take the mouse and the
             // number keys; then the sheet, its name typed in.
@@ -2233,10 +2370,10 @@ int run(const Options& options) {
             // quick"), as OpenBL's own saves in the user folder.
             if (session && !creating && !menu_open && !session->dialogue() &&
                 (input.pressed(platform::Key::F9) || input.pressed(platform::Key::F12))) {
-                const std::filesystem::path dir = (options.user_dir ? *options.user_dir : platform::user_data_dir()) / "save";
-                const std::filesystem::path quick = dir / "quick.oblsave";
+                const std::filesystem::path quick = user_saves / "quick.oblsave";
                 if (input.pressed(platform::Key::F9)) {
-                    write_save(quick);
+                    const auto it = ui_strings.tokens.find("GameUI_QuickSave");
+                    write_save(quick, it != ui_strings.tokens.end() ? it->second : "Quick Save");
                 } else if (std::filesystem::exists(quick)) {
                     load_game(quick);
                 }
@@ -2296,12 +2433,15 @@ int run(const Options& options) {
                                                     : options.time.value_or(menu_clock);
                 menu_scene->draw(*cmd, aspect, menu_time);
                 ui_renderer->begin(device->frame_width(), device->frame_height(), menu_time);
-                main_menu->draw(!load_open && !options_open);
+                main_menu->draw(!load_open && !options_open && !(confirm_dialog && confirm_dialog->is_open()));
                 if (options_open) {
                     options_dialog->draw();
                 }
                 if (load_open) {
                     load_dialog->draw();
+                }
+                if (confirm_dialog) {
+                    confirm_dialog->draw();
                 }
                 ui_renderer->draw(*cmd);
             } else if (creating && sheet) {
@@ -2384,7 +2524,7 @@ int run(const Options& options) {
                           << camera.pitch << " " << camera.yaw << "\n";
                 if (!shot_capture && (!in_sequence || frame + 1 >= options.frames + options.sequence)) {
                     if (options.save_to && session) {
-                        write_save(*options.save_to);
+                        write_save(*options.save_to, session->map());
                     }
                     break;
                 }

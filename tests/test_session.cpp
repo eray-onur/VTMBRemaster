@@ -379,6 +379,28 @@ TEST_CASE("Saves as the load menu lists them") {
     }
 }
 
+TEST_CASE("Saves: OpenBL's own in the lists, their play time and file names") {
+    CHECK(game::elapsed_text(0) == "00:00");
+    CHECK(game::elapsed_text(425.9) == "07:05");
+    CHECK(game::elapsed_text(7500) == "125:00");
+    const auto dir = std::filesystem::temp_directory_path() / "openbl_test_saves";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    CHECK(game::new_save_path(dir).filename() == "Vampire-000.oblsave");
+    std::ofstream(dir / "Vampire-000.oblsave")
+        << "\"OpenBLSave\"\n{\n\t\"version\" \"1\"\n\t\"title\" \"Haven %22test%22\"\n\t\"map\" \"sm_apartment_1\"\n"
+           "\t\"play_time\" \"3725\"\n}\n";
+    std::ofstream(dir / "broken.oblsave") << "not a save";
+    CHECK(game::new_save_path(dir).filename() == "Vampire-001.oblsave");
+    const auto list = game::list_saves(dir, {{"sm_apartment_1", "Santa Monica (Haven)"}});
+    REQUIRE(list.size() == 1); // The broken one is left out.
+    CHECK(list[0].openbl);
+    CHECK(list[0].name == "Haven \"test\"");
+    CHECK(list[0].map == "Santa Monica (Haven)");
+    CHECK(list[0].elapsed == "62:05");
+    std::filesystem::remove_all(dir);
+}
+
 TEST_CASE("Session: loading the original's saves") {
     const char* saves = std::getenv("OPENBL_SAVE_DIR");
     if (!saves) {

@@ -14,6 +14,7 @@ A tree of KeyValues text, `.oblsave`. Keys and values are always quoted, and `%`
 	"map" "ch_hub_1"        // The map the player is in.
 	"pitch" "-10"           // The player's view.
 	"yaw" "33"
+	"play_time" "754.2"     // Seconds played, for the lists.
 	"G" { "Story_State" "7" ... "morgue" "{}" }
 	"maps" { "<map>" { <world> } ... }   // Every map visited, in the order first visited.
 }
@@ -43,4 +44,4 @@ and classes add theirs: `logic_relay` enabled; `logic_timer` enabled, refire tim
 
 Not saved yet: the level scripts' own module variables (the shipped scripts keep their state in `G`), the random numbers' state (a random `logic_timer` draws new waits after loading), anything that only exists while a conversation, barter or menu is open.
 
-The viewer writes `save/quick.oblsave` in OpenBL's user folder (`%APPDATA%/OpenBL/OpenBL` on Windows; `--user-dir` changes it) on **F9** and loads it on **F12**, the original's quick save and quick load keys (`cfg/default.cfg`); `--load` takes either kind of save, and `--save PATH` writes one when a `--screenshot` run ends.
+The save menu ([UI.md](../UI.md#save-game)) writes `Vampire-NNN.oblsave` files, and the load menu lists them with the original's saves. A save also keeps the game's play time (`play_time`, seconds), which the lists show. The viewer writes `save/quick.oblsave` in OpenBL's user folder (`%APPDATA%/OpenBL/OpenBL` on Windows; `--user-dir` changes it) on **F9** and loads it on **F12**, the original's quick save and quick load keys (`cfg/default.cfg`); `--load` takes either kind of save, and `--save PATH` writes one when a `--screenshot` run ends.

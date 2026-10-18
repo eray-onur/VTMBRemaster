@@ -1,15 +1,19 @@
 #pragma once
 
-// The load menu (docs/UI.md#load-game): gameui.dll's CLoadGameDialog, laid
-// out by resource/LoadGameDialog.res over the main menu. The saves, the
-// newest first, in a list with their name, map, play time and date; one
-// selected (a click), loaded with Load game or a double click.
+// The load and save menus (docs/UI.md#load-game, #save-game): gameui.dll's
+// CLoadGameDialog and CSaveGameDialog, laid out by resource/LoadGameDialog.res
+// and SaveGameDialog.res over the main menu. The saves, the newest first, in
+// a list with their name, map, play time and date; one selected (a click),
+// loaded with Load game or a double click. Saving lists "New saved game"
+// first, its name typed in place, then the saves it can overwrite.
 
 #include "openbl/formats/localization.hpp"
 #include "openbl/game/saves.hpp"
 #include "openbl/render/ui_renderer.hpp"
 
 #include <optional>
+#include <string>
+#include <string_view>
 #include <vector>
 
 namespace openbl::ui {
@@ -18,12 +22,22 @@ class LoadDialog {
 public:
     LoadDialog(render::UiRenderer& ui, const formats::Localization& strings);
 
-    // Shows these saves, the first selected.
-    void open(std::vector<game::SaveSummary> saves);
+    enum class Mode { Load, Save };
+    // Shows these saves, the first row selected. Saving: "New saved game"
+    // is the first row, its name empty.
+    void open(std::vector<game::SaveSummary> saves, Mode mode = Mode::Load);
+    Mode mode() const { return mode_; }
     const std::vector<game::SaveSummary>& saves() const { return saves_; }
+    // The save selected; null for none, or for "New saved game".
     const game::SaveSummary* selected() const;
+    // Saving with "New saved game" selected.
+    bool new_save_selected() const { return mode_ == Mode::Save && selected_ == 0; }
+    // The name typed for a new save.
+    const std::string& new_name() const { return new_name_; }
+    // Typing goes to the new save's name while it is selected.
+    void type(std::string_view text, bool backspace);
 
-    enum class Action { None, Load, Cancel };
+    enum class Action { None, Load, Save, Delete, Cancel };
     // A click at (x, y); `double_click`: the second of two quick ones.
     Action click(float x, float y, bool double_click = false);
     // The mouse wheel over the list: rows to scroll (down positive).
@@ -34,13 +48,18 @@ public:
 private:
     // 1024x768 units of the dialog (its .res) to screen pixels.
     render::UiRect rect(float x, float y, float w, float h) const;
+    std::size_t rows() const; // Saves, and "New saved game" when saving.
     std::size_t visible_rows() const;
     std::string text(const char* token, const char* fallback) const;
+    // Only OpenBL's saves can be deleted (the original's are in the game's folder).
+    bool can_delete() const;
 
     render::UiRenderer& ui_;
     const formats::Localization& strings_;
+    Mode mode_ = Mode::Load;
     std::vector<game::SaveSummary> saves_;
     std::size_t selected_ = 0, first_ = 0;
+    std::string new_name_;
 };
 
 } // namespace openbl::ui

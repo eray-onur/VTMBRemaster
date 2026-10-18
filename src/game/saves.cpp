@@ -2,10 +2,12 @@
 
 #include "openbl/formats/keyvalues.hpp"
 #include "openbl/formats/sav.hpp"
+#include "openbl/formats/state_tree.hpp"
 
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <cstdio>
 #include <ctime>
 #include <fstream>
 #include <iterator>
@@ -66,12 +68,31 @@ std::vector<SaveSummary> list_saves(const std::filesystem::path& dir,
     std::vector<SaveSummary> out;
     std::error_code ec;
     for (const auto& file : std::filesystem::directory_iterator(dir, ec)) {
-        if (!file.is_regular_file() || lower(file.path().extension().string()) != ".sav") {
+        const std::string ext = lower(file.path().extension().string());
+        if (!file.is_regular_file() || (ext != ".sav" && ext != ".oblsave")) {
             continue;
         }
         std::ifstream in(file.path(), std::ios::binary);
         const std::vector<char> raw{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
         SaveSummary s;
+        if (ext == ".oblsave") {
+            // OpenBL's: the header's title, map and play time.
+            const auto root = formats::read_state_tree(std::string_view(raw.data(), raw.size()));
+            if (!root || root->key != "OpenBLSave") {
+                continue;
+            }
+            s.openbl = true;
+            s.name = std::string(formats::value_of(*root, "title"));
+            const std::string map(formats::value_of(*root, "map"));
+            const auto title = titles.find(lower(map));
+            s.map = title != titles.end() ? title->second : map;
+            s.elapsed = elapsed_text(formats::number_of(*root, "play_time"));
+            s.path = file.path();
+            s.written = file.last_write_time();
+            s.stamp = stamp_of(s.written);
+            out.push_back(std::move(s));
+            continue;
+        }
         try {
             const auto save = formats::parse_sav(std::as_bytes(std::span(raw.data(), raw.size())));
             if (const auto* f = save.field("userName")) {
@@ -99,6 +120,34 @@ std::vector<SaveSummary> list_saves(const std::filesystem::path& dir,
     }
     std::sort(out.begin(), out.end(), [](const SaveSummary& a, const SaveSummary& b) { return a.written > b.written; });
     return out;
+}
+
+std::vector<SaveSummary> list_saves(const std::vector<std::filesystem::path>& dirs,
+                                    const std::map<std::string, std::string>& titles) {
+    std::vector<SaveSummary> out;
+    for (const auto& dir : dirs) {
+        auto some = list_saves(dir, titles);
+        out.insert(out.end(), std::make_move_iterator(some.begin()), std::make_move_iterator(some.end()));
+    }
+    std::stable_sort(out.begin(), out.end(), [](const SaveSummary& a, const SaveSummary& b) { return a.written > b.written; });
+    return out;
+}
+
+std::string elapsed_text(double seconds) {
+    const long total = static_cast<long>(std::max(seconds, 0.0));
+    char text[32];
+    std::snprintf(text, sizeof(text), "%02ld:%02ld", total / 60, total % 60);
+    return text;
+}
+
+std::filesystem::path new_save_path(const std::filesystem::path& dir) {
+    for (int n = 0;; ++n) {
+        char name[32];
+        std::snprintf(name, sizeof(name), "Vampire-%03d.oblsave", n);
+        if (std::error_code ec; !std::filesystem::exists(dir / name, ec)) {
+            return dir / name;
+        }
+    }
 }
 
 } // namespace openbl::game

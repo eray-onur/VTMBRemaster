@@ -84,6 +84,7 @@ void Session::start(std::string_view name) {
 }
 
 void Session::start(std::string_view name, sim::Character character) {
+    play_time_ = 0;
     scripts_->bind(nullptr);
     current_ = nullptr;
     maps_.clear();
@@ -342,6 +343,7 @@ std::array<float, 2> Session::load_save(std::span<const std::byte> data) {
         throw std::runtime_error("the save names no map");
     }
     const std::string map = map_name(map_field->as_string());
+    play_time_ = 0; // The original's saves keep only the map's clock.
     const formats::SaveEmbeddedFile* file = nullptr;
     for (const auto& f : sav.files) {
         if (formats::iequals(f.name, map + ".HL1")) {
@@ -471,6 +473,7 @@ std::string Session::save_game(std::array<float, 2> view, std::string_view title
     formats::add_value(root, "map", current_ ? current_->name : std::string());
     formats::add_number(root, "pitch", view[0]);
     formats::add_number(root, "yaw", view[1]);
+    formats::add_number(root, "play_time", play_time_);
     formats::KvNode& g = formats::add_block(root, "G");
     for (auto& [name, literal] : scripts_->saved_globals()) {
         formats::add_value(g, name, literal);
@@ -502,6 +505,7 @@ std::array<float, 2> Session::load_game(std::string_view text) {
     dialogue_.reset();
     maps_.clear();
     loaded_ = {};
+    play_time_ = formats::number_of(*root, "play_time");
     // Each map as it was: built and started as a loaded game (each bound to
     // the scripts while it starts), then given its state.
     Map* now = nullptr;
@@ -640,6 +644,7 @@ Dialogue* Session::dialogue() {
 }
 
 bool Session::advance(double seconds) {
+    play_time_ += std::max(seconds, 0.0);
     current_->world->advance(seconds);
     return change_level();
 }

@@ -124,13 +124,13 @@ The viewer opens on it when given game data but no map or save, and Escape opens
 | In a game that cannot be saved now | Continue, Reload, Load Game, Options, Main Menu |
 | Dead | Reload, Load Game, Main Menu |
 
-New Game starts `sp_tutorial_1` with the `--clan` character until character creation exists; Reload loads the save last loaded, or starts the map again; Main Menu ends the game. Not yet: the save dialog, the confirmations (`#GameUI_ConfirmProgress`), `mm_cursor_loop.wav` and `mm_cursor_left.wav`, which list a game that cannot be saved or a dead player uses.
+New Game starts `sp_tutorial_1` with the `--clan` character until character creation exists; Reload loads the save last loaded, or starts the map again; Main Menu ends the game. Save Game opens the [save menu](#save-game). In a game, New Game, Reload, Main Menu and loading a save ask first, and Quit always does ([confirmations](#confirmations)). Not yet: `mm_cursor_loop.wav` and `mm_cursor_left.wav`, which list a game that cannot be saved or a dead player uses.
 
 ## Load game
 
 The main menu's Load Game opens `gameui.dll`'s `CLoadGameDialog` over it (the title stays, the buttons go); Escape or Cancel closes it. Code: the list in `openbl/game/saves.hpp`, the dialog in `openbl/ui/load_dialog.hpp`. The viewer looks in `--save-dir`, else `OPENBL_SAVE_DIR`, else `<game>/<last --mod, or Vampire>/save`; `--load-menu` opens it at start. Saves made with a mod load over that mod (`--mod Unofficial_Patch` for the Unofficial Patch's).
 
-**The list.** Every readable `*.sav` in the folder, the newest file first (empty or damaged ones are left out), in four columns from the save's header ([formats/saves.md](formats/saves.md)):
+**The list.** Every readable `*.sav` in the folder, and OpenBL's own saves (`*.oblsave`, [formats/openbl_saves.md](formats/openbl_saves.md)) from its user folder, the newest file first (empty or damaged ones are left out), in four columns from the save's header ([formats/saves.md](formats/saves.md)):
 
 | Column | From |
 |---|---|
@@ -139,7 +139,15 @@ The main menu's Load Game opens `gameui.dll`'s `CLoadGameDialog` over it (the ti
 | Elapsed Time | the play time at the end of `comment` ("maps/hw_hub_1.bsp … 00:57") |
 | Time Stamp | when the file was written, as `asctime` writes it: "Mon Oct 12 16:06:19 2026" |
 
-A click selects a row; Load game or a second click on the selected row within 0.4 s loads it; the wheel or the arrows scroll.
+A click selects a row; Load game or a second click on the selected row within 0.4 s loads it (in a game, after `GameUI_ConfirmProgress`); the wheel or the arrows scroll. Delete saved game deletes an OpenBL save after `GameUI_ConfirmDelete`; it is dim for the original's, which live in the game's folder. An OpenBL save's Elapsed Time is the whole game's play time; the original's is the map's clock, minutes and seconds, as Source writes its comment.
+
+## Save game
+
+The in-game menu's Save Game opens `gameui.dll`'s `CSaveGameDialog`, laid out by `resource/SaveGameDialog.res` like the load menu (code: `openbl/ui/load_dialog.hpp`, its save mode): the frame 786×414, the help `#GameUI_SaveGameHelp` (four lines, fitted into its 90-unit label, smaller than the load menu's two; the save menu is not measured on footage), the list at (16, 138) 750×230, Delete, Save game and Cancel at y 378. The first row is `#GameUI_NewSavedGame` ("New saved game"): typing while it is selected names the save (a bar after the name); Save game writes a new file, `Vampire-NNN.oblsave` in OpenBL's user folder, named as typed or after the map's title. The other rows are OpenBL's saves; Save game on one overwrites it under its own name after `GameUI_ConfirmOverwrite`. Saving closes the menu. The viewer's `--save-menu` opens it over a game, `--menu-clicks X,Y;...` clicks the menus at 1280×720 points (`--menu-text` types first): a save named "Haven test" written, overwritten after OK, and deleted from the load menu after OK.
+
+## Confirmations
+
+`resource/ConfirmDialog.res` (code: `openbl/ui/confirm_dialog.hpp`): a 536×192 frame centred, `#GameUI_ConfirmTitle` ("Please Confirm") as the load menu's title, the question from (40, 60), OK at (330, 162) and Cancel at (430, 162), 90×24. Escape is Cancel. The questions: `GameUI_ConfirmProgress` (New Game, Main Menu and loading in a game), `GameUI_ConfirmReload`, `GameUI_ConfirmQuit`, `GameUI_ConfirmOverwrite`, `GameUI_ConfirmDelete`. The viewer's `--confirm TOKEN` shows one.
 
 **Layout.** `resource/LoadGameDialog.res` in 1024×768 units stretched to the screen (×1.25 and ×0.9375 at 1280×720), the 786×390 frame centred: the help label at (20, 50), the list at (20, 98) 750×244, Delete (20, 352) 206×24, Load (286, 352) 136×24, Cancel (430, 352) 90×24. From footage: the title `#GameUI_LoadGame` red (163 0 12) centred with its baseline 28 down, `interface/charactermaintenance/cm_divider` under it, the help `#GameUI_LoadGameHelp` in two lines; the list's header 17 high with the columns at 0, 260, 463 and 557, rows 21.3 apart (20 pixels at 720), the selected one dark red (85 16 21); a scroll bar 14.4 wide at the right. Colours are the scheme's: the frame 55 44 37, VGUI's sunken border (`BorderDark` 40 30 21 above and to the left, `BorderBright` 145 128 128 below and to the right), the list 77 63 47, row text 232 221 206, white when selected. Fonts, by text widths on the footage: `Vamp_MainFont` 26 for the title, help and buttons, Tahoma 20 (weight 500) for the rows and Tahoma 16 for the header, about 1.25 times the scheme's sizes for 720.
 

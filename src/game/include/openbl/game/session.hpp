@@ -115,6 +115,8 @@ public:
     std::pair<std::string, int> disposition_of(sim::EntityId npc);
     std::size_t maps_visited() const { return maps_.size(); }
     std::size_t level_changes() const { return level_changes_; }
+    // Seconds played since the game started (advance()'s), kept in OpenBL's saves.
+    double play_time() const { return play_time_; }
 
 private:
     struct Map {
@@ -141,6 +143,7 @@ private:
     bool shots_loaded_ = false;
     std::optional<std::vector<formats::Disposition>> dispositions_;
     std::size_t level_changes_ = 0;
+    double play_time_ = 0;
     LoadedEntities loaded_;
 };
 
