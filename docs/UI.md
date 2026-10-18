@@ -2,6 +2,10 @@
 
 How the original's UI is put together, and how OpenBL draws it (`render::UiRenderer` in `src/render`, the HUD in `src/ui`). Reference footage: frames of the original at 1280×720 (`docs/gameplay_footages`, not in the repository).
 
+## The mouse
+
+As in the original: in the game the pointer is hidden and the mouse turns the view, left and right as well as up and down, with no button held; the wheel selects disciplines, the right button uses the selected one and the left button attacks. The pointer shows while a menu or screen is up (the main menu and its dialogs, character creation, the character sheet, the inventory and barter) and hides again when it closes. In conversations the view stays put and the pointer stays hidden (replies are picked by number). The viewer's free-fly camera (V) keeps its own controls: the right button held turns it, the wheel sets its speed.
+
 ## Drawing
 
 The UI is drawn after the 3D frame, in screen pixels from the top left. Everything is a textured quad: images of the game's UI materials, solid fills, and glyphs from its bitmap fonts. Quads are drawn in the order given, one draw per run with the same texture.

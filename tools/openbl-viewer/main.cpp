@@ -737,26 +737,22 @@ public:
         player.move(*simulation_, cmd, dt);
         const auto eye = player.eye();
         camera.position = {eye[0], eye[1], eye[2]};
-        // Disciplines: F3 selects the next (the original's slot5, until its
-        // selection strip is drawn), a short right click uses the selected
-        // one (MOUSE2, vdiscipline_last; holding the button looks about),
-        // F8 ends them all (vdiscipline_endall).
+        // Disciplines, as the original: the mouse wheel selects the next or
+        // previous one, the right button uses it (MOUSE2, vdiscipline_last),
+        // F8 ends them all (vdiscipline_endall). The left button is for
+        // attacking.
         if (sim::Character* c = player.character()) {
-            if (input.pressed(Key::F3)) {
-                const std::string picked = sim::select_next_discipline(*c);
+            if (input.wheel() != 0) {
+                // Down: the next; up: the previous.
+                const std::string picked = sim::select_next_discipline(*c, input.wheel() > 0);
                 std::cout << "discipline: " << (picked.empty() ? "none" : picked) << "\n";
             }
-            if (input.down(platform::MouseButton::Right)) {
-                right_held_ += dt;
-            } else {
-                if (right_held_ > 0 && right_held_ < 0.25f) {
-                    const auto shown = c->shown_discipline();
-                    const sim::Activation a = sim::activate_selected_discipline(*c);
-                    std::cout << (shown ? shown->discipline : std::string("no discipline")) << ": "
-                              << (sim::activation_message(a).empty() ? std::string_view("on") : sim::activation_message(a))
-                              << "\n";
-                }
-                right_held_ = 0;
+            if (input.pressed(platform::MouseButton::Right)) {
+                const auto shown = c->shown_discipline();
+                const sim::Activation a = sim::activate_selected_discipline(*c);
+                std::cout << (shown ? shown->discipline : std::string("no discipline")) << ": "
+                          << (sim::activation_message(a).empty() ? std::string_view("on") : sim::activation_message(a))
+                          << "\n";
             }
             if (input.pressed(Key::F8)) {
                 sim::end_all_disciplines(*c);
@@ -1200,7 +1196,6 @@ private:
     std::optional<float> simulation_clock_ = 0.0f; // Scene time it has run to (it starts at 0).
     std::uint64_t simulation_revision_ = UINT64_MAX;
     bool walking_ = false;
-    float right_held_ = 0; // How long the right button has been down (a short click uses a discipline).
     std::vector<render::TranslucentItem> translucent_;
 };
 
@@ -2225,9 +2220,15 @@ int run(const Options& options) {
                     sheet->advancement = nullptr;
                 }
             }
-            // Hold the cursor while looking, so turning does not stop at the screen's edge.
-            if (!sheet_open && !inventory_open && input.down(platform::MouseButton::Right) != looking) {
-                looking = !looking;
+            // The pointer: shown while a menu or screen is up (the main menu,
+            // creation, the character sheet, the inventory and barter), as the
+            // original; hidden in the game, where the mouse turns the view (and
+            // held, so turning does not stop at the screen's edge). Flying,
+            // the right button turns it.
+            const bool screen_up = menu_open || creating || sheet_open || inventory_open;
+            const bool hide_pointer = !screen_up && (scene->walking() || input.down(platform::MouseButton::Right));
+            if (hide_pointer != looking) {
+                looking = hide_pointer;
                 window.set_relative_mouse(looking);
             }
             if (input.pressed(platform::Key::P)) {
@@ -2353,7 +2354,7 @@ int run(const Options& options) {
             } else if (shot_camera) {
                 // Flying back to the player's eyes.
             } else if (scene->walking()) {
-                camera.look(input);
+                camera.look(input, true);
                 scene->walk(input, camera, std::min(dt, 0.1f));
             } else {
                 camera.update(input, std::min(dt, 0.1f));

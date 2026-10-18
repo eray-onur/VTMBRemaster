@@ -25,8 +25,8 @@ glm::mat4 Camera::projection(float aspect) const {
     return p;
 }
 
-void Camera::look(const platform::Input& input) {
-    if (input.down(platform::MouseButton::Right)) {
+void Camera::look(const platform::Input& input, bool always) {
+    if (always || input.down(platform::MouseButton::Right)) {
         yaw -= input.mouse_dx() * degrees_per_pixel;
         pitch = std::clamp(pitch - input.mouse_dy() * degrees_per_pixel * (reverse ? -1.0f : 1.0f), -89.0f, 89.0f);
     }

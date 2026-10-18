@@ -25,7 +25,9 @@ struct Camera {
     // Wheel: speed.
     void update(const platform::Input& input, float dt);
     // Only the mouse look (while walking, the player moves the camera).
-    void look(const platform::Input& input);
+    // Mouse movement turns the view: always (walking, as the game does), or
+    // while the right button is held (flying).
+    void look(const platform::Input& input, bool always = false);
 };
 
 } // namespace openbl::viewer
