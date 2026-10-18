@@ -4,8 +4,8 @@
 // such as the death screen (death.txt). A background image, text blocks over
 // it in their fonts and colours, and rules: close on a left click once shown
 // for MinShowTime seconds, then run ClientCommand ("disconnect" on death).
-// Laid out in 640x480 units, as the client's sizes scale, centred on the
-// screen; not yet measured against the original.
+// Laid out in 1024x768 units scaled by the screen's height, centred, as a
+// capture of the original's death sign measures.
 
 #include "openbl/formats/keyvalues.hpp"
 #include "openbl/render/ui_renderer.hpp"

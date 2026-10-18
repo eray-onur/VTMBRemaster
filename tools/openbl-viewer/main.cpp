@@ -1849,13 +1849,16 @@ int run(const Options& options) {
                     sheet_open = false;
                     inventory_open = false;
                 } else if (player_dead()) {
-                    // Dead: the sign stays until clicked, the menu until a choice.
+                    // Dead, before the sign is clicked away: the menu's Dead
+                    // form (Reload, Load Game, Main Menu), which stays open.
+                    menu_open = true;
                 } else if (session && !session->dialogue()) {
                     menu_open = !menu_open;
                 }
             }
             // Death: the sign, once; a left click after its MinShowTime
-            // closes it and runs its command, "disconnect": the menu.
+            // closes it and runs its command, "disconnect": the game ends and
+            // the main menu is as before one (captured in the original).
             wall_clock += dt;
             if (death_sign) {
                 if (!player_dead()) {
@@ -1871,6 +1874,10 @@ int run(const Options& options) {
                     }
                 } else if (death_sign->is_open() && !menu_open && input.pressed(platform::MouseButton::Left) &&
                            death_sign->click(wall_clock)) {
+                    end_game();
+                    scene = std::make_unique<EmptyScene>();
+                    last_save.reset();
+                    window.set_title("OpenBL Viewer - " + info.adapter);
                     menu_open = true;
                 }
             }

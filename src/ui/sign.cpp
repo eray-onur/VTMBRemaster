@@ -72,8 +72,10 @@ void Sign::draw() {
     if (!open_) {
         return;
     }
-    // 640x480 units, the background centred.
-    const float k = ui_.height() / 480.0f;
+    // 1024x768 units, the background centred (captured in the original at
+    // 1280x720: death.txt's 512x128 at 0.9375, its text where XPos and YPos
+    // put it, within 3 pixels).
+    const float k = ui_.height() / 768.0f;
     const float x0 = std::floor((ui_.width() - data_.wide * k) / 2);
     const float y0 = std::floor((ui_.height() - data_.tall * k) / 2);
     ui_.image(data_.background, {x0, y0, data_.wide * k, data_.tall * k});

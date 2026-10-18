@@ -317,6 +317,9 @@ void Hud::draw_bars(const sim::World& world, double now) {
 }
 
 void Hud::draw_crosshair(const sim::World& world, sim::EntityId use_target) {
+    if (world.player() && world.player()->dead()) {
+        return; // The original's death shows none.
+    }
     const sim::Entity* target = world.entity(use_target);
     const bool usable = target && !target->removed() && target->can_use();
     const char* cursor = usable ? "hud/crosshairs/crosshair_interactive" : "hud/crosshairs/unarmed";

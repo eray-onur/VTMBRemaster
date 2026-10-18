@@ -54,7 +54,7 @@ The player falls at 600 units/s², three quarters of `sv_gravity` (`cl_showpos` 
 
 ## Death
 
-Dead, the player stops moving. The client shows `vdata/signs/death.txt`: "You've suffered a Final Death." on `interface/Pop_Ups/death`. A left click closes it once it has shown for `MinShowTime` (3 s), and it runs `ClientCommand` `disconnect`. The main menu then offers Reload, Load Game and Main Menu ([UI.md](../UI.md#main-menu)).
+Dead, the player stops moving. The client shows `vdata/signs/death.txt`: "You've suffered a Final Death." on `interface/Pop_Ups/death`. A left click closes it once it has shown for `MinShowTime` (3 s), and it runs `ClientCommand` `disconnect`: the game ends and the main menu is as before a game (captured; [UI.md](../UI.md#signs)). In the original the camera meanwhile pulls back to circle the body as it burns away; not yet.
 
 ## Not yet
 
