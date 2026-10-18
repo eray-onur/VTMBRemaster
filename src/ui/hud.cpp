@@ -140,6 +140,75 @@ void draw_bar(render::UiRenderer& ui, const BarArt& art, bool right, float fract
     }
 }
 
+// The active disciplines' time bars (client.dll's table): arcs around the
+// blood ring, out from it in the order the powers were turned on, at most
+// four. In the original's 1024x768 units, from the HUD's bottom right: the
+// frame's place and size, its fill's part of the texture (the arc), the
+// lace's place (from the frame's) and size, and the label's offsets.
+struct TimeBar {
+    const char* art; // hud/new_ui/<art>bar...
+    float x, y, w, h;
+    float fill_y, fill_h;
+    float lace_x, lace_y, lace_w, lace_h;
+    float label_x, label_y;
+};
+constexpr TimeBar kTimeBars[] = {{"first", 0, 0, 64, 128, 21, 86, 22, 0, 64, 128, 43, -3},
+                                 {"second", 17, 12, 64, 128, 21, 86, 60, 6, 128, 128, 30, -4},
+                                 {"third", 72, 15, 128, 128, 13, 87, 20, 15, 128, 128, 64, -7},
+                                 {"fourth", 96, 44, 128, 128, 27, 80, 4, 1, 128, 128, 65, 2}};
+// The fills by a discipline's place among the character's: aqua, orange,
+// yellow, then gray; the labels in the fill's colour, brighter (footage:
+// Fortitude's and Protean's labels; aqua's and gray's scaled alike).
+constexpr const char* kTimeFills[] = {"colorfillaqua", "colorfillorange", "colorfillyellow", "colorfillgray"};
+const UiColor kTimeLabels[] = {UiColor::rgba8(52, 139, 121), UiColor::rgba8(181, 120, 77), UiColor::rgba8(182, 187, 115),
+                               UiColor::rgba8(220, 228, 211)};
+constexpr int kTimeLabelSize = 11; // At 720 lines; matches the labels' widths on the footage.
+
+void draw_time_bars(render::UiRenderer& ui, const sim::Character& c) {
+    const auto active = sim::active_disciplines(c);
+    const std::size_t n = std::min(active.size(), std::size(kTimeBars));
+    const float h = ui.height();
+    const float k = h * kFrameScale;
+    const float right = ui.width(), bottom = h - h * kBottomMargin;
+    // The scheme's Copperplate face, smaller than the orb's name.
+    const render::UiFont* font = ui.face("Vamp_Small", static_cast<int>(std::lround(kTimeLabelSize * h / 720.0f)));
+    for (std::size_t i = 0; i < n; ++i) {
+        const TimeBar& b = kTimeBars[i];
+        const sim::ActiveDiscipline& a = active[i];
+        const std::string base = std::string("hud/new_ui/") + b.art + "bar";
+        const float left = right - (b.x + 152) * k, top = bottom - (b.y + 127) * k;
+        const UiRect rect{left, top, b.w * k, b.h * k};
+        ui.image(base + "blackfill", rect);
+        // The fill, emptying from the top as its time runs out.
+        const double fraction = a.remaining < 0 || a.duration <= 0 ? 1.0 : std::clamp(a.remaining / a.duration, 0.0, 1.0);
+        const float shown = static_cast<float>(std::round(fraction * b.fill_h));
+        if (shown > 0) {
+            const float from = b.fill_y + b.fill_h - shown;
+            const float to_end = b.h - from;
+            ui.image(base + kTimeFills[std::min(a.colour, 3)], {left, top + from * k, b.w * k, to_end * k}, {},
+                     {0, from / b.h, 1, to_end / b.h});
+        }
+        ui.image(base + "frame", rect);
+        // The outermost one's lace.
+        if (i + 1 == n) {
+            ui.image(base + "lace",
+                     {left - b.lace_x * k, top - b.lace_y * k, b.lace_w * k, b.lace_h * k});
+        }
+        // Its name, right-aligned at the frame's left plus the label's offset
+        // (in pixels), its top from the fill's bottom.
+        if (font) {
+            std::string name = a.discipline;
+            if (const formats::StatDef* d = c.rules().stat(a.discipline); d && !d->name.empty()) {
+                name = d->name;
+            }
+            const float label_top = bottom - (b.y - b.label_y - b.fill_h - b.fill_y + 127) * k;
+            const float x = left + b.label_x * h / 720.0f - ui.text_width(*font, name);
+            ui.text(*font, std::round(x), std::round(label_top + font->ascent()), name,
+                    kTimeLabels[std::min(a.colour, 3)]);
+        }
+    }
+}
+
 void draw_area_icon(render::UiRenderer& ui, int area) {
     const float h = ui.height();
     const float k = h * kFrameScale;
@@ -181,6 +250,7 @@ void Hud::draw_bars(const sim::World& world) {
     const auto power = c->shown_discipline();
     draw_bar(ui_, kBlood, true, static_cast<float>(c->current("BloodPool")) / static_cast<float>(blood_max),
              power ? &*power : nullptr);
+    draw_time_bars(ui_, *c);
     // The area the player is in, from the map's worldspawn.
     const auto world_spawn = world.find_by_class("worldspawn");
     const sim::Entity* ws = world_spawn.empty() ? nullptr : world.entity(world_spawn.front());

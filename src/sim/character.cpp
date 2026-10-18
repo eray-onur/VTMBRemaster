@@ -262,7 +262,7 @@ void Character::save_state(formats::KvNode& out) const {
     formats::KvNode& dt = formats::add_block(out, "discipline_time");
     for (const auto& [active, time] : discipline_time) {
         char text[64];
-        std::snprintf(text, sizeof(text), "%.17g %.17g", time.remaining, time.duration);
+        std::snprintf(text, sizeof(text), "%.17g %.17g %d", time.remaining, time.duration, time.order);
         formats::add_value(dt, active, text);
     }
 }
@@ -312,7 +312,7 @@ void Character::load_state(const formats::KvNode& in) {
     if (const formats::KvNode* b = formats::block_of(in, "discipline_time")) {
         for (const formats::KvNode& c : b->children) {
             DisciplineTime t;
-            std::sscanf(c.value.c_str(), "%lf %lf", &t.remaining, &t.duration);
+            std::sscanf(c.value.c_str(), "%lf %lf %d", &t.remaining, &t.duration, &t.order);
             discipline_time[c.key] = t;
         }
     }

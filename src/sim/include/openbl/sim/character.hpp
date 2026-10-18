@@ -166,6 +166,7 @@ public:
     // what it started with, renewals included.
     struct DisciplineTime {
         double remaining = 0, duration = 0;
+        int order = 0; // When it was turned on, against the others (renewing keeps it).
     };
     std::map<std::string, DisciplineTime, ILess> discipline_time;
 

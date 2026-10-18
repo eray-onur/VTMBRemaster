@@ -150,7 +150,11 @@ Activation activate_discipline(Character& character, std::string_view discipline
         character.add_effect(e);
     }
     const double initial = duration_of(active->initial_durations, level);
-    time = {initial, initial};
+    int order = 0;
+    for (const auto& [other, t] : character.discipline_time) {
+        order = std::max(order, t.order);
+    }
+    time = {initial, initial, order + 1};
     return Activation::Activated;
 }
 
@@ -198,6 +202,7 @@ void run_disciplines(Character& character, double seconds) {
 
 std::vector<ActiveDiscipline> active_disciplines(const Character& character) {
     std::vector<ActiveDiscipline> out;
+    std::vector<int> orders;
     for (const auto& category : character.rules().stats) {
         if (!formats::iequals(category.key, "ActiveDisciplines")) {
             continue;
@@ -207,15 +212,44 @@ std::vector<ActiveDiscipline> active_disciplines(const Character& character) {
             if (level <= 0 || s.internal_name.size() <= 7) {
                 continue;
             }
-            ActiveDiscipline a{s.internal_name.substr(7), level, 0, 0};
+            ActiveDiscipline a{s.internal_name.substr(7), level, 0, 0, 0};
+            int order = 0;
             if (const auto it = character.discipline_time.find(s.internal_name); it != character.discipline_time.end()) {
                 a.remaining = it->second.remaining;
                 a.duration = it->second.duration;
+                order = it->second.order;
+            }
+            // Its colour: how many disciplines the character has before it.
+            for (const auto& c : character.rules().stats) {
+                if (!formats::iequals(c.key, "Disciplines")) {
+                    continue;
+                }
+                for (const auto& d : c.stats) {
+                    if (formats::iequals(d.internal_name, a.discipline)) {
+                        break;
+                    }
+                    const bool blood = formats::iequals(d.internal_name, "Corpus_Vampirus") ||
+                                       formats::iequals(d.internal_name, "Blood_Healing");
+                    if (!d.disabled && !blood && character.current(d.internal_name) >= 1) {
+                        ++a.colour;
+                    }
+                }
             }
             out.push_back(std::move(a));
+            orders.push_back(order);
         }
     }
-    return out;
+    // In the order they were turned on.
+    std::vector<std::size_t> index(out.size());
+    for (std::size_t i = 0; i < index.size(); ++i) {
+        index[i] = i;
+    }
+    std::stable_sort(index.begin(), index.end(), [&](std::size_t a, std::size_t b) { return orders[a] < orders[b]; });
+    std::vector<ActiveDiscipline> sorted;
+    for (std::size_t i : index) {
+        sorted.push_back(out[i]);
+    }
+    return sorted;
 }
 
 std::string select_next_discipline(Character& character, bool previous) {

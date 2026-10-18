@@ -41,7 +41,11 @@ struct ActiveDiscipline {
     int level = 0;
     double remaining = 0;   // Seconds; negative: no end.
     double duration = 0;    // What it started with (renewals included), for the HUD's bar.
+    // Its place among the character's disciplines, which colours its bar
+    // (client.dll): the ones it has, blood powers aside, in stats.txt's order.
+    int colour = 0;
 };
+// The active ones, in the order they were turned on.
 std::vector<ActiveDiscipline> active_disciplines(const Character& character);
 
 // The disciplines the character can use, in stats.txt's order (what the
