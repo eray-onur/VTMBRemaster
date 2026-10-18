@@ -108,6 +108,7 @@ CameraView ThirdPersonCamera::update(const formats::Vec3& eye, float pitch, floa
     body_alpha_ = 1.0f;
     if (transition_ <= 0.0f) {
         smoothed_.reset();
+        height_.reset();
         return view;
     }
     // client.dll works in Source's angles: pitch down positive.
@@ -176,6 +177,38 @@ CameraView ThirdPersonCamera::update(const formats::Vec3& eye, float pitch, floa
     const float camera_pitch = view_pitch + angle_normalize(arm_pitch + half_angle - view_pitch) * t;
     const float camera_yaw = yaw + angle_normalize(arm_yaw - yaw) * t;
     view.position = {eye[0] + offset[0] * t, eye[1] + offset[1] * t, eye[2] + offset[2] * t};
+    // The height trails on its spring (client.dll's camera damping): a jump
+    // rises in the picture and comes down below it, then the camera settles.
+    // The angles stay as they are.
+    // On the ground the camera rides along with the eyes (slopes, stairs),
+    // and only what is left of a jump's lag settles on the spring.
+    const float target = view.position[2];
+    if (!height_) {
+        height_ = Height{target, 0.0f, target, 0.0f, airborne_};
+    }
+    Height& h = *height_;
+    const float moved = target - h.last_target;
+    // Taking off, the camera keeps the speed it had along the ground (the
+    // jump itself is what it trails); landing, what is left is its lag.
+    if (airborne_ && !h.air) {
+        h.speed += h.ground_speed;
+    }
+    h.air = airborne_;
+    // (A step up stairs moves it 18 units in a frame: not a speed to keep.)
+    h.ground_speed = airborne_ || seconds <= 0.0f ? 0.0f : std::clamp(moved / seconds, -200.0f, 200.0f);
+    if (!airborne_) {
+        h.z += moved;
+    }
+    const float k = hit.fraction < 1.0f ? s.spring_wall : s.spring;
+    const float damping = 2.0f * std::sqrt(k);
+    for (float left = seconds; left > 0.0f; left -= 0.01f) {
+        const float step = std::min(left, 0.01f);
+        h.speed += (-k * (h.z - target) - damping * h.speed) * step;
+        h.z += h.speed * step;
+    }
+    h.z = std::clamp(h.z, target - s.spring_max, target + s.spring_max);
+    h.last_target = target;
+    view.position[2] = h.z;
     view.pitch = -angle_normalize(camera_pitch);
     view.yaw = camera_yaw;
     body_alpha_ = std::clamp((distance * t - s.fade_end) / (s.fade_start - s.fade_end), 0.0f, 1.0f);

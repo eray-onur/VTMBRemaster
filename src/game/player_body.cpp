@@ -14,8 +14,15 @@ constexpr float kStill = 5.0f;       // Slower than this (units/s) stands,
 constexpr float kMoving = 15.0f;     // and faster than this moves (pushing against a wall jitters between).
 constexpr float kFallDelay = 0.25f;  // Off the ground this long without a jump: falling (not a bump or a step down).
 constexpr float kRunMargin = 15.0f;  // Units/s past halfway between walk and run speeds before switching.
-constexpr float kLandAfter = 0.4f;   // A fall this long lands with "land",
-constexpr float kLandTime = 19.0f / 30.0f; // which lasts its 20 frames.
+constexpr float kLeapSpeed = 10.0f;  // Faster than this over the ground, a jump is a leap; slower, a hop (CheckJumpButton).
+constexpr float kLongAir = 1.0f;     // A leap or hop still in the air after this long is falling.
+// Landing faster than a jump comes down (units/s) is a landing to show; a
+// jump's own landing goes straight on. Past the speed of a fall that hurts
+// (240 units at the player's 600 units/s^2) it is a hard one.
+constexpr float kSoftLanding = 260.0f;
+constexpr float kHardLanding = 537.0f;
+constexpr float kLandTime = 19.0f / 30.0f;     // "land": its 20 frames,
+constexpr float kLandHardTime = 70.0f / 30.0f; // "land_hard": its 71.
 
 } // namespace
 
@@ -43,29 +50,52 @@ BodyAnimation BodyAnimator::update(const formats::Vec3& velocity, float facing, 
     }
 
     if (!on_ground) {
+        if (airborne_ == 0.0f && jumping) {
+            // The take-off, as vampire.dll's CheckJumpButton tells them apart.
+            air_ = speed > kLeapSpeed ? Air::Leap : Air::HopUp;
+        }
         airborne_ += seconds;
         landing_ = 0.0f;
-        // A jump shows at once; losing the ground at a bump or the top of a
-        // slope only once it is a fall.
-        if (jumping && velocity[2] > 0.0f) {
-            out.sequence = "jump";
-            return out;
+        fall_speed_ = std::max(-velocity[2], 0.0f);
+        if (air_ == Air::HopUp && velocity[2] <= 0.0f) {
+            air_ = Air::HopDown;
         }
-        if (jumping || airborne_ >= kFallDelay) {
+        // Losing the ground at a bump or the top of a slope is no fall yet.
+        if ((air_ == Air::None && airborne_ >= kFallDelay) ||
+            ((air_ == Air::Leap || air_ == Air::HopDown) && airborne_ >= kLongAir)) {
+            air_ = Air::Falling;
+        }
+        switch (air_) {
+        case Air::Leap:
+            out.sequence = "leap";
+            return out;
+        case Air::HopUp:
+            out.sequence = "hop_up";
+            return out;
+        case Air::HopDown:
+            out.sequence = "hop_down";
+            return out;
+        case Air::Falling:
             out.sequence = "falling";
             return out;
+        case Air::None:
+            break;
         }
     } else {
-        if (airborne_ >= kLandAfter && !moving_) {
-            landing_ = kLandTime;
+        // A jump lands straight back into what the player does; a fall shows
+        // its landing, standing (vampire.dll lands only without movement keys).
+        if (airborne_ > 0.0f && (air_ == Air::Falling || fall_speed_ > kSoftLanding) && !moving_) {
+            hard_ = fall_speed_ > kHardLanding;
+            landing_ = hard_ ? kLandHardTime : kLandTime;
         }
         airborne_ = 0.0f;
+        air_ = Air::None;
     }
     if (moving_) {
         landing_ = 0.0f;
     }
     if (landing_ > 0.0f) {
-        out.sequence = "land";
+        out.sequence = hard_ ? "land_hard" : "land";
         landing_ = std::max(landing_ - seconds, 0.0f);
         if (landing_ > 0.0f) {
             return out;

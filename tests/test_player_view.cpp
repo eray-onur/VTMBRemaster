@@ -101,7 +101,8 @@ TEST_CASE("Third-person camera: walls pull it in and fade the player") {
     // Once the wall is gone it goes back out at 170 units a second.
     v = camera.update(eye, 0, 0, true, 0.1f, open);
     const formats::Vec3 out = minus(v.position, eye);
-    CHECK(std::sqrt(out[0] * out[0] + out[1] * out[1] + out[2] * out[2]) == doctest::Approx(25.5f + 17).epsilon(1e-3));
+    // (Along the ground: its height trails on the spring.)
+    CHECK(-out[0] == doctest::Approx((25.5f + 17) * std::cos(15.63f / kDegrees)).epsilon(2e-3));
 
     // A floor or ceiling: 7 units closer still.
     game::ThirdPersonCamera low;
@@ -110,6 +111,48 @@ TEST_CASE("Third-person camera: walls pull it in and fade the player") {
         return r > 0 ? game::CameraHit{0.3f, {0, 0, -1}} : game::CameraHit{};
     });
     CHECK(low.body_alpha() == doctest::Approx((25.5f - 7 - 18) / 14));
+}
+
+TEST_CASE("Third-person camera: its height trails the eyes on a spring") {
+    game::ThirdPersonCamera camera;
+    camera.settle(true);
+    formats::Vec3 eye{0, 0, 64};
+    const float rest = camera.update(eye, 0, 0, true, 0.016f, open).position[2] - eye[2];
+    // On the ground the camera keeps to the eyes, up a step,
+    eye[2] += 18;
+    CHECK(camera.update(eye, 0, 0, true, 0.016f, open).position[2] == doctest::Approx(eye[2] + rest));
+    camera.update(eye, 0, 0, true, 0.016f, open);
+    // but off it, when the eyes go 40 units up, it stays below at first,
+    camera.set_airborne(true);
+    eye[2] += 40;
+    float z = camera.update(eye, 0, 0, true, 0.016f, open).position[2];
+    CHECK(z < eye[2] + rest - 35);
+    // follows without overshooting (critically damped),
+    float last = z;
+    for (int i = 0; i < 60; ++i) {
+        z = camera.update(eye, 0, 0, true, 1.0f / 60.0f, open).position[2];
+        CHECK(z >= last - 1e-4f);
+        CHECK(z <= eye[2] + rest + 1e-3f);
+        last = z;
+    }
+    // and has come more than half way after a second (critically damped at
+    // 2 radians a second: 3/e^2 of it is left), all the way after three.
+    CHECK(eye[2] + rest - z == doctest::Approx(40 * 3 * std::exp(-2.0f)).epsilon(0.03));
+    for (int i = 0; i < 120; ++i) {
+        z = camera.update(eye, 0, 0, true, 1.0f / 60.0f, open).position[2];
+    }
+    CHECK(std::abs(z - (eye[2] + rest)) < 1.0f);
+    // Never more than 50 units behind.
+    eye[2] += 500;
+    z = camera.update(eye, 0, 0, true, 0.016f, open).position[2];
+    CHECK(z == doctest::Approx(eye[2] + rest - 50));
+    // Landed and settled, it keeps to the eyes again.
+    camera.set_airborne(false);
+    for (int i = 0; i < 300; ++i) {
+        camera.update(eye, 0, 0, true, 1.0f / 60.0f, open);
+    }
+    eye[2] += 18;
+    CHECK(std::abs(camera.update(eye, 0, 0, true, 0.016f, open).position[2] - (eye[2] + rest)) < 0.1f);
 }
 
 TEST_CASE("Third-person camera: the views blend over half a second") {
@@ -125,7 +168,7 @@ TEST_CASE("Third-person camera: the views blend over half a second") {
     v = camera.update(eye, 0, 0, true, 0.125f, open);
     CHECK(camera.transition() == doctest::Approx(0.5f));
     const formats::Vec3 arm = minus(v.position, eye);
-    CHECK(std::sqrt(arm[0] * arm[0] + arm[1] * arm[1] + arm[2] * arm[2]) == doctest::Approx(42.5f).epsilon(1e-3));
+    CHECK(-arm[0] == doctest::Approx(42.5f * std::cos(15.63f / kDegrees)).epsilon(2e-3));
     // And back.
     for (int i = 0; i < 40; ++i) {
         v = camera.update(eye, 0, 0, false, 0.016f, open);
@@ -202,19 +245,34 @@ TEST_CASE("Player body: sequences from movement") {
     CHECK(step({0, 0, 0}, 0, true, false, true, dt).sequence == "crouch");
     CHECK(step({50, 0, 0}, 0, true, false, true, dt).sequence == "sneak");
 
-    // A jump: up, then falling, then landing on the spot.
-    CHECK(step({0, 0, 230}, 0, false, true, false, dt).sequence == "jump");
-    CHECK(step({0, 0, -10}, 0, false, true, false, 0.5f).sequence == "falling");
+    // A standing jump hops up, then down, and lands straight back to standing.
+    CHECK(step({0, 0, 232}, 0, false, true, false, dt).sequence == "hop_up");
+    CHECK(step({0, 0, 50}, 0, false, true, false, 0.3f).sequence == "hop_up");
+    CHECK(step({0, 0, -100}, 0, false, true, false, 0.2f).sequence == "hop_down");
+    CHECK(step({0, 0, -230}, 0, false, true, false, 0.2f).sequence == "hop_down");
+    CHECK(step({0, 0, 0}, 0, true, false, false, dt).sequence == "idle01");
+    // A running jump is a leap, and lands into the run.
+    CHECK(step({190, 0, 232}, 0, false, true, false, dt).sequence == "leap");
+    CHECK(step({190, 0, -230}, 0, false, true, false, 0.7f).sequence == "leap");
+    CHECK(step({190, 0, 0}, 0, true, false, false, dt).sequence == "run");
+    // Off a ledge: falling after a moment, then landing on the spot.
+    CHECK(step({0, 0, -100}, 0, false, false, false, 0.3f).sequence == "falling");
+    CHECK(step({0, 0, -400}, 0, false, false, false, 0.5f).sequence == "falling");
     CHECK(step({0, 0, 0}, 0, true, false, false, dt).sequence == "land");
     CHECK(step({0, 0, 0}, 0, true, false, false, 1.0f).sequence == "idle01");
+    // A long leap turns into a fall, and a fall fast enough to hurt lands hard.
+    CHECK(step({0, 0, 232}, 0, false, true, false, dt).sequence == "hop_up");
+    CHECK(step({0, 0, -600}, 0, false, true, false, 1.2f).sequence == "falling");
+    CHECK(step({0, 0, 0}, 0, true, false, false, dt).sequence == "land_hard");
+    CHECK(step({0, 0, 0}, 0, true, false, false, 3.0f).sequence == "idle01");
     // Losing the ground running up a bump is no jump: it keeps running.
     CHECK(step({190, 0, 0}, 0, true, false, false, dt).sequence == "run");
     CHECK(step({190, 0, 40}, 0, false, false, false, 0.05f).sequence == "run");
     CHECK(step({190, 0, 0}, 0, true, false, false, dt).sequence == "run");
-    // Stepping down a little is not a fall either; a long drop is.
+    // Stepping down a little is not a fall either.
     CHECK(step({0, 0, -50}, 0, false, false, false, 0.1f).sequence == "idle01");
-    CHECK(step({0, 0, -100}, 0, false, false, false, 0.2f).sequence == "falling");
-    // Landing on the run goes straight on running.
+    // Landing on the run goes straight on running, even from a fall.
+    CHECK(step({190, 0, -400}, 0, false, false, false, 0.5f).sequence == "falling");
     CHECK(step({190, 0, 0}, 0, true, false, false, dt).sequence == "run");
 }
 

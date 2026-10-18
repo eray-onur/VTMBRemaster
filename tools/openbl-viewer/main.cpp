@@ -90,7 +90,7 @@ namespace {
 
 constexpr const char* kUsage =
     "usage: openbl-viewer [--game DIR] [--mod NAME]... [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH]\n"
-    "                     [--light-scale F] [--fullbright] [--no-fog] [--no-water] [--no-envmap] [--no-bump] [--no-sprites] [--no-ropes] [--no-detail-props] [--no-cull] [--no-area-portals] [--no-prop-fade] [--no-cloth] [--no-shadows] [--no-light-styles] [--no-props] [--no-characters] [--screenshot out.png [--frames N] [--hold KEY,...]] [--time T] [--sequence N [--fps F]] [--shots FILE --out DIR]\n"
+    "                     [--light-scale F] [--fullbright] [--no-fog] [--no-water] [--no-envmap] [--no-bump] [--no-sprites] [--no-ropes] [--no-detail-props] [--no-cull] [--no-area-portals] [--no-prop-fade] [--no-cloth] [--no-shadows] [--no-light-styles] [--no-props] [--no-characters] [--screenshot out.png [--frames N] [--hold KEY[@SECONDS],...]] [--time T] [--sequence N [--fps F]] [--shots FILE --out DIR]\n"
     "                     [--validation] [--no-vsync] [--no-hud] [--dialogue-npc-lines] [--talk NAME [--pick N,...]] [--load SAVE]";
 
 struct Options {
@@ -103,7 +103,8 @@ struct Options {
     std::vector<std::string> python; // --python STATEMENT: run in __main__ at the start, as the console's "python".
     bool walk = false; // Start walking at the player start instead of flying.
     bool third_person = false; // --third-person: start in the third-person view.
-    std::vector<platform::Key> held; // --hold W,Shift,...: keys held down all along (screenshot runs).
+    // --hold W,Shift,Space@1.5,...: keys held down all along, or from a time on (screenshot runs).
+    std::vector<std::pair<platform::Key, float>> held;
     std::string clan = "Brujah"; // The player's clan (template Player_<clan>).
     bool female = false;
     render::CharacterOptions characters_options; // --npc-sequence, --pose.
@@ -200,7 +201,12 @@ Options parse_args(int argc, char** argv) {
             std::size_t at = 0;
             while (at <= keys.size()) {
                 const std::size_t comma = std::min(keys.find(',', at), keys.size());
-                const std::string name = keys.substr(at, comma - at);
+                std::string name = keys.substr(at, comma - at);
+                float from = 0.0f;
+                if (const auto at_sign = name.find('@'); at_sign != std::string::npos) {
+                    from = static_cast<float>(std::atof(name.c_str() + at_sign + 1));
+                    name.resize(at_sign);
+                }
                 using platform::Key;
                 const std::pair<const char*, Key> names[] = {{"W", Key::W},         {"A", Key::A},       {"S", Key::S},
                                                              {"D", Key::D},         {"E", Key::E},       {"Z", Key::Z},
@@ -210,7 +216,7 @@ Options parse_args(int argc, char** argv) {
                 if (it == std::end(names)) {
                     throw std::runtime_error("--hold: unknown key " + name);
                 }
-                o.held.push_back(it->second);
+                o.held.emplace_back(it->second, from);
                 at = comma + 1;
             }
         } else if (a == "--clan") {
@@ -810,6 +816,7 @@ public:
             camera_mode_.toggle(game::CameraClass::NoSwitch);
         }
         const sim::EntityId self = player.id();
+        third_person_.set_airborne(!player.on_ground());
         const game::CameraView view = third_person_.update(
             eye, camera.pitch, camera.yaw, camera_mode_.third_person(), dt,
             [&](const formats::Vec3& from, const formats::Vec3& to, float r) {
@@ -1923,13 +1930,20 @@ int run(const Options& options) {
         bool paused = false;
         bool looking = false;
         int frame = 0;
+        // Sequence captures step the game by a frame of the sequence each
+        // frame, so that movement and animation keep time with each other.
+        const bool fixed_step = options.screenshot && options.sequence > 0;
+        float run_time = 0.0f; // Seconds since the start, as --hold reads them.
         while (window.poll_events()) {
             const auto now = std::chrono::steady_clock::now();
-            const float dt = std::chrono::duration<float>(now - last).count();
+            const float dt = fixed_step ? 1.0f / options.sequence_fps : std::chrono::duration<float>(now - last).count();
             last = now;
+            run_time += dt;
             platform::Input held_input = window.input();
-            for (const platform::Key k : options.held) {
-                held_input.hold(k);
+            for (const auto& [k, from] : options.held) {
+                if (run_time >= from) {
+                    held_input.hold(k);
+                }
             }
             const platform::Input& input = held_input;
             // Escape closes a screen; otherwise it opens and closes the main
@@ -2643,8 +2657,8 @@ int run(const Options& options) {
             }
             const float aspect = static_cast<float>(device->frame_width()) / static_cast<float>(device->frame_height());
             const float time =
-                in_sequence ? options.time.value_or(0.0f) + static_cast<float>(frame - options.frames) / options.sequence_fps
-                            : options.time.value_or(scene_clock);
+                in_sequence && options.time ? *options.time + static_cast<float>(frame - options.frames) / options.sequence_fps
+                                            : options.time.value_or(scene_clock);
             if (menu_open && menu_scene) {
                 const auto [ww, wh] = window.size();
                 const float mx = input.mouse_x() * static_cast<float>(device->frame_width()) / static_cast<float>(std::max(ww, 1));

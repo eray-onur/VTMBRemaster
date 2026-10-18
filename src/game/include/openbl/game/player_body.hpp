@@ -25,8 +25,8 @@ struct BodyAnimation {
 };
 
 // Picks the body's sequence from how the player moves: standing (idle01),
-// walking, running, crouched (crouch, sneak while moving), jumping, falling
-// and landing.
+// walking, running, crouched (crouch, sneak while moving), leaping or hopping,
+// falling and landing.
 class BodyAnimator {
 public:
     // `facing`: the body's yaw in degrees. `jumping`: off the ground by a
@@ -36,7 +36,13 @@ public:
                          float walk_speed, float run_speed, float seconds);
 
 private:
-    float airborne_ = 0.0f; // Seconds off the ground.
+    // In the air, as vampire.dll's m_VAirMovement tells it: a leap (a
+    // running jump), a hop going up then down (a standing one), or a fall.
+    enum class Air { None, Leap, HopUp, HopDown, Falling };
+    Air air_ = Air::None;
+    float airborne_ = 0.0f;    // Seconds off the ground.
+    float fall_speed_ = 0.0f;  // Downwards, as it lands.
+    bool hard_ = false;        // The landing is a hard one.
     bool moving_ = false;
     bool running_ = false;
     float landing_ = 0.0f;  // Seconds of "land" left to play.

@@ -68,6 +68,14 @@ struct ThirdPersonSettings {
     float fade_end = 18.0f;       // cam_fadeend: comes within these of the eyes.
     float aim_distance = 2000.0f; // How far the line of sight is traced.
     float transition_speed = 2.0f; // The views blend over 1/this seconds.
+    // Off the ground, the camera's height follows on a spring, as footage of
+    // the original's jumps shows it (cdamp_on 1): this stiff
+    // (cdamp_hookesconstant), stiffer while the arm is pulled in
+    // (cdamp_hookesconstantwall), critically damped, at most max apart.
+    // On the ground it moves with the eyes, and what lag is left settles.
+    float spring = 4.0f;
+    float spring_wall = 15.0f;
+    float spring_max = 50.0f; // cdamp_maxdist.
 };
 
 class ThirdPersonCamera {
@@ -85,12 +93,19 @@ public:
     // this opaque (0 to 1): it fades out as the camera closes in.
     bool body_visible() const { return transition_ > 0.0f; }
     float body_alpha() const { return body_alpha_; }
+    // Whether the player is off the ground (a jump or a fall): the camera's
+    // height trails on its spring meanwhile.
+    void set_airborne(bool airborne) { airborne_ = airborne; }
     // The camera jumps to its place next frame instead of easing there.
-    void snap() { smoothed_.reset(); }
+    void snap() {
+        smoothed_.reset();
+        height_.reset();
+    }
     // Wholly in first or third person at once, without the blend.
     void settle(bool third_person) {
         transition_ = third_person ? 1.0f : 0.0f;
         smoothed_.reset();
+        height_.reset();
     }
 
     const ThirdPersonSettings& settings() const { return settings_; }
@@ -105,6 +120,16 @@ private:
     float transition_ = 0.0f;
     float body_alpha_ = 1.0f;
     std::optional<Smoothed> smoothed_;
+    // The sprung height of the camera; its speed, of its own in the air and
+    // of its lag behind the eyes on the ground.
+    struct Height {
+        float z = 0, speed = 0;
+        float last_target = 0; // Where it would be without the spring, last frame.
+        float ground_speed = 0; // How fast that moved, last frame on the ground.
+        bool air = false;
+    };
+    std::optional<Height> height_;
+    bool airborne_ = false;
 };
 
 // client.dll's easing towards a target (0x100fc000): moves `current` by
