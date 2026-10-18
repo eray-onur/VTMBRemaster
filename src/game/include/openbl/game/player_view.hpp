@@ -71,7 +71,7 @@ struct ThirdPersonSettings {
     // Off the ground the camera's height follows the eyes' through a
     // critically damped spring of this angular frequency (rad/s), fitted to
     // footage of the original's jumps, at most height_lag_max behind.
-    float height_follow = 4.8f;
+    float height_follow = 5.9f;
     float height_lag_max = 50.0f;
 };
 

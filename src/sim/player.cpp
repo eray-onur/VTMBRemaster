@@ -115,6 +115,8 @@ void Player::move(World& world, const UserCommand& cmd, float dt) {
 
     if (cmd.jump && !jump_held_ && on_ground_) {
         velocity_[2] = s.jump_speed;
+        jump_time_ = 0;
+        jump_sustain_ = true;
         on_ground_ = false;
         jumping_ = true;
     }
@@ -169,7 +171,15 @@ void Player::move(World& world, const UserCommand& cmd, float dt) {
         walk(world, dt);
         stay_on_ground(world);
     } else {
-        velocity_[2] -= s.gravity * s.gravity_scale * dt;
+        // Held, the jump keeps rising at its speed for jump_hold seconds;
+        // let go, it is over.
+        jump_sustain_ = jump_sustain_ && jumping_ && cmd.jump && jump_time_ < s.jump_hold;
+        jump_time_ += dt;
+        if (jump_sustain_) {
+            velocity_[2] = s.jump_speed;
+        } else {
+            velocity_[2] -= s.gravity * s.gravity_scale * dt;
+        }
         falling = -velocity_[2];
         slide(world, dt);
     }

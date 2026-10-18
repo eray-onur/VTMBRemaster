@@ -144,18 +144,17 @@ TEST_CASE("Third-person camera: its height follows a jump as the original's does
     CHECK(camera.update(eye, 0, 0, true, 0.016f, open).position[2] == doctest::Approx(eye[2] + rest));
     camera.update(eye, 0, 0, true, 0.016f, open);
     const float ground = eye[2];
-    // A jump (232 units a second up, 600 down, 0.77 s in the air), then
-    // standing: the camera's rise above its rest height at each tenth of a
-    // second, from the model fitted to footage of the original (a critically
-    // damped follow at 4.8 radians a second; in the footage's pixels, 2.66 a
-    // unit: 0, 2, 10, 26, 44, 62, 75, 81, 76, 64, 50, against the measured
-    // 0, 2, 11, 25, 43, 63, 73, 78, 73, 58, 44).
-    const float model[] = {0.0f, 0.7f, 3.9f, 9.6f, 16.6f, 23.3f, 28.3f, 30.4f, 28.7f, 24.1f, 18.8f};
+    // A held jump (rules.txt's: 185 units a second for 0.2 s, then 600 down;
+    // 0.82 s in the air): the camera's rise above its rest height at each
+    // tenth of a second, from the model fitted to footage of the original (a
+    // critically damped follow at 5.9 radians a second; in the footage's
+    // pixels, 1.48 a unit, it matches the measured curve within 3 to 7).
+    const float model[] = {0.0f, 0.8f, 4.9f, 12.9f, 23.3f, 34.2f, 43.7f, 50.2f, 52.8f, 50.5f, 43.2f};
     std::vector<float> rise;
     for (int frame = 0; frame <= 600; ++frame) {
         const float t = frame / 600.0f;
-        const float up = std::max(0.0f, 232.0f * t - 300.0f * t * t);
-        const bool air = t > 0.0f && t < 232.0f / 300.0f;
+        const float up = t <= 0.2f ? 185.0f * t : 37.0f + 185.0f * (t - 0.2f) - 300.0f * (t - 0.2f) * (t - 0.2f);
+        const bool air = t > 0.0f && up > 0.0f;
         camera.set_airborne(air);
         eye[2] = ground + (air ? up : 0.0f);
         const float z = camera.update(eye, 0, 0, true, 1.0f / 600.0f, open).position[2];

@@ -394,19 +394,26 @@ TEST_CASE("Player: standing, falling, jumping, and walking every map without pas
         run({}, 2.0f);
         CHECK(player.on_ground());
         CHECK(std::abs(player.feet()[2] - start[2]) < 0.5f);
-        // A jump rises about 45 units.
-        float top = player.feet()[2];
-        UserCommand jump;
-        jump.jump = true;
-        CHECK_FALSE(player.jumping());
-        player.move(world, jump, 1.0f / 60.0f);
-        CHECK(player.jumping()); // Until it lands.
-        for (int i = 0; i < 90; ++i) {
+        // A jump held rises about 65 units in 0.82 s (rules.txt's 185 units
+        // a second, kept for 0.2 s while held); a tapped one about 28 in 0.62 s.
+        for (const bool held : {true, false}) {
+            float top = player.feet()[2];
+            UserCommand jump;
+            jump.jump = true;
+            CHECK_FALSE(player.jumping());
             player.move(world, jump, 1.0f / 60.0f);
-            top = std::max(top, player.feet()[2]);
+            CHECK(player.jumping()); // Until it lands.
+            int air = 1;
+            for (int i = 0; i < 90; ++i) {
+                player.move(world, held ? jump : UserCommand{}, 1.0f / 60.0f);
+                top = std::max(top, player.feet()[2]);
+                air += player.jumping() ? 1 : 0;
+            }
+            CHECK(top - start[2] == doctest::Approx(held ? 65.5f : 28.5f).epsilon(0.08));
+            CHECK(air / 60.0f == doctest::Approx(held ? 0.82f : 0.62f).epsilon(0.08));
+            CHECK_FALSE(player.jumping());
+            player.move(world, {}, 1.0f / 60.0f); // Let go, to jump again.
         }
-        CHECK(top - start[2] == doctest::Approx(45).epsilon(0.15));
-        CHECK_FALSE(player.jumping());
     }
     std::size_t maps = 0, walks = 0, inside = 0, moved = 0;
     for (const std::string& path : fs.list_files()) {

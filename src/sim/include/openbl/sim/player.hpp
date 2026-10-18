@@ -6,8 +6,9 @@
 // stairs and staying on the ground going down them, jumping and crouching).
 //
 // The numbers are Source's defaults (sv_gravity 800, sv_friction 4,
-// sv_accelerate 10, sv_stepsize 18); the run and walk speeds are provisional
-// until measured against the original (docs/ROADMAP.md).
+// sv_accelerate 10, sv_stepsize 18); the jump is rules.txt's; the run and
+// walk speeds are provisional until measured against the original
+// (docs/ROADMAP.md).
 
 #include "openbl/sim/character.hpp"
 #include "openbl/sim/damage.hpp"
@@ -47,7 +48,12 @@ struct MoveSettings {
     float walk_speed = 90;
     float crouch_speed = 70;
     float back_scale = 0.6f; // sv_backspeed.
-    float jump_speed = 232;  // About 45 units high under the scaled gravity.
+    // rules.txt's Jumping: BaseJumpVelocity, and JumpHoldTime, how long
+    // holding the button keeps the jump rising at that speed (vampire.dll's
+    // CheckJumpButton, 0x101226b0). Tapped: 0.62 s in the air, 28 units
+    // high; held: 0.82 s, 65 units.
+    float jump_speed = 185;
+    float jump_hold = 0.2f;
 };
 
 class Player final : public Entity {
@@ -122,6 +128,8 @@ private:
     bool on_ground_ = false;
     bool crouched_ = false;
     bool jump_held_ = false;
+    float jump_time_ = 0;      // Seconds since the jump.
+    bool jump_sustain_ = false; // The button still held since the jump.
     bool jumping_ = false;
     float facing_ = 0;
     std::optional<Character> character_;
