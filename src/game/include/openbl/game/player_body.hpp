@@ -17,7 +17,7 @@ namespace openbl::game {
 std::string player_body_model(const sim::Rules& rules, const sim::Character& character, int armor = 0);
 
 // What the body plays: a sequence (by label), the direction of travel
-// relative to its facing (the move_yaw pose parameter, degrees, left
+// relative to its facing (the move_yaw pose parameter, degrees, right
 // positive), and its ground speed, which the sequence's playback follows.
 struct BodyAnimation {
     std::string sequence;
@@ -48,6 +48,7 @@ private:
     bool hard_ = false;        // The landing is a hard one.
     bool moving_ = false;
     bool running_ = false;
+    float move_yaw_ = 0.0f;
     float landing_ = 0.0f;  // Seconds of "land" left to play.
 };
 

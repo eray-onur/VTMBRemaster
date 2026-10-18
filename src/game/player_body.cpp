@@ -41,7 +41,14 @@ BodyAnimation BodyAnimator::update(const formats::Vec3& velocity, float facing, 
     const float f = facing / kDegrees;
     const float forward = velocity[0] * std::cos(f) + velocity[1] * std::sin(f);
     const float left = -velocity[0] * std::sin(f) + velocity[1] * std::cos(f);
-    out.move_yaw = speed > kStill ? std::atan2(left, forward) * kDegrees : 0.0f;
+    // vampire.dll: the body's yaw less the travel's (right positive, as the
+    // models' run_90 and walk_90 step to the right), eased at 720 degrees a
+    // second while it keeps changing (0x10164870).
+    const float target = speed > kStill ? std::atan2(-left, forward) * kDegrees : 0.0f;
+    float diff = std::remainder(target - move_yaw_, 360.0f);
+    const float most = 720.0f * seconds;
+    move_yaw_ = std::remainder(move_yaw_ + std::clamp(diff, -most, most), 360.0f);
+    out.move_yaw = move_yaw_;
     out.speed = speed;
     if (speed > kMoving) {
         moving_ = true;

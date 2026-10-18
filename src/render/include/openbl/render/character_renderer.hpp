@@ -98,7 +98,7 @@ struct PlayerBody {
     float alpha = 1.0f; // Fading out as the camera closes in; 0 is not drawn.
     // The sequence it plays, by label; a new one fades in over the old.
     std::string sequence;
-    float move_yaw = 0.0f; // Direction of travel against the facing (degrees, left positive).
+    float move_yaw = 0.0f; // Direction of travel against the facing (degrees, right positive).
     // Ground speed: moving sequences play at this over their own ground speed.
     float speed = 0.0f;
     // A new number starts the sequence over (the same attack again).

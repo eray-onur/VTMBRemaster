@@ -222,18 +222,23 @@ TEST_CASE("Player body: sequences from movement") {
     };
     CHECK(step({0, 0, 0}, 0, true, false, false, dt).sequence == "idle01");
     CHECK(step({90, 0, 0}, 0, true, false, false, dt).sequence == "walk");
-    const auto run = step({0, 190, 0}, 0, true, false, false, dt);
+    // Travelling to the left of the facing: move_yaw -90 (right positive, as
+    // vampire.dll and the models' strafes have it), eased at 720 degrees a
+    // second; backwards: 180.
+    auto run = step({0, 190, 0}, 0, true, false, false, dt);
     CHECK(run.sequence == "run");
     CHECK(run.speed == doctest::Approx(190));
-    // Travelling to the left of the facing: move_yaw +90; backwards: 180.
-    CHECK(run.move_yaw == doctest::Approx(90));
+    CHECK(run.move_yaw == doctest::Approx(-720 * dt));
+    run = step({0, 190, 0}, 0, true, false, false, 0.2f);
+    CHECK(run.move_yaw == doctest::Approx(-90));
+    CHECK(step({0, -190, 0}, 0, true, false, false, 0.5f).move_yaw == doctest::Approx(90));
     // A dip in speed while turning keeps it running; slowing right down walks.
     CHECK(step({137, 0, 0}, 0, true, false, false, dt).sequence == "run");
     CHECK(step({120, 0, 0}, 0, true, false, false, dt).sequence == "walk");
     CHECK(step({150, 0, 0}, 0, true, false, false, dt).sequence == "walk");
     CHECK(step({160, 0, 0}, 0, true, false, false, dt).sequence == "run");
-    CHECK(std::abs(step({-100, 0, 0}, 0, true, false, false, dt).move_yaw) == doctest::Approx(180));
-    CHECK(std::abs(step({0, -100, 0}, 90, true, false, false, dt).move_yaw) == doctest::Approx(180));
+    CHECK(std::abs(step({-100, 0, 0}, 0, true, false, false, 0.5f).move_yaw) == doctest::Approx(180));
+    CHECK(std::abs(step({0, -100, 0}, 90, true, false, false, 0.5f).move_yaw) == doctest::Approx(180));
     // Pushed against a wall the speed jitters; it stays standing until it moves off.
     CHECK(step({0, 0, 0}, 0, true, false, false, dt).sequence == "idle01");
     CHECK(step({10, 0, 0}, 0, true, false, false, dt).sequence == "idle01");
