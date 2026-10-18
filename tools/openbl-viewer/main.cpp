@@ -2226,7 +2226,7 @@ int run(const Options& options) {
             // held, so turning does not stop at the screen's edge). Flying,
             // the right button turns it.
             const bool screen_up = menu_open || creating || sheet_open || inventory_open;
-            const bool hide_pointer = !screen_up && (scene->walking() || input.down(platform::MouseButton::Right));
+            const bool hide_pointer = interactive && !screen_up && (scene->walking() || input.down(platform::MouseButton::Right));
             if (hide_pointer != looking) {
                 looking = hide_pointer;
                 window.set_relative_mouse(looking);
@@ -2354,7 +2354,7 @@ int run(const Options& options) {
             } else if (shot_camera) {
                 // Flying back to the player's eyes.
             } else if (scene->walking()) {
-                camera.look(input, true);
+                camera.look(input, interactive); // Screenshot runs keep their view.
                 scene->walk(input, camera, std::min(dt, 0.1f));
             } else {
                 camera.update(input, std::min(dt, 0.1f));
