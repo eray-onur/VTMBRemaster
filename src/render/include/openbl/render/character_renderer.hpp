@@ -101,6 +101,8 @@ struct PlayerBody {
     float move_yaw = 0.0f; // Direction of travel against the facing (degrees, left positive).
     // Ground speed: moving sequences play at this over their own ground speed.
     float speed = 0.0f;
+    // A new number starts the sequence over (the same attack again).
+    std::uint32_t restart = 0;
 };
 
 class CharacterRenderer {
@@ -281,6 +283,7 @@ private:
         std::size_t instance = 0;
         std::string model;
         std::string sequence;
+        std::uint32_t restart = 0;
         float ground_speed = 0.0f; // Of the sequence.
         bool moving = false;       // The sequence loops with root motion (walk, run, sneak).
         formats::Vec3 lit_at{};    // Where its lighting was sampled, and facing which way.

@@ -3,6 +3,7 @@ add_library(openbl_game
     camera.cpp
     dialogue.cpp
     face.cpp
+    melee.cpp
     options.cpp
     player_body.cpp
     player_view.cpp

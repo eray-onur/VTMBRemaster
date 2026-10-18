@@ -7,6 +7,7 @@
 #include "openbl/formats/bsp.hpp"
 #include "openbl/sim/character.hpp"
 
+#include <cstdint>
 #include <string>
 
 namespace openbl::game {
@@ -22,6 +23,8 @@ struct BodyAnimation {
     std::string sequence;
     float move_yaw = 0.0f;
     float speed = 0.0f;
+    // Changes when the sequence starts over (an attack again).
+    std::uint32_t restart = 0;
 };
 
 // Picks the body's sequence from how the player moves: standing (idle01),

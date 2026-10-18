@@ -260,7 +260,7 @@ Characters keep almost no animation of their own. The cop, for example, has only
 | +700, +704 | count, offset (rel) of **melee sweep points** (24 bytes: two points) |
 | +708, +712 | count, offset (rel) of **melee hits** (188 bytes) |
 | +716, +720 | `f32` pair set with the melee data (e.g. 120, 213); FLT_MIN/FLT_MAX otherwise |
-| +724 | `i32` **attack-direction mask** for melee combos: 8 forward (`_W` attacks), 512 and 1024 side swings, 16 jump, 0 centre and air attacks; −1 on other sequences |
+| +724 | `i32` **attack-direction mask**: the movement buttons (Source's `IN_` bits) an attack answers: 8 forward (`_W` attacks), 16 back (the `attack_jump` sequences), 512 and 1024 strafing left and right, 0 none held (and air attacks); −1 on combo steps and other sequences ([scripting/melee.md](../scripting/melee.md)) |
 | +732 | `i32` sequence-relative name of the **dodge activity** (`ACT_DODGE_DUCK`), −1 if none |
 | +740 | `i32` sequence-relative name of the **blocked reaction** (`ACT_BLOCKED_REACTION_LEFT`), −1 if none |
 | +744 | `i32` sequence-relative label of the **next attack in the combo** (`baseballbat_attack_W1` → `W2` → `heavy_a`), −1 if none |

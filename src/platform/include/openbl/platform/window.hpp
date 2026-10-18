@@ -45,6 +45,11 @@ public:
     const std::string& text() const { return text_; }
     // Holds a key down as if it were (scripted runs).
     void hold(Key k) { keys_[static_cast<std::size_t>(k)] = true; }
+    // Presses a mouse button as if it went down this frame (scripted runs).
+    void press(MouseButton b) {
+        buttons_[static_cast<std::size_t>(b)] = true;
+        buttons_pressed_[static_cast<std::size_t>(b)] = true;
+    }
 
 private:
     friend class Window;

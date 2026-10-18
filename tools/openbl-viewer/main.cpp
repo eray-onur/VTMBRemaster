@@ -32,6 +32,7 @@
 #include "openbl/formats/lip.hpp"
 #include "openbl/formats/mdl.hpp"
 #include "openbl/game/camera.hpp"
+#include "openbl/game/melee.hpp"
 #include "openbl/game/player_body.hpp"
 #include "openbl/game/player_view.hpp"
 #include "openbl/game/session.hpp"
@@ -90,7 +91,7 @@ namespace {
 
 constexpr const char* kUsage =
     "usage: openbl-viewer [--game DIR] [--mod NAME]... [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH]\n"
-    "                     [--light-scale F] [--fullbright] [--no-fog] [--no-water] [--no-envmap] [--no-bump] [--no-sprites] [--no-ropes] [--no-detail-props] [--no-cull] [--no-area-portals] [--no-prop-fade] [--no-cloth] [--no-shadows] [--no-light-styles] [--no-props] [--no-characters] [--screenshot out.png [--frames N] [--hold KEY[@SECONDS],...]] [--time T] [--sequence N [--fps F]] [--shots FILE --out DIR]\n"
+    "                     [--light-scale F] [--fullbright] [--no-fog] [--no-water] [--no-envmap] [--no-bump] [--no-sprites] [--no-ropes] [--no-detail-props] [--no-cull] [--no-area-portals] [--no-prop-fade] [--no-cloth] [--no-shadows] [--no-light-styles] [--no-props] [--no-characters] [--screenshot out.png [--frames N] [--hold KEY[@SECONDS],...] [--click SECONDS,...]] [--time T] [--sequence N [--fps F]] [--shots FILE --out DIR]\n"
     "                     [--validation] [--no-vsync] [--no-hud] [--dialogue-npc-lines] [--talk NAME [--pick N,...]] [--load SAVE]";
 
 struct Options {
@@ -105,6 +106,7 @@ struct Options {
     bool third_person = false; // --third-person: start in the third-person view.
     // --hold W,Shift,Space@1.5,...: keys held down all along, or from a time on (screenshot runs).
     std::vector<std::pair<platform::Key, float>> held;
+    std::vector<float> clicks; // --click 1.0,1.3,...: the left mouse button pressed at these times (screenshot runs).
     std::string clan = "Brujah"; // The player's clan (template Player_<clan>).
     bool female = false;
     render::CharacterOptions characters_options; // --npc-sequence, --pose.
@@ -196,6 +198,11 @@ Options parse_args(int argc, char** argv) {
             o.walk = true;
         } else if (a == "--third-person") {
             o.third_person = true;
+        } else if (a == "--click") {
+            std::stringstream list(next());
+            for (std::string t; std::getline(list, t, ',');) {
+                o.clicks.push_back(static_cast<float>(std::atof(t.c_str())));
+            }
         } else if (a == "--hold") {
             const std::string keys = next();
             std::size_t at = 0;
@@ -543,7 +550,7 @@ public:
     MapScene(rhi::Device& device, const vfs::GameFileSystem& gfs, game::Session& session, const Options& options,
              bool first)
         : settings_{options.light_scale, options.fullbright, {}, 0.0f, options.light_styles}, device_(device),
-          bsp_(session.bsp()), session_(session) {
+          gfs_(gfs), bsp_(session.bsp()), session_(session) {
         const std::string path = "maps/" + session.map() + ".bsp";
         const auto start = std::chrono::steady_clock::now();
         light_styles_.emplace(bsp_);
@@ -810,10 +817,67 @@ public:
         player.move(*simulation_, cmd, dt);
         const auto eye = player.eye();
         camera.position = {eye[0], eye[1], eye[2]};
+        // The body's model, for its look and its moves.
+        if (player.character() && simulation_->rules()) {
+            const sim::Character& c = *player.character();
+            const std::pair<int, bool> key{c.current("Clan"), c.male()};
+            if (key != body_key_) {
+                body_key_ = key;
+                body_model_ = game::player_body_model(*simulation_->rules(), c);
+                fist_moves_ = game::MeleeMoves::load(gfs_, body_model_, "FISTS");
+            }
+        }
+        // Fists (docs/scripting/melee.md): the left button readies them (a
+        // melee weapon: third person) and attacks, the attack picked for the
+        // movement keys held; again within an attack's combo window chains
+        // its next. Z with them readied holsters them (unarmed, first person).
+        fight_clock_ += dt;
+        if (input.pressed(platform::MouseButton::Left)) {
+            if (!fists_) {
+                fists_ = true;
+                camera_mode_.wield(game::CameraClass::Melee);
+            }
+            std::uint32_t held = 0;
+            held |= input.down(Key::W) ? game::buttons::Forward : 0;
+            held |= input.down(Key::S) ? game::buttons::Back : 0;
+            held |= input.down(Key::A) ? game::buttons::MoveLeft : 0;
+            held |= input.down(Key::D) ? game::buttons::MoveRight : 0;
+            held |= input.down(Key::Space) ? game::buttons::Jump : 0;
+            fighter_.attack(fist_moves_, held, !player.on_ground(), fight_clock_);
+        }
         // The view: at the eyes, or the third-person camera behind them.
         // Unarmed (camera class noswitch), togglecamera (Z) flips it.
         if (input.pressed(Key::Z)) {
-            camera_mode_.toggle(game::CameraClass::NoSwitch);
+            if (fists_) {
+                fists_ = false;
+                camera_mode_.set_third_person(false);
+            } else {
+                camera_mode_.toggle(game::CameraClass::NoSwitch);
+            }
+        }
+        // The swing: what its spheres touch of the NPCs, each once an attack.
+        const std::uint32_t attack_number = fighter_.count();
+        for (const game::MeleeStrike& strike : fighter_.update(fist_moves_, fight_clock_, player.feet(), player.facing())) {
+            if (attack_number != struck_attack_) {
+                struck_attack_ = attack_number;
+                struck_.clear();
+            }
+            for (std::size_t i = 0; i < simulation_->entity_count(); ++i) {
+                const sim::Entity* e = simulation_->entity(static_cast<sim::EntityId>(i));
+                if (!e || e->hidden() || e->removed() || !e->classname().starts_with("npc_") || e->classname() == "npc_maker" ||
+                    std::find(struck_.begin(), struck_.end(), e->id()) != struck_.end()) {
+                    continue;
+                }
+                // A person-sized upright cylinder: 16 units round, 72 tall.
+                const formats::Vec3 o = e->position();
+                const float dx = strike.at[0] - o[0], dy = strike.at[1] - o[1];
+                if (dx * dx + dy * dy <= (16.0f + strike.radius) * (16.0f + strike.radius) &&
+                    strike.at[2] >= o[2] - strike.radius && strike.at[2] <= o[2] + 72.0f + strike.radius) {
+                    struck_.push_back(e->id());
+                    std::cout << "hit " << (e->targetname().empty() ? e->classname() : e->targetname()) << " with "
+                              << fighter_.current()->label << "\n";
+                }
+            }
         }
         const sim::EntityId self = player.id();
         third_person_.set_airborne(!player.on_ground());
@@ -826,20 +890,20 @@ public:
                 return game::CameraHit{t.start_solid ? 0.0f : t.fraction, t.normal};
             });
         view_from(camera, view);
-        // The body, while the view is not wholly at the eyes.
-        const game::BodyAnimation animation =
+        // The body, while the view is not wholly at the eyes: an attack under
+        // way, else how it moves.
+        game::BodyAnimation animation =
             body_animator_.update(player.velocity(), player.facing(), player.on_ground(), player.jumping(), player.crouched(),
                                   player.settings.walk_speed, player.settings.run_speed, dt);
+        if (const game::MeleeAttack* a = fighter_.current()) {
+            animation.sequence = a->label;
+            animation.restart = fighter_.count();
+        }
         body_.reset();
-        if (third_person_.body_visible() && player.character() && simulation_->rules()) {
-            const sim::Character& c = *player.character();
-            const std::pair<int, bool> key{c.current("Clan"), c.male()};
-            if (key != body_key_) {
-                body_key_ = key;
-                body_model_ = game::player_body_model(*simulation_->rules(), c);
-            }
-            body_ = render::PlayerBody{body_model_,  player.feet(),      player.facing(), third_person_.body_alpha(),
-                                       animation.sequence, animation.move_yaw, animation.speed};
+        if (third_person_.body_visible() && !body_model_.empty()) {
+            body_ = render::PlayerBody{body_model_,      player.feet(),      player.facing(),
+                                       third_person_.body_alpha(), animation.sequence, animation.move_yaw,
+                                       animation.speed,  animation.restart};
         }
         // Disciplines, as the original: the mouse wheel selects the next or
         // previous one, the right button uses it (MOUSE2, vdiscipline_last),
@@ -1275,6 +1339,7 @@ private:
         return visibility_.get();
     }
     rhi::Device& device_;
+    const vfs::GameFileSystem& gfs_;
     bool water_targets_ = true; // false: water without reflection and refraction (--no-water).
     render::Fog world_fog_; // From worldspawn.
     const formats::BspFile& bsp_; // The session's.
@@ -1306,6 +1371,13 @@ private:
     game::ThirdPersonCamera third_person_;
     std::optional<game::CameraView> player_view_;
     game::BodyAnimator body_animator_;
+    // Melee with the fists (docs/scripting/melee.md).
+    game::MeleeMoves fist_moves_;
+    game::MeleeFighter fighter_;
+    bool fists_ = false;    // Readied.
+    float fight_clock_ = 0; // Seconds walked, the attacks' clock.
+    std::uint32_t struck_attack_ = 0;
+    std::vector<sim::EntityId> struck_; // Hit by that attack.
     std::optional<render::PlayerBody> body_;
     std::pair<int, bool> body_key_{-1, false}; // Clan and gender the model was chosen for.
     std::string body_model_;
@@ -1943,6 +2015,11 @@ int run(const Options& options) {
             for (const auto& [k, from] : options.held) {
                 if (run_time >= from) {
                     held_input.hold(k);
+                }
+            }
+            for (const float t : options.clicks) {
+                if (run_time >= t && run_time - dt < t) {
+                    held_input.press(platform::MouseButton::Left);
                 }
             }
             const platform::Input& input = held_input;

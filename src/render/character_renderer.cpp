@@ -600,7 +600,7 @@ void CharacterRenderer::set_player_body(const std::optional<PlayerBody>& body, f
             inst.cubemap = materials_.nearest_cubemap({feet[0], feet[1], feet[2] + kLightingHeight});
         }
     }
-    if (body->sequence != state.sequence) {
+    if (body->sequence != state.sequence || body->restart != state.restart) {
         const auto found = library_.find_sequence(body->model, [&](const formats::MdlSequence& s) {
             return formats::iequals(s.label, body->sequence);
         });
@@ -615,6 +615,7 @@ void CharacterRenderer::set_player_body(const std::optional<PlayerBody>& body, f
             state.moving = moving;
         }
         state.sequence = body->sequence;
+        state.restart = body->restart;
     }
     inst.player->set_pose_parameter("move_yaw", body->move_yaw);
     // Moving sequences keep their feet on the ground: they play as fast as
