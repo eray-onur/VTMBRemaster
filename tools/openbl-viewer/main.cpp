@@ -5,6 +5,8 @@
 
 #include "camera.hpp"
 
+#include <random>
+
 #include "openbl/formats/bsp.hpp"
 #include "openbl/formats/visibility.hpp"
 #include "openbl/formats/image_write.hpp"
@@ -36,6 +38,7 @@
 #include "openbl/game/player_body.hpp"
 #include "openbl/game/player_view.hpp"
 #include "openbl/game/session.hpp"
+#include "openbl/sim/damage.hpp"
 #include "openbl/render/ui_renderer.hpp"
 #include "openbl/rhi/vulkan.hpp"
 #include "openbl/ui/character_sheet.hpp"
@@ -826,6 +829,15 @@ public:
                 body_key_ = key;
                 body_model_ = game::player_body_model(*simulation_->rules(), c);
                 fist_moves_ = game::MeleeMoves::load(gfs_, body_model_, "FISTS");
+                const auto& items = simulation_->rules()->item_defs;
+                if (const auto fists = items.find("item_w_fists");
+                    fists != items.end() && !fists->second.activations.empty()) {
+                    const auto& activation = fists->second.activations.front();
+                    fist_weapon_ = sim::MeleeWeapon::from_activation(activation);
+                    if (const std::string_view rate = formats::vdata_field(activation, "Attack_Rate"); !rate.empty()) {
+                        fighter_.attack_rate = static_cast<float>(std::atof(std::string(rate).c_str()));
+                    }
+                }
             }
         }
         // Fists (docs/scripting/melee.md): the left button readies them (a
@@ -895,8 +907,7 @@ public:
                 if (dx * dx + dy * dy <= (16.0f + strike.radius) * (16.0f + strike.radius) &&
                     strike.at[2] >= o[2] - strike.radius && strike.at[2] <= o[2] + 72.0f + strike.radius) {
                     struck_.push_back(e->id());
-                    std::cout << "hit " << (e->targetname().empty() ? e->classname() : e->targetname()) << " with "
-                              << fighter_.current()->label << "\n";
+                    resolve_blow(player, e->id());
                 }
             }
         }
@@ -1397,6 +1408,34 @@ private:
     std::optional<game::CameraView> player_view_;
     game::BodyAnimator body_animator_;
     // Melee with the fists (docs/scripting/melee.md).
+    // A fist's blow landing on an NPC (docs/scripting/melee.md#resolution):
+    // the original's rolls, then a dodge or block for an NPC able to, else
+    // the damage onto its sheet; printed, as NPCs do not react yet.
+    void resolve_blow(sim::Player& player, sim::EntityId id) {
+        const sim::Entity* e = simulation_->entity(id);
+        sim::Character* victim = simulation_->character(id);
+        const sim::Character* me = player.character();
+        std::cout << "hit " << (e->targetname().empty() ? e->classname() : e->targetname()) << " with "
+                  << fighter_.current()->label;
+        if (!victim || !me || sim::dead(*victim)) {
+            std::cout << "\n";
+            return;
+        }
+        const sim::MeleeRoll roll = sim::roll_melee(*me, *victim, fist_weapon_, melee_rng_);
+        const sim::DefenderReaction reaction = sim::defender_reaction(me->rules().health, roll.margin());
+        static constexpr const char* kReactions[] = {"dodges and counters", "dodges", "blocks", "blocks, staggered",
+                                                     "is hit"};
+        std::cout << ": attack " << roll.attack << " - defence " << roll.defense << " - soak " << roll.soak << " = "
+                  << roll.margin();
+        if (sim::avoids(reaction) && simulation_->can_block(id, player.feet())) {
+            std::cout << ", " << kReactions[static_cast<int>(reaction)] << "\n";
+            return;
+        }
+        const float points = sim::melee_damage(*victim, roll, fist_weapon_.damage);
+        const bool killed = simulation_->hurt_npc(id, points, fist_weapon_.damage.bits, player.id());
+        std::cout << ", " << static_cast<int>(points) << " damage, " << sim::hit_points(*victim) << " of "
+                  << victim->current("Max_Health") << " left" << (killed ? ": dead" : "") << "\n";
+    }
     game::MeleeMoves fist_moves_;
     game::MeleeFighter fighter_;
     bool fists_ = false;    // Readied.
@@ -1405,6 +1444,8 @@ private:
     std::uint32_t faced_attack_ = 0; // The attack attack_yaw_ was taken for.
     float attack_yaw_ = 0;           // The facing of the attack under way.
     std::vector<sim::EntityId> struck_; // Hit by that attack.
+    sim::MeleeWeapon fist_weapon_;      // item_w_fists' activation.
+    std::mt19937 melee_rng_{std::random_device{}()};
     std::optional<render::PlayerBody> body_;
     std::pair<int, bool> body_key_{-1, false}; // Clan and gender the model was chosen for.
     std::string body_model_;

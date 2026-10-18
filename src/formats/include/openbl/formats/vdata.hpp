@@ -195,6 +195,10 @@ struct ItemDef {
     // ("weapon_s"), with their size in a 640x480 layout.
     std::string sprite, sprite_unselected;
     float sprite_width = 100, sprite_height = 64;
+    // A weapon's Activation blocks, as their leaf fields ("Tag" "Primary",
+    // "BaseLethality" "8", "Dmg" "2 Bashing Close_Combat_Brawl DMG_FIST").
+    std::vector<VdataFields> activations;
+    float knockback_chance = 0; // Melee weapons: knockback_chance.
 };
 ItemDef parse_item_def(const KvDocument& doc);
 

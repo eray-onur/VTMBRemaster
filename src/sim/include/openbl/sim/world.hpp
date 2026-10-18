@@ -171,6 +171,19 @@ public:
     void set_player_character(Character character) { player_character_.emplace(std::move(character)); }
     Player* player() { return player_; }
     const Player* player() const { return player_; }
+    // An NPC's character sheet (docs/scripting/melee.md#resolution), made
+    // the first time it is asked for from the NPC's "stattemplate"
+    // (NPCGeneric when that names none the rules have). nullptr without
+    // rules, or for an entity that is not an NPC (npc_ classes but npc_maker).
+    Character* character(EntityId id);
+    // Damage done to an NPC: its whole points onto its sheet (take_damage).
+    // Hurt, the NPC fires OnDamaged; killed, OnDeath (`attacker` the activator).
+    // Returns whether it died of it; nothing happens to an NPC already dead.
+    bool hurt_npc(EntityId id, float points, int bits, EntityId attacker);
+    // Whether an NPC can dodge or block a melee blow from `from`
+    // (WasMeleeBlocked): alive, holding a melee weapon (its
+    // "additionalequipment" an item of type weapon_melee), and facing it.
+    bool can_block(EntityId id, const formats::Vec3& from);
     // Fires the touch triggers the player has entered, is in, or has left
     // (after each move).
     void update_touches();
@@ -235,6 +248,7 @@ private:
     Player* player_ = nullptr; // Owned by entities_.
     const Rules* rules_ = nullptr;
     std::optional<Character> player_character_;
+    std::map<EntityId, Character> npc_characters_;
     std::optional<LevelChange> level_change_;
     std::optional<std::string> camera_request_;
     std::optional<BarterRequest> barter_request_;

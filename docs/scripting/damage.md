@@ -22,9 +22,9 @@ Plain damage, such as `trigger_hurt`'s, is not soaked at all.
 
 Weapons and falls make a `CVDmg_t`: a kind (0 bashing, 1 lethal, 2 aggravated), a number of dice, and Source damage bits. Its callback (`0x1022f640`) works out the points:
 
-1. **The attack:** the dice are rolled at difficulty 6 (melee adds `Automatic_Str_Successes`, Potence). If that gives no success and is not a botch, it counts as 1.
-2. **The soak:** the target's `Automatic_Soak_Successes` (Fortitude: +1 a level, `traiteffects000.txt`'s "Discipline (Fortitude)"). Unless the bits are aggravated, a roll of the target's soak feat is added, at `Damage_Info`'s `Soak_Difficulty_PC` (3) for the player or `_NPC` (7) for others. The soak is capped at the hits.
-3. **The damage:** hits less soak, never below 0, goes on as above with the same bits.
+1. **The attack:** the dice are rolled at difficulty 6; damage whose source is Strength adds `Automatic_Str_Successes`. If that gives no success and is not a botch, it counts as 1. A melee blow rolled ahead (flag 8) skips this: its hits are the blow's margin ([melee.md](melee.md#resolution)).
+2. **The soak:** the target's `Automatic_Soak_Successes` (Fortitude: +1 a level, `traiteffects000.txt`'s "Discipline (Fortitude)"). Unless the bits are aggravated, a roll of the target's soak feat is added, at `Damage_Info`'s `Soak_Difficulty_PC` (3) for the player or `_NPC` (7) for others (a melee blow brings the soak it rolled ahead). The soak is capped at the hits.
+3. **The damage:** hits less soak, never below 0, times the target's damage filter (its template's `DamageFilter` for the kind, `DamageFilterFlame` for burns), goes on as above with the same bits.
 
 **The soak feat** is chosen by number: from `Soak_vs_Bashing_Kindred` for vampires (or `Soak_vs_Bashing` for mortals), +1 for lethal, +3 for aggravated, and +1 more with `DMG_FALL`. That gives Bashing (Armor_Rating + Stamina + Soak_Pool), Lethal (Armor_Rating + Soak_Pool), Lethal Falling (Armor_Rating / 2 + Soak_Pool + Stamina) and Aggravated (Soak_Pool). A feat's value is the sum of its bases' current values, a base like `Armor_Rating / 2` divided.
 
@@ -58,4 +58,4 @@ Dead, the player stops moving. The client shows `vdata/signs/death.txt`: "You've
 
 ## Not yet
 
-Knockbacks, frenzy checks on big hits (`VampFrenzy_Info`'s `Dmg_Amount` 26, `AggrDmg_Amount` 22), Blood Shield's `HealthBuffer`, burning (a burn sets NPCs alight), the defence roll and melee's bonus soak rolls, damage to NPCs, and the weighting tables Heavy and Light. These belong with combat.
+Knockbacks, frenzy checks on big hits (`VampFrenzy_Info`'s `Dmg_Amount` 26, `AggrDmg_Amount` 22), Blood Shield's `HealthBuffer`, burning (a burn sets NPCs alight) and the weighting tables Heavy and Light. These belong with combat. Melee blows, their defence and soak rolls and damage to NPCs are in [melee.md](melee.md#resolution).

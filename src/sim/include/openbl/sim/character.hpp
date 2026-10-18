@@ -12,6 +12,7 @@
 #include "openbl/formats/state_tree.hpp"
 #include "openbl/formats/vdata.hpp"
 
+#include <array>
 #include <functional>
 #include <map>
 #include <optional>
@@ -46,9 +47,19 @@ struct HealthRules {
     int heal_percent = 5;
     int aggravated_heal_delay_percent = 100;
     int blood_to_health = 10; // VampFeedingHeal_Info: health a blood point heals.
-    int soak_difficulty_pc = 3; // Damage_Info.
+    // Damage_Info: the difficulty of the soak roll and of melee's defence
+    // roll, for the player and for NPCs.
+    int soak_difficulty_pc = 3, soak_difficulty_npc = 7;
+    int defense_difficulty_pc = 3, defense_difficulty_npc = 7;
     // MakePlayerUnkillable: damage stops here (vampire.dll's constant).
     int unkillable_cap = 75;
+    // Melee_Reactions: how a melee blow's margin (openbl/sim/damage.hpp)
+    // turns out, each "this or less". For the attacker: blocked hard, else
+    // blocked, else it hits. For the defender: a dodge with a counter, a
+    // dodge, a block, a staggering block, else hit (knocked back). (The
+    // shipped rules.txt: -3, -1; -3, -1, 1, 4.)
+    float attacker_blocked_major = -3, attacker_blocked = 0;
+    float defender_dodge_attack = -4, defender_dodge = -2, defender_block = 0, defender_block_stagger = 2;
 
     static HealthRules from_rules_txt(const formats::KvDocument& doc);
 };
@@ -151,6 +162,15 @@ public:
     bool set_field(std::string_view name, int value);
 
     bool male() const { return current("Gender") == 1; }
+    // The template's General "Kindred": vampires soak with the Kindred soak
+    // feats (openbl/sim/damage.hpp).
+    bool kindred = true;
+    // Not the player: NPCs roll their soak and defence at Damage_Info's NPC
+    // difficulties.
+    bool npc = false;
+    // The template's DamageFilterBashing, ...Lethal, ...Aggravated and
+    // ...Flame: what part of each kind of damage it takes (1: all).
+    std::array<float, 4> damage_filter{1.0f, 1.0f, 1.0f, 1.0f};
     // The discipline selected for use (the original's m_iLastDiscipline:
     // what the right mouse button activates), and at which level; empty:
     // none chosen yet.

@@ -8,6 +8,7 @@
 #include <cctype>
 #include <charconv>
 #include <cstdio>
+#include <cstdlib>
 #include <limits>
 #include <stdexcept>
 
@@ -396,6 +397,16 @@ Character Character::from_template(const Rules& rules, std::string_view template
         c.set("Clan", *clan);
     }
     c.set("Gender", gender);
+    if (const std::string_view k = formats::vdata_field(t.general, "Kindred"); !k.empty()) {
+        c.kindred = parse_int(k).value_or(1) != 0;
+    }
+    static constexpr std::array<std::string_view, 4> kFilters{"DamageFilterBashing", "DamageFilterLethal",
+                                                              "DamageFilterAggravated", "DamageFilterFlame"};
+    for (std::size_t i = 0; i < kFilters.size(); ++i) {
+        if (const std::string_view f = formats::vdata_field(t.general, kFilters[i]); !f.empty()) {
+            c.damage_filter[i] = static_cast<float>(std::atof(std::string(f).c_str()));
+        }
+    }
     const int kit = c.current("Starting_Equipment");
     if (kit >= 0 && kit < static_cast<int>(rules.items.starting_equipment.size())) {
         const auto& equipment = rules.items.starting_equipment[static_cast<std::size_t>(kit)];

@@ -1,6 +1,7 @@
 #include "openbl/sim/world.hpp"
 
 #include "openbl/sim/advancement.hpp"
+#include "openbl/sim/damage.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/triggers.hpp"
 
@@ -495,6 +496,61 @@ Player& World::spawn_player() {
     player_->teleport(*this, {feet[0], feet[1], feet[2] + 1.0f});
     touch();
     return *player_;
+}
+
+Character* World::character(EntityId id) {
+    if (const auto it = npc_characters_.find(id); it != npc_characters_.end()) {
+        return &it->second;
+    }
+    const Entity* e = entity(id);
+    if (!rules_ || !e || !e->classname().starts_with("npc_") || e->classname() == "npc_maker") {
+        return nullptr;
+    }
+    const auto known = [&](std::string_view name) {
+        return std::any_of(rules_->templates.begin(), rules_->templates.end(),
+                           [&](const formats::CharTemplate& t) { return formats::iequals(t.template_name, name); });
+    };
+    std::string name(e->value("stattemplate"));
+    if (name.empty() || !known(name)) {
+        name = "NPCGeneric";
+    }
+    if (!known(name)) {
+        return nullptr;
+    }
+    Character c = Character::from_template(*rules_, name, 1);
+    c.npc = true;
+    return &npc_characters_.emplace(id, std::move(c)).first->second;
+}
+
+bool World::hurt_npc(EntityId id, float points, int bits, EntityId attacker) {
+    Character* c = character(id);
+    Entity* e = entity(id);
+    if (!c || !e || dead(*c)) {
+        return false;
+    }
+    if (take_damage(*c, points, bits) > 0) {
+        e->fire_output(*this, "OnDamaged", attacker);
+    }
+    if (!dead(*c)) {
+        return false;
+    }
+    e->fire_output(*this, "OnDeath", attacker);
+    return true;
+}
+
+bool World::can_block(EntityId id, const formats::Vec3& from) {
+    const Character* c = character(id);
+    const Entity* e = entity(id);
+    if (!c || !e || dead(*c)) {
+        return false;
+    }
+    const auto item = rules_->item_defs.find(e->value("additionalequipment"));
+    if (item == rules_->item_defs.end() || !item->second.type.starts_with("weapon_melee")) {
+        return false;
+    }
+    const formats::Vec3 at = e->position();
+    const float yaw = e->yaw() * 3.14159265f / 180.0f;
+    return (from[0] - at[0]) * std::cos(yaw) + (from[1] - at[1]) * std::sin(yaw) > 0;
 }
 
 void World::revisit() {

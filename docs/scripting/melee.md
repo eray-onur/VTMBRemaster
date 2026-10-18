@@ -30,4 +30,24 @@ Each hit record gives a stretch of the attack (start and end cycles), a bone (a 
 
 ## Resolution
 
-What a hit does is dice: `rules.txt`'s `Melee_Reactions` read the attacker's successes over the defender's. At −3 or below the attacker is blocked hard, at −1 blocked; the defender dodges with an attack at −3 or below, dodges at −1, blocks at 1, blocks staggering at 4, and above that is hit and knocked back (the hit record's four reactions, one per side the victim is struck from). The fists' activation: `"Dmg"` `2 Bashing Close_Combat_Brawl DMG_FIST`, `BaseLethality` 8, `SkillRequirement` 1, `knockback_chance` 0.3; `MeleeDamageScalar` 1. Not yet: NPCs have no character sheets, so nothing is rolled or damaged, and NPCs neither react nor block the player's way.
+What a blow does, as `vampire.dll` works it out (read from its code; code: `sim::roll_melee` and the functions beside it in `openbl/sim/damage.hpp`, `World::character`, `World::hurt_npc`; tests: `tests/test_damage.cpp`).
+
+**The sheets.** An NPC's character sheet is its `stattemplate` keyvalue's template in `npctemplate*.txt` (`TutorialThug`, `Tutorial_Jack`), merged over its `ParentTemplateName` chain like the clans' ([characters.md](characters.md)); OpenBL falls back on `NPCGeneric`. Its General block says whether it is `Kindred` (which soak feats it uses) and gives its `DamageFilterBashing`, `…Lethal`, `…Aggravated` and `…Flame`, the part of each kind of damage it takes (most 1, 0.95 or 0.9 for lethal; some bosses far less). A thug has 20 health (`Max_Health`), Jack 819.
+
+**The rolls** (`CBaseCombatCharacter::CalcAndStoreMeleeDiceRolls`, made for each defender as the blow is aimed; OpenBL rolls when the blow lands, which comes to the same):
+
+- **Attack** (`GetRawAttackValue`): no dice. The weapon activation's `BaseLethality`, plus the attacker's value of the `Dmg`'s feat (the sum of its bases: Brawl + Strength for `Close_Combat_Brawl`), less its `SkillRequirement`, not below 0. A new Brujah (Strength 2, Brawl 1) attacks at 8 + 3 − 1 = 10 with the fists, every time; Potence adds to Strength, so to this. The cvar `raw_attack_value_forced` (−1: off) overrides the feat's value.
+- **Defence:** the defender's `Defensive_Maneuvers` (Dodge + Wits) rolled at `Damage_Info`'s `Defense_Difficulty_NPC` (7; the player's is 3): its successes less ones. Against the player, NPCs add a bonus capped by the cvar `defense_bonus_cap` (not yet).
+- **Soak:** the defender's soak feat for the weapon's damage (`Soak_vs_Bashing`, Armor_Rating + Stamina + Soak_Pool, for a mortal hit by fists) at `Soak_Difficulty_NPC` (7; the player's 3).
+
+**The margin** is the attack less the defence and the soak. `rules.txt`'s `Melee_Reactions` read it, each threshold "this or less" (`0x10349830`, `0x103498b0`): for the attacker, −3 blocked hard, −1 blocked, else it hits; for the defender, −3 a dodge with a counter-attack, −1 a dodge, 1 a block, 4 a staggering block, else hit and knocked back (the hit record's four reactions, one per side the victim is struck from). Missing from the file, `vampire.dll` uses −3, 0; −4, −2, 0, 2.
+
+**Dodging and blocking** (`WasMeleeBlocked`): only a defender holding a melee weapon (`IsHoldingMeleeWeapon`; for NPCs, their `additionalequipment`: the tutorial's thug with a baseball bat, the shovelhead with claws) and facing the attacker (in front of it) dodges or blocks, when the defender's reaction says so; then the blow does nothing. Everyone else takes it whatever the margin. (A virtual check on the defender, vtable +0x510, also has to pass; OpenBL takes it as being alive.)
+
+**The damage** (the damage callback, with `CVDmg_t` flag 8 for blows rolled ahead): the margin is the hits, at least 1, with no further roll; the defender's `Automatic_Soak_Successes` and, unless aggravated, the soak rolled above (at most the hits) come off them. So the soak roll counts twice, against the margin and against the damage. What is left, times the defender's damage filter, goes onto its health. `Automatic_Str_Successes` is added only when the damage's source is Strength itself, not a feat. With the fists, the new Brujah does about 8.3 a blow to the tutorial's thug (two defence dice and one soak die at 7): three blows kill him. Nearly every blow lands; a margin of 4 or less needs the thug to roll 6 or more successes.
+
+**Hurt and killed,** an NPC fires `OnDamaged`, and at 0 health `OnDeath` (the player as activator): 417 `OnDeath` outputs in the shipped maps (the tutorial's counters and popups among them). The viewer prints each blow: the rolls, what the defender does, the damage and the health left.
+
+The fists' activation: `"Dmg"` `2 Bashing Close_Combat_Brawl DMG_FIST`, `BaseLethality` 8, `SkillRequirement` 1, `knockback_chance` 0.3. (`MeleeDamageScalar` in `rules.txt` is Ming Xiao's.)
+
+Not yet: NPCs do not play their reactions, knockbacks or deaths (a dead NPC stays standing), do not fight back, and do not block the player's way; what `knockback_chance` and the knockbacks' `KnockbackPreventTime` do; the defence bonus; NPC sheets are not saved.

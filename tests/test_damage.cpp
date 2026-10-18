@@ -236,3 +236,133 @@ TEST_CASE("Damage: falling onto a map's floor") {
     }
     FAIL("no map with room to fall");
 }
+
+TEST_CASE("Damage: melee blows, as the original rolls them") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    vfs::GameFileSystem fs(*dir);
+    const Rules rules = Rules::load(fs);
+    const HealthRules& h = rules.health;
+    CHECK(h.soak_difficulty_npc == 7);
+    CHECK(h.defense_difficulty_pc == 3);
+    CHECK(h.defense_difficulty_npc == 7);
+    CHECK(h.defender_dodge_attack == -3);
+    CHECK(h.defender_block_stagger == 4);
+
+    // The fists: lethality 8, skill 1, two bashing dice of Unarmed.
+    const auto fists = rules.item_defs.find("item_w_fists");
+    REQUIRE(fists != rules.item_defs.end());
+    CHECK(fists->second.knockback_chance == doctest::Approx(0.3f));
+    REQUIRE(fists->second.activations.size() == 1);
+    const MeleeWeapon weapon = MeleeWeapon::from_activation(fists->second.activations[0]);
+    CHECK(weapon.base_lethality == 8);
+    CHECK(weapon.skill_requirement == 1);
+    CHECK(weapon.feat == "Close_Combat_Brawl");
+    CHECK(weapon.damage.kind == DamageKind::Bashing);
+    CHECK(weapon.damage.dice == 2);
+
+    // A Brujah of Strength 2 and Brawl 1 attacks at 8 + 3 - 1, every time.
+    Character me = Character::from_template(rules, "Player_Brujah", 1);
+    me.set("Strength", 2);
+    me.set("Brawl", 1);
+    CHECK(melee_attack_value(me, weapon) == 10);
+    me.add_effect("Discipline (Potence)"); // Strength +1.
+    CHECK(melee_attack_value(me, weapon) == 11);
+    me.remove_effect("Discipline (Potence)");
+
+    // The tutorial's thug: a mortal, so mortals' soak feats.
+    Character thug = Character::from_template(rules, "TutorialThug", 1);
+    thug.npc = true;
+    CHECK_FALSE(thug.kindred);
+    CHECK(thug.current("Max_Health") == 20);
+    CHECK(soak_feat(DamageKind::Bashing, 0, false) == "Soak_vs_Bashing");
+    CHECK(soak_difficulty(thug) == 7);
+    CHECK(defense_difficulty(me) == 3);
+
+    // The margin's reactions: rules.txt's thresholds, each "this or less".
+    CHECK(defender_reaction(h, -3) == DefenderReaction::DodgeAttack);
+    CHECK(defender_reaction(h, -2) == DefenderReaction::Dodge);
+    CHECK(defender_reaction(h, -1) == DefenderReaction::Dodge);
+    CHECK(defender_reaction(h, 0) == DefenderReaction::Block);
+    CHECK(defender_reaction(h, 1) == DefenderReaction::Block);
+    CHECK(defender_reaction(h, 4) == DefenderReaction::BlockStagger);
+    CHECK(defender_reaction(h, 5) == DefenderReaction::Hit);
+    CHECK(attacker_reaction(h, -3) == AttackerReaction::BlockedMajor);
+    CHECK(attacker_reaction(h, -1) == AttackerReaction::Blocked);
+    CHECK(attacker_reaction(h, 0) == AttackerReaction::Hit);
+
+    // Damage: the margin as hits, less the soak rolled (counted twice).
+    CHECK(melee_damage(thug, {10, 1, 1}, weapon.damage) == 7.0f);
+    CHECK(melee_damage(thug, {2, 3, 1}, weapon.damage) == 0.0f); // One hit, soaked.
+    CHECK(melee_damage(thug, {2, 3, 0}, weapon.damage) == 1.0f);
+    thug.damage_filter[0] = 0.5f;
+    CHECK(melee_damage(thug, {10, 1, 1}, weapon.damage) == 3.5f);
+    thug.damage_filter[0] = 1.0f;
+    CHECK(melee_damage(thug, {10, 1, 1}, {DamageKind::Aggravated, 0, damage_bits::Burn}) == 8.0f);
+
+    // Rolled: two defence dice (Dodge 0 + Wits 2) and one soak die (Stamina
+    // 1) at 7. Nearly every blow lands, for about 8.3 of the thug's 20.
+    std::mt19937 rng(7);
+    int landed = 0;
+    double total = 0;
+    for (int i = 0; i < 4000; ++i) {
+        const MeleeRoll roll = roll_melee(me, thug, weapon, rng);
+        CHECK(roll.attack == 10);
+        if (!avoids(defender_reaction(h, roll.margin()))) {
+            ++landed;
+        }
+        total += melee_damage(thug, roll, weapon.damage);
+    }
+    CHECK(landed > 3900);
+    CHECK(total / 4000 == doctest::Approx(8.34).epsilon(0.04));
+
+    // In the tutorial: NPCs' sheets from their stattemplate.
+    const auto bsp = formats::parse_bsp(*fs.read("maps/sp_tutorial_1.bsp"));
+    World world(bsp);
+    world.set_rules(&rules);
+    world.set_player_character(Character::from_template(rules, "Player_Brujah", 1));
+    world.start();
+    world.spawn_player();
+    world.advance(0.1);
+    const auto one = [&](std::string_view name) {
+        const auto ids = world.find_by_name(name);
+        REQUIRE(ids.size() == 1);
+        return ids[0];
+    };
+    const EntityId bat = one("thug_2"), gun = one("thug_3"), jack = one("Jack");
+    REQUIRE(world.character(bat));
+    CHECK(world.character(bat)->npc);
+    CHECK(hit_points(*world.character(bat)) == 20);
+    CHECK(world.character(jack)->current("Max_Health") > 20);
+    CHECK_FALSE(world.character(world.player()->id()));
+    for (const EntityId id : world.find_by_class("npc_maker")) {
+        CHECK_FALSE(world.character(id));
+    }
+    // Only one holding a melee weapon, facing the blow, dodges or blocks.
+    const auto ahead = [&](EntityId id, float distance) {
+        const Entity* e = world.entity(id);
+        const float yaw = e->yaw() * 3.14159265f / 180.0f;
+        const formats::Vec3 at = e->position();
+        return formats::Vec3{at[0] + distance * std::cos(yaw), at[1] + distance * std::sin(yaw), at[2]};
+    };
+    CHECK(world.can_block(bat, ahead(bat, 40)));
+    CHECK_FALSE(world.can_block(bat, ahead(bat, -40)));
+    CHECK_FALSE(world.can_block(gun, ahead(gun, 40)));
+    CHECK_FALSE(world.can_block(jack, ahead(jack, 40)));
+    // Killed, the thug fires OnDeath; then nothing more happens to it.
+    std::vector<std::string> fired;
+    world.set_trace([&](const TraceEntry& t) {
+        if (t.caller == gun) {
+            fired.emplace_back(t.input);
+        }
+    });
+    CHECK_FALSE(world.hurt_npc(gun, 12.0f, 0, world.player()->id()));
+    CHECK(world.hurt_npc(gun, 9.0f, 0, world.player()->id()));
+    CHECK(dead(*world.character(gun)));
+    CHECK_FALSE(world.can_block(gun, ahead(gun, 40)));
+    CHECK_FALSE(world.hurt_npc(gun, 9.0f, 0, world.player()->id()));
+    world.advance(1.0);
+    CHECK_FALSE(fired.empty());
+}

@@ -190,6 +190,10 @@ ItemDef parse_item_def(const KvDocument& doc) {
         d.droppable = !root.find("is_droppable") || number(root, "is_droppable") != 0;
         d.info_model = text(root, "infomodel");
         d.worth = number(root, "item_worth");
+        if (const KvNode* k = root.find("knockback_chance"); k && !k->is_block) {
+            d.knockback_chance = static_cast<float>(std::atof(k->value.c_str()));
+        }
+        each_block(root, "Activation", [&](const KvNode& a) { d.activations.push_back(fields(&a)); });
         if (const KvNode* sprites = root.find("SpriteData")) {
             for (const char* key : {"weapon", "weapon_s"}) {
                 const KvNode* s = sprites->find(key);

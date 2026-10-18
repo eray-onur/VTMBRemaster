@@ -15,6 +15,7 @@
 #include "openbl/sim/character.hpp"
 
 #include <random>
+#include <string>
 
 namespace openbl::sim {
 
@@ -59,10 +60,63 @@ struct DiceDamage {
 // What it does to `target` (the original's damage callback): the dice
 // rolled at difficulty 6, at least one success unless they botch; less the
 // target's soak (Automatic_Soak_Successes, and unless aggravated a roll of
-// its soak feat for the kind at soak_difficulty_pc), never below 0.
+// its soak feat for the kind at the soak difficulty, the player's or NPCs'),
+// never below 0; times the target's damage filter for the kind.
 int roll_damage(const Character& target, const DiceDamage& damage, std::mt19937& rng);
-// The feat a character soaks a kind of damage with (Kindred's).
-std::string_view soak_feat(DamageKind kind, int bits);
+// The feat a character soaks a kind of damage with: Kindred's
+// (Soak_vs_Bashing_Kindred ...) or mortals' (Soak_vs_Bashing ...).
+std::string_view soak_feat(DamageKind kind, int bits, bool kindred = true);
+// The difficulty of `c`'s soak and defence rolls (Damage_Info).
+int soak_difficulty(const Character& c);
+int defense_difficulty(const Character& c);
+// The part of a kind of damage `c` takes (its template's DamageFilter...;
+// burns use DamageFilterFlame).
+float damage_filter(const Character& c, DamageKind kind, int bits);
+
+// --- Melee (docs/scripting/melee.md#resolution) ------------------------------
+
+// A melee weapon's attack, from its item's activation.
+struct MeleeWeapon {
+    int base_lethality = 5;    // BaseLethality (vampire.dll's default when absent).
+    int skill_requirement = 1; // SkillRequirement.
+    std::string feat;          // The Dmg's feat, whose value is the attacker's skill.
+    DiceDamage damage;         // The Dmg's kind and bits; its dice are left to the blow.
+    // From an activation's fields ("Dmg" "2 Bashing Close_Combat_Brawl
+    // DMG_FIST"). Damage names other than DMG_BURN and DMG_FALL give no bits.
+    static MeleeWeapon from_activation(const formats::VdataFields& activation);
+};
+
+// The attacker's attack value: the weapon's lethality plus the attacker's
+// value of its feat (Brawl + Strength for the fists) less the skill it asks
+// for, not below 0 (GetRawAttackValue, 0x10258290). No dice are rolled.
+int melee_attack_value(const Character& attacker, const MeleeWeapon& weapon);
+
+// A blow's rolls, made as it is aimed (CalcAndStoreMeleeDiceRolls).
+struct MeleeRoll {
+    int attack = 0;  // melee_attack_value.
+    int defense = 0; // The defender's Defensive_Maneuvers roll (Dodge + Wits), its successes less ones.
+    int soak = 0;    // The defender's soak feat roll for the weapon's damage.
+    // What decides the blow: the attack less the defence and the soak.
+    int margin() const { return attack - defense - soak; }
+};
+MeleeRoll roll_melee(const Character& attacker, const Character& defender, const MeleeWeapon& weapon,
+                     std::mt19937& rng);
+
+// How a blow turns out for each side, by its margin and rules.txt's
+// Melee_Reactions.
+enum class AttackerReaction { Hit, Blocked, BlockedMajor };
+enum class DefenderReaction { DodgeAttack, Dodge, Block, BlockStagger, Hit };
+AttackerReaction attacker_reaction(const HealthRules& rules, int margin);
+DefenderReaction defender_reaction(const HealthRules& rules, int margin);
+// A dodge or a block: a defender able to, facing the blow, takes nothing
+// (WasMeleeBlocked).
+bool avoids(DefenderReaction reaction);
+
+// The damage a blow that lands does: its margin as the hits (at least 1),
+// less the defender's Automatic_Soak_Successes and, unless aggravated, the
+// soak rolled (at most the hits; the soak counts against both the margin and
+// the damage, as in the original); times the defender's damage filter.
+float melee_damage(const Character& defender, const MeleeRoll& roll, const DiceDamage& damage);
 
 // Landing at `speed` (units per second down) under `gravity`: how far that
 // fall was, past the safe distance, in dice (the game rules'

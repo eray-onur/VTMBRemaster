@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <string>
+#include <vector>
 
 namespace openbl::sim {
 
@@ -27,6 +28,18 @@ HealthRules HealthRules::from_rules_txt(const formats::KvDocument& doc) {
         integer("RuleData/VampHeal_Info/Aggravated_Heal_Delay_Percent", r.aggravated_heal_delay_percent);
     r.blood_to_health = integer("RuleData/VampHeal_Info/VampFeedingHeal_Info/BloodToHealthRatio", r.blood_to_health);
     r.soak_difficulty_pc = integer("RuleData/Damage_Info/Soak_Difficulty_PC", r.soak_difficulty_pc);
+    r.soak_difficulty_npc = integer("RuleData/Damage_Info/Soak_Difficulty_NPC", r.soak_difficulty_npc);
+    r.defense_difficulty_pc = integer("RuleData/Damage_Info/Defense_Difficulty_PC", r.defense_difficulty_pc);
+    r.defense_difficulty_npc = integer("RuleData/Damage_Info/Defense_Difficulty_NPC", r.defense_difficulty_npc);
+    const auto threshold = [&](std::string_view key, float& out) {
+        out = formats::vdata_number(doc, "RuleData/Melee_Reactions/" + std::string(key), out);
+    };
+    threshold("SuccessesForAttackerBlockedMajor", r.attacker_blocked_major);
+    threshold("SuccessesForAttackerBlocked", r.attacker_blocked);
+    threshold("SuccessesForDefenderDodgeAttack", r.defender_dodge_attack);
+    threshold("SuccessesForDefenderDodge", r.defender_dodge);
+    threshold("SuccessesForDefenderBlock", r.defender_block);
+    threshold("SuccessesForDefenderBlockStagger", r.defender_block_stagger);
     return r;
 }
 
@@ -89,15 +102,33 @@ DiceRoll roll_dice(int dice, int difficulty, std::mt19937& rng) {
     return r;
 }
 
-std::string_view soak_feat(DamageKind kind, int bits) {
-    // vampire.dll picks by number: Kindred's bashing soak, then +1 lethal,
-    // +3 aggravated, and one further for falls.
-    static constexpr std::array<std::string_view, 5> kFeats{
-        "Soak_vs_Bashing_Kindred", "Soak_vs_Lethal_Kindred", "Soak_vs_Lethal_Falling_Kindred",
-        "Soak_vs_Aggravated_Kindred", "Damage"};
+std::string_view soak_feat(DamageKind kind, int bits, bool kindred) {
+    // vampire.dll picks by number in feats.txt: the bashing soak (mortals' or
+    // Kindred's), then +1 lethal, +3 aggravated, and one further for falls.
+    static constexpr std::array<std::string_view, 9> kFeats{
+        "Soak_vs_Bashing",         "Soak_vs_Lethal",         "Soak_vs_Lethal_Falling",
+        "Soak_vs_Aggravated",      "Soak_vs_Bashing_Kindred", "Soak_vs_Lethal_Kindred",
+        "Soak_vs_Lethal_Falling_Kindred", "Soak_vs_Aggravated_Kindred", "Damage"};
     static constexpr std::array<int, 3> kOffset{0, 1, 3};
-    const int i = kOffset[static_cast<std::size_t>(kind)] + ((bits & damage_bits::Fall) ? 1 : 0);
+    const int i = (kindred ? 4 : 0) + kOffset[static_cast<std::size_t>(kind)] + ((bits & damage_bits::Fall) ? 1 : 0);
     return kFeats[static_cast<std::size_t>(i)];
+}
+
+int soak_difficulty(const Character& c) {
+    const HealthRules& r = c.rules().health;
+    return c.npc ? r.soak_difficulty_npc : r.soak_difficulty_pc;
+}
+
+int defense_difficulty(const Character& c) {
+    const HealthRules& r = c.rules().health;
+    return c.npc ? r.defense_difficulty_npc : r.defense_difficulty_pc;
+}
+
+float damage_filter(const Character& c, DamageKind kind, int bits) {
+    if (bits & damage_bits::Burn) {
+        return c.damage_filter[3];
+    }
+    return c.damage_filter[std::min<std::size_t>(static_cast<std::size_t>(kind), 2)];
 }
 
 int roll_damage(const Character& target, const DiceDamage& damage, std::mt19937& rng) {
@@ -111,10 +142,111 @@ int roll_damage(const Character& target, const DiceDamage& damage, std::mt19937&
     }
     int soak = target.current("Automatic_Soak_Successes");
     if (!(damage.bits & damage_bits::Aggravated)) {
-        const int pool = target.trait(soak_feat(damage.kind, damage.bits)).value_or(0);
-        soak = std::min(soak + roll_dice(pool, target.rules().health.soak_difficulty_pc, rng).net(), hits);
+        const int pool = target.trait(soak_feat(damage.kind, damage.bits, target.kindred)).value_or(0);
+        soak = std::min(soak + roll_dice(pool, soak_difficulty(target), rng).net(), hits);
     }
-    return std::max(0, hits - soak);
+    return static_cast<int>(static_cast<float>(std::max(0, hits - soak)) *
+                            damage_filter(target, damage.kind, damage.bits));
+}
+
+MeleeWeapon MeleeWeapon::from_activation(const formats::VdataFields& activation) {
+    MeleeWeapon w;
+    const auto integer = [&](std::string_view key, int fallback) {
+        const std::string_view v = formats::vdata_field(activation, key);
+        return v.empty() ? fallback : std::atoi(std::string(v).c_str());
+    };
+    w.base_lethality = integer("BaseLethality", w.base_lethality);
+    w.skill_requirement = integer("SkillRequirement", w.skill_requirement);
+    // "<dice> <kind> <feat> <damage names...>"
+    std::vector<std::string> words;
+    const std::string_view dmg = formats::vdata_field(activation, "Dmg");
+    for (std::size_t i = 0; i < dmg.size();) {
+        while (i < dmg.size() && (dmg[i] == ' ' || dmg[i] == '\t')) {
+            ++i;
+        }
+        std::size_t j = i;
+        while (j < dmg.size() && dmg[j] != ' ' && dmg[j] != '\t') {
+            ++j;
+        }
+        if (j > i) {
+            words.emplace_back(dmg.substr(i, j - i));
+        }
+        i = j;
+    }
+    if (words.size() > 0) {
+        w.damage.dice = std::atoi(words[0].c_str());
+    }
+    if (words.size() > 1) {
+        static constexpr std::array<std::string_view, 3> kKinds{"Bashing", "Lethal", "Aggravated"};
+        for (std::size_t k = 0; k < kKinds.size(); ++k) {
+            if (formats::iequals(words[1], kKinds[k])) {
+                w.damage.kind = static_cast<DamageKind>(k);
+            }
+        }
+    }
+    if (words.size() > 2) {
+        w.feat = words[2];
+    }
+    for (std::size_t i = 3; i < words.size(); ++i) {
+        if (formats::iequals(words[i], "DMG_BURN")) {
+            w.damage.bits |= damage_bits::Burn;
+        } else if (formats::iequals(words[i], "DMG_FALL")) {
+            w.damage.bits |= damage_bits::Fall;
+        }
+    }
+    return w;
+}
+
+int melee_attack_value(const Character& attacker, const MeleeWeapon& weapon) {
+    const int skill = attacker.trait(weapon.feat).value_or(0);
+    return std::max(0, weapon.base_lethality + skill - weapon.skill_requirement);
+}
+
+MeleeRoll roll_melee(const Character& attacker, const Character& defender, const MeleeWeapon& weapon,
+                     std::mt19937& rng) {
+    MeleeRoll r;
+    r.attack = melee_attack_value(attacker, weapon);
+    const int defense = defender.trait("Defensive_Maneuvers").value_or(0);
+    r.defense = roll_dice(defense, defense_difficulty(defender), rng).net();
+    const int soak = defender.trait(soak_feat(weapon.damage.kind, weapon.damage.bits, defender.kindred)).value_or(0);
+    r.soak = roll_dice(soak, soak_difficulty(defender), rng).net();
+    return r;
+}
+
+AttackerReaction attacker_reaction(const HealthRules& rules, int margin) {
+    const float m = static_cast<float>(margin);
+    if (m <= rules.attacker_blocked_major) {
+        return AttackerReaction::BlockedMajor;
+    }
+    return m <= rules.attacker_blocked ? AttackerReaction::Blocked : AttackerReaction::Hit;
+}
+
+DefenderReaction defender_reaction(const HealthRules& rules, int margin) {
+    const float m = static_cast<float>(margin);
+    if (m <= rules.defender_dodge_attack) {
+        return DefenderReaction::DodgeAttack;
+    }
+    if (m <= rules.defender_dodge) {
+        return DefenderReaction::Dodge;
+    }
+    if (m <= rules.defender_block) {
+        return DefenderReaction::Block;
+    }
+    return m <= rules.defender_block_stagger ? DefenderReaction::BlockStagger : DefenderReaction::Hit;
+}
+
+bool avoids(DefenderReaction reaction) {
+    return reaction != DefenderReaction::Hit;
+}
+
+float melee_damage(const Character& defender, const MeleeRoll& roll, const DiceDamage& damage) {
+    const int hits = std::max(1, roll.margin());
+    int soak = defender.current("Automatic_Soak_Successes");
+    if (!(damage.bits & damage_bits::Aggravated)) {
+        soak += roll.soak;
+    }
+    soak = std::min(soak, hits);
+    return static_cast<float>(hits - soak) * damage_filter(defender, damage.kind, damage.bits);
 }
 
 int fall_dice(const HealthRules& rules, float speed, float gravity) {
