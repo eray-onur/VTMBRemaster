@@ -91,7 +91,7 @@ namespace {
 
 constexpr const char* kUsage =
     "usage: openbl-viewer [--game DIR] [--mod NAME]... [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH]\n"
-    "                     [--light-scale F] [--fullbright] [--no-fog] [--no-water] [--no-envmap] [--no-bump] [--no-sprites] [--no-ropes] [--no-detail-props] [--no-cull] [--no-area-portals] [--no-prop-fade] [--no-cloth] [--no-shadows] [--no-light-styles] [--no-props] [--no-characters] [--screenshot out.png [--frames N] [--hold KEY[@SECONDS],...] [--click SECONDS,...]] [--time T] [--sequence N [--fps F]] [--shots FILE --out DIR]\n"
+    "                     [--light-scale F] [--fullbright] [--no-fog] [--no-water] [--no-envmap] [--no-bump] [--no-sprites] [--no-ropes] [--no-detail-props] [--no-cull] [--no-area-portals] [--no-prop-fade] [--no-cloth] [--no-shadows] [--no-light-styles] [--no-props] [--no-characters] [--screenshot out.png [--frames N] [--hold KEY[@SECONDS],...] [--click SECONDS,...] [--turn DEG/S]] [--time T] [--sequence N [--fps F]] [--shots FILE --out DIR]\n"
     "                     [--validation] [--no-vsync] [--no-hud] [--dialogue-npc-lines] [--talk NAME [--pick N,...]] [--load SAVE]";
 
 struct Options {
@@ -107,6 +107,7 @@ struct Options {
     // --hold W,Shift,Space@1.5,...: keys held down all along, or from a time on (screenshot runs).
     std::vector<std::pair<platform::Key, float>> held;
     std::vector<float> clicks; // --click 1.0,1.3,...: the left mouse button pressed at these times (screenshot runs).
+    float turn = 0; // --turn DEG/S: the view turns at this rate while walking (screenshot runs).
     std::string clan = "Brujah"; // The player's clan (template Player_<clan>).
     bool female = false;
     render::CharacterOptions characters_options; // --npc-sequence, --pose.
@@ -198,6 +199,8 @@ Options parse_args(int argc, char** argv) {
             o.walk = true;
         } else if (a == "--third-person") {
             o.third_person = true;
+        } else if (a == "--turn") {
+            o.turn = std::stof(next());
         } else if (a == "--click") {
             std::stringstream list(next());
             for (std::string t; std::getline(list, t, ',');) {
@@ -845,11 +848,19 @@ public:
         // Committed to an attack, the controls do nothing until it is over
         // (as in the original): the attack's own motion carries the player
         // (W1 lunges on at about the run's speed, the jabs step in slower).
+        // Each attack faces where the view looks as it starts
+        // (cl_meleefaceattack 1) and keeps that facing while the camera
+        // turns freely around the player.
         if (fighter_.current()) {
+            if (fighter_.count() != faced_attack_) {
+                faced_attack_ = fighter_.count();
+                attack_yaw_ = camera.yaw;
+            }
             cmd.forward = 0;
             cmd.side = 0;
             cmd.jump = false;
-            cmd.driven = fighter_.root_velocity(fight_clock_, player.facing());
+            cmd.yaw = attack_yaw_;
+            cmd.driven = fighter_.root_velocity(fight_clock_, attack_yaw_);
         }
         player.move(*simulation_, cmd, dt);
         const auto eye = player.eye();
@@ -1390,6 +1401,8 @@ private:
     bool fists_ = false;    // Readied.
     float fight_clock_ = 0; // Seconds walked, the attacks' clock.
     std::uint32_t struck_attack_ = 0;
+    std::uint32_t faced_attack_ = 0; // The attack attack_yaw_ was taken for.
+    float attack_yaw_ = 0;           // The facing of the attack under way.
     std::vector<sim::EntityId> struck_; // Hit by that attack.
     std::optional<render::PlayerBody> body_;
     std::pair<int, bool> body_key_{-1, false}; // Clan and gender the model was chosen for.
@@ -2614,6 +2627,7 @@ int run(const Options& options) {
                 // Flying back to the player's eyes.
             } else if (scene->walking()) {
                 camera.look(input, interactive); // Screenshot runs keep their view.
+                camera.yaw += options.turn * std::min(dt, 0.1f);
                 scene->walk(input, camera, std::min(dt, 0.1f));
             } else {
                 camera.update(input, std::min(dt, 0.1f));
