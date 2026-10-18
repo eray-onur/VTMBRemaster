@@ -22,12 +22,30 @@ namespace openbl::sim {
 // of 10000 (Clan, Gender, ...).
 std::optional<int> experience_cost(const Character& character, std::string_view stat);
 
+// AutoLevel (docs/scripting/characters.md#autolevel): the AutoLevel_Template
+// stat holds a leveling template's index in Rules::leveling (-1: off), as
+// vampire.dll's vautolvl sets it. The sheet's "Turn AutoLevel On" picks the
+// clan's Default_AutoLevel_Template ("Brujah_Default").
+std::optional<int> default_autolevel_template(const Character& character);
+// Spends experience as a leveling template lists it: each Level, in order,
+// buys its stat up to its value (a stat at its maximum counts as done),
+// waiting at the first it cannot pay for. Returns the dots bought.
+int spend_experience(Character& character, const formats::LevelingTemplate& levels);
+// Spends it with the character's AutoLevel_Template, if any: vampire.dll does
+// when vautolvl sets it and each time the player spawns (every map entered).
+int auto_level(Character& character);
+
 // The raises bought since the screen opened, made on the character itself
 // (so experience awarded meanwhile is kept). Only stats the sheet shows can
 // be raised: the attributes, abilities and the disciplines the character has.
 class Advancement {
 public:
-    explicit Advancement(Character& character) : character_(&character) {}
+    explicit Advancement(Character& character)
+        : autolevel(character.current("AutoLevel_Template") >= 0), character_(&character) {}
+
+    // The sheet's AutoLevel switch ("Turn AutoLevel On"/"Off"), applied on
+    // Accept as client.dll does.
+    bool autolevel;
 
     Character& character() { return *character_; }
     const Character& character() const { return *character_; }
@@ -38,8 +56,12 @@ public:
     bool lower(std::string_view stat);
     // How many dots of a stat have been bought.
     int raised(std::string_view stat) const;
-    // Undoes every raise (Cancel). Accept keeps them: the caller just ends it.
+    // Undoes every raise (Cancel).
     void cancel();
+    // Keeps the raises (Accept); if the switch changed, sets AutoLevel_Template
+    // to the clan's default template or -1, and levels with it at once
+    // (client.dll's "vautolvl %d").
+    void accept();
 
 private:
     Character* character_;

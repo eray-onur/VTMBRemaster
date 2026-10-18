@@ -498,7 +498,8 @@ void CharacterSheet::draw_sheet(const sim::Character& character) {
         const std::string xp = std::to_string(std::max(0, character.current("Experience")));
         ui_.text(*f, std::round(X(1129) - ui_.text_width(*f, xp) * 0.5f), Y(628), xp, kTitle);
     }
-    button(1000, 650, 1259, 673, "Turn AutoLevel On");
+    // strings.txt UIMiscStrs 20 and 21, by the switch.
+    button(1000, 650, 1259, 673, advancement && advancement->autolevel ? "Turn AutoLevel Off" : "Turn AutoLevel On");
     button(1000, 680, 1122, 703, "Accept");
     button(1136, 680, 1259, 703, "Cancel");
 }

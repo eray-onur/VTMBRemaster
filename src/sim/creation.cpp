@@ -37,8 +37,8 @@ bool is_discipline(const Rules& rules, std::string_view stat) {
     return false;
 }
 
-// The template's general field (Kindred, ...) and its attribute fields
-// (CharGen_AutoLevel_Template, ...).
+} // namespace
+
 std::string template_field(const Rules& rules, const std::string& name, std::string_view key) {
     const auto t = formats::resolve_char_template(rules.templates, name);
     for (const auto* fields : {&t.general, &t.attributes}) {
@@ -49,7 +49,36 @@ std::string template_field(const Rules& rules, const std::string& name, std::str
     return {};
 }
 
-} // namespace
+bool dependency_holds(const Character& character, std::string_view dependency) {
+    if (dependency.empty()) {
+        return true;
+    }
+    std::istringstream in{std::string(dependency)};
+    std::string stat, op, value;
+    in >> stat >> op >> value;
+    const Rules& rules = character.rules();
+    const formats::StatDef* s = rules.stat(stat);
+    if (!s) {
+        return false;
+    }
+    std::optional<int> want;
+    if (!value.empty() && (std::isdigit(static_cast<unsigned char>(value[0])) || value[0] == '-')) {
+        want = std::atoi(value.c_str());
+    } else {
+        want = rules.value_of_name(*s, value);
+    }
+    if (!want) {
+        return false;
+    }
+    const int have = character.current(stat);
+    return op == "==" ? have == *want
+           : op == "!=" ? have != *want
+           : op == "<"  ? have < *want
+           : op == "<=" ? have <= *want
+           : op == ">"  ? have > *want
+           : op == ">=" ? have >= *want
+                        : false;
+}
 
 std::optional<Pool> pool_of(const Character& character, std::string_view stat) {
     for (const StatGroup& g : kStatGroups) {
@@ -147,39 +176,8 @@ const formats::LevelingTemplate* Creation::chargen_template() const {
 }
 
 void Creation::auto_level(const formats::LevelingTemplate& levels) {
-    // "<Trait> <comparison> <value>", the value a number or a name in the
-    // stat's name table.
-    auto holds = [&](const std::string& dependency) {
-        if (dependency.empty()) {
-            return true;
-        }
-        std::istringstream in(dependency);
-        std::string stat, op, value;
-        in >> stat >> op >> value;
-        const formats::StatDef* s = rules_->stat(stat);
-        if (!s) {
-            return false;
-        }
-        std::optional<int> want;
-        if (!value.empty() && (std::isdigit(static_cast<unsigned char>(value[0])) || value[0] == '-')) {
-            want = std::atoi(value.c_str());
-        } else {
-            want = rules_->value_of_name(*s, value);
-        }
-        if (!want) {
-            return false;
-        }
-        const int have = character_.current(stat);
-        return op == "==" ? have == *want
-               : op == "!=" ? have != *want
-               : op == "<"  ? have < *want
-               : op == "<=" ? have <= *want
-               : op == ">"  ? have > *want
-               : op == ">=" ? have >= *want
-                            : false;
-    };
     for (const auto& step : levels.steps) {
-        if (!holds(step.dependency)) {
+        if (!dependency_holds(character_, step.dependency)) {
             continue;
         }
         for (const auto& [stat, value] : step.level) {

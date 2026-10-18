@@ -369,3 +369,48 @@ TEST_CASE("Experience: what raising a stat costs, and raises undone") {
     CHECK(pc.current("Strength") == 1);
     CHECK(pc.current("Experience") == 110);
 }
+
+TEST_CASE("AutoLevel: experience spent as the clan's default template lists it") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const Rules rules = Rules::load(fs);
+    Character pc = Character::from_template(rules, "Player_Brujah", 1);
+    CHECK(pc.current("AutoLevel_Template") == -1);
+    const auto index = default_autolevel_template(pc);
+    REQUIRE(index);
+    CHECK(rules.leveling[static_cast<std::size_t>(*index)].internal_name == "Brujah_Default");
+
+    // The switch takes effect on Accept, spending at once: Strength 2 (4),
+    // Potence 2 (5), Intimidation 1 (3), Brawl 1 (3), Dexterity 1 (has it),
+    // Melee 1 (3); Firearms 1 (3) waits with 2 left.
+    pc.set("Experience", 20);
+    Advancement a(pc);
+    CHECK_FALSE(a.autolevel);
+    a.autolevel = true;
+    a.accept();
+    CHECK(pc.current("AutoLevel_Template") == *index);
+    CHECK(pc.current("Strength") == 2);
+    CHECK(pc.current("Potence") == 2);
+    CHECK(pc.current("Melee") == 1);
+    CHECK(pc.current("Firearms") == 0);
+    CHECK(pc.current("Experience") == 2);
+    // Later (the player spawning in the next map): Firearms 1, Brawl 2,
+    // Dodge 1 at 3 each; Presence 2 (5) waits.
+    pc.add("Experience", 10);
+    CHECK(auto_level(pc) == 3);
+    CHECK(pc.current("Brawl") == 2);
+    CHECK(pc.current("Dodge") == 1);
+    CHECK(pc.current("Presence") == 1);
+    CHECK(pc.current("Experience") == 3);
+    // Off again: nothing is spent.
+    Advancement off(pc);
+    CHECK(off.autolevel);
+    off.autolevel = false;
+    off.accept();
+    CHECK(pc.current("AutoLevel_Template") == -1);
+    pc.add("Experience", 50);
+    CHECK(auto_level(pc) == 0);
+}

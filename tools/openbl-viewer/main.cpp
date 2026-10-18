@@ -1996,7 +1996,15 @@ int run(const Options& options) {
                             sheet_open = false;
                             break;
                         case ui::CharacterSheet::Action::Accept:
+                            if (advancement) {
+                                advancement->accept();
+                            }
                             sheet_open = false;
+                            break;
+                        case ui::CharacterSheet::Action::AutoLevel:
+                            if (advancement) {
+                                advancement->autolevel = !advancement->autolevel;
+                            }
                             break;
                         default:
                             if (const auto tab = sheet->tab_at(at->x, at->y)) {

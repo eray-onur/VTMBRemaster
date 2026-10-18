@@ -36,6 +36,15 @@ extern const std::array<StatGroup, 6> kStatGroups;
 // nullopt for anything else.
 std::optional<Pool> pool_of(const Character& character, std::string_view stat);
 
+// A clan template's field (its general ones, as Kindred, then its
+// attributes, as CharGen_AutoLevel_Template); empty if it has none.
+std::string template_field(const Rules& rules, const std::string& template_name, std::string_view key);
+
+// A leveling template's "<Trait> <comparison> <value>" ("Attrib_Order ==
+// Physical_Mental_Social"; the value a number or a name in the stat's name
+// table), on the character's current values. Empty holds.
+bool dependency_holds(const Character& character, std::string_view dependency);
+
 class Creation {
 public:
     // A new character from a clan template ("Player_Brujah"), every point

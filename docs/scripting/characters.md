@@ -30,6 +30,12 @@ The creation wizard spends them with the clan's `CharGen_AutoLevel_Template` (`B
 
 **Spending** (`sim::Advancement`): a dot bought raises the stat's base and current values and takes its cost from Experience; Accept keeps what was bought and Cancel undoes it (strings.txt: "Exits without keeping your current changes"). Lowering a dot bought while the sheet is open gives back what it cost; `client.dll`'s matching refund (`GetCostToSell`, the buy cost at one rating lower) is never called, so whether the original's sheet lets a dot be taken back is not confirmed. The raises are made on the character itself, so experience awarded while the sheet is open is kept.
 
+### AutoLevel
+
+The player's `AutoLevel_Template` stat (-1 by default: off) is a leveling template's index in `levelingtemplate_000.txt`, in file order. `vampire.dll`'s console command `vautolvl N [M …]` sets it to each number in turn and levels with it each time, as creation's `vautolvl <template> -1` does; levelling spends experience as the template lists it: each `Level`, in order, buys its stat a dot at a time at the costs above up to its value, a stat at its maximum counting as done, and waits at the first it cannot pay for. The clans' `Default_AutoLevel_Template`s (`Brujah_Default` …) are such lists, 39 to 57 levels each. The player also levels when it spawns (the player's spawn code ends with it), which happens in every map entered: OpenBL levels at a new game's start and at each level change, not when a save is loaded.
+
+The sheet's "Turn AutoLevel On" / "Turn AutoLevel Off" flips a switch that `client.dll` sends on Accept, only if it changed: `vautolvl <the clan's Default_AutoLevel_Template>` or `vautolvl -1`. So a male Brujah with 20 experience turning it on buys Strength 2, Potence 2, Intimidation 1, Brawl 1 and Melee 1 at once and keeps 2, waiting for 3 to buy Firearms 1.
+
 ## In scripts
 
 Characters are entities with more fields and methods ([README.md](README.md#entities)).
@@ -43,4 +49,4 @@ Characters are entities with more fields and methods ([README.md](README.md#enti
 
 **Quests** (`quests_*.txt`, 62 quests): a quest's state is 0 until set. The first time the player reaches a state, it pays the state's experience and money and runs its `Event` script. 139 states award experience: 138 by an award's name in `experience_table.txt` (`"AwardXP" "Carson01"`) and one by a number; no shipped state has an event. Each named award pays once, whether it comes from a quest state or from `AwardExperience`.
 
-Not yet: the other character methods in the DLL (`CalcFeat`, `BumpStat`, `SetDisposition`, `React`, `SeductiveFeed`, `DialogDiscipline`, `StartBarter`, `IsFollowerOf`, …), NPCs' sheets (templates from `npctemplate*.txt`), dialogue fields such as `times_talked`, feats, AutoLevel, and keeping the character through a level change or a save.
+Not yet: the other character methods in the DLL (`CalcFeat`, `BumpStat`, `SetDisposition`, `React`, `SeductiveFeed`, `DialogDiscipline`, `StartBarter`, `IsFollowerOf`, …), NPCs' sheets (templates from `npctemplate*.txt`), dialogue fields such as `times_talked`, feats, and keeping the character through a level change or a save.

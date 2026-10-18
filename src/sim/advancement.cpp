@@ -89,6 +89,53 @@ std::optional<int> experience_cost(const Character& character, std::string_view 
     return std::nullopt;
 }
 
+std::optional<int> default_autolevel_template(const Character& character) {
+    const Rules& rules = character.rules();
+    const std::string clan(clan_name(character.current("Clan")));
+    const std::string name = template_field(rules, "Player_" + clan, "Default_AutoLevel_Template");
+    for (std::size_t i = 0; i < rules.leveling.size(); ++i) {
+        if (!name.empty() && formats::iequals(rules.leveling[i].internal_name, name)) {
+            return static_cast<int>(i);
+        }
+    }
+    return std::nullopt;
+}
+
+int spend_experience(Character& character, const formats::LevelingTemplate& levels) {
+    int bought = 0;
+    for (const auto& step : levels.steps) {
+        if (!dependency_holds(character, step.dependency)) {
+            continue;
+        }
+        for (const auto& [stat, value] : step.level) {
+            const int target = std::atoi(value.c_str());
+            while (character.stat(stat) && character.stat(stat)->base < target) {
+                const auto cost = experience_cost(character, stat);
+                const formats::StatDef* def = character.rules().stat(stat);
+                if (!cost && def && character.stat(stat)->base >= def->max) {
+                    break; // As high as it goes.
+                }
+                if (!cost || character.current("Experience") < *cost) {
+                    return bought; // It waits for experience it does not have.
+                }
+                character.add("Experience", -*cost);
+                character.add(stat, 1);
+                ++bought;
+            }
+        }
+    }
+    return bought;
+}
+
+int auto_level(Character& character) {
+    const int index = character.current("AutoLevel_Template");
+    const auto& templates = character.rules().leveling;
+    if (index < 0 || static_cast<std::size_t>(index) >= templates.size()) {
+        return 0;
+    }
+    return spend_experience(character, templates[static_cast<std::size_t>(index)]);
+}
+
 bool Advancement::raise(std::string_view stat) {
     if (!pool_of(*character_, stat)) {
         return false; // Not on the sheet.
@@ -127,6 +174,16 @@ void Advancement::cancel() {
         const std::string stat = raised_.begin()->first;
         lower(stat);
     }
+}
+
+void Advancement::accept() {
+    raised_.clear();
+    if (autolevel == (character_->current("AutoLevel_Template") >= 0)) {
+        return;
+    }
+    const auto index = autolevel ? default_autolevel_template(*character_) : std::nullopt;
+    character_->set("AutoLevel_Template", index.value_or(-1));
+    auto_level(*character_);
 }
 
 } // namespace openbl::sim

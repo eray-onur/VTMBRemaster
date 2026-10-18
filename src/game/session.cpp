@@ -6,6 +6,7 @@
 #include "openbl/formats/save_state.hpp"
 #include "openbl/formats/keyvalues.hpp"
 #include "openbl/formats/path.hpp"
+#include "openbl/sim/advancement.hpp"
 #include "openbl/sim/player.hpp"
 
 #include <algorithm>
@@ -89,8 +90,11 @@ void Session::start(std::string_view name, sim::Character character) {
     map.world->set_player_character(std::move(character));
     enter(map);
     map.world->start(true);
-    // The player exists before the map's start-up outputs run, as in the game.
-    map.world->spawn_player();
+    // The player exists before the map's start-up outputs run, as in the game,
+    // and spends experience by AutoLevel as it spawns (a loaded save does not).
+    if (sim::Character* c = map.world->spawn_player().character()) {
+        sim::auto_level(*c);
+    }
 }
 
 namespace {

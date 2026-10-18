@@ -1,5 +1,6 @@
 #include "openbl/sim/world.hpp"
 
+#include "openbl/sim/advancement.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/triggers.hpp"
 
@@ -399,6 +400,9 @@ void World::request_level_change(std::string_view map, std::string_view landmark
 Player& World::arrive(const LevelChange& change, Character character) {
     Player& player = spawn_player();
     player.set_character(std::move(character));
+    if (Character* c = player.character()) {
+        auto_level(*c); // As at a spawn: the original spawns the player in every map.
+    }
     if (const auto mark = landmark(change.landmark)) {
         player.teleport(*this, {(*mark)[0] + change.offset[0], (*mark)[1] + change.offset[1],
                                 (*mark)[2] + change.offset[2]});
