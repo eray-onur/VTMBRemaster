@@ -134,46 +134,48 @@ TEST_CASE("Third-person camera: walls pull it in and fade the player") {
     CHECK(low.body_alpha() == doctest::Approx((25.5f - 7 - 18) / 14));
 }
 
-TEST_CASE("Third-person camera: its height trails the eyes on a spring") {
+TEST_CASE("Third-person camera: its height follows a jump as the original's does") {
     game::ThirdPersonCamera camera;
     camera.settle(true);
     formats::Vec3 eye{0, 0, 64};
     const float rest = camera.update(eye, 0, 0, true, 0.016f, open).position[2] - eye[2];
-    // On the ground the camera keeps to the eyes, up a step,
+    // On the ground the camera keeps to the eyes, up a step.
     eye[2] += 18;
     CHECK(camera.update(eye, 0, 0, true, 0.016f, open).position[2] == doctest::Approx(eye[2] + rest));
     camera.update(eye, 0, 0, true, 0.016f, open);
-    // but off it, when the eyes go 40 units up, it stays below at first,
-    camera.set_airborne(true);
-    eye[2] += 40;
-    float z = camera.update(eye, 0, 0, true, 0.016f, open).position[2];
-    CHECK(z < eye[2] + rest - 35);
-    // follows without overshooting (critically damped),
-    float last = z;
-    for (int i = 0; i < 60; ++i) {
-        z = camera.update(eye, 0, 0, true, 1.0f / 60.0f, open).position[2];
-        CHECK(z >= last - 1e-4f);
-        CHECK(z <= eye[2] + rest + 1e-3f);
-        last = z;
+    const float ground = eye[2];
+    // A jump (232 units a second up, 600 down, 0.77 s in the air), then
+    // standing: the camera's rise above its rest height at each tenth of a
+    // second, from the model fitted to footage of the original (a critically
+    // damped follow at 4.8 radians a second; in the footage's pixels, 2.66 a
+    // unit: 0, 2, 10, 26, 44, 62, 75, 81, 76, 64, 50, against the measured
+    // 0, 2, 11, 25, 43, 63, 73, 78, 73, 58, 44).
+    const float model[] = {0.0f, 0.7f, 3.9f, 9.6f, 16.6f, 23.3f, 28.3f, 30.4f, 28.7f, 24.1f, 18.8f};
+    std::vector<float> rise;
+    for (int frame = 0; frame <= 600; ++frame) {
+        const float t = frame / 600.0f;
+        const float up = std::max(0.0f, 232.0f * t - 300.0f * t * t);
+        const bool air = t > 0.0f && t < 232.0f / 300.0f;
+        camera.set_airborne(air);
+        eye[2] = ground + (air ? up : 0.0f);
+        const float z = camera.update(eye, 0, 0, true, 1.0f / 600.0f, open).position[2];
+        if (frame % 60 == 0) {
+            rise.push_back(z - (ground + rest));
+        }
     }
-    // and has come more than half way after a second (critically damped at
-    // 2 radians a second: 3/e^2 of it is left), all the way after three.
-    CHECK(eye[2] + rest - z == doctest::Approx(40 * 3 * std::exp(-2.0f)).epsilon(0.03));
-    for (int i = 0; i < 120; ++i) {
-        z = camera.update(eye, 0, 0, true, 1.0f / 60.0f, open).position[2];
+    REQUIRE(rise.size() == 11);
+    for (std::size_t k = 0; k < rise.size(); ++k) {
+        CHECK(std::abs(rise[k] - model[k]) < 1.0f);
     }
-    CHECK(std::abs(z - (eye[2] + rest)) < 1.0f);
-    // Never more than 50 units behind.
-    eye[2] += 500;
-    z = camera.update(eye, 0, 0, true, 0.016f, open).position[2];
-    CHECK(z == doctest::Approx(eye[2] + rest - 50));
-    // Landed and settled, it keeps to the eyes again.
-    camera.set_airborne(false);
-    for (int i = 0; i < 300; ++i) {
+    // It has settled a second and a half after the landing.
+    for (int i = 0; i < 90; ++i) {
         camera.update(eye, 0, 0, true, 1.0f / 60.0f, open);
     }
-    eye[2] += 18;
-    CHECK(std::abs(camera.update(eye, 0, 0, true, 0.016f, open).position[2] - (eye[2] + rest)) < 0.1f);
+    CHECK(std::abs(camera.update(eye, 0, 0, true, 0.016f, open).position[2] - (ground + rest)) < 1.0f);
+    // Never more than 50 units behind.
+    camera.set_airborne(true);
+    eye[2] += 500;
+    CHECK(camera.update(eye, 0, 0, true, 0.016f, open).position[2] == doctest::Approx(eye[2] + rest - 50));
 }
 
 TEST_CASE("Third-person camera: the views blend over half a second") {

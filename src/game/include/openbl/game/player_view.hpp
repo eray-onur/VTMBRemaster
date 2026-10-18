@@ -68,14 +68,11 @@ struct ThirdPersonSettings {
     float fade_end = 18.0f;       // cam_fadeend: comes within these of the eyes.
     float aim_distance = 2000.0f; // How far along the line of sight the aim point is.
     float transition_speed = 2.0f; // The views blend over 1/this seconds.
-    // Off the ground, the camera's height follows on a spring, as footage of
-    // the original's jumps shows it (cdamp_on 1): this stiff
-    // (cdamp_hookesconstant), stiffer while the arm is pulled in
-    // (cdamp_hookesconstantwall), critically damped, at most max apart.
-    // On the ground it moves with the eyes, and what lag is left settles.
-    float spring = 4.0f;
-    float spring_wall = 15.0f;
-    float spring_max = 50.0f; // cdamp_maxdist.
+    // Off the ground the camera's height follows the eyes' through a
+    // critically damped spring of this angular frequency (rad/s), fitted to
+    // footage of the original's jumps, at most height_lag_max behind.
+    float height_follow = 4.8f;
+    float height_lag_max = 50.0f;
 };
 
 class ThirdPersonCamera {
@@ -120,13 +117,12 @@ private:
     float transition_ = 0.0f;
     float body_alpha_ = 1.0f;
     std::optional<Smoothed> smoothed_;
-    // The sprung height of the camera; its speed, of its own in the air and
-    // of its lag behind the eyes on the ground.
+    // The sprung height of the camera, how fast it moves, and where it would
+    // be without the spring last frame.
     struct Height {
         float z = 0, speed = 0;
-        float last_target = 0; // Where it would be without the spring, last frame.
-        float ground_speed = 0; // How fast that moved, last frame on the ground.
-        bool air = false;
+        float last_target = 0;
+        bool air = false; // Off the ground last frame.
     };
     std::optional<Height> height_;
     bool airborne_ = false;

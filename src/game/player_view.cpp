@@ -176,37 +176,32 @@ CameraView ThirdPersonCamera::update(const formats::Vec3& eye, float pitch, floa
     const float camera_pitch = view_pitch + angle_normalize(arm_pitch + half_angle - view_pitch) * t;
     const float camera_yaw = yaw + angle_normalize(arm_yaw - yaw) * t;
     view.position = {eye[0] + offset[0] * t, eye[1] + offset[1] * t, eye[2] + offset[2] * t};
-    // Off the ground the height trails on a spring (client.dll's camera
-    // damping): footage of the original shows the camera following a jump
-    // up a moment late, peaking after its top, and settling back over about
-    // a second after the landing, without overshooting. The angles stay as
-    // they are. On the ground the camera rides along with the eyes (slopes,
-    // stairs), and only what is left of a jump's lag settles.
+    // The camera's height follows the eyes' through a critically damped
+    // spring once the player leaves the ground: fitted to footage of the
+    // original (Chinatown, a running jump measured on the distant
+    // buildings), the camera rises a moment late, peaks just after the
+    // landing and settles over about a second, within a few pixels of
+    // the model all along. On the ground the camera rides along with the
+    // eyes (slopes, stairs) and only what is left of a jump settles. The
+    // angles stay as they are.
     const float target = view.position[2];
     if (!height_) {
-        height_ = Height{target, 0.0f, target, 0.0f, airborne_};
+        height_ = Height{target, 0.0f, target, airborne_};
     }
     Height& h = *height_;
-    const float moved = target - h.last_target;
-    // Taking off, the camera keeps the speed it had along the ground (the
-    // jump itself is what it trails); landing, what is left is its lag.
-    if (airborne_ && !h.air) {
-        h.speed += h.ground_speed;
+    // (Riding along from the second frame on the ground: the landing's
+    // last drop is the spring's to follow.)
+    if (!airborne_ && !h.air) {
+        h.z += target - h.last_target;
     }
     h.air = airborne_;
-    // (A step up stairs moves it 18 units in a frame: not a speed to keep.)
-    h.ground_speed = airborne_ || seconds <= 0.0f ? 0.0f : std::clamp(moved / seconds, -200.0f, 200.0f);
-    if (!airborne_) {
-        h.z += moved;
-    }
-    const float k = hit.fraction < 1.0f ? s.spring_wall : s.spring;
-    const float damping = 2.0f * std::sqrt(k);
-    for (float left = seconds; left > 0.0f; left -= 0.01f) {
-        const float step = std::min(left, 0.01f);
-        h.speed += (-k * (h.z - target) - damping * h.speed) * step;
+    const float w = s.height_follow;
+    for (float left = seconds; left > 0.0f; left -= 0.005f) {
+        const float step = std::min(left, 0.005f);
+        h.speed += (-w * w * (h.z - target) - 2.0f * w * h.speed) * step;
         h.z += h.speed * step;
     }
-    h.z = std::clamp(h.z, target - s.spring_max, target + s.spring_max);
+    h.z = std::clamp(h.z, target - s.height_lag_max, target + s.height_lag_max);
     h.last_target = target;
     view.position[2] = h.z;
     view.pitch = -angle_normalize(camera_pitch);
