@@ -66,7 +66,7 @@ struct ThirdPersonSettings {
     float trace_radius = 9.0f;    // cam_trace_radius.
     float fade_start = 32.0f;     // cam_fadestart: the player fades out as the camera
     float fade_end = 18.0f;       // cam_fadeend: comes within these of the eyes.
-    float aim_distance = 2000.0f; // How far the line of sight is traced.
+    float aim_distance = 2000.0f; // How far along the line of sight the aim point is.
     float transition_speed = 2.0f; // The views blend over 1/this seconds.
     // Off the ground the camera's height stays at the take-off's; landing
     // at another height it eases there with this time constant (seconds).

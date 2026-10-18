@@ -114,20 +114,19 @@ CameraView ThirdPersonCamera::update(const formats::Vec3& eye, float pitch, floa
     // client.dll works in Source's angles: pitch down positive.
     const float view_pitch = -pitch;
 
-    // What the eyes look at: the line of sight traced up to aim_distance.
+    // The aim point: aim_distance along the line of sight, not traced
+    // (0x100fcec0 traces it too, for the crosshair, but the camera is given
+    // the untraced point), so walls in view do not move the camera.
     const formats::Vec3 f = forward(view_pitch, yaw);
-    const formats::Vec3 far{eye[0] + f[0] * s.aim_distance, eye[1] + f[1] * s.aim_distance,
+    const formats::Vec3 aim{eye[0] + f[0] * s.aim_distance, eye[1] + f[1] * s.aim_distance,
                             eye[2] + f[2] * s.aim_distance};
-    const float aim_fraction = trace(eye, far, 0.0f).fraction;
-    const formats::Vec3 aim{eye[0] + (far[0] - eye[0]) * aim_fraction, eye[1] + (far[1] - eye[1]) * aim_fraction,
-                            eye[2] + (far[2] - eye[2]) * aim_fraction};
 
     // The arm from the eyes to the camera: turned back from the line of sight
     // so that, seen from the camera at ideal_distance, the eyes and the aim
     // point are target_angle apart (the triangle eyes-aim-camera has that
     // angle at the camera). It stops at straight up.
     const float opposite = s.ideal_distance * std::sin(s.target_angle / kDegrees);
-    const float to_aim = std::max(s.aim_distance * aim_fraction, opposite);
+    const float to_aim = std::max(s.aim_distance, opposite);
     float arm_pitch = angle_mod(view_pitch - (std::acos(opposite / to_aim) * kDegrees + 90.0f - s.target_angle));
     arm_pitch = std::min(arm_pitch, 270.0f);
     float arm_yaw = yaw;

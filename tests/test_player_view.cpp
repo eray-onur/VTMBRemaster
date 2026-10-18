@@ -85,6 +85,27 @@ TEST_CASE("Third-person camera: behind and above the eyes, looking between them 
     CHECK(d.position[2] == doctest::Approx(eye[2] + 85).epsilon(1e-4));
 }
 
+TEST_CASE("Third-person camera: what the player faces does not move it") {
+    // A wall 20 units in front of the eyes, nothing behind: the camera is
+    // where it is in the open (client.dll places it from the untraced aim).
+    const formats::Vec3 eye{0, 0, 64};
+    auto ahead = [&](const formats::Vec3& from, const formats::Vec3& to, float) {
+        const bool forward = to[0] - from[0] > 0;
+        return forward ? game::CameraHit{20.0f / 2000.0f, {-1, 0, 0}} : game::CameraHit{};
+    };
+    for (const float pitch : {0.0f, -20.0f, 20.0f}) {
+        game::ThirdPersonCamera a, b;
+        a.settle(true);
+        b.settle(true);
+        const game::CameraView in_open = a.update(eye, pitch, 0, true, 0.016f, open);
+        const game::CameraView at_wall = b.update(eye, pitch, 0, true, 0.016f, ahead);
+        for (int k = 0; k < 3; ++k) {
+            CHECK(at_wall.position[k] == doctest::Approx(in_open.position[k]));
+        }
+        CHECK(at_wall.pitch == doctest::Approx(in_open.pitch));
+    }
+}
+
 TEST_CASE("Third-person camera: walls pull it in and fade the player") {
     const formats::Vec3 eye{0, 0, 64};
     // A wall 30% of the way out.
