@@ -905,6 +905,10 @@ public:
         if (const game::MeleeAttack* a = fighter_.current()) {
             animation.sequence = a->label;
             animation.restart = fighter_.count();
+        } else if (fists_ && animation.sequence == "idle01") {
+            // Fists readied, standing: the fighting stance (ACT_READY_FISTS),
+            // as footage of the original shows.
+            animation.sequence = "fists_ready";
         }
         body_.reset();
         if (third_person_.body_visible() && !body_model_.empty()) {
