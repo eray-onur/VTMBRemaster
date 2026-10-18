@@ -29,7 +29,10 @@ struct UserCommand {
 };
 
 struct MoveSettings {
-    float gravity = 800;
+    float gravity = 800; // sv_gravity, which fall damage reckons with.
+    // The player falls at this much of it: measured in the original (600
+    // units/s² as cl_showpos reads), rules.txt's JumpGravityMultiplier.
+    float gravity_scale = 0.75f;
     float friction = 4;
     float stop_speed = 100;
     float accelerate = 10;
@@ -40,7 +43,7 @@ struct MoveSettings {
     float walk_speed = 90;
     float crouch_speed = 70;
     float back_scale = 0.6f; // sv_backspeed.
-    float jump_speed = 268;  // About 45 units high.
+    float jump_speed = 232;  // About 45 units high under the scaled gravity.
 };
 
 class Player final : public Entity {

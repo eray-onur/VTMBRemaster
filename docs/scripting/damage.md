@@ -32,11 +32,13 @@ Weapons and falls make a `CVDmg_t`: a kind (0 bashing, 1 lethal, 2 aggravated), 
 
 ## Falls
 
-`CheckFalling` passes the speed at landing to the game rules' `FlPlayerFallDamage`. That is `(v² / (2 · sv_gravity) − SafeFallDist) / FallDistPerDmg`: the fall's height past 240 units, a die per 20 (`rules.txt` `Jumping`). The whole number of dice becomes a `CVDmg_t`: bashing under 10 dice, lethal with `DMG_FALL` from 10, applied as above. So a fall of 500 units is 13 dice, about 4 damage to a new Brujah; 790 units, about 15. Landing in water hurts nothing (not yet: no water). `SupernaturalFallDist` (500) marks surviving a fall as a supernatural act; not yet.
+`CheckFalling` passes the speed at landing to the game rules' `FlPlayerFallDamage`. That is `(v² / (2 · sv_gravity) − SafeFallDist) / FallDistPerDmg`: the fall's height past 240 units, a die per 20 (`rules.txt` `Jumping`). The whole number of dice becomes a `CVDmg_t`: bashing under 10 dice, lethal with `DMG_FALL` from 10, applied as above.
+
+The player falls at 600 units/s², three quarters of `sv_gravity` (`cl_showpos` in the original: 60 units/s more each tenth of a second; `rules.txt`'s `JumpGravityMultiplier` 0.75), while the formula divides by `sv_gravity` (800). So a drop of 807 units lands at about 985 units/s and counts as 606 units: 18 dice. Captured in the original (Stamina 1, no soak stats, a one-die Lethal Falling pool), six such drops took 6, 6, 10, 1, 5 and 9, a mean of 6.2. The model expects about 7; with 28 dice (the free-fall reading) it would be about 12. Landing in water hurts nothing (not yet: no water). `SupernaturalFallDist` (500) marks surviving a fall as a supernatural act; not yet.
 
 ## trigger_hurt
 
-`damage` is per second. Entering hurts at once by half of it, and every half second after while inside (`HurtAllTouchers(dt)` with dt 0.5), as plain damage of `damagetype`'s bits. Each hit is truncated: the tutorial's fire (5, a burn) takes 2 aggravated a half second. Each hurt fires `OnHurtPlayer` (`OnHurt` for others), and negative damage heals. Of the 153 shipped volumes, 96 burn (`damagetype` 8). `damagevelocitymag`, `damagevelocitydir` and `damagevelocitypos` push the player away; not yet.
+`damage` is per second, dealt three seconds' worth at a time: the think runs `HurtAllTouchers(3.0)` and comes back 3 s later, as plain damage of `damagetype`'s bits. Captured in the original: standing in the tutorial's fire (5, a burn) took 15 aggravated on entering and 15 more every 3.0 s, until `MakePlayerUnkillable`'s 75. The fire also sets the player alight (flames round the screen's edge); not yet. Each hurt fires `OnHurtPlayer` (`OnHurt` for others), and negative damage heals. Of the 153 shipped volumes, 96 burn (`damagetype` 8). `damagevelocitymag`, `damagevelocitydir` and `damagevelocitypos` push the player away; not yet.
 
 ## Healing
 
@@ -46,6 +48,7 @@ Weapons and falls make a `CVDmg_t`: a kind (0 bashing, 1 lethal, 2 aggravated), 
 - **Delay:** each heal comes `Rate` seconds after the last (2). With aggravated damage left, it is `Aggravated_Heal_Delay_Percent` of that (220%: 4.4 s). Unhurt, the next look is 15 s later.
 - **Order:** a heal takes the plain damage first; the aggravated count goes down with it once Health is no more than it, so aggravated damage heals last.
 - **Restart:** damage restarts the clock, so healing begins 2 s (or 4.4 s) after the last hit.
+- **Captured:** after the fire, the original healed 77 → 66 over 50 s (a point every 4.4 s, all of it aggravated); after falls, a point every 2 s.
 
 **Blood** heals 10 health a point (`BloodToHealthRatio`, with `UsesRatio`). Feeding and Blood Healing's `BloodHealFunc` both heal through `HealthHeal`.
 

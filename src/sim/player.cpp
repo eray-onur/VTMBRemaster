@@ -161,7 +161,7 @@ void Player::move(World& world, const UserCommand& cmd, float dt) {
         walk(world, dt);
         stay_on_ground(world);
     } else {
-        velocity_[2] -= s.gravity * dt;
+        velocity_[2] -= s.gravity * s.gravity_scale * dt;
         falling = -velocity_[2];
         slide(world, dt);
     }

@@ -119,8 +119,14 @@ UiColor health_tint(float percent) {
     return UiColor::rgba8(static_cast<int>(c[0]), static_cast<int>(c[1]), static_cast<int>(c[2]));
 }
 
+// A part of the bar above the fill (the health bar's aggravated damage).
+struct BarPart {
+    float fraction = 0;
+    UiColor tint;
+};
+
 void draw_bar(render::UiRenderer& ui, const BarArt& art, bool right, float fraction, UiColor tint,
-              const sim::DisciplinePower* power = nullptr) {
+              const sim::DisciplinePower* power = nullptr, BarPart above = {}) {
     const float h = ui.height();
     const float k = h * kFrameScale;
     const float x0 = right ? ui.width() - h * kTubeInset - art.tube_middle * k : h * kTubeInset - art.tube_middle * k;
@@ -130,11 +136,19 @@ void draw_bar(render::UiRenderer& ui, const BarArt& art, bool right, float fract
     const UiRect fill{x0 + art.fill_x * k, y0 + art.fill_y * k, kFillWidth * k, kFillHeight * k};
     ui.image(kFillBlack, fill);
     fraction = std::clamp(fraction, 0.0f, 1.0f);
+    const auto row = [&](float f) { return art.strip_bottom - (art.strip_bottom - art.strip_top) * f; };
     if (fraction > 0) {
-        const float top = art.strip_bottom - (art.strip_bottom - art.strip_top) * fraction;
+        const float top = row(fraction);
         ui.image(art.fill, {fill.x, fill.y + top * k, fill.w, (kFillHeight - top) * k},
                  tint,
                  {0, top / kFillHeight, 1, 1 - top / kFillHeight});
+    }
+    if (above.fraction > 0) {
+        // From the fill's level up; the fill's own bottom (below the strip) is not repeated.
+        const float bottom = fraction > 0 ? row(fraction) : kFillHeight;
+        const float top = row(std::min(1.0f, fraction + above.fraction));
+        ui.image(art.fill, {fill.x, fill.y + top * k, fill.w, (bottom - top) * k}, above.tint,
+                 {0, top / kFillHeight, 1, (bottom - top) / kFillHeight});
     }
     // The emblem over the fill's bottom (the blood ring sits higher in its
     // frame than the tube's end), under the frame's ring.
@@ -283,7 +297,14 @@ void Hud::draw_bars(const sim::World& world, double now) {
     } else {
         shown_health_ = std::max(health, shown_health_ - step);
     }
-    draw_bar(ui_, kHealth, false, shown_health_ / 100.0f, health_tint(shown_health_));
+    // Aggravated damage shows amber right above what is left (footage of
+    // the original standing in the tutorial's fire; its tint measured against
+    // the teal's, its red past what a tint reaches); other damage is the
+    // empty tube's black above that.
+    const float aggravated =
+        static_cast<float>(c->current("Health_Aggravated_Dmg")) / static_cast<float>(max_health);
+    draw_bar(ui_, kHealth, false, shown_health_ / 100.0f, health_tint(shown_health_), nullptr,
+             {aggravated, UiColor::rgba8(255, 175, 26)});
     const int blood_max = std::max(1, c->current("BloodPool_Max"));
     const auto power = c->shown_discipline();
     draw_bar(ui_, kBlood, true, static_cast<float>(c->current("BloodPool")) / static_cast<float>(blood_max),

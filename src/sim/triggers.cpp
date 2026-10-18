@@ -118,10 +118,11 @@ public:
 };
 
 // trigger_hurt: "damage" a second to the player inside, of the bits
-// "damagetype" (8, a burn, is aggravated), as vampire.dll hurts: half of it
-// on entering, then half again every half second while inside; each hurt
-// fires OnHurtPlayer. Negative damage heals. The push away
-// (damagevelocitymag) waits for knockbacks.
+// "damagetype" (8, a burn, is aggravated), as vampire.dll hurts: its think
+// runs HurtAllTouchers(3.0) every 3 s, so three seconds' worth at once, on
+// entering and every 3 s while inside (the tutorial's fire, 5, takes 15 a
+// hit in the original); each hurt fires OnHurtPlayer. Negative damage heals.
+// The push away (damagevelocitymag) waits for knockbacks.
 class TriggerHurt final : public Trigger {
 public:
     using Trigger::Trigger;
@@ -152,7 +153,7 @@ public:
     }
 
 private:
-    static constexpr double kInterval = 0.5;
+    static constexpr double kInterval = 3.0;
     void hurt(World& world, EntityId activator) {
         next_hurt_ = world.time() + kInterval;
         Player* player = world.player();

@@ -165,15 +165,19 @@ TEST_CASE("Damage: the tutorial's fire, healing after it, and falling") {
     REQUIRE(fire);
     REQUIRE(player.teleport(world, floor_centre(bsp, *fire)));
     const Character& c = *player.character();
-    // In it for 2 s: 2.5 a half second, 2 of it taken, on entering and
-    // every half second after.
-    for (int i = 0; i < 120; ++i) {
-        world.advance(1.0 / 60.0);
-        player.move(world, {}, 1.0f / 60.0f);
-    }
+    // Three seconds' worth (15) on entering and every 3 s after, as the
+    // original takes it (captured: 15 a hit, 3.0 s apart).
+    const auto stay = [&](double seconds) {
+        for (int i = 0; i < static_cast<int>(seconds * 60); ++i) {
+            world.advance(1.0 / 60.0);
+            player.move(world, {}, 1.0f / 60.0f);
+        }
+    };
+    stay(2.0);
+    CHECK(c.current("Health") == 15);
+    stay(1.2);
     const int burnt = c.current("Health");
-    CHECK(burnt >= 8);
-    CHECK(burnt <= 10);
+    CHECK(burnt == 30);
     CHECK(c.current("Health_Aggravated_Dmg") == burnt);
 
     // Out of it, a point heals every 4.4 s (aggravated).
