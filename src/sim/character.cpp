@@ -222,6 +222,17 @@ std::optional<int> Rules::experience_award(std::string_view title) const {
     return std::nullopt;
 }
 
+int Character::award_experience(int hundredths) {
+    experience_hundredths += hundredths;
+    const int points = experience_hundredths / 100;
+    if (points <= 0) {
+        return 0;
+    }
+    experience_hundredths -= points * 100;
+    add("Experience", points);
+    return points;
+}
+
 std::optional<int> Rules::value_of_name(const formats::StatDef& s, std::string_view name) const {
     if (const auto it = name_tables.find(s.name_mapping); !s.name_mapping.empty() && it != name_tables.end()) {
         for (std::size_t i = 0; i < it->second.size(); ++i) {

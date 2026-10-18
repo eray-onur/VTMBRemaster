@@ -52,6 +52,8 @@ constexpr const char* kClans[] = {"Brujah", "Gangrel", "Malkavian", "Nosferatu",
 // Creation's buttons, above the game's places (footage).
 constexpr float kButtonsX0 = 1000, kButtonsX1 = 1259, kAcceptX1 = 1122, kCancelX0 = 1136;
 constexpr float kAutoLevelY = 622, kResetY = 652, kAcceptY = 682, kButtonH = 23;
+// The game's: AutoLevel, then Accept and Cancel.
+constexpr float kGameAutoLevelY = 650, kGameAcceptY = 680;
 
 // The sheet's three columns: their left edges; the first bubble's middle
 // is 206.5 in, the next ones 21.9 apart; the name's baseline is 8 below the
@@ -115,13 +117,29 @@ std::optional<CharacterSheet::Tab> CharacterSheet::tab_at(float x, float y) cons
 }
 
 CharacterSheet::Action CharacterSheet::click(float x, float y) {
-    if (!creation) {
+    if (!creation && !advancement) {
         return Action::None;
     }
     auto in = [&](float x0, float y0, float x1, float y1) { return x >= X(x0) && x <= X(x1) && y >= Y(y0) && y <= Y(y1); };
     if (const auto t = tab_at(x, y)) {
         tab = *t;
         open_list_.reset();
+        return Action::None;
+    }
+    if (!creation) {
+        if (tab != Tab::Sheet) {
+            return Action::None;
+        }
+        if (in(kButtonsX0, kGameAutoLevelY, kButtonsX1, kGameAutoLevelY + kButtonH)) {
+            return Action::AutoLevel;
+        }
+        if (in(kButtonsX0, kGameAcceptY, kAcceptX1, kGameAcceptY + kButtonH)) {
+            return Action::Accept;
+        }
+        if (in(kCancelX0, kGameAcceptY, kButtonsX1, kGameAcceptY + kButtonH)) {
+            return Action::Cancel;
+        }
+        click_bubble(x, y);
         return Action::None;
     }
     typing_name = in(215, 22, 640, 52);
@@ -172,7 +190,13 @@ CharacterSheet::Action CharacterSheet::click(float x, float y) {
     if (in(kCancelX0, kAcceptY, kButtonsX1, kAcceptY + kButtonH)) {
         return Action::Cancel;
     }
-    // A bubble: raise the stat to it, or lower it below it.
+    click_bubble(x, y);
+    return Action::None;
+}
+
+void CharacterSheet::click_bubble(float x, float y) {
+    // A bubble: raise the stat to it, or lower it below it, with creation's
+    // points or experience, as far as they go.
     for (const Row& r : rows_) {
         if (y < r.y0 || y > r.y1) {
             continue;
@@ -182,17 +206,18 @@ CharacterSheet::Action CharacterSheet::click(float x, float y) {
             continue;
         }
         const int bubble = std::clamp(static_cast<int>(std::lround((x - first) / X(kBubbleStep))), 0, 4);
-        const int now = creation->character().current(r.stat);
-        if (bubble + 1 > now) {
-            while (creation->character().current(r.stat) < bubble + 1 && creation->raise(r.stat)) {
+        const sim::Character& character = creation ? creation->character() : advancement->character();
+        auto raise = [&] { return creation ? creation->raise(r.stat) : advancement->raise(r.stat); };
+        auto lower = [&] { return creation ? creation->lower(r.stat) : advancement->lower(r.stat); };
+        if (bubble + 1 > character.current(r.stat)) {
+            while (character.current(r.stat) < bubble + 1 && raise()) {
             }
         } else {
-            while (creation->character().current(r.stat) > bubble && creation->lower(r.stat)) {
+            while (character.current(r.stat) > bubble && lower()) {
             }
         }
         described_ = std::pair{r.stat, r.group};
     }
-    return Action::None;
 }
 
 void CharacterSheet::type(std::string_view text, bool backspace, bool enter) {
@@ -249,34 +274,19 @@ void CharacterSheet::draw_description(const sim::Character& character) {
         y += 17;
     }
     const formats::StatDef* def = rules.stat(stat);
-    std::string formula = def ? def->raise_cost : std::string();
-    std::string new_cost;
-    for (const auto& c : rules.stats) {
-        for (const auto& d : c.stats) {
-            if (&d == def) {
-                if (formula.empty()) {
-                    formula = c.raise_cost;
-                }
-                new_cost = c.new_cost;
-            }
-        }
-    }
-    // "Current_Rating * 4": four times the rating; from nothing, the
-    // category's "New" cost.
-    const int rating = character.current(stat);
-    int cost = 0;
-    if (rating <= 0 && !new_cost.empty()) {
-        cost = std::atoi(new_cost.c_str());
-    } else if (const auto star = formula.find('*'); star != std::string::npos) {
-        cost = std::max(rating, 1) * std::atoi(formula.c_str() + star + 1);
-    }
     if (creation) {
         // In creation, the points the stat's group has left.
         const std::optional<sim::Pool> pool = sim::pool_of(character, stat);
         const std::string text = "Remaining Points: " + std::to_string(pool ? creation->points(*pool) : 0);
         ui_.text(*head, std::round(X(946) - ui_.text_width(*head, text)), Y(521), text, kTitle);
-    } else if (cost > 0) {
-        const std::string text = "Cost: " + std::to_string(cost);
+    } else {
+        // What the next dot costs (client.dll's "%s: %d" with strings.txt's
+        // CostStrings): "Initial Cost" from nothing, "Cost: --" at the top.
+        const auto value = character.stat(stat);
+        const int rating = value ? value->base : 0;
+        const auto cost = sim::experience_cost(character, stat);
+        const std::string text = !cost ? "Cost: --"
+                                 : std::string(rating > 0 ? "Cost" : "Initial Cost") + ": " + std::to_string(*cost);
         ui_.text(*head, std::round(X(946) - ui_.text_width(*head, text)), Y(521), text, kTitle);
     }
     // The stat: its name and help.

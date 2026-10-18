@@ -1,4 +1,5 @@
 add_library(openbl_sim
+    advancement.cpp
     character.cpp
     classes.cpp
     collision.cpp

@@ -7,6 +7,7 @@
 // layout stretched to the screen (a 16x16 bubble is drawn 20x15).
 
 #include "openbl/render/ui_renderer.hpp"
+#include "openbl/sim/advancement.hpp"
 #include "openbl/sim/character.hpp"
 #include "openbl/sim/creation.hpp"
 
@@ -37,11 +38,16 @@ public:
     // Reset Stats, Accept and Cancel end it. Null: the game's sheet.
     sim::Creation* creation = nullptr;
     bool typing_name = false; // The name field has the keyboard.
+    // In the game: experience spent on the player's character
+    // (docs/UI.md#spending-experience), the bubbles raising stats it can pay
+    // for until Accept or Cancel. Null: the sheet only shows the character.
+    sim::Advancement* advancement = nullptr;
 
     // The tab under a point of the screen, if any (clicking it switches).
     std::optional<Tab> tab_at(float x, float y) const;
     // A click in creation mode: tabs, the name field, the Base tab's lists
-    // and Next, the bubbles, and the buttons (which the caller acts on).
+    // and Next, the bubbles, and the buttons (which the caller acts on). In
+    // the game, with an advancement: the tabs, bubbles and buttons.
     enum class Action { None, Accept, Cancel, ResetStats, AutoLevel };
     Action click(float x, float y);
     // Typing into the name field.
@@ -72,6 +78,8 @@ private:
     const render::UiFont* font(std::string_view face, int tall_at_720) const;
 
     void draw_description(const sim::Character& character);
+    // A click on a stat's bubbles: raise or lower it to the one clicked.
+    void click_bubble(float x, float y);
 
     render::UiRenderer& ui_;
     // Each stat row as last drawn: where (screen), which stat, which group

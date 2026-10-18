@@ -134,6 +134,12 @@ public:
     // Experience awards and quest states already paid out ("Museum04",
     // "Quest/State"), so each pays once.
     std::set<std::string, ILess> awarded;
+    // Awards are in hundredths of a point (experience_table.txt's "201" is
+    // 2): the whole points go to Experience, the rest waits here for the
+    // next award, as vampire.dll keeps them.
+    int experience_hundredths = 0;
+    // Pays an award in hundredths; returns the whole points it added.
+    int award_experience(int hundredths);
 
     const Rules& rules() const { return *rules_; }
 

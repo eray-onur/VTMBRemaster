@@ -43,6 +43,7 @@
 #include "openbl/ui/load_dialog.hpp"
 #include "openbl/ui/wizard_screen.hpp"
 #include "openbl/game/wizard.hpp"
+#include "openbl/sim/advancement.hpp"
 #include "openbl/sim/creation.hpp"
 #include "openbl/ui/options_dialog.hpp"
 #include "openbl/game/options.hpp"
@@ -140,6 +141,7 @@ struct Options {
     bool dialogue_npc_lines = false; // --dialogue-npc-lines: always show the NPC's line (the original's option).
     std::optional<std::string> sheet; // --sheet [sheet|info|quests]: open the character screen at that tab.
     std::optional<glm::vec2> point;   // --point X,Y: the character screen's pointer there (screenshots).
+    std::vector<glm::vec2> sheet_clicks; // --sheet-clicks X,Y;X,Y: clicks on the character screen, one a frame.
     bool inventory = false;           // --inventory: open the inventory.
     bool menu = false;                // --menu: open the main menu over the game.
     std::optional<std::string> barter; // --barter VENDOR: barter with a vendor (vendors.txt) at story stage 0.
@@ -295,6 +297,12 @@ Options parse_args(int argc, char** argv) {
             const std::string p = next();
             const auto comma = p.find(',');
             o.point = glm::vec2(std::stof(p.substr(0, comma)), std::stof(p.substr(comma + 1)));
+        } else if (a == "--sheet-clicks") {
+            std::istringstream list(next());
+            for (std::string p; std::getline(list, p, ';');) {
+                const auto comma = p.find(',');
+                o.sheet_clicks.emplace_back(std::stof(p.substr(0, comma)), std::stof(p.substr(comma + 1)));
+            }
         } else if (a == "--talk") {
             o.talk = next();
         } else if (a == "--pick") {
@@ -1327,6 +1335,10 @@ int run(const Options& options) {
         // The character screen (C; L opens its quest log), and whether it is open.
         std::unique_ptr<ui::CharacterSheet> sheet;
         bool sheet_open = false;
+        // Experience spent while the sheet is open; closing it keeps the raises.
+        std::unique_ptr<sim::Advancement> advancement;
+        bool sheet_drawn = false;
+        std::size_t sheet_click = 0; // The next of --sheet-clicks.
         std::unique_ptr<ui::Inventory> inventory; // I.
         bool inventory_open = options.inventory;
         audio::Mixer mixer;
@@ -1960,11 +1972,45 @@ int run(const Options& options) {
                     if (options.point) {
                         sheet->point(options.point->x, options.point->y);
                     }
+                    // Spending experience on the player's character.
+                    sim::Character* pc = session->world().player() ? session->world().player()->character() : nullptr;
+                    if (pc && (!advancement || &advancement->character() != pc)) {
+                        advancement = std::make_unique<sim::Advancement>(*pc);
+                    }
+                    sheet->advancement = pc ? advancement.get() : nullptr;
+                    // --sheet-clicks: one a frame, once the sheet has been drawn.
+                    std::optional<glm::vec2> at;
                     if (input.pressed(platform::MouseButton::Left)) {
-                        if (const auto tab = sheet->tab_at(input.mouse_x() * sx, input.mouse_y() * sy)) {
-                            sheet->tab = *tab;
+                        at = glm::vec2(input.mouse_x() * sx, input.mouse_y() * sy);
+                    } else if (sheet_drawn && sheet_click < options.sheet_clicks.size()) {
+                        at = glm::vec2(options.sheet_clicks[sheet_click].x * static_cast<float>(device->frame_width()) / 1280.0f,
+                                       options.sheet_clicks[sheet_click].y * static_cast<float>(device->frame_height()) / 720.0f);
+                        ++sheet_click;
+                    }
+                    if (at) {
+                        switch (sheet->click(at->x, at->y)) {
+                        case ui::CharacterSheet::Action::Cancel:
+                            if (advancement) {
+                                advancement->cancel();
+                            }
+                            sheet_open = false;
+                            break;
+                        case ui::CharacterSheet::Action::Accept:
+                            sheet_open = false;
+                            break;
+                        default:
+                            if (const auto tab = sheet->tab_at(at->x, at->y)) {
+                                sheet->tab = *tab;
+                            }
+                            break;
                         }
                     }
+                }
+            }
+            if (!sheet_open && advancement) {
+                advancement.reset(); // The raises are kept.
+                if (sheet) {
+                    sheet->advancement = nullptr;
                 }
             }
             // Hold the cursor while looking, so turning does not stop at the screen's edge.
@@ -2259,6 +2305,7 @@ int run(const Options& options) {
                                     : m.starts_with("ch_") ? "chinatown"
                                                            : "santamonica";
                     sheet->draw(*pc);
+                    sheet_drawn = true;
                 } else if (inventory_open && pc) {
                     inventory->draw(*pc);
                 } else if (hud_opacity > 0.0f) {

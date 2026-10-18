@@ -66,9 +66,10 @@ inline sim::Rules character_rules() {
     formats::Quest quest;
     quest.title = "Knox";
     quest.states = {{1, "Asked.", "incomplete", "Carson01", 0, ""},
-                    {2, "Done.", "success", "40", 100, "G.KnoxDone = 1"}};
+                    {2, "Done.", "success", "4001", 100, "G.KnoxDone = 1"}};
     r.quests = {quest};
-    r.experience.rows = {{"Carson01", "Found Carson", 3}, {"Museum04", "Museum", 2}};
+    // In hundredths, as the table writes them: 3 and 2 points, and 1 over each.
+    r.experience.rows = {{"Carson01", "Found Carson", 301}, {"Museum04", "Museum", 201}};
     return r;
 }
 

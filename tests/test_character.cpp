@@ -1,5 +1,6 @@
 #include "character_rules.hpp"
 #include "openbl/formats/bsp.hpp"
+#include "openbl/sim/advancement.hpp"
 #include "openbl/sim/character.hpp"
 #include "openbl/sim/creation.hpp"
 #include "openbl/sim/player.hpp"
@@ -103,6 +104,7 @@ TEST_CASE("Characters: the player's inputs, quests and experience awards") {
     CHECK(player.set_quest(world, "Knox", 2));
     CHECK(player.set_quest(world, "Knox", 2));
     CHECK(c.current("Experience") == 45);
+    CHECK(c.experience_hundredths == 3); // The 1 over each award, kept.
     CHECK(c.money == 100);
     world.advance(0);
     REQUIRE(scripts.calls.size() == 1);
@@ -321,4 +323,49 @@ TEST_CASE("Creation: a new character's points, spent as the wizard spends them")
     c.reset();
     CHECK(c.character().current("Strength") == 1);
     CHECK(c.points(Pool::Physical) == 2);
+}
+
+TEST_CASE("Experience: what raising a stat costs, and raises undone") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const Rules rules = Rules::load(fs);
+    // A male Brujah as the template makes him: Strength 1, Brawl 0, Potence 1.
+    Character pc = Character::from_template(rules, "Player_Brujah", 1);
+    REQUIRE(pc.current("Strength") == 1);
+    REQUIRE(pc.current("Brawl") == 0);
+    REQUIRE(pc.current("Potence") == 1);
+    // stats.txt: attributes "Current_Rating * 4"; abilities New 3 and
+    // "Current_Rating * 3"; disciplines New 10 and "Current_Rating * 5".
+    CHECK(experience_cost(pc, "Strength") == 4);
+    CHECK(experience_cost(pc, "Brawl") == 3);
+    CHECK(experience_cost(pc, "Potence") == 5);
+    CHECK(experience_cost(pc, "Clan") == std::nullopt);       // 10000.
+    CHECK(experience_cost(pc, "Animalism") == std::nullopt);  // Not his.
+    pc.set("Stealth", 4);
+    CHECK(experience_cost(pc, "Stealth") == 12);
+    pc.set("Stealth", 5);
+    CHECK(experience_cost(pc, "Stealth") == std::nullopt);    // At the top.
+    pc.set("Stealth", 0);
+
+    pc.set("Experience", 10);
+    Advancement a(pc);
+    CHECK_FALSE(a.lower("Strength")); // Nothing bought yet.
+    CHECK(a.raise("Strength"));       // 4.
+    CHECK(pc.current("Strength") == 2);
+    CHECK(pc.stat("Strength")->base == 2);
+    CHECK(pc.current("Experience") == 6);
+    CHECK_FALSE(a.raise("Strength")); // 8, with 6 left.
+    CHECK(a.raise("Brawl"));          // 3.
+    CHECK(pc.current("Experience") == 3);
+    CHECK_FALSE(a.raise("Humanity")); // Not on the sheet.
+    CHECK(a.lower("Brawl"));
+    CHECK(pc.current("Experience") == 6);
+    CHECK_FALSE(a.lower("Brawl"));
+    pc.add("Experience", 100); // Awarded meanwhile: kept.
+    a.cancel();
+    CHECK(pc.current("Strength") == 1);
+    CHECK(pc.current("Experience") == 110);
 }

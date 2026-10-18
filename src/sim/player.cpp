@@ -273,10 +273,11 @@ bool Player::set_quest(World& world, std::string_view title, int state) {
             continue;
         }
         if (!s.award_xp.empty()) {
-            // Usually an award's name in the experience table; once a number.
+            // Usually an award's name in the experience table; once a number,
+            // in the table's hundredths ("401": 4).
             const int xp = std::atoi(s.award_xp.c_str());
             if (xp > 0) {
-                c->add("Experience", xp);
+                c->award_experience(xp);
             } else {
                 award_experience(s.award_xp);
             }
@@ -304,7 +305,13 @@ bool Player::award_experience(std::string_view title) {
     if (!xp || !c->awarded.insert(std::string(title)).second) {
         return false;
     }
-    c->add("Experience", *xp);
+    // vampire.dll: an award of 3 points or more is moved by the
+    // character's Experience_Modifier (whole points), down to 1 at least.
+    int hundredths = *xp;
+    if (hundredths >= 300) {
+        hundredths = std::max(hundredths + c->current("Experience_Modifier") * 100, 100);
+    }
+    c->award_experience(hundredths);
     return true;
 }
 
