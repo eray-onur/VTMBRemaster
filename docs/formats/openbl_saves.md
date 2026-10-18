@@ -36,7 +36,7 @@ A tree of KeyValues text, `.oblsave`. Keys and values are always quoted, and `%`
 | `keyvalues` | all of them, once a script or AddOutput changed one |
 | `outputs` | all its connections, once AddOutput added one or one used up a fire count |
 
-and classes add theirs: `logic_relay` enabled; `logic_timer` enabled, refire time, random bounds, high/low; doors their position (0 closed, 1 open), target, lock and opener, `func_door_rotating` the way it swings; `func_rotating` speed and angle; triggers enabled, `trigger_multiple` its next firing; buttons locked, pressed and presser. The player writes where its feet are, its velocity, whether it is on the ground or crouched, and its `character`: every stat's base and current value, money, the experience hundredths waiting, quests, items, ammunition and the awards paid.
+and classes add theirs: `logic_relay` enabled; `logic_timer` enabled, refire time, random bounds, high/low; doors their position (0 closed, 1 open), target, lock and opener, `func_door_rotating` the way it swings; `func_rotating` speed and angle; triggers enabled, `trigger_multiple` its next firing; buttons locked, pressed and presser. The player writes where its feet are, its velocity, whether it is on the ground or crouched, and its `character`: every stat's base and current value, money, the experience hundredths waiting, quests, items, ammunition, the awards paid, the selected discipline, the trait effects in force and each active discipline's seconds left.
 
 ## Loading
 

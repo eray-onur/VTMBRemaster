@@ -27,6 +27,19 @@ std::string_view vdata_field(const VdataFields& fields, std::string_view key);
 
 // --- stats.txt ---------------------------------------------------------------
 
+// A stat's Action block: what it does at some of its values. With "Triggers"
+// "Inc", once each time it is raised to such a value (a stat change, "Stat"
+// "BloodPool -1"); without, for as long as it holds such a value (a trait
+// effect group, "Effect" "Discipline (Auspex1)"). "Function" names engine code
+// ("BloodHealFunc").
+struct StatAction {
+    std::string triggers;  // "Inc", or empty.
+    std::string value;     // The values it applies at: ">0", "1", "<3".
+    std::string stat;      // "BloodPool -1".
+    std::string effect;    // A trait effect group's InternalName.
+    std::string function;
+};
+
 struct StatDef {
     std::string name, internal_name, help_text;
     std::string name_mapping; // String table used to display values, if any.
@@ -37,6 +50,17 @@ struct StatDef {
     // Its Table blocks by InternalName, values by index ("Attribute_Order_Lookups":
     // which attribute group each order puts first, second and third).
     std::map<std::string, std::vector<int>> tables;
+    // "Max" naming another stat ("Max" "Celerity": an active discipline's
+    // level goes up to the discipline's); empty if a number.
+    std::string max_stat;
+    // Durations: "Initial_N" seconds at level N, "Add_N" more when renewed
+    // (index N-1); empty without the block.
+    std::vector<float> initial_durations, add_durations;
+    // "IncPredependency" lines: what must hold to raise it ("BloodPool > 0").
+    std::vector<std::string> inc_predependencies;
+    std::vector<StatAction> actions;
+    // Every leaf field as written (Gfx_Hud, Is_Instant, Snd_ActivateUI, ...).
+    VdataFields fields;
 };
 
 struct StatCategory {

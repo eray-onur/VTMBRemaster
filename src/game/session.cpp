@@ -8,6 +8,7 @@
 #include "openbl/formats/keyvalues.hpp"
 #include "openbl/formats/path.hpp"
 #include "openbl/sim/advancement.hpp"
+#include "openbl/sim/disciplines.hpp"
 #include "openbl/sim/player.hpp"
 
 #include <algorithm>
@@ -645,6 +646,10 @@ Dialogue* Session::dialogue() {
 
 bool Session::advance(double seconds) {
     play_time_ += std::max(seconds, 0.0);
+    // The player's disciplines run out as the game's time passes.
+    if (sim::Player* p = current_->world->player(); p && p->character()) {
+        sim::run_disciplines(*p->character(), std::max(seconds, 0.0));
+    }
     current_->world->advance(seconds);
     return change_level();
 }

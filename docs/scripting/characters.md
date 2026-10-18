@@ -36,6 +36,8 @@ The player's `AutoLevel_Template` stat (-1 by default: off) is a leveling templa
 
 The sheet's "Turn AutoLevel On" / "Turn AutoLevel Off" flips a switch that `client.dll` sends on Accept, only if it changed: `vautolvl <the clan's Default_AutoLevel_Template>` or `vautolvl -1`. So a male Brujah with 20 experience turning it on buys Strength 2, Potence 2, Intimidation 1, Brawl 1 and Melee 1 at once and keeps 2, waiting for 3 to buy Firearms 1.
 
+Using disciplines, and the trait effects they put in force, are in [disciplines.md](disciplines.md).
+
 ## In scripts
 
 Characters are entities with more fields and methods ([README.md](README.md#entities)).

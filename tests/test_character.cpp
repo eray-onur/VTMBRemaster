@@ -3,6 +3,7 @@
 #include "openbl/sim/advancement.hpp"
 #include "openbl/sim/character.hpp"
 #include "openbl/sim/creation.hpp"
+#include "openbl/sim/disciplines.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/world.hpp"
 #include "openbl/game/barter.hpp"
@@ -413,4 +414,73 @@ TEST_CASE("AutoLevel: experience spent as the clan's default template lists it")
     CHECK(pc.current("AutoLevel_Template") == -1);
     pc.add("Experience", 50);
     CHECK(auto_level(pc) == 0);
+}
+
+TEST_CASE("Disciplines: activating, renewing, effects and running out") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const Rules rules = Rules::load(fs);
+    Character brujah = Character::from_template(rules, "Player_Brujah", 1);
+    REQUIRE(brujah.current("BloodPool") == 8);
+    CHECK(usable_disciplines(brujah) == std::vector<std::string>{"Celerity", "Corpus_Vampirus", "Potence", "Presence"});
+
+    // Celerity 1: a blood point, 14 seconds, the motion trail.
+    CHECK(activate_discipline(brujah, "Celerity") == Activation::Activated);
+    CHECK(brujah.current("Active_Celerity") == 1);
+    CHECK(brujah.current("BloodPool") == 7);
+    CHECK(brujah.fx("Fx_Motion_Trail") == 1);
+    REQUIRE(active_disciplines(brujah).size() == 1);
+    CHECK(active_disciplines(brujah)[0].remaining == doctest::Approx(14));
+    // Again: renewed (Add_1, 14 more), another blood point.
+    CHECK(activate_discipline(brujah, "Celerity") == Activation::Renewed);
+    CHECK(brujah.current("BloodPool") == 6);
+    CHECK(active_disciplines(brujah)[0].remaining == doctest::Approx(28));
+    CHECK(activate_discipline(brujah, "Celerity", 2) == Activation::NotHad);
+    CHECK(activate_discipline(brujah, "Auspex") == Activation::NotHad);
+    run_disciplines(brujah, 27.5);
+    CHECK(brujah.current("Active_Celerity") == 1);
+    run_disciplines(brujah, 1.0);
+    CHECK(brujah.current("Active_Celerity") == 0);
+    CHECK(brujah.fx("Fx_Motion_Trail") == 0);
+    CHECK(active_disciplines(brujah).empty());
+
+    // Blood Buff: three blood points, Strength, Dexterity and Stamina at
+    // least 5 while it lasts; the base values stay.
+    CHECK(activate_discipline(brujah, "Corpus_Vampirus") == Activation::Activated);
+    CHECK(brujah.current("BloodPool") == 3);
+    CHECK(brujah.current("Strength") == 5);
+    CHECK(brujah.stat("Strength")->base == 1);
+    CHECK(brujah.trait("Strength") == 5); // What dialogue tests read.
+    end_all_disciplines(brujah);
+    CHECK(brujah.current("Strength") == 1);
+    // Needs more than 2 blood.
+    brujah.set("BloodPool", 2);
+    CHECK(activate_discipline(brujah, "Corpus_Vampirus") == Activation::Conditions);
+
+    // Auspex 1 on a Malkavian: Wits +1.
+    Character malk = Character::from_template(rules, "Player_Malkavian", 0);
+    const int wits = malk.current("Wits");
+    CHECK(activate_discipline(malk, "Auspex") == Activation::Activated);
+    CHECK(malk.current("Wits") == wits + 1);
+    run_disciplines(malk, 21);
+    CHECK(malk.current("Wits") == wits);
+    // Without blood, nothing.
+    malk.set("BloodPool", 0);
+    CHECK(activate_discipline(malk, "Auspex") == Activation::Conditions);
+
+    // Aimed at others: not yet.
+    Character ventrue = Character::from_template(rules, "Player_Ventrue", 1);
+    CHECK(activate_discipline(ventrue, "Dominate") == Activation::Targeted);
+
+    // The selection: cycling on from the one shown, which is what the right
+    // button uses.
+    const auto usable = usable_disciplines(ventrue);
+    REQUIRE(usable.size() >= 2);
+    CHECK(ventrue.shown_discipline()->discipline == usable[0]);
+    CHECK(select_next_discipline(ventrue) == usable[1]);
+    CHECK(ventrue.shown_discipline()->discipline == usable[1]);
+    CHECK(select_next_discipline(ventrue, true) == usable[0]);
 }

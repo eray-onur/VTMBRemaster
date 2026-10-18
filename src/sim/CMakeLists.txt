@@ -4,6 +4,7 @@ add_library(openbl_sim
     classes.cpp
     collision.cpp
     creation.cpp
+    disciplines.cpp
     effects.cpp
     entity.cpp
     logic.cpp

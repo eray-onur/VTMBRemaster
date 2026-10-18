@@ -1,5 +1,6 @@
 #include "openbl/ui/hud.hpp"
 
+#include "openbl/sim/disciplines.hpp"
 #include "openbl/sim/player.hpp"
 
 #include <algorithm>
@@ -200,7 +201,7 @@ void Hud::draw_crosshair(const sim::World& world, sim::EntityId use_target) {
     ui_.image(cursor, {std::round((ui_.width() - w) * 0.5f), std::round((ui_.height() - h) * 0.5f), w, h});
 }
 
-void Hud::draw_messages(double now) {
+void Hud::draw_messages(const sim::World* world, double now) {
     while (!lines_.empty() && now - lines_.front().shown > kMessageSeconds) {
         lines_.pop_front();
     }
@@ -210,6 +211,27 @@ void Hud::draw_messages(double now) {
     }
     const float s = ui_.height() / 720.0f;
     float y = std::round(14.0f * s) + font->ascent();
+    // While powers are on, a status line first: "CELERITY (1)  POTENCE (2)"
+    // (its place and font are the messages', not measured).
+    const sim::Player* player = world ? world->player() : nullptr;
+    if (const sim::Character* c = player ? player->character() : nullptr) {
+        std::string status;
+        for (const auto& a : sim::active_disciplines(*c)) {
+            std::string name = a.discipline;
+            if (const formats::StatDef* d = c->rules().stat(a.discipline); d && !d->name.empty()) {
+                name = d->name;
+            }
+            for (char& ch : name) {
+                ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+            }
+            status += (status.empty() ? "" : "  ") + name + " (" + std::to_string(a.level) + ")";
+        }
+        if (!status.empty()) {
+            ui_.text(*font, std::round(16.0f * s) + 1, y + 1, status, {0, 0, 0, 0.8f});
+            ui_.text(*font, std::round(16.0f * s), y, status, {1, 1, 1, 1});
+            y += font->line_height();
+        }
+    }
     for (const Line& line : lines_) {
         const double left = kMessageSeconds - (now - line.shown);
         const float alpha = static_cast<float>(std::clamp(left / kMessageFade, 0.0, 1.0));
@@ -224,7 +246,7 @@ void Hud::draw(const sim::World* world, sim::EntityId use_target, double now) {
         draw_bars(*world);
         draw_crosshair(*world, use_target);
     }
-    draw_messages(now);
+    draw_messages(world, now);
 }
 
 } // namespace openbl::ui

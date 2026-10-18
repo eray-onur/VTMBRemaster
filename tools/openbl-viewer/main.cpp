@@ -46,6 +46,7 @@
 #include "openbl/game/wizard.hpp"
 #include "openbl/sim/advancement.hpp"
 #include "openbl/sim/creation.hpp"
+#include "openbl/sim/disciplines.hpp"
 #include "openbl/ui/options_dialog.hpp"
 #include "openbl/game/options.hpp"
 #include "openbl/game/saves.hpp"
@@ -94,6 +95,7 @@ struct Options {
     std::vector<std::string> mods; // Mod folders mounted over the game, e.g. Unofficial_Patch.
     std::vector<std::string> shown; // Targetnames of StartHidden brush entities to draw anyway.
     std::vector<std::string> inputs; // "target,Input,param,delay" sent to the map's entities at the start.
+    std::vector<std::string> disciplines; // --discipline NAME[,LEVEL]: activated on the player at the start.
     std::vector<std::string> python; // --python STATEMENT: run in __main__ at the start, as the console's "python".
     bool walk = false; // Start walking at the player start instead of flying.
     std::string clan = "Brujah"; // The player's clan (template Player_<clan>).
@@ -191,6 +193,8 @@ Options parse_args(int argc, char** argv) {
             o.female = true;
         } else if (a == "--input") {
             o.inputs.push_back(next());
+        } else if (a == "--discipline") {
+            o.disciplines.push_back(next());
         } else if (a == "--python") {
             o.python.push_back(next());
         } else if (a == "--flex") {
@@ -607,6 +611,15 @@ public:
             const double delay = c3 == std::string::npos ? 0.0 : std::atof(spec.c_str() + c3 + 1);
             simulation_->queue_input(target, input, param, delay, sim::kNoEntity, sim::kNoEntity);
         }
+        for (const std::string& spec : first ? options.disciplines : std::vector<std::string>{}) {
+            sim::Character* c = simulation_->player() ? simulation_->player()->character() : nullptr;
+            const auto comma = spec.find(',');
+            const std::string name = spec.substr(0, comma);
+            const int level = comma == std::string::npos ? 0 : std::atoi(spec.c_str() + comma + 1);
+            const auto a = c ? sim::activate_discipline(*c, name, level) : sim::Activation::Unknown;
+            std::cout << "discipline " << name << ": "
+                      << (sim::activation_message(a).empty() ? std::string_view("on") : sim::activation_message(a)) << "\n";
+        }
         for (const std::string& statement : first ? options.python : std::vector<std::string>{}) {
             simulation_->queue_script(statement, 0.0, {sim::kNoEntity, sim::kNoEntity});
         }
@@ -724,6 +737,31 @@ public:
         player.move(*simulation_, cmd, dt);
         const auto eye = player.eye();
         camera.position = {eye[0], eye[1], eye[2]};
+        // Disciplines: F3 selects the next (the original's slot5, until its
+        // selection strip is drawn), a short right click uses the selected
+        // one (MOUSE2, vdiscipline_last; holding the button looks about),
+        // F8 ends them all (vdiscipline_endall).
+        if (sim::Character* c = player.character()) {
+            if (input.pressed(Key::F3)) {
+                const std::string picked = sim::select_next_discipline(*c);
+                std::cout << "discipline: " << (picked.empty() ? "none" : picked) << "\n";
+            }
+            if (input.down(platform::MouseButton::Right)) {
+                right_held_ += dt;
+            } else {
+                if (right_held_ > 0 && right_held_ < 0.25f) {
+                    const auto shown = c->shown_discipline();
+                    const sim::Activation a = sim::activate_selected_discipline(*c);
+                    std::cout << (shown ? shown->discipline : std::string("no discipline")) << ": "
+                              << (sim::activation_message(a).empty() ? std::string_view("on") : sim::activation_message(a))
+                              << "\n";
+                }
+                right_held_ = 0;
+            }
+            if (input.pressed(Key::F8)) {
+                sim::end_all_disciplines(*c);
+            }
+        }
         if (input.pressed(Key::E)) {
             const glm::vec3 f = camera.forward();
             const sim::EntityId target = simulation_->use_target(player.id(), eye, {f.x, f.y, f.z});
@@ -1162,6 +1200,7 @@ private:
     std::optional<float> simulation_clock_ = 0.0f; // Scene time it has run to (it starts at 0).
     std::uint64_t simulation_revision_ = UINT64_MAX;
     bool walking_ = false;
+    float right_held_ = 0; // How long the right button has been down (a short click uses a discipline).
     std::vector<render::TranslucentItem> translucent_;
 };
 

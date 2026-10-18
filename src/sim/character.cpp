@@ -86,6 +86,12 @@ std::string Character::power_name(std::string_view discipline, int level) const 
 }
 
 std::optional<DisciplinePower> Character::shown_discipline() const {
+    if (!selected_discipline.empty()) {
+        if (const int have = current(selected_discipline); have >= 1) {
+            const int level = selected_level >= 1 ? std::min(selected_level, have) : have;
+            return DisciplinePower{selected_discipline, level, power_name(selected_discipline, level)};
+        }
+    }
     for (const formats::StatCategory& category : rules().stats) {
         if (!formats::iequals(category.key, "Disciplines")) {
             continue;
@@ -134,6 +140,7 @@ Rules Rules::load(const vfs::GameFileSystem& files) {
     r.vendors = formats::parse_vendors(doc("vdata/system/vendors.txt"));
     r.tables = formats::parse_rule_tables(doc("vdata/system/rules_tables.txt"));
     r.leveling = formats::parse_leveling_templates(doc("vdata/system/levelingtemplate_000.txt"));
+    r.trait_effects = formats::parse_trait_effects(doc("vdata/system/traiteffects000.txt"));
     for (const std::string& path : files.list_files()) {
         if (path.starts_with("vdata/items/") && path.ends_with(".txt")) {
             r.item_names.insert(path.substr(12, path.size() - 16));
@@ -246,6 +253,18 @@ void Character::save_state(formats::KvNode& out) const {
     for (const std::string& award : awarded) {
         formats::add_value(aw, "award", award);
     }
+    formats::add_value(out, "selected_discipline", selected_discipline);
+    formats::add_number(out, "selected_level", selected_level);
+    formats::KvNode& ef = formats::add_block(out, "effects");
+    for (const std::string& effect : effects_) {
+        formats::add_value(ef, "effect", effect);
+    }
+    formats::KvNode& dt = formats::add_block(out, "discipline_time");
+    for (const auto& [active, time] : discipline_time) {
+        char text[64];
+        std::snprintf(text, sizeof(text), "%.17g %.17g", time.remaining, time.duration);
+        formats::add_value(dt, active, text);
+    }
 }
 
 void Character::load_state(const formats::KvNode& in) {
@@ -274,6 +293,27 @@ void Character::load_state(const formats::KvNode& in) {
     if (const formats::KvNode* b = formats::block_of(in, "awarded")) {
         for (const formats::KvNode& c : b->children) {
             awarded.insert(c.value);
+        }
+    }
+    selected_discipline = std::string(formats::value_of(in, "selected_discipline"));
+    selected_level = static_cast<int>(formats::number_of(in, "selected_level"));
+    // The effects in force: the saved current values already hold them,
+    // and the items they gave are among the items.
+    effects_.clear();
+    if (const formats::KvNode* b = formats::block_of(in, "effects")) {
+        for (const formats::KvNode& c : b->children) {
+            effects_.push_back(c.value);
+        }
+    }
+    const auto saved = stats_;
+    apply_effects();
+    stats_ = saved;
+    discipline_time.clear();
+    if (const formats::KvNode* b = formats::block_of(in, "discipline_time")) {
+        for (const formats::KvNode& c : b->children) {
+            DisciplineTime t;
+            std::sscanf(c.value.c_str(), "%lf %lf", &t.remaining, &t.duration);
+            discipline_time[c.key] = t;
         }
     }
 }
@@ -306,6 +346,15 @@ std::optional<int> Rules::value_of_name(const formats::StatDef& s, std::string_v
         }
     }
     return std::nullopt;
+}
+
+const formats::TraitEffectGroup* Rules::trait_effect(std::string_view internal_name) const {
+    for (const auto& g : trait_effects) {
+        if (iequals(g.internal_name, internal_name)) {
+            return &g;
+        }
+    }
+    return nullptr;
 }
 
 // --- Character --------------------------------------------------------------
@@ -392,10 +441,120 @@ int Character::add(std::string_view internal_name, int amount) {
     return it->second.current;
 }
 
+namespace {
+
+// A trait effect's modifier on a value: "+1", "-2", "Min 5", "Max 4",
+// "Value 3", "*2", "/2".
+int modified(int value, std::string_view modifier) {
+    std::string m(modifier);
+    const auto word = [&](std::string_view w) {
+        return m.size() > w.size() && formats::iequals(std::string_view(m).substr(0, w.size()), w);
+    };
+    const auto number = [&](std::size_t from) { return static_cast<int>(std::strtol(m.c_str() + from, nullptr, 10)); };
+    if (word("Min")) {
+        return std::max(value, number(3));
+    }
+    if (word("Max")) {
+        return std::min(value, number(3));
+    }
+    if (word("Value")) {
+        return number(5);
+    }
+    if (!m.empty() && m[0] == '*') {
+        return value * number(1);
+    }
+    if (!m.empty() && m[0] == '/') {
+        const int d = number(1);
+        return d != 0 ? value / d : value;
+    }
+    return value + number(0); // "+1", "-2".
+}
+
+} // namespace
+
+void Character::add_effect(std::string_view group) {
+    effects_.emplace_back(group);
+    if (const formats::TraitEffectGroup* g = rules_->trait_effect(group)) {
+        for (const auto& e : g->effects) {
+            if (rules_->item_names.contains(e.trait)) {
+                items[e.trait] += static_cast<int>(std::strtol(e.modifier.c_str(), nullptr, 10));
+                if (items[e.trait] <= 0) {
+                    items.erase(e.trait);
+                }
+            }
+        }
+    }
+    apply_effects();
+}
+
+void Character::remove_effect(std::string_view group) {
+    const auto it = std::find_if(effects_.begin(), effects_.end(), [&](const std::string& e) { return iequals(e, group); });
+    if (it == effects_.end()) {
+        return;
+    }
+    effects_.erase(it);
+    if (const formats::TraitEffectGroup* g = rules_->trait_effect(group)) {
+        for (const auto& e : g->effects) {
+            if (rules_->item_names.contains(e.trait)) {
+                items[e.trait] -= static_cast<int>(std::strtol(e.modifier.c_str(), nullptr, 10));
+                if (items[e.trait] <= 0) {
+                    items.erase(e.trait);
+                }
+            }
+        }
+    }
+    apply_effects();
+}
+
+int Character::fx(std::string_view name) const {
+    const auto it = fx_.find(name);
+    return it == fx_.end() ? 0 : it->second;
+}
+
+void Character::apply_effects() {
+    // Every stat an effect touched goes back to its base, then each effect
+    // in force, in the order they came, modifies its traits.
+    for (const std::string& s : effect_stats_) {
+        if (const auto it = stats_.find(s); it != stats_.end()) {
+            it->second.current = it->second.base;
+        }
+    }
+    effect_stats_.clear();
+    feat_mods_.clear();
+    fx_.clear();
+    for (const std::string& name : effects_) {
+        const formats::TraitEffectGroup* g = rules_->trait_effect(name);
+        if (!g) {
+            continue;
+        }
+        for (const auto& e : g->effects) {
+            if (e.modifier.empty() || rules_->item_names.contains(e.trait)) {
+                continue; // Cost changes; items are given and taken.
+            }
+            if (const auto it = stats_.find(e.trait); it != stats_.end()) {
+                int v = modified(it->second.current, e.modifier);
+                if (const formats::StatDef* d = rules_->stat(e.trait); d && d->max > d->min) {
+                    v = std::clamp(v, d->min, d->max);
+                }
+                it->second.current = v;
+                effect_stats_.insert(e.trait);
+            } else if (std::any_of(rules_->feats.begin(), rules_->feats.end(),
+                                   [&](const formats::FeatDef& f) { return iequals(f.internal_name, e.trait); })) {
+                feat_mods_[e.trait] = modified(feat_mods_[e.trait], e.modifier);
+            } else {
+                fx_[e.trait] = modified(fx_[e.trait], e.modifier);
+            }
+        }
+    }
+}
+
 std::optional<int> Character::trait(std::string_view name) const {
     for (const auto& feat : rules_->feats) {
         if (iequals(feat.internal_name, name)) {
             int sum = 0;
+            if (const auto mod = feat_mods_.find(name); mod != feat_mods_.end()) {
+                sum += mod->second; // Effects in force.
+            }
             for (const std::string& base : feat.bases) {
                 sum += std::max(0, current(base)); // Unknown bases ("Armor_Rating / 2") count nothing.
             }

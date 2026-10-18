@@ -37,7 +37,7 @@ private:
     };
     void draw_bars(const sim::World& world);
     void draw_crosshair(const sim::World& world, sim::EntityId use_target);
-    void draw_messages(double now);
+    void draw_messages(const sim::World* world, double now);
 
     render::UiRenderer& ui_;
     std::deque<Line> lines_;

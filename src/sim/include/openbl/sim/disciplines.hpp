@@ -1,0 +1,59 @@
+#pragma once
+
+// Using disciplines (docs/scripting/disciplines.md): stats.txt's active
+// discipline stats ("Active_Celerity") run them. Activating one at a level
+// (the original's vdiscipline) checks its IncPredependency lines (all must
+// hold), runs its "Inc" actions (the blood it costs), starts its duration
+// (Durations' Initial_N seconds; renewing an active one adds Add_N) and puts
+// the trait effect groups of its Effect actions in force while it lasts.
+// Powers aimed at others (Is_Instant 0: Animalism, Dominate, Dementation,
+// Thaumaturgy, Holy Light) wait for targeting.
+
+#include "openbl/sim/character.hpp"
+
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace openbl::sim {
+
+enum class Activation {
+    Activated,  // Now active at the level asked.
+    Renewed,    // Already active at it: its time extended.
+    Unknown,    // No such discipline (or no active stat for it).
+    NotHad,     // The character lacks it, or that level of it.
+    Targeted,   // Aimed at others: not yet.
+    Conditions, // An IncPredependency does not hold (no blood, dead, seen).
+    NotRenewable,
+};
+
+// Activates `discipline` ("Celerity") at `level` (1..its rating; 0: its
+// rating), as the original's vdiscipline.
+Activation activate_discipline(Character& character, std::string_view discipline, int level = 0);
+// Ends one (its effects come off); the original's vdiscipline_endall ends all.
+void end_discipline(Character& character, std::string_view discipline);
+void end_all_disciplines(Character& character);
+// Runs their durations `seconds` on, ending those that run out.
+void run_disciplines(Character& character, double seconds);
+
+struct ActiveDiscipline {
+    std::string discipline; // "Celerity".
+    int level = 0;
+    double remaining = 0;   // Seconds; negative: no end.
+    double duration = 0;    // What it started with (renewals included), for the HUD's bar.
+};
+std::vector<ActiveDiscipline> active_disciplines(const Character& character);
+
+// The disciplines the character can use, in stats.txt's order (what the
+// selection cycles through): those it has at 1 or more.
+std::vector<std::string> usable_disciplines(const Character& character);
+// Selects the next (or previous) usable discipline after the one shown, at
+// its full level; returns it, empty if there is none.
+std::string select_next_discipline(Character& character, bool previous = false);
+// Activates the selected (shown) discipline, as the original's
+// vdiscipline_last; Unknown if there is none.
+Activation activate_selected_discipline(Character& character);
+// What an activation's outcome tells the player, empty when it worked.
+std::string_view activation_message(Activation a);
+
+} // namespace openbl::sim

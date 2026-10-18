@@ -121,6 +121,33 @@ std::vector<StatCategory> parse_stats(const KvDocument& doc) {
                 d.name_mapping = text(s, "NameMapping");
                 d.min = number(s, "Min");
                 d.max = number(s, "Max");
+                if (const std::string max = text(s, "Max"); !max.empty() && !std::isdigit(static_cast<unsigned char>(max[0])) &&
+                                                            max[0] != '-') {
+                    d.max_stat = max;
+                }
+                for (const KvNode& f : s.children) {
+                    if (!f.is_block) {
+                        d.fields.emplace_back(f.key, f.value);
+                        if (iequals(f.key, "IncPredependency")) {
+                            d.inc_predependencies.push_back(f.value);
+                        }
+                    }
+                }
+                if (const KvNode* durations = s.find("Durations")) {
+                    for (int level = 1; level <= 5; ++level) {
+                        const KvNode* initial = durations->find("Initial_" + std::to_string(level));
+                        const KvNode* add = durations->find("Add_" + std::to_string(level));
+                        if (!initial) {
+                            break;
+                        }
+                        d.initial_durations.push_back(std::strtof(initial->value.c_str(), nullptr));
+                        d.add_durations.push_back(add ? std::strtof(add->value.c_str(), nullptr) : 0.0f);
+                    }
+                }
+                each_block(s, "Action", [&](const KvNode& a) {
+                    d.actions.push_back({text(a, "Triggers"), text(a, "Value"), text(a, "Stat"), text(a, "Effect"),
+                                         text(a, "Function")});
+                });
                 d.default_value = number(s, "Default");
                 d.disabled = flag(s, "Disabled");
                 for (int level = 1;; ++level) {

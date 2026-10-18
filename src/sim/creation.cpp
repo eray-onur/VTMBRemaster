@@ -64,6 +64,8 @@ bool dependency_holds(const Character& character, std::string_view dependency) {
     std::optional<int> want;
     if (!value.empty() && (std::isdigit(static_cast<unsigned char>(value[0])) || value[0] == '-')) {
         want = std::atoi(value.c_str());
+    } else if (rules.stat(value)) {
+        want = character.current(value); // Another stat: "Health < Max_Health".
     } else {
         want = rules.value_of_name(*s, value);
     }

@@ -51,6 +51,10 @@ struct Rules {
     std::vector<formats::LevelingTemplate> leveling;
     // rules_tables.txt: number tables by name (Barter_Buy_Adjustment, ...).
     std::vector<formats::RuleTable> tables;
+    // traiteffects000.txt: what clans, histories, disciplines and items do to
+    // stats ("Discipline (Auspex1)": Wits +1).
+    std::vector<formats::TraitEffectGroup> trait_effects;
+    const formats::TraitEffectGroup* trait_effect(std::string_view internal_name) const;
     // A table's value at `index` (clamped to its ends); `fallback` if there
     // is no such table.
     float table(std::string_view name, int index, float fallback = 0.0f) const;
@@ -106,6 +110,17 @@ public:
     // bloodpool_max); returns the new current value.
     int add(std::string_view internal_name, int amount);
 
+    // Trait effect groups in force (docs/scripting/disciplines.md#effects),
+    // as active disciplines add them: each changes stats' current values (the
+    // base stays), feats, and Fx_ traits (Fx_Motion_Trail ...); an item it
+    // names is given while it holds ("item_w_claws" "+1") or taken
+    // ("item_w_fists" "-1"). A group added twice counts twice.
+    void add_effect(std::string_view group);
+    void remove_effect(std::string_view group);
+    const std::vector<std::string>& effects() const { return effects_; }
+    // An Fx_ trait's value from the effects in force; 0 without one.
+    int fx(std::string_view name) const;
+
     // Fields by the original's keyvalue names, as scripts read and write
     // them: "stealth" is the current value, "base_stealth" the base one; a
     // few differ from the stat's name ("computers", "intimidate", "vhealth").
@@ -113,9 +128,14 @@ public:
     bool set_field(std::string_view name, int value);
 
     bool male() const { return current("Gender") == 1; }
-    // The discipline the HUD shows in the blood ring: the first (in
-    // stats.txt order) the character has and can use, at its level;
-    // Fortitude, which works by itself, is never shown. nullopt: none.
+    // The discipline selected for use (the original's m_iLastDiscipline:
+    // what the right mouse button activates), and at which level; empty:
+    // none chosen yet.
+    std::string selected_discipline;
+    int selected_level = 0;
+    // The discipline the HUD shows in the blood ring: the selected one, else
+    // the first (in stats.txt order) the character has, at its level, not
+    // Fortitude. nullopt: none.
     std::optional<DisciplinePower> shown_discipline() const;
     // A discipline power's name at `level`: the targeting names of
     // strings.txt for the four targeted disciplines (UI_Animalism_Targeting,
@@ -141,6 +161,13 @@ public:
     int experience_hundredths = 0;
     // Pays an award in hundredths; returns the whole points it added.
     int award_experience(int hundredths);
+    // Each active discipline's time, by its Active stat ("Active_Celerity";
+    // docs/scripting/disciplines.md): seconds left (negative: no end), and
+    // what it started with, renewals included.
+    struct DisciplineTime {
+        double remaining = 0, duration = 0;
+    };
+    std::map<std::string, DisciplineTime, ILess> discipline_time;
 
     const Rules& rules() const { return *rules_; }
 
@@ -151,8 +178,15 @@ public:
     void load_state(const formats::KvNode& in);
 
 private:
+    // Stats' current values, feats and Fx_ traits from the effects in force
+    // (items are given and taken as groups come and go).
+    void apply_effects();
+
     const Rules* rules_;
     std::map<std::string, Value, ILess> stats_;
+    std::vector<std::string> effects_;
+    std::set<std::string, ILess> effect_stats_; // Stats effects have changed.
+    std::map<std::string, int, ILess> feat_mods_, fx_;
 };
 
 } // namespace openbl::sim

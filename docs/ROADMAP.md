@@ -180,7 +180,9 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] AutoLevel: the sheet's switch applied on Accept (`vautolvl` with the clan's `Default_AutoLevel_Template`, or -1), experience spent in the template's order at once and at each map entered ([characters.md](scripting/characters.md#autolevel))
 - [x] Character screen: the quest log's boxes scroll with their buttons
 - [ ] Character screen: the player's model (also on creation's Base tab)
-- [ ] HUD: choosing and using disciplines, the status line while one is on, `SetSafeArea`, the stealth meter, the infobar icons
+- [x] Disciplines: using the self powers as `stats.txt`'s active discipline stats run them (blood, every IncPredependency, Initial and Add durations, renewing), their trait effects on stats, feats and items while they last, ending them; the selected discipline, the HUD's status line, saved with the game ([scripting/disciplines.md](scripting/disciplines.md))
+- [ ] Disciplines: what the effects do (Celerity's speed, Potence's damage, Obfuscate's invisibility, Auspex's vision), powers aimed at others (`disciplinetgt_*.txt`), sounds, the selection strip (`slot5`) and hotkeys, the time bar
+- [ ] HUD: `SetSafeArea`, the stealth meter, the infobar icons
 - [ ] Dialogue camera: turn limits, `DialogPOV` and `AutoPositionFromTarget`, attachments and named entities; NPCs turning over time
 - [x] Lip-sync, as the original's client does it: phonemes of the voice's `.lip` blended over the model's phoneme filter window, through the default and the character's own phoneme sets, onto its flex controllers in step with the voice; eyelids from the eyeballs' lid heights; blinking every 2.5 to 6 s with the client's 0.3 s curve ([ANIMATION.md](ANIMATION.md#lip-sync))
 - [x] Faces in conversation: the disposition's resting and talking expressions (`npc.SetDisposition`, `dispositiontable.txt` with its Neutral and CopyDataFrom inheritance), loud expressions on the voice's `loud` stretches, lip-sync on top ([ANIMATION.md](ANIMATION.md#faces))

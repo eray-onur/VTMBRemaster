@@ -9,6 +9,7 @@
 #include "openbl/game/saves.hpp"
 #include "openbl/game/wizard.hpp"
 #include "openbl/game/session.hpp"
+#include "openbl/sim/disciplines.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/world.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
@@ -170,6 +171,9 @@ TEST_CASE("OpenBL saves: a game saved in one map and loaded, with the map left b
         c.set("Experience", 9);
         c.experience_hundredths = 42;
         c.quests["Arthur Knox"] = 2;
+        // Auspex on (the Malkavian's Wits +1), selected.
+        REQUIRE(activate_discipline(c, "Auspex") == Activation::Activated);
+        c.selected_discipline = "Auspex";
         // G, with what a file must escape.
         CHECK(session.scripts().exec("G.Story_State = 7\nG.Odd = 'a \"q\" \\\\ {b}%\\n'\nG.Pairs = [1, (2, 'x')]"));
         // An entity killed, one created, a door opened.
@@ -203,6 +207,12 @@ TEST_CASE("OpenBL saves: a game saved in one map and loaded, with the map left b
     CHECK(c.current("Experience") == 9);
     CHECK(c.experience_hundredths == 42);
     CHECK(c.quests.at("Arthur Knox") == 2);
+    CHECK(c.current("Active_Auspex") == 1);
+    CHECK(c.selected_discipline == "Auspex");
+    const int wits = c.stat("Wits")->base;
+    CHECK(c.current("Wits") == wits + 1);
+    REQUIRE(active_disciplines(c).size() == 1);
+    CHECK(active_disciplines(c)[0].remaining == doctest::Approx(20 - 2.1).epsilon(0.01)); // 20 s, 2.1 s gone.
     CHECK(session.scripts().eval("G.Story_State") == "7");
     CHECK(session.scripts().test("G.Odd == 'a \"q\" \\\\ {b}%\\n'") == true);
     CHECK(session.scripts().test("G.Pairs == [1, (2, 'x')]") == true);

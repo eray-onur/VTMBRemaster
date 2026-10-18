@@ -1,0 +1,278 @@
+#include "openbl/sim/disciplines.hpp"
+
+#include "openbl/formats/keyvalues.hpp"
+#include "openbl/sim/creation.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <cstdlib>
+#include <sstream>
+
+namespace openbl::sim {
+
+namespace {
+
+const formats::StatDef* discipline_def(const Rules& rules, std::string_view discipline) {
+    for (const auto& category : rules.stats) {
+        if (formats::iequals(category.key, "Disciplines")) {
+            for (const auto& d : category.stats) {
+                if (formats::iequals(d.internal_name, discipline) && !d.disabled) {
+                    return &d;
+                }
+            }
+        }
+    }
+    return nullptr;
+}
+
+std::string active_name(std::string_view discipline) {
+    return "Active_" + std::string(discipline);
+}
+
+// An action's "Value": ">0", "<3", ">=2", "==1", "!=0" or a number (equal).
+bool value_holds(std::string_view condition, int value) {
+    std::size_t i = 0;
+    while (i < condition.size() && (condition[i] == '<' || condition[i] == '>' || condition[i] == '=' || condition[i] == '!')) {
+        ++i;
+    }
+    const std::string op(condition.substr(0, i));
+    const int n = static_cast<int>(std::strtol(std::string(condition.substr(i)).c_str(), nullptr, 10));
+    return op == ">"    ? value > n
+           : op == "<"  ? value < n
+           : op == ">=" ? value >= n
+           : op == "<=" ? value <= n
+           : op == "!=" ? value != n
+                        : value == n;
+}
+
+// The trait effect groups the active stat's Effect actions put in force at `value`.
+std::vector<std::string> effects_at(const formats::StatDef& active, int value) {
+    std::vector<std::string> out;
+    for (const auto& a : active.actions) {
+        if (!a.effect.empty() && a.triggers.empty() && value_holds(a.value, value)) {
+            out.push_back(a.effect);
+        }
+    }
+    return out;
+}
+
+// Its Inc actions at the value it was raised to: "BloodPool -1" changes a
+// stat; BloodHealFunc heals (rules.txt: a blood point is 10 health).
+void run_inc_actions(Character& character, const formats::StatDef& active, int value) {
+    for (const auto& a : active.actions) {
+        if (!formats::iequals(a.triggers, "Inc") || !value_holds(a.value, value)) {
+            continue;
+        }
+        if (!a.stat.empty()) {
+            std::istringstream in(a.stat);
+            std::string stat;
+            int amount = 0;
+            in >> stat >> amount;
+            character.add(stat, amount);
+        }
+        if (!a.effect.empty()) {
+            // An effect raising it puts in force (once) until it ends: Blood Buff.
+            const auto& in_force = character.effects();
+            if (std::none_of(in_force.begin(), in_force.end(),
+                             [&](const std::string& e) { return formats::iequals(e, a.effect); })) {
+                character.add_effect(a.effect);
+            }
+        }
+        if (formats::iequals(a.function, "BloodHealFunc")) {
+            // Health counts damage taken.
+            character.add("Health", -10);
+        }
+    }
+}
+
+bool flag(const formats::StatDef& d, std::string_view key) {
+    return formats::vdata_field(d.fields, key) == "1";
+}
+
+double duration_of(const std::vector<float>& durations, int level) {
+    if (durations.empty()) {
+        return 0;
+    }
+    return durations[static_cast<std::size_t>(std::clamp(level, 1, static_cast<int>(durations.size())) - 1)];
+}
+
+} // namespace
+
+Activation activate_discipline(Character& character, std::string_view discipline, int level) {
+    const Rules& rules = character.rules();
+    const formats::StatDef* def = discipline_def(rules, discipline);
+    const std::string name = active_name(def ? std::string_view(def->internal_name) : discipline);
+    const formats::StatDef* active = rules.stat(name);
+    if (!def || !active) {
+        return Activation::Unknown;
+    }
+    const int rating = character.current(def->internal_name);
+    if (level <= 0) {
+        level = rating;
+    }
+    if (rating < 1 || level > rating) {
+        return Activation::NotHad;
+    }
+    if (formats::vdata_field(def->fields, "Is_Instant") == "0") {
+        return Activation::Targeted;
+    }
+    for (const std::string& condition : active->inc_predependencies) {
+        // ObfuscateCanInc is the engine's, not a stat: whether no one sees the
+        // player. Nobody watches yet (NPCs' senses come with their AI).
+        if (condition.starts_with("ObfuscateCanInc")) {
+            continue;
+        }
+        if (!dependency_holds(character, condition)) {
+            return Activation::Conditions;
+        }
+    }
+    const int now = character.current(name);
+    auto& time = character.discipline_time[name];
+    if (now == level) {
+        // Renewing: more time, at the cost of activating.
+        if (!flag(*def, "Is_Renewable")) {
+            return Activation::NotRenewable;
+        }
+        run_inc_actions(character, *active, level);
+        const double add = duration_of(active->add_durations, level);
+        if (time.remaining >= 0) {
+            time.remaining += add;
+            time.duration += add;
+        }
+        return Activation::Renewed;
+    }
+    for (const std::string& e : effects_at(*active, now)) {
+        character.remove_effect(e);
+    }
+    character.set(name, level);
+    run_inc_actions(character, *active, level);
+    for (const std::string& e : effects_at(*active, level)) {
+        character.add_effect(e);
+    }
+    const double initial = duration_of(active->initial_durations, level);
+    time = {initial, initial};
+    return Activation::Activated;
+}
+
+void end_discipline(Character& character, std::string_view discipline) {
+    const std::string name = active_name(discipline);
+    const formats::StatDef* active = character.rules().stat(name);
+    const int now = character.current(name);
+    if (!active || now <= 0) {
+        character.discipline_time.erase(name);
+        return;
+    }
+    for (const std::string& e : effects_at(*active, now)) {
+        character.remove_effect(e);
+    }
+    for (const auto& a : active->actions) {
+        if (formats::iequals(a.triggers, "Inc") && !a.effect.empty()) {
+            character.remove_effect(a.effect);
+        }
+    }
+    character.set(name, 0);
+    character.discipline_time.erase(name);
+}
+
+void end_all_disciplines(Character& character) {
+    for (const auto& a : active_disciplines(character)) {
+        end_discipline(character, a.discipline);
+    }
+}
+
+void run_disciplines(Character& character, double seconds) {
+    std::vector<std::string> ended;
+    for (auto& [name, time] : character.discipline_time) {
+        if (time.remaining < 0) {
+            continue; // No end.
+        }
+        time.remaining -= seconds;
+        if (time.remaining <= 0) {
+            ended.push_back(name.substr(7)); // After "Active_".
+        }
+    }
+    for (const std::string& d : ended) {
+        end_discipline(character, d);
+    }
+}
+
+std::vector<ActiveDiscipline> active_disciplines(const Character& character) {
+    std::vector<ActiveDiscipline> out;
+    for (const auto& category : character.rules().stats) {
+        if (!formats::iequals(category.key, "ActiveDisciplines")) {
+            continue;
+        }
+        for (const auto& s : category.stats) {
+            const int level = character.current(s.internal_name);
+            if (level <= 0 || s.internal_name.size() <= 7) {
+                continue;
+            }
+            ActiveDiscipline a{s.internal_name.substr(7), level, 0, 0};
+            if (const auto it = character.discipline_time.find(s.internal_name); it != character.discipline_time.end()) {
+                a.remaining = it->second.remaining;
+                a.duration = it->second.duration;
+            }
+            out.push_back(std::move(a));
+        }
+    }
+    return out;
+}
+
+std::string select_next_discipline(Character& character, bool previous) {
+    const auto usable = usable_disciplines(character);
+    if (usable.empty()) {
+        return {};
+    }
+    const auto shown = character.shown_discipline();
+    std::size_t at = usable.size() - 1; // So that "next" starts at the first.
+    for (std::size_t i = 0; i < usable.size(); ++i) {
+        if (shown && formats::iequals(usable[i], shown->discipline)) {
+            at = i;
+        }
+    }
+    const std::size_t n = usable.size();
+    const std::size_t next = previous ? (at + n - 1) % n : (at + 1) % n;
+    character.selected_discipline = usable[next];
+    character.selected_level = character.current(usable[next]);
+    return usable[next];
+}
+
+Activation activate_selected_discipline(Character& character) {
+    const auto shown = character.shown_discipline();
+    return shown ? activate_discipline(character, shown->discipline, shown->level) : Activation::Unknown;
+}
+
+std::string_view activation_message(Activation a) {
+    switch (a) {
+    case Activation::Activated:
+    case Activation::Renewed:
+        return {};
+    case Activation::Unknown:
+    case Activation::NotHad:
+        return "You have no such discipline.";
+    case Activation::Targeted:
+        return "Targeted disciplines are not available yet.";
+    case Activation::Conditions:
+        return "You cannot use that discipline now.";
+    case Activation::NotRenewable:
+        return "That discipline is already active.";
+    }
+    return {};
+}
+
+std::vector<std::string> usable_disciplines(const Character& character) {
+    std::vector<std::string> out;
+    for (const auto& category : character.rules().stats) {
+        if (!formats::iequals(category.key, "Disciplines")) {
+            continue;
+        }
+        for (const auto& d : category.stats) {
+            if (!d.disabled && character.current(d.internal_name) >= 1) {
+                out.push_back(d.internal_name);
+            }
+        }
+    }
+    return out;
+}
+
+} // namespace openbl::sim
