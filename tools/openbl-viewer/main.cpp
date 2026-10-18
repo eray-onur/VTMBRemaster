@@ -842,12 +842,14 @@ public:
             held |= input.down(Key::Space) ? game::buttons::Jump : 0;
             fighter_.attack(fist_moves_, held, !player.on_ground(), fight_clock_);
         }
-        // Committed to an attack, the player stands until it is over (as in
-        // the original): the movement keys and jump do nothing meanwhile.
+        // Committed to an attack, the controls do nothing until it is over
+        // (as in the original): the attack's own motion carries the player
+        // (W1 lunges on at about the run's speed, the jabs step in slower).
         if (fighter_.current()) {
             cmd.forward = 0;
             cmd.side = 0;
             cmd.jump = false;
+            cmd.driven = fighter_.root_velocity(fight_clock_, player.facing());
         }
         player.move(*simulation_, cmd, dt);
         const auto eye = player.eye();

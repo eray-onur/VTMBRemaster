@@ -18,7 +18,7 @@ Then the one sharing forward or back, else the one sharing a strafe, else the fa
 
 With the fists readied and standing, the body takes the fighting stance, `fists_ready` (ACT_READY_FISTS), as footage of the original shows (a sewer fight, fists raised between attacks).
 
-Committed to an attack, the player stands until it is over: the movement keys and jump do nothing while it plays (the player slows to a stop under the ground's friction). Running into an attack therefore stops the run.
+Committed to an attack, the controls do nothing until it is over: the movement keys and jump are ignored, and the attack's own root motion carries the player instead (turned to the facing, colliding as walking does, also when a lunge leaves the ground for a moment). `Fists_attack_W1` lunges 94 units in its first 0.27 s (up to about 490 units a second, 172 over the attack), `W2` and the jabs step in at 66 to 79 a second, the long right steps in and back. Footage of the original (Chinatown, running into a chain of attacks) shows the same: the street scrolls on after the attack starts and slows over about a second, rather than stopping dead.
 
 ## Combos
 

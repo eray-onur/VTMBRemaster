@@ -86,6 +86,9 @@ public:
     std::vector<MeleeStrike> update(const MeleeMoves& moves, float time, const formats::Vec3& feet, float yaw);
 
     const MeleeAttack* current() const { return current_; }
+    // How fast the attack under way carries the body at `time` (its root
+    // motion), over the ground, facing `yaw`; zero when none is.
+    std::array<float, 2> root_velocity(float time, float yaw) const;
     float started() const { return started_; }
     // Counts the attacks started: a new number is a new attack (the same
     // sequence again restarts).

@@ -149,6 +149,24 @@ void MeleeFighter::attack(const MeleeMoves& moves, std::uint32_t held, bool airb
     }
 }
 
+std::array<float, 2> MeleeFighter::root_velocity(float time, float yaw) const {
+    if (!current_ || current_->duration <= 0) {
+        return {};
+    }
+    const formats::MdlSequence& seq = current_->file->sequences[current_->sequence];
+    const float cycle = (time - started_) / current_->duration;
+    const float step = 1.0f / 60.0f / current_->duration;
+    const auto a = anim::sequence_root_motion(*current_->file, seq, std::max(cycle - step, 0.0f));
+    const auto b = anim::sequence_root_motion(*current_->file, seq, std::min(cycle + step, 1.0f));
+    const float span = (std::min(cycle + step, 1.0f) - std::max(cycle - step, 0.0f)) * current_->duration;
+    if (span <= 0) {
+        return {};
+    }
+    const float x = (b[0] - a[0]) / span, y = (b[1] - a[1]) / span;
+    const float r = yaw / kDegrees, c = std::cos(r), s = std::sin(r);
+    return {c * x - s * y, s * x + c * y};
+}
+
 std::vector<MeleeStrike> MeleeFighter::update(const MeleeMoves&, float time, const formats::Vec3& feet, float yaw) {
     std::vector<MeleeStrike> out;
     if (!current_) {

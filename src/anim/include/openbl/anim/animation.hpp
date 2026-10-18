@@ -38,6 +38,11 @@ float sequence_duration(const formats::MdlFile& file, const formats::MdlSequence
 // How fast its first animation's root motion travels over the ground (units
 // per second, Source's GetSequenceGroundSpeed); 0 without root motion.
 float sequence_ground_speed(const formats::MdlFile& file, const formats::MdlSequence& sequence);
+// How far its first animation's root motion has carried it by `cycle` (0 to
+// 1), in model space (x forward, y left): along its movement pieces, each
+// linear over its frames.
+std::array<float, 3> sequence_root_motion(const formats::MdlFile& file, const formats::MdlSequence& sequence,
+                                          float cycle);
 
 // Local pose of every bone of `file` at `cycle` (0 to 1) of `sequence`,
 // interpolating between frames and across the blend grid. Throws

@@ -137,6 +137,30 @@ float sequence_ground_speed(const MdlFile& file, const MdlSequence& seq) {
     return std::sqrt(d[0] * d[0] + d[1] * d[1]) / duration;
 }
 
+std::array<float, 3> sequence_root_motion(const MdlFile& file, const MdlSequence& seq, float cycle) {
+    if (seq.animation < 0 || static_cast<std::size_t>(seq.animation) >= file.animations.size()) {
+        return {};
+    }
+    const auto& a = file.animations[static_cast<std::size_t>(seq.animation)];
+    if (a.movements.empty() || a.frame_count < 2) {
+        return {};
+    }
+    const float frame = std::clamp(cycle, 0.0f, 1.0f) * static_cast<float>(a.frame_count - 1);
+    std::array<float, 3> from{};
+    float from_frame = 0;
+    for (const auto& m : a.movements) {
+        const auto end = static_cast<float>(m.end_frame);
+        if (frame <= end || &m == &a.movements.back()) {
+            const float t = end > from_frame ? std::clamp((frame - from_frame) / (end - from_frame), 0.0f, 1.0f) : 1.0f;
+            return {from[0] + (m.displacement[0] - from[0]) * t, from[1] + (m.displacement[1] - from[1]) * t,
+                    from[2] + (m.displacement[2] - from[2]) * t};
+        }
+        from = m.displacement;
+        from_frame = end;
+    }
+    return from;
+}
+
 std::vector<MdlBonePose> sample_sequence(const MdlFile& file, std::size_t sequence, float cycle,
                                          std::span<const float> params) {
     const MdlSequence& seq = file.sequences.at(sequence);

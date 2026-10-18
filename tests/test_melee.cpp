@@ -87,6 +87,31 @@ TEST_CASE("Melee integration: the fists' attacks, as the movement keys pick them
     CHECK(side[0].at[1] == doctest::Approx(strikes[0].at[0]).epsilon(0.01));
     CHECK(std::abs(side[0].at[0] + strikes[0].at[1]) < 0.1f);
 
+    // The attacks' own motion carries the player: W1 lunges forward at about
+    // its ground speed (172 units a second over the attack), facing +y
+    // along +y; the long right steps in and back, ending where it began.
+    game::MeleeFighter lunge;
+    lunge.attack(moves, buttons::Forward, false, 0.0f);
+    REQUIRE(lunge.current());
+    REQUIRE(lunge.current()->label == "Fists_attack_W1");
+    float travelled = 0;
+    for (float when = 0; when < lunge.current()->duration - 1e-3f; when += 0.01f) {
+        travelled += lunge.root_velocity(when, 90)[1] * 0.01f;
+        CHECK(std::abs(lunge.root_velocity(when, 90)[0]) < 5.0f);
+    }
+    CHECK(travelled / lunge.current()->duration == doctest::Approx(171.8f).epsilon(0.05));
+    CHECK(std::abs(right->duration) > 0);
+    game::MeleeFighter still;
+    still.attack(moves, 0, false, 0.0f);
+    still.attack(moves, 0, false, 0.7f * jab->duration);
+    still.update(moves, 0.92f * jab->duration, feet, 0);
+    REQUIRE(still.current() == right);
+    float net = 0;
+    for (float when = 0; when < right->duration - 1e-3f; when += 0.005f) {
+        net += still.root_velocity(still.started() + when, 0)[0] * 0.005f;
+    }
+    CHECK(std::abs(net) < 2.0f);
+
     // The attack rate: a new attack waits half a second from the last start.
     game::MeleeFighter quick;
     quick.attack(moves, buttons::Forward, false, 0.0f);

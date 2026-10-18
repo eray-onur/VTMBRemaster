@@ -120,8 +120,14 @@ void Player::move(World& world, const UserCommand& cmd, float dt) {
     }
     jump_held_ = cmd.jump;
 
+    // Driven by an animation: its velocity over the ground, no friction or
+    // acceleration (also when a lunge leaves the ground for a moment).
+    if (cmd.driven) {
+        velocity_[0] = (*cmd.driven)[0];
+        velocity_[1] = (*cmd.driven)[1];
+    }
     // Friction on the ground.
-    if (on_ground_) {
+    if (on_ground_ && !cmd.driven) {
         const float speed = std::sqrt(dot(velocity_, velocity_));
         if (speed > 0.1f) {
             const float control = std::max(speed, s.stop_speed);
@@ -147,7 +153,7 @@ void Player::move(World& world, const UserCommand& cmd, float dt) {
     float wish_speed = max_speed * amount;
 
     // Accelerate towards it (in the air only a little).
-    const float accel = on_ground_ ? s.accelerate : s.air_accelerate;
+    const float accel = cmd.driven ? 0.0f : on_ground_ ? s.accelerate : s.air_accelerate;
     const float capped = on_ground_ ? wish_speed : std::min(wish_speed, s.air_speed_cap);
     const float add = capped - dot(velocity_, wish);
     if (add > 0 && amount > 0) {

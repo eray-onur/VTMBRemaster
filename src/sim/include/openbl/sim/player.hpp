@@ -13,6 +13,7 @@
 #include "openbl/sim/damage.hpp"
 #include "openbl/sim/entity.hpp"
 
+#include <array>
 #include <optional>
 #include <random>
 
@@ -26,6 +27,9 @@ struct UserCommand {
     bool jump = false;
     bool crouch = false;
     bool walk = false; // Slow walk instead of running.
+    // An animation moving the player (a melee attack's root motion): its
+    // velocity over the ground is this, whatever the controls.
+    std::optional<std::array<float, 2>> driven;
 };
 
 struct MoveSettings {
