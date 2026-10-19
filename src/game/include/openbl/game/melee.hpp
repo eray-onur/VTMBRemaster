@@ -33,6 +33,9 @@ struct MeleeHitWindow {
     float start = 0, end = 0; // Cycles.
     std::int32_t bone = -1;   // In the sequence's file.
     float radius = 0;
+    // The knockbacks a victim it lands on plays, by the side struck (front,
+    // its right, behind, its left): choices of activity.
+    std::array<std::vector<std::string>, 4> reactions;
 };
 
 struct MeleeAttack {
@@ -41,6 +44,7 @@ struct MeleeAttack {
     // none held, -1 only as a combo's next attack.
     std::int32_t directions = -1;
     std::string next;                           // The combo's next attack; empty: none.
+    std::string blocked;                        // Its blocked reaction's activity (ACT_BLOCKED_REACTION_LEFT).
     std::array<float, 3> window{0.0f, 1.0f, 1.0f}; // A click in [0, 1] chains the next, which starts at [2].
     float duration = 0;                          // Seconds.
     std::vector<MeleeHitWindow> hits;
@@ -63,15 +67,22 @@ public:
     const MeleeAttack* choose(std::uint32_t held, bool airborne) const;
     const MeleeAttack* find(std::string_view label) const;
     bool empty() const { return ground_.empty() && air_.empty(); }
+    // The attacker's recoil when a blow is blocked or dodged: the weapon's
+    // own sequence for `activity` (ACT_BLOCKED_REACTION_LEFT_fists), else
+    // the plain one; null if the body has neither.
+    const MeleeAttack* recoil(std::string_view activity) const;
 
 private:
     std::vector<MeleeAttack> ground_, air_, all_; // all_: every attack, combo steps too.
+    std::vector<std::pair<std::string, MeleeAttack>> recoils_; // By activity.
+    std::string weapon_;
 };
 
 // Where a swing strikes this frame.
 struct MeleeStrike {
     formats::Vec3 at{};
     float radius = 0;
+    const MeleeHitWindow* hit = nullptr; // Its hit record.
 };
 
 class MeleeFighter {
@@ -80,6 +91,9 @@ public:
     // way and the weapon's attack rate allows, or the current attack's next
     // in its combo window (it starts at the window's end).
     void attack(const MeleeMoves& moves, std::uint32_t held, bool airborne, float time);
+    // Cuts the attack under way short for `recoil` (a blocked reaction),
+    // which then plays as an attack would: the controls wait for it.
+    void recoil(const MeleeAttack& recoil, float time);
     // Moves on to `time`: a chained attack starts when the current one
     // reaches it, and an attack is over at its end. Returns the strikes
     // of the attack under way, its body standing at `feet` facing `yaw`.

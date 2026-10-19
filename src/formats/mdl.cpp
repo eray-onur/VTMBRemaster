@@ -381,11 +381,19 @@ private:
                 for (std::size_t c = 0; c < hit.params.size(); ++c) {
                     hit.params[c] = f32(h + 16 + 4 * c);
                 }
-                // Four 16-byte reaction slots, each starting with a record-relative name.
+                // Four reaction slots (the sides the victim is struck from), each
+                // up to four record-relative names, how many at +40 (vampire.dll
+                // picks one at random; GetKnockbackActivity).
                 for (std::size_t r = 0; r < hit.reactions.size(); ++r) {
-                    const std::int32_t name = i32(h + 120 + 16 * r);
-                    if (name != 0) {
-                        hit.reactions[r] = c_string(rel(h, name));
+                    const std::int32_t n = std::clamp(i32(h + 40 + 4 * r), 1, 4);
+                    for (std::int32_t k = 0; k < n; ++k) {
+                        const std::int32_t name = i32(h + 120 + 16 * r + 4 * static_cast<std::size_t>(k));
+                        if (name != 0) {
+                            hit.reaction_choices[r].push_back(c_string(rel(h, name)));
+                        }
+                    }
+                    if (!hit.reaction_choices[r].empty()) {
+                        hit.reactions[r] = hit.reaction_choices[r].front();
                     }
                 }
                 s.melee_hits.push_back(std::move(hit));

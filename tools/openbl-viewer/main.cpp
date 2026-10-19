@@ -35,6 +35,7 @@
 #include "openbl/formats/mdl.hpp"
 #include "openbl/game/camera.hpp"
 #include "openbl/game/melee.hpp"
+#include "openbl/game/npc_actions.hpp"
 #include "openbl/game/player_body.hpp"
 #include "openbl/game/player_view.hpp"
 #include "openbl/game/session.hpp"
@@ -908,10 +909,11 @@ public:
                 if (dx * dx + dy * dy <= (16.0f + strike.radius) * (16.0f + strike.radius) &&
                     strike.at[2] >= o[2] - strike.radius && strike.at[2] <= o[2] + 72.0f + strike.radius) {
                     struck_.push_back(e->id());
-                    resolve_blow(player, e->id());
+                    resolve_blow(player, e->id(), strike);
                 }
             }
         }
+        npc_actions_.update(*simulation_, fight_clock_);
         const sim::EntityId self = player.id();
         third_person_.set_airborne(!player.on_ground());
         const game::CameraView view = third_person_.update(
@@ -1018,6 +1020,11 @@ public:
                 const sim::Entity* e = simulation_->entity(static_cast<sim::EntityId>(i));
                 states[i].hidden = e->hidden() || e->removed();
                 states[i].skin = e->skin();
+                if (const game::NpcActions::Playing* p = npc_actions_.playing(static_cast<sim::EntityId>(i))) {
+                    states[i].sequence = p->sequence;
+                    states[i].sequence_number = p->number;
+                    states[i].sequence_hold = p->hold;
+                }
                 if (const auto t = simulation_->render_transform(static_cast<sim::EntityId>(i))) {
                     states[i].transform = std::array<float, 12>{
                         t->rotation[0], t->rotation[1], t->rotation[2], t->translation[0],
@@ -1412,7 +1419,7 @@ private:
     // A fist's blow landing on an NPC (docs/scripting/melee.md#resolution):
     // the original's rolls, then a dodge or block for an NPC able to, else
     // the damage onto its sheet; printed, as NPCs do not react yet.
-    void resolve_blow(sim::Player& player, sim::EntityId id) {
+    void resolve_blow(sim::Player& player, sim::EntityId id, const game::MeleeStrike& strike) {
         const sim::Entity* e = simulation_->entity(id);
         sim::Character* victim = simulation_->character(id);
         const sim::Character* me = player.character();
@@ -1428,17 +1435,36 @@ private:
                                                      "is hit"};
         std::cout << ": attack " << roll.attack << " - defence " << roll.defense << " - soak " << roll.soak << " = "
                   << roll.margin();
+        const auto& reactions = strike.hit ? &strike.hit->reactions : nullptr;
         if (sim::avoids(reaction) && simulation_->can_block(id, player.feet())) {
-            std::cout << ", " << kReactions[static_cast<int>(reaction)] << "\n";
+            // The NPC dodges or blocks with the weapon it holds; blocked, the
+            // attacker recoils.
+            const auto item = me->rules().item_defs.find(e->value("additionalequipment"));
+            const std::string weapon = item != me->rules().item_defs.end() ? item->second.anim_prefix : std::string();
+            const std::string played = npc_actions_.react(*simulation_, id, player.feet(), reaction, reactions, weapon,
+                                                          false, fight_clock_, melee_rng_);
+            std::cout << ", " << kReactions[static_cast<int>(reaction)] << (played.empty() ? "" : " (" + played + ")");
+            const sim::AttackerReaction recoil = sim::attacker_reaction(me->rules().health, roll.margin());
+            if (recoil != sim::AttackerReaction::Hit && !fighter_.current()->blocked.empty()) {
+                if (const game::MeleeAttack* r = fist_moves_.recoil(fighter_.current()->blocked)) {
+                    fighter_.recoil(*r, fight_clock_);
+                    std::cout << "; recoiling (" << r->label << ")";
+                }
+            }
+            std::cout << "\n";
             return;
         }
         const float points = sim::melee_damage(*victim, roll, fist_weapon_.damage);
         const bool killed = simulation_->hurt_npc(id, points, fist_weapon_.damage.bits, player.id());
+        const std::string played = npc_actions_.react(*simulation_, id, player.feet(), sim::DefenderReaction::Hit,
+                                                      reactions, {}, killed, fight_clock_, melee_rng_);
         std::cout << ", " << static_cast<int>(points) << " damage, " << sim::hit_points(*victim) << " of "
-                  << victim->current("Max_Health") << " left" << (killed ? ": dead" : "") << "\n";
+                  << victim->current("Max_Health") << " left" << (killed ? ": dead" : "")
+                  << (played.empty() ? "" : " (" + played + ")") << "\n";
     }
     game::MeleeMoves fist_moves_;
     game::MeleeFighter fighter_;
+    game::NpcActions npc_actions_{gfs_};
     bool fists_ = false;    // Readied.
     float fight_clock_ = 0; // Seconds walked, the attacks' clock.
     std::uint32_t struck_attack_ = 0;

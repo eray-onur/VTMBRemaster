@@ -1,0 +1,247 @@
+#include "openbl/game/npc_actions.hpp"
+
+#include "openbl/anim/animation.hpp"
+#include "openbl/formats/error.hpp"
+#include "openbl/formats/keyvalues.hpp"
+#include "openbl/formats/path.hpp"
+#include "openbl/sim/collision.hpp"
+
+#include <algorithm>
+#include <cmath>
+
+namespace openbl::game {
+namespace {
+
+constexpr float kDegrees = 57.29577951308232f;
+// The cycle of ACT_KNOCKBACK_FLYING_LAND a dead NPC stays at: lying down.
+constexpr float kDeathHold = 15.0f / 89.0f;
+
+float angle_to(const formats::Vec3& at, const formats::Vec3& to) {
+    return std::atan2(to[1] - at[1], to[0] - at[0]) * kDegrees;
+}
+
+} // namespace
+
+StruckSide struck_side(const formats::Vec3& at, float yaw, const formats::Vec3& from) {
+    // Where `from` is against the facing, left positive.
+    const float off = std::remainder(angle_to(at, from) - yaw, 360.0f);
+    if (std::abs(off) <= 45.0f) {
+        return StruckSide::Front;
+    }
+    if (std::abs(off) >= 135.0f) {
+        return StruckSide::Back;
+    }
+    return off < 0 ? StruckSide::Right : StruckSide::Left;
+}
+
+float struck_yaw(const formats::Vec3& at, const formats::Vec3& from, StruckSide side) {
+    static constexpr float kTurn[] = {0.0f, 90.0f, 180.0f, -90.0f};
+    return angle_to(at, from) + kTurn[static_cast<int>(side)];
+}
+
+std::string_view knockback_direction(std::string_view activity) {
+    for (std::string_view d : {"BACK", "FORWARD", "LEFT", "RIGHT"}) {
+        if (activity.size() > d.size() && activity.ends_with(d) && activity[activity.size() - d.size() - 1] == '_') {
+            return d;
+        }
+    }
+    return {};
+}
+
+std::shared_ptr<const formats::MdlFile> NpcActions::load(const std::string& path) {
+    if (const auto it = files_cache_.find(path); it != files_cache_.end()) {
+        return it->second;
+    }
+    std::shared_ptr<const formats::MdlFile> file;
+    if (const auto data = files_.read(path)) {
+        try {
+            file = std::make_shared<const formats::MdlFile>(formats::parse_mdl(*data));
+        } catch (const formats::FormatError&) {
+        }
+    }
+    files_cache_[path] = file;
+    return file;
+}
+
+std::optional<NpcActions::Sequence> NpcActions::find(const std::string& model, std::string_view activity) {
+    // Depth first through the includes, as the renderer finds sequences.
+    std::vector<std::string> stack{model}, seen;
+    while (!stack.empty() && seen.size() < 64) {
+        const std::string path = stack.back();
+        stack.pop_back();
+        if (std::find(seen.begin(), seen.end(), path) != seen.end()) {
+            continue;
+        }
+        seen.push_back(path);
+        const auto file = load(path);
+        if (!file) {
+            continue;
+        }
+        for (std::size_t i = 0; i < file->sequences.size(); ++i) {
+            const formats::MdlSequence& s = file->sequences[i];
+            if (s.animation >= 0 && (formats::iequals(s.activity_name, activity) || formats::iequals(s.label, activity))) {
+                return Sequence{file, i, anim::sequence_duration(*file, s)};
+            }
+        }
+        for (auto it = file->include_models.rbegin(); it != file->include_models.rend(); ++it) {
+            stack.push_back(*it);
+        }
+    }
+    return std::nullopt;
+}
+
+bool NpcActions::has(const sim::World& world, sim::EntityId id, std::string_view activity) {
+    const sim::Entity* e = world.entity(id);
+    return e && find(formats::normalize_game_path(e->value("model")), activity).has_value();
+}
+
+void NpcActions::start(Actor& actor, std::size_t step, float time) {
+    actor.step = step;
+    actor.started = time;
+    actor.last_cycle = 0.0f;
+    const Sequence& s = actor.chain[step];
+    actor.playing.sequence = s.file->sequences[s.index].label;
+    actor.playing.number = ++number_;
+    actor.playing.hold = step + 1 == actor.chain.size() ? actor.hold : std::nullopt;
+}
+
+bool NpcActions::play(sim::World& world, sim::EntityId id, const std::vector<std::string>& activities, float time,
+                      std::optional<float> hold) {
+    const sim::Entity* e = world.entity(id);
+    if (!e) {
+        return false;
+    }
+    const std::string model = formats::normalize_game_path(e->value("model"));
+    Actor actor;
+    for (const std::string& activity : activities) {
+        if (auto s = find(model, activity)) {
+            actor.chain.push_back(std::move(*s));
+        }
+    }
+    if (actor.chain.empty()) {
+        return false;
+    }
+    actor.hold = hold;
+    start(actor, 0, time);
+    actors_[id] = std::move(actor);
+    world.touch();
+    return true;
+}
+
+void NpcActions::update(sim::World& world, float time) {
+    for (auto it = actors_.begin(); it != actors_.end();) {
+        Actor& a = it->second;
+        sim::Entity* e = world.entity(it->first);
+        if (!e || e->removed()) {
+            it = actors_.erase(it);
+            continue;
+        }
+        bool over = false;
+        while (true) {
+            const Sequence& s = a.chain[a.step];
+            const bool last = a.step + 1 == a.chain.size();
+            float cycle = s.duration > 0 ? (time - a.started) / s.duration : 1.0f;
+            if (last && a.hold) {
+                cycle = std::min(cycle, *a.hold);
+            }
+            // The root motion since the last update, turned to the facing,
+            // swept as the NPC's hull.
+            const formats::MdlSequence& seq = s.file->sequences[s.index];
+            const auto from = anim::sequence_root_motion(*s.file, seq, a.last_cycle);
+            const auto to = anim::sequence_root_motion(*s.file, seq, std::min(cycle, 1.0f));
+            a.last_cycle = std::min(cycle, 1.0f);
+            const float dx = to[0] - from[0], dy = to[1] - from[1];
+            if (dx != 0.0f || dy != 0.0f) {
+                const float yaw = e->yaw() / kDegrees;
+                const float c = std::cos(yaw), sn = std::sin(yaw);
+                const formats::Vec3 p = e->position();
+                const formats::Vec3 lifted{p[0], p[1], p[2] + 2.0f};
+                const formats::Vec3 end{lifted[0] + c * dx - sn * dy, lifted[1] + sn * dx + c * dy, lifted[2]};
+                constexpr std::int32_t mask = sim::contents::Solid | sim::contents::Window | sim::contents::Grate |
+                                              sim::contents::Moveable | sim::contents::MonsterClip |
+                                              sim::contents::Monster;
+                const sim::Trace t = world.trace(lifted, end, sim::kNpcHullMins, sim::kNpcHullMaxs, mask, e->id());
+                if (!t.start_solid) {
+                    e->place(world, {t.end[0], t.end[1], p[2]}, e->yaw());
+                }
+            }
+            if (cycle < 1.0f || (last && a.hold)) {
+                break;
+            }
+            if (last) {
+                over = true;
+                break;
+            }
+            const float next = a.started + s.duration;
+            start(a, a.step + 1, next);
+            world.touch();
+        }
+        if (over) {
+            it = actors_.erase(it);
+            world.touch();
+        } else {
+            ++it;
+        }
+    }
+}
+
+std::string NpcActions::react(sim::World& world, sim::EntityId id, const formats::Vec3& from,
+                              sim::DefenderReaction reaction, const std::array<std::vector<std::string>, 4>* reactions,
+                              std::string_view weapon, bool killed, float time, std::mt19937& rng) {
+    sim::Entity* e = world.entity(id);
+    if (!e) {
+        return {};
+    }
+    const formats::Vec3 at = e->position();
+    const auto first = [&](const std::vector<std::string>& chain, std::optional<float> hold = std::nullopt) {
+        const auto played = play(world, id, chain, time, hold);
+        return played ? playing(id)->sequence : std::string();
+    };
+    if (!killed && reaction != sim::DefenderReaction::Hit) {
+        static constexpr const char* kKinds[] = {"ACT_DODGE_ATTACK_", "ACT_DODGE_", "ACT_BLOCK_", "ACT_BLOCK_HEAVY_"};
+        const std::string kind = kKinds[static_cast<int>(reaction)];
+        e->face(world, angle_to(at, from));
+        for (const std::string& w : {std::string(weapon), std::string(weapon) + "s"}) {
+            if (!weapon.empty() && has(world, id, kind + w)) {
+                return first({kind + w});
+            }
+        }
+        return {};
+    }
+    // The side struck, and the NPC square to it.
+    const StruckSide side = struck_side(at, e->yaw(), from);
+    e->face(world, struck_yaw(at, from, side));
+    std::string knockback;
+    if (reactions) {
+        // A side without reactions takes the front's (GetKnockbackActivity).
+        const auto& slot = (*reactions)[static_cast<std::size_t>(side)].empty() ? (*reactions)[0]
+                                                                                  : (*reactions)[static_cast<std::size_t>(side)];
+        if (!slot.empty()) {
+            knockback = slot[std::uniform_int_distribution<std::size_t>(0, slot.size() - 1)(rng)];
+        }
+    }
+    if (knockback.empty()) {
+        static constexpr const char* kAway[] = {"BACK", "LEFT", "FORWARD", "RIGHT"};
+        knockback = std::string("ACT_KNOCKBACK_SMALL_HIGH_") + kAway[static_cast<int>(side)];
+    }
+    if (killed) {
+        // Down on the ground: the flying knockback's landing, held where it
+        // lies (its frame 15 of 90).
+        std::string direction(knockback_direction(knockback));
+        if (direction.empty()) {
+            direction = "BACK";
+        }
+        return first({"ACT_KNOCKBACK_FLYING_INTO_" + direction, "ACT_KNOCKBACK_FLYING_LAND"}, kDeathHold);
+    }
+    if (std::string_view(knockback).starts_with("ACT_KNOCKBACK_FLYING_INTO")) {
+        return first({knockback, "ACT_KNOCKBACK_FLYING_LAND"});
+    }
+    return first({knockback});
+}
+
+const NpcActions::Playing* NpcActions::playing(sim::EntityId id) const {
+    const auto it = actors_.find(id);
+    return it == actors_.end() ? nullptr : &it->second.playing;
+}
+
+} // namespace openbl::game

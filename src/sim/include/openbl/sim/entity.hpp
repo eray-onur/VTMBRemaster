@@ -72,6 +72,8 @@ public:
     // Turns it where it stands to face `yaw` (an NPC turning to whoever
     // talks to it).
     void face(World& world, float yaw);
+    // Puts it at `position` facing `yaw` (an NPC knocked back).
+    void place(World& world, const formats::Vec3& position, float yaw);
 
     // After every entity of the map exists, in map order.
     virtual void spawn(World& world);

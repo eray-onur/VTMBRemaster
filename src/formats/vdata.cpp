@@ -190,6 +190,7 @@ ItemDef parse_item_def(const KvDocument& doc) {
         d.droppable = !root.find("is_droppable") || number(root, "is_droppable") != 0;
         d.info_model = text(root, "infomodel");
         d.worth = number(root, "item_worth");
+        d.anim_prefix = text(root, "anim_prefix");
         if (const KvNode* k = root.find("knockback_chance"); k && !k->is_block) {
             d.knockback_chance = static_cast<float>(std::atof(k->value.c_str()));
         }

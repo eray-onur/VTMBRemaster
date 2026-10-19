@@ -244,6 +244,15 @@ private:
         std::vector<std::uint32_t> leaves;     // World leaves around it.
         formats::Vec3 mins{}, maxs{};          // A box around it, for culling.
         std::unique_ptr<Shadow> shadow;        // Null: casts none.
+        // NPCs: their model's path, their idle, and the sequence the
+        // simulation asks for (EntityState::sequence) and the one playing.
+        std::string path;
+        std::optional<ModelLibrary::SequenceRef> idle;
+        std::string wanted;
+        std::uint32_t wanted_number = 0, played_number = 0;
+        std::optional<float> hold;
+        bool held = false;
+        formats::Vec3 placed{}; // Where its leaves and box were taken.
     };
 
     const Model* load_model(const std::string& path);

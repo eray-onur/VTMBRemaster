@@ -199,6 +199,8 @@ struct ItemDef {
     // "BaseLethality" "8", "Dmg" "2 Bashing Close_Combat_Brawl DMG_FIST").
     std::vector<VdataFields> activations;
     float knockback_chance = 0; // Melee weapons: knockback_chance.
+    // anim_prefix: what wielding it is called in activities (ACT_BLOCK_BASEBALLBAT).
+    std::string anim_prefix;
 };
 ItemDef parse_item_def(const KvDocument& doc);
 

@@ -99,16 +99,19 @@ formats::Vec3 Entity::position() const {
 }
 
 void Entity::face(World& world, float yaw) {
+    place(world, position(), yaw);
+}
+
+void Entity::place(World& world, const formats::Vec3& p, float yaw) {
     formats::Vec3 angles{};
     const std::string text(value("angles"));
     std::sscanf(text.c_str(), "%f %f %f", &angles[0], &angles[1], &angles[2]);
     // The turn from the map's yaw, about the map origin, then carried to
-    // where it stands now.
+    // where it is to stand.
     const float turn = (yaw - angles[1]) / 57.29577951308232f;
     const float c = std::cos(turn);
     const float s = std::sin(turn);
     const formats::Vec3 o = origin();
-    const formats::Vec3 p = position();
     Transform t;
     t.rotation = {c, -s, 0, s, c, 0, 0, 0, 1};
     t.translation = {p[0] - (c * o[0] - s * o[1]), p[1] - (s * o[0] + c * o[1]), p[2] - o[2]};

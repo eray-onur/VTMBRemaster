@@ -86,7 +86,11 @@ struct MdlMeleeHit {
     std::int32_t bone = -1;
     float value = 0;                       // Often 15; probably damage or reach.
     std::array<float, 5> params{};          // Following floats, meaning unknown.
-    std::array<std::string, 4> reactions;   // Knockback activities, e.g. ACT_KNOCKBACK_NORMAL_HIGH_RIGHT.
+    // Knockback activities by the side the victim is struck from (front,
+    // its right, behind, its left), e.g. ACT_KNOCKBACK_NORMAL_HIGH_RIGHT:
+    // the first of each, and all the choices.
+    std::array<std::string, 4> reactions;
+    std::array<std::vector<std::string>, 4> reaction_choices;
 };
 
 struct MdlSequence {

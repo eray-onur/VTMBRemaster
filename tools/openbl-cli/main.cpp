@@ -677,8 +677,12 @@ void list_sequences(const vfs::GameFileSystem& gfs, const std::string& path, int
         }
         for (const auto& h : s.melee_hits) {
             std::cout << inner << "hit " << h.start_cycle << ".." << h.end_cycle << " value " << h.value << " :";
-            for (const auto& r : h.reactions) {
-                std::cout << " " << (r.empty() ? "-" : r);
+            for (const auto& choices : h.reaction_choices) {
+                std::cout << " ";
+                for (std::size_t k = 0; k < choices.size(); ++k) {
+                    std::cout << (k ? "|" : "") << choices[k];
+                }
+                std::cout << (choices.empty() ? "-" : "");
             }
             std::cout << "\n";
         }

@@ -6,6 +6,7 @@
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <string>
 
 namespace openbl::render {
 
@@ -15,6 +16,12 @@ struct EntityState {
     // How far it has moved from its pose in the map, in world space: three
     // rows of a 3x4 matrix (rotation | translation). Empty: not moved.
     std::optional<std::array<float, 12>> transform;
+    // NPCs: a sequence played instead of the idle (a knockback), by label;
+    // a new number starts it over. `sequence_hold`: it stops at this cycle
+    // and stays (a death).
+    std::string sequence;
+    std::uint32_t sequence_number = 0;
+    std::optional<float> sequence_hold;
 };
 
 // A moved entity's transform as a column-major 4x4 matrix.

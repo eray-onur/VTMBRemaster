@@ -18,6 +18,7 @@ MeleeAttack make_attack(const std::shared_ptr<const formats::MdlFile>& file, std
     a.label = s.label;
     a.directions = s.attack_directions;
     a.next = s.combo_next;
+    a.blocked = s.blocked_activity;
     a.window = s.combo_window;
     a.duration = anim::sequence_duration(*file, s);
     a.file = file;
@@ -28,7 +29,8 @@ MeleeAttack make_attack(const std::shared_ptr<const formats::MdlFile>& file, std
         if (h.value <= 1.0f || h.bone < 0) {
             continue;
         }
-        a.hits.push_back({h.start_cycle, h.end_cycle >= h.start_cycle ? h.end_cycle : 1.0f, h.bone, h.value});
+        a.hits.push_back(
+            {h.start_cycle, h.end_cycle >= h.start_cycle ? h.end_cycle : 1.0f, h.bone, h.value, h.reaction_choices});
     }
     return a;
 }
@@ -37,6 +39,7 @@ MeleeAttack make_attack(const std::shared_ptr<const formats::MdlFile>& file, std
 
 MeleeMoves MeleeMoves::load(const vfs::GameFileSystem& files, const std::string& model, std::string_view weapon) {
     MeleeMoves moves;
+    moves.weapon_ = std::string(weapon);
     const std::string ground = "ACT_MELEE_ATTACK_" + std::string(weapon);
     const std::string air = "ACT_MELEE_AIR_ATTACK_" + std::string(weapon);
     // Depth first through the includes, the first sequence of a label
@@ -62,6 +65,15 @@ MeleeMoves MeleeMoves::load(const vfs::GameFileSystem& files, const std::string&
         for (std::size_t i = 0; i < file->sequences.size(); ++i) {
             const formats::MdlSequence& s = file->sequences[i];
             if (s.animation < 0 || moves.find(s.label)) {
+                continue;
+            }
+            if (std::string_view(s.activity_name).starts_with("ACT_BLOCKED_REACTION")) {
+                const bool known = std::any_of(moves.recoils_.begin(), moves.recoils_.end(), [&](const auto& r) {
+                    return formats::iequals(r.first, s.activity_name);
+                });
+                if (!known) {
+                    moves.recoils_.emplace_back(s.activity_name, make_attack(file, i));
+                }
                 continue;
             }
             const bool on_ground = formats::iequals(s.activity_name, ground);
@@ -90,6 +102,17 @@ const MeleeAttack* MeleeMoves::find(std::string_view label) const {
     for (const MeleeAttack& a : all_) {
         if (formats::iequals(a.label, label)) {
             return &a;
+        }
+    }
+    return nullptr;
+}
+
+const MeleeAttack* MeleeMoves::recoil(std::string_view activity) const {
+    for (const std::string& name : {std::string(activity) + "_" + weapon_, std::string(activity)}) {
+        for (const auto& [act, attack] : recoils_) {
+            if (formats::iequals(act, name)) {
+                return &attack;
+            }
         }
     }
     return nullptr;
@@ -128,6 +151,13 @@ const MeleeAttack* MeleeMoves::choose(std::uint32_t held, bool airborne) const {
     }
     const MeleeAttack* pick = ahead ? ahead : side ? side : none;
     return pick ? find(pick->label) : nullptr;
+}
+
+void MeleeFighter::recoil(const MeleeAttack& recoil, float time) {
+    current_ = &recoil;
+    queued_ = nullptr;
+    started_ = time;
+    ++count_;
 }
 
 void MeleeFighter::attack(const MeleeMoves& moves, std::uint32_t held, bool airborne, float time) {
@@ -210,7 +240,7 @@ std::vector<MeleeStrike> MeleeFighter::update(const MeleeMoves&, float time, con
         // Model space (x forward, y left) into the world.
         const auto& m = world[static_cast<std::size_t>(h.bone)];
         const float x = m[0][3], ly = m[1][3], z = m[2][3];
-        out.push_back({{feet[0] + c * x - s * ly, feet[1] + s * x + c * ly, feet[2] + z}, h.radius});
+        out.push_back({{feet[0] + c * x - s * ly, feet[1] + s * x + c * ly, feet[2] + z}, h.radius, &h});
     }
     return out;
 }

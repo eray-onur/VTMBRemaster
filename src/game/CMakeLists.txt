@@ -4,6 +4,7 @@ add_library(openbl_game
     dialogue.cpp
     face.cpp
     melee.cpp
+    npc_actions.cpp
     options.cpp
     player_body.cpp
     player_view.cpp

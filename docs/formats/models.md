@@ -286,7 +286,7 @@ Blend grids step evenly from the start to the end value. Andrei's `run` blends `
 | 1003, 1005 | 27 | `MX_CHARGE_ROAR` | sounds |
 | 6001, 6002, 6013 | 57 | `0 6` | view-model weapon events |
 
-**Melee hit** (188 bytes): `f32 start cycle`, `f32 end cycle`, `i32 bone` (usually a hand), `f32 value` (often 15, probably damage or reach), five `f32` (unknown), then `-1` padding, then four 16-byte **reaction slots** at +120, +136, +152 and +168. Each slot starts with a record-relative activity name such as `ACT_KNOCKBACK_NORMAL_HIGH_RIGHT`, probably one per direction the victim can face. There are 1,460 hits in 528 sequences.
+**Melee hit** (188 bytes): `f32 start cycle`, `f32 end cycle`, `i32 bone` (usually a hand), `f32 value` (often 15, probably damage or reach), five `f32` (unknown), four `i32` counts at +40 (how many activities each reaction slot holds), then four 16-byte **reaction slots** at +120, +136, +152 and +168, by the side of the victim struck (in front, its right, behind, its left): up to four record-relative activity names each, such as `ACT_KNOCKBACK_NORMAL_HIGH_RIGHT` ([scripting/melee.md](../scripting/melee.md#reactions)). There are 1,460 hits in 528 sequences.
 
 **Animation data:** one 32-byte record per bone, `f32` (always 1.0) and then seven `u32` channel offsets relative to the record: position x, y, z, rotation x, y, z, w. An offset of 0 means the channel is not stored. Each channel is run-length encoded in 16-bit entries. A header entry holds `valid` and `total` bytes, in that order, followed by `valid` signed values that cover `total` frames; frames past `valid` repeat the last value. Runs follow one another until the frame count is reached.
 

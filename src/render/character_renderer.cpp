@@ -465,6 +465,9 @@ CharacterRenderer::CharacterRenderer(rhi::Device& device, MaterialSystem& materi
         for (const auto& c : model->mdl->flex_controllers) {
             inst.blinks = inst.blinks || (formats::iequals(c.name, "blink") && !model->flexes.empty());
         }
+        inst.path = path;
+        inst.idle = found;
+        inst.placed = origin;
         if (found) {
             inst.player.emplace(model->mdl->bones);
             for (const auto& [name, value] : options.pose_parameters) {
@@ -949,6 +952,18 @@ void CharacterRenderer::set_entity_states(const std::vector<EntityState>& states
         // map pose. Its lighting stays as sampled in the map pose.
         inst.transform = state.transform ? multiply(transform_matrix(*state.transform), inst.map_transform)
                                          : inst.map_transform;
+        inst.wanted = state.sequence;
+        inst.wanted_number = state.sequence_number;
+        inst.hold = state.sequence_hold;
+        // Moved away (knocked back): the leaves and box it stands in again.
+        const formats::Vec3 at{inst.transform[12], inst.transform[13], inst.transform[14]};
+        const float dx = at[0] - inst.placed[0], dy = at[1] - inst.placed[1], dz = at[2] - inst.placed[2];
+        if (dx * dx + dy * dy + dz * dz > 64.0f) {
+            inst.placed = at;
+            inst.leaves = formats::leaves_in_box(bsp_, {at[0] - 16, at[1] - 16, at[2]}, {at[0] + 16, at[1] + 16, at[2] + 72});
+            inst.mins = {at[0] - 48, at[1] - 48, at[2] - 16};
+            inst.maxs = {at[0] + 48, at[1] + 48, at[2] + 96};
+        }
     }
 }
 
@@ -964,6 +979,24 @@ void CharacterRenderer::update(float time, const formats::ViewVisibility* visibl
     for (Instance& inst : instances_) {
         if (visible && !visible->any_leaf(inst.leaves)) {
             continue;
+        }
+        if (inst.player && !inst.path.empty() && inst.wanted_number != inst.played_number) {
+            // The simulation's sequence (or, asked for none, the idle again).
+            inst.played_number = inst.wanted_number;
+            inst.held = false;
+            std::optional<ModelLibrary::SequenceRef> found = inst.idle;
+            if (!inst.wanted.empty()) {
+                found = library_.find_sequence(inst.path, [&](const formats::MdlSequence& s) {
+                    return formats::iequals(s.label, inst.wanted);
+                });
+            }
+            if (found) {
+                inst.player->play(found->file, found->sequence, time);
+            }
+        }
+        if (inst.player && inst.hold && !inst.held && inst.player->cycle(time) >= *inst.hold) {
+            inst.player->set_rate(time, 0.0f);
+            inst.held = true;
         }
         if (inst.player) {
             const auto& bones = inst.model->mdl->bones;

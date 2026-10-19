@@ -1,4 +1,7 @@
+#include "openbl/formats/bsp.hpp"
 #include "openbl/game/melee.hpp"
+#include "openbl/game/npc_actions.hpp"
+#include "openbl/sim/world.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
 #include "test_support.hpp"
 
@@ -121,4 +124,90 @@ TEST_CASE("Melee integration: the fists' attacks, as the movement keys pick them
     REQUIRE(quick.current() == nullptr);
     quick.attack(moves, 0, false, 0.45f < w1->duration ? w1->duration + 0.02f : 0.45f);
     CHECK(quick.count() == (w1->duration + 0.02f >= 0.5f ? 2u : 1u));
+}
+
+TEST_CASE("Melee: the side a blow comes from") {
+    const formats::Vec3 at{0, 0, 0};
+    // Facing +x: in front, at its right (-y), behind, at its left.
+    CHECK(game::struck_side(at, 0, {50, 10, 0}) == game::StruckSide::Front);
+    CHECK(game::struck_side(at, 0, {0, -50, 0}) == game::StruckSide::Right);
+    CHECK(game::struck_side(at, 0, {-50, 0, 0}) == game::StruckSide::Back);
+    CHECK(game::struck_side(at, 0, {0, 50, 0}) == game::StruckSide::Left);
+    CHECK(game::struck_side(at, 90, {0, 50, 0}) == game::StruckSide::Front);
+    // Turned square to it: facing the blow, it at the right, behind, at the left.
+    CHECK(std::remainder(game::struck_yaw(at, {50, 0, 0}, game::StruckSide::Front), 360.0f) == doctest::Approx(0));
+    CHECK(std::remainder(game::struck_yaw(at, {0, -50, 0}, game::StruckSide::Right), 360.0f) == doctest::Approx(0));
+    CHECK(std::remainder(game::struck_yaw(at, {-50, 0, 0}, game::StruckSide::Back), 360.0f) == doctest::Approx(0));
+    CHECK(std::remainder(game::struck_yaw(at, {0, 50, 0}, game::StruckSide::Left), 360.0f) == doctest::Approx(0));
+    CHECK(game::knockback_direction("ACT_KNOCKBACK_SMALL_HIGH_BACK") == "BACK");
+    CHECK(game::knockback_direction("ACT_KNOCKBACK_FLYING_INTO_RIGHT") == "RIGHT");
+    CHECK(game::knockback_direction("ACT_KNOCKBACK_SMALLDAZED_MELEESHARED_ONEHAND").empty());
+}
+
+TEST_CASE("Melee integration: NPCs knocked back, blocking and falling dead") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/sp_tutorial_1.bsp"));
+    sim::World world(bsp);
+    world.set_rules(&rules);
+    world.start();
+    world.advance(0.1);
+    const auto one = [&](std::string_view name) {
+        const auto ids = world.find_by_name(name);
+        REQUIRE(ids.size() == 1);
+        return ids[0];
+    };
+    const game::MeleeMoves moves =
+        game::MeleeMoves::load(fs, "models/character/pc/male/brujah/armor0/brujah_male_armor_0.mdl", "FISTS");
+    const game::MeleeAttack* jab = moves.find("fists_attack_JabLeft");
+    REQUIRE(jab);
+    REQUIRE_FALSE(jab->hits.empty());
+    CHECK(jab->blocked == "ACT_BLOCKED_REACTION_LEFT");
+    // The attacker's recoil: the fists' own.
+    const game::MeleeAttack* recoil = moves.recoil(jab->blocked);
+    REQUIRE(recoil);
+    CHECK(recoil->label.find("fists") != std::string::npos);
+
+    game::NpcActions actions(fs);
+    std::mt19937 rng(1);
+    // Jack, struck from in front: the jab's knockback for the front, which
+    // carries him back, then his idle again.
+    const sim::EntityId jack = one("Jack");
+    const formats::Vec3 at = world.entity(jack)->position();
+    const formats::Vec3 from{at[0] + 50, at[1], at[2]};
+    world.entity(jack)->face(world, 10);
+    CHECK(actions.react(world, jack, from, sim::DefenderReaction::Hit, &jab->hits[0].reactions, {}, false, 0.0f, rng) ==
+          "knockback_small_high_back");
+    CHECK(std::remainder(world.entity(jack)->yaw(), 360.0f) == doctest::Approx(0).epsilon(0.01)); // Square to it.
+    REQUIRE(actions.playing(jack));
+    for (int i = 1; i <= 60; ++i) {
+        actions.update(world, i / 60.0f);
+    }
+    CHECK(world.entity(jack)->position()[0] - at[0] == doctest::Approx(-32.7).epsilon(0.1));
+    CHECK_FALSE(actions.playing(jack));
+
+    // The thug with the baseball bat blocks with it, the clawed shovelhead
+    // with its claws (ACT_BLOCK_claws for anim_prefix "claw").
+    const sim::EntityId bat = one("thug_2"), claws = one("sabbat_redshirt_3");
+    CHECK(actions.react(world, bat, from, sim::DefenderReaction::Block, nullptr, "baseballbat", false, 0.0f, rng) ==
+          "baseballbat_block");
+    CHECK(actions.react(world, bat, from, sim::DefenderReaction::BlockStagger, nullptr, "baseballbat", false, 0.0f,
+                        rng) == "baseballbat_block_heavy");
+    CHECK_FALSE(actions.react(world, claws, from, sim::DefenderReaction::Block, nullptr, "claw", false, 0.0f, rng).empty());
+
+    // Killed: thrown down and held there.
+    const sim::EntityId gun = one("thug_3");
+    CHECK_FALSE(actions.react(world, gun, from, sim::DefenderReaction::Hit, &jab->hits[0].reactions, {}, true, 0.0f, rng)
+                    .empty());
+    for (int i = 1; i <= 600; ++i) {
+        actions.update(world, i / 60.0f);
+    }
+    REQUIRE(actions.playing(gun));
+    CHECK(actions.playing(gun)->sequence == "knockback_flying_land");
+    CHECK(actions.playing(gun)->hold.has_value());
 }
