@@ -848,7 +848,7 @@ public:
         // movement keys held; again within an attack's combo window chains
         // its next. Z with them readied holsters them (unarmed, first person).
         fight_clock_ += dt;
-        if (input.pressed(platform::MouseButton::Left)) {
+        if (input.pressed(platform::MouseButton::Left) && !knockdown_) {
             if (!fists_) {
                 fists_ = true;
                 camera_mode_.wield(game::CameraClass::Melee);
@@ -867,7 +867,13 @@ public:
         // Each attack faces where the view looks as it starts
         // (cl_meleefaceattack 1) and keeps that facing while the camera
         // turns freely around the player.
-        if (fighter_.current()) {
+        if (knockdown_) {
+            // Thrown: in the air until it lands, the controls waiting.
+            cmd.forward = 0;
+            cmd.side = 0;
+            cmd.jump = false;
+            cmd.yaw = knockdown_->yaw;
+        } else if (fighter_.current()) {
             if (fighter_.count() != faced_attack_) {
                 faced_attack_ = fighter_.count();
                 attack_yaw_ = camera.yaw;
@@ -880,7 +886,7 @@ public:
         }
         // TAB (+wpn_secondaryatk) with a melee weapon readied: the guard,
         // which blocks or dodges blows it faces (docs/scripting/melee.md).
-        guarding_ = fists_ && input.down(Key::Tab) && !fighter_.current();
+        guarding_ = fists_ && input.down(Key::Tab) && !fighter_.current() && !knockdown_;
         // A swing beginning warns the NPCs it is aimed at
         // (MeleeRollAndSendNotice): their rolls are made now, and one that
         // will dodge or block starts to.
@@ -889,6 +895,13 @@ public:
             warn_npcs(player);
         }
         player.move(*simulation_, cmd, dt);
+        // Thrown and down: the landing (and getting up) plays as a reaction.
+        if (knockdown_ && fight_clock_ - knockdown_->started > 0.1f && player.on_ground()) {
+            fighter_.recoil(*knockdown_->land, fight_clock_);
+            faced_attack_ = fighter_.count();
+            attack_yaw_ = knockdown_->yaw;
+            knockdown_.reset();
+        }
         const auto eye = player.eye();
         camera.position = {eye[0], eye[1], eye[2]};
         // The view: at the eyes, or the third-person camera behind them.
@@ -946,7 +959,12 @@ public:
         game::BodyAnimation animation =
             body_animator_.update(player.velocity(), player.facing(), player.on_ground(), player.jumping(), player.crouched(),
                                   player.settings.walk_speed, player.settings.run_speed, dt);
-        if (const game::MeleeAttack* a = fighter_.current()) {
+        if (knockdown_) {
+            // Thrown: its first moves, then the flight's loop.
+            const bool into = fight_clock_ - knockdown_->started < knockdown_->into->duration;
+            animation.sequence = (into ? knockdown_->into : knockdown_->idle)->label;
+            animation.restart = knockdown_->number;
+        } else if (const game::MeleeAttack* a = fighter_.current()) {
             animation.sequence = a->label;
             animation.restart = fighter_.count();
         } else if (const game::MeleeAttack* guard = guarding_ ? fist_moves_.reaction("ACT_PREBLOCK") : nullptr) {
@@ -1499,6 +1517,15 @@ private:
     game::NpcActions npc_actions_{gfs_};
     game::NpcCombat npc_combat_{gfs_};
     bool guarding_ = false;          // TAB held, fists readied.
+    // Thrown by a flying knockback, until it lands.
+    struct Knockdown {
+        float started = 0;
+        std::uint32_t number = 0; // Restarts the body's sequence.
+        const game::MeleeAttack *into = nullptr, *idle = nullptr, *land = nullptr;
+        float yaw = 0; // Its facing, square to the blow.
+    };
+    std::optional<Knockdown> knockdown_;
+    std::uint32_t knockdown_number_ = 0x80000000u;
     std::uint32_t noticed_ = 0;      // The attack whose targets were warned.
     // Rolls made as an attack began, by NPC: the attack and the roll.
     std::map<sim::EntityId, std::pair<std::uint32_t, sim::MeleeRoll>> aimed_;
@@ -1588,7 +1615,28 @@ private:
                 knockback = slot[std::uniform_int_distribution<std::size_t>(0, slot.size() - 1)(melee_rng_)];
             }
         }
-        if (std::string_view(knockback).starts_with("ACT_KNOCKBACK_FLYING")) {
+        // A flying knockback throws the player as it throws NPCs (away from
+        // the attacker, harder for a higher attack value): the throw, the
+        // flight's loop in the air, the landing once down.
+        if (std::string_view(knockback).starts_with("ACT_KNOCKBACK_FLYING") && !player.dead()) {
+            const game::MeleeAttack* into = fist_moves_.reaction(knockback);
+            const game::MeleeAttack* idle = fist_moves_.reaction("ACT_KNOCKBACK_FLYING_IDLE");
+            const game::MeleeAttack* land = fist_moves_.reaction("ACT_KNOCKBACK_FLYING_LAND");
+            if (into && idle && land) {
+                float dx = at[0] - from[0], dy = at[1] - from[1];
+                const float length = std::max(std::hypot(dx, dy), 1e-3f);
+                dx /= length;
+                dy /= length;
+                const auto [ground, up] =
+                    game::NpcActions::launch_speed(static_cast<float>(attacker->trait(weapon->feat).value_or(0)));
+                player.launch({dx * ground, dy * ground, up});
+                fighter_.stop();
+                knockdown_ = Knockdown{fight_clock_, ++knockdown_number_, into, idle, land,
+                                       game::struck_yaw(at, from, side)};
+                std::cout << ", " << taken << " damage, " << sim::hit_points(*me) << " left (thrown: " << into->label
+                          << ")\n";
+                return;
+            }
             knockback = "ACT_KNOCKBACK_FLYING_LAND";
         }
         const game::MeleeAttack* r = knockback.empty() ? nullptr : fist_moves_.reaction(knockback);

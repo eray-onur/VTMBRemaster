@@ -15,7 +15,6 @@ constexpr float kDegrees = 57.29577951308232f;
 constexpr float kTurnRate = 360.0f;  // Degrees a second, turning to face the player.
 constexpr float kSight = 512.0f;     // How far a hater sees the player.
 constexpr float kStepSize = 18.0f;   // As the player's.
-constexpr float kWalkWithin = 160.0f; // Walks, not runs, this much short of reach.
 constexpr std::int32_t kMask = sim::contents::Solid | sim::contents::Window | sim::contents::Grate |
                                sim::contents::Moveable | sim::contents::MonsterClip | sim::contents::Monster;
 
@@ -215,11 +214,10 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
             e->face(world, e->yaw() + turn);
         }
         if (distance > kReach + 8.0f) {
-            // At the player, up to reach: running from afar, the weapon's
-            // aggressive walk the last stretch.
-            std::string move = (distance > kReach + kWalkWithin ? "ACT_RUN_" : "ACT_WALK_") + f.suffix;
+            // Running at the player, up to reach.
+            std::string move = "ACT_RUN_" + f.suffix;
             if (!actions.loop(world, id, move, time)) {
-                move = distance > kReach + kWalkWithin ? "ACT_RUN" : "ACT_WALK";
+                move = "ACT_RUN";
                 actions.loop(world, id, move, time);
             }
             const float speed = std::max(actions.ground_speed(world, id, move), 20.0f);
