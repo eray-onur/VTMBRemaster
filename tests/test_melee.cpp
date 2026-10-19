@@ -181,7 +181,7 @@ TEST_CASE("Melee integration: NPCs knocked back, blocking and falling dead") {
     const formats::Vec3 at = world.entity(jack)->position();
     const formats::Vec3 from{at[0] + 50, at[1], at[2]};
     world.entity(jack)->face(world, 10);
-    CHECK(actions.react(world, jack, from, sim::DefenderReaction::Hit, &jab->hits[0].reactions, {}, false, 0.0f, rng) ==
+    CHECK(actions.react(world, jack, from, sim::DefenderReaction::Hit, &jab->hits[0].reactions, {}, false, 3.0f, 0.0f, rng) ==
           "knockback_small_high_back");
     CHECK(std::remainder(world.entity(jack)->yaw(), 360.0f) == doctest::Approx(0).epsilon(0.01)); // Square to it.
     REQUIRE(actions.playing(jack));
@@ -194,20 +194,32 @@ TEST_CASE("Melee integration: NPCs knocked back, blocking and falling dead") {
     // The thug with the baseball bat blocks with it, the clawed shovelhead
     // with its claws (ACT_BLOCK_claws for anim_prefix "claw").
     const sim::EntityId bat = one("thug_2"), claws = one("sabbat_redshirt_3");
-    CHECK(actions.react(world, bat, from, sim::DefenderReaction::Block, nullptr, "baseballbat", false, 0.0f, rng) ==
+    CHECK(actions.react(world, bat, from, sim::DefenderReaction::Block, nullptr, "baseballbat", false, 3.0f, 0.0f, rng) ==
           "baseballbat_block");
-    CHECK(actions.react(world, bat, from, sim::DefenderReaction::BlockStagger, nullptr, "baseballbat", false, 0.0f,
-                        rng) == "baseballbat_block_heavy");
-    CHECK_FALSE(actions.react(world, claws, from, sim::DefenderReaction::Block, nullptr, "claw", false, 0.0f, rng).empty());
+    CHECK(actions.react(world, bat, from, sim::DefenderReaction::BlockStagger, nullptr, "baseballbat", false, 3.0f,
+                        0.0f, rng) == "baseballbat_block_heavy");
+    CHECK_FALSE(actions.react(world, claws, from, sim::DefenderReaction::Block, nullptr, "claw", false, 3.0f, 0.0f, rng).empty());
 
-    // Killed: thrown down and held there.
+    // Thrown (0x102a0290): harder the higher the attack value.
+    CHECK(game::NpcActions::launch_speed(3)[0] == doctest::Approx(274));
+    CHECK(game::NpcActions::launch_speed(3)[1] == doctest::Approx(233));
+    CHECK(game::NpcActions::launch_speed(10)[0] == doctest::Approx(400));
+
+    // Killed: thrown away from the blow, and held where it lands.
     const sim::EntityId gun = one("thug_3");
-    CHECK_FALSE(actions.react(world, gun, from, sim::DefenderReaction::Hit, &jab->hits[0].reactions, {}, true, 0.0f, rng)
+    const formats::Vec3 g = world.entity(gun)->position();
+    const formats::Vec3 behind{g[0] - 50, g[1], g[2]};
+    CHECK_FALSE(actions.react(world, gun, behind, sim::DefenderReaction::Hit, &jab->hits[0].reactions, {}, true, 3.0f,
+                              0.0f, rng)
                     .empty());
+    bool flew = false;
     for (int i = 1; i <= 600; ++i) {
         actions.update(world, i / 60.0f);
+        flew = flew || world.entity(gun)->position()[2] > g[2] + 20;
     }
+    CHECK(flew);
+    CHECK(world.entity(gun)->position()[0] > g[0] + 30);
     REQUIRE(actions.playing(gun));
-    CHECK(actions.playing(gun)->sequence == "knockback_flying_land");
+    CHECK(actions.playing(gun)->sequence.find("land") != std::string::npos);
     CHECK(actions.playing(gun)->hold.has_value());
 }

@@ -1436,13 +1436,15 @@ private:
         std::cout << ": attack " << roll.attack << " - defence " << roll.defense << " - soak " << roll.soak << " = "
                   << roll.margin();
         const auto& reactions = strike.hit ? &strike.hit->reactions : nullptr;
+        // GetRawAttackValue: the weapon feat's value, which throws harder.
+        const float raw_attack = static_cast<float>(me->trait(fist_weapon_.feat).value_or(0));
         if (sim::avoids(reaction) && simulation_->can_block(id, player.feet())) {
             // The NPC dodges or blocks with the weapon it holds; blocked, the
             // attacker recoils.
             const auto item = me->rules().item_defs.find(e->value("additionalequipment"));
             const std::string weapon = item != me->rules().item_defs.end() ? item->second.anim_prefix : std::string();
             const std::string played = npc_actions_.react(*simulation_, id, player.feet(), reaction, reactions, weapon,
-                                                          false, fight_clock_, melee_rng_);
+                                                          false, raw_attack, fight_clock_, melee_rng_);
             std::cout << ", " << kReactions[static_cast<int>(reaction)] << (played.empty() ? "" : " (" + played + ")");
             const sim::AttackerReaction recoil = sim::attacker_reaction(me->rules().health, roll.margin());
             if (recoil != sim::AttackerReaction::Hit && !fighter_.current()->blocked.empty()) {
@@ -1457,7 +1459,7 @@ private:
         const float points = sim::melee_damage(*victim, roll, fist_weapon_.damage);
         const bool killed = simulation_->hurt_npc(id, points, fist_weapon_.damage.bits, player.id());
         const std::string played = npc_actions_.react(*simulation_, id, player.feet(), sim::DefenderReaction::Hit,
-                                                      reactions, {}, killed, fight_clock_, melee_rng_);
+                                                      reactions, {}, killed, raw_attack, fight_clock_, melee_rng_);
         std::cout << ", " << static_cast<int>(points) << " damage, " << sim::hit_points(*victim) << " of "
                   << victim->current("Max_Health") << " left" << (killed ? ": dead" : "")
                   << (played.empty() ? "" : " (" + played + ")") << "\n";

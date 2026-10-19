@@ -56,13 +56,25 @@ public:
     //   its anim_prefix; the plural too, ACT_BLOCK_claws), facing the blow;
     // - hit: turned square to the side struck, a knockback the hit record
     //   names for that side (`reactions`; null or none: a small one away
-    //   from the blow), a flying one being thrown, then the landing;
-    // - killed: thrown down away from the blow and held on the ground
-    //   (OpenBL's stand-in for the original's ragdoll).
-    // Returns what it plays first; empty if its model has none of it.
+    //   from the blow); a flying one throws it through the air (launch);
+    // - killed: thrown the same way and held where it lands (OpenBL's
+    //   stand-in for the original's ragdoll).
+    // `attack_value`: the attacker's raw attack value (the weapon feat's
+    // value, sim::melee_attack_value without the lethality), which throws
+    // harder. Returns what it plays first; empty if its model has none of it.
     std::string react(sim::World& world, sim::EntityId id, const formats::Vec3& from, sim::DefenderReaction reaction,
                       const std::array<std::vector<std::string>, 4>* reactions, std::string_view weapon, bool killed,
-                      float time, std::mt19937& rng);
+                      float attack_value, float time, std::mt19937& rng);
+    // A flying knockback (vampire.dll 0x102a0290): away from `from` over the
+    // ground at 220 + 180 t units/s and up at 200 + 110 t, t a tenth of the
+    // attack value; the NPC plays `into` (ACT_KNOCKBACK_FLYING_INTO_BACK),
+    // then the flight's loop while in the air, then the landing (and getting
+    // up, unless `hold`). Struck against a wall it drops there
+    // (ACT_KNOCKBACK_FLYING_WALL_HIT, _FALL, _LAND).
+    bool launch(sim::World& world, sim::EntityId id, const formats::Vec3& from, std::string_view into,
+                float attack_value, float time, std::optional<float> hold = std::nullopt);
+    // Where a launch sends an NPC: its speed over the ground and upwards.
+    static std::array<float, 2> launch_speed(float attack_value);
     // Whether the NPC's model has a sequence for `activity`.
     bool has(const sim::World& world, sim::EntityId id, std::string_view activity);
 
@@ -83,7 +95,16 @@ private:
         std::size_t index = 0;
         float duration = 0;
     };
+    // A flying knockback under way.
+    struct Flight {
+        formats::Vec3 velocity{};
+        float last = 0; // Time of the last step.
+        enum class Phase { Into, Air, WallHit } phase = Phase::Into;
+        bool walled = false;
+        std::optional<Sequence> idle, land, wall_hit, wall_fall, wall_land;
+    };
     struct Actor {
+        std::optional<Flight> flight;
         std::vector<Sequence> chain;
         std::size_t step = 0;
         float started = 0;     // Of the step.
@@ -94,6 +115,10 @@ private:
     std::optional<Sequence> find(const std::string& model, std::string_view activity);
     std::shared_ptr<const formats::MdlFile> load(const std::string& path);
     void start(Actor& actor, std::size_t step, float time);
+    // Shows `s` from `time` (a flight's sequences).
+    void show(Actor& actor, const Sequence& s, float time);
+    // A flight to `time`; false once it has landed.
+    bool fly(sim::World& world, sim::Entity& e, Actor& actor, float time);
 
     const vfs::GameFileSystem& files_;
     std::map<std::string, std::shared_ptr<const formats::MdlFile>> files_cache_;

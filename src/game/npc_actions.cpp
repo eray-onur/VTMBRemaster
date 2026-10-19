@@ -105,6 +105,118 @@ void NpcActions::start(Actor& actor, std::size_t step, float time) {
     actor.playing.hold = step + 1 == actor.chain.size() ? actor.hold : std::nullopt;
 }
 
+void NpcActions::show(Actor& actor, const Sequence& s, float time) {
+    actor.chain = {s};
+    actor.step = 0;
+    actor.started = time;
+    actor.last_cycle = 0.0f;
+    actor.playing.sequence = s.file->sequences[s.index].label;
+    actor.playing.number = ++number_;
+    actor.playing.hold.reset();
+}
+
+std::array<float, 2> NpcActions::launch_speed(float attack_value) {
+    const float t = attack_value * 0.1f;
+    return {220.0f + (400.0f - 220.0f) * t, 200.0f + (310.0f - 200.0f) * t};
+}
+
+bool NpcActions::launch(sim::World& world, sim::EntityId id, const formats::Vec3& from, std::string_view into,
+                        float attack_value, float time, std::optional<float> hold) {
+    sim::Entity* e = world.entity(id);
+    if (!e) {
+        return false;
+    }
+    const std::string model = formats::normalize_game_path(e->value("model"));
+    const auto first = find(model, into);
+    Flight f;
+    f.idle = find(model, "ACT_KNOCKBACK_FLYING_IDLE");
+    f.land = find(model, "ACT_KNOCKBACK_FLYING_LAND");
+    f.wall_hit = find(model, "ACT_KNOCKBACK_FLYING_WALL_HIT");
+    f.wall_fall = find(model, "ACT_KNOCKBACK_FLYING_WALL_FALL");
+    f.wall_land = find(model, "ACT_KNOCKBACK_FLYING_WALL_LAND");
+    if (!first || !f.idle || !f.land) {
+        return false;
+    }
+    // Away from the attacker over the ground.
+    const formats::Vec3 at = e->position();
+    float dx = at[0] - from[0], dy = at[1] - from[1];
+    const float length = std::sqrt(dx * dx + dy * dy);
+    if (length > 1e-3f) {
+        dx /= length;
+        dy /= length;
+    } else {
+        dx = -std::cos(e->yaw() / kDegrees);
+        dy = -std::sin(e->yaw() / kDegrees);
+    }
+    const auto [ground, up] = launch_speed(attack_value);
+    f.velocity = {dx * ground, dy * ground, up};
+    f.last = time;
+    Actor actor;
+    actor.hold = hold;
+    actor.flight = std::move(f);
+    show(actor, *first, time);
+    actors_[id] = std::move(actor);
+    world.touch();
+    return true;
+}
+
+bool NpcActions::fly(sim::World& world, sim::Entity& e, Actor& a, float time) {
+    Flight& f = *a.flight;
+    // The throw's first moves, then the flight's loop (after a wall, its fall).
+    const Sequence& now = a.chain.front();
+    if (f.phase != Flight::Phase::Air && time - a.started >= now.duration) {
+        show(a, f.phase == Flight::Phase::WallHit && f.wall_fall ? *f.wall_fall : *f.idle, a.started + now.duration);
+        f.phase = Flight::Phase::Air;
+        world.touch();
+    }
+    constexpr float kGravity = 800.0f; // sv_gravity.
+    constexpr std::int32_t mask = sim::contents::Solid | sim::contents::Window | sim::contents::Grate |
+                                  sim::contents::Moveable | sim::contents::MonsterClip | sim::contents::Monster;
+    float dt = time - f.last;
+    f.last = time;
+    while (dt > 0.0f) {
+        const float h = std::min(dt, 1.0f / 60.0f);
+        dt -= h;
+        f.velocity[2] -= kGravity * h;
+        const formats::Vec3 p = e.position();
+        const formats::Vec3 start{p[0], p[1], p[2] + 1.0f};
+        const formats::Vec3 end{start[0] + f.velocity[0] * h, start[1] + f.velocity[1] * h,
+                                start[2] + f.velocity[2] * h};
+        const sim::Trace t = world.trace(start, end, sim::kNpcHullMins, sim::kNpcHullMaxs, mask, e.id());
+        if (t.start_solid) {
+            break;
+        }
+        e.place(world, {t.end[0], t.end[1], t.end[2] - 1.0f}, e.yaw());
+        if (t.fraction >= 1.0f) {
+            continue;
+        }
+        if (t.normal[2] > 0.7f && f.velocity[2] <= 0.0f) {
+            // Down: the landing (on its back, or slid down a wall).
+            const Sequence& land = f.walled && f.wall_land ? *f.wall_land : *f.land;
+            a.flight.reset();
+            show(a, land, time);
+            a.playing.hold = a.hold;
+            world.touch();
+            return false;
+        }
+        if (t.normal[2] < -0.7f) {
+            f.velocity[2] = std::min(f.velocity[2], 0.0f); // A ceiling.
+        } else if (!f.walled) {
+            // Into a wall: it stops there and drops.
+            f.walled = true;
+            f.velocity[0] = f.velocity[1] = 0.0f;
+            if (f.wall_hit) {
+                show(a, *f.wall_hit, time);
+                f.phase = Flight::Phase::WallHit;
+                world.touch();
+            }
+        } else {
+            f.velocity[0] = f.velocity[1] = 0.0f;
+        }
+    }
+    return true;
+}
+
 bool NpcActions::play(sim::World& world, sim::EntityId id, const std::vector<std::string>& activities, float time,
                       std::optional<float> hold) {
     const sim::Entity* e = world.entity(id);
@@ -134,6 +246,10 @@ void NpcActions::update(sim::World& world, float time) {
         sim::Entity* e = world.entity(it->first);
         if (!e || e->removed()) {
             it = actors_.erase(it);
+            continue;
+        }
+        if (a.flight && fly(world, *e, a, time)) {
+            ++it;
             continue;
         }
         bool over = false;
@@ -187,7 +303,8 @@ void NpcActions::update(sim::World& world, float time) {
 
 std::string NpcActions::react(sim::World& world, sim::EntityId id, const formats::Vec3& from,
                               sim::DefenderReaction reaction, const std::array<std::vector<std::string>, 4>* reactions,
-                              std::string_view weapon, bool killed, float time, std::mt19937& rng) {
+                              std::string_view weapon, bool killed, float attack_value, float time,
+                              std::mt19937& rng) {
     sim::Entity* e = world.entity(id);
     if (!e) {
         return {};
@@ -224,17 +341,20 @@ std::string NpcActions::react(sim::World& world, sim::EntityId id, const formats
         static constexpr const char* kAway[] = {"BACK", "LEFT", "FORWARD", "RIGHT"};
         knockback = std::string("ACT_KNOCKBACK_SMALL_HIGH_") + kAway[static_cast<int>(side)];
     }
+    const auto thrown = [&](const std::string& into, std::optional<float> hold) {
+        return launch(world, id, from, into, attack_value, time, hold) ? playing(id)->sequence : std::string();
+    };
     if (killed) {
-        // Down on the ground: the flying knockback's landing, held where it
-        // lies (its frame 15 of 90).
+        // Thrown, and held where it lands, lying down (the landing's frame
+        // 15 of 90).
         std::string direction(knockback_direction(knockback));
         if (direction.empty()) {
             direction = "BACK";
         }
-        return first({"ACT_KNOCKBACK_FLYING_INTO_" + direction, "ACT_KNOCKBACK_FLYING_LAND"}, kDeathHold);
+        return thrown("ACT_KNOCKBACK_FLYING_INTO_" + direction, kDeathHold);
     }
     if (std::string_view(knockback).starts_with("ACT_KNOCKBACK_FLYING_INTO")) {
-        return first({knockback, "ACT_KNOCKBACK_FLYING_LAND"});
+        return thrown(knockback, std::nullopt);
     }
     return first({knockback});
 }
