@@ -70,12 +70,9 @@ MeleeMoves MeleeMoves::load(const vfs::GameFileSystem& files, const std::string&
             const std::string_view act = s.activity_name;
             if (act.starts_with("ACT_BLOCK") || act.starts_with("ACT_PREBLOCK") || act.starts_with("ACT_DODGE") ||
                 act.starts_with("ACT_KNOCKBACK")) {
-                const bool known = std::any_of(moves.reactions_.begin(), moves.reactions_.end(), [&](const auto& r) {
-                    return formats::iequals(r.first, act);
-                });
-                if (!known) {
-                    moves.reactions_.emplace_back(s.activity_name, make_attack(file, i));
-                }
+                // All of them (the first of an activity answers it; others
+                // by label, as flight_sequence's).
+                moves.reactions_.emplace_back(s.activity_name, make_attack(file, i));
                 continue;
             }
             const bool on_ground = formats::iequals(s.activity_name, ground);
@@ -109,7 +106,34 @@ const MeleeAttack* MeleeMoves::find(std::string_view label) const {
     return nullptr;
 }
 
+std::string_view flight_sequence(std::string_view activity) {
+    static constexpr std::pair<std::string_view, std::string_view> kFlights[] = {
+        {"ACT_KNOCKBACK_FLYING_INTO_BACK", "knockback_flyinggut_into_back"},
+        {"ACT_KNOCKBACK_FLYING_INTO_FORWARD", "knockback_flyinggut_into_front"},
+        {"ACT_KNOCKBACK_FLYING_INTO_LEFT", "knockback_flyinggut_into_left"},
+        {"ACT_KNOCKBACK_FLYING_INTO_RIGHT", "knockback_flyinggut_into_right"},
+        {"ACT_KNOCKBACK_FLYING_IDLE", "knockback_flyinggut_idle"},
+        {"ACT_KNOCKBACK_FLYING_LAND", "knockback_flyinggut_land_back"},
+        {"ACT_KNOCKBACK_FLYING_WALL_HIT", "knockback_flyinggut_wall_hit"},
+        {"ACT_KNOCKBACK_FLYING_WALL_FALL", "knockback_flyinggut_wall_fall"},
+        {"ACT_KNOCKBACK_FLYING_WALL_LAND", "knockback_flyinggut_wall_land"},
+    };
+    for (const auto& [act, label] : kFlights) {
+        if (formats::iequals(act, activity)) {
+            return label;
+        }
+    }
+    return {};
+}
+
 const MeleeAttack* MeleeMoves::reaction(std::string_view activity) const {
+    if (const std::string_view label = flight_sequence(activity); !label.empty()) {
+        for (const auto& [act, attack] : reactions_) {
+            if (formats::iequals(attack.label, label)) {
+                return &attack;
+            }
+        }
+    }
     for (const std::string& name : {std::string(activity) + "_" + weapon_, std::string(activity)}) {
         for (const auto& [act, attack] : reactions_) {
             if (formats::iequals(act, name)) {

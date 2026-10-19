@@ -28,6 +28,14 @@ constexpr std::uint32_t MoveRight = 1024;
 constexpr std::uint32_t Movement = 0x79a; // What the choice compares (also IN_LEFT, IN_RIGHT).
 } // namespace buttons
 
+// The sequence OpenBL plays for a flying knockback's activity: of the two
+// families that answer them with equal weight (knockback_flying_* and
+// knockback_flyinggut_*), the gut ones, which footage of the original shows
+// (thrown, the player lies on his back about 1.5 s, legs up, then gets up in
+// half a second; knockback_flying_land sits up at once). Empty for other
+// activities.
+std::string_view flight_sequence(std::string_view activity);
+
 // A stretch of an attack in which a bone strikes: a sphere this big about it.
 struct MeleeHitWindow {
     float start = 0, end = 0; // Cycles.

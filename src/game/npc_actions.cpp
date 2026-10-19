@@ -4,6 +4,7 @@
 #include "openbl/formats/error.hpp"
 #include "openbl/formats/keyvalues.hpp"
 #include "openbl/formats/path.hpp"
+#include "openbl/game/melee.hpp"
 #include "openbl/sim/collision.hpp"
 
 #include <algorithm>
@@ -13,8 +14,9 @@ namespace openbl::game {
 namespace {
 
 constexpr float kDegrees = 57.29577951308232f;
-// The cycle of ACT_KNOCKBACK_FLYING_LAND a dead NPC stays at: lying down.
-constexpr float kDeathHold = 15.0f / 89.0f;
+// The cycle of the flying knockback's landing (knockback_flyinggut_land_back)
+// a dead NPC stays at: lying on its back.
+constexpr float kDeathHold = 30.0f / 59.0f;
 
 float angle_to(const formats::Vec3& at, const formats::Vec3& to) {
     return std::atan2(to[1] - at[1], to[0] - at[0]) * kDegrees;
@@ -64,6 +66,12 @@ std::shared_ptr<const formats::MdlFile> NpcActions::load(const std::string& path
 }
 
 std::optional<NpcActions::Sequence> NpcActions::find(const std::string& model, std::string_view activity) {
+    // A flying knockback: OpenBL's choice of its sequences first.
+    if (const std::string_view label = flight_sequence(activity); !label.empty()) {
+        if (auto s = find(model, label)) {
+            return s;
+        }
+    }
     // Depth first through the includes, as the renderer finds sequences.
     std::vector<std::string> stack{model}, seen;
     while (!stack.empty() && seen.size() < 64) {

@@ -173,6 +173,11 @@ TEST_CASE("Melee integration: NPCs knocked back, blocking and falling dead") {
     const game::MeleeAttack* recoil = moves.recoil(jab->blocked);
     REQUIRE(recoil);
     CHECK(recoil->label.find("fists") != std::string::npos);
+    // Thrown: the gut family of flying knockbacks (what the original shows).
+    REQUIRE(moves.reaction("ACT_KNOCKBACK_FLYING_LAND"));
+    CHECK(moves.reaction("ACT_KNOCKBACK_FLYING_LAND")->label == "knockback_flyinggut_land_back");
+    CHECK(moves.reaction("ACT_KNOCKBACK_FLYING_INTO_FORWARD")->label == "knockback_flyinggut_into_front");
+    CHECK(moves.reaction("ACT_KNOCKBACK_SMALL_HIGH_BACK")->label == "knockback_small_high_back");
 
     game::NpcActions actions(fs);
     std::mt19937 rng(1);
@@ -221,7 +226,7 @@ TEST_CASE("Melee integration: NPCs knocked back, blocking and falling dead") {
     CHECK(flew);
     CHECK(world.entity(gun)->position()[0] > g[0] + 30);
     REQUIRE(actions.playing(gun));
-    CHECK(actions.playing(gun)->sequence.find("land") != std::string::npos);
+    CHECK(actions.playing(gun)->sequence == "knockback_flyinggut_land_back");
     CHECK(actions.playing(gun)->hold.has_value());
 }
 
