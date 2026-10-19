@@ -669,6 +669,19 @@ void list_sequences(const vfs::GameFileSystem& gfs, const std::string& path, int
             }
         }
         std::cout << "\n";
+        // Melee: what a defender does, and each hit with the reactions it names.
+        const std::string inner(static_cast<std::size_t>(depth) * 2 + 6, ' ');
+        if (!s.dodge_activity.empty() || !s.blocked_activity.empty() || !s.follow_up.empty()) {
+            std::cout << inner << "dodge " << s.dodge_activity << "  blocked " << s.blocked_activity << "  follow-up "
+                      << s.follow_up << "\n";
+        }
+        for (const auto& h : s.melee_hits) {
+            std::cout << inner << "hit " << h.start_cycle << ".." << h.end_cycle << " value " << h.value << " :";
+            for (const auto& r : h.reactions) {
+                std::cout << " " << (r.empty() ? "-" : r);
+            }
+            std::cout << "\n";
+        }
     }
     for (const auto& inc : mdl.include_models) {
         list_sequences(gfs, inc, depth + 1);

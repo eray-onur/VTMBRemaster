@@ -897,8 +897,9 @@ public:
             }
             for (std::size_t i = 0; i < simulation_->entity_count(); ++i) {
                 const sim::Entity* e = simulation_->entity(static_cast<sim::EntityId>(i));
-                if (!e || e->hidden() || e->removed() || !e->classname().starts_with("npc_") || e->classname() == "npc_maker" ||
-                    std::find(struck_.begin(), struck_.end(), e->id()) != struck_.end()) {
+                const sim::Character* sheet = e ? simulation_->character(e->id()) : nullptr;
+                if (!e || e->hidden() || e->removed() || !sim::npc_character_class(e->classname()) ||
+                    (sheet && sim::dead(*sheet)) || std::find(struck_.begin(), struck_.end(), e->id()) != struck_.end()) {
                     continue;
                 }
                 // A person-sized upright cylinder: 16 units round, 72 tall.

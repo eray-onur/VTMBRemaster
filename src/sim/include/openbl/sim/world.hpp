@@ -46,6 +46,14 @@ struct WorldStats {
 };
 
 // One delivered input or script statement, for tools that show the I/O as it runs.
+// NPC classes that are characters, with sheets, struck by blows (not the
+// makers, cameras, payphones or newscasters).
+bool npc_character_class(std::string_view classname);
+// Those standing in the way (not rats, the prone, or taxi drivers in their
+// cars): an upright hull, Source's human one.
+bool npc_solid_class(std::string_view classname);
+constexpr formats::Vec3 kNpcHullMins{-13, -13, 0}, kNpcHullMaxs{13, 13, 72};
+
 struct TraceEntry {
     double time = 0;
     bool script = false;
@@ -154,7 +162,9 @@ public:
 
     // Sweeps a box through the world and the solid brush entities in their
     // current pose (doors, walls, breakables); hidden and removed ones let it
-    // through. `ignore`: an entity not to collide with.
+    // through. With contents::Monster in the mask, also the hulls of NPCs
+    // standing (npc_solid_class; not the dead), unless the box starts in one.
+    // `ignore`: an entity not to collide with.
     Trace trace(const formats::Vec3& start, const formats::Vec3& end, const formats::Vec3& mins,
                 const formats::Vec3& maxs, std::int32_t mask = contents::PlayerSolid,
                 EntityId ignore = kNoEntity) const;
@@ -174,7 +184,7 @@ public:
     // An NPC's character sheet (docs/scripting/melee.md#resolution), made
     // the first time it is asked for from the NPC's "stattemplate"
     // (NPCGeneric when that names none the rules have). nullptr without
-    // rules, or for an entity that is not an NPC (npc_ classes but npc_maker).
+    // rules, or for an entity that is not one (npc_character_class).
     Character* character(EntityId id);
     // Damage done to an NPC: its whole points onto its sheet (take_damage).
     // Hurt, the NPC fires OnDamaged; killed, OnDeath (`attacker` the activator).
@@ -240,6 +250,9 @@ private:
     void touch_volumes(bool fire);
     // A map entity's object: its class's, or a plain Entity.
     std::unique_ptr<Entity> make_entity(EntityId id, formats::BspEntityPairs pairs);
+    // trace's NPC hulls, onto what it found among the brushes.
+    void trace_npcs(const formats::Vec3& start, const formats::Vec3& end, const formats::Vec3& mins,
+                    const formats::Vec3& maxs, EntityId ignore, Trace& best) const;
 
     const formats::BspFile& bsp_;
     std::vector<std::unique_ptr<Entity>> entities_;

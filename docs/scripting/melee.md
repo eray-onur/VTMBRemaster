@@ -50,4 +50,6 @@ What a blow does, as `vampire.dll` works it out (read from its code; code: `sim:
 
 The fists' activation: `"Dmg"` `2 Bashing Close_Combat_Brawl DMG_FIST`, `BaseLethality` 8, `SkillRequirement` 1, `knockback_chance` 0.3. (`MeleeDamageScalar` in `rules.txt` is Ming Xiao's.)
 
-Not yet: NPCs do not play their reactions, knockbacks or deaths (a dead NPC stays standing), do not fight back, and do not block the player's way; what `knockback_chance` and the knockbacks' `KnockbackPreventTime` do; the defence bonus; NPC sheets are not saved.
+**In the way.** Living NPCs stand in the player's way as Source's human hull, 26 units across and 72 tall (`contents::Monster`, part of the player's mask as in Source's `MASK_PLAYERSOLID`; `World::trace`): walking into one stops a hull's width short of it, as a wall does, and the use ray stops at it. The dead let the player through, as do rats, prone NPCs and taxi drivers. Makers, cameras, payphones and newscasters are not characters at all: no sheet, no blows.
+
+Not yet: NPCs do not play their reactions, knockbacks or deaths (a dead NPC stays standing) and do not fight back; what `knockback_chance` and the knockbacks' `KnockbackPreventTime` do; the defence bonus; NPC sheets are not saved.

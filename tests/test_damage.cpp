@@ -365,4 +365,21 @@ TEST_CASE("Damage: melee blows, as the original rolls them") {
     CHECK_FALSE(world.hurt_npc(gun, 9.0f, 0, world.player()->id()));
     world.advance(1.0);
     CHECK_FALSE(fired.empty());
+
+    // NPCs stand in the player's way: walking at Jack stops a hull's
+    // width short of him, the dead thug lets the player through.
+    Player& player = *world.player();
+    const formats::Vec3 at = world.entity(jack)->position();
+    REQUIRE(player.teleport(world, {at[0], at[1] + 80, at[2]}));
+    for (int i = 0; i < 120; ++i) {
+        player.move(world, {.forward = 1, .yaw = -90}, 1.0f / 60.0f);
+    }
+    CHECK(player.feet()[1] - at[1] == doctest::Approx(29).epsilon(0.05));
+    CHECK(npc_solid_class("npc_VHumanCombatant"));
+    CHECK_FALSE(npc_solid_class("npc_VRat"));
+    CHECK_FALSE(npc_character_class("npc_VCamera"));
+    const formats::Vec3 g = world.entity(gun)->position();
+    const Trace through = world.trace({g[0] - 60, g[1], g[2] + 36}, {g[0] + 60, g[1], g[2] + 36}, {-16, -16, 0},
+                                      {16, 16, 36}, contents::Monster);
+    CHECK(through.fraction == 1.0f);
 }
