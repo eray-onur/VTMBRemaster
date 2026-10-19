@@ -67,12 +67,14 @@ MeleeMoves MeleeMoves::load(const vfs::GameFileSystem& files, const std::string&
             if (s.animation < 0 || moves.find(s.label)) {
                 continue;
             }
-            if (std::string_view(s.activity_name).starts_with("ACT_BLOCKED_REACTION")) {
-                const bool known = std::any_of(moves.recoils_.begin(), moves.recoils_.end(), [&](const auto& r) {
-                    return formats::iequals(r.first, s.activity_name);
+            const std::string_view act = s.activity_name;
+            if (act.starts_with("ACT_BLOCK") || act.starts_with("ACT_PREBLOCK") || act.starts_with("ACT_DODGE") ||
+                act.starts_with("ACT_KNOCKBACK")) {
+                const bool known = std::any_of(moves.reactions_.begin(), moves.reactions_.end(), [&](const auto& r) {
+                    return formats::iequals(r.first, act);
                 });
                 if (!known) {
-                    moves.recoils_.emplace_back(s.activity_name, make_attack(file, i));
+                    moves.reactions_.emplace_back(s.activity_name, make_attack(file, i));
                 }
                 continue;
             }
@@ -107,9 +109,9 @@ const MeleeAttack* MeleeMoves::find(std::string_view label) const {
     return nullptr;
 }
 
-const MeleeAttack* MeleeMoves::recoil(std::string_view activity) const {
+const MeleeAttack* MeleeMoves::reaction(std::string_view activity) const {
     for (const std::string& name : {std::string(activity) + "_" + weapon_, std::string(activity)}) {
-        for (const auto& [act, attack] : recoils_) {
+        for (const auto& [act, attack] : reactions_) {
             if (formats::iequals(act, name)) {
                 return &attack;
             }
@@ -151,6 +153,14 @@ const MeleeAttack* MeleeMoves::choose(std::uint32_t held, bool airborne) const {
     }
     const MeleeAttack* pick = ahead ? ahead : side ? side : none;
     return pick ? find(pick->label) : nullptr;
+}
+
+void MeleeFighter::start(const MeleeAttack& attack, float time) {
+    current_ = &attack;
+    queued_ = nullptr;
+    started_ = time;
+    last_start_ = time;
+    ++count_;
 }
 
 void MeleeFighter::recoil(const MeleeAttack& recoil, float time) {

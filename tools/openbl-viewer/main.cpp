@@ -36,6 +36,7 @@
 #include "openbl/game/camera.hpp"
 #include "openbl/game/melee.hpp"
 #include "openbl/game/npc_actions.hpp"
+#include "openbl/game/npc_combat.hpp"
 #include "openbl/game/player_body.hpp"
 #include "openbl/game/player_view.hpp"
 #include "openbl/game/session.hpp"
@@ -224,7 +225,8 @@ Options parse_args(int argc, char** argv) {
                 using platform::Key;
                 const std::pair<const char*, Key> names[] = {{"W", Key::W},         {"A", Key::A},       {"S", Key::S},
                                                              {"D", Key::D},         {"E", Key::E},       {"Z", Key::Z},
-                                                             {"Space", Key::Space}, {"Ctrl", Key::Ctrl}, {"Shift", Key::Shift}};
+                                                             {"Space", Key::Space}, {"Ctrl", Key::Ctrl}, {"Shift", Key::Shift},
+                                                             {"Tab", Key::Tab}};
                 const auto it = std::find_if(std::begin(names), std::end(names),
                                              [&](const auto& n) { return formats::iequals(n.first, name); });
                 if (it == std::end(names)) {
@@ -876,6 +878,16 @@ public:
             cmd.yaw = attack_yaw_;
             cmd.driven = fighter_.root_velocity(fight_clock_, attack_yaw_);
         }
+        // TAB (+wpn_secondaryatk) with a melee weapon readied: the guard,
+        // which blocks or dodges blows it faces (docs/scripting/melee.md).
+        guarding_ = fists_ && input.down(Key::Tab) && !fighter_.current();
+        // A swing beginning warns the NPCs it is aimed at
+        // (MeleeRollAndSendNotice): their rolls are made now, and one that
+        // will dodge or block starts to.
+        if (const game::MeleeAttack* a = fighter_.current(); a && !a->hits.empty() && fighter_.count() != noticed_) {
+            noticed_ = fighter_.count();
+            warn_npcs(player);
+        }
         player.move(*simulation_, cmd, dt);
         const auto eye = player.eye();
         camera.position = {eye[0], eye[1], eye[2]};
@@ -913,6 +925,10 @@ public:
                 }
             }
         }
+        // NPCs fighting back, and their blows on the player.
+        for (const game::NpcBlow& blow : npc_combat_.update(*simulation_, npc_actions_, player, fight_clock_, melee_rng_)) {
+            resolve_npc_blow(player, blow);
+        }
         npc_actions_.update(*simulation_, fight_clock_);
         const sim::EntityId self = player.id();
         third_person_.set_airborne(!player.on_ground());
@@ -933,6 +949,8 @@ public:
         if (const game::MeleeAttack* a = fighter_.current()) {
             animation.sequence = a->label;
             animation.restart = fighter_.count();
+        } else if (const game::MeleeAttack* guard = guarding_ ? fist_moves_.reaction("ACT_PREBLOCK") : nullptr) {
+            animation.sequence = guard->label; // The guard, held.
         } else if (fists_ && animation.sequence == "idle01") {
             // Fists readied, standing: the fighting stance (ACT_READY_FISTS),
             // as footage of the original shows.
@@ -1429,7 +1447,15 @@ private:
             std::cout << "\n";
             return;
         }
-        const sim::MeleeRoll roll = sim::roll_melee(*me, *victim, fist_weapon_, melee_rng_);
+        npc_combat_.provoke(*simulation_, id);
+        sim::MeleeRoll roll;
+        const auto aimed = aimed_.find(id);
+        const bool warned = aimed != aimed_.end() && aimed->second.first == noticed_;
+        if (warned) {
+            roll = aimed->second.second; // Rolled as the swing began.
+        } else {
+            roll = sim::roll_melee(*me, *victim, fist_weapon_, melee_rng_);
+        }
         const sim::DefenderReaction reaction = sim::defender_reaction(me->rules().health, roll.margin());
         static constexpr const char* kReactions[] = {"dodges and counters", "dodges", "blocks", "blocks, staggered",
                                                      "is hit"};
@@ -1443,8 +1469,11 @@ private:
             // attacker recoils.
             const auto item = me->rules().item_defs.find(e->value("additionalequipment"));
             const std::string weapon = item != me->rules().item_defs.end() ? item->second.anim_prefix : std::string();
-            const std::string played = npc_actions_.react(*simulation_, id, player.feet(), reaction, reactions, weapon,
-                                                          false, raw_attack, fight_clock_, melee_rng_);
+            // (Warned as the swing began, it is dodging or blocking already.)
+            const std::string played =
+                warned ? std::string()
+                       : npc_actions_.react(*simulation_, id, player.feet(), reaction, reactions, weapon, false, raw_attack,
+                                            fight_clock_, melee_rng_);
             std::cout << ", " << kReactions[static_cast<int>(reaction)] << (played.empty() ? "" : " (" + played + ")");
             const sim::AttackerReaction recoil = sim::attacker_reaction(me->rules().health, roll.margin());
             if (recoil != sim::AttackerReaction::Hit && !fighter_.current()->blocked.empty()) {
@@ -1458,6 +1487,7 @@ private:
         }
         const float points = sim::melee_damage(*victim, roll, fist_weapon_.damage);
         const bool killed = simulation_->hurt_npc(id, points, fist_weapon_.damage.bits, player.id());
+        npc_combat_.interrupt(id);
         const std::string played = npc_actions_.react(*simulation_, id, player.feet(), sim::DefenderReaction::Hit,
                                                       reactions, {}, killed, raw_attack, fight_clock_, melee_rng_);
         std::cout << ", " << static_cast<int>(points) << " damage, " << sim::hit_points(*victim) << " of "
@@ -1467,6 +1497,109 @@ private:
     game::MeleeMoves fist_moves_;
     game::MeleeFighter fighter_;
     game::NpcActions npc_actions_{gfs_};
+    game::NpcCombat npc_combat_{gfs_};
+    bool guarding_ = false;          // TAB held, fists readied.
+    std::uint32_t noticed_ = 0;      // The attack whose targets were warned.
+    // Rolls made as an attack began, by NPC: the attack and the roll.
+    std::map<sim::EntityId, std::pair<std::uint32_t, sim::MeleeRoll>> aimed_;
+
+    // As the player's swing begins: each NPC in front within reach that can
+    // dodge or block is rolled for, and dodges or blocks now if the roll
+    // says so (the original's MeleeRollAndSendNotice).
+    void warn_npcs(sim::Player& player) {
+        const sim::Character* me = player.character();
+        if (!me) {
+            return;
+        }
+        const formats::Vec3 at = player.feet();
+        const float yaw = attack_yaw_ / 57.29577951308232f;
+        for (sim::EntityId id = 0; id < simulation_->entity_count(); ++id) {
+            const sim::Entity* e = simulation_->entity(id);
+            if (!e || e->hidden() || e->removed() || !sim::npc_character_class(e->classname())) {
+                continue;
+            }
+            const formats::Vec3 o = e->position();
+            const float dx = o[0] - at[0], dy = o[1] - at[1];
+            const float distance = std::hypot(dx, dy);
+            if (distance > 100.0f || dx * std::cos(yaw) + dy * std::sin(yaw) < 0.5f * distance ||
+                !simulation_->can_block(id, at)) {
+                continue;
+            }
+            sim::Character* victim = simulation_->character(id);
+            const sim::MeleeRoll roll = sim::roll_melee(*me, *victim, fist_weapon_, melee_rng_);
+            aimed_[id] = {noticed_, roll};
+            const sim::DefenderReaction reaction = sim::defender_reaction(me->rules().health, roll.margin());
+            if (sim::avoids(reaction)) {
+                const auto item = me->rules().item_defs.find(e->value("additionalequipment"));
+                const std::string weapon = item != me->rules().item_defs.end() ? item->second.anim_prefix : std::string();
+                const float raw = static_cast<float>(me->trait(fist_weapon_.feat).value_or(0));
+                npc_combat_.provoke(*simulation_, id);
+                npc_combat_.interrupt(id);
+                npc_actions_.react(*simulation_, id, at, reaction, nullptr, weapon, false, raw, fight_clock_, melee_rng_);
+            }
+        }
+    }
+
+    // An NPC's blow landing on the player: the same dice the other way
+    // round. Guarding and facing it, the player may block or dodge (and the
+    // NPC recoils); else the damage, and a knockback by the side struck.
+    void resolve_npc_blow(sim::Player& player, const game::NpcBlow& blow) {
+        const sim::Entity* e = simulation_->entity(blow.attacker);
+        const sim::Character* attacker = simulation_->character(blow.attacker);
+        sim::Character* me = player.character();
+        const sim::MeleeWeapon* weapon = npc_combat_.weapon(blow.attacker);
+        if (!e || !attacker || !me || !weapon || player.dead()) {
+            return;
+        }
+        const sim::MeleeRoll roll = sim::roll_melee(*attacker, *me, *weapon, melee_rng_);
+        const sim::DefenderReaction reaction = sim::defender_reaction(me->rules().health, roll.margin());
+        const formats::Vec3 at = player.feet(), from = e->position();
+        const game::StruckSide side = game::struck_side(at, player.facing(), from);
+        std::cout << (e->targetname().empty() ? e->classname() : e->targetname()) << " hits you with "
+                  << blow.attack->label << ": attack " << roll.attack << " - defence " << roll.defense << " - soak "
+                  << roll.soak << " = " << roll.margin();
+        // The guard covers blows from in front (the half it faces).
+        const float facing = player.facing() / 57.29577951308232f;
+        const bool faced = (from[0] - at[0]) * std::cos(facing) + (from[1] - at[1]) * std::sin(facing) > 0;
+        if (guarding_ && faced && sim::avoids(reaction)) {
+            static constexpr const char* kKinds[] = {"ACT_DODGE_ATTACK", "ACT_DODGE", "ACT_BLOCK", "ACT_BLOCK_HEAVY"};
+            if (const game::MeleeAttack* r = fist_moves_.reaction(kKinds[static_cast<int>(reaction)])) {
+                fighter_.recoil(*r, fight_clock_);
+                faced_attack_ = fighter_.count();
+                attack_yaw_ = game::struck_yaw(at, from, game::StruckSide::Front);
+                std::cout << ", you " << r->label;
+            }
+            if (sim::attacker_reaction(me->rules().health, roll.margin()) != sim::AttackerReaction::Hit) {
+                npc_combat_.recoil(*simulation_, npc_actions_, blow.attacker, fight_clock_);
+                std::cout << "; it recoils";
+            }
+            std::cout << "\n";
+            return;
+        }
+        const float points = sim::melee_damage(*me, roll, weapon->damage);
+        const int taken = player.hurt(*simulation_, points, weapon->damage.bits);
+        // Knocked back by the side struck (a flying knockback knocks the
+        // player down, and up again).
+        std::string knockback;
+        if (blow.hit) {
+            const auto& slots = blow.hit->reactions;
+            const auto& slot = slots[static_cast<std::size_t>(side)].empty() ? slots[0] : slots[static_cast<std::size_t>(side)];
+            if (!slot.empty()) {
+                knockback = slot[std::uniform_int_distribution<std::size_t>(0, slot.size() - 1)(melee_rng_)];
+            }
+        }
+        if (std::string_view(knockback).starts_with("ACT_KNOCKBACK_FLYING")) {
+            knockback = "ACT_KNOCKBACK_FLYING_LAND";
+        }
+        const game::MeleeAttack* r = knockback.empty() ? nullptr : fist_moves_.reaction(knockback);
+        if (r && !player.dead()) {
+            fighter_.recoil(*r, fight_clock_);
+            faced_attack_ = fighter_.count();
+            attack_yaw_ = game::struck_yaw(at, from, side);
+        }
+        std::cout << ", " << taken << " damage, " << sim::hit_points(*me) << " left" << (r ? " (" + r->label + ")" : "")
+                  << "\n";
+    }
     bool fists_ = false;    // Readied.
     float fight_clock_ = 0; // Seconds walked, the attacks' clock.
     std::uint32_t struck_attack_ = 0;

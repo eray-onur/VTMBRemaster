@@ -197,6 +197,11 @@ MeleeWeapon MeleeWeapon::from_activation(const formats::VdataFields& activation)
     return w;
 }
 
+bool melee_item(const formats::ItemDef& item) {
+    return !item.activations.empty() &&
+           MeleeWeapon::from_activation(item.activations.front()).feat.starts_with("Close_Combat");
+}
+
 int melee_attack_value(const Character& attacker, const MeleeWeapon& weapon) {
     const int skill = attacker.trait(weapon.feat).value_or(0);
     return std::max(0, weapon.base_lethality + skill - weapon.skill_requirement);

@@ -67,14 +67,20 @@ public:
     const MeleeAttack* choose(std::uint32_t held, bool airborne) const;
     const MeleeAttack* find(std::string_view label) const;
     bool empty() const { return ground_.empty() && air_.empty(); }
-    // The attacker's recoil when a blow is blocked or dodged: the weapon's
-    // own sequence for `activity` (ACT_BLOCKED_REACTION_LEFT_fists), else
-    // the plain one; null if the body has neither.
-    const MeleeAttack* recoil(std::string_view activity) const;
+    // A fighter's reaction by activity (blocks, guards, dodges, knockbacks,
+    // the recoil when a blow is blocked): the weapon's own sequence for
+    // `activity` (ACT_BLOCKED_REACTION_LEFT_fists, ACT_BLOCK_fists), else
+    // the plain one (ACT_KNOCKBACK_SMALL_HIGH_BACK); null if the body has
+    // neither.
+    const MeleeAttack* reaction(std::string_view activity) const;
+    const MeleeAttack* recoil(std::string_view activity) const { return reaction(activity); }
+    // The attacks on the ground the movement keys pick from (an NPC picks
+    // among them).
+    const std::vector<MeleeAttack>& ground() const { return ground_; }
 
 private:
     std::vector<MeleeAttack> ground_, air_, all_; // all_: every attack, combo steps too.
-    std::vector<std::pair<std::string, MeleeAttack>> recoils_; // By activity.
+    std::vector<std::pair<std::string, MeleeAttack>> reactions_; // By activity.
     std::string weapon_;
 };
 
@@ -94,6 +100,13 @@ public:
     // Cuts the attack under way short for `recoil` (a blocked reaction),
     // which then plays as an attack would: the controls wait for it.
     void recoil(const MeleeAttack& recoil, float time);
+    // Starts `attack` now, whatever is under way (an NPC's choice).
+    void start(const MeleeAttack& attack, float time);
+    // Ends what is under way (knocked back out of it).
+    void stop() {
+        current_ = nullptr;
+        queued_ = nullptr;
+    }
     // Moves on to `time`: a chained attack starts when the current one
     // reaches it, and an attack is over at its end. Returns the strikes
     // of the attack under way, its body standing at `feet` facing `yaw`.

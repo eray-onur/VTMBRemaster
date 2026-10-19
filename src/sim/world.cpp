@@ -545,7 +545,7 @@ bool World::can_block(EntityId id, const formats::Vec3& from) {
         return false;
     }
     const auto item = rules_->item_defs.find(e->value("additionalequipment"));
-    if (item == rules_->item_defs.end() || !item->second.type.starts_with("weapon_melee")) {
+    if (item == rules_->item_defs.end() || !melee_item(item->second)) {
         return false;
     }
     const formats::Vec3 at = e->position();
@@ -748,10 +748,57 @@ Trace World::trace(const formats::Vec3& start, const formats::Vec3& end, const f
     return best;
 }
 
+namespace {
+
+// The box [mins, maxs] swept from start to end against the box [bmins,
+// bmaxs] at `at` (slabs: the start point against that box grown by the
+// moving one), onto `best` if nearer. Starting inside it lets the box out.
+void sweep_box(const formats::Vec3& start, const formats::Vec3& end, const formats::Vec3& mins,
+               const formats::Vec3& maxs, const formats::Vec3& at, const formats::Vec3& bmins,
+               const formats::Vec3& bmaxs, EntityId id, Trace& best) {
+    const formats::Vec3 d{end[0] - start[0], end[1] - start[1], end[2] - start[2]};
+    float enter = -1.0f, leave = 1.0f;
+    formats::Vec3 normal{};
+    bool inside = true, missed = false;
+    for (std::size_t k = 0; k < 3 && !missed; ++k) {
+        const float lo = at[k] + bmins[k] - maxs[k], hi = at[k] + bmaxs[k] - mins[k];
+        const float s = start[k];
+        inside = inside && s > lo && s < hi;
+        if (std::abs(d[k]) < 1e-6f) {
+            missed = s <= lo || s >= hi;
+            continue;
+        }
+        float t0 = (lo - s) / d[k], t1 = (hi - s) / d[k];
+        float n = -1.0f;
+        if (t0 > t1) {
+            std::swap(t0, t1);
+            n = 1.0f;
+        }
+        if (t0 > enter) {
+            enter = t0;
+            normal = {};
+            normal[k] = n;
+        }
+        leave = std::min(leave, t1);
+        missed = enter > leave;
+    }
+    if (missed || inside || enter < 0.0f || enter >= best.fraction) {
+        return;
+    }
+    // Stopped a hair short, as brushes stop it.
+    const float length = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+    const float f = std::max(0.0f, enter - 0.03125f / std::max(1e-3f, length));
+    best.fraction = f;
+    best.end = {start[0] + d[0] * f, start[1] + d[1] * f, start[2] + d[2] * f};
+    best.normal = normal;
+    best.contents = contents::Monster;
+    best.entity = static_cast<std::int32_t>(id);
+}
+
+} // namespace
+
 void World::trace_npcs(const formats::Vec3& start, const formats::Vec3& end, const formats::Vec3& mins,
                        const formats::Vec3& maxs, EntityId ignore, Trace& best) const {
-    const formats::Vec3 d{end[0] - start[0], end[1] - start[1], end[2] - start[2]};
-    const float length = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
     for (EntityId id = 0; id < entities_.size(); ++id) {
         const Entity& e = *entities_[id];
         if (id == ignore || e.removed() || e.hidden() || !npc_solid_class(e.classname())) {
@@ -760,45 +807,12 @@ void World::trace_npcs(const formats::Vec3& start, const formats::Vec3& end, con
         if (const auto c = npc_characters_.find(id); c != npc_characters_.end() && dead(c->second)) {
             continue;
         }
-        // The swept box against the hull: the start point against the hull
-        // grown by the box (slabs).
-        const formats::Vec3 at = e.position();
-        float enter = -1.0f, leave = 1.0f;
-        formats::Vec3 normal{};
-        bool inside = true, missed = false;
-        for (std::size_t k = 0; k < 3 && !missed; ++k) {
-            const float lo = at[k] + kNpcHullMins[k] - maxs[k], hi = at[k] + kNpcHullMaxs[k] - mins[k];
-            const float s = start[k];
-            inside = inside && s > lo && s < hi;
-            if (std::abs(d[k]) < 1e-6f) {
-                missed = s <= lo || s >= hi;
-                continue;
-            }
-            float t0 = (lo - s) / d[k], t1 = (hi - s) / d[k];
-            float n = -1.0f;
-            if (t0 > t1) {
-                std::swap(t0, t1);
-                n = 1.0f;
-            }
-            if (t0 > enter) {
-                enter = t0;
-                normal = {};
-                normal[k] = n;
-            }
-            leave = std::min(leave, t1);
-            missed = enter > leave;
-        }
-        // Starting inside one lets the box out of it.
-        if (missed || inside || enter < 0.0f || enter >= best.fraction) {
-            continue;
-        }
-        // Stopped a hair short, as brushes stop it.
-        const float f = std::max(0.0f, enter - 0.03125f / std::max(1e-3f, length));
-        best.fraction = f;
-        best.end = {start[0] + d[0] * f, start[1] + d[1] * f, start[2] + d[2] * f};
-        best.normal = normal;
-        best.contents = contents::Monster;
-        best.entity = static_cast<std::int32_t>(id);
+        sweep_box(start, end, mins, maxs, e.position(), kNpcHullMins, kNpcHullMaxs, id, best);
+    }
+    // The player stands in NPCs' way too (their sweeps: the player's own
+    // ignore it).
+    if (player_ && player_->id() != ignore && !player_->removed()) {
+        sweep_box(start, end, mins, maxs, player_->feet(), player_->mins(), player_->maxs(), player_->id(), best);
     }
 }
 

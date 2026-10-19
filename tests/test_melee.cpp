@@ -1,6 +1,7 @@
 #include "openbl/formats/bsp.hpp"
 #include "openbl/game/melee.hpp"
 #include "openbl/game/npc_actions.hpp"
+#include "openbl/game/npc_combat.hpp"
 #include "openbl/sim/world.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
 #include "test_support.hpp"
@@ -222,4 +223,60 @@ TEST_CASE("Melee integration: NPCs knocked back, blocking and falling dead") {
     REQUIRE(actions.playing(gun));
     CHECK(actions.playing(gun)->sequence.find("land") != std::string::npos);
     CHECK(actions.playing(gun)->hold.has_value());
+}
+
+TEST_CASE("Melee integration: an NPC with a melee weapon fights the player") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/sp_tutorial_1.bsp"));
+    sim::World world(bsp);
+    world.set_rules(&rules);
+    world.set_player_character(sim::Character::from_template(rules, "Player_Brujah", 1));
+    world.start();
+    sim::Player& player = world.spawn_player();
+    world.advance(0.1);
+    const auto one = [&](std::string_view name) {
+        const auto ids = world.find_by_name(name);
+        REQUIRE(ids.size() == 1);
+        return ids[0];
+    };
+    game::NpcCombat combat(fs);
+    game::NpcActions actions(fs);
+    std::mt19937 rng(3);
+    // Armed: the thug with the baseball bat, the clawed shovelhead; not the
+    // thug with the .38, nor Jack.
+    const sim::EntityId bat = one("thug_2");
+    CHECK(combat.armed(world, bat));
+    CHECK(combat.armed(world, one("sabbat_redshirt_3")));
+    CHECK_FALSE(combat.armed(world, one("thug_3")));
+    CHECK_FALSE(combat.armed(world, one("Jack")));
+    REQUIRE(combat.weapon(bat));
+    CHECK(combat.weapon(bat)->feat == "Close_Combat_Melee");
+
+    // Struck, he comes at the player standing 250 units off and swings, his
+    // blows landing now and then; he never passes into the player.
+    world.fire_input(bat, "ScriptUnhide", {}, sim::kNoEntity, sim::kNoEntity);
+    REQUIRE_FALSE(world.entity(bat)->hidden());
+    const formats::Vec3 at = world.entity(bat)->position();
+    REQUIRE(player.teleport(world, {at[0], at[1] - 250, at[2]}));
+    player.move(world, {}, 1.0f / 60.0f);
+    combat.provoke(world, bat);
+    CHECK(combat.fighting(bat));
+    int blows = 0;
+    float nearest = 1e9f;
+    for (int i = 1; i <= 60 * 15; ++i) {
+        const float t = i / 60.0f;
+        blows += static_cast<int>(combat.update(world, actions, player, t, rng).size());
+        actions.update(world, t);
+        const formats::Vec3 p = world.entity(bat)->position();
+        nearest = std::min(nearest, std::hypot(p[0] - player.feet()[0], p[1] - player.feet()[1]));
+    }
+    CHECK(blows >= 3);
+    CHECK(blows <= 8); // A swing every 1.5 to 3.5 s.
+    CHECK(nearest >= 28.0f);
 }

@@ -192,7 +192,7 @@ public:
     bool hurt_npc(EntityId id, float points, int bits, EntityId attacker);
     // Whether an NPC can dodge or block a melee blow from `from`
     // (WasMeleeBlocked): alive, holding a melee weapon (its
-    // "additionalequipment" an item of type weapon_melee), and facing it.
+    // "additionalequipment" a sim::melee_item), and facing it.
     bool can_block(EntityId id, const formats::Vec3& from);
     // Fires the touch triggers the player has entered, is in, or has left
     // (after each move).

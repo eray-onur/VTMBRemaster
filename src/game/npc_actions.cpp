@@ -90,6 +90,24 @@ std::optional<NpcActions::Sequence> NpcActions::find(const std::string& model, s
     return std::nullopt;
 }
 
+float NpcActions::ground_speed(const sim::World& world, sim::EntityId id, std::string_view activity) {
+    const sim::Entity* e = world.entity(id);
+    const auto s = e ? find(formats::normalize_game_path(e->value("model")), activity) : std::nullopt;
+    if (!s) {
+        return 0.0f;
+    }
+    // Moving forward: a move_yaw blend's animation at 0 (NPCs play it so).
+    formats::MdlSequence seq = s->file->sequences[s->index];
+    if (seq.grid[0] > 1 && seq.blend_end[0] > seq.blend_start[0] && !seq.blend_animations.empty()) {
+        const float at = (0.0f - seq.blend_start[0]) / (seq.blend_end[0] - seq.blend_start[0]);
+        const auto row = static_cast<std::int32_t>(std::lround(at * static_cast<float>(seq.grid[0] - 1)));
+        if (row >= 0 && row < seq.grid[0] && seq.blend(row, 0) >= 0) {
+            seq.animation = seq.blend(row, 0);
+        }
+    }
+    return anim::sequence_ground_speed(*s->file, seq);
+}
+
 bool NpcActions::has(const sim::World& world, sim::EntityId id, std::string_view activity) {
     const sim::Entity* e = world.entity(id);
     return e && find(formats::normalize_game_path(e->value("model")), activity).has_value();
@@ -217,8 +235,40 @@ bool NpcActions::fly(sim::World& world, sim::Entity& e, Actor& a, float time) {
     return true;
 }
 
+bool NpcActions::loop(sim::World& world, sim::EntityId id, std::string_view activity, float time) {
+    if (const auto it = actors_.find(id); it != actors_.end() && formats::iequals(it->second.looping, activity)) {
+        return true;
+    }
+    const sim::Entity* e = world.entity(id);
+    if (!e) {
+        return false;
+    }
+    auto s = find(formats::normalize_game_path(e->value("model")), activity);
+    if (!s) {
+        return false;
+    }
+    Actor actor;
+    actor.looping = std::string(activity);
+    actor.chain.push_back(std::move(*s));
+    start(actor, 0, time);
+    actors_[id] = std::move(actor);
+    world.touch();
+    return true;
+}
+
+void NpcActions::stop(sim::World& world, sim::EntityId id) {
+    if (actors_.erase(id)) {
+        world.touch();
+    }
+}
+
+bool NpcActions::reacting(sim::EntityId id) const {
+    const auto it = actors_.find(id);
+    return it != actors_.end() && it->second.looping.empty();
+}
+
 bool NpcActions::play(sim::World& world, sim::EntityId id, const std::vector<std::string>& activities, float time,
-                      std::optional<float> hold) {
+                      std::optional<float> hold, bool moving) {
     const sim::Entity* e = world.entity(id);
     if (!e) {
         return false;
@@ -234,6 +284,7 @@ bool NpcActions::play(sim::World& world, sim::EntityId id, const std::vector<std
         return false;
     }
     actor.hold = hold;
+    actor.moving = moving;
     start(actor, 0, time);
     actors_[id] = std::move(actor);
     world.touch();
@@ -248,7 +299,7 @@ void NpcActions::update(sim::World& world, float time) {
             it = actors_.erase(it);
             continue;
         }
-        if (a.flight && fly(world, *e, a, time)) {
+        if ((a.flight && fly(world, *e, a, time)) || !a.looping.empty()) {
             ++it;
             continue;
         }
@@ -267,7 +318,7 @@ void NpcActions::update(sim::World& world, float time) {
             const auto to = anim::sequence_root_motion(*s.file, seq, std::min(cycle, 1.0f));
             a.last_cycle = std::min(cycle, 1.0f);
             const float dx = to[0] - from[0], dy = to[1] - from[1];
-            if (dx != 0.0f || dy != 0.0f) {
+            if (a.moving && (dx != 0.0f || dy != 0.0f)) {
                 const float yaw = e->yaw() / kDegrees;
                 const float c = std::cos(yaw), sn = std::sin(yaw);
                 const formats::Vec3 p = e->position();

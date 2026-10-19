@@ -1,0 +1,87 @@
+#pragma once
+
+// NPCs fighting the player hand to hand (docs/scripting/melee.md#npcs-fighting-back):
+// an NPC holding a melee weapon its model can wield turns on the player when
+// struck, or on sight when it hates the player ("player_reaction" D_HT);
+// it runs at the player, stands ready within reach, turns to face them and
+// swings its weapon's attacks (ACT_MELEE_ATTACK_<weapon>), whose hit
+// records strike as the player's do. What a blow does is the caller's:
+// the same dice as the player's blows, the other way round.
+
+#include "openbl/game/melee.hpp"
+#include "openbl/game/npc_actions.hpp"
+#include "openbl/sim/damage.hpp"
+#include "openbl/sim/player.hpp"
+#include "openbl/sim/world.hpp"
+#include "openbl/vfs/game_filesystem.hpp"
+
+#include <map>
+#include <random>
+#include <string>
+#include <vector>
+
+namespace openbl::game {
+
+// A blow an NPC lands on the player.
+struct NpcBlow {
+    sim::EntityId attacker = sim::kNoEntity;
+    const MeleeAttack* attack = nullptr;
+    const MeleeHitWindow* hit = nullptr;
+};
+
+class NpcCombat {
+public:
+    explicit NpcCombat(const vfs::GameFileSystem& files) : files_(files) {}
+
+    // Whether NPC `id` can fight hand to hand: it holds a melee weapon
+    // ("additionalequipment", a sim::melee_item) whose attacks
+    // its model has (by the item's anim_prefix: ACT_MELEE_ATTACK_TIREIRON).
+    bool armed(sim::World& world, sim::EntityId id);
+    // NPC `id` fights the player from now on (struck by them), if armed.
+    void provoke(sim::World& world, sim::EntityId id);
+    bool fighting(sim::EntityId id) const;
+
+    // Moves the fights on to `time`: NPCs that hate the player and see them
+    // within 512 units join; each fighting NPC not reacting to something
+    // runs at the player (its weapon's run, ACT_RUN_<weapon>, at that run's
+    // speed, sliding along walls and up steps), stands ready within reach
+    // (ACT_READY_<weapon>) turning to face them, and attacks once it faces
+    // them and has waited after its last attack. Returns the blows landing
+    // on the player this step (each attack lands once).
+    std::vector<NpcBlow> update(sim::World& world, NpcActions& actions, const sim::Player& player, float time,
+                                std::mt19937& rng);
+
+    // The weapon NPC `id` fights with (its dice); null if not armed.
+    const sim::MeleeWeapon* weapon(sim::EntityId id) const;
+    // Its blow was blocked: its attack is cut short for the attack's blocked
+    // reaction (ACT_BLOCKED_REACTION_LEFT_<weapon>).
+    void recoil(sim::World& world, NpcActions& actions, sim::EntityId id, float time);
+    // Struck: its attack under way is cut short (its knockback plays).
+    void interrupt(sim::EntityId id);
+
+    // How close an NPC stands to attack: its centre this far from the
+    // player's.
+    static constexpr float kReach = 36.0f;
+
+private:
+    struct Fighter {
+        bool hostile = false;
+        MeleeMoves moves;
+        MeleeFighter fighter;
+        sim::MeleeWeapon weapon;
+        std::string suffix; // The weapon in activities: TIREIRON.
+        float next_attack = 0;
+        float next_look = 0; // When it looks for the player again.
+        std::uint32_t landed = 0; // The attack that has landed already.
+    };
+    Fighter* fighter(sim::World& world, sim::EntityId id);
+    // Walks `e` by (dx, dy) as a hull: sliding, up steps, down to the floor.
+    void walk(sim::World& world, sim::Entity& e, float dx, float dy) const;
+
+    const vfs::GameFileSystem& files_;
+    std::map<sim::EntityId, Fighter> fighters_;
+    std::map<sim::EntityId, bool> unarmed_; // Looked at, and cannot fight.
+    std::optional<float> last_;
+};
+
+} // namespace openbl::game

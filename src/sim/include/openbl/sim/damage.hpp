@@ -86,6 +86,11 @@ struct MeleeWeapon {
     static MeleeWeapon from_activation(const formats::VdataFields& activation);
 };
 
+// A weapon for hand-to-hand fighting: its first activation's damage goes by
+// a close-combat feat (Close_Combat_Brawl: fists, claws; Close_Combat_Melee:
+// knives, bats, swords), whatever its item_type (the claws' is "hidden").
+bool melee_item(const formats::ItemDef& item);
+
 // The attacker's attack value: the weapon's lethality plus the attacker's
 // value of its feat (Brawl + Strength for the fists) less the skill it asks
 // for, not below 0 (GetRawAttackValue, 0x10258290). No dice are rolled.

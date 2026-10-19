@@ -44,9 +44,19 @@ public:
     // Starts `activities` on NPC `id` at `time`, one after another, each by
     // activity name (or sequence label). An activity its model lacks is
     // skipped; false if it lacks them all. `hold`: the last stops at this
-    // cycle and stays (a death). Replaces what the NPC was playing.
+    // cycle and stays (a death). `moving` false: played where it stands,
+    // its root motion left out (an NPC's attack). Replaces what the NPC was
+    // playing.
     bool play(sim::World& world, sim::EntityId id, const std::vector<std::string>& activities, float time,
-              std::optional<float> hold = std::nullopt);
+              std::optional<float> hold = std::nullopt, bool moving = true);
+    // Keeps NPC `id` looping `activity` (running, a fighting stance) until
+    // something else is played or stop(); moving it is left to the caller.
+    // Unchanged if it loops that already. False if its model has none.
+    bool loop(sim::World& world, sim::EntityId id, std::string_view activity, float time);
+    // Back to its idle.
+    void stop(sim::World& world, sim::EntityId id);
+    // Playing a chain (a reaction or an attack), not a loop.
+    bool reacting(sim::EntityId id) const;
     // To `time`: moves the NPCs playing by their root motion, starts their
     // next sequences, and ends their chains.
     void update(sim::World& world, float time);
@@ -75,6 +85,9 @@ public:
                 float attack_value, float time, std::optional<float> hold = std::nullopt);
     // Where a launch sends an NPC: its speed over the ground and upwards.
     static std::array<float, 2> launch_speed(float attack_value);
+    // How fast `activity`'s sequence moves over the ground (its root
+    // motion); 0 without one.
+    float ground_speed(const sim::World& world, sim::EntityId id, std::string_view activity);
     // Whether the NPC's model has a sequence for `activity`.
     bool has(const sim::World& world, sim::EntityId id, std::string_view activity);
 
@@ -105,6 +118,8 @@ private:
     };
     struct Actor {
         std::optional<Flight> flight;
+        std::string looping; // The activity looped (loop()); empty: a chain.
+        bool moving = true;  // Its root motion moves it.
         std::vector<Sequence> chain;
         std::size_t step = 0;
         float started = 0;     // Of the step.
