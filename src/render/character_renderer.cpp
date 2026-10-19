@@ -609,8 +609,11 @@ void CharacterRenderer::set_player_body(const std::optional<PlayerBody>& body, f
         });
         if (found) {
             const formats::MdlSequence& seq = found->file->sequences[found->sequence];
+            // Locomotion: a loop whose root motion really travels (not the
+            // rounding left in a stationary loop, such as a flying
+            // knockback's, 0.0000009 units/s, which would play at 4x).
             const bool moving = (seq.flags & formats::sequence_flags::Looping) &&
-                                anim::sequence_ground_speed(*found->file, seq) > 0.0f;
+                                anim::sequence_ground_speed(*found->file, seq) > 5.0f;
             // Walking into running (and back) keeps the step it was on.
             const float cycle = moving && state.moving ? inst.player->cycle(time) : 0.0f;
             inst.player->play(found->file, found->sequence, time, cycle);
