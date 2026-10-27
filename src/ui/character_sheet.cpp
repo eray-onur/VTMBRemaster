@@ -44,6 +44,12 @@ constexpr TabPlace kTabs[] = {{CharacterSheet::Tab::Sheet, "Sheet", 65},
 constexpr TabPlace kCreationTabs[] = {{CharacterSheet::Tab::Base, "Base", 71}, {CharacterSheet::Tab::Sheet, "Sheet", 236}};
 constexpr float kTabBaseline = 85;
 const UiColor kNameLabel = UiColor::rgba8(248, 216, 56); // "Name:" in creation.
+// The Base tab's lists: OpenBL's darker take on the original's white
+// Windows-style lists, in the sheet's beige.
+const UiColor kListBack = UiColor::rgba8(16, 12, 10, 235);
+const UiColor kListEdge = UiColor::rgba8(120, 100, 70);
+const UiColor kListText = UiColor::rgba8(232, 218, 186);
+const UiColor kListChosen = UiColor::rgba8(96, 14, 14, 240); // The chosen entry, dark blood red.
 
 // The Base tab (footage): the clan and gender lists and Next.
 constexpr float kListX0 = 71, kListX1 = 618, kListH = 23;
@@ -547,12 +553,22 @@ void CharacterSheet::draw_base(const sim::Character& character) {
     const bool male = character.current("Gender") == 1;
     title(343, 45, 655, 177, "Clan");
     title(343, 45, 655, 271, "Gender");
+    // A box: a thin beige edge round a dark fill.
+    auto box = [&](float y0, float h, UiColor fill) {
+        ui_.fill({X(kListX0) - 1, Y(y0) - 1, X(kListX1) - X(kListX0) + 2, Y(h) + 2}, kListEdge);
+        ui_.fill({X(kListX0), Y(y0), X(kListX1) - X(kListX0), Y(h)}, fill);
+    };
     auto list = [&](float top, std::string_view value) {
-        ui_.fill({X(kListX0), Y(top), X(kListX1) - X(kListX0), Y(kListH)}, UiColor{1, 1, 1, 1});
+        box(top, kListH, kListBack);
         if (item) {
-            ui_.text(*item, X(kListX0 + 6), Y(top + 17), value, UiColor{0, 0, 0, 1});
+            ui_.text(*item, X(kListX0 + 6), Y(top + 17), value, kListText);
         }
-        ui_.image(std::string(kArt) + "cm_dropdownbutton_up", {X(kListX1 - 18), Y(top + 3), X(16), Y(16)});
+        // The arrow: a small beige triangle pointing down.
+        const float cx = kListX1 - 12, cy = top + 9;
+        for (int row = 0; row < 5; ++row) {
+            const float half = 5.0f - static_cast<float>(row);
+            ui_.fill({X(cx - half), Y(cy + static_cast<float>(row)), X(2 * half), Y(1) + 1}, kListText);
+        }
     };
     list(kClanListY, clan);
     list(kGenderListY, male ? "Male" : "Female");
@@ -581,12 +597,14 @@ void CharacterSheet::draw_base(const sim::Character& character) {
         const std::vector<std::string> values =
             *open_list_ == 0 ? std::vector<std::string>(std::begin(kClans), std::end(kClans))
                              : std::vector<std::string>{"Male", "Female"};
+        box(top + kListH, kListH * static_cast<float>(values.size()), kListBack);
         for (std::size_t i = 0; i < values.size(); ++i) {
             const float y0 = top + kListH * static_cast<float>(i + 1);
             const bool chosen = values[i] == (*open_list_ == 0 ? clan : std::string(male ? "Male" : "Female"));
-            ui_.fill({X(kListX0), Y(y0), X(kListX1) - X(kListX0), Y(kListH)},
-                     chosen ? UiColor::rgba8(10, 36, 106) : UiColor{1, 1, 1, 1});
-            ui_.text(*item, X(kListX0 + 6), Y(y0 + 17), values[i], chosen ? UiColor{1, 1, 1, 1} : UiColor{0, 0, 0, 1});
+            if (chosen) {
+                ui_.fill({X(kListX0), Y(y0), X(kListX1) - X(kListX0), Y(kListH)}, kListChosen);
+            }
+            ui_.text(*item, X(kListX0 + 6), Y(y0 + 17), values[i], chosen ? kTitle : kListText);
         }
     }
 }

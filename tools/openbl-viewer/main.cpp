@@ -2967,6 +2967,7 @@ int run(const Options& options) {
         formats::KvDocument wizard_doc; // charcreatewizard.txt.
         std::unique_ptr<game::Wizard> wizard;
         std::unique_ptr<ui::WizardScreen> wizard_screen;
+        std::size_t creation_click = 0, creation_frames = 0; // --menu-clicks on the creation sheet.
         std::unique_ptr<sim::Creation> creation;
         std::unique_ptr<game::Session> creation_session;
         bool creating = false;
@@ -3629,8 +3630,17 @@ int run(const Options& options) {
             // number keys; then the sheet, its name typed in.
             if (creating && sheet) {
                 const auto [ww, wh] = window.size();
-                const float mx = input.mouse_x() * static_cast<float>(device->frame_width()) / static_cast<float>(std::max(ww, 1));
-                const float my = input.mouse_y() * static_cast<float>(device->frame_height()) / static_cast<float>(std::max(wh, 1));
+                float mx = input.mouse_x() * static_cast<float>(device->frame_width()) / static_cast<float>(std::max(ww, 1));
+                float my = input.mouse_y() * static_cast<float>(device->frame_height()) / static_cast<float>(std::max(wh, 1));
+                // --menu-clicks work the sheet too (screenshot runs), one every
+                // few frames once the wizard is done.
+                bool sheet_clicked = input.pressed(platform::MouseButton::Left);
+                if (!wizard && creation && creation_click < options.menu_clicks.size() && ++creation_frames % 4 == 0) {
+                    mx = options.menu_clicks[creation_click].x * static_cast<float>(device->frame_width()) / 1280.0f;
+                    my = options.menu_clicks[creation_click].y * static_cast<float>(device->frame_height()) / 720.0f;
+                    sheet_clicked = true;
+                    ++creation_click;
+                }
                 if (wizard) {
                     std::optional<std::size_t> pick;
                     if (input.pressed(platform::MouseButton::Left)) {
@@ -3650,7 +3660,7 @@ int run(const Options& options) {
                     }
                 } else if (creation) {
                     sheet->point(mx, my);
-                    if (input.pressed(platform::MouseButton::Left)) {
+                    if (sheet_clicked) {
                         switch (sheet->click(mx, my)) {
                         case ui::CharacterSheet::Action::Accept:
                             accept_creation();
