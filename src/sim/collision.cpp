@@ -49,6 +49,7 @@ Collision::Collision(const formats::BspFile& bsp) : bsp_(bsp), brush_stamp_(bsp.
         }
         const auto mesh = formats::build_face_mesh(bsp, f);
         Displacement d;
+        d.texinfo = bsp.faces[f].texinfo;
         d.mins = {std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), std::numeric_limits<float>::max()};
         d.maxs = {-d.mins[0], -d.mins[1], -d.mins[2]};
         for (std::size_t i = 0; i + 2 < mesh.indices.size(); i += 3) {
@@ -172,6 +173,7 @@ void Collision::trace_brush(Sweep& s, std::size_t brush) const {
     float enter = -1.0f, leave = 1.0f;
     bool start_out = false, end_out = false;
     Vec3 hit_normal{};
+    std::int32_t hit_texinfo = -1;
     for (std::int32_t i = 0; i < b.num_sides; ++i) {
         const std::size_t side = static_cast<std::size_t>(b.first_side + i);
         if (side >= bsp_.brush_sides.size()) {
@@ -194,6 +196,7 @@ void Collision::trace_brush(Sweep& s, std::size_t brush) const {
             if (f > enter) {
                 enter = f;
                 hit_normal = p.normal;
+                hit_texinfo = bsp_.brush_sides[side].texinfo;
             }
         } else { // Leaving.
             leave = std::min(leave, (d1 + kClipEpsilon) / (d1 - d2));
@@ -213,6 +216,7 @@ void Collision::trace_brush(Sweep& s, std::size_t brush) const {
         r.fraction = std::max(enter, 0.0f);
         r.normal = hit_normal;
         r.contents = b.contents;
+        r.texinfo = hit_texinfo;
     }
 }
 
@@ -381,6 +385,7 @@ void Collision::trace_hull(Sweep& s, const Hull& hull) const {
         r.fraction = std::max(enter, 0.0f);
         r.normal = hit_normal;
         r.contents = contents::Solid;
+        r.texinfo = -1;
     }
 }
 
@@ -454,6 +459,7 @@ void Collision::trace_displacements(Sweep& s) const {
             s.result.fraction = std::max(enter - back_off, 0.0f);
             s.result.normal = normal;
             s.result.contents = contents::Solid;
+            s.result.texinfo = d.texinfo;
         }
     }
 }

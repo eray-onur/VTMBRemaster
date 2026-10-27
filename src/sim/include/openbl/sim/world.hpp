@@ -11,6 +11,8 @@
 #include "openbl/sim/entity.hpp"
 #include "openbl/sim/script_host.hpp"
 #include "openbl/sim/sound.hpp"
+#include "openbl/formats/surface_properties.hpp"
+#include "openbl/formats/zip.hpp"
 
 #include <array>
 #include <cstdint>
@@ -149,6 +151,14 @@ public:
     // soundscheme_combat_music_time (15 s) after the last time.
     void note_combat() { last_combat_ = time_; }
     std::optional<double> last_combat() const { return last_combat_; }
+    // Surfaces (scripts/surfaceproperties.txt): what a trace's texinfo is
+    // made of, by its material's "$surfaceprop" ("default" if it has none,
+    // or without files).
+    const formats::SurfaceProperty& surface(std::int32_t texinfo) const;
+    const formats::SurfaceProperties& surface_properties() const;
+    // One of a surface's or scheme's sound files, picked at random (empty if
+    // the list is).
+    std::string pick_sound(const std::vector<std::string>& files);
 
     Entity* entity(EntityId id);
     const Entity* entity(EntityId id) const;
@@ -336,6 +346,10 @@ private:
     SoundSchemes sound_schemes_;
     mutable std::map<std::string, std::optional<SoundFile>, std::less<>> sound_files_;
     std::optional<double> last_combat_;
+    mutable std::optional<formats::SurfaceProperties> surface_properties_;
+    mutable std::map<std::int32_t, const formats::SurfaceProperty*> texinfo_surfaces_;
+    mutable std::optional<formats::ZipArchive> pak_; // The map's pakfile, for its own materials.
+    std::mt19937 sound_rng_{20031116}; // Bloodlines' release date.
 };
 
 // Builds the entity for one map entity; the class registry maps classnames

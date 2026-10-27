@@ -41,6 +41,9 @@ struct Trace {
     bool all_solid = false;    // It never left it.
     std::int32_t contents = 0; // Of what it hit.
     std::int32_t entity = -1;  // Map entity index of a brush entity it hit; -1: the world.
+    // The surface it hit: the texinfo of the brush side or displacement
+    // (its material), -1 if none (a prop's hull, an NPC).
+    std::int32_t texinfo = -1;
 };
 
 class Collision {
@@ -92,6 +95,7 @@ private:
     struct Displacement {
         formats::Vec3 mins, maxs;
         std::vector<Triangle> triangles;
+        std::int32_t texinfo = -1; // Its face's.
     };
     struct Hull {
         std::vector<std::pair<formats::Vec3, float>> planes; // Outward normal, distance.

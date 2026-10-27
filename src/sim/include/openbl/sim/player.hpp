@@ -128,6 +128,8 @@ private:
     void land(World& world, float speed); // Fall damage.
     // After damage: healing starts over, the events fire.
     void hurt_events(World& world, int taken);
+    // Footsteps, as vampire.dll's step sound update times and voices them.
+    void step_sounds(World& world, const UserCommand& cmd, float dt);
 
     formats::Vec3 feet_;
     formats::Vec3 velocity_{};
@@ -138,6 +140,9 @@ private:
     bool jump_sustain_ = false; // The button still held since the jump.
     bool jumping_ = false;
     float facing_ = 0;
+    float step_time_ = 0;          // Milliseconds to the next footstep.
+    bool step_left_ = false;       // The foot that steps next.
+    std::int32_t ground_texinfo_ = -1; // What the player stands on.
     std::optional<Character> character_;
     std::mt19937 rng_{20040110}; // The dice; seeded so that runs repeat.
 };

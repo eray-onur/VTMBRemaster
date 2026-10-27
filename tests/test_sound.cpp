@@ -2,7 +2,10 @@
 #include "openbl/formats/bsp.hpp"
 #include "openbl/formats/entity_io.hpp"
 #include "openbl/formats/keyvalues.hpp"
+#include "openbl/formats/path.hpp"
 #include "openbl/formats/sound_scheme.hpp"
+#include "openbl/formats/surface_properties.hpp"
+#include "openbl/sim/player.hpp"
 #include "openbl/formats/vpk.hpp"
 #include "openbl/game/session.hpp"
 #include "openbl/game/sound_player.hpp"
@@ -13,6 +16,7 @@
 
 #include <doctest/doctest.h>
 
+#include <cmath>
 #include <set>
 
 using namespace openbl;
@@ -406,4 +410,80 @@ TEST_CASE("Sound schemes integration: every scheme the maps name, and Santa Moni
         }
     }
     CHECK(randoms <= 2);
+}
+
+TEST_CASE("Surface properties: repeated keys, base and default") {
+    const formats::SurfaceProperties props(formats::parse_keyvalues(R"(
+"default" { "stepleft" "Surfaces/StepLeft1.wav" "stepright" "Surfaces/StepRight1.wav" "bullet_norm_impact" "Surfaces/b.wav" }
+"dirt" { "stepleft" "Surfaces/Dirt/StepLeft1.wav" "stepleft" "Surfaces/Dirt/StepLeft2.wav" "gamematerial" "D" }
+"carpet" { "base" "dirt" "stepleft" "Surfaces/carpet/StepLeft1.wav" }
+"quiet" { "stepleft" "null.wav" }
+)"));
+    CHECK(props.size() == 4);
+    const auto& dirt = props.find("Dirt");
+    CHECK(dirt.all("stepleft").size() == 2);
+    CHECK(dirt.game_material == 'D');
+    CHECK(dirt.all("bullet_norm_impact").front() == "Surfaces/b.wav"); // From default.
+    // Its own steps replace the base's; the rest comes from the base.
+    const auto& carpet = props.find("carpet");
+    CHECK(carpet.all("stepleft") == std::vector<std::string>{"Surfaces/carpet/StepLeft1.wav"});
+    CHECK(carpet.game_material == 'D');
+    CHECK(carpet.all("stepright").front() == "Surfaces/StepRight1.wav");
+    CHECK(props.find("no such surface").all("stepleft").front() == "Surfaces/StepLeft1.wav");
+    CHECK(props.find("quiet").game_material == 'C');
+}
+
+TEST_CASE("Footsteps integration: the player's steps on the street, as the original times them") {
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem gfs(*game);
+    // Every surface the shipped file lists resolves, each with its steps.
+    sim::World* w = nullptr;
+    game::Session session(gfs, {});
+    session.start("sm_hub_1");
+    w = &session.world();
+    CHECK(w->surface_properties().size() > 60);
+    CHECK(w->surface_properties().find("concrete").all("stepleft").size() == 4);
+    sim::Player& player = *w->player();
+    // Walking forward (the provisional run, 190 units/s, under the original's
+    // 220 "running"): a step every 400 ms, feet in turn.
+    sim::UserCommand cmd;
+    cmd.forward = 1;
+    // The way with the most room ahead.
+    float best = -1;
+    for (int k = 0; k < 16; ++k) {
+        const float yaw = k * 22.5f, rad = yaw * 3.14159265f / 180.0f;
+        const auto f = player.feet();
+        const formats::Vec3 up{f[0], f[1], f[2] + 18};
+        const sim::Trace t = w->trace(up, {up[0] + 1000 * std::cos(rad), up[1] + 1000 * std::sin(rad), up[2]},
+                                      player.mins(), player.maxs(), sim::contents::PlayerSolid, player.id());
+        if (t.fraction > best) {
+            best = t.fraction;
+            cmd.yaw = yaw;
+        }
+    }
+    std::vector<std::string> steps;
+    std::set<sim::SoundId> seen;
+    for (int i = 0; i < 80; ++i) {
+        player.move(*w, cmd, 0.05f);
+        w->advance(0.05);
+        for (const auto& [id, s] : w->sounds()) {
+            if (s.source == player.id() && !s.loop && seen.insert(id).second) {
+                steps.push_back(s.path);
+                CHECK(s.volume == doctest::Approx(0.1f));
+            }
+        }
+    }
+    MESSAGE(steps.size() << " steps, first " << (steps.empty() ? "" : steps.front()));
+    REQUIRE_FALSE(steps.empty());
+    CHECK(formats::normalize_game_path(steps.front()).starts_with("surfaces/concrete/")); // The asphalt.
+    CHECK(steps.size() >= 8);
+    CHECK(steps.size() <= 11);
+    for (std::size_t i = 0; i < steps.size(); ++i) {
+        const std::string lower = formats::normalize_game_path(steps[i]);
+        CHECK(lower.find(i % 2 == 0 ? "stepleft" : "stepright") != std::string::npos);
+    }
 }

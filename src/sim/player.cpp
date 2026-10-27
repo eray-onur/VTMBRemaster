@@ -91,6 +91,52 @@ bool Player::teleport(World& world, const Vec3& feet) {
 void Player::categorize(World& world) {
     const Trace t = world.trace(feet_, {feet_[0], feet_[1], feet_[2] - 2.0f}, mins(), maxs(), contents::PlayerSolid, id());
     on_ground_ = velocity_[2] <= 140.0f && t.fraction < 1 && t.normal[2] >= kFloorNormal;
+    ground_texinfo_ = on_ground_ ? t.texinfo : -1;
+}
+
+void Player::step_sounds(World& world, const UserCommand& cmd, float dt) {
+    // vampire.dll's step sound update (0x1011e940): Source's, with
+    // Bloodlines' speeds and volumes. The ladder, water and wading steps
+    // wait for ladders and water.
+    step_time_ = std::max(step_time_ - dt * 1000.0f, 0.0f);
+    const float speed = std::sqrt(dot(velocity_, velocity_));
+    const float ground_speed = std::sqrt(velocity_[0] * velocity_[0] + velocity_[1] * velocity_[1]);
+    if (!on_ground_ || step_time_ > 0 || ground_speed <= 0) {
+        return;
+    }
+    const float walk_speed = crouched_ ? 60.0f : 120.0f;
+    const float run_speed = crouched_ ? 80.0f : 220.0f;
+    const bool walking = speed < run_speed;
+    step_time_ = walking ? 400.0f : 300.0f;
+    if (ground_speed <= 100.0f) {
+        step_time_ = 800.0f;
+    }
+    const formats::SurfaceProperty& surface = world.surface(ground_texinfo_);
+    float volume = walking ? 0.2f : 0.5f;
+    if (surface.game_material == 'D') { // Dirt.
+        volume = walking ? 0.25f : 0.55f;
+    } else if (surface.game_material == 'V') { // Vents.
+        volume = walking ? 0.4f : 0.7f;
+    }
+    if (crouched_) {
+        step_time_ += 100.0f;
+        volume *= 0.35f;
+    }
+    volume = std::min(volume * 0.5f, 1.0f); // footstep_pc_vol.
+    // Only moving under the controls, or faster than a walk (sliding).
+    if (cmd.forward == 0 && cmd.side == 0 && ground_speed <= walk_speed) {
+        return;
+    }
+    step_left_ = !step_left_;
+    Sound s;
+    s.path = world.pick_sound(surface.all(step_left_ ? "stepleft" : "stepright"));
+    if (s.path.empty()) {
+        return;
+    }
+    s.source = id();
+    s.volume = volume;
+    s.soundlevel = 75; // SNDLVL_NORM.
+    world.start_sound(std::move(s));
 }
 
 void Player::move(World& world, const UserCommand& cmd, float dt) {
@@ -191,6 +237,7 @@ void Player::move(World& world, const UserCommand& cmd, float dt) {
             land(world, falling);
         }
     }
+    step_sounds(world, cmd, dt);
     world.update_touches();
 }
 

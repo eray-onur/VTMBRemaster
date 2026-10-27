@@ -9,6 +9,8 @@
 #include "openbl/formats/mp3.hpp"
 #include "openbl/formats/path.hpp"
 #include "openbl/formats/state_tree.hpp"
+#include "openbl/formats/vmt.hpp"
+#include "openbl/formats/zip.hpp"
 #include "openbl/formats/wav.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/world.hpp"
@@ -101,6 +103,81 @@ std::optional<World::SoundFile> World::sound_file(std::string_view path) const {
     }
     sound_files_.emplace(std::string(path), file);
     return file;
+}
+
+const formats::SurfaceProperties& World::surface_properties() const {
+    if (!surface_properties_) {
+        surface_properties_.emplace();
+        if (files_) {
+            if (const auto data = files_->read("scripts/surfaceproperties.txt")) {
+                const std::string text(reinterpret_cast<const char*>(data->data()), data->size());
+                surface_properties_.emplace(formats::parse_keyvalues(text));
+            }
+        }
+    }
+    return *surface_properties_;
+}
+
+const formats::SurfaceProperty& World::surface(std::int32_t texinfo) const {
+    if (const auto it = texinfo_surfaces_.find(texinfo); it != texinfo_surfaces_.end()) {
+        return *it->second;
+    }
+    std::string prop;
+    if (files_ && texinfo >= 0 && static_cast<std::size_t>(texinfo) < bsp_.texinfos.size()) {
+        const std::int32_t data = bsp_.texinfos[static_cast<std::size_t>(texinfo)].texdata;
+        if (data >= 0 && static_cast<std::size_t>(data) < bsp_.texdatas.size()) {
+            // The material's "$surfaceprop" (a map's patch material: its
+            // base's), the map's own pakfile first.
+            if (!pak_ && !bsp_.pakfile.empty()) {
+                try {
+                    pak_.emplace(bsp_.pakfile);
+                } catch (const formats::FormatError&) {
+                }
+            }
+            auto read = [&](const std::string& p) -> std::optional<std::vector<std::byte>> {
+                if (pak_) {
+                    if (const formats::ZipArchive::Entry* e = pak_->find(p)) {
+                        try {
+                            return pak_->read(*e);
+                        } catch (const formats::FormatError&) {
+                        }
+                    }
+                }
+                return files_->read(p);
+            };
+            std::string path = "materials/" + bsp_.texdatas[static_cast<std::size_t>(data)].material + ".vmt";
+            for (int depth = 0; depth < 4 && prop.empty(); ++depth) {
+                const auto bytes = read(path);
+                if (!bytes) {
+                    break;
+                }
+                try {
+                    const formats::Material m = formats::parse_vmt(
+                        std::string_view(reinterpret_cast<const char*>(bytes->data()), bytes->size()));
+                    if (formats::is_vmt_patch(m)) {
+                        path = formats::vmt_patch_include(m);
+                    } else if (const auto p = m.param("$surfaceprop")) {
+                        prop = std::string(*p);
+                        break;
+                    } else {
+                        break;
+                    }
+                } catch (const formats::FormatError&) {
+                    break;
+                }
+            }
+        }
+    }
+    const formats::SurfaceProperty* s = &surface_properties().find(prop.empty() ? "default" : prop);
+    texinfo_surfaces_.emplace(texinfo, s);
+    return *s;
+}
+
+std::string World::pick_sound(const std::vector<std::string>& files) {
+    if (files.empty()) {
+        return {};
+    }
+    return files[std::uniform_int_distribution<std::size_t>(0, files.size() - 1)(sound_rng_)];
 }
 
 void World::update_sounds(double dt) {
