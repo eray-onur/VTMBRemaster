@@ -950,6 +950,29 @@ public:
         if (gun_ready_ && input.pressed(Key::R)) {
             reload(player);
         }
+        // The gun in first person: at the eyes, facing the view.
+        if (gun_ready_ && !gun_view_model_.empty() && !camera_mode_.third_person()) {
+            render::ViewModel vm;
+            vm.model = gun_view_model_;
+            vm.eye = player.eye();
+            vm.yaw = camera.yaw;
+            vm.pitch = -camera.pitch;
+            vm.activity = vm_activity_;
+            vm.restart = vm_restart_;
+            vm.idle = magazines_[readied_gun_] > 0 ? "ACT_VM_IDLE" : "ACT_VM_IDLE_EMPTY";
+            // Nosferatu hands for the Nosferatu, else the shared ones.
+            const sim::Character* c = player.character();
+            const bool nosferatu = c && sim::clan_name(c->current("Clan")) == "Nosferatu";
+            vm.hands = std::string("models/hands/") + (player_female_ ? "female/" : "male/") +
+                       (nosferatu ? std::string("nosferatu/v_nosferatu_") : std::string("shared/v_shared_")) +
+                       (player_female_ ? "fem_hands.mdl" : "male_hands.mdl");
+            // The game's fovs are horizontal at 4:3: default_fov 75, viewmodel_fov 54.
+            // (The camera's fov is vertical: tan(h / 2) = tan(v / 2) * 4 / 3.)
+            vm.lateral_scale = std::tan(glm::radians(camera.fov) * 0.5f) * (4.0f / 3.0f) / std::tan(glm::radians(27.0f));
+            view_model_ = vm;
+        } else {
+            view_model_.reset();
+        }
         if (gun_ready_ && input.pressed(platform::MouseButton::Left) && !knockdown_ && !menu_click) {
             const glm::vec3 f = camera.forward();
             fire(player, {f.x, f.y, f.z});
@@ -1239,6 +1262,7 @@ public:
         }
         if (characters_) {
             characters_->set_player_body(walking_ ? body_ : std::nullopt, time);
+            characters_->set_view_model(walking_ ? view_model_ : std::nullopt, time);
             characters_->update(time, main_visibility_.get());
             update_ragdolls(time);
         }
@@ -1818,8 +1842,17 @@ private:
         if (formats::normalize_game_path(gun_model_).ends_with("w_null.mdl")) {
             gun_model_.clear();
         }
+        gun_view_model_ = item->second.view_model;
+        if (formats::normalize_game_path(gun_view_model_).ends_with("w_null.mdl")) {
+            gun_view_model_.clear();
+        }
         gun_ready_ = true;
+        view_activity("ACT_VM_DRAW");
         return true;
+    }
+    void view_activity(const char* activity) {
+        vm_activity_ = activity;
+        ++vm_restart_;
     }
     void reload(sim::Player& player) {
         sim::Character* c = player.character();
@@ -1831,6 +1864,9 @@ private:
         const int taken = std::min(gun_size_ - rounds, carried);
         rounds += std::max(taken, 0);
         carried -= std::max(taken, 0);
+        if (taken > 0) {
+            view_activity("ACT_VM_RELOAD");
+        }
         std::cout << "reloaded: " << rounds << "/" << carried << "\n";
     }
     // A shot along `aim` from the eyes, off by up to half the gun's
@@ -1844,9 +1880,11 @@ private:
         int& rounds = magazines_[readied_gun_];
         if (rounds <= 0) {
             std::cout << "click: empty (R reloads)\n";
+            view_activity("ACT_VM_DRYFIRE");
             return;
         }
         --rounds;
+        view_activity(rounds > 0 ? "ACT_VM_PRIMARYATTACK" : "ACT_VM_EMPTIED");
         const float cone = gun_spread_ * 0.5f / 57.29578f * std::sqrt(std::uniform_real_distribution<float>(0, 1)(melee_rng_));
         const float around = std::uniform_real_distribution<float>(0, 6.2831853f)(melee_rng_);
         formats::Vec3 side{-aim[1], aim[0], 0};
@@ -1892,6 +1930,9 @@ private:
                   << victim->current("Max_Health") << " left" << (killed ? ": dead" : "") << "\n";
     }
     bool gun_ready_ = false;
+    std::string gun_view_model_, vm_activity_;
+    std::uint32_t vm_restart_ = 0;
+    std::optional<render::ViewModel> view_model_;
     sim::MeleeWeapon gun_weapon_;
     float gun_spread_ = 0, gun_rate_ = 0.5f, next_shot_ = 0;
     int gun_size_ = 1;

@@ -105,6 +105,23 @@ struct PlayerBody {
     std::uint32_t restart = 0;
 };
 
+// The weapon in first person (its item's viewmodel), drawn at the eyes
+// facing the view, playing its ACT_VM_ activities.
+struct ViewModel {
+    std::string model;   // Game path of the .mdl.
+    formats::Vec3 eye{};
+    float yaw = 0, pitch = 0; // Degrees; pitch down positive (Source's).
+    // The activity it plays (ACT_VM_PRIMARYATTACK); a new `restart` number
+    // starts it over. A sequence that does not loop goes on to `idle` when done.
+    std::string activity, idle = "ACT_VM_IDLE";
+    std::uint32_t restart = 0;
+    // The hands holding it (models/hands/...), bone-merged onto it.
+    std::string hands;
+    // Drawn as with its own field of view (viewmodel_fov, 54) in the main
+    // view's: across the view, scaled by tan(main / 2) / tan(54 / 2).
+    float lateral_scale = 1.0f;
+};
+
 class CharacterRenderer {
 public:
     CharacterRenderer(rhi::Device& device, MaterialSystem& materials, const AssetSource& assets,
@@ -114,6 +131,8 @@ public:
     // The player's body as it is at `time` (call before update()); empty
     // hides it. It casts no shadow yet.
     void set_player_body(const std::optional<PlayerBody>& body, float time);
+    // The first-person weapon (call before update()); empty hides it.
+    void set_view_model(const std::optional<ViewModel>& view, float time);
 
     // Advances every character's animation to `time` (seconds) and computes its skinning matrices.
     // `visible`: the main view's visibility; characters outside its PVS are
@@ -329,6 +348,14 @@ private:
         float lit_yaw = 0.0f;
     };
     std::optional<PlayerState> player_;
+    struct ViewState {
+        std::size_t instance = 0;
+        std::string model, activity, hands;
+        std::uint32_t restart = 0;
+        bool idling = false;
+        formats::Vec3 lit_at{0, 0, -1e9f};
+    };
+    std::optional<ViewState> view_;
     // The translucent pass under way (begin_translucent).
     std::array<float, 16> pass_view_projection_{};
     CharacterDrawSettings pass_settings_;

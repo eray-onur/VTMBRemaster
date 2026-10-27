@@ -192,6 +192,7 @@ ItemDef parse_item_def(const KvDocument& doc) {
         d.bucket = static_cast<int>(number(root, "bucket"));
         d.bucket_position = static_cast<int>(number(root, "bucket_position"));
         d.world_model = text(root, "playermodel");
+        d.view_model = text(root, "viewmodel");
         d.wield_model_m = text(root, "wieldmodel_m");
         d.wield_model_f = text(root, "wieldmodel_f");
         d.worth = number(root, "item_worth");

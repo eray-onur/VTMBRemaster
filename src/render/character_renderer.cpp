@@ -664,6 +664,85 @@ void CharacterRenderer::start_cloth(Instance& inst) const {
     }
 }
 
+void CharacterRenderer::set_view_model(const std::optional<ViewModel>& view, float time) {
+    if (!view || view->model.empty()) {
+        if (view_) {
+            instances_[view_->instance].hidden = true;
+        }
+        return;
+    }
+    if (!view_ || view_->model != view->model) {
+        const Model* model = load_model(formats::normalize_game_path(view->model));
+        if (!model) {
+            if (view_) {
+                instances_[view_->instance].hidden = true;
+            }
+            return;
+        }
+        Instance inst;
+        inst.model = model;
+        inst.player.emplace(model->mdl->bones);
+        inst.skinning = formats::mdl_skinning_matrices(
+            model->mdl->bones, formats::mdl_world_transforms(model->mdl->bones, formats::mdl_bind_pose(model->mdl->bones)));
+        for (const Mesh& mesh : model->skins[inst.skin]) {
+            inst.envmapped = inst.envmapped || mesh.material->envmap;
+            inst.has_translucent = inst.has_translucent || mesh.material->translucent;
+        }
+        ViewState state;
+        state.model = view->model;
+        if (view_) {
+            state.instance = view_->instance;
+            instances_[state.instance] = std::move(inst);
+        } else {
+            state.instance = instances_.size();
+            instances_.push_back(std::move(inst));
+        }
+        view_ = std::move(state);
+    }
+    if (view_->hands != view->hands) {
+        view_->hands = view->hands;
+        attach_weapon(view_->instance, view->hands);
+    }
+    ViewState& state = *view_;
+    Instance& inst = instances_[state.instance];
+    inst.hidden = false;
+    const formats::Vec3& eye = view->eye;
+    glm::mat4 m = glm::translate(glm::mat4(1.0f), glm::vec3(eye[0], eye[1], eye[2]));
+    m = glm::rotate(m, glm::radians(view->yaw), glm::vec3(0, 0, 1));
+    m = glm::rotate(m, glm::radians(view->pitch), glm::vec3(0, 1, 0));
+    m = glm::scale(m, glm::vec3(1.0f, view->lateral_scale, view->lateral_scale));
+    std::memcpy(inst.transform.data(), glm::value_ptr(m), sizeof(inst.transform));
+    inst.map_transform = inst.transform;
+    inst.leaves = formats::leaves_in_box(bsp_, {eye[0] - 16, eye[1] - 16, eye[2] - 16}, {eye[0] + 16, eye[1] + 16, eye[2] + 16});
+    inst.mins = {eye[0] - 48, eye[1] - 48, eye[2] - 48};
+    inst.maxs = {eye[0] + 48, eye[1] + 48, eye[2] + 48};
+    const float dx = eye[0] - state.lit_at[0], dy = eye[1] - state.lit_at[1], dz = eye[2] - state.lit_at[2];
+    if (dx * dx + dy * dy + dz * dz > 16.0f) {
+        light_instance(inst, {eye[0], eye[1], eye[2] - kLightingHeight}, view->yaw);
+        state.lit_at = eye;
+        if (inst.envmapped) {
+            inst.cubemap = materials_.nearest_cubemap(eye);
+        }
+    }
+    const auto play = [&](const std::string& activity) {
+        const auto found = library_.find_sequence(state.model, [&](const formats::MdlSequence& s) {
+            return formats::iequals(s.activity_name, activity);
+        });
+        if (found) {
+            inst.player->play(found->file, found->sequence, time);
+        }
+        return found.has_value();
+    };
+    if (view->activity != state.activity || view->restart != state.restart) {
+        state.activity = view->activity;
+        state.restart = view->restart;
+        state.idling = !play(view->activity) && play(view->idle);
+    } else if (!state.idling && inst.player->cycle(time) >= 1.0f) {
+        state.idling = true; // Done: its idle.
+        play(view->idle);
+    }
+}
+
 void CharacterRenderer::set_player_body(const std::optional<PlayerBody>& body, float time) {
     if (!body || body->model.empty()) {
         if (player_) {
