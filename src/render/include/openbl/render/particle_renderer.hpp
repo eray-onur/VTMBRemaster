@@ -46,6 +46,16 @@ public:
     // Ends an effect added with add() at once (its particles gone); its index
     // may be given to a later add().
     void remove(std::size_t index);
+    // An effect drawn in the view (attach types ScreenCenter and
+    // ScreenBorder): it runs in view space (x ahead, y left, z up, units as
+    // the original's view model's), and is drawn at `origin` + x `ahead` +
+    // y `left` + z `up`, its sprites scaled by `scale`. Set each frame;
+    // empty: the world's.
+    struct ViewFrame {
+        particles::Vec3 origin{}, ahead{}, left{}, up{};
+        float scale = 1.0f;
+    };
+    void set_view_frame(std::size_t index, const std::optional<ViewFrame>& frame);
 
     // Advances every effect to `time` (seconds); going back in time restarts
     // them. `eye`: the viewer, whom rain and other attached effects follow.
@@ -78,9 +88,12 @@ private:
         particles::SystemPlacement placement;
         bool skybox = false; // In the 3D skybox's area.
         bool removed = false; // Ended (remove()); its slot free.
+        std::optional<ViewFrame> frame; // Drawn in the view (set_view_frame).
         std::unique_ptr<particles::ParticleSystem> system;
         std::vector<particles::ParticleQuad> quads; // This view's particles (collect_translucent).
     };
+    // This view's particles of `em`, carried out of its view frame if it has one.
+    static void collect_quads(Emitter& em);
 
     rhi::Device& device_;
     const AssetSource& assets_;

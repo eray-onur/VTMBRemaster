@@ -1360,6 +1360,7 @@ public:
             characters_->set_view_model(walking_ ? view_model_ : std::nullopt, time);
             characters_->update(time, main_visibility_.get());
             update_ragdolls(time);
+            set_view_frame(camera, projection);
             update_character_effects(time);
         }
         // Models lit by styled lights follow them (as the world's lightmaps do).
@@ -1903,14 +1904,21 @@ private:
         std::int32_t entity = 0; // The character renderer's: an NPC's entity, or kPlayerBody.
         std::string bone;        // Empty: `offset` from the entity's place.
         bool tree = false;       // Its particles start along the bone and every bone under it.
+        // Drawn in the view: its children start at the middle of the screen
+        // (ScreenCenter) or along its edges (ScreenBorder).
+        enum class Screen { No, Center, Border } screen = Screen::No;
         formats::Vec3 offset{};
         float until = -1;        // Scene time it ends; negative: while its discipline holds.
     };
     std::map<std::string, CharacterEffect> discipline_effects_; // By discipline, definition and bone.
     std::vector<CharacterEffect> timed_effects_;
+    // The view as this frame draws it, for effects drawn in the view.
+    std::optional<render::ParticleRenderer::ViewFrame> view_frame_;
+    float view_aspect_ = 4.0f / 3.0f;
     game::ScreenShake shake_;
     std::optional<CharacterEffect> start_effect(const std::string& definition, std::int32_t entity, std::string bone,
-                                                bool tree, const formats::Vec3& offset, float until) {
+                                                bool tree, const formats::Vec3& offset, float until,
+                                                CharacterEffect::Screen screen = CharacterEffect::Screen::No) {
         if (!particles_) {
             return std::nullopt;
         }
@@ -1918,12 +1926,30 @@ private:
         if (!index) {
             return std::nullopt;
         }
-        CharacterEffect fx{*index, entity, std::move(bone), tree, offset, until};
+        CharacterEffect fx{*index, entity, std::move(bone), tree, screen, offset, until};
         place_effect(fx);
         return fx;
     }
     void place_effect(const CharacterEffect& fx) {
         particles::SystemPlacement placement;
+        if (fx.screen != CharacterEffect::Screen::No) {
+            // client.dll (0x100af150, by attach type): in the view model's
+            // space, its children starting two of its near distances (1)
+            // ahead (ScreenCenter, 0x100b28d0), or 1.5 ahead along the
+            // screen's edges (ScreenBorder, 0x100b25e0; OpenBL spreads them
+            // evenly round the view model's frame).
+            if (fx.screen == CharacterEffect::Screen::Center) {
+                placement.segments = {{{{2, 0, 0}, {2, 0, 0}}}};
+            } else {
+                const float d = 1.5f, t = std::tan(glm::radians(27.0f));
+                const float w = d * t * view_aspect_ * 0.75f, h = d * t * 0.75f;
+                const particles::Vec3 a{d, w, h}, b{d, -w, h}, c{d, -w, -h}, e{d, w, -h};
+                placement.segments = {{{a, b}}, {{b, c}}, {{c, e}}, {{e, a}}};
+            }
+            particles_->place(fx.index, {0, 0, 0}, placement);
+            particles_->set_view_frame(fx.index, view_frame_);
+            return;
+        }
         std::optional<std::array<float, 3>> at;
         if (!fx.bone.empty() && characters_) {
             if (fx.tree) {
@@ -1953,12 +1979,26 @@ private:
         }
         particles_->place(fx.index, *at, placement);
     }
+    // The frame effects drawn in the view are carried by: the view model's
+    // space (its fov 54 across at 4:3) drawn in this view, as the view
+    // model is, and moved 4 times as far out (past the near plane, 2) at
+    // the same size on screen.
+    void set_view_frame(const viewer::Camera& camera, const glm::mat4& projection) {
+        const glm::mat4 v = camera.view();
+        const glm::vec3 right(v[0][0], v[1][0], v[2][0]), up(v[0][1], v[1][1], v[2][1]), back(v[0][2], v[1][2], v[2][2]);
+        const glm::vec3 eye = camera.view_position();
+        view_aspect_ = std::abs(projection[1][1] / projection[0][0]);
+        constexpr float kOut = 4.0f;
+        const float lateral = std::tan(glm::radians(camera.fov) * 0.5f) * (4.0f / 3.0f) / std::tan(glm::radians(27.0f));
+        const auto vec = [](const glm::vec3& x) { return particles::Vec3{x.x, x.y, x.z}; };
+        view_frame_ = render::ParticleRenderer::ViewFrame{vec(eye), vec(-back * kOut), vec(-right * kOut * lateral),
+                                                          vec(up * kOut * lateral), kOut * lateral};
+    }
     void update_character_effects(float time) {
         if (!particles_) {
             return;
         }
-        // The player's disciplines. Screen effects (Fortitude's and
-        // Protean's views, "ScreenCenter" and "ScreenBorder") are not shown yet.
+        // The player's disciplines.
         std::set<std::string> wanted;
         const sim::Player* player = simulation_->player();
         if (walking_ && player && player->character()) {
@@ -1967,14 +2007,18 @@ private:
                 std::transform(type.begin(), type.end(), type.begin(),
                                [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
                 const bool tree = type == "tree" || type == "bonetree";
-                if (!tree && type != "bone" && type != "bonesinglepoint" && type != "hitbox") {
+                const auto screen = type == "screencenter"   ? CharacterEffect::Screen::Center
+                                    : type == "screenborder" ? CharacterEffect::Screen::Border
+                                                             : CharacterEffect::Screen::No;
+                if (!tree && screen == CharacterEffect::Screen::No && type != "bone" && type != "bonesinglepoint" &&
+                    type != "hitbox") {
                     continue;
                 }
                 const std::string key = d.discipline + "|" + d.particle.definition + "|" + d.particle.bone;
                 wanted.insert(key);
                 if (!discipline_effects_.contains(key)) {
                     if (auto fx = start_effect(d.particle.definition, render::CharacterRenderer::kPlayerBody,
-                                               d.particle.bone, tree, {}, -1.0f)) {
+                                               d.particle.bone, tree, {}, -1.0f, screen)) {
                         discipline_effects_.emplace(key, std::move(*fx));
                     }
                 }

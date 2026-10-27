@@ -164,11 +164,40 @@ std::optional<std::size_t> ParticleRenderer::add(const std::string& definition, 
     return emitters_.size() - 1;
 }
 
+void ParticleRenderer::set_view_frame(std::size_t index, const std::optional<ViewFrame>& frame) {
+    emitters_.at(index).frame = frame;
+}
+
+void ParticleRenderer::collect_quads(Emitter& em) {
+    em.system->collect(em.quads);
+    if (!em.frame) {
+        return;
+    }
+    const ViewFrame& f = *em.frame;
+    const auto carry = [&](const particles::Vec3& v, bool point) {
+        particles::Vec3 out{};
+        for (int k = 0; k < 3; ++k) {
+            out[k] = (point ? f.origin[k] : 0.0f) + f.ahead[k] * v[0] + f.left[k] * v[1] + f.up[k] * v[2];
+        }
+        return out;
+    };
+    for (particles::ParticleQuad& q : em.quads) {
+        q.position = carry(q.position, true);
+        q.velocity = carry(q.velocity, false);
+        if (q.normal != particles::Vec3{}) {
+            q.normal = carry(q.normal, false);
+        }
+        q.width *= f.scale;
+        q.height *= f.scale;
+    }
+}
+
 void ParticleRenderer::remove(std::size_t index) {
     Emitter& em = emitters_.at(index);
     em.definition.clear();
     em.placement = {};
     em.removed = true;
+    em.frame.reset();
     em.quads.clear();
     // No definition: an effect with nothing in it, should time restart it.
     em.system = std::make_unique<particles::ParticleSystem>(library_, em.definition, em.origin, em.seed, em.angles);
@@ -302,7 +331,7 @@ void ParticleRenderer::collect_translucent(const formats::BspDrawOrder& order, c
         if (em.skybox != skybox) {
             continue;
         }
-        em.system->collect(em.quads);
+        collect_quads(em);
         if (em.quads.empty()) {
             continue;
         }
@@ -335,7 +364,7 @@ void ParticleRenderer::collect_translucent(const std::array<float, 3>& eye, std:
     for (std::size_t i = 0; i < emitters_.size(); ++i) {
         Emitter& em = emitters_[i];
         em.quads.clear();
-        em.system->collect(em.quads);
+        collect_quads(em);
         if (em.quads.empty()) {
             continue;
         }
