@@ -1206,11 +1206,15 @@ public:
         // Unseen in first person, the body still moves while disciplines
         // show particles on it (their glow at its bones).
         const bool glowing = player.character() && !sim::discipline_particles(*player.character()).empty();
+        // Obfuscate: the body seen through, by its Fx_Translucency (10 to 90
+        // per cent; docs/scripting/disciplines.md#obfuscate).
+        const float seen =
+            player.character() ? 1.0f - std::clamp(player.character()->fx("Fx_Translucency"), 0, 100) / 100.0f : 1.0f;
         if ((third_person_.body_visible() || glowing) && !body_model_.empty()) {
             body_ = render::PlayerBody{body_model_,
                                        player.feet(),
                                        player.facing(),
-                                       third_person_.body_visible() ? third_person_.body_alpha() : 0.0f,
+                                       third_person_.body_visible() ? third_person_.body_alpha() * seen : 0.0f,
                                        animation.sequence,
                                        animation.move_yaw,
                                        animation.speed * celerity, // Per second of the world's, which it is drawn on.
@@ -1436,11 +1440,17 @@ public:
         // zoomed in by (0.005 + 0.025 x) x cl_overlay_celerity_expand_scale
         // (0.5) and at (0.5 + 0.2 x) x cl_overlay_celerity_intensity_scale
         // (0.3), x being (the level - 1) / 8.
+        // Obfuscate's (CViewRender::DrawObfuscateOverlay): its
+        // effects/Obfuscate_overlay, blurred by cl_overlay_obfuscate_blur
+        // (0.002), at cl_overlay_obfuscate_scale (0.6) times how hidden the
+        // player is: 1 - clamp((light - low) / (255 - low)), the light where
+        // they stand (0 to 255) and low 16 x (12 - the level). One overlay a
+        // frame: Obfuscate's over Celerity's.
         const sim::Player* player = simulation_->player();
-        const int trail = walking_ && player && player->character()
-                              ? static_cast<int>(player->character()->fx("Fx_Motion_Trail"))
-                              : 0;
-        if (trail > 0) {
+        const sim::Character* sheet = walking_ && player ? player->character() : nullptr;
+        const int trail = sheet ? sheet->fx("Fx_Motion_Trail") : 0;
+        const int obfuscate = sheet ? std::clamp(sheet->current("Active_Obfuscate"), 0, 5) : 0;
+        if (trail > 0 || obfuscate > 0) {
             if (!feedback_) {
                 feedback_ = std::make_unique<render::ScreenFeedback>(device_);
             }
@@ -1448,8 +1458,15 @@ public:
             cmd.begin_render_target(feedback_->scene(), black);
             draw_view(cmd, main);
             cmd.end_render_target();
-            const float x = static_cast<float>(std::clamp(trail - 1, 0, 4)) * 0.125f;
-            feedback_->combine(cmd, (0.005f + 0.025f * x) * 0.5f, (0.5f + 0.2f * x) * 0.3f);
+            if (obfuscate > 0) {
+                const float low = 16.0f * static_cast<float>(12 - obfuscate);
+                const float light = characters_ ? characters_->player_light_level().value_or(0.0f) : 0.0f;
+                const float hidden = 1.0f - std::clamp((light - low) / (255.0f - low), 0.0f, 1.0f);
+                feedback_->combine(cmd, 0.0f, 0.6f * hidden, 0.002f, obfuscate_mask());
+            } else {
+                const float x = static_cast<float>(std::clamp(trail - 1, 0, 4)) * 0.125f;
+                feedback_->combine(cmd, (0.005f + 0.025f * x) * 0.5f, (0.5f + 0.2f * x) * 0.3f);
+            }
             feedback_->present(cmd);
             return;
         }
@@ -1735,7 +1752,23 @@ private:
         return visibility_.get();
     }
     rhi::Device& device_;
-    std::unique_ptr<render::ScreenFeedback> feedback_; // Celerity's motion blur.
+    std::unique_ptr<render::ScreenFeedback> feedback_; // Celerity's motion blur, Obfuscate's overlay.
+    std::unique_ptr<rhi::Texture> obfuscate_mask_;
+    bool obfuscate_mask_read_ = false;
+    // effects/Obfuscate_overlay's $masktexture; null if it cannot be read.
+    const rhi::Texture* obfuscate_mask() {
+        if (!obfuscate_mask_read_) {
+            obfuscate_mask_read_ = true;
+            if (const auto data = gfs_.read("materials/effects/obfuscate_overlay.vtf")) {
+                try {
+                    obfuscate_mask_ = render::upload_vtf(device_, formats::VtfTexture::parse(*data));
+                } catch (const std::exception& e) {
+                    std::cout << "effects/obfuscate_overlay: " << e.what() << "\n";
+                }
+            }
+        }
+        return obfuscate_mask_.get();
+    }
     const vfs::GameFileSystem& gfs_;
     bool water_targets_ = true; // false: water without reflection and refraction (--no-water).
     render::Fog world_fog_; // From worldspawn.

@@ -49,6 +49,13 @@ An active stat's actions can carry `Particle` blocks, each a `Definition` (a `pa
 
 Not yet: the player's motion trail (`m_nMotionTrail`); a moving player at level 2 or more raises "Celerity N" for those who see it (`0x1017e760`, a Masquerade violation; NPCs do not see yet).
 
+## Obfuscate
+
+What it looks like (what it does to others needs NPCs that see: not yet, nor the `ObfuscateCanInc` check that no one is watching):
+
+- **The body seen through:** `Discipline (ObfuscateN)` sets `Fx_Translucency` 10 to 90; OpenBL draws the player's body that much see-through in third person (its alpha times 1 − Fx_Translucency / 100). How the original's renderer reads it is not looked at.
+- **The overlay** (`client.dll`'s `CViewRender::DrawObfuscateOverlay`, `0x1019fea0`): `effects/Obfuscate_overlay`, a `ScreenFeedback` overlay with `$blur`, `$contrast` .9 and a `$masktexture` (a cloudy green, darker and more opaque at the edges; [RENDERING.md](../RENDERING.md#screen-feedback)), blurred by `cl_overlay_obfuscate_blur` (0.002) and drawn at `cl_overlay_obfuscate_scale` (0.6) × how hidden the player is (`0x10099ac0`): 1 − clamp((L − low) / (255 − low)), L the light where the player stands (0–255) and low 16 × (12 − the level of `Active_Obfuscate`), 176 at level 1 to 112 at level 5. So it is strongest in the dark, and higher levels hide in more light. OpenBL takes L from the light on the player's body (its lighting over every side, gamma-encoded); how the original measures it (`0x10099880`) is not read. With Celerity's motion blur at once, OpenBL draws Obfuscate's alone.
+
 ## Potence
 
 `Discipline (Potence)` is Strength +1, in force once for each level's `Action` (levels 1 to 5: `">0"` to `">4"`), so Potence N is Strength +N while it lasts (25 seconds, a blood point). Strength is part of `Close_Combat_Brawl` and `Close_Combat_Melee`, so it raises the attack value of every blow, and with it the margin that is the blow's hits ([melee.md](melee.md#resolution)). (The file's comment says it was `Automatic_Str_Successes` before 2004; that adds only to damage whose source is Strength itself.) The original's melee hit (`0x102579f0`) also raises the multi-damage's lethality to at least the Potence level ("Potence level %d active! Remaining Lethality is auto-bumped to %f!"), but that is Source's float damage, which a blow's `CVDmg_t` takes the place of (its hits are its own margin, flag 8); OpenBL leaves it out.
@@ -60,4 +67,4 @@ What it shows:
 - **A killing blow** (`Event_TookLife` on the killer, `0x1017fb30`): `D_Potence_DeathBlow_Emitter` at the victim's `Bip01 Spine2` and `D_Potence_DeathBlow2_Emitter` at its feet, and a screen shake from `rules.txt`'s `Discipline_Info/Potence_ScreenShake` (amplitude 10, frequency 200, 0.5 s, radius 750; `vampire.dll`'s defaults 25, 150, 1, 750), started at the player (`game::ScreenShake`, Source's client shake: a new random offset up to the amplitude and roll up to a quarter of it every 1 / frequency seconds, scaled by the time left squared and a sine quickening as it ends).
 
 
-Not yet: what the effects do beyond the numbers (Obfuscate's invisibility, Auspex's vision, Presence's awe: they need movement, combat, NPCs and their rendering), the powers aimed at others (`disciplinetgt_*.txt`), the sounds, how the original shows the choice while the wheel turns, hotkeys (`vhotkey`, `showhotkeys`), `vdiscipline_allow_renewables` and the options' Auto Renew Disciplines, Numina.
+Not yet: what the effects do beyond the numbers (others not seeing the Obfuscated, Auspex's vision, Presence's awe: they need movement, combat, NPCs and their rendering), the powers aimed at others (`disciplinetgt_*.txt`), the sounds, how the original shows the choice while the wheel turns, hotkeys (`vhotkey`, `showhotkeys`), `vdiscipline_allow_renewables` and the options' Auto Renew Disciplines, Numina.

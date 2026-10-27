@@ -175,6 +175,18 @@ void CharacterRenderer::set_ragdoll(std::int32_t entity, std::vector<formats::Md
     }
 }
 
+std::optional<float> CharacterRenderer::player_light_level() const {
+    if (!player_) {
+        return std::nullopt;
+    }
+    const AmbientCube& cube = instances_[player_->instance].lighting.folded;
+    float sum = 0;
+    for (const auto& face : cube.color) {
+        sum += 0.299f * face[0] + 0.587f * face[1] + 0.114f * face[2];
+    }
+    return 255.0f * std::pow(std::clamp(sum / 6.0f, 0.0f, 1.0f), 1.0f / 2.2f);
+}
+
 const CharacterRenderer::Instance* CharacterRenderer::instance_of(std::int32_t entity) const {
     if (entity == kPlayerBody) {
         return player_ ? &instances_[player_->instance] : nullptr;

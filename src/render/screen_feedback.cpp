@@ -11,7 +11,8 @@ namespace {
 struct PushConstants {
     float inset = 0;
     float alpha = 0;
-    float pad[2]{};
+    float blur = 0;
+    float pad = 0;
 };
 
 } // namespace
@@ -22,7 +23,7 @@ ScreenFeedback::ScreenFeedback(rhi::Device& device) : device_(device) {
     pd.pixel.spirv = openbl_feedback_ps;
     pd.vertex_stride = 2 * sizeof(float);
     pd.attributes = {{0, rhi::Format::RG32_Float, 0}};
-    pd.texture_count = 2;
+    pd.texture_count = 3;
     pd.push_constant_size = sizeof(PushConstants);
     pd.cull = rhi::CullMode::None;
     pd.depth_test = false;
@@ -35,6 +36,9 @@ ScreenFeedback::ScreenFeedback(rhi::Device& device) : device_(device) {
     const std::uint32_t indices[] = {0, 1, 2, 0, 2, 3};
     corners_ = device_.create_buffer({sizeof(corners), rhi::BufferUsage::Vertex}, std::as_bytes(std::span(corners)));
     indices_ = device_.create_buffer({sizeof(indices), rhi::BufferUsage::Index}, std::as_bytes(std::span(indices)));
+    const std::uint8_t white[4] = {255, 255, 255, 255};
+    const std::span<const std::byte> mip = std::as_bytes(std::span(white));
+    white_ = device_.create_texture({1, 1, 1, rhi::Format::RGBA8_UNorm}, std::span(&mip, 1));
 }
 
 ScreenFeedback::~ScreenFeedback() = default;
@@ -52,28 +56,29 @@ const rhi::RenderTarget& ScreenFeedback::scene() {
     return *scene_;
 }
 
-void ScreenFeedback::draw(rhi::CommandList& cmd, const rhi::Texture& frame, const rhi::Texture& previous, float inset,
-                          float alpha) {
-    auto& group = groups_[{&frame, &previous}];
+void ScreenFeedback::draw(rhi::CommandList& cmd, const rhi::Texture& frame, const rhi::Texture& previous,
+                          const rhi::Texture& mask, float inset, float alpha, float blur) {
+    auto& group = groups_[{&frame, &previous, &mask}];
     if (!group) {
-        const rhi::Texture* textures[] = {&frame, &previous};
+        const rhi::Texture* textures[] = {&frame, &previous, &mask};
         group = device_.create_bind_group(*pipeline_, *sampler_, textures);
     }
     cmd.set_pipeline(*pipeline_);
     cmd.set_bind_group(*group);
-    const PushConstants pc{inset, alpha, {}};
+    const PushConstants pc{inset, alpha, blur, 0};
     cmd.push_constants(&pc, sizeof(pc));
     cmd.set_vertex_buffer(*corners_);
     cmd.set_index_buffer(*indices_);
     cmd.draw_indexed(6);
 }
 
-void ScreenFeedback::combine(rhi::CommandList& cmd, float inset, float alpha) {
+void ScreenFeedback::combine(rhi::CommandList& cmd, float inset, float alpha, float blur, const rhi::Texture* mask) {
     const std::size_t next = 1 - current_;
     const float black[4] = {0, 0, 0, 1};
     cmd.begin_render_target(*combined_[next], black);
     // Starting clean: the frame alone.
-    draw(cmd, scene_->texture(), combined_[current_]->texture(), inset, fresh_ ? 0.0f : alpha);
+    draw(cmd, scene_->texture(), combined_[current_]->texture(), mask ? *mask : *white_, inset, fresh_ ? 0.0f : alpha,
+         blur);
     cmd.end_render_target();
     current_ = next;
     fresh_ = false;
@@ -81,7 +86,7 @@ void ScreenFeedback::combine(rhi::CommandList& cmd, float inset, float alpha) {
 
 void ScreenFeedback::present(rhi::CommandList& cmd) {
     const rhi::Texture& t = combined_[current_]->texture();
-    draw(cmd, t, t, 0.0f, 0.0f);
+    draw(cmd, t, t, *white_, 0.0f, 0.0f, 0.0f);
 }
 
 } // namespace openbl::render

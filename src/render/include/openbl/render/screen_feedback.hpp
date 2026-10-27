@@ -25,26 +25,30 @@ public:
     // again when the window's size changes.
     const rhi::RenderTarget& scene();
     // Combines the view with the last combined frame (zoomed in by `inset`
-    // of the screen at each edge, at `alpha`) into the next target. Before
-    // the window's pass.
-    void combine(rhi::CommandList& cmd, float inset, float alpha);
+    // of the screen at each edge, blurred by `blur` of it, through `mask`'s
+    // colour, at `alpha` times its alpha) into the next target. Before the
+    // window's pass.
+    void combine(rhi::CommandList& cmd, float inset, float alpha, float blur = 0,
+                 const rhi::Texture* mask = nullptr);
     // Draws the combined frame onto the window, before anything over it.
     void present(rhi::CommandList& cmd);
     // Forgets the trails (the effect stopped): the next frame starts clean.
     void reset() { fresh_ = true; }
 
 private:
-    void draw(rhi::CommandList& cmd, const rhi::Texture& frame, const rhi::Texture& previous, float inset, float alpha);
+    void draw(rhi::CommandList& cmd, const rhi::Texture& frame, const rhi::Texture& previous, const rhi::Texture& mask,
+              float inset, float alpha, float blur);
 
     rhi::Device& device_;
     std::unique_ptr<rhi::Pipeline> pipeline_;
     std::unique_ptr<rhi::Sampler> sampler_;
     std::unique_ptr<rhi::Buffer> corners_, indices_;
+    std::unique_ptr<rhi::Texture> white_; // The mask when there is none.
     std::unique_ptr<rhi::RenderTarget> scene_;
     std::array<std::unique_ptr<rhi::RenderTarget>, 2> combined_;
     std::size_t current_ = 0; // The target combined into last.
     bool fresh_ = true;
-    std::map<std::pair<const rhi::Texture*, const rhi::Texture*>, std::unique_ptr<rhi::BindGroup>> groups_;
+    std::map<std::array<const rhi::Texture*, 3>, std::unique_ptr<rhi::BindGroup>> groups_;
 };
 
 } // namespace openbl::render

@@ -171,6 +171,10 @@ public:
                       const CharacterDrawSettings& settings);
 
     const CharacterStats& stats() const { return stats_; }
+    // How lit the player's body stands, 0 (dark) to 255: its lighting
+    // (the local lights folded in) over every side, gamma-encoded as the
+    // original's light levels are; nullopt without a body.
+    std::optional<float> player_light_level() const;
     // The entity number for the player's body (set_player_body) in
     // bone_position and bone_tree.
     static constexpr std::int32_t kPlayerBody = -2;
