@@ -4,6 +4,7 @@
 #include "openbl/game/player_body.hpp"
 #include "openbl/game/player_view.hpp"
 #include "openbl/game/screen_shake.hpp"
+#include "openbl/render/dynamic_light.hpp"
 #include "openbl/sim/character.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
 #include "test_support.hpp"
@@ -380,4 +381,39 @@ TEST_CASE("Screen shake: Source's, fading out, by distance") {
         CHECK(a.offset[0] == doctest::Approx(b.offset[0] * 0.75f));
         CHECK(a.roll == doctest::Approx(b.roll * 0.75f));
     }
+}
+
+TEST_CASE("Dynamic lights: decaying, dying, the nearest four, packed") {
+    render::DynamicLights lights;
+    // A Potence hit's flash: 200, 200, 255, radius 500, half a second, 100 a second.
+    lights.add({100, 0, 0}, 200, 200, 255, 0, 500, 0.5f, 100, 10.0f);
+    auto now = lights.at(10.25f, {0, 0, 0});
+    REQUIRE(now.size() == 1);
+    CHECK(now[0].radius == doctest::Approx(475));
+    CHECK(now[0].color[0] == doctest::Approx(200.0f / 255.0f));
+    CHECK(now[0].color[2] == doctest::Approx(1.0f));
+    CHECK(lights.at(10.5f, {0, 0, 0}).empty());
+
+    // An exponent doubles; a light whose radius decays away is gone early.
+    lights.add({0, 0, 0}, 255, 0, 0, 1, 50, 10, 100, 0.0f);
+    CHECK(lights.at(0.0f, {0, 0, 0})[0].color[0] == doctest::Approx(2.0f));
+    CHECK(lights.at(0.6f, {0, 0, 0}).empty());
+
+    for (int i = 0; i < 6; ++i) {
+        lights.add({static_cast<float>(i * 100), 0, 0}, 255, 255, 255, 0, 300, 1, 0, 20.0f);
+    }
+    now = lights.at(20.0f, {550, 0, 0});
+    REQUIRE(now.size() == render::kMaxDynamicLights);
+    CHECK(now[0].origin[0] == 500);
+    CHECK(now[1].origin[0] == 400);
+
+    // Packed into model space: relative to the origin, turned by the rows.
+    const std::vector<render::DynamicLight> one{{{10, 20, 30}, {1, 0.5f, 0.25f}, 64}};
+    const auto packed = render::pack_dynamic_lights(&one, 2.0f, {10, 0, 0}, {{{0, 1, 0}, {-1, 0, 0}, {0, 0, 1}}});
+    CHECK(packed[0] == doctest::Approx(20));
+    CHECK(packed[1] == doctest::Approx(0));
+    CHECK(packed[2] == doctest::Approx(30));
+    CHECK(packed[3] == doctest::Approx(64));
+    CHECK(packed[4] == doctest::Approx(2));
+    CHECK(packed[11] == 0); // The second slot unused: radius 0.
 }

@@ -52,6 +52,8 @@ add_executable(openbl_tests
     test_vtf.cpp
     test_wav.cpp)
 target_link_libraries(openbl_tests PRIVATE openbl::formats openbl::vfs openbl::anim openbl::particles openbl::sim openbl::script openbl::game doctest::doctest ZLIB::ZLIB openbl_options)
+# Header-only render pieces (dynamic_light.hpp) without linking the renderer.
+target_include_directories(openbl_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/render/include)
 # Include real std headers instead of doctest's forward declarations, which newer MSVC rejects.
 target_compile_definitions(openbl_tests PRIVATE DOCTEST_CONFIG_USE_STD_HEADERS)
 if(OPENBL_WITH_FFMPEG)
