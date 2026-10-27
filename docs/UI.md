@@ -50,6 +50,10 @@ The other `new_ui` bar textures (`healthbarfill`, a teal-to-red scale; `bloodbar
 
 **Messages.** Script output (`print` statements) and events (entering a map) show at the top left in `HudFont` for six seconds, fading over the last, six lines at most.
 
+## Weapon menus
+
+F1 (melee), F2 (ranged) and F3 (clothes) each open a menu of what the player carries of that kind, with the one in use highlighted; the mouse wheel moves the highlight (down: the next), the left button takes the highlighted one and closes the menu, and the same key again closes it (the user's account; behaviour checked in the GOG copy on 2026-10-27). Code: `ui::Hud::set_item_menu`, the viewer's map scene. Measured from the original at 1280x720 (scaled with the screen height): a column at the top left over the health bar's top: the menu's emblem (`hud/catagory_icons/meleeweapons`, `rangedweapons`, `armors`; its frame is in the art), 92x92 at (95, 0); then a tile per item from y 93, 92 wide at x 94, 60 high and 59.5 apart for weapons (armour art, taller, at its own height), in the order of the items' `bucket_position` (the fists first). The highlighted tile shows the item's selected art (the `weapon` sprite, whose material draws the texture opaque, `$translucent` 0, so the red swirl stored under its clear alpha shows) in `hud/selectionframe`; the others their plain art (`weapon_s`) in a faint box. Guns show their rounds at the tile's bottom right in `HudFont`: a full magazine (the `Magazine` block's `Size`; magazines are not tracked yet) and those carried ("6/0"). F1 wields the weapon picked; F2's and F3's picks are only remembered until the player can fire guns and wear armour. Not yet: the clothes worn listed in F3 (the starting clothes are not an inventory item here), the red fringe blending leaves around the plain art.
+
 ## Dialogue
 
 The original's dialogue box, measured on footage at 1280×720 (four frames of two conversations in the Santa Monica diner), all distances scaling with the screen height:

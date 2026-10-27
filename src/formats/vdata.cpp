@@ -189,11 +189,16 @@ ItemDef parse_item_def(const KvDocument& doc) {
         d.type = text(root, "item_type");
         d.droppable = !root.find("is_droppable") || number(root, "is_droppable") != 0;
         d.info_model = text(root, "infomodel");
+        d.bucket = static_cast<int>(number(root, "bucket"));
+        d.bucket_position = static_cast<int>(number(root, "bucket_position"));
         d.world_model = text(root, "playermodel");
         d.wield_model_m = text(root, "wieldmodel_m");
         d.wield_model_f = text(root, "wieldmodel_f");
         d.worth = number(root, "item_worth");
         d.anim_prefix = text(root, "anim_prefix");
+        if (const KvNode* m = root.find("Magazine"); m && m->is_block) {
+            d.magazine = static_cast<int>(number(*m, "Size"));
+        }
         if (const KvNode* k = root.find("knockback_chance"); k && !k->is_block) {
             d.knockback_chance = static_cast<float>(std::atof(k->value.c_str()));
         }

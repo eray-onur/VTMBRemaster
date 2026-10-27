@@ -107,35 +107,39 @@ private:
         std::string face;
         int tall = 0, weight = 0;
     };
+    // How a quad blends: over what is drawn (alpha), added, or opaque
+    // ("$translucent" "0": the art's colour where its alpha is clear too).
+    enum class Blend : std::uint8_t { Alpha, Additive, Opaque };
     struct Quad {
         const rhi::Texture* texture;
-        bool additive;
+        Blend blend;
         float data[12]; // Rectangle, texture coordinates, colour.
     };
     struct MaterialInfo {
         const rhi::Texture* texture = nullptr; // The first frame.
         std::vector<const rhi::Texture*> frames;
         float frame_rate = 0; // AnimatedTexture's frames per second; 0: still.
-        bool additive = false;
+        Blend blend = Blend::Alpha;
     };
     const MaterialInfo& material(std::string_view name);
     const rhi::Texture* load_texture(const std::string& path);
     // Every frame of a texture (one if it is not animated; empty if missing).
     const std::vector<std::unique_ptr<rhi::Texture>>& load_frames(const std::string& path);
-    const rhi::BindGroup& bind_group(const rhi::Texture* texture, bool additive);
-    void push(const rhi::Texture* texture, bool additive, const UiRect& rect, const UiRect& uv, UiColor color);
+    const rhi::BindGroup& bind_group(const rhi::Texture* texture, Blend blend);
+    const rhi::Pipeline& pipeline(Blend blend) const;
+    void push(const rhi::Texture* texture, Blend blend, const UiRect& rect, const UiRect& uv, UiColor color);
     void load_scheme();
     void load_font(std::unique_ptr<UiFont>& slot, std::string_view face, int tall, int weight);
 
     rhi::Device& device_;
     const vfs::GameFileSystem& files_;
-    std::unique_ptr<rhi::Pipeline> alpha_pipeline_, additive_pipeline_;
+    std::unique_ptr<rhi::Pipeline> alpha_pipeline_, additive_pipeline_, opaque_pipeline_;
     std::unique_ptr<rhi::Sampler> sampler_;
     std::unique_ptr<rhi::Buffer> corners_, indices_;
     std::unique_ptr<rhi::Texture> white_;
     std::map<std::string, std::vector<std::unique_ptr<rhi::Texture>>> textures_; // Frames by texture path.
     std::map<std::string, MaterialInfo, std::less<>> materials_;
-    std::map<std::pair<const rhi::Texture*, bool>, std::unique_ptr<rhi::BindGroup>> bind_groups_;
+    std::map<std::pair<const rhi::Texture*, Blend>, std::unique_ptr<rhi::BindGroup>> bind_groups_;
     std::map<std::string, SchemeFont, std::less<>> scheme_fonts_; // Lowercase names.
     std::map<std::string, UiColor, std::less<>> scheme_colors_;   // Lowercase names.
     std::map<std::string, std::unique_ptr<UiFont>, std::less<>> fonts_; // By scheme name and screen bucket.

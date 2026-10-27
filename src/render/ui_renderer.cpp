@@ -65,6 +65,8 @@ UiRenderer::UiRenderer(rhi::Device& device, const vfs::GameFileSystem& files) : 
     alpha_pipeline_ = device.create_pipeline(pd);
     pd.blend = rhi::BlendMode::Additive;
     additive_pipeline_ = device.create_pipeline(pd);
+    pd.blend = rhi::BlendMode::Opaque;
+    opaque_pipeline_ = device.create_pipeline(pd);
     rhi::SamplerDesc sd;
     sd.address = rhi::AddressMode::Clamp;
     sd.max_anisotropy = 1.0f;
@@ -166,11 +168,15 @@ const rhi::Texture* UiRenderer::load_texture(const std::string& path) {
     return frames.empty() ? nullptr : frames.front().get();
 }
 
-const rhi::BindGroup& UiRenderer::bind_group(const rhi::Texture* texture, bool additive) {
-    auto& g = bind_groups_[{texture, additive}];
+const rhi::Pipeline& UiRenderer::pipeline(Blend blend) const {
+    return blend == Blend::Additive ? *additive_pipeline_ : blend == Blend::Opaque ? *opaque_pipeline_ : *alpha_pipeline_;
+}
+
+const rhi::BindGroup& UiRenderer::bind_group(const rhi::Texture* texture, Blend blend) {
+    auto& g = bind_groups_[{texture, blend}];
     if (!g) {
         const rhi::Texture* textures[] = {texture};
-        g = device_.create_bind_group(additive ? *additive_pipeline_ : *alpha_pipeline_, *sampler_, textures);
+        g = device_.create_bind_group(pipeline(blend), *sampler_, textures);
     }
     return *g;
 }
@@ -183,9 +189,12 @@ void UiRenderer::begin(std::uint32_t width, std::uint32_t height, double time) {
     quads_.clear();
 }
 
-void UiRenderer::push(const rhi::Texture* texture, bool additive, const UiRect& rect, const UiRect& uv,
+void UiRenderer::push(const rhi::Texture* texture, Blend blend, const UiRect& rect, const UiRect& uv,
                       UiColor color) {
-    if (additive) {
+    if (blend == Blend::Opaque && opacity_ < 1.0f) {
+        blend = Blend::Alpha; // Fading: blended after all (its clear parts show then).
+    }
+    if (blend == Blend::Additive) {
         // Additive art fades by darkening.
         color.r *= opacity_;
         color.g *= opacity_;
@@ -194,7 +203,7 @@ void UiRenderer::push(const rhi::Texture* texture, bool additive, const UiRect& 
         color.a *= opacity_;
     }
     quads_.push_back({texture,
-                      additive,
+                      blend,
                       {rect.x, rect.y, rect.x + rect.w, rect.y + rect.h, uv.x, uv.y, uv.x + uv.w, uv.y + uv.h, color.r,
                        color.g, color.b, color.a}});
 }
@@ -213,7 +222,9 @@ const UiRenderer::MaterialInfo& UiRenderer::material(std::string_view name) {
                     }
                     info.texture = info.frames.empty() ? nullptr : info.frames.front();
                 }
-                info.additive = m.param("$additive").value_or("0") == "1";
+                info.blend = m.param("$additive").value_or("0") == "1" ? Blend::Additive
+                             : m.param("$translucent").value_or("") == "0" ? Blend::Opaque
+                                                                           : Blend::Alpha;
                 for (const auto& proxy : m.proxies) {
                     if (formats::iequals(proxy.key, "AnimatedTexture")) {
                         const auto* rate = proxy.find("animatedTextureFrameRate");
@@ -242,7 +253,7 @@ void UiRenderer::image(std::string_view name, const UiRect& rect, UiColor tint, 
         const auto frame = static_cast<std::size_t>(std::max(0.0, time_ * m.frame_rate)) % m.frames.size();
         texture = m.frames[frame];
     }
-    push(texture, m.additive, rect, uv, tint);
+    push(texture, m.blend, rect, uv, tint);
 }
 
 std::optional<std::pair<float, float>> UiRenderer::image_size(std::string_view name) {
@@ -254,7 +265,7 @@ std::optional<std::pair<float, float>> UiRenderer::image_size(std::string_view n
 }
 
 void UiRenderer::fill(const UiRect& rect, UiColor color) {
-    push(white_.get(), false, rect, {0, 0, 1, 1}, color);
+    push(white_.get(), Blend::Alpha, rect, {0, 0, 1, 1}, color);
 }
 
 const UiFont* UiRenderer::font(std::string_view name) {
@@ -348,7 +359,7 @@ float UiRenderer::text(const UiFont& font, float x, float y, std::string_view te
             font.pages_[static_cast<std::size_t>(g->page)]) {
             const auto& page = font.fnt_.pages[static_cast<std::size_t>(g->page)];
             const float h = std::round((g->uv[3] - g->uv[1]) * static_cast<float>(page.height));
-            push(font.pages_[static_cast<std::size_t>(g->page)], false,
+            push(font.pages_[static_cast<std::size_t>(g->page)], Blend::Alpha,
                  {pen, baseline + g->y_offset, static_cast<float>(g->width), h},
                  {g->uv[0], g->uv[1], g->uv[2] - g->uv[0], g->uv[3] - g->uv[1]}, color);
         }
@@ -408,10 +419,10 @@ void UiRenderer::draw(rhi::CommandList& cmd) {
     for (std::size_t start = 0; start < quads_.size();) {
         std::size_t end = start + 1;
         while (end < quads_.size() && end - start < kMaxQuads && quads_[end].texture == quads_[start].texture &&
-               quads_[end].additive == quads_[start].additive) {
+               quads_[end].blend == quads_[start].blend) {
             ++end;
         }
-        const rhi::Pipeline& pipeline = quads_[start].additive ? *additive_pipeline_ : *alpha_pipeline_;
+        const rhi::Pipeline& pipeline = this->pipeline(quads_[start].blend);
         if (bound != &pipeline) {
             cmd.set_pipeline(pipeline);
             cmd.set_vertex_buffer(*corners_);
@@ -419,7 +430,7 @@ void UiRenderer::draw(rhi::CommandList& cmd) {
             cmd.push_constants(screen, sizeof(screen));
             bound = &pipeline;
         }
-        cmd.set_bind_group(bind_group(quads_[start].texture, quads_[start].additive));
+        cmd.set_bind_group(bind_group(quads_[start].texture, quads_[start].blend));
         data.clear();
         for (std::size_t q = start; q < end; ++q) {
             data.insert(data.end(), std::begin(quads_[q].data), std::end(quads_[q].data));

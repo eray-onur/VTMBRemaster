@@ -373,8 +373,9 @@ void Hud::draw_messages(const sim::World* world, double now) {
     }
 }
 
-void Hud::set_item_menu(std::vector<std::string> items, std::size_t highlighted) {
+void Hud::set_item_menu(std::vector<std::string> items, std::size_t highlighted, std::string icon) {
     menu_ = std::move(items);
+    menu_icon_ = std::move(icon);
     menu_highlight_ = highlighted;
 }
 
@@ -383,12 +384,16 @@ void Hud::draw_item_menu(const sim::World& world) {
     if (menu_.empty() || !rules) {
         return;
     }
-    // A row of tiles 100 wide (at 720 lines) across the lower middle.
+    // Measured from the original at 1280x720: a column at the top left, over
+    // the health bar's top: the menu's emblem, then a tile per item, the
+    // highlighted one in its selected art and the selection frame, the
+    // others in their plain art in a faint box.
     const float s = ui_.height() / 720.0f;
-    const float w = 100.0f * s, gap = 12.0f * s;
-    float x = std::round((ui_.width() - (w + gap) * static_cast<float>(menu_.size()) + gap) * 0.5f);
-    const float y = std::round(ui_.height() * 0.62f);
-    for (std::size_t i = 0; i < menu_.size(); ++i, x += w + gap) {
+    const sim::Player* player = world.player();
+    const sim::Character* character = player ? player->character() : nullptr;
+    float y = 93;
+    ui_.image("hud/catagory_icons/" + menu_icon_, {std::round(95 * s), 0, std::round(92 * s), std::round(92 * s)});
+    for (std::size_t i = 0; i < menu_.size(); ++i) {
         const auto found = rules->item_defs.find(menu_[i]);
         if (found == rules->item_defs.end()) {
             continue;
@@ -399,13 +404,32 @@ void Hud::draw_item_menu(const sim::World& world) {
         std::replace(art.begin(), art.end(), '\\', '/');
         const auto size = ui_.image_size(art);
         const float tw = size ? size->first : 128, th = size ? size->second : 64;
-        const float uw = std::min(def.sprite_width, tw), uh = std::min(def.sprite_height, th);
-        const UiRect tile{x, y, w, w * uh / uw};
-        ui_.fill(tile, on ? render::UiColor{0.35f, 0.05f, 0.05f, 0.6f} : render::UiColor{0, 0, 0, 0.45f});
+        // The art's used part, as the inventory's: 100 wide, the sprite's
+        // height (all of it for the taller armour pictures). Tiles 92 wide,
+        // one under the other (60 high for weapons, 59.5 apart).
+        const float uw = std::min(def.sprite_width, tw), uh = th > 64 ? th : std::min(def.sprite_height, th);
+        const float h = th > 64 ? 92.0f * uh / uw : 60.0f;
+        const UiRect tile{std::round(94 * s), std::round(y * s), std::round(92 * s), std::round(h * s)};
+        y += th > 64 ? h : 59.5f;
         ui_.image(art, tile, {}, {0, 0, uw / tw, uh / th});
         if (on) {
-            ui_.image("hud/selectionframe", {tile.x - 6 * s, tile.y - 6 * s, tile.w + 12 * s, tile.h + 12 * s}, {},
-                      {0, 55.0f / 256, 191.0f / 256, 127.0f / 256});
+            ui_.image("hud/selectionframe", tile, {}, {0, 55.0f / 256, 191.0f / 256, 127.0f / 256});
+        } else {
+            const render::UiColor faint{0.6f, 0.6f, 0.6f, 0.12f};
+            ui_.fill({tile.x, tile.y, tile.w, 1}, faint);
+            ui_.fill({tile.x, tile.y + tile.h - 1, tile.w, 1}, faint);
+            ui_.fill({tile.x, tile.y, 1, tile.h}, faint);
+            ui_.fill({tile.x + tile.w - 1, tile.y, 1, tile.h}, faint);
+        }
+        // Guns: the rounds, a full magazine and those carried ("6/0").
+        if (def.magazine > 0 && character) {
+            if (const render::UiFont* font = ui_.font("HudFont")) {
+                const auto carried = character->ammo.find(menu_[i]);
+                const std::string rounds = std::to_string(def.magazine) + "/" +
+                                           std::to_string(carried == character->ammo.end() ? 0 : carried->second);
+                ui_.text(*font, tile.x + tile.w - 8 * s - ui_.text_width(*font, rounds), tile.y + tile.h - 8 * s, rounds,
+                         {1, 1, 1, 1});
+            }
         }
     }
 }

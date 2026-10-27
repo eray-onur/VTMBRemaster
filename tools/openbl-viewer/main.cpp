@@ -237,7 +237,7 @@ Options parse_args(int argc, char** argv) {
                 const std::pair<const char*, Key> names[] = {{"W", Key::W},         {"A", Key::A},       {"S", Key::S},
                                                              {"D", Key::D},         {"E", Key::E},       {"Z", Key::Z},
                                                              {"Space", Key::Space}, {"Ctrl", Key::Ctrl}, {"Shift", Key::Shift},
-                                                             {"Tab", Key::Tab},     {"F1", Key::F1}};
+                                                             {"Tab", Key::Tab},     {"F1", Key::F1},       {"F2", Key::F2},     {"F3", Key::F3}};
                 const auto it = std::find_if(std::begin(names), std::end(names),
                                              [&](const auto& n) { return formats::iequals(n.first, name); });
                 if (it == std::end(names)) {
@@ -480,7 +480,7 @@ public:
     virtual bool third_person() const { return false; }
     virtual void set_third_person(bool) {}
     // The weapon menu open (the items it offers, the highlighted one); empty: none.
-    virtual std::pair<std::vector<std::string>, std::size_t> item_menu() const { return {}; }
+    virtual std::tuple<std::vector<std::string>, std::size_t, std::string> item_menu() const { return {}; }
     // Where a camera shot's point is, `npc` being the one talked to.
     virtual std::optional<game::ShotPlacement> shot_point(const formats::ShotPoint&, sim::EntityId) const {
         return std::nullopt;
@@ -865,23 +865,42 @@ public:
             // wielded highlighted. The wheel moves the highlight; the left
             // button wields the highlighted one and closes the menu; F1 again
             // closes it.
-            if (input.pressed(Key::F1) && !knockdown_) {
-                if (item_menu_.empty()) {
-                    item_menu_ = {"item_w_fists"};
+            const int asked = input.pressed(Key::F1) ? 1 : input.pressed(Key::F2) ? 2 : input.pressed(Key::F3) ? 3 : 0;
+            if (asked != 0 && !knockdown_) {
+                if (asked == menu_kind_) {
+                    item_menu_.clear(); // Its key again: closed.
+                    menu_kind_ = 0;
+                } else {
+                    // F1: the fists and melee weapons; F2: guns; F3: armour.
+                    const auto& defs = simulation_->rules()->item_defs;
+                    item_menu_.clear();
+                    if (asked == 1) {
+                        item_menu_.push_back("item_w_fists");
+                    }
                     for (const auto& [name, count] : c.items) {
-                        const auto item = simulation_->rules()->item_defs.find(name);
-                        if (count > 0 && item != simulation_->rules()->item_defs.end() &&
-                            sim::melee_item(item->second) && !formats::iequals(name, "item_w_fists")) {
+                        const auto item = defs.find(name);
+                        if (count <= 0 || item == defs.end() || formats::iequals(name, "item_w_fists")) {
+                            continue;
+                        }
+                        const bool fits = asked == 1   ? sim::melee_item(item->second)
+                                          : asked == 2 ? item->second.type.starts_with("weapon_firearm")
+                                                       : item->second.type.starts_with("armor");
+                        if (fits) {
                             item_menu_.push_back(name);
                         }
                     }
+                    // In their places in the menu (bucket_position).
+                    std::stable_sort(item_menu_.begin(), item_menu_.end(), [&](const std::string& a, const std::string& b) {
+                        return defs.at(a).bucket_position < defs.at(b).bucket_position;
+                    });
+                    const std::string& current = asked == 1 ? wielded_ : asked == 2 ? readied_gun_ : worn_;
                     menu_pick_ = 0;
                     for (std::size_t i = 0; i < item_menu_.size(); ++i) {
-                        menu_pick_ = formats::iequals(item_menu_[i], wielded_) ? i : menu_pick_;
+                        menu_pick_ = formats::iequals(item_menu_[i], current) ? i : menu_pick_;
                     }
-                    std::cout << "melee menu: " << item_menu_.size() << " weapons\n";
-                } else {
-                    item_menu_.clear();
+                    menu_kind_ = item_menu_.empty() ? 0 : asked;
+                    std::cout << (asked == 1 ? "melee" : asked == 2 ? "ranged" : "armour") << " menu: "
+                              << item_menu_.size() << " items\n";
                 }
             } else if (!item_menu_.empty()) {
                 menu_wheel = input.wheel() != 0;
@@ -891,15 +910,23 @@ public:
                 }
                 if (input.pressed(platform::MouseButton::Left)) {
                     menu_click = true;
-                    if (!fighter_.current() && wield(item_menu_[menu_pick_])) {
+                    const std::string& picked = item_menu_[menu_pick_];
+                    if (menu_kind_ == 1 && !fighter_.current() && wield(picked)) {
                         fists_ = true;
                         camera_mode_.wield(game::CameraClass::Melee);
                         if (characters_) {
                             characters_->set_player_weapon(wield_model_);
                         }
                         std::cout << "wielding " << wielded_ << "\n";
+                    } else if (menu_kind_ == 2) {
+                        readied_gun_ = picked; // Not fired yet.
+                        std::cout << "gun " << picked << " (firing not yet)\n";
+                    } else if (menu_kind_ == 3) {
+                        worn_ = picked; // Not worn yet.
+                        std::cout << "armour " << picked << " (wearing not yet)\n";
                     }
                     item_menu_.clear();
+                    menu_kind_ = 0;
                 }
             }
         }
@@ -1747,10 +1774,14 @@ private:
     }
     std::string wielded_ = "item_w_fists";
     std::vector<std::string> item_menu_; // The weapon menu open: what it offers (empty: closed).
+    int menu_kind_ = 0;                  // Which: 1 melee (F1), 2 ranged (F2), 3 armour (F3).
+    std::string readied_gun_, worn_;     // The F2 and F3 menus' picks.
     std::size_t menu_pick_ = 0;          // Its highlighted one.
 
 public:
-    std::pair<std::vector<std::string>, std::size_t> item_menu() const override { return {item_menu_, menu_pick_}; }
+    std::tuple<std::vector<std::string>, std::size_t, std::string> item_menu() const override {
+        return {item_menu_, menu_pick_, menu_kind_ == 2 ? "rangedweapons" : menu_kind_ == 3 ? "armors" : "meleeweapons"};
+    }
 
 private:
     std::string wield_model_;
@@ -3352,8 +3383,8 @@ int run(const Options& options) {
                     inventory->draw(*pc);
                 } else if (hud_opacity > 0.0f) {
                     ui_renderer->set_opacity(hud_opacity);
-                    const auto [menu_items, menu_pick] = scene->item_menu();
-                    hud->set_item_menu(menu_items, menu_pick);
+                    const auto [menu_items, menu_pick, menu_icon] = scene->item_menu();
+                    hud->set_item_menu(menu_items, menu_pick, menu_icon);
                     hud->draw(&world, conversation ? sim::kNoEntity : target, time);
                     ui_renderer->set_opacity(1.0f);
                 }

@@ -190,6 +190,8 @@ struct ItemDef {
     std::string type; // item_type: "weapon_melee", "weapon_firearm", "weapon_thrown", "armor", "generic", "hidden", ...
     bool droppable = true;
     int worth = 0;          // item_worth: barter prices start from it.
+    int bucket = 0, bucket_position = 0; // Its weapon menu, and its place there.
+    int magazine = 0; // Guns: the Magazine block's Size (rounds); 0: none.
     std::string info_model; // The model the inventory turns in its window.
     std::string world_model; // playermodel: drawn lying in the world (w_null.mdl: none).
     // wieldmodel_m, wieldmodel_f: in a man's or a woman's hands, bone-merged.
