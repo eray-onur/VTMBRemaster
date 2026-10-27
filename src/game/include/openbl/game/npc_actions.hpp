@@ -101,6 +101,9 @@ public:
     // Null: its idle.
     const Playing* playing(sim::EntityId id) const;
     bool busy(sim::EntityId id) const { return actors_.count(id) != 0; }
+    // A model read once (by its game path), shared with the embrace's
+    // animations; null if it cannot be read.
+    std::shared_ptr<const formats::MdlFile> model(const std::string& path);
 
 private:
     struct Sequence {
@@ -133,7 +136,6 @@ private:
     // between cycles `from` and `to` (counted from the sequence's start; a
     // loop's run past 1): their footsteps.
     static void footsteps(sim::World& world, sim::EntityId id, const Sequence& s, float from, float to);
-    std::shared_ptr<const formats::MdlFile> load(const std::string& path);
     void start(Actor& actor, std::size_t step, float time);
     // Shows `s` from `time` (a flight's sequences).
     void show(Actor& actor, const Sequence& s, float time);

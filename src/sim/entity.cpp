@@ -46,6 +46,7 @@ std::string_view Entity::value(std::string_view key) const {
 
 void Entity::set_value(std::string_view key, std::string value) {
     keyvalues_changed_ = true;
+    origin_.reset();
     if (iequals(key, "targetname")) {
         targetname_ = value;
     }
@@ -77,10 +78,14 @@ formats::Vec3 Entity::use_point() const {
 }
 
 formats::Vec3 Entity::origin() const {
-    formats::Vec3 o{};
-    const std::string text(value("origin"));
-    std::sscanf(text.c_str(), "%f %f %f", &o[0], &o[1], &o[2]);
-    return o;
+    // Read once (traces ask every solid entity for it).
+    if (!origin_) {
+        formats::Vec3 o{};
+        const std::string text(value("origin"));
+        std::sscanf(text.c_str(), "%f %f %f", &o[0], &o[1], &o[2]);
+        origin_ = o;
+    }
+    return *origin_;
 }
 
 float Entity::yaw() const {
@@ -290,6 +295,7 @@ void Entity::load_state(World& world, const formats::KvNode& in) {
         }
         targetname_ = std::string(value("targetname"));
         keyvalues_changed_ = true;
+        origin_.reset();
     }
     if (const formats::KvNode* outputs = formats::block_of(in, "outputs")) {
         outputs_.clear();
@@ -394,6 +400,7 @@ bool Entity::common_input(World& world, std::string_view name, std::string_view 
         } else {
             keyvalues_.emplace_back(key, rest);
             keyvalues_changed_ = true;
+            origin_.reset();
         }
         return true;
     }

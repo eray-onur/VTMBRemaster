@@ -796,22 +796,24 @@ Trace World::trace(const formats::Vec3& start, const formats::Vec3& end, const f
             if (id == ignore || e.removed() || e.hidden()) {
                 continue;
             }
-            formats::Vec3 angles{};
-            std::sscanf(std::string(e.value("angles")).c_str(), "%f %f %f", &angles[0], &angles[1], &angles[2]);
-            Transform pose = angle_pose(e.origin(), angles);
-            if (const auto moved = render_transform(id)) {
+            // Skip props nowhere near the sweep: a sphere about the prop's
+            // origin, which its turning does not move, so its angles are
+            // read only for the props near it (a ragdoll traces a thousand
+            // times a frame).
+            const std::optional<Transform> moved = render_transform(id);
+            Transform pose = Transform::translate(e.origin());
+            if (moved) {
                 pose = moved->after(pose);
             }
-            // Skip props nowhere near the sweep.
             const auto [lo, hi] = collision_->group_bounds(group);
-            const formats::Vec3 centre =
-                pose.apply({(lo[0] + hi[0]) * 0.5f, (lo[1] + hi[1]) * 0.5f, (lo[2] + hi[2]) * 0.5f});
-            float radius = 0, sweep = 0;
+            const formats::Vec3 centre = pose.apply({0, 0, 0});
+            float offset = 0, radius = 0, sweep = 0;
             for (int k = 0; k < 3; ++k) {
+                offset += (lo[k] + hi[k]) * (lo[k] + hi[k]) * 0.25f;
                 radius += (hi[k] - lo[k]) * (hi[k] - lo[k]) * 0.25f;
                 sweep += (maxs[k] - mins[k]) * (maxs[k] - mins[k]) * 0.25f;
             }
-            radius = std::sqrt(radius) + std::sqrt(sweep) + 1.0f;
+            radius = std::sqrt(offset) + std::sqrt(radius) + std::sqrt(sweep) + 1.0f;
             const formats::Vec3 d{end[0] - start[0], end[1] - start[1], end[2] - start[2]};
             const formats::Vec3 w{centre[0] - start[0], centre[1] - start[1], centre[2] - start[2]};
             const float dd = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
@@ -819,6 +821,12 @@ Trace World::trace(const formats::Vec3& start, const formats::Vec3& end, const f
             const float x = w[0] - d[0] * f, y = w[1] - d[1] * f, z = w[2] - d[2] * f;
             if (x * x + y * y + z * z > radius * radius) {
                 continue;
+            }
+            formats::Vec3 angles{};
+            std::sscanf(std::string(e.value("angles")).c_str(), "%f %f %f", &angles[0], &angles[1], &angles[2]);
+            pose = angle_pose(e.origin(), angles);
+            if (moved) {
+                pose = moved->after(pose);
             }
             Trace t = collision_->trace_group(group, pose, start, end, mins, maxs, mask);
             if (t.fraction < best.fraction || (t.start_solid && !best.start_solid)) {

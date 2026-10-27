@@ -17,7 +17,6 @@
 #include "openbl/game/npc_actions.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/world.hpp"
-#include "openbl/vfs/game_filesystem.hpp"
 
 #include <memory>
 #include <optional>
@@ -41,7 +40,12 @@ CameraView blend_views(const formats::Vec3& eye, const CameraView& from, const C
 
 class FeedAnimation {
 public:
-    explicit FeedAnimation(const vfs::GameFileSystem& files) : files_(files) {}
+    // Reads its models through `models`' cache (the victim's are its too).
+    explicit FeedAnimation(NpcActions& models) : models_(models) {}
+
+    // Reads a model and its includes ahead (the player's body, so the
+    // first embrace does not stop the game to read them).
+    void preload(const std::string& model) { find(model, {}); }
 
     // The player (body model `player_model`) takes hold of `victim`: both
     // turned and placed, the engagement started. False (nothing done) if
@@ -71,7 +75,6 @@ private:
         std::size_t index = 0;
     };
     std::optional<Found> find(const std::string& model, const std::string& activity);
-    std::shared_ptr<const formats::MdlFile> load(const std::string& path);
     // ACT_FEEDING_<phase>_<role>... for the side and sizes chosen.
     std::string attacker(std::string_view phase) const;
     std::string victim_activity(std::string_view phase) const;
@@ -81,8 +84,7 @@ private:
                bool victim = true, bool moving = false);
     void release(std::string_view phase, bool dead, sim::World& world, NpcActions& actions, float time);
 
-    const vfs::GameFileSystem& files_;
-    std::map<std::string, std::shared_ptr<const formats::MdlFile>> cache_;
+    NpcActions& models_;
     sim::EntityId victim_ = sim::kNoEntity;
     sim::EntityId drained_ = sim::kNoEntity;
     std::string player_model_, victim_model_;

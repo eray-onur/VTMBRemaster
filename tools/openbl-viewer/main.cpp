@@ -866,6 +866,7 @@ public:
             if (key != body_key_) {
                 body_key_ = key;
                 body_model_ = game::player_body_model(*simulation_->rules(), c);
+                feed_animation_.preload(body_model_);
                 player_female_ = !c.male();
                 if (!wield(wielded_)) {
                     wield("item_w_fists");
@@ -1331,6 +1332,12 @@ public:
         const glm::vec3 viewpoint = camera.view_position();
         if (main_visibility_) {
             main_visibility_->update({viewpoint.x, viewpoint.y, viewpoint.z}, to_array(projection * view));
+            // A camera in a wall (the feeding camera goes through them, as
+            // the original's does) would see every cluster and draw the
+            // whole map: it sees what the player's eyes see instead.
+            if (main_visibility_->sees_all_clusters() && walking_ && simulation_->player()) {
+                main_visibility_->update(simulation_->player()->eye(), to_array(projection * view));
+            }
         }
         if (characters_) {
             characters_->set_player_body(walking_ ? body_ : std::nullopt, time);
@@ -2067,7 +2074,7 @@ private:
     game::NpcActions npc_actions_{gfs_};
     game::NpcCombat npc_combat_{gfs_};
     // Feeding (F held): the paired animation, and the view before it.
-    game::FeedAnimation feed_animation_{gfs_};
+    game::FeedAnimation feed_animation_{npc_actions_};
     bool fed_in_third_person_ = false;
     float feed_started_ = 0, feed_yaw_ = 0; // When the embrace began, and the view's yaw then.
     float feed_blend_ = 0;        // The feeding camera's share of the view (eased in and out).

@@ -81,21 +81,6 @@ CameraView blend_views(const formats::Vec3& eye, const CameraView& from, const C
     return v;
 }
 
-std::shared_ptr<const formats::MdlFile> FeedAnimation::load(const std::string& path) {
-    if (const auto it = cache_.find(path); it != cache_.end()) {
-        return it->second;
-    }
-    std::shared_ptr<const formats::MdlFile> file;
-    if (const auto data = files_.read(path)) {
-        try {
-            file = std::make_shared<const formats::MdlFile>(formats::parse_mdl(*data));
-        } catch (const formats::FormatError&) {
-        }
-    }
-    cache_.emplace(path, file);
-    return file;
-}
-
 std::optional<FeedAnimation::Found> FeedAnimation::find(const std::string& model, const std::string& activity) {
     // Depth first through the includes, as the renderer finds sequences.
     std::vector<std::string> stack{formats::normalize_game_path(model)}, seen;
@@ -106,13 +91,13 @@ std::optional<FeedAnimation::Found> FeedAnimation::find(const std::string& model
             continue;
         }
         seen.push_back(path);
-        const auto file = load(path);
+        const auto file = models_.model(path);
         if (!file) {
             continue;
         }
         for (std::size_t i = 0; i < file->sequences.size(); ++i) {
             const formats::MdlSequence& s = file->sequences[i];
-            if (s.animation >= 0 && formats::iequals(s.activity_name, activity)) {
+            if (!activity.empty() && s.animation >= 0 && formats::iequals(s.activity_name, activity)) {
                 return Found{s.label, anim::sequence_duration(*file, s), file, i};
             }
         }

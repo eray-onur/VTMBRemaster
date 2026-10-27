@@ -161,6 +161,7 @@ private:
     bool initial_hidden_ = false; // As the world made it.
     std::int32_t initial_skin_ = -1;
     bool keyvalues_changed_ = false; // Since the map (or create) made it.
+    mutable std::optional<formats::Vec3> origin_; // "origin" read, until the keyvalues change.
     bool outputs_changed_ = false;
 };
 

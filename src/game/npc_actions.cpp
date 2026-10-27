@@ -50,7 +50,8 @@ std::string_view knockback_direction(std::string_view activity) {
     return {};
 }
 
-std::shared_ptr<const formats::MdlFile> NpcActions::load(const std::string& path) {
+std::shared_ptr<const formats::MdlFile> NpcActions::model(const std::string& name) {
+    const std::string path = formats::normalize_game_path(name);
     if (const auto it = files_cache_.find(path); it != files_cache_.end()) {
         return it->second;
     }
@@ -81,7 +82,7 @@ std::optional<NpcActions::Sequence> NpcActions::find(const std::string& model, s
             continue;
         }
         seen.push_back(path);
-        const auto file = load(path);
+        const auto file = this->model(path);
         if (!file) {
             continue;
         }

@@ -97,7 +97,7 @@ TEST_CASE("Feeding integration: the embrace from behind, its phases and release"
     player.character()->set("BloodPool", 1);
     REQUIRE(sim::attempt_feed(w, player, victim, false, rng) == sim::FeedAttempt::Fed);
     game::NpcActions actions(gfs);
-    game::FeedAnimation feed(gfs);
+    game::FeedAnimation feed(actions);
     const std::string body = game::player_body_model(*w.rules(), *player.character());
     MESSAGE("body " << body);
     REQUIRE(feed.start(w, actions, player, body, victim, 0.0f));
@@ -199,7 +199,7 @@ TEST_CASE("Feeding integration: let go during the grab, a plain release") {
     player.character()->set("BloodPool", 1);
     REQUIRE(sim::attempt_feed(w, player, victim, false, rng) == sim::FeedAttempt::Fed);
     game::NpcActions actions(gfs);
-    game::FeedAnimation feed(gfs);
+    game::FeedAnimation feed(actions);
     REQUIRE(feed.start(w, actions, player, game::player_body_model(*w.rules(), *player.character()), victim, 0.0f));
     player.stop_feeding(w);
     std::vector<std::string> phases;
