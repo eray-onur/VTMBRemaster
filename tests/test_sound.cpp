@@ -550,6 +550,23 @@ TEST_CASE("Effect sounds integration: schemes, doors, items, NPC voices") {
     listen(3.0);
     CHECK(heard.contains("usable/openable/standard_door/close.wav"));
 
+    // The infobar's sounds: money, humanity.
+    auto newest = [&](std::string_view input, std::string_view parameter) {
+        std::set<sim::SoundId> had;
+        for (const auto& [id, s] : w.sounds()) {
+            had.insert(id);
+        }
+        w.fire_input(player, input, parameter, player, player);
+        for (const auto& [id, s] : w.sounds()) {
+            if (!had.contains(id)) {
+                return lower(s.path);
+            }
+        }
+        return std::string();
+    };
+    CHECK(newest("MoneyAdd", "20") == "interface/infobar/money_gained.wav");
+    CHECK(newest("HumanityAdd", "-1") == "interface/infobar/humanity_loss.wav");
+
     // NPC voices: the entity's sound group under its gender; pain, death.
     sim::EntityId npc = sim::kNoEntity;
     for (sim::EntityId id = 0; id < w.entity_count(); ++id) {

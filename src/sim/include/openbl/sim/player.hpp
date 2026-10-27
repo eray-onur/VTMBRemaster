@@ -128,6 +128,8 @@ private:
     void land(World& world, float speed); // Fall damage.
     // After damage: healing starts over, the events fire.
     void hurt_events(World& world, int taken);
+    // An infobar message's sound (client.dll: Interface/Infobar/<name>.wav).
+    void infobar(World& world, std::string_view name);
     // Footsteps, as vampire.dll's step sound update times and voices them.
     void step_sounds(World& world, const UserCommand& cmd, float dt);
 

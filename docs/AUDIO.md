@@ -47,6 +47,38 @@ Sound files are named under `sound/` with the data's own capitals and backslashe
 - Inputs: `PlaySound` (a looping sound starts; a one-shot starts again from the beginning), `StopSound` (fading out if it has a fade out), `ToggleSound`, `Volume` (0..10), `FadeIn` and `FadeOut` (seconds).
 - `flag_no_sfx` is dry (0x800), `flag_no_voice_duck` 0x1000 (not lowered under speech), `flag_skip_collide` 0x200. `sound_event` and `sound_event_level` tell NPCs a sound was heard; OpenBL's NPCs do not listen yet. The pitch and volume LFOs and spin up/down are 0 in every map but one and are not run.
 
+## Footsteps
+
+The player's steps are `vampire.dll`'s step sound update (`0x1011e940`, Source's `UpdateStepSound` with Bloodlines' figures):
+
+- A step can come once its timer has run out, on the ground, moving across it. Walking is under 220 units/s (crouched: 80); the walk threshold is 120 (crouched: 60).
+- The next step comes after 400 ms walking or 300 ms running; 800 ms below 100 units/s across the ground; 100 ms more crouched.
+- Its volume: 0.2 walking, 0.5 running; on dirt (`gamematerial` D) 0.25 and 0.55, on vents (V) 0.4 and 0.7; crouched ×0.35; then × `footstep_pc_vol` (0.5).
+- It plays only while a movement key is held, or when moving faster than a walk (sliding).
+- Feet take turns, a left step then a right one: one of the surface's `stepleft` or `stepright` files at random.
+
+The surface is what the ground trace hits: the brush side's or displacement's texinfo, its material's `$surfaceprop` (the map's pakfile first, a patch material's base), looked up in `scripts/surfaceproperties.txt`. That file lists a surface's sounds as repeated keys, one file each; `base` starts a surface from another's keys (its own keys replace the base's), and `default`'s keys go into every surface lacking them; a material without `$surfaceprop` is `default`.
+
+OpenBL's provisional run speed (190) is under the original's 220, so its player only ever takes walking steps. Ladders (`ladder`, 0.35 every 350 ms), shallow water (`water`) and wading (`wade`, every 600 ms) wait for ladders and water. NPC footsteps are not played yet: `vampire.dll` takes their volume and distance from the template (`NormalFootfallVol`, `NormalFootfallDist`, `HeavyFootfallVol`, `HeavyFootfallDist`) or from `footstep_normal_vol` 0.5, `footstep_normal_dist` 256, `footstep_heavy_vol` 0.85 and `footstep_heavy_dist` 512, but what times each step is not read.
+
+## Effects
+
+**Folder schemes.** `vampire.dll` reads `vdata/system/sndscheme_*.txt` for sound names and finds the files by folder: Weapons (`sound/weapons/melee|ranged|ejection/...`), Usable (`usable/openable`, `usable/switches`, `usable/computers`) and Character (`character/female|male|monster|animal/...`). A sound `name` in a folder is `<name>.wav`, or one of `<name>_1.wav`, `<name>_2.wav`, ... picked at random (`RandomInt(1, n)`); a folder that lacks it falls back to its parent's (a baton has no swish: `weapons/melee/swish_N`). `World::scheme_sound`.
+
+**Items** name their own sounds in `SoundData` blocks: the item's (`pickup`, `swish`), each activation's (`attack`, `attack_npc`, `empty`, `deploy`, `put_away`, `fidget`, `botch`, `stealth_kill_success`, ...) and the magazine's (`reload`, `reload_npc`), each with `sound1`, `sound2`, ... to pick from. `vampire.dll` pairs each with a scheme name (`reload_npc` with `Reload`), the fallback to the item's `sound_group` folder; OpenBL plays the `SoundData` files only. Played: the player's guns' `attack` and `empty`, `reload`, the melee weapon's `attack` (its swish) as a swing begins, `deploy` when readied from the weapon menus, `pickup` when picked up; NPCs' `attack_npc` as they shoot or swing.
+
+**Impacts.** A weapon's `impact_snd_group` (fist, blade, metal, wood, bullet) names the keys of the surface struck: `<group>_<soak|norm|crit>_impact` (vphysics builds them as `%s_%s_impact`). Characters are heard as the `flesh` surface; bullets striking the world as the surface hit's `bullet_norm_impact`. Which of soak, norm and crit the original picks is not read; OpenBL plays soak for a blow that does no damage, crit for one that kills, norm otherwise.
+
+**Doors and switches** use their `soundgroup` (`standard_door`, `metal_chest`, `small_metal_switch`, ...). Doors under `usable/openable/<group>`: `open` as one starts to open, `swing` as it starts to close, `close` once shut, `locked` used while locked. This is OpenBL's reading of the names (and of the movers' own pairs: `func_movelinear` entities name `open` or `swing` as their start sound and `close` as their stop sound); where in the door's motion `vampire.dll` plays them is not read. `func_button` plays its `sounds` file when pressed (else its group's `on`), its `locked_sound` when used locked; `prop_button` its group's `on`; `prop_switch` `on` and `off` in turn.
+
+**NPC voices.** An NPC's voice folder is its `soundgroup`, else its stat template's `SoundGroup`, under `character/<gender>/` (or `monster`, `animal`, the other gender's, wherever the group is). Its gender is the template's `Gender`; for `Male, Female`, OpenBL takes it from the model (a woman's model path says `female`, `prostitute`, `stripper` or `_girl`). Hurt it plays `pain`, killed `death`.
+
+**The infobar** (`client.dll`, `0x10056f00`): every message plays `Interface/Infobar/<InternalName>.wav` (with `_f` or `_m` for the player's sex when the type `NeedsGender`); type 77 plays `Interface/error.wav`. Of the 83 types (82 names, one listed twice), 19 have their own file and `Need_Blood` its gendered pair; the rest are silent. OpenBL has no infobar yet; it plays the sounds of `MoneyAdd` and `MoneyRemove` (`money_gained`, `money_lost`), `HumanityAdd` (`humanity_gain`, `humanity_loss`), a Masquerade violation, an experience award, and a quest's state set (`quest_complete` for a success, else `quest_log_updated`).
+
+**Loudness.** These sounds play at full volume and 75 dB (Source's `ATTN_NORM`, as its 2003 `WeaponSound` emits), from the entity (the player's own are in front at full volume). The original's levels for them are not read.
+
+Not yet: NPC footsteps, physics impacts and scrapes (`impact`, `scrape`), computers and keypads (`usable/computers`), feeding, disciplines, stealth kills, ejected shells (client.dll's `weapons/ejection`), the remaining character sounds (`riled`, `fear_*`, idles, combat barks), and the whispers of Malkavian dialogue.
+
 ## Hearing a sound
 
 A sound's sound level (dB) comes from a radius as `vampire.dll` computes it: 20 log10(radius / 36) + 40, truncated (radius 1250: 70 dB). 0 means heard everywhere.

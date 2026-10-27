@@ -44,6 +44,8 @@ public:
             return false;
         }
         ++c->items[classname()];
+        // Its "pickup" sound, from the player (the item goes now).
+        play_item_sound(world, classname(), "pickup", player->id());
         fire_output(world, "OnPlayerPickup", activator);
         world.remove(id());
         return true;

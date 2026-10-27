@@ -417,7 +417,11 @@ void Player::stay_on_ground(World& world) {
     }
 }
 
-bool Player::input(World&, std::string_view name, std::string_view parameter, EntityId, EntityId) {
+void Player::infobar(World& world, std::string_view name) {
+    world.play_sound(id(), "Interface/Infobar/" + std::string(name) + ".wav", 1.0f, 0);
+}
+
+bool Player::input(World& world, std::string_view name, std::string_view parameter, EntityId, EntityId) {
     Character* c = character();
     if (!c) {
         return false;
@@ -425,18 +429,26 @@ bool Player::input(World&, std::string_view name, std::string_view parameter, En
     const int amount = std::atoi(std::string(parameter).c_str());
     if (iequals(name, "MoneyAdd")) {
         c->money += amount;
+        infobar(world, "money_gained");
     } else if (iequals(name, "MoneyRemove")) {
         c->money = std::max(0, c->money - amount);
+        infobar(world, "money_lost");
     } else if (iequals(name, "ChangeMasqueradeLevel")) {
         c->add("Masquerade", amount);
+        if (amount > 0) {
+            infobar(world, "masquerade_violation");
+        }
     } else if (iequals(name, "HumanityAdd")) {
         c->add("Humanity", amount);
+        infobar(world, amount >= 0 ? "humanity_gain" : "humanity_loss");
     } else if (iequals(name, "Bloodgain")) {
         c->add("BloodPool", amount);
     } else if (iequals(name, "Bloodloss")) {
         c->add("BloodPool", -amount);
     } else if (iequals(name, "AwardExperience")) {
-        award_experience(parameter);
+        if (award_experience(parameter)) {
+            infobar(world, "experience_rewarded");
+        }
     } else {
         return false;
     }
@@ -450,6 +462,12 @@ bool Player::set_quest(World& world, std::string_view title, int state) {
         return false;
     }
     c->quests[quest->title] = state;
+    // The infobar: the quest done, or its log updated.
+    bool done = false;
+    for (const formats::QuestState& s : quest->states) {
+        done = done || (s.id == state && formats::iequals(s.type, "success"));
+    }
+    infobar(world, done ? "quest_complete" : "quest_log_updated");
     for (const formats::QuestState& s : quest->states) {
         if (s.id != state || !c->awarded.insert(quest->title + "/" + std::to_string(state)).second) {
             continue;
