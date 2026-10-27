@@ -140,6 +140,7 @@ Activation activate_discipline(Character& character, std::string_view discipline
             time.remaining += add;
             time.duration += add;
         }
+        character.discipline_activations.push_back(name);
         return Activation::Renewed;
     }
     for (const std::string& e : effects_at(*active, now)) {
@@ -156,6 +157,7 @@ Activation activate_discipline(Character& character, std::string_view discipline
         order = std::max(order, t.order);
     }
     time = {initial, initial, order + 1};
+    character.discipline_activations.push_back(name);
     return Activation::Activated;
 }
 

@@ -5,6 +5,7 @@
 #include "openbl/formats/path.hpp"
 #include "openbl/formats/sound_scheme.hpp"
 #include "openbl/formats/surface_properties.hpp"
+#include "openbl/sim/disciplines.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/formats/vpk.hpp"
 #include "openbl/game/session.hpp"
@@ -590,4 +591,35 @@ TEST_CASE("Effect sounds integration: schemes, doors, items, NPC voices") {
         death = death || (!before.contains(id) && s.source == npc && lower(s.path).find("death") != std::string::npos);
     }
     CHECK(death);
+}
+
+TEST_CASE("Discipline sounds integration: activate, the loop while it lasts, deactivate") {
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem gfs(*game);
+    game::Session session(gfs, {}); // Brujah: Celerity.
+    session.start("sm_hub_1");
+    sim::World& w = session.world();
+    sim::Character& c = *w.player()->character();
+    c.set("BloodPool", 10);
+    auto playing = [&]() {
+        std::multiset<std::string> out;
+        for (const auto& [id, s] : w.sounds()) {
+            if (s.source == w.player()->id()) {
+                out.insert(formats::normalize_game_path(s.path) + (s.loop ? " loop" : ""));
+            }
+        }
+        return out;
+    };
+    REQUIRE(sim::activate_discipline(c, "Celerity") == sim::Activation::Activated);
+    w.advance(0.1);
+    CHECK(playing().contains("disciplines/celerity/activate.wav"));
+    CHECK(playing().contains("disciplines/celerity/maintain.wav loop"));
+    sim::end_discipline(c, "Celerity");
+    w.advance(0.1);
+    CHECK(playing().contains("disciplines/celerity/deactivate.wav"));
+    CHECK_FALSE(playing().contains("disciplines/celerity/maintain.wav loop"));
 }

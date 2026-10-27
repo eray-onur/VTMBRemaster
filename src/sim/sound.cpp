@@ -309,6 +309,9 @@ SoundId World::play_sound(EntityId source, std::string path, float volume, int s
 
 void World::update_sounds(double dt) {
     sound_schemes_.update(*this, dt);
+    if (player_) {
+        player_->discipline_sounds(*this);
+    }
     // One-shots are over once they have played through; an entity removed
     // takes its sounds with it.
     for (auto it = sounds_.begin(); it != sounds_.end();) {

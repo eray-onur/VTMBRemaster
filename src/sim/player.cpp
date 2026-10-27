@@ -417,6 +417,43 @@ void Player::stay_on_ground(World& world) {
     }
 }
 
+void Player::discipline_sounds(World& world) {
+    Character* c = character();
+    if (!c) {
+        return;
+    }
+    // The keys are on the discipline's own stat ("Celerity"), not its
+    // active one ("Active_Celerity").
+    auto sound = [&](std::string_view power, std::string_view key) {
+        if (power.starts_with("Active_")) {
+            power.remove_prefix(7);
+        }
+        const formats::StatDef* def = c->rules().stat(power);
+        return def ? std::string(formats::vdata_field(def->fields, key)) : std::string();
+    };
+    // Turned on or renewed: its activation sound, then its loop while it lasts.
+    for (const std::string& power : std::exchange(c->discipline_activations, {})) {
+        world.play_sound(id(), sound(power, "Snd_ActivateUI"), 1.0f, 0);
+        if (!maintain_sounds_.contains(power)) {
+            Sound s;
+            s.path = sound(power, "Snd_MaintainUI");
+            s.source = id();
+            s.loop = true;
+            maintain_sounds_[power] = s.path.empty() ? 0 : world.start_sound(std::move(s));
+        }
+    }
+    // Ended: the loop stops, its deactivation sound plays.
+    for (auto it = maintain_sounds_.begin(); it != maintain_sounds_.end();) {
+        if (c->discipline_time.contains(it->first)) {
+            ++it;
+            continue;
+        }
+        world.stop_sound(it->second);
+        world.play_sound(id(), sound(it->first, "Snd_DeactivateUI"), 1.0f, 0);
+        it = maintain_sounds_.erase(it);
+    }
+}
+
 void Player::infobar(World& world, std::string_view name) {
     world.play_sound(id(), "Interface/Infobar/" + std::string(name) + ".wav", 1.0f, 0);
 }

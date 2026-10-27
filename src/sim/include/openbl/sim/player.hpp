@@ -13,8 +13,10 @@
 #include "openbl/sim/character.hpp"
 #include "openbl/sim/damage.hpp"
 #include "openbl/sim/entity.hpp"
+#include "openbl/sim/sound.hpp"
 
 #include <array>
+#include <map>
 #include <optional>
 #include <random>
 
@@ -113,6 +115,9 @@ public:
     bool dead() const;
     // MakePlayerUnkillable (the tutorial): damage stops short of death.
     bool unkillable = false;
+    // Disciplines' sounds (stats.txt's Snd_ActivateUI, Snd_MaintainUI,
+    // Snd_DeactivateUI): played as powers start, last and end (the world calls it each tick).
+    void discipline_sounds(World& world);
     // The slow healing: a point every few seconds (UpdateVampHeal_HOT).
     void think(World& world) override;
 
@@ -145,6 +150,7 @@ private:
     float step_time_ = 0;          // Milliseconds to the next footstep.
     bool step_left_ = false;       // The foot that steps next.
     std::int32_t ground_texinfo_ = -1; // What the player stands on.
+    std::map<std::string, SoundId, std::less<>> maintain_sounds_; // Active powers' loops.
     std::optional<Character> character_;
     std::mt19937 rng_{20040110}; // The dice; seeded so that runs repeat.
 };
