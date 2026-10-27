@@ -62,6 +62,13 @@ NpcCombat::Fighter* NpcCombat::fighter(sim::World& world, sim::EntityId id) {
     return nullptr;
 }
 
+void NpcCombat::reset(std::optional<NavGraph> graph) {
+    fighters_.clear();
+    unarmed_.clear();
+    last_.reset();
+    graph_ = std::move(graph);
+}
+
 bool NpcCombat::armed(sim::World& world, sim::EntityId id) {
     return fighter(world, id) != nullptr;
 }
@@ -110,6 +117,22 @@ void NpcCombat::walk(sim::World& world, sim::Entity& e, float dx, float dy) cons
                                sim::kNpcHullMaxs, kMask, e.id());
     if (t.start_solid) {
         return;
+    }
+    if (t.fraction < 0.5f && (t.contents & sim::contents::Monster)) {
+        // Another NPC (or the player) in the way: a step aside, to the
+        // left or the right, whichever is clear.
+        for (const float turn : {60.0f, -60.0f, 90.0f, -90.0f}) {
+            const float c = std::cos(turn / kDegrees), s = std::sin(turn / kDegrees);
+            const float ax = c * dx - s * dy, ay = s * dx + c * dy;
+            const sim::Trace aside = world.trace(lifted, {lifted[0] + ax, lifted[1] + ay, lifted[2]}, sim::kNpcHullMins,
+                                                 sim::kNpcHullMaxs, kMask, e.id());
+            if (!aside.start_solid && aside.fraction >= 1.0f) {
+                dx = ax;
+                dy = ay;
+                t = aside;
+                break;
+            }
+        }
     }
     formats::Vec3 to = t.end;
     if (t.fraction < 1.0f) {
@@ -207,9 +230,37 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
         if (actions.reacting(id)) {
             continue; // Knocked back, blocking, dodging.
         }
-        // Turn to face the player.
-        const float dx = target[0] - at[0], dy = target[1] - at[1];
-        const float distance = std::hypot(dx, dy);
+        const float distance = std::hypot(target[0] - at[0], target[1] - at[1]);
+        // Where it heads: the player, or the next node on its way to them
+        // (the way looked for again every second, nodes passed once reached
+        // or once the one after is in a straight line).
+        formats::Vec3 goal = target;
+        if (graph_ && distance > kReach + 8.0f && !NavGraph::clear(world, id, at, target)) {
+            if (f.path.empty() || time >= f.next_plan) {
+                f.path = graph_->path(world, id, at, target);
+                f.next_plan = time + 1.0f;
+            }
+            while (f.path.size() > 1 && (std::hypot(f.path[0][0] - at[0], f.path[0][1] - at[1]) < 16.0f ||
+                                         NavGraph::clear(world, id, at, f.path[1]))) {
+                f.path.erase(f.path.begin());
+            }
+            if (!f.path.empty()) {
+                goal = f.path.front();
+                // A closed door in the way: it opens it.
+                const sim::Trace door = world.trace({at[0], at[1], at[2] + 18.0f}, {goal[0], goal[1], goal[2] + 18.0f},
+                                                    sim::kNpcHullMins, sim::kNpcHullMaxs, kMask & ~sim::contents::Monster, id);
+                if (door.fraction < 1.0f && door.entity >= 0) {
+                    if (sim::Entity* d = world.entity(static_cast<sim::EntityId>(door.entity))) {
+                        d->open_for(world, id);
+                    }
+                }
+            }
+        } else {
+            f.path.clear();
+        }
+        // Turn to face it.
+        const float dx = goal[0] - at[0], dy = goal[1] - at[1];
+        const float ahead = std::max(std::hypot(dx, dy), 1e-3f);
         const float want = std::atan2(dy, dx) * kDegrees;
         const float off = std::remainder(want - e->yaw(), 360.0f);
         const float turn = std::clamp(off, -kTurnRate * dt, kTurnRate * dt);
@@ -228,7 +279,7 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
             // Arriving, it stands ready a moment before its first swing.
             f.next_attack = std::max(f.next_attack, time + std::uniform_real_distribution<float>(0.5f, 1.0f)(rng));
             if (step > 0.0f && std::abs(off) < 90.0f) {
-                walk(world, *e, dx / distance * step, dy / distance * step);
+                walk(world, *e, dx / ahead * step, dy / ahead * step);
             }
             continue;
         }

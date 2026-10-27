@@ -161,6 +161,16 @@ public:
         return true;
     }
 
+    bool open_for(World& world, EntityId activator) override {
+        if (!(spawnflags() & kUseOpens) || locked_) {
+            return false;
+        }
+        if (target_ < 0.5) {
+            move(world, 1.0, activator);
+        }
+        return true;
+    }
+
 protected:
     static constexpr int kStartsOpen = 1;
     static constexpr int kOneWay = 16;

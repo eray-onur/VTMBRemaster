@@ -647,6 +647,7 @@ public:
         // draw what it reports (hidden entities, switchable light styles).
         // The game session runs the map, with its scripts and the player.
         simulation_ = &session.world();
+        npc_combat_.reset(game::NavGraph::load(gfs_, session.map()));
         if (first && options.third_person) {
             camera_mode_.set_third_person(true);
             third_person_.settle(true);

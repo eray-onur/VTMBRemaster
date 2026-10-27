@@ -105,6 +105,9 @@ public:
     virtual void think(World& world);
     // The player pressed use on it; false if this class cannot be used.
     virtual bool use(World& world, EntityId activator);
+    // An NPC (`activator`) in its way opens it: doors that open on use and
+    // are not locked. False if it does not open for NPCs.
+    virtual bool open_for(World&, EntityId) { return false; }
     // Whether use would do something now (the HUD shows the use cursor).
     virtual bool can_use() const { return talks(); }
     // NPCs with a dialogue file ("dialogname"): using them starts talking,

@@ -53,3 +53,7 @@ Steam release totals: 11,305 nodes and 29,075 links. Some maps have zero nodes.
 ## `.loc`
 
 `maps/graphs/<map>.loc` holds a single decimal integer followed by a line break. It is neither the BSP's map revision nor a CRC32 of the `.bsp`; its meaning is unknown. It is probably used to detect a graph that is out of date with its map.
+
+## Pathfinding
+
+OpenBL's NPCs fighting the player find their way by the graph (code: `game::NavGraph`; test: `tests/test_melee.cpp`, a thug in sm_warehouse_1). Links count for a human when their first hull's value is not 0, both ways, at their lengths. A way runs from the node nearest the NPC that its hull reaches in a straight line (of the 12 nearest within 1024 units, traced a step up, against brushes and props but not NPCs) to the one nearest the player likewise, by A*, then to the player. The NPC heads for the way's first node, passing it once within 16 units or once the next is in a straight line, and looks for the way again every second; while it can go straight at the player it does. A closed door in the way it opens, when the door opens on use and is not locked (`Entity::open_for`); another NPC in its way it steps around, 60° or 90° aside. Not read: the node mask, zones, hull offsets and move types (jumps, climbs); the original's own route smoothing and avoidance.

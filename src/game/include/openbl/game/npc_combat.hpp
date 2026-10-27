@@ -9,6 +9,7 @@
 // the same dice as the player's blows, the other way round.
 
 #include "openbl/game/melee.hpp"
+#include "openbl/game/nav.hpp"
 #include "openbl/game/npc_actions.hpp"
 #include "openbl/sim/damage.hpp"
 #include "openbl/sim/player.hpp"
@@ -33,6 +34,10 @@ class NpcCombat {
 public:
     explicit NpcCombat(const vfs::GameFileSystem& files) : files_(files) {}
 
+    // A new map: no fights, and its node graph to find the way by (none:
+    // NPCs run straight at the player).
+    void reset(std::optional<NavGraph> graph);
+
     // Whether NPC `id` can fight hand to hand: it holds a melee weapon
     // ("additionalequipment", a sim::melee_item) whose attacks
     // its model has (by the item's anim_prefix: ACT_MELEE_ATTACK_TIREIRON).
@@ -43,7 +48,8 @@ public:
 
     // Moves the fights on to `time`: NPCs that hate the player and see them
     // within 512 units join; each fighting NPC not reacting to something
-    // runs at the player (its weapon's run, ACT_RUN_<weapon>, at that run's
+    // runs at the player (by the node graph's way when it cannot go
+    // straight) (its weapon's run, ACT_RUN_<weapon>, at that run's
     // speed, sliding along walls and up steps), stands ready within reach
     // (ACT_READY_<weapon>) turning to face them, and attacks once it faces
     // them and has waited after its last attack. Returns the blows landing
@@ -73,6 +79,8 @@ private:
         float next_attack = 0;
         float next_look = 0; // When it looks for the player again.
         std::uint32_t landed = 0; // The attack that has landed already.
+        std::vector<formats::Vec3> path; // The way to the player, when not straight.
+        float next_plan = 0; // When it looks for the way again.
     };
     Fighter* fighter(sim::World& world, sim::EntityId id);
     // Walks `e` by (dx, dy) as a hull: sliding, up steps, down to the floor.
@@ -82,6 +90,7 @@ private:
     std::map<sim::EntityId, Fighter> fighters_;
     std::map<sim::EntityId, bool> unarmed_; // Looked at, and cannot fight.
     std::optional<float> last_;
+    std::optional<NavGraph> graph_;
 };
 
 } // namespace openbl::game

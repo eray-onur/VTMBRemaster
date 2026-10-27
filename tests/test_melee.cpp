@@ -336,3 +336,71 @@ TEST_CASE("Melee integration: an NPC with fists fights the player on sight") {
     CHECK(combat.fighting(thug));
     CHECK(blows >= 2);
 }
+
+TEST_CASE("Melee integration: an NPC finds its way to the player by the node graph") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/sm_warehouse_1.bsp"));
+    sim::World world(bsp);
+    world.set_rules(&rules);
+    world.set_player_character(sim::Character::from_template(rules, "Player_Brujah", 1));
+    world.start();
+    sim::Player& player = world.spawn_player();
+    world.advance(0.1);
+    auto graph = game::NavGraph::load(fs, "sm_warehouse_1");
+    REQUIRE(graph);
+    const sim::EntityId thug = world.find_by_name("thug_outback").at(0);
+    world.fire_input(thug, "ScriptUnhide", {}, sim::kNoEntity, sim::kNoEntity);
+    const formats::Vec3 at = world.entity(thug)->position();
+
+    // The player at a node 150 to 1000 units off that the thug cannot go
+    // to in a straight line, the way there a detour (half again as long):
+    // up the stairs, through an office door he opens and past a patrolling
+    // thug he steps around. Without the graph he stops 141 units short.
+    const auto length = [](const std::vector<formats::Vec3>& way, formats::Vec3 from) {
+        float sum = 0;
+        for (const formats::Vec3& p : way) {
+            sum += std::hypot(p[0] - from[0], p[1] - from[1]);
+            from = p;
+        }
+        return sum;
+    };
+    std::optional<formats::Vec3> spot;
+    for (const formats::Vec3& n : graph->nodes()) {
+        const float d = std::hypot(n[0] - at[0], n[1] - at[1]);
+        if (d < 150 || d > 1000 || game::NavGraph::clear(world, thug, at, n)) {
+            continue;
+        }
+        const auto way = graph->path(world, thug, at, n);
+        if (way.empty() || length(way, at) < 1.6f * d || !player.teleport(world, {n[0], n[1], n[2] + 8})) {
+            continue;
+        }
+        spot = n;
+        break;
+    }
+    REQUIRE(spot);
+    player.move(world, {}, 1.0f / 60.0f);
+    const auto way = graph->path(world, thug, at, player.feet());
+    CHECK(way.size() >= 2);
+
+    game::NpcCombat combat(fs);
+    combat.reset(std::move(graph));
+    game::NpcActions actions(fs);
+    std::mt19937 rng(7);
+    combat.provoke(world, thug);
+    float nearest = 1e9f;
+    for (int i = 1; i <= 60 * 20; ++i) {
+        const float t = i / 60.0f;
+        combat.update(world, actions, player, t, rng);
+        world.advance(1.0 / 60.0); // Doors swing.
+        actions.update(world, t);
+        const formats::Vec3 p = world.entity(thug)->position();
+        nearest = std::min(nearest, std::hypot(p[0] - player.feet()[0], p[1] - player.feet()[1]));
+    }
+    CHECK(nearest <= game::NpcCombat::kReach + 12.0f);
+}
