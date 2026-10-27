@@ -152,9 +152,26 @@ std::optional<std::size_t> ParticleRenderer::add(const std::string& definition, 
         ++stats_.missing_definitions;
         return std::nullopt;
     }
+    // A slot remove() freed first.
+    for (std::size_t i = 0; i < emitters_.size(); ++i) {
+        if (emitters_[i].removed) {
+            emitters_[i] = std::move(em);
+            return i;
+        }
+    }
     emitters_.push_back(std::move(em));
     stats_.systems = emitters_.size();
     return emitters_.size() - 1;
+}
+
+void ParticleRenderer::remove(std::size_t index) {
+    Emitter& em = emitters_.at(index);
+    em.definition.clear();
+    em.placement = {};
+    em.removed = true;
+    em.quads.clear();
+    // No definition: an effect with nothing in it, should time restart it.
+    em.system = std::make_unique<particles::ParticleSystem>(library_, em.definition, em.origin, em.seed, em.angles);
 }
 
 void ParticleRenderer::place(std::size_t index, const particles::Vec3& origin,

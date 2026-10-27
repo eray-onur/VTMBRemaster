@@ -179,6 +179,22 @@ ParticleSystem::Particle* ParticleSystem::spawn(const Definition& def, const Par
             const float a = uniform(0.0f, 1.0f), b = uniform(0.0f, 1.0f);
             start = Vec3{corner[0] + u[0] * a + v[0] * b, corner[1] + u[1] * a + v[1] * b,
                          corner[2] + u[2] * a + v[2] * b};
+        } else if (!placement_.segments.empty()) {
+            float total = 0;
+            for (const auto& [a, b] : placement_.segments) {
+                total += std::hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+            }
+            float pick = uniform(0.0f, total);
+            for (std::size_t i = 0; i < placement_.segments.size(); ++i) {
+                const auto& [a, b] = placement_.segments[i];
+                const float length = std::hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+                if (pick <= length || i + 1 == placement_.segments.size()) {
+                    const float t = length > 0 ? std::min(pick / length, 1.0f) : 0.0f;
+                    start = Vec3{a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t};
+                    break;
+                }
+                pick -= length;
+            }
         } else if (placement_.precipitation_bounds > 0 && def.precipitation) {
             const float b = placement_.precipitation_bounds;
             start = Vec3{viewer_[0] + uniform(-b, b), viewer_[1] + uniform(-b, b), viewer_[2] + uniform(0.0f, b)};

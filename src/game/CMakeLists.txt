@@ -14,6 +14,7 @@ add_library(openbl_game
     player_view.cpp
     wizard.cpp
     saves.cpp
+    screen_shake.cpp
     session.cpp
     sound_player.cpp)
 add_library(openbl::game ALIAS openbl_game)

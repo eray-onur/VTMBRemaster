@@ -48,6 +48,23 @@ struct ActiveDiscipline {
 // The active ones, in the order they were turned on.
 std::vector<ActiveDiscipline> active_disciplines(const Character& character);
 
+// The particle effects its active disciplines show on the character now:
+// the Particle blocks of their active stats' actions whose Value holds at
+// the level in use (Potence 1's glow at the pelvis and both hands).
+struct DisciplineParticle {
+    std::string discipline; // "Potence".
+    formats::StatParticle particle;
+};
+std::vector<DisciplineParticle> discipline_particles(const Character& character);
+
+// Potence on a melee blow (CBaseCombatCharacter::OnTakeDamage and
+// CreatePotenceHitEffect): which of D_Potence_Hit-1..4_Emitter shows on
+// the victim for a blow of `points` damage from `attacker`: 0 when its
+// Potence is not active; 4 for a blow that kills (with
+// melee_hit_deathblow.wav), else 3 past 5 points, 2 past 1, else 1 (with
+// melee_hit.wav).
+int potence_hit(const Character& attacker, float points, bool killed);
+
 // The disciplines the character can use, in stats.txt's order (what the
 // selection cycles through): those it has at 1 or more.
 std::vector<std::string> usable_disciplines(const Character& character);

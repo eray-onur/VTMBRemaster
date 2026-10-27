@@ -194,6 +194,28 @@ TEST_CASE("Particle placement for the main menu: an area, a colour scale and mov
             CHECK(d.color[0] == doctest::Approx(9000.0f / 255.0f * 0.01f));
         }
     }
+    SUBCASE("children start along a character's bones (attach type Tree), by their length") {
+        ParticleSystem s(lib, "glow", {0, 0, 0});
+        particles::SystemPlacement placement;
+        // A bone 30 long along x, and one 10 long up z from its end.
+        placement.segments = {{{{0, 0, 0}, {30, 0, 0}}}, {{{30, 0, 0}, {30, 0, 10}}}};
+        s.set_placement(placement, nullptr);
+        s.advance(0.2f);
+        const auto q = quads(s);
+        REQUIRE(q.size() > 40);
+        int upper = 0;
+        for (const auto& d : q) {
+            const bool along_x = d.position[1] == doctest::Approx(0) && d.position[2] == doctest::Approx(0) &&
+                                 d.position[0] >= -0.001f && d.position[0] <= 30.001f;
+            const bool up_z = d.position[0] == doctest::Approx(30) && d.position[1] == doctest::Approx(0) &&
+                              d.position[2] >= 0 && d.position[2] <= 10.001f;
+            CHECK((along_x || up_z));
+            upper += up_z && d.position[2] > 0.01f;
+        }
+        // A quarter of them on the shorter bone, give or take.
+        CHECK(upper > static_cast<int>(q.size()) / 10);
+        CHECK(upper < static_cast<int>(q.size()) / 2);
+    }
     SUBCASE("moving the system carries its children along") {
         ParticleSystem s(lib, "glow", {0, 0, 0});
         s.advance(0.2f);

@@ -43,6 +43,9 @@ public:
     std::optional<std::size_t> add(const std::string& definition, const particles::Vec3& origin);
     // Moves an effect and sets where its particles start and how fast they come.
     void place(std::size_t index, const particles::Vec3& origin, const particles::SystemPlacement& placement);
+    // Ends an effect added with add() at once (its particles gone); its index
+    // may be given to a later add().
+    void remove(std::size_t index);
 
     // Advances every effect to `time` (seconds); going back in time restarts
     // them. `eye`: the viewer, whom rain and other attached effects follow.
@@ -74,6 +77,7 @@ private:
         std::uint32_t seed = 1;
         particles::SystemPlacement placement;
         bool skybox = false; // In the 3D skybox's area.
+        bool removed = false; // Ended (remove()); its slot free.
         std::unique_ptr<particles::ParticleSystem> system;
         std::vector<particles::ParticleQuad> quads; // This view's particles (collect_translucent).
     };

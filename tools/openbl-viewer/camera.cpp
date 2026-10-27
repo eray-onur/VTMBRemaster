@@ -16,13 +16,21 @@ glm::vec3 Camera::forward() const {
 }
 
 glm::mat4 Camera::view() const {
+    glm::vec3 f = forward();
     if (render_from) {
         const float y = glm::radians(render_from->yaw);
         const float p = glm::radians(render_from->pitch);
-        const glm::vec3 f{std::cos(p) * std::cos(y), std::cos(p) * std::sin(y), std::sin(p)};
-        return glm::lookAt(render_from->position, render_from->position + f, glm::vec3(0, 0, 1));
+        f = {std::cos(p) * std::cos(y), std::cos(p) * std::sin(y), std::sin(p)};
     }
-    return glm::lookAt(position, position + forward(), glm::vec3(0, 0, 1));
+    const glm::vec3 eye = view_position();
+    glm::vec3 up(0, 0, 1);
+    if (shake_roll != 0.0f) {
+        // Rolled about the view's direction (Rodrigues' rotation of up).
+        const float r = glm::radians(shake_roll);
+        const glm::vec3 k = glm::normalize(f);
+        up = up * std::cos(r) + glm::cross(k, up) * std::sin(r) + k * glm::dot(k, up) * (1.0f - std::cos(r));
+    }
+    return glm::lookAt(eye, eye + f, up);
 }
 
 glm::mat4 Camera::projection(float aspect) const {

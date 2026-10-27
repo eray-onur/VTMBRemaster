@@ -60,6 +60,11 @@ struct HealthRules {
     // shipped rules.txt: -3, -1; -3, -1, 1, 4.)
     float attacker_blocked_major = -3, attacker_blocked = 0;
     float defender_dodge_attack = -4, defender_dodge = -2, defender_block = 0, defender_block_stagger = 2;
+    // Discipline_Info/Potence_ScreenShake: the shake of a Potence killing
+    // blow (amplitude, frequency, seconds, radius; the shipped file: 10, 200,
+    // 0.5, 750).
+    float potence_shake_amplitude = 25, potence_shake_frequency = 150, potence_shake_duration = 1,
+          potence_shake_radius = 750;
 
     static HealthRules from_rules_txt(const formats::KvDocument& doc);
 };

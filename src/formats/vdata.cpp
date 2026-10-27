@@ -146,8 +146,12 @@ std::vector<StatCategory> parse_stats(const KvDocument& doc) {
                     }
                 }
                 each_block(s, "Action", [&](const KvNode& a) {
-                    d.actions.push_back({text(a, "Triggers"), text(a, "Value"), text(a, "Stat"), text(a, "Effect"),
-                                         text(a, "Function")});
+                    StatAction action{text(a, "Triggers"), text(a, "Value"), text(a, "Stat"), text(a, "Effect"),
+                                      text(a, "Function"), {}};
+                    each_block(a, "Particle", [&](const KvNode& p) {
+                        action.particles.push_back({text(p, "Definition"), text(p, "Bone"), text(p, "AttachType")});
+                    });
+                    d.actions.push_back(std::move(action));
                 });
                 d.default_value = number(s, "Default");
                 d.disabled = flag(s, "Disabled");

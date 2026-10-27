@@ -3,12 +3,14 @@
 #include "openbl/formats/mdl.hpp"
 #include "openbl/game/player_body.hpp"
 #include "openbl/game/player_view.hpp"
+#include "openbl/game/screen_shake.hpp"
 #include "openbl/sim/character.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
 #include "test_support.hpp"
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cmath>
 
 using namespace openbl;
@@ -344,4 +346,38 @@ TEST_CASE("Player body integration: the clan's model, its sequences' speeds and 
     player.set_rate(0.3f, 2.0f);
     CHECK(player.cycle(0.3f) == doctest::Approx(0.3f / duration));
     CHECK(player.cycle(0.5f) == doctest::Approx(0.7f / duration));
+}
+
+TEST_CASE("Screen shake: Source's, fading out, by distance") {
+    const game::ShakeParams potence{10, 200, 0.5f, 750};
+    SUBCASE("at the centre: within the amplitude, rolling up to a quarter of it, gone after the duration") {
+        game::ScreenShake shake;
+        shake.start(potence, {0, 0, 0}, {0, 0, 0}, 1.0f);
+        REQUIRE(shake.active());
+        float largest = 0;
+        for (int i = 1; i <= 30; ++i) {
+            const game::ShakeOffset o = shake.update(1.0f + i / 60.0f, 1 / 60.0f);
+            for (const float v : o.offset) {
+                CHECK(std::abs(v) <= 10.0f);
+                largest = std::max(largest, std::abs(v));
+            }
+            CHECK(std::abs(o.roll) <= 2.5f);
+        }
+        CHECK(largest > 0.5f);
+        const game::ShakeOffset after = shake.update(1.6f, 0.1f);
+        CHECK(after.offset[0] == 0.0f);
+        CHECK(after.roll == 0.0f);
+        CHECK_FALSE(shake.active());
+    }
+    SUBCASE("beyond the radius nothing; a quarter of the way out three quarters of it") {
+        game::ScreenShake far;
+        far.start(potence, {0, 0, 0}, {800, 0, 0}, 0.0f);
+        CHECK_FALSE(far.active());
+        game::ScreenShake near(7), centre(7);
+        near.start(potence, {0, 0, 0}, {187.5f, 0, 0}, 0.0f);
+        centre.start(potence, {0, 0, 0}, {0, 0, 0}, 0.0f);
+        const game::ShakeOffset a = near.update(0.1f, 0.1f), b = centre.update(0.1f, 0.1f);
+        CHECK(a.offset[0] == doctest::Approx(b.offset[0] * 0.75f));
+        CHECK(a.roll == doctest::Approx(b.roll * 0.75f));
+    }
 }

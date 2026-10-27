@@ -484,3 +484,57 @@ TEST_CASE("Disciplines: activating, renewing, effects and running out") {
     CHECK(ventrue.shown_discipline()->discipline == usable[1]);
     CHECK(select_next_discipline(ventrue, true) == usable[0]);
 }
+
+TEST_CASE("Disciplines: Potence's strength, its glow and its blows") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const Rules rules = Rules::load(fs);
+    Character brujah = Character::from_template(rules, "Player_Brujah", 1);
+    brujah.set("Potence", 3);
+    const int strength = brujah.current("Strength");
+    const int blood = brujah.current("BloodPool");
+    CHECK(potence_hit(brujah, 10, false) == 0); // Not active: nothing.
+    CHECK(discipline_particles(brujah).empty());
+
+    // Level 2: a blood point, 25 seconds, Strength +1 a level ("Discipline
+    // (Potence)" in force once for each level's Action).
+    REQUIRE(activate_discipline(brujah, "Potence", 2) == Activation::Activated);
+    CHECK(brujah.current("BloodPool") == blood - 1);
+    CHECK(brujah.current("Strength") == strength + 2);
+    REQUIRE(active_disciplines(brujah).size() == 1);
+    CHECK(active_disciplines(brujah)[0].remaining == doctest::Approx(25));
+
+    // Its glow: the body's from the pelvis down every bone, a flash, both hands.
+    const auto glow = discipline_particles(brujah);
+    REQUIRE(glow.size() == 4);
+    CHECK(glow[0].discipline == "Potence");
+    CHECK(glow[0].particle.definition == "D_Potence_1BP_Emitter");
+    CHECK(glow[0].particle.bone == "Bip01 pelvis");
+    CHECK(glow[0].particle.attach_type == "Tree");
+    CHECK(glow[1].particle.definition == "D_Potence_1BP_Emitter_FlashStart");
+    CHECK(glow[2].particle.definition == "D_Potence_1BP_Emitter_Hand");
+    CHECK(glow[2].particle.bone == "Bip01 r Hand");
+    CHECK(glow[2].particle.attach_type == "Bone");
+    CHECK(glow[3].particle.bone == "Bip01 l Hand");
+
+    // A blow's effect by its damage; a killing blow's the fourth.
+    CHECK(potence_hit(brujah, 0.5f, false) == 1);
+    CHECK(potence_hit(brujah, 1, false) == 1);
+    CHECK(potence_hit(brujah, 3, false) == 2);
+    CHECK(potence_hit(brujah, 5, false) == 2);
+    CHECK(potence_hit(brujah, 6, false) == 3);
+    CHECK(potence_hit(brujah, 1, true) == 4);
+
+    // rules.txt's shake for its killing blows.
+    CHECK(rules.health.potence_shake_amplitude == doctest::Approx(10));
+    CHECK(rules.health.potence_shake_frequency == doctest::Approx(200));
+    CHECK(rules.health.potence_shake_duration == doctest::Approx(0.5f));
+    CHECK(rules.health.potence_shake_radius == doctest::Approx(750));
+
+    end_all_disciplines(brujah);
+    CHECK(brujah.current("Strength") == strength);
+    CHECK(discipline_particles(brujah).empty());
+}

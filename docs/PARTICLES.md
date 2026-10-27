@@ -6,7 +6,7 @@ How OpenBL runs the effects described in [formats/particles.md](formats/particle
 
 ## Where effects come from
 
-`env_particle` entities (1,121 in the maps) and `func_particle` brushes (83) name a definition (`particle_definition`) and start when `active` is 1 and they are not `StartHidden`; the rest are started by scripts (Phase 2; `openbl-viewer --show NAME` starts one by targetname). Not handled yet: `params_particle` and `params_explosion` (used by scripts), particles attached to props (`prop_haunted`) and other `attach_type` values.
+`env_particle` entities (1,121 in the maps) and `func_particle` brushes (83) name a definition (`particle_definition`) and start when `active` is 1 and they are not `StartHidden`; the rest are started by scripts (Phase 2; `openbl-viewer --show NAME` starts one by targetname). Not handled yet: `params_particle` and `params_explosion` (used by scripts), particles attached to props (`prop_haunted`) and other `attach_type` values. Disciplines attach effects to characters' bones (`Bone`, and `Tree`: children starting along a bone and those under it; [scripting/disciplines.md](scripting/disciplines.md#particles)).
 
 - **`ramp_scale`** multiplies every emission rate. Santa Monica's rain (`sm_hub_1`, `sm_hub_2`, `sm_oceanhouse_2`) starts at 0: a `logic_timer` fades `GlobalWetness` in 3 to 5 minutes into the map (`FadeGlobalWetness`, Phase 2), so at first the original shows no rain there. `sm_pier_1` and `sp_endsequences_b` start at 1.
 - **`func_particle`** (fire walls in `la_malkavian_4`/`_5` and `sp_endsequences_a`, `la_bradbury_3`'s blood rain, and the scripted rain boxes): the root's children start at random points in the brush's bounds (relative to the entity's origin), plus their spawn offsets.

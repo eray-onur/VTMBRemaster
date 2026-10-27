@@ -27,11 +27,15 @@ struct Camera {
         float pitch = 0.0f, yaw = 0.0f;
     };
     std::optional<Eye> render_from;
+    // A screen shake (game::ScreenShake): moves the picture's viewpoint and
+    // rolls it about the view's direction (degrees).
+    glm::vec3 shake{0.0f};
+    float shake_roll = 0.0f;
 
     glm::vec3 forward() const;
     // The view drawn: from render_from when set.
     glm::mat4 view() const;
-    glm::vec3 view_position() const { return render_from ? render_from->position : position; }
+    glm::vec3 view_position() const { return (render_from ? render_from->position : position) + shake; }
     glm::mat4 projection(float aspect) const;
 
     // Right mouse: look (the caller captures the cursor). WASD: move. E/Q or Space/Ctrl: up/down. Shift: fast.

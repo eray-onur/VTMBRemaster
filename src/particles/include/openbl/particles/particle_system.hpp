@@ -119,6 +119,10 @@ struct SystemPlacement {
     // The main menu's effects: the root's children start at random points of
     // this parallelogram (a corner and its two edges), set each frame.
     std::optional<std::array<Vec3, 3>> area;
+    // A character's bones (attach type Tree): the root's children start at
+    // random points along these segments (each bone from its parent's
+    // place), picked by their length; set each frame.
+    std::vector<std::array<Vec3, 2>> segments;
     // Scales the colour of the root's children as they start (the main
     // menu's glow fades in and dims with its label's size).
     float color_scale = 1.0f;

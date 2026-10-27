@@ -40,6 +40,13 @@ HealthRules HealthRules::from_rules_txt(const formats::KvDocument& doc) {
     threshold("SuccessesForDefenderDodge", r.defender_dodge);
     threshold("SuccessesForDefenderBlock", r.defender_block);
     threshold("SuccessesForDefenderBlockStagger", r.defender_block_stagger);
+    const auto shake = [&](std::string_view key, float& out) {
+        out = formats::vdata_number(doc, "RuleData/Discipline_Info/Potence_ScreenShake/" + std::string(key), out);
+    };
+    shake("Amplitude", r.potence_shake_amplitude);
+    shake("Frequency", r.potence_shake_frequency);
+    shake("Duration", r.potence_shake_duration);
+    shake("Radius", r.potence_shake_radius);
     return r;
 }
 

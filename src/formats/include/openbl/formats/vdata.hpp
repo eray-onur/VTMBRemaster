@@ -32,12 +32,22 @@ std::string_view vdata_field(const VdataFields& fields, std::string_view key);
 // "BloodPool -1"); without, for as long as it holds such a value (a trait
 // effect group, "Effect" "Discipline (Auspex1)"). "Function" names engine code
 // ("BloodHealFunc").
+// A particle effect a stat's action shows on its character: Potence's
+// "D_Potence_1BP_Emitter" at "Bip01 pelvis", "Tree" (the original also has
+// "Bone" attachments).
+struct StatParticle {
+    std::string definition;
+    std::string bone;
+    std::string attach_type;
+};
+
 struct StatAction {
     std::string triggers;  // "Inc", or empty.
     std::string value;     // The values it applies at: ">0", "1", "<3".
     std::string stat;      // "BloodPool -1".
     std::string effect;    // A trait effect group's InternalName.
     std::string function;
+    std::vector<StatParticle> particles;
 };
 
 struct StatDef {

@@ -175,44 +175,88 @@ void CharacterRenderer::set_ragdoll(std::int32_t entity, std::vector<formats::Md
     }
 }
 
-std::optional<std::array<float, 3>> CharacterRenderer::bone_position(std::int32_t entity, std::string_view bone) const {
+const CharacterRenderer::Instance* CharacterRenderer::instance_of(std::int32_t entity) const {
+    if (entity == kPlayerBody) {
+        return player_ ? &instances_[player_->instance] : nullptr;
+    }
     for (const Instance& inst : instances_) {
-        if (inst.entity != entity || !inst.model || !inst.model->mdl) {
-            continue;
+        if (inst.entity == entity && inst.model && inst.model->mdl) {
+            return &inst;
         }
-        if (!inst.posed) {
-            return std::nullopt;
-        }
-        const auto& bones = inst.model->mdl->bones;
-        for (std::size_t b = 0; b < bones.size(); ++b) {
-            if (bones[b].name.size() != bone.size() ||
-                !std::equal(bone.begin(), bone.end(), bones[b].name.begin(), [](char x, char y) {
-                    return std::tolower(static_cast<unsigned char>(x)) == std::tolower(static_cast<unsigned char>(y));
-                })) {
-                continue;
-            }
-            // The bone's origin in the mesh's bind pose (the inverse of
-            // pose_to_bone, a rotation and translation, applied to zero),
-            // moved by its skinning matrix, then into the world by the
-            // instance's transform (column-major).
-            const auto& inv = bones[b].pose_to_bone;
-            std::array<float, 3> p{};
-            for (int r = 0; r < 3; ++r) {
-                p[r] = -(inv[0][r] * inv[0][3] + inv[1][r] * inv[1][3] + inv[2][r] * inv[2][3]);
-            }
-            if (b < inst.skinning.size()) {
-                const auto& m = inst.skinning[b];
-                p = {m[0][0] * p[0] + m[0][1] * p[1] + m[0][2] * p[2] + m[0][3],
-                     m[1][0] * p[0] + m[1][1] * p[1] + m[1][2] * p[2] + m[1][3],
-                     m[2][0] * p[0] + m[2][1] * p[1] + m[2][2] * p[2] + m[2][3]};
-            }
-            const auto& t = inst.transform;
-            return std::array<float, 3>{t[0] * p[0] + t[4] * p[1] + t[8] * p[2] + t[12],
-                                        t[1] * p[0] + t[5] * p[1] + t[9] * p[2] + t[13],
-                                        t[2] * p[0] + t[6] * p[1] + t[10] * p[2] + t[14]};
+    }
+    return nullptr;
+}
+
+std::optional<std::size_t> CharacterRenderer::bone_index(const Instance& inst, std::string_view bone) {
+    const auto& bones = inst.model->mdl->bones;
+    for (std::size_t b = 0; b < bones.size(); ++b) {
+        if (bones[b].name.size() == bone.size() &&
+            std::equal(bone.begin(), bone.end(), bones[b].name.begin(), [](char x, char y) {
+                return std::tolower(static_cast<unsigned char>(x)) == std::tolower(static_cast<unsigned char>(y));
+            })) {
+            return b;
         }
     }
     return std::nullopt;
+}
+
+std::array<float, 3> CharacterRenderer::bone_at(const Instance& inst, std::size_t b) {
+    // The bone's origin in the mesh's bind pose (the inverse of
+    // pose_to_bone, a rotation and translation, applied to zero), moved by
+    // its skinning matrix, then into the world by the instance's transform
+    // (column-major).
+    const auto& inv = inst.model->mdl->bones[b].pose_to_bone;
+    std::array<float, 3> p{};
+    for (int r = 0; r < 3; ++r) {
+        p[r] = -(inv[0][r] * inv[0][3] + inv[1][r] * inv[1][3] + inv[2][r] * inv[2][3]);
+    }
+    if (b < inst.skinning.size()) {
+        const auto& m = inst.skinning[b];
+        p = {m[0][0] * p[0] + m[0][1] * p[1] + m[0][2] * p[2] + m[0][3],
+             m[1][0] * p[0] + m[1][1] * p[1] + m[1][2] * p[2] + m[1][3],
+             m[2][0] * p[0] + m[2][1] * p[1] + m[2][2] * p[2] + m[2][3]};
+    }
+    const auto& t = inst.transform;
+    return {t[0] * p[0] + t[4] * p[1] + t[8] * p[2] + t[12], t[1] * p[0] + t[5] * p[1] + t[9] * p[2] + t[13],
+            t[2] * p[0] + t[6] * p[1] + t[10] * p[2] + t[14]};
+}
+
+std::optional<std::array<float, 3>> CharacterRenderer::bone_position(std::int32_t entity, std::string_view bone) const {
+    const Instance* inst = instance_of(entity);
+    if (!inst || !inst->posed) {
+        return std::nullopt;
+    }
+    const auto b = bone_index(*inst, bone);
+    return b ? std::optional(bone_at(*inst, *b)) : std::nullopt;
+}
+
+std::vector<std::array<std::array<float, 3>, 2>> CharacterRenderer::bone_tree(std::int32_t entity,
+                                                                              std::string_view bone) const {
+    std::vector<std::array<std::array<float, 3>, 2>> out;
+    const Instance* inst = instance_of(entity);
+    if (!inst || !inst->posed) {
+        return out;
+    }
+    const auto root = bone_index(*inst, bone);
+    if (!root) {
+        return out;
+    }
+    // Bones come after their parents: those under the root, each from its parent.
+    const auto& bones = inst->model->mdl->bones;
+    std::vector<bool> under(bones.size(), false);
+    under[*root] = true;
+    for (std::size_t b = *root + 1; b < bones.size(); ++b) {
+        const std::int32_t parent = bones[b].parent;
+        if (parent >= 0 && under[static_cast<std::size_t>(parent)]) {
+            under[b] = true;
+            out.push_back({bone_at(*inst, static_cast<std::size_t>(parent)), bone_at(*inst, b)});
+        }
+    }
+    if (out.empty()) {
+        const auto p = bone_at(*inst, *root);
+        out.push_back({p, p});
+    }
+    return out;
 }
 
 void CharacterRenderer::apply_flex(Instance& inst, const std::map<std::string, float>& face) const {

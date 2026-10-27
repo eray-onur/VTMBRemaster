@@ -43,6 +43,7 @@
 #include "openbl/game/player_body.hpp"
 #include "openbl/game/player_view.hpp"
 #include "openbl/game/session.hpp"
+#include "openbl/game/screen_shake.hpp"
 #include "openbl/game/sound_player.hpp"
 #include "openbl/sim/damage.hpp"
 #include "openbl/sim/feeding.hpp"
@@ -91,6 +92,7 @@
 #include <iostream>
 #include <memory>
 #include <optional>
+#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -835,6 +837,8 @@ public:
             walking_ = false;
             body_.reset();
             camera.render_from.reset();
+            camera.shake = glm::vec3(0.0f);
+            camera.shake_roll = 0.0f;
             return;
         }
         // Down to where the camera is: feet 64 units below the eye.
@@ -1187,11 +1191,23 @@ public:
             animation.sequence = "fists_ready";
         }
         body_.reset();
-        if (third_person_.body_visible() && !body_model_.empty()) {
-            body_ = render::PlayerBody{body_model_,      player.feet(),      player.facing(),
-                                       third_person_.body_alpha(), animation.sequence, animation.move_yaw,
-                                       animation.speed,  animation.restart};
+        // Unseen in first person, the body still moves while disciplines
+        // show particles on it (their glow at its bones).
+        const bool glowing = player.character() && !sim::discipline_particles(*player.character()).empty();
+        if ((third_person_.body_visible() || glowing) && !body_model_.empty()) {
+            body_ = render::PlayerBody{body_model_,
+                                       player.feet(),
+                                       player.facing(),
+                                       third_person_.body_visible() ? third_person_.body_alpha() : 0.0f,
+                                       animation.sequence,
+                                       animation.move_yaw,
+                                       animation.speed,
+                                       animation.restart};
         }
+        // A screen shake (a Potence killing blow's) moves the view.
+        const game::ShakeOffset shake = shake_.update(fight_clock_, dt);
+        camera.shake = {shake.offset[0], shake.offset[1], shake.offset[2]};
+        camera.shake_roll = shake.roll;
         // Disciplines, as the original: the mouse wheel selects the next or
         // previous one, the right button uses it (MOUSE2, vdiscipline_last),
         // F8 ends them all (vdiscipline_endall). The left button is for
@@ -1344,6 +1360,7 @@ public:
             characters_->set_view_model(walking_ ? view_model_ : std::nullopt, time);
             characters_->update(time, main_visibility_.get());
             update_ragdolls(time);
+            update_character_effects(time);
         }
         // Models lit by styled lights follow them (as the world's lightmaps do).
         auto& styles = frame_styles_;
@@ -1771,6 +1788,9 @@ private:
         const float points = sim::melee_damage(*victim, roll, melee_weapon_.damage);
         const bool killed = simulation_->hurt_npc(id, points, melee_weapon_.damage.bits, player.id());
         impact(id, wielded_, points, killed);
+        if (const int potence = sim::potence_hit(*me, points, killed); potence > 0) {
+            potence_blow(player, id, strike.at, potence);
+        }
         npc_combat_.interrupt(id);
         const std::string played = npc_actions_.react(*simulation_, id, player.feet(), sim::DefenderReaction::Hit,
                                                       reactions, {}, killed, raw_attack, fight_clock_, melee_rng_);
@@ -1873,6 +1893,146 @@ private:
             if (sim::Entity* e = simulation_->entity(id)) {
                 e->place(*simulation_, ragdoll.centre(), e->yaw()); // Where it is drawn and seen from.
             }
+        }
+    }
+    // Particle effects on characters: the player's active disciplines'
+    // (stats.txt's Particle actions, while their level holds) and a Potence
+    // blow's on its victim for some seconds (docs/scripting/disciplines.md#particles).
+    struct CharacterEffect {
+        std::size_t index = 0;   // In particles_.
+        std::int32_t entity = 0; // The character renderer's: an NPC's entity, or kPlayerBody.
+        std::string bone;        // Empty: `offset` from the entity's place.
+        bool tree = false;       // Its particles start along the bone and every bone under it.
+        formats::Vec3 offset{};
+        float until = -1;        // Scene time it ends; negative: while its discipline holds.
+    };
+    std::map<std::string, CharacterEffect> discipline_effects_; // By discipline, definition and bone.
+    std::vector<CharacterEffect> timed_effects_;
+    game::ScreenShake shake_;
+    std::optional<CharacterEffect> start_effect(const std::string& definition, std::int32_t entity, std::string bone,
+                                                bool tree, const formats::Vec3& offset, float until) {
+        if (!particles_) {
+            return std::nullopt;
+        }
+        const auto index = particles_->add(definition, {0, 0, 0});
+        if (!index) {
+            return std::nullopt;
+        }
+        CharacterEffect fx{*index, entity, std::move(bone), tree, offset, until};
+        place_effect(fx);
+        return fx;
+    }
+    void place_effect(const CharacterEffect& fx) {
+        particles::SystemPlacement placement;
+        std::optional<std::array<float, 3>> at;
+        if (!fx.bone.empty() && characters_) {
+            if (fx.tree) {
+                const auto segments = characters_->bone_tree(fx.entity, fx.bone);
+                if (!segments.empty()) {
+                    at = segments.front()[0];
+                    placement.segments.assign(segments.begin(), segments.end());
+                }
+            } else {
+                at = characters_->bone_position(fx.entity, fx.bone);
+            }
+        }
+        if (!at) {
+            // Its place: the player's feet, or the NPC's.
+            formats::Vec3 base{};
+            if (fx.entity == render::CharacterRenderer::kPlayerBody) {
+                if (!simulation_->player()) {
+                    return;
+                }
+                base = simulation_->player()->feet();
+            } else if (const sim::Entity* e = simulation_->entity(static_cast<sim::EntityId>(fx.entity))) {
+                base = e->position();
+            } else {
+                return;
+            }
+            at = std::array<float, 3>{base[0] + fx.offset[0], base[1] + fx.offset[1], base[2] + fx.offset[2]};
+        }
+        particles_->place(fx.index, *at, placement);
+    }
+    void update_character_effects(float time) {
+        if (!particles_) {
+            return;
+        }
+        // The player's disciplines. Screen effects (Fortitude's and
+        // Protean's views, "ScreenCenter" and "ScreenBorder") are not shown yet.
+        std::set<std::string> wanted;
+        const sim::Player* player = simulation_->player();
+        if (walking_ && player && player->character()) {
+            for (const sim::DisciplineParticle& d : sim::discipline_particles(*player->character())) {
+                std::string type = d.particle.attach_type;
+                std::transform(type.begin(), type.end(), type.begin(),
+                               [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                const bool tree = type == "tree" || type == "bonetree";
+                if (!tree && type != "bone" && type != "bonesinglepoint" && type != "hitbox") {
+                    continue;
+                }
+                const std::string key = d.discipline + "|" + d.particle.definition + "|" + d.particle.bone;
+                wanted.insert(key);
+                if (!discipline_effects_.contains(key)) {
+                    if (auto fx = start_effect(d.particle.definition, render::CharacterRenderer::kPlayerBody,
+                                               d.particle.bone, tree, {}, -1.0f)) {
+                        discipline_effects_.emplace(key, std::move(*fx));
+                    }
+                }
+            }
+        }
+        for (auto it = discipline_effects_.begin(); it != discipline_effects_.end();) {
+            if (!wanted.contains(it->first)) {
+                particles_->remove(it->second.index);
+                it = discipline_effects_.erase(it);
+                continue;
+            }
+            place_effect(it->second);
+            ++it;
+        }
+        for (auto it = timed_effects_.begin(); it != timed_effects_.end();) {
+            if (time > it->until) {
+                particles_->remove(it->index);
+                it = timed_effects_.erase(it);
+                continue;
+            }
+            place_effect(*it);
+            ++it;
+        }
+    }
+    // Potence on a blow (docs/scripting/disciplines.md#potence): the
+    // victim's D_Potence_Hit-N_Emitter where it was struck for 10 seconds,
+    // with its sound; a killing blow also the deathblow's two emitters (at
+    // its Bip01 Spine2 and at its feet) and rules.txt's screen shake.
+    void potence_blow(const sim::Player& player, sim::EntityId id, const formats::Vec3& struck, int hit) {
+        const sim::Entity* e = simulation_->entity(id);
+        if (!e) {
+            return;
+        }
+        const float now = simulation_clock_.value_or(0.0f);
+        const auto npc = static_cast<std::int32_t>(id);
+        const formats::Vec3 at = e->position();
+        const formats::Vec3 offset{struck[0] - at[0], struck[1] - at[1], struck[2] - at[2]};
+        if (auto fx = start_effect("D_Potence_Hit-" + std::to_string(hit) + "_Emitter", npc, {}, false, offset,
+                                   now + 10.0f)) {
+            timed_effects_.push_back(std::move(*fx));
+        }
+        simulation_->play_sound(id, hit == 4 ? "disciplines/potence/melee_hit_deathblow.wav"
+                                             : "disciplines/potence/melee_hit.wav");
+        if (hit != 4) {
+            return;
+        }
+        if (auto fx = start_effect("D_Potence_DeathBlow_Emitter", npc, "Bip01 Spine2", false, {}, now + 10.0f)) {
+            timed_effects_.push_back(std::move(*fx));
+        }
+        if (auto fx = start_effect("D_Potence_DeathBlow2_Emitter", npc, {}, false, {}, now + 10.0f)) {
+            timed_effects_.push_back(std::move(*fx));
+        }
+        if (const sim::Character* me = player.character()) {
+            const sim::HealthRules& r = me->rules().health;
+            // Started at the player, who feels all of it.
+            shake_.start({r.potence_shake_amplitude, r.potence_shake_frequency, r.potence_shake_duration,
+                          r.potence_shake_radius},
+                         player.eye(), player.eye(), fight_clock_);
         }
     }
     std::map<sim::EntityId, formats::Vec3> dying_; // Killed, and how fast thrown.

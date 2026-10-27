@@ -165,10 +165,17 @@ public:
                       const CharacterDrawSettings& settings);
 
     const CharacterStats& stats() const { return stats_; }
+    // The entity number for the player's body (set_player_body) in
+    // bone_position and bone_tree.
+    static constexpr std::int32_t kPlayerBody = -2;
     // Where a bone of a map entity's character is now, in the world (the pose
     // of the last update); nullopt if there is no such character or bone, or
     // it has not been posed yet.
     std::optional<std::array<float, 3>> bone_position(std::int32_t entity, std::string_view bone) const;
+    // A bone and every bone under it, each as the segment from its parent's
+    // place to its own, in the world (particles attached as a "Tree"); one
+    // point for a bone with none under it, nothing as bone_position.
+    std::vector<std::array<std::array<float, 3>, 2>> bone_tree(std::int32_t entity, std::string_view bone) const;
     // Every bone of a map entity's character in the world (3x4, the pose of
     // the last update); nullopt if there is no such character or it has not
     // been posed yet.
@@ -348,6 +355,10 @@ private:
         float lit_yaw = 0.0f;
     };
     std::optional<PlayerState> player_;
+    // A map entity's character (kPlayerBody: the player's body), or null.
+    const Instance* instance_of(std::int32_t entity) const;
+    static std::optional<std::size_t> bone_index(const Instance& inst, std::string_view bone);
+    static std::array<float, 3> bone_at(const Instance& inst, std::size_t b);
     struct ViewState {
         std::size_t instance = 0;
         std::string model, activity, hands;

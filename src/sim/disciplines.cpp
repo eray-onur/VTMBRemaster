@@ -203,6 +203,36 @@ void run_disciplines(Character& character, double seconds) {
     }
 }
 
+int potence_hit(const Character& attacker, float points, bool killed) {
+    if (attacker.current("Active_Potence") <= 0) {
+        return 0;
+    }
+    return killed ? 4 : points > 5 ? 3 : points > 1 ? 2 : 1;
+}
+
+std::vector<DisciplineParticle> discipline_particles(const Character& character) {
+    std::vector<DisciplineParticle> out;
+    for (const auto& category : character.rules().stats) {
+        if (!formats::iequals(category.key, "ActiveDisciplines")) {
+            continue;
+        }
+        for (const auto& s : category.stats) {
+            const int level = character.current(s.internal_name);
+            if (level <= 0 || s.internal_name.size() <= 7) {
+                continue;
+            }
+            for (const auto& a : s.actions) {
+                if (a.triggers.empty() && value_holds(a.value, level)) {
+                    for (const auto& p : a.particles) {
+                        out.push_back({s.internal_name.substr(7), p});
+                    }
+                }
+            }
+        }
+    }
+    return out;
+}
+
 std::vector<ActiveDiscipline> active_disciplines(const Character& character) {
     std::vector<ActiveDiscipline> out;
     std::vector<int> orders;
