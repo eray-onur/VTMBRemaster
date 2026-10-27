@@ -650,6 +650,7 @@ public:
         // The game session runs the map, with its scripts and the player.
         simulation_ = &session.world();
         npc_combat_.reset(game::NavGraph::load(gfs_, session.map()));
+        arm_npcs();
         dying_.clear();
         ragdolls_.clear();
         items_drawn_ = 0;
@@ -1534,6 +1535,9 @@ private:
         npc_combat_.interrupt(id);
         const std::string played = npc_actions_.react(*simulation_, id, player.feet(), sim::DefenderReaction::Hit,
                                                       reactions, {}, killed, raw_attack, fight_clock_, melee_rng_);
+        if (killed && characters_) {
+            characters_->set_weapon(static_cast<std::int32_t>(id), {}); // Dropped.
+        }
         if (killed) {
             // Limp from the next pose: thrown as a flying knockback throws
             // (docs/scripting/melee.md#reactions), else knocked back a little.
@@ -1554,6 +1558,32 @@ private:
             killed && last && last->classname().starts_with("item_") && !last->removed()) {
             const formats::Vec3 at = last->position();
             std::cout << "  dropped " << last->classname() << " at " << at[0] << " " << at[1] << " " << at[2] << "\n";
+        }
+    }
+    // NPCs' weapons in their hands (docs/scripting/melee.md#weapons-in-hand):
+    // their "additionalequipment" item's wield model, a woman's for models
+    // under a "female" folder.
+    void arm_npcs() {
+        if (!characters_ || !simulation_ || !simulation_->rules()) {
+            return;
+        }
+        const auto& items = simulation_->rules()->item_defs;
+        for (sim::EntityId id = 0; id < simulation_->entity_count(); ++id) {
+            const sim::Entity* e = simulation_->entity(id);
+            if (!e || !sim::npc_character_class(e->classname())) {
+                continue;
+            }
+            const auto item = items.find(std::string(e->value("additionalequipment")));
+            if (item == items.end() || !item->second.type.starts_with("weapon")) {
+                continue;
+            }
+            const std::string model = formats::normalize_game_path(e->value("model"));
+            const bool woman = model.find("female") != std::string::npos;
+            const std::string& wield = woman && !item->second.wield_model_f.empty() ? item->second.wield_model_f
+                                                                                   : item->second.wield_model_m;
+            if (!wield.empty() && !formats::normalize_game_path(wield).ends_with("w_null.mdl")) {
+                characters_->set_weapon(static_cast<std::int32_t>(id), wield);
+            }
         }
     }
     // Ragdolls (docs/scripting/melee.md#ragdolls): the dead, once the

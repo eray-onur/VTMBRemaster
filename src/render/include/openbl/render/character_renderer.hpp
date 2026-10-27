@@ -154,6 +154,11 @@ public:
     // the last update); nullopt if there is no such character or it has not
     // been posed yet.
     std::optional<std::vector<formats::MdlMatrix>> bone_pose(std::int32_t entity) const;
+    // A weapon in a map entity's character's hands (its item's wield model,
+    // wieldmodel_m or _f): bone-merged, its bones that the character has
+    // (Bip01 R Hand...) placed as the character's, the others carried as in
+    // its bind pose. An empty path takes it away.
+    void set_weapon(std::int32_t entity, const std::string& path);
     // A ragdoll's pose for a map entity's character from now on: every bone
     // in the world, as bone_pose gives them, instead of its animation;
     // empty: back to its animation.
@@ -262,6 +267,12 @@ private:
         std::optional<float> hold;
         bool held = false;
         formats::Vec3 placed{}; // Where its leaves and box were taken.
+        // A weapon (set_weapon): the instance it is held by, and per bone of
+        // its own the owner's bone of that name (-1: carried by its parent,
+        // `carried` from it).
+        std::optional<std::size_t> owner;
+        std::vector<std::int32_t> owner_bone;
+        std::vector<formats::MdlMatrix> carried;
     };
 
     const Model* load_model(const std::string& path);

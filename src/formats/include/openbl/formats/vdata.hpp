@@ -192,6 +192,8 @@ struct ItemDef {
     int worth = 0;          // item_worth: barter prices start from it.
     std::string info_model; // The model the inventory turns in its window.
     std::string world_model; // playermodel: drawn lying in the world (w_null.mdl: none).
+    // wieldmodel_m, wieldmodel_f: in a man's or a woman's hands, bone-merged.
+    std::string wield_model_m, wield_model_f;
     // SpriteData: the inventory tile when selected ("weapon") and not
     // ("weapon_s"), with their size in a 640x480 layout.
     std::string sprite, sprite_unselected;

@@ -112,6 +112,53 @@ std::optional<std::vector<formats::MdlMatrix>> CharacterRenderer::bone_pose(std:
     return std::nullopt;
 }
 
+void CharacterRenderer::set_weapon(std::int32_t entity, const std::string& path) {
+    std::optional<std::size_t> owner;
+    for (std::size_t i = 0; i < instances_.size(); ++i) {
+        if (instances_[i].entity == entity && !instances_[i].owner) {
+            owner = i;
+        }
+    }
+    // The one it holds now goes.
+    for (Instance& inst : instances_) {
+        if (inst.owner && owner && *inst.owner == *owner) {
+            inst.owner.reset(); // Stays hidden: no longer updated.
+            inst.hidden = true;
+        }
+    }
+    const Model* model = path.empty() || !owner ? nullptr : load_model(formats::normalize_game_path(path));
+    if (!model || !instances_[*owner].model || !instances_[*owner].model->mdl) {
+        return;
+    }
+    const auto& bones = model->mdl->bones;
+    const auto& theirs = instances_[*owner].model->mdl->bones;
+    Instance inst;
+    inst.model = model;
+    inst.owner = owner;
+    inst.owner_bone.assign(bones.size(), -1);
+    inst.carried.resize(bones.size());
+    const auto bind = formats::mdl_world_transforms(bones, formats::mdl_bind_pose(bones));
+    for (std::size_t b = 0; b < bones.size(); ++b) {
+        for (std::size_t o = 0; o < theirs.size(); ++o) {
+            if (formats::iequals(bones[b].name, theirs[o].name)) {
+                inst.owner_bone[b] = static_cast<std::int32_t>(o);
+                break;
+            }
+        }
+        const std::int32_t parent = bones[b].parent;
+        inst.carried[b] = parent >= 0 ? concat(invert(bind[static_cast<std::size_t>(parent)]), bind[b]) : bind[b];
+    }
+    inst.skinning = formats::mdl_skinning_matrices(bones, bind);
+    for (const Mesh& mesh : model->skins[0]) {
+        inst.envmapped = inst.envmapped || mesh.material->envmap;
+        inst.has_translucent = inst.has_translucent || mesh.material->translucent;
+    }
+    inst.cubemap = instances_[*owner].cubemap;
+    inst.leaves = instances_[*owner].leaves;
+    inst.hidden = true; // Until its owner is posed.
+    instances_.push_back(std::move(inst));
+}
+
 void CharacterRenderer::set_ragdoll(std::int32_t entity, std::vector<formats::MdlMatrix> bones) {
     for (Instance& inst : instances_) {
         if (inst.entity == entity) {
@@ -1061,6 +1108,35 @@ void CharacterRenderer::update(float time, const formats::ViewVisibility* visibl
         if (inst.player && inst.hold && !inst.held && inst.player->cycle(time) >= *inst.hold) {
             inst.player->set_rate(time, 0.0f);
             inst.held = true;
+        }
+        if (inst.owner) {
+            // A weapon: where its owner's hands are.
+            const Instance& owner = instances_[*inst.owner];
+            inst.transform = owner.transform;
+            inst.hidden = owner.hidden;
+            inst.lighting = owner.lighting;
+            inst.leaves = owner.leaves;
+            inst.mins = owner.mins;
+            inst.maxs = owner.maxs;
+            const auto& bones = inst.model->mdl->bones;
+            const auto& theirs = owner.model->mdl->bones;
+            std::vector<formats::MdlMatrix> world(bones.size());
+            for (std::size_t b = 0; b < bones.size(); ++b) {
+                const std::int32_t o = inst.owner_bone[b];
+                const std::int32_t parent = bones[b].parent;
+                if (o >= 0 && static_cast<std::size_t>(o) < owner.skinning.size()) {
+                    world[b] = concat(owner.skinning[static_cast<std::size_t>(o)],
+                                      invert(theirs[static_cast<std::size_t>(o)].pose_to_bone));
+                } else if (parent >= 0) {
+                    world[b] = concat(world[static_cast<std::size_t>(parent)], inst.carried[b]);
+                } else {
+                    world[b] = inst.carried[b];
+                }
+            }
+            inst.skinning = formats::mdl_skinning_matrices(bones, world);
+            inst.posed = owner.posed;
+            inst.hidden = owner.hidden || !owner.posed;
+            continue;
         }
         if (!inst.ragdoll.empty() && inst.model && inst.model->mdl &&
             inst.ragdoll.size() == inst.model->mdl->bones.size()) {
