@@ -1,0 +1,207 @@
+// Feeding (docs/scripting/feeding.md): vampire.dll's CBasePlayer::Replenish
+// (0x10168320), LookForGrappleVictim (0x101690b0), AttemptFeed
+// (0x10168910) and CBaseCombatCharacter's CanBeFedUponBy, ResistsFeeding,
+// FeedBegin, Feed, DecBloodPool and GrappleSoundCmd (0x103395f0-0x1033b400).
+
+#include "openbl/sim/feeding.hpp"
+
+#include "openbl/formats/path.hpp"
+#include "openbl/sim/damage.hpp"
+#include "openbl/sim/player.hpp"
+#include "openbl/sim/sound.hpp"
+#include "openbl/sim/world.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+
+namespace openbl::sim {
+namespace {
+
+// A character's template: the player's clan's ("Player_Ventrue"), an NPC's
+// stattemplate (else NPCGeneric).
+formats::CharTemplate template_of(const World& world, EntityId id) {
+    const Rules* rules = world.rules();
+    const Entity* e = world.entity(id);
+    if (!rules || !e) {
+        return {};
+    }
+    if (const Player* p = world.player(); p && p->id() == id) {
+        const Character* c = p->character();
+        return c ? formats::resolve_char_template(rules->templates,
+                                                  "Player_" + std::string(clan_name(c->current("Clan"))))
+                 : formats::CharTemplate{};
+    }
+    const std::string name(e->value("stattemplate"));
+    auto t = formats::resolve_char_template(rules->templates, name.empty() ? "NPCGeneric" : name);
+    return t.template_name.empty() ? formats::resolve_char_template(rules->templates, "NPCGeneric") : t;
+}
+
+bool general_flag(const formats::CharTemplate& t, std::string_view key) {
+    return std::atoi(std::string(formats::vdata_field(t.general, key)).c_str()) != 0;
+}
+
+} // namespace
+
+EntityId find_feed_victim(World& world, const Player& player, float pitch, float yaw) {
+    // 32 ahead and 32 below, in the view's frame.
+    const float p = pitch * 3.14159265f / 180.0f, y = yaw * 3.14159265f / 180.0f;
+    const formats::Vec3 forward{std::cos(p) * std::cos(y), std::cos(p) * std::sin(y), -std::sin(p)};
+    const formats::Vec3 up{std::sin(p) * std::cos(y), std::sin(p) * std::sin(y), std::cos(p)};
+    const formats::Vec3 eye = player.eye();
+    const formats::Vec3 end{eye[0] + 32 * forward[0] - 32 * up[0], eye[1] + 32 * forward[1] - 32 * up[1],
+                            eye[2] + 32 * forward[2] - 32 * up[2]};
+    const Trace t = world.trace(eye, end, {-8, -8, -8}, {8, 8, 8},
+                                contents::Solid | contents::Moveable | contents::Window | contents::Monster, player.id());
+    if (t.fraction >= 1.0f || t.entity < 0) {
+        return kNoEntity;
+    }
+    const auto id = static_cast<EntityId>(t.entity);
+    const Entity* e = world.entity(id);
+    Character* c = e && npc_character_class(e->classname()) ? world.character(id) : nullptr;
+    return c && !dead(*c) ? id : kNoEntity;
+}
+
+FeedAttempt attempt_feed(World& world, Player& player, EntityId victim, bool fighting, std::mt19937& rng) {
+    Character* me = player.character();
+    Character* them = victim != kNoEntity ? world.character(victim) : nullptr;
+    if (!me || !them) {
+        return FeedAttempt::NoVictim;
+    }
+    const formats::CharTemplate theirs = template_of(world, victim);
+    // CanBeFedUponBy, CanBeFedUpon: alive, with blood, not "NoBiting", and
+    // the player not feeding already.
+    if (dead(*them) || them->current("BloodPool") <= 0 || general_flag(theirs, "NoBiting") ||
+        player.feeding() != kNoEntity) {
+        return FeedAttempt::NotFeedable;
+    }
+    // OpenBL's order for the original's three refusals.
+    if (me->current("BloodPool") >= me->current("BloodPool_Max")) {
+        player.infobar(world, "feed_failed_sated");
+        return FeedAttempt::Sated;
+    }
+    if (general_flag(template_of(world, player.id()), "Is_BlueBlood") && !general_flag(theirs, "Is_BlueBlood")) {
+        player.infobar(world, "feed_failed_not_blueblood");
+        return FeedAttempt::NotBlueblood;
+    }
+    if (general_flag(theirs, "Has_Badblood")) {
+        player.infobar(world, "feed_failed_badblood");
+        return FeedAttempt::BadBlood;
+    }
+    // ResistsFeeding: only when fighting the player, unless "FastFood" or
+    // Fx_No_Resist_Feeding.
+    const bool resists = fighting && !general_flag(theirs, "FastFood") && them->fx("Fx_No_Resist_Feeding") == 0;
+    if (resists) {
+        const int brawl = me->trait("Close_Combat_Brawl").value_or(0);
+        const int hacking = them->trait("Hacking").value_or(0);
+        if (brawl <= roll_dice(hacking, 6, rng).net()) {
+            player.infobar(world, "feed_attempt_failed");
+            return FeedAttempt::Resisted;
+        }
+    }
+    // FeedBegin: the bonus a feeding trait gives against the other sex.
+    int bonus = 0;
+    if (me->fx("Fx_Feed_Bonus_Opp_Gender") > 0 && me->current("Gender") != them->current("Gender")) {
+        bonus = me->fx("Fx_Feed_Bonus_Opp_Gender");
+    }
+    player.begin_feeding(world, victim, bonus);
+    return FeedAttempt::Fed;
+}
+
+// The player's side: FeedBegin, Feed's pulses, the release.
+
+void Player::begin_feeding(World& world, EntityId victim, int bonus) {
+    Character* them = world.character(victim);
+    if (!them) {
+        return;
+    }
+    Feeding f;
+    f.victim = victim;
+    f.bonus = bonus;
+    // The victim's blood when full, against which its health falls.
+    f.victim_full = std::max(them->stat("BloodPool") ? them->stat("BloodPool")->base : 0, 1);
+    // The first pulse comes after (its blood + 1) x 0.15 + 0.3 seconds.
+    f.interval = static_cast<float>(them->current("BloodPool") + 1) * 0.15f + 0.3f;
+    f.next_pulse = world.time() + f.interval;
+    // GrappleSoundCmd: the heartbeat (heard everywhere), the feeder's and
+    // the victim's start and loop (sndscheme_char.txt's Feed_On_ and
+    // Fed_Upon_).
+    auto loop = [&](EntityId source, const std::string& path, int soundlevel) -> SoundId {
+        if (path.empty()) {
+            return 0;
+        }
+        Sound s;
+        s.path = path;
+        s.source = source;
+        s.soundlevel = soundlevel;
+        s.loop = true;
+        return world.start_sound(std::move(s));
+    };
+    f.heartbeat = loop(id(), "Interface/heartbeat_loop.wav", 0);
+    const std::string mine = std::string("character/") + (character() && character()->male() ? "male" : "female");
+    world.play_sound(id(), world.scheme_sound(mine, "feed_on_start"));
+    play_character_sound(world, victim, "fed_upon_start");
+    f.loop = loop(id(), world.scheme_sound(mine, "feed_on_loop"), 75);
+    f.victim_loop = loop(victim, world.scheme_sound(character_sound_folder(world, victim), "fed_upon_loop"), 75);
+    feeding_ = f;
+}
+
+void Player::stop_feeding(World& world) {
+    if (!feeding_) {
+        return;
+    }
+    for (const SoundId s : {feeding_->heartbeat, feeding_->loop, feeding_->victim_loop}) {
+        world.stop_sound(s);
+    }
+    const std::string mine = std::string("character/") + (character() && character()->male() ? "male" : "female");
+    world.play_sound(id(), world.scheme_sound(mine, "feed_on_end"));
+    if (const Character* them = world.character(feeding_->victim); them && !sim::dead(*them)) {
+        play_character_sound(world, feeding_->victim, "fed_upon_end");
+    }
+    feeding_.reset();
+}
+
+void Player::feed_tick(World& world) {
+    if (!feeding_) {
+        return;
+    }
+    Character* me = character();
+    Character* them = world.character(feeding_->victim);
+    // CanFeed: the victim alive with blood left.
+    if (!me || !them || sim::dead(*them) || them->current("BloodPool") <= 0 || dead()) {
+        stop_feeding(world);
+        return;
+    }
+    while (feeding_ && world.time() >= feeding_->next_pulse) {
+        // A pulse: a point of blood (the bonus once, with the first), each
+        // healing the player by VampFeedingHeal_Info's ratio.
+        const int points = 1 + std::exchange(feeding_->bonus, 0);
+        for (int i = 0; i < points; ++i) {
+            me->add("BloodPool", 1);
+            heal(*me, me->rules().health.blood_to_health);
+        }
+        // DecBloodPool: the victim loses it, its health falling with its
+        // blood (its damage at least Max_Health x the share drained); dry,
+        // it dies.
+        const int blood = them->add("BloodPool", -1);
+        const int max_health = them->current("Max_Health");
+        const int drained = feeding_->victim_full - std::max(blood, 0);
+        const int damage = static_cast<int>(static_cast<float>(max_health) / feeding_->victim_full * drained);
+        if (them->current("Health") < damage) {
+            them->set("Health", damage);
+        }
+        if (blood <= 0) {
+            const EntityId victim = feeding_->victim;
+            world.hurt_npc(victim, static_cast<float>(max_health) * 2.0f, 0, id());
+            stop_feeding(world);
+            return;
+        }
+        // The pulses come faster: 0.15 s sooner each, down to 0.3 s.
+        if (feeding_->interval > 0.3f) {
+            feeding_->interval -= 0.15f;
+        }
+        feeding_->next_pulse += feeding_->interval;
+    }
+}
+
+} // namespace openbl::sim

@@ -125,6 +125,18 @@ public:
     void save_state(formats::KvNode& out) const override;
     void load_state(World& world, const formats::KvNode& in) override;
 
+    // Feeding (openbl/sim/feeding.hpp): on whom, kNoEntity if not.
+    EntityId feeding() const { return feeding_ ? feeding_->victim : kNoEntity; }
+    // FeedBegin (attempt_feed calls it): the pulses' clock, the sounds;
+    // `bonus` points of blood more with the first pulse.
+    void begin_feeding(World& world, EntityId victim, int bonus = 0);
+    // Let go (the feed key released), or the victim gone: the sounds' ends.
+    void stop_feeding(World& world);
+    // The pulses due (the world calls it each tick).
+    void feed_tick(World& world);
+    // An infobar message's sound (client.dll: Interface/Infobar/<name>.wav).
+    void infobar(World& world, std::string_view name);
+
 private:
     void categorize(World& world);
     void slide(World& world, float dt); // TryPlayerMove: move, clipping velocity against what it hits.
@@ -133,8 +145,6 @@ private:
     void land(World& world, float speed); // Fall damage.
     // After damage: healing starts over, the events fire.
     void hurt_events(World& world, int taken);
-    // An infobar message's sound (client.dll: Interface/Infobar/<name>.wav).
-    void infobar(World& world, std::string_view name);
     // Footsteps, as vampire.dll's step sound update times and voices them.
     void step_sounds(World& world, const UserCommand& cmd, float dt);
 
@@ -151,6 +161,15 @@ private:
     bool step_left_ = false;       // The foot that steps next.
     std::int32_t ground_texinfo_ = -1; // What the player stands on.
     std::map<std::string, SoundId, std::less<>> maintain_sounds_; // Active powers' loops.
+    struct Feeding {
+        EntityId victim = kNoEntity;
+        double next_pulse = 0;
+        float interval = 0;  // Seconds to the next pulse (m_flNextFeedDuration).
+        int bonus = 0;       // Points more with the next pulse.
+        int victim_full = 1; // The victim's blood when full.
+        SoundId heartbeat = 0, loop = 0, victim_loop = 0;
+    };
+    std::optional<Feeding> feeding_;
     std::optional<Character> character_;
     std::mt19937 rng_{20040110}; // The dice; seeded so that runs repeat.
 };

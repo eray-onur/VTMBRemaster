@@ -8,6 +8,7 @@ add_library(openbl_sim
     disciplines.cpp
     effects.cpp
     entity.cpp
+    feeding.cpp
     logic.cpp
     movers.cpp
     player.cpp

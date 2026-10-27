@@ -19,6 +19,7 @@ add_executable(openbl_tests
     test_cloth.cpp
     test_dialogue.cpp
     test_dlg.cpp
+    test_feeding.cpp
     test_expressions.cpp
     test_face.cpp
     test_fnt.cpp
