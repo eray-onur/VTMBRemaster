@@ -46,6 +46,7 @@ int key_index(SDL_Scancode code) {
     case SDL_SCANCODE_7: case SDL_SCANCODE_KP_7: return static_cast<int>(Key::Num7);
     case SDL_SCANCODE_8: case SDL_SCANCODE_KP_8: return static_cast<int>(Key::Num8);
     case SDL_SCANCODE_9: case SDL_SCANCODE_KP_9: return static_cast<int>(Key::Num9);
+    case SDL_SCANCODE_R: return static_cast<int>(Key::R);
     default: return -1;
     }
 }

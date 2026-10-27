@@ -421,11 +421,13 @@ void Hud::draw_item_menu(const sim::World& world) {
             ui_.fill({tile.x, tile.y, 1, tile.h}, faint);
             ui_.fill({tile.x + tile.w - 1, tile.y, 1, tile.h}, faint);
         }
-        // Guns: the rounds, a full magazine and those carried ("6/0").
+        // Guns: the rounds in the magazine and those carried ("6/0").
         if (def.magazine > 0 && character) {
             if (const render::UiFont* font = ui_.font("HudFont")) {
                 const auto carried = character->ammo.find(menu_[i]);
-                const std::string rounds = std::to_string(def.magazine) + "/" +
+                const auto loaded = magazines_.find(menu_[i]);
+                const int in = loaded != magazines_.end() ? loaded->second : def.magazine;
+                const std::string rounds = std::to_string(in) + "/" +
                                            std::to_string(carried == character->ammo.end() ? 0 : carried->second);
                 ui_.text(*font, tile.x + tile.w - 8 * s - ui_.text_width(*font, rounds), tile.y + tile.h - 8 * s, rounds,
                          {1, 1, 1, 1});

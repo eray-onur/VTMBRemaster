@@ -13,6 +13,7 @@
 #include "openbl/sim/world.hpp"
 
 #include <deque>
+#include <map>
 #include <vector>
 #include <string>
 #include <string_view>
@@ -36,6 +37,8 @@ public:
     // emblem (`icon`: hud/catagory_icons/meleeweapons...); empty: no menu.
     void set_item_menu(std::vector<std::string> items, std::size_t highlighted,
                        std::string icon = "meleeweapons");
+    // Rounds in the guns' magazines, by class (a gun not in it: full).
+    void set_magazines(std::map<std::string, int> rounds) { magazines_ = std::move(rounds); }
 
 private:
     struct Line {
@@ -49,6 +52,7 @@ private:
     std::vector<std::string> menu_;
     std::size_t menu_highlight_ = 0;
     std::string menu_icon_;
+    std::map<std::string, int> magazines_;
 
     render::UiRenderer& ui_;
     std::deque<Line> lines_;

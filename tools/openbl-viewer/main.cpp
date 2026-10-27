@@ -237,7 +237,8 @@ Options parse_args(int argc, char** argv) {
                 const std::pair<const char*, Key> names[] = {{"W", Key::W},         {"A", Key::A},       {"S", Key::S},
                                                              {"D", Key::D},         {"E", Key::E},       {"Z", Key::Z},
                                                              {"Space", Key::Space}, {"Ctrl", Key::Ctrl}, {"Shift", Key::Shift},
-                                                             {"Tab", Key::Tab},     {"F1", Key::F1},       {"F2", Key::F2},     {"F3", Key::F3}};
+                                                             {"Tab", Key::Tab},     {"F1", Key::F1},       {"F2", Key::F2},     {"F3", Key::F3},
+                                                             {"R", Key::R}};
                 const auto it = std::find_if(std::begin(names), std::end(names),
                                              [&](const auto& n) { return formats::iequals(n.first, name); });
                 if (it == std::end(names)) {
@@ -481,6 +482,11 @@ public:
     virtual void set_third_person(bool) {}
     // The weapon menu open (the items it offers, the highlighted one); empty: none.
     virtual std::tuple<std::vector<std::string>, std::size_t, std::string> item_menu() const { return {}; }
+    // Rounds in the magazine of each gun the player has readied (by class).
+    virtual const std::map<std::string, int>& magazines() const {
+        static const std::map<std::string, int> none;
+        return none;
+    }
     // Where a camera shot's point is, `npc` being the one talked to.
     virtual std::optional<game::ShotPlacement> shot_point(const formats::ShotPoint&, sim::EntityId) const {
         return std::nullopt;
@@ -912,15 +918,21 @@ public:
                     menu_click = true;
                     const std::string& picked = item_menu_[menu_pick_];
                     if (menu_kind_ == 1 && !fighter_.current() && wield(picked)) {
+                        gun_ready_ = false;
                         fists_ = true;
                         camera_mode_.wield(game::CameraClass::Melee);
                         if (characters_) {
                             characters_->set_player_weapon(wield_model_);
                         }
                         std::cout << "wielding " << wielded_ << "\n";
-                    } else if (menu_kind_ == 2) {
-                        readied_gun_ = picked; // Not fired yet.
-                        std::cout << "gun " << picked << " (firing not yet)\n";
+                    } else if (menu_kind_ == 2 && ready_gun(picked)) {
+                        readied_gun_ = picked;
+                        fists_ = false;
+                        camera_mode_.wield(game::CameraClass::Ranged);
+                        if (characters_) {
+                            characters_->set_player_weapon(gun_model_);
+                        }
+                        std::cout << "readied " << picked << "\n";
                     } else if (menu_kind_ == 3) {
                         worn_ = picked; // Not worn yet.
                         std::cout << "armour " << picked << " (wearing not yet)\n";
@@ -935,7 +947,13 @@ public:
         // movement keys held; again within an attack's combo window chains
         // its next. Z with them readied holsters them (unarmed, first person).
         fight_clock_ += dt;
-        if (input.pressed(platform::MouseButton::Left) && !knockdown_ && !menu_click) {
+        if (gun_ready_ && input.pressed(Key::R)) {
+            reload(player);
+        }
+        if (gun_ready_ && input.pressed(platform::MouseButton::Left) && !knockdown_ && !menu_click) {
+            const glm::vec3 f = camera.forward();
+            fire(player, {f.x, f.y, f.z});
+        } else if (input.pressed(platform::MouseButton::Left) && !knockdown_ && !menu_click) {
             if (!fists_) {
                 fists_ = true;
                 camera_mode_.wield(game::CameraClass::Melee);
@@ -997,7 +1015,12 @@ public:
         // The view: at the eyes, or the third-person camera behind them.
         // Unarmed (camera class noswitch), togglecamera (Z) flips it.
         if (input.pressed(Key::Z)) {
-            if (fists_) {
+            if (gun_ready_) {
+                gun_ready_ = false; // Holstered.
+                if (characters_) {
+                    characters_->set_player_weapon({});
+                }
+            } else if (fists_) {
                 fists_ = false;
                 camera_mode_.set_third_person(false);
                 if (characters_) {
@@ -1772,6 +1795,113 @@ private:
         }
         return false;
     }
+    // The player's guns (docs/scripting/melee.md#the-players-guns): readied
+    // from the F2 menu, fired with the left button, reloaded with R.
+    bool ready_gun(const std::string& name) {
+        const auto& items = simulation_->rules()->item_defs;
+        const auto item = items.find(name);
+        if (item == items.end() || item->second.activations.empty()) {
+            return false;
+        }
+        const auto& a = item->second.activations.front();
+        const auto number = [&](std::string_view key, float fallback) {
+            const std::string_view v = formats::vdata_field(a, key);
+            return v.empty() ? fallback : static_cast<float>(std::atof(std::string(v).c_str()));
+        };
+        gun_weapon_ = sim::MeleeWeapon::from_activation(a);
+        gun_spread_ = number("SpreadAngle", 5.0f);
+        gun_rate_ = number("Attack_Rate", 0.5f);
+        gun_size_ = std::max(item->second.magazine, 1);
+        magazines_.try_emplace(name, gun_size_); // Given loaded.
+        gun_model_ = player_female_ && !item->second.wield_model_f.empty() ? item->second.wield_model_f
+                                                                           : item->second.wield_model_m;
+        if (formats::normalize_game_path(gun_model_).ends_with("w_null.mdl")) {
+            gun_model_.clear();
+        }
+        gun_ready_ = true;
+        return true;
+    }
+    void reload(sim::Player& player) {
+        sim::Character* c = player.character();
+        if (!c) {
+            return;
+        }
+        int& rounds = magazines_[readied_gun_];
+        int& carried = c->ammo[readied_gun_];
+        const int taken = std::min(gun_size_ - rounds, carried);
+        rounds += std::max(taken, 0);
+        carried -= std::max(taken, 0);
+        std::cout << "reloaded: " << rounds << "/" << carried << "\n";
+    }
+    // A shot along `aim` from the eyes, off by up to half the gun's
+    // SpreadAngle; what it meets first, an NPC is hit: the attack value
+    // (Ranged_Combat) against soak, no defence.
+    void fire(sim::Player& player, formats::Vec3 aim) {
+        if (fight_clock_ < next_shot_) {
+            return;
+        }
+        next_shot_ = fight_clock_ + gun_rate_;
+        int& rounds = magazines_[readied_gun_];
+        if (rounds <= 0) {
+            std::cout << "click: empty (R reloads)\n";
+            return;
+        }
+        --rounds;
+        const float cone = gun_spread_ * 0.5f / 57.29578f * std::sqrt(std::uniform_real_distribution<float>(0, 1)(melee_rng_));
+        const float around = std::uniform_real_distribution<float>(0, 6.2831853f)(melee_rng_);
+        formats::Vec3 side{-aim[1], aim[0], 0};
+        const float sl = std::max(std::hypot(side[0], side[1]), 1e-3f);
+        side = {side[0] / sl, side[1] / sl, 0};
+        const formats::Vec3 up{aim[1] * side[2] - aim[2] * side[1], aim[2] * side[0] - aim[0] * side[2],
+                               aim[0] * side[1] - aim[1] * side[0]};
+        for (int k = 0; k < 3; ++k) {
+            aim[k] = std::cos(cone) * aim[k] + std::sin(cone) * (std::cos(around) * side[k] + std::sin(around) * up[k]);
+        }
+        const formats::Vec3 eye = player.eye();
+        const formats::Vec3 end{eye[0] + aim[0] * 8192, eye[1] + aim[1] * 8192, eye[2] + aim[2] * 8192};
+        const sim::Trace t = simulation_->trace(eye, end, {0, 0, 0}, {0, 0, 0},
+                                                sim::contents::Solid | sim::contents::Moveable | sim::contents::Window |
+                                                    sim::contents::Monster,
+                                                player.id());
+        const auto id = static_cast<sim::EntityId>(t.entity);
+        const sim::Entity* e = t.entity >= 0 ? simulation_->entity(id) : nullptr;
+        sim::Character* victim = e && sim::npc_character_class(e->classname()) ? simulation_->character(id) : nullptr;
+        const sim::Character* me = player.character();
+        std::cout << "shot (" << rounds << " left)";
+        if (!victim || !me || sim::dead(*victim)) {
+            std::cout << (t.fraction < 1.0f ? ": hits the world\n" : ": misses\n");
+            return;
+        }
+        npc_combat_.provoke(*simulation_, id);
+        sim::MeleeRoll roll = sim::roll_melee(*me, *victim, gun_weapon_, melee_rng_);
+        roll.defense = 0;
+        const float points = sim::melee_damage(*victim, roll, gun_weapon_.damage);
+        const bool killed = simulation_->hurt_npc(id, points, gun_weapon_.damage.bits, player.id());
+        npc_combat_.interrupt(id);
+        const std::string played = npc_actions_.react(*simulation_, id, player.feet(), sim::DefenderReaction::Hit,
+                                                      nullptr, {}, killed, 0.0f, fight_clock_, melee_rng_);
+        if (killed) {
+            if (characters_) {
+                characters_->set_weapon(static_cast<std::int32_t>(id), {});
+            }
+            dying_[id] = {aim[0] * 80.0f, aim[1] * 80.0f, 20.0f}; // Limp, pushed by the shot.
+        }
+        std::cout << ": hits " << (e->targetname().empty() ? e->classname() : e->targetname()) << ", attack "
+                  << roll.attack << " - soak " << roll.soak << " = " << roll.margin() << ", "
+                  << static_cast<int>(points) << " damage, " << sim::hit_points(*victim) << " of "
+                  << victim->current("Max_Health") << " left" << (killed ? ": dead" : "") << "\n";
+    }
+    bool gun_ready_ = false;
+    sim::MeleeWeapon gun_weapon_;
+    float gun_spread_ = 0, gun_rate_ = 0.5f, next_shot_ = 0;
+    int gun_size_ = 1;
+    std::string gun_model_;
+    std::map<std::string, int> magazines_; // Rounds in each gun's magazine.
+
+public:
+    const std::map<std::string, int>& magazines() const override { return magazines_; }
+
+private:
     std::string wielded_ = "item_w_fists";
     std::vector<std::string> item_menu_; // The weapon menu open: what it offers (empty: closed).
     int menu_kind_ = 0;                  // Which: 1 melee (F1), 2 ranged (F2), 3 armour (F3).
@@ -3385,6 +3515,7 @@ int run(const Options& options) {
                     ui_renderer->set_opacity(hud_opacity);
                     const auto [menu_items, menu_pick, menu_icon] = scene->item_menu();
                     hud->set_item_menu(menu_items, menu_pick, menu_icon);
+                    hud->set_magazines(scene->magazines());
                     hud->draw(&world, conversation ? sim::kNoEntity : target, time);
                     ui_renderer->set_opacity(1.0f);
                 }
