@@ -1,0 +1,179 @@
+#include "openbl/game/feed_animation.hpp"
+
+#include "openbl/anim/animation.hpp"
+#include "openbl/formats/error.hpp"
+#include "openbl/formats/path.hpp"
+
+#include <algorithm>
+#include <cmath>
+
+namespace openbl::game {
+namespace {
+
+constexpr float kDegrees = 57.29577951308232f;
+
+float angle_diff(float a, float b) {
+    float d = std::fmod(a - b, 360.0f);
+    if (d > 180.0f) {
+        d -= 360.0f;
+    } else if (d < -180.0f) {
+        d += 360.0f;
+    }
+    return d;
+}
+
+} // namespace
+
+std::shared_ptr<const formats::MdlFile> FeedAnimation::load(const std::string& path) {
+    if (const auto it = cache_.find(path); it != cache_.end()) {
+        return it->second;
+    }
+    std::shared_ptr<const formats::MdlFile> file;
+    if (const auto data = files_.read(path)) {
+        try {
+            file = std::make_shared<const formats::MdlFile>(formats::parse_mdl(*data));
+        } catch (const formats::FormatError&) {
+        }
+    }
+    cache_.emplace(path, file);
+    return file;
+}
+
+std::optional<FeedAnimation::Found> FeedAnimation::find(const std::string& model, const std::string& activity) {
+    // Depth first through the includes, as the renderer finds sequences.
+    std::vector<std::string> stack{formats::normalize_game_path(model)}, seen;
+    while (!stack.empty() && seen.size() < 64) {
+        const std::string path = stack.back();
+        stack.pop_back();
+        if (std::find(seen.begin(), seen.end(), path) != seen.end()) {
+            continue;
+        }
+        seen.push_back(path);
+        const auto file = load(path);
+        if (!file) {
+            continue;
+        }
+        for (std::size_t i = 0; i < file->sequences.size(); ++i) {
+            const formats::MdlSequence& s = file->sequences[i];
+            if (s.animation >= 0 && formats::iequals(s.activity_name, activity)) {
+                return Found{s.label, anim::sequence_duration(*file, s), file, i};
+            }
+        }
+        for (auto it = file->include_models.rbegin(); it != file->include_models.rend(); ++it) {
+            stack.push_back(formats::normalize_game_path(*it));
+        }
+    }
+    return std::nullopt;
+}
+
+std::string FeedAnimation::attacker(std::string_view phase) const {
+    return "ACT_FEEDING_" + std::string(phase) + "_ATTACKER_" + attacker_size_ + "_" + side_;
+}
+
+std::string FeedAnimation::victim_activity(std::string_view phase) const {
+    return "ACT_FEEDING_" + std::string(phase) + "_VICTIM_" + victim_size_ + "_" + side_;
+}
+
+bool FeedAnimation::start(sim::World& world, NpcActions& actions, sim::Player& player, const std::string& player_model,
+                          sim::EntityId victim, float time) {
+    sim::Entity* e = world.entity(victim);
+    const sim::Character* them = world.character(victim);
+    const sim::Character* me = player.character();
+    if (!e || !them || !me) {
+        return false;
+    }
+    player_model_ = player_model;
+    victim_model_ = std::string(e->value("model"));
+    // A man is the tall one, a woman the short one.
+    attacker_size_ = them->male() ? "TALLVICTIM" : "SHORTVICTIM";
+    victim_size_ = me->male() ? "TALLATTACKER" : "SHORTATTACKER";
+    // The player turns to the victim; behind it if the two face within 90
+    // degrees of each other, else in front; the other side if the models
+    // lack this one's.
+    const formats::Vec3 at = e->position(), feet = player.feet();
+    const float yaw = std::atan2(at[1] - feet[1], at[0] - feet[0]) * kDegrees;
+    const bool behind = std::abs(angle_diff(e->yaw(), yaw)) <= 90.0f;
+    std::optional<Found> victim_engage;
+    for (const bool back : {behind, !behind}) {
+        side_ = back ? "BACK" : "FRONT";
+        if (find(player_model_, attacker("ENGAGE")) && (victim_engage = find(victim_model_, victim_activity("ENGAGE")))) {
+            break;
+        }
+    }
+    if (!victim_engage) {
+        return false;
+    }
+    yaw_ = yaw;
+    const float victim_yaw = side_ == "BACK" ? yaw : yaw + 180.0f;
+    // One origin for both: the victim's, less its first frame's Bip01
+    // offset turned to the player's facing.
+    float bx = 0, by = 0;
+    const formats::MdlFile& file = *victim_engage->file;
+    for (std::size_t b = 0; b < file.bones.size(); ++b) {
+        if (formats::iequals(file.bones[b].name, "Bip01")) {
+            try {
+                const auto pose = anim::sample_sequence(file, victim_engage->index, 0.0f, {});
+                bx = pose[b].position[0];
+                by = pose[b].position[1];
+            } catch (const formats::FormatError&) {
+            }
+            break;
+        }
+    }
+    const float c = std::cos(yaw / kDegrees), s = std::sin(yaw / kDegrees);
+    const formats::Vec3 origin{at[0] - (c * bx - s * by), at[1] - (s * bx + c * by), at[2]};
+    e->place(world, origin, victim_yaw);
+    player.teleport(world, origin);
+    victim_ = victim;
+    begin("ENGAGE", world, actions, time, false);
+    return true;
+}
+
+void FeedAnimation::begin(std::string_view phase, sim::World& world, NpcActions& actions, float time, bool loop,
+                          bool victim, bool moving) {
+    const auto mine = find(player_model_, attacker(phase));
+    phase_start_ = time;
+    phase_length_ = mine ? mine->duration : 0.0f;
+    body_ = {mine ? mine->label : std::string(), ++number_};
+    if (!victim) {
+        return;
+    }
+    const std::string theirs = victim_activity(phase);
+    if (loop) {
+        actions.loop(world, victim_, theirs, time);
+    } else {
+        actions.play(world, victim_, {theirs}, time, std::nullopt, moving);
+    }
+}
+
+std::optional<FeedAnimation::Body> FeedAnimation::update(sim::World& world, NpcActions& actions, bool feeding,
+                                                         float time) {
+    if (!active()) {
+        return std::nullopt;
+    }
+    const bool done = time >= phase_start_ + phase_length_;
+    const sim::Character* them = world.character(victim_);
+    const bool dead = !them || sim::dead(*them);
+    if (phase_ != Phase::Release && (!feeding || dead)) {
+        // Let go: both release, the victim stumbling off; drained, the
+        // victim falls where it is (the caller's ragdoll).
+        phase_ = Phase::Release;
+        begin("FEED_RELEASE", world, actions, time, false, !dead, true);
+        if (dead) {
+            drained_ = victim_;
+        }
+    } else if (phase_ == Phase::Engage && done) {
+        phase_ = Phase::Bite;
+        begin("BITE", world, actions, time, false);
+    } else if (phase_ == Phase::Bite && done) {
+        phase_ = Phase::Loop;
+        begin("FEED_LOOP", world, actions, time, true);
+    } else if (phase_ == Phase::Release && done) {
+        victim_ = sim::kNoEntity;
+        phase_ = Phase::Engage;
+        return std::nullopt;
+    }
+    return body_;
+}
+
+} // namespace openbl::game

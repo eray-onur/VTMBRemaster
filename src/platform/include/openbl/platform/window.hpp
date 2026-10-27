@@ -15,7 +15,7 @@ struct SDL_Window;
 namespace openbl::platform {
 
 enum class Key : std::uint8_t {
-    W, A, S, D, Q, E, C, I, L, P, R, V, Z, Space, Ctrl, Shift, Escape, Tab, F1, F2, F3, F4, F8, F9, F12, Backspace, Enter,
+    W, A, S, D, Q, E, C, F, I, L, P, R, V, Z, Space, Ctrl, Shift, Escape, Tab, F1, F2, F3, F4, F8, F9, F12, Backspace, Enter,
     Num1, Num2, Num3, Num4, Num5, Num6, Num7, Num8, Num9, // The number row (and keypad).
     Count
 };

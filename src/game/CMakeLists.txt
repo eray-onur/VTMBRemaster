@@ -3,6 +3,7 @@ add_library(openbl_game
     camera.cpp
     dialogue.cpp
     face.cpp
+    feed_animation.cpp
     melee.cpp
     nav.cpp
     ragdoll.cpp

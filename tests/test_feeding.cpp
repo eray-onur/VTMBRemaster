@@ -1,4 +1,7 @@
 #include "openbl/formats/keyvalues.hpp"
+#include "openbl/game/feed_animation.hpp"
+#include "openbl/game/npc_actions.hpp"
+#include "openbl/game/player_body.hpp"
 #include "openbl/game/session.hpp"
 #include "openbl/sim/damage.hpp"
 #include "openbl/sim/feeding.hpp"
@@ -9,6 +12,7 @@
 
 #include <doctest/doctest.h>
 
+#include <cmath>
 #include <random>
 
 using namespace openbl;
@@ -72,4 +76,57 @@ TEST_CASE("Feeding integration: a citizen drained, pulses as vampire.dll times t
     CHECK(me.current("BloodPool") == std::min(1 + blood, me.current("BloodPool_Max")));
     // A dead one is no victim.
     CHECK(sim::attempt_feed(w, player, victim, false, rng) == sim::FeedAttempt::NotFeedable);
+}
+
+TEST_CASE("Feeding integration: the embrace from behind, its phases and release") {
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem gfs(*game);
+    game::Session session(gfs, {});
+    session.start("sm_hub_1");
+    sim::World& w = session.world();
+    sim::Player& player = *w.player();
+    sim::EntityId victim = w.find("pedestrian_male").front();
+    // Behind it (it faces +x), touching.
+    player.teleport(w, {-953.0f, -2267.35f, -106.0f});
+    CHECK(sim::find_feed_victim(w, player, 15.0f, 0.0f) == victim);
+    std::mt19937 rng(1);
+    player.character()->set("BloodPool", 1);
+    REQUIRE(sim::attempt_feed(w, player, victim, false, rng) == sim::FeedAttempt::Fed);
+    game::NpcActions actions(gfs);
+    game::FeedAnimation feed(gfs);
+    const std::string body = game::player_body_model(*w.rules(), *player.character());
+    MESSAGE("body " << body);
+    REQUIRE(feed.start(w, actions, player, body, victim, 0.0f));
+    // Turned to it, on one origin, the victim facing away.
+    CHECK(feed.yaw() == doctest::Approx(0.0f).epsilon(0.01));
+    CHECK(std::abs(player.feet()[0] - w.entity(victim)->position()[0]) < 1.0f);
+    CHECK(w.entity(victim)->yaw() == doctest::Approx(0.0f).epsilon(0.01));
+    // Engage, bite, the feed loop: from behind, a man on a man.
+    std::vector<std::string> phases;
+    for (float t = 0.0f; t < 3.0f; t += 0.05f) {
+        const auto b = feed.update(w, actions, true, t);
+        REQUIRE(b);
+        if (phases.empty() || phases.back() != b->sequence) {
+            phases.push_back(b->sequence);
+        }
+    }
+    REQUIRE(phases.size() >= 3);
+    CHECK(phases[0] == "feeding_attacker_tallvictim_back_engage");
+    CHECK(phases[1] == "feeding_attacker_tallvictim_back_bite");
+    CHECK(phases[2] == "feeding_attacker_tallvictim_back_feed_loop");
+    // Let go: the release, then it is over, the victim alive.
+    player.stop_feeding(w);
+    std::optional<game::FeedAnimation::Body> b = feed.update(w, actions, false, 3.0f);
+    REQUIRE(b);
+    CHECK(b->sequence == "feeding_attacker_tallvictim_back_feed_release");
+    for (float t = 3.0f; t < 8.0f && b; t += 0.05f) {
+        b = feed.update(w, actions, false, t);
+    }
+    CHECK_FALSE(feed.active());
+    CHECK(feed.take_drained() == sim::kNoEntity);
+    CHECK_FALSE(sim::dead(*w.character(victim)));
 }

@@ -1,0 +1,80 @@
+#pragma once
+
+// Feeding's paired animation (docs/scripting/feeding.md#the-embrace), as
+// vampire.dll's StartGrappleAttack sets it up: the player turns to the
+// victim; from behind (the two facing within 90 degrees of each other) or
+// in front, whichever both models have, the other side failing that; each
+// plays its side of ACT_FEEDING_<phase>_ATTACKER_<TALL|SHORT>VICTIM_<FRONT|BACK>
+// and ..._VICTIM_<TALL|SHORT>ATTACKER_..., a man being tall and a woman
+// short (GetGrappleSize). Both stand on one origin: the victim's, less its
+// first frame's Bip01 offset turned to the player's facing, so the victim's
+// body stays where it was. The phases: engage, bite, the feed loop while
+// the player feeds, then the release.
+
+#include "openbl/game/npc_actions.hpp"
+#include "openbl/sim/player.hpp"
+#include "openbl/sim/world.hpp"
+#include "openbl/vfs/game_filesystem.hpp"
+
+#include <memory>
+#include <optional>
+#include <string>
+
+namespace openbl::game {
+
+class FeedAnimation {
+public:
+    explicit FeedAnimation(const vfs::GameFileSystem& files) : files_(files) {}
+
+    // The player (body model `player_model`) takes hold of `victim`: both
+    // turned and placed, the engagement started. False (nothing done) if
+    // the models lack the activities on both sides.
+    bool start(sim::World& world, NpcActions& actions, sim::Player& player, const std::string& player_model,
+               sim::EntityId victim, float time);
+    // Each frame: `feeding` false, the release plays (once; the victim held
+    // where it ends if dead). What the player's body plays now; empty once
+    // it is all over.
+    struct Body {
+        std::string sequence;
+        std::uint32_t restart = 0;
+    };
+    std::optional<Body> update(sim::World& world, NpcActions& actions, bool feeding, float time);
+    bool active() const { return victim_ != sim::kNoEntity; }
+    // A victim drained to death, once (for the caller to let it fall limp:
+    // it plays no release of its own); kNoEntity otherwise.
+    sim::EntityId take_drained() { return std::exchange(drained_, sim::kNoEntity); }
+    sim::EntityId victim() const { return victim_; }
+    // The player's facing while it lasts.
+    float yaw() const { return yaw_; }
+
+private:
+    struct Found {
+        std::string label;
+        float duration = 0;
+        std::shared_ptr<const formats::MdlFile> file;
+        std::size_t index = 0;
+    };
+    std::optional<Found> find(const std::string& model, const std::string& activity);
+    std::shared_ptr<const formats::MdlFile> load(const std::string& path);
+    // ACT_FEEDING_<phase>_<role>... for the side and sizes chosen.
+    std::string attacker(std::string_view phase) const;
+    std::string victim_activity(std::string_view phase) const;
+    // `victim`: the victim plays its side too (moving by its root motion if
+    // `moving`).
+    void begin(std::string_view phase, sim::World& world, NpcActions& actions, float time, bool loop,
+               bool victim = true, bool moving = false);
+
+    const vfs::GameFileSystem& files_;
+    std::map<std::string, std::shared_ptr<const formats::MdlFile>> cache_;
+    sim::EntityId victim_ = sim::kNoEntity;
+    sim::EntityId drained_ = sim::kNoEntity;
+    std::string player_model_, victim_model_;
+    std::string attacker_size_, victim_size_, side_; // TALLVICTIM, TALLATTACKER, BACK.
+    float yaw_ = 0;
+    enum class Phase { Engage, Bite, Loop, Release } phase_ = Phase::Engage;
+    float phase_start_ = 0, phase_length_ = 0;
+    Body body_;
+    std::uint32_t number_ = 0x40000000u;
+};
+
+} // namespace openbl::game

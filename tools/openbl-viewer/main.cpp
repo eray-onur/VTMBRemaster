@@ -36,6 +36,7 @@
 #include "openbl/game/camera.hpp"
 #include "openbl/game/melee.hpp"
 #include "openbl/game/npc_actions.hpp"
+#include "openbl/game/feed_animation.hpp"
 #include "openbl/game/npc_combat.hpp"
 #include "openbl/game/ragdoll.hpp"
 #include "openbl/formats/error.hpp"
@@ -44,6 +45,7 @@
 #include "openbl/game/session.hpp"
 #include "openbl/game/sound_player.hpp"
 #include "openbl/sim/damage.hpp"
+#include "openbl/sim/feeding.hpp"
 #include "openbl/render/ui_renderer.hpp"
 #include "openbl/rhi/vulkan.hpp"
 #include "openbl/ui/character_sheet.hpp"
@@ -239,7 +241,7 @@ Options parse_args(int argc, char** argv) {
                                                              {"D", Key::D},         {"E", Key::E},       {"Z", Key::Z},
                                                              {"Space", Key::Space}, {"Ctrl", Key::Ctrl}, {"Shift", Key::Shift},
                                                              {"Tab", Key::Tab},     {"F1", Key::F1},       {"F2", Key::F2},     {"F3", Key::F3},
-                                                             {"R", Key::R}};
+                                                             {"R", Key::R},         {"F", Key::F}};
                 const auto it = std::find_if(std::begin(names), std::end(names),
                                              [&](const auto& n) { return formats::iequals(n.first, name); });
                 if (it == std::end(names)) {
@@ -1020,6 +1022,34 @@ public:
             cmd.yaw = attack_yaw_;
             cmd.driven = fighter_.root_velocity(fight_clock_, attack_yaw_);
         }
+        // Feeding (+feed, F): held on someone in front, the player tries to
+        // feed (docs/scripting/feeding.md); let go, it ends. While the
+        // embrace lasts the player stands still, seen from behind.
+        if (input.pressed(Key::F) && player.feeding() == sim::kNoEntity && !feed_animation_.active() &&
+            !fighter_.current() && !knockdown_) {
+            const sim::EntityId victim = sim::find_feed_victim(*simulation_, player, camera.pitch, camera.yaw);
+            const sim::FeedAttempt a =
+                sim::attempt_feed(*simulation_, player, victim, npc_combat_.fighting(victim), melee_rng_);
+            std::cout << "feed: " << static_cast<int>(a) << "\n";
+            if (a == sim::FeedAttempt::Fed) {
+                npc_combat_.interrupt(victim);
+                feed_animation_.start(*simulation_, npc_actions_, player, body_model_, victim, fight_clock_);
+                fed_in_third_person_ = camera_mode_.third_person();
+                camera_mode_.set_third_person(true);
+            }
+        }
+        if (player.feeding() != sim::kNoEntity && !input.down(Key::F)) {
+            player.stop_feeding(*simulation_);
+        }
+        if (player.feeding() != sim::kNoEntity || feed_animation_.active()) {
+            cmd.forward = 0;
+            cmd.side = 0;
+            cmd.jump = false;
+            cmd.crouch = false;
+            if (feed_animation_.active()) {
+                cmd.yaw = feed_animation_.yaw();
+            }
+        }
         // TAB (+wpn_secondaryatk) with a melee weapon readied: the guard,
         // which blocks or dodges blows it faces (docs/scripting/melee.md).
         guarding_ = fists_ && input.down(Key::Tab) && !fighter_.current() && !knockdown_;
@@ -1109,7 +1139,25 @@ public:
         game::BodyAnimation animation =
             body_animator_.update(player.velocity(), player.facing(), player.on_ground(), player.jumping(), player.crouched(),
                                   player.settings.walk_speed, player.settings.run_speed, dt);
-        if (knockdown_) {
+        // Feeding: the body plays the embrace; a victim drained falls limp.
+        const bool was_feeding = feed_animation_.active();
+        const auto fed = feed_animation_.update(*simulation_, npc_actions_, player.feeding() != sim::kNoEntity,
+                                                fight_clock_);
+        if (was_feeding && !fed) {
+            camera_mode_.set_third_person(fed_in_third_person_); // The view as it was.
+        }
+        if (const sim::EntityId drained = feed_animation_.take_drained(); drained != sim::kNoEntity) {
+            if (characters_) {
+                characters_->set_weapon(static_cast<std::int32_t>(drained), {}); // Dropped.
+            }
+            dying_[drained] = {0.0f, 0.0f, 0.0f}; // Limp where it was held.
+        }
+        if (fed) {
+            animation.sequence = fed->sequence;
+            animation.restart = fed->restart;
+            animation.move_yaw = 0;
+            animation.speed = 0;
+        } else if (knockdown_) {
             // Thrown: its first moves, then the flight's loop.
             const bool into = fight_clock_ - knockdown_->started < knockdown_->into->duration;
             animation.sequence = (into ? knockdown_->into : knockdown_->idle)->label;
@@ -2005,6 +2053,9 @@ private:
     game::MeleeFighter fighter_;
     game::NpcActions npc_actions_{gfs_};
     game::NpcCombat npc_combat_{gfs_};
+    // Feeding (F held): the paired animation, and the view before it.
+    game::FeedAnimation feed_animation_{gfs_};
+    bool fed_in_third_person_ = false;
     std::size_t items_drawn_ = 0; // Entities looked at for item models.
     bool guarding_ = false;          // TAB held, fists readied.
     // Thrown by a flying knockback, until it lands.
