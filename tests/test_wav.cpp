@@ -92,6 +92,50 @@ TEST_CASE("WAV Microsoft ADPCM") {
     CHECK_THROWS_AS(decode_wav(std::vector<std::byte>(12)), FormatError);
 }
 
+TEST_CASE("WAV loops: a sampler loop, or a cue point to the end") {
+    const std::int16_t samples[8] = {0, 1, 2, 3, 4, 5, 6, 7};
+    std::vector<std::byte> payload(16);
+    std::memcpy(payload.data(), samples, 16);
+    auto file = wav(1, 1, 16, 2, {}, payload, 0);
+    CHECK_FALSE(decode_wav(file).loop);
+    CHECK(wav_info(file).seconds == doctest::Approx(8.0 / 22050));
+    CHECK_FALSE(wav_info(file).loops);
+    // "smpl": 7 fields, the loop count, sampler data, one loop (id, type,
+    // start 2, end 5 inclusive, fraction, plays).
+    Riff smpl;
+    smpl.raw("smpl", 4);
+    smpl.u32(36 + 24);
+    for (int i = 0; i < 7; ++i) {
+        smpl.u32(0);
+    }
+    smpl.u32(1);
+    smpl.u32(0);
+    for (const std::uint32_t v : {0u, 0u, 2u, 5u, 0u, 0u}) {
+        smpl.u32(v);
+    }
+    auto looped = file;
+    looped.insert(looped.end(), smpl.d.begin(), smpl.d.end());
+    CHECK(wav_info(looped).loops);
+    auto clip = decode_wav(looped);
+    REQUIRE(clip.loop);
+    CHECK(clip.loop->first == 2);
+    CHECK(clip.loop->second == 6);
+    // "cue ": one point at sample 3 loops to the end.
+    Riff cue;
+    cue.raw("cue ", 4);
+    cue.u32(4 + 24);
+    cue.u32(1);
+    for (const std::uint32_t v : {1u, 0u, 0u, 0u, 0u, 3u}) {
+        cue.u32(v);
+    }
+    auto cued = file;
+    cued.insert(cued.end(), cue.d.begin(), cue.d.end());
+    clip = decode_wav(cued);
+    REQUIRE(clip.loop);
+    CHECK(clip.loop->first == 3);
+    CHECK(clip.loop->second == 8);
+}
+
 TEST_CASE("WAV integration: every sound in the real install decodes") {
     auto game = test::game_dir();
     if (!game) {
@@ -99,7 +143,7 @@ TEST_CASE("WAV integration: every sound in the real install decodes") {
         return;
     }
     const vfs::GameFileSystem gfs(*game);
-    std::size_t files = 0, empty = 0, adpcm_checked = 0, length_mismatch = 0;
+    std::size_t files = 0, empty = 0, adpcm_checked = 0, length_mismatch = 0, header_mismatch = 0, loops = 0;
     double seconds = 0;
     for (const auto& path : gfs.list_files()) {
         if (!path.ends_with(".wav")) {
@@ -115,6 +159,15 @@ TEST_CASE("WAV integration: every sound in the real install decodes") {
         REQUIRE_NOTHROW(clip = decode_wav(*data));
         ++files;
         seconds += static_cast<double>(clip.frames()) / clip.sample_rate;
+        // The length read from the headers alone: within a frame.
+        const WavInfo info = wav_info(*data);
+        header_mismatch += std::abs(info.seconds - clip.seconds()) * clip.sample_rate > 1.01;
+        CHECK(info.loops == clip.loop.has_value());
+        if (clip.loop) {
+            ++loops;
+            CHECK(clip.loop->first < clip.loop->second);
+            CHECK(clip.loop->second <= clip.frames());
+        }
         if (clip.declared_frames) {
             ++adpcm_checked;
             // 145 files declare one frame more than their final partial block
@@ -123,9 +176,14 @@ TEST_CASE("WAV integration: every sound in the real install decodes") {
         }
     }
     MESSAGE(files << " sounds (" << std::lround(seconds / 60) << " minutes), " << empty << " empty files, "
-                  << adpcm_checked << " with a declared length, " << length_mismatch << " not matching it");
+                  << adpcm_checked << " with a declared length, " << length_mismatch << " not matching it, "
+                  << loops << " marking a loop");
     CHECK(files > 3800);
     CHECK(length_mismatch == 0);
+    CHECK(header_mismatch == 0);
+    // 50 "smpl" loops and one "cue " point (soda machine.wav's "smpl" holds
+    // no loop).
+    CHECK(loops == 51);
 }
 
 TEST_CASE("MP3 rejects data without frames") {
@@ -140,7 +198,7 @@ TEST_CASE("MP3 integration: every voice line in the real install decodes") {
         return;
     }
     const vfs::GameFileSystem gfs(*game);
-    std::size_t files = 0, empty = 0, failed = 0, mono = 0, rough = 0;
+    std::size_t files = 0, empty = 0, failed = 0, mono = 0, rough = 0, header_mismatch = 0;
     double seconds = 0;
     std::map<std::uint32_t, std::size_t> rates;
     std::string first_failure;
@@ -165,6 +223,8 @@ TEST_CASE("MP3 integration: every voice line in the real install decodes") {
         }
         ++files;
         ++rates[clip.sample_rate];
+        // The length counted from the frame headers alone: within a frame.
+        header_mismatch += std::abs(mp3_seconds(*data) - clip.seconds()) > 1152.0 / clip.sample_rate + 1e-6;
         mono += clip.channels == 1;
         seconds += static_cast<double>(clip.frames()) / clip.sample_rate;
         // Decoded speech is smooth: neighbouring samples differ far less than
@@ -189,4 +249,5 @@ TEST_CASE("MP3 integration: every voice line in the real install decodes") {
     CHECK(files > 5000);
     CHECK(failed == 0);
     CHECK(rough <= 1); // Skelter's whispered line is genuinely noise-like.
+    CHECK(header_mismatch == 0);
 }

@@ -51,6 +51,8 @@ public:
     // NPC `id` fights the player from now on (struck by them), if armed.
     void provoke(sim::World& world, sim::EntityId id);
     bool fighting(sim::EntityId id) const;
+    // Whether any NPC alive fights the player (the schemes' combat music).
+    bool fighting_anyone(sim::World& world) const;
 
     // Moves the fights on to `time`: NPCs that hate the player and see them
     // within 512 units join; each fighting NPC not reacting to something

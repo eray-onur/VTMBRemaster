@@ -323,6 +323,7 @@ void World::advance(double seconds) {
         }
     }
     time_ = end;
+    update_sounds(seconds);
 }
 
 Entity* World::entity(EntityId id) {

@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <optional>
 
 namespace openbl::formats {
 namespace {
@@ -83,10 +84,17 @@ void decode_ms_adpcm(std::span<const std::byte> data, std::uint16_t channels, st
     }
 }
 
-} // namespace
+// What the chunks say: the format, the data, and the loop.
+struct Layout {
+    std::uint16_t format = 0, channels = 0, block_align = 0, bits = 0, samples_per_block = 0;
+    std::uint32_t sample_rate = 0, declared_frames = 0;
+    std::vector<std::array<int, 2>> coefs;
+    std::span<const std::byte> pcm;
+    std::optional<std::pair<std::uint32_t, std::uint32_t>> loop;
+    std::optional<std::uint32_t> cue; // A cue point's sample offset (loops to the end).
+};
 
-AudioClip decode_wav(std::span<const std::byte> data) {
-    detail::BinaryReader r(data, "WAV");
+Layout read_layout(std::span<const std::byte> data, detail::BinaryReader& r) {
     const auto riff = r.bytes(4);
     r.u32();
     const auto wave = r.bytes(4);
@@ -95,10 +103,7 @@ AudioClip decode_wav(std::span<const std::byte> data) {
         wave[2] != std::byte{'V'} || wave[3] != std::byte{'E'}) {
         r.fail("not a RIFF WAVE file");
     }
-    AudioClip clip;
-    std::uint16_t format = 0, block_align = 0, bits = 0, samples_per_block = 0;
-    std::vector<std::array<int, 2>> coefs;
-    std::span<const std::byte> pcm;
+    Layout l;
     bool have_format = false, have_data = false;
     while (r.remaining() >= 8) {
         const auto id = r.bytes(4);
@@ -110,56 +115,116 @@ AudioClip decode_wav(std::span<const std::byte> data) {
                    id[3] == std::byte(name[3]);
         };
         if (is("fmt ")) {
-            format = r.u16();
-            clip.channels = r.u16();
-            clip.sample_rate = r.u32();
+            l.format = r.u16();
+            l.channels = r.u16();
+            l.sample_rate = r.u32();
             r.u32(); // Bytes per second.
-            block_align = r.u16();
-            bits = r.u16();
-            if (format == kFormatMsAdpcm && length >= 20) {
+            l.block_align = r.u16();
+            l.bits = r.u16();
+            if (l.format == kFormatMsAdpcm && length >= 20) {
                 r.u16(); // Extra size.
-                samples_per_block = r.u16();
+                l.samples_per_block = r.u16();
                 const std::uint16_t count = r.u16();
                 for (std::uint16_t i = 0; i < count; ++i) {
                     const int c1 = static_cast<std::int16_t>(r.u16());
                     const int c2 = static_cast<std::int16_t>(r.u16());
-                    coefs.push_back({c1, c2});
+                    l.coefs.push_back({c1, c2});
                 }
             }
             have_format = true;
         } else if (is("fact") && length >= 4) {
-            clip.declared_frames = r.u32();
+            l.declared_frames = r.u32();
         } else if (is("data")) {
-            pcm = data.subspan(start, length);
+            l.pcm = data.subspan(start, length);
             have_data = true;
+        } else if (is("smpl") && length >= 36 + 24) {
+            // Sampler chunk: 7 fields, the loop count, sampler data, then
+            // the loops (cue id, type, start, end (inclusive), fraction, plays).
+            r.seek(start + 28);
+            const std::uint32_t loops = r.u32();
+            r.u32();
+            if (loops > 0) {
+                r.u32();
+                r.u32();
+                const std::uint32_t first = r.u32();
+                const std::uint32_t last = r.u32();
+                if (last >= first) {
+                    l.loop = {first, last + 1};
+                }
+            }
+        } else if (is("cue ") && length >= 4 + 24) {
+            // Cue points: id, position, chunk, chunk start, block start,
+            // sample offset; the first one starts the loop.
+            r.seek(start + 4 + 20);
+            l.cue = r.u32();
         }
         r.seek(start + length + (length & 1 && start + length < data.size() ? 1 : 0));
     }
-    if (!have_format || !have_data || clip.channels == 0 || clip.channels > 2 || clip.sample_rate == 0) {
+    if (!have_format || !have_data || l.channels == 0 || l.channels > 2 || l.sample_rate == 0) {
         r.fail("missing or unsupported format or data");
     }
+    return l;
+}
 
-    if (format == kFormatPcm && (bits == 16 || bits == 8)) {
-        if (bits == 16) {
-            clip.samples.resize(pcm.size() / 2);
+} // namespace
+
+AudioClip decode_wav(std::span<const std::byte> data) {
+    detail::BinaryReader r(data, "WAV");
+    const Layout l = read_layout(data, r);
+    AudioClip clip;
+    clip.channels = l.channels;
+    clip.sample_rate = l.sample_rate;
+    clip.declared_frames = l.declared_frames;
+    if (l.format == kFormatPcm && (l.bits == 16 || l.bits == 8)) {
+        if (l.bits == 16) {
+            clip.samples.resize(l.pcm.size() / 2);
             for (std::size_t i = 0; i < clip.samples.size(); ++i) {
-                clip.samples[i] = static_cast<std::int16_t>(detail::load_u16(pcm.data() + 2 * i));
+                clip.samples[i] = static_cast<std::int16_t>(detail::load_u16(l.pcm.data() + 2 * i));
             }
         } else {
-            for (const std::byte b : pcm) {
+            for (const std::byte b : l.pcm) {
                 clip.samples.push_back(static_cast<std::int16_t>((std::to_integer<int>(b) - 128) * 256));
             }
         }
-    } else if (format == kFormatMsAdpcm && bits == 4 && !coefs.empty()) {
-        decode_ms_adpcm(pcm, clip.channels, block_align, samples_per_block, coefs, r, clip.samples);
+    } else if (l.format == kFormatMsAdpcm && l.bits == 4 && !l.coefs.empty()) {
+        decode_ms_adpcm(l.pcm, l.channels, l.block_align, l.samples_per_block, l.coefs, r, clip.samples);
         // The last block may be padded: trim to the declared length.
         if (clip.declared_frames && clip.frames() > clip.declared_frames) {
             clip.samples.resize(std::size_t{clip.declared_frames} * clip.channels);
         }
     } else {
-        r.fail("unsupported WAV encoding (format " + std::to_string(format) + ", " + std::to_string(bits) + " bits)");
+        r.fail("unsupported WAV encoding (format " + std::to_string(l.format) + ", " + std::to_string(l.bits) +
+               " bits)");
+    }
+    // The loop, within the samples there are.
+    const auto frames = static_cast<std::uint32_t>(clip.frames());
+    if (l.loop && l.loop->first < frames) {
+        clip.loop = std::pair{l.loop->first, std::min(l.loop->second, frames)};
+    } else if (l.cue && *l.cue < frames) {
+        clip.loop = std::pair{*l.cue, frames};
     }
     return clip;
+}
+
+WavInfo wav_info(std::span<const std::byte> data) {
+    detail::BinaryReader r(data, "WAV");
+    const Layout l = read_layout(data, r);
+    double frames = 0;
+    if (l.declared_frames) {
+        frames = l.declared_frames;
+    } else if (l.format == kFormatMsAdpcm && l.block_align) {
+        // Whole blocks, then what a last partial block holds (as decoded:
+        // its two seed samples, then a sample per channel's nibble).
+        frames = static_cast<double>(l.pcm.size() / l.block_align) * l.samples_per_block;
+        const std::size_t partial = l.pcm.size() % l.block_align;
+        const std::size_t header = 7u * l.channels;
+        if (partial >= header) {
+            frames += static_cast<double>(std::min<std::size_t>(l.samples_per_block, 2 + (partial - header) * 2 / l.channels));
+        }
+    } else if (l.bits >= 8) {
+        frames = static_cast<double>(l.pcm.size()) / (l.channels * (l.bits / 8));
+    }
+    return {frames / l.sample_rate, l.loop.has_value() || l.cue.has_value()};
 }
 
 } // namespace openbl::formats

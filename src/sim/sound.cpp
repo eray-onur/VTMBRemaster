@@ -1,0 +1,508 @@
+// Sounds on the server (docs/AUDIO.md): the map's table of playing sounds,
+// the sound scheme manager, and the entities that make sounds:
+// ambient_generic and ambient_soundscheme, as vampire.dll runs them.
+
+#include "openbl/sim/sound.hpp"
+
+#include "classes.hpp"
+#include "openbl/formats/error.hpp"
+#include "openbl/formats/mp3.hpp"
+#include "openbl/formats/path.hpp"
+#include "openbl/formats/state_tree.hpp"
+#include "openbl/formats/wav.hpp"
+#include "openbl/sim/player.hpp"
+#include "openbl/sim/world.hpp"
+#include "openbl/vfs/game_filesystem.hpp"
+
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <cstdlib>
+#include <numbers>
+
+namespace openbl::sim {
+
+int soundlevel_for_radius(float radius) {
+    if (radius <= 0.0f) {
+        return 0;
+    }
+    return static_cast<int>(20.0 * std::log10(radius / 36.0) + 40.0);
+}
+
+// The world's sounds.
+
+SoundId World::start_sound(Sound sound) {
+    static std::atomic<SoundId> next{1};
+    const SoundId id = next++;
+    sound.start = time_;
+    sound.end.reset();
+    if (!sound.loop) {
+        // Played once, it is over after its file's length (at once if that
+        // cannot be read); a file marking a loop plays until stopped.
+        const std::optional<SoundFile> file = sound_file(sound.path);
+        if (!file || !file->loops) {
+            sound.end = time_ + (file ? file->seconds / std::max(sound.pitch, 0.01f) : 0.0);
+        }
+    }
+    sounds_.emplace(id, std::move(sound));
+    return id;
+}
+
+void World::set_sound_volume(SoundId id, float volume) {
+    if (const auto it = sounds_.find(id); it != sounds_.end()) {
+        it->second.volume = volume;
+    }
+}
+
+void World::stop_sound(SoundId id) {
+    sounds_.erase(id);
+}
+
+formats::Vec3 World::sound_position(const Sound& sound) const {
+    const Entity* e = entity(sound.source);
+    if (!e) {
+        return sound.origin;
+    }
+    // A brush entity (a door, a train) is heard from its middle.
+    formats::Vec3 at = e->origin();
+    if (const std::string_view model = e->value("model"); model.starts_with("*")) {
+        const auto index = static_cast<std::size_t>(std::atoi(std::string(model.substr(1)).c_str()));
+        if (index < bsp_.models.size()) {
+            const formats::BspModel& m = bsp_.models[index];
+            for (int i = 0; i < 3; ++i) {
+                at[i] = (m.mins[i] + m.maxs[i]) * 0.5f;
+            }
+        }
+    }
+    if (const std::optional<Transform> t = render_transform(e->id())) {
+        return t->apply(at);
+    }
+    return at;
+}
+
+std::optional<World::SoundFile> World::sound_file(std::string_view path) const {
+    if (!files_) {
+        return std::nullopt;
+    }
+    if (const auto it = sound_files_.find(path); it != sound_files_.end()) {
+        return it->second;
+    }
+    std::optional<SoundFile> file;
+    if (const auto data = files_->read("sound/" + std::string(path))) {
+        try {
+            if (formats::normalize_game_path(path).ends_with(".mp3")) {
+                file = SoundFile{static_cast<float>(formats::mp3_seconds(*data)), false};
+            } else {
+                const formats::WavInfo info = formats::wav_info(*data);
+                file = SoundFile{static_cast<float>(info.seconds), info.loops};
+            }
+        } catch (const formats::FormatError&) {
+        }
+    }
+    sound_files_.emplace(std::string(path), file);
+    return file;
+}
+
+void World::update_sounds(double dt) {
+    sound_schemes_.update(*this, dt);
+    // One-shots are over once they have played through; an entity removed
+    // takes its sounds with it.
+    for (auto it = sounds_.begin(); it != sounds_.end();) {
+        const Entity* source = entity(it->second.source);
+        if ((it->second.end && *it->second.end <= time_) || (source && source->removed())) {
+            it = sounds_.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
+
+// The scheme manager.
+
+void SoundSchemes::fade_in(World& world, const formats::SoundScheme& scheme, float seconds) {
+    set_track(world, kAmbient, scheme.ambient, seconds);
+    set_track(world, kMusic, scheme.music, seconds);
+    set_track(world, kCombat, scheme.combat, seconds);
+    set_track(world, kAlert, scheme.alert, seconds);
+}
+
+void SoundSchemes::fade_out(World&, float seconds) {
+    for (int slot = kAmbient; slot <= kAlert; ++slot) {
+        fade_out(static_cast<Slot>(slot), seconds);
+    }
+}
+
+void SoundSchemes::set_track(World&, Slot slot, const std::optional<formats::SchemeTrack>& track, float seconds) {
+    Track& t = tracks_[slot];
+    if (!track || track->file.empty() || track->volume == 0.0f) {
+        fade_out(slot, seconds);
+        return;
+    }
+    // The same file (compared as written) goes on playing at the new volume.
+    if (t.file != track->file) {
+        fade_out(slot, seconds);
+        t.file = track->file;
+    }
+    t.target = t.full = track->volume;
+    t.rate = track->volume / seconds;
+    t.dry = track->dry;
+    t.no_pause = track->no_pause;
+}
+
+void SoundSchemes::fade_out(Slot slot, float seconds) {
+    Track& t = tracks_[slot];
+    if (t.file.empty()) {
+        return;
+    }
+    t.target = 0;
+    t.rate = t.full / seconds;
+    fading_.push_back(std::move(t));
+    t = Track{};
+}
+
+bool SoundSchemes::step(World& world, Track& t, float dt) {
+    if (t.volume != t.target) {
+        const float move = t.rate * dt;
+        t.volume = t.volume < t.target ? std::min(t.volume + move, t.target) : std::max(t.volume - move, t.target);
+        t.volume = std::clamp(t.volume, 0.0f, t.full);
+    }
+    if (t.volume < 0.01f && t.target < 0.01f) {
+        if (t.sound) {
+            world.stop_sound(t.sound);
+            t.sound = 0;
+        }
+        return false;
+    }
+    if (t.sound && world.sound_playing(t.sound)) {
+        world.set_sound_volume(t.sound, t.volume);
+    } else {
+        // Played on the player, heard everywhere, looping (flags 0x101).
+        Sound s;
+        s.path = t.file;
+        s.source = world.player() ? world.player()->id() : kNoEntity;
+        s.volume = t.volume;
+        s.loop = true;
+        s.dry = t.dry;
+        s.no_pause = t.no_pause;
+        t.sound = world.start_sound(std::move(s));
+    }
+    return true;
+}
+
+void SoundSchemes::update(World& world, double dt_seconds) {
+    const auto dt = static_cast<float>(dt_seconds);
+    // The mood: alert while police are after the player (not yet: OpenBL
+    // has no police), combat within 15 s of a fight, else calm.
+    constexpr double kCombatMusicTime = 15.0; // soundscheme_combat_music_time.
+    mood_ = world.last_combat() && world.time() - *world.last_combat() < kCombatMusicTime ? Mood::Combat : Mood::Calm;
+    // It fades one music track up to its full volume and the other two down.
+    tracks_[kMusic].target = mood_ == Mood::Calm ? tracks_[kMusic].full : 0.0f;
+    tracks_[kCombat].target = mood_ == Mood::Combat ? tracks_[kCombat].full : 0.0f;
+    tracks_[kAlert].target = mood_ == Mood::Alert ? tracks_[kAlert].full : 0.0f;
+    for (Track& t : tracks_) {
+        if (!t.file.empty()) {
+            step(world, t, dt);
+        }
+    }
+    std::erase_if(fading_, [&](Track& t) { return !step(world, t, dt); });
+    std::erase_if(randoms_, [&](const Random& r) { return r.end <= world.time(); });
+}
+
+bool SoundSchemes::random_playing(EntityId scheme, std::size_t index) const {
+    return std::ranges::any_of(randoms_, [&](const Random& r) { return r.scheme == scheme && r.index == index; });
+}
+
+void SoundSchemes::play_random(World& world, EntityId scheme, std::size_t index,
+                               const formats::SchemeRandomSound& r, const formats::Vec3& scheme_origin,
+                               std::mt19937& rng) {
+    const Player* player = world.player();
+    if (!player) {
+        return;
+    }
+    auto uniform = [&](float a, float b) { return std::uniform_real_distribution<float>(std::min(a, b), std::max(a, b))(rng); };
+    const float yaw = uniform(r.angle_min, r.angle_max) * std::numbers::pi_v<float> / 180.0f;
+    const float distance = uniform(r.dist_min, r.dist_max);
+    const formats::Vec3 at = player->position();
+    Sound s;
+    s.path = r.file;
+    s.origin = {at[0] + std::cos(yaw) * distance, at[1] + std::sin(yaw) * distance,
+                uniform(scheme_origin[2] - r.height_min, scheme_origin[2] + r.height_max)};
+    s.volume = r.volume;
+    s.soundlevel = soundlevel_for_radius(r.audible_radius);
+    s.pitch = static_cast<float>(std::uniform_int_distribution<int>(std::min(r.pitch_min, r.pitch_max),
+                                                                    std::max(r.pitch_min, r.pitch_max))(rng)) /
+              100.0f;
+    s.dry = r.dry;
+    const SoundId id = world.start_sound(std::move(s));
+    // It counts as playing for its file's length and a fifth of a second.
+    const auto& sound = world.sounds().at(id);
+    randoms_.push_back({scheme, index, (sound.end ? *sound.end : world.time()) + 0.2});
+}
+
+namespace {
+
+double parameter_number(std::string_view parameter) {
+    return std::strtod(std::string(parameter).c_str(), nullptr);
+}
+
+// ambient_soundscheme: names a scheme file ("scheme_file", with sound/ in
+// front) that fades in when the map starts if "start_enabled", or on its
+// FadeIn input (seconds, at least 0.5; 2 at the start), and out on FadeOut.
+// While enabled it thinks every 0.1 s: one of its random sounds in turn may
+// play, if fewer than its RandomSoundCount (all schemes') are playing and
+// that one is not, with a chance of Frequency in 1000.
+class AmbientSoundScheme final : public Entity {
+public:
+    AmbientSoundScheme(EntityId id, formats::BspEntityPairs kv)
+        : Entity(id, std::move(kv)), start_enabled_(number("start_enabled") != 0), rng_(id) {}
+
+    void spawn(World& world) override {
+        if (const vfs::GameFileSystem* files = world.files()) {
+            if (const auto data = files->read(value("scheme_file"))) {
+                const std::string text(reinterpret_cast<const char*>(data->data()), data->size());
+                scheme_ = formats::parse_sound_scheme(formats::parse_keyvalues(text));
+            }
+        }
+    }
+    void activate(World& world) override {
+        if (start_enabled_) {
+            fade_in(world, 2.0f);
+        }
+    }
+    // Entering the map again: an enabled scheme fades in again, as the
+    // original's does when the map is restored.
+    void revisit(World& world) override {
+        if (enabled_) {
+            enabled_ = false;
+            fade_in(world, 2.0f);
+        }
+    }
+    bool input(World& world, std::string_view name, std::string_view parameter, EntityId, EntityId) override {
+        if (iequals(name, "FadeIn")) {
+            fade_in(world, static_cast<float>(parameter_number(parameter)));
+        } else if (iequals(name, "FadeOut")) {
+            if (enabled_) {
+                world.sound_schemes().fade_out(world, std::max(0.5f, static_cast<float>(parameter_number(parameter))));
+                enabled_ = false;
+                set_next_think(std::nullopt);
+            }
+        } else {
+            return false;
+        }
+        return true;
+    }
+    void think(World& world) override {
+        SoundSchemes& schemes = world.sound_schemes();
+        const auto& sounds = scheme_.random_sounds;
+        if (!sounds.empty() && schemes.random_playing() < static_cast<std::size_t>(scheme_.random_sound_count)) {
+            if (next_ >= sounds.size()) {
+                next_ = 0;
+            }
+            if (!schemes.random_playing(id(), next_)) {
+                const int roll = std::uniform_int_distribution<int>(1, 1000)(rng_); // soundscheme_randomness.
+                if (sounds[next_].frequency > roll) {
+                    schemes.play_random(world, id(), next_, sounds[next_], position(), rng_);
+                }
+            }
+            ++next_;
+        }
+        set_next_think(world.time() + 0.1);
+    }
+    void save_state(formats::KvNode& out) const override {
+        Entity::save_state(out);
+        formats::add_value(out, "enabled", enabled_ ? "1" : "0");
+    }
+    // Loaded: enabled as it was saved (the one enabled at the start fades
+    // out if a script had faded it out).
+    void load_state(World& world, const formats::KvNode& in) override {
+        Entity::load_state(world, in);
+        const bool enabled = formats::value_of(in, "enabled") == "1";
+        if (enabled && !enabled_) {
+            fade_in(world, 2.0f);
+        } else if (!enabled && enabled_) {
+            input(world, "FadeOut", "0.5", kNoEntity, kNoEntity);
+        }
+    }
+    const formats::SoundScheme& scheme() const { return scheme_; }
+
+private:
+    void fade_in(World& world, float seconds) {
+        if (enabled_) {
+            return;
+        }
+        world.sound_schemes().fade_in(world, scheme_, std::max(0.5f, seconds));
+        enabled_ = true;
+        set_next_think(world.time() + 0.1);
+    }
+
+    bool start_enabled_;
+    bool enabled_ = false;
+    formats::SoundScheme scheme_;
+    std::size_t next_ = 0; // The random sound to try next.
+    std::mt19937 rng_;
+};
+
+// ambient_generic: a sound placed in the map ("message", under sound/), as
+// Half-Life's and Source's play it, with Bloodlines' additions. "health" is
+// the volume (0..10), "radius" how far it is heard (spawnflag 1: everywhere),
+// "pitch" its pitch (100 normal). Spawnflag 16 starts it silent; spawnflag 32
+// marks it as played once, otherwise it is a looping sound that stays on
+// until stopped, though the file only loops if it marks a loop or
+// "flag_force_looping" is set. "fadein" and "fadeout" (seconds for the full
+// range, in 0.2 s steps of a whole hundredth: vampire.dll's int(20 /
+// seconds)) ramp it from "volstart" when it starts and to nothing when it
+// stops. Played from "SourceEntityName" when that names an entity.
+// PlaySound, StopSound, ToggleSound, Volume (0..10), FadeIn and FadeOut
+// (seconds).
+class AmbientGeneric final : public Entity {
+public:
+    AmbientGeneric(EntityId id, formats::BspEntityPairs kv) : Entity(id, std::move(kv)) {
+        active_ = (spawnflags() & 16) == 0;
+        looping_ = number("flag_force_looping") != 0 || (spawnflags() & 32) == 0;
+        volrun_ = std::clamp(static_cast<int>(number("health", 10)) * 10, 0, 100);
+        volstart_ = std::clamp(static_cast<int>(number("volstart")), 0, 10) * 10;
+        fadein_ = step_for(number("fadein"));
+        fadeout_ = step_for(number("fadeout"));
+    }
+
+    void activate(World& world) override {
+        if (const std::string_view name = value("SourceEntityName"); !name.empty()) {
+            if (const auto found = world.find(name); !found.empty()) {
+                source_ = found.front();
+            }
+        }
+        if (active_) {
+            active_ = false;
+            toggle(world);
+        }
+    }
+    bool input(World& world, std::string_view name, std::string_view parameter, EntityId, EntityId) override {
+        if (iequals(name, "PlaySound")) {
+            if (!active_) {
+                toggle(world);
+            }
+        } else if (iequals(name, "StopSound")) {
+            if (active_) {
+                toggle(world);
+            }
+        } else if (iequals(name, "ToggleSound")) {
+            toggle(world);
+        } else if (iequals(name, "Volume")) {
+            volrun_ = std::clamp(static_cast<int>(parameter_number(parameter) * 10), 0, 100);
+            volume_ = volrun_;
+            fading_in_ = false;
+            send_volume(world);
+        } else if (iequals(name, "FadeIn")) {
+            fadein_ = step_for(static_cast<float>(parameter_number(parameter)));
+            volstart_ = 0;
+            if (!active_) {
+                toggle(world);
+            }
+        } else if (iequals(name, "FadeOut")) {
+            fadeout_ = step_for(static_cast<float>(parameter_number(parameter)));
+            if (active_) {
+                toggle(world);
+            }
+        } else {
+            return false;
+        }
+        return true;
+    }
+    // The ramp: a step every 0.2 s.
+    void think(World& world) override {
+        if (fading_in_) {
+            volume_ = std::min(volume_ + fadein_, volrun_);
+            fading_in_ = volume_ < volrun_;
+        } else if (fading_out_) {
+            volume_ = std::max(volume_ - fadeout_, 0);
+            if (volume_ == 0) {
+                fading_out_ = false;
+                world.stop_sound(sound_);
+                sound_ = 0;
+            }
+        }
+        send_volume(world);
+        if (fading_in_ || fading_out_) {
+            set_next_think(world.time() + 0.2);
+        }
+    }
+    void save_state(formats::KvNode& out) const override {
+        Entity::save_state(out);
+        formats::add_value(out, "active", active_ ? "1" : "0");
+        formats::add_number(out, "volume", volrun_);
+    }
+    // Loaded: a looping sound that was on plays again.
+    void load_state(World& world, const formats::KvNode& in) override {
+        Entity::load_state(world, in);
+        volrun_ = static_cast<int>(formats::number_of(in, "volume", volrun_));
+        const bool active = formats::value_of(in, "active") == "1";
+        world.stop_sound(sound_);
+        sound_ = 0;
+        active_ = false;
+        if (active) {
+            fadein_ = 0;
+            toggle(world);
+        }
+    }
+
+private:
+    // Volume units (0..100) per 0.2 s step for a fade over `seconds`.
+    static int step_for(float seconds) {
+        return seconds > 0.0f ? static_cast<int>(100.0f / seconds * 0.2f) : 0;
+    }
+    void send_volume(World& world) const {
+        world.set_sound_volume(sound_, static_cast<float>(volume_) / 100.0f);
+    }
+    // As Source's ToggleSound: on, a looping sound becomes active; a
+    // one-shot starts again from the beginning each time.
+    void toggle(World& world) {
+        if (active_) {
+            if (fadeout_) {
+                fading_out_ = true;
+                fading_in_ = false;
+                set_next_think(world.time() + 0.2);
+            } else {
+                world.stop_sound(sound_);
+                sound_ = 0;
+            }
+            active_ = false;
+            return;
+        }
+        active_ = looping_;
+        world.stop_sound(sound_);
+        fading_out_ = false;
+        fading_in_ = fadein_ > 0;
+        volume_ = fading_in_ ? volstart_ : volrun_;
+        Sound s;
+        s.path = std::string(value("message"));
+        s.source = source_ != kNoEntity ? source_ : id();
+        s.volume = static_cast<float>(volume_) / 100.0f;
+        s.soundlevel = (spawnflags() & 1) ? 0 : soundlevel_for_radius(number("radius", 1250));
+        s.pitch = std::clamp(number("pitch", 100), 1.0f, 255.0f) / 100.0f;
+        s.loop = number("flag_force_looping") != 0;
+        s.dry = number("flag_no_sfx") != 0;
+        sound_ = s.path.empty() ? 0 : world.start_sound(std::move(s));
+        if (fading_in_) {
+            set_next_think(world.time() + 0.2);
+        }
+    }
+
+    bool active_ = false;  // A looping sound is on.
+    bool looping_ = true;
+    int volrun_ = 100;     // Its volume, 0..100.
+    int volstart_ = 0;     // Where a fade in starts.
+    int volume_ = 0;       // Now.
+    int fadein_ = 0, fadeout_ = 0; // Per step; 0: none.
+    bool fading_in_ = false, fading_out_ = false;
+    EntityId source_ = kNoEntity;
+    SoundId sound_ = 0;
+};
+
+} // namespace
+
+void add_sound_classes(EntityClasses& classes) {
+    classes["ambient_generic"] = make<AmbientGeneric>();
+    classes["ambient_soundscheme"] = make<AmbientSoundScheme>();
+}
+
+} // namespace openbl::sim

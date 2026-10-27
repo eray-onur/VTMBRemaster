@@ -42,6 +42,7 @@
 #include "openbl/game/player_body.hpp"
 #include "openbl/game/player_view.hpp"
 #include "openbl/game/session.hpp"
+#include "openbl/game/sound_player.hpp"
 #include "openbl/sim/damage.hpp"
 #include "openbl/render/ui_renderer.hpp"
 #include "openbl/rhi/vulkan.hpp"
@@ -1083,6 +1084,9 @@ public:
         for (const game::NpcBlow& blow : npc_combat_.update(*simulation_, npc_actions_, player, fight_clock_, melee_rng_)) {
             resolve_npc_blow(player, blow);
         }
+        if (npc_combat_.fighting_anyone(*simulation_)) {
+            simulation_->note_combat(); // The schemes' combat music.
+        }
         npc_actions_.update(*simulation_, fight_clock_);
         const sim::EntityId self = player.id();
         third_person_.set_airborne(!player.on_ground());
@@ -1629,6 +1633,7 @@ private:
     // the original's rolls, then a dodge or block for an NPC able to, else
     // the damage onto its sheet; printed, as NPCs do not react yet.
     void resolve_blow(sim::Player& player, sim::EntityId id, const game::MeleeStrike& strike) {
+        simulation_->note_combat();
         const sim::Entity* e = simulation_->entity(id);
         sim::Character* victim = simulation_->character(id);
         const sim::Character* me = player.character();
@@ -1879,6 +1884,7 @@ private:
             return;
         }
         next_shot_ = fight_clock_ + gun_rate_;
+        simulation_->note_combat();
         int& rounds = magazines_[readied_gun_];
         if (rounds <= 0) {
             std::cout << "click: empty (R reloads)\n";
@@ -2026,6 +2032,7 @@ private:
     // round. Guarding and facing it, the player may block or dodge (and the
     // NPC recoils); else the damage, and a knockback by the side struck.
     void resolve_npc_blow(sim::Player& player, const game::NpcBlow& blow) {
+        simulation_->note_combat();
         const sim::Entity* e = simulation_->entity(blow.attacker);
         const sim::Character* attacker = simulation_->character(blow.attacker);
         sim::Character* me = player.character();
@@ -2340,6 +2347,12 @@ int run(const Options& options) {
         bool inventory_open = options.inventory;
         audio::Mixer mixer;
         std::cout << "audio: " << (mixer.has_device() ? "playing on the default device" : "no device, silent") << "\n";
+        // The map's sounds (its schemes' music and ambience, ambient_generic),
+        // heard from the view.
+        std::unique_ptr<game::SoundPlayer> world_sounds;
+        if (gfs) {
+            world_sounds = std::make_unique<game::SoundPlayer>(mixer, *gfs);
+        }
         // The voice of the NPC line being said, and which line it is.
         audio::Mixer::Sound voice = 0;
         std::uint64_t voiced = 0;
@@ -3093,7 +3106,7 @@ int run(const Options& options) {
                 }
             }
             // The menu's music, while it is up (again when it ends).
-            if (menu_open && menu_scene && !mixer.playing(music)) {
+            if (menu_open && menu_scene && !session && !mixer.playing(music)) {
                 std::string path = menu_scene->music();
                 if (const auto data = gfs->read("sound/" + path)) {
                     try {
@@ -3102,7 +3115,7 @@ int run(const Options& options) {
                         std::cout << path << ": " << e.what() << "\n";
                     }
                 }
-            } else if (!menu_open && music) {
+            } else if ((!menu_open || session) && music) {
                 mixer.stop(music);
                 music = 0;
             }
@@ -3259,6 +3272,14 @@ int run(const Options& options) {
             // the player and the camera stay put.
             game::Dialogue* talk = session ? session->dialogue() : nullptr;
             mixer.update();
+            if (world_sounds) {
+                // Heard from where the picture is drawn from; Source's +y is left.
+                const float yaw = glm::radians(camera.render_from ? camera.render_from->yaw : camera.yaw);
+                const glm::vec3 at = camera.view_position();
+                world_sounds->update(session && scene ? &session->world() : nullptr,
+                                     {{at.x, at.y, at.z}, {std::sin(yaw), -std::cos(yaw), 0.0f}},
+                                     menu_open || creating || paused);
+            }
             if (talk && talk->said() != voiced) {
                 // A new NPC line: its voice, the best one the game has.
                 voiced = talk->said();
@@ -3601,6 +3622,10 @@ int run(const Options& options) {
                 std::cout << "wrote " << out.string() << " (" << image->width << "x" << image->height << ") at pos "
                           << camera.position.x << " " << camera.position.y << " " << camera.position.z << " angles "
                           << camera.pitch << " " << camera.yaw << "\n";
+                if (world_sounds && session) {
+                    std::cout << "sounds: " << world_sounds->playing() << " playing of "
+                              << session->world().sounds().size() << " the map has\n";
+                }
                 if (!shot_capture && (!in_sequence || frame + 1 >= options.frames + options.sequence)) {
                     if (options.save_to && session) {
                         write_save(*options.save_to, session->map());

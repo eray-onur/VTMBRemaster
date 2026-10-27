@@ -3,7 +3,9 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
+#include <vector>
 
 namespace openbl::audio {
 
@@ -12,83 +14,184 @@ Mixer::Mixer() {
         std::fprintf(stderr, "audio: %s\n", SDL_GetError());
         return;
     }
-    device_ = SDL_OpenAudioDevice(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, nullptr);
-    if (!device_) {
+    // The mix: 32-bit float stereo at 48 kHz; SDL converts it for the device.
+    const SDL_AudioSpec spec{SDL_AUDIO_F32, 2, kRate};
+    stream_ = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, &Mixer::callback, this);
+    if (!stream_) {
         std::fprintf(stderr, "audio: no playback device (%s)\n", SDL_GetError());
+        return;
     }
+    SDL_ResumeAudioStreamDevice(stream_);
 }
 
 Mixer::~Mixer() {
-    for (auto& [sound, s] : streams_) {
-        SDL_DestroyAudioStream(s.stream);
-    }
-    if (device_) {
-        SDL_CloseAudioDevice(device_);
+    if (stream_) {
+        SDL_DestroyAudioStream(stream_); // Stops the callback first.
     }
     SDL_QuitSubSystem(SDL_INIT_AUDIO);
 }
 
-void Mixer::set_volume(float volume) {
-    if (device_) {
-        SDL_SetAudioDeviceGain(device_, volume);
+void Mixer::callback(void* self, SDL_AudioStream* stream, int additional, int) {
+    if (additional <= 0) {
+        return;
+    }
+    const int frames = additional / static_cast<int>(2 * sizeof(float));
+    thread_local std::vector<float> buffer;
+    buffer.assign(static_cast<std::size_t>(frames) * 2, 0.0f);
+    static_cast<Mixer*>(self)->mix(buffer.data(), frames);
+    SDL_PutAudioStreamData(stream, buffer.data(), frames * static_cast<int>(2 * sizeof(float)));
+}
+
+void Mixer::mix(float* out, int frames) {
+    {
+        std::lock_guard lock(mutex_);
+        for (auto& [id, s] : sounds_) {
+            if (s.finished || (paused_ && s.voice.pausable)) {
+                continue;
+            }
+            const formats::AudioClip& clip = *s.clip;
+            const std::size_t length = clip.frames();
+            const bool loops = s.voice.loop || clip.loop.has_value();
+            const double loop_start = clip.loop ? clip.loop->first : 0.0;
+            const double loop_end = clip.loop ? clip.loop->second : static_cast<double>(length);
+            const double step = static_cast<double>(s.voice.pitch) * clip.sample_rate / kRate;
+            if (!s.started) {
+                s.left = s.voice.left;
+                s.right = s.voice.right;
+                s.started = true;
+            }
+            // Gains ease from the last buffer's to the ones set now.
+            const float l0 = s.left, r0 = s.right;
+            const float dl = (s.voice.left - l0) / static_cast<float>(frames);
+            const float dr = (s.voice.right - r0) / static_cast<float>(frames);
+            const std::int16_t* samples = clip.samples.data();
+            const bool stereo = clip.channels == 2;
+            // The frame after `i`, as the loop wraps it.
+            auto next = [&](std::size_t i) -> std::size_t {
+                ++i;
+                if (loops && static_cast<double>(i) >= loop_end) {
+                    i = static_cast<std::size_t>(loop_start);
+                }
+                return std::min(i, length - 1);
+            };
+            for (int f = 0; f < frames; ++f) {
+                if (s.frame >= (loops ? loop_end : static_cast<double>(length))) {
+                    if (!loops || loop_end <= loop_start) {
+                        s.finished = true;
+                        break;
+                    }
+                    s.frame = loop_start + std::fmod(s.frame - loop_start, loop_end - loop_start);
+                }
+                const auto i = static_cast<std::size_t>(s.frame);
+                const auto j = next(i);
+                const float t = static_cast<float>(s.frame - static_cast<double>(i));
+                const float gl = l0 + dl * static_cast<float>(f);
+                const float gr = r0 + dr * static_cast<float>(f);
+                if (stereo) {
+                    const float a = samples[2 * i] + (samples[2 * j] - samples[2 * i]) * t;
+                    const float b = samples[2 * i + 1] + (samples[2 * j + 1] - samples[2 * i + 1]) * t;
+                    out[2 * f] += a * gl;
+                    out[2 * f + 1] += b * gr;
+                } else {
+                    const float a = samples[i] + (samples[j] - samples[i]) * t;
+                    out[2 * f] += a * gl;
+                    out[2 * f + 1] += a * gr;
+                }
+                s.frame += step;
+            }
+            s.left = s.voice.left;
+            s.right = s.voice.right;
+        }
+    }
+    // Samples are 16-bit integers: to -1..1, the master volume, and clipped.
+    const float scale = volume_.load() / 32768.0f;
+    for (int i = 0; i < frames * 2; ++i) {
+        out[i] = std::clamp(out[i] * scale, -1.0f, 1.0f);
     }
 }
 
-Mixer::Sound Mixer::play(const formats::AudioClip& clip, float volume) {
-    if (!device_ || clip.samples.empty() || clip.channels == 0 || clip.sample_rate == 0) {
+Mixer::Sound Mixer::play(std::shared_ptr<const formats::AudioClip> clip, const Voice& voice) {
+    if (!stream_ || !clip || clip->samples.empty() || clip->channels == 0 || clip->channels > 2 ||
+        clip->sample_rate == 0) {
         return 0;
     }
-    const SDL_AudioSpec spec{SDL_AUDIO_S16, static_cast<int>(clip.channels), static_cast<int>(clip.sample_rate)};
-    SDL_AudioStream* stream = SDL_CreateAudioStream(&spec, nullptr);
-    if (!stream) {
-        return 0;
-    }
-    SDL_SetAudioStreamGain(stream, volume);
-    // Bound first: binding gives the stream its destination format, which it
-    // needs before it takes data.
-    if (!SDL_BindAudioStream(device_, stream) ||
-        !SDL_PutAudioStreamData(stream, clip.samples.data(),
-                                static_cast<int>(clip.samples.size() * sizeof(std::int16_t)))) {
-        std::fprintf(stderr, "audio: %s\n", SDL_GetError());
-        SDL_DestroyAudioStream(stream);
-        return 0;
-    }
-    SDL_FlushAudioStream(stream);
+    std::lock_guard lock(mutex_);
     const Sound sound = next_++;
-    streams_[sound] = {stream, static_cast<int>(clip.samples.size() * sizeof(std::int16_t)),
-                       static_cast<float>(clip.sample_rate * clip.channels * sizeof(std::int16_t))};
+    Playing& p = sounds_[sound];
+    p.clip = std::move(clip);
+    p.voice = voice;
     return sound;
 }
 
+Mixer::Sound Mixer::play(const formats::AudioClip& clip, float volume) {
+    Voice voice;
+    voice.left = voice.right = volume;
+    return play(std::make_shared<const formats::AudioClip>(clip), voice);
+}
+
 bool Mixer::playing(Sound sound) const {
-    const auto it = streams_.find(sound);
-    if (it == streams_.end()) {
-        return false;
-    }
-    return SDL_GetAudioStreamQueued(it->second.stream) > 0 || SDL_GetAudioStreamAvailable(it->second.stream) > 0;
+    std::lock_guard lock(mutex_);
+    const auto it = sounds_.find(sound);
+    return it != sounds_.end() && !it->second.finished;
 }
 
 float Mixer::position(Sound sound) const {
-    const auto it = streams_.find(sound);
-    if (it == streams_.end() || it->second.bytes_per_second <= 0) {
+    std::lock_guard lock(mutex_);
+    const auto it = sounds_.find(sound);
+    if (it == sounds_.end() || it->second.finished) {
         return 0.0f;
     }
-    const int queued = SDL_GetAudioStreamQueued(it->second.stream);
-    return static_cast<float>(it->second.bytes - std::max(queued, 0)) / it->second.bytes_per_second;
+    return static_cast<float>(it->second.frame / it->second.clip->sample_rate);
 }
 
 void Mixer::stop(Sound sound) {
-    if (const auto it = streams_.find(sound); it != streams_.end()) {
-        SDL_DestroyAudioStream(it->second.stream);
-        streams_.erase(it);
+    std::shared_ptr<const formats::AudioClip> clip; // Freed after the lock is let go.
+    std::lock_guard lock(mutex_);
+    if (const auto it = sounds_.find(sound); it != sounds_.end()) {
+        clip = std::move(it->second.clip);
+        sounds_.erase(it);
     }
 }
 
+void Mixer::stop_all() {
+    std::map<Sound, Playing> old;
+    {
+        std::lock_guard lock(mutex_);
+        old.swap(sounds_);
+    }
+}
+
+void Mixer::set_gains(Sound sound, float left, float right) {
+    std::lock_guard lock(mutex_);
+    if (const auto it = sounds_.find(sound); it != sounds_.end()) {
+        it->second.voice.left = left;
+        it->second.voice.right = right;
+    }
+}
+
+void Mixer::set_pitch(Sound sound, float pitch) {
+    std::lock_guard lock(mutex_);
+    if (const auto it = sounds_.find(sound); it != sounds_.end()) {
+        it->second.voice.pitch = pitch;
+    }
+}
+
+void Mixer::set_paused(bool paused) {
+    std::lock_guard lock(mutex_);
+    paused_ = paused;
+}
+
+void Mixer::set_volume(float volume) {
+    volume_.store(volume);
+}
+
 void Mixer::update() {
-    for (auto it = streams_.begin(); it != streams_.end();) {
-        if (!playing(it->first)) {
-            SDL_DestroyAudioStream(it->second.stream);
-            it = streams_.erase(it);
+    std::vector<std::shared_ptr<const formats::AudioClip>> done; // Freed outside the lock.
+    std::lock_guard lock(mutex_);
+    for (auto it = sounds_.begin(); it != sounds_.end();) {
+        if (it->second.finished) {
+            done.push_back(std::move(it->second.clip));
+            it = sounds_.erase(it);
         } else {
             ++it;
         }

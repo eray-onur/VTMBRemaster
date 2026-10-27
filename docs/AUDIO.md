@@ -1,0 +1,70 @@
+# Sound
+
+How the game's sounds play: the music and ambience of sound schemes, the sounds placed in maps, and how far and from where each is heard. Code: `openbl/sim/sound.hpp` (the server: what a map plays, schemes, `ambient_generic`), `openbl/game/sound_player.hpp` (the client: playing that on the mixer), `openbl/audio/mixer.hpp` and `openbl/audio/spatial.hpp`, and `openbl/formats/sound_scheme.hpp`. Tests: `tests/test_sound.cpp`, `tests/test_wav.cpp`. File formats are in [formats/audio.md](formats/audio.md).
+
+Everything here was read from the original binaries: `vampire.dll` for the schemes (`CSoundScheme`, its parser at `0x1022a930`, its think at `0x1022b300`), their manager (`CSoundSchemeManager`, the static at `0x10750d78`) and `ambient_generic` (`0x101ac000`–`0x101ae000`); `engine.dll` for how loud a sound is at a distance (`0x2011a0b0`).
+
+## The server's sounds
+
+As in the original, the server decides what plays and the client plays it. Each map's `sim::World` keeps a table of the sounds playing: the file, the entity it is heard from (or a point), its volume, sound level, pitch, and whether it loops. The client (`game::SoundPlayer`) starts what is new in the table, stops what has left it, and sets every sound's gains each frame. A sound played once leaves the table after its file's length at its pitch, read from the file's headers (`formats::wav_info`, `formats::mp3_seconds`), as the original's server asks the engine for a sound's duration. A sound whose file marks a loop stays until it is stopped. An entity removed takes its sounds with it. Another map (a level change, a loaded game) stops everything the last one played; going back to a map plays its loops again from the start.
+
+Sound files are named under `sound/` with the data's own capitals and backslashes. 77 of the 1,582 files the 147 scheme files name, and 88 of the files `ambient_generic` entities name, are not in the shipped data; they play nothing, as in the original. (Nearly all of these lack the file under any extension, so OpenBL does not look for an `.mp3` in place of a missing `.wav`.)
+
+## Sound schemes
+
+155 `ambient_soundscheme` entities name the 147 scheme files (`sound/schemes/*.txt`); four maps name five that do not exist, and `sp_taxiride`'s names none. A scheme has up to four looping tracks and any number of random sounds.
+
+| Block | Keys (default) |
+|---|---|
+| `SchemeParams` | `RandomSoundCount` (2; held to 0..6), `RoomDSP` (0; 0..255) |
+| `Ambient`, `Music`, `Combat`, `Alert` | `Filename`, `Volume` (50, as hundredths), `Dry` (1), `NoPause` (0) |
+| `RandomSound` | `Filename`, `Volume` (20), `Frequency` (10), `PitchMin` and `PitchMax` (100), `AudibleRadius` (1600), `DistMin` (800), `DistMax` (1400), `HeightMin` and `HeightMax` (20), `AngleMin` (0), `AngleMax` (360), `Dry` (0) |
+
+`Dry` is sound flag 0x800 (no room effects; `ambient_generic`'s `flag_no_sfx` sets the same bit) and `NoPause` 0x2000 (plays on while the game is paused). A random sound's `NoPause` sets the bit on the `Combat` track instead, a slip in the parser; it changes nothing that plays.
+
+**Turning on and off.** A scheme with `start_enabled` fades in over 2 s when the map starts. Its `FadeIn` and `FadeOut` inputs take seconds (at least 0.5). The 29 maps whose outputs switch schemes use only these two inputs. Entering a map again fades its enabled schemes in again, as the original does when it restores a map.
+
+**The tracks.** One manager holds four track slots, ambient, music, combat and alert, for all the map's schemes; the last scheme to fade in owns them. Each slot keeps a volume, a target, a full volume (the scheme's `Volume`) and a rate (the full volume over the fade time). A scheme fading in hands each slot its track:
+
+- the same file as the slot already plays (compared as written): it plays on, its target and full volume set to the new scheme's. A lower volume is reached at once, as the slot holds the volume to its full volume;
+- another file: the old track moves to a list of tracks fading out at its rate, and the new one fades in from silence;
+- none, or volume 0: the slot's track fades out.
+
+`FadeOut` fades all four out. A track fading out is stopped once it and its target are below 0.01. Tracks are played on the player, heard everywhere, looping (flags 0x101, 0x100 being the loop flag).
+
+**Combat music.** All three music tracks play at once, two of them silent. Every frame the manager picks a mood and sets the targets: calm fades the music up to its full volume and the combat and alert tracks down; combat (mood 2) fades the combat track up; alert (mood 3) the alert track. The original's mood is alert while the police are after the player, and combat while the player has been struck or has struck within `soundscheme_combat_music_time` (15 s), or while NPCs are fighting them; otherwise calm. OpenBL counts a blow by or on the player, a shot fired, and any NPC alive fighting the player, and has no police yet, so the alert music does not play. In combat the original also calls an engine function with 0.92 (1 otherwise); what it changes is not read.
+
+**Random sounds.** An enabled scheme thinks every 0.1 s. If fewer random sounds are playing than its `RandomSoundCount` (all schemes' sounds counted together), it tries its next random sound in turn: if that one is not already playing, it plays when `RandomInt(1, 1000)` is below its `Frequency` (`soundscheme_randomness` 1000). So each of *n* sounds is tried every 0.1 *n* seconds, with a chance of (`Frequency` − 1) in 1000. It plays at the player's position moved `DistMin`..`DistMax` units across the ground along a world yaw of `AngleMin`..`AngleMax`, at a height between the scheme entity's less `HeightMin` and plus `HeightMax`, at a pitch of `PitchMin`..`PitchMax` percent, heard as far as `AudibleRadius`. It counts as playing for its file's length and 0.2 s more.
+
+## ambient_generic
+
+1,380 in the maps. As Half-Life's and Source's, with Bloodlines' additions:
+
+- `message`: the sound. `health`: volume 0..10 (default 10). `radius`: heard this far (default 1250); spawnflag 1 plays it everywhere. `pitch`: percent.
+- spawnflag 16 starts it silent; spawnflag 32 makes it a one-shot. Otherwise it is "looping": on until stopped. The file itself loops only if it marks a loop (51 WAVs do) or `flag_force_looping` is set (193 entities; loop flag 0x100). A looping entity whose file does not loop plays the file once and stays on.
+- `fadein`, `fadeout`: seconds for the full volume range, in steps every 0.2 s of `int(20 / seconds)` hundredths (vampire.dll converts them so; over 20 s the step is 0 and there is no fade). A fade in starts from `volstart` (0..10).
+- `SourceEntityName`: heard from that entity (a brush entity from its middle, moving with it).
+- Inputs: `PlaySound` (a looping sound starts; a one-shot starts again from the beginning), `StopSound` (fading out if it has a fade out), `ToggleSound`, `Volume` (0..10), `FadeIn` and `FadeOut` (seconds).
+- `flag_no_sfx` is dry (0x800), `flag_no_voice_duck` 0x1000 (not lowered under speech), `flag_skip_collide` 0x200. `sound_event` and `sound_event_level` tell NPCs a sound was heard; OpenBL's NPCs do not listen yet. The pitch and volume LFOs and spin up/down are 0 in every map but one and are not run.
+
+## Hearing a sound
+
+A sound's sound level (dB) comes from a radius as `vampire.dll` computes it: 20 log10(radius / 36) + 40, truncated (radius 1250: 70 dB). 0 means heard everywhere.
+
+The gain at a distance is `engine.dll`'s (Source's `SND_GetGain`, with `snd_refdb` 60, `snd_refdist` 36, `snd_gain` 1, `snd_gain_max` 1, `snd_gain_min` 0.01, `snd_foliage_db_loss` 4):
+
+1. distance multiplier *m* = 10^(60/20) / 10^(level/20) / 36;
+2. relative distance *r* = distance × *m* × 10^(4 × (distance / 1200) / 20);
+3. gain = 1 / *r* (10 when *r* ≤ 0.1);
+4. above 0.5 it is compressed: gain = 1 − 1 / (*Y* gain^*p*), *Y* = −1 / (0.5^*p* (0.5 − 1)), *p* = 2.5, or 2.5 − (level − 90) × 1.7 / 50 for sounds over 90 dB;
+5. below 0.01 it falls on to 0.01 (2 − 0.01 *r*), never below 0.001.
+
+It is panned across two speakers as Source does: right = gain (1 + *d*) / 2, left = gain (1 − *d*) / 2, *d* being the listener's right axis dotted with the direction to the sound. Sounds heard everywhere, and sounds on the player itself (the scheme tracks), are in front. OpenBL plays everything at twice those levels, so that a sound in front is at its full volume, and clips the mix as the original's mixer does. The listener is where the view is drawn from (the third-person camera when it is behind the player).
+
+Not yet: room effects (`RoomDSP`, `dsp_room`, the dry flag), occlusion by walls, Source's widening of near sounds to both speakers, ducking under speech.
+
+## The mixer
+
+`audio::Mixer` mixes every sound in software into one 48 kHz stereo float stream on the default device (SDL3), resampling each at its pitch with linear interpolation. Each sound has left and right gains, eased over a buffer when they change. A clip whose file marks a loop loops over it; one told to loop and marking none loops whole. Pausing holds the game's sounds; music marked `NoPause`, the menus' sounds and conversation voices play on. The options' volume scales the whole mix. Files are decoded off the main thread (a scheme's music is minutes of MP3); decoded files no sound uses are dropped once they take more than 256 MB.
+
+The main menu plays its own music only before a game; over a game, the game's music marked `NoPause` plays on instead. What the original does there is not checked.

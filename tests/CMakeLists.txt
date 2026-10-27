@@ -33,6 +33,7 @@ add_executable(openbl_tests
     test_session.cpp
     test_script.cpp
     test_sim.cpp
+    test_sound.cpp
     test_vpk.cpp
     test_game_filesystem.cpp
     test_image_decode.cpp

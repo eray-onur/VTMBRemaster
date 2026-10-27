@@ -130,6 +130,17 @@ bool NpcCombat::fighting(sim::EntityId id) const {
     return it != fighters_.end() && it->second.hostile;
 }
 
+bool NpcCombat::fighting_anyone(sim::World& world) const {
+    for (const auto& [id, f] : fighters_) {
+        const sim::Entity* e = world.entity(id);
+        const sim::Character* c = world.character(id);
+        if (f.hostile && e && !e->removed() && c && !sim::dead(*c)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 const sim::MeleeWeapon* NpcCombat::weapon(sim::EntityId id) const {
     const auto it = fighters_.find(id);
     return it == fighters_.end() ? nullptr : &it->second.weapon;

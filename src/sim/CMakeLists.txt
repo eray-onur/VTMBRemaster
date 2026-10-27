@@ -11,6 +11,7 @@ add_library(openbl_sim
     logic.cpp
     movers.cpp
     player.cpp
+    sound.cpp
     triggers.cpp
     usables.cpp
     world.cpp)

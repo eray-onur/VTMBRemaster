@@ -1,0 +1,108 @@
+#pragma once
+
+// Sounds on the server (docs/AUDIO.md): what a map has playing, which the
+// client plays and positions around the listener, as the original's server
+// emits sounds for its engine to mix. Entities start and stop them
+// (ambient_generic, ambient_soundscheme); one-shots end after their file's
+// length.
+
+#include "openbl/formats/bsp.hpp"
+#include "openbl/formats/sound_scheme.hpp"
+#include "openbl/sim/script_host.hpp"
+
+#include <array>
+#include <cstdint>
+#include <map>
+#include <optional>
+#include <random>
+#include <string>
+#include <vector>
+
+namespace openbl::sim {
+
+class World;
+
+using SoundId = std::uint64_t; // Unique across worlds; 0: none.
+
+struct Sound {
+    std::string path;            // Under sound/, as the data names it.
+    EntityId source = kNoEntity; // Heard from this entity, wherever it is (else from `origin`).
+    formats::Vec3 origin{};
+    float volume = 1.0f; // 0..1.
+    int soundlevel = 0;  // dB; 0: heard everywhere, at full volume, from no direction.
+    float pitch = 1.0f;  // Playback rate.
+    bool loop = false;   // Loops all of it (files that mark a loop loop anyway).
+    bool dry = false;      // No room effects.
+    bool no_pause = false; // Goes on while the game is paused (music).
+    double start = 0;      // The world's clock when it started.
+    std::optional<double> end; // When a sound played once is over (from its file's length).
+};
+
+// A sound level (dB) that falls to nothing `radius` units away: 20 log10(r /
+// 36) + 40, truncated, as vampire.dll turns ambient_generic's "radius" and a
+// scheme's AudibleRadius into one; 0 (heard everywhere) for r <= 0.
+int soundlevel_for_radius(float radius);
+
+// The sound scheme manager (vampire.dll's CSoundSchemeManager): one per map.
+// It keeps four looping tracks, the ambient loop and the music, combat and
+// alert music, all playing at once; the mood fades one music track up and
+// the others down. A scheme fading in hands it its tracks: a track already
+// playing the same file is kept (its volume retargeted), another fades out
+// as the new one fades in. It also keeps the random sounds the schemes play.
+class SoundSchemes {
+public:
+    enum Slot { kAmbient, kMusic, kCombat, kAlert };
+    // Calm: the music; combat: the player fought within
+    // soundscheme_combat_music_time (15 s); alert: police after the player.
+    enum class Mood { Calm = 1, Combat = 2, Alert = 3 };
+
+    struct Track {
+        std::string file;
+        float volume = 0; // Now.
+        float target = 0; // Fading towards.
+        float full = 0;   // The scheme's volume for it.
+        float rate = 0;   // Volume per second, `full` over the fade time.
+        bool dry = false, no_pause = false;
+        SoundId sound = 0;
+    };
+
+    // A scheme fades in over `seconds`: its tracks take the slots.
+    void fade_in(World& world, const formats::SoundScheme& scheme, float seconds);
+    // Every track fades out over `seconds` (a scheme fading out).
+    void fade_out(World& world, float seconds);
+    // Moves the mood, fades and sounds on by `dt` seconds.
+    void update(World& world, double dt);
+
+    Mood mood() const { return mood_; }
+    const std::array<Track, 4>& tracks() const { return tracks_; }
+    const std::vector<Track>& fading() const { return fading_; }
+
+    // Random sounds: how many are playing (all schemes'), and whether a
+    // scheme's sound `index` is.
+    std::size_t random_playing() const { return randoms_.size(); }
+    bool random_playing(EntityId scheme, std::size_t index) const;
+    // Plays a scheme's random sound somewhere around the player: a world
+    // yaw and a distance across the ground from them, at a height around
+    // the scheme entity's.
+    void play_random(World& world, EntityId scheme, std::size_t index, const formats::SchemeRandomSound& sound,
+                     const formats::Vec3& scheme_origin, std::mt19937& rng);
+
+private:
+    void set_track(World& world, Slot slot, const std::optional<formats::SchemeTrack>& track, float seconds);
+    void fade_out(Slot slot, float seconds);
+    // Fades a track on by dt and plays it at its volume; false once it is
+    // silent and stopped.
+    bool step(World& world, Track& track, float dt);
+
+    std::array<Track, 4> tracks_{};
+    std::vector<Track> fading_; // Tracks a new scheme replaced, fading out.
+    struct Random {
+        EntityId scheme;
+        std::size_t index;
+        double end;
+    };
+    std::vector<Random> randoms_;
+    Mood mood_ = Mood::Calm;
+};
+
+} // namespace openbl::sim

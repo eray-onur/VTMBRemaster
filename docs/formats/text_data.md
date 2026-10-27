@@ -13,7 +13,7 @@ Most of the game's tunable data is KeyValues text (see [materials.md](materials.
 | `vdata/precache/` | 1 | `PreCacheData` | assets to load up front |
 | `vdata/system/` | 88 | various | core game rules (below) |
 | `particles/` | 1,594 | `Particle` | particle effects |
-| `sound/schemes/` | 147 | `SoundScheme` | per-area music and ambience |
+| `sound/schemes/` | 147 | `SoundScheme` | per-area music and ambience (typed loader `parse_sound_scheme`, [AUDIO.md](../AUDIO.md#sound-schemes)) |
 | `resource/*.res`, `scripts/*.res` | 25 | panel names | UI layouts and colour schemes |
 | `resource/gameui_english.txt` | 1 | `lang` | UI strings, UTF-16 (below) |
 

@@ -10,6 +10,7 @@
 #include "openbl/sim/collision.hpp"
 #include "openbl/sim/entity.hpp"
 #include "openbl/sim/script_host.hpp"
+#include "openbl/sim/sound.hpp"
 
 #include <array>
 #include <cstdint>
@@ -117,6 +118,37 @@ public:
     // in time order (inputs queued with no delay run in the same step).
     void advance(double seconds);
     double time() const { return time_; }
+
+    // Sounds (openbl/sim/sound.hpp, docs/AUDIO.md): what the map has
+    // playing, for the client to play. Sound files are read from `files`
+    // (the game's, outliving the world): scheme files and the lengths that
+    // end one-shots. Without files schemes are empty and a one-shot is over
+    // at once.
+    void set_files(const vfs::GameFileSystem* files) { files_ = files; }
+    const vfs::GameFileSystem* files() const { return files_; }
+    SoundId start_sound(Sound sound);
+    void set_sound_volume(SoundId id, float volume);
+    void stop_sound(SoundId id);
+    bool sound_playing(SoundId id) const { return sounds_.contains(id); }
+    const std::map<SoundId, Sound>& sounds() const { return sounds_; }
+    // Where a sound is now: its source entity's place (a brush entity's
+    // middle), else its origin.
+    formats::Vec3 sound_position(const Sound& sound) const;
+    // A sound file (under sound/), from its headers: how long it plays and
+    // whether it marks a loop (it then loops until stopped); empty if it
+    // cannot be read.
+    struct SoundFile {
+        float seconds = 0;
+        bool loops = false;
+    };
+    std::optional<SoundFile> sound_file(std::string_view path) const;
+    SoundSchemes& sound_schemes() { return sound_schemes_; }
+    const SoundSchemes& sound_schemes() const { return sound_schemes_; }
+    // The game says the player is fighting (striking, struck, or an NPC
+    // after them): the schemes' combat music plays until
+    // soundscheme_combat_music_time (15 s) after the last time.
+    void note_combat() { last_combat_ = time_; }
+    std::optional<double> last_combat() const { return last_combat_; }
 
     Entity* entity(EntityId id);
     const Entity* entity(EntityId id) const;
@@ -297,6 +329,13 @@ private:
     std::uint64_t revision_ = 0;
     WorldStats stats_;
     std::function<void(const TraceEntry&)> trace_;
+    // Sounds.
+    void update_sounds(double dt);
+    const vfs::GameFileSystem* files_ = nullptr;
+    std::map<SoundId, Sound> sounds_;
+    SoundSchemes sound_schemes_;
+    mutable std::map<std::string, std::optional<SoundFile>, std::less<>> sound_files_;
+    std::optional<double> last_combat_;
 };
 
 // Builds the entity for one map entity; the class registry maps classnames

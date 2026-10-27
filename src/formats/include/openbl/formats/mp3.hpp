@@ -15,4 +15,9 @@ namespace openbl::formats {
 // or the stream changes sample rate or channel count part way.
 AudioClip decode_mp3(std::span<const std::byte> data);
 
+// How long an MP3 file plays, in seconds, from its frame headers alone
+// (Layer III frames counted, tags and junk skipped); without decoding it.
+// 0 if no frame is found.
+double mp3_seconds(std::span<const std::byte> data);
+
 } // namespace openbl::formats

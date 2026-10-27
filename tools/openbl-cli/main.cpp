@@ -1653,6 +1653,13 @@ int cmd_sim(const std::vector<std::string_view>& all_args) {
                       << " " << feet[2] << "\n";
         }
     }
+    // The sounds playing at the end: the schemes' tracks, then the rest.
+    std::cout << "\nsounds playing:\n";
+    for (const auto& [id, s] : session.world().sounds()) {
+        const formats::Vec3 at = session.world().sound_position(s);
+        std::printf("  %-60s vol %.2f  %s  level %d  pitch %.2f  at %.0f %.0f %.0f\n", s.path.c_str(), s.volume,
+                    s.loop ? "loop" : "once", s.soundlevel, s.pitch, at[0], at[1], at[2]);
+    }
     const auto& st = session.world().stats();
     std::cout << "\n" << session.map() << ": " << st.entities << " entities, " << st.outputs << " outputs; "
               << st.inputs << " inputs (" << st.unhandled << " unhandled), " << st.scripts

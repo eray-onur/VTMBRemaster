@@ -1,0 +1,409 @@
+#include "openbl/audio/spatial.hpp"
+#include "openbl/formats/bsp.hpp"
+#include "openbl/formats/entity_io.hpp"
+#include "openbl/formats/keyvalues.hpp"
+#include "openbl/formats/sound_scheme.hpp"
+#include "openbl/formats/vpk.hpp"
+#include "openbl/game/session.hpp"
+#include "openbl/game/sound_player.hpp"
+#include "openbl/sim/sound.hpp"
+#include "openbl/sim/world.hpp"
+#include "openbl/vfs/game_filesystem.hpp"
+#include "test_support.hpp"
+
+#include <doctest/doctest.h>
+
+#include <set>
+
+using namespace openbl;
+
+namespace {
+
+formats::BspFile map_from(std::string_view entities) {
+    formats::BspFile bsp;
+    bsp.entity_pairs = formats::parse_bsp_entity_pairs(entities);
+    return bsp;
+}
+
+// The sounds a world plays, by file.
+std::multiset<std::string> playing(const sim::World& world) {
+    std::multiset<std::string> out;
+    for (const auto& [id, s] : world.sounds()) {
+        out.insert(s.path);
+    }
+    return out;
+}
+
+// A 16-bit mono PCM WAV of `frames` silent frames at 22,050 Hz, marking a
+// loop over all of them ("smpl") if asked.
+std::vector<std::byte> pcm_wav(std::uint32_t frames, bool loop) {
+    std::vector<std::byte> d;
+    auto raw = [&](const void* p, std::size_t n) {
+        const auto* b = static_cast<const std::byte*>(p);
+        d.insert(d.end(), b, b + n);
+    };
+    auto u16 = [&](std::uint16_t v) { raw(&v, 2); };
+    auto u32 = [&](std::uint32_t v) { raw(&v, 4); };
+    raw("RIFF", 4);
+    u32(0);
+    raw("WAVEfmt ", 8);
+    u32(16);
+    u16(1);
+    u16(1);
+    u32(22050);
+    u32(44100);
+    u16(2);
+    u16(16);
+    raw("data", 4);
+    u32(frames * 2);
+    d.resize(d.size() + frames * 2);
+    if (loop) {
+        raw("smpl", 4);
+        u32(36 + 24);
+        for (int i = 0; i < 7; ++i) {
+            u32(0);
+        }
+        u32(1);
+        u32(0);
+        for (const std::uint32_t v : {0u, 0u, 0u, frames - 1, 0u, 0u}) {
+            u32(v);
+        }
+    }
+    return d;
+}
+
+const sim::Sound* sound_of(const sim::World& world, std::string_view path) {
+    for (const auto& [id, s] : world.sounds()) {
+        if (s.path == path) {
+            return &s;
+        }
+    }
+    return nullptr;
+}
+
+} // namespace
+
+TEST_CASE("Sound levels and distance falloff as the original's engine computes them") {
+    // vampire.dll: 20 log10(radius / 36) + 40, truncated.
+    CHECK(sim::soundlevel_for_radius(1250) == 70);
+    CHECK(sim::soundlevel_for_radius(1600) == 72);
+    CHECK(sim::soundlevel_for_radius(36) == 40);
+    CHECK(sim::soundlevel_for_radius(0) == 0);
+    // engine.dll's gain: 1 everywhere for level 0.
+    CHECK(audio::distance_gain(0, 5000) == 1.0f);
+    // 75 dB at 36 units: relative distance 0.180, gain 5.55, compressed to
+    // 1 - 1 / (11.31 x 5.55^2.5).
+    CHECK(audio::distance_gain(75, 36) == doctest::Approx(0.99878).epsilon(1e-4));
+    // At 1000 units: 1 / (1000 x 0.00494 x 10^(4 x 0.833 / 20)) = 0.1379.
+    CHECK(audio::distance_gain(75, 1000) == doctest::Approx(0.13792).epsilon(1e-3));
+    // It falls with distance, and never to zero.
+    float last = 2;
+    for (float d = 10; d < 20000; d *= 1.5f) {
+        const float g = audio::distance_gain(70, d);
+        CHECK(g <= last);
+        CHECK(g > 0);
+        last = g;
+    }
+    CHECK(audio::distance_gain(70, 19000) == doctest::Approx(0.001f));
+    // Two speakers: in front, half each; hard right, all on the right.
+    CHECK(audio::pan(1, 0).left == doctest::Approx(0.5f));
+    CHECK(audio::pan(1, 0).right == doctest::Approx(0.5f));
+    CHECK(audio::pan(0.8f, 1).right == doctest::Approx(0.8f));
+    CHECK(audio::pan(0.8f, 1).left == doctest::Approx(0.0f));
+}
+
+TEST_CASE("Sound schemes: blocks, defaults and limits as vampire.dll reads them") {
+    const auto doc = formats::parse_keyvalues(R"(SoundScheme
+{
+    SchemeParams { "RandomSoundCount" "9" "RoomDSP" "300" }
+    Music { "Filename" "music/Santa_Monica/Santa_Monica_Theme2.mp3" "Volume" "40" "NoPause" "1" }
+    Combat { "Filename" "music/Default_Combat.mp3" }
+    Ambient { "Filename" "area/first.wav" }
+    Ambient { "Filename" "Area\Downtown\Downtown_Main.wav" "Volume" "250" "Dry" "0" }
+    RandomSound
+    {
+        "Filename" "environmental/animals/cat_1.wav"
+        "PitchMin" "95" "PitchMax" "110"
+        "Volume" "50" "Frequency" "5"
+        "AudibleRadius" "3000" "DistMin" "500" "DistMax" "1000"
+        "HeightMin" "0" "HeightMax" "700"
+    }
+    RandomSound { "Filename" "environmental/city/car alarm.wav" }
+    Unknown { "Filename" "nothing.wav" }
+})");
+    const formats::SoundScheme s = formats::parse_sound_scheme(doc);
+    CHECK(s.random_sound_count == 6);
+    CHECK(s.room_dsp == 255);
+    REQUIRE(s.music);
+    CHECK(s.music->volume == doctest::Approx(0.4f));
+    CHECK(s.music->no_pause);
+    CHECK(s.music->dry); // Tracks are dry unless they say not.
+    REQUIRE(s.combat);
+    CHECK(s.combat->volume == doctest::Approx(0.5f)); // Volume 50 unless given.
+    REQUIRE(s.ambient);
+    CHECK(s.ambient->file == "Area\\Downtown\\Downtown_Main.wav"); // The later block wins.
+    CHECK(s.ambient->volume == 1.0f);
+    CHECK_FALSE(s.ambient->dry);
+    CHECK_FALSE(s.alert);
+    REQUIRE(s.random_sounds.size() == 2);
+    const auto& cat = s.random_sounds[0];
+    CHECK(cat.pitch_min == 95);
+    CHECK(cat.pitch_max == 110);
+    CHECK(cat.frequency == 5);
+    CHECK(cat.audible_radius == 3000);
+    CHECK(cat.height_max == 700);
+    CHECK(cat.angle_max == 360);
+    const auto& alarm = s.random_sounds[1];
+    CHECK(alarm.volume == doctest::Approx(0.2f));
+    CHECK(alarm.frequency == 10);
+    CHECK(alarm.audible_radius == 1600);
+    CHECK(alarm.dist_min == 800);
+    CHECK(alarm.dist_max == 1400);
+    CHECK(alarm.height_min == 20);
+    CHECK_FALSE(alarm.dry);
+}
+
+TEST_CASE("Sound schemes: tracks fade, the same file carries on, the mood picks the music") {
+    const formats::BspFile bsp = map_from(R"({ "classname" "worldspawn" })");
+    sim::World world(bsp);
+    world.start();
+    sim::SoundSchemes& schemes = world.sound_schemes();
+    formats::SoundScheme a;
+    a.ambient = formats::SchemeTrack{"area/street.wav", 0.4f};
+    a.music = formats::SchemeTrack{"music/theme.mp3", 0.5f};
+    a.combat = formats::SchemeTrack{"music/combat.mp3", 0.8f};
+    schemes.fade_in(world, a, 2.0f);
+    world.advance(1.0);
+    // Halfway up, the music; the combat track waits silent.
+    const auto& tracks = schemes.tracks();
+    CHECK(tracks[sim::SoundSchemes::kMusic].volume == doctest::Approx(0.25f));
+    CHECK(tracks[sim::SoundSchemes::kAmbient].volume == doctest::Approx(0.2f));
+    CHECK(tracks[sim::SoundSchemes::kCombat].volume == 0.0f);
+    CHECK(playing(world) == std::multiset<std::string>{"area/street.wav", "music/theme.mp3"});
+    world.advance(2.0);
+    CHECK(tracks[sim::SoundSchemes::kMusic].volume == doctest::Approx(0.5f));
+    const sim::Sound* music = sound_of(world, "music/theme.mp3");
+    REQUIRE(music);
+    CHECK(music->loop);
+    CHECK(music->soundlevel == 0);
+    CHECK(music->volume == doctest::Approx(0.5f));
+
+    // A fight: the combat music fades up at its rate (0.8 over 2 s), the
+    // music down; 15 s after the last of it, back.
+    world.note_combat();
+    world.advance(1.0);
+    CHECK(schemes.mood() == sim::SoundSchemes::Mood::Combat);
+    CHECK(tracks[sim::SoundSchemes::kCombat].volume == doctest::Approx(0.4f));
+    CHECK(tracks[sim::SoundSchemes::kMusic].volume == doctest::Approx(0.25f));
+    world.advance(14.5);
+    CHECK(schemes.mood() == sim::SoundSchemes::Mood::Calm);
+    CHECK(tracks[sim::SoundSchemes::kMusic].volume == doctest::Approx(0.5f));
+    CHECK(tracks[sim::SoundSchemes::kCombat].volume == 0.0f);
+    CHECK_FALSE(sound_of(world, "music/combat.mp3"));
+
+    // Another scheme with the same music: it carries on (the same sound);
+    // a new ambient loop fades in as the old one fades out.
+    const sim::SoundId music_id = tracks[sim::SoundSchemes::kMusic].sound;
+    formats::SoundScheme b;
+    b.ambient = formats::SchemeTrack{"area/sewer.wav", 0.6f};
+    b.music = formats::SchemeTrack{"music/theme.mp3", 0.3f};
+    schemes.fade_in(world, b, 1.0f);
+    world.advance(0.5);
+    CHECK(tracks[sim::SoundSchemes::kMusic].sound == music_id);
+    // Lower: at once, held to its new full volume as vampire.dll holds it.
+    CHECK(tracks[sim::SoundSchemes::kMusic].volume == doctest::Approx(0.3f));
+    CHECK(tracks[sim::SoundSchemes::kAmbient].volume == doctest::Approx(0.3f));
+    REQUIRE(schemes.fading().size() == 1);
+    CHECK(schemes.fading()[0].file == "area/street.wav");
+    CHECK(schemes.fading()[0].volume == doctest::Approx(0.2f));
+    world.advance(1.0);
+    CHECK(schemes.fading().empty());
+    CHECK(playing(world) == std::multiset<std::string>{"area/sewer.wav", "music/theme.mp3"});
+    // Faded out: silence.
+    schemes.fade_out(world, 0.5f);
+    world.advance(1.0);
+    CHECK(world.sounds().empty());
+}
+
+TEST_CASE("ambient_generic: loops, one-shots, silence, volume and fades") {
+    // A game folder with the sounds: 22,050 Hz mono, of these lengths; the
+    // hum marks a loop.
+    test::TempDir tmp;
+    auto sound = [&](std::string_view name, double seconds, bool loop = false) {
+        test::write_raw(tmp.path() / "Vampire" / "sound" / name, pcm_wav(static_cast<std::uint32_t>(seconds * 22050), loop));
+    };
+    sound("Environmental/hum.wav", 0.5, true);
+    for (const char* name : {"radio.wav", "wind.wav", "gone.wav", "voice.wav"}) {
+        sound(name, 5.0);
+    }
+    sound("bang.wav", 0.3);
+    formats::write_vpk(tmp.path() / "Vampire" / "pack000.vpk", {});
+    const vfs::GameFileSystem files(tmp.path());
+
+    const formats::BspFile bsp = map_from(R"({ "classname" "worldspawn" }
+{ "classname" "ambient_generic" "targetname" "hum" "message" "Environmental/hum.wav" "health" "6" "radius" "1250" "pitch" "90" "origin" "10 20 30" "spawnflags" "0" }
+{ "classname" "ambient_generic" "targetname" "bang" "message" "bang.wav" "health" "10" "radius" "400" "spawnflags" "48" }
+{ "classname" "ambient_generic" "targetname" "radio" "message" "radio.wav" "health" "10" "spawnflags" "17" "flag_force_looping" "1" }
+{ "classname" "ambient_generic" "targetname" "wind" "message" "wind.wav" "health" "10" "spawnflags" "16" "fadein" "1" "fadeout" "0.5" "volstart" "2" }
+{ "classname" "ambient_generic" "targetname" "gone" "message" "gone.wav" "health" "10" "spawnflags" "0" }
+{ "classname" "info_target" "targetname" "speaker" "origin" "100 200 300" }
+{ "classname" "ambient_generic" "targetname" "voice" "message" "voice.wav" "spawnflags" "0" "SourceEntityName" "speaker" })");
+    sim::World world(bsp);
+    world.set_files(&files);
+    world.start();
+    world.advance(0.1);
+    // Looping and not silent at the start: on. Its file marks a loop, so it
+    // plays until stopped.
+    const sim::Sound* hum = sound_of(world, "Environmental/hum.wav");
+    REQUIRE(hum);
+    CHECK(hum->volume == doctest::Approx(0.6f));
+    CHECK(hum->soundlevel == 70);
+    CHECK(hum->pitch == doctest::Approx(0.9f));
+    CHECK_FALSE(hum->loop); // Not forced: the file's own loop.
+    CHECK_FALSE(hum->end);
+    CHECK(world.sound_position(*hum) == formats::Vec3{10, 20, 30});
+    const sim::Sound* voice = sound_of(world, "voice.wav");
+    REQUIRE(voice);
+    CHECK(world.sound_position(*voice) == formats::Vec3{100, 200, 300});
+    CHECK(voice->soundlevel == 70); // Radius 1250 unless given.
+    CHECK(voice->volume == 1.0f);   // Health 10 unless given.
+    CHECK_FALSE(sound_of(world, "bang.wav"));
+    CHECK_FALSE(sound_of(world, "radio.wav"));
+
+    // A one-shot plays through its file's length, once per PlaySound.
+    world.queue_input("bang", "PlaySound", "", 0, sim::kNoEntity, sim::kNoEntity);
+    world.advance(0.0);
+    REQUIRE(sound_of(world, "bang.wav"));
+    CHECK(*sound_of(world, "bang.wav")->end - sound_of(world, "bang.wav")->start == doctest::Approx(0.3));
+    world.advance(0.2);
+    CHECK(sound_of(world, "bang.wav"));
+    world.advance(0.2);
+    CHECK_FALSE(sound_of(world, "bang.wav"));
+    world.queue_input("bang", "PlaySound", "", 0, sim::kNoEntity, sim::kNoEntity);
+    world.advance(0.0);
+    CHECK(sound_of(world, "bang.wav"));
+
+    // Forced looping, heard everywhere; Volume; ToggleSound.
+    world.queue_input("radio", "PlaySound", "", 0, sim::kNoEntity, sim::kNoEntity);
+    world.advance(0.1);
+    const sim::Sound* radio = sound_of(world, "radio.wav");
+    REQUIRE(radio);
+    CHECK(radio->loop);
+    CHECK(radio->soundlevel == 0);
+    world.queue_input("radio", "Volume", "3", 0, sim::kNoEntity, sim::kNoEntity);
+    world.advance(0.1);
+    CHECK(sound_of(world, "radio.wav")->volume == doctest::Approx(0.3f));
+    world.queue_input("radio", "ToggleSound", "", 0, sim::kNoEntity, sim::kNoEntity);
+    world.advance(0.1);
+    CHECK_FALSE(sound_of(world, "radio.wav"));
+
+    // Fading in from volstart (20) by int(20 / 1) = 20 every 0.2 s, out by
+    // int(20 / 0.5) = 40.
+    world.queue_input("wind", "PlaySound", "", 0, sim::kNoEntity, sim::kNoEntity);
+    world.advance(0.05);
+    REQUIRE(sound_of(world, "wind.wav"));
+    CHECK(sound_of(world, "wind.wav")->volume == doctest::Approx(0.2f));
+    world.advance(0.2);
+    CHECK(sound_of(world, "wind.wav")->volume == doctest::Approx(0.4f));
+    world.advance(1.0);
+    CHECK(sound_of(world, "wind.wav")->volume == doctest::Approx(1.0f));
+    world.queue_input("wind", "StopSound", "", 0, sim::kNoEntity, sim::kNoEntity);
+    world.advance(0.25);
+    REQUIRE(sound_of(world, "wind.wav"));
+    CHECK(sound_of(world, "wind.wav")->volume == doctest::Approx(0.6f));
+    world.advance(1.0);
+    CHECK_FALSE(sound_of(world, "wind.wav"));
+
+    // Killed: its sound goes with it.
+    REQUIRE(sound_of(world, "gone.wav"));
+    world.queue_input("gone", "Kill", "", 0, sim::kNoEntity, sim::kNoEntity);
+    world.advance(0.1);
+    CHECK_FALSE(sound_of(world, "gone.wav"));
+}
+
+TEST_CASE("Sound gains: the listener hears from where a sound is") {
+    const formats::BspFile bsp = map_from(R"({ "classname" "worldspawn" }
+{ "classname" "info_target" "targetname" "a" "origin" "0 -500 0" })");
+    sim::World world(bsp);
+    world.start();
+    sim::Sound s;
+    s.source = world.find("a").front();
+    s.volume = 0.5f;
+    s.soundlevel = 75;
+    // Facing +x, right is -y: the sound is to the right.
+    const game::Listener listener{{0, 0, 0}, {0, -1, 0}};
+    const audio::Stereo g = game::sound_gains(world, s, listener);
+    CHECK(g.left == doctest::Approx(0.0f));
+    CHECK(g.right == doctest::Approx(2 * 0.5f * audio::distance_gain(75, 500)));
+    // Heard everywhere: in front, at its volume.
+    s.soundlevel = 0;
+    const audio::Stereo e = game::sound_gains(world, s, listener);
+    CHECK(e.left == doctest::Approx(0.5f));
+    CHECK(e.right == doctest::Approx(0.5f));
+}
+
+TEST_CASE("Sound schemes integration: every scheme the maps name, and Santa Monica's") {
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem gfs(*game);
+    // Every scheme file parses, and every file it names exists.
+    std::size_t schemes = 0, files = 0, missing = 0;
+    for (const auto& path : gfs.list_files()) {
+        if (!path.starts_with("sound/schemes/") || !path.ends_with(".txt")) {
+            continue;
+        }
+        const auto data = gfs.read(path);
+        const formats::SoundScheme s = formats::parse_sound_scheme(
+            formats::parse_keyvalues(std::string(reinterpret_cast<const char*>(data->data()), data->size())));
+        ++schemes;
+        auto check = [&](const std::string& file) {
+            ++files;
+            missing += !gfs.exists("sound/" + file); // Missing from the shipped data too.
+        };
+        for (const auto* t : {&s.ambient, &s.music, &s.combat, &s.alert}) {
+            if (*t && !(*t)->file.empty()) {
+                check((*t)->file);
+            }
+        }
+        for (const auto& r : s.random_sounds) {
+            check(r.file);
+        }
+    }
+    MESSAGE(schemes << " schemes naming " << files << " sounds, " << missing << " missing");
+    CHECK(schemes == 147);
+    CHECK(files > 1500);
+    CHECK(missing < 100);
+
+    // Santa Monica: its theme and street ambience fade in and loop, its
+    // random sounds play around the player.
+    game::Session session(gfs, {});
+    session.start("sm_hub_1");
+    for (int i = 0; i < 600; ++i) {
+        session.advance(0.1);
+    }
+    const sim::World& world = session.world();
+    const auto& tracks = world.sound_schemes().tracks();
+    CHECK(tracks[sim::SoundSchemes::kMusic].file == "music/Santa_Monica/Santa_Monica_Theme2.mp3");
+    CHECK(tracks[sim::SoundSchemes::kMusic].volume == doctest::Approx(0.4f));
+    CHECK(tracks[sim::SoundSchemes::kCombat].file == "music/Default_Combat.mp3");
+    CHECK(tracks[sim::SoundSchemes::kAlert].file == "music/music/police_alert.mp3");
+    const sim::Sound* theme = sound_of(world, "music/Santa_Monica/Santa_Monica_Theme2.mp3");
+    REQUIRE(theme);
+    CHECK(theme->no_pause);
+    CHECK(world.sound_file("music/Santa_Monica/Santa_Monica_Theme2.mp3").value_or(sim::World::SoundFile{}).seconds > 60.0f);
+    // Random sounds: never more at once than the scheme allows (2), each
+    // over after its file's length.
+    CHECK(world.sound_schemes().random_playing() <= 2);
+    std::size_t randoms = 0;
+    for (const auto& [id, s] : world.sounds()) {
+        if (!s.loop && s.source == sim::kNoEntity) {
+            ++randoms;
+            REQUIRE(s.end);
+            CHECK(*s.end - s.start == doctest::Approx(world.sound_file(s.path)->seconds / s.pitch));
+        }
+    }
+    CHECK(randoms <= 2);
+}
