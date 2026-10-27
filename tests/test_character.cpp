@@ -538,3 +538,25 @@ TEST_CASE("Disciplines: Potence's strength, its glow and its blows") {
     CHECK(brujah.current("Strength") == strength);
     CHECK(discipline_particles(brujah).empty());
 }
+
+TEST_CASE("Disciplines: Celerity, the player's time against the world's") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const Rules rules = Rules::load(fs);
+    Character brujah = Character::from_template(rules, "Player_Brujah", 1);
+    CHECK(celerity_rate(brujah) == 1.0f);
+    brujah.set("Celerity", 5);
+    // vampire.dll's world speeds by level (0x1053e3a0); the player acts at
+    // their inverse.
+    const float world[] = {0.84f, 0.73f, 0.62f, 0.51f, 0.40f};
+    for (int level = 1; level <= 5; ++level) {
+        REQUIRE(activate_discipline(brujah, "Celerity", level) == Activation::Activated);
+        CHECK(celerity_rate(brujah) == doctest::Approx(1.0f / world[level - 1]));
+    }
+    CHECK(celerity_rate(brujah) == doctest::Approx(2.5f));
+    end_all_disciplines(brujah);
+    CHECK(celerity_rate(brujah) == 1.0f);
+}

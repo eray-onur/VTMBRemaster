@@ -24,6 +24,7 @@
 #include "openbl/render/sky_renderer.hpp"
 #include "openbl/render/detail_prop_renderer.hpp"
 #include "openbl/render/rope_renderer.hpp"
+#include "openbl/render/screen_feedback.hpp"
 #include "openbl/render/sprite_renderer.hpp"
 #include "openbl/render/world_renderer.hpp"
 #include "openbl/audio/mixer.hpp"
@@ -958,7 +959,11 @@ public:
         // melee weapon: third person) and attacks, the attack picked for the
         // movement keys held; again within an attack's combo window chains
         // its next. Z with them readied holsters them (unarmed, first person).
-        fight_clock_ += dt;
+        // The world's clock, slowed by Celerity, and the player's, which is
+        // not (docs/scripting/disciplines.md#celerity).
+        const float celerity = player.character() ? sim::celerity_rate(*player.character()) : 1.0f;
+        fight_clock_ += dt / celerity;
+        player_clock_ += dt;
         if (gun_ready_ && input.pressed(Key::R)) {
             reload(player);
         }
@@ -1002,7 +1007,7 @@ public:
             held |= input.down(Key::A) ? game::buttons::MoveLeft : 0;
             held |= input.down(Key::D) ? game::buttons::MoveRight : 0;
             held |= input.down(Key::Space) ? game::buttons::Jump : 0;
-            fighter_.attack(melee_moves_, held, !player.on_ground(), fight_clock_);
+            fighter_.attack(melee_moves_, held, !player.on_ground(), player_clock_);
         }
         // Committed to an attack, the controls do nothing until it is over
         // (as in the original): the attack's own motion carries the player
@@ -1025,7 +1030,7 @@ public:
             cmd.side = 0;
             cmd.jump = false;
             cmd.yaw = attack_yaw_;
-            cmd.driven = fighter_.root_velocity(fight_clock_, attack_yaw_);
+            cmd.driven = fighter_.root_velocity(player_clock_, attack_yaw_);
         }
         // Feeding (+feed, F): held on someone in front, the player tries to
         // feed (docs/scripting/feeding.md); let go, it ends. While the
@@ -1077,7 +1082,7 @@ public:
         player.move(*simulation_, cmd, dt);
         // Thrown and down: the landing (and getting up) plays as a reaction.
         if (knockdown_ && fight_clock_ - knockdown_->started > 0.1f && player.on_ground()) {
-            fighter_.recoil(*knockdown_->land, fight_clock_);
+            fighter_.recoil(*knockdown_->land, player_clock_);
             faced_attack_ = fighter_.count();
             attack_yaw_ = knockdown_->yaw;
             knockdown_.reset();
@@ -1104,7 +1109,7 @@ public:
         }
         // The swing: what its spheres touch of the NPCs, each once an attack.
         const std::uint32_t attack_number = fighter_.count();
-        for (const game::MeleeStrike& strike : fighter_.update(melee_moves_, fight_clock_, player.feet(), player.facing())) {
+        for (const game::MeleeStrike& strike : fighter_.update(melee_moves_, player_clock_, player.feet(), player.facing())) {
             if (attack_number != struck_attack_) {
                 struck_attack_ = attack_number;
                 struck_.clear();
@@ -1201,8 +1206,9 @@ public:
                                        third_person_.body_visible() ? third_person_.body_alpha() : 0.0f,
                                        animation.sequence,
                                        animation.move_yaw,
-                                       animation.speed,
-                                       animation.restart};
+                                       animation.speed * celerity, // Per second of the world's, which it is drawn on.
+                                       animation.restart,
+                                       celerity};
         }
         // A screen shake (a Potence killing blow's) moves the view.
         const game::ShakeOffset shake = shake_.update(fight_clock_, dt);
@@ -1271,7 +1277,11 @@ public:
     }
 
     void draw(rhi::CommandList& cmd, const glm::mat4& projection, const glm::mat4& view, const viewer::Camera& camera,
-              float time) override {
+              float scene_time) override {
+        // Celerity slows the world as much as it quickens the player
+        // (docs/scripting/disciplines.md#celerity): everything but the
+        // player runs on the world's clock.
+        const float time = world_time(scene_time);
         // The server runs on the scene clock (it stops while paused).
         if (simulation_clock_ && time > *simulation_clock_ && !map_changed_) {
             map_changed_ = session_.advance(time - *simulation_clock_);
@@ -1412,6 +1422,32 @@ public:
         if (const auto water = underwater(viewpoint)) {
             const render::RenderMaterial& m = *water->material;
             main.fog = render::Fog::underwater(m.fog_color, m.fog_start, m.fog_end, water->z, viewpoint.z);
+        }
+        // Celerity's motion blur (client.dll's CViewRender::DrawMotionBlur,
+        // docs/RENDERING.md#screen-feedback): while the player's
+        // Fx_Motion_Trail is on, the last frame drawn over the new one,
+        // zoomed in by (0.005 + 0.025 x) x cl_overlay_celerity_expand_scale
+        // (0.5) and at (0.5 + 0.2 x) x cl_overlay_celerity_intensity_scale
+        // (0.3), x being (the level - 1) / 8.
+        const sim::Player* player = simulation_->player();
+        const int trail = walking_ && player && player->character()
+                              ? static_cast<int>(player->character()->fx("Fx_Motion_Trail"))
+                              : 0;
+        if (trail > 0) {
+            if (!feedback_) {
+                feedback_ = std::make_unique<render::ScreenFeedback>(device_);
+            }
+            const float black[4] = {0, 0, 0, 1};
+            cmd.begin_render_target(feedback_->scene(), black);
+            draw_view(cmd, main);
+            cmd.end_render_target();
+            const float x = static_cast<float>(std::clamp(trail - 1, 0, 4)) * 0.125f;
+            feedback_->combine(cmd, (0.005f + 0.025f * x) * 0.5f, (0.5f + 0.2f * x) * 0.3f);
+            feedback_->present(cmd);
+            return;
+        }
+        if (feedback_) {
+            feedback_->reset();
         }
         draw_view(cmd, main);
     }
@@ -1692,6 +1728,7 @@ private:
         return visibility_.get();
     }
     rhi::Device& device_;
+    std::unique_ptr<render::ScreenFeedback> feedback_; // Celerity's motion blur.
     const vfs::GameFileSystem& gfs_;
     bool water_targets_ = true; // false: water without reflection and refraction (--no-water).
     render::Fog world_fog_; // From worldspawn.
@@ -1784,7 +1821,7 @@ private:
             const sim::AttackerReaction recoil = sim::attacker_reaction(me->rules().health, roll.margin());
             if (recoil != sim::AttackerReaction::Hit && !fighter_.current()->blocked.empty()) {
                 if (const game::MeleeAttack* r = melee_moves_.recoil(fighter_.current()->blocked)) {
-                    fighter_.recoil(*r, fight_clock_);
+                    fighter_.recoil(*r, player_clock_);
                     std::cout << "; recoiling (" << r->label << ")";
                 }
             }
@@ -2382,7 +2419,7 @@ private:
         if (guarding_ && faced && sim::avoids(reaction)) {
             static constexpr const char* kKinds[] = {"ACT_DODGE_ATTACK", "ACT_DODGE", "ACT_BLOCK", "ACT_BLOCK_HEAVY"};
             if (const game::MeleeAttack* r = melee_moves_.reaction(kKinds[static_cast<int>(reaction)])) {
-                fighter_.recoil(*r, fight_clock_);
+                fighter_.recoil(*r, player_clock_);
                 faced_attack_ = fighter_.count();
                 attack_yaw_ = game::struck_yaw(at, from, game::StruckSide::Front);
                 std::cout << ", you " << r->label;
@@ -2433,7 +2470,7 @@ private:
         }
         const game::MeleeAttack* r = knockback.empty() ? nullptr : melee_moves_.reaction(knockback);
         if (r && !player.dead()) {
-            fighter_.recoil(*r, fight_clock_);
+            fighter_.recoil(*r, player_clock_);
             faced_attack_ = fighter_.count();
             attack_yaw_ = game::struck_yaw(at, from, side);
         }
@@ -2441,7 +2478,23 @@ private:
                   << "\n";
     }
     bool fists_ = false;    // Readied.
-    float fight_clock_ = 0; // Seconds walked, the attacks' clock.
+    float fight_clock_ = 0; // Seconds walked on the world's clock (slowed by Celerity): NPCs, feeding.
+    float player_clock_ = 0; // Seconds walked on the player's: their attacks.
+    // The world's clock against the scene's: slower by the player's
+    // Celerity rate; the scene's when it goes back.
+    float world_clock_ = 0;
+    std::optional<float> last_scene_time_;
+    float world_time(float scene) {
+        const sim::Player* player = simulation_ ? simulation_->player() : nullptr;
+        const float rate = walking_ && player && player->character() ? sim::celerity_rate(*player->character()) : 1.0f;
+        if (!last_scene_time_ || scene < *last_scene_time_) {
+            world_clock_ = scene;
+        } else {
+            world_clock_ += (scene - *last_scene_time_) / rate;
+        }
+        last_scene_time_ = scene;
+        return world_clock_;
+    }
     std::uint32_t struck_attack_ = 0;
     std::uint32_t faced_attack_ = 0; // The attack attack_yaw_ was taken for.
     float attack_yaw_ = 0;           // The facing of the attack under way.

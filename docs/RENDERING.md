@@ -318,6 +318,10 @@ OpenBL, when the eye is below a water plane:
 
 Short-lived points of light the game makes with `te->DynamicLight` (a filter, a delay, the origin, colour bytes and an exponent, a radius, how long it lasts and the radius it loses a second): a Potence hit's flash is (200, 200, 255), exponent 0, radius 500, half a second, decay 100 ([scripting/disciplines.md](scripting/disciplines.md#potence)). Code: `openbl/render/dynamic_light.hpp` (`DynamicLights` keeps them; each frame the four nearest the eye are drawn). A light's colour is in the lightmaps' terms, byte × 2^exponent / 255, as lightmap luxels decode. The world adds it to the lightmap's light at each pixel; props and characters to their vertex (or, bump-mapped, pixel) light, also by how much the normal faces it (props in the world through their instance rows, characters in model space beside their two local lights). It falls off as 1 − d² / radius² — OpenBL's: how Source's lightmaps and models fall off from a dynamic light is not read, nor does anything block it (the original's lights shine through walls too). The 3D skybox gets none.
 
+## Screen feedback
+
+`client.dll`'s `ScreenFeedback` overlays (`CViewRender::ScreenFeedbackOverlay`, `0x1019e530`) draw the frame back over itself: Celerity's `effects/motion_blur` (no keys), Obfuscate's and Blood Shield's (with `$blur` and a `$masktexture`), Auspex's `insight_blur`. OpenBL has Celerity's ([scripting/disciplines.md](scripting/disciplines.md#celerity)): the view is drawn into a target the window's size, then combined into one of two targets taken in turn with the last combined frame shown over it, zoomed in by the overlay's expansion at each edge and at its intensity, and that is drawn onto the window under the HUD (`render::ScreenFeedback`, `shaders/feedback.hlsl`). Drawn back each frame, the trails build up and fade. `$blur`, the masks and `$antitexture` are not read yet.
+
 ## Still to read
 
 Eyes, the envmap and mask variants, and the compiled vertex shaders, which hold the vertex lighting.

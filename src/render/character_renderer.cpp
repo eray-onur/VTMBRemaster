@@ -873,7 +873,7 @@ void CharacterRenderer::set_player_body(const std::optional<PlayerBody>& body, f
     // the body moves over their own ground speed.
     inst.player->set_rate(time, state.moving && state.ground_speed > 0.0f && body->speed > 0.0f
                                     ? std::clamp(body->speed / state.ground_speed, 0.25f, 4.0f)
-                                    : 1.0f);
+                                    : body->rate);
 }
 
 void CharacterRenderer::create_shadow(Instance& inst, const formats::BspFile& bsp, const formats::Vec3& origin) {

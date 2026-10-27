@@ -7,6 +7,7 @@ add_library(openbl_render
     prop_lighting.cpp
     prop_renderer.cpp
     rope_renderer.cpp
+    screen_feedback.cpp
     sky_renderer.cpp
     sprite_renderer.cpp
     texture_upload.cpp
@@ -37,5 +38,7 @@ openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/rope.hlsl vert vs_
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/rope.hlsl frag ps_main openbl_rope_ps)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/sprite.hlsl vert vs_main openbl_sprite_vs)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/sprite.hlsl frag ps_main openbl_sprite_ps)
+openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/feedback.hlsl vert vs_main openbl_feedback_vs)
+openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/feedback.hlsl frag ps_main openbl_feedback_ps)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/ui.hlsl vert vs_main openbl_ui_vs)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/ui.hlsl frag ps_main openbl_ui_ps)

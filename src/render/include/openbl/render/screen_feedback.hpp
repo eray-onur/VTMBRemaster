@@ -1,0 +1,50 @@
+#pragma once
+
+// The original's screen feedback overlays (CViewRender::ScreenFeedbackOverlay;
+// docs/RENDERING.md#screen-feedback): Celerity's motion blur draws the last
+// frame over the new one, zoomed in a little and faint, so moving things
+// leave trails. The view is drawn into a target, combined with the last
+// combined frame into one of two targets taken in turn, and that is shown.
+
+#include "openbl/rhi/rhi.hpp"
+
+#include <array>
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <utility>
+
+namespace openbl::render {
+
+class ScreenFeedback {
+public:
+    explicit ScreenFeedback(rhi::Device& device);
+    ~ScreenFeedback();
+
+    // The target to draw this frame's view into (the window's size); made
+    // again when the window's size changes.
+    const rhi::RenderTarget& scene();
+    // Combines the view with the last combined frame (zoomed in by `inset`
+    // of the screen at each edge, at `alpha`) into the next target. Before
+    // the window's pass.
+    void combine(rhi::CommandList& cmd, float inset, float alpha);
+    // Draws the combined frame onto the window, before anything over it.
+    void present(rhi::CommandList& cmd);
+    // Forgets the trails (the effect stopped): the next frame starts clean.
+    void reset() { fresh_ = true; }
+
+private:
+    void draw(rhi::CommandList& cmd, const rhi::Texture& frame, const rhi::Texture& previous, float inset, float alpha);
+
+    rhi::Device& device_;
+    std::unique_ptr<rhi::Pipeline> pipeline_;
+    std::unique_ptr<rhi::Sampler> sampler_;
+    std::unique_ptr<rhi::Buffer> corners_, indices_;
+    std::unique_ptr<rhi::RenderTarget> scene_;
+    std::array<std::unique_ptr<rhi::RenderTarget>, 2> combined_;
+    std::size_t current_ = 0; // The target combined into last.
+    bool fresh_ = true;
+    std::map<std::pair<const rhi::Texture*, const rhi::Texture*>, std::unique_ptr<rhi::BindGroup>> groups_;
+};
+
+} // namespace openbl::render

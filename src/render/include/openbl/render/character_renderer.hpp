@@ -106,6 +106,9 @@ struct PlayerBody {
     float speed = 0.0f;
     // A new number starts the sequence over (the same attack again).
     std::uint32_t restart = 0;
+    // How fast sequences that do not move it play (Celerity's attacks: 1.19
+    // to 2.5); moving ones keep pace with `speed`.
+    float rate = 1.0f;
 };
 
 // The weapon in first person (its item's viewmodel), drawn at the eyes

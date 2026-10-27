@@ -57,6 +57,14 @@ struct DisciplineParticle {
 };
 std::vector<DisciplineParticle> discipline_particles(const Character& character);
 
+// Celerity: how much faster than the world the character acts (vampire.dll
+// keeps it on the player, 0x1488, as 1 / a table of the level,
+// 0x1053e3a0: 1, 0.84, 0.73, 0.62, 0.51, 0.40): 1 without it, about 1.19
+// at level 1 up to 2.5 at level 5. The world slows by as much: the player
+// moves, attacks and animates as ever while everything else runs at
+// 1 / rate.
+float celerity_rate(const Character& character);
+
 // Potence on a melee blow (CBaseCombatCharacter::OnTakeDamage and
 // CreatePotenceHitEffect): which of D_Potence_Hit-1..4_Emitter shows on
 // the victim for a blow of `points` damage from `attacker`: 0 when its

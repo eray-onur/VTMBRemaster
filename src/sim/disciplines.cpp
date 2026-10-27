@@ -203,6 +203,12 @@ void run_disciplines(Character& character, double seconds) {
     }
 }
 
+float celerity_rate(const Character& character) {
+    static constexpr float kWorld[6] = {1.0f, 0.84f, 0.73f, 0.62f, 0.51f, 0.40f};
+    const int level = std::clamp(character.current("Active_Celerity"), 0, 5);
+    return 1.0f / kWorld[level];
+}
+
 int potence_hit(const Character& attacker, float points, bool killed) {
     if (attacker.current("Active_Potence") <= 0) {
         return 0;

@@ -200,7 +200,8 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] Disciplines' particles on the body and in the view (Fortitude's and Protean's views)
 - [x] Potence: Strength per level, its glow on the body, its blows' and killing blows' effects, sounds, flash of light and screen shake
 - [x] Dynamic lights (`te->DynamicLight`) on the world, props and characters
-- [ ] Disciplines: what the effects do (Celerity's speed, Obfuscate's invisibility, Auspex's vision), powers aimed at others (`disciplinetgt_*.txt`), sounds, how the selection shows while the wheel turns, hotkeys
+- [x] Celerity: the world slowed and the player not, its motion blur
+- [ ] Disciplines: what the effects do (Celerity's slowed bullets and motion trail, Obfuscate's invisibility, Auspex's vision), powers aimed at others (`disciplinetgt_*.txt`), sounds, how the selection shows while the wheel turns, hotkeys
 - [ ] HUD: `SetSafeArea`, the stealth meter, the infobar icons
 - [x] Sound, first part: the mixer in software (pitch, loops, panning, pausing), sounds kept by the server and played by the client, Source's fall-off and panning from `engine.dll`; sound schemes as `vampire.dll` runs them (music, combat and alert music fading by the mood, the ambient loop, random sounds around the player, FadeIn and FadeOut); `ambient_generic` (loops, one-shots, fades, volume, sources); WAV loop points ([AUDIO.md](AUDIO.md))
 - [x] Sound, effects: the player's footsteps by surface as `vampire.dll` times them (`surfaceproperties.txt`, `$surfaceprop`); weapons by their items' `SoundData` (player and NPCs); impacts by `impact_snd_group` and soak, norm or crit; the folder schemes (`sndscheme_*.txt`) for doors, switches and NPC voices (pain, death); pickups; the infobar's sounds ([AUDIO.md](AUDIO.md#effects))
