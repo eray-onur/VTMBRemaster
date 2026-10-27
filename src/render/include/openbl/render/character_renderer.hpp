@@ -150,6 +150,14 @@ public:
     // of the last update); nullopt if there is no such character or bone, or
     // it has not been posed yet.
     std::optional<std::array<float, 3>> bone_position(std::int32_t entity, std::string_view bone) const;
+    // Every bone of a map entity's character in the world (3x4, the pose of
+    // the last update); nullopt if there is no such character or it has not
+    // been posed yet.
+    std::optional<std::vector<formats::MdlMatrix>> bone_pose(std::int32_t entity) const;
+    // A ragdoll's pose for a map entity's character from now on: every bone
+    // in the world, as bone_pose gives them, instead of its animation;
+    // empty: back to its animation.
+    void set_ragdoll(std::int32_t entity, std::vector<formats::MdlMatrix> bones);
     // Whether a map entity's character has its pose: after its first update()
     // (at once for one without animation). nullopt: no such character.
     std::optional<bool> posed(std::int32_t entity) const;
@@ -235,6 +243,7 @@ private:
         float blink_start = -1.0f;
         bool blinking = false; // Its flexes hold a blink.
         std::vector<formats::MdlMatrix> skinning;    // Updated by update().
+        std::vector<formats::MdlMatrix> ragdoll;     // set_ragdoll: its bones in the world.
         std::vector<anim::ClothSimulation> cloth;    // One per Model::cloth piece.
         std::vector<float> cloth_data; // Positions, then normals: float4 per particle; updated by update().
         std::optional<float> cloth_time; // Time of the last cloth update.

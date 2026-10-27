@@ -59,6 +59,67 @@ static_assert(sizeof(PushConstants) == 112);
 
 } // namespace
 
+namespace {
+
+// a x b for 3x4 affine matrices.
+formats::MdlMatrix concat(const formats::MdlMatrix& a, const formats::MdlMatrix& b) {
+    formats::MdlMatrix out{};
+    for (int r = 0; r < 3; ++r) {
+        for (int c = 0; c < 4; ++c) {
+            out[r][c] = a[r][0] * b[0][c] + a[r][1] * b[1][c] + a[r][2] * b[2][c] + (c == 3 ? a[r][3] : 0.0f);
+        }
+    }
+    return out;
+}
+
+// The inverse of a rotation and translation.
+formats::MdlMatrix invert(const formats::MdlMatrix& m) {
+    formats::MdlMatrix out{};
+    for (int r = 0; r < 3; ++r) {
+        for (int c = 0; c < 3; ++c) {
+            out[r][c] = m[c][r];
+        }
+        out[r][3] = -(m[0][r] * m[0][3] + m[1][r] * m[1][3] + m[2][r] * m[2][3]);
+    }
+    return out;
+}
+
+// A column-major 4x4 transform as 3x4 rows.
+formats::MdlMatrix rows_of(const std::array<float, 16>& t) {
+    return {{{t[0], t[4], t[8], t[12]}, {t[1], t[5], t[9], t[13]}, {t[2], t[6], t[10], t[14]}}};
+}
+
+} // namespace
+
+std::optional<std::vector<formats::MdlMatrix>> CharacterRenderer::bone_pose(std::int32_t entity) const {
+    for (const Instance& inst : instances_) {
+        if (inst.entity != entity || !inst.model || !inst.model->mdl) {
+            continue;
+        }
+        if (!inst.posed) {
+            return std::nullopt;
+        }
+        // A bone in the model: its skinning matrix after its bind pose (the
+        // inverse of pose_to_bone); then into the world.
+        const auto& bones = inst.model->mdl->bones;
+        const formats::MdlMatrix to_world = rows_of(inst.transform);
+        std::vector<formats::MdlMatrix> out(bones.size());
+        for (std::size_t b = 0; b < bones.size() && b < inst.skinning.size(); ++b) {
+            out[b] = concat(to_world, concat(inst.skinning[b], invert(bones[b].pose_to_bone)));
+        }
+        return out;
+    }
+    return std::nullopt;
+}
+
+void CharacterRenderer::set_ragdoll(std::int32_t entity, std::vector<formats::MdlMatrix> bones) {
+    for (Instance& inst : instances_) {
+        if (inst.entity == entity) {
+            inst.ragdoll = std::move(bones);
+        }
+    }
+}
+
 std::optional<std::array<float, 3>> CharacterRenderer::bone_position(std::int32_t entity, std::string_view bone) const {
     for (const Instance& inst : instances_) {
         if (inst.entity != entity || !inst.model || !inst.model->mdl) {
@@ -1001,7 +1062,17 @@ void CharacterRenderer::update(float time, const formats::ViewVisibility* visibl
             inst.player->set_rate(time, 0.0f);
             inst.held = true;
         }
-        if (inst.player) {
+        if (!inst.ragdoll.empty() && inst.model && inst.model->mdl &&
+            inst.ragdoll.size() == inst.model->mdl->bones.size()) {
+            // A ragdoll: its bones, from the world into the model.
+            const formats::MdlMatrix to_model = invert(rows_of(inst.transform));
+            std::vector<formats::MdlMatrix> world(inst.ragdoll.size());
+            for (std::size_t b = 0; b < world.size(); ++b) {
+                world[b] = concat(to_model, inst.ragdoll[b]);
+            }
+            inst.skinning = formats::mdl_skinning_matrices(inst.model->mdl->bones, world);
+            inst.posed = true;
+        } else if (inst.player) {
             const auto& bones = inst.model->mdl->bones;
             try {
                 inst.skinning =

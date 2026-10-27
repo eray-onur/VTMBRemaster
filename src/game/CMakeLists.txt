@@ -5,6 +5,7 @@ add_library(openbl_game
     face.cpp
     melee.cpp
     nav.cpp
+    ragdoll.cpp
     npc_actions.cpp
     npc_combat.cpp
     options.cpp

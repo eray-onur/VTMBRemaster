@@ -1,0 +1,70 @@
+#pragma once
+
+// Ragdolls (docs/scripting/melee.md#ragdolls): a dead character's body falling
+// limp, one rigid body per solid of its model's .phy (each a bone), held
+// together at the joints and within the joints' limits, colliding with the
+// world. Position-based dynamics; OpenBL's, not the original's Havok.
+
+#include "openbl/formats/mdl.hpp"
+#include "openbl/formats/phy.hpp"
+#include "openbl/sim/world.hpp"
+
+#include <array>
+#include <optional>
+#include <vector>
+
+namespace openbl::game {
+
+class Ragdoll {
+public:
+    // From the character's pose (every bone of `mdl` in the world, as the
+    // renderer gives it), moving at `velocity`. Nothing if the .phy is not a
+    // ragdoll's (fewer than two solids naming bones of the model).
+    static std::optional<Ragdoll> make(const formats::MdlFile& mdl, const formats::PhyFile& phy,
+                                       const std::vector<formats::MdlMatrix>& pose, const formats::Vec3& velocity);
+
+    // Moves it on by `dt` seconds (gravity 800 units/s²), against the
+    // world's brushes and props (`ignore`: the dead character itself).
+    void step(const sim::World& world, float dt, sim::EntityId ignore = sim::kNoEntity);
+    // Every bone in the world: the solids' as they lie, the others carried
+    // by their parents as they were posed.
+    std::vector<formats::MdlMatrix> pose() const;
+    // The root solid's bone (the pelvis), in the world.
+    formats::Vec3 centre() const;
+    // Lying still (it is no longer stepped).
+    bool asleep() const { return asleep_; }
+
+private:
+    using Vec3 = std::array<float, 3>;
+    using Quat = std::array<float, 4>; // x, y, z, w.
+    struct Body {
+        std::int32_t bone = -1;
+        Vec3 x{}, v{}, w{};  // Mass centre in the world, velocity, angular velocity.
+        Quat q{0, 0, 0, 1};  // The bone's rotation in the world.
+        Vec3 com{};          // Mass centre in the bone's space.
+        float inv_mass = 1, inv_inertia = 1;
+        std::vector<Vec3> points; // Collision points, relative to the mass centre, in the bone's space.
+        Vec3 x_prev{};
+        Quat q_prev{0, 0, 0, 1};
+    };
+    struct Joint {
+        std::size_t parent = 0, child = 0;
+        Vec3 anchor{};        // The child bone's origin in the parent's mass-centre frame.
+        Quat rest{0, 0, 0, 1}; // The child's rotation relative to the parent in the bind pose.
+        std::array<std::array<float, 2>, 3> limits{}; // Radians, about the child's x, y, z.
+    };
+    void solve_joint(const Joint& j);
+    void collide(const sim::World& world, Body& b, sim::EntityId ignore, float h);
+
+    std::vector<Body> bodies_;
+    std::vector<Joint> joints_;
+    std::vector<formats::MdlBone> bones_;
+    std::vector<std::int32_t> body_of_bone_;  // Per bone: its body, or -1.
+    std::vector<formats::MdlMatrix> local_;   // Per bone without a body: relative to its parent as posed (or the root body's bone).
+    std::vector<bool> above_;                 // Per bone: without a body, nor one above it.
+    std::size_t root_ = 0;
+    float still_ = 0; // Seconds it has hardly moved.
+    bool asleep_ = false;
+};
+
+} // namespace openbl::game

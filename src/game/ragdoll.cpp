@@ -1,0 +1,376 @@
+#include "openbl/game/ragdoll.hpp"
+
+#include "openbl/formats/keyvalues.hpp"
+#include "openbl/sim/collision.hpp"
+
+#include <algorithm>
+#include <cmath>
+
+namespace openbl::game {
+namespace {
+
+using Vec3 = std::array<float, 3>;
+using Quat = std::array<float, 4>;
+
+constexpr float kGravity = 800.0f;
+constexpr int kSubsteps = 8;
+constexpr float kRadians = 0.017453292f;
+
+Vec3 add(const Vec3& a, const Vec3& b) { return {a[0] + b[0], a[1] + b[1], a[2] + b[2]}; }
+Vec3 sub(const Vec3& a, const Vec3& b) { return {a[0] - b[0], a[1] - b[1], a[2] - b[2]}; }
+Vec3 scale(const Vec3& a, float s) { return {a[0] * s, a[1] * s, a[2] * s}; }
+float dot(const Vec3& a, const Vec3& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+Vec3 cross(const Vec3& a, const Vec3& b) {
+    return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
+}
+float length(const Vec3& a) { return std::sqrt(dot(a, a)); }
+
+Quat mul(const Quat& a, const Quat& b) {
+    return {a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1], a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+            a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3], a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]};
+}
+Quat conj(const Quat& q) { return {-q[0], -q[1], -q[2], q[3]}; }
+Quat normalize(const Quat& q) {
+    const float n = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
+    return n > 0 ? Quat{q[0] / n, q[1] / n, q[2] / n, q[3] / n} : Quat{0, 0, 0, 1};
+}
+Vec3 rotate(const Quat& q, const Vec3& v) {
+    const Vec3 u{q[0], q[1], q[2]};
+    const Vec3 t = scale(cross(u, v), 2.0f);
+    return add(add(v, scale(t, q[3])), cross(u, t));
+}
+// q turned by the small rotation `r` (a rotation vector in the world).
+Quat turned(const Quat& q, const Vec3& r) {
+    const Quat d = mul(Quat{r[0], r[1], r[2], 0}, q);
+    return normalize({q[0] + 0.5f * d[0], q[1] + 0.5f * d[1], q[2] + 0.5f * d[2], q[3] + 0.5f * d[3]});
+}
+// The rotation vector of q (axis times angle).
+Vec3 rotation_vector(Quat q) {
+    if (q[3] < 0) {
+        q = {-q[0], -q[1], -q[2], -q[3]};
+    }
+    const Vec3 v{q[0], q[1], q[2]};
+    const float s = length(v);
+    if (s < 1e-6f) {
+        return scale(v, 2.0f);
+    }
+    return scale(v, 2.0f * std::atan2(s, q[3]) / s);
+}
+Quat from_rotation_vector(const Vec3& r) {
+    const float a = length(r);
+    if (a < 1e-6f) {
+        return normalize({r[0] * 0.5f, r[1] * 0.5f, r[2] * 0.5f, 1.0f});
+    }
+    const float s = std::sin(a * 0.5f) / a;
+    return {r[0] * s, r[1] * s, r[2] * s, std::cos(a * 0.5f)};
+}
+Quat from_matrix(const formats::MdlMatrix& m) {
+    const float t = m[0][0] + m[1][1] + m[2][2];
+    Quat q;
+    if (t > 0) {
+        const float s = std::sqrt(t + 1.0f) * 2.0f;
+        q = {(m[2][1] - m[1][2]) / s, (m[0][2] - m[2][0]) / s, (m[1][0] - m[0][1]) / s, 0.25f * s};
+    } else if (m[0][0] > m[1][1] && m[0][0] > m[2][2]) {
+        const float s = std::sqrt(1.0f + m[0][0] - m[1][1] - m[2][2]) * 2.0f;
+        q = {0.25f * s, (m[0][1] + m[1][0]) / s, (m[0][2] + m[2][0]) / s, (m[2][1] - m[1][2]) / s};
+    } else if (m[1][1] > m[2][2]) {
+        const float s = std::sqrt(1.0f + m[1][1] - m[0][0] - m[2][2]) * 2.0f;
+        q = {(m[0][1] + m[1][0]) / s, 0.25f * s, (m[1][2] + m[2][1]) / s, (m[0][2] - m[2][0]) / s};
+    } else {
+        const float s = std::sqrt(1.0f + m[2][2] - m[0][0] - m[1][1]) * 2.0f;
+        q = {(m[0][2] + m[2][0]) / s, (m[1][2] + m[2][1]) / s, 0.25f * s, (m[1][0] - m[0][1]) / s};
+    }
+    return normalize(q);
+}
+formats::MdlMatrix to_matrix(const Quat& q, const Vec3& t) {
+    const float x = q[0], y = q[1], z = q[2], w = q[3];
+    return {{{1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w), t[0]},
+             {2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w), t[1]},
+             {2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y), t[2]}}};
+}
+Vec3 origin_of(const formats::MdlMatrix& m) { return {m[0][3], m[1][3], m[2][3]}; }
+formats::MdlMatrix concat(const formats::MdlMatrix& a, const formats::MdlMatrix& b) {
+    formats::MdlMatrix out{};
+    for (int r = 0; r < 3; ++r) {
+        for (int c = 0; c < 4; ++c) {
+            out[r][c] = a[r][0] * b[0][c] + a[r][1] * b[1][c] + a[r][2] * b[2][c] + (c == 3 ? a[r][3] : 0.0f);
+        }
+    }
+    return out;
+}
+formats::MdlMatrix invert(const formats::MdlMatrix& m) {
+    formats::MdlMatrix out{};
+    for (int r = 0; r < 3; ++r) {
+        for (int c = 0; c < 3; ++c) {
+            out[r][c] = m[c][r];
+        }
+        out[r][3] = -(m[0][r] * m[0][3] + m[1][r] * m[1][3] + m[2][r] * m[2][3]);
+    }
+    return out;
+}
+
+} // namespace
+
+std::optional<Ragdoll> Ragdoll::make(const formats::MdlFile& mdl, const formats::PhyFile& phy,
+                                     const std::vector<formats::MdlMatrix>& pose, const formats::Vec3& velocity) {
+    if (pose.size() != mdl.bones.size()) {
+        return std::nullopt;
+    }
+    Ragdoll r;
+    r.bones_ = mdl.bones;
+    r.body_of_bone_.assign(mdl.bones.size(), -1);
+    const auto bind = formats::mdl_world_transforms(mdl.bones, formats::mdl_bind_pose(mdl.bones));
+    for (const formats::PhySolidInfo& info : phy.solid_info) {
+        if (info.index < 0 || static_cast<std::size_t>(info.index) >= phy.solids.size()) {
+            continue;
+        }
+        std::int32_t bone = -1;
+        for (std::size_t b = 0; b < mdl.bones.size(); ++b) {
+            if (formats::iequals(mdl.bones[b].name, info.name)) {
+                bone = static_cast<std::int32_t>(b);
+                break;
+            }
+        }
+        if (bone < 0) {
+            continue;
+        }
+        const formats::PhySolid& solid = phy.solids[static_cast<std::size_t>(info.index)];
+        Body body;
+        body.bone = bone;
+        body.com = solid.mass_center;
+        const float mass = std::max(info.mass, 1.0f);
+        body.inv_mass = 1.0f / mass;
+        const float radius = std::max(solid.radius, 2.0f);
+        body.inv_inertia = 1.0f / (0.4f * mass * radius * radius);
+        // Collision points: the corners of its pieces' box in the bone's
+        // space, a little inside, and its middle.
+        Vec3 lo{1e9f, 1e9f, 1e9f}, hi{-1e9f, -1e9f, -1e9f};
+        for (const formats::PhyConvex& piece : solid.pieces) {
+            for (const auto& p : piece.vertices) {
+                for (int k = 0; k < 3; ++k) {
+                    lo[k] = std::min(lo[k], p[k]);
+                    hi[k] = std::max(hi[k], p[k]);
+                }
+            }
+        }
+        if (lo[0] <= hi[0]) {
+            const Vec3 mid = scale(add(lo, hi), 0.5f);
+            for (int c = 0; c < 8; ++c) {
+                Vec3 p;
+                for (int k = 0; k < 3; ++k) {
+                    p[k] = mid[k] + ((c >> k) & 1 ? 0.8f : -0.8f) * (hi[k] - lo[k]) * 0.5f;
+                }
+                body.points.push_back(sub(p, body.com));
+            }
+            body.points.push_back(sub(mid, body.com));
+        }
+        const formats::MdlMatrix& m = pose[static_cast<std::size_t>(bone)];
+        body.q = from_matrix(m);
+        body.x = add(origin_of(m), rotate(body.q, body.com));
+        body.v = velocity;
+        body.x_prev = body.x;
+        body.q_prev = body.q;
+        r.body_of_bone_[static_cast<std::size_t>(bone)] = static_cast<std::int32_t>(r.bodies_.size());
+        r.bodies_.push_back(std::move(body));
+    }
+    if (r.bodies_.size() < 2) {
+        return std::nullopt;
+    }
+    // Joints: the constraints between solids (by solid index, through the
+    // solid blocks to bodies).
+    const auto body_of_solid = [&](std::int32_t solid) -> std::int32_t {
+        for (const formats::PhySolidInfo& info : phy.solid_info) {
+            if (info.index == solid) {
+                for (std::size_t b = 0; b < mdl.bones.size(); ++b) {
+                    if (formats::iequals(mdl.bones[b].name, info.name)) {
+                        return r.body_of_bone_[b];
+                    }
+                }
+            }
+        }
+        return -1;
+    };
+    std::vector<bool> is_child(r.bodies_.size(), false);
+    for (const formats::PhyRagdollConstraint& c : phy.constraints) {
+        const std::int32_t p = body_of_solid(c.parent), ch = body_of_solid(c.child);
+        if (p < 0 || ch < 0 || p == ch) {
+            continue;
+        }
+        Joint j;
+        j.parent = static_cast<std::size_t>(p);
+        j.child = static_cast<std::size_t>(ch);
+        const Body& pb = r.bodies_[j.parent];
+        const Body& cb = r.bodies_[j.child];
+        // The child's origin, in the parent's mass-centre frame, as posed.
+        const Vec3 child_origin = sub(cb.x, rotate(cb.q, cb.com));
+        j.anchor = rotate(conj(pb.q), sub(child_origin, pb.x));
+        const Quat pq = from_matrix(bind[static_cast<std::size_t>(pb.bone)]);
+        const Quat cq = from_matrix(bind[static_cast<std::size_t>(cb.bone)]);
+        j.rest = normalize(mul(conj(pq), cq));
+        for (std::size_t k = 0; k < 3; ++k) {
+            j.limits[k] = {c.limits[k].min * kRadians, c.limits[k].max * kRadians};
+        }
+        is_child[j.child] = true;
+        r.joints_.push_back(j);
+    }
+    for (std::size_t b = 0; b < r.bodies_.size(); ++b) {
+        if (!is_child[b]) {
+            r.root_ = b;
+            break;
+        }
+    }
+    // Bones without a body keep their place against their parent as posed;
+    // those above every body (the skeleton's root), against the root body.
+    r.local_.resize(mdl.bones.size());
+    r.above_.assign(mdl.bones.size(), false);
+    const formats::MdlMatrix root = pose[static_cast<std::size_t>(r.bodies_[r.root_].bone)];
+    for (std::size_t b = 0; b < mdl.bones.size(); ++b) {
+        const std::int32_t parent = mdl.bones[b].parent;
+        r.above_[b] = r.body_of_bone_[b] < 0 && (parent < 0 || r.above_[static_cast<std::size_t>(parent)]);
+        r.local_[b] = r.above_[b] ? concat(invert(root), pose[b])
+                      : parent >= 0 ? concat(invert(pose[static_cast<std::size_t>(parent)]), pose[b])
+                                    : pose[b];
+    }
+    return r;
+}
+
+void Ragdoll::solve_joint(const Joint& j) {
+    Body& p = bodies_[j.parent];
+    Body& c = bodies_[j.child];
+    // Together at the joint: the child's origin where the parent holds it.
+    {
+        const Vec3 rp = rotate(p.q, j.anchor);
+        const Vec3 rc = rotate(c.q, scale(c.com, -1.0f));
+        const Vec3 delta = sub(add(c.x, rc), add(p.x, rp));
+        const float d = length(delta);
+        if (d > 1e-4f) {
+            const Vec3 n = scale(delta, 1.0f / d);
+            const Vec3 ap = cross(rp, n), ac = cross(rc, n);
+            const float w = p.inv_mass + c.inv_mass + p.inv_inertia * dot(ap, ap) + c.inv_inertia * dot(ac, ac);
+            const float lambda = d / w;
+            p.x = add(p.x, scale(n, lambda * p.inv_mass));
+            c.x = sub(c.x, scale(n, lambda * c.inv_mass));
+            p.q = turned(p.q, scale(cross(rp, scale(n, lambda)), p.inv_inertia));
+            c.q = turned(c.q, scale(cross(rc, scale(n, -lambda)), c.inv_inertia));
+        }
+    }
+    // Within its limits: the child's turn from its rest against the parent,
+    // about its own axes, clamped.
+    const Quat rel = mul(conj(j.rest), mul(conj(p.q), c.q));
+    const Vec3 r = rotation_vector(rel);
+    Vec3 clamped;
+    for (std::size_t k = 0; k < 3; ++k) {
+        clamped[k] = std::clamp(r[k], j.limits[k][0], j.limits[k][1]);
+    }
+    if (std::abs(clamped[0] - r[0]) + std::abs(clamped[1] - r[1]) + std::abs(clamped[2] - r[2]) > 1e-4f) {
+        const Quat want = mul(p.q, mul(j.rest, from_rotation_vector(clamped)));
+        const Vec3 fix = rotation_vector(mul(want, conj(c.q))); // In the world.
+        const float total = p.inv_inertia + c.inv_inertia;
+        c.q = turned(c.q, scale(fix, c.inv_inertia / total));
+        p.q = turned(p.q, scale(fix, -p.inv_inertia / total));
+    }
+}
+
+void Ragdoll::collide(const sim::World& world, Body& b, sim::EntityId ignore, float h) {
+    constexpr std::int32_t kMask = sim::contents::Solid | sim::contents::Window | sim::contents::Grate |
+                                   sim::contents::Moveable;
+    for (const Vec3& local : b.points) {
+        const Vec3 r = rotate(b.q, local);
+        const Vec3 p = add(b.x, r);
+        const Vec3 before = add(b.x_prev, rotate(b.q_prev, local));
+        const sim::Trace t = world.trace(before, p, {0, 0, 0}, {0, 0, 0}, kMask, ignore);
+        if (t.fraction >= 1.0f || t.all_solid) {
+            continue;
+        }
+        const Vec3 n = t.start_solid ? Vec3{0, 0, 1} : t.normal;
+        const float depth = dot(sub(t.end, p), n) + 0.05f;
+        if (depth <= 0) {
+            continue;
+        }
+        // Out along the surface's normal, and friction: most of its slide
+        // along the surface taken back.
+        Vec3 fix = scale(n, depth);
+        const Vec3 moved = sub(p, before);
+        const Vec3 slide = sub(moved, scale(n, dot(moved, n)));
+        fix = sub(fix, scale(slide, std::min(1.0f, 0.6f + 20.0f * h)));
+        const float d = length(fix);
+        if (d < 1e-5f) {
+            continue;
+        }
+        const Vec3 dir = scale(fix, 1.0f / d);
+        const Vec3 a = cross(r, dir);
+        const float lambda = d / (b.inv_mass + b.inv_inertia * dot(a, a));
+        b.x = add(b.x, scale(dir, lambda * b.inv_mass));
+        b.q = turned(b.q, scale(cross(r, scale(dir, lambda)), b.inv_inertia));
+    }
+}
+
+void Ragdoll::step(const sim::World& world, float dt, sim::EntityId ignore) {
+    if (asleep_ || dt <= 0) {
+        return;
+    }
+    dt = std::min(dt, 1.0f / 20.0f);
+    const float h = dt / kSubsteps;
+    std::vector<Vec3> start(bodies_.size());
+    for (std::size_t i = 0; i < bodies_.size(); ++i) {
+        start[i] = bodies_[i].x;
+    }
+    for (int s = 0; s < kSubsteps; ++s) {
+        for (Body& b : bodies_) {
+            b.x_prev = b.x;
+            b.q_prev = b.q;
+            b.v[2] -= kGravity * h;
+            b.x = add(b.x, scale(b.v, h));
+            b.q = turned(b.q, scale(b.w, h));
+        }
+        for (int pass = 0; pass < 2; ++pass) {
+            for (const Joint& j : joints_) {
+                solve_joint(j);
+            }
+        }
+        for (Body& b : bodies_) {
+            collide(world, b, ignore, h);
+        }
+        for (Body& b : bodies_) {
+            b.v = scale(sub(b.x, b.x_prev), 1.0f / h);
+            b.w = scale(rotation_vector(mul(b.q, conj(b.q_prev))), 1.0f / h);
+            // A little damping, more for spinning.
+            b.v = scale(b.v, 1.0f - 0.2f * h);
+            b.w = scale(b.w, 1.0f - 3.0f * h);
+        }
+    }
+    // How far its fastest body went this step (not the substeps' jitter).
+    float fastest = 0;
+    for (std::size_t i = 0; i < bodies_.size(); ++i) {
+        fastest = std::max(fastest, length(sub(bodies_[i].x, start[i])) / dt);
+    }
+    // Hardly moving for a second: asleep.
+    still_ = fastest < 10.0f ? still_ + dt : 0.0f;
+    asleep_ = still_ > 1.0f;
+}
+
+std::vector<formats::MdlMatrix> Ragdoll::pose() const {
+    std::vector<formats::MdlMatrix> out(bones_.size());
+    const Body& root = bodies_[root_];
+    const formats::MdlMatrix root_now = to_matrix(root.q, sub(root.x, rotate(root.q, root.com)));
+    for (std::size_t b = 0; b < bones_.size(); ++b) {
+        if (above_[b]) {
+            out[b] = concat(root_now, local_[b]);
+        } else if (const std::int32_t i = body_of_bone_[b]; i >= 0) {
+            const Body& body = bodies_[static_cast<std::size_t>(i)];
+            out[b] = to_matrix(body.q, sub(body.x, rotate(body.q, body.com)));
+        } else if (const std::int32_t parent = bones_[b].parent; parent >= 0) {
+            out[b] = concat(out[static_cast<std::size_t>(parent)], local_[b]);
+        } else {
+            out[b] = local_[b];
+        }
+    }
+    return out;
+}
+
+formats::Vec3 Ragdoll::centre() const {
+    const Body& b = bodies_[root_];
+    return sub(b.x, rotate(b.q, b.com));
+}
+
+} // namespace openbl::game

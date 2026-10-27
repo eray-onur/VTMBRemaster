@@ -37,6 +37,8 @@
 #include "openbl/game/melee.hpp"
 #include "openbl/game/npc_actions.hpp"
 #include "openbl/game/npc_combat.hpp"
+#include "openbl/game/ragdoll.hpp"
+#include "openbl/formats/error.hpp"
 #include "openbl/game/player_body.hpp"
 #include "openbl/game/player_view.hpp"
 #include "openbl/game/session.hpp"
@@ -648,6 +650,8 @@ public:
         // The game session runs the map, with its scripts and the player.
         simulation_ = &session.world();
         npc_combat_.reset(game::NavGraph::load(gfs_, session.map()));
+        dying_.clear();
+        ragdolls_.clear();
         items_drawn_ = 0;
         if (first && options.third_person) {
             camera_mode_.set_third_person(true);
@@ -1115,6 +1119,7 @@ public:
         if (characters_) {
             characters_->set_player_body(walking_ ? body_ : std::nullopt, time);
             characters_->update(time, main_visibility_.get());
+            update_ragdolls(time);
         }
         // Models lit by styled lights follow them (as the world's lightmaps do).
         auto& styles = frame_styles_;
@@ -1529,6 +1534,19 @@ private:
         npc_combat_.interrupt(id);
         const std::string played = npc_actions_.react(*simulation_, id, player.feet(), sim::DefenderReaction::Hit,
                                                       reactions, {}, killed, raw_attack, fight_clock_, melee_rng_);
+        if (killed) {
+            // Limp from the next pose: thrown as a flying knockback throws
+            // (docs/scripting/melee.md#reactions), else knocked back a little.
+            const formats::Vec3 at = simulation_->entity(id)->position();
+            float dx = at[0] - player.feet()[0], dy = at[1] - player.feet()[1];
+            const float d = std::max(std::hypot(dx, dy), 1.0f);
+            dx /= d;
+            dy /= d;
+            const bool flying = played.find("flying") != std::string::npos;
+            const float t = raw_attack * 0.1f;
+            const float out = flying ? 220.0f + 180.0f * t : 120.0f, up = flying ? 200.0f + 110.0f * t : 40.0f;
+            dying_[id] = {dx * out, dy * out, up};
+        }
         std::cout << ", " << static_cast<int>(points) << " damage, " << sim::hit_points(*victim) << " of "
                   << victim->current("Max_Health") << " left" << (killed ? ": dead" : "")
                   << (played.empty() ? "" : " (" + played + ")") << "\n";
@@ -1538,6 +1556,51 @@ private:
             std::cout << "  dropped " << last->classname() << " at " << at[0] << " " << at[1] << " " << at[2] << "\n";
         }
     }
+    // Ragdolls (docs/scripting/melee.md#ragdolls): the dead, once the
+    // renderer has their pose, fall limp.
+    void update_ragdolls(float time) {
+        const float dt = ragdoll_clock_ ? std::clamp(time - *ragdoll_clock_, 0.0f, 0.05f) : 0.0f;
+        ragdoll_clock_ = time;
+        for (auto it = dying_.begin(); it != dying_.end();) {
+            const auto pose = characters_->bone_pose(static_cast<std::int32_t>(it->first));
+            const sim::Entity* e = simulation_->entity(it->first);
+            if (!pose || !e) {
+                ++it;
+                continue;
+            }
+            const std::string model = formats::normalize_game_path(e->value("model"));
+            std::string phy = model;
+            if (phy.size() > 4) {
+                phy.replace(phy.size() - 4, 4, ".phy");
+            }
+            const auto mdl_data = gfs_.read(model);
+            const auto phy_data = gfs_.read(phy);
+            if (mdl_data && phy_data) {
+                try {
+                    if (auto r = game::Ragdoll::make(formats::parse_mdl(*mdl_data), formats::parse_phy(*phy_data), *pose,
+                                                     it->second)) {
+                        npc_actions_.stop(*simulation_, it->first);
+                        ragdolls_.insert_or_assign(it->first, std::move(*r));
+                    }
+                } catch (const formats::FormatError&) {
+                }
+            }
+            it = dying_.erase(it);
+        }
+        for (auto& [id, ragdoll] : ragdolls_) {
+            if (ragdoll.asleep()) {
+                continue;
+            }
+            ragdoll.step(*simulation_, dt, id);
+            characters_->set_ragdoll(static_cast<std::int32_t>(id), ragdoll.pose());
+            if (sim::Entity* e = simulation_->entity(id)) {
+                e->place(*simulation_, ragdoll.centre(), e->yaw()); // Where it is drawn and seen from.
+            }
+        }
+    }
+    std::map<sim::EntityId, formats::Vec3> dying_; // Killed, and how fast thrown.
+    std::map<sim::EntityId, game::Ragdoll> ragdolls_;
+    std::optional<float> ragdoll_clock_;
     game::MeleeMoves fist_moves_;
     game::MeleeFighter fighter_;
     game::NpcActions npc_actions_{gfs_};

@@ -2,6 +2,8 @@
 #include "openbl/game/melee.hpp"
 #include "openbl/game/npc_actions.hpp"
 #include "openbl/game/npc_combat.hpp"
+#include "openbl/game/ragdoll.hpp"
+#include "openbl/formats/path.hpp"
 #include "openbl/sim/world.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
 #include "test_support.hpp"
@@ -444,4 +446,59 @@ TEST_CASE("Melee integration: the dead drop their weapons, which the player pick
     const sim::EntityId claws = world.find_by_name("sabbat_redshirt_3").at(0);
     world.hurt_npc(claws, 1000, 1, player.id());
     CHECK(world.entity_count() == before + 1);
+}
+
+TEST_CASE("Melee integration: a dead thug falls limp as a ragdoll") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/sp_tutorial_1.bsp"));
+    sim::World world(bsp);
+    world.start();
+    const sim::EntityId id = world.find_by_name("thug_2").at(0);
+    const std::string model = formats::normalize_game_path(world.entity(id)->value("model"));
+    const auto mdl = formats::parse_mdl(*fs.read(model));
+    std::string phy_path = model;
+    phy_path.replace(phy_path.size() - 4, 4, ".phy");
+    const auto phy_data = fs.read(phy_path);
+    REQUIRE(phy_data);
+    const auto phy = formats::parse_phy(*phy_data);
+
+    // Standing where he stands, in his bind pose, pushed back.
+    const formats::Vec3 at = world.entity(id)->position();
+    auto pose = formats::mdl_world_transforms(mdl.bones, formats::mdl_bind_pose(mdl.bones));
+    for (auto& m : pose) {
+        m[0][3] += at[0];
+        m[1][3] += at[1];
+        m[2][3] += at[2];
+    }
+    auto ragdoll = game::Ragdoll::make(mdl, phy, pose, {0, 60, 0});
+    REQUIRE(ragdoll);
+    const float floor = at[2];
+    for (int i = 0; i < 60 * 6 && !ragdoll->asleep(); ++i) {
+        ragdoll->step(world, 1.0f / 60.0f, id);
+    }
+    CHECK(ragdoll->asleep());
+    // Down on the floor, every bone above it, and in one piece: no bone
+    // further from its parent than in the bind pose (a little give).
+    const auto lying = ragdoll->pose();
+    const auto bind = formats::mdl_world_transforms(mdl.bones, formats::mdl_bind_pose(mdl.bones));
+    CHECK(ragdoll->centre()[2] < floor + 16.0f);
+    int below = 0, stretched = 0;
+    for (std::size_t b = 0; b < lying.size(); ++b) {
+        below += lying[b][2][3] < floor - 4.0f ? 1 : 0;
+        if (const std::int32_t p = mdl.bones[b].parent; p >= 0) {
+            const auto length = [&](const std::vector<formats::MdlMatrix>& m) {
+                const auto& a = m[b];
+                const auto& c = m[static_cast<std::size_t>(p)];
+                return std::hypot(a[0][3] - c[0][3], a[1][3] - c[1][3], a[2][3] - c[2][3]);
+            };
+            stretched += length(lying) > length(bind) + 2.0f ? 1 : 0;
+        }
+    }
+    CHECK(below == 0);
+    CHECK(stretched == 0);
 }
