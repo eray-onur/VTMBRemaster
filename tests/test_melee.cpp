@@ -285,3 +285,54 @@ TEST_CASE("Melee integration: an NPC with a melee weapon fights the player") {
     CHECK(blows <= 8); // A swing every 1.5 to 3.5 s.
     CHECK(nearest >= 28.0f);
 }
+
+TEST_CASE("Melee integration: an NPC with fists fights the player on sight") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/sm_warehouse_1.bsp"));
+    sim::World world(bsp);
+    world.set_rules(&rules);
+    world.set_player_character(sim::Character::from_template(rules, "Player_Brujah", 1));
+    world.start();
+    sim::Player& player = world.spawn_player();
+    world.advance(0.1);
+    const auto ids = world.find_by_name("thug_outback");
+    REQUIRE(ids.size() == 1);
+    const sim::EntityId thug = ids[0];
+    game::NpcCombat combat(fs);
+    game::NpcActions actions(fs);
+    std::mt19937 rng(5);
+    REQUIRE(combat.armed(world, thug));
+    REQUIRE(combat.weapon(thug));
+    CHECK(combat.weapon(thug)->feat == "Close_Combat_Brawl");
+
+    // He hates the player: seen 150 units off, he comes and punches.
+    world.fire_input(thug, "ScriptUnhide", {}, sim::kNoEntity, sim::kNoEntity);
+    const formats::Vec3 at = world.entity(thug)->position();
+    bool placed = false;
+    for (const float yaw : {0.0f, 90.0f, 180.0f, 270.0f}) {
+        const float r = yaw / 57.29578f;
+        const formats::Vec3 to{at[0] + 150.0f * std::cos(r), at[1] + 150.0f * std::sin(r), at[2]};
+        const sim::Trace clear = world.trace({at[0], at[1], at[2] + 64}, {to[0], to[1], to[2] + 64}, {0, 0, 0},
+                                             {0, 0, 0}, sim::contents::Solid, thug);
+        if (clear.fraction == 1.0f && player.teleport(world, to)) {
+            placed = true;
+            break;
+        }
+    }
+    REQUIRE(placed);
+    player.move(world, {}, 1.0f / 60.0f);
+    int blows = 0;
+    for (int i = 1; i <= 60 * 15; ++i) {
+        const float t = i / 60.0f;
+        blows += static_cast<int>(combat.update(world, actions, player, t, rng).size());
+        actions.update(world, t);
+    }
+    CHECK(combat.fighting(thug));
+    CHECK(blows >= 2);
+}

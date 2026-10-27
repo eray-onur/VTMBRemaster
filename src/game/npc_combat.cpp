@@ -149,7 +149,10 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
     // Haters within sight of the player join the fight.
     for (sim::EntityId id = 0; id < world.entity_count(); ++id) {
         const sim::Entity* e = world.entity(id);
-        if (!e || e->hidden() || e->removed() || fighters_.count(id) || unarmed_.count(id) ||
+        if (const auto it = fighters_.find(id); it != fighters_.end() && it->second.hostile) {
+            continue;
+        }
+        if (!e || e->hidden() || e->removed() || unarmed_.count(id) ||
             !sim::npc_character_class(e->classname()) || !std::string_view(e->value("player_reaction")).starts_with("D_HT")) {
             continue;
         }
