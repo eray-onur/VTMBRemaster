@@ -255,12 +255,14 @@ TEST_CASE("Melee integration: an NPC with a melee weapon fights the player") {
     game::NpcCombat combat(fs);
     game::NpcActions actions(fs);
     std::mt19937 rng(3);
-    // Armed: the thug with the baseball bat, the clawed shovelhead; not the
-    // thug with the .38, nor Jack.
+    // Armed: the thug with the baseball bat, the clawed shovelhead, the
+    // thug with the .38 (a gun); not Jack.
     const sim::EntityId bat = one("thug_2");
     CHECK(combat.armed(world, bat));
+    CHECK_FALSE(combat.shoots(bat));
     CHECK(combat.armed(world, one("sabbat_redshirt_3")));
-    CHECK_FALSE(combat.armed(world, one("thug_3")));
+    CHECK(combat.armed(world, one("thug_3")));
+    CHECK(combat.shoots(one("thug_3")));
     CHECK_FALSE(combat.armed(world, one("Jack")));
     REQUIRE(combat.weapon(bat));
     CHECK(combat.weapon(bat)->feat == "Close_Combat_Melee");
@@ -501,4 +503,63 @@ TEST_CASE("Melee integration: a dead thug falls limp as a ragdoll") {
     }
     CHECK(below == 0);
     CHECK(stretched == 0);
+}
+
+TEST_CASE("Melee integration: an NPC with a gun shoots the player from where he sees them") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/sp_tutorial_1.bsp"));
+    sim::World world(bsp);
+    world.set_rules(&rules);
+    world.set_player_character(sim::Character::from_template(rules, "Player_Brujah", 1));
+    world.start();
+    sim::Player& player = world.spawn_player();
+    world.advance(0.1);
+    const sim::EntityId gun = world.find_by_name("thug_3").at(0);
+    CHECK(game::gun_class("item_w_thirtyeight", "thirtyeight") == "SMITH");
+    game::NpcCombat combat(fs);
+    game::NpcActions actions(fs);
+    std::mt19937 rng(11);
+    REQUIRE(combat.shoots(gun) == false); // Not looked at yet.
+    REQUIRE(combat.armed(world, gun));
+    CHECK(combat.weapon(gun)->feat == "Ranged_Combat");
+    world.fire_input(gun, "ScriptUnhide", {}, sim::kNoEntity, sim::kNoEntity);
+    // The player in the open 200 units off, in sight.
+    const formats::Vec3 at = world.entity(gun)->position();
+    bool placed = false;
+    for (const float yaw : {0.0f, 90.0f, 180.0f, 270.0f}) {
+        const float r = yaw / 57.29578f;
+        const formats::Vec3 to{at[0] + 200.0f * std::cos(r), at[1] + 200.0f * std::sin(r), at[2]};
+        const sim::Trace clear = world.trace({at[0], at[1], at[2] + 56}, {to[0], to[1], to[2] + 56}, {-16, -16, -16},
+                                             {16, 16, 16}, sim::contents::Solid, gun);
+        if (clear.fraction == 1.0f && player.teleport(world, to)) {
+            placed = true;
+            break;
+        }
+    }
+    REQUIRE(placed);
+    player.move(world, {}, 1.0f / 60.0f);
+    combat.provoke(world, gun);
+    int shots = 0;
+    float nearest = 1e9f;
+    for (int i = 1; i <= 60 * 15; ++i) {
+        const float t = i / 60.0f;
+        for (const game::NpcBlow& b : combat.update(world, actions, player, t, rng)) {
+            shots += b.attack == nullptr ? 1 : 0;
+        }
+        actions.update(world, t);
+        const formats::Vec3 p = world.entity(gun)->position();
+        nearest = std::min(nearest, std::hypot(p[0] - player.feet()[0], p[1] - player.feet()[1]));
+    }
+    // He stays where he stands and hits now and then (a pause of 1 to 2.5 s
+    // at 120 units, longer further off; some shots miss).
+    MESSAGE(shots << " shots hit in 15 s");
+    CHECK(nearest > 150.0f);
+    CHECK(shots >= 2);
+    CHECK(shots <= 12);
 }

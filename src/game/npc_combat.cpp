@@ -41,6 +41,27 @@ NpcCombat::Fighter* NpcCombat::fighter(sim::World& world, sim::EntityId id) {
         return nullptr;
     }
     const auto item = rules->item_defs.find(e->value("additionalequipment"));
+    if (item != rules->item_defs.end() && item->second.type.starts_with("weapon_firearm") &&
+        !item->second.activations.empty()) {
+        // A gun.
+        const formats::VdataFields& a = item->second.activations.front();
+        const auto number = [&](std::string_view key, float fallback) {
+            const std::string_view v = formats::vdata_field(a, key);
+            return v.empty() ? fallback : static_cast<float>(std::atof(std::string(v).c_str()));
+        };
+        unarmed_.erase(id);
+        Fighter f;
+        f.ranged = true;
+        f.weapon = sim::MeleeWeapon::from_activation(a);
+        f.suffix = gun_class(item->first, item->second.anim_prefix);
+        f.spread = number("SpreadAngle", 5.0f);
+        f.range = number("Range", 30.0f) * 40.0f;
+        f.attack_rate = number("Attack_Rate", 0.5f);
+        f.npc_rate_min = number("NPC_Attack_Rate_Min", 1.0f);
+        f.npc_rate_max = number("NPC_Attack_Rate_Max", 2.5f);
+        f.npc_rate_range = std::max(number("NPC_Attack_Rate_Base_Range", 120.0f), 1.0f);
+        return &fighters_.emplace(id, std::move(f)).first->second;
+    }
     if (item == rules->item_defs.end() || !sim::melee_item(item->second) || item->second.anim_prefix.empty()) {
         return nullptr;
     }
@@ -67,6 +88,30 @@ void NpcCombat::reset(std::optional<NavGraph> graph) {
     unarmed_.clear();
     last_.reset();
     graph_ = std::move(graph);
+}
+
+std::string gun_class(std::string_view item, std::string_view anim_prefix) {
+    static constexpr std::pair<std::string_view, std::string_view> kClasses[] = {
+        {"item_w_thirtyeight", "SMITH"},        {"item_w_sw_m64", "SMITH"},
+        {"item_w_glock_17c", "GLOCK"},          {"item_w_colt_anaconda", "ANACONDA"},
+        {"item_w_deserteagle", "DESERTEAGLE"},  {"item_w_mac_10", "SUBMACHINEGUN"},
+        {"item_w_uzi", "SUBMACHINEGUN"},        {"item_w_ithaca_m_37", "M37"},
+        {"item_w_steyr_aug", "STEYR"},          {"item_w_remington_m_700", "REM700"},
+        {"item_w_rem_m_700_bach", "REM700"},    {"item_w_crossbow", "CROSSBOW"},
+        {"item_w_crossbow_flaming", "CROSSBOW"}, {"item_w_supershotgun", "SUPERSHOTGUN"},
+        {"item_w_flamethrower", "FLAMETHROWER"},
+    };
+    for (const auto& [name, cls] : kClasses) {
+        if (formats::iequals(name, item)) {
+            return std::string(cls);
+        }
+    }
+    return upper(std::string(anim_prefix));
+}
+
+bool NpcCombat::shoots(sim::EntityId id) const {
+    const auto it = fighters_.find(id);
+    return it != fighters_.end() && it->second.ranged;
 }
 
 bool NpcCombat::armed(sim::World& world, sim::EntityId id) {
@@ -228,14 +273,23 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
             continue;
         }
         if (actions.reacting(id)) {
-            continue; // Knocked back, blocking, dodging.
+            continue; // Knocked back, blocking, dodging, firing.
         }
         const float distance = std::hypot(target[0] - at[0], target[1] - at[1]);
+        // A gunman stands where he sees the player within his gun's range;
+        // others close in to reach.
+        bool shooting = false;
+        if (f.ranged && distance <= f.range) {
+            const sim::Trace line = world.trace({at[0], at[1], at[2] + 56.0f}, player.eye(), {0, 0, 0}, {0, 0, 0},
+                                                sim::contents::Solid | sim::contents::Moveable, id);
+            shooting = line.fraction >= 1.0f;
+        }
+        const float reach = shooting ? distance : kReach;
         // Where it heads: the player, or the next node on its way to them
         // (the way looked for again every second, nodes passed once reached
         // or once the one after is in a straight line).
         formats::Vec3 goal = target;
-        if (graph_ && distance > kReach + 8.0f && !NavGraph::clear(world, id, at, target)) {
+        if (graph_ && distance > reach + 8.0f && !NavGraph::clear(world, id, at, target)) {
             if (f.path.empty() || time >= f.next_plan) {
                 f.path = graph_->path(world, id, at, target);
                 f.next_plan = time + 1.0f;
@@ -267,7 +321,7 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
         if (turn != 0.0f) {
             e->face(world, e->yaw() + turn);
         }
-        if (distance > kReach + 8.0f) {
+        if (distance > reach + 8.0f) {
             // Running at the player, up to reach.
             std::string move = "ACT_RUN_" + f.suffix;
             if (!actions.loop(world, id, move, time)) {
@@ -275,11 +329,73 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
                 actions.loop(world, id, move, time);
             }
             const float speed = std::max(actions.ground_speed(world, id, move), 20.0f);
-            const float step = std::min(speed * dt, distance - kReach);
+            const float step = std::min(speed * dt, distance - reach);
             // Arriving, it stands ready a moment before its first swing.
             f.next_attack = std::max(f.next_attack, time + std::uniform_real_distribution<float>(0.5f, 1.0f)(rng));
             if (step > 0.0f && std::abs(off) < 90.0f) {
                 walk(world, *e, dx / ahead * step, dy / ahead * step);
+            }
+            continue;
+        }
+        if (f.ranged) {
+            // Aiming (its weapon's idle), then firing every while: the
+            // NPC_Attack_Rate's pause at its base range, scaled by distance
+            // (down to Attack_Rate up close).
+            if (!actions.loop(world, id, "ACT_IDLE_" + f.suffix, time)) {
+                actions.loop(world, id, "ACT_IDLE", time);
+            }
+            if (!f.aiming) {
+                f.aiming = true;
+                f.next_attack = std::max(f.next_attack, time + std::uniform_real_distribution<float>(0.5f, 1.0f)(rng));
+            }
+            if (!shooting || time < f.next_attack || std::abs(off) > 10.0f) {
+                continue;
+            }
+            actions.play(world, id, {"ACT_RANGE_ATTACK_" + f.suffix}, time, std::nullopt, false);
+            const float pause = std::uniform_real_distribution<float>(f.npc_rate_min, f.npc_rate_max)(rng);
+            f.next_attack = time + std::max(f.attack_rate, f.attack_rate + (pause - f.attack_rate) * distance / f.npc_rate_range);
+            // The shot: at the player's chest, off by up to half the spread.
+            const formats::Vec3 muzzle{at[0], at[1], at[2] + 56.0f};
+            const formats::Vec3 chest{target[0], target[1], target[2] + 40.0f};
+            formats::Vec3 dir{chest[0] - muzzle[0], chest[1] - muzzle[1], chest[2] - muzzle[2]};
+            const float len = std::max(std::sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]), 1e-3f);
+            dir = {dir[0] / len, dir[1] / len, dir[2] / len};
+            const float cone = f.spread * 0.5f / kDegrees * std::sqrt(std::uniform_real_distribution<float>(0, 1)(rng));
+            const float around = std::uniform_real_distribution<float>(0, 6.2831853f)(rng);
+            formats::Vec3 side{-dir[1], dir[0], 0};
+            const float sl = std::max(std::hypot(side[0], side[1]), 1e-3f);
+            side = {side[0] / sl, side[1] / sl, 0};
+            const formats::Vec3 up{dir[1] * side[2] - dir[2] * side[1], dir[2] * side[0] - dir[0] * side[2],
+                                   dir[0] * side[1] - dir[1] * side[0]};
+            const float cc = std::cos(cone), sc = std::sin(cone);
+            for (int k = 0; k < 3; ++k) {
+                dir[k] = cc * dir[k] + sc * (std::cos(around) * side[k] + std::sin(around) * up[k]);
+            }
+            // Against the player's box, unless the world is in the way first.
+            const formats::Vec3 lo{target[0] - 16, target[1] - 16, target[2]}, hi{target[0] + 16, target[1] + 16, target[2] + 72};
+            float t0 = 0, t1 = len * 2 + 64;
+            for (int k = 0; k < 3 && t0 <= t1; ++k) {
+                if (std::abs(dir[k]) < 1e-6f) {
+                    if (muzzle[k] < lo[k] || muzzle[k] > hi[k]) {
+                        t1 = -1;
+                    }
+                    continue;
+                }
+                float a = (lo[k] - muzzle[k]) / dir[k], b = (hi[k] - muzzle[k]) / dir[k];
+                if (a > b) {
+                    std::swap(a, b);
+                }
+                t0 = std::max(t0, a);
+                t1 = std::min(t1, b);
+            }
+            if (t0 > t1) {
+                continue; // Missed.
+            }
+            const formats::Vec3 hit{muzzle[0] + dir[0] * t0, muzzle[1] + dir[1] * t0, muzzle[2] + dir[2] * t0};
+            const sim::Trace wall = world.trace(muzzle, hit, {0, 0, 0}, {0, 0, 0},
+                                                sim::contents::Solid | sim::contents::Moveable, id);
+            if (wall.fraction >= 1.0f) {
+                blows.push_back({id, nullptr, nullptr});
             }
             continue;
         }

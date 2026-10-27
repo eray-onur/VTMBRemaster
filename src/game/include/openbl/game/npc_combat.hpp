@@ -23,12 +23,18 @@
 
 namespace openbl::game {
 
-// A blow an NPC lands on the player.
+// A blow an NPC lands on the player: a melee attack's strike, or (both
+// null) a shot that hits.
 struct NpcBlow {
     sim::EntityId attacker = sim::kNoEntity;
     const MeleeAttack* attack = nullptr;
     const MeleeHitWindow* hit = nullptr;
 };
+
+// The weapon class NPC models name a gun's activities by
+// (ACT_RANGE_ATTACK_SMITH for the .38): by the item, else its anim_prefix
+// in capitals. OpenBL's table, from the activities the models have.
+std::string gun_class(std::string_view item, std::string_view anim_prefix);
 
 class NpcCombat {
 public:
@@ -59,6 +65,8 @@ public:
 
     // The weapon NPC `id` fights with (its dice); null if not armed.
     const sim::MeleeWeapon* weapon(sim::EntityId id) const;
+    // Whether it fights with a gun (docs/scripting/melee.md#npcs-with-guns).
+    bool shoots(sim::EntityId id) const;
     // Its blow was blocked: its attack is cut short for the attack's blocked
     // reaction (ACT_BLOCKED_REACTION_LEFT_<weapon>).
     void recoil(sim::World& world, NpcActions& actions, sim::EntityId id, float time);
@@ -80,6 +88,13 @@ private:
         float next_look = 0; // When it looks for the player again.
         std::uint32_t landed = 0; // The attack that has landed already.
         std::vector<formats::Vec3> path; // The way to the player, when not straight.
+        // A gun: its activation's figures.
+        bool ranged = false;
+        float spread = 0;      // SpreadAngle, degrees across.
+        float range = 0;       // Range, in units (OpenBL: 40 a unit of Range).
+        float attack_rate = 0; // Attack_Rate.
+        float npc_rate_min = 1, npc_rate_max = 2.5f, npc_rate_range = 120; // NPC_Attack_Rate_Min/Max/Base_Range.
+        bool aiming = false;
         float next_plan = 0; // When it looks for the way again.
     };
     Fighter* fighter(sim::World& world, sim::EntityId id);

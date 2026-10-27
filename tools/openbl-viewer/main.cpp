@@ -1698,7 +1698,17 @@ private:
         if (!e || !attacker || !me || !weapon || player.dead()) {
             return;
         }
-        const sim::MeleeRoll roll = sim::roll_melee(*attacker, *me, *weapon, melee_rng_);
+        sim::MeleeRoll roll = sim::roll_melee(*attacker, *me, *weapon, melee_rng_);
+        if (!blow.attack) {
+            // A shot: no dodging nor blocking it; the attack against soak.
+            roll.defense = 0;
+            const float points = sim::melee_damage(*me, roll, weapon->damage);
+            const int taken = player.hurt(*simulation_, points, weapon->damage.bits);
+            std::cout << (e->targetname().empty() ? e->classname() : e->targetname()) << " shoots you: attack "
+                      << roll.attack << " - soak " << roll.soak << " = " << roll.margin() << ", " << taken
+                      << " damage, " << sim::hit_points(*me) << " left\n";
+            return;
+        }
         const sim::DefenderReaction reaction = sim::defender_reaction(me->rules().health, roll.margin());
         const formats::Vec3 at = player.feet(), from = e->position();
         const game::StruckSide side = game::struck_side(at, player.facing(), from);
