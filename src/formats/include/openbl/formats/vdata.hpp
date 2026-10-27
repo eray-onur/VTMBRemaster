@@ -207,6 +207,18 @@ struct ItemDef {
     float knockback_chance = 0; // Melee weapons: knockback_chance.
     // anim_prefix: what wielding it is called in activities (ACT_BLOCK_BASEBALLBAT).
     std::string anim_prefix;
+    // SoundData blocks: by lowercase name ("pickup", "swish", "attack",
+    // "attack_npc", "empty", "deploy", "reload", ...), the files under
+    // sound/ ("sound1", "sound2", ...: one is picked). The item's own, each
+    // activation's (parallel to `activations`), and its magazine's.
+    using SoundLists = std::map<std::string, std::vector<std::string>, std::less<>>;
+    SoundLists sounds;
+    std::vector<SoundLists> activation_sounds;
+    SoundLists magazine_sounds;
+    std::string sound_group; // "sound_group": its Weapons scheme folder ("Katana").
+    std::string impact_group; // "impact_snd_group": its blows' impact sounds (fist, blade, metal, wood, bullet).
+    // A sound's files: the activation's, else the magazine's, else the item's.
+    const std::vector<std::string>* sound(std::string_view name, std::size_t activation = 0) const;
 };
 ItemDef parse_item_def(const KvDocument& doc);
 

@@ -8,6 +8,7 @@
 
 #include "openbl/formats/bsp.hpp"
 #include "openbl/formats/sound_scheme.hpp"
+#include "openbl/formats/surface_properties.hpp"
 #include "openbl/sim/script_host.hpp"
 
 #include <array>
@@ -42,6 +43,35 @@ struct Sound {
 // 36) + 40, truncated, as vampire.dll turns ambient_generic's "radius" and a
 // scheme's AudibleRadius into one; 0 (heard everywhere) for r <= 0.
 int soundlevel_for_radius(float radius);
+
+// Plays an item's sound by its SoundData name ("attack", "attack_npc",
+// "empty", "reload", "deploy", "pickup", ...: an activation's, else the
+// magazine's, else the item's; one of its files at random) from `source`,
+// at full volume, 75 dB (Source's ATTN_NORM). 0 if the item has none.
+SoundId play_item_sound(World& world, std::string_view item, std::string_view name, EntityId source,
+                        std::size_t activation = 0);
+
+// What a weapon's blows sound like on what they hit: its
+// "impact_snd_group" (fist, blade, metal, wood, bullet); fist if none.
+std::string impact_group(const World& world, std::string_view item);
+// How a blow went, for its impact sound: soaked (no damage), normal, or
+// critical (OpenBL: the blow kills).
+enum class ImpactOutcome { Soak, Norm, Crit };
+// A blow or a bullet striking a surface: one of its
+// "<group>_<soak|norm|crit>_impact" files ("blade_crit_impact"), heard
+// from `source` (else from `at`). 0 if the surface has none.
+SoundId play_impact_sound(World& world, const formats::SurfaceProperty& surface, std::string_view group,
+                          ImpactOutcome outcome, EntityId source, const formats::Vec3& at);
+
+// An NPC's voice folder (the Character scheme, sound/character/...): its
+// "soundgroup", else its stat template's SoundGroup, under its gender's
+// folder (male, female), or monster, animal or the other gender's where
+// that group is; with no group, its gender's folder. Gender: the
+// template's, or for "Male, Female" the model's (OpenBL: a woman's model
+// names her: "female", prostitute, stripper, "_girl").
+std::string character_sound_folder(const World& world, EntityId npc);
+// Its sound `name` (sndscheme_char.txt: "pain", "death", "riled", ...).
+SoundId play_character_sound(World& world, EntityId npc, std::string_view name);
 
 // The sound scheme manager (vampire.dll's CSoundSchemeManager): one per map.
 // It keeps four looping tracks, the ambient loop and the music, combat and

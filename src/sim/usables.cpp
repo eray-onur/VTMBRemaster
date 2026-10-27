@@ -62,12 +62,19 @@ public:
     bool use(World& world, EntityId activator) override {
         if (locked_) {
             fire_output(world, "OnUseLocked", activator);
+            world.play_sound(id(), std::string(value("locked_sound")));
             return true;
         }
         if (in_) {
             return true;
         }
         in_ = true;
+        // Its sound: "sounds" (a file), else its "soundgroup"'s switch on.
+        if (const std::string_view file = value("sounds"); !file.empty() && file != "0") {
+            world.play_sound(id(), std::string(file));
+        } else if (const std::string_view group = value("soundgroup"); !group.empty()) {
+            world.play_sound(id(), world.scheme_sound("usable/switches/" + std::string(group), "on"));
+        }
         activator_ = activator;
         fire_output(world, "OnPressed", activator);
         fire_output(world, "OnIn", activator);
@@ -120,9 +127,19 @@ public:
     float use_radius() const override { return kPropUseRadius; }
     bool can_use() const override { return true; }
     bool use(World& world, EntityId activator) override {
+        const std::string_view group = value("soundgroup");
+        const std::string folder = "usable/switches/" + std::string(group);
         if (classname() == "prop_switch") {
             fire_output(world, "OnUse", activator);
+            // A switch turns on and off in turn.
+            on_ = !on_;
+            if (!group.empty()) {
+                world.play_sound(id(), world.scheme_sound(folder, on_ ? "on" : "off"));
+            }
         } else {
+            if (!group.empty() && !locked_) {
+                world.play_sound(id(), world.scheme_sound(folder, "on"));
+            }
             fire_output(world, locked_ ? "OnPressedLocked" : "OnPressed", activator);
         }
         return true;
@@ -145,6 +162,7 @@ public:
 
 private:
     bool locked_;
+    bool on_ = false; // A prop_switch: on after an odd number of uses.
 };
 
 } // namespace

@@ -1,5 +1,6 @@
 #include "openbl/formats/vdata.hpp"
 
+#include <algorithm>
 #include <cctype>
 #include <charconv>
 #include <cstdlib>
@@ -181,6 +182,45 @@ std::vector<StatCategory> parse_stats(const KvDocument& doc) {
     return out;
 }
 
+// A block's SoundData blocks (some items give several): each sound's
+// "soundN" files.
+static ItemDef::SoundLists sound_lists(const KvNode& block) {
+    ItemDef::SoundLists out;
+    for (const KvNode& data : block.children) {
+        if (!data.is_block || !iequals(data.key, "SoundData")) {
+            continue;
+        }
+        for (const KvNode& sound : data.children) {
+            if (!sound.is_block) {
+                continue;
+            }
+            std::string name = sound.key;
+            std::ranges::transform(name, name.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            std::vector<std::string>& files = out[name];
+            files.clear(); // A later block's replaces an earlier one's.
+            for (const KvNode& file : sound.children) {
+                if (!file.is_block && !file.value.empty()) {
+                    files.push_back(file.value);
+                }
+            }
+        }
+    }
+    return out;
+}
+
+const std::vector<std::string>* ItemDef::sound(std::string_view name, std::size_t activation) const {
+    for (const SoundLists* lists : {activation < activation_sounds.size() ? &activation_sounds[activation] : nullptr,
+                                    &magazine_sounds, &sounds}) {
+        if (!lists) {
+            continue;
+        }
+        if (const auto it = lists->find(name); it != lists->end() && !it->second.empty()) {
+            return &it->second;
+        }
+    }
+    return nullptr;
+}
+
 ItemDef parse_item_def(const KvDocument& doc) {
     ItemDef d;
     each_root(doc, "WeaponData", [&](const KvNode& root) {
@@ -203,7 +243,16 @@ ItemDef parse_item_def(const KvDocument& doc) {
         if (const KvNode* k = root.find("knockback_chance"); k && !k->is_block) {
             d.knockback_chance = static_cast<float>(std::atof(k->value.c_str()));
         }
-        each_block(root, "Activation", [&](const KvNode& a) { d.activations.push_back(fields(&a)); });
+        each_block(root, "Activation", [&](const KvNode& a) {
+            d.activations.push_back(fields(&a));
+            d.activation_sounds.push_back(sound_lists(a));
+        });
+        d.sounds = sound_lists(root);
+        if (const KvNode* m = root.find("Magazine"); m && m->is_block) {
+            d.magazine_sounds = sound_lists(*m);
+        }
+        d.sound_group = text(root, "sound_group");
+        d.impact_group = text(root, "impact_snd_group");
         if (const KvNode* sprites = root.find("SpriteData")) {
             for (const char* key : {"weapon", "weapon_s"}) {
                 const KvNode* s = sprites->find(key);

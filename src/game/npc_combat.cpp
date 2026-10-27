@@ -363,6 +363,7 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
                 continue;
             }
             actions.play(world, id, {"ACT_RANGE_ATTACK_" + f.suffix}, time, std::nullopt, false);
+            sim::play_item_sound(world, e->value("additionalequipment"), "attack_npc", id);
             const float pause = std::uniform_real_distribution<float>(f.npc_rate_min, f.npc_rate_max)(rng);
             f.next_attack = time + std::max(f.attack_rate, f.attack_rate + (pause - f.attack_rate) * distance / f.npc_rate_range);
             // The shot: at the player's chest, off by up to half the spread.
@@ -418,6 +419,9 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
             const MeleeAttack& a = attacks[std::uniform_int_distribution<std::size_t>(0, attacks.size() - 1)(rng)];
             f.fighter.start(a, time);
             actions.play(world, id, {a.label}, time, std::nullopt, false); // In place.
+            if (!sim::play_item_sound(world, e->value("additionalequipment"), "attack_npc", id)) {
+                sim::play_item_sound(world, e->value("additionalequipment"), "swish", id);
+            }
             // Then a while before the next: footage of the original shows a
             // tire iron swung every 1.5 to 2.8 s.
             f.next_attack = time + a.duration + std::uniform_real_distribution<float>(1.0f, 2.5f)(rng);

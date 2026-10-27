@@ -539,12 +539,17 @@ bool World::hurt_npc(EntityId id, float points, int bits, EntityId attacker) {
     if (!c || !e || dead(*c)) {
         return false;
     }
-    if (take_damage(*c, points, bits) > 0) {
+    const bool hurt = take_damage(*c, points, bits) > 0;
+    if (hurt) {
         e->fire_output(*this, "OnDamaged", attacker);
     }
     if (!dead(*c)) {
+        if (hurt) {
+            play_character_sound(*this, id, "pain");
+        }
         return false;
     }
+    play_character_sound(*this, id, "death");
     e->fire_output(*this, "OnDeath", attacker);
     drop_weapon(id);
     return true;

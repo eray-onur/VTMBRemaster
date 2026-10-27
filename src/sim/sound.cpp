@@ -31,6 +31,95 @@ int soundlevel_for_radius(float radius) {
     return static_cast<int>(20.0 * std::log10(radius / 36.0) + 40.0);
 }
 
+SoundId play_item_sound(World& world, std::string_view item, std::string_view name, EntityId source,
+                        std::size_t activation) {
+    const Rules* rules = world.rules();
+    if (!rules) {
+        return 0;
+    }
+    const auto it = rules->item_defs.find(std::string(item));
+    if (it == rules->item_defs.end()) {
+        return 0;
+    }
+    const std::vector<std::string>* files = it->second.sound(name, activation);
+    return files ? world.play_sound(source, world.pick_sound(*files)) : 0;
+}
+
+std::string impact_group(const World& world, std::string_view item) {
+    if (const Rules* rules = world.rules()) {
+        if (const auto it = rules->item_defs.find(std::string(item));
+            it != rules->item_defs.end() && !it->second.impact_group.empty()) {
+            return formats::normalize_game_path(it->second.impact_group);
+        }
+    }
+    return "fist";
+}
+
+SoundId play_impact_sound(World& world, const formats::SurfaceProperty& surface, std::string_view group,
+                          ImpactOutcome outcome, EntityId source, const formats::Vec3& at) {
+    static constexpr const char* kOutcomes[] = {"soak", "norm", "crit"};
+    const std::string key = std::string(group) + "_" + kOutcomes[static_cast<int>(outcome)] + "_impact";
+    std::string path = world.pick_sound(surface.all(key));
+    if (path.empty()) {
+        return 0;
+    }
+    Sound s;
+    s.path = std::move(path);
+    s.source = source;
+    s.origin = at;
+    s.soundlevel = 75;
+    return world.start_sound(std::move(s));
+}
+
+std::string character_sound_folder(const World& world, EntityId npc) {
+    const Entity* e = world.entity(npc);
+    const Rules* rules = world.rules();
+    const vfs::GameFileSystem* files = world.files();
+    if (!e || !files) {
+        return {};
+    }
+    std::string group(e->value("soundgroup"));
+    std::string gender = "Male, Female";
+    if (rules) {
+        std::string name(e->value("stattemplate"));
+        auto t = formats::resolve_char_template(rules->templates, name.empty() ? "NPCGeneric" : name);
+        if (t.template_name.empty()) {
+            t = formats::resolve_char_template(rules->templates, "NPCGeneric");
+        }
+        if (const std::string_view g = formats::vdata_field(t.general, "Gender"); !g.empty()) {
+            gender = std::string(g);
+        }
+        if (group.empty()) {
+            group = std::string(formats::vdata_field(t.general, "SoundGroup"));
+        }
+    }
+    bool female = formats::iequals(gender, "Female");
+    if (!formats::iequals(gender, "Female") && !formats::iequals(gender, "Male")) {
+        const std::string model = formats::normalize_game_path(e->value("model"));
+        female = model.find("female") != std::string::npos || model.find("prostitute") != std::string::npos ||
+                 model.find("stripper") != std::string::npos || model.find("_girl") != std::string::npos;
+    }
+    const std::string own = female ? "female" : "male", other = female ? "male" : "female";
+    if (group.empty()) {
+        return "character/" + own;
+    }
+    group = formats::normalize_game_path(group);
+    for (const std::string& root : {own, std::string("monster"), std::string("animal"), other}) {
+        if (files->is_directory("sound/character/" + root + "/" + group)) {
+            return "character/" + root + "/" + group;
+        }
+    }
+    if (files->is_directory("sound/character/" + group)) {
+        return "character/" + group;
+    }
+    return "character/" + own;
+}
+
+SoundId play_character_sound(World& world, EntityId npc, std::string_view name) {
+    const std::string folder = character_sound_folder(world, npc);
+    return folder.empty() ? 0 : world.play_sound(npc, world.scheme_sound(folder, name));
+}
+
 // The world's sounds.
 
 SoundId World::start_sound(Sound sound) {
@@ -178,6 +267,44 @@ std::string World::pick_sound(const std::vector<std::string>& files) {
         return {};
     }
     return files[std::uniform_int_distribution<std::size_t>(0, files.size() - 1)(sound_rng_)];
+}
+
+std::string World::scheme_sound(std::string_view folder, std::string_view name) {
+    std::string key = formats::normalize_game_path(folder) + "|" + formats::normalize_game_path(name);
+    auto it = scheme_sounds_.find(key);
+    if (it == scheme_sounds_.end()) {
+        std::vector<std::string> found;
+        std::string dir = formats::normalize_game_path(folder);
+        const std::string base = formats::normalize_game_path(name);
+        while (files_ && found.empty()) {
+            const std::string stem = (dir.empty() ? "" : dir + "/") + base;
+            for (int n = 1; files_->exists("sound/" + stem + "_" + std::to_string(n) + ".wav"); ++n) {
+                found.push_back(stem + "_" + std::to_string(n) + ".wav");
+            }
+            if (found.empty() && files_->exists("sound/" + stem + ".wav")) {
+                found.push_back(stem + ".wav");
+            }
+            if (dir.empty()) {
+                break;
+            }
+            const std::size_t slash = dir.rfind('/');
+            dir = slash == std::string::npos ? std::string() : dir.substr(0, slash);
+        }
+        it = scheme_sounds_.emplace(std::move(key), std::move(found)).first;
+    }
+    return pick_sound(it->second);
+}
+
+SoundId World::play_sound(EntityId source, std::string path, float volume, int soundlevel) {
+    if (path.empty()) {
+        return 0;
+    }
+    Sound s;
+    s.path = std::move(path);
+    s.source = source;
+    s.volume = volume;
+    s.soundlevel = soundlevel;
+    return start_sound(std::move(s));
 }
 
 void World::update_sounds(double dt) {

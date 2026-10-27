@@ -159,6 +159,14 @@ public:
     // One of a surface's or scheme's sound files, picked at random (empty if
     // the list is).
     std::string pick_sound(const std::vector<std::string>& files);
+    // A folder scheme's sound (vampire.dll's SndScheme tables): under
+    // sound/<folder>, "<name>.wav" or one of "<name>_1.wav", "<name>_2.wav",
+    // ...; a folder lacking it falls back to its parent's
+    // (weapons/melee/baton: weapons/melee/swish_N). Empty if none has it.
+    std::string scheme_sound(std::string_view folder, std::string_view name);
+    // Plays a sound from an entity (volume 0..1; Source's ATTN_NORM, 75 dB,
+    // unless given); 0 if `path` is empty.
+    SoundId play_sound(EntityId source, std::string path, float volume = 1.0f, int soundlevel = 75);
 
     Entity* entity(EntityId id);
     const Entity* entity(EntityId id) const;
@@ -350,6 +358,7 @@ private:
     mutable std::map<std::int32_t, const formats::SurfaceProperty*> texinfo_surfaces_;
     mutable std::optional<formats::ZipArchive> pak_; // The map's pakfile, for its own materials.
     std::mt19937 sound_rng_{20031116}; // Bloodlines' release date.
+    std::map<std::string, std::vector<std::string>, std::less<>> scheme_sounds_; // By "folder|name".
 };
 
 // Builds the entity for one map entity; the class registry maps classnames

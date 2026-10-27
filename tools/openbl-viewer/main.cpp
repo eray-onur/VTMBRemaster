@@ -921,6 +921,7 @@ public:
                     menu_click = true;
                     const std::string& picked = item_menu_[menu_pick_];
                     if (menu_kind_ == 1 && !fighter_.current() && wield(picked)) {
+                        sim::play_item_sound(*simulation_, picked, "deploy", player.id());
                         gun_ready_ = false;
                         fists_ = true;
                         camera_mode_.wield(game::CameraClass::Melee);
@@ -929,6 +930,7 @@ public:
                         }
                         std::cout << "wielding " << wielded_ << "\n";
                     } else if (menu_kind_ == 2 && ready_gun(picked)) {
+                        sim::play_item_sound(*simulation_, picked, "deploy", player.id());
                         readied_gun_ = picked;
                         fists_ = false;
                         camera_mode_.wield(game::CameraClass::Ranged);
@@ -1026,6 +1028,9 @@ public:
         // will dodge or block starts to.
         if (const game::MeleeAttack* a = fighter_.current(); a && !a->hits.empty() && fighter_.count() != noticed_) {
             noticed_ = fighter_.count();
+            if (!sim::play_item_sound(*simulation_, wielded_, "attack", player.id())) {
+                sim::play_item_sound(*simulation_, wielded_, "swish", player.id());
+            }
             warn_npcs(player);
         }
         player.move(*simulation_, cmd, dt);
@@ -1632,6 +1637,20 @@ private:
     // A fist's blow landing on an NPC (docs/scripting/melee.md#resolution):
     // the original's rolls, then a dodge or block for an NPC able to, else
     // the damage onto its sheet; printed, as NPCs do not react yet.
+    // A blow or shot landing on a character: the flesh's impact sound for
+    // the weapon's impact group, by how it went.
+    void impact(sim::EntityId victim, std::string_view item, float points, bool killed) {
+        const sim::Entity* e = simulation_->entity(victim);
+        if (!e) {
+            return;
+        }
+        const formats::Vec3 at = e->position();
+        sim::play_impact_sound(*simulation_, simulation_->surface_properties().find("flesh"),
+                               sim::impact_group(*simulation_, item),
+                               killed ? sim::ImpactOutcome::Crit
+                                      : points <= 0 ? sim::ImpactOutcome::Soak : sim::ImpactOutcome::Norm,
+                               victim, {at[0], at[1], at[2] + 40.0f});
+    }
     void resolve_blow(sim::Player& player, sim::EntityId id, const game::MeleeStrike& strike) {
         simulation_->note_combat();
         const sim::Entity* e = simulation_->entity(id);
@@ -1683,6 +1702,7 @@ private:
         }
         const float points = sim::melee_damage(*victim, roll, melee_weapon_.damage);
         const bool killed = simulation_->hurt_npc(id, points, melee_weapon_.damage.bits, player.id());
+        impact(id, wielded_, points, killed);
         npc_combat_.interrupt(id);
         const std::string played = npc_actions_.react(*simulation_, id, player.feet(), sim::DefenderReaction::Hit,
                                                       reactions, {}, killed, raw_attack, fight_clock_, melee_rng_);
@@ -1873,6 +1893,7 @@ private:
         carried -= std::max(taken, 0);
         if (taken > 0) {
             view_activity("ACT_VM_RELOAD");
+            sim::play_item_sound(*simulation_, readied_gun_, "reload", player.id());
         }
         std::cout << "reloaded: " << rounds << "/" << carried << "\n";
     }
@@ -1887,11 +1908,13 @@ private:
         simulation_->note_combat();
         int& rounds = magazines_[readied_gun_];
         if (rounds <= 0) {
+            sim::play_item_sound(*simulation_, readied_gun_, "empty", player.id());
             std::cout << "click: empty (R reloads)\n";
             view_activity("ACT_VM_DRYFIRE");
             return;
         }
         --rounds;
+        sim::play_item_sound(*simulation_, readied_gun_, "attack", player.id());
         view_activity(rounds > 0 ? "ACT_VM_PRIMARYATTACK" : "ACT_VM_EMPTIED");
         const float cone = gun_spread_ * 0.5f / 57.29578f * std::sqrt(std::uniform_real_distribution<float>(0, 1)(melee_rng_));
         const float around = std::uniform_real_distribution<float>(0, 6.2831853f)(melee_rng_);
@@ -1915,6 +1938,11 @@ private:
         const sim::Character* me = player.character();
         std::cout << "shot (" << rounds << " left)";
         if (!victim || !me || sim::dead(*victim)) {
+            if (t.fraction < 1.0f && !victim) {
+                // The surface struck: its bullet impact.
+                sim::play_impact_sound(*simulation_, simulation_->surface(t.texinfo), "bullet", sim::ImpactOutcome::Norm,
+                                       sim::kNoEntity, t.end);
+            }
             std::cout << (t.fraction < 1.0f ? ": hits the world\n" : ": misses\n");
             return;
         }
@@ -1923,6 +1951,7 @@ private:
         roll.defense = 0;
         const float points = sim::melee_damage(*victim, roll, gun_weapon_.damage);
         const bool killed = simulation_->hurt_npc(id, points, gun_weapon_.damage.bits, player.id());
+        impact(id, readied_gun_, points, killed);
         npc_combat_.interrupt(id);
         const std::string played = npc_actions_.react(*simulation_, id, player.feet(), sim::DefenderReaction::Hit,
                                                       nullptr, {}, killed, 0.0f, fight_clock_, melee_rng_);
@@ -2046,6 +2075,7 @@ private:
             roll.defense = 0;
             const float points = sim::melee_damage(*me, roll, weapon->damage);
             const int taken = player.hurt(*simulation_, points, weapon->damage.bits);
+            impact(player.id(), e->value("additionalequipment"), static_cast<float>(taken), player.dead());
             std::cout << (e->targetname().empty() ? e->classname() : e->targetname()) << " shoots you: attack "
                       << roll.attack << " - soak " << roll.soak << " = " << roll.margin() << ", " << taken
                       << " damage, " << sim::hit_points(*me) << " left\n";
@@ -2077,6 +2107,7 @@ private:
         }
         const float points = sim::melee_damage(*me, roll, weapon->damage);
         const int taken = player.hurt(*simulation_, points, weapon->damage.bits);
+        impact(player.id(), e->value("additionalequipment"), static_cast<float>(taken), player.dead());
         // Knocked back by the side struck (a flying knockback knocks the
         // player down, and up again).
         std::string knockback;

@@ -98,6 +98,7 @@ public:
         } else {
             fire_output(world, "OnFullyClosed", activator_);
             set_portals(world, false);
+            door_sound(world, "close");
         }
     }
 
@@ -155,6 +156,7 @@ public:
         }
         if (locked_) {
             fire_output(world, "OnLockedUse", activator);
+            door_sound(world, "locked");
             return true;
         }
         move(world, target_ > 0.5 ? 0.0 : 1.0, activator);
@@ -200,13 +202,24 @@ private:
         if (target == 1.0) {
             fire_output(world, "OnOpen", activator);
             set_portals(world, true);
+            door_sound(world, "open");
         } else {
             fire_output(world, "OnClose", activator);
+            door_sound(world, "swing");
         }
         if (const std::string_view linked = value("linked_door"); !linked.empty()) {
             world.queue_input(linked, target == 1.0 ? "Open" : "Close", "", 0.0, activator, id());
         }
         set_next_think(world.time() + kMoveStep);
+    }
+
+    // Its "soundgroup"'s sound (usable/openable/<group>): open as it starts
+    // to open, swing as it starts to close, close once shut, locked when
+    // used locked.
+    void door_sound(World& world, std::string_view name) const {
+        if (const std::string_view group = value("soundgroup"); !group.empty()) {
+            world.play_sound(id(), world.scheme_sound("usable/openable/" + std::string(group), name));
+        }
     }
 
     void update_motion(World& world) {

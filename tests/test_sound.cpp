@@ -487,3 +487,90 @@ TEST_CASE("Footsteps integration: the player's steps on the street, as the origi
         CHECK(lower.find(i % 2 == 0 ? "stepleft" : "stepright") != std::string::npos);
     }
 }
+
+TEST_CASE("Effect sounds integration: schemes, doors, items, NPC voices") {
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem gfs(*game);
+    game::Session session(gfs, {});
+    session.start("sm_hub_1");
+    sim::World& w = session.world();
+    auto lower = [](const std::string& s) { return formats::normalize_game_path(s); };
+
+    // The folder schemes: numbered variants, a plain file, the parent's.
+    CHECK(lower(w.scheme_sound("weapons/melee/katana", "swish")).starts_with("weapons/melee/katana/swish_"));
+    CHECK(lower(w.scheme_sound("weapons/melee/baton", "swish")).starts_with("weapons/melee/swish_"));
+    CHECK(lower(w.scheme_sound("usable/openable/standard_door", "open")) == "usable/openable/standard_door/open.wav");
+    CHECK(w.scheme_sound("usable/openable/standard_door", "no such sound").empty());
+
+    // Items: the activation's, the magazine's, the item's own.
+    const sim::EntityId player = w.player()->id();
+    auto played = [&](sim::SoundId id) { return id && w.sounds().contains(id) ? lower(w.sounds().at(id).path) : ""; };
+    CHECK(played(sim::play_item_sound(w, "item_w_glock_17c", "attack", player)) == "weapons/ranged/glock/attack_1.wav");
+    CHECK(played(sim::play_item_sound(w, "item_w_glock_17c", "reload", player)) == "weapons/ranged/glock/reload.wav");
+    CHECK(played(sim::play_item_sound(w, "item_w_katana", "attack", player)).starts_with("weapons/melee/katana/swish_"));
+    CHECK(sim::play_item_sound(w, "item_w_glock_17c", "no such sound", player) == 0);
+    CHECK(sim::impact_group(w, "item_w_katana") == "blade");
+    CHECK(sim::impact_group(w, "item_w_glock_17c") == "bullet");
+    const auto& flesh = w.surface_properties().find("flesh");
+    CHECK(played(sim::play_impact_sound(w, flesh, "blade", sim::ImpactOutcome::Crit, player, {}))
+              .starts_with("surfaces/flesh/blade_crit_impact"));
+
+    // A door with a sound group: open as it starts, close once shut.
+    sim::EntityId door = sim::kNoEntity;
+    for (sim::EntityId id = 0; id < w.entity_count(); ++id) {
+        const sim::Entity* e = w.entity(id);
+        if (e && e->classname() == "func_door_rotating" && formats::iequals(e->value("soundgroup"), "standard_door") &&
+            (e->spawnflags() & 256) && !(e->spawnflags() & 2048) && e->value("targetname").empty()) {
+            door = id;
+            break;
+        }
+    }
+    REQUIRE(door != sim::kNoEntity);
+    std::multiset<std::string> heard;
+    auto listen = [&](double seconds) {
+        std::set<sim::SoundId> seen;
+        for (double t = 0; t < seconds; t += 0.05) {
+            w.advance(0.05);
+            for (const auto& [id, s] : w.sounds()) {
+                if (s.source == door && seen.insert(id).second) {
+                    heard.insert(lower(s.path));
+                }
+            }
+        }
+    };
+    w.entity(door)->use(w, player);
+    listen(0.1);
+    CHECK(heard.contains("usable/openable/standard_door/open.wav"));
+    listen(3.0);
+    w.entity(door)->use(w, player);
+    listen(3.0);
+    CHECK(heard.contains("usable/openable/standard_door/close.wav"));
+
+    // NPC voices: the entity's sound group under its gender; pain, death.
+    sim::EntityId npc = sim::kNoEntity;
+    for (sim::EntityId id = 0; id < w.entity_count(); ++id) {
+        const sim::Entity* e = w.entity(id);
+        if (e && sim::npc_character_class(e->classname()) && w.character(id)) {
+            npc = id;
+            break;
+        }
+    }
+    REQUIRE(npc != sim::kNoEntity);
+    const std::string folder = sim::character_sound_folder(w, npc);
+    MESSAGE(w.entity(npc)->classname() << " " << w.entity(npc)->value("model") << ": " << folder);
+    CHECK(folder.starts_with("character/"));
+    std::set<sim::SoundId> before;
+    for (const auto& [id, s] : w.sounds()) {
+        before.insert(id);
+    }
+    w.hurt_npc(npc, 1000, 0, player);
+    bool death = false;
+    for (const auto& [id, s] : w.sounds()) {
+        death = death || (!before.contains(id) && s.source == npc && lower(s.path).find("death") != std::string::npos);
+    }
+    CHECK(death);
+}
