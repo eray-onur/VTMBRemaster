@@ -247,6 +247,18 @@ ItemDef parse_item_def(const KvDocument& doc) {
         if (const KvNode* k = root.find("knockback_chance"); k && !k->is_block) {
             d.knockback_chance = static_cast<float>(std::atof(k->value.c_str()));
         }
+        if (const KvNode* k = root.find("fires_projectile"); k && !k->is_block) {
+            d.fires_projectile = std::atoi(k->value.c_str()) != 0;
+        }
+        if (const KvNode* k = root.find("projectile_velocity"); k && !k->is_block) {
+            d.projectile_velocity = static_cast<float>(std::atof(k->value.c_str()));
+        }
+        if (const KvNode* k = root.find("projectile_model"); k && !k->is_block && !k->value.empty()) {
+            d.projectile_model = k->value;
+        }
+        if (const KvNode* k = root.find("projectile_particles"); k && !k->is_block && !k->value.empty()) {
+            d.projectile_particles = k->value;
+        }
         each_block(root, "Activation", [&](const KvNode& a) {
             d.activations.push_back(fields(&a));
             d.activation_sounds.push_back(sound_lists(a));

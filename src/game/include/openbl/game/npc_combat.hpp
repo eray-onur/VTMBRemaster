@@ -65,6 +65,22 @@ public:
     std::vector<NpcBlow> update(sim::World& world, NpcActions& actions, const sim::Player& player, float time,
                                 std::mt19937& rng);
 
+    // A shot flying as a projectile: a gun that fires them, or any gun's
+    // while slow bullets are on (docs/scripting/disciplines.md#celerity).
+    struct Bullet {
+        std::uint32_t number = 0; // New for each bullet.
+        sim::EntityId attacker = sim::kNoEntity;
+        formats::Vec3 position{}, direction{};
+        float speed = 0; // Units a second.
+        float left = 0;  // How much further it flies.
+        std::string particles; // Its trail (projectile_particles).
+    };
+    const std::vector<Bullet>& bullets() const { return bullets_; }
+    // While the player's Celerity is 3 or more, others' bullets fly as
+    // projectiles, their speed (projectile_velocity) divided by `divisor`
+    // (vampire.dll's 1.1, 1.3, 1.5; 0x10268900); 0: they hit at once.
+    void set_slow_bullets(float divisor) { slow_bullets_ = divisor; }
+
     // The weapon NPC `id` fights with (its dice); null if not armed.
     const sim::MeleeWeapon* weapon(sim::EntityId id) const;
     // Whether it fights with a gun (docs/scripting/melee.md#npcs-with-guns).
@@ -96,6 +112,9 @@ private:
         float range = 0;       // Range, in units (OpenBL: 40 a unit of Range).
         float attack_rate = 0; // Attack_Rate.
         float npc_rate_min = 1, npc_rate_max = 2.5f, npc_rate_range = 120; // NPC_Attack_Rate_Min/Max/Base_Range.
+        bool fires_projectile = false;
+        float projectile_velocity = 1000;
+        std::string projectile_particles;
         bool aiming = false;
         float next_plan = 0; // When it looks for the way again.
     };
@@ -105,6 +124,9 @@ private:
 
     const vfs::GameFileSystem& files_;
     std::map<sim::EntityId, Fighter> fighters_;
+    std::vector<Bullet> bullets_;
+    std::uint32_t bullet_number_ = 0;
+    float slow_bullets_ = 0;
     std::map<sim::EntityId, bool> unarmed_; // Looked at, and cannot fight.
     std::optional<float> last_;
     std::optional<NavGraph> graph_;

@@ -45,7 +45,9 @@ An active stat's actions can carry `Particle` blocks, each a `Definition` (a `pa
 
 `Fx_Motion_Trail` (1–5, `Discipline (CelerityN)`) turns on the client's motion blur (`CViewRender::DrawMotionBlur`): `effects/motion_blur`, a `ScreenFeedback` overlay ([RENDERING.md](../RENDERING.md#screen-feedback)), the last frame drawn over the new one zoomed in by (0.005 + 0.025 x) × `cl_overlay_celerity_expand_scale` (0.5) at each edge, at (0.5 + 0.2 x) × `cl_overlay_celerity_intensity_scale` (0.3), x being (level − 1) / 8: moving things leave trails.
 
-Not yet: from level 3 the bullets of others fly as projectiles you can see (and slower: their speed divided by 1.1, 1.3, 1.5, `0x10268900`); the player's motion trail (`m_nMotionTrail`); a moving player at level 2 or more raises "Celerity N" for those who see it (`0x1017e760`, a Masquerade violation; NPCs do not see yet).
+**Bullets you can see.** From level 3, others' bullets stop hitting at once (`vampire.dll`'s bullet firing, `0x10268900`: when the player's `Active_Celerity` is 3 or more and the shooter is not the player): each flies as a projectile, as guns that fire them do (`fires_projectile`: the crossbows, throwing stars), from the muzzle along its aim at the gun's `projectile_velocity` (1000 units a second unless the gun says otherwise) divided by 1.1, 1.3 or 1.5 (`0x104994c8`), trailing its `projectile_particles` (`BulletTrail_Emitter`). With the world slowed as well, a bullet at level 5 crosses about 270 units a second of the player's time: the player sees it come and can step out of its way. It hits the player if it crosses their box before the world (`game::NpcCombat::bullets`), rolled then as any shot. Not yet: its model (`projectile_model`, `models/weapons/projectile/bullet01.mdl`), the player's own projectile weapons.
+
+Not yet: the player's motion trail (`m_nMotionTrail`); a moving player at level 2 or more raises "Celerity N" for those who see it (`0x1017e760`, a Masquerade violation; NPCs do not see yet).
 
 ## Potence
 

@@ -215,6 +215,14 @@ struct ItemDef {
     // "BaseLethality" "8", "Dmg" "2 Bashing Close_Combat_Brawl DMG_FIST").
     std::vector<VdataFields> activations;
     float knockback_chance = 0; // Melee weapons: knockback_chance.
+    // Its shots as projectiles (fires_projectile; and others' bullets while
+    // the player's Celerity is 3 or more): projectile_velocity (units a
+    // second), projectile_model and projectile_particles, with vampire.dll's
+    // defaults (CWeaponRanged's data reader, 0x10259f80).
+    bool fires_projectile = false;
+    float projectile_velocity = 1000;
+    std::string projectile_model = "models/weapons/projectile/bullet01.mdl";
+    std::string projectile_particles = "BulletTrail_Emitter";
     // anim_prefix: what wielding it is called in activities (ACT_BLOCK_BASEBALLBAT).
     std::string anim_prefix;
     // SoundData blocks: by lowercase name ("pickup", "swish", "attack",

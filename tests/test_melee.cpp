@@ -10,6 +10,7 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cmath>
 
 using namespace openbl;
@@ -562,4 +563,86 @@ TEST_CASE("Melee integration: an NPC with a gun shoots the player from where he 
     CHECK(nearest > 150.0f);
     CHECK(shots >= 2);
     CHECK(shots <= 12);
+}
+
+TEST_CASE("Melee integration: under Celerity, bullets fly slowly enough to step out of their way") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    CHECK(rules.item_defs.at("item_w_thirtyeight").projectile_velocity == 1000.0f); // vampire.dll's default.
+    CHECK(rules.item_defs.at("item_w_crossbow").fires_projectile);
+    CHECK(rules.item_defs.at("item_w_crossbow").projectile_velocity == 850.0f);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/sp_tutorial_1.bsp"));
+    for (const bool dodge : {false, true}) {
+        sim::World world(bsp);
+        world.set_rules(&rules);
+        world.set_player_character(sim::Character::from_template(rules, "Player_Brujah", 1));
+        world.start();
+        sim::Player& player = world.spawn_player();
+        world.advance(0.1);
+        const sim::EntityId gun = world.find_by_name("thug_3").at(0);
+        game::NpcCombat combat(fs);
+        game::NpcActions actions(fs);
+        std::mt19937 rng(11);
+        REQUIRE(combat.armed(world, gun));
+        world.fire_input(gun, "ScriptUnhide", {}, sim::kNoEntity, sim::kNoEntity);
+        const formats::Vec3 at = world.entity(gun)->position();
+        formats::Vec3 side{};
+        bool placed = false;
+        for (const float yaw : {0.0f, 90.0f, 180.0f, 270.0f}) {
+            const float r = yaw / 57.29578f;
+            const formats::Vec3 to{at[0] + 300.0f * std::cos(r), at[1] + 300.0f * std::sin(r), at[2]};
+            const sim::Trace clear = world.trace({at[0], at[1], at[2] + 56}, {to[0], to[1], to[2] + 56},
+                                                 {-16, -16, -16}, {16, 16, 16}, sim::contents::Solid, gun);
+            if (clear.fraction == 1.0f && player.teleport(world, to)) {
+                side = {-std::sin(r), std::cos(r), 0};
+                placed = true;
+                break;
+            }
+        }
+        REQUIRE(placed);
+        player.move(world, {}, 1.0f / 60.0f);
+        combat.provoke(world, gun);
+        combat.set_slow_bullets(1.5f); // Celerity 5.
+        int hits = 0;
+        bool seen = false;
+        int step = 0;
+        while (++step <= 60 * 6 && !seen) {
+            const float t = step / 60.0f;
+            for (const game::NpcBlow& b : combat.update(world, actions, player, t, rng)) {
+                hits += b.attack == nullptr ? 1 : 0;
+            }
+            actions.update(world, t);
+            if (!combat.bullets().empty()) {
+                seen = true;
+                CHECK(combat.bullets()[0].speed == doctest::Approx(1000.0f / 1.5f));
+            }
+        }
+        REQUIRE(seen); // A bullet in the air.
+        CHECK(hits == 0);
+        if (dodge) {
+            // A step aside of 48 units, out of its line.
+            const formats::Vec3 f = player.feet();
+            REQUIRE(player.teleport(world, {f[0] + side[0] * 48, f[1] + side[1] * 48, f[2]}));
+        }
+        // Let the bullet arrive.
+        const std::uint32_t first = combat.bullets()[0].number;
+        for (int i = 1; i <= 60; ++i) {
+            const float t = ++step / 60.0f;
+            const bool flying = std::any_of(combat.bullets().begin(), combat.bullets().end(),
+                                            [&](const auto& b) { return b.number == first; });
+            if (!flying) {
+                break;
+            }
+            for (const game::NpcBlow& b : combat.update(world, actions, player, t, rng)) {
+                hits += b.attack == nullptr ? 1 : 0;
+            }
+        }
+        MESSAGE(std::string(dodge ? "dodging: " : "standing: ") << hits << " hit");
+        CHECK(hits == (dodge ? 0 : 1));
+    }
 }

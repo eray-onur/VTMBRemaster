@@ -11,6 +11,29 @@
 namespace openbl::game {
 namespace {
 
+// Where along `dir` (a unit vector) from `from`, within `length`, the
+// segment enters the box [lo, hi]; nothing if it misses.
+std::optional<float> segment_box(const formats::Vec3& from, const formats::Vec3& dir, float length,
+                                 const formats::Vec3& lo, const formats::Vec3& hi) {
+    float t0 = 0, t1 = length;
+    for (int k = 0; k < 3 && t0 <= t1; ++k) {
+        if (std::abs(dir[k]) < 1e-6f) {
+            if (from[k] < lo[k] || from[k] > hi[k]) {
+                return std::nullopt;
+            }
+            continue;
+        }
+        float a = (lo[k] - from[k]) / dir[k], b = (hi[k] - from[k]) / dir[k];
+        if (a > b) {
+            std::swap(a, b);
+        }
+        t0 = std::max(t0, a);
+        t1 = std::min(t1, b);
+    }
+    return t0 <= t1 ? std::optional(t0) : std::nullopt;
+}
+
+
 constexpr float kDegrees = 57.29577951308232f;
 constexpr float kTurnRate = 360.0f;  // Degrees a second, turning to face the player.
 constexpr float kSight = 512.0f;     // How far a hater sees the player.
@@ -60,6 +83,9 @@ NpcCombat::Fighter* NpcCombat::fighter(sim::World& world, sim::EntityId id) {
         f.npc_rate_min = number("NPC_Attack_Rate_Min", 1.0f);
         f.npc_rate_max = number("NPC_Attack_Rate_Max", 2.5f);
         f.npc_rate_range = std::max(number("NPC_Attack_Rate_Base_Range", 120.0f), 1.0f);
+        f.fires_projectile = item->second.fires_projectile;
+        f.projectile_velocity = item->second.projectile_velocity;
+        f.projectile_particles = item->second.projectile_particles;
         return &fighters_.emplace(id, std::move(f)).first->second;
     }
     if (item == rules->item_defs.end() || !sim::melee_item(item->second) || item->second.anim_prefix.empty()) {
@@ -86,6 +112,7 @@ NpcCombat::Fighter* NpcCombat::fighter(sim::World& world, sim::EntityId id) {
 void NpcCombat::reset(std::optional<NavGraph> graph) {
     fighters_.clear();
     unarmed_.clear();
+    bullets_.clear();
     last_.reset();
     graph_ = std::move(graph);
 }
@@ -225,6 +252,30 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
     const float dt = last_ ? std::clamp(time - *last_, 0.0f, 0.1f) : 0.0f;
     last_ = time;
     const formats::Vec3 target = player.feet();
+    const formats::Vec3 box_lo{target[0] - 16, target[1] - 16, target[2]}, box_hi{target[0] + 16, target[1] + 16, target[2] + 72};
+    // Bullets in flight: on along their line; one that crosses the player's
+    // box before the world hits.
+    for (auto it = bullets_.begin(); it != bullets_.end();) {
+        Bullet& b = *it;
+        const float step = std::min(b.speed * dt, b.left);
+        const formats::Vec3 to{b.position[0] + b.direction[0] * step, b.position[1] + b.direction[1] * step,
+                               b.position[2] + b.direction[2] * step};
+        const sim::Trace wall = world.trace(b.position, to, {0, 0, 0}, {0, 0, 0},
+                                            sim::contents::Solid | sim::contents::Moveable, b.attacker);
+        const auto t = segment_box(b.position, b.direction, step, box_lo, box_hi);
+        if (t && *t <= wall.fraction * step) {
+            blows.push_back({b.attacker, nullptr, nullptr});
+            it = bullets_.erase(it);
+            continue;
+        }
+        b.left -= step;
+        if (wall.fraction < 1.0f || b.left <= 0) {
+            it = bullets_.erase(it);
+            continue;
+        }
+        b.position = to;
+        ++it;
+    }
     // Haters within sight of the player join the fight.
     for (sim::EntityId id = 0; id < world.entity_count(); ++id) {
         const sim::Entity* e = world.entity(id);
@@ -383,27 +434,19 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
             for (int k = 0; k < 3; ++k) {
                 dir[k] = cc * dir[k] + sc * (std::cos(around) * side[k] + std::sin(around) * up[k]);
             }
-            // Against the player's box, unless the world is in the way first.
-            const formats::Vec3 lo{target[0] - 16, target[1] - 16, target[2]}, hi{target[0] + 16, target[1] + 16, target[2] + 72};
-            float t0 = 0, t1 = len * 2 + 64;
-            for (int k = 0; k < 3 && t0 <= t1; ++k) {
-                if (std::abs(dir[k]) < 1e-6f) {
-                    if (muzzle[k] < lo[k] || muzzle[k] > hi[k]) {
-                        t1 = -1;
-                    }
-                    continue;
-                }
-                float a = (lo[k] - muzzle[k]) / dir[k], b = (hi[k] - muzzle[k]) / dir[k];
-                if (a > b) {
-                    std::swap(a, b);
-                }
-                t0 = std::max(t0, a);
-                t1 = std::min(t1, b);
+            // A projectile: it flies, and hits what it meets on the way.
+            if (f.fires_projectile || slow_bullets_ > 0) {
+                const float divisor = f.fires_projectile ? 1.0f : slow_bullets_;
+                bullets_.push_back({++bullet_number_, id, muzzle, dir, f.projectile_velocity / divisor,
+                                    std::max(f.range, len * 2 + 64), f.projectile_particles});
+                continue;
             }
-            if (t0 > t1) {
+            // Against the player's box, unless the world is in the way first.
+            const auto t0 = segment_box(muzzle, dir, len * 2 + 64, box_lo, box_hi);
+            if (!t0) {
                 continue; // Missed.
             }
-            const formats::Vec3 hit{muzzle[0] + dir[0] * t0, muzzle[1] + dir[1] * t0, muzzle[2] + dir[2] * t0};
+            const formats::Vec3 hit{muzzle[0] + dir[0] * *t0, muzzle[1] + dir[1] * *t0, muzzle[2] + dir[2] * *t0};
             const sim::Trace wall = world.trace(muzzle, hit, {0, 0, 0}, {0, 0, 0},
                                                 sim::contents::Solid | sim::contents::Moveable, id);
             if (wall.fraction >= 1.0f) {

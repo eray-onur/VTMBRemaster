@@ -1132,6 +1132,13 @@ public:
             }
         }
         // NPCs fighting back, and their blows on the player.
+        // Celerity 3 and up: others' bullets fly where the player can see
+        // them, slower (docs/scripting/disciplines.md#celerity).
+        {
+            static constexpr float kSlowBullets[6] = {0, 0, 0, 1.1f, 1.3f, 1.5f};
+            const int level = player.character() ? std::clamp(player.character()->current("Active_Celerity"), 0, 5) : 0;
+            npc_combat_.set_slow_bullets(kSlowBullets[level]);
+        }
         for (const game::NpcBlow& blow : npc_combat_.update(*simulation_, npc_actions_, player, fight_clock_, melee_rng_)) {
             resolve_npc_blow(player, blow);
         }
@@ -1954,6 +1961,7 @@ private:
     };
     std::map<std::string, CharacterEffect> discipline_effects_; // By discipline, definition and bone.
     std::vector<CharacterEffect> timed_effects_;
+    std::map<std::uint32_t, std::size_t> bullet_trails_; // Bullets in flight: their trail effects.
     // The view as this frame draws it, for effects drawn in the view.
     std::optional<render::ParticleRenderer::ViewFrame> view_frame_;
     float view_aspect_ = 4.0f / 3.0f;
@@ -2077,6 +2085,28 @@ private:
             }
             place_effect(it->second);
             ++it;
+        }
+        // Bullets in flight: their trails (projectile_particles) where they are.
+        std::set<std::uint32_t> flying;
+        for (const game::NpcCombat::Bullet& b : npc_combat_.bullets()) {
+            flying.insert(b.number);
+            auto it = bullet_trails_.find(b.number);
+            if (it == bullet_trails_.end()) {
+                const auto index = particles_->add(b.particles, b.position);
+                if (!index) {
+                    continue;
+                }
+                it = bullet_trails_.emplace(b.number, *index).first;
+            }
+            particles_->place(it->second, b.position, {});
+        }
+        for (auto it = bullet_trails_.begin(); it != bullet_trails_.end();) {
+            if (!flying.contains(it->first)) {
+                particles_->remove(it->second);
+                it = bullet_trails_.erase(it);
+            } else {
+                ++it;
+            }
         }
         for (auto it = timed_effects_.begin(); it != timed_effects_.end();) {
             if (time > it->until) {
