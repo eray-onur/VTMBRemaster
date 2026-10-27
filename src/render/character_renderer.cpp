@@ -119,6 +119,14 @@ void CharacterRenderer::set_weapon(std::int32_t entity, const std::string& path)
             owner = i;
         }
     }
+    attach_weapon(owner, path);
+}
+
+void CharacterRenderer::set_player_weapon(const std::string& path) {
+    attach_weapon(player_ ? std::optional<std::size_t>(player_->instance) : std::nullopt, path);
+}
+
+void CharacterRenderer::attach_weapon(std::optional<std::size_t> owner, const std::string& path) {
     // The one it holds now goes.
     for (Instance& inst : instances_) {
         if (inst.owner && owner && *inst.owner == *owner) {

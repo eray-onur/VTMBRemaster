@@ -373,10 +373,48 @@ void Hud::draw_messages(const sim::World* world, double now) {
     }
 }
 
+void Hud::set_item_menu(std::vector<std::string> items, std::size_t highlighted) {
+    menu_ = std::move(items);
+    menu_highlight_ = highlighted;
+}
+
+void Hud::draw_item_menu(const sim::World& world) {
+    const sim::Rules* rules = world.rules();
+    if (menu_.empty() || !rules) {
+        return;
+    }
+    // A row of tiles 100 wide (at 720 lines) across the lower middle.
+    const float s = ui_.height() / 720.0f;
+    const float w = 100.0f * s, gap = 12.0f * s;
+    float x = std::round((ui_.width() - (w + gap) * static_cast<float>(menu_.size()) + gap) * 0.5f);
+    const float y = std::round(ui_.height() * 0.62f);
+    for (std::size_t i = 0; i < menu_.size(); ++i, x += w + gap) {
+        const auto found = rules->item_defs.find(menu_[i]);
+        if (found == rules->item_defs.end()) {
+            continue;
+        }
+        const formats::ItemDef& def = found->second;
+        const bool on = i == menu_highlight_;
+        std::string art = on || def.sprite_unselected.empty() ? def.sprite : def.sprite_unselected;
+        std::replace(art.begin(), art.end(), '\\', '/');
+        const auto size = ui_.image_size(art);
+        const float tw = size ? size->first : 128, th = size ? size->second : 64;
+        const float uw = std::min(def.sprite_width, tw), uh = std::min(def.sprite_height, th);
+        const UiRect tile{x, y, w, w * uh / uw};
+        ui_.fill(tile, on ? render::UiColor{0.35f, 0.05f, 0.05f, 0.6f} : render::UiColor{0, 0, 0, 0.45f});
+        ui_.image(art, tile, {}, {0, 0, uw / tw, uh / th});
+        if (on) {
+            ui_.image("hud/selectionframe", {tile.x - 6 * s, tile.y - 6 * s, tile.w + 12 * s, tile.h + 12 * s}, {},
+                      {0, 55.0f / 256, 191.0f / 256, 127.0f / 256});
+        }
+    }
+}
+
 void Hud::draw(const sim::World* world, sim::EntityId use_target, double now) {
     if (world) {
         draw_bars(*world, now);
         draw_crosshair(*world, use_target);
+        draw_item_menu(*world);
     }
     draw_messages(world, now);
 }

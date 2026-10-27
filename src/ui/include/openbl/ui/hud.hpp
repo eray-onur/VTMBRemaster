@@ -13,6 +13,7 @@
 #include "openbl/sim/world.hpp"
 
 #include <deque>
+#include <vector>
 #include <string>
 #include <string_view>
 
@@ -30,6 +31,11 @@ public:
     // `use_target`: what the player is looking at within use reach.
     void draw(const sim::World* world, sim::EntityId use_target, double now);
 
+    // The weapon menus (F1 melee, F2 ranged, F3 clothes): the items offered,
+    // by class, as a row of their inventory tiles, `highlighted` framed;
+    // empty: no menu. OpenBL's layout; the original's is not measured yet.
+    void set_item_menu(std::vector<std::string> items, std::size_t highlighted);
+
 private:
     struct Line {
         std::string text;
@@ -38,6 +44,9 @@ private:
     void draw_bars(const sim::World& world, double now);
     void draw_crosshair(const sim::World& world, sim::EntityId use_target);
     void draw_messages(const sim::World* world, double now);
+    void draw_item_menu(const sim::World& world);
+    std::vector<std::string> menu_;
+    std::size_t menu_highlight_ = 0;
 
     render::UiRenderer& ui_;
     std::deque<Line> lines_;

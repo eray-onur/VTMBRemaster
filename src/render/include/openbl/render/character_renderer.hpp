@@ -163,6 +163,8 @@ public:
     // (Bip01 R Hand...) placed as the character's, the others carried as in
     // its bind pose. An empty path takes it away.
     void set_weapon(std::int32_t entity, const std::string& path);
+    // The same for the player's body (set_player_body).
+    void set_player_weapon(const std::string& path);
     // A ragdoll's pose for a map entity's character from now on: every bone
     // in the world, as bone_pose gives them, instead of its animation;
     // empty: back to its animation.
@@ -280,6 +282,8 @@ private:
     };
 
     const Model* load_model(const std::string& path);
+    // set_weapon for the instance `owner` (nothing: takes it away).
+    void attach_weapon(std::optional<std::size_t> owner, const std::string& path);
     // Morphs the instance's flexes by the options' controllers plus `face`.
     void apply_flex(Instance& inst, const std::map<std::string, float>& face) const;
     void update_blink(Instance& inst, float time) const;

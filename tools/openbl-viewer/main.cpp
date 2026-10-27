@@ -98,14 +98,15 @@ namespace {
 
 constexpr const char* kUsage =
     "usage: openbl-viewer [--game DIR] [--mod NAME]... [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH]\n"
-    "                     [--light-scale F] [--fullbright] [--no-fog] [--no-water] [--no-envmap] [--no-bump] [--no-sprites] [--no-ropes] [--no-detail-props] [--no-cull] [--no-area-portals] [--no-prop-fade] [--no-cloth] [--no-shadows] [--no-light-styles] [--no-props] [--no-characters] [--screenshot out.png [--frames N] [--hold KEY[@SECONDS],...] [--click SECONDS,...] [--turn DEG/S]] [--time T] [--sequence N [--fps F]] [--shots FILE --out DIR]\n"
-    "                     [--validation] [--no-vsync] [--no-hud] [--dialogue-npc-lines] [--talk NAME [--pick N,...]] [--load SAVE]";
+    "                     [--light-scale F] [--fullbright] [--no-fog] [--no-water] [--no-envmap] [--no-bump] [--no-sprites] [--no-ropes] [--no-detail-props] [--no-cull] [--no-area-portals] [--no-prop-fade] [--no-cloth] [--no-shadows] [--no-light-styles] [--no-props] [--no-characters] [--screenshot out.png [--frames N] [--hold KEY[@SECONDS],...] [--click SECONDS,...] [--wheel SECONDS,...] [--turn DEG/S]] [--time T] [--sequence N [--fps F]] [--shots FILE --out DIR]\n"
+    "                     [--validation] [--no-vsync] [--no-hud] [--dialogue-npc-lines] [--talk NAME [--pick N,...]] [--load SAVE] [--give ITEM]...";
 
 struct Options {
     std::optional<std::filesystem::path> game_dir;
     std::vector<std::string> mods; // Mod folders mounted over the game, e.g. Unofficial_Patch.
     std::vector<std::string> shown; // Targetnames of StartHidden brush entities to draw anyway.
     std::vector<std::string> inputs; // "target,Input,param,delay" sent to the map's entities at the start.
+    std::vector<std::string> gives;  // Items put in the player's inventory at the start.
     std::vector<std::string> disciplines; // --discipline NAME[,LEVEL]: activated on the player at the start.
     std::vector<std::string> hurts; // --hurt AMOUNT[,BITS]: plain damage to the player at the start (Source's hurtme).
     std::vector<std::string> python; // --python STATEMENT: run in __main__ at the start, as the console's "python".
@@ -114,6 +115,7 @@ struct Options {
     // --hold W,Shift,Space@1.5,...: keys held down all along, or from a time on (screenshot runs).
     std::vector<std::pair<platform::Key, float>> held;
     std::vector<float> clicks; // --click 1.0,1.3,...: the left mouse button pressed at these times (screenshot runs).
+    std::vector<float> wheel;  // --wheel 1.0,...: the mouse wheel turned down a notch at these times.
     float turn = 0; // --turn DEG/S: the view turns at this rate while walking (screenshot runs).
     std::string clan = "Brujah"; // The player's clan (template Player_<clan>).
     bool female = false;
@@ -202,12 +204,19 @@ Options parse_args(int argc, char** argv) {
         } else if (a == "--show") {
             o.shown.push_back(next());
             o.characters_options.shown.push_back(o.shown.back());
+        } else if (a == "--give") {
+            o.gives.push_back(next());
         } else if (a == "--walk") {
             o.walk = true;
         } else if (a == "--third-person") {
             o.third_person = true;
         } else if (a == "--turn") {
             o.turn = std::stof(next());
+        } else if (a == "--wheel") {
+            std::stringstream list(next());
+            for (std::string t; std::getline(list, t, ',');) {
+                o.wheel.push_back(static_cast<float>(std::atof(t.c_str())));
+            }
         } else if (a == "--click") {
             std::stringstream list(next());
             for (std::string t; std::getline(list, t, ',');) {
@@ -228,7 +237,7 @@ Options parse_args(int argc, char** argv) {
                 const std::pair<const char*, Key> names[] = {{"W", Key::W},         {"A", Key::A},       {"S", Key::S},
                                                              {"D", Key::D},         {"E", Key::E},       {"Z", Key::Z},
                                                              {"Space", Key::Space}, {"Ctrl", Key::Ctrl}, {"Shift", Key::Shift},
-                                                             {"Tab", Key::Tab}};
+                                                             {"Tab", Key::Tab},     {"F1", Key::F1}};
                 const auto it = std::find_if(std::begin(names), std::end(names),
                                              [&](const auto& n) { return formats::iequals(n.first, name); });
                 if (it == std::end(names)) {
@@ -470,6 +479,8 @@ public:
     // First or third person; kept over level changes.
     virtual bool third_person() const { return false; }
     virtual void set_third_person(bool) {}
+    // The weapon menu open (the items it offers, the highlighted one); empty: none.
+    virtual std::pair<std::vector<std::string>, std::size_t> item_menu() const { return {}; }
     // Where a camera shot's point is, `npc` being the one talked to.
     virtual std::optional<game::ShotPlacement> shot_point(const formats::ShotPoint&, sim::EntityId) const {
         return std::nullopt;
@@ -664,6 +675,11 @@ public:
         for (const std::string& target : first ? options.shown : std::vector<std::string>{}) {
             simulation_->queue_input(target, "ScriptUnhide", "", 0.0, sim::kNoEntity, sim::kNoEntity);
         }
+        for (const std::string& item : first ? options.gives : std::vector<std::string>{}) {
+            if (sim::Player* p = simulation_->player(); p && p->character()) {
+                ++p->character()->items[item];
+            }
+        }
         for (const std::string& spec : first ? options.inputs : std::vector<std::string>{}) {
             // As an output's fields: target, input, parameter, delay.
             if (spec.find(',') == std::string::npos) {
@@ -832,21 +848,58 @@ public:
         cmd.walk = input.down(Key::Shift);
         sim::Player& player = simulation_->spawn_player();
         // The body's model, for its look and its moves.
+        bool menu_click = false, menu_wheel = false; // Used by the weapon menu this frame.
         if (player.character() && simulation_->rules()) {
             const sim::Character& c = *player.character();
             const std::pair<int, bool> key{c.current("Clan"), c.male()};
             if (key != body_key_) {
                 body_key_ = key;
                 body_model_ = game::player_body_model(*simulation_->rules(), c);
-                fist_moves_ = game::MeleeMoves::load(gfs_, body_model_, "FISTS");
-                const auto& items = simulation_->rules()->item_defs;
-                if (const auto fists = items.find("item_w_fists");
-                    fists != items.end() && !fists->second.activations.empty()) {
-                    const auto& activation = fists->second.activations.front();
-                    fist_weapon_ = sim::MeleeWeapon::from_activation(activation);
-                    if (const std::string_view rate = formats::vdata_field(activation, "Attack_Rate"); !rate.empty()) {
-                        fighter_.attack_rate = static_cast<float>(std::atof(std::string(rate).c_str()));
+                player_female_ = !c.male();
+                if (!wield(wielded_)) {
+                    wield("item_w_fists");
+                }
+            }
+            // The melee menu (F1, slot2): the weapons on offer, fists and
+            // each melee weapon carried whose attacks the body has, the one
+            // wielded highlighted. The wheel moves the highlight; the left
+            // button wields the highlighted one and closes the menu; F1 again
+            // closes it.
+            if (input.pressed(Key::F1) && !knockdown_) {
+                if (item_menu_.empty()) {
+                    item_menu_ = {"item_w_fists"};
+                    for (const auto& [name, count] : c.items) {
+                        const auto item = simulation_->rules()->item_defs.find(name);
+                        if (count > 0 && item != simulation_->rules()->item_defs.end() &&
+                            sim::melee_item(item->second) && !formats::iequals(name, "item_w_fists")) {
+                            item_menu_.push_back(name);
+                        }
                     }
+                    menu_pick_ = 0;
+                    for (std::size_t i = 0; i < item_menu_.size(); ++i) {
+                        menu_pick_ = formats::iequals(item_menu_[i], wielded_) ? i : menu_pick_;
+                    }
+                    std::cout << "melee menu: " << item_menu_.size() << " weapons\n";
+                } else {
+                    item_menu_.clear();
+                }
+            } else if (!item_menu_.empty()) {
+                menu_wheel = input.wheel() != 0;
+                if (menu_wheel) {
+                    // Down: the next; up: the one before.
+                    menu_pick_ = (menu_pick_ + (input.wheel() > 0 ? item_menu_.size() - 1 : 1)) % item_menu_.size();
+                }
+                if (input.pressed(platform::MouseButton::Left)) {
+                    menu_click = true;
+                    if (!fighter_.current() && wield(item_menu_[menu_pick_])) {
+                        fists_ = true;
+                        camera_mode_.wield(game::CameraClass::Melee);
+                        if (characters_) {
+                            characters_->set_player_weapon(wield_model_);
+                        }
+                        std::cout << "wielding " << wielded_ << "\n";
+                    }
+                    item_menu_.clear();
                 }
             }
         }
@@ -855,10 +908,13 @@ public:
         // movement keys held; again within an attack's combo window chains
         // its next. Z with them readied holsters them (unarmed, first person).
         fight_clock_ += dt;
-        if (input.pressed(platform::MouseButton::Left) && !knockdown_) {
+        if (input.pressed(platform::MouseButton::Left) && !knockdown_ && !menu_click) {
             if (!fists_) {
                 fists_ = true;
                 camera_mode_.wield(game::CameraClass::Melee);
+                if (characters_) {
+                    characters_->set_player_weapon(wield_model_);
+                }
             }
             std::uint32_t held = 0;
             held |= input.down(Key::W) ? game::buttons::Forward : 0;
@@ -866,7 +922,7 @@ public:
             held |= input.down(Key::A) ? game::buttons::MoveLeft : 0;
             held |= input.down(Key::D) ? game::buttons::MoveRight : 0;
             held |= input.down(Key::Space) ? game::buttons::Jump : 0;
-            fighter_.attack(fist_moves_, held, !player.on_ground(), fight_clock_);
+            fighter_.attack(melee_moves_, held, !player.on_ground(), fight_clock_);
         }
         // Committed to an attack, the controls do nothing until it is over
         // (as in the original): the attack's own motion carries the player
@@ -917,13 +973,16 @@ public:
             if (fists_) {
                 fists_ = false;
                 camera_mode_.set_third_person(false);
+                if (characters_) {
+                    characters_->set_player_weapon({}); // Holstered.
+                }
             } else {
                 camera_mode_.toggle(game::CameraClass::NoSwitch);
             }
         }
         // The swing: what its spheres touch of the NPCs, each once an attack.
         const std::uint32_t attack_number = fighter_.count();
-        for (const game::MeleeStrike& strike : fighter_.update(fist_moves_, fight_clock_, player.feet(), player.facing())) {
+        for (const game::MeleeStrike& strike : fighter_.update(melee_moves_, fight_clock_, player.feet(), player.facing())) {
             if (attack_number != struck_attack_) {
                 struck_attack_ = attack_number;
                 struck_.clear();
@@ -974,7 +1033,7 @@ public:
         } else if (const game::MeleeAttack* a = fighter_.current()) {
             animation.sequence = a->label;
             animation.restart = fighter_.count();
-        } else if (const game::MeleeAttack* guard = guarding_ ? fist_moves_.reaction("ACT_PREBLOCK") : nullptr) {
+        } else if (const game::MeleeAttack* guard = guarding_ ? melee_moves_.reaction("ACT_PREBLOCK") : nullptr) {
             animation.sequence = guard->label; // The guard, held.
         } else if (fists_ && animation.sequence == "idle01") {
             // Fists readied, standing: the fighting stance (ACT_READY_FISTS),
@@ -992,7 +1051,7 @@ public:
         // F8 ends them all (vdiscipline_endall). The left button is for
         // attacking.
         if (sim::Character* c = player.character()) {
-            if (input.wheel() != 0) {
+            if (input.wheel() != 0 && !menu_wheel) {
                 // Down: the next; up: the previous.
                 const std::string picked = sim::select_next_discipline(*c, input.wheel() > 0);
                 std::cout << "discipline: " << (picked.empty() ? "none" : picked) << "\n";
@@ -1510,7 +1569,7 @@ private:
         if (warned) {
             roll = aimed->second.second; // Rolled as the swing began.
         } else {
-            roll = sim::roll_melee(*me, *victim, fist_weapon_, melee_rng_);
+            roll = sim::roll_melee(*me, *victim, melee_weapon_, melee_rng_);
         }
         const sim::DefenderReaction reaction = sim::defender_reaction(me->rules().health, roll.margin());
         static constexpr const char* kReactions[] = {"dodges and counters", "dodges", "blocks", "blocks, staggered",
@@ -1519,7 +1578,7 @@ private:
                   << roll.margin();
         const auto& reactions = strike.hit ? &strike.hit->reactions : nullptr;
         // GetRawAttackValue: the weapon feat's value, which throws harder.
-        const float raw_attack = static_cast<float>(me->trait(fist_weapon_.feat).value_or(0));
+        const float raw_attack = static_cast<float>(me->trait(melee_weapon_.feat).value_or(0));
         if (sim::avoids(reaction) && simulation_->can_block(id, player.feet())) {
             // The NPC dodges or blocks with the weapon it holds; blocked, the
             // attacker recoils.
@@ -1533,7 +1592,7 @@ private:
             std::cout << ", " << kReactions[static_cast<int>(reaction)] << (played.empty() ? "" : " (" + played + ")");
             const sim::AttackerReaction recoil = sim::attacker_reaction(me->rules().health, roll.margin());
             if (recoil != sim::AttackerReaction::Hit && !fighter_.current()->blocked.empty()) {
-                if (const game::MeleeAttack* r = fist_moves_.recoil(fighter_.current()->blocked)) {
+                if (const game::MeleeAttack* r = melee_moves_.recoil(fighter_.current()->blocked)) {
                     fighter_.recoil(*r, fight_clock_);
                     std::cout << "; recoiling (" << r->label << ")";
                 }
@@ -1541,8 +1600,8 @@ private:
             std::cout << "\n";
             return;
         }
-        const float points = sim::melee_damage(*victim, roll, fist_weapon_.damage);
-        const bool killed = simulation_->hurt_npc(id, points, fist_weapon_.damage.bits, player.id());
+        const float points = sim::melee_damage(*victim, roll, melee_weapon_.damage);
+        const bool killed = simulation_->hurt_npc(id, points, melee_weapon_.damage.bits, player.id());
         npc_combat_.interrupt(id);
         const std::string played = npc_actions_.react(*simulation_, id, player.feet(), sim::DefenderReaction::Hit,
                                                       reactions, {}, killed, raw_attack, fight_clock_, melee_rng_);
@@ -1650,7 +1709,53 @@ private:
     std::map<sim::EntityId, formats::Vec3> dying_; // Killed, and how fast thrown.
     std::map<sim::EntityId, game::Ragdoll> ragdolls_;
     std::optional<float> ragdoll_clock_;
-    game::MeleeMoves fist_moves_;
+    // The player's melee weapon (docs/scripting/melee.md#the-players-weapons):
+    // its attacks for the body (by its anim_prefix in capitals, or that
+    // plural), its dice and rate, and its wield model. False if the body
+    // has none of its attacks.
+    bool wield(const std::string& name) {
+        const auto& items = simulation_->rules()->item_defs;
+        const auto item = items.find(name);
+        if (item == items.end() || item->second.activations.empty() || item->second.anim_prefix.empty()) {
+            return false;
+        }
+        std::string prefix = item->second.anim_prefix;
+        for (char& ch : prefix) {
+            ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+        }
+        for (const std::string& suffix : {prefix, prefix + "S"}) {
+            game::MeleeMoves moves = game::MeleeMoves::load(gfs_, body_model_, suffix);
+            if (moves.ground().empty()) {
+                continue;
+            }
+            melee_moves_ = std::move(moves);
+            const auto& activation = item->second.activations.front();
+            melee_weapon_ = sim::MeleeWeapon::from_activation(activation);
+            if (const std::string_view rate = formats::vdata_field(activation, "Attack_Rate"); !rate.empty()) {
+                fighter_.attack_rate = static_cast<float>(std::atof(std::string(rate).c_str()));
+            }
+            wielded_ = name;
+            const bool woman = player_female_;
+            wield_model_ = woman && !item->second.wield_model_f.empty() ? item->second.wield_model_f
+                                                                        : item->second.wield_model_m;
+            if (formats::normalize_game_path(wield_model_).ends_with("w_null.mdl")) {
+                wield_model_.clear();
+            }
+            return true;
+        }
+        return false;
+    }
+    std::string wielded_ = "item_w_fists";
+    std::vector<std::string> item_menu_; // The weapon menu open: what it offers (empty: closed).
+    std::size_t menu_pick_ = 0;          // Its highlighted one.
+
+public:
+    std::pair<std::vector<std::string>, std::size_t> item_menu() const override { return {item_menu_, menu_pick_}; }
+
+private:
+    std::string wield_model_;
+    bool player_female_ = false;
+    game::MeleeMoves melee_moves_;
     game::MeleeFighter fighter_;
     game::NpcActions npc_actions_{gfs_};
     game::NpcCombat npc_combat_{gfs_};
@@ -1692,13 +1797,13 @@ private:
                 continue;
             }
             sim::Character* victim = simulation_->character(id);
-            const sim::MeleeRoll roll = sim::roll_melee(*me, *victim, fist_weapon_, melee_rng_);
+            const sim::MeleeRoll roll = sim::roll_melee(*me, *victim, melee_weapon_, melee_rng_);
             aimed_[id] = {noticed_, roll};
             const sim::DefenderReaction reaction = sim::defender_reaction(me->rules().health, roll.margin());
             if (sim::avoids(reaction)) {
                 const auto item = me->rules().item_defs.find(e->value("additionalequipment"));
                 const std::string weapon = item != me->rules().item_defs.end() ? item->second.anim_prefix : std::string();
-                const float raw = static_cast<float>(me->trait(fist_weapon_.feat).value_or(0));
+                const float raw = static_cast<float>(me->trait(melee_weapon_.feat).value_or(0));
                 npc_combat_.provoke(*simulation_, id);
                 npc_combat_.interrupt(id);
                 npc_actions_.react(*simulation_, id, at, reaction, nullptr, weapon, false, raw, fight_clock_, melee_rng_);
@@ -1739,7 +1844,7 @@ private:
         const bool faced = (from[0] - at[0]) * std::cos(facing) + (from[1] - at[1]) * std::sin(facing) > 0;
         if (guarding_ && faced && sim::avoids(reaction)) {
             static constexpr const char* kKinds[] = {"ACT_DODGE_ATTACK", "ACT_DODGE", "ACT_BLOCK", "ACT_BLOCK_HEAVY"};
-            if (const game::MeleeAttack* r = fist_moves_.reaction(kKinds[static_cast<int>(reaction)])) {
+            if (const game::MeleeAttack* r = melee_moves_.reaction(kKinds[static_cast<int>(reaction)])) {
                 fighter_.recoil(*r, fight_clock_);
                 faced_attack_ = fighter_.count();
                 attack_yaw_ = game::struck_yaw(at, from, game::StruckSide::Front);
@@ -1768,9 +1873,9 @@ private:
         // the attacker, harder for a higher attack value): the throw, the
         // flight's loop in the air, the landing once down.
         if (std::string_view(knockback).starts_with("ACT_KNOCKBACK_FLYING") && !player.dead()) {
-            const game::MeleeAttack* into = fist_moves_.reaction(knockback);
-            const game::MeleeAttack* idle = fist_moves_.reaction("ACT_KNOCKBACK_FLYING_IDLE");
-            const game::MeleeAttack* land = fist_moves_.reaction("ACT_KNOCKBACK_FLYING_LAND");
+            const game::MeleeAttack* into = melee_moves_.reaction(knockback);
+            const game::MeleeAttack* idle = melee_moves_.reaction("ACT_KNOCKBACK_FLYING_IDLE");
+            const game::MeleeAttack* land = melee_moves_.reaction("ACT_KNOCKBACK_FLYING_LAND");
             if (into && idle && land) {
                 float dx = at[0] - from[0], dy = at[1] - from[1];
                 const float length = std::max(std::hypot(dx, dy), 1e-3f);
@@ -1788,7 +1893,7 @@ private:
             }
             knockback = "ACT_KNOCKBACK_FLYING_LAND";
         }
-        const game::MeleeAttack* r = knockback.empty() ? nullptr : fist_moves_.reaction(knockback);
+        const game::MeleeAttack* r = knockback.empty() ? nullptr : melee_moves_.reaction(knockback);
         if (r && !player.dead()) {
             fighter_.recoil(*r, fight_clock_);
             faced_attack_ = fighter_.count();
@@ -1803,7 +1908,7 @@ private:
     std::uint32_t faced_attack_ = 0; // The attack attack_yaw_ was taken for.
     float attack_yaw_ = 0;           // The facing of the attack under way.
     std::vector<sim::EntityId> struck_; // Hit by that attack.
-    sim::MeleeWeapon fist_weapon_;      // item_w_fists' activation.
+    sim::MeleeWeapon melee_weapon_;      // item_w_fists' activation.
     std::mt19937 melee_rng_{std::random_device{}()};
     std::optional<render::PlayerBody> body_;
     std::pair<int, bool> body_key_{-1, false}; // Clan and gender the model was chosen for.
@@ -2440,8 +2545,15 @@ int run(const Options& options) {
             run_time += dt;
             platform::Input held_input = window.input();
             for (const auto& [k, from] : options.held) {
-                if (run_time >= from) {
+                if (run_time >= from && run_time - dt < from) {
+                    held_input.press(k);
+                } else if (run_time >= from) {
                     held_input.hold(k);
+                }
+            }
+            for (const float t : options.wheel) {
+                if (run_time >= t && run_time - dt < t) {
+                    held_input.scroll(-1.0f); // Down.
                 }
             }
             for (const float t : options.clicks) {
@@ -3240,6 +3352,8 @@ int run(const Options& options) {
                     inventory->draw(*pc);
                 } else if (hud_opacity > 0.0f) {
                     ui_renderer->set_opacity(hud_opacity);
+                    const auto [menu_items, menu_pick] = scene->item_menu();
+                    hud->set_item_menu(menu_items, menu_pick);
                     hud->draw(&world, conversation ? sim::kNoEntity : target, time);
                     ui_renderer->set_opacity(1.0f);
                 }
