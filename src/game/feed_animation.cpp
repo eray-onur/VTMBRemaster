@@ -24,6 +24,20 @@ float angle_diff(float a, float b) {
 
 } // namespace
 
+CameraView feeding_view(const formats::Vec3& eye, float start_yaw, float t) {
+    t = std::max(t, 0.0f);
+    CameraView v;
+    v.yaw = start_yaw + 50.0f * t;
+    // Source's pitch (down positive); CameraView's is up positive.
+    const float down = std::min(80.0f - 80.0f * std::pow(2.0f, -0.35f * t), 60.0f);
+    v.pitch = -down;
+    const float p = down / kDegrees, y = v.yaw / kDegrees;
+    const formats::Vec3 forward{std::cos(p) * std::cos(y), std::cos(p) * std::sin(y), -std::sin(p)};
+    const float distance = -50.0f * std::sqrt(t);
+    v.position = {eye[0] + forward[0] * distance, eye[1] + forward[1] * distance, eye[2] + forward[2] * distance};
+    return v;
+}
+
 std::shared_ptr<const formats::MdlFile> FeedAnimation::load(const std::string& path) {
     if (const auto it = cache_.find(path); it != cache_.end()) {
         return it->second;

@@ -130,3 +130,22 @@ TEST_CASE("Feeding integration: the embrace from behind, its phases and release"
     CHECK(feed.take_drained() == sim::kNoEntity);
     CHECK_FALSE(sim::dead(*w.character(victim)));
 }
+
+TEST_CASE("The feeding camera, as client.dll's camfeed_ ConVars move it") {
+    const formats::Vec3 eye{0, 0, 64};
+    // At the start: at the eyes, level, the player's yaw.
+    game::CameraView v = game::feeding_view(eye, 30.0f, 0.0f);
+    CHECK(v.position[2] == doctest::Approx(64.0f));
+    CHECK(v.pitch == doctest::Approx(0.0f));
+    CHECK(v.yaw == doctest::Approx(30.0f));
+    // After 2 s: turned 100 degrees, looking 80 (1 - 2^-0.7) = 30.7 degrees
+    // down from 50 sqrt(2) = 70.7 units back along the view.
+    v = game::feeding_view(eye, 30.0f, 2.0f);
+    CHECK(v.yaw == doctest::Approx(130.0f));
+    CHECK(v.pitch == doctest::Approx(-30.75f).epsilon(0.01));
+    const float dx = v.position[0] - eye[0], dy = v.position[1] - eye[1], dz = v.position[2] - eye[2];
+    CHECK(std::sqrt(dx * dx + dy * dy + dz * dz) == doctest::Approx(70.71f).epsilon(0.01));
+    CHECK(dz > 0.0f); // Above the eyes, looking down at them.
+    // Later the pitch stops at camfeed_pitch_max.
+    CHECK(game::feeding_view(eye, 0.0f, 20.0f).pitch == doctest::Approx(-60.0f));
+}

@@ -11,6 +11,7 @@
 // body stays where it was. The phases: engage, bite, the feed loop while
 // the player feeds, then the release.
 
+#include "openbl/game/camera.hpp"
 #include "openbl/game/npc_actions.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/world.hpp"
@@ -21,6 +22,15 @@
 #include <string>
 
 namespace openbl::game {
+
+// The feeding camera (client.dll 0x100fe7f0 and its camfeed_ ConVars), `t`
+// seconds after feeding began (the client's rate, 1): it turns from the
+// player's yaw when it began at camfeed_yaw (50) degrees a second, its
+// pitch rises as camfeed_pitch (80) x (1 - camfeed_pitch_pow1 (2) ^
+// (camfeed_pitch_pow2 (-0.35) t)), held to camfeed_pitch_max (60), and it
+// draws back from the eyes along its view by camfeed_forward_base (-50) x
+// t ^ camfeed_forward_pow (0.5) units, looking at them.
+CameraView feeding_view(const formats::Vec3& eye, float start_yaw, float t);
 
 class FeedAnimation {
 public:

@@ -41,4 +41,13 @@ Feeding goes on while the key is held, the victim lives and has blood. The origi
 
 Both are put on one origin: the victim's, less the `Bip01` offset of its first frame turned to the player's facing, so the victim's body stays where it stood; the victim faces the player's way from behind and the other way in front.
 
-The phases OpenBL plays: `ENGAGE`, `BITE`, `FEED_LOOP` while feeding lasts, then `FEED_RELEASE`. The models also have `IDLE` (holding without biting), `RELEASE`, `ATTACK_RELEASE` and `RELEASE_PC_FLYBACK`; which of them the original plays when is not read. A victim drained to death plays no release of its own: it falls limp where it was held (OpenBL's ragdoll). The view goes to third person for the embrace and back after it; the original's feeding camera is not done yet.
+The phases OpenBL plays: `ENGAGE`, `BITE`, `FEED_LOOP` while feeding lasts, then `FEED_RELEASE`. The models also have `IDLE` (holding without biting), `RELEASE`, `ATTACK_RELEASE` and `RELEASE_PC_FLYBACK`; which of them the original plays when is not read. A victim drained to death plays no release of its own: it falls limp where it was held (OpenBL's ragdoll). ## The feeding camera
+
+`client.dll`'s camera (`0x100fe7f0`, which also runs the seduction and death cameras) follows its `camfeed_` ConVars, *t* seconds after the feeding began (times a rate the client keeps at 1):
+
+- yaw: the view's yaw when it began + `camfeed_yaw` (50) × *t*, circling the pair;
+- pitch (Source's, down positive): `camfeed_pitch` (80) × (1 − `camfeed_pitch_pow1` (2) ^ (`camfeed_pitch_pow2` (−0.35) × *t*)), held to `camfeed_pitch_max` (60): level at first, looking down more and more;
+- roll: `camfeed_roll` (0);
+- where: the player's eyes, moved along that view by `camfeed_forward_base` (−50) × *t* ^ `camfeed_forward_pow` (0.5), so it draws back from the eyes while it turns and rises.
+
+`camfeed_pitch_min` (0) and `camfeed_yaw_end` (2) are registered but not read there. The original places the camera through a helper (`0x100fe600`) that eases it from where it was; OpenBL puts it there directly, and the camera does not yet stop at walls. The body is drawn as in third person for the embrace, and the view goes back to what it was after it.

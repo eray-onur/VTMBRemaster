@@ -31,7 +31,7 @@ Its ConVars: `cam_idealdist` 85, `cam_targetangle` 15, `cam_trace_radius` 9, `ca
 
 The framing matches the tutorial footage of the original (the player seen from behind in `sp_tutorial_1`'s back yard): the top of the head 20 pixels below the middle of a 720-pixel picture against the original's 15, the shoulders 95 against 93, and about as wide.
 
-Not yet: the leap's distance (in the footage a running jump carries the player well ahead of the camera, which catches up after the landing; the original's jump seems to add speed over the ground, `Jump skill: Horiz` in its debug text, not yet read), the vertical smoothing of the eyes over steps, the feeding, seduction and death cameras (`camfeed_*`, `camseduct_*`, `camdead_*`), and `cl_meleefaceattack`. The crosshair stays in the middle of the screen; in the footage it is drawn 18 pixels above the middle, where the client puts it is not yet known. The camera's traces see brushes but not NPCs or props.
+Not yet: the leap's distance (in the footage a running jump carries the player well ahead of the camera, which catches up after the landing; the original's jump seems to add speed over the ground, `Jump skill: Horiz` in its debug text, not yet read), the vertical smoothing of the eyes over steps, the seduction and death cameras (`camseduct_*`, `camdead_*`; the feeding camera is in [scripting/feeding.md](scripting/feeding.md#the-feeding-camera)), and `cl_meleefaceattack`. The crosshair stays in the middle of the screen; in the footage it is drawn 18 pixels above the middle, where the client puts it is not yet known. The camera's traces see brushes but not NPCs or props.
 
 ## The player's body
 

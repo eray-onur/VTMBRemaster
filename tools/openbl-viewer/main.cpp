@@ -1035,6 +1035,9 @@ public:
                 npc_combat_.interrupt(victim);
                 feed_animation_.start(*simulation_, npc_actions_, player, body_model_, victim, fight_clock_);
                 fed_in_third_person_ = camera_mode_.third_person();
+                feed_started_ = fight_clock_;
+                feed_eye_ = player.eye();
+                feed_yaw_ = camera.yaw;
                 camera_mode_.set_third_person(true);
             }
         }
@@ -1134,6 +1137,11 @@ public:
                 return game::CameraHit{t.start_solid ? 0.0f : t.fraction, t.normal};
             });
         view_from(camera, view);
+        if (feed_animation_.active()) {
+            // The feeding camera, circling up and away from the eyes.
+            const game::CameraView fv = game::feeding_view(feed_eye_, feed_yaw_, fight_clock_ - feed_started_);
+            camera.render_from = viewer::Camera::Eye{{fv.position[0], fv.position[1], fv.position[2]}, fv.pitch, fv.yaw};
+        }
         // The body, while the view is not wholly at the eyes: an attack under
         // way, else how it moves.
         game::BodyAnimation animation =
@@ -2056,6 +2064,8 @@ private:
     // Feeding (F held): the paired animation, and the view before it.
     game::FeedAnimation feed_animation_{gfs_};
     bool fed_in_third_person_ = false;
+    float feed_started_ = 0, feed_yaw_ = 0; // When the embrace began, and the view's yaw then.
+    formats::Vec3 feed_eye_{};
     std::size_t items_drawn_ = 0; // Entities looked at for item models.
     bool guarding_ = false;          // TAB held, fists readied.
     // Thrown by a flying knockback, until it lands.
