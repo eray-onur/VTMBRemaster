@@ -157,6 +157,17 @@ TEST_CASE("The feeding camera, as client.dll's camfeed_ ConVars move it") {
     CHECK(game::feeding_view(eye, 0.0f, 20.0f).pitch == doctest::Approx(-60.0f));
 }
 
+TEST_CASE("The death camera: the feeding camera's angles, drawn back camdead_forward_base x t") {
+    const formats::Vec3 eye{0, 0, 64};
+    for (const float t : {0.0f, 2.0f, 6.0f}) {
+        const game::CameraView feed = game::feeding_view(eye, 30.0f, t), dead = game::death_view(eye, 30.0f, t);
+        CHECK(dead.yaw == doctest::Approx(feed.yaw));
+        CHECK(dead.pitch == doctest::Approx(feed.pitch));
+        const float dx = dead.position[0] - eye[0], dy = dead.position[1] - eye[1], dz = dead.position[2] - eye[2];
+        CHECK(std::sqrt(dx * dx + dy * dy + dz * dz) == doctest::Approx(50.0f * t).epsilon(0.001));
+    }
+}
+
 TEST_CASE("The feeding camera eases in and out as the client's views do") {
     const formats::Vec3 eye{0, 0, 64};
     game::CameraView behind; // 100 units behind the eyes, looking along +x.

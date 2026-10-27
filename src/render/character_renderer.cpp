@@ -92,24 +92,20 @@ formats::MdlMatrix rows_of(const std::array<float, 16>& t) {
 } // namespace
 
 std::optional<std::vector<formats::MdlMatrix>> CharacterRenderer::bone_pose(std::int32_t entity) const {
-    for (const Instance& inst : instances_) {
-        if (inst.entity != entity || !inst.model || !inst.model->mdl) {
-            continue;
-        }
-        if (!inst.posed) {
-            return std::nullopt;
-        }
-        // A bone in the model: its skinning matrix after its bind pose (the
-        // inverse of pose_to_bone); then into the world.
-        const auto& bones = inst.model->mdl->bones;
-        const formats::MdlMatrix to_world = rows_of(inst.transform);
-        std::vector<formats::MdlMatrix> out(bones.size());
-        for (std::size_t b = 0; b < bones.size() && b < inst.skinning.size(); ++b) {
-            out[b] = concat(to_world, concat(inst.skinning[b], invert(bones[b].pose_to_bone)));
-        }
-        return out;
+    const Instance* found = instance_of(entity);
+    if (!found || !found->posed) {
+        return std::nullopt;
     }
-    return std::nullopt;
+    // A bone in the model: its skinning matrix after its bind pose (the
+    // inverse of pose_to_bone); then into the world.
+    const Instance& inst = *found;
+    const auto& bones = inst.model->mdl->bones;
+    const formats::MdlMatrix to_world = rows_of(inst.transform);
+    std::vector<formats::MdlMatrix> out(bones.size());
+    for (std::size_t b = 0; b < bones.size() && b < inst.skinning.size(); ++b) {
+        out[b] = concat(to_world, concat(inst.skinning[b], invert(bones[b].pose_to_bone)));
+    }
+    return out;
 }
 
 void CharacterRenderer::set_weapon(std::int32_t entity, const std::string& path) {
@@ -168,6 +164,12 @@ void CharacterRenderer::attach_weapon(std::optional<std::size_t> owner, const st
 }
 
 void CharacterRenderer::set_ragdoll(std::int32_t entity, std::vector<formats::MdlMatrix> bones) {
+    if (entity == kPlayerBody) {
+        if (player_) {
+            instances_[player_->instance].ragdoll = std::move(bones);
+        }
+        return;
+    }
     for (Instance& inst : instances_) {
         if (inst.entity == entity) {
             inst.ragdoll = std::move(bones);

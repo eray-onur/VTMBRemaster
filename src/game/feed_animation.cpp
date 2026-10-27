@@ -24,7 +24,11 @@ float angle_diff(float a, float b) {
 
 } // namespace
 
-CameraView feeding_view(const formats::Vec3& eye, float start_yaw, float t) {
+namespace {
+
+// client.dll's circling camera (0x100fe7f0): the camfeed_ angles, drawn back
+// from the eyes by `base` x t ^ `power`.
+CameraView circling_view(const formats::Vec3& eye, float start_yaw, float t, float base, float power) {
     t = std::max(t, 0.0f);
     CameraView v;
     v.yaw = start_yaw + 50.0f * t;
@@ -33,9 +37,19 @@ CameraView feeding_view(const formats::Vec3& eye, float start_yaw, float t) {
     v.pitch = -down;
     const float p = down / kDegrees, y = v.yaw / kDegrees;
     const formats::Vec3 forward{std::cos(p) * std::cos(y), std::cos(p) * std::sin(y), -std::sin(p)};
-    const float distance = -50.0f * std::sqrt(t);
+    const float distance = base * std::pow(t, power);
     v.position = {eye[0] + forward[0] * distance, eye[1] + forward[1] * distance, eye[2] + forward[2] * distance};
     return v;
+}
+
+} // namespace
+
+CameraView feeding_view(const formats::Vec3& eye, float start_yaw, float t) {
+    return circling_view(eye, start_yaw, t, -50.0f, 0.5f);
+}
+
+CameraView death_view(const formats::Vec3& eye, float start_yaw, float t) {
+    return circling_view(eye, start_yaw, t, -50.0f, 1.0f);
 }
 
 namespace {

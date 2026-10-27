@@ -59,3 +59,9 @@ Dead, the player stops moving. The client shows `vdata/signs/death.txt`: "You've
 ## Not yet
 
 Knockbacks, frenzy checks on big hits (`VampFrenzy_Info`'s `Dmg_Amount` 26, `AggrDmg_Amount` 22), Blood Shield's `HealthBuffer`, burning (a burn sets NPCs alight) and the weighting tables Heavy and Light. These belong with combat. Melee blows, their defence and soak rolls and damage to NPCs are in [melee.md](melee.md#resolution).
+
+## Death
+
+The player's body falls limp as it dies (the player models' `ACT_DIERAGDOLL` is a ragdoll's pose: OpenBL's ragdoll, as for NPCs, from the body's last pose and speed), and `client.dll`'s camera (`0x100fe7f0`, the player's flag 0x400) circles it as the feeding camera does ([feeding.md](feeding.md#the-embrace)): the same angles, yaw turning 50 degrees a second and the view tipping down to 60, but drawn back from the eyes by `camdead_forward_base` (−50) × t ^ `camdead_forward_pow` (1), 50 units a second, through walls as that one does (`game::death_view`), eased in as the views are. The death sign then shows ([UI.md](../UI.md)). A game loaded stands the body up again.
+
+Being hit has no flash of its own: `vampire.dll` registers no damage message (its user messages are `HudText`, `SayText`, `TextMsg`, `ResetHUD`, `InitHUD`, `GameTitle`, `DeathMsg`, `GameMode`, `MOTD`, `ItemPickup`, `ShowMenu`, `ScreenShake`, `ScreenFade`, `TeamChange`), and nothing fades the screen when the player is hurt (`ScreenFade` is sent by fade entities and scripts). What damage shows are its effects (`DMGFX_body_fire_emitter`, `DMGFX_hud_fire_emitter` and the shock and freeze ones; not yet).

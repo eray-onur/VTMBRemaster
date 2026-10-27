@@ -218,6 +218,7 @@ Options parse_args(int argc, char** argv) {
             o.third_person = true;
         } else if (a == "--turn") {
             o.turn = std::stof(next());
+
         } else if (a == "--wheel") {
             std::stringstream list(next());
             for (std::string t; std::getline(list, t, ',');) {
@@ -1168,6 +1169,33 @@ public:
             feed_view_held_ = false;
             camera_mode_.set_third_person(fed_in_third_person_); // The view as it was.
         }
+        // Dead (docs/scripting/damage.md#death): the body falls limp
+        // (ACT_DIERAGDOLL: a ragdoll), seen in third person by the death
+        // camera, the feeding camera's circling drawn back faster, eased in
+        // as the feeding camera is.
+        if (player.dead()) {
+            if (!died_at_) {
+                died_at_ = fight_clock_;
+                death_eye_ = eye;
+                death_yaw_ = camera.yaw;
+                camera_mode_.set_third_person(true);
+                const formats::Vec3 v = player.velocity();
+                dying_[player.id()] = {v[0], v[1], v[2]};
+            }
+            death_blend_ = std::min(death_blend_ + 2.0f * dt, 1.0f);
+            const game::CameraView dv = game::blend_views(
+                death_eye_, view, game::death_view(death_eye_, death_yaw_, fight_clock_ - *died_at_), death_blend_);
+            camera.render_from = viewer::Camera::Eye{{dv.position[0], dv.position[1], dv.position[2]}, dv.pitch, dv.yaw};
+        } else if (died_at_) {
+            // Alive again (a game loaded): the body stands, the view as ever.
+            died_at_.reset();
+            death_blend_ = 0;
+            ragdolls_.erase(player.id());
+            dying_.erase(player.id());
+            if (characters_) {
+                characters_->set_ragdoll(render::CharacterRenderer::kPlayerBody, {});
+            }
+        }
         // The body, while the view is not wholly at the eyes: an attack under
         // way, else how it moves.
         game::BodyAnimation animation =
@@ -1941,14 +1969,20 @@ private:
     void update_ragdolls(float time) {
         const float dt = ragdoll_clock_ ? std::clamp(time - *ragdoll_clock_, 0.0f, 0.05f) : 0.0f;
         ragdoll_clock_ = time;
+        const sim::Player* player = simulation_->player();
+        // The player's body is the renderer's kPlayerBody, its model the body's.
+        const auto drawn = [&](sim::EntityId id) {
+            return player && id == player->id() ? render::CharacterRenderer::kPlayerBody : static_cast<std::int32_t>(id);
+        };
         for (auto it = dying_.begin(); it != dying_.end();) {
-            const auto pose = characters_->bone_pose(static_cast<std::int32_t>(it->first));
+            const bool mine = player && it->first == player->id();
+            const auto pose = characters_->bone_pose(drawn(it->first));
             const sim::Entity* e = simulation_->entity(it->first);
-            if (!pose || !e) {
+            if (!pose || (!e && !mine)) {
                 ++it;
                 continue;
             }
-            const std::string model = formats::normalize_game_path(e->value("model"));
+            const std::string model = formats::normalize_game_path(mine ? body_model_ : std::string(e->value("model")));
             std::string phy = model;
             if (phy.size() > 4) {
                 phy.replace(phy.size() - 4, 4, ".phy");
@@ -1959,7 +1993,9 @@ private:
                 try {
                     if (auto r = game::Ragdoll::make(formats::parse_mdl(*mdl_data), formats::parse_phy(*phy_data), *pose,
                                                      it->second)) {
-                        npc_actions_.stop(*simulation_, it->first);
+                        if (!mine) {
+                            npc_actions_.stop(*simulation_, it->first);
+                        }
                         ragdolls_.insert_or_assign(it->first, std::move(*r));
                     }
                 } catch (const formats::FormatError&) {
@@ -1972,8 +2008,8 @@ private:
                 continue;
             }
             ragdoll.step(*simulation_, dt, id);
-            characters_->set_ragdoll(static_cast<std::int32_t>(id), ragdoll.pose());
-            if (sim::Entity* e = simulation_->entity(id)) {
+            characters_->set_ragdoll(drawn(id), ragdoll.pose());
+            if (sim::Entity* e = player && id == player->id() ? nullptr : simulation_->entity(id)) {
                 e->place(*simulation_, ragdoll.centre(), e->yaw()); // Where it is drawn and seen from.
             }
         }
@@ -2484,6 +2520,9 @@ private:
     float feed_started_ = 0, feed_yaw_ = 0; // When the embrace began, and the view's yaw then.
     float feed_blend_ = 0;        // The feeding camera's share of the view (eased in and out).
     bool feed_view_held_ = false; // Third person forced for it; restored once it has eased out.
+    std::optional<float> died_at_; // The player died then (the fight clock).
+    formats::Vec3 death_eye_{};
+    float death_yaw_ = 0, death_blend_ = 0;
     formats::Vec3 feed_eye_{};
     std::size_t items_drawn_ = 0; // Entities looked at for item models.
     bool guarding_ = false;          // TAB held, fists readied.
@@ -3312,6 +3351,7 @@ int run(const Options& options) {
                     held_input.press(platform::MouseButton::Left);
                 }
             }
+
             const platform::Input& input = held_input;
             // Escape closes a screen; otherwise it opens and closes the main
             // menu over the game (not while talking). Without game data (the
