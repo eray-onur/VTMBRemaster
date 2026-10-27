@@ -192,9 +192,14 @@ public:
     // rules, or for an entity that is not one (npc_character_class).
     Character* character(EntityId id);
     // Damage done to an NPC: its whole points onto its sheet (take_damage).
-    // Hurt, the NPC fires OnDamaged; killed, OnDeath (`attacker` the activator).
+    // Hurt, the NPC fires OnDamaged; killed, OnDeath (`attacker` the activator)
+    // and drops its weapon (drop_weapon).
     // Returns whether it died of it; nothing happens to an NPC already dead.
     bool hurt_npc(EntityId id, float points, int bits, EntityId attacker);
+    // An NPC dead: the weapon it held ("additionalequipment"), when one to
+    // drop (droppable, a weapon not hidden, with a world model), made to lie
+    // on the floor by it, an item_* the player picks up. Its id, or kNoEntity.
+    EntityId drop_weapon(EntityId id);
     // Whether an NPC can dodge or block a melee blow from `from`
     // (WasMeleeBlocked): alive, holding a melee weapon (its
     // "additionalequipment" a sim::melee_item), and facing it.

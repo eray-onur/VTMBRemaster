@@ -404,3 +404,44 @@ TEST_CASE("Melee integration: an NPC finds its way to the player by the node gra
     }
     CHECK(nearest <= game::NpcCombat::kReach + 12.0f);
 }
+
+TEST_CASE("Melee integration: the dead drop their weapons, which the player picks up") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/sp_tutorial_1.bsp"));
+    sim::World world(bsp);
+    world.set_rules(&rules);
+    world.set_player_character(sim::Character::from_template(rules, "Player_Brujah", 1));
+    world.start();
+    sim::Player& player = world.spawn_player();
+    world.advance(0.1);
+    const sim::EntityId bat = world.find_by_name("thug_2").at(0);
+    world.fire_input(bat, "ScriptUnhide", {}, sim::kNoEntity, sim::kNoEntity);
+    const formats::Vec3 at = world.entity(bat)->position();
+    const std::size_t before = world.entity_count();
+    REQUIRE(world.hurt_npc(bat, 1000, 1, player.id()));
+    // The baseball bat on the floor by him.
+    REQUIRE(world.entity_count() == before + 1);
+    const sim::EntityId dropped = static_cast<sim::EntityId>(before);
+    const sim::Entity* item = world.entity(dropped);
+    CHECK(item->classname() == "item_w_baseball_bat");
+    CHECK(std::hypot(item->position()[0] - at[0], item->position()[1] - at[1]) < 24.0f);
+    CHECK(std::abs(item->position()[2] - at[2]) < 4.0f);
+    CHECK(item->can_use());
+    // Killed again: nothing more.
+    CHECK_FALSE(world.hurt_npc(bat, 1000, 1, player.id()));
+    CHECK(world.entity_count() == before + 1);
+    // Picked up: in the inventory, gone from the floor.
+    REQUIRE(world.entity(dropped)->use(world, player.id()));
+    CHECK(player.character()->items["item_w_baseball_bat"] == 1);
+    CHECK(world.entity(dropped)->removed());
+    // Fists, claws and guns' holders: the shovelhead's claws are hidden, kept.
+    const sim::EntityId claws = world.find_by_name("sabbat_redshirt_3").at(0);
+    world.hurt_npc(claws, 1000, 1, player.id());
+    CHECK(world.entity_count() == before + 1);
+}

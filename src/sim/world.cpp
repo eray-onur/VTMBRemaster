@@ -1,5 +1,7 @@
 #include "openbl/sim/world.hpp"
 
+#include "classes.hpp"
+
 #include "openbl/sim/advancement.hpp"
 #include "openbl/sim/damage.hpp"
 #include "openbl/sim/player.hpp"
@@ -13,6 +15,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <limits>
 #include <set>
@@ -83,6 +86,8 @@ std::unique_ptr<Entity> World::make_entity(EntityId id, formats::BspEntityPairs 
     std::unique_ptr<Entity> e;
     if (auto it = classes.find(classname); it != classes.end()) {
         e = it->second(id, std::move(pairs));
+    } else if (classname.starts_with("item_")) {
+        e = make_item(id, std::move(pairs));
     } else {
         e = std::make_unique<Entity>(id, std::move(pairs));
         ++stats_.generic_classes[classname];
@@ -540,7 +545,35 @@ bool World::hurt_npc(EntityId id, float points, int bits, EntityId attacker) {
         return false;
     }
     e->fire_output(*this, "OnDeath", attacker);
+    drop_weapon(id);
     return true;
+}
+
+EntityId World::drop_weapon(EntityId id) {
+    const Entity* e = entity(id);
+    if (!e || !rules_) {
+        return kNoEntity;
+    }
+    const std::string item = lower(std::string(e->value("additionalequipment")));
+    const auto def = rules_->item_defs.find(item);
+    if (def == rules_->item_defs.end() || !def->second.droppable || !def->second.type.starts_with("weapon") ||
+        def->second.type.find("hidden") != std::string::npos || def->second.world_model.empty() ||
+        lower(def->second.world_model).ends_with("w_null.mdl")) {
+        return kNoEntity;
+    }
+    // On the floor at its side (a step to its right), as from its hand.
+    const formats::Vec3 at = e->position();
+    const float r = (e->yaw() - 90.0f) * 0.017453292f;
+    const formats::Vec3 above{at[0] + 16.0f * std::cos(r), at[1] + 16.0f * std::sin(r), at[2] + 36.0f};
+    const Trace fall = trace(above, {above[0], above[1], above[2] - 128.0f}, {-2, -2, 0}, {2, 2, 2}, contents::Solid, id);
+    const formats::Vec3 to = fall.start_solid ? at : fall.end;
+    char origin[96], angles[64];
+    std::snprintf(origin, sizeof origin, "%g %g %g", to[0], to[1], to[2] + 1.0f);
+    std::snprintf(angles, sizeof angles, "0 %g 0", e->yaw());
+    const EntityId dropped = create({{"classname", item}, {"origin", origin}, {"angles", angles},
+                                     {"model", def->second.world_model}});
+    spawn(dropped);
+    return dropped;
 }
 
 bool World::can_block(EntityId id, const formats::Vec3& from) {

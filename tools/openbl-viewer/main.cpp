@@ -648,6 +648,7 @@ public:
         // The game session runs the map, with its scripts and the player.
         simulation_ = &session.world();
         npc_combat_.reset(game::NavGraph::load(gfs_, session.map()));
+        items_drawn_ = 0;
         if (first && options.third_person) {
             camera_mode_.set_third_person(true);
             third_person_.settle(true);
@@ -1052,6 +1053,25 @@ public:
         simulation_clock_ = time;
         if (simulation_->revision() != simulation_revision_) {
             simulation_revision_ = simulation_->revision();
+            // Items lying about (the map's, and weapons the dead drop): their
+            // world models, once each.
+            for (; props_ && items_drawn_ < simulation_->entity_count(); ++items_drawn_) {
+                const sim::Entity* e = simulation_->entity(static_cast<sim::EntityId>(items_drawn_));
+                if (!e || !e->classname().starts_with("item_")) {
+                    continue;
+                }
+                std::string model(e->value("model"));
+                if (model.empty() && simulation_->rules()) {
+                    const auto def = simulation_->rules()->item_defs.find(e->classname());
+                    model = def != simulation_->rules()->item_defs.end() ? def->second.world_model : "";
+                }
+                if (model.empty() || formats::normalize_game_path(model).ends_with("w_null.mdl")) {
+                    continue;
+                }
+                formats::Vec3 angles{};
+                std::sscanf(std::string(e->value("angles")).c_str(), "%f %f %f", &angles[0], &angles[1], &angles[2]);
+                props_->add_entity_model(static_cast<std::int32_t>(items_drawn_), model, e->position(), angles);
+            }
             std::vector<render::EntityState> states(simulation_->entity_count());
             for (std::size_t i = 0; i < states.size(); ++i) {
                 const sim::Entity* e = simulation_->entity(static_cast<sim::EntityId>(i));
@@ -1512,11 +1532,17 @@ private:
         std::cout << ", " << static_cast<int>(points) << " damage, " << sim::hit_points(*victim) << " of "
                   << victim->current("Max_Health") << " left" << (killed ? ": dead" : "")
                   << (played.empty() ? "" : " (" + played + ")") << "\n";
+        if (const sim::Entity* last = simulation_->entity(static_cast<sim::EntityId>(simulation_->entity_count() - 1));
+            killed && last && last->classname().starts_with("item_") && !last->removed()) {
+            const formats::Vec3 at = last->position();
+            std::cout << "  dropped " << last->classname() << " at " << at[0] << " " << at[1] << " " << at[2] << "\n";
+        }
     }
     game::MeleeMoves fist_moves_;
     game::MeleeFighter fighter_;
     game::NpcActions npc_actions_{gfs_};
     game::NpcCombat npc_combat_{gfs_};
+    std::size_t items_drawn_ = 0; // Entities looked at for item models.
     bool guarding_ = false;          // TAB held, fists readied.
     // Thrown by a flying knockback, until it lands.
     struct Knockdown {

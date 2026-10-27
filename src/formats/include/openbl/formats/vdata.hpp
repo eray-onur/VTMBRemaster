@@ -191,6 +191,7 @@ struct ItemDef {
     bool droppable = true;
     int worth = 0;          // item_worth: barter prices start from it.
     std::string info_model; // The model the inventory turns in its window.
+    std::string world_model; // playermodel: drawn lying in the world (w_null.mdl: none).
     // SpriteData: the inventory tile when selected ("weapon") and not
     // ("weapon_s"), with their size in a 640x480 layout.
     std::string sprite, sprite_unselected;

@@ -189,6 +189,7 @@ ItemDef parse_item_def(const KvDocument& doc) {
         d.type = text(root, "item_type");
         d.droppable = !root.find("is_droppable") || number(root, "is_droppable") != 0;
         d.info_model = text(root, "infomodel");
+        d.world_model = text(root, "playermodel");
         d.worth = number(root, "item_worth");
         d.anim_prefix = text(root, "anim_prefix");
         if (const KvNode* k = root.find("knockback_chance"); k && !k->is_block) {

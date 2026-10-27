@@ -24,6 +24,8 @@
 
 namespace openbl::render {
 
+class PropLighting;
+
 struct PropStats {
     std::size_t instances = 0;
     std::size_t models = 0;
@@ -86,6 +88,12 @@ public:
     // `rebind`: another renderer drew since this one last did.
     void draw_translucent_item(rhi::CommandList& cmd, std::uint32_t index, bool rebind);
 
+    // A model drawn for an entity made while the map runs (a dropped
+    // weapon), posed by its first sequence, lit where it lies; it follows
+    // the entity's state as map entities do. False if the model does not load.
+    bool add_entity_model(std::int32_t entity, const std::string& path, const formats::Vec3& origin,
+                          const formats::Vec3& angles);
+
     const PropStats& stats() const { return stats_; }
 
 private:
@@ -140,6 +148,11 @@ private:
     // the original draws model entities; empty: the mesh as stored (static
     // props). Each path and pose is loaded once.
     const Model* load_model(const std::string& path, const std::string& pose = {});
+    // Places a model (static prop or entity); false if it does not load.
+    bool add_instance(const formats::BspFile& bsp, const PropLighting& lighting, const std::string& path,
+                      const formats::Vec3& origin, const formats::Vec3& angles, std::size_t skin,
+                      const std::optional<formats::Vec3>& lighting_origin, const formats::BspStaticProp* static_prop,
+                      const std::string& pose);
     void place_decals(const formats::BspFile& bsp);
     // Fills shader_data_ and instance_blocks_ for `settings`; returns the material params rows held.
     std::size_t build_shader_data(const PropDrawSettings& settings);
@@ -157,6 +170,9 @@ private:
     rhi::Device& device_;
     MaterialSystem& materials_;
     const AssetSource& assets_;
+    const formats::BspFile& bsp_;
+    std::unique_ptr<PropLighting> lighting_; // For models added later.
+    std::optional<std::uint16_t> sky_area_;  // The 3D skybox's area (the sky_camera's).
     PropStats stats_;
     std::unique_ptr<rhi::Sampler> sampler_;
     std::array<std::array<std::unique_ptr<rhi::Pipeline>, 2>, 3> pipelines_; // [blend][cull]

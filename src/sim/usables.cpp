@@ -1,6 +1,8 @@
-// Things the player uses: door knobs, buttons and switches.
+// Things the player uses: door knobs, buttons, switches and items lying about.
 
 #include "classes.hpp"
+
+#include "openbl/sim/player.hpp"
 
 #include <algorithm>
 
@@ -24,6 +26,27 @@ public:
         const bool used = door && !door->removed() && door->use(world, activator);
         fire_output(world, "OnUseEnd", activator);
         return used;
+    }
+};
+
+// item_* (the item's class, as vdata/items names it): lying in the world,
+// the player picks it up by using it (it joins their inventory) and it goes.
+// OnPlayerPickup fires.
+class ItemPickup final : public Entity {
+public:
+    using Entity::Entity;
+    float use_radius() const override { return 16.0f; }
+    bool can_use() const override { return !hidden(); }
+    bool use(World& world, EntityId activator) override {
+        Player* player = world.player();
+        Character* c = player ? player->character() : nullptr;
+        if (hidden() || !c) {
+            return false;
+        }
+        ++c->items[classname()];
+        fire_output(world, "OnPlayerPickup", activator);
+        world.remove(id());
+        return true;
     }
 };
 
@@ -125,6 +148,10 @@ private:
 };
 
 } // namespace
+
+std::unique_ptr<Entity> make_item(EntityId id, formats::BspEntityPairs kv) {
+    return std::make_unique<ItemPickup>(id, std::move(kv));
+}
 
 void add_usable_classes(EntityClasses& classes) {
     classes["prop_doorknob"] = make<DoorKnob>();
