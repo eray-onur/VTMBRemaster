@@ -736,6 +736,10 @@ void World::touch_volumes(bool fire) {
     }
 }
 
+namespace {
+Transform angle_pose(const formats::Vec3& origin, const formats::Vec3& angles);
+} // namespace
+
 Trace World::trace(const formats::Vec3& start, const formats::Vec3& end, const formats::Vec3& mins,
                    const formats::Vec3& maxs, std::int32_t mask, EntityId ignore) const {
     Trace best = collision_->trace(0, start, end, mins, maxs, mask);
@@ -772,6 +776,45 @@ Trace World::trace(const formats::Vec3& start, const formats::Vec3& end, const f
         }
         Trace t = collision_->trace_moved(model, pose, start, end, mins, maxs, mask);
         if (t.all_solid || t.start_solid || t.fraction < best.fraction) {
+            if (t.fraction < best.fraction || (t.start_solid && !best.start_solid)) {
+                t.entity = static_cast<std::int32_t>(id);
+                const bool start_solid = best.start_solid || t.start_solid;
+                best = t;
+                best.start_solid = start_solid;
+            }
+        }
+    }
+    if (mask & contents::Solid) {
+        for (const auto& [id, group] : solid_props_) {
+            const Entity& e = *entities_[id];
+            if (id == ignore || e.removed() || e.hidden()) {
+                continue;
+            }
+            formats::Vec3 angles{};
+            std::sscanf(std::string(e.value("angles")).c_str(), "%f %f %f", &angles[0], &angles[1], &angles[2]);
+            Transform pose = angle_pose(e.origin(), angles);
+            if (const auto moved = render_transform(id)) {
+                pose = moved->after(pose);
+            }
+            // Skip props nowhere near the sweep.
+            const auto [lo, hi] = collision_->group_bounds(group);
+            const formats::Vec3 centre =
+                pose.apply({(lo[0] + hi[0]) * 0.5f, (lo[1] + hi[1]) * 0.5f, (lo[2] + hi[2]) * 0.5f});
+            float radius = 0, sweep = 0;
+            for (int k = 0; k < 3; ++k) {
+                radius += (hi[k] - lo[k]) * (hi[k] - lo[k]) * 0.25f;
+                sweep += (maxs[k] - mins[k]) * (maxs[k] - mins[k]) * 0.25f;
+            }
+            radius = std::sqrt(radius) + std::sqrt(sweep) + 1.0f;
+            const formats::Vec3 d{end[0] - start[0], end[1] - start[1], end[2] - start[2]};
+            const formats::Vec3 w{centre[0] - start[0], centre[1] - start[1], centre[2] - start[2]};
+            const float dd = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+            const float f = dd > 0 ? std::clamp((w[0] * d[0] + w[1] * d[1] + w[2] * d[2]) / dd, 0.0f, 1.0f) : 0.0f;
+            const float x = w[0] - d[0] * f, y = w[1] - d[1] * f, z = w[2] - d[2] * f;
+            if (x * x + y * y + z * z > radius * radius) {
+                continue;
+            }
+            Trace t = collision_->trace_group(group, pose, start, end, mins, maxs, mask);
             if (t.fraction < best.fraction || (t.start_solid && !best.start_solid)) {
                 t.entity = static_cast<std::int32_t>(id);
                 const bool start_solid = best.start_solid || t.start_solid;
@@ -854,85 +897,127 @@ void World::trace_npcs(const formats::Vec3& start, const formats::Vec3& end, con
     }
 }
 
+namespace {
+
+// Source's angle matrix (yaw about Z, pitch about Y, roll about X) and an
+// origin, as a transform.
+Transform angle_pose(const formats::Vec3& origin, const formats::Vec3& angles) {
+    constexpr float kRad = 3.14159265f / 180.0f;
+    const float sp = std::sin(angles[0] * kRad), cp = std::cos(angles[0] * kRad);
+    const float sy = std::sin(angles[1] * kRad), cy = std::cos(angles[1] * kRad);
+    const float sr = std::sin(angles[2] * kRad), cr = std::cos(angles[2] * kRad);
+    Transform t;
+    t.rotation = {cp * cy, sr * sp * cy - cr * sy, cr * sp * cy + sr * sy,
+                  cp * sy, sr * sp * sy + cr * cy, cr * sp * sy - sr * cy,
+                  -sp,     sr * cp,                cr * cp};
+    t.translation = origin;
+    return t;
+}
+
+constexpr std::array<std::uint32_t, 3> kBoxTriangles[] = {{0, 1, 3}, {0, 3, 2}, {4, 6, 7}, {4, 7, 5},
+                                                          {0, 4, 5}, {0, 5, 1}, {2, 3, 7}, {2, 7, 6},
+                                                          {0, 2, 6}, {0, 6, 4}, {1, 5, 7}, {1, 7, 3}};
+
+} // namespace
+
 std::size_t World::load_prop_collision(const vfs::GameFileSystem& files) {
     struct Shape {
         bool loaded = false;
         std::vector<formats::PhyConvex> pieces; // Model space.
         std::optional<std::pair<formats::Vec3, formats::Vec3>> box;
     };
-    std::map<std::size_t, Shape> shapes;
+    // A model's shape: its .phy's pieces (VPhysics), else its box.
+    std::map<std::string, Shape> shapes;
+    auto shape_of = [&](const std::string& path, bool vphysics) -> const Shape& {
+        Shape& shape = shapes[path + (vphysics ? "#6" : "#2")];
+        if (shape.loaded) {
+            return shape;
+        }
+        shape.loaded = true;
+        try {
+            if (vphysics) {
+                std::string phy = path;
+                if (phy.size() > 4) {
+                    phy.replace(phy.size() - 4, 4, ".phy");
+                }
+                if (const auto data = files.read(phy)) {
+                    for (auto& s : formats::parse_phy(*data).solids) {
+                        for (auto& piece : s.pieces) {
+                            shape.pieces.push_back(std::move(piece));
+                        }
+                    }
+                }
+            }
+            if (shape.pieces.empty()) {
+                if (const auto data = files.read(path)) {
+                    const formats::MdlFile mdl = formats::parse_mdl(*data);
+                    if (mdl.hull_max[0] > mdl.hull_min[0]) {
+                        shape.box = std::pair{formats::Vec3{mdl.hull_min[0], mdl.hull_min[1], mdl.hull_min[2]},
+                                              formats::Vec3{mdl.hull_max[0], mdl.hull_max[1], mdl.hull_max[2]}};
+                    }
+                }
+            }
+        } catch (const formats::FormatError&) {
+        }
+        return shape;
+    };
+    // Its pieces placed by `pose`, each handed to `add`.
+    auto emit = [](const Shape& shape, const Transform& pose, auto&& add) {
+        std::vector<formats::Vec3> points;
+        for (const formats::PhyConvex& piece : shape.pieces) {
+            points.clear();
+            for (const auto& v : piece.vertices) {
+                points.push_back(pose.apply(v));
+            }
+            add(points, std::span<const std::array<std::uint32_t, 3>>(piece.triangles));
+        }
+        if (shape.pieces.empty() && shape.box) {
+            // The model's box: its eight corners, as twelve triangles.
+            const auto& [lo, hi] = *shape.box;
+            for (int c = 0; c < 8; ++c) {
+                points.push_back(pose.apply({c & 1 ? hi[0] : lo[0], c & 2 ? hi[1] : lo[1], c & 4 ? hi[2] : lo[2]}));
+            }
+            add(points, std::span<const std::array<std::uint32_t, 3>>(kBoxTriangles));
+        }
+    };
     std::size_t solid = 0;
     for (const formats::BspStaticProp& prop : bsp_.static_props) {
         if (prop.solid == 0 || prop.model >= bsp_.static_prop_models.size()) {
             continue;
         }
-        Shape& shape = shapes[prop.model];
-        if (!shape.loaded) {
-            shape.loaded = true;
-            const std::string path = formats::normalize_game_path(bsp_.static_prop_models[prop.model]);
-            try {
-                if (prop.solid == 6) {
-                    std::string phy = path;
-                    if (phy.size() > 4) {
-                        phy.replace(phy.size() - 4, 4, ".phy");
-                    }
-                    if (const auto data = files.read(phy)) {
-                        for (auto& s : formats::parse_phy(*data).solids) {
-                            for (auto& piece : s.pieces) {
-                                shape.pieces.push_back(std::move(piece));
-                            }
-                        }
-                    }
-                }
-                if (shape.pieces.empty()) {
-                    if (const auto data = files.read(path)) {
-                        const formats::MdlFile mdl = formats::parse_mdl(*data);
-                        if (mdl.hull_max[0] > mdl.hull_min[0]) {
-                            shape.box = std::pair{formats::Vec3{mdl.hull_min[0], mdl.hull_min[1], mdl.hull_min[2]},
-                                                  formats::Vec3{mdl.hull_max[0], mdl.hull_max[1], mdl.hull_max[2]}};
-                        }
-                    }
-                }
-            } catch (const formats::FormatError&) {
-            }
-        }
+        const Shape& shape =
+            shape_of(formats::normalize_game_path(bsp_.static_prop_models[prop.model]), prop.solid == 6);
         if (shape.pieces.empty() && !shape.box) {
             continue;
         }
-        // Source's angle matrix: yaw about Z, pitch about Y, roll about X.
-        constexpr float kRad = 3.14159265f / 180.0f;
-        const float sp = std::sin(prop.angles[0] * kRad), cp = std::cos(prop.angles[0] * kRad);
-        const float sy = std::sin(prop.angles[1] * kRad), cy = std::cos(prop.angles[1] * kRad);
-        const float sr = std::sin(prop.angles[2] * kRad), cr = std::cos(prop.angles[2] * kRad);
-        const float m[3][3] = {{cp * cy, sr * sp * cy - cr * sy, cr * sp * cy + sr * sy},
-                               {cp * sy, sr * sp * sy + cr * cy, cr * sp * sy - sr * cy},
-                               {-sp, sr * cp, cr * cp}};
-        auto place = [&](const std::array<float, 3>& v) {
-            return formats::Vec3{m[0][0] * v[0] + m[0][1] * v[1] + m[0][2] * v[2] + prop.origin[0],
-                                 m[1][0] * v[0] + m[1][1] * v[1] + m[1][2] * v[2] + prop.origin[1],
-                                 m[2][0] * v[0] + m[2][1] * v[1] + m[2][2] * v[2] + prop.origin[2]};
-        };
-        std::vector<formats::Vec3> points;
-        for (const formats::PhyConvex& piece : shape.pieces) {
-            points.clear();
-            for (const auto& v : piece.vertices) {
-                points.push_back(place(v));
-            }
-            collision_->add_hull(points, piece.triangles);
-        }
-        if (shape.pieces.empty()) {
-            // The model's box: its eight corners, as twelve triangles.
-            const auto& [lo, hi] = *shape.box;
-            points.clear();
-            for (int c = 0; c < 8; ++c) {
-                points.push_back(place({c & 1 ? hi[0] : lo[0], c & 2 ? hi[1] : lo[1], c & 4 ? hi[2] : lo[2]}));
-            }
-            static constexpr std::array<std::uint32_t, 3> kBox[] = {{0, 1, 3}, {0, 3, 2}, {4, 6, 7}, {4, 7, 5},
-                                                                    {0, 4, 5}, {0, 5, 1}, {2, 3, 7}, {2, 7, 6},
-                                                                    {0, 2, 6}, {0, 6, 4}, {1, 5, 7}, {1, 7, 3}};
-            collision_->add_hull(points, kBox);
-        }
+        emit(shape, angle_pose(prop.origin, prop.angles), [&](const auto& points, const auto& triangles) {
+            collision_->add_hull(points, triangles);
+        });
         ++solid;
+    }
+    // Prop entities: in their own space, posed when traced.
+    solid_props_.clear();
+    for (EntityId id = 0; id < entities_.size(); ++id) {
+        const Entity& e = *entities_[id];
+        const std::string_view cls = e.classname();
+        const std::string model = formats::normalize_game_path(e.value("model"));
+        if (!cls.starts_with("prop_") || cls.starts_with("prop_doorknob") || !model.ends_with(".mdl") ||
+            e.value("solid") == "0") {
+            continue;
+        }
+        // Solid 2: its box; otherwise (6, VPhysics, and prop_physics) its .phy.
+        const Shape& shape = shape_of(model, e.value("solid") != "2");
+        if (shape.pieces.empty() && !shape.box) {
+            continue;
+        }
+        const std::size_t group = collision_->add_group();
+        emit(shape, Transform{}, [&](const auto& points, const auto& triangles) {
+            collision_->add_group_hull(group, points, triangles);
+        });
+        if (!collision_->group_empty(group)) {
+            solid_props_.emplace_back(id, group);
+            ++solid;
+        }
     }
     touch();
     return solid;

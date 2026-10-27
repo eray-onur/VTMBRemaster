@@ -549,7 +549,7 @@ TEST_CASE("Use: the player opens a door away from where they stand, and not a lo
 }
 
 
-TEST_CASE("Collision: static props stand in the way") {
+TEST_CASE("Collision: static props and prop entities stand in the way") {
     const auto dir = test::game_dir();
     if (!dir) {
         return;
@@ -572,8 +572,33 @@ TEST_CASE("Collision: static props stand in the way") {
         const Trace with = world.trace(above, at, {0, 0, 0}, {0, 0, 0}, contents::Solid);
         stopped += with.fraction < 1.0f;
     }
-    MESSAGE(solid << " of " << props << " solid static props loaded; a drop stopped above " << stopped);
+    MESSAGE(solid << " solid props loaded (static and entities), " << props << " static; a drop stopped above "
+                  << stopped);
     CHECK(solid > props * 9 / 10);
-    CHECK(world.collision().hull_count() >= solid);
+    CHECK(world.collision().hull_count() >= props * 9 / 10);
     CHECK(stopped > props * 3 / 4);
+
+    // Prop entities (prop_physics, prop_dynamic...) too, where they stand:
+    // a drop onto one stops sooner than in a world without props.
+    World bare(bsp);
+    std::size_t entities = 0, sooner = 0;
+    for (EntityId id = 0; id < world.entity_count(); ++id) {
+        const Entity* e = world.entity(id);
+        if (!e->classname().starts_with("prop_") || e->classname().starts_with("prop_doorknob") ||
+            e->value("solid") == "0" || !std::string(e->value("model")).ends_with(".mdl") || e->hidden()) {
+            continue;
+        }
+        ++entities;
+        const formats::Vec3 o = e->origin();
+        // From under whatever is above it (a ceiling, a shelf).
+        const Trace up = bare.trace({o[0], o[1], o[2] + 4}, {o[0], o[1], o[2] + 300}, {0, 0, 0}, {0, 0, 0},
+                                    contents::Solid);
+        const formats::Vec3 above{o[0], o[1], up.end[2] - 1}, below{o[0], o[1], o[2] - 8};
+        const Trace with = world.trace(above, below, {0, 0, 0}, {0, 0, 0}, contents::Solid);
+        const Trace without = bare.trace(above, below, {0, 0, 0}, {0, 0, 0}, contents::Solid);
+        sooner += with.fraction < without.fraction - 1e-3f ? 1 : 0;
+    }
+    MESSAGE(entities << " solid prop entities shown; a drop stopped sooner on " << sooner);
+    CHECK(entities > 0);
+    CHECK(sooner > entities * 2 / 3);
 }

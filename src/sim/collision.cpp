@@ -217,8 +217,80 @@ void Collision::trace_brush(Sweep& s, std::size_t brush) const {
 }
 
 void Collision::add_hull(std::span<const Vec3> points, std::span<const std::array<std::uint32_t, 3>> triangles) {
+    if (auto h = make_hull(points, triangles)) {
+        hulls_.push_back(std::move(*h));
+    }
+}
+
+std::size_t Collision::add_group() {
+    groups_.emplace_back();
+    return groups_.size() - 1;
+}
+
+void Collision::add_group_hull(std::size_t group, std::span<const Vec3> points,
+                               std::span<const std::array<std::uint32_t, 3>> triangles) {
+    if (auto h = make_hull(points, triangles)) {
+        groups_[group].push_back(std::move(*h));
+    }
+}
+
+std::pair<Vec3, Vec3> Collision::group_bounds(std::size_t group) const {
+    Vec3 lo{}, hi{};
+    for (std::size_t i = 0; i < groups_[group].size(); ++i) {
+        const Hull& h = groups_[group][i];
+        for (int k = 0; k < 3; ++k) {
+            lo[k] = i == 0 ? h.mins[k] : std::min(lo[k], h.mins[k]);
+            hi[k] = i == 0 ? h.maxs[k] : std::max(hi[k], h.maxs[k]);
+        }
+    }
+    return {lo, hi};
+}
+
+Trace Collision::trace_group(std::size_t group, const Transform& transform, const Vec3& start, const Vec3& end,
+                             const Vec3& mins, const Vec3& maxs, std::int32_t mask) const {
+    // Into the group's space, as trace_moved goes into a model's.
+    const auto& r = transform.rotation;
+    auto to_local = [&](const Vec3& p) {
+        const Vec3 d = sub(p, transform.translation);
+        return Vec3{r[0] * d[0] + r[3] * d[1] + r[6] * d[2], r[1] * d[0] + r[4] * d[1] + r[7] * d[2],
+                    r[2] * d[0] + r[5] * d[1] + r[8] * d[2]};
+    };
+    const Vec3 centre{(mins[0] + maxs[0]) * 0.5f, (mins[1] + maxs[1]) * 0.5f, (mins[2] + maxs[2]) * 0.5f};
+    const Vec3 e{(maxs[0] - mins[0]) * 0.5f, (maxs[1] - mins[1]) * 0.5f, (maxs[2] - mins[2]) * 0.5f};
+    Sweep s;
+    s.extents = {std::abs(r[0]) * e[0] + std::abs(r[3]) * e[1] + std::abs(r[6]) * e[2],
+                 std::abs(r[1]) * e[0] + std::abs(r[4]) * e[1] + std::abs(r[7]) * e[2],
+                 std::abs(r[2]) * e[0] + std::abs(r[5]) * e[1] + std::abs(r[8]) * e[2]};
+    s.start = to_local({start[0] + centre[0], start[1] + centre[1], start[2] + centre[2]});
+    s.end = to_local({end[0] + centre[0], end[1] + centre[1], end[2] + centre[2]});
+    s.delta = sub(s.end, s.start);
+    for (int k = 0; k < 3; ++k) {
+        s.lo[k] = std::min(s.start[k], s.end[k]) - s.extents[k] - 1.0f;
+        s.hi[k] = std::max(s.start[k], s.end[k]) + s.extents[k] + 1.0f;
+    }
+    s.mask = mask;
+    if (mask & contents::Solid) {
+        for (const Hull& h : groups_[group]) {
+            if (h.maxs[0] >= s.lo[0] && h.mins[0] <= s.hi[0] && h.maxs[1] >= s.lo[1] && h.mins[1] <= s.hi[1] &&
+                h.maxs[2] >= s.lo[2] && h.mins[2] <= s.hi[2]) {
+                trace_hull(s, h);
+            }
+        }
+    }
+    Trace t = s.result;
+    const Vec3 n = t.normal;
+    t.normal = {r[0] * n[0] + r[1] * n[1] + r[2] * n[2], r[3] * n[0] + r[4] * n[1] + r[5] * n[2],
+                r[6] * n[0] + r[7] * n[1] + r[8] * n[2]};
+    for (int k = 0; k < 3; ++k) {
+        t.end[k] = start[k] + (end[k] - start[k]) * t.fraction;
+    }
+    return t;
+}
+
+std::optional<Collision::Hull> Collision::make_hull(std::span<const Vec3> points,
+                                                    std::span<const std::array<std::uint32_t, 3>> triangles) {
     if (points.size() < 4) {
-        return;
+        return std::nullopt;
     }
     Hull h;
     h.mins = points[0];
@@ -265,7 +337,7 @@ void Collision::add_hull(std::span<const Vec3> points, std::span<const std::arra
         n[static_cast<std::size_t>(k)] = -1.0f;
         add_plane(n, -h.mins[static_cast<std::size_t>(k)]);
     }
-    hulls_.push_back(std::move(h));
+    return h;
 }
 
 // A hull as a brush: the box against each plane pushed out by its reach.

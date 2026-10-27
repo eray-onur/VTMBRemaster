@@ -11,6 +11,7 @@
 #include "openbl/sim/transform.hpp"
 
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <utility>
 #include <vector>
@@ -65,6 +66,20 @@ public:
     void add_hull(std::span<const formats::Vec3> points, std::span<const std::array<std::uint32_t, 3>> triangles);
     std::size_t hull_count() const { return hulls_.size(); }
 
+    // Hull groups: the convex pieces of a model that moves (a prop entity's
+    // collision hulls), in its own space. add_group_hull adds a piece to a
+    // group (made as add_hull makes them); trace_group sweeps a box against
+    // the group posed by `transform`, a rotated box as the box around it.
+    std::size_t add_group();
+    void add_group_hull(std::size_t group, std::span<const formats::Vec3> points,
+                        std::span<const std::array<std::uint32_t, 3>> triangles);
+    bool group_empty(std::size_t group) const { return groups_[group].empty(); }
+    // The group's bounds in its own space.
+    std::pair<formats::Vec3, formats::Vec3> group_bounds(std::size_t group) const;
+    Trace trace_group(std::size_t group, const Transform& transform, const formats::Vec3& start,
+                      const formats::Vec3& end, const formats::Vec3& mins, const formats::Vec3& maxs,
+                      std::int32_t mask) const;
+
 private:
     struct Sweep;
     void trace_node(Sweep& s, std::int32_t node) const;
@@ -84,6 +99,9 @@ private:
     };
     void trace_hull(Sweep& s, const Hull& hull) const;
     std::vector<Hull> hulls_;
+    std::vector<std::vector<Hull>> groups_;
+    static std::optional<Hull> make_hull(std::span<const formats::Vec3> points,
+                                         std::span<const std::array<std::uint32_t, 3>> triangles);
 
     const formats::BspFile& bsp_;
     std::vector<Displacement> displacements_;

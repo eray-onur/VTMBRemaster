@@ -171,8 +171,11 @@ public:
     const Collision& collision() const { return *collision_; }
     // Static props stand in the way (docs/formats/physics.md#static-props): each solid
     // one's collision hulls, from its model's .phy (solid 6, VPhysics), or
-    // its model's box (solid 2), placed as the map places the prop. Returns
-    // how many props were made solid.
+    // its model's box (solid 2), placed as the map places the prop. Prop
+    // entities (prop_physics, prop_dynamic, ...; not "solid" "0", not door
+    // knobs) likewise, in their own space, traced as they are posed now
+    // (hidden and removed ones let traces through). Returns how many props
+    // were made solid, static and entities.
     std::size_t load_prop_collision(const vfs::GameFileSystem& files);
 
     // The player, created at the first info_player_start (a unit above it,
@@ -285,6 +288,7 @@ private:
     std::vector<TouchVolume> triggers_;
     // Solid brush entities and their brush models, found when the map starts.
     std::vector<std::pair<EntityId, std::size_t>> solid_brushes_;
+    std::vector<std::pair<EntityId, std::size_t>> solid_props_; // Prop entities and their hull groups.
     std::priority_queue<Event, std::vector<Event>, Later> events_;
     std::uint64_t next_order_ = 0;
     double time_ = 0.0;
