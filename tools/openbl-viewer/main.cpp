@@ -1034,7 +1034,10 @@ public:
             if (a == sim::FeedAttempt::Fed) {
                 npc_combat_.interrupt(victim);
                 feed_animation_.start(*simulation_, npc_actions_, player, body_model_, victim, fight_clock_);
-                fed_in_third_person_ = camera_mode_.third_person();
+                if (!feed_view_held_) {
+                    fed_in_third_person_ = camera_mode_.third_person();
+                }
+                feed_view_held_ = true;
                 feed_started_ = fight_clock_;
                 feed_eye_ = player.eye();
                 feed_yaw_ = camera.yaw;
@@ -1137,10 +1140,16 @@ public:
                 return game::CameraHit{t.start_solid ? 0.0f : t.fraction, t.normal};
             });
         view_from(camera, view);
-        if (feed_animation_.active()) {
-            // The feeding camera, circling up and away from the eyes.
-            const game::CameraView fv = game::feeding_view(feed_eye_, feed_yaw_, fight_clock_ - feed_started_);
+        // The feeding camera, circling up and away from the eyes, eased in
+        // from the view and back to it over half a second.
+        feed_blend_ = std::clamp(feed_blend_ + (feed_animation_.active() ? 2.0f : -2.0f) * dt, 0.0f, 1.0f);
+        if (feed_blend_ > 0.0f) {
+            const game::CameraView fv = game::blend_views(
+                feed_eye_, view, game::feeding_view(feed_eye_, feed_yaw_, fight_clock_ - feed_started_), feed_blend_);
             camera.render_from = viewer::Camera::Eye{{fv.position[0], fv.position[1], fv.position[2]}, fv.pitch, fv.yaw};
+        } else if (feed_view_held_) {
+            feed_view_held_ = false;
+            camera_mode_.set_third_person(fed_in_third_person_); // The view as it was.
         }
         // The body, while the view is not wholly at the eyes: an attack under
         // way, else how it moves.
@@ -1148,12 +1157,8 @@ public:
             body_animator_.update(player.velocity(), player.facing(), player.on_ground(), player.jumping(), player.crouched(),
                                   player.settings.walk_speed, player.settings.run_speed, dt);
         // Feeding: the body plays the embrace; a victim drained falls limp.
-        const bool was_feeding = feed_animation_.active();
         const auto fed = feed_animation_.update(*simulation_, npc_actions_, player.feeding() != sim::kNoEntity,
                                                 fight_clock_);
-        if (was_feeding && !fed) {
-            camera_mode_.set_third_person(fed_in_third_person_); // The view as it was.
-        }
         if (const sim::EntityId drained = feed_animation_.take_drained(); drained != sim::kNoEntity) {
             if (characters_) {
                 characters_->set_weapon(static_cast<std::int32_t>(drained), {}); // Dropped.
@@ -2065,6 +2070,8 @@ private:
     game::FeedAnimation feed_animation_{gfs_};
     bool fed_in_third_person_ = false;
     float feed_started_ = 0, feed_yaw_ = 0; // When the embrace began, and the view's yaw then.
+    float feed_blend_ = 0;        // The feeding camera's share of the view (eased in and out).
+    bool feed_view_held_ = false; // Third person forced for it; restored once it has eased out.
     formats::Vec3 feed_eye_{};
     std::size_t items_drawn_ = 0; // Entities looked at for item models.
     bool guarding_ = false;          // TAB held, fists readied.

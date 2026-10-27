@@ -149,3 +149,28 @@ TEST_CASE("The feeding camera, as client.dll's camfeed_ ConVars move it") {
     // Later the pitch stops at camfeed_pitch_max.
     CHECK(game::feeding_view(eye, 0.0f, 20.0f).pitch == doctest::Approx(-60.0f));
 }
+
+TEST_CASE("The feeding camera eases in and out as the client's views do") {
+    const formats::Vec3 eye{0, 0, 64};
+    game::CameraView behind; // 100 units behind the eyes, looking along +x.
+    behind.position = {-100, 0, 64};
+    behind.yaw = 0;
+    game::CameraView side; // 100 units to the left (+y), looking along -y.
+    side.position = {0, 100, 64};
+    side.yaw = -90;
+    // The ends.
+    game::CameraView v = game::blend_views(eye, behind, side, 0.0f);
+    CHECK(v.position[0] == doctest::Approx(-100.0f));
+    v = game::blend_views(eye, behind, side, 1.0f);
+    CHECK(v.position[1] == doctest::Approx(100.0f));
+    // Halfway (smoothstep 0.5): turned 45 degrees round the eyes, at the
+    // same distance (not cut across), the yaw the short way.
+    v = game::blend_views(eye, behind, side, 0.5f);
+    CHECK(std::hypot(v.position[0], v.position[1]) == doctest::Approx(100.0f));
+    CHECK(v.position[0] == doctest::Approx(-70.71f).epsilon(0.01));
+    CHECK(v.position[1] == doctest::Approx(70.71f).epsilon(0.01));
+    CHECK(v.yaw == doctest::Approx(-45.0f));
+    // A quarter of the way in: smoothstep 0.156.
+    v = game::blend_views(eye, behind, side, 0.25f);
+    CHECK(std::atan2(v.position[1], -v.position[0]) * 57.2958f == doctest::Approx(0.15625f * 90.0f).epsilon(0.01));
+}

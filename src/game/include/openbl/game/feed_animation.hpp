@@ -31,6 +31,11 @@ namespace openbl::game {
 // draws back from the eyes along its view by camfeed_forward_base (-50) x
 // t ^ camfeed_forward_pow (0.5) units, looking at them.
 CameraView feeding_view(const formats::Vec3& eye, float start_yaw, float t);
+// The client's easing into such a camera and out of it (0x100fe600): a
+// fraction moving 2 a second, smoothstepped ((3 - 2f) f^2); the camera's
+// offset from the eyes eased in its angles (the yaw the short way) and its
+// length, the view's angles likewise. f 0: `from`, 1: `to`.
+CameraView blend_views(const formats::Vec3& eye, const CameraView& from, const CameraView& to, float f);
 
 class FeedAnimation {
 public:

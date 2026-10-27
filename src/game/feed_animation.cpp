@@ -38,6 +38,49 @@ CameraView feeding_view(const formats::Vec3& eye, float start_yaw, float t) {
     return v;
 }
 
+namespace {
+
+// Pitch (Source's, down positive) and yaw of a direction; its length.
+struct Polar {
+    float pitch = 0, yaw = 0, length = 0;
+};
+
+Polar polar(const formats::Vec3& v, const CameraView& fallback) {
+    Polar p;
+    p.length = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+    if (p.length < 1.0f) {
+        // At the eyes: the way back from the view.
+        p.pitch = fallback.pitch; // Up positive, the reverse of the view's down.
+        p.yaw = fallback.yaw + 180.0f;
+        return p;
+    }
+    p.yaw = std::atan2(v[1], v[0]) * kDegrees;
+    p.pitch = -std::asin(std::clamp(v[2] / p.length, -1.0f, 1.0f)) * kDegrees;
+    return p;
+}
+
+float lerp_angle(float a, float b, float s) {
+    return a + angle_diff(b, a) * s;
+}
+
+} // namespace
+
+CameraView blend_views(const formats::Vec3& eye, const CameraView& from, const CameraView& to, float f) {
+    f = std::clamp(f, 0.0f, 1.0f);
+    const float s = (3.0f - 2.0f * f) * f * f;
+    const Polar a = polar({from.position[0] - eye[0], from.position[1] - eye[1], from.position[2] - eye[2]}, from);
+    const Polar b = polar({to.position[0] - eye[0], to.position[1] - eye[1], to.position[2] - eye[2]}, to);
+    const float pitch = (a.pitch + (b.pitch - a.pitch) * s) / kDegrees;
+    const float yaw = lerp_angle(a.yaw, b.yaw, s) / kDegrees;
+    const float length = a.length + (b.length - a.length) * s;
+    CameraView v = to;
+    v.position = {eye[0] + std::cos(pitch) * std::cos(yaw) * length, eye[1] + std::cos(pitch) * std::sin(yaw) * length,
+                  eye[2] - std::sin(pitch) * length};
+    v.pitch = from.pitch + (to.pitch - from.pitch) * s;
+    v.yaw = lerp_angle(from.yaw, to.yaw, s);
+    return v;
+}
+
 std::shared_ptr<const formats::MdlFile> FeedAnimation::load(const std::string& path) {
     if (const auto it = cache_.find(path); it != cache_.end()) {
         return it->second;
