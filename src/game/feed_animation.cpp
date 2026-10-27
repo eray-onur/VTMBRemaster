@@ -186,6 +186,16 @@ bool FeedAnimation::start(sim::World& world, NpcActions& actions, sim::Player& p
     return true;
 }
 
+void FeedAnimation::release(std::string_view phase, bool dead, sim::World& world, NpcActions& actions, float time) {
+    // Drained, the victim falls where it is (the caller's ragdoll) and plays
+    // no release; alive, it stumbles off by its release's motion.
+    phase_ = Phase::Release;
+    begin(phase, world, actions, time, false, !dead, true);
+    if (dead) {
+        drained_ = victim_;
+    }
+}
+
 void FeedAnimation::begin(std::string_view phase, sim::World& world, NpcActions& actions, float time, bool loop,
                           bool victim, bool moving) {
     const auto mine = find(player_model_, attacker(phase));
@@ -211,21 +221,37 @@ std::optional<FeedAnimation::Body> FeedAnimation::update(sim::World& world, NpcA
     const bool done = time >= phase_start_ + phase_length_;
     const sim::Character* them = world.character(victim_);
     const bool dead = !them || sim::dead(*them);
-    if (phase_ != Phase::Release && (!feeding || dead)) {
-        // Let go: both release, the victim stumbling off; drained, the
-        // victim falls where it is (the caller's ragdoll).
-        phase_ = Phase::Release;
-        begin("FEED_RELEASE", world, actions, time, false, !dead, true);
-        if (dead) {
-            drained_ = victim_;
+    const bool feeds = feeding && !dead;
+    if (!done) {
+        return body_;
+    }
+    // vampire.dll's grapple update (0x101655b0): the next phase as a
+    // sequence ends. The grab ends in the bite while the player feeds,
+    // else a plain release; the bite and each round of the feed loop in
+    // the loop again, else the feed release.
+    switch (phase_) {
+    case Phase::Engage:
+        if (feeds) {
+            phase_ = Phase::Bite;
+            begin("BITE", world, actions, time, false);
+        } else {
+            release("RELEASE", dead, world, actions, time);
         }
-    } else if (phase_ == Phase::Engage && done) {
-        phase_ = Phase::Bite;
-        begin("BITE", world, actions, time, false);
-    } else if (phase_ == Phase::Bite && done) {
-        phase_ = Phase::Loop;
-        begin("FEED_LOOP", world, actions, time, true);
-    } else if (phase_ == Phase::Release && done) {
+        break;
+    case Phase::Bite:
+    case Phase::Loop:
+        if (feeds) {
+            if (phase_ == Phase::Loop) {
+                phase_start_ += phase_length_; // Another round of the loop.
+            } else {
+                phase_ = Phase::Loop;
+                begin("FEED_LOOP", world, actions, time, true);
+            }
+        } else {
+            release("FEED_RELEASE", dead, world, actions, time);
+        }
+        break;
+    case Phase::Release:
         victim_ = sim::kNoEntity;
         phase_ = Phase::Engage;
         return std::nullopt;

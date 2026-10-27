@@ -118,14 +118,21 @@ TEST_CASE("Feeding integration: the embrace from behind, its phases and release"
     CHECK(phases[0] == "feeding_attacker_tallvictim_back_engage");
     CHECK(phases[1] == "feeding_attacker_tallvictim_back_bite");
     CHECK(phases[2] == "feeding_attacker_tallvictim_back_feed_loop");
-    // Let go: the release, then it is over, the victim alive.
+    // Let go: the loop's round ends first (61 frames at 30 fps), then the
+    // feed release, then it is over, the victim alive.
     player.stop_feeding(w);
     std::optional<game::FeedAnimation::Body> b = feed.update(w, actions, false, 3.0f);
     REQUIRE(b);
-    CHECK(b->sequence == "feeding_attacker_tallvictim_back_feed_release");
-    for (float t = 3.0f; t < 8.0f && b; t += 0.05f) {
+    CHECK(b->sequence == "feeding_attacker_tallvictim_back_feed_loop");
+    float released = -1;
+    for (float t = 3.0f; t < 10.0f && b; t += 0.05f) {
         b = feed.update(w, actions, false, t);
+        if (b && released < 0 && b->sequence == "feeding_attacker_tallvictim_back_feed_release") {
+            released = t;
+        }
     }
+    CHECK(released > 3.0f);
+    CHECK(released < 3.0f + 61.0f / 30.0f + 0.1f);
     CHECK_FALSE(feed.active());
     CHECK(feed.take_drained() == sim::kNoEntity);
     CHECK_FALSE(sim::dead(*w.character(victim)));
@@ -173,4 +180,40 @@ TEST_CASE("The feeding camera eases in and out as the client's views do") {
     // A quarter of the way in: smoothstep 0.156.
     v = game::blend_views(eye, behind, side, 0.25f);
     CHECK(std::atan2(v.position[1], -v.position[0]) * 57.2958f == doctest::Approx(0.15625f * 90.0f).epsilon(0.01));
+}
+
+TEST_CASE("Feeding integration: let go during the grab, a plain release") {
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem gfs(*game);
+    game::Session session(gfs, {});
+    session.start("sm_hub_1");
+    sim::World& w = session.world();
+    sim::Player& player = *w.player();
+    const sim::EntityId victim = w.find("pedestrian_male").front();
+    player.teleport(w, {-953.0f, -2267.35f, -106.0f});
+    std::mt19937 rng(1);
+    player.character()->set("BloodPool", 1);
+    REQUIRE(sim::attempt_feed(w, player, victim, false, rng) == sim::FeedAttempt::Fed);
+    game::NpcActions actions(gfs);
+    game::FeedAnimation feed(gfs);
+    REQUIRE(feed.start(w, actions, player, game::player_body_model(*w.rules(), *player.character()), victim, 0.0f));
+    player.stop_feeding(w);
+    std::vector<std::string> phases;
+    for (float t = 0.0f; t < 6.0f; t += 0.05f) {
+        const auto b = feed.update(w, actions, false, t);
+        if (!b) {
+            break;
+        }
+        if (phases.empty() || phases.back() != b->sequence) {
+            phases.push_back(b->sequence);
+        }
+    }
+    REQUIRE(phases.size() == 2);
+    CHECK(phases[0] == "feeding_attacker_tallvictim_back_engage");
+    CHECK(phases[1] == "feeding_attacker_tallvictim_back_release");
+    CHECK_FALSE(feed.active());
 }

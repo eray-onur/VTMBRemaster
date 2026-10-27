@@ -8,8 +8,10 @@
 // and ..._VICTIM_<TALL|SHORT>ATTACKER_..., a man being tall and a woman
 // short (GetGrappleSize). Both stand on one origin: the victim's, less its
 // first frame's Bip01 offset turned to the player's facing, so the victim's
-// body stays where it was. The phases: engage, bite, the feed loop while
-// the player feeds, then the release.
+// body stays where it was. The phases change as a sequence ends: engage,
+// then the bite if the player feeds (else RELEASE); the bite and each round
+// of the feed loop lead to the loop again while the player feeds, else to
+// FEED_RELEASE.
 
 #include "openbl/game/camera.hpp"
 #include "openbl/game/npc_actions.hpp"
@@ -46,9 +48,8 @@ public:
     // the models lack the activities on both sides.
     bool start(sim::World& world, NpcActions& actions, sim::Player& player, const std::string& player_model,
                sim::EntityId victim, float time);
-    // Each frame: `feeding` false, the release plays (once; the victim held
-    // where it ends if dead). What the player's body plays now; empty once
-    // it is all over.
+    // Each frame (`feeding`: the player still feeds): what the player's body
+    // plays now; empty once the release is over.
     struct Body {
         std::string sequence;
         std::uint32_t restart = 0;
@@ -78,6 +79,7 @@ private:
     // `moving`).
     void begin(std::string_view phase, sim::World& world, NpcActions& actions, float time, bool loop,
                bool victim = true, bool moving = false);
+    void release(std::string_view phase, bool dead, sim::World& world, NpcActions& actions, float time);
 
     const vfs::GameFileSystem& files_;
     std::map<std::string, std::shared_ptr<const formats::MdlFile>> cache_;

@@ -41,7 +41,12 @@ Feeding goes on while the key is held, the victim lives and has blood. The origi
 
 Both are put on one origin: the victim's, less the `Bip01` offset of its first frame turned to the player's facing, so the victim's body stays where it stood; the victim faces the player's way from behind and the other way in front.
 
-The phases OpenBL plays: `ENGAGE`, `BITE`, `FEED_LOOP` while feeding lasts, then `FEED_RELEASE`. The models also have `IDLE` (holding without biting), `RELEASE`, `ATTACK_RELEASE` and `RELEASE_PC_FLYBACK`; which of them the original plays when is not read. A victim drained to death plays no release of its own: it falls limp where it was held (OpenBL's ragdoll). ## The feeding camera
+The phases change as the sequence playing ends (`vampire.dll`'s grapple update, `0x101655b0`; activity ids `ACT_FEEDING_ENGAGE` 0xf5b, `_ATTACK_RELEASE` 0xf6d, `_IDLE` 0xf64, `_BITE` 0xf76, `_FEED_LOOP` 0xf7f, `_FEED_RELEASE` 0xf88, `_RELEASE` 0xf91, `_RELEASE_PC_FLYBACK` 0xf9a):
+
+- the grab (`ENGAGE`, or `IDLE`) ends in the `BITE` if the player still feeds, else in a plain `RELEASE`;
+- the bite, and each round of the `FEED_LOOP`, lead to the loop again while the player feeds and the victim can be fed on, else to `FEED_RELEASE`. So letting go finishes the loop's round (about 2 s) before the release.
+
+Either release becomes `RELEASE_PC_FLYBACK` (the player thrown back) when a check on the player (virtual `+0x6a8`) holds; what it tests is not read, and OpenBL never plays it. `ATTACK_RELEASE` is not reached from feeding. A victim drained to death plays no release of its own: it falls limp where it was held (OpenBL's ragdoll) as the player's release begins.
 
 `client.dll`'s camera (`0x100fe7f0`, which also runs the seduction and death cameras) follows its `camfeed_` ConVars, *t* seconds after the feeding began (times a rate the client keeps at 1):
 
