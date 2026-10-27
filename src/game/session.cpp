@@ -65,6 +65,7 @@ Session::Map& Session::load(std::string_view name) {
     map->bsp = std::make_unique<formats::BspFile>(formats::parse_bsp(*data));
     map->world = std::make_unique<sim::World>(*map->bsp, scripts_.get());
     map->world->set_rules(&rules_);
+    map->world->load_prop_collision(files_);
     if (options_.on_new_world) {
         options_.on_new_world(*map->world);
     }

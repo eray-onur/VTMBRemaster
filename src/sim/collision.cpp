@@ -90,6 +90,12 @@ Trace Collision::trace(std::size_t model, const Vec3& start, const Vec3& end, co
     }
     if (model == 0 && (mask & contents::Solid)) {
         trace_displacements(s);
+        for (const Hull& h : hulls_) {
+            if (h.maxs[0] >= s.lo[0] && h.mins[0] <= s.hi[0] && h.maxs[1] >= s.lo[1] && h.mins[1] <= s.hi[1] &&
+                h.maxs[2] >= s.lo[2] && h.mins[2] <= s.hi[2]) {
+                trace_hull(s, h);
+            }
+        }
     }
     Trace& r = s.result;
     for (int k = 0; k < 3; ++k) {
@@ -207,6 +213,102 @@ void Collision::trace_brush(Sweep& s, std::size_t brush) const {
         r.fraction = std::max(enter, 0.0f);
         r.normal = hit_normal;
         r.contents = b.contents;
+    }
+}
+
+void Collision::add_hull(std::span<const Vec3> points, std::span<const std::array<std::uint32_t, 3>> triangles) {
+    if (points.size() < 4) {
+        return;
+    }
+    Hull h;
+    h.mins = points[0];
+    h.maxs = points[0];
+    Vec3 centre{};
+    for (const Vec3& p : points) {
+        for (int k = 0; k < 3; ++k) {
+            h.mins[k] = std::min(h.mins[k], p[k]);
+            h.maxs[k] = std::max(h.maxs[k], p[k]);
+            centre[k] += p[k] / static_cast<float>(points.size());
+        }
+    }
+    auto add_plane = [&](Vec3 n, float d) {
+        for (const auto& [m, e] : h.planes) {
+            if (std::abs(m[0] - n[0]) + std::abs(m[1] - n[1]) + std::abs(m[2] - n[2]) < 1e-3f && std::abs(e - d) < 0.05f) {
+                return;
+            }
+        }
+        h.planes.emplace_back(n, d);
+    };
+    for (const auto& t : triangles) {
+        if (t[0] >= points.size() || t[1] >= points.size() || t[2] >= points.size()) {
+            continue;
+        }
+        const Vec3& a = points[t[0]];
+        Vec3 n = cross(sub(points[t[1]], a), sub(points[t[2]], a));
+        const float len = std::sqrt(dot(n, n));
+        if (len < 1e-4f) {
+            continue;
+        }
+        n = {n[0] / len, n[1] / len, n[2] / len};
+        float d = dot(n, a);
+        if (dot(n, centre) > d) { // Facing inwards: turn it out.
+            n = {-n[0], -n[1], -n[2]};
+            d = -d;
+        }
+        add_plane(n, d);
+    }
+    // The bounds' axial planes as bevels, so a box does not catch on edges.
+    for (int k = 0; k < 3; ++k) {
+        Vec3 n{};
+        n[static_cast<std::size_t>(k)] = 1.0f;
+        add_plane(n, h.maxs[static_cast<std::size_t>(k)]);
+        n[static_cast<std::size_t>(k)] = -1.0f;
+        add_plane(n, -h.mins[static_cast<std::size_t>(k)]);
+    }
+    hulls_.push_back(std::move(h));
+}
+
+// A hull as a brush: the box against each plane pushed out by its reach.
+void Collision::trace_hull(Sweep& s, const Hull& hull) const {
+    float enter = -1.0f, leave = 1.0f;
+    bool start_out = false, end_out = false;
+    Vec3 hit_normal{};
+    for (const auto& [n, d] : hull.planes) {
+        const float dist = d + reach(n, s.extents);
+        const float d1 = dot(s.start, n) - dist;
+        const float d2 = dot(s.end, n) - dist;
+        end_out = end_out || d2 > 0;
+        start_out = start_out || d1 > 0;
+        if (d1 > 0 && (d2 >= kClipEpsilon || d2 >= d1)) {
+            return;
+        }
+        if (d1 <= 0 && d2 <= 0) {
+            continue;
+        }
+        if (d1 > d2) {
+            const float f = std::max((d1 - kClipEpsilon) / (d1 - d2), 0.0f);
+            if (f > enter) {
+                enter = f;
+                hit_normal = n;
+            }
+        } else {
+            leave = std::min(leave, (d1 + kClipEpsilon) / (d1 - d2));
+        }
+    }
+    Trace& r = s.result;
+    if (!start_out) {
+        r.start_solid = true;
+        if (!end_out) {
+            r.all_solid = true;
+            r.fraction = 0;
+            r.contents = contents::Solid;
+        }
+        return;
+    }
+    if (enter < leave && enter > -1 && enter < r.fraction) {
+        r.fraction = std::max(enter, 0.0f);
+        r.normal = hit_normal;
+        r.contents = contents::Solid;
     }
 }
 

@@ -4,6 +4,11 @@
 #include "openbl/sim/damage.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/triggers.hpp"
+#include "openbl/formats/error.hpp"
+#include "openbl/formats/mdl.hpp"
+#include "openbl/formats/path.hpp"
+#include "openbl/formats/phy.hpp"
+#include "openbl/vfs/game_filesystem.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -814,6 +819,90 @@ void World::trace_npcs(const formats::Vec3& start, const formats::Vec3& end, con
     if (player_ && player_->id() != ignore && !player_->removed()) {
         sweep_box(start, end, mins, maxs, player_->feet(), player_->mins(), player_->maxs(), player_->id(), best);
     }
+}
+
+std::size_t World::load_prop_collision(const vfs::GameFileSystem& files) {
+    struct Shape {
+        bool loaded = false;
+        std::vector<formats::PhyConvex> pieces; // Model space.
+        std::optional<std::pair<formats::Vec3, formats::Vec3>> box;
+    };
+    std::map<std::size_t, Shape> shapes;
+    std::size_t solid = 0;
+    for (const formats::BspStaticProp& prop : bsp_.static_props) {
+        if (prop.solid == 0 || prop.model >= bsp_.static_prop_models.size()) {
+            continue;
+        }
+        Shape& shape = shapes[prop.model];
+        if (!shape.loaded) {
+            shape.loaded = true;
+            const std::string path = formats::normalize_game_path(bsp_.static_prop_models[prop.model]);
+            try {
+                if (prop.solid == 6) {
+                    std::string phy = path;
+                    if (phy.size() > 4) {
+                        phy.replace(phy.size() - 4, 4, ".phy");
+                    }
+                    if (const auto data = files.read(phy)) {
+                        for (auto& s : formats::parse_phy(*data).solids) {
+                            for (auto& piece : s.pieces) {
+                                shape.pieces.push_back(std::move(piece));
+                            }
+                        }
+                    }
+                }
+                if (shape.pieces.empty()) {
+                    if (const auto data = files.read(path)) {
+                        const formats::MdlFile mdl = formats::parse_mdl(*data);
+                        if (mdl.hull_max[0] > mdl.hull_min[0]) {
+                            shape.box = std::pair{formats::Vec3{mdl.hull_min[0], mdl.hull_min[1], mdl.hull_min[2]},
+                                                  formats::Vec3{mdl.hull_max[0], mdl.hull_max[1], mdl.hull_max[2]}};
+                        }
+                    }
+                }
+            } catch (const formats::FormatError&) {
+            }
+        }
+        if (shape.pieces.empty() && !shape.box) {
+            continue;
+        }
+        // Source's angle matrix: yaw about Z, pitch about Y, roll about X.
+        constexpr float kRad = 3.14159265f / 180.0f;
+        const float sp = std::sin(prop.angles[0] * kRad), cp = std::cos(prop.angles[0] * kRad);
+        const float sy = std::sin(prop.angles[1] * kRad), cy = std::cos(prop.angles[1] * kRad);
+        const float sr = std::sin(prop.angles[2] * kRad), cr = std::cos(prop.angles[2] * kRad);
+        const float m[3][3] = {{cp * cy, sr * sp * cy - cr * sy, cr * sp * cy + sr * sy},
+                               {cp * sy, sr * sp * sy + cr * cy, cr * sp * sy - sr * cy},
+                               {-sp, sr * cp, cr * cp}};
+        auto place = [&](const std::array<float, 3>& v) {
+            return formats::Vec3{m[0][0] * v[0] + m[0][1] * v[1] + m[0][2] * v[2] + prop.origin[0],
+                                 m[1][0] * v[0] + m[1][1] * v[1] + m[1][2] * v[2] + prop.origin[1],
+                                 m[2][0] * v[0] + m[2][1] * v[1] + m[2][2] * v[2] + prop.origin[2]};
+        };
+        std::vector<formats::Vec3> points;
+        for (const formats::PhyConvex& piece : shape.pieces) {
+            points.clear();
+            for (const auto& v : piece.vertices) {
+                points.push_back(place(v));
+            }
+            collision_->add_hull(points, piece.triangles);
+        }
+        if (shape.pieces.empty()) {
+            // The model's box: its eight corners, as twelve triangles.
+            const auto& [lo, hi] = *shape.box;
+            points.clear();
+            for (int c = 0; c < 8; ++c) {
+                points.push_back(place({c & 1 ? hi[0] : lo[0], c & 2 ? hi[1] : lo[1], c & 4 ? hi[2] : lo[2]}));
+            }
+            static constexpr std::array<std::uint32_t, 3> kBox[] = {{0, 1, 3}, {0, 3, 2}, {4, 6, 7}, {4, 7, 5},
+                                                                    {0, 4, 5}, {0, 5, 1}, {2, 3, 7}, {2, 7, 6},
+                                                                    {0, 2, 6}, {0, 6, 4}, {1, 5, 7}, {1, 7, 3}};
+            collision_->add_hull(points, kBox);
+        }
+        ++solid;
+    }
+    touch();
+    return solid;
 }
 
 bool npc_character_class(std::string_view classname) {

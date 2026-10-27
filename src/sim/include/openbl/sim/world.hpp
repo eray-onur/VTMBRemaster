@@ -169,6 +169,11 @@ public:
                 const formats::Vec3& maxs, std::int32_t mask = contents::PlayerSolid,
                 EntityId ignore = kNoEntity) const;
     const Collision& collision() const { return *collision_; }
+    // Static props stand in the way (docs/formats/physics.md#static-props): each solid
+    // one's collision hulls, from its model's .phy (solid 6, VPhysics), or
+    // its model's box (solid 2), placed as the map places the prop. Returns
+    // how many props were made solid.
+    std::size_t load_prop_collision(const vfs::GameFileSystem& files);
 
     // The player, created at the first info_player_start (a unit above it,
     // lifted out of anything solid) the first time it is asked for. With

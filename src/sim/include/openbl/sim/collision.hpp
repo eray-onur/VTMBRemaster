@@ -11,6 +11,8 @@
 #include "openbl/sim/transform.hpp"
 
 #include <cstdint>
+#include <span>
+#include <utility>
 #include <vector>
 
 namespace openbl::sim {
@@ -56,6 +58,13 @@ public:
                       const formats::Vec3& end, const formats::Vec3& mins, const formats::Vec3& maxs,
                       std::int32_t mask) const;
 
+    // A solid convex piece that is not a brush (a static prop's collision
+    // hull), by its points and triangles in world space: traces of model 0
+    // with contents::Solid in their mask stop at it as at a brush (its
+    // faces' planes, with the axial planes of its bounds as bevels).
+    void add_hull(std::span<const formats::Vec3> points, std::span<const std::array<std::uint32_t, 3>> triangles);
+    std::size_t hull_count() const { return hulls_.size(); }
+
 private:
     struct Sweep;
     void trace_node(Sweep& s, std::int32_t node) const;
@@ -69,6 +78,12 @@ private:
         formats::Vec3 mins, maxs;
         std::vector<Triangle> triangles;
     };
+    struct Hull {
+        std::vector<std::pair<formats::Vec3, float>> planes; // Outward normal, distance.
+        formats::Vec3 mins, maxs;
+    };
+    void trace_hull(Sweep& s, const Hull& hull) const;
+    std::vector<Hull> hulls_;
 
     const formats::BspFile& bsp_;
     std::vector<Displacement> displacements_;

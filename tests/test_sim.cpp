@@ -548,3 +548,32 @@ TEST_CASE("Use: the player opens a door away from where they stand, and not a lo
     CHECK_FALSE(world.render_transform(locked)); // ...and stays shut.
 }
 
+
+TEST_CASE("Collision: static props stand in the way") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/sp_tutorial_1.bsp"));
+    World world(bsp);
+    const std::size_t solid = world.load_prop_collision(fs);
+    // A drop onto each solid prop stops on it, above its origin (props
+    // were see-through before).
+    std::size_t props = 0, stopped = 0;
+    for (const auto& prop : bsp.static_props) {
+        if (prop.solid == 0) {
+            continue;
+        }
+        ++props;
+        const formats::Vec3 above{prop.origin[0], prop.origin[1], prop.origin[2] + 400};
+        const formats::Vec3 at{prop.origin[0], prop.origin[1], prop.origin[2] + 1};
+        // Against the props alone: what the world's brushes stop says nothing.
+        const Trace with = world.trace(above, at, {0, 0, 0}, {0, 0, 0}, contents::Solid);
+        stopped += with.fraction < 1.0f;
+    }
+    MESSAGE(solid << " of " << props << " solid static props loaded; a drop stopped above " << stopped);
+    CHECK(solid > props * 9 / 10);
+    CHECK(world.collision().hull_count() >= solid);
+    CHECK(stopped > props * 3 / 4);
+}
