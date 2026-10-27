@@ -159,6 +159,7 @@ public:
     // One of a surface's or scheme's sound files, picked at random (empty if
     // the list is).
     std::string pick_sound(const std::vector<std::string>& files);
+    std::mt19937& sound_rng() { return sound_rng_; }
     // A folder scheme's sound (vampire.dll's SndScheme tables): under
     // sound/<folder>, "<name>.wav" or one of "<name>_1.wav", "<name>_2.wav",
     // ...; a folder lacking it falls back to its parent's

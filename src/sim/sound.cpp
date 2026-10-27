@@ -115,6 +115,35 @@ std::string character_sound_folder(const World& world, EntityId npc) {
     return "character/" + own;
 }
 
+SoundId play_npc_footstep(World& world, EntityId npc, bool heavy) {
+    const Entity* e = world.entity(npc);
+    if (!e) {
+        return 0;
+    }
+    float volume = heavy ? 0.85f : 0.5f, distance = heavy ? 512.0f : 256.0f;
+    if (const Rules* rules = world.rules()) {
+        const std::string name(e->value("stattemplate"));
+        auto t = formats::resolve_char_template(rules->templates, name.empty() ? "NPCGeneric" : name);
+        if (t.template_name.empty()) {
+            t = formats::resolve_char_template(rules->templates, "NPCGeneric");
+        }
+        const auto field = [&](std::string_view key, float fallback) {
+            const std::string_view v = formats::vdata_field(t.general, key);
+            return v.empty() ? fallback : static_cast<float>(std::atof(std::string(v).c_str()));
+        };
+        volume = field(heavy ? "HeavyFootfallVol" : "NormalFootfallVol", volume);
+        distance = field(heavy ? "HeavyFootfallDist" : "NormalFootfallDist", distance);
+    }
+    // The surface it stands on.
+    const formats::Vec3 at = e->position();
+    const Trace t = world.trace({at[0], at[1], at[2] + 8.0f}, {at[0], at[1], at[2] - 32.0f}, {0, 0, 0}, {0, 0, 0},
+                                contents::Solid, npc);
+    const formats::SurfaceProperty& surface = world.surface(t.fraction < 1.0f ? t.texinfo : -1);
+    const bool left = std::uniform_int_distribution<int>(0, 1)(world.sound_rng()) == 0;
+    return world.play_sound(npc, world.pick_sound(surface.all(left ? "stepleft" : "stepright")), volume,
+                            soundlevel_for_radius(distance));
+}
+
 SoundId play_character_sound(World& world, EntityId npc, std::string_view name) {
     const std::string folder = character_sound_folder(world, npc);
     return folder.empty() ? 0 : world.play_sound(npc, world.scheme_sound(folder, name));

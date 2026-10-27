@@ -276,7 +276,7 @@ Blend grids step evenly from the start to the end value. Andrei's `run` blends `
 | Id | Uses | Options seen | Probably |
 |---|---|---|---|
 | 4006, 4007 | 272, 104 | — | creature footsteps or attacks (rat) |
-| 2050–2053 | 567 | — | melee attack phases |
+| 2050–2053 | 567 | — | NPC footsteps: 2050 and 2051 normal, 2052 and 2053 heavy (`vampire.dll`'s `CAI_BaseNPC::HandleAnimEvent`; [AUDIO.md](../AUDIO.md#footsteps)) |
 | 3031 | 105 | — | Ming Xiao attack |
 | 5001, 5003 | 146 | `4` | weapon fire or reload |
 | 5118, 5116, 5117, 5120, 5112, 5115 | 111 | `Root;d_animalism_bat_trail_emitter`, `BlowSmoke_Emitter` | start a particle emitter, optionally at an attachment |

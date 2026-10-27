@@ -124,10 +124,15 @@ private:
         std::size_t step = 0;
         float started = 0;     // Of the step.
         float last_cycle = 0;  // Root motion taken up to here.
+        float event_time = 0;  // A loop's animation events fired up to here.
         std::optional<float> hold;
         Playing playing;
     };
     std::optional<Sequence> find(const std::string& model, std::string_view activity);
+    // The footstep events (2050, 2051 normal; 2052, 2053 heavy) of `s` passed
+    // between cycles `from` and `to` (counted from the sequence's start; a
+    // loop's run past 1): their footsteps.
+    static void footsteps(sim::World& world, sim::EntityId id, const Sequence& s, float from, float to);
     std::shared_ptr<const formats::MdlFile> load(const std::string& path);
     void start(Actor& actor, std::size_t step, float time);
     // Shows `s` from `time` (a flight's sequences).

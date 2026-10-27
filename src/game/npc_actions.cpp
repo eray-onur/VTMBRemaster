@@ -299,6 +299,23 @@ bool NpcActions::play(sim::World& world, sim::EntityId id, const std::vector<std
     return true;
 }
 
+void NpcActions::footsteps(sim::World& world, sim::EntityId id, const Sequence& s, float from, float to) {
+    if (to <= from) {
+        return;
+    }
+    for (const formats::MdlEvent& ev : s.file->sequences[s.index].events) {
+        if (ev.id < 2050 || ev.id > 2053) {
+            continue;
+        }
+        for (float k = std::floor(from); k <= std::floor(to); k += 1.0f) {
+            const float at = k + ev.cycle;
+            if (at > from && at <= to) {
+                sim::play_npc_footstep(world, id, ev.id >= 2052);
+            }
+        }
+    }
+}
+
 void NpcActions::update(sim::World& world, float time) {
     for (auto it = actors_.begin(); it != actors_.end();) {
         Actor& a = it->second;
@@ -306,6 +323,12 @@ void NpcActions::update(sim::World& world, float time) {
         if (!e || e->removed()) {
             it = actors_.erase(it);
             continue;
+        }
+        if (!a.looping.empty() && !a.chain.empty() && a.chain[0].duration > 0) {
+            const Sequence& s = a.chain[0];
+            footsteps(world, it->first, s, std::max(a.event_time - a.started, 0.0f) / s.duration,
+                      (time - a.started) / s.duration);
+            a.event_time = time;
         }
         if ((a.flight && fly(world, *e, a, time)) || !a.looping.empty()) {
             ++it;
@@ -324,6 +347,7 @@ void NpcActions::update(sim::World& world, float time) {
             const formats::MdlSequence& seq = s.file->sequences[s.index];
             const auto from = anim::sequence_root_motion(*s.file, seq, a.last_cycle);
             const auto to = anim::sequence_root_motion(*s.file, seq, std::min(cycle, 1.0f));
+            footsteps(world, it->first, s, a.last_cycle, std::min(cycle, 1.0f));
             a.last_cycle = std::min(cycle, 1.0f);
             const float dx = to[0] - from[0], dy = to[1] - from[1];
             if (a.moving && (dx != 0.0f || dy != 0.0f)) {

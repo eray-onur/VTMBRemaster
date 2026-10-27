@@ -8,6 +8,7 @@
 #include "openbl/sim/disciplines.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/formats/vpk.hpp"
+#include "openbl/game/npc_actions.hpp"
 #include "openbl/game/session.hpp"
 #include "openbl/game/sound_player.hpp"
 #include "openbl/sim/sound.hpp"
@@ -622,4 +623,38 @@ TEST_CASE("Discipline sounds integration: activate, the loop while it lasts, dea
     w.advance(0.1);
     CHECK(playing().contains("disciplines/celerity/deactivate.wav"));
     CHECK_FALSE(playing().contains("disciplines/celerity/maintain.wav loop"));
+}
+
+TEST_CASE("NPC footsteps integration: a running NPC steps on its run's footstep events") {
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem gfs(*game);
+    game::Session session(gfs, {});
+    session.start("sm_hub_1");
+    sim::World& w = session.world();
+    game::NpcActions actions(gfs);
+    sim::EntityId runner = sim::kNoEntity;
+    for (sim::EntityId id = 0; id < w.entity_count() && runner == sim::kNoEntity; ++id) {
+        const sim::Entity* e = w.entity(id);
+        if (e && sim::npc_character_class(e->classname()) && !e->hidden() && actions.loop(w, id, "ACT_RUN", 0.0f)) {
+            runner = id;
+        }
+    }
+    REQUIRE(runner != sim::kNoEntity);
+    std::set<sim::SoundId> steps;
+    for (int i = 1; i <= 60; ++i) {
+        actions.update(w, i * 0.05f);
+        w.advance(0.0);
+        for (const auto& [id, s] : w.sounds()) {
+            if (s.source == runner && formats::normalize_game_path(s.path).find("step") != std::string::npos) {
+                steps.insert(id);
+            }
+        }
+        w.advance(0.05);
+    }
+    MESSAGE(w.entity(runner)->value("model") << ": " << steps.size() << " steps in 3 s");
+    CHECK(steps.size() >= 4);
 }

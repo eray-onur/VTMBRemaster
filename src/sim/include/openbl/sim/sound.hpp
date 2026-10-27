@@ -70,6 +70,13 @@ SoundId play_impact_sound(World& world, const formats::SurfaceProperty& surface,
 // template's, or for "Male, Female" the model's (OpenBL: a woman's model
 // names her: "female", prostitute, stripper, "_girl").
 std::string character_sound_folder(const World& world, EntityId npc);
+// An NPC's footstep (vampire.dll 0x1026d460, on its model's animation
+// events 2050 and 2051, heavy 2052 and 2053): the stepleft or stepright of
+// the surface under it, one at random, at its template's
+// NormalFootfallVol and heard NormalFootfallDist away (HeavyFootfall*;
+// footstep_npc_use_templates 1), else footstep_normal_vol 0.5 over
+// footstep_normal_dist 256 (heavy: 0.85 over 512).
+SoundId play_npc_footstep(World& world, EntityId npc, bool heavy);
 // Its sound `name` (sndscheme_char.txt: "pain", "death", "riled", ...).
 SoundId play_character_sound(World& world, EntityId npc, std::string_view name);
 
