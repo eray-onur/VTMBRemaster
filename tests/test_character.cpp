@@ -560,3 +560,34 @@ TEST_CASE("Disciplines: Celerity, the player's time against the world's") {
     end_all_disciplines(brujah);
     CHECK(celerity_rate(brujah) == 1.0f);
 }
+
+TEST_CASE("Disciplines: Auspex's auras, how far, and Protean's heat above it") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const Rules rules = Rules::load(fs);
+    Character malk = Character::from_template(rules, "Player_Malkavian", 1);
+    CHECK(aura_sight(malk).kind == AuraSight::Kind::None);
+    malk.set("Auspex", 5);
+    const float radius[] = {200, 324, 578, 872, 1200}; // stats.txt's Auspex_Radius.
+    for (int level = 1; level <= 5; ++level) {
+        REQUIRE(activate_discipline(malk, "Auspex", level) == Activation::Activated);
+        const AuraSight s = aura_sight(malk);
+        CHECK(s.kind == AuraSight::Kind::Aura);
+        CHECK(s.level == level);
+        CHECK(s.radius == radius[level - 1]);
+        malk.set("BloodPool", 10);
+    }
+    end_all_disciplines(malk);
+    // Protean above Auspex: heat.
+    Character gangrel = Character::from_template(rules, "Player_Gangrel", 1);
+    gangrel.set("Protean", 2);
+    REQUIRE(activate_discipline(gangrel, "Protean", 2) == Activation::Activated);
+    CHECK(aura_sight(gangrel).kind == AuraSight::Kind::Heat);
+    CHECK(aura_sight(gangrel).radius == 324);
+    CHECK(aura_effect("Calm", false) == "D_AuspexAura_Calm_Emitter");
+    CHECK(aura_effect("Angry", true) == "D_AuspexAura_Angry_Kindred_Emitter");
+    CHECK(aura_effect("Afraid", true, true) == "D_AuspexAura_Afraid_Diablerist_Emitter");
+}

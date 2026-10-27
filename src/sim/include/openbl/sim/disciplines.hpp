@@ -65,6 +65,24 @@ std::vector<DisciplineParticle> discipline_particles(const Character& character)
 // 1 / rate.
 float celerity_rate(const Character& character);
 
+// What the character sees of others (CBaseCombatCharacter::UpdateAuspex):
+// the highest of Auspex and Divine Vision shows auras, Protean above both
+// its heat; within the Auspex discipline's Auspex_Radius table at that
+// level (200, 324, 578, 872, 1200 units).
+struct AuraSight {
+    enum class Kind { None, Aura, Heat } kind = Kind::None;
+    bool divine = false; // Divine Vision's: Kindred angry, the rest innocent.
+    int level = 0;
+    float radius = 0;
+};
+AuraSight aura_sight(const Character& character);
+
+// The aura particle effect for a character seen: D_AuspexAura_<mood>_
+// <kind>Emitter (vampire.dll's table, 0x10619f20: kinds "", "Diablerist_",
+// "Kindred_"; moods Afraid, Angry, Calm, Confused, Frenzied, Innocent,
+// Obfuscated, Suspicious).
+std::string aura_effect(std::string_view mood, bool kindred, bool diablerist = false);
+
 // Potence on a melee blow (CBaseCombatCharacter::OnTakeDamage and
 // CreatePotenceHitEffect): which of D_Potence_Hit-1..4_Emitter shows on
 // the victim for a blow of `points` damage from `attacker`: 0 when its

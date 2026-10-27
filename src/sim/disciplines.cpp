@@ -203,6 +203,42 @@ void run_disciplines(Character& character, double seconds) {
     }
 }
 
+AuraSight aura_sight(const Character& character) {
+    AuraSight sight;
+    const int auspex = character.current("Active_Auspex");
+    const int divine = character.current("Active_Divine_Vision");
+    const int protean = character.current("Active_Protean");
+    int level = std::max(auspex, 0);
+    if (level > 0) {
+        sight.kind = AuraSight::Kind::Aura;
+    }
+    if (divine > level) {
+        level = divine;
+        sight.kind = AuraSight::Kind::Aura;
+        sight.divine = true;
+    }
+    if (protean > level) {
+        level = protean;
+        sight.kind = AuraSight::Kind::Heat;
+        sight.divine = false;
+    }
+    if (level <= 0) {
+        return {};
+    }
+    sight.level = level;
+    if (const formats::StatDef* def = discipline_def(character.rules(), "Auspex")) {
+        if (const auto it = def->tables.find("Auspex_Radius"); it != def->tables.end() && !it->second.empty()) {
+            sight.radius = static_cast<float>(it->second[std::min<std::size_t>(level, it->second.size() - 1)]);
+        }
+    }
+    return sight;
+}
+
+std::string aura_effect(std::string_view mood, bool kindred, bool diablerist) {
+    return "D_AuspexAura_" + std::string(mood) + "_" + (diablerist ? "Diablerist_" : kindred ? "Kindred_" : "") +
+           "Emitter";
+}
+
 float celerity_rate(const Character& character) {
     static constexpr float kWorld[6] = {1.0f, 0.84f, 0.73f, 0.62f, 0.51f, 0.40f};
     const int level = std::clamp(character.current("Active_Celerity"), 0, 5);

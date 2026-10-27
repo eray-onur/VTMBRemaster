@@ -1995,6 +1995,8 @@ private:
     std::map<std::string, CharacterEffect> discipline_effects_; // By discipline, definition and bone.
     std::vector<CharacterEffect> timed_effects_;
     std::map<std::uint32_t, std::size_t> bullet_trails_; // Bullets in flight: their trail effects.
+    std::map<sim::EntityId, std::pair<std::string, CharacterEffect>> aura_effects_; // Auspex's, by character.
+    std::map<std::string, int> cast_levels_; // Disciplines' levels last frame, for their casting effects.
     // The view as this frame draws it, for effects drawn in the view.
     std::optional<render::ParticleRenderer::ViewFrame> view_frame_;
     float view_aspect_ = 4.0f / 3.0f;
@@ -2118,6 +2120,95 @@ private:
             }
             place_effect(it->second);
             ++it;
+        }
+        // Auspex (docs/scripting/disciplines.md#auspex): an aura on everyone
+        // alive within its radius, by their mood and kind, along their bodies;
+        // Protean's heat instead when Protean is the higher.
+        std::set<sim::EntityId> aura_seen;
+        if (walking_ && player && player->character()) {
+            const sim::AuraSight sight = sim::aura_sight(*player->character());
+            const formats::Vec3 eye = player->eye();
+            for (sim::EntityId id = 0; sight.kind != sim::AuraSight::Kind::None && id < simulation_->entity_count(); ++id) {
+                const sim::Entity* e = simulation_->entity(id);
+                const sim::Character* c = simulation_->character(id);
+                if (!e || !c || e->hidden() || e->removed() || sim::dead(*c) || !sim::npc_character_class(e->classname())) {
+                    continue;
+                }
+                const formats::Vec3 at = e->position();
+                if (std::hypot(at[0] - eye[0], at[1] - eye[1], at[2] - eye[2]) > sight.radius) {
+                    continue;
+                }
+                // The mood: the original's comes from the NPC's AI
+                // (virtual 0x59c), which OpenBL's NPCs lack; angry when they
+                // fight the player, else calm. Divine Vision: Kindred
+                // angry, the rest innocent.
+                std::string definition = "D_Protean_HeatEmitter";
+                if (sight.kind == sim::AuraSight::Kind::Aura) {
+                    const std::string mood = sight.divine ? (c->kindred ? "Angry" : "Innocent")
+                                                          : npc_combat_.fighting(id) ? "Angry" : "Calm";
+                    definition = sim::aura_effect(mood, c->kindred);
+                }
+                aura_seen.insert(id);
+                auto it = aura_effects_.find(id);
+                if (it != aura_effects_.end() && it->second.first != definition) {
+                    particles_->remove(it->second.second.index);
+                    aura_effects_.erase(it);
+                    it = aura_effects_.end();
+                }
+                if (it == aura_effects_.end()) {
+                    if (auto fx = start_effect(definition, static_cast<std::int32_t>(id), "Bip01", true, {}, -1.0f)) {
+                        it = aura_effects_.emplace(id, std::make_pair(definition, std::move(*fx))).first;
+                    } else {
+                        continue;
+                    }
+                }
+                place_effect(it->second.second);
+            }
+        }
+        for (auto it = aura_effects_.begin(); it != aura_effects_.end();) {
+            if (!aura_seen.contains(it->first)) {
+                particles_->remove(it->second.second.index);
+                it = aura_effects_.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        // A discipline coming on: its casting effects (vampire.dll,
+        // 0x100524a0): Auspex's at the head and on the screen's edges,
+        // Potence's at the hands and on the screen's edges, for the three
+        // times it is given added up (what each is is not read).
+        if (walking_ && player && player->character()) {
+            struct Cast {
+                const char* discipline;
+                const char* definition;
+                const char* bone; // Empty: on the screen's edges.
+                float seconds;
+            };
+            static constexpr Cast kCasts[] = {
+                {"Auspex", "D_AuspexCast_Emitter", "Bip01 Head", 2.4f},
+                {"Auspex", "D_AuspexView_Emitter", "", 1.8f},
+                {"Potence", "D_Potence_Emitter", "Bip01 L Hand", 1.6f},
+                {"Potence", "D_Potence_Emitter", "Bip01 R Hand", 1.6f},
+                {"Potence", "D_PotenceView_Emitter", "", 1.6f},
+            };
+            for (const char* d : {"Auspex", "Potence"}) {
+                const int level = player->character()->current(std::string("Active_") + d);
+                int& before = cast_levels_[d];
+                if (level > before) {
+                    for (const Cast& c : kCasts) {
+                        if (std::string_view(c.discipline) != d) {
+                            continue;
+                        }
+                        const bool screen = *c.bone == 0;
+                        if (auto fx = start_effect(c.definition, render::CharacterRenderer::kPlayerBody, c.bone, false,
+                                                   {}, time + c.seconds,
+                                                   screen ? CharacterEffect::Screen::Border : CharacterEffect::Screen::No)) {
+                            timed_effects_.push_back(std::move(*fx));
+                        }
+                    }
+                }
+                before = level;
+            }
         }
         // Bullets in flight: their trails (projectile_particles) where they are.
         std::set<std::uint32_t> flying;
