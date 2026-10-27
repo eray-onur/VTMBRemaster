@@ -32,12 +32,14 @@ static const uint kLights = 4096;       // The instance's block holds its local 
 static const uint kFadeShift = 24;      // 8 bits: 255 - the static prop fade's opacity.
 
 // The fog (2 elements; see color.hlsli), the eye (xyz; w: element where the
-// instance blocks start), then the material params table: 8 elements per row
+// instance blocks start), the dynamic lights (4 x 2 elements, world space,
+// colours scaled), then the material params table: 8 elements per row
 // (MaterialParams), then one block per instance: its local lights (8
 // elements), then its model-to-world rows (3 elements).
 [[vk::binding(0, 1)]] StructuredBuffer<float4> material_params;
 static const uint kEye = 2;
-static const uint kParamsStart = 3;
+static const uint kDynamicLights = 3;
+static const uint kParamsStart = 11;
 static const uint kBlockSize = 11;
 
 float4 material_param(uint k) {
@@ -100,6 +102,14 @@ float3 model_light(float3 position, float3 n) {
         [unroll] for (uint i = 0; i < 2; ++i) {
             light += local_light(material_params[b + i * 4], material_params[b + i * 4 + 1],
                                  material_params[b + i * 4 + 2], material_params[b + i * 4 + 3], position, n);
+        }
+        // Dynamic lights, in the world.
+        const float3x4 m = model_to_world();
+        const float3 world = mul(m, float4(position, 1.0));
+        const float3 world_n = normalize(mul(m, float4(n, 0.0)));
+        [unroll] for (uint d = 0; d < 4; ++d) {
+            light += dynamic_light(material_params[kDynamicLights + d * 2], material_params[kDynamicLights + d * 2 + 1],
+                                   world, world_n, true);
         }
     }
     return light;

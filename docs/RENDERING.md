@@ -314,6 +314,10 @@ OpenBL, when the eye is below a water plane:
 
 **Not done:** expensive water in the 3D skybox (no targets there; it shows its fog colour until cheap water takes over; the shipped skybox sea, `la_dane_1`'s, turns cheap from 500 / 16 units).
 
+## Dynamic lights
+
+Short-lived points of light the game makes with `te->DynamicLight` (a filter, a delay, the origin, colour bytes and an exponent, a radius, how long it lasts and the radius it loses a second): a Potence hit's flash is (200, 200, 255), exponent 0, radius 500, half a second, decay 100 ([scripting/disciplines.md](scripting/disciplines.md#potence)). Code: `openbl/render/dynamic_light.hpp` (`DynamicLights` keeps them; each frame the four nearest the eye are drawn). A light's colour is in the lightmaps' terms, byte × 2^exponent / 255, as lightmap luxels decode. The world adds it to the lightmap's light at each pixel; props and characters to their vertex (or, bump-mapped, pixel) light, also by how much the normal faces it (props in the world through their instance rows, characters in model space beside their two local lights). It falls off as 1 − d² / radius² — OpenBL's: how Source's lightmaps and models fall off from a dynamic light is not read, nor does anything block it (the original's lights shine through walls too). The 3D skybox gets none.
+
 ## Still to read
 
 Eyes, the envmap and mask variants, and the compiled vertex shaders, which hold the vertex lighting.

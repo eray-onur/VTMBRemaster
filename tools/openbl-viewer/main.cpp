@@ -1380,6 +1380,7 @@ public:
             characters_->update_lighting(styles);
         }
         particles_->update(time, {viewpoint.x, viewpoint.y, viewpoint.z});
+        frame_lights_ = dynamic_lights_.at(time, {viewpoint.x, viewpoint.y, viewpoint.z});
         // The static props' fade follows the main camera in every view, as in the original.
         if (props_ && prop_fade_) {
             props_->update_fades({viewpoint.x, viewpoint.y, viewpoint.z});
@@ -1552,6 +1553,7 @@ private:
             const auto sm = to_array(projection * glm::mat4(glm::mat3(view)) * glm::translate(glm::mat4(1.0f), -sky_eye));
             settings_.camera_position = {sky_eye.x, sky_eye.y, sky_eye.z};
             settings_.skybox = true;
+            settings_.dynamic_lights = nullptr;
             settings_.visibility = view_visibility({sky_eye.x, sky_eye.y, sky_eye.z}, sm);
             prop_settings.visibility = settings_.visibility;
             // Fog distances are world units: the skybox is 1/scale size.
@@ -1587,9 +1589,12 @@ private:
         const glm::vec3 pvs_eye = v.pvs_eye.value_or(eye);
         settings_.visibility = view_visibility({pvs_eye.x, pvs_eye.y, pvs_eye.z}, m);
         prop_settings.visibility = settings_.visibility;
+        settings_.dynamic_lights = &frame_lights_;
+        prop_settings.dynamic_lights = &frame_lights_;
         render::CharacterDrawSettings character_settings{settings_.light_scale, settings_.fullbright,
                                                          &materials_->params()};
         character_settings.visibility = settings_.visibility;
+        character_settings.dynamic_lights = &frame_lights_;
         character_settings.fog = fog;
         character_settings.eye = {eye.x, eye.y, eye.z};
         character_settings.envmaps = settings_.envmaps;
@@ -1916,6 +1921,9 @@ private:
     std::optional<render::ParticleRenderer::ViewFrame> view_frame_;
     float view_aspect_ = 4.0f / 3.0f;
     game::ScreenShake shake_;
+    // Dynamic lights (a Potence hit's flash; docs/RENDERING.md#dynamic-lights).
+    render::DynamicLights dynamic_lights_;
+    std::vector<render::DynamicLight> frame_lights_; // Alive this frame.
     std::optional<CharacterEffect> start_effect(const std::string& definition, std::int32_t entity, std::string bone,
                                                 bool tree, const formats::Vec3& offset, float until,
                                                 CharacterEffect::Screen screen = CharacterEffect::Screen::No) {
@@ -2045,7 +2053,7 @@ private:
     }
     // Potence on a blow (docs/scripting/disciplines.md#potence): the
     // victim's D_Potence_Hit-N_Emitter where it was struck for 10 seconds,
-    // with its sound; a killing blow also the deathblow's two emitters (at
+    // with its sound and a flash of light; a killing blow also the deathblow's two emitters (at
     // its Bip01 Spine2 and at its feet) and rules.txt's screen shake.
     void potence_blow(const sim::Player& player, sim::EntityId id, const formats::Vec3& struck, int hit) {
         const sim::Entity* e = simulation_->entity(id);
@@ -2062,6 +2070,8 @@ private:
         }
         simulation_->play_sound(id, hit == 4 ? "disciplines/potence/melee_hit_deathblow.wav"
                                              : "disciplines/potence/melee_hit.wav");
+        // te->DynamicLight: 200, 200, 255, radius 500, half a second, losing 100 a second.
+        dynamic_lights_.add({struck[0], struck[1], struck[2]}, 200, 200, 255, 0, 500.0f, 0.5f, 100.0f, now);
         if (hit != 4) {
             return;
         }

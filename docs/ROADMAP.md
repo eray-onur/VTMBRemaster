@@ -198,7 +198,8 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] Feeding: the phases as `vampire.dll`'s grapple update changes them (the release after the loop's round; a plain release when let go during the grab)
 - [ ] Feeding: the thrown-off release (`RELEASE_PC_FLYBACK`), rat feeding, the feed bonus roll and tramps, Masquerade violations when seen, humanity for killing, AI states that skip the roll
 - [x] Disciplines' particles on the body and in the view (Fortitude's and Protean's views)
-- [x] Potence: Strength per level, its glow on the body, its blows' and killing blows' effects, sounds and screen shake (the hit's dynamic light waits for dynamic lights)
+- [x] Potence: Strength per level, its glow on the body, its blows' and killing blows' effects, sounds, flash of light and screen shake
+- [x] Dynamic lights (`te->DynamicLight`) on the world, props and characters
 - [ ] Disciplines: what the effects do (Celerity's speed, Obfuscate's invisibility, Auspex's vision), powers aimed at others (`disciplinetgt_*.txt`), sounds, how the selection shows while the wheel turns, hotkeys
 - [ ] HUD: `SetSafeArea`, the stealth meter, the infobar icons
 - [x] Sound, first part: the mixer in software (pitch, loops, panning, pausing), sounds kept by the server and played by the client, Source's fall-off and panning from `engine.dll`; sound schemes as `vampire.dll` runs them (music, combat and alert music fading by the mood, the ambient loop, random sounds around the player, FadeIn and FadeOut); `ambient_generic` (loops, one-shots, fades, volume, sources); WAV loop points ([AUDIO.md](AUDIO.md))

@@ -16,7 +16,8 @@ struct PushConstants {
     uint cloth_base;  // Element of cloth particle 0's position (float4 per particle); 0: no cloth.
     uint cloth_count; // Particles; their normals follow the positions.
     uint envmap_block; // Element of the eye (xyz), then the model-to-world rows (3); 0: none.
-    uint lights_block; // Element of the two local lights (8 float4; local_light in color.hlsli); 0: none.
+    uint lights_block; // Element of the two local lights (8 float4; local_light in color.hlsli), then the
+                       // dynamic lights (4 x 2 float4, model space; dynamic_light); 0: none.
 };
 [[vk::push_constant]] ConstantBuffer<PushConstants> pc;
 
@@ -81,6 +82,9 @@ float3 model_light(float3 position, float3 n) {
         [unroll] for (uint i = 0; i < 2; ++i) {
             light += local_light(shader_data[b + i * 4], shader_data[b + i * 4 + 1], shader_data[b + i * 4 + 2],
                                  shader_data[b + i * 4 + 3], position, n);
+        }
+        [unroll] for (uint d = 0; d < 4; ++d) {
+            light += dynamic_light(shader_data[b + 8 + d * 2], shader_data[b + 8 + d * 2 + 1], position, n, true);
         }
     }
     return light;

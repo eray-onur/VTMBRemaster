@@ -4,6 +4,7 @@
 // and prop_* entities. Each model is loaded once; every placement is drawn
 // with its own transform, skin and light tint.
 
+#include "openbl/render/dynamic_light.hpp"
 #include "openbl/render/entity_state.hpp"
 #include "openbl/formats/bsp.hpp"
 #include "openbl/formats/visibility.hpp"
@@ -47,6 +48,9 @@ struct PropDrawSettings {
     // Material params table (MaterialSystem::params()); null: defaults only.
     const std::vector<MaterialParams>* material_params = nullptr;
     Fog fog;
+    // The dynamic lights this frame (DynamicLights::at); null: none.
+    const std::vector<DynamicLight>* dynamic_lights = nullptr;
+
     bool skybox = false; // true: only props in the 3D skybox's area; false: the rest.
     std::array<float, 3> eye{}; // Camera position, for environment maps.
     bool envmaps = true;

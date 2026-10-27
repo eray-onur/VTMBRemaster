@@ -4,6 +4,7 @@
 // models playing a looping sequence, with animations found through the
 // model's include chain (e.g. models/character/shared/male/*.mdl).
 
+#include "openbl/render/dynamic_light.hpp"
 #include "openbl/render/entity_state.hpp"
 #include "openbl/anim/animation.hpp"
 #include "openbl/anim/cloth.hpp"
@@ -88,6 +89,8 @@ struct CharacterDrawSettings {
     bool bumpmaps = true; // Light and reflect $bumpmap materials about the bumped normal.
     // What this view can see (docs/RENDERING.md#visibility); null: everything.
     const formats::ViewVisibility* visibility = nullptr;
+    // The dynamic lights this frame (DynamicLights::at); null: none.
+    const std::vector<DynamicLight>* dynamic_lights = nullptr;
 };
 
 // The player's body, drawn in third person (docs/CAMERA.md#the-players-body).

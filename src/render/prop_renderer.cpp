@@ -524,10 +524,10 @@ std::size_t PropRenderer::build_shader_data(const PropDrawSettings& settings) {
     static const std::vector<MaterialParams> kDefaults{MaterialParams{}};
     const std::vector<MaterialParams>& params = settings.material_params ? *settings.material_params : kDefaults;
     // Shader data: the fog (2 float4), the eye (w: where the instance blocks
-    // start), the material params table, then a block per instance drawn in
+    // start), the dynamic lights (8 float4), the material params table, then a block per instance drawn in
     // this pass while room is left: its local lights (8 float4) and its
     // model-to-world rows (3 float4).
-    constexpr std::size_t kHeadFloats = 12;
+    constexpr std::size_t kHeadFloats = 12 + kMaxDynamicLights * kDynamicLightFloats;
     constexpr std::size_t kBlockFloats = kLocalLightFloats + 12;
     constexpr std::size_t kRowFloats = sizeof(MaterialParams) / sizeof(float);
     const std::size_t capacity = rhi::kMaxShaderDataSize / sizeof(float) - kHeadFloats;
@@ -537,6 +537,8 @@ std::size_t PropRenderer::build_shader_data(const PropDrawSettings& settings) {
     const std::size_t blocks_start = kHeadFloats / 4 + rows * kRowFloats / 4;
     shader_data_.insert(shader_data_.end(),
                         {settings.eye[0], settings.eye[1], settings.eye[2], static_cast<float>(blocks_start)});
+    const auto lights = pack_dynamic_lights(settings.dynamic_lights, settings.light_scale);
+    shader_data_.insert(shader_data_.end(), lights.begin(), lights.end());
     const auto* first = reinterpret_cast<const float*>(params.data());
     shader_data_.insert(shader_data_.end(), first, first + rows * kRowFloats);
 

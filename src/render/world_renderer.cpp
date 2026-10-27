@@ -951,7 +951,8 @@ std::size_t WorldRenderer::build_shader_data(const WorldDrawSettings& settings) 
     constexpr std::size_t kStyleFloats = 4 * 16;
     constexpr std::size_t kFogFloats = 8;
     constexpr std::size_t kEyeFloats = 4;
-    constexpr std::size_t kHeadFloats = kStyleFloats + kFogFloats + kEyeFloats;
+    constexpr std::size_t kLightFloats = kMaxDynamicLights * kDynamicLightFloats;
+    constexpr std::size_t kHeadFloats = kStyleFloats + kFogFloats + kEyeFloats + kLightFloats;
     constexpr std::size_t kRowFloats = sizeof(MaterialParams) / sizeof(float);
     // Moved brush entities' transforms go after the params rows, 3 float4 each.
     std::size_t moved = 0;
@@ -977,6 +978,9 @@ std::size_t WorldRenderer::build_shader_data(const WorldDrawSettings& settings) 
     std::copy(fog.begin(), fog.end(), shader_data_.begin() + kStyleFloats);
     std::copy(settings.camera_position.begin(), settings.camera_position.end(),
               shader_data_.begin() + kStyleFloats + kFogFloats);
+    // The dynamic lights, in the lightmaps' terms (the shader scales them).
+    const auto lights = pack_dynamic_lights(settings.dynamic_lights, 1.0f);
+    std::copy(lights.begin(), lights.end(), shader_data_.begin() + kStyleFloats + kFogFloats + kEyeFloats);
     for (std::size_t r = 0; r < std::max<std::size_t>(rows, 1); ++r) {
         const MaterialParams p = settings.material_params && r < rows ? (*settings.material_params)[r] : MaterialParams{};
         std::memcpy(shader_data_.data() + kHeadFloats + r * kRowFloats, &p, sizeof(p));

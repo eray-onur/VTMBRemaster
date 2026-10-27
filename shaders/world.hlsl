@@ -64,14 +64,16 @@ struct VSOutput {
 };
 
 // Brightness of each of the 64 light styles (4 per element), the fog (2
-// elements; see color.hlsli), the eye position, then the material params
+// elements; see color.hlsli), the eye position, the dynamic lights (4 x 2
+// elements; dynamic_light in color.hlsli), then the material params
 // table: 8 elements per row (MaterialParams: texture transform u and v rows,
 // colour and alpha, self-illumination tint, second-texture transform u and v
 // rows, envmap tint and contrast, envmap saturation and detail scale).
 [[vk::binding(0, 1)]] StructuredBuffer<float4> style_values;
 static const uint kFogStart = 16;
 static const uint kEye = 18;
-static const uint kParamsStart = 19;
+static const uint kDynamicLights = 19;
+static const uint kParamsStart = 27;
 
 float style_value(uint style) {
     return style_values[style >> 2][style & 3];
@@ -192,6 +194,11 @@ float4 ps_main(VSOutput input) : SV_Target {
                 }
             }
             light = min(light, 4.5948) * pc.light_scale;
+        }
+        // Dynamic lights, onto the lightmap's light.
+        [unroll] for (uint d = 0; d < 4; ++d) {
+            light += dynamic_light(style_values[kDynamicLights + d * 2], style_values[kDynamicLights + d * 2 + 1],
+                                   input.world, input.normal, false) * pc.light_scale;
         }
     }
     const float4 tint = material_param(2); // $color, $alpha.

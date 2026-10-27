@@ -121,6 +121,23 @@ float3 local_light(float4 r0, float4 r1, float4 r2, float4 r3, float3 position, 
     return r1.rgb * scale * max(dot(n, to_light), 0.0);
 }
 
+// One of the dynamic lights (render/dynamic_light.hpp; 2 float4: position
+// and radius, linear colour): falling off as 1 - d^2 / radius^2, and for
+// models (`facing`) by how much the normal faces it. Radius 0: none.
+float3 dynamic_light(float4 r0, float4 r1, float3 position, float3 n, bool facing) {
+    if (r0.w <= 0.0) {
+        return float3(0, 0, 0);
+    }
+    const float3 to_light = r0.xyz - position;
+    const float d2 = dot(to_light, to_light);
+    const float r2 = r0.w * r0.w;
+    if (d2 >= r2) {
+        return float3(0, 0, 0);
+    }
+    const float lambert = facing ? max(dot(n, to_light * rsqrt(max(d2, 1e-6))), 0.0) : 1.0;
+    return r1.rgb * (1.0 - d2 / r2) * lambert;
+}
+
 // $detail: the original multiplies the encoded colour by 2 x the detail
 // texel (a mid-grey detail leaves it unchanged), on encoded values.
 float3 apply_detail(float3 encoded, float3 detail_texel) {

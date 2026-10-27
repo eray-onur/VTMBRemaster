@@ -1397,10 +1397,17 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
         }
         PushConstants pc{};
         pc.flex_base = flex_base;
-        if ((data.size() + kLocalLightFloats) * sizeof(float) <= rhi::kMaxShaderDataSize) {
+        constexpr std::size_t kDynamicFloats = kMaxDynamicLights * kDynamicLightFloats;
+        if ((data.size() + kLocalLightFloats + kDynamicFloats) * sizeof(float) <= rhi::kMaxShaderDataSize) {
             pc.lights_block = static_cast<std::uint32_t>(data.size() / 4);
             const auto lights = pack_local_lights(inst.lighting, inst.transform, settings.light_scale);
             data.insert(data.end(), lights.begin(), lights.end());
+            // The dynamic lights after them, in model space (the transposed
+            // rotation: column k of the transform is model axis k).
+            const auto& m = inst.transform;
+            const auto dynamic = pack_dynamic_lights(settings.dynamic_lights, settings.light_scale, {m[12], m[13], m[14]},
+                                                     {{{m[0], m[1], m[2]}, {m[4], m[5], m[6]}, {m[8], m[9], m[10]}}});
+            data.insert(data.end(), dynamic.begin(), dynamic.end());
         } else {
             for (std::size_t f = 0; f < 6; ++f) {
                 for (std::size_t c = 0; c < 3; ++c) {

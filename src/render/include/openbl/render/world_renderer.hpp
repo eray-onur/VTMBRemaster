@@ -5,6 +5,7 @@
 // by its current brightness (switchable lights in their default state,
 // animated styles flickering).
 
+#include "openbl/render/dynamic_light.hpp"
 #include "openbl/render/entity_state.hpp"
 #include "openbl/formats/bsp.hpp"
 #include "openbl/formats/draw_order.hpp"
@@ -71,6 +72,8 @@ struct WorldDrawSettings {
     bool bumpmaps = true; // Normal maps lit by the directional lightmaps ($bumpmap).
     // What this view can see (docs/RENDERING.md#visibility); null: everything.
     const formats::ViewVisibility* visibility = nullptr;
+    // The dynamic lights this frame (DynamicLights::at); null: none.
+    const std::vector<DynamicLight>* dynamic_lights = nullptr;
 };
 
 // A horizontal water surface: the water faces at one height. As in the
