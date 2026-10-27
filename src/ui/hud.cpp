@@ -436,10 +436,38 @@ void Hud::draw_item_menu(const sim::World& world) {
     }
 }
 
+void Hud::draw_readied_gun(const sim::World& world) {
+    const sim::Rules* rules = world.rules();
+    const auto found = rules && !gun_.empty() ? rules->item_defs.find(gun_) : decltype(rules->item_defs.end()){};
+    if (!rules || gun_.empty() || found == rules->item_defs.end()) {
+        return;
+    }
+    // Measured from the original at 1280x720: its plain art (100 wide) in the
+    // circle of the health bar's emblem, "6/6" over it and "0" under it.
+    const formats::ItemDef& def = found->second;
+    const float s = ui_.height() / 720.0f;
+    std::string art = def.sprite_unselected.empty() ? def.sprite : def.sprite_unselected;
+    std::replace(art.begin(), art.end(), '\\', '/');
+    const auto size = ui_.image_size(art);
+    const float tw = size ? size->first : 128, th = size ? size->second : 64;
+    const float uw = std::min(def.sprite_width, tw), uh = std::min(def.sprite_height, th);
+    const float w = 100.0f, h = w * uh / uw;
+    ui_.image(art, {std::round(6 * s), std::round((660 - h * 0.5f) * s), std::round(w * s), std::round(h * s)}, {},
+              {0, 0, uw / tw, uh / th});
+    if (const render::UiFont* font = ui_.font("HudFont")) {
+        const render::UiColor pale{0.95f, 0.88f, 0.62f, 1.0f};
+        const std::string top = std::to_string(gun_rounds_) + "/" + std::to_string(gun_size_);
+        const std::string bottom = std::to_string(gun_carried_);
+        ui_.text(*font, std::round(57 * s - ui_.text_width(*font, top) * 0.5f), std::round(633 * s), top, pale);
+        ui_.text(*font, std::round(60 * s - ui_.text_width(*font, bottom) * 0.5f), std::round(683 * s), bottom, pale);
+    }
+}
+
 void Hud::draw(const sim::World* world, sim::EntityId use_target, double now) {
     if (world) {
         draw_bars(*world, now);
         draw_crosshair(*world, use_target);
+        draw_readied_gun(*world);
         draw_item_menu(*world);
     }
     draw_messages(world, now);

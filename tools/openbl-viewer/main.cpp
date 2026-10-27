@@ -482,6 +482,8 @@ public:
     virtual void set_third_person(bool) {}
     // The weapon menu open (the items it offers, the highlighted one); empty: none.
     virtual std::tuple<std::vector<std::string>, std::size_t, std::string> item_menu() const { return {}; }
+    // The gun readied (empty: none), the rounds in its magazine and its size.
+    virtual std::tuple<std::string, int, int> readied_gun() const { return {}; }
     // Rounds in the magazine of each gun the player has readied (by class).
     virtual const std::map<std::string, int>& magazines() const {
         static const std::map<std::string, int> none;
@@ -1941,6 +1943,13 @@ private:
 
 public:
     const std::map<std::string, int>& magazines() const override { return magazines_; }
+    std::tuple<std::string, int, int> readied_gun() const override {
+        if (!gun_ready_) {
+            return {};
+        }
+        const auto it = magazines_.find(readied_gun_);
+        return {readied_gun_, it != magazines_.end() ? it->second : gun_size_, gun_size_};
+    }
 
 private:
     std::string wielded_ = "item_w_fists";
@@ -3557,6 +3566,14 @@ int run(const Options& options) {
                     const auto [menu_items, menu_pick, menu_icon] = scene->item_menu();
                     hud->set_item_menu(menu_items, menu_pick, menu_icon);
                     hud->set_magazines(scene->magazines());
+                    const auto [gun, gun_rounds, gun_size] = scene->readied_gun();
+                    const sim::Player* holder = world.player();
+                    const auto carried = holder && holder->character() ? holder->character()->ammo.find(gun)
+                                                                       : decltype(holder->character()->ammo.end()){};
+                    hud->set_readied_gun(gun, gun_rounds, gun_size,
+                                         holder && holder->character() && carried != holder->character()->ammo.end()
+                                             ? carried->second
+                                             : 0);
                     hud->draw(&world, conversation ? sim::kNoEntity : target, time);
                     ui_renderer->set_opacity(1.0f);
                 }

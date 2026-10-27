@@ -37,6 +37,14 @@ public:
     // emblem (`icon`: hud/catagory_icons/meleeweapons...); empty: no menu.
     void set_item_menu(std::vector<std::string> items, std::size_t highlighted,
                        std::string icon = "meleeweapons");
+    // The gun readied (empty: none), shown in the health bar's emblem with
+    // the rounds in its magazine over its size, and those carried below.
+    void set_readied_gun(std::string item, int rounds, int size, int carried) {
+        gun_ = std::move(item);
+        gun_rounds_ = rounds;
+        gun_size_ = size;
+        gun_carried_ = carried;
+    }
     // Rounds in the guns' magazines, by class (a gun not in it: full).
     void set_magazines(std::map<std::string, int> rounds) { magazines_ = std::move(rounds); }
 
@@ -53,6 +61,9 @@ private:
     std::size_t menu_highlight_ = 0;
     std::string menu_icon_;
     std::map<std::string, int> magazines_;
+    std::string gun_;
+    int gun_rounds_ = 0, gun_size_ = 0, gun_carried_ = 0;
+    void draw_readied_gun(const sim::World& world);
 
     render::UiRenderer& ui_;
     std::deque<Line> lines_;
