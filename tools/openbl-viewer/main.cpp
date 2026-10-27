@@ -1062,6 +1062,17 @@ public:
             // world models, once each.
             for (; props_ && items_drawn_ < simulation_->entity_count(); ++items_drawn_) {
                 const sim::Entity* e = simulation_->entity(static_cast<sim::EntityId>(items_drawn_));
+                if (e && characters_ && items_drawn_ >= bsp_.entities.size() && sim::npc_character_class(e->classname())) {
+                    // Made while the map runs (an npc_maker's): drawn, armed.
+                    formats::BspEntity keys;
+                    for (const auto& [key, value] : e->keyvalues()) {
+                        keys[key] = value;
+                    }
+                    characters_->add_character(static_cast<std::int32_t>(items_drawn_), keys);
+                    std::cout << "spawned " << e->classname() << " " << e->targetname() << " at " << e->position()[0] << " " << e->position()[1] << " " << e->position()[2] << "\n";
+                    arm_npc(static_cast<sim::EntityId>(items_drawn_));
+                    continue;
+                }
                 if (!e || !e->classname().starts_with("item_")) {
                     continue;
                 }
@@ -1567,15 +1578,23 @@ private:
         if (!characters_ || !simulation_ || !simulation_->rules()) {
             return;
         }
-        const auto& items = simulation_->rules()->item_defs;
         for (sim::EntityId id = 0; id < simulation_->entity_count(); ++id) {
+            arm_npc(id);
+        }
+    }
+    void arm_npc(sim::EntityId id) {
+        if (!characters_ || !simulation_ || !simulation_->rules()) {
+            return;
+        }
+        const auto& items = simulation_->rules()->item_defs;
+        {
             const sim::Entity* e = simulation_->entity(id);
             if (!e || !sim::npc_character_class(e->classname())) {
-                continue;
+                return;
             }
             const auto item = items.find(std::string(e->value("additionalequipment")));
             if (item == items.end() || !item->second.type.starts_with("weapon")) {
-                continue;
+                return;
             }
             const std::string model = formats::normalize_game_path(e->value("model"));
             const bool woman = model.find("female") != std::string::npos;

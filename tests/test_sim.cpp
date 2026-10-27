@@ -602,3 +602,38 @@ TEST_CASE("Collision: static props and prop entities stand in the way") {
     CHECK(entities > 0);
     CHECK(sooner > entities * 2 / 3);
 }
+
+TEST_CASE("NPC makers make the NPCs they carry") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const Rules rules = Rules::load(fs);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/sp_tutorial_1.bsp"));
+    World world(bsp);
+    world.set_rules(&rules);
+    world.start();
+    world.advance(0.1);
+    const auto makers = world.find_by_name("guard_maker");
+    REQUIRE(makers.size() == 1);
+    const Entity* maker = world.entity(makers[0]);
+    const std::string name(maker->value("NPCTargetname"));
+    REQUIRE_FALSE(name.empty());
+    CHECK(world.find_by_name(name).empty());
+
+    // Spawn: one NPC of its type, named, where it stands, with its keys
+    // (and a sheet from its stattemplate).
+    world.fire_input(makers[0], "Spawn", {}, kNoEntity, kNoEntity);
+    const auto made = world.find_by_name(name);
+    REQUIRE(made.size() == 1);
+    const Entity* npc = world.entity(made[0]);
+    CHECK(npc->classname() == maker->value("NPCType"));
+    CHECK(npc->value("model") == maker->value("model"));
+    CHECK(npc->value("additionalequipment") == maker->value("additionalequipment"));
+    CHECK(std::hypot(npc->position()[0] - maker->origin()[0], npc->position()[1] - maker->origin()[1]) < 1.0f);
+    CHECK(world.character(made[0]) != nullptr);
+    // No more than MaxLiveChildren alive at once (1).
+    world.fire_input(makers[0], "Spawn", {}, kNoEntity, kNoEntity);
+    CHECK(world.find_by_name(name).size() == 1);
+}

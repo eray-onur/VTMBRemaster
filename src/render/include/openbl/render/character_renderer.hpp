@@ -154,6 +154,10 @@ public:
     // the last update); nullopt if there is no such character or it has not
     // been posed yet.
     std::optional<std::vector<formats::MdlMatrix>> bone_pose(std::int32_t entity) const;
+    // A character for an entity made while the map runs (an npc_maker's
+    // NPC), from its keys as a map entity's ("model", "origin", "angles",
+    // "skin", "StartHidden"...), as the map's characters are made.
+    void add_character(std::int32_t entity, const formats::BspEntity& keys);
     // A weapon in a map entity's character's hands (its item's wield model,
     // wieldmodel_m or _f): bone-merged, its bones that the character has
     // (Bip01 R Hand...) placed as the character's, the others carried as in
@@ -296,6 +300,8 @@ private:
     MaterialSystem& materials_;
     const AssetSource& assets_;
     const formats::BspFile& bsp_;
+    CharacterOptions options_;
+    std::uint32_t seed_ = 12345; // Spreads the characters' blinks and idles.
     std::unique_ptr<PropLighting> lighting_;
     bool cloth_ = true; // CharacterOptions::cloth.
     ModelLibrary library_;

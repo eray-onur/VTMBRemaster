@@ -511,108 +511,114 @@ CharacterRenderer::CharacterRenderer(rhi::Device& device, MaterialSystem& materi
     clamped.max_anisotropy = 1.0f;
     shadow_sampler_ = device.create_sampler(clamped);
 
-    std::uint32_t seed = 12345;
+    options_ = options;
     for (const auto& e : bsp.entities) {
-        auto cls = e.find("classname");
-        auto model_key = e.find("model");
-        if (cls == e.end() || model_key == e.end() || !cls->second.starts_with("npc_")) {
-            continue;
-        }
-        // StartHidden: invisible until a script shows it.
-        bool hidden = false;
-        if (auto h = e.find("StartHidden"); h != e.end() && h->second == "1") {
-            const auto name = e.find("targetname");
-            hidden = name == e.end() ||
-                     std::find(options.shown.begin(), options.shown.end(), name->second) == options.shown.end();
-        }
-        const std::string path = formats::normalize_game_path(model_key->second);
-        if (!path.ends_with(".mdl")) {
-            continue;
-        }
-        const Model* model = load_model(path);
-        if (!model) {
-            continue;
-        }
-        Instance inst;
-        inst.model = model;
-        if (auto s = e.find("skin"); s != e.end()) {
-            inst.skin = static_cast<std::size_t>(std::max(0, std::atoi(s->second.c_str())));
-        }
-        inst.skin = inst.skin < model->skins.size() ? inst.skin : 0;
-        const auto origin = parse_vec3(e, "origin");
-        const auto angles = parse_vec3(e, "angles");
-        glm::mat4 m = glm::translate(glm::mat4(1.0f), glm::vec3(origin[0], origin[1], origin[2]));
-        m = glm::rotate(m, glm::radians(angles[1]), glm::vec3(0, 0, 1));
-        std::memcpy(inst.transform.data(), glm::value_ptr(m), sizeof(inst.transform));
-        inst.map_transform = inst.transform;
-        light_instance(inst, origin, angles[1]);
-        stats_.styled_lighting += inst.styled != nullptr;
-
-        // The requested sequence, else the idle: the first ACT_IDLE sequence,
-        // else any sequence named like an idle.
-        std::optional<ModelLibrary::SequenceRef> found;
-        if (!options.sequence.empty()) {
-            found = library_.find_sequence(path, [&](const formats::MdlSequence& s) {
-                return formats::iequals(s.label, options.sequence) || formats::iequals(s.activity_name, options.sequence);
-            });
-        }
-        if (!found) {
-            found = library_.find_sequence(path, [](const formats::MdlSequence& s) {
-                return formats::iequals(s.activity_name, "ACT_IDLE");
-            });
-        }
-        if (!found) {
-            found = library_.find_sequence(path, [](const formats::MdlSequence& s) {
-                std::string label = formats::normalize_game_path(s.label);
-                return label.find("idle") != std::string::npos;
-            });
-        }
-        apply_flex(inst, {});
-        seed = seed * 1664525u + 1013904223u;
-        inst.blink_seed = seed;
-        for (const auto& c : model->mdl->flex_controllers) {
-            inst.blinks = inst.blinks || (formats::iequals(c.name, "blink") && !model->flexes.empty());
-        }
-        inst.path = path;
-        inst.idle = found;
-        inst.placed = origin;
-        if (found) {
-            inst.player.emplace(model->mdl->bones);
-            for (const auto& [name, value] : options.pose_parameters) {
-                inst.player->set_pose_parameter(name, value);
-            }
-            // Start part-way through so crowds do not move in lockstep.
-            inst.player->play(found->file, found->sequence, 0.0f, static_cast<float>(seed % 1000) / 1000.0f);
-        } else {
-            ++stats_.without_sequence;
-        }
-        inst.skinning = formats::mdl_skinning_matrices(
-            model->mdl->bones, formats::mdl_world_transforms(model->mdl->bones, formats::mdl_bind_pose(model->mdl->bones)));
-        inst.posed = !inst.player;
-        start_cloth(inst);
-        stats_.with_cloth += !inst.cloth.empty();
-        for (const Mesh& mesh : model->skins[inst.skin]) {
-            inst.envmapped = inst.envmapped || mesh.material->envmap;
-            inst.has_translucent = inst.has_translucent || mesh.material->translucent;
-        }
-        stats_.with_envmap += inst.envmapped;
-        // A person-sized box at the origin, for the leaves it stands in.
-        inst.leaves = formats::leaves_in_box(bsp, {origin[0] - 16, origin[1] - 16, origin[2]},
-                                             {origin[0] + 16, origin[1] + 16, origin[2] + 72});
-        // Generous, for animation and cloth reaching out of the standing box.
-        inst.mins = {origin[0] - 48, origin[1] - 48, origin[2] - 16};
-        inst.maxs = {origin[0] + 48, origin[1] + 48, origin[2] + 96};
-        if (inst.envmapped) {
-            inst.cubemap = materials.nearest_cubemap({origin[0], origin[1], origin[2] + kLightingHeight});
-        }
-        if (options.shadows) {
-            create_shadow(inst, bsp, origin);
-            stats_.with_shadow += inst.shadow != nullptr;
-        }
-        inst.entity = static_cast<std::int32_t>(&e - bsp.entities.data());
-        inst.hidden = hidden;
-        instances_.push_back(std::move(inst));
+        add_character(static_cast<std::int32_t>(&e - bsp.entities.data()), e);
     }
+    stats_.instances = instances_.size();
+}
+
+void CharacterRenderer::add_character(std::int32_t entity, const formats::BspEntity& e) {
+    auto cls = e.find("classname");
+    auto model_key = e.find("model");
+    if (cls == e.end() || model_key == e.end() || !cls->second.starts_with("npc_") ||
+        cls->second.starts_with("npc_maker")) {
+        return;
+    }
+    // StartHidden: invisible until a script shows it.
+    bool hidden = false;
+    if (auto h = e.find("StartHidden"); h != e.end() && h->second == "1") {
+        const auto name = e.find("targetname");
+        hidden = name == e.end() ||
+                 std::find(options_.shown.begin(), options_.shown.end(), name->second) == options_.shown.end();
+    }
+    const std::string path = formats::normalize_game_path(model_key->second);
+    if (!path.ends_with(".mdl")) {
+        return;
+    }
+    const Model* model = load_model(path);
+    if (!model) {
+        return;
+    }
+    Instance inst;
+    inst.model = model;
+    if (auto s = e.find("skin"); s != e.end()) {
+        inst.skin = static_cast<std::size_t>(std::max(0, std::atoi(s->second.c_str())));
+    }
+    inst.skin = inst.skin < model->skins.size() ? inst.skin : 0;
+    const auto origin = parse_vec3(e, "origin");
+    const auto angles = parse_vec3(e, "angles");
+    glm::mat4 m = glm::translate(glm::mat4(1.0f), glm::vec3(origin[0], origin[1], origin[2]));
+    m = glm::rotate(m, glm::radians(angles[1]), glm::vec3(0, 0, 1));
+    std::memcpy(inst.transform.data(), glm::value_ptr(m), sizeof(inst.transform));
+    inst.map_transform = inst.transform;
+    light_instance(inst, origin, angles[1]);
+    stats_.styled_lighting += inst.styled != nullptr;
+
+    // The requested sequence, else the idle: the first ACT_IDLE sequence,
+    // else any sequence named like an idle.
+    std::optional<ModelLibrary::SequenceRef> found;
+    if (!options_.sequence.empty()) {
+        found = library_.find_sequence(path, [&](const formats::MdlSequence& s) {
+            return formats::iequals(s.label, options_.sequence) || formats::iequals(s.activity_name, options_.sequence);
+        });
+    }
+    if (!found) {
+        found = library_.find_sequence(path, [](const formats::MdlSequence& s) {
+            return formats::iequals(s.activity_name, "ACT_IDLE");
+        });
+    }
+    if (!found) {
+        found = library_.find_sequence(path, [](const formats::MdlSequence& s) {
+            std::string label = formats::normalize_game_path(s.label);
+            return label.find("idle") != std::string::npos;
+        });
+    }
+    apply_flex(inst, {});
+    seed_ = seed_ * 1664525u + 1013904223u;
+    inst.blink_seed = seed_;
+    for (const auto& c : model->mdl->flex_controllers) {
+        inst.blinks = inst.blinks || (formats::iequals(c.name, "blink") && !model->flexes.empty());
+    }
+    inst.path = path;
+    inst.idle = found;
+    inst.placed = origin;
+    if (found) {
+        inst.player.emplace(model->mdl->bones);
+        for (const auto& [name, value] : options_.pose_parameters) {
+            inst.player->set_pose_parameter(name, value);
+        }
+        // Start part-way through so crowds do not move in lockstep.
+        inst.player->play(found->file, found->sequence, 0.0f, static_cast<float>(seed_ % 1000) / 1000.0f);
+    } else {
+        ++stats_.without_sequence;
+    }
+    inst.skinning = formats::mdl_skinning_matrices(
+        model->mdl->bones, formats::mdl_world_transforms(model->mdl->bones, formats::mdl_bind_pose(model->mdl->bones)));
+    inst.posed = !inst.player;
+    start_cloth(inst);
+    stats_.with_cloth += !inst.cloth.empty();
+    for (const Mesh& mesh : model->skins[inst.skin]) {
+        inst.envmapped = inst.envmapped || mesh.material->envmap;
+        inst.has_translucent = inst.has_translucent || mesh.material->translucent;
+    }
+    stats_.with_envmap += inst.envmapped;
+    // A person-sized box at the origin, for the leaves it stands in.
+    inst.leaves = formats::leaves_in_box(bsp_, {origin[0] - 16, origin[1] - 16, origin[2]},
+                                         {origin[0] + 16, origin[1] + 16, origin[2] + 72});
+    // Generous, for animation and cloth reaching out of the standing box.
+    inst.mins = {origin[0] - 48, origin[1] - 48, origin[2] - 16};
+    inst.maxs = {origin[0] + 48, origin[1] + 48, origin[2] + 96};
+    if (inst.envmapped) {
+        inst.cubemap = materials_.nearest_cubemap({origin[0], origin[1], origin[2] + kLightingHeight});
+    }
+    if (options_.shadows) {
+        create_shadow(inst, bsp_, origin);
+        stats_.with_shadow += inst.shadow != nullptr;
+    }
+    inst.entity = entity;
+    inst.hidden = hidden;
+    instances_.push_back(std::move(inst));
     stats_.instances = instances_.size();
 }
 

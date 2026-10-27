@@ -1,7 +1,8 @@
-// Entity classes that are pure logic: map-load events, relays, timers, and
-// lights that scripts switch on and off.
+// Entity classes that are pure logic: map-load events, relays, timers,
+// lights that scripts switch on and off, and NPC makers.
 
 #include "classes.hpp"
+#include "openbl/sim/damage.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/world.hpp"
 
@@ -231,7 +232,86 @@ public:
 
 } // namespace
 
+// npc_maker, npc_maker_zombie: makes the NPC whose keys it carries (its
+// model, stattemplate, additionalequipment, outputs...), of class NPCType
+// named NPCTargetname, where it stands. Spawn makes one now; enabled (not
+// Flag_StartDisabled, or Enable), it makes one every SpawnFrequency
+// seconds. Never more than MaxLiveChildren alive at once, nor more than
+// MaxNPCCount in all unless Flag_InfChild. OnSpawnNPC fires for each.
+class NpcMaker final : public Entity {
+public:
+    NpcMaker(EntityId id, formats::BspEntityPairs kv) : Entity(id, std::move(kv)) {
+        enabled_ = value("Flag_StartDisabled") != "1";
+    }
+    void activate(World& world) override {
+        Entity::activate(world);
+        schedule(world);
+    }
+    bool input(World& world, std::string_view name, std::string_view parameter, EntityId activator,
+               EntityId caller) override {
+        if (iequals(name, "Spawn")) {
+            make_npc(world);
+            return true;
+        }
+        if (iequals(name, "Enable") || iequals(name, "Disable") || iequals(name, "Toggle")) {
+            enabled_ = iequals(name, "Enable") || (iequals(name, "Toggle") && !enabled_);
+            schedule(world);
+            return true;
+        }
+        return Entity::input(world, name, parameter, activator, caller);
+    }
+    void think(World& world) override {
+        if (enabled_) {
+            make_npc(world);
+            schedule(world);
+        }
+    }
+    const std::vector<EntityId>& children() const { return children_; }
+
+private:
+    void schedule(World& world) {
+        const float every = number("SpawnFrequency", 0.0f);
+        set_next_think(enabled_ && every > 0 ? std::optional<double>(world.time() + every) : std::nullopt);
+    }
+    void make_npc(World& world) {
+        std::size_t alive = 0;
+        for (const EntityId child : children_) {
+            const Entity* e = world.entity(child);
+            const Character* c = world.character(child);
+            alive += e && !e->removed() && !(c && dead(*c)) ? 1 : 0;
+        }
+        if (alive >= static_cast<std::size_t>(std::max(number("MaxLiveChildren", 1.0f), 0.0f)) ||
+            (value("Flag_InfChild") != "1" && made_ >= static_cast<int>(number("MaxNPCCount", 1.0f)))) {
+            return;
+        }
+        static constexpr std::string_view kOwn[] = {"classname", "targetname", "spawnflags", "MaxNPCCount",
+                                                    "SpawnFrequency", "MaxLiveChildren", "NPCType", "NPCTargetname"};
+        formats::BspEntityPairs pairs;
+        pairs.emplace_back("classname", std::string(value("NPCType")));
+        if (!value("NPCTargetname").empty()) {
+            pairs.emplace_back("targetname", std::string(value("NPCTargetname")));
+        }
+        for (const auto& [key, v] : keyvalues()) {
+            const bool own = std::any_of(std::begin(kOwn), std::end(kOwn), [&](std::string_view k) { return iequals(k, key); });
+            if (!own && !std::string_view(key).starts_with("Flag_")) {
+                pairs.emplace_back(key, v);
+            }
+        }
+        const EntityId child = world.create(std::move(pairs));
+        world.spawn(child);
+        children_.push_back(child);
+        ++made_;
+        fire_output(world, "OnSpawnNPC", child);
+    }
+
+    bool enabled_ = true;
+    int made_ = 0;
+    std::vector<EntityId> children_;
+};
+
 void add_logic_classes(EntityClasses& classes) {
+    classes["npc_maker"] = make<NpcMaker>();
+    classes["npc_maker_zombie"] = make<NpcMaker>();
     classes["events_player"] = make<EventsPlayer>();
     classes["logic_auto"] = make<LogicAuto>();
     classes["logic_relay"] = make<LogicRelay>();
