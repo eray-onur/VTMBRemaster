@@ -695,6 +695,7 @@ EntityId World::use_target(EntityId activator, const formats::Vec3& eye, const f
     // beyond what it hit: they wrap the door the ray stops at.
     constexpr float kVolumeSlack = 16.0f;
     const float wall = best;
+    bool volume = false;
     for (const TouchVolume& v : triggers_) {
         if (!v.trigger->usable()) {
             continue;
@@ -708,9 +709,15 @@ EntityId World::use_target(EntityId activator, const formats::Vec3& eye, const f
         if ((t.start_solid || t.fraction < 1.0f) && distance <= wall + kVolumeSlack && distance < best + kVolumeSlack) {
             best = distance;
             target = v.trigger->id();
+            volume = true;
         }
     }
-    // Small props near the ray, nearer than what it hit.
+    // Small props near the ray, nearer than what it hit; a door's knob or lock
+    // within a volume wrapping its door wins over the volume (using it uses the
+    // door, which goes on to the other map, or picks its lock).
+    // (On this side of the door: a knob on the far side is behind its wall.)
+    const float limit = volume ? wall : best;
+    float nearest = std::numeric_limits<float>::infinity();
     for (const auto& e : entities_) {
         const float radius = e->use_radius();
         if (radius <= 0 || e->removed() || e->hidden()) {
@@ -722,12 +729,12 @@ EntityId World::use_target(EntityId activator, const formats::Vec3& eye, const f
         }
         const formats::Vec3 w{o[0] - eye[0], o[1] - eye[1], o[2] - eye[2]};
         const float along = w[0] * direction[0] + w[1] * direction[1] + w[2] * direction[2];
-        if (along < 0 || along > best + radius) {
+        if (along < 0 || along > limit + radius || along >= nearest) {
             continue;
         }
         const float off = w[0] * w[0] + w[1] * w[1] + w[2] * w[2] - along * along;
         if (off <= radius * radius) {
-            best = along;
+            nearest = along;
             target = e->id();
         }
     }

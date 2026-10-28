@@ -58,6 +58,9 @@ private:
     // The use icon (client.dll's CHudUseIcon): what the player can use, in
     // its frame at the foot of the screen, fading in and out.
     void draw_use_icon(const sim::World& world, sim::EntityId use_target, double now);
+    // A lock being picked: hud/lockpick_progressbar, filled with
+    // lockpick_progressliquid as far as it is picked.
+    void draw_lockpick(const sim::World& world);
     void draw_messages(const sim::World* world, double now);
     void draw_item_menu(const sim::World& world);
     std::vector<std::string> menu_;

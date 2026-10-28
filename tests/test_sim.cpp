@@ -694,3 +694,76 @@ TEST_CASE("Use icons integration: an item lying about shows its picture and name
     CHECK(icon->highlight == "highlights/default");
     MESSAGE("money clip: " << icon->material << ", " << icon->label);
 }
+
+TEST_CASE("Locks integration: lockpicks, the time it takes, skill against difficulty, keys") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    vfs::GameFileSystem fs(*dir);
+    const Rules rules = Rules::load(fs);
+    formats::BspFile bsp = map_from(R"(
+{ "classname" "worldspawn" }
+{ "classname" "info_player_start" "origin" "0 0 0" }
+{ "classname" "func_door_rotating" "targetname" "door" "model" "*1" "spawnflags" "256" "use_icon" "10" "locked_icon" "3" }
+{ "classname" "prop_doorknob" "targetname" "easy" "parentname" "door" "origin" "30 0 40" "difficulty" "3" "use_icon" "10" "locked_icon" "3" "key_icon" "4" "OnSkillSuccess" "picked,Trigger,,0,-1,," }
+{ "classname" "prop_doorknob" "targetname" "hard" "origin" "30 10 40" "difficulty" "10" }
+{ "classname" "prop_doorknob" "targetname" "keyed" "parentname" "door" "origin" "30 20 40" "difficulty" "10" "key_name" "item_k_test_key" "delete_key" "1" "locked_icon" "3" }
+{ "classname" "logic_relay" "targetname" "picked" }
+)");
+    bsp.models.resize(2);
+    bsp.models[1].maxs = {8, 64, 100};
+    World world(bsp);
+    world.set_rules(&rules);
+    Character me = Character::from_template(rules, "Player_Brujah", 1);
+    me.set("Dexterity", 2);
+    me.set("Security", 2);
+    world.set_player_character(std::move(me));
+    world.start();
+    Player& player = world.spawn_player();
+    Character& c = *player.character();
+    REQUIRE(c.trait("Intrusion") == 4);
+    const EntityId easy = named(world, "easy"), hard = named(world, "hard"), keyed = named(world, "keyed");
+    CHECK(world.entity(easy)->is_locked(world));
+    CHECK(world.use_icon(easy)->material == "hud/context_icons/Intrusion");
+
+    // No lockpicks: nothing, but the message.
+    world.take_infobars();
+    world.entity(easy)->use(world, player.id());
+    CHECK(world.entity(easy)->is_locked(world));
+    CHECK(world.take_infobars() == std::vector<std::string>{"Need Lockpicks"});
+    CHECK_FALSE(world.entity(easy)->lock_progress(world));
+
+    // With them: (5 - 4 / 4) = 4 seconds, then Lockpicking 4 against 3 opens it.
+    c.items["item_g_lockpick"] = 1;
+    world.entity(easy)->use(world, player.id());
+    world.advance(2.0);
+    REQUIRE(world.entity(easy)->lock_progress(world));
+    CHECK(*world.entity(easy)->lock_progress(world) == doctest::Approx(0.5f).epsilon(0.05));
+    CHECK(world.entity(easy)->is_locked(world));
+    world.advance(2.2);
+    CHECK_FALSE(world.entity(easy)->lock_progress(world));
+    CHECK_FALSE(world.entity(easy)->is_locked(world));
+    CHECK(world.take_infobars() == std::vector<std::string>{"Lockpicking skill succeeded."});
+    CHECK(world.use_icon(easy)->material == "hud/context_icons/Portal");
+    CHECK(c.items["item_g_lockpick"] == 1); // Not used up.
+
+    // Too hard: it stays locked, the message saying how hard.
+    world.entity(hard)->use(world, player.id());
+    world.advance(4.2);
+    CHECK(world.entity(hard)->is_locked(world));
+    CHECK(world.take_infobars() == std::vector<std::string>{"Lockpicking skill below lock difficulty: 10"});
+
+    // Its key opens it at once, and is gone after; carried, the icon says so.
+    c.items["item_k_test_key"] = 1;
+    CHECK(world.use_icon(keyed)->material == "hud/context_icons/Intrusion"); // No key_icon on it.
+    world.entity(keyed)->set_value("key_icon", "4");
+    CHECK(world.use_icon(keyed)->material == "hud/context_icons/Key");
+    world.entity(keyed)->use(world, player.id());
+    CHECK_FALSE(world.entity(keyed)->is_locked(world));
+    CHECK_FALSE(c.items.contains("item_k_test_key"));
+    const auto said = world.take_infobars();
+    REQUIRE(said.size() == 2);
+    CHECK(said[0].starts_with("Used Key: "));
+    CHECK(said[1].starts_with("Lost Key: "));
+}

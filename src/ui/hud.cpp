@@ -361,6 +361,26 @@ void Hud::draw_use_icon(const sim::World& world, sim::EntityId use_target, doubl
     }
 }
 
+void Hud::draw_lockpick(const sim::World& world) {
+    std::optional<float> progress;
+    for (sim::EntityId id = 0; id < world.entity_count() && !progress; ++id) {
+        if (const sim::Entity* e = world.entity(id); e && !e->removed()) {
+            progress = e->lock_progress(world);
+        }
+    }
+    if (!progress) {
+        return;
+    }
+    // The bar's art: 256x32, its liquid from 44 to 212 across. Placed by
+    // OpenBL above the use icon (the original's place is not measured).
+    const float s = ui_.height() / 720.0f;
+    const float w = std::round(256.0f * s), h = std::round(32.0f * s);
+    const float x = std::round((ui_.width() - w) * 0.5f), y = std::round(ui_.height() * 0.894f - 50.0f * s - h - 8.0f * s);
+    const float u = (44.0f + 168.0f * *progress) / 256.0f;
+    ui_.image("hud/lockpick_progressliquid", {x, y, std::round(w * u), h}, {}, {0, 0, u, 1});
+    ui_.image("hud/lockpick_progressbar", {x, y, w, h});
+}
+
 void Hud::draw_crosshair(const sim::World& world, sim::EntityId use_target, double now) {
     (void)now;
     if (world.player() && world.player()->dead()) {
@@ -517,6 +537,7 @@ void Hud::draw(const sim::World* world, sim::EntityId use_target, double now) {
     if (world) {
         draw_bars(*world, now);
         draw_use_icon(*world, use_target, now);
+        draw_lockpick(*world);
         draw_crosshair(*world, use_target, now);
         draw_readied_gun(*world);
         draw_item_menu(*world);

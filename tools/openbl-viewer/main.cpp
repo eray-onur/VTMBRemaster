@@ -2364,6 +2364,10 @@ private:
         // 0x10147710) and Obfuscate_Unhidden.wav; back, Obfuscate_Hidden.wav
         // (stats.txt's Snd_Extra2UI and Snd_Extra1UI).
         if (player) {
+            // Infobar messages (locks, keys, ...): their text among the HUD's lines.
+            for (const std::string& text : simulation_->take_infobars()) {
+                session_.print(text + "\n");
+            }
             sim::Perception& senses = simulation_->perception();
             // The HUD's lines (strings.txt): why it broke, and its timer.
             if (const auto lurking = senses.take_lurking_change()) {

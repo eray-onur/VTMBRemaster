@@ -113,6 +113,9 @@ public:
     // Locked (doors, door knobs by their door, buttons): the HUD shows its
     // locked_icon instead of its use_icon.
     virtual bool is_locked(const World&) const { return false; }
+    // A lock being picked: how far, 0 to 1 (the HUD's lockpick bar); nullopt
+    // when not.
+    virtual std::optional<float> lock_progress(const World&) const { return std::nullopt; }
     // NPCs with a dialogue file ("dialogname"): using them starts talking,
     // which the game layer runs.
     bool talks() const { return !value("dialogname").empty(); }

@@ -317,6 +317,11 @@ public:
         bool talk = false;     // Someone to talk to: no crosshair then.
     };
     std::optional<UseIcon> use_icon(EntityId target) const;
+    // An infobar message for the player (infobartypes.txt by name, its text
+    // strings.txt's Infobar_Strings at `index`, then `detail`): its sound
+    // (Interface/Infobar/<name>.wav) now, its text for the HUD to take.
+    void infobar(std::string_view name, int index, std::string_view detail = {});
+    std::vector<std::string> take_infobars() { return std::exchange(infobars_, {}); }
 
     // Area portals by portalnumber: open or closed (func_areaportal, and the
     // doors they name as their target).
@@ -403,6 +408,7 @@ private:
     const vfs::GameFileSystem* files_ = nullptr;
     std::map<SoundId, Sound> sounds_;
     Perception perception_;
+    std::vector<std::string> infobars_;
     SoundSchemes sound_schemes_;
     mutable std::map<std::string, std::optional<SoundFile>, std::less<>> sound_files_;
     std::optional<double> last_combat_;

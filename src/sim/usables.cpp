@@ -2,6 +2,7 @@
 
 #include "classes.hpp"
 
+#include "openbl/sim/disciplines.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/sound.hpp"
 
@@ -15,24 +16,166 @@ namespace {
 // Small props used from close by (the use ray passes within this of them).
 constexpr float kPropUseRadius = 12.0f;
 
-// prop_doorknob, prop_doorknob_electronic: using one uses the door it is
-// parented to. (Lockpicking, keys and hacking come with the game rules.)
-class DoorKnob final : public Entity {
+// Locks (docs/scripting/locks.md): prop_doorknob and prop_doorknob_electronic
+// (using an open one uses the door it is parented to), prop_padlock and
+// item_container_lock; vampire.dll's CBaseLockableEnt on CBaseVampireSkillEntity.
+// One with a "difficulty" starts locked (0x102259e0). Used locked: its key
+// ("key_name") carried opens it (Key_Used; "delete_key" takes the key,
+// Key_Removed); else, unless it "requires_key", with lockpicks carried
+// (item_g_lockpick; else Need_Lockpicks) the player picks it for
+// (5 - Lockpicking / 4) / Celerity's rate seconds (0x1020aea0), then
+// Lockpicking at least its difficulty opens it (OnSkillSuccess,
+// Lockpicking_Skill_Success), else not (OnSkillAttemptCycle,
+// Lockpicking_Skill_Too_Low). Lock and Unlock.
+class Lock final : public Entity {
 public:
-    using Entity::Entity;
+    Lock(EntityId id, formats::BspEntityPairs kv) : Entity(id, std::move(kv)) {
+        state_ = number("difficulty") != 0 ? kLocked : kOpen;
+    }
     float use_radius() const override { return kPropUseRadius; }
-    bool can_use() const override { return parent() != kNoEntity; }
+    bool can_use() const override { return !door_knob() || parent() != kNoEntity; }
     bool is_locked(const World& world) const override {
-        const Entity* door = world.entity(parent());
+        if (state_ < kOpen) {
+            return true;
+        }
+        const Entity* door = door_knob() ? world.entity(parent()) : nullptr;
         return door && door->is_locked(world);
     }
     bool use(World& world, EntityId activator) override {
+        Player* player = world.player();
+        if (!player || activator != player->id() || !player->character()) {
+            return open_door(world, activator);
+        }
         fire_output(world, "OnUseBegin", activator);
-        Entity* door = world.entity(parent());
-        const bool used = door && !door->removed() && door->use(world, activator);
+        bool used = false;
+        Character& c = *player->character();
+        if (state_ >= kOpen) {
+            used = open_door(world, activator);
+        } else if (picking_) {
+            used = true; // Already at it.
+        } else if (has_key(c)) {
+            use_key(world, *player);
+            used = true;
+        } else if (number("requires_key") != 0) {
+            world.play_sound(id(), std::string(value("locksnd")));
+        } else if (c.items.find(std::string(kLockpick)) == c.items.end() || c.items[std::string(kLockpick)] <= 0) {
+            world.play_sound(id(), std::string(value("locksnd")));
+            world.infobar("Need_Lockpicks", 15);
+        } else {
+            begin_picking(world, *player);
+            used = true;
+        }
         fire_output(world, "OnUseEnd", activator);
         return used;
     }
+    void think(World& world) override {
+        Player* player = world.player();
+        if (!picking_ || !player || !player->character()) {
+            picking_.reset();
+            return;
+        }
+        // Gone from it: the attempt ends.
+        const formats::Vec3 at = position(), eye = player->eye();
+        const float dx = at[0] - eye[0], dy = at[1] - eye[1], dz = at[2] - eye[2];
+        if (dx * dx + dy * dy + dz * dz > kReach * kReach) {
+            picking_.reset();
+            return;
+        }
+        if (world.time() < picking_->until) {
+            set_next_think(world.time() + 0.05);
+            return;
+        }
+        picking_.reset();
+        const Character& c = *player->character();
+        const int skill = c.trait("Intrusion").value_or(0), difficulty = static_cast<int>(number("difficulty"));
+        if (skill >= difficulty) {
+            state_ = kOpen;
+            fire_output(world, "OnSkillSuccess", player->id());
+            world.infobar("Lockpicking_Skill_Success", 75);
+        } else {
+            fire_output(world, "OnSkillAttemptCycle", player->id());
+            world.infobar("Lockpicking_Skill_Too_Low", 24, std::to_string(difficulty));
+        }
+    }
+    std::optional<float> lock_progress(const World& world) const override {
+        if (!picking_) {
+            return std::nullopt;
+        }
+        const double total = picking_->until - picking_->from;
+        return total <= 0 ? 1.0f : static_cast<float>(std::clamp((world.time() - picking_->from) / total, 0.0, 1.0));
+    }
+    bool input(World& world, std::string_view name, std::string_view parameter, EntityId activator,
+               EntityId caller) override {
+        if (iequals(name, "Lock")) {
+            state_ = kLocked;
+        } else if (iequals(name, "Unlock")) {
+            state_ = kOpen;
+        } else {
+            return Entity::input(world, name, parameter, activator, caller);
+        }
+        return true;
+    }
+    void save_state(formats::KvNode& out) const override {
+        Entity::save_state(out);
+        formats::add_number(out, "lock_state", state_);
+    }
+    void load_state(World& world, const formats::KvNode& in) override {
+        Entity::load_state(world, in);
+        state_ = static_cast<int>(formats::number_of(in, "lock_state", state_));
+    }
+
+private:
+    // The lock's states (m_LastRoll): open from 3.
+    static constexpr int kLocked = 1, kOpen = 3;
+    static constexpr std::string_view kLockpick = "item_g_lockpick";
+    // How far the player may stray while picking (the lock's use distance, 80).
+    static constexpr float kReach = 80;
+
+    bool door_knob() const { return classname().starts_with("prop_doorknob"); }
+    bool has_key(Character& c) const {
+        const std::string key(value("key_name"));
+        const auto it = c.items.find(key);
+        return !key.empty() && it != c.items.end() && it->second > 0;
+    }
+    bool open_door(World& world, EntityId activator) {
+        Entity* door = door_knob() ? world.entity(parent()) : nullptr;
+        return door && !door->removed() && door->use(world, activator);
+    }
+    // The key (0x10224950): open, the key perhaps taken, and the door opened.
+    void use_key(World& world, Player& player) {
+        Character& c = *player.character();
+        const std::string key(value("key_name"));
+        std::string name = key;
+        if (const Rules* rules = world.rules()) {
+            if (const auto def = rules->item_defs.find(key);
+                def != rules->item_defs.end() && !def->second.print_name.empty()) {
+                name = def->second.print_name;
+            }
+        }
+        world.infobar("Key_Used", 19, name);
+        state_ = kOpen;
+        if (number("delete_key") != 0) {
+            world.infobar("Key_Removed", 20, name);
+            if (--c.items[key] <= 0) {
+                c.items.erase(key);
+            }
+        }
+        open_door(world, player.id());
+    }
+    void begin_picking(World& world, Player& player) {
+        const Character& c = *player.character();
+        const float rate = std::max(celerity_rate(c), 0.01f);
+        const double seconds = std::max(0.0, (5.0 - 0.25 * c.trait("Intrusion").value_or(0)) / rate);
+        picking_ = Picking{world.time(), world.time() + seconds};
+        fire_output(world, "OnSkillAttemptBegin", player.id());
+        set_next_think(world.time() + 0.05);
+    }
+
+    struct Picking {
+        double from = 0, until = 0;
+    };
+    int state_ = kOpen;
+    std::optional<Picking> picking_;
 };
 
 // item_* (the item's class, as vdata/items names it): lying in the world,
@@ -186,8 +329,10 @@ std::unique_ptr<Entity> make_item(EntityId id, formats::BspEntityPairs kv) {
 }
 
 void add_usable_classes(EntityClasses& classes) {
-    classes["prop_doorknob"] = make<DoorKnob>();
-    classes["prop_doorknob_electronic"] = make<DoorKnob>();
+    classes["prop_doorknob"] = make<Lock>();
+    classes["prop_doorknob_electronic"] = make<Lock>();
+    classes["prop_padlock"] = make<Lock>();
+    classes["item_container_lock"] = make<Lock>();
     classes["func_button"] = make<FuncButton>();
     classes["prop_button"] = make<PropButton>();
     classes["prop_switch"] = make<PropButton>();
@@ -216,6 +361,20 @@ std::string icon_material(int n) {
 
 } // namespace
 
+void World::infobar(std::string_view name, int index, std::string_view detail) {
+    if (player_) {
+        player_->infobar(*this, name);
+    }
+    std::string text;
+    if (rules_) {
+        if (const auto it = rules_->name_tables.find("Infobar_Strings");
+            it != rules_->name_tables.end() && index >= 0 && index < static_cast<int>(it->second.size())) {
+            text = it->second[static_cast<std::size_t>(index)];
+        }
+    }
+    infobars_.push_back((text.empty() ? std::string(name) : text) + std::string(detail));
+}
+
 std::optional<World::UseIcon> World::use_icon(EntityId target) const {
     const Entity* e = entity(target);
     if (!e || e->removed() || !e->can_use()) {
@@ -236,12 +395,16 @@ std::optional<World::UseIcon> World::use_icon(EntityId target) const {
     } else {
         icon.highlight = "highlights/default";
     }
-    // What the map gives it: locked, its locked_icon; else its use_icon.
-    // (key_icon, for a locked one whose key the player carries, waits for keys.)
+    // What the map gives it (0x10224d40): locked, its key_icon when the player
+    // carries its key, else its locked_icon; open, its use_icon.
     const auto number = [&](std::string_view key) { return std::atoi(std::string(e->value(key)).c_str()); };
     if (!e->value("use_icon").empty() || !e->value("locked_icon").empty()) {
-        icon.material = icon_material(e->is_locked(*this) && !e->value("locked_icon").empty() ? number("locked_icon")
-                                                                                           : number("use_icon"));
+        const bool locked = e->is_locked(*this) && !e->value("locked_icon").empty();
+        const Character* me = player_ ? player_->character() : nullptr;
+        const std::string key(e->value("key_name"));
+        const bool keyed = locked && me && !key.empty() && me->items.contains(key) && me->items.at(key) > 0 &&
+                           number("key_icon") != 0;
+        icon.material = icon_material(keyed ? number("key_icon") : locked ? number("locked_icon") : number("use_icon"));
     } else if (e->classname() == "prop_hacking") {
         icon.material = icon_material(2); // Computers: Hacking (the footage).
     } else if (rules_ && e->classname().starts_with("item_")) {
