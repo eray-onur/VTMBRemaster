@@ -643,6 +643,25 @@ void PropRenderer::draw_instance(rhi::CommandList& cmd, const std::array<float, 
     if (!translucent) {
         return;
     }
+    // Highlighted: again, additive and unlit, in the highlight's texture.
+    if (inst.entity >= 0 && inst.entity == highlight_entity_ && highlight_group_ && highlight_alpha_ > 0) {
+        bind(*pipelines_[highlight_additive_ ? 2 : 1][0]);
+        if (inst.model != bound.model) {
+            cmd.set_vertex_buffer(*inst.model->vertices);
+            cmd.set_index_buffer(*inst.model->indices);
+            bound.model = inst.model;
+        }
+        const std::uint32_t glow =
+            (255u - static_cast<std::uint32_t>(std::clamp(highlight_alpha_, 0.0f, 1.0f) * 255.0f)) << kFadeShift;
+        for (const Mesh& mesh : inst.model->skins[inst.skin]) {
+            pc.alpha_ref = 0;
+            pc.flags = kUnlit | kTranslucent | (highlight_additive_ ? kAdditive : 0) | glow;
+            pc.params_index = 0 | block_bits;
+            cmd.set_bind_group(*highlight_group_);
+            cmd.push_constants(&pc, sizeof(pc));
+            cmd.draw_indexed(mesh.index_count, mesh.first_index);
+        }
+    }
     // Decals on this prop: alpha-blended over it, lit like it.
     for (const Decal& decal : inst.decals) {
         const RenderMaterial& m = *decal.material;
@@ -700,6 +719,20 @@ void PropRenderer::set_entity_states(const std::vector<EntityState>& states) {
     }
 }
 
+void PropRenderer::set_highlight(std::int32_t entity, const std::string& material, float alpha, bool additive) {
+    highlight_entity_ = entity;
+    highlight_alpha_ = alpha;
+    highlight_additive_ = additive;
+    if (entity < 0 || material == highlight_name_) {
+        return;
+    }
+    highlight_name_ = material;
+    highlight_material_ = &materials_.material(material);
+    const rhi::Texture* textures[] = {highlight_material_->base, highlight_material_->base2, materials_.black_cube(),
+                                      materials_.white(), materials_.white(), materials_.white()};
+    highlight_group_ = device_.create_bind_group(*pipelines_[0][0], *sampler_, textures);
+}
+
 void PropRenderer::update_lighting(const std::array<float, LightStyles::kCount>& styles) {
     for (Instance& inst : instances_) {
         if (inst.styled) {
@@ -726,8 +759,9 @@ void PropRenderer::collect_translucent(const formats::BspDrawOrder& order, const
                                        std::uint32_t source, std::vector<TranslucentItem>& out) const {
     for (std::size_t i = 0; i < instances_.size(); ++i) {
         const Instance& inst = instances_[i];
+        const bool highlighted = inst.entity >= 0 && inst.entity == highlight_entity_ && highlight_alpha_ > 0;
         if (inst.hidden || inst.skybox != settings.skybox || inst.alpha <= 0.0f ||
-            !(inst.has_translucent || !inst.decals.empty() || inst.alpha < 1.0f) ||
+            !(inst.has_translucent || !inst.decals.empty() || inst.alpha < 1.0f || highlighted) ||
             (settings.visibility && !settings.visibility->object(inst.leaves, inst.mins, inst.maxs))) {
             continue;
         }

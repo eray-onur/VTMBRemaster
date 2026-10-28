@@ -103,6 +103,7 @@ public:
     }
 
     bool locked() const { return locked_; }
+    bool is_locked(const World&) const override { return locked_; }
 
     // Where the save has it, and which way it was going (m_toggle_state:
     // Source's 0 open, 1 closed, 2 opening, 3 closing). How far open comes

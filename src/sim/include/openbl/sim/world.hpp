@@ -307,6 +307,16 @@ public:
     // What use would reach from `eye` along `direction`, used or not: the
     // nearest brush entity, door volume or small prop; kNoEntity if nothing.
     EntityId use_target(EntityId activator, const formats::Vec3& eye, const formats::Vec3& direction) const;
+    // What the HUD shows for something the player can use (docs/UI.md#use-icons):
+    // client.dll's CHudUseIcon, its icon in the frame at the foot of the
+    // screen; the thing itself glowing (highlights/*).
+    struct UseIcon {
+        std::string material;  // hud/Context_Icons/... or an item's picture.
+        std::string label;     // An item's name, under it.
+        std::string highlight; // What it glows with; empty: none.
+        bool talk = false;     // Someone to talk to: no crosshair then.
+    };
+    std::optional<UseIcon> use_icon(EntityId target) const;
 
     // Area portals by portalnumber: open or closed (func_areaportal, and the
     // doors they name as their target).

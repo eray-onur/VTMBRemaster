@@ -639,3 +639,58 @@ TEST_CASE("NPC makers make the NPCs they carry") {
     world.fire_input(makers[0], "Spawn", {}, kNoEntity, kNoEntity);
     CHECK(world.find_by_name(name).size() == 1);
 }
+
+TEST_CASE("Use icons: what the map gives, locked or not; computers; someone to talk to") {
+    formats::BspFile bsp = map_from(R"(
+{ "classname" "worldspawn" }
+{ "classname" "func_door_rotating" "targetname" "door" "model" "*1" "spawnflags" "2304" "use_icon" "10" "locked_icon" "3" }
+{ "classname" "prop_doorknob" "targetname" "knob" "parentname" "door" "origin" "0 0 40" "use_icon" "10" "locked_icon" "3" "key_icon" "4" }
+{ "classname" "prop_hacking" "targetname" "computer" "origin" "100 0 0" }
+{ "classname" "npc_VPedestrian" "targetname" "bum" "origin" "200 0 0" "dialogname" "dlg/test.dlg" }
+{ "classname" "func_button" "targetname" "plain" "model" "*1" "use_icon" "0" }
+)");
+    bsp.models.resize(2);
+    bsp.models[1].maxs = {8, 64, 100};
+    World world(bsp);
+    world.start();
+    // Locked: its locked_icon (3, Intrusion); unlocked, its use_icon (10, Portal).
+    auto icon = world.use_icon(named(world, "knob"));
+    REQUIRE(icon);
+    CHECK(icon->material == "hud/context_icons/Intrusion");
+    CHECK(icon->highlight == "hud/LockHighlight_LOCKED"); // Knobs glow by their lock.
+    CHECK_FALSE(icon->talk);
+    CHECK(world.use_icon(named(world, "door"))->material == "hud/context_icons/Intrusion");
+    world.queue_input("door", "Unlock", "", 0, kNoEntity, kNoEntity);
+    world.advance(0.1);
+    CHECK(world.use_icon(named(world, "knob"))->material == "hud/context_icons/Portal");
+    CHECK(world.use_icon(named(world, "knob"))->highlight == "hud/LockHighlight_OPEN");
+    // Computers show Hacking, once they can be used (hacking is not built yet).
+    CHECK_FALSE(world.use_icon(named(world, "computer")));
+    icon = world.use_icon(named(world, "bum"));
+    REQUIRE(icon);
+    CHECK(icon->talk);
+    CHECK(icon->material == "hud/context_icons/Talk_Male");
+    CHECK(icon->highlight.empty());
+    CHECK_FALSE(world.use_icon(named(world, "plain"))); // 0: none.
+}
+
+TEST_CASE("Use icons integration: an item lying about shows its picture and name") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    vfs::GameFileSystem fs(*dir);
+    const Rules rules = Rules::load(fs);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/sm_apartment_1.bsp"));
+    World world(bsp);
+    world.set_rules(&rules);
+    world.start();
+    const auto icon = world.use_icon(named(world, "moolah"));
+    REQUIRE(icon);
+    const formats::ItemDef& clip = rules.item_defs.at("item_m_money_clip");
+    CHECK(icon->material == clip.sprite);
+    CHECK(icon->label == clip.print_name);
+    CHECK_FALSE(icon->label.empty());
+    CHECK(icon->highlight == "highlights/default");
+    MESSAGE("money clip: " << icon->material << ", " << icon->label);
+}

@@ -1338,6 +1338,65 @@ public:
             map_changed_ = session_.advance(time - *simulation_clock_);
         }
         simulation_clock_ = time;
+        // What the player can use glows (docs/UI.md#use-icons): the
+        // material's Sine proxy on $alpha, as its vmt has it.
+        if (props_) {
+            const sim::Player* p = simulation_->player();
+            const glm::vec3 f = camera.forward();
+            const sim::EntityId target =
+                p ? simulation_->use_target(p->id(), {camera.position.x, camera.position.y, camera.position.z},
+                                            {f.x, f.y, f.z})
+                  : sim::kNoEntity;
+            auto icon = p ? simulation_->use_icon(target) : std::nullopt;
+            sim::EntityId glowing = target;
+            // A door aimed at: its knob nearest the aim glows, as a knob would.
+            if (icon && icon->highlight.empty() == false && simulation_->entity(target) &&
+                simulation_->entity(target)->classname().starts_with("func_door")) {
+                float best = 1e9f;
+                glowing = sim::kNoEntity;
+                for (sim::EntityId id = 0; id < simulation_->entity_count(); ++id) {
+                    const sim::Entity* k = simulation_->entity(id);
+                    if (!k || k->removed() || k->parent() != target || !k->classname().starts_with("prop_doorknob")) {
+                        continue;
+                    }
+                    const formats::Vec3 o = k->position();
+                    const glm::vec3 d = glm::vec3(o[0], o[1], o[2]) - camera.position;
+                    const float off = glm::length(d - f * glm::dot(d, f));
+                    if (glm::dot(d, f) > 0 && off < best) {
+                        best = off;
+                        glowing = id;
+                    }
+                }
+                if (glowing != sim::kNoEntity) {
+                    icon->highlight = simulation_->use_icon(glowing) ? simulation_->use_icon(glowing)->highlight : "";
+                }
+            }
+            // The highlights' Sine proxies on $alpha, as their vmts have them.
+            struct Glow {
+                const char* material;
+                float lo, hi, period;
+                bool additive;
+            };
+            static constexpr Glow kGlows[] = {
+                {"highlights/default", 0.0f, 0.15f, 0.5f, true},
+                {"highlights/weapon", 0.25f, 1.0f, 0.25f, true},
+                {"hud/LockHighlight_OPEN", 0.15f, 0.45f, 1.5f, false},
+                {"hud/LockHighlight_LOCKED", 0.70f, 0.75f, 1.5f, false},
+            };
+            const Glow* glow = nullptr;
+            for (const Glow& g : kGlows) {
+                if (icon && icon->highlight == g.material) {
+                    glow = &g;
+                }
+            }
+            if (glow && glowing != sim::kNoEntity) {
+                const float wave = 0.5f + 0.5f * std::sin(scene_time * 6.2831853f / glow->period);
+                props_->set_highlight(static_cast<std::int32_t>(glowing), glow->material,
+                                      glow->lo + (glow->hi - glow->lo) * wave, glow->additive);
+            } else {
+                props_->set_highlight(-1, {}, 0.0f, true);
+            }
+        }
         if (simulation_->revision() != simulation_revision_) {
             simulation_revision_ = simulation_->revision();
             // Items lying about (the map's, and weapons the dead drop): their

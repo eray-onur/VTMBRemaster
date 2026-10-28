@@ -54,7 +54,10 @@ private:
         double shown;
     };
     void draw_bars(const sim::World& world, double now);
-    void draw_crosshair(const sim::World& world, sim::EntityId use_target);
+    void draw_crosshair(const sim::World& world, sim::EntityId use_target, double now);
+    // The use icon (client.dll's CHudUseIcon): what the player can use, in
+    // its frame at the foot of the screen, fading in and out.
+    void draw_use_icon(const sim::World& world, sim::EntityId use_target, double now);
     void draw_messages(const sim::World* world, double now);
     void draw_item_menu(const sim::World& world);
     std::vector<std::string> menu_;
@@ -70,6 +73,9 @@ private:
     std::string partial_; // Text after the last newline, waiting for the rest of its line.
     float shown_health_ = -1; // The health bar's level, in percent (-1: not drawn yet).
     double bars_clock_ = 0;
+    std::optional<sim::World::UseIcon> use_icon_; // The one shown (fading out once gone).
+    float use_alpha_ = 0;
+    double use_clock_ = 0;
 };
 
 } // namespace openbl::ui

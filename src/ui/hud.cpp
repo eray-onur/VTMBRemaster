@@ -317,21 +317,58 @@ void Hud::draw_bars(const sim::World& world, double now) {
     draw_area_icon(ui_, ws ? static_cast<int>(ws->number("safearea", 0.0f)) : 0);
 }
 
-void Hud::draw_crosshair(const sim::World& world, sim::EntityId use_target) {
+void Hud::draw_use_icon(const sim::World& world, sim::EntityId use_target, double now) {
+    const double dt = std::clamp(now - use_clock_, 0.0, 0.25);
+    use_clock_ = now;
+    const auto icon = world.player() && !world.player()->dead() ? world.use_icon(use_target) : std::nullopt;
+    // A quarter of a second in or out (the footage).
+    if (icon) {
+        if (use_icon_ && use_icon_->material != icon->material) {
+            use_alpha_ = 0; // Another thing: it comes anew.
+        }
+        use_icon_ = icon;
+        use_alpha_ = std::min(1.0f, use_alpha_ + static_cast<float>(dt / 0.25));
+    } else {
+        use_alpha_ = std::max(0.0f, use_alpha_ - static_cast<float>(dt / 0.25));
+    }
+    if (!use_icon_ || use_alpha_ <= 0) {
+        return;
+    }
+    // Placed from the footage at 1280x720: the frame 100 across, its middle
+    // 89% down the screen; the backing and the icon inside it.
+    const float s = ui_.height() / 720.0f;
+    const float f = std::round(100.0f * s), cx = ui_.width() * 0.5f, cy = ui_.height() * 0.894f;
+    const render::UiColor tint{1, 1, 1, use_alpha_};
+    const render::UiRect frame{std::round(cx - f * 0.5f), std::round(cy - f * 0.5f), f, f};
+    const float in = std::round(86.0f * s);
+    const render::UiRect inner{std::round(cx - in * 0.5f), std::round(cy - in * 0.5f), in, in};
+    ui_.image("hud/new_ui/useicon", frame, tint);
+    ui_.image("hud/context_icons/context_icon_back", inner, tint);
+    if (!use_icon_->label.empty()) {
+        // An item: its picture (100x64 of its tile) across the middle.
+        const auto size = ui_.image_size(use_icon_->material);
+        const float tw = size ? static_cast<float>(size->first) : 128, th = size ? static_cast<float>(size->second) : 64;
+        const float w = std::round(in * 0.8f), h = std::round(w * 64.0f / 100.0f);
+        ui_.image(use_icon_->material, {std::round(cx - w * 0.5f), std::round(cy - h * 0.5f), w, h}, tint,
+                  {0, 0, std::min(100.0f, tw) / tw, std::min(64.0f, th) / th});
+        if (const render::UiFont* font = ui_.font("HudFont")) {
+            const float lw = ui_.text_width(*font, use_icon_->label);
+            ui_.text(*font, std::round(cx - lw * 0.5f), std::round(frame.y + f + font->ascent()), use_icon_->label,
+                     {0.85f, 0.8f, 0.7f, use_alpha_});
+        }
+    } else {
+        ui_.image(use_icon_->material, inner, tint);
+    }
+}
+
+void Hud::draw_crosshair(const sim::World& world, sim::EntityId use_target, double now) {
+    (void)now;
     if (world.player() && world.player()->dead()) {
         return; // The original's death shows none.
     }
-    const sim::Entity* target = world.entity(use_target);
     const float s = ui_.height() / 720.0f;
-    // Someone to talk to: no crosshair, but the talk context icon at the foot
-    // of the screen, by their gender (the original's, as footage shows it:
-    // docs/UI.md).
-    if (target && !target->removed() && target->talks()) {
-        const float d = std::round(72.0f * s);
-        const render::UiRect at{std::round((ui_.width() - d) * 0.5f), std::round(ui_.height() * 0.903f - d * 0.5f), d, d};
-        ui_.image("hud/context_icons/context_icon_back", at);
-        ui_.image(sim::npc_female(world, use_target) ? "hud/context_icons/talk_female" : "hud/context_icons/talk_male",
-                  at);
+    // Someone to talk to: no crosshair (the footage); their icon instead.
+    if (const auto icon = world.use_icon(use_target); icon && icon->talk) {
         return;
     }
     // The fists' crosshair (item_w_unarmed's SpriteData "crosshair"; the
@@ -479,7 +516,8 @@ void Hud::draw_readied_gun(const sim::World& world) {
 void Hud::draw(const sim::World* world, sim::EntityId use_target, double now) {
     if (world) {
         draw_bars(*world, now);
-        draw_crosshair(*world, use_target);
+        draw_use_icon(*world, use_target, now);
+        draw_crosshair(*world, use_target, now);
         draw_readied_gun(*world);
         draw_item_menu(*world);
     }

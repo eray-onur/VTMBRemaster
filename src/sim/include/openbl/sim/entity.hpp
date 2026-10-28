@@ -110,6 +110,9 @@ public:
     virtual bool open_for(World&, EntityId) { return false; }
     // Whether use would do something now (the HUD shows the use cursor).
     virtual bool can_use() const { return talks(); }
+    // Locked (doors, door knobs by their door, buttons): the HUD shows its
+    // locked_icon instead of its use_icon.
+    virtual bool is_locked(const World&) const { return false; }
     // NPCs with a dialogue file ("dialogname"): using them starts talking,
     // which the game layer runs.
     bool talks() const { return !value("dialogname").empty(); }

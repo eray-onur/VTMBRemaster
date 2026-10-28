@@ -77,6 +77,10 @@ public:
     // hidden, skin), indexed like BspFile::entities. Until this is
     // called, entities with StartHidden are hidden unless named in `shown`.
     void set_entity_states(const std::vector<EntityState>& states);
+    // The thing the player can use glowing (client.dll's highlights/*, see
+    // docs/UI.md#use-icons): the entity's model drawn again over itself,
+    // unlit, with `material`'s texture at `alpha`, added or blended. -1: none.
+    void set_highlight(std::int32_t entity, const std::string& material, float alpha, bool additive);
 
     // Props that are fading are left out here and drawn whole as translucent items.
     void draw_opaque(rhi::CommandList& cmd, const std::array<float, 16>& view_projection,
@@ -185,6 +189,12 @@ private:
     std::vector<float> shader_data_; // Fog rows, eye, material params table, envmap blocks.
     std::vector<std::uint32_t> instance_blocks_; // Per instance, this pass: its block, or UINT32_MAX.
     // The translucent pass under way (begin_translucent).
+    std::int32_t highlight_entity_ = -1;
+    float highlight_alpha_ = 0;
+    bool highlight_additive_ = true;
+    const RenderMaterial* highlight_material_ = nullptr;
+    std::unique_ptr<rhi::BindGroup> highlight_group_;
+    std::string highlight_name_;
     struct TranslucentPass {
         std::array<float, 16> view_projection{};
         PropDrawSettings settings;
