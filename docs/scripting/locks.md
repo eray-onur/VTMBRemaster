@@ -30,6 +30,6 @@ Outputs: `OnSkillAttemptBegin` (picking starts), `OnSkillSuccess` (picked open),
 
 While police chase the player (its door's flag), the original refuses with "Doors unusable while cops are in pursuit" (77) and shows `door_playerwanted`; there are no police yet.
 
-**What OpenBL does its own way:** the original deploys a lockpick weapon (`CWeaponLockpick`, first person) for the attempt; OpenBL keeps the player as they are and ends the attempt if they go farther than 80 units from the lock (the lock's use distance). Where the original draws the bar is not measured: OpenBL puts it over the use icon. A knob's door wrapped in a usable volume (a door to another map) is reached through its knob: using the knob opens the door, whose `OnFullyOpen` changes the level (`World::use_target` prefers the nearest knob on this side of the door).
+**What OpenBL does its own way:** the original deploys a lockpick weapon (`CWeaponLockpick`, first person) for the attempt; OpenBL keeps the player as they are and ends the attempt if they go farther than 80 units from the lock (the lock's use distance). Where the original draws the bar is not measured: OpenBL puts it over the use icon. A door to another map is reached through its knob: using the knob opens the door, whose `OnFullyOpen` sends its level change `ChangeNow`; so a locked one stays shut until picked or keyed.
 
 Infobar texts reach the HUD's lines (`World::infobar`, `take_infobars`); the original's infobar (a banner with an icon at the top) is not built.

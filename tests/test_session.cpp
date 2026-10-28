@@ -65,10 +65,12 @@ TEST_CASE("Level changes: the trigger, the landmark offset, arriving, revisiting
     Player& player = from.spawn_player();
     player.character()->money = 77;
 
-    // A door that is used rather than touched (spawnflag 2), and a hidden one.
+    // Not touched (spawnflag 2), nor used: fired, by a door opening (ChangeNow).
     Entity& exit = *from.entity(from.find("exit").front());
-    CHECK(exit.use(from, player.id()));
-    CHECK_FALSE(from.entity(from.find("hidden_exit").front())->use(from, player.id()));
+    CHECK_FALSE(exit.can_use());
+    CHECK_FALSE(exit.use(from, player.id()));
+    CHECK_FALSE(from.take_level_change());
+    CHECK(from.fire_input(exit.id(), "ChangeNow", {}, player.id(), kNoEntity));
     const auto change = from.take_level_change();
     REQUIRE(change);
     CHECK(change->map == "next_map");
@@ -186,7 +188,8 @@ TEST_CASE("OpenBL saves: a game saved in one map and loaded, with the map left b
         REQUIRE_FALSE(doors.empty());
         door = doors.front();
         session.world().fire_input(door, "Open", "", kNoEntity, kNoEntity);
-        session.advance(2.0); // Open, and waiting to close again.
+        session.advance(0.1); // Opening (fully open, it takes the player out: ChangeNow).
+        REQUIRE(session.map() == "ch_cloud_1");
         REQUIRE(session.world().entity(door)->motion());
         // Out to the hub, and saved there.
         session.world().queue_input("trig_cloud", "ChangeLevel", "", 0, kNoEntity, kNoEntity);
@@ -213,7 +216,7 @@ TEST_CASE("OpenBL saves: a game saved in one map and loaded, with the map left b
     const int wits = c.stat("Wits")->base;
     CHECK(c.current("Wits") == wits + 1);
     REQUIRE(active_disciplines(c).size() == 1);
-    CHECK(active_disciplines(c)[0].remaining == doctest::Approx(20 - 2.1).epsilon(0.01)); // 20 s, 2.1 s gone.
+    CHECK(active_disciplines(c)[0].remaining == doctest::Approx(20 - 0.2).epsilon(0.01)); // 20 s, 0.2 s gone.
     CHECK(session.scripts().eval("G.Story_State") == "7");
     CHECK(session.scripts().test("G.Odd == 'a \"q\" \\\\ {b}%\\n'") == true);
     CHECK(session.scripts().test("G.Pairs == [1, (2, 'x')]") == true);
@@ -329,31 +332,32 @@ TEST_CASE("Level changes: using the White Cloud's door") {
     game::Session session(fs, {"Brujah", false, [](std::string_view) {}, {}});
     session.start("ch_cloud_1");
     World& world = session.world();
-    const EntityId door = world.find("trig_cloud").front();
-    // The middle of the door's volume, and the player looking at it from
-    // 48 units away on each side; from the room's side, use takes the door.
-    const auto& model = session.bsp().models.at(2);
+    // The volume about the door is fired, not used: E reaches the door (or its
+    // knob), which opens, and fully open sends the volume ChangeNow.
+    const EntityId volume = world.find("trig_cloud").front();
+    CHECK_FALSE(world.entity(volume)->can_use());
+    const EntityId door = world.find("clouddoor").front();
+    const auto& model = session.bsp().models.at(1);
     const auto o = world.entity(door)->origin();
     const formats::Vec3 centre{o[0] + (model.mins[0] + model.maxs[0]) / 2, o[1] + (model.mins[1] + model.maxs[1]) / 2,
                                o[2] + (model.mins[2] + model.maxs[2]) / 2};
-    bool used = false;
+    EntityId used = kNoEntity;
     for (const auto& d : std::array<formats::Vec3, 4>{{{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}}}) {
         const formats::Vec3 eye{centre[0] - d[0] * 48, centre[1] - d[1] * 48, centre[2]};
         if (world.trace(eye, eye, {0, 0, 0}, {0, 0, 0}).start_solid) {
             continue;
         }
-        // The HUD's use cursor: what use would reach, and that it can be used.
-        const EntityId target = world.use_target(world.player()->id(), eye, d);
-        if (target == door) {
-            CHECK(world.entity(target)->can_use());
-        }
-        if (world.use(world.player()->id(), eye, d) == door) {
-            used = true;
+        CHECK(world.use_target(world.player()->id(), eye, d) != volume);
+        used = world.use(world.player()->id(), eye, d);
+        if (used != kNoEntity) {
             break;
         }
     }
-    CHECK(used);
-    CHECK(session.advance(0.1));
+    REQUIRE(used != kNoEntity);
+    CHECK((used == door || world.entity(used)->parent() == door));
+    for (int i = 0; i < 50 && session.map() == "ch_cloud_1"; ++i) {
+        session.advance(0.1);
+    }
     CHECK(session.map() == "ch_hub_1");
 }
 
@@ -691,4 +695,45 @@ TEST_CASE("Creation wizard: questions to a clan, then its help") {
     w.choose(w.shown_actions().at(1));
     CHECK_FALSE(w.running());
     CHECK(w.clan().empty());
+}
+
+TEST_CASE("Level changes: refusing Jack's help leaves the tutorial for Santa Monica") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {});
+    // As a new game starts it: the character made.
+    session.start("sp_tutorial_1", sim::Character::from_template(session.rules(), "Player_Malkavian", 0));
+    REQUIRE(session.map() == "sp_tutorial_1");
+    // Jack's conversation: "I don't need anyone's help. I'm outta here...",
+    // then "See ya." (whose action is LeaveTutorialShort()).
+    const auto jack = session.world().find_by_name("Jack");
+    REQUIRE(jack.size() == 1);
+    REQUIRE(session.start_dialogue(jack.front()));
+    std::vector<std::string> said;
+    for (int step = 0; step < 20 && session.dialogue(); ++step) {
+        game::Dialogue& d = *session.dialogue();
+        said.push_back(d.npc_text());
+        if (d.waits()) {
+            d.continue_();
+            continue;
+        }
+        std::size_t pick = 0;
+        for (std::size_t i = 0; i < d.replies().size(); ++i) {
+            const std::string& t = d.replies()[i].text;
+            if (t.find("I don't need anyone's help") != std::string::npos || t.find("See ya") != std::string::npos ||
+                t.find("Leave me") != std::string::npos || t.find("no longer here") != std::string::npos ||
+                t.find("Farewell") != std::string::npos) {
+                pick = i;
+            }
+        }
+        d.choose(pick);
+    }
+    CHECK_FALSE(session.dialogue());
+    for (int i = 0; i < 40 && session.map() == "sp_tutorial_1"; ++i) {
+        session.advance(0.1);
+    }
+    CHECK(session.map() == "sm_pawnshop_1");
 }

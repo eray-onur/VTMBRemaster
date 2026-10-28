@@ -16,7 +16,8 @@ public:
     virtual bool active() const;
     // Whether the player can use it from a distance (looking at its volume
     // and pressing use), as Bloodlines' doors to other maps.
-    virtual bool usable() const { return false; }
+    // A trigger_changelevel: arriving inside one does not touch it.
+    virtual bool changes_level() const { return false; }
     bool input(World& world, std::string_view name, std::string_view parameter, EntityId activator,
                EntityId caller) override;
     // m_bDisabled.

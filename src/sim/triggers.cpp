@@ -174,34 +174,31 @@ private:
 };
 
 // trigger_changelevel: takes the player to another map ("map"), at the same
-// place relative to "landmark" (an info_landmark both maps have). Bloodlines'
-// doors to other maps are these: spawnflag 2 (284 of 331) turns touching off,
-// leaving use, the ChangeLevel input and scripts' ChangeMap. Hidden ones
-// (StartHidden) wait for ScriptUnhide.
+// place relative to "landmark" (an info_landmark both maps have). Spawnflag 2
+// (284 of 331) turns touching off: those are fired, never used (the player
+// cannot use a trigger): doors to other maps send ChangeNow as they open
+// (OnFullyOpen), scripts' ChangeMap ChangeLevel, the cab's and the sewers'
+// maps theirs. Hidden ones (StartHidden) wait for ScriptUnhide.
 class TriggerChangeLevel final : public Trigger {
 public:
     using Trigger::Trigger;
     bool active() const override {
         return enabled() && !hidden() && !removed() && (spawnflags() & 2) == 0;
     }
-    bool usable() const override { return !hidden() && !removed(); }
+    bool changes_level() const override { return true; }
     void start_touch(World& world, EntityId activator) override {
         Trigger::start_touch(world, activator);
         change(world, activator, {});
-    }
-    bool can_use() const override { return usable(); }
-    bool use(World& world, EntityId activator) override {
-        if (!usable()) {
-            return false;
-        }
-        change(world, activator, {});
-        return true;
     }
     // ChangeLevel: the parameter, if any, names the landmark instead (ChangeMap).
     bool input(World& world, std::string_view name, std::string_view parameter, EntityId activator,
                EntityId caller) override {
         if (iequals(name, "ChangeLevel")) {
             change(world, activator, parameter);
+            return true;
+        }
+        if (iequals(name, "ChangeNow")) { // A door to another map, opened.
+            change(world, activator, {});
             return true;
         }
         return Trigger::input(world, name, parameter, activator, caller);

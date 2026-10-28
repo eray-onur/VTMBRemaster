@@ -691,32 +691,8 @@ EntityId World::use_target(EntityId activator, const formats::Vec3& eye, const f
     const Trace hit = trace(eye, end, {0, 0, 0}, {0, 0, 0}, contents::PlayerSolid, activator);
     float best = hit.fraction * kReach;
     EntityId target = hit.entity >= 0 ? static_cast<EntityId>(hit.entity) : kNoEntity;
-    // Usable volumes (doors to other maps) the ray enters, up to a little
-    // beyond what it hit: they wrap the door the ray stops at.
-    constexpr float kVolumeSlack = 16.0f;
-    const float wall = best;
-    bool volume = false;
-    for (const TouchVolume& v : triggers_) {
-        if (!v.trigger->usable()) {
-            continue;
-        }
-        Transform pose = Transform::translate(v.trigger->origin());
-        if (const auto moved = render_transform(v.trigger->id())) {
-            pose = moved->after(pose);
-        }
-        const Trace t = collision_->trace_moved(v.model, pose, eye, end, {0, 0, 0}, {0, 0, 0}, contents::Any);
-        const float distance = t.start_solid ? 0.0f : t.fraction * kReach;
-        if ((t.start_solid || t.fraction < 1.0f) && distance <= wall + kVolumeSlack && distance < best + kVolumeSlack) {
-            best = distance;
-            target = v.trigger->id();
-            volume = true;
-        }
-    }
-    // Small props near the ray, nearer than what it hit; a door's knob or lock
-    // within a volume wrapping its door wins over the volume (using it uses the
-    // door, which goes on to the other map, or picks its lock).
-    // (On this side of the door: a knob on the far side is behind its wall.)
-    const float limit = volume ? wall : best;
+    // Small props near the ray, nearer than what it hit (the nearest).
+    const float limit = best;
     float nearest = std::numeric_limits<float>::infinity();
     for (const auto& e : entities_) {
         const float radius = e->use_radius();
@@ -752,7 +728,7 @@ void World::touch_volumes(bool fire) {
     const EntityId who = player_->id();
     for (TouchVolume& v : triggers_) {
         Trigger& t = *v.trigger;
-        if (!fire && !t.usable()) {
+        if (!fire && !t.changes_level()) {
             continue;
         }
         bool inside = false;
