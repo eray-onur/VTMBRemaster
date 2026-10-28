@@ -264,6 +264,9 @@ int Player::hurt(World& world, float amount, int bits) {
     if (!c || dead()) {
         return 0;
     }
+    if (amount > 0) {
+        world.note_damage({id(), amount, bits, kNoEntity});
+    }
     const int taken = take_damage(*c, amount, bits, unkillable);
     hurt_events(world, taken);
     return taken;
@@ -277,6 +280,9 @@ int Player::hurt(World& world, const DiceDamage& damage) {
     // The dice's points go on as plain damage (OnTakeDamage_Alive), with the
     // damage's bits.
     const int points = roll_damage(*c, damage, rng_);
+    if (points > 0) {
+        world.note_damage({id(), static_cast<float>(points), damage.bits, kNoEntity});
+    }
     const int taken = points > 0 ? take_damage(*c, static_cast<float>(points), damage.bits, unkillable) : 0;
     hurt_events(world, taken);
     return taken;

@@ -173,7 +173,7 @@ The in-game menu's Save Game opens `gameui.dll`'s `CSaveGameDialog`, laid out by
 
 **Layout.** `resource/LoadGameDialog.res` in 1024×768 units stretched to the screen (×1.25 and ×0.9375 at 1280×720), the 786×390 frame centred: the help label at (20, 50), the list at (20, 98) 750×244, Delete (20, 352) 206×24, Load (286, 352) 136×24, Cancel (430, 352) 90×24. From footage: the title `#GameUI_LoadGame` red (163 0 12) centred with its baseline 28 down, `interface/charactermaintenance/cm_divider` under it, the help `#GameUI_LoadGameHelp` in two lines; the list's header 17 high with the columns at 0, 260, 463 and 557, rows 21.3 apart (20 pixels at 720), the selected one dark red (85 16 21); a scroll bar 14.4 wide at the right. Colours are the scheme's: the frame 55 44 37, VGUI's sunken border (`BorderDark` 40 30 21 above and to the left, `BorderBright` 145 128 128 below and to the right), the list 77 63 47, row text 232 221 206, white when selected. Fonts, by text widths on the footage: `Vamp_MainFont` 26 for the title, help and buttons, Tahoma 20 (weight 500) for the rows and Tahoma 16 for the header, about 1.25 times the scheme's sizes for 720.
 
-Not yet: deleting a save (its button is dim; the original asks `#GameUI_ConfirmDelete` first), the scroll bar's thumb, sorting by a column, the loading screen and its tips (`vloadtips`).
+Not yet: deleting a save (its button is dim; the original asks `#GameUI_ConfirmDelete` first), the scroll bar's thumb, sorting by a column. (The loading screen: [scripting/travel.md](scripting/travel.md#the-loading-screen).)
 
 ## Options
 

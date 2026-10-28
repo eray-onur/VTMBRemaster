@@ -335,6 +335,43 @@ PyObject* entity_StartBarter(PyObject* self, PyObject* args) {
     return none();
 }
 
+// npc.WorldMap(G.WorldMap_State), pc.SewerMap(...): the travel maps
+// (vampire.dll, 0x10199520): the destinations open are G's
+// Santamonica_Open, Museum_Open, ... Ninesintro_Open (a bit each, in that
+// order: 0x1058f668), sent to the client ("showmapscreen %d"). The state
+// argument is accepted and not used (the shipped scripts never set it).
+PyObject* travel_map(PyObject* args, bool sewer) {
+    int state = 0;
+    if (!PyArg_ParseTuple(args, cs(sewer ? "|i:SewerMap" : "|i:WorldMap"), &state)) {
+        return nullptr;
+    }
+    static const char* const kOpen[] = {"Santamonica_Open", "Museum_Open", "Hollywood_Open", "Mansion_Open",
+                                         "Griffith_Open",    "Giovanni_Open", "Downtown_Open", "Dane_Open",
+                                         "Chinatown_Open",   "Society_Open", "Kingsway_Open", "Ninesintro_Open"};
+    std::uint32_t open = 0;
+    PyObject* g = PyDict_GetItemString(PyModule_GetDict(PyImport_AddModule(cs("__main__"))), cs("G"));
+    for (std::uint32_t i = 0; g && i < std::size(kOpen); ++i) {
+        if (PyObject* v = PyObject_GetAttrString(g, cs(kOpen[i]))) {
+            if (PyInt_Check(v) && PyInt_AsLong(v) != 0) {
+                open |= 1u << i;
+            }
+            Py_DECREF(v);
+        } else {
+            PyErr_Clear();
+        }
+    }
+    g_host->world->request_map_screen({sewer, open});
+    return none();
+}
+
+PyObject* entity_WorldMap(PyObject*, PyObject* args) {
+    return travel_map(args, false);
+}
+
+PyObject* entity_SewerMap(PyObject*, PyObject* args) {
+    return travel_map(args, true);
+}
+
 PyMethodDef entity_methods[] = {
     {cs("GetName"), entity_GetName, METH_VARARGS, cs("GetName() -> the targetname")},
     {cs("SetName"), entity_SetName, METH_VARARGS, cs("SetName(name): renames the entity")},
@@ -347,6 +384,8 @@ PyMethodDef entity_methods[] = {
     {cs("IsAlive"), entity_IsAlive, METH_VARARGS, cs("IsAlive() -> 1 while the entity exists")},
     {cs("StartBarter"), entity_StartBarter, METH_VARARGS,
      cs("StartBarter(stage, vendor_state=0): the barter screen with this vendor")},
+    {cs("WorldMap"), entity_WorldMap, METH_VARARGS, cs("WorldMap(state=0): the cab's travel map")},
+    {cs("SewerMap"), entity_SewerMap, METH_VARARGS, cs("SewerMap(state=0): the sewers' travel map")},
     {cs("SetDisposition"), entity_SetDisposition, METH_VARARGS,
      cs("SetDisposition(name, level=1): its mood (dispositiontable.txt)")},
     {nullptr, nullptr, 0, nullptr},

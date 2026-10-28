@@ -9,6 +9,7 @@
 #include "openbl/game/saves.hpp"
 #include "openbl/game/wizard.hpp"
 #include "openbl/game/session.hpp"
+#include "openbl/game/travel.hpp"
 #include "openbl/sim/disciplines.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/world.hpp"
@@ -236,6 +237,87 @@ TEST_CASE("OpenBL saves: a game saved in one map and loaded, with the map left b
     CHECK(session.world().find_by_name("made_here") == std::vector<EntityId>{made});
     CHECK(session.world().entity(door)->motion());
     CHECK(session.world().player()->character()->money == 123);
+}
+
+TEST_CASE("Travel: the cab's map, what it offers, and the ride") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {"Brujah", false, [](std::string_view) {}, {}});
+    session.start("ch_hub_1");
+    // The cab driver's line: what G opens is offered (Downtown, bit 6; Hollywood, bit 2).
+    REQUIRE(session.scripts().exec("G.Downtown_Open = 1\nG.Hollywood_Open = 1\nFindPlayer().WorldMap(0)\n"));
+    auto request = session.world().take_map_screen_request();
+    REQUIRE(request);
+    CHECK_FALSE(request->sewer);
+    CHECK(request->open == ((1u << 6) | (1u << 2)));
+    REQUIRE(session.scripts().exec("FindPlayer().SewerMap(0)\n"));
+    request = session.world().take_map_screen_request();
+    REQUIRE(request);
+    CHECK(request->sewer);
+    // The cab's own door (its map "taxi") brings the screen up instead of a level change.
+    session.world().queue_input("taxi_trigger", "ChangeLevel", "", 0, kNoEntity, kNoEntity);
+    CHECK_FALSE(session.advance(0.1));
+    CHECK(session.map() == "ch_hub_1");
+    CHECK(session.world().take_map_screen_request());
+    // Downtown picked, standing at the cab: worldmap_transition taxi_landmark taxi_trigger la_hub_1.
+    const auto cab = session.world().landmark("taxi_landmark");
+    REQUIRE(cab);
+    session.world().player()->teleport(session.world(), *cab);
+    const game::TravelTransition t = game::travel_transition(false, 6);
+    CHECK(t.map == "la_hub_1");
+    REQUIRE(session.world().map_transition(t.landmark, t.trigger, t.map));
+    CHECK(session.advance(0.1));
+    CHECK(session.map() == "la_hub_1");
+    // At Downtown's taxi_landmark.
+    const auto mark = session.world().landmark("taxi_landmark");
+    REQUIRE(mark);
+    const auto feet = session.world().player()->feet();
+    CHECK(std::hypot(feet[0] - (*mark)[0], feet[1] - (*mark)[1]) < 256.0f);
+
+    // The pictures and maps: client.dll's tables.
+    const auto world = game::travel_destinations(false), sewer = game::travel_destinations(true);
+    CHECK(world[0].map == "sm_hub_1");
+    CHECK(world[3].world_picture == "groutmansion");
+    CHECK(sewer[3].sewer_picture == "grout");
+    CHECK(world[10].x == 386);
+    CHECK(sewer[10].x == 377);
+    for (const auto& d : world) {
+        CHECK(fs.exists("materials/interface/worldmap/" + std::string(d.world_picture) + ".vmt"));
+        CHECK(fs.exists("materials/interface/sewermap/" + std::string(d.sewer_picture) + "hl.vmt"));
+    }
+}
+
+TEST_CASE("Travel: the loading screen's tips") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const auto data = fs.read("vdata/system/loadingtips.txt");
+    REQUIRE(data);
+    const auto tips = game::parse_loading_tips(
+        formats::parse_keyvalues(std::string_view(reinterpret_cast<const char*>(data->data()), data->size())));
+    MESSAGE(tips.size() << " tips");
+    CHECK(tips.size() > 100);
+    std::mt19937 rng(3);
+    const auto first = game::pick_loading_tip(tips, -6, "Player_Brujah", rng);
+    REQUIRE(first);
+    CHECK(first->text.starts_with("The World of Darkness"));
+    CHECK(first->type == "World");
+    // Story states with tips for one clan only give that clan's or everyone's.
+    for (const auto& t : tips) {
+        if (!t.template_name.empty()) {
+            for (int i = 0; i < 20; ++i) {
+                const auto picked = game::pick_loading_tip(tips, t.story_state, "Player_Nobody", rng);
+                CHECK((!picked || picked->template_name.empty()));
+            }
+            break;
+        }
+    }
+    CHECK_FALSE(game::pick_loading_tip(tips, 9999, "Player_Brujah", rng));
 }
 
 TEST_CASE("Level changes: using the White Cloud's door") {

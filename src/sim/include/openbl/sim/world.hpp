@@ -114,6 +114,20 @@ public:
     };
     void request_barter(BarterRequest b) { barter_request_ = b; }
     std::optional<BarterRequest> take_barter_request() { return std::exchange(barter_request_, std::nullopt); }
+    // The travel map a script brought up (npc.WorldMap(G.WorldMap_State),
+    // the cab driver's; pc.SewerMap(...), the sewers'): which, and the
+    // destinations open, a bit each (game::travel_destinations' order; the
+    // G.*_Open flags). docs/scripting/travel.md.
+    struct MapScreenRequest {
+        bool sewer = false;
+        std::uint32_t open = 0;
+    };
+    void request_map_screen(MapScreenRequest r) { map_screen_request_ = r; }
+    std::optional<MapScreenRequest> take_map_screen_request() { return std::exchange(map_screen_request_, std::nullopt); }
+    // A destination picked on it (client.dll's "worldmap_transition
+    // <landmark> <trigger> <map>"): the trigger_changelevel named `trigger`
+    // takes the player to `map` at `landmark`. False without that trigger.
+    bool map_transition(std::string_view landmark, std::string_view trigger, std::string_view map);
     // An info_landmark's origin, by name.
     std::optional<formats::Vec3> landmark(std::string_view name) const;
     // Runs the clock `seconds` forward: queued inputs and thinks due by then,
@@ -150,6 +164,22 @@ public:
     // after them): the schemes' combat music plays until
     // soundscheme_combat_music_time (15 s) after the last time.
     void note_combat() { last_combat_ = time_; }
+    // Damage as it lands on a character (an NPC, or the player), for the
+    // client's damage effects (docs/scripting/damage.md#damage-effects): who,
+    // how much arrived, its bits. The latest 64 are kept until taken.
+    struct DamageEvent {
+        EntityId victim = kNoEntity;
+        float points = 0;
+        int bits = 0;
+        EntityId attacker = kNoEntity;
+    };
+    void note_damage(const DamageEvent& event) {
+        if (damage_events_.size() >= 64) {
+            damage_events_.erase(damage_events_.begin());
+        }
+        damage_events_.push_back(event);
+    }
+    std::vector<DamageEvent> take_damage_events() { return std::exchange(damage_events_, {}); }
     std::optional<double> last_combat() const { return last_combat_; }
     // Surfaces (scripts/surfaceproperties.txt): what a trace's texinfo is
     // made of, by its material's "$surfaceprop" ("default" if it has none,
@@ -329,6 +359,7 @@ private:
     std::optional<LevelChange> level_change_;
     std::optional<std::string> camera_request_;
     std::optional<BarterRequest> barter_request_;
+    std::optional<MapScreenRequest> map_screen_request_;
     bool new_game_ = true;
     // Touch triggers with their brush models, and whether the player is in each.
     struct TouchVolume {
@@ -355,6 +386,7 @@ private:
     SoundSchemes sound_schemes_;
     mutable std::map<std::string, std::optional<SoundFile>, std::less<>> sound_files_;
     std::optional<double> last_combat_;
+    std::vector<DamageEvent> damage_events_;
     mutable std::optional<formats::SurfaceProperties> surface_properties_;
     mutable std::map<std::int32_t, const formats::SurfaceProperty*> texinfo_surfaces_;
     mutable std::optional<formats::ZipArchive> pak_; // The map's pakfile, for its own materials.

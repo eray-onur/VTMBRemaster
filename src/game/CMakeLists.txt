@@ -16,7 +16,8 @@ add_library(openbl_game
     saves.cpp
     screen_shake.cpp
     session.cpp
-    sound_player.cpp)
+    sound_player.cpp
+    travel.cpp)
 add_library(openbl::game ALIAS openbl_game)
 
 target_include_directories(openbl_game PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)

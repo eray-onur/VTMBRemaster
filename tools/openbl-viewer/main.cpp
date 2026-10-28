@@ -46,6 +46,7 @@
 #include "openbl/game/session.hpp"
 #include "openbl/game/screen_shake.hpp"
 #include "openbl/game/sound_player.hpp"
+#include "openbl/game/travel.hpp"
 #include "openbl/sim/damage.hpp"
 #include "openbl/sim/feeding.hpp"
 #include "openbl/render/ui_renderer.hpp"
@@ -55,7 +56,9 @@
 #include "openbl/ui/inventory.hpp"
 #include "openbl/ui/dialogue_box.hpp"
 #include "openbl/ui/hud.hpp"
+#include "openbl/ui/loading_screen.hpp"
 #include "openbl/ui/sign.hpp"
+#include "openbl/ui/travel_map.hpp"
 #include "openbl/ui/main_menu.hpp"
 #include "openbl/ui/load_dialog.hpp"
 #include "openbl/ui/wizard_screen.hpp"
@@ -2024,7 +2027,7 @@ private:
         bool tree = false;       // Its particles start along the bone and every bone under it.
         // Drawn in the view: its children start at the middle of the screen
         // (ScreenCenter) or along its edges (ScreenBorder).
-        enum class Screen { No, Center, Border } screen = Screen::No;
+        enum class Screen { No, Center, Border, BottomAndSides } screen = Screen::No;
         formats::Vec3 offset{};
         float until = -1;        // Scene time it ends; negative: while its discipline holds.
     };
@@ -2064,6 +2067,13 @@ private:
             // evenly round the view model's frame).
             if (fx.screen == CharacterEffect::Screen::Center) {
                 placement.segments = {{{{2, 0, 0}, {2, 0, 0}}}};
+            } else if (fx.screen == CharacterEffect::Screen::BottomAndSides) {
+                // ScreenBottomAndSides (7, 0x100b2740): OpenBL's, the
+                // border's frame without its top.
+                const float d = 1.5f, t = std::tan(glm::radians(27.0f));
+                const float w = d * t * view_aspect_ * 0.75f, h = d * t * 0.75f;
+                const particles::Vec3 a{d, w, h}, b{d, -w, h}, c{d, -w, -h}, e{d, w, -h};
+                placement.segments = {{{b, c}}, {{c, e}}, {{e, a}}};
             } else {
                 const float d = 1.5f, t = std::tan(glm::radians(27.0f));
                 const float w = d * t * view_aspect_ * 0.75f, h = d * t * 0.75f;
@@ -2244,6 +2254,45 @@ private:
                     }
                 }
                 before = level;
+            }
+        }
+        // Damage as it lands (vampire.dll's CBaseCombatCharacter::
+        // CreateDamageEffects, 0x10330d00; docs/scripting/damage.md#damage-effects):
+        // burning (DMG_BURN) sets the body alight for 4 to 5.5 seconds, the
+        // player's screen burning at its foot and sides as long; freezing
+        // (DMG_FREEZE) and shocks (DMG_SHOCK) their body effects, and for the
+        // player theirs on the screen; each with its sound.
+        for (const sim::World::DamageEvent& d : simulation_->take_damage_events()) {
+            const bool mine = player && d.victim == player->id();
+            const std::int32_t body =
+                mine ? render::CharacterRenderer::kPlayerBody : static_cast<std::int32_t>(d.victim);
+            auto effect = [&](const char* definition, float seconds, CharacterEffect::Screen screen) {
+                const bool tree = screen == CharacterEffect::Screen::No;
+                if (auto fx = start_effect(definition, body, tree ? "Bip01" : "", tree, {}, time + seconds, screen)) {
+                    timed_effects_.push_back(std::move(*fx));
+                }
+            };
+            if (d.bits & 8) { // DMG_BURN.
+                const float burn = std::uniform_real_distribution<float>(4.0f, 5.5f)(melee_rng_);
+                effect("DMGFX_body_fire_emitter", burn, CharacterEffect::Screen::No);
+                if (mine) {
+                    effect("DMGFX_hud_fire_emitter", burn, CharacterEffect::Screen::BottomAndSides);
+                }
+                simulation_->play_sound(d.victim, "environmental/fire/fire_hit.wav");
+            }
+            if (d.bits & 16) { // DMG_FREEZE.
+                effect("DMGFX_body_freeze_emitter", 3.0f, CharacterEffect::Screen::No);
+                if (mine) {
+                    effect("DMGFX_hud_freeze_emitter", 3.0f, CharacterEffect::Screen::Center);
+                }
+                simulation_->play_sound(d.victim, "interface/stealth_discovered.wav");
+            }
+            if (d.bits & 256) { // DMG_SHOCK.
+                effect("DMGFX_body_shock_emitter", 3.0f, CharacterEffect::Screen::No);
+                if (mine) {
+                    effect("DMGFX_hud_shock_emitter", 3.0f, CharacterEffect::Screen::Center);
+                }
+                simulation_->play_sound(d.victim, "disciplines/potence/melee_hit.wav");
             }
         }
         // Bullets in flight: their trails (projectile_particles) where they are.
@@ -2938,6 +2987,14 @@ int run(const Options& options) {
         // once clicked away ("disconnect"), the main menu with Reload, Load
         // Game and Main Menu. `death_shown`: this death has had its sign.
         std::unique_ptr<ui::Sign> death_sign;
+        // Travel (docs/scripting/travel.md): the cab's and the sewers' maps,
+        // and the loading screen shown as a level loads (drawn for a frame,
+        // then the next map is loaded).
+        std::unique_ptr<ui::TravelMap> travel_map;
+        std::unique_ptr<ui::LoadingScreen> loading_screen;
+        std::vector<game::LoadingTip> loading_tips;
+        std::mt19937 tip_rng(std::random_device{}());
+        bool loading_shown = false;
         bool death_shown = false;
         double wall_clock = 0.0; // Seconds, for the sign's MinShowTime.
         auto player_dead = [&]() {
@@ -3163,6 +3220,12 @@ int run(const Options& options) {
             ui_renderer = std::make_unique<render::UiRenderer>(*device, *gfs);
             hud = std::make_unique<ui::Hud>(*ui_renderer);
             death_sign = std::make_unique<ui::Sign>(*ui_renderer);
+            travel_map = std::make_unique<ui::TravelMap>(*ui_renderer);
+            loading_screen = std::make_unique<ui::LoadingScreen>(*ui_renderer);
+            if (const auto data = gfs->read("vdata/system/loadingtips.txt")) {
+                loading_tips = game::parse_loading_tips(formats::parse_keyvalues(
+                    std::string_view(reinterpret_cast<const char*>(data->data()), data->size())));
+            }
             dialogue_box = std::make_unique<ui::DialogueBox>(*ui_renderer);
             sheet = std::make_unique<ui::CharacterSheet>(*ui_renderer);
             inventory = std::make_unique<ui::Inventory>(*ui_renderer);
@@ -3366,6 +3429,8 @@ int run(const Options& options) {
                     on_confirm = {};
                 } else if (load_open || options_open) {
                     load_open = options_open = false;
+                } else if (travel_map && travel_map->is_open()) {
+                    travel_map->close();
                 } else if (sheet_open || inventory_open) {
                     sheet_open = false;
                     inventory_open = false;
@@ -3701,6 +3766,32 @@ int run(const Options& options) {
             // Barter a dialogue line opened (npc.StartBarter): the vendor named
             // as the NPC, over the conversation.
             if (inventory && session && !menu_open) {
+                if (const auto request = session->world().take_map_screen_request(); request && travel_map) {
+                    travel_map->open(request->sewer, request->open, session->map());
+                }
+                if (travel_map && travel_map->is_open() && !menu_open) {
+                    const auto [ww, wh] = window.size();
+                    const float mx = input.mouse_x() * static_cast<float>(device->frame_width()) / static_cast<float>(std::max(ww, 1));
+                    const float my = input.mouse_y() * static_cast<float>(device->frame_height()) / static_cast<float>(std::max(wh, 1));
+                    float px = mx, py = my;
+                    bool pressed = input.pressed(platform::MouseButton::Left);
+                    // --menu-clicks work it too (screenshot runs).
+                    if (creation_click < options.menu_clicks.size() && ++creation_frames % 4 == 0) {
+                        px = options.menu_clicks[creation_click].x * static_cast<float>(device->frame_width()) / 1280.0f;
+                        py = options.menu_clicks[creation_click].y * static_cast<float>(device->frame_height()) / 720.0f;
+                        pressed = true;
+                        ++creation_click;
+                    }
+                    travel_map->point(px, py);
+                    if (pressed) {
+                        if (const auto picked = travel_map->click(px, py)) {
+                            const game::TravelTransition t = game::travel_transition(travel_map->sewer(), *picked);
+                            std::cout << "travel to " << t.map << "\n";
+                            session->world().map_transition(t.landmark, t.trigger, t.map);
+                            travel_map->close();
+                        }
+                    }
+                }
                 if (const auto barter = session->world().take_barter_request()) {
                     const sim::Entity* npc = session->world().entity(barter->npc);
                     if (const formats::Vendor* v = npc ? session->rules().vendor(npc->targetname()) : nullptr) {
@@ -3808,7 +3899,8 @@ int run(const Options& options) {
             // original; hidden in the game, where the mouse turns the view (and
             // held, so turning does not stop at the screen's edge). Flying,
             // the right button turns it.
-            const bool screen_up = menu_open || creating || sheet_open || inventory_open;
+            const bool travelling = travel_map && travel_map->is_open();
+            const bool screen_up = menu_open || creating || sheet_open || inventory_open || travelling;
             const bool hide_pointer = interactive && !screen_up && (scene->walking() || input.down(platform::MouseButton::Right));
             if (hide_pointer != looking) {
                 looking = hide_pointer;
@@ -3826,7 +3918,24 @@ int run(const Options& options) {
             if (input.pressed(platform::Key::V)) {
                 scene->set_walking(!scene->walking(), camera);
             }
-            if (scene->map_changed()) {
+            if (scene->map_changed() && loading_screen && !loading_shown) {
+                // A level change: first a frame of the loading screen, a tip
+                // for the story so far and the player's clan.
+                loading_shown = true;
+                int story = 0;
+                if (const auto v = session->scripts().eval("G.Story_State")) {
+                    story = std::atoi(v->c_str());
+                }
+                const sim::Player* p = session->world().player();
+                const std::string clan =
+                    p && p->character() ? "Player_" + std::string(sim::clan_name(p->character()->current("Clan"))) : "";
+                loading_screen->open(game::pick_loading_tip(loading_tips, story, clan, tip_rng));
+                loading_screen->set_progress(0.5f);
+            } else if (scene->map_changed()) {
+                loading_shown = false;
+                if (loading_screen) {
+                    loading_screen->close();
+                }
                 // A level change: draw the next map, the camera where the player arrived.
                 const bool walking = scene->walking();
                 const bool third_person = scene->third_person();
@@ -3943,7 +4052,7 @@ int run(const Options& options) {
                 if (input.pressed(platform::MouseButton::Left) && !options.dialogue_npc_lines) {
                     dialogue_box->show_npc_line = !dialogue_box->show_npc_line;
                 }
-            } else if (sheet_open || inventory_open) {
+            } else if (sheet_open || inventory_open || (travel_map && travel_map->is_open())) {
                 // A screen is up: the player stands still.
             } else if (shot_camera) {
                 // Flying back to the player's eyes.
@@ -4177,6 +4286,12 @@ int run(const Options& options) {
                 }
                 if (death_sign) {
                     death_sign->draw();
+                }
+                if (travel_map) {
+                    travel_map->draw();
+                }
+                if (loading_screen) {
+                    loading_screen->draw();
                 }
                 dialogue_box->draw(box_opacity);
                 ui_renderer->draw(*cmd);

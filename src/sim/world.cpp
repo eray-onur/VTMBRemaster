@@ -539,6 +539,9 @@ bool World::hurt_npc(EntityId id, float points, int bits, EntityId attacker) {
     if (!c || !e || dead(*c)) {
         return false;
     }
+    if (points > 0) {
+        note_damage({id, points, bits, attacker});
+    }
     const bool hurt = take_damage(*c, points, bits) > 0;
     if (hurt) {
         e->fire_output(*this, "OnDamaged", attacker);
@@ -616,8 +619,30 @@ std::optional<formats::Vec3> World::landmark(std::string_view name) const {
     return std::nullopt;
 }
 
+bool World::map_transition(std::string_view landmark, std::string_view trigger, std::string_view map) {
+    for (const EntityId id : find(trigger)) {
+        Entity* e = entity(id);
+        if (e && iequals(e->classname(), "trigger_changelevel")) {
+            e->set_value("map", std::string(map));
+            e->set_value("landmark", std::string(landmark));
+            e->input(*this, "ChangeLevel", landmark, player_ ? player_->id() : kNoEntity, kNoEntity);
+            return true;
+        }
+    }
+    return false;
+}
+
 void World::request_level_change(std::string_view map, std::string_view landmark_name) {
     if (level_change_ || map.empty()) {
+        return;
+    }
+    // The cab's and the sewers' doors: their maps are the travel screens, not
+    // maps (OpenBL brings the screen up, as the scripts do).
+    if (iequals(map, "taxi") || iequals(map, "sewer_map")) {
+        if (scripts_) {
+            scripts_->run(iequals(map, "taxi") ? "__main__.FindPlayer().WorldMap(0)" : "__main__.FindPlayer().SewerMap(0)",
+                          {});
+        }
         return;
     }
     LevelChange change{std::string(map), std::string(landmark_name), {}};
