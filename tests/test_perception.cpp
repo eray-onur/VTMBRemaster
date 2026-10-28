@@ -1,0 +1,205 @@
+#include "openbl/formats/bsp.hpp"
+#include "openbl/sim/disciplines.hpp"
+#include "openbl/sim/perception.hpp"
+#include "openbl/sim/player.hpp"
+#include "openbl/sim/world.hpp"
+#include "openbl/vfs/game_filesystem.hpp"
+#include "test_support.hpp"
+
+#include <doctest/doctest.h>
+
+#include <cmath>
+#include <cstdio>
+
+using namespace openbl;
+
+TEST_CASE("Perception: the view cone, from behind the eye, narrowed by stealth") {
+    const formats::Vec3 eye{0, 0, 64}, ahead{1, 0, 0};
+    CHECK(sim::in_view_cone(eye, ahead, {100, 0, 64}, 0.2f));
+    CHECK_FALSE(sim::in_view_cone(eye, ahead, {-10, 0, 64}, 0.2f)); // Behind.
+    // 45 degrees off at the eye is less from 40 units behind it (dot 0.81).
+    CHECK(sim::in_view_cone(eye, ahead, {100, 100, 64}, 0.2f));
+    CHECK(sim::in_view_cone(eye, ahead, {100, 100, 64}, 0.2f, 0.5f));
+    CHECK_FALSE(sim::in_view_cone(eye, ahead, {100, 100, 64}, 0.2f, 0.2f));
+    // Just in front, well to the side: from behind the eye still narrow.
+    CHECK_FALSE(sim::in_view_cone(eye, ahead, {5, 100, 64}, 0.5f));
+}
+
+TEST_CASE("Perception: what breaks Obfuscate's cover at each level") {
+    using namespace sim;
+    for (int level = 1; level <= 5; ++level) {
+        // Standing still, crouched or not, never does.
+        CHECK((obfuscate_breaking(level) & (kObfuscateCrouched | kObfuscateStanding)) == 0);
+        // Being hurt always does.
+        CHECK((obfuscate_breaking(level) & kObfuscateHurt) != 0);
+    }
+    CHECK((obfuscate_breaking(1) & kObfuscateSneakMove) != 0);
+    CHECK((obfuscate_breaking(2) & kObfuscateSneakMove) == 0);
+    CHECK((obfuscate_breaking(2) & kObfuscateWalk) != 0);
+    CHECK((obfuscate_breaking(2) & kObfuscateAttack) != 0);
+    CHECK((obfuscate_breaking(3) & kObfuscateAttack) == 0); // Stealth kills,
+    CHECK((obfuscate_breaking(3) & kObfuscateTouch) != 0);  // not other blows.
+    CHECK((obfuscate_breaking(5) & kObfuscateTouch) != 0);
+    CHECK((obfuscate_breaking(3) & kObfuscateRun) != 0);
+    CHECK((obfuscate_breaking(4) & (kObfuscateWalk | kObfuscateRun | kObfuscateJump)) == 0);
+    CHECK((obfuscate_breaking(4) & kObfuscateUse) != 0);
+    CHECK((obfuscate_breaking(5) & kObfuscateUse) == 0);
+}
+
+TEST_CASE("Perception: the shipped noise, stealth and Inspection tables") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    using sim::NoiseType;
+    const auto level = [&](NoiseType t) { return sim::noise_level(rules.sound_volumes, t); };
+    CHECK(level(NoiseType::PlayerFootstepSneak).volume == 180);
+    CHECK(level(NoiseType::PlayerFootstepWalk).volume == 240);
+    CHECK(level(NoiseType::PlayerFootstepWalk).occludable);
+    CHECK(level(NoiseType::PlayerAggressiveFeed).volume == 240);
+    CHECK(level(NoiseType::PlayerGunshotPistol).volume == 1200);
+    CHECK_FALSE(level(NoiseType::PlayerGunshotPistol).occludable);
+    CHECK(level(NoiseType::DoorNormal).volume == 500);
+    CHECK(rules.sound_volumes.player_run_speed == 128);
+
+    // Sneaking 5: in the dark seen at 0.28 of the distance, in a cone 0.64
+    // as wide, heard 40 units less; in full light only the cone narrows.
+    const auto dark = sim::player_stealth(rules.stealth, 0.0f, 5, true);
+    CHECK(dark.light == 10);
+    CHECK(dark.vision == doctest::Approx(0.28f));
+    CHECK(dark.cone == doctest::Approx(0.64f));
+    CHECK(dark.hearing == 40);
+    const auto lit = sim::player_stealth(rules.stealth, 1.0f, 5, true);
+    CHECK(lit.light == 0);
+    CHECK(lit.vision == 1.0f);
+    CHECK(lit.cone == doctest::Approx(0.89f));
+    CHECK(sim::player_stealth(rules.stealth, 0.5f, 5, true).light == 5); // Above 0.42.
+    CHECK(sim::player_stealth(rules.stealth, 0.5f, 5, true).vision == doctest::Approx(0.67f));
+    const auto standing = sim::player_stealth(rules.stealth, 0.0f, 5, false);
+    CHECK(standing.vision == 1.0f);
+    CHECK(standing.hearing == 0);
+    CHECK(sim::player_stealth(rules.stealth, 0.0f, 5, true, true).light == 0); // A torch.
+
+    // An average NPC (npc_perception 3) seeks 440 units off and hears as the
+    // table says; a keen one 2400 and twice as well; "vision" sets its own.
+    const auto senses = [&](const char* perception, const char* vision, const char* hearing) {
+        const sim::Entity e(0, {{"classname", "npc_VHuman"}, {"npc_perception", perception}, {"vision", vision},
+                                {"hearing", hearing}});
+        return sim::npc_senses(rules, e);
+    };
+    CHECK(senses("3", "-1", "-1.00").seek == 440);
+    CHECK(senses("3", "-1", "-1.00").hearing == doctest::Approx(1.0f));
+    CHECK(senses("10", "-1", "-1").seek == 2400);
+    CHECK(senses("10", "-1", "-1").hearing == doctest::Approx(2.0f));
+    CHECK(senses("0", "-1", "-1").seek == 290); // Clamped to 1.
+    CHECK(senses("3", "1500", "0").seek == 1500);
+    CHECK(senses("3", "1500", "0").hearing == 0);
+}
+
+TEST_CASE("Perception integration: an NPC sees the player in front, hears it behind; Obfuscate hides it") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/sm_warehouse_1.bsp"));
+    sim::World world(bsp);
+    world.set_rules(&rules);
+    sim::Character me = sim::Character::from_template(rules, "Player_Brujah", 1);
+    me.set("Obfuscate", 4);
+    me.set("BloodPool", me.current("BloodPool_Max"));
+    world.set_player_character(std::move(me));
+    world.start();
+    sim::Player& player = world.spawn_player();
+    world.advance(0.1);
+    const auto ids = world.find_by_name("thug_outback");
+    REQUIRE(ids.size() == 1);
+    const sim::EntityId thug = ids[0];
+    world.fire_input(thug, "ScriptUnhide", {}, sim::kNoEntity, sim::kNoEntity);
+    world.advance(0.1);
+    const sim::NpcSenses senses = sim::npc_senses(rules, *world.entity(thug));
+    MESSAGE("thug: perception " << senses.perception << ", seeks " << senses.seek << ", hears x" << senses.hearing);
+
+    // The player 150 units off, where he can see (nothing between).
+    const formats::Vec3 at = world.entity(thug)->position();
+    float toward = -1;
+    for (const float yaw : {0.0f, 90.0f, 180.0f, 270.0f}) {
+        const float r = yaw / 57.29578f;
+        const formats::Vec3 to{at[0] + 150.0f * std::cos(r), at[1] + 150.0f * std::sin(r), at[2]};
+        const sim::Trace clear = world.trace({at[0], at[1], at[2] + 64}, {to[0], to[1], to[2] + 64}, {0, 0, 0},
+                                             {0, 0, 0}, sim::contents::Solid, thug);
+        if (clear.fraction == 1.0f && player.teleport(world, to)) {
+            toward = yaw;
+            break;
+        }
+    }
+    REQUIRE(toward >= 0);
+    const auto face = [&](float yaw) {
+        char angles[64];
+        std::snprintf(angles, sizeof(angles), "0 %g 0", yaw);
+        world.entity(thug)->set_value("angles", angles);
+    };
+    const auto settle = [&](const sim::UserCommand& cmd, float seconds) {
+        for (int i = 0; i < static_cast<int>(seconds * 60); ++i) {
+            player.move(world, cmd, 1.0f / 60.0f);
+            world.advance(1.0 / 60.0);
+        }
+    };
+    world.perception().set_player_light(1.0f);
+
+    // Facing the player: seen.
+    face(toward);
+    settle({}, 0.3f);
+    REQUIRE(world.perception().awareness(thug));
+    CHECK(world.perception().awareness(thug)->sees);
+    CHECK(world.perception().player_seen());
+    CHECK(player.character()->watched);
+    // Seen, Obfuscate will not start.
+    CHECK(sim::activate_discipline(*player.character(), "Obfuscate", 4) == sim::Activation::Conditions);
+
+    // Turned away: not seen; standing still, not heard either.
+    face(toward + 180);
+    settle({}, 1.5f);
+    CHECK_FALSE(world.perception().awareness(thug)->sees);
+    CHECK_FALSE(player.character()->watched);
+    const double before = world.perception().awareness(thug)->heard_player_at;
+    // Walking (along the circle, so the distance stays): heard.
+    sim::UserCommand walk;
+    walk.forward = 1;
+    walk.walk = true;
+    walk.yaw = toward + 90;
+    settle(walk, 0.3f);
+    CHECK(world.perception().player_noise() == 240);
+    CHECK(world.perception().awareness(thug)->heard_player_at > before);
+    CHECK(world.perception().awareness(thug)->heard == sim::NoiseType::PlayerFootstepWalk);
+    settle({}, 1.5f);
+    CHECK(world.perception().player_noise() == 0); // 250 a second down.
+
+    // Unseen, Obfuscate starts; the thug, turned back, does not see through it.
+    CHECK(sim::activate_discipline(*player.character(), "Obfuscate", 4) == sim::Activation::Activated);
+    settle({}, 0.2f);
+    CHECK(world.perception().obfuscated(world));
+    face(toward);
+    settle({}, 0.3f);
+    if (!senses.true_sight) {
+        CHECK_FALSE(world.perception().awareness(thug)->sees);
+    }
+    // Using something breaks level 4's cover: seen at once, hidden again
+    // 2.5 seconds after.
+    world.perception().note_player_action(sim::kObfuscateUse);
+    settle({}, 0.2f);
+    CHECK_FALSE(world.perception().cover());
+    CHECK(world.perception().take_cover_broken());
+    CHECK(world.perception().awareness(thug)->sees);
+    settle({}, 2.5f);
+    CHECK(world.perception().cover());
+    CHECK(world.perception().take_cover_regained());
+    if (!senses.true_sight) {
+        CHECK_FALSE(world.perception().awareness(thug)->sees);
+    }
+}

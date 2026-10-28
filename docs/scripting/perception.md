@@ -1,0 +1,57 @@
+# Perception
+
+What NPCs see and hear of the player: noises and how far they carry, the player's stealth in the dark, each NPC's eyes and ears, and Obfuscate's cover. Code: `openbl/sim/perception.hpp` (`sim::Perception`, run by `World::advance` every tenth of a second of world time; `World::make_noise`); tests: `tests/test_perception.cpp`. The original's is `vampire.dll`'s Source AI senses (`CAI_Senses`) with Troika's stealth rules on top; the addresses below are `vampire.dll`'s.
+
+## Noises
+
+`vdata/system/sound_volume_table.txt` gives each kind of noise a level (`SoundTypes`, 34 kinds in the order of the table at `0x10597c48`), each level how far an average human hears it (`VolumeLevels`, units) and whether the world stops it (`OccludedVolumeLevels`): sneaking 180 units, walking, running, jumping, an NPC hurt 240, feeding on someone 240, gunshots and explosions 1200 through walls, a door 500 through walls, physics and bullet impacts 100 to 500. `MiscData`'s `PLAYER_RUN_SPEED` (128) parts walking from running.
+
+**The player's noise** (`0x1016b480`): one sound, made anew as it moves: crouched and moving `PLAYER_FOOTSTEP_SNEAK`, faster than 128 units a second `PLAYER_FOOTSTEP_RUN`, else `PLAYER_FOOTSTEP_WALK`, in the air from a jump `PLAYER_JUMP`, on landing `PLAYER_LAND_SOFT`; standing still none. Louder takes over at once; quieter only as the old one falls, 250 units a second. (The original picks the landings by player states it keeps, `0x1db4` 8, 10 and 11, not read; OpenBL makes every landing a soft one.)
+
+**Other noises** OpenBL makes: feeding on someone (`PLAYER_AGGRESSIVE_FEED`, `Player::begin_feeding`), an NPC hurt (`NPC_TAKE_DAMAGE`, `World::hurt_npc`), the player's shots (`PLAYER_GUNSHOT_BASE`). Not yet: impacts, doors, physics, explosions, NPCs fleeing.
+
+**Hearing** (`CAI_Senses::Listen`, `0x1030f940`; `CanHearSound`, `0x1030f7b0`): each think an NPC hears the noises made since its last, its own aside, within the noise's volume times its hearing scale (below); a noise the player made less the stealth's hearing distance (`CBaseEntity::AdjustSoundDistForStealth`, `0x1009d850`). A noise of an occludable level is not heard at all with the world between (`0x102703f0`, `debug_sound_occlusion` 1: a line from a point near the noise, within its maker's bounds or 8 units around it, to the ear; OpenBL's line starts at the noise itself).
+
+## Stealth
+
+The player's stealth (`0x103517e0`), from `vdata/system/stealth.txt`:
+
+- **The light on the player:** the original samples the world's light at three points of its body in turn, one a frame (an eighth and seven eighths up its height, and its middle), averages them and spreads `worldlight_min`..`worldlight_max` (0, 1) over 0..1; carrying `item_w_torch` it is 1. Its level is the first of `StealthLightRangeTable`'s bounds (0.99, 0.95, 0.87 ... 0) it is above: 0 in full light, 10 in the dark. OpenBL's light is the one Obfuscate's overlay reads ([disciplines.md](disciplines.md#obfuscate)): the light on the player's body, 0..255, over 255.
+- **Sneaking:** the player's `Sneaking` feat (Dexterity + Stealth), at most 10.
+- **While it sneaks (crouched)**, the light's row and the Sneaking column of the tables give how far it is seen (`StealthVisionScalarTable`, a scale on NPCs' seek distance: 1 in full light to 0.05 at Sneaking 9 in the dark), how wide (`StealthVisionConeScalarTable`, a scale on their view cones, 0.5 to 1) and how much less it is heard (`StealthHearingDistTable`, 8 units a point of Sneaking). Standing, it is seen and heard as anyone.
+
+## Eyes and ears
+
+Each NPC (`CAI_BaseNPC`, `0x1028fb70`) has an Inspection: its `npc_perception` keyvalue, which nearly every shipped NPC sets (1872 of 1878; 1 to 10, `0x1029aa10`), most of them 3. It picks the NPC's **seek distance** from `feats.txt`'s `Inspection_Vision_Distances` (290 units at 1, 440 at 3, 540 at 6, 2400 at 10) and its **hearing scale** from `Inspection_Hearing_Scalars` (0.71 at 1, 1 at 3, 2 at 10). Its `vision` and `hearing` keyvalues set them instead unless -1 (126 NPCs are blind, `vision` 0, and 134 deaf). Its view cone is 0.2 (`m_flFieldOfView`, set by the common NPC spawn `0x10298d30`: about 78 degrees each side); a few classes set others (0.5, -0.5, -1), not read.
+
+**Seeing the player** (`CAI_Senses::Look`, `0x1030ff10`; `QuerySeeEntity`, `0x102b4760`):
+
+1. Within how far it looks (`m_LookDist`, OpenBL takes Source's 2048), and, unless it fights or is alert, its seek distance times the stealth's vision scale (within 70% of it the original also notes the player as close).
+2. In its view cone (`CBaseCombatCharacter::FinViewCone3dNew`, `0x103264d0`): in front of its eyes, and seen from 40 units behind them (`debug_viewcone_back_dist`), the direction's dot with its facing, times the stealth's cone scale, above its view cone.
+3. In clear sight (`FVisible`, the mask `0x2804091`: windows and grates see-through, NPCs in the way not).
+4. Not hidden by Obfuscate from it (below).
+
+OpenBL's NPCs' eyes are 64 units above their feet, facing their `angles`; what they look at is the middle of the player's box.
+
+**What they do with it** (`game::NpcCombat`): an NPC that hates the player (`player_reaction` `D_HT`, [melee.md](melee.md#npcs-fighting-back)) fights once it sees them; one that hears them turns to where the noise was. Fighting, an NPC sees as far as it looks. The original's other reactions (alert states and their timers, `0x6604`, searching, pedestrians fleeing gunfire, witnesses to the Masquerade, the HUD's awareness eye, `0x10182a90` with `StealthMeter_FudgePercent`) are not built: they need NPC moods and schedules OpenBL does not have yet.
+
+## Obfuscate
+
+**Starting it:** `Active_Obfuscate`'s `ObfuscateCanInc == 1` holds only while no NPC sees the player (`Character::watched`).
+
+**Hidden from whom** (`0x10146b20`): the Obfuscated player (`Active_Obfuscate` 1 or more, and its cover holding, `0x10146a80`) is seen only by an NPC with Auspex or Divine Vision in force (`Active_Auspex`, `Active_Divine_Vision`), or whose template has `HasTrueSight` (27 templates; Sabbat leaders, Andrei, the Lasombra ...), within its `TrueSightVisionDistance` (0: any distance).
+
+**Its cover** (`0x10146e20` and `0x10147710`): what the player does each moment, as bits, against a mask for the level (`0x1046bae4`):
+
+| Bit | | Breaks at level |
+|---|---|---|
+| 0x1, 0x4 | crouched, standing | never |
+| 0x2 | moving crouched | 1 |
+| 0x8, 0x10, 0x20 | walking, running, jumping (the original's activities, all three always masked together) | 1–3 |
+| 0x40 | using something | 1–4 |
+| 0x80 | attacking | 1, 2 |
+| 0x100 | an attack on someone that is not a stealth kill | 3–5 |
+| 0x200 | hurt in the last 5 seconds | 1–5 |
+| 0x400, 0x800 | (not read) | 1–5 |
+
+So level 1 holds only standing still; 2 sneaking; 3 stealth kills; 4 moving freely; 5 using things: as `stats.txt`'s help says. Broken, it shows `D_ObfuscateBroke_Emitter` on the player's spine and plays `Obfuscate_Unhidden.wav` (`Snd_Extra2UI`); it stays broken while what breaks it goes on, and comes back `rules.txt`'s `Obfuscate_Info/Obf_Broke_Reset_Delay` (2.5 s) after, with `Obfuscate_Hidden.wav`. OpenBL notes the player's using (`World::use`), attacks (melee swings, shots) and hurts (fewer hit points); not yet touching someone, nor the stealth-kill bonuses (`Obf_StealthAtk_Bonus_Percent3`..`5`: 150, 200, 300%).

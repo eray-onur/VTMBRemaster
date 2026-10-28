@@ -1012,6 +1012,7 @@ public:
             held |= input.down(Key::D) ? game::buttons::MoveRight : 0;
             held |= input.down(Key::Space) ? game::buttons::Jump : 0;
             fighter_.attack(melee_moves_, held, !player.on_ground(), player_clock_);
+            simulation_->perception().note_player_action(sim::kObfuscateAttack);
         }
         // Committed to an attack, the controls do nothing until it is over
         // (as in the original): the attack's own motion carries the player
@@ -1326,6 +1327,14 @@ public:
         const float time = world_time(scene_time);
         // The server runs on the scene clock (it stops while paused).
         if (simulation_clock_ && time > *simulation_clock_ && !map_changed_) {
+            // How lit the player is, for how well NPCs see it sneak
+            // (docs/scripting/perception.md#stealth): OpenBL's measure, the
+            // light on its body (0..255), as Obfuscate's overlay reads it.
+            if (characters_) {
+                if (const auto light = characters_->player_light_level()) {
+                    simulation_->perception().set_player_light(*light / 255.0f);
+                }
+            }
             map_changed_ = session_.advance(time - *simulation_clock_);
         }
         simulation_clock_ = time;
@@ -2295,6 +2304,25 @@ private:
                 simulation_->play_sound(d.victim, "disciplines/potence/melee_hit.wav");
             }
         }
+        // Obfuscate's cover (docs/scripting/perception.md#obfuscate): broken,
+        // D_ObfuscateBroke_Emitter on the player's spine (vampire.dll
+        // 0x10147710) and Obfuscate_Unhidden.wav; back, Obfuscate_Hidden.wav
+        // (stats.txt's Snd_Extra2UI and Snd_Extra1UI).
+        if (player) {
+            sim::Perception& senses = simulation_->perception();
+            if (senses.take_cover_broken()) {
+                if (auto fx = start_effect("D_ObfuscateBroke_Emitter", render::CharacterRenderer::kPlayerBody,
+                                           "Bip01 Spine", false, {}, time + 10.0f)) {
+                    timed_effects_.push_back(std::move(*fx));
+                }
+                simulation_->play_sound(player->id(), "disciplines/obfuscate/obfuscate_unhidden.wav");
+                std::cout << "obfuscate: seen\n";
+            }
+            if (senses.take_cover_regained()) {
+                simulation_->play_sound(player->id(), "disciplines/obfuscate/obfuscate_hidden.wav");
+                std::cout << "obfuscate: hidden\n";
+            }
+        }
         // Bullets in flight: their trails (projectile_particles) where they are.
         std::set<std::uint32_t> flying;
         for (const game::NpcCombat::Bullet& b : npc_combat_.bullets()) {
@@ -2473,6 +2501,10 @@ private:
         }
         --rounds;
         sim::play_item_sound(*simulation_, readied_gun_, "attack", player.id());
+        // Heard far off, through walls (docs/scripting/perception.md); and
+        // Obfuscate's cover broken below level 3.
+        simulation_->make_noise(sim::NoiseType::PlayerGunshotBase, player.eye(), player.id());
+        simulation_->perception().note_player_action(sim::kObfuscateAttack);
         view_activity(rounds > 0 ? "ACT_VM_PRIMARYATTACK" : "ACT_VM_EMPTIED");
         const float cone = gun_spread_ * 0.5f / 57.29578f * std::sqrt(std::uniform_real_distribution<float>(0, 1)(melee_rng_));
         const float around = std::uniform_real_distribution<float>(0, 6.2831853f)(melee_rng_);

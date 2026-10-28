@@ -83,12 +83,22 @@ std::vector<StatCategory> parse_stats(const KvDocument& doc);
 
 // --- feats.txt ---------------------------------------------------------------
 
+// A lookup table indexed by a trait value (rules_tables.txt's, feats.txt's).
+struct RuleTable {
+    std::string name, internal_name;
+    bool clamping = false; // Indices past the end use the last entry.
+    std::vector<float> values;
+};
+
 struct FeatDef {
     std::string name, internal_name, help_text;
     std::vector<std::string> bases; // Stats the feat is derived from (Base0, Base1, ...).
     std::string pc_weighting, npc_weighting; // Dice-roll tables.
     int max_value = 0;
     bool disabled = false;
+    // Its Table blocks (Inspection's Inspection_Vision_Distances, ...), as
+    // rules_tables.txt's.
+    std::vector<RuleTable> tables;
 };
 std::vector<FeatDef> parse_feats(const KvDocument& doc);
 
@@ -272,12 +282,7 @@ float vdata_number(const KvDocument& doc, std::string_view path, float fallback 
 // Values of keys prefix0, prefix1, ... in order, stopping at the first gap.
 std::vector<float> vdata_series(const KvNode& block, std::string_view prefix = "");
 
-// rules_tables.txt: lookup tables indexed by a trait value.
-struct RuleTable {
-    std::string name, internal_name;
-    bool clamping = false; // Indices past the end use the last entry.
-    std::vector<float> values;
-};
+// rules_tables.txt: lookup tables indexed by a trait value (RuleTable, above).
 std::vector<RuleTable> parse_rule_tables(const KvDocument& doc);
 
 // traiteffects000.txt: what clans, histories, disciplines, numina and items
@@ -311,6 +316,15 @@ struct StealthTables {
     std::vector<float> light_range;      // By light level.
 };
 StealthTables parse_stealth_tables(const KvDocument& doc);
+
+// sound_volume_table.txt: how far NPCs hear noises (docs/scripting/perception.md).
+struct SoundVolumeTable {
+    std::vector<float> volumes;       // VolumeLevels: units an average human hears each level at.
+    std::vector<bool> occludable;     // OccludedVolumeLevels: whether the world stops it.
+    std::map<std::string, int> types; // SoundTypes: a kind of noise ("PLAYER_FOOTSTEP_WALK") -> its level.
+    float player_run_speed = 128;     // MiscData: faster than this is running.
+};
+SoundVolumeTable parse_sound_volume_table(const KvDocument& doc);
 
 // dicerolls.txt: dice-roll weighting tables and result names.
 struct DiceRollTables {

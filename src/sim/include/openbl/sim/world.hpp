@@ -9,6 +9,7 @@
 #include "openbl/sim/character.hpp"
 #include "openbl/sim/collision.hpp"
 #include "openbl/sim/entity.hpp"
+#include "openbl/sim/perception.hpp"
 #include "openbl/sim/script_host.hpp"
 #include "openbl/sim/sound.hpp"
 #include "openbl/formats/surface_properties.hpp"
@@ -147,6 +148,14 @@ public:
     void stop_sound(SoundId id);
     bool sound_playing(SoundId id) const { return sounds_.contains(id); }
     const std::map<SoundId, Sound>& sounds() const { return sounds_; }
+    // What NPCs see and hear of the player (openbl/sim/perception.hpp), run
+    // as the world advances.
+    Perception& perception() { return perception_; }
+    const Perception& perception() const { return perception_; }
+    // A noise NPCs may hear (sound_volume_table.txt's kind of noise).
+    void make_noise(NoiseType type, const formats::Vec3& origin, EntityId owner = kNoEntity) {
+        perception_.make_noise(*this, type, origin, owner);
+    }
     // Where a sound is now: its source entity's place (a brush entity's
     // middle), else its origin.
     formats::Vec3 sound_position(const Sound& sound) const;
@@ -383,6 +392,7 @@ private:
     void update_sounds(double dt);
     const vfs::GameFileSystem* files_ = nullptr;
     std::map<SoundId, Sound> sounds_;
+    Perception perception_;
     SoundSchemes sound_schemes_;
     mutable std::map<std::string, std::optional<SoundFile>, std::less<>> sound_files_;
     std::optional<double> last_combat_;

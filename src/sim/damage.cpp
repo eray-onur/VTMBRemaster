@@ -47,6 +47,8 @@ HealthRules HealthRules::from_rules_txt(const formats::KvDocument& doc) {
     shake("Frequency", r.potence_shake_frequency);
     shake("Duration", r.potence_shake_duration);
     shake("Radius", r.potence_shake_radius);
+    r.obfuscate_reset_delay =
+        formats::vdata_number(doc, "RuleData/Obfuscate_Info/Obf_Broke_Reset_Delay", r.obfuscate_reset_delay);
     return r;
 }
 

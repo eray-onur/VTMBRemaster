@@ -324,6 +324,7 @@ void World::advance(double seconds) {
     }
     time_ = end;
     update_sounds(seconds);
+    perception_.advance(*this, seconds);
 }
 
 Entity* World::entity(EntityId id) {
@@ -541,6 +542,7 @@ bool World::hurt_npc(EntityId id, float points, int bits, EntityId attacker) {
     }
     if (points > 0) {
         note_damage({id, points, bits, attacker});
+        make_noise(NoiseType::NpcTakeDamage, e->origin(), id);
     }
     const bool hurt = take_damage(*c, points, bits) > 0;
     if (hurt) {
@@ -674,6 +676,9 @@ EntityId World::use(EntityId activator, const formats::Vec3& eye, const formats:
     Entity* e = entity(target);
     if (!e || !e->use(*this, activator)) {
         return kNoEntity;
+    }
+    if (player_ && activator == player_->id()) {
+        perception_.note_player_action(kObfuscateUse); // Breaks Obfuscate below level 5.
     }
     return target;
 }

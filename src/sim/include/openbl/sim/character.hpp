@@ -65,6 +65,9 @@ struct HealthRules {
     // 0.5, 750).
     float potence_shake_amplitude = 25, potence_shake_frequency = 150, potence_shake_duration = 1,
           potence_shake_radius = 750;
+    // Obfuscate_Info/Obf_Broke_Reset_Delay: seconds after Obfuscate's cover
+    // breaks before it hides the player again (the shipped file: 2.5).
+    float obfuscate_reset_delay = 2.5f;
 
     static HealthRules from_rules_txt(const formats::KvDocument& doc);
 };
@@ -88,8 +91,13 @@ struct Rules {
     std::vector<formats::Vendor> vendors;
     // levelingtemplate_000.txt: how AutoLevel and the creation wizard spend points.
     std::vector<formats::LevelingTemplate> leveling;
-    // rules_tables.txt: number tables by name (Barter_Buy_Adjustment, ...).
+    // rules_tables.txt: number tables by name (Barter_Buy_Adjustment, ...),
+    // then feats.txt's (Inspection_Vision_Distances, ...).
     std::vector<formats::RuleTable> tables;
+    // stealth.txt and sound_volume_table.txt: what NPCs see and hear of the
+    // player (openbl/sim/perception.hpp).
+    formats::StealthTables stealth;
+    formats::SoundVolumeTable sound_volumes;
     // traiteffects000.txt: what clans, histories, disciplines and items do to
     // stats ("Discipline (Auspex1)": Wits +1).
     std::vector<formats::TraitEffectGroup> trait_effects;
@@ -173,6 +181,9 @@ public:
     // Not the player: NPCs roll their soak and defence at Damage_Info's NPC
     // difficulties.
     bool npc = false;
+    // An NPC sees it now (openbl/sim/perception.hpp): Obfuscate's
+    // ObfuscateCanInc asks that none does.
+    bool watched = false;
     // The template's DamageFilterBashing, ...Lethal, ...Aggravated and
     // ...Flame: what part of each kind of damage it takes (1: all).
     std::array<float, 4> damage_filter{1.0f, 1.0f, 1.0f, 1.0f};

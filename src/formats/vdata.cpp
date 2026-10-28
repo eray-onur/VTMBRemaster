@@ -299,6 +299,9 @@ std::vector<FeatDef> parse_feats(const KvDocument& doc) {
                 d.npc_weighting = text(f, "NPCWeighting");
                 d.max_value = number(f, "MaxValue");
                 d.disabled = flag(f, "Disabled");
+                each_block(f, "Table", [&](const KvNode& t) {
+                    d.tables.push_back({text(t, "Name"), text(t, "InternalName"), flag(t, "Clamping"), vdata_series(t)});
+                });
                 out.push_back(std::move(d));
             });
         });
@@ -636,6 +639,33 @@ StealthTables parse_stealth_tables(const KvDocument& doc) {
         }
         if (const KvNode* t = root.find("StealthLightRangeTable")) {
             out.light_range = vdata_series(*t, "Light");
+        }
+    });
+    return out;
+}
+
+SoundVolumeTable parse_sound_volume_table(const KvDocument& doc) {
+    SoundVolumeTable out;
+    each_root(doc, "SoundVolumeTable", [&](const KvNode& root) {
+        if (const KvNode* t = root.find("VolumeLevels")) {
+            out.volumes = vdata_series(*t);
+        }
+        if (const KvNode* t = root.find("OccludedVolumeLevels")) {
+            for (const float v : vdata_series(*t)) {
+                out.occludable.push_back(v != 0);
+            }
+        }
+        if (const KvNode* t = root.find("SoundTypes")) {
+            for (const KvNode& kv : t->children) {
+                if (!kv.is_block) {
+                    out.types[kv.key] = std::atoi(kv.value.c_str());
+                }
+            }
+        }
+        if (const KvNode* t = root.find("MiscData")) {
+            if (const std::string v = text(*t, "PLAYER_RUN_SPEED"); !v.empty()) {
+                out.player_run_speed = std::strtof(v.c_str(), nullptr);
+            }
         }
     });
     return out;

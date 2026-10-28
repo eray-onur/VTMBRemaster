@@ -119,8 +119,11 @@ Activation activate_discipline(Character& character, std::string_view discipline
     }
     for (const std::string& condition : active->inc_predependencies) {
         // ObfuscateCanInc is the engine's, not a stat: whether no one sees the
-        // player. Nobody watches yet (NPCs' senses come with their AI).
+        // player (openbl/sim/perception.hpp).
         if (condition.starts_with("ObfuscateCanInc")) {
+            if (character.watched) {
+                return Activation::Conditions;
+            }
             continue;
         }
         if (!dependency_holds(character, condition)) {

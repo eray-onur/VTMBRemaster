@@ -115,6 +115,7 @@ void Player::begin_feeding(World& world, EntityId victim, int bonus) {
     if (!them) {
         return;
     }
+    world.make_noise(NoiseType::PlayerAggressiveFeed, feet(), id());
     Feeding f;
     f.victim = victim;
     f.bonus = bonus;

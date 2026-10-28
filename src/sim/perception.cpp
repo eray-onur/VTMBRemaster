@@ -1,0 +1,448 @@
+#include "openbl/sim/perception.hpp"
+
+#include "openbl/sim/collision.hpp"
+#include "openbl/sim/damage.hpp"
+#include "openbl/sim/player.hpp"
+#include "openbl/sim/world.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+
+namespace openbl::sim {
+namespace {
+
+constexpr std::array<std::string_view, 34> kNoiseNames = {
+    "PLAYER_FOOTSTEP_SNEAK",     "PLAYER_FOOTSTEP_WALK",     "PLAYER_FOOTSTEP_RUN",
+    "PLAYER_JUMP",               "PLAYER_LAND_SOFT",         "PLAYER_LAND_HARD",
+    "PLAYER_AGGRESSIVE_FEED",    "PLAYER_GUNSHOT_BASE",      "PLAYER_GUNSHOT_PISTOL",
+    "PLAYER_GUNSHOT_MACHINEGUN", "PLAYER_GUNSHOT_SNIPER",    "PLAYER_GUNSHOT_GENERIC",
+    "PLAYER_GUNSHOT_SHOTGUN",    "PLAYER_GUNSHOT_SHOTGUN2",  "BULLET_IMPACT",
+    "MELEE_IMPACT",              "GRENADE_PRE_DETONATE",     "GRENADE_EXPLOSION",
+    "GRENADE_BOUNCE",            "MISSILE_EXPLOSION",        "HOMING_GRENADE_EXPLOSION",
+    "MOLOTOV_GRENADE_EXPLOSION", "PATH_GRENADE_EXPLOSION",   "SCANNER_GRENADE_EXPLOSION",
+    "BOTTLE_BREAK",              "NPC_TAKE_DAMAGE",          "NPC_FLEE",
+    "NPC_DISCIPLINE_ALERT",      "PHYSICS_SOFT",             "PHYSICS_MEDIUM",
+    "PHYSICS_LOUD",              "DOOR_STEALTH",             "DOOR_NORMAL",
+    "EXPLOSION",
+};
+
+// What stops sight (CAI_Senses' FVisible: 0x2804091, windows and grates
+// see-through) and what stops a noise (the world).
+constexpr std::int32_t kSightMask = 0x2804091;
+constexpr std::int32_t kNoiseMask = contents::Solid | contents::Moveable;
+
+// How far a fighting or alert NPC looks (CAI_Senses' m_LookDist; Source's 2048).
+constexpr float kLookDistance = 2048;
+// A player's noise falls this many units a second to a quieter one
+// (vampire.dll 0x1016b480).
+constexpr float kNoiseDecay = 250;
+// Hurt this recently breaks Obfuscate's cover (0x10146e20).
+constexpr double kHurtBreaks = 5;
+// An NPC's eyes above its feet (OpenBL's: a standing human's).
+constexpr float kEyeHeight = 64;
+
+float length(const formats::Vec3& v) {
+    return std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+}
+
+formats::Vec3 sub(const formats::Vec3& a, const formats::Vec3& b) {
+    return {a[0] - b[0], a[1] - b[1], a[2] - b[2]};
+}
+
+float dot(const formats::Vec3& a, const formats::Vec3& b) {
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+
+float cell(const std::vector<std::vector<float>>& grid, int row, int column, float fallback) {
+    if (row < 0 || row >= static_cast<int>(grid.size())) {
+        return fallback;
+    }
+    const auto& r = grid[static_cast<std::size_t>(row)];
+    return column >= 0 && column < static_cast<int>(r.size()) ? r[static_cast<std::size_t>(column)] : fallback;
+}
+
+formats::Vec3 npc_eye(const Entity& npc) {
+    const formats::Vec3 o = npc.origin();
+    return {o[0], o[1], o[2] + kEyeHeight};
+}
+
+// Where the NPC faces: its yaw ("angles").
+formats::Vec3 npc_forward(const Entity& npc) {
+    float pitch = 0, yaw = 0, roll = 0;
+    if (const auto a = npc.value("angles"); !a.empty()) {
+        std::sscanf(std::string(a).c_str(), "%f %f %f", &pitch, &yaw, &roll);
+    }
+    const float y = yaw * 3.14159265f / 180.0f;
+    return {std::cos(y), std::sin(y), 0};
+}
+
+formats::Vec3 player_centre(const Player& p) {
+    const formats::Vec3 f = p.feet();
+    return {f[0], f[1], f[2] + p.maxs()[2] / 2};
+}
+
+// A point on (or just by) the player's box.
+bool within(const formats::Vec3& point, const Player& p) {
+    const formats::Vec3 f = p.feet(), lo = p.mins(), hi = p.maxs();
+    for (int i = 0; i < 3; ++i) {
+        if (point[i] < f[i] + lo[i] - 1 || point[i] > f[i] + hi[i] + 1) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool alive_npc(World& world, EntityId id) {
+    const Entity* e = world.entity(id);
+    if (!e || e->removed() || e->hidden() || !npc_character_class(e->classname())) {
+        return false;
+    }
+    const Character* c = world.character(id);
+    return c && !dead(*c);
+}
+
+} // namespace
+
+std::string_view noise_type_name(NoiseType type) {
+    const auto i = static_cast<std::size_t>(type);
+    return i < kNoiseNames.size() ? kNoiseNames[i] : std::string_view();
+}
+
+NoiseLevel noise_level(const formats::SoundVolumeTable& table, NoiseType type) {
+    const auto it = table.types.find(std::string(noise_type_name(type)));
+    if (it == table.types.end() || it->second < 0 || it->second >= static_cast<int>(table.volumes.size())) {
+        return {};
+    }
+    const auto level = static_cast<std::size_t>(it->second);
+    return {table.volumes[level], level < table.occludable.size() && table.occludable[level]};
+}
+
+int stealth_light_level(const formats::StealthTables& tables, float light) {
+    // The first level whose bound the light is above (vampire.dll 0x10351b80):
+    // full light 0, darkness the last.
+    if (light >= 1) {
+        return 0;
+    }
+    int level = 0;
+    while (level < 10 && level < static_cast<int>(tables.light_range.size()) &&
+           !(light > tables.light_range[static_cast<std::size_t>(level)])) {
+        ++level;
+    }
+    return level;
+}
+
+PlayerStealth player_stealth(const formats::StealthTables& tables, float light, int sneaking, bool sneak,
+                             bool torch) {
+    PlayerStealth s;
+    s.sneaking = std::clamp(sneaking, 0, 10);
+    if (!sneak) {
+        s.cone = cell(tables.vision_cone_scalar, 0, 0, 1);
+        s.hearing = tables.hearing_distance.empty() ? 0 : tables.hearing_distance.front();
+        return s;
+    }
+    s.light = stealth_light_level(tables, torch ? 1.0f : light);
+    s.vision = cell(tables.vision_scalar, s.light, s.sneaking, 1);
+    s.cone = cell(tables.vision_cone_scalar, s.light, s.sneaking, 1);
+    s.hearing = s.sneaking < static_cast<int>(tables.hearing_distance.size())
+                    ? tables.hearing_distance[static_cast<std::size_t>(s.sneaking)]
+                    : 0;
+    return s;
+}
+
+NpcSenses npc_senses(const Rules& rules, const Entity& npc) {
+    NpcSenses s;
+    // npc_perception: 1..10 (vampire.dll 0x1029aa10 clamps and complains).
+    if (const auto p = npc.value("npc_perception"); !p.empty()) {
+        s.perception = std::clamp(std::atoi(std::string(p).c_str()), 1, 10);
+    }
+    s.seek = rules.table("Inspection_Vision_Distances", s.perception, s.seek);
+    s.hearing = rules.table("Inspection_Hearing_Scalars", s.perception, s.hearing);
+    // -1 (the default): the tables'.
+    if (const auto v = npc.value("vision"); !v.empty() && std::strtof(std::string(v).c_str(), nullptr) != -1.0f) {
+        s.seek = std::strtof(std::string(v).c_str(), nullptr);
+    }
+    if (const auto h = npc.value("hearing"); !h.empty() && std::strtof(std::string(h).c_str(), nullptr) != -1.0f) {
+        s.hearing = std::strtof(std::string(h).c_str(), nullptr);
+    }
+    if (const auto name = npc.value("stattemplate"); !name.empty()) {
+        const formats::CharTemplate t = formats::resolve_char_template(rules.templates, name);
+        s.true_sight = std::atoi(std::string(formats::vdata_field(t.general, "HasTrueSight")).c_str()) != 0;
+        s.true_sight_distance =
+            std::strtof(std::string(formats::vdata_field(t.general, "TrueSightVisionDistance")).c_str(), nullptr);
+    }
+    return s;
+}
+
+bool in_view_cone(const formats::Vec3& eye, const formats::Vec3& forward, const formats::Vec3& target, float fov,
+                  float cone_scale) {
+    // In front at all.
+    if (!(dot(forward, sub(target, eye)) > 0)) {
+        return false;
+    }
+    // Then from 40 units behind the eye.
+    const formats::Vec3 from{eye[0] - forward[0] * 40, eye[1] - forward[1] * 40, eye[2] - forward[2] * 40};
+    formats::Vec3 d = sub(target, from);
+    const float len = length(d);
+    if (len <= 0) {
+        return true;
+    }
+    d = {d[0] / len, d[1] / len, d[2] / len};
+    return dot(forward, d) * cone_scale > fov;
+}
+
+std::uint32_t obfuscate_breaking(int level) {
+    static constexpr std::array<std::uint32_t, 7> kMasks = {0xffffffff, 0xefa, 0xef8, 0xf78, 0xf40, 0xf00, 0};
+    return kMasks[static_cast<std::size_t>(std::clamp(level, 0, 6))];
+}
+
+// --- Perception -------------------------------------------------------------
+
+void Perception::make_noise(World& world, NoiseType type, const formats::Vec3& origin, EntityId owner) {
+    if (!world.rules()) {
+        return;
+    }
+    const NoiseLevel level = noise_level(world.rules()->sound_volumes, type);
+    if (level.volume <= 0) {
+        return;
+    }
+    const Player* p = world.player();
+    noises_.push_back({type, origin, level.volume, level.occludable, owner, p && owner == p->id(), world.time()});
+}
+
+void Perception::advance(World& world, double seconds) {
+    update_player(world, seconds);
+    update_cover(world, seconds);
+    if (world.time() + 1e-9 < next_think_) {
+        return;
+    }
+    next_think_ = world.time() + kThink;
+    sense(world);
+    // What has been listened to is gone; the player's noise is made anew.
+    const double listened = last_listen_;
+    std::erase_if(noises_, [&](const Noise& n) { return n.time <= listened; });
+}
+
+void Perception::update_player(World& world, double seconds) {
+    Player* p = world.player();
+    if (!p || !world.rules()) {
+        return;
+    }
+    const Rules& rules = *world.rules();
+    Character* c = p->character();
+    const int sneaking = c ? c->trait("Sneaking").value_or(0) : 0;
+    stealth_ = player_stealth(rules.stealth, player_light_, sneaking, p->crouched());
+
+    // The player's noise (vampire.dll 0x1016b480): by how it moves, falling
+    // slowly to a quieter one.
+    std::optional<NoiseType> type;
+    const formats::Vec3& v = p->velocity();
+    const float speed = length(v);
+    const bool airborne = !p->on_ground();
+    if (airborne && p->jumping()) {
+        type = NoiseType::PlayerJump;
+    } else if (!airborne && was_airborne_) {
+        type = NoiseType::PlayerLandSoft;
+    } else if (!airborne && speed > 0.5f) {
+        type = p->crouched()                                   ? NoiseType::PlayerFootstepSneak
+               : speed > rules.sound_volumes.player_run_speed ? NoiseType::PlayerFootstepRun
+                                                               : NoiseType::PlayerFootstepWalk;
+    }
+    was_airborne_ = airborne;
+    const float target = type ? noise_level(rules.sound_volumes, *type).volume : 0;
+    if (player_noise_ < target) {
+        player_noise_ = target;
+    } else {
+        player_noise_ = std::max(target, player_noise_ - kNoiseDecay * static_cast<float>(seconds));
+    }
+    if (c) {
+        c->watched = player_seen();
+    }
+}
+
+void Perception::update_cover(World& world, double seconds) {
+    (void)seconds;
+    Player* p = world.player();
+    Character* c = p ? p->character() : nullptr;
+    if (!c) {
+        return;
+    }
+    const double now = world.time();
+    const int hurt = hit_points(*c);
+    if (last_health_ >= 0 && hurt < last_health_) {
+        hurt_at_ = now; // Fewer hit points left.
+    }
+    last_health_ = hurt;
+    const int level = c->current("Active_Obfuscate");
+    if (level < 1) {
+        cover_ = true;
+        cover_back_at_ = -1;
+        actions_ = 0;
+        return;
+    }
+    // What the player does now (0x10146e20).
+    std::uint32_t bits = actions_;
+    actions_ = 0;
+    bits |= p->crouched() ? kObfuscateCrouched : kObfuscateStanding;
+    const float speed = std::hypot(p->velocity()[0], p->velocity()[1]);
+    if (!p->on_ground()) {
+        bits |= kObfuscateJump;
+    } else if (speed > 0.5f) {
+        bits |= p->crouched() ? kObfuscateSneakMove
+                : speed > world.rules()->sound_volumes.player_run_speed ? kObfuscateRun
+                                                                         : kObfuscateWalk;
+    }
+    if (now - hurt_at_ < kHurtBreaks) {
+        bits |= kObfuscateHurt;
+    }
+    // Broken while what breaks it goes on; back the reset delay after.
+    if (bits & obfuscate_breaking(level)) {
+        if (cover_) {
+            cover_broken_ = true;
+        }
+        cover_ = false;
+        cover_back_at_ = now + world.rules()->health.obfuscate_reset_delay;
+    } else if (!cover_ && now >= cover_back_at_) {
+        cover_ = true;
+        cover_regained_ = true;
+    }
+}
+
+bool Perception::obfuscated(World& world) const {
+    const Player* p = world.player();
+    const Character* c = p ? p->character() : nullptr;
+    return c && c->current("Active_Obfuscate") >= 1 && cover_;
+}
+
+const Awareness* Perception::awareness(EntityId npc) const {
+    const auto it = awareness_.find(npc);
+    return it == awareness_.end() ? nullptr : &it->second;
+}
+
+bool Perception::player_seen() const {
+    return std::any_of(awareness_.begin(), awareness_.end(), [](const auto& kv) { return kv.second.sees; });
+}
+
+void Perception::set_alert(EntityId npc, bool alert) {
+    alert_[npc] = alert;
+}
+
+const NpcSenses& Perception::senses_of(World& world, EntityId npc) {
+    if (const auto it = senses_.find(npc); it != senses_.end()) {
+        return it->second;
+    }
+    return senses_.emplace(npc, npc_senses(*world.rules(), *world.entity(npc))).first->second;
+}
+
+bool Perception::sees_player(World& world, EntityId npc) {
+    Player* p = world.player();
+    if (!p || p->dead() || !world.rules() || !alive_npc(world, npc)) {
+        return false;
+    }
+    const Entity& e = *world.entity(npc);
+    const NpcSenses& s = senses_of(world, npc);
+    const formats::Vec3 eye = npc_eye(e);
+    const formats::Vec3 target = player_centre(*p);
+    const float distance = length(sub(target, eye));
+    // How far it looks (CAI_Senses::Look), and, unless fighting or alert,
+    // its seek distance as stealth shrinks it (QuerySeeEntity, 0x102b4760).
+    const bool alert = alert_.contains(npc) && alert_.at(npc);
+    if (distance > kLookDistance) {
+        return false;
+    }
+    Awareness& a = awareness_[npc];
+    a.close = false;
+    if (!alert) {
+        const float seek = s.seek * stealth_.vision;
+        if (distance > seek) {
+            return false;
+        }
+        a.close = distance <= 0.7f * seek;
+    }
+    if (!in_view_cone(eye, npc_forward(e), target, s.fov, stealth_.cone)) {
+        return false;
+    }
+    // In clear sight: nothing between, or what the line meets the player
+    // itself (FVisible: the trace's entity the target).
+    const Trace t = world.trace(eye, target, {0, 0, 0}, {0, 0, 0}, kSightMask, npc);
+    if (t.fraction < 1 && !t.start_solid && !within(t.end, *p)) {
+        return false;
+    }
+    // Obfuscated: seen only by true sight within its distance, or by an
+    // NPC with Auspex or Divine Vision in force (0x10146b20).
+    if (obfuscated(world)) {
+        const Character* c = world.character(npc);
+        const bool aware = c && (c->current("Active_Auspex") > 0 || c->current("Active_Divine_Vision") > 0);
+        const bool true_sight =
+            s.true_sight && (s.true_sight_distance <= 0 || distance <= s.true_sight_distance);
+        if (!aware && !true_sight) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool Perception::hears(World& world, EntityId npc, const Noise& noise) {
+    if (noise.owner == npc || !world.rules() || !alive_npc(world, npc)) {
+        return false;
+    }
+    const Entity& e = *world.entity(npc);
+    const NpcSenses& s = senses_of(world, npc);
+    const formats::Vec3 ear = npc_eye(e);
+    float range = s.hearing * noise.volume;
+    if (noise.player) {
+        range = std::max(0.0f, range - stealth_.hearing); // AdjustSoundDistForStealth.
+    }
+    if (range <= 0 || length(sub(noise.origin, ear)) > range) {
+        return false;
+    }
+    if (noise.occludable) {
+        // The world between stops it altogether (0x102703f0, debug_sound_occlusion 1).
+        const Trace t = world.trace(noise.origin, ear, {0, 0, 0}, {0, 0, 0}, kNoiseMask, npc);
+        if (t.fraction < 1 && !t.start_solid) {
+            return false;
+        }
+    }
+    return true;
+}
+
+void Perception::sense(World& world) {
+    Player* p = world.player();
+    if (!world.rules()) {
+        return;
+    }
+    // The player's noise, made anew each think.
+    if (p && player_noise_ > 0) {
+        const NoiseType type = p->crouched() ? NoiseType::PlayerFootstepSneak : NoiseType::PlayerFootstepWalk;
+        noises_.push_back({type, player_centre(*p), player_noise_,
+                           noise_level(world.rules()->sound_volumes, type).occludable, p->id(), true, world.time()});
+    }
+    const double now = world.time();
+    for (EntityId id = 0; id < static_cast<EntityId>(world.entity_count()); ++id) {
+        if (!alive_npc(world, id)) {
+            awareness_.erase(id);
+            continue;
+        }
+        Awareness& a = awareness_[id];
+        a.sees = p && sees_player(world, id);
+        if (a.sees) {
+            a.seen_at = now;
+        }
+        for (const Noise& n : noises_) {
+            if (n.time > last_listen_ && hears(world, id, n)) {
+                a.heard_at = now;
+                a.heard_from = n.origin;
+                a.heard = n.type;
+                if (n.player) {
+                    a.heard_player_at = now;
+                }
+            }
+        }
+    }
+    last_listen_ = now;
+    if (p && p->character()) {
+        p->character()->watched = player_seen();
+    }
+}
+
+} // namespace openbl::sim

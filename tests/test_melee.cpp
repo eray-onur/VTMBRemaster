@@ -316,7 +316,8 @@ TEST_CASE("Melee integration: an NPC with fists fights the player on sight") {
     REQUIRE(combat.weapon(thug));
     CHECK(combat.weapon(thug)->feat == "Close_Combat_Brawl");
 
-    // He hates the player: seen 150 units off, he comes and punches.
+    // He hates the player: seen 150 units off (in front of him), he comes
+    // and punches.
     world.fire_input(thug, "ScriptUnhide", {}, sim::kNoEntity, sim::kNoEntity);
     const formats::Vec3 at = world.entity(thug)->position();
     bool placed = false;
@@ -326,6 +327,7 @@ TEST_CASE("Melee integration: an NPC with fists fights the player on sight") {
         const sim::Trace clear = world.trace({at[0], at[1], at[2] + 64}, {to[0], to[1], to[2] + 64}, {0, 0, 0},
                                              {0, 0, 0}, sim::contents::Solid, thug);
         if (clear.fraction == 1.0f && player.teleport(world, to)) {
+            world.entity(thug)->set_value("angles", "0 " + std::to_string(yaw) + " 0");
             placed = true;
             break;
         }
@@ -335,6 +337,7 @@ TEST_CASE("Melee integration: an NPC with fists fights the player on sight") {
     int blows = 0;
     for (int i = 1; i <= 60 * 15; ++i) {
         const float t = i / 60.0f;
+        world.advance(1.0 / 60.0); // His senses run with the world.
         blows += static_cast<int>(combat.update(world, actions, player, t, rng).size());
         actions.update(world, t);
     }

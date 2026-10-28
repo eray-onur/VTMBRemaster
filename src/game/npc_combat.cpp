@@ -36,7 +36,7 @@ std::optional<float> segment_box(const formats::Vec3& from, const formats::Vec3&
 
 constexpr float kDegrees = 57.29577951308232f;
 constexpr float kTurnRate = 360.0f;  // Degrees a second, turning to face the player.
-constexpr float kSight = 512.0f;     // How far a hater sees the player.
+constexpr float kSight = 2048.0f;    // How far a hater looks (whether it sees: openbl/sim/perception.hpp).
 constexpr float kStepSize = 18.0f;   // As the player's.
 constexpr std::int32_t kMask = sim::contents::Solid | sim::contents::Window | sim::contents::Grate |
                                sim::contents::Moveable | sim::contents::MonsterClip | sim::contents::Monster;
@@ -149,6 +149,7 @@ void NpcCombat::provoke(sim::World& world, sim::EntityId id) {
     if (Fighter* f = fighter(world, id)) {
         f->hostile = true;
         f->next_look = -1; // Struck: it knows where the player is.
+        world.perception().set_alert(id, true); // Fighting, it sees as far as it looks.
     }
 }
 
@@ -306,20 +307,25 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
             continue;
         }
         const formats::Vec3 at = e->position();
-        // A hater fights once it sees the player (struck, it fights at once).
+        // A hater fights once it sees the player (struck, it fights at once):
+        // as its senses have it (docs/scripting/perception.md), within its
+        // sight and view cone, in clear sight, not Obfuscated from it. One
+        // that hears the player turns to where the noise was.
         if (f.next_look >= 0) {
             if (time < f.next_look) {
                 continue;
             }
-            const formats::Vec3 eye{at[0], at[1], at[2] + 64.0f};
-            const formats::Vec3 player_eye = player.eye();
-            const sim::Trace seen = world.trace(eye, player_eye, {0, 0, 0}, {0, 0, 0},
-                                                sim::contents::Solid | sim::contents::Moveable, id);
-            if (seen.fraction < 1.0f) {
-                f.next_look = time + 0.5f;
+            const sim::Awareness* a = world.perception().awareness(id);
+            if (!a || !a->sees) {
+                if (a && a->heard_player_at >= 0 && world.time() - a->heard_player_at < 0.5) {
+                    const float yaw = std::atan2(a->heard_from[1] - at[1], a->heard_from[0] - at[0]) * 57.29578f;
+                    e->set_value("angles", "0 " + std::to_string(yaw) + " 0");
+                }
+                f.next_look = time + 0.1f;
                 continue;
             }
             f.next_look = -1; // Seen: no more looking.
+            world.perception().set_alert(id, true);
         }
         // An attack under way: its strikes on the player.
         if (f.fighter.current()) {

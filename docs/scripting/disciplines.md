@@ -15,7 +15,7 @@ Using one is the matching stat in **ActiveDisciplines** (`Active_Celerity`, the 
 | `Action` with `"Triggers" "Inc"` | done each time it is raised to a matching `Value` (`">0"`): `"Stat" "BloodPool -1"` (Blood Buff 3), an `Effect` put in force until it ends (Blood Buff's), `"Function" "BloodHealFunc"` |
 | `Action` without a trigger | in force while its `Value` holds: an `Effect` (`"Value" ">1"` "Discipline (Auspex2)"), particles |
 
-**Health counts damage.** The original's player saves its hit points as `m_iHealth` (100 in a tutorial save) and leaves the `Health` stat out (0, its default): so `Health < Max_Health` holds unless the player is dead, and Blood Healing's own `Health > 0` asks for damage. Read as all-must-hold, every power's conditions make sense; read as hit points, no power could be used at full health. `vampire.dll`'s healing confirms it: it lowers Health ([damage.md](damage.md)). Obfuscate's `ObfuscateCanInc == 1` is the engine's, not a stat (whether anyone sees the player); OpenBL takes it as true until NPCs can see.
+**Health counts damage.** The original's player saves its hit points as `m_iHealth` (100 in a tutorial save) and leaves the `Health` stat out (0, its default): so `Health < Max_Health` holds unless the player is dead, and Blood Healing's own `Health > 0` asks for damage. Read as all-must-hold, every power's conditions make sense; read as hit points, no power could be used at full health. `vampire.dll`'s healing confirms it: it lowers Health ([damage.md](damage.md)). Obfuscate's `ObfuscateCanInc == 1` is the engine's, not a stat: whether no NPC sees the player ([perception.md](perception.md#obfuscate)).
 
 ## Effects
 
@@ -59,7 +59,7 @@ Not yet: the player's motion trail (`m_nMotionTrail`); a moving player at level 
 
 ## Obfuscate
 
-What it looks like (what it does to others needs NPCs that see: not yet, nor the `ObfuscateCanInc` check that no one is watching):
+What it does to others, who sees through it and what breaks its cover, is in [perception.md](perception.md#obfuscate). What it looks like:
 
 - **The body seen through:** `Discipline (ObfuscateN)` sets `Fx_Translucency` 10 to 90; OpenBL draws the player's body that much see-through in third person (its alpha times 1 − Fx_Translucency / 100). How the original's renderer reads it is not looked at.
 - **The overlay** (`client.dll`'s `CViewRender::DrawObfuscateOverlay`, `0x1019fea0`): `effects/Obfuscate_overlay`, a `ScreenFeedback` overlay with `$blur`, `$contrast` .9 and a `$masktexture` (a cloudy green, darker and more opaque at the edges; [RENDERING.md](../RENDERING.md#screen-feedback)), blurred by `cl_overlay_obfuscate_blur` (0.002) and drawn at `cl_overlay_obfuscate_scale` (0.6) × how hidden the player is (`0x10099ac0`): 1 − clamp((L − low) / (255 − low)), L the light where the player stands (0–255) and low 16 × (12 − the level of `Active_Obfuscate`), 176 at level 1 to 112 at level 5. So it is strongest in the dark, and higher levels hide in more light. OpenBL takes L from the light on the player's body (its lighting over every side, gamma-encoded); how the original measures it (`0x10099880`) is not read. With Celerity's motion blur at once, OpenBL draws Obfuscate's alone.
@@ -75,4 +75,4 @@ What it shows:
 - **A killing blow** (`Event_TookLife` on the killer, `0x1017fb30`): `D_Potence_DeathBlow_Emitter` at the victim's `Bip01 Spine2` and `D_Potence_DeathBlow2_Emitter` at its feet, and a screen shake from `rules.txt`'s `Discipline_Info/Potence_ScreenShake` (amplitude 10, frequency 200, 0.5 s, radius 750; `vampire.dll`'s defaults 25, 150, 1, 750), started at the player (`game::ScreenShake`, Source's client shake: a new random offset up to the amplitude and roll up to a quarter of it every 1 / frequency seconds, scaled by the time left squared and a sine quickening as it ends).
 
 
-Not yet: what the effects do beyond the numbers (others not seeing the Obfuscated, NPCs' moods for Auspex, Presence's awe: they need movement, combat, NPCs and their rendering), the powers aimed at others (`disciplinetgt_*.txt`), the sounds, how the original shows the choice while the wheel turns, hotkeys (`vhotkey`, `showhotkeys`), `vdiscipline_allow_renewables` and the options' Auto Renew Disciplines, Numina.
+Not yet: what the effects do beyond the numbers (NPCs' moods for Auspex, Presence's awe: they need movement, combat, NPCs and their rendering), the powers aimed at others (`disciplinetgt_*.txt`), the sounds, how the original shows the choice while the wheel turns, hotkeys (`vhotkey`, `showhotkeys`), `vdiscipline_allow_renewables` and the options' Auto Renew Disciplines, Numina.
