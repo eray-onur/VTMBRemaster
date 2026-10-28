@@ -70,6 +70,9 @@ SoundId play_impact_sound(World& world, const formats::SurfaceProperty& surface,
 // template's, or for "Male, Female" the model's (OpenBL: a woman's model
 // names her: "female", prostitute, stripper, "_girl").
 std::string character_sound_folder(const World& world, EntityId npc);
+// Whether an NPC is a woman: its template's Gender, or for "Male, Female"
+// its model's (as character_sound_folder reckons it).
+bool npc_female(const World& world, EntityId npc);
 // An NPC's footstep (vampire.dll 0x1026d460, on its model's animation
 // events 2050 and 2051, heavy 2052 and 2053): the stepleft or stepright of
 // the surface under it, one at random, at its template's

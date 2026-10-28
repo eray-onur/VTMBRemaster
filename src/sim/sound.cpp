@@ -71,16 +71,13 @@ SoundId play_impact_sound(World& world, const formats::SurfaceProperty& surface,
     return world.start_sound(std::move(s));
 }
 
-std::string character_sound_folder(const World& world, EntityId npc) {
+bool npc_female(const World& world, EntityId npc) {
     const Entity* e = world.entity(npc);
-    const Rules* rules = world.rules();
-    const vfs::GameFileSystem* files = world.files();
-    if (!e || !files) {
-        return {};
+    if (!e) {
+        return false;
     }
-    std::string group(e->value("soundgroup"));
     std::string gender = "Male, Female";
-    if (rules) {
+    if (const Rules* rules = world.rules()) {
         std::string name(e->value("stattemplate"));
         auto t = formats::resolve_char_template(rules->templates, name.empty() ? "NPCGeneric" : name);
         if (t.template_name.empty()) {
@@ -89,16 +86,32 @@ std::string character_sound_folder(const World& world, EntityId npc) {
         if (const std::string_view g = formats::vdata_field(t.general, "Gender"); !g.empty()) {
             gender = std::string(g);
         }
-        if (group.empty()) {
-            group = std::string(formats::vdata_field(t.general, "SoundGroup"));
+    }
+    if (formats::iequals(gender, "Female") || formats::iequals(gender, "Male")) {
+        return formats::iequals(gender, "Female");
+    }
+    const std::string model = formats::normalize_game_path(e->value("model"));
+    return model.find("female") != std::string::npos || model.find("prostitute") != std::string::npos ||
+           model.find("stripper") != std::string::npos || model.find("_girl") != std::string::npos;
+}
+
+std::string character_sound_folder(const World& world, EntityId npc) {
+    const Entity* e = world.entity(npc);
+    const Rules* rules = world.rules();
+    const vfs::GameFileSystem* files = world.files();
+    if (!e || !files) {
+        return {};
+    }
+    std::string group(e->value("soundgroup"));
+    if (rules && group.empty()) {
+        std::string name(e->value("stattemplate"));
+        auto t = formats::resolve_char_template(rules->templates, name.empty() ? "NPCGeneric" : name);
+        if (t.template_name.empty()) {
+            t = formats::resolve_char_template(rules->templates, "NPCGeneric");
         }
+        group = std::string(formats::vdata_field(t.general, "SoundGroup"));
     }
-    bool female = formats::iequals(gender, "Female");
-    if (!formats::iequals(gender, "Female") && !formats::iequals(gender, "Male")) {
-        const std::string model = formats::normalize_game_path(e->value("model"));
-        female = model.find("female") != std::string::npos || model.find("prostitute") != std::string::npos ||
-                 model.find("stripper") != std::string::npos || model.find("_girl") != std::string::npos;
-    }
+    const bool female = npc_female(world, npc);
     const std::string own = female ? "female" : "male", other = female ? "male" : "female";
     if (group.empty()) {
         return "character/" + own;

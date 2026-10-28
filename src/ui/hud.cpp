@@ -3,6 +3,7 @@
 #include "openbl/sim/damage.hpp"
 #include "openbl/sim/disciplines.hpp"
 #include "openbl/sim/player.hpp"
+#include "openbl/sim/sound.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -321,14 +322,26 @@ void Hud::draw_crosshair(const sim::World& world, sim::EntityId use_target) {
         return; // The original's death shows none.
     }
     const sim::Entity* target = world.entity(use_target);
-    const bool usable = target && !target->removed() && target->can_use();
-    const char* cursor = usable ? "hud/crosshairs/crosshair_interactive" : "hud/crosshairs/unarmed";
+    const float s = ui_.height() / 720.0f;
+    // Someone to talk to: no crosshair, but the talk context icon at the foot
+    // of the screen, by their gender (the original's, as footage shows it:
+    // docs/UI.md).
+    if (target && !target->removed() && target->talks()) {
+        const float d = std::round(72.0f * s);
+        const render::UiRect at{std::round((ui_.width() - d) * 0.5f), std::round(ui_.height() * 0.903f - d * 0.5f), d, d};
+        ui_.image("hud/context_icons/context_icon_back", at);
+        ui_.image(sim::npc_female(world, use_target) ? "hud/context_icons/talk_female" : "hud/context_icons/talk_male",
+                  at);
+        return;
+    }
+    // The fists' crosshair (item_w_unarmed's SpriteData "crosshair"; the
+    // red crosshair_interactive is the guns' Interactive_Crosshair).
+    const char* cursor = "hud/crosshairs/unarmed";
     const auto size = ui_.image_size(cursor);
     if (!size) {
         return;
     }
     // At its own size on a 720-line screen, scaled with the height.
-    const float s = ui_.height() / 720.0f;
     const float w = std::round(size->first * s), h = std::round(size->second * s);
     ui_.image(cursor, {std::round((ui_.width() - w) * 0.5f), std::round((ui_.height() - h) * 0.5f), w, h});
 }
