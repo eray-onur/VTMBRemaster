@@ -116,24 +116,43 @@ bool in_view_cone(const formats::Vec3& eye, const formats::Vec3& forward, const 
                   float cone_scale = 1);
 
 // Obfuscate's cover (vampire.dll 0x10146e20, 0x10147710): what the player
-// does each moment, as bits; a level's mask (0x1046bae4) says which of
-// them break it. Level 1 holds only standing still; 2 sneaking (moving
-// crouched); 3 also attacking (stealth kills) but not touching anyone; 4
-// also moving freely; 5 also using things.
+// does each moment, as bits (named by infobartypes.txt's
+// Obfuscate_Failed_* messages, 30 on, in their order); a level's mask
+// (0x1046bae4) says which of them break it. Level 1 holds only standing
+// still; 2 and 3 moving crouched (walking, running or jumping break them);
+// 3 also attacking (stealth kills), not attacking someone otherwise; 4
+// moving freely; 5 also using things. Being seen, feeding and bumping into
+// something break every level.
 enum ObfuscateAction : std::uint32_t {
-    kObfuscateCrouched = 0x1,
-    kObfuscateSneakMove = 0x2,
+    kObfuscateCrouching = 0x1,
+    kObfuscateCrawling = 0x2, // Moving crouched.
     kObfuscateStanding = 0x4,
-    kObfuscateWalk = 0x8,
-    kObfuscateRun = 0x10,
-    kObfuscateJump = 0x20,
-    kObfuscateUse = 0x40,
-    kObfuscateAttack = 0x80,
-    kObfuscateTouch = 0x100,  // An attack on someone that is not a stealth kill (from level 3: attacks break 1 and 2).
-    kObfuscateHurt = 0x200,   // Hurt in the last 5 seconds.
+    kObfuscateWalking = 0x8,
+    kObfuscateRunning = 0x10,
+    kObfuscateJumping = 0x20,
+    kObfuscateUsing = 0x40,
+    kObfuscateAttacking = 0x80,
+    kObfuscateAttackingNotStealth = 0x100, // An attack on someone that is not a stealth kill.
+    kObfuscateSeen = 0x200,                 // Someone saw the player in the last 5 seconds.
+    kObfuscateFeeding = 0x400,
+    kObfuscateBumped = 0x800,               // Bumped into something.
 };
 // The bits that break cover at `level` (1..5): 0xefa, 0xef8, 0xf78, 0xf40, 0xf00.
 std::uint32_t obfuscate_breaking(int level);
+// The bits that run Obfuscate's timer (0x10147218: 0x5fa); otherwise it is
+// paused, the player "lurking".
+constexpr std::uint32_t kObfuscateTimerRuns = 0x5fa;
+// Cover broken: at what level, and why (the lowest breaking bit).
+struct CoverBreak {
+    int level = 0;
+    std::uint32_t reason = 0;
+};
+// The HUD's message for it: strings.txt's UIHudObfFeedbackStrs for the
+// level ("Level Two Obfuscate Failed: ") and Infobar_Strings 30 on for the
+// reason ("Running"). Empty without the tables.
+std::string cover_break_message(const Rules& rules, const CoverBreak& b);
+// The timer's ("Lurking: Obfuscate Timer Paused", "Obfuscate Timer
+// Running": Infobar_Strings 63, 64).
 
 // A noise in the world (CSoundEnt's sounds): heard by NPCs within its
 // volume (scaled by their hearing) at its origin.
@@ -171,7 +190,7 @@ public:
     // player): what an NPC hears at its next think.
     void make_noise(World& world, NoiseType type, const formats::Vec3& origin, EntityId owner = kNoEntity);
     // The player did something Obfuscate's cover cares about (attacking,
-    // using, touching someone): bits of ObfuscateAction, for this moment.
+    // using, attacking someone): bits of ObfuscateAction, for this moment.
     void note_player_action(std::uint32_t bits) { actions_ |= bits; }
 
     // Runs `seconds` on (World::advance calls it).
@@ -188,8 +207,11 @@ public:
     bool cover() const { return cover_; }
     // Cover broken since the last call (the original's D_ObfuscateBroke_
     // Emitter on the player's spine; Obfuscate_Unhidden.wav), and regained.
-    bool take_cover_broken() { return std::exchange(cover_broken_, false); }
+    std::optional<CoverBreak> take_cover_broken() { return std::exchange(cover_broken_, std::nullopt); }
     bool take_cover_regained() { return std::exchange(cover_regained_, false); }
+    // Obfuscate's timer paused (true) or running again (false) since the
+    // last call (Character::lurking).
+    std::optional<bool> take_lurking_change() { return std::exchange(lurking_change_, std::nullopt); }
 
     const Awareness* awareness(EntityId npc) const;
     // Whether any NPC sees the player now (Obfuscate's ObfuscateCanInc
@@ -226,11 +248,11 @@ private:
     double next_think_ = 0;
     double last_listen_ = -1;
     std::uint32_t actions_ = 0;
-    double hurt_at_ = -1e9;
-    int last_health_ = -1;
     bool cover_ = true;
     double cover_back_at_ = -1;
-    bool cover_broken_ = false, cover_regained_ = false;
+    std::optional<CoverBreak> cover_broken_;
+    bool cover_regained_ = false;
+    std::optional<bool> lurking_change_;
     bool was_airborne_ = false;
 };
 

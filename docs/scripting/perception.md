@@ -41,17 +41,24 @@ OpenBL's NPCs' eyes are 64 units above their feet, facing their `angles`; what t
 
 **Hidden from whom** (`0x10146b20`): the Obfuscated player (`Active_Obfuscate` 1 or more, and its cover holding, `0x10146a80`) is seen only by an NPC with Auspex or Divine Vision in force (`Active_Auspex`, `Active_Divine_Vision`), or whose template has `HasTrueSight` (27 templates; Sabbat leaders, Andrei, the Lasombra ...), within its `TrueSightVisionDistance` (0: any distance).
 
-**Its cover** (`0x10146e20` and `0x10147710`): what the player does each moment, as bits, against a mask for the level (`0x1046bae4`):
+**Its cover** (`0x10146e20` and `0x10147710`): what the player does each moment, as bits, against a mask for the level (`0x1046bae4`). The bits are named by `infobartypes.txt`'s `Obfuscate_Failed_*` messages (30 on, in their order: the message for the lowest breaking bit is the one sent), whose texts are `strings.txt`'s `Infobar_Strings` 30–41 after `UIHudObfFeedbackStrs`' "Level Two Obfuscate Failed: ":
 
 | Bit | | Breaks at level |
 |---|---|---|
-| 0x1, 0x4 | crouched, standing | never |
-| 0x2 | moving crouched | 1 |
-| 0x8, 0x10, 0x20 | walking, running, jumping (the original's activities, all three always masked together) | 1–3 |
+| 0x1, 0x4 | crouching, standing (still) | never |
+| 0x2 | moving crouched ("Moved") | 1 |
+| 0x8, 0x10, 0x20 | walking, running, jumping | 1–3 |
 | 0x40 | using something | 1–4 |
 | 0x80 | attacking | 1, 2 |
-| 0x100 | an attack on someone that is not a stealth kill | 3–5 |
-| 0x200 | hurt in the last 5 seconds | 1–5 |
-| 0x400, 0x800 | (not read) | 1–5 |
+| 0x100 | attacking someone, not a stealth kill | 3–5 |
+| 0x200 | someone saw the player in the last 5 seconds ("Someone can see you") | 1–5 |
+| 0x400 | feeding | 1–5 |
+| 0x800 | bumping into something ("Bumped Object") | 1–5 |
 
-So level 1 holds only standing still; 2 sneaking; 3 stealth kills; 4 moving freely; 5 using things: as `stats.txt`'s help says. Broken, it shows `D_ObfuscateBroke_Emitter` on the player's spine and plays `Obfuscate_Unhidden.wav` (`Snd_Extra2UI`); it stays broken while what breaks it goes on, and comes back `rules.txt`'s `Obfuscate_Info/Obf_Broke_Reset_Delay` (2.5 s) after, with `Obfuscate_Hidden.wav`. OpenBL notes the player's using (`World::use`), attacks (melee swings, shots) and hurts (fewer hit points); not yet touching someone, nor the stealth-kill bonuses (`Obf_StealthAtk_Bonus_Percent3`..`5`: 150, 200, 300%).
+So level 1 holds only standing still; 2 and 3 only moving crouched (`tutorial_popup_obfuscate3.txt`: "With level two Obfuscate, you will have to be crouched to stay invisible"), 3 also stealth kills; 4 moving freely; 5 also using things; nothing holds while feeding, bumping into something or being seen. The gameplay footage (`docs/gameplay_footages/obfuscate.mp4`, not in the repository) shows the original's messages: "Level Two Obfuscate Failed: Running" standing up and running at level 2, "Lurking: Obfuscate Timer Paused" and "Obfuscate Timer Running" as the player stops and moves crouched; at level 4 moving never fails (the one "Level Four ... Running" in it comes before Obfuscate is turned on at 4, a level 2 still running after the sheet raised it).
+
+Broken, it shows `D_ObfuscateBroke_Emitter` on the player's spine, plays `Obfuscate_Unhidden.wav` (`Snd_Extra2UI`) and sends the message; it stays broken while what breaks it goes on, and comes back `rules.txt`'s `Obfuscate_Info/Obf_Broke_Reset_Delay` (2.5 s) after, with `Obfuscate_Hidden.wav`.
+
+**Its timer** (`0x10147218`, `0x10147430`): it runs only while the player does any of 0x5fa (moving, using, attacking, feeding); keeping still the player is "lurking" and the time stands (`Character::lurking`, which `run_disciplines` heeds), as `stats.txt`'s help says. Changing, it sends "Lurking: Obfuscate Timer Paused" or "Obfuscate Timer Running" (`Infobar_Strings` 63, 64).
+
+OpenBL notes using (`World::use`), attacks (melee swings and shots), attacks that strike someone (a blow or a shot hitting an NPC: there are no stealth kills yet), feeding, being seen (by its perception: only by those who see through Obfuscate, or once the cover is broken), and bumping, which it takes as moving against an NPC standing within 34 units (the original's is any touch, props too). The original's "seen" comes from lists it keeps of four kinds (`0x10003977`, not read). Not yet: the stealth-kill bonuses (`Obf_StealthAtk_Bonus_Percent3`..`5`: 150, 200, 300%).

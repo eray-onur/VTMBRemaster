@@ -29,21 +29,35 @@ TEST_CASE("Perception: what breaks Obfuscate's cover at each level") {
     using namespace sim;
     for (int level = 1; level <= 5; ++level) {
         // Standing still, crouched or not, never does.
-        CHECK((obfuscate_breaking(level) & (kObfuscateCrouched | kObfuscateStanding)) == 0);
-        // Being hurt always does.
-        CHECK((obfuscate_breaking(level) & kObfuscateHurt) != 0);
+        CHECK((obfuscate_breaking(level) & (kObfuscateCrouching | kObfuscateStanding)) == 0);
+        // Being seen, feeding and bumping into something always do.
+        CHECK((obfuscate_breaking(level) & kObfuscateSeen) != 0);
+        CHECK((obfuscate_breaking(level) & kObfuscateFeeding) != 0);
+        CHECK((obfuscate_breaking(level) & kObfuscateBumped) != 0);
     }
-    CHECK((obfuscate_breaking(1) & kObfuscateSneakMove) != 0);
-    CHECK((obfuscate_breaking(2) & kObfuscateSneakMove) == 0);
-    CHECK((obfuscate_breaking(2) & kObfuscateWalk) != 0);
-    CHECK((obfuscate_breaking(2) & kObfuscateAttack) != 0);
-    CHECK((obfuscate_breaking(3) & kObfuscateAttack) == 0); // Stealth kills,
-    CHECK((obfuscate_breaking(3) & kObfuscateTouch) != 0);  // not other blows.
-    CHECK((obfuscate_breaking(5) & kObfuscateTouch) != 0);
-    CHECK((obfuscate_breaking(3) & kObfuscateRun) != 0);
-    CHECK((obfuscate_breaking(4) & (kObfuscateWalk | kObfuscateRun | kObfuscateJump)) == 0);
-    CHECK((obfuscate_breaking(4) & kObfuscateUse) != 0);
-    CHECK((obfuscate_breaking(5) & kObfuscateUse) == 0);
+    // 1: not even moving crouched.
+    CHECK((obfuscate_breaking(1) & kObfuscateCrawling) != 0);
+    // 2 and 3: moving crouched, but not walking, running or jumping.
+    for (int level : {2, 3}) {
+        CHECK((obfuscate_breaking(level) & kObfuscateCrawling) == 0);
+        CHECK((obfuscate_breaking(level) & kObfuscateWalking) != 0);
+        CHECK((obfuscate_breaking(level) & kObfuscateRunning) != 0);
+        CHECK((obfuscate_breaking(level) & kObfuscateJumping) != 0);
+    }
+    // Attacking breaks 1 and 2; from 3 only attacks that are not stealth kills.
+    CHECK((obfuscate_breaking(2) & kObfuscateAttacking) != 0);
+    for (int level : {3, 4, 5}) {
+        CHECK((obfuscate_breaking(level) & kObfuscateAttacking) == 0);
+        CHECK((obfuscate_breaking(level) & kObfuscateAttackingNotStealth) != 0);
+    }
+    // 4: moving freely; using things still breaks it, until 5.
+    CHECK((obfuscate_breaking(4) & (kObfuscateWalking | kObfuscateRunning | kObfuscateJumping)) == 0);
+    CHECK((obfuscate_breaking(4) & kObfuscateUsing) != 0);
+    CHECK((obfuscate_breaking(5) & kObfuscateUsing) == 0);
+    // The timer runs on moving, using, attacking and feeding; not on standing still.
+    CHECK((kObfuscateTimerRuns & (kObfuscateCrouching | kObfuscateStanding | kObfuscateSeen)) == 0);
+    CHECK((kObfuscateTimerRuns & (kObfuscateCrawling | kObfuscateWalking | kObfuscateFeeding)) ==
+          (kObfuscateCrawling | kObfuscateWalking | kObfuscateFeeding));
 }
 
 TEST_CASE("Perception: the shipped noise, stealth and Inspection tables") {
@@ -180,7 +194,9 @@ TEST_CASE("Perception integration: an NPC sees the player in front, hears it beh
     settle({}, 1.5f);
     CHECK(world.perception().player_noise() == 0); // 250 a second down.
 
-    // Unseen, Obfuscate starts; the thug, turned back, does not see through it.
+    // Unseen (for 5 seconds, or being seen breaks it at once), Obfuscate
+    // starts; the thug, turned back, does not see through it.
+    settle({}, 4.0f);
     CHECK(sim::activate_discipline(*player.character(), "Obfuscate", 4) == sim::Activation::Activated);
     settle({}, 0.2f);
     CHECK(world.perception().obfuscated(world));
@@ -189,17 +205,56 @@ TEST_CASE("Perception integration: an NPC sees the player in front, hears it beh
     if (!senses.true_sight) {
         CHECK_FALSE(world.perception().awareness(thug)->sees);
     }
-    // Using something breaks level 4's cover: seen at once, hidden again
-    // 2.5 seconds after.
-    world.perception().note_player_action(sim::kObfuscateUse);
+    // Using something breaks level 4's cover: seen at once. It comes back
+    // 2.5 seconds after no one has seen the player for 5.
+    world.perception().take_cover_broken();
+    world.perception().note_player_action(sim::kObfuscateUsing);
     settle({}, 0.2f);
     CHECK_FALSE(world.perception().cover());
-    CHECK(world.perception().take_cover_broken());
+    const auto broke = world.perception().take_cover_broken();
+    REQUIRE(broke);
+    CHECK(broke->level == 4);
+    CHECK(broke->reason == sim::kObfuscateUsing);
+    CHECK(sim::cover_break_message(rules, *broke) == "Level Four Obfuscate Failed: Using");
     CHECK(world.perception().awareness(thug)->sees);
-    settle({}, 2.5f);
+    settle({}, 3.0f);
+    CHECK_FALSE(world.perception().cover()); // Still watched.
+    face(toward + 180);
+    settle({}, 8.0f); // 5 unseen, then 2.5.
     CHECK(world.perception().cover());
     CHECK(world.perception().take_cover_regained());
+    face(toward);
+    settle({}, 0.3f);
     if (!senses.true_sight) {
         CHECK_FALSE(world.perception().awareness(thug)->sees);
     }
+
+    // Level 4: walking holds. Its timer runs while the player moves and
+    // stops while it keeps still.
+    sim::Character& me2 = *player.character();
+    settle(walk, 0.5f);
+    CHECK(world.perception().cover());
+    CHECK_FALSE(me2.lurking);
+    settle({}, 0.5f);
+    CHECK(me2.lurking);
+    const double kept = me2.discipline_time["Active_Obfuscate"].remaining;
+    settle({}, 2.0f);
+    CHECK(me2.discipline_time["Active_Obfuscate"].remaining == doctest::Approx(kept));
+
+    // Level 2: crouched it holds as the player moves; walking breaks it.
+    face(toward + 180);
+    sim::end_discipline(me2, "Obfuscate");
+    settle({}, 6.0f);
+    REQUIRE(sim::activate_discipline(me2, "Obfuscate", 2) == sim::Activation::Activated);
+    world.perception().take_cover_broken();
+    sim::UserCommand crawl = walk;
+    crawl.crouch = true;
+    settle(crawl, 1.0f);
+    CHECK(world.perception().cover());
+    settle({}, 0.5f);
+    settle(walk, 0.5f);
+    CHECK_FALSE(world.perception().cover());
+    const auto walked = world.perception().take_cover_broken();
+    REQUIRE(walked);
+    CHECK(sim::cover_break_message(rules, *walked) == "Level Two Obfuscate Failed: Walking");
 }

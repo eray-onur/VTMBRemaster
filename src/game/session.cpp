@@ -540,6 +540,14 @@ std::array<float, 2> Session::load_game(std::string_view text) {
     return {static_cast<float>(formats::number_of(*root, "pitch")), static_cast<float>(formats::number_of(*root, "yaw"))};
 }
 
+void Session::print(std::string_view text) const {
+    if (options_.output) {
+        options_.output(text);
+    } else {
+        std::fwrite(text.data(), 1, text.size(), stdout);
+    }
+}
+
 bool Session::start_dialogue(sim::EntityId npc) {
     const sim::Entity* e = current_ ? current_->world->entity(npc) : nullptr;
     if (!e || !e->talks()) {

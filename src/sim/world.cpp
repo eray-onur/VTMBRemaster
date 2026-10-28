@@ -678,7 +678,7 @@ EntityId World::use(EntityId activator, const formats::Vec3& eye, const formats:
         return kNoEntity;
     }
     if (player_ && activator == player_->id()) {
-        perception_.note_player_action(kObfuscateUse); // Breaks Obfuscate below level 5.
+        perception_.note_player_action(kObfuscateUsing); // Breaks Obfuscate below level 5.
     }
     return target;
 }

@@ -96,6 +96,9 @@ public:
     sim::World& world() { return *current_->world; }
     script::PythonHost& scripts() { return *scripts_; }
     const sim::Rules& rules() const { return rules_; }
+    // Text for the console and the HUD's message lines, as scripts print
+    // (SessionOptions::output; standard output if none).
+    void print(std::string_view text) const;
 
     // Starts talking with an NPC that has a dialogue file ("dialogname").
     // False if it has none, the file is missing, or no starting condition

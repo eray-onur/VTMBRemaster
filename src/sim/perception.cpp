@@ -37,8 +37,11 @@ constexpr float kLookDistance = 2048;
 // A player's noise falls this many units a second to a quieter one
 // (vampire.dll 0x1016b480).
 constexpr float kNoiseDecay = 250;
-// Hurt this recently breaks Obfuscate's cover (0x10146e20).
-constexpr double kHurtBreaks = 5;
+// Seen this recently breaks Obfuscate's cover (0x10146e20).
+constexpr double kSeenBreaks = 5;
+// Closer than this to an NPC standing (feet to feet) the player touches it:
+// both hulls 16 units wide each side, and a little.
+constexpr float kTouch = 34;
 // An NPC's eyes above its feet (OpenBL's: a standing human's).
 constexpr float kEyeHeight = 64;
 
@@ -268,37 +271,62 @@ void Perception::update_cover(World& world, double seconds) {
         return;
     }
     const double now = world.time();
-    const int hurt = hit_points(*c);
-    if (last_health_ >= 0 && hurt < last_health_) {
-        hurt_at_ = now; // Fewer hit points left.
-    }
-    last_health_ = hurt;
     const int level = c->current("Active_Obfuscate");
     if (level < 1) {
         cover_ = true;
         cover_back_at_ = -1;
         actions_ = 0;
+        if (c->lurking) {
+            c->lurking = false;
+        }
         return;
     }
     // What the player does now (0x10146e20).
     std::uint32_t bits = actions_;
     actions_ = 0;
-    bits |= p->crouched() ? kObfuscateCrouched : kObfuscateStanding;
+    bits |= p->crouched() ? kObfuscateCrouching : kObfuscateStanding;
     const float speed = std::hypot(p->velocity()[0], p->velocity()[1]);
     if (!p->on_ground()) {
-        bits |= kObfuscateJump;
+        bits |= kObfuscateJumping;
     } else if (speed > 0.5f) {
-        bits |= p->crouched() ? kObfuscateSneakMove
-                : speed > world.rules()->sound_volumes.player_run_speed ? kObfuscateRun
-                                                                         : kObfuscateWalk;
+        bits |= p->crouched() ? kObfuscateCrawling
+                : speed > world.rules()->sound_volumes.player_run_speed ? kObfuscateRunning
+                                                                         : kObfuscateWalking;
     }
-    if (now - hurt_at_ < kHurtBreaks) {
-        bits |= kObfuscateHurt;
+    // Someone saw the player in the last 5 seconds.
+    if (std::any_of(awareness_.begin(), awareness_.end(),
+                    [&](const auto& kv) { return kv.second.seen_at >= 0 && now - kv.second.seen_at < kSeenBreaks; })) {
+        bits |= kObfuscateSeen;
+    }
+    if (p->feeding() != kNoEntity) {
+        bits |= kObfuscateFeeding;
+    }
+    // Bumped into someone: moving against an NPC standing (OpenBL's touch,
+    // NPCs only: the original's is any touch, props too).
+    if (speed > 0.5f) {
+        const formats::Vec3 f = p->feet();
+        for (EntityId id = 0; id < static_cast<EntityId>(world.entity_count()); ++id) {
+            const Entity* e = world.entity(id);
+            if (!e || e->removed() || e->hidden() || !npc_solid_class(e->classname()) || !alive_npc(world, id)) {
+                continue;
+            }
+            const formats::Vec3 o = e->origin();
+            if (std::hypot(o[0] - f[0], o[1] - f[1]) < kTouch && std::abs(o[2] - f[2]) < 72) {
+                bits |= kObfuscateBumped;
+                break;
+            }
+        }
+    }
+    // The timer runs while the player does any of 0x5fa; still, it lurks.
+    const bool lurking = (bits & kObfuscateTimerRuns) == 0;
+    if (lurking != c->lurking) {
+        c->lurking = lurking;
+        lurking_change_ = lurking;
     }
     // Broken while what breaks it goes on; back the reset delay after.
-    if (bits & obfuscate_breaking(level)) {
+    if (const std::uint32_t breaking = bits & obfuscate_breaking(level)) {
         if (cover_) {
-            cover_broken_ = true;
+            cover_broken_ = CoverBreak{level, breaking & (~breaking + 1)}; // The lowest bit.
         }
         cover_ = false;
         cover_back_at_ = now + world.rules()->health.obfuscate_reset_delay;
@@ -306,6 +334,22 @@ void Perception::update_cover(World& world, double seconds) {
         cover_ = true;
         cover_regained_ = true;
     }
+}
+
+std::string cover_break_message(const Rules& rules, const CoverBreak& b) {
+    const auto name = [&](std::string_view table, int index) -> std::string {
+        const auto it = rules.name_tables.find(std::string(table));
+        if (it == rules.name_tables.end() || index < 0 || index >= static_cast<int>(it->second.size())) {
+            return {};
+        }
+        return it->second[static_cast<std::size_t>(index)];
+    };
+    int bit = 0;
+    while (bit < 31 && !(b.reason & (1u << bit))) {
+        ++bit;
+    }
+    const std::string level = name("UIHudObfFeedbackStrs", b.level - 1), reason = name("Infobar_Strings", 30 + bit);
+    return level.empty() || reason.empty() ? std::string() : level + reason;
 }
 
 bool Perception::obfuscated(World& world) const {

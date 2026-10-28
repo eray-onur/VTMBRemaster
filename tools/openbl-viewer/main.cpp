@@ -1012,7 +1012,7 @@ public:
             held |= input.down(Key::D) ? game::buttons::MoveRight : 0;
             held |= input.down(Key::Space) ? game::buttons::Jump : 0;
             fighter_.attack(melee_moves_, held, !player.on_ground(), player_clock_);
-            simulation_->perception().note_player_action(sim::kObfuscateAttack);
+            simulation_->perception().note_player_action(sim::kObfuscateAttacking);
         }
         // Committed to an attack, the controls do nothing until it is over
         // (as in the original): the attack's own motion carries the player
@@ -1871,6 +1871,8 @@ private:
             return;
         }
         npc_combat_.provoke(*simulation_, id);
+        // Not a stealth kill (there are none yet): breaks Obfuscate's cover from level 3 up.
+        simulation_->perception().note_player_action(sim::kObfuscateAttackingNotStealth);
         sim::MeleeRoll roll;
         const auto aimed = aimed_.find(id);
         const bool warned = aimed != aimed_.end() && aimed->second.first == noticed_;
@@ -2304,17 +2306,25 @@ private:
         // (stats.txt's Snd_Extra2UI and Snd_Extra1UI).
         if (player) {
             sim::Perception& senses = simulation_->perception();
-            if (senses.take_cover_broken()) {
+            // The HUD's lines (strings.txt): why it broke, and its timer.
+            if (const auto lurking = senses.take_lurking_change()) {
+                const auto t = simulation_->rules()->name_tables.find("Infobar_Strings");
+                if (t != simulation_->rules()->name_tables.end() && t->second.size() > 64) {
+                    session_.print(t->second[*lurking ? 63 : 64] + "\n");
+                }
+            }
+            if (const auto broke = senses.take_cover_broken()) {
+                if (const std::string why = sim::cover_break_message(*simulation_->rules(), *broke); !why.empty()) {
+                    session_.print(why + "\n");
+                }
                 if (auto fx = start_effect("D_ObfuscateBroke_Emitter", render::CharacterRenderer::kPlayerBody,
                                            "Bip01 Spine", false, {}, time + 10.0f)) {
                     timed_effects_.push_back(std::move(*fx));
                 }
                 simulation_->play_sound(player->id(), "disciplines/obfuscate/obfuscate_unhidden.wav");
-                std::cout << "obfuscate: seen\n";
             }
             if (senses.take_cover_regained()) {
                 simulation_->play_sound(player->id(), "disciplines/obfuscate/obfuscate_hidden.wav");
-                std::cout << "obfuscate: hidden\n";
             }
         }
         // Bullets in flight: their trails (projectile_particles) where they are.
@@ -2498,7 +2508,7 @@ private:
         // Heard far off, through walls (docs/scripting/perception.md); and
         // Obfuscate's cover broken below level 3.
         simulation_->make_noise(sim::NoiseType::PlayerGunshotBase, player.eye(), player.id());
-        simulation_->perception().note_player_action(sim::kObfuscateAttack);
+        simulation_->perception().note_player_action(sim::kObfuscateAttacking);
         view_activity(rounds > 0 ? "ACT_VM_PRIMARYATTACK" : "ACT_VM_EMPTIED");
         const float cone = gun_spread_ * 0.5f / 57.29578f * std::sqrt(std::uniform_real_distribution<float>(0, 1)(melee_rng_));
         const float around = std::uniform_real_distribution<float>(0, 6.2831853f)(melee_rng_);
@@ -2521,6 +2531,9 @@ private:
         sim::Character* victim = e && sim::npc_character_class(e->classname()) ? simulation_->character(id) : nullptr;
         const sim::Character* me = player.character();
         std::cout << "shot (" << rounds << " left)";
+        if (victim && !sim::dead(*victim)) {
+            simulation_->perception().note_player_action(sim::kObfuscateAttackingNotStealth);
+        }
         if (!victim || !me || sim::dead(*victim)) {
             if (t.fraction < 1.0f && !victim) {
                 // The surface struck: its bullet impact.

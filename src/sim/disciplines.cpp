@@ -196,6 +196,9 @@ void run_disciplines(Character& character, double seconds) {
         if (time.remaining < 0) {
             continue; // No end.
         }
+        if (character.lurking && formats::iequals(name, "Active_Obfuscate")) {
+            continue; // Keeping still: its timer paused.
+        }
         time.remaining -= seconds;
         if (time.remaining <= 0) {
             ended.push_back(name.substr(7)); // After "Active_".

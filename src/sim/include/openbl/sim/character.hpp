@@ -184,6 +184,10 @@ public:
     // An NPC sees it now (openbl/sim/perception.hpp): Obfuscate's
     // ObfuscateCanInc asks that none does.
     bool watched = false;
+    // Obfuscate's timer paused: the player keeping still under it
+    // (perception.hpp's kObfuscateTimerRuns); run_disciplines leaves its
+    // time alone.
+    bool lurking = false;
     // The template's DamageFilterBashing, ...Lethal, ...Aggravated and
     // ...Flame: what part of each kind of damage it takes (1: all).
     std::array<float, 4> damage_filter{1.0f, 1.0f, 1.0f, 1.0f};
