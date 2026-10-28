@@ -2044,7 +2044,6 @@ private:
     std::vector<CharacterEffect> timed_effects_;
     std::map<std::uint32_t, std::size_t> bullet_trails_; // Bullets in flight: their trail effects.
     std::map<sim::EntityId, std::pair<std::string, CharacterEffect>> aura_effects_; // Auspex's, by character.
-    std::map<std::string, int> cast_levels_; // Disciplines' levels last frame, for their casting effects.
     // The view as this frame draws it, for effects drawn in the view.
     std::optional<render::ParticleRenderer::ViewFrame> view_frame_;
     float view_aspect_ = 4.0f / 3.0f;
@@ -2166,6 +2165,38 @@ private:
                     }
                 }
             }
+            // The disciplines' own visuals (CBaseCombatCharacter::
+            // UpdateDisciplineVisuals, 0x100521e0): Auspex's at the head and
+            // on the screen's edges, Potence's at the hands and on the
+            // screen's edges, each a CDisciplineParticle kept while the
+            // discipline is in force (its Update, 0x100511e0).
+            struct Visual {
+                const char* discipline;
+                const char* definition;
+                const char* bone; // Empty: on the screen's edges.
+            };
+            static constexpr Visual kVisuals[] = {
+                {"Auspex", "D_AuspexCast_Emitter", "Bip01 Head"},
+                {"Auspex", "D_AuspexView_Emitter", ""},
+                {"Potence", "D_Potence_Emitter", "Bip01 L Hand"},
+                {"Potence", "D_Potence_Emitter", "Bip01 R Hand"},
+                {"Potence", "D_PotenceView_Emitter", ""},
+            };
+            for (const Visual& v : kVisuals) {
+                if (player->character()->current(std::string("Active_") + v.discipline) <= 0) {
+                    continue;
+                }
+                const std::string key = std::string("visual|") + v.definition + "|" + v.bone;
+                wanted.insert(key);
+                if (!discipline_effects_.contains(key)) {
+                    const bool screen = *v.bone == 0;
+                    if (auto fx = start_effect(v.definition, render::CharacterRenderer::kPlayerBody, v.bone, false, {},
+                                               -1.0f,
+                                               screen ? CharacterEffect::Screen::Border : CharacterEffect::Screen::No)) {
+                        discipline_effects_.emplace(key, std::move(*fx));
+                    }
+                }
+            }
         }
         for (auto it = discipline_effects_.begin(); it != discipline_effects_.end();) {
             if (!wanted.contains(it->first)) {
@@ -2226,43 +2257,6 @@ private:
                 it = aura_effects_.erase(it);
             } else {
                 ++it;
-            }
-        }
-        // A discipline coming on: its casting effects (vampire.dll,
-        // 0x100524a0): Auspex's at the head and on the screen's edges,
-        // Potence's at the hands and on the screen's edges, for the three
-        // times it is given added up (what each is is not read).
-        if (walking_ && player && player->character()) {
-            struct Cast {
-                const char* discipline;
-                const char* definition;
-                const char* bone; // Empty: on the screen's edges.
-                float seconds;
-            };
-            static constexpr Cast kCasts[] = {
-                {"Auspex", "D_AuspexCast_Emitter", "Bip01 Head", 2.4f},
-                {"Auspex", "D_AuspexView_Emitter", "", 1.8f},
-                {"Potence", "D_Potence_Emitter", "Bip01 L Hand", 1.6f},
-                {"Potence", "D_Potence_Emitter", "Bip01 R Hand", 1.6f},
-                {"Potence", "D_PotenceView_Emitter", "", 1.6f},
-            };
-            for (const char* d : {"Auspex", "Potence"}) {
-                const int level = player->character()->current(std::string("Active_") + d);
-                int& before = cast_levels_[d];
-                if (level > before) {
-                    for (const Cast& c : kCasts) {
-                        if (std::string_view(c.discipline) != d) {
-                            continue;
-                        }
-                        const bool screen = *c.bone == 0;
-                        if (auto fx = start_effect(c.definition, render::CharacterRenderer::kPlayerBody, c.bone, false,
-                                                   {}, time + c.seconds,
-                                                   screen ? CharacterEffect::Screen::Border : CharacterEffect::Screen::No)) {
-                            timed_effects_.push_back(std::move(*fx));
-                        }
-                    }
-                }
-                before = level;
             }
         }
         // Damage as it lands (vampire.dll's CBaseCombatCharacter::
