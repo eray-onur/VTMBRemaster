@@ -255,13 +255,15 @@ TEST_CASE("Entity I/O: every shipped map runs") {
         const auto bsp = formats::parse_bsp(*data);
         CHECK(bsp.entity_pairs.size() == bsp.entities.size());
         World world(bsp);
+        // The map's own connections: what NPC makers and templates spawn
+        // later adds theirs.
+        outputs += world.stats().outputs;
         world.start();
         for (int step = 0; step < 300; ++step) {
             world.advance(0.1);
         }
         ++maps;
         entities += world.stats().entities;
-        outputs += world.stats().outputs;
         inputs += world.stats().inputs;
         scripts += world.stats().scripts;
         for (const auto& [name, n] : world.stats().unhandled_inputs) {
