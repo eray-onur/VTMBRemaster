@@ -10,7 +10,8 @@ add_library(openbl_ui
     hud.cpp
     sign.cpp
     travel_map.cpp
-    loading_screen.cpp)
+    loading_screen.cpp
+    terminal_screen.cpp)
 add_library(openbl::ui ALIAS openbl_ui)
 
 target_include_directories(openbl_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)

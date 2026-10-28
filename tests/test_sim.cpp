@@ -664,8 +664,7 @@ TEST_CASE("Use icons: what the map gives, locked or not; computers; someone to t
     world.advance(0.1);
     CHECK(world.use_icon(named(world, "knob"))->material == "hud/context_icons/Portal");
     CHECK(world.use_icon(named(world, "knob"))->highlight == "hud/LockHighlight_OPEN");
-    // Computers show Hacking, once they can be used (hacking is not built yet).
-    CHECK_FALSE(world.use_icon(named(world, "computer")));
+    CHECK(world.use_icon(named(world, "computer"))->material == "hud/context_icons/Hacking");
     icon = world.use_icon(named(world, "bum"));
     REQUIRE(icon);
     CHECK(icon->talk);
@@ -766,4 +765,25 @@ TEST_CASE("Locks integration: lockpicks, the time it takes, skill against diffic
     REQUIRE(said.size() == 2);
     CHECK(said[0].starts_with("Used Key: "));
     CHECK(said[1].starts_with("Lost Key: "));
+}
+
+TEST_CASE("Computers integration: using one asks for its terminal") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    vfs::GameFileSystem fs(*dir);
+    const Rules rules = Rules::load(fs);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/sm_apartment_1.bsp"));
+    World world(bsp);
+    world.set_rules(&rules);
+    world.start();
+    Player& player = world.spawn_player();
+    world.advance(0.1);
+    const EntityId computer = named(world, "Carson_Computer");
+    CHECK(world.entity(computer)->can_use());
+    CHECK(world.use_icon(computer)->material == "hud/context_icons/Hacking");
+    CHECK(world.fire_input(computer, "Use", {}, player.id(), kNoEntity));
+    CHECK(world.take_terminal_request() == computer);
+    CHECK_FALSE(world.take_terminal_request());
 }

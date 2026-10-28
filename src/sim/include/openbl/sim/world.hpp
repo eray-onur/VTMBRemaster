@@ -321,6 +321,9 @@ public:
     // strings.txt's Infobar_Strings at `index`, then `detail`): its sound
     // (Interface/Infobar/<name>.wav) now, its text for the HUD to take.
     void infobar(std::string_view name, int index, std::string_view detail = {});
+    // A computer used: the game opens its terminal (docs/scripting/computers.md).
+    void request_terminal(EntityId computer) { terminal_request_ = computer; }
+    std::optional<EntityId> take_terminal_request() { return std::exchange(terminal_request_, std::nullopt); }
     std::vector<std::string> take_infobars() { return std::exchange(infobars_, {}); }
 
     // Area portals by portalnumber: open or closed (func_areaportal, and the
@@ -409,6 +412,7 @@ private:
     std::map<SoundId, Sound> sounds_;
     Perception perception_;
     std::vector<std::string> infobars_;
+    std::optional<EntityId> terminal_request_;
     SoundSchemes sound_schemes_;
     mutable std::map<std::string, std::optional<SoundFile>, std::less<>> sound_files_;
     std::optional<double> last_combat_;

@@ -26,6 +26,7 @@ add_library(openbl_formats
     script_text.cpp
     sound_scheme.cpp
     surface_properties.cpp
+    terminal.cpp
     state_tree.cpp
     phy.cpp
     pickle.cpp

@@ -7,6 +7,7 @@
 #include "openbl/sim/sound.hpp"
 
 #include <algorithm>
+#include <cstdio>
 #include <array>
 
 namespace openbl::sim {
@@ -178,6 +179,51 @@ private:
     std::optional<Picking> picking_;
 };
 
+// prop_hacking: a computer (docs/scripting/computers.md). Used, it asks the
+// game to open its terminal ("hack_file"; World::take_terminal_request);
+// "start_enabled" 0 (or Disable) keeps it off. OnUseBegin now, OnUseEnd when
+// the player leaves it (the game fires it); its commands fire OnTrigger0..7.
+class Computer final : public Entity {
+public:
+    Computer(EntityId id, formats::BspEntityPairs kv) : Entity(id, std::move(kv)) {
+        enabled_ = value("start_enabled").empty() || number("start_enabled") != 0;
+    }
+    float use_radius() const override { return 24.0f; }
+    bool can_use() const override { return enabled_ && !hidden(); }
+    bool use(World& world, EntityId activator) override {
+        if (!can_use() || !world.player() || activator != world.player()->id()) {
+            return false;
+        }
+        fire_output(world, "OnUseBegin", activator);
+        world.request_terminal(id());
+        return true;
+    }
+    bool input(World& world, std::string_view name, std::string_view parameter, EntityId activator,
+               EntityId caller) override {
+        if (iequals(name, "Enable")) {
+            enabled_ = true;
+        } else if (iequals(name, "Disable")) {
+            enabled_ = false;
+        } else if (iequals(name, "Use")) { // Source's InputUse, as if the player used it.
+            return world.player() && use(world, world.player()->id());
+        } else {
+            return Entity::input(world, name, parameter, activator, caller);
+        }
+        return true;
+    }
+    void save_state(formats::KvNode& out) const override {
+        Entity::save_state(out);
+        formats::add_value(out, "enabled", enabled_ ? "1" : "0");
+    }
+    void load_state(World& world, const formats::KvNode& in) override {
+        Entity::load_state(world, in);
+        enabled_ = formats::value_of(in, "enabled") != "0";
+    }
+
+private:
+    bool enabled_ = true;
+};
+
 // item_* (the item's class, as vdata/items names it): lying in the world,
 // the player picks it up by using it (it joins their inventory) and it goes.
 // OnPlayerPickup fires.
@@ -332,6 +378,7 @@ void add_usable_classes(EntityClasses& classes) {
     classes["prop_doorknob"] = make<Lock>();
     classes["prop_doorknob_electronic"] = make<Lock>();
     classes["prop_padlock"] = make<Lock>();
+    classes["prop_hacking"] = make<Computer>();
     classes["item_container_lock"] = make<Lock>();
     classes["func_button"] = make<FuncButton>();
     classes["prop_button"] = make<PropButton>();

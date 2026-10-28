@@ -44,6 +44,7 @@ add_executable(openbl_tests
     test_mdl.cpp
     test_melee.cpp
     test_perception.cpp
+    test_terminal.cpp
     test_text_data.cpp
     test_tth.cpp
     test_vcd.cpp

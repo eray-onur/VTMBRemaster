@@ -46,6 +46,7 @@
 #include "openbl/game/session.hpp"
 #include "openbl/game/screen_shake.hpp"
 #include "openbl/game/sound_player.hpp"
+#include "openbl/game/terminal.hpp"
 #include "openbl/game/travel.hpp"
 #include "openbl/sim/damage.hpp"
 #include "openbl/sim/feeding.hpp"
@@ -58,6 +59,7 @@
 #include "openbl/ui/hud.hpp"
 #include "openbl/ui/loading_screen.hpp"
 #include "openbl/ui/sign.hpp"
+#include "openbl/ui/terminal_screen.hpp"
 #include "openbl/ui/travel_map.hpp"
 #include "openbl/ui/main_menu.hpp"
 #include "openbl/ui/load_dialog.hpp"
@@ -190,6 +192,7 @@ struct Options {
     bool menu = false;                // --menu: open the main menu over the game.
     std::optional<std::string> barter; // --barter VENDOR: barter with a vendor (vendors.txt) at story stage 0.
     std::optional<std::string> talk;   // --talk NAME: start talking with that NPC once the map runs.
+    std::optional<std::string> computer; // --computer NAME: use that computer (prop_hacking) once the map runs.
     std::vector<int> picks;            // --pick N[,N...]: then choose those replies (1-based).
 };
 
@@ -413,6 +416,8 @@ Options parse_args(int argc, char** argv) {
             }
         } else if (a == "--talk") {
             o.talk = next();
+        } else if (a == "--computer") {
+            o.computer = next();
         } else if (a == "--pick") {
             std::istringstream list(next());
             for (std::string n; std::getline(list, n, ',');) {
@@ -3093,6 +3098,12 @@ int run(const Options& options) {
         // and the loading screen shown as a level loads (drawn for a frame,
         // then the next map is loaded).
         std::unique_ptr<ui::TravelMap> travel_map;
+        // A computer in use (docs/scripting/computers.md): its terminal and
+        // the entity, until the player quits it.
+        std::unique_ptr<ui::TerminalScreen> terminal_screen;
+        std::unique_ptr<game::Terminal> terminal;
+        sim::EntityId terminal_entity = sim::kNoEntity;
+        bool computer_used = false; // --computer done.
         std::unique_ptr<ui::LoadingScreen> loading_screen;
         std::vector<game::LoadingTip> loading_tips;
         std::mt19937 tip_rng(std::random_device{}());
@@ -3323,6 +3334,7 @@ int run(const Options& options) {
             hud = std::make_unique<ui::Hud>(*ui_renderer);
             death_sign = std::make_unique<ui::Sign>(*ui_renderer);
             travel_map = std::make_unique<ui::TravelMap>(*ui_renderer);
+            terminal_screen = std::make_unique<ui::TerminalScreen>(*ui_renderer);
             loading_screen = std::make_unique<ui::LoadingScreen>(*ui_renderer);
             if (const auto data = gfs->read("vdata/system/loadingtips.txt")) {
                 loading_tips = game::parse_loading_tips(formats::parse_keyvalues(
@@ -3531,6 +3543,8 @@ int run(const Options& options) {
                     on_confirm = {};
                 } else if (load_open || options_open) {
                     load_open = options_open = false;
+                } else if (terminal) {
+                    terminal->escape();
                 } else if (travel_map && travel_map->is_open()) {
                     travel_map->close();
                 } else if (sheet_open || inventory_open) {
@@ -3791,7 +3805,9 @@ int run(const Options& options) {
                 break;
             }
             if (!menu_open && !creating) {
-                window.set_text_input(false); // A save's name is typed only in the save menu.
+                // A save's name is typed only in the save menu; a computer's
+                // commands into its terminal.
+                window.set_text_input(terminal != nullptr);
             }
             // Character creation: the wizard's pop-ups take the mouse and the
             // number keys; then the sheet, its name typed in.
@@ -3867,6 +3883,82 @@ int run(const Options& options) {
             // arrows, tiles and Exit.
             // Barter a dialogue line opened (npc.StartBarter): the vendor named
             // as the NPC, over the conversation.
+            if (session && !menu_open) {
+                sim::World& world = session->world();
+                // --computer: that computer used once, as the map starts.
+                if (options.computer && !computer_used && world.player()) {
+                    for (const sim::EntityId id : world.find(*options.computer)) {
+                        world.fire_input(id, "Use", {}, world.player()->id(), sim::kNoEntity);
+                    }
+                    computer_used = true;
+                }
+                if (const auto request = world.take_terminal_request(); request && !terminal) {
+                    const sim::Entity* computer = world.entity(*request);
+                    const std::string file = computer ? std::string(computer->value("hack_file")) : std::string();
+                    formats::TerminalDefinition def;
+                    if (const auto data = gfs->read(formats::normalize_game_path(file))) {
+                        def = formats::parse_terminal(formats::parse_keyvalues(
+                            std::string_view(reinterpret_cast<const char*>(data->data()), data->size()),
+                            formats::KvOptions{.escaped_quotes = true}));
+                    }
+                    std::vector<std::string> strings;
+                    if (const sim::Rules* rules = world.rules()) {
+                        if (const auto it = rules->name_tables.find("Hacking_Strings"); it != rules->name_tables.end()) {
+                            strings = it->second;
+                        }
+                    }
+                    // The prompt's name: Source's player name (the user's).
+                    const char* user = std::getenv("USERNAME");
+                    game::TerminalHooks hooks;
+                    hooks.test = [&](std::string_view e) { return session->scripts().test(e).value_or(false); };
+                    hooks.run = [&](std::string_view statement) { session->scripts().exec(statement); };
+                    const sim::EntityId id = *request;
+                    hooks.trigger = [&, id](int n) {
+                        if (sim::Entity* e = session->world().entity(id)) {
+                            const sim::Player* pl = session->world().player();
+                            e->fire_output(session->world(), "OnTrigger" + std::to_string(n), pl ? pl->id() : sim::kNoEntity);
+                        }
+                    };
+                    hooks.hacking = [&]() {
+                        const sim::Player* pl = session->world().player();
+                        return pl && pl->character() ? pl->character()->trait("Hacking").value_or(0) : 0;
+                    };
+                    // As long as picking a lock (CBaseVampireSkillEntity, 0x1020aea0).
+                    hooks.hack_seconds = [&](int skill) {
+                        const sim::Player* pl = session->world().player();
+                        const float rate = pl && pl->character() ? sim::celerity_rate(*pl->character()) : 1.0f;
+                        return std::max(0.0, (5.0 - 0.25 * skill) / std::max(rate, 0.01f));
+                    };
+                    terminal = std::make_unique<game::Terminal>(
+                        std::move(def), std::move(strings), user && *user ? user : "player",
+                        computer ? static_cast<int>(computer->number("textcolumns", 36)) : 36,
+                        computer ? static_cast<int>(computer->number("textrows", 24)) : 24,
+                        computer ? static_cast<int>(computer->number("difficulty")) : 0, std::move(hooks));
+                    terminal_entity = id;
+                    std::cout << "computer: " << file << std::endl;
+                }
+                if (terminal) {
+                    terminal->type(input.text());
+                    if (input.pressed(platform::Key::Enter)) {
+                        terminal->enter();
+                    }
+                    if (input.pressed(platform::Key::Backspace)) {
+                        terminal->backspace();
+                    }
+                    if (input.down(platform::Key::Ctrl) && input.pressed(platform::Key::C)) {
+                        terminal->ctrl_c();
+                    }
+                    terminal->advance(std::min(dt, 0.1f));
+                    if (terminal->closed()) {
+                        if (sim::Entity* e = world.entity(terminal_entity)) {
+                            const sim::Player* pl = world.player();
+                            e->fire_output(world, "OnUseEnd", pl ? pl->id() : sim::kNoEntity);
+                        }
+                        terminal.reset();
+                        terminal_entity = sim::kNoEntity;
+                    }
+                }
+            }
             if (inventory && session && !menu_open) {
                 if (const auto request = session->world().take_map_screen_request(); request && travel_map) {
                     travel_map->open(request->sewer, request->open, session->map());
@@ -3908,7 +4000,7 @@ int run(const Options& options) {
                     inventory->close_shop();
                 }
             }
-            if (inventory && session && !menu_open && (!session->dialogue() || inventory->shopping()) &&
+            if (inventory && session && !menu_open && !terminal && (!session->dialogue() || inventory->shopping()) &&
                 session->world().player() &&
                 session->world().player()->character()) {
                 if (input.pressed(platform::Key::I) && !inventory->shopping()) {
@@ -3928,7 +4020,7 @@ int run(const Options& options) {
             }
             // The character screen: C opens and closes it, L opens its quest
             // log; the mouse picks its tabs.
-            if (sheet && session && !menu_open && !session->dialogue()) {
+            if (sheet && session && !menu_open && !session->dialogue() && !terminal) {
                 if (input.pressed(platform::Key::C) || input.pressed(platform::Key::L)) {
                     inventory_open = false;
                 }
@@ -4001,7 +4093,7 @@ int run(const Options& options) {
             // original; hidden in the game, where the mouse turns the view (and
             // held, so turning does not stop at the screen's edge). Flying,
             // the right button turns it.
-            const bool travelling = travel_map && travel_map->is_open();
+            const bool travelling = (travel_map && travel_map->is_open()) || terminal;
             const bool screen_up = menu_open || creating || sheet_open || inventory_open || travelling;
             const bool hide_pointer = interactive && !screen_up && (scene->walking() || input.down(platform::MouseButton::Right));
             if (hide_pointer != looking) {
@@ -4154,7 +4246,7 @@ int run(const Options& options) {
                 if (input.pressed(platform::MouseButton::Left) && !options.dialogue_npc_lines) {
                     dialogue_box->show_npc_line = !dialogue_box->show_npc_line;
                 }
-            } else if (sheet_open || inventory_open || (travel_map && travel_map->is_open())) {
+            } else if (sheet_open || inventory_open || (travel_map && travel_map->is_open()) || terminal) {
                 // A screen is up: the player stands still.
             } else if (shot_camera) {
                 // Flying back to the player's eyes.
@@ -4391,6 +4483,18 @@ int run(const Options& options) {
                 }
                 if (travel_map) {
                     travel_map->draw();
+                }
+                if (terminal && terminal_screen) {
+                    std::string hint;
+                    if (terminal->asks_password()) {
+                        if (const sim::Rules* rules = session->world().rules()) {
+                            if (const auto it = rules->name_tables.find("Hacking_Strings");
+                                it != rules->name_tables.end() && !it->second.empty()) {
+                                hint = it->second[0];
+                            }
+                        }
+                    }
+                    terminal_screen->draw(*terminal, hint, time);
                 }
                 if (loading_screen) {
                     loading_screen->draw();

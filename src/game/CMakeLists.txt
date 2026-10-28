@@ -17,6 +17,7 @@ add_library(openbl_game
     screen_shake.cpp
     session.cpp
     sound_player.cpp
+    terminal.cpp
     travel.cpp)
 add_library(openbl::game ALIAS openbl_game)
 
