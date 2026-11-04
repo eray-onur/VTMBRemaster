@@ -675,6 +675,10 @@ void list_sequences(const vfs::GameFileSystem& gfs, const std::string& path, int
             std::cout << inner << "dodge " << s.dodge_activity << "  blocked " << s.blocked_activity << "  follow-up "
                       << s.follow_up << "\n";
         }
+        for (const auto& e : s.events) {
+            std::cout << inner << "event " << e.id << " at " << e.cycle << (e.options.empty() ? "" : " : ") << e.options
+                      << "\n";
+        }
         for (const auto& h : s.melee_hits) {
             std::cout << inner << "hit " << h.start_cycle << ".." << h.end_cycle << " value " << h.value << " :";
             for (const auto& choices : h.reaction_choices) {

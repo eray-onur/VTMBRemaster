@@ -98,6 +98,8 @@ struct Rules {
     // player (openbl/sim/perception.hpp).
     formats::StealthTables stealth;
     formats::SoundVolumeTable sound_volumes;
+    // stealthkillrules.txt: the deaf zone behind NPCs (openbl/sim/stealth_kill.hpp).
+    formats::StealthKillRules stealth_kill;
     // traiteffects000.txt: what clans, histories, disciplines and items do to
     // stats ("Discipline (Auspex1)": Wits +1).
     std::vector<formats::TraitEffectGroup> trait_effects;

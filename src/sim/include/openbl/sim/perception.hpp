@@ -231,6 +231,10 @@ public:
     // An NPC fighting (or alerted) sees as far as it looks, not just its seek
     // distance (vampire.dll 0x102b4760).
     void set_alert(EntityId npc, bool alert);
+    bool alert(EntityId npc) const {
+        const auto it = alert_.find(npc);
+        return it != alert_.end() && it->second;
+    }
 
 private:
     void update_player(World& world, double seconds);

@@ -89,7 +89,8 @@ std::optional<NpcActions::Sequence> NpcActions::find(const std::string& model, s
         for (std::size_t i = 0; i < file->sequences.size(); ++i) {
             const formats::MdlSequence& s = file->sequences[i];
             if (s.animation >= 0 && (formats::iequals(s.activity_name, activity) || formats::iequals(s.label, activity))) {
-                return Sequence{file, i, anim::sequence_duration(*file, s)};
+                return Sequence{file, i, anim::sequence_duration(*file, s),
+                                formats::iequals(s.activity_name, activity) ? s.activity_name : std::string()};
             }
         }
         for (auto it = file->include_models.rbegin(); it != file->include_models.rend(); ++it) {
@@ -128,6 +129,7 @@ void NpcActions::start(Actor& actor, std::size_t step, float time) {
     actor.last_cycle = 0.0f;
     const Sequence& s = actor.chain[step];
     actor.playing.sequence = s.file->sequences[s.index].label;
+    actor.playing.activity = s.activity;
     actor.playing.number = ++number_;
     actor.playing.hold = step + 1 == actor.chain.size() ? actor.hold : std::nullopt;
 }
@@ -138,6 +140,7 @@ void NpcActions::show(Actor& actor, const Sequence& s, float time) {
     actor.started = time;
     actor.last_cycle = 0.0f;
     actor.playing.sequence = s.file->sequences[s.index].label;
+    actor.playing.activity = s.activity;
     actor.playing.number = ++number_;
     actor.playing.hold.reset();
 }

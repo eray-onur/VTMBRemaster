@@ -38,6 +38,8 @@
 #include "openbl/game/melee.hpp"
 #include "openbl/game/npc_actions.hpp"
 #include "openbl/game/feed_animation.hpp"
+#include "openbl/game/stealth_kill.hpp"
+#include "openbl/sim/stealth_kill.hpp"
 #include "openbl/game/npc_combat.hpp"
 #include "openbl/game/ragdoll.hpp"
 #include "openbl/formats/error.hpp"
@@ -499,6 +501,10 @@ public:
     virtual std::tuple<std::vector<std::string>, std::size_t, std::string> item_menu() const { return {}; }
     // The gun readied (empty: none), the rounds in its magazine and its size.
     virtual std::tuple<std::string, int, int> readied_gun() const { return {}; }
+    // An NPC the player could stealth kill now (the HUD's icon); kNoEntity: none.
+    virtual sim::EntityId stealth_target() const { return sim::kNoEntity; }
+    // A stealth kill's camera shot wanted now (its name); empty: none.
+    virtual std::string stealth_shot() const { return {}; }
     // Rounds in the magazine of each gun the player has readied (by class).
     virtual const std::map<std::string, int>& magazines() const {
         static const std::map<std::string, int> none;
@@ -777,7 +783,13 @@ public:
             break;
         case formats::ShotAnchor::World:
             return game::ShotPlacement{};
-        default: // Grapples and named entities: not yet.
+        case formats::ShotAnchor::GrappleAttacker: // A stealth kill's (docs/scripting/stealth_kills.md).
+            id = stealth_kill_.active() && simulation_->player() ? simulation_->player()->id() : sim::kNoEntity;
+            break;
+        case formats::ShotAnchor::GrappleVictim:
+            id = stealth_kill_.victim();
+            break;
+        default: // Named entities: not yet.
             return std::nullopt;
         }
         const sim::Entity* e = simulation_->entity(id);
@@ -785,8 +797,13 @@ public:
             return std::nullopt;
         }
         game::ShotPlacement at{e->position(), e->yaw()};
+        // The player's body is drawn as the renderer's kPlayerBody, facing
+        // as its last command did.
+        std::int32_t drawn = static_cast<std::int32_t>(id);
         if (const sim::Player* player = simulation_->player(); player && player->id() == id) {
             at.position = player->feet();
+            at.yaw = player->facing();
+            drawn = render::CharacterRenderer::kPlayerBody;
         }
         const std::string_view pos = point.attach_pos;
         const auto lift = [&](float z) { at.position[2] += z; };
@@ -807,10 +824,10 @@ public:
             while (!bone.empty() && bone.front() == ' ') {
                 bone.remove_prefix(1);
             }
-            const auto p = characters_ ? characters_->bone_position(static_cast<std::int32_t>(id), bone) : std::nullopt;
+            const auto p = characters_ ? characters_->bone_position(drawn, bone) : std::nullopt;
             if (p) {
                 at.position = *p;
-            } else if (characters_ && characters_->posed(static_cast<std::int32_t>(id)) == false) {
+            } else if (characters_ && characters_->posed(drawn) == false) {
                 return std::nullopt; // Not drawn yet: its bones are not where they will be.
             } else {
                 lift(64.0f); // No such bone drawn: about the head.
@@ -999,9 +1016,57 @@ public:
         } else {
             view_model_.reset();
         }
+        // A stealth kill (docs/scripting/stealth_kills.md): sneaking up
+        // behind an NPC that has not noticed the player, with a melee
+        // weapon, the attack (or the use key) kills it in one move; the HUD
+        // shows the offer meanwhile.
+        const bool may_stealth = !stealth_kill_.active() && !fighter_.current() && !knockdown_ &&
+                                 player.feeding() == sim::kNoEntity && !feed_animation_.active();
+        const auto busy = [&](sim::EntityId id) {
+            const game::Dialogue* talk = session_.dialogue();
+            return npc_combat_.fighting(id) || (talk && talk->npc() == id);
+        };
+        const sim::StealthKillTarget stealth =
+            may_stealth ? sim::find_stealth_victim(*simulation_, player, camera.pitch, camera.yaw, !gun_ready_, busy)
+                        : sim::StealthKillTarget{};
+        stealth_target_ = stealth.refusal == sim::StealthKillRefusal::None ? stealth.victim : sim::kNoEntity;
+        const auto try_stealth_kill = [&]() {
+            if (stealth_target_ == sim::kNoEntity) {
+                return false;
+            }
+            const auto& items = simulation_->rules()->item_defs;
+            const auto item = items.find(wielded_);
+            std::string prefix = item != items.end() ? item->second.anim_prefix : std::string("fists");
+            for (char& ch : prefix) {
+                ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+            }
+            if (!stealth_kill_.start(*simulation_, npc_actions_, player, body_model_, stealth_target_, prefix,
+                                     fight_clock_)) {
+                std::cout << "stealth kill: no " << prefix << " animations\n";
+                return false;
+            }
+            std::cout << "stealth kill: " << simulation_->entity(stealth_target_)->targetname() << " ("
+                      << stealth_kill_.attacker_sequence() << ")\n";
+            npc_combat_.interrupt(stealth_target_);
+            sim::play_item_sound(*simulation_, wielded_, "stealth_kill_success", player.id());
+            // A stealth kill is an attack that keeps Obfuscate 3's cover.
+            simulation_->perception().note_player_action(sim::kObfuscateAttacking);
+            if (!stealth_view_held_) {
+                stealth_in_third_person_ = camera_mode_.third_person();
+            }
+            stealth_view_held_ = true;
+            camera_mode_.set_third_person(true);
+            stealth_target_ = sim::kNoEntity;
+            // The original's cinematic (event 4050 "Stealth_Kill"): one of
+            // stealth_kill.txt's four shots, run between the events.
+            stealth_shot_ = "Stealth_Kill_" + std::to_string(1 + static_cast<int>(melee_rng_() % 4));
+            return true;
+        };
         if (gun_ready_ && input.pressed(platform::MouseButton::Left) && !knockdown_ && !menu_click) {
             const glm::vec3 f = camera.forward();
             fire(player, {f.x, f.y, f.z});
+        } else if (input.pressed(platform::MouseButton::Left) && !knockdown_ && !menu_click && try_stealth_kill()) {
+            // Killed instead of swinging (CWeaponMelee's attack, 0x103eaca0).
         } else if (input.pressed(platform::MouseButton::Left) && !knockdown_ && !menu_click) {
             if (!fists_) {
                 fists_ = true;
@@ -1075,6 +1140,14 @@ public:
             if (feed_animation_.active()) {
                 cmd.yaw = feed_animation_.yaw();
             }
+        }
+        // A stealth kill: the player stands over the victim, facing it.
+        if (stealth_kill_.active()) {
+            cmd.forward = 0;
+            cmd.side = 0;
+            cmd.jump = false;
+            cmd.crouch = false;
+            cmd.yaw = stealth_kill_.yaw();
         }
         // TAB (+wpn_secondaryatk) with a melee weapon readied: the guard,
         // which blocks or dodges blows it faces (docs/scripting/melee.md).
@@ -1178,6 +1251,12 @@ public:
             feed_view_held_ = false;
             camera_mode_.set_third_person(fed_in_third_person_); // The view as it was.
         }
+        // A stealth kill over: the view as it was (it is seen from behind
+        // meanwhile; the original's cinematic shot is not yet played).
+        if (stealth_view_held_ && !stealth_kill_.active()) {
+            stealth_view_held_ = false;
+            camera_mode_.set_third_person(stealth_in_third_person_);
+        }
         // Dead (docs/scripting/damage.md#death): the body falls limp
         // (ACT_DIERAGDOLL: a ragdoll), seen in third person by the death
         // camera, the feeding camera's circling drawn back faster, eased in
@@ -1219,7 +1298,26 @@ public:
             }
             dying_[drained] = {0.0f, 0.0f, 0.0f}; // Limp where it was held.
         }
-        if (fed) {
+        // A stealth kill: the body plays its move; the victim dies as it ends
+        // and falls from where its own sequence left it.
+        const auto stealth_body = stealth_kill_.update(*simulation_, fight_clock_);
+        if (const sim::EntityId slain = stealth_kill_.take_killed(); slain != sim::kNoEntity) {
+            if (const sim::Character* them = simulation_->character(slain)) {
+                simulation_->hurt_npc(slain, static_cast<float>(sim::hit_points(*them)) + 1.0f,
+                                      melee_weapon_.damage.bits, player.id());
+            }
+            if (characters_) {
+                characters_->set_weapon(static_cast<std::int32_t>(slain), {}); // Dropped.
+            }
+            dying_[slain] = {0.0f, 0.0f, 0.0f};
+            std::cout << "stealth kill: " << simulation_->entity(slain)->targetname() << " dead\n";
+        }
+        if (stealth_body) {
+            animation.sequence = stealth_body->sequence;
+            animation.restart = stealth_body->restart;
+            animation.move_yaw = 0;
+            animation.speed = 0;
+        } else if (fed) {
             animation.sequence = fed->sequence;
             animation.restart = fed->restart;
             animation.move_yaw = 0;
@@ -1283,7 +1381,10 @@ public:
                 sim::end_all_disciplines(*c);
             }
         }
-        if (input.pressed(Key::E)) {
+        if (input.pressed(Key::E) && stealth_target_ != sim::kNoEntity && !stealth_kill_.active() && !menu_click) {
+            // The use key tries the stealth kill first (CBasePlayer::PlayerUse).
+            try_stealth_kill();
+        } else if (input.pressed(Key::E)) {
             const glm::vec3 f = camera.forward();
             const sim::EntityId target = simulation_->use_target(player.id(), eye, {f.x, f.y, f.z});
             if (const sim::Entity* npc = simulation_->entity(target); npc && npc->talks()) {
@@ -1440,7 +1541,7 @@ public:
                 states[i].hidden = e->hidden() || e->removed();
                 states[i].skin = e->skin();
                 if (const game::NpcActions::Playing* p = npc_actions_.playing(static_cast<sim::EntityId>(i))) {
-                    states[i].sequence = p->sequence;
+                    states[i].sequence = p->activity.empty() ? p->sequence : p->activity;
                     states[i].sequence_number = p->number;
                     states[i].sequence_hold = p->hold;
                 }
@@ -2643,6 +2744,10 @@ private:
 
 public:
     const std::map<std::string, int>& magazines() const override { return magazines_; }
+    sim::EntityId stealth_target() const override { return stealth_target_; }
+    std::string stealth_shot() const override {
+        return stealth_kill_.shot(fight_clock_) ? stealth_shot_ : std::string();
+    }
     std::tuple<std::string, int, int> readied_gun() const override {
         if (!gun_ready_) {
             return {};
@@ -2672,6 +2777,12 @@ private:
     game::NpcCombat npc_combat_{gfs_};
     // Feeding (F held): the paired animation, and the view before it.
     game::FeedAnimation feed_animation_{npc_actions_};
+    // A stealth kill under way (docs/scripting/stealth_kills.md), and the NPC
+    // the player could kill now (the HUD's stealth_succeed icon).
+    game::StealthKillAnimation stealth_kill_{npc_actions_};
+    sim::EntityId stealth_target_ = sim::kNoEntity;
+    bool stealth_view_held_ = false, stealth_in_third_person_ = false;
+    std::string stealth_shot_; // The camera shot this kill plays (one of stealth_kill.txt's at random).
     bool fed_in_third_person_ = false;
     float feed_started_ = 0, feed_yaw_ = 0; // When the embrace began, and the view's yaw then.
     float feed_blend_ = 0;        // The feeding camera's share of the view (eased in and out).
@@ -4263,6 +4374,9 @@ int run(const Options& options) {
                 talk->continue_();
                 talk = session->dialogue();
             }
+            // A stealth kill's camera shot wanted now (the player keeps moving
+            // under it, unlike a conversation's).
+            const std::string stealth_shot = session && scene ? scene->stealth_shot() : std::string();
             if (menu_open || creating) {
                 // The game waits.
             } else if (talk && speaking) {
@@ -4299,7 +4413,7 @@ int run(const Options& options) {
                 }
             } else if (sheet_open || inventory_open || (travel_map && travel_map->is_open()) || terminal) {
                 // A screen is up: the player stands still.
-            } else if (shot_camera) {
+            } else if (shot_camera && stealth_shot.empty()) {
                 // Flying back to the player's eyes.
             } else if (scene->walking()) {
                 camera.look(input, interactive); // Screenshot runs keep their view.
@@ -4312,13 +4426,21 @@ int run(const Options& options) {
             // one a line asks for (pc.SetCamera), moving on from where the
             // camera is.
             const auto requested = session ? session->world().take_camera_request() : std::nullopt;
+            const formats::CameraShot* wanted = nullptr;
             if (talk && (!shot_camera || (requested && !shot_camera->returning()))) {
                 const sim::Entity* npc = session->world().entity(talk->npc());
                 std::string_view name = npc ? npc->value("default_camera") : std::string_view{};
                 if (requested) {
                     name = *requested;
                 }
-                if (const formats::CameraShot* shot = session->camera_shot(name.empty() ? "DialogDefault" : name)) {
+                wanted = session->camera_shot(name.empty() ? "DialogDefault" : name);
+            } else if (!talk && !stealth_shot.empty() && !shot_camera) {
+                // A stealth kill's shot (docs/scripting/stealth_kills.md),
+                // while its events ask for it; it flies back after.
+                wanted = session->camera_shot(stealth_shot);
+            }
+            if (wanted) {
+                if (const formats::CameraShot* shot = wanted) {
                     // The camera keeps the eyes and where they look, to go
                     // back to; the shot starts from the view drawn.
                     const game::CameraView eyes{{camera.position.x, camera.position.y, camera.position.z},
@@ -4333,7 +4455,7 @@ int run(const Options& options) {
                     if (!shot_camera) {
                         player_view = eyes;
                     }
-                    shot_npc = talk->npc();
+                    shot_npc = talk ? talk->npc() : sim::kNoEntity;
                     // The shot's field of view is the game's: horizontal at 4:3.
                     const float fov = glm::degrees(2.0f * std::atan(std::tan(glm::radians(shot->fov) * 0.5f) * 0.75f));
                     const bool reached = shot_camera && shot_camera->reached();
@@ -4345,7 +4467,7 @@ int run(const Options& options) {
             }
             if (shot_camera) {
                 camera.render_from.reset(); // The shot is drawn from the camera.
-                if (!talk && !shot_camera->returning()) {
+                if (!talk && stealth_shot.empty() && !shot_camera->returning()) {
                     // Back to the view drawn before (the eyes, or behind the player).
                     game::CameraView back = player_view;
                     if (const sim::Player* player = session->world().player()) {
@@ -4526,6 +4648,7 @@ int run(const Options& options) {
                                          holder && holder->character() && carried != holder->character()->ammo.end()
                                              ? carried->second
                                              : 0);
+                    hud->set_stealth_target(scene->stealth_target());
                     hud->draw(&world, conversation ? sim::kNoEntity : target, time);
                     ui_renderer->set_opacity(1.0f);
                 }

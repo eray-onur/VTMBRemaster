@@ -4,6 +4,7 @@ add_library(openbl_game
     dialogue.cpp
     face.cpp
     feed_animation.cpp
+    stealth_kill.cpp
     melee.cpp
     nav.cpp
     ragdoll.cpp

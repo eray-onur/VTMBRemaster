@@ -864,7 +864,7 @@ void CharacterRenderer::set_player_body(const std::optional<PlayerBody>& body, f
     }
     if (body->sequence != state.sequence || body->restart != state.restart) {
         const auto found = library_.find_sequence(body->model, [&](const formats::MdlSequence& s) {
-            return formats::iequals(s.label, body->sequence);
+            return formats::iequals(s.label, body->sequence) || formats::iequals(s.activity_name, body->sequence);
         });
         if (found) {
             const formats::MdlSequence& seq = found->file->sequences[found->sequence];
@@ -1249,7 +1249,7 @@ void CharacterRenderer::update(float time, const formats::ViewVisibility* visibl
             std::optional<ModelLibrary::SequenceRef> found = inst.idle;
             if (!inst.wanted.empty()) {
                 found = library_.find_sequence(inst.path, [&](const formats::MdlSequence& s) {
-                    return formats::iequals(s.label, inst.wanted);
+                    return formats::iequals(s.label, inst.wanted) || formats::iequals(s.activity_name, inst.wanted);
                 });
             }
             if (found) {

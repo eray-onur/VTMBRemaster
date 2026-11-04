@@ -3,6 +3,7 @@
 #include "openbl/sim/collision.hpp"
 #include "openbl/sim/damage.hpp"
 #include "openbl/sim/player.hpp"
+#include "openbl/sim/stealth_kill.hpp"
 #include "openbl/sim/world.hpp"
 
 #include <algorithm>
@@ -436,6 +437,14 @@ bool Perception::hears(World& world, EntityId npc, const Noise& noise) {
     float range = s.hearing * noise.volume;
     if (noise.player) {
         range = std::max(0.0f, range - stealth_.hearing); // AdjustSoundDistForStealth.
+        // Its deaf zone (CAI_BaseNPCTroika 0x102b35b0, InDeafZone): the
+        // player sneaking behind it, within the arc and depth, goes unheard
+        // (openbl/sim/stealth_kill.hpp).
+        const Player* p = world.player();
+        if (p && p->crouched() &&
+            in_deaf_zone(world.rules()->stealth_kill, stealth_.sneaking, s.hearing, p->feet(), e.position(), e.yaw())) {
+            return false;
+        }
     }
     if (range <= 0 || length(sub(noise.origin, ear)) > range) {
         return false;

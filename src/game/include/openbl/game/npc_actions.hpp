@@ -94,7 +94,10 @@ public:
     // What an NPC plays now, for the renderer: the sequence's label, a number
     // new with each sequence started, and the cycle it holds at.
     struct Playing {
-        std::string sequence;
+        std::string sequence; // Its label.
+        // Its activity, when it was asked for by one: what to draw it by,
+        // since shared weapon models repeat labels (stealth_success_attacker_...).
+        std::string activity;
         std::uint32_t number = 0;
         std::optional<float> hold;
     };
@@ -110,6 +113,7 @@ private:
         std::shared_ptr<const formats::MdlFile> file;
         std::size_t index = 0;
         float duration = 0;
+        std::string activity; // Found by its activity name (empty: by label).
     };
     // A flying knockback under way.
     struct Flight {

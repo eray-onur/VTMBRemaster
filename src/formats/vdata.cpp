@@ -644,6 +644,37 @@ StealthTables parse_stealth_tables(const KvDocument& doc) {
     return out;
 }
 
+StealthKillRules parse_stealth_kill_rules(const KvDocument& doc) {
+    StealthKillRules out;
+    each_root(doc, "StealthKillRules", [&](const KvNode& root) {
+        if (const KvNode* arc = root.find("DeafZoneArc")) {
+            std::vector<float> degrees;
+            for (int feat = 1;; ++feat) {
+                const std::string v = text(*arc, std::to_string(feat));
+                if (v.empty()) {
+                    break;
+                }
+                degrees.push_back(std::strtof(v.c_str(), nullptr));
+            }
+            if (!degrees.empty()) {
+                out.deaf_arc = std::move(degrees);
+            }
+        }
+        if (const KvNode* info = root.find("StatInfo")) {
+            const auto fnum = [&](std::string_view key, float fallback) {
+                const std::string v = text(*info, key);
+                return v.empty() ? fallback : std::strtof(v.c_str(), nullptr);
+            };
+            out.feat_min = fnum("StealthFeatMin", out.feat_min);
+            out.feat_max = fnum("StealthFeatMax", out.feat_max);
+            out.hearing_min = fnum("HearingScalarMin", out.hearing_min);
+            out.hearing_max = fnum("HearingScalarMax", out.hearing_max);
+            out.dist_max = fnum("StealthKillDistMax", out.dist_max);
+        }
+    });
+    return out;
+}
+
 SoundVolumeTable parse_sound_volume_table(const KvDocument& doc) {
     SoundVolumeTable out;
     each_root(doc, "SoundVolumeTable", [&](const KvNode& root) {

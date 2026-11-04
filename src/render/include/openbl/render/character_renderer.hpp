@@ -99,7 +99,9 @@ struct PlayerBody {
     formats::Vec3 feet{};
     float yaw = 0.0f;   // Degrees.
     float alpha = 1.0f; // Fading out as the camera closes in; 0 is not drawn.
-    // The sequence it plays, by label; a new one fades in over the old.
+    // The sequence it plays, by label or activity (an activity names one
+    // sequence where shared weapon models repeat a label); a new one fades
+    // in over the old.
     std::string sequence;
     float move_yaw = 0.0f; // Direction of travel against the facing (degrees, right positive).
     // Ground speed: moving sequences play at this over their own ground speed.

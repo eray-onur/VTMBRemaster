@@ -317,6 +317,18 @@ struct StealthTables {
 };
 StealthTables parse_stealth_tables(const KvDocument& doc);
 
+// stealthkillrules.txt: the deaf zone behind an NPC where it neither hears
+// the player sneaking up nor stops a stealth kill (docs/scripting/stealth_kills.md).
+struct StealthKillRules {
+    // DeafZoneArc: the zone's whole angle in degrees by the Sneaking feat
+    // (entry 0 is feat 1); a short table's last value serves the rest.
+    std::vector<float> deaf_arc{25, 36, 46, 57, 67, 78, 88, 99, 109, 120};
+    float feat_min = 1, feat_max = 10;
+    float hearing_min = 0, hearing_max = 3; // StatInfo's HearingScalarMin/Max.
+    float dist_max = 70;                    // StealthKillDistMax: how far a kill reaches.
+};
+StealthKillRules parse_stealth_kill_rules(const KvDocument& doc);
+
 // sound_volume_table.txt: how far NPCs hear noises (docs/scripting/perception.md).
 struct SoundVolumeTable {
     std::vector<float> volumes;       // VolumeLevels: units an average human hears each level at.

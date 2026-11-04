@@ -320,7 +320,13 @@ void Hud::draw_bars(const sim::World& world, double now) {
 void Hud::draw_use_icon(const sim::World& world, sim::EntityId use_target, double now) {
     const double dt = std::clamp(now - use_clock_, 0.0, 0.25);
     use_clock_ = now;
-    const auto icon = world.player() && !world.player()->dead() ? world.use_icon(use_target) : std::nullopt;
+    const bool alive = world.player() && !world.player()->dead();
+    auto icon = alive ? world.use_icon(use_target) : std::nullopt;
+    if (alive && stealth_target_ != sim::kNoEntity) {
+        // A stealth kill offered: its icon first (CBasePlayer's use update
+        // asks CStealthKillRules::FindVictim before anything else).
+        icon = sim::World::UseIcon{"hud/context_icons/stealth_succeed", "", "", false};
+    }
     // A quarter of a second in or out (the footage).
     if (icon) {
         if (use_icon_ && use_icon_->material != icon->material) {

@@ -146,6 +146,7 @@ Rules Rules::load(const vfs::GameFileSystem& files) {
     }
     r.stealth = formats::parse_stealth_tables(doc("vdata/system/stealth.txt"));
     r.sound_volumes = formats::parse_sound_volume_table(doc("vdata/system/sound_volume_table.txt"));
+    r.stealth_kill = formats::parse_stealth_kill_rules(doc("vdata/system/stealthkillrules.txt"));
     r.leveling = formats::parse_leveling_templates(doc("vdata/system/levelingtemplate_000.txt"));
     r.trait_effects = formats::parse_trait_effects(doc("vdata/system/traiteffects000.txt"));
     for (const std::string& path : files.list_files()) {

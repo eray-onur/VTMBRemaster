@@ -47,6 +47,10 @@ public:
     }
     // Rounds in the guns' magazines, by class (a gun not in it: full).
     void set_magazines(std::map<std::string, int> rounds) { magazines_ = std::move(rounds); }
+    // An NPC the player could stealth kill now (docs/scripting/stealth_kills.md):
+    // the use icon shows stealth_succeed (the original's icon 19) for it
+    // before anything else; kNoEntity: none.
+    void set_stealth_target(sim::EntityId npc) { stealth_target_ = npc; }
 
 private:
     struct Line {
@@ -78,6 +82,7 @@ private:
     double bars_clock_ = 0;
     std::optional<sim::World::UseIcon> use_icon_; // The one shown (fading out once gone).
     float use_alpha_ = 0;
+    sim::EntityId stealth_target_ = sim::kNoEntity;
     double use_clock_ = 0;
 };
 
