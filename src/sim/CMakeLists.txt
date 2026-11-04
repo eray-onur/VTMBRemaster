@@ -13,6 +13,7 @@ add_library(openbl_sim
     movers.cpp
     perception.cpp
     player.cpp
+    reactions.cpp
     sound.cpp
     stealth_kill.cpp
     triggers.cpp

@@ -41,6 +41,7 @@
 #include "openbl/game/stealth_kill.hpp"
 #include "openbl/sim/stealth_kill.hpp"
 #include "openbl/game/npc_combat.hpp"
+#include "openbl/game/npc_reactions.hpp"
 #include "openbl/game/ragdoll.hpp"
 #include "openbl/formats/error.hpp"
 #include "openbl/game/player_body.hpp"
@@ -690,6 +691,15 @@ public:
         // The game session runs the map, with its scripts and the player.
         simulation_ = &session.world();
         npc_combat_.reset(game::NavGraph::load(gfs_, session.map()));
+        npc_reactions_.reset(npc_combat_.graph());
+        // NPCs fighting, talking, fed on or being killed do not react to
+        // the player's acts.
+        simulation_->reactions().set_busy([this](sim::EntityId id) {
+            const game::Dialogue* talk = session_.dialogue();
+            const sim::Player* p = simulation_->player();
+            return npc_combat_.fighting(id) || (talk && talk->npc() == id) || (p && p->feeding() == id) ||
+                   feed_animation_.victim() == id || stealth_kill_.victim() == id;
+        });
         arm_npcs();
         dying_.clear();
         ragdolls_.clear();
@@ -1048,6 +1058,7 @@ public:
             std::cout << "stealth kill: " << simulation_->entity(stealth_target_)->targetname() << " ("
                       << stealth_kill_.attacker_sequence() << ")\n";
             npc_combat_.interrupt(stealth_target_);
+            simulation_->criminal_act(1, -1, "Grapple"); // StartGrappleAttack's.
             sim::play_item_sound(*simulation_, wielded_, "stealth_kill_success", player.id());
             // A stealth kill is an attack that keeps Obfuscate 3's cover.
             simulation_->perception().note_player_action(sim::kObfuscateAttacking);
@@ -1228,6 +1239,15 @@ public:
         if (npc_combat_.fighting_anyone(*simulation_)) {
             simulation_->note_combat(); // The schemes' combat music.
         }
+        npc_reactions_.update(*simulation_, npc_actions_, npc_combat_, player, fight_clock_, dt, melee_rng_);
+        for (const std::string& line : npc_reactions_.take_log()) {
+            std::cout << "reaction: " << line << "\n";
+        }
+        // Celerity in force: a supernatural act of its level less one, half a
+        // second at a time (0x1017e760).
+        if (const sim::Character* c = player.character(); c && c->current("Active_Celerity") > 1) {
+            simulation_->supernatural_act(c->current("Active_Celerity") - 1, 0.5, "Celerity");
+        }
         npc_actions_.update(*simulation_, fight_clock_);
         const sim::EntityId self = player.id();
         third_person_.set_airborne(!player.on_ground());
@@ -1310,6 +1330,7 @@ public:
                 characters_->set_weapon(static_cast<std::int32_t>(slain), {}); // Dropped.
             }
             dying_[slain] = {0.0f, 0.0f, 0.0f};
+            simulation_->criminal_act(4, -1, "Event_TookLife");
             std::cout << "stealth kill: " << simulation_->entity(slain)->targetname() << " dead\n";
         }
         if (stealth_body) {
@@ -1373,6 +1394,9 @@ public:
             if (input.pressed(platform::MouseButton::Right)) {
                 const auto shown = c->shown_discipline();
                 const sim::Activation a = sim::activate_selected_discipline(*c);
+                if ((a == sim::Activation::Activated || a == sim::Activation::Renewed) && shown) {
+                    discipline_act(shown->discipline, c->current("Active_" + shown->discipline));
+                }
                 std::cout << (shown ? shown->discipline : std::string("no discipline")) << ": "
                           << (sim::activation_message(a).empty() ? std::string_view("on") : sim::activation_message(a))
                           << "\n";
@@ -2077,6 +2101,10 @@ private:
         }
         const float points = sim::melee_damage(*victim, roll, melee_weapon_.damage);
         const bool killed = simulation_->hurt_npc(id, points, melee_weapon_.damage.bits, player.id());
+        criminal_attack(wielded_, killed);
+        if (!killed && !npc_combat_.armed(*simulation_, id)) {
+            npc_reactions_.struck(*simulation_, npc_actions_, id, fight_clock_);
+        }
         impact(id, wielded_, points, killed);
         if (const int potence = sim::potence_hit(*me, points, killed); potence > 0) {
             potence_blow(player, id, strike.at, potence);
@@ -2605,6 +2633,32 @@ private:
         }
         return false;
     }
+    // An attack with `item` as onlookers see it (docs/scripting/reactions.md):
+    // the item's CriminalLevel (the fists' 1), and a kill a level 4 act
+    // (CNPC_VPlayerController::Event_TookLife).
+    void criminal_attack(const std::string& item, bool killed) {
+        const auto& items = simulation_->rules()->item_defs;
+        const auto it = items.find(item);
+        int level = it != items.end() ? it->second.criminal_level : 0;
+        if (level <= 0 && item == "item_w_fists") {
+            level = 1;
+        }
+        if (level > 0) {
+            simulation_->criminal_act(level, -1, item);
+        }
+        if (killed) {
+            simulation_->criminal_act(4, -1, "Event_TookLife");
+        }
+    }
+    // A discipline used at `level`: Protean's supernatural acts (1, 2, 2, 4,
+    // 5 by level; 0x1017e840); the others are not acts the original counts
+    // from the player's own powers.
+    void discipline_act(const std::string& discipline, int level) {
+        if (discipline == "Protean" && level >= 1) {
+            static constexpr int kProtean[5] = {1, 2, 2, 4, 5};
+            simulation_->supernatural_act(kProtean[std::clamp(level, 1, 5) - 1], -1, "Protean");
+        }
+    }
     // The player's guns (docs/scripting/melee.md#the-players-guns): readied
     // from the F2 menu, fired with the left button, reloaded with R.
     bool ready_gun(const std::string& name) {
@@ -2717,6 +2771,10 @@ private:
         roll.defense = 0;
         const float points = sim::melee_damage(*victim, roll, gun_weapon_.damage);
         const bool killed = simulation_->hurt_npc(id, points, gun_weapon_.damage.bits, player.id());
+        criminal_attack(readied_gun_, killed);
+        if (!killed && !npc_combat_.armed(*simulation_, id)) {
+            npc_reactions_.struck(*simulation_, npc_actions_, id, fight_clock_);
+        }
         impact(id, readied_gun_, points, killed);
         npc_combat_.interrupt(id);
         const std::string played = npc_actions_.react(*simulation_, id, player.feet(), sim::DefenderReaction::Hit,
@@ -2775,6 +2833,7 @@ private:
     game::MeleeFighter fighter_;
     game::NpcActions npc_actions_{gfs_};
     game::NpcCombat npc_combat_{gfs_};
+    game::NpcReactions npc_reactions_;
     // Feeding (F held): the paired animation, and the view before it.
     game::FeedAnimation feed_animation_{npc_actions_};
     // A stealth kill under way (docs/scripting/stealth_kills.md), and the NPC

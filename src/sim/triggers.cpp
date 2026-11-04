@@ -101,6 +101,46 @@ public:
     }
 };
 
+// trigger_player_activity_level (CTriggerPlayerActivityLevel, 0x102108e0):
+// a zone where being is an act: its criminal_level, supernatural_level and
+// investigate_level (-1: none) are the player's while it is inside, cleared
+// as it leaves (docs/scripting/reactions.md).
+class TriggerPlayerActivityLevel final : public Trigger {
+public:
+    using Trigger::Trigger;
+    void start_touch(World& world, EntityId activator) override {
+        Trigger::start_touch(world, activator);
+        if (!world.player() || activator != world.player()->id()) {
+            return;
+        }
+        const auto level = [&](std::string_view key) { return static_cast<int>(number(key, -1.0f)); };
+        if (const int n = level("criminal_level"); n >= 0) {
+            world.criminal_act(n, 1e9, "Zone");
+        }
+        if (const int n = level("supernatural_level"); n >= 0) {
+            world.supernatural_act(n, 1e9, "Zone");
+        }
+        if (const int n = level("investigate_level"); n >= 0) {
+            world.acts().investigate = n;
+        }
+    }
+    void end_touch(World& world, EntityId activator) override {
+        Trigger::end_touch(world, activator);
+        if (!world.player() || activator != world.player()->id()) {
+            return;
+        }
+        if (number("criminal_level", -1.0f) >= 0) {
+            world.criminal_act(0, -1, "Clear");
+        }
+        if (number("supernatural_level", -1.0f) >= 0) {
+            world.supernatural_act(0, -1, "Clear");
+        }
+        if (number("investigate_level", -1.0f) >= 0) {
+            world.acts().investigate = 0;
+        }
+    }
+};
+
 // trigger_teleport: moves the player to its target's origin (an
 // info_teleport_destination). The landmark offset and the destination's
 // angles wait for the player's view to live on the server.
@@ -218,6 +258,7 @@ void add_trigger_classes(EntityClasses& classes) {
     classes["trigger_hurt"] = make<TriggerHurt>();
     classes["trigger_multiple"] = make<TriggerMultiple>();
     classes["trigger_once"] = make<TriggerOnce>();
+    classes["trigger_player_activity_level"] = make<TriggerPlayerActivityLevel>();
     classes["trigger_teleport"] = make<TriggerTeleport>();
 }
 

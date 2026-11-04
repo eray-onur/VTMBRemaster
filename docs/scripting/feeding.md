@@ -29,7 +29,7 @@ A resisting victim rolls its Hacking feat (Wits + Computer; the original's log c
 
 With the trait effect `Fx_Feed_Bonus_Opp_Gender` (a clan's) and a victim of the other sex, the first pulse gives that many points more. The original's bonus goes through a roll (`0x1000a9d9`) and also has `Fx_Feed_Bonus_Tramps` for victims a template marks; OpenBL adds the trait's value and leaves tramps out.
 
-Feeding goes on while the key is held, the victim lives and has blood. The original also calls the AI's hearing (`PLAYER_AGGRESSIVE_FEED` in `sound_volume_table.txt`) on each pulse; OpenBL's NPCs do not listen yet, and nobody sees a feeding as a Masquerade violation yet.
+Feeding goes on while the key is held, the victim lives and has blood. The original also calls the AI's hearing (`PLAYER_AGGRESSIVE_FEED` in `sound_volume_table.txt`) on each pulse; OpenBL's NPCs do not listen yet. Taking hold is a criminal act of level 1 and each pulse a criminal 3 and supernatural 2: onlookers flee, and a feed seen in a safearea is a Masquerade violation ([reactions.md](reactions.md)).
 
 ## Sounds
 

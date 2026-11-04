@@ -33,7 +33,7 @@ Each NPC (`CAI_BaseNPC`, `0x1028fb70`) has an Inspection: its `npc_perception` k
 
 OpenBL's NPCs' eyes are 64 units above their feet, facing their `angles`; what they look at is the middle of the player's box.
 
-**What they do with it** (`game::NpcCombat`): an NPC that hates the player (`player_reaction` `D_HT`, [melee.md](melee.md#npcs-fighting-back)) fights once it sees them; one that hears them turns to where the noise was. Fighting, an NPC sees as far as it looks. The original's other reactions (alert states and their timers, `0x6604`, searching, pedestrians fleeing gunfire, witnesses to the Masquerade, the HUD's awareness eye, `0x10182a90` with `StealthMeter_FudgePercent`) are not built: they need NPC moods and schedules OpenBL does not have yet.
+**What they do with it** (`game::NpcCombat`): an NPC that hates the player (`player_reaction` `D_HT`, [melee.md](melee.md#npcs-fighting-back)) fights once it sees them; one that hears them turns to where the noise was. Fighting, an NPC sees as far as it looks. What they do about the player's crimes and powers (fleeing, suspecting, attacking, the Masquerade) is in [reactions.md](reactions.md). Not built: the alert states and their timers (`0x6604`), searching, the HUD's awareness eye (`0x10182a90` with `StealthMeter_FudgePercent`).
 
 ## Obfuscate
 

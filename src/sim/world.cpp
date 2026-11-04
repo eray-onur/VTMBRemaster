@@ -325,6 +325,20 @@ void World::advance(double seconds) {
     time_ = end;
     update_sounds(seconds);
     perception_.advance(*this, seconds);
+    acts_.expire(time_);
+    reactions_.advance(*this, seconds);
+}
+
+bool World::masquerade_violation(EntityId witness) {
+    constexpr double kGrace = 300.0; // debug_masquerade_timer
+    const auto spawn = find_by_class("worldspawn");
+    const Entity* ws = spawn.empty() ? nullptr : entity(spawn.front());
+    if (!player_ || !ws || ws->number("safearea") == 0 || time_ < masquerade_grace_until_) {
+        return false;
+    }
+    masquerade_grace_until_ = time_ + kGrace;
+    player_->input(*this, "ChangeMasqueradeLevel", "1", witness, witness);
+    return true;
 }
 
 Entity* World::entity(EntityId id) {

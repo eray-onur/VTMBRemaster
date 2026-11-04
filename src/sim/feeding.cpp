@@ -105,6 +105,9 @@ FeedAttempt attempt_feed(World& world, Player& player, EntityId victim, bool fig
         bonus = me->fx("Fx_Feed_Bonus_Opp_Gender");
     }
     player.begin_feeding(world, victim, bonus);
+    // StartGrappleAttack's criminal act (1), then Feed's (3, supernatural 2)
+    // with each pulse (docs/scripting/reactions.md).
+    world.criminal_act(1, -1, "Grapple");
     return FeedAttempt::Fed;
 }
 
@@ -174,6 +177,8 @@ void Player::feed_tick(World& world) {
         return;
     }
     while (feeding_ && world.time() >= feeding_->next_pulse) {
+        world.criminal_act(3, -1, "Feed");
+        world.supernatural_act(2, -1, "Feed");
         // A pulse: a point of blood (the bonus once, with the first), each
         // healing the player by VampFeedingHeal_Info's ratio.
         const int points = 1 + std::exchange(feeding_->bonus, 0);

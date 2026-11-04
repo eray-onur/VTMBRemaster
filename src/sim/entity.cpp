@@ -356,6 +356,24 @@ void Entity::think(World&) {
 }
 
 bool Entity::common_input(World& world, std::string_view name, std::string_view parameter, EntityId activator) {
+    if (iequals(name, "SetRelationship")) {
+        // "player D_HT 5": how it feels about the player from now on, kept as
+        // its player_reaction (docs/scripting/reactions.md#relationships);
+        // other targets are not kept (NPCs have no relationships between
+        // themselves here).
+        const std::size_t space = parameter.find(' ');
+        const std::string_view target = parameter.substr(0, space);
+        if (iequals(target, "player") || iequals(target, "!player")) {
+            std::string_view rest = space == std::string_view::npos ? std::string_view() : parameter.substr(space + 1);
+            while (!rest.empty() && rest.front() == ' ') {
+                rest.remove_prefix(1);
+            }
+            if (!rest.empty()) {
+                set_value("player_reaction", std::string(rest));
+            }
+        }
+        return true;
+    }
     if (iequals(name, "Kill") || iequals(name, "KillHierarchy")) {
         world.remove(id_);
         return true;

@@ -235,6 +235,8 @@ struct ItemDef {
     std::string projectile_particles = "BulletTrail_Emitter";
     // anim_prefix: what wielding it is called in activities (ACT_BLOCK_BASEBALLBAT).
     std::string anim_prefix;
+    // CriminalLevel: what attacking with it is to onlookers (docs/scripting/reactions.md).
+    int criminal_level = 0;
     // SoundData blocks: by lowercase name ("pickup", "swish", "attack",
     // "attack_npc", "empty", "deploy", "reload", ...), the files under
     // sound/ ("sound1", "sound2", ...: one is picked). The item's own, each

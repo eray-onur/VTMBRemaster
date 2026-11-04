@@ -241,6 +241,7 @@ ItemDef parse_item_def(const KvDocument& doc) {
         d.wield_model_f = text(root, "wieldmodel_f");
         d.worth = number(root, "item_worth");
         d.anim_prefix = text(root, "anim_prefix");
+        d.criminal_level = number(root, "CriminalLevel");
         if (const KvNode* m = root.find("Magazine"); m && m->is_block) {
             d.magazine = static_cast<int>(number(*m, "Size"));
         }

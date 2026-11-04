@@ -1,0 +1,216 @@
+// NPC reactions (docs/scripting/reactions.md): vampire.dll's
+// CBasePlayer::RegisterCriminalAct (0x1017e150), RegisterSupernaturalAct
+// (0x1017df50), their act timers (0x1017deb0, pl_min_act_timer 5) and
+// expiry (0x1017e900), CAI_BaseNPCTroika's per-think check of the player's
+// acts against its keys (0x1028efc0), its ideal-state choice on the
+// conditions (0x102ad340: level 1-2 criminal acts a suspecting NPC confronts,
+// NPC_STATE_CRIMINAL_SUSPICION; else combat; flee conditions
+// NPC_STATE_FLEEING), and the Masquerade's cost (0x1017f4a0,
+// debug_masquerade_timer 300).
+
+#include "openbl/sim/reactions.hpp"
+
+#include "openbl/formats/path.hpp"
+#include "openbl/sim/damage.hpp"
+#include "openbl/sim/perception.hpp"
+#include "openbl/sim/player.hpp"
+#include "openbl/sim/world.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+
+namespace openbl::sim {
+namespace {
+
+constexpr double kTick = 0.1;
+constexpr float kNosferatuDistance = 64.0f;
+constexpr float kNosferatuCone = 0.766f; // cos 40 degrees (FInViewCone's argument).
+constexpr int kNosferatuLevel = 2;
+constexpr double kNosferatuAgain = 5.0;    // m_flNosferatuIgnoreTimer.
+constexpr int kSuspicionLevel = 2;         // Criminal acts up to this get suspicion, not combat.
+
+void raise(int& level, double& until, int& count, std::string& last, double now, int act, double seconds,
+           std::string_view name) {
+    ++count;
+    last = std::string(name);
+    if (act <= 0) {
+        level = 0;
+        until = -1;
+        return;
+    }
+    if (seconds < 0) {
+        seconds = PlayerActs::kMinActSeconds;
+    }
+    if (act >= level) {
+        level = act;
+        until = now + seconds;
+    }
+}
+
+} // namespace
+
+void PlayerActs::criminal_act(double now, int level, double seconds, std::string_view name) {
+    raise(criminal, criminal_until, criminal_count, last_criminal, now, level, seconds, name);
+}
+
+void PlayerActs::supernatural_act(double now, int level, double seconds, std::string_view name) {
+    raise(supernatural, supernatural_until, supernatural_count, last_supernatural, now, level, seconds, name);
+}
+
+void PlayerActs::expire(double now) {
+    if (criminal > 0 && criminal_until >= 0 && now >= criminal_until) {
+        criminal = 0;
+        criminal_until = -1;
+    }
+    if (supernatural > 0 && supernatural_until >= 0 && now >= supernatural_until) {
+        supernatural = 0;
+        supernatural_until = -1;
+    }
+}
+
+void PlayerActs::clear() {
+    *this = PlayerActs{};
+}
+
+int reaction_level(const Entity& npc, std::string_view key) {
+    const auto v = npc.value(key);
+    if (v.empty()) {
+        return kNeverReacts;
+    }
+    const int n = std::atoi(std::string(v).c_str());
+    return n < 0 ? kNeverReacts : n;
+}
+
+const Reactions::Witness* Reactions::witness(EntityId npc) const {
+    const auto it = witnesses_.find(npc);
+    return it == witnesses_.end() ? nullptr : &it->second;
+}
+
+void Reactions::advance(World& world, double seconds) {
+    accumulated_ += seconds;
+    while (accumulated_ >= kTick) {
+        accumulated_ -= kTick;
+        sense(world);
+    }
+}
+
+void Reactions::react(World& world, EntityId npc, Witness& w, bool supernatural, int level,
+                      const formats::Vec3& where, int flee, int attack) {
+    const double now = world.time();
+    Reaction r;
+    r.npc = npc;
+    r.level = level;
+    r.supernatural = supernatural;
+    r.where = where;
+    bool witnessed = false;
+    if (flee >= 0 && level >= flee) {
+        r.kind = ReactionKind::Flee;
+        pending_.push_back(r);
+        witnessed = true;
+    }
+    if (attack >= 0 && level >= attack) {
+        // 0x102ad340: a small crime before someone that may suspect is a
+        // confrontation; anything else is a fight.
+        const Entity* e = world.entity(npc);
+        const bool suspects = e && iequals(e->classname(), "npc_VCop") && !supernatural && level <= kSuspicionLevel;
+        r.kind = suspects ? ReactionKind::Suspicion : ReactionKind::Attack;
+        pending_.push_back(r);
+        witnessed = true;
+    }
+    if (!witnessed) {
+        return;
+    }
+    w.where = where;
+    if (supernatural) {
+        w.supernatural_level = std::max(w.supernatural_level, level);
+        w.supernatural_at = now;
+        world.masquerade_violation(npc);
+    } else {
+        w.criminal_level = std::max(w.criminal_level, level);
+        w.criminal_at = now;
+    }
+}
+
+void Reactions::sense(World& world) {
+    const Player* p = world.player();
+    const Character* me = p ? p->character() : nullptr;
+    if (!p || !me || p->dead()) {
+        return;
+    }
+    const PlayerActs& acts = world.acts();
+    const double now = world.time();
+    // Supernatural acts matter where the Masquerade holds (safearea), and a
+    // Nosferatu's face unless the area tolerates them.
+    const auto spawn = world.find_by_class("worldspawn");
+    const Entity* ws = spawn.empty() ? nullptr : world.entity(spawn.front());
+    const bool safe = ws && ws->number("safearea") != 0;
+    const bool tolerant = ws && ws->number("nosferatu_tolerrant") != 0;
+    const bool nosferatu = clan_name(me->current("Clan")) == "Nosferatu";
+    const formats::Vec3 feet = p->feet();
+    const formats::Vec3 centre{feet[0], feet[1], feet[2] + 36.0f};
+    for (EntityId id = 0; id < world.entity_count(); ++id) {
+        const Entity* e = world.entity(id);
+        const Character* c = e && npc_character_class(e->classname()) ? world.character(id) : nullptr;
+        if (!c || e->hidden() || e->removed() || dead(*c)) {
+            witnesses_.erase(id);
+            continue;
+        }
+        const Awareness* a = world.perception().awareness(id);
+        if (!a || !a->sees) {
+            continue;
+        }
+        Witness& w = witnesses_[id];
+        if (busy_ && busy_(id)) {
+            // Engaged otherwise: the acts meanwhile pass it by (the
+            // original's ignore timers set its processed counts likewise).
+            w.criminal_processed = world.acts().criminal_count;
+            w.supernatural_processed = world.acts().supernatural_count;
+            continue;
+        }
+        const int criminal_flee = reaction_level(*e, "pl_criminal_flee");
+        const int criminal_attack = reaction_level(*e, "pl_criminal_attack");
+        const int supernatural_flee = reaction_level(*e, "pl_supernatural_flee");
+        const int supernatural_attack = reaction_level(*e, "pl_supernatural_attack");
+        const int investigate = reaction_level(*e, "pl_investigate");
+        // A new criminal act since it last looked.
+        if (acts.criminal_count > w.criminal_processed) {
+            w.criminal_processed = acts.criminal_count;
+            if (acts.criminal > 0) {
+                react(world, id, w, false, acts.criminal, feet, criminal_flee, criminal_attack);
+            }
+        }
+        if (safe) {
+            if (acts.supernatural_count > w.supernatural_processed) {
+                w.supernatural_processed = acts.supernatural_count;
+                if (acts.supernatural > 0) {
+                    react(world, id, w, true, acts.supernatural, feet, supernatural_flee, supernatural_attack);
+                }
+            }
+            // The Nosferatu's face: close, and in the NPC's view (FInViewCone 0.766).
+            if (nosferatu && !tolerant && (w.nosferatu_at < 0 || now - w.nosferatu_at >= kNosferatuAgain) &&
+                (supernatural_flee >= 0 && supernatural_flee <= kNosferatuLevel ||
+                 supernatural_attack >= 0 && supernatural_attack <= kNosferatuLevel)) {
+                const formats::Vec3 at = e->position();
+                const float dx = centre[0] - at[0], dy = centre[1] - at[1];
+                const float d = std::hypot(dx, dy);
+                const float yaw = e->yaw() * 3.14159265f / 180.0f;
+                const float facing = d > 0 ? (dx * std::cos(yaw) + dy * std::sin(yaw)) / d : 0;
+                if (d <= kNosferatuDistance && facing >= kNosferatuCone) {
+                    w.nosferatu_at = now;
+                    react(world, id, w, true, kNosferatuLevel, feet, supernatural_flee, supernatural_attack);
+                }
+            }
+        }
+        if (investigate >= 0 && acts.investigate >= investigate && acts.investigate > 0) {
+            Reaction r;
+            r.npc = id;
+            r.kind = ReactionKind::Investigate;
+            r.level = acts.investigate;
+            r.where = feet;
+            pending_.push_back(r);
+        }
+    }
+}
+
+} // namespace openbl::sim

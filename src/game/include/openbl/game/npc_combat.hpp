@@ -36,6 +36,11 @@ struct NpcBlow {
 // in capitals. OpenBL's table, from the activities the models have.
 std::string gun_class(std::string_view item, std::string_view anim_prefix);
 
+// Moves an NPC's body by (dx, dy) over the ground as a walking one goes:
+// stepping aside from someone in the way, up steps, sliding along walls,
+// down to the floor (NpcCombat's and NpcReactions' walking).
+void npc_step(sim::World& world, sim::Entity& e, float dx, float dy);
+
 class NpcCombat {
 public:
     explicit NpcCombat(const vfs::GameFileSystem& files) : files_(files) {}
@@ -94,6 +99,8 @@ public:
     // How close an NPC stands to attack: its centre this far from the
     // player's.
     static constexpr float kReach = 36.0f;
+    // The map's node graph (reset); null without one.
+    const NavGraph* graph() const { return graph_ ? &*graph_ : nullptr; }
 
 private:
     struct Fighter {
@@ -120,7 +127,7 @@ private:
     };
     Fighter* fighter(sim::World& world, sim::EntityId id);
     // Walks `e` by (dx, dy) as a hull: sliding, up steps, down to the floor.
-    void walk(sim::World& world, sim::Entity& e, float dx, float dy) const;
+    void walk(sim::World& world, sim::Entity& e, float dx, float dy) const { npc_step(world, e, dx, dy); }
 
     const vfs::GameFileSystem& files_;
     std::map<sim::EntityId, Fighter> fighters_;

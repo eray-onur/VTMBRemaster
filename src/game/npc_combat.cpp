@@ -194,7 +194,7 @@ void NpcCombat::interrupt(sim::EntityId id) {
     }
 }
 
-void NpcCombat::walk(sim::World& world, sim::Entity& e, float dx, float dy) const {
+void npc_step(sim::World& world, sim::Entity& e, float dx, float dy) {
     const formats::Vec3 p = e.position();
     const formats::Vec3 lifted{p[0], p[1], p[2] + 1.0f};
     sim::Trace t = world.trace(lifted, {lifted[0] + dx, lifted[1] + dy, lifted[2]}, sim::kNpcHullMins,

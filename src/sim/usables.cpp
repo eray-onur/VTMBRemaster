@@ -92,6 +92,7 @@ public:
         if (skill >= difficulty) {
             state_ = kOpen;
             fire_output(world, "OnSkillSuccess", player->id());
+            world.criminal_act(1, -1, "LockPick"); // 0x1017e900
             world.infobar("Lockpicking_Skill_Success", 75);
         } else {
             fire_output(world, "OnSkillAttemptCycle", player->id());

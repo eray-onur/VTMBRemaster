@@ -10,6 +10,7 @@
 #include "openbl/sim/collision.hpp"
 #include "openbl/sim/entity.hpp"
 #include "openbl/sim/perception.hpp"
+#include "openbl/sim/reactions.hpp"
 #include "openbl/sim/script_host.hpp"
 #include "openbl/sim/sound.hpp"
 #include "openbl/formats/surface_properties.hpp"
@@ -156,6 +157,22 @@ public:
     void make_noise(NoiseType type, const formats::Vec3& origin, EntityId owner = kNoEntity) {
         perception_.make_noise(*this, type, origin, owner);
     }
+    // The player's criminal and supernatural acts, and what NPCs make of
+    // them (openbl/sim/reactions.hpp; docs/scripting/reactions.md).
+    PlayerActs& acts() { return acts_; }
+    const PlayerActs& acts() const { return acts_; }
+    Reactions& reactions() { return reactions_; }
+    void criminal_act(int level, double seconds = -1, std::string_view name = {}) {
+        acts_.criminal_act(time_, level, seconds, name);
+    }
+    void supernatural_act(int level, double seconds = -1, std::string_view name = {}) {
+        acts_.supernatural_act(time_, level, seconds, name);
+    }
+    // A supernatural act witnessed by `witness` (0x1017f4a0): in a safearea,
+    // a Masquerade violation (the player's ChangeMasqueradeLevel 1), at most
+    // one every debug_masquerade_timer (300) seconds. True when it cost one.
+    bool masquerade_violation(EntityId witness);
+    double masquerade_grace_until() const { return masquerade_grace_until_; }
     // Where a sound is now: its source entity's place (a brush entity's
     // middle), else its origin.
     formats::Vec3 sound_position(const Sound& sound) const;
@@ -414,6 +431,9 @@ private:
     const vfs::GameFileSystem* files_ = nullptr;
     std::map<SoundId, Sound> sounds_;
     Perception perception_;
+    PlayerActs acts_;
+    Reactions reactions_;
+    double masquerade_grace_until_ = -1;
     std::vector<std::string> infobars_;
     std::optional<EntityId> terminal_request_;
     std::optional<EntityId> loot_request_;
