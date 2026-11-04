@@ -787,3 +787,27 @@ TEST_CASE("Computers integration: using one asks for its terminal") {
     CHECK(world.take_terminal_request() == computer);
     CHECK_FALSE(world.take_terminal_request());
 }
+
+TEST_CASE("Keypads integration: used, it asks for its screen; solved, it is done with") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    vfs::GameFileSystem fs(*dir);
+    const Rules rules = Rules::load(fs);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/ch_hub_1.bsp"));
+    World world(bsp);
+    world.set_rules(&rules);
+    world.start();
+    Player& player = world.spawn_player();
+    world.advance(0.1);
+    const EntityId pad = world.find("glaze_keypad").front();
+    world.fire_input(pad, "ScriptUnhide", {}, kNoEntity, kNoEntity);
+    CHECK(world.entity(pad)->can_use());
+    CHECK(world.use_icon(pad)->material == "hud/context_icons/Hacking");
+    CHECK(world.fire_input(pad, "Use", {}, player.id(), kNoEntity));
+    CHECK(world.take_terminal_request() == pad);
+    world.fire_input(pad, "Solved", {}, kNoEntity, kNoEntity);
+    CHECK_FALSE(world.entity(pad)->can_use());
+    CHECK_FALSE(world.use_icon(pad));
+}

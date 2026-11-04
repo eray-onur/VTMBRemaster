@@ -26,6 +26,7 @@ struct TerminalHooks {
     std::function<void(int)> trigger;            // The terminal's OnTrigger<n>.
     std::function<int()> hacking;                // The player's Hacking feat.
     std::function<double(int)> hack_seconds;     // How long a hack at that skill takes.
+    std::function<void()> correct, incorrect;   // A keypad's code given: right, wrong.
 };
 
 class Terminal {
@@ -35,13 +36,23 @@ public:
     // their own.
     Terminal(formats::TerminalDefinition definition, std::vector<std::string> strings, std::string user,
              int columns, int rows, int difficulty, TerminalHooks hooks);
+    // A keypad (prop_keypad, the original's CPropKeypad on CBaseTerminal):
+    // its title (prop_keypad.txt's TitleText) at the top and "Password:" at
+    // the foot; Enter gives the code typed. Right, it fires `correct` and
+    // shows "Password Succeeded" (the keypad is done with); wrong,
+    // `incorrect` and "PASSWORD FAILED". "quit" or "exit" leaves it.
+    // CTRL-C hacks it as a computer's password.
+    Terminal(std::string title, std::string passcode, std::vector<std::string> strings, int columns, int rows,
+             int difficulty, TerminalHooks hooks);
+    // A keypad whose code was given (or hacked).
+    bool solved() const { return solved_; }
 
     int columns() const { return columns_; }
     int rows() const { return rows_; }
     // The screen now: `rows` lines of at most `columns` characters.
     std::vector<std::string> screen() const;
     // Whether the HUD shows "Press CTRL-C to use the Hacking feat" (a password asked).
-    bool asks_password() const { return mode_ == Mode::Password; }
+    bool asks_password() const { return mode_ == Mode::Password && !solved_; }
     // A hack under way.
     bool hacking() const { return hack_until_ >= 0; }
     // Done with (the player quit): the game closes it.
@@ -88,6 +99,10 @@ private:
     Mode after_text_ = Mode::Home;
     double hack_until_ = -1, clock_ = 0;
     bool closed_ = false;
+    // Keypads.
+    bool keypad_ = false, solved_ = false, failed_ = false;
+    std::string title_, passcode_;
+    void keypad_code(const std::string& code);
 };
 
 } // namespace openbl::game

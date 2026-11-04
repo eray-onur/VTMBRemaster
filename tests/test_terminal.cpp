@@ -266,3 +266,46 @@ TEST_CASE("Terminals integration: every shipped terminal file reads") {
     CHECK(emails == 102);
     CHECK(menus >= 70);
 }
+
+TEST_CASE("Terminals: a keypad's title, a wrong code, the right one, quitting") {
+    int right = 0, wrong = 0;
+    game::TerminalHooks hooks;
+    hooks.correct = [&]() { ++right; };
+    hooks.incorrect = [&]() { ++wrong; };
+    hooks.hacking = []() { return 6; };
+    hooks.hack_seconds = [](int) { return 1.0; };
+    game::Terminal pad("Glaze", "725", hacking_strings(), 20, 6, 10, hooks);
+    auto screen = pad.screen();
+    REQUIRE(screen.size() == 6);
+    CHECK(screen[0] == "Glaze");
+    CHECK(screen[5] == "Password:");
+    CHECK(pad.asks_password());
+    line(pad, "123");
+    CHECK(wrong == 1);
+    CHECK(pad.screen()[4] == "PASSWORD FAILED");
+    pad.type("72");
+    CHECK(pad.screen()[5] == "Password:72");
+    pad.type("5");
+    pad.enter();
+    CHECK(right == 1);
+    CHECK(pad.solved());
+    CHECK(pad.screen()[5] == "Password Succeeded");
+    CHECK_FALSE(pad.asks_password());
+    line(pad, "725"); // Done with: nothing more.
+    CHECK(right == 1);
+    line(pad, "quit");
+    CHECK(pad.closed());
+
+    // Hacking: Hacking 6 against difficulty 10 is too low; quitting by typing.
+    game::Terminal hard("Glaze", "725", hacking_strings(), 20, 6, 10, hooks);
+    hard.ctrl_c();
+    CHECK_FALSE(hard.hacking());
+    line(hard, "exit");
+    CHECK(hard.closed());
+    game::Terminal easy("Skyline", "9648", hacking_strings(), 20, 6, 5, hooks);
+    easy.ctrl_c();
+    REQUIRE(easy.hacking());
+    easy.advance(1.1);
+    CHECK(easy.solved());
+    CHECK(right == 2);
+}

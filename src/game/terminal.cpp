@@ -23,6 +23,7 @@ enum : int {
     kPassword = 12,
     kPasswordRequired = 14,
     kPasswordFailed = 15,
+    kPasswordSucceeded = 16,
     kHome = 17,
     kPressEnter = 18,
     kAcceptedMenu = 19,
@@ -90,6 +91,36 @@ Terminal::Terminal(formats::TerminalDefinition definition, std::vector<std::stri
     email_unlocked_ = def_.email_password.empty();
     read_.assign(def_.emails.size(), false);
     deleted_.assign(def_.emails.size(), false);
+}
+
+Terminal::Terminal(std::string title, std::string passcode, std::vector<std::string> strings, int columns, int rows,
+                   int difficulty, TerminalHooks hooks)
+    : strings_(std::move(strings)), columns_(std::max(columns, 8)), rows_(std::max(rows, 3)), difficulty_(difficulty),
+      hooks_(std::move(hooks)) {
+    keypad_ = true;
+    mode_ = Mode::Password;
+    title_ = std::move(title);
+    passcode_ = std::move(passcode);
+}
+
+void Terminal::keypad_code(const std::string& code) {
+    message_.clear();
+    if (formats::iequals(code, str(kQuit)) || formats::iequals(code, "exit")) {
+        closed_ = true;
+    } else if (solved_) {
+        // Done with: no more codes.
+    } else if (!passcode_.empty() && formats::iequals(code, passcode_)) {
+        solved_ = true;
+        failed_ = false;
+        if (hooks_.correct) {
+            hooks_.correct();
+        }
+    } else {
+        failed_ = true;
+        if (hooks_.incorrect) {
+            hooks_.incorrect();
+        }
+    }
 }
 
 std::string Terminal::str(int n) const {
@@ -175,6 +206,28 @@ bool Terminal::function_shown(const formats::TerminalFunction& f) const {
 }
 
 std::vector<std::string> Terminal::screen() const {
+    if (keypad_) {
+        // The title at the top (0x1021df90), the foot as the code stands.
+        std::vector<std::string> lines = wrap(title_);
+        // (A hack's messages under the title: OpenBL's; the original's keypad shows none.)
+        lines.insert(lines.end(), message_.begin(), message_.end());
+        lines.resize(static_cast<std::size_t>(rows_));
+        const std::size_t last = static_cast<std::size_t>(rows_ - 1);
+        if (solved_) {
+            lines[last] = str(kPasswordSucceeded);
+        } else {
+            if (failed_ && rows_ >= 2) {
+                lines[last - 1] = str(kPasswordFailed);
+            }
+            lines[last] = str(kPassword) + input_;
+        }
+        for (std::string& line : lines) {
+            if (static_cast<int>(line.size()) > columns_) {
+                line.resize(static_cast<std::size_t>(columns_));
+            }
+        }
+        return lines;
+    }
     std::vector<std::string> body, foot;
     const auto add = [&](std::vector<std::string>& to, const std::vector<std::string>& lines) {
         to.insert(to.end(), lines.begin(), lines.end());
@@ -311,7 +364,7 @@ void Terminal::escape() {
 }
 
 void Terminal::ctrl_c() {
-    if (mode_ != Mode::Password || hacking()) {
+    if (mode_ != Mode::Password || hacking() || solved_) {
         return;
     }
     // The hack: the guarded menu's difficulty, else the terminal's, else the
@@ -333,7 +386,11 @@ void Terminal::ctrl_c() {
 
 void Terminal::advance(double seconds) {
     clock_ += std::max(seconds, 0.0);
-    if (hacking() && clock_ >= hack_until_) {
+    if (hacking() && clock_ >= hack_until_ && keypad_) {
+        hack_until_ = -1;
+        input_.clear();
+        keypad_code(passcode_);
+    } else if (hacking() && clock_ >= hack_until_) {
         hack_until_ = -1;
         granted(menu_ >= 0 ? def_.menus[static_cast<std::size_t>(menu_)].password : def_.email_password);
     }
@@ -389,6 +446,10 @@ void Terminal::enter() {
     }
     const std::string line = trim(input_);
     input_.clear();
+    if (keypad_) {
+        keypad_code(line);
+        return;
+    }
     switch (mode_) {
     case Mode::Text:
         mode_ = after_text_;

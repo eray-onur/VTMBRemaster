@@ -8,11 +8,13 @@ namespace openbl::ui {
 void TerminalScreen::draw(const game::Terminal& terminal, const std::string& hint, double now) {
     const float w = ui_.width(), h = ui_.height();
     const float s = h / 720.0f;
-    // The panel: a 4:3 screen three quarters of the window's height (as the
-    // monitor fills the view in the footage), the rows and columns filling it.
-    const float panel_h = std::round(h * 0.75f), panel_w = std::round(panel_h * 4.0f / 3.0f);
-    const float cell_h = panel_h / static_cast<float>(terminal.rows() + 2);
-    const float cell_w = panel_w / static_cast<float>(terminal.columns() + 2);
+    // The cells as a computer's 36 by 24 on a 4:3 screen three quarters of
+    // the window's height (as the monitor fills the view in the footage);
+    // the panel as big as the terminal's rows and columns (a keypad's 20 by
+    // 6 smaller), with a cell's margin about them.
+    const float cell_h = h * 0.75f / 26.0f, cell_w = cell_h * (4.0f / 3.0f) * (26.0f / 38.0f);
+    const float panel_w = std::round(cell_w * static_cast<float>(terminal.columns() + 2));
+    const float panel_h = std::round(cell_h * static_cast<float>(terminal.rows() + 2));
     // The original's is a system font (a monospaced pixel face, as the
     // footage shows); OpenBL's bitmap fonts have none, so Tahoma, each
     // character in its column (Vamp_LCD, the keypads', has capitals only).

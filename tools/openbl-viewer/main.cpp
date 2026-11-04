@@ -3104,6 +3104,7 @@ int run(const Options& options) {
         std::unique_ptr<game::Terminal> terminal;
         sim::EntityId terminal_entity = sim::kNoEntity;
         bool computer_used = false; // --computer done.
+        bool terminal_keypad = false;
         std::unique_ptr<ui::LoadingScreen> loading_screen;
         std::vector<game::LoadingTip> loading_tips;
         std::mt19937 tip_rng(std::random_device{}());
@@ -3929,15 +3930,52 @@ int run(const Options& options) {
                         const float rate = pl && pl->character() ? sim::celerity_rate(*pl->character()) : 1.0f;
                         return std::max(0.0, (5.0 - 0.25 * skill) / std::max(rate, 0.01f));
                     };
-                    terminal = std::make_unique<game::Terminal>(
-                        std::move(def), std::move(strings), user && *user ? user : "player",
-                        computer ? static_cast<int>(computer->number("textcolumns", 36)) : 36,
-                        computer ? static_cast<int>(computer->number("textrows", 24)) : 24,
-                        computer ? static_cast<int>(computer->number("difficulty")) : 0, std::move(hooks));
+                    const bool keypad = computer && computer->classname() == "prop_keypad";
+                    if (keypad) {
+                        // Its code right: OnCorrectPassword, and done with; wrong: OnIncorrectPassword.
+                        hooks.correct = [&, id]() {
+                            sim::World& w = session->world();
+                            if (sim::Entity* e = w.entity(id)) {
+                                e->fire_output(w, "OnCorrectPassword", w.player() ? w.player()->id() : sim::kNoEntity);
+                                w.fire_input(id, "Solved", {}, sim::kNoEntity, sim::kNoEntity);
+                            }
+                        };
+                        hooks.incorrect = [&, id]() {
+                            sim::World& w = session->world();
+                            if (sim::Entity* e = w.entity(id)) {
+                                e->fire_output(w, "OnIncorrectPassword", w.player() ? w.player()->id() : sim::kNoEntity);
+                            }
+                        };
+                        // Its title: prop_keypad.txt's TitleText for its text_id.
+                        std::string title;
+                        if (const auto data = gfs->read("vdata/hackterminals/prop_keypad.txt")) {
+                            title = formats::keypad_title(
+                                        formats::parse_keyvalues(std::string_view(
+                                            reinterpret_cast<const char*>(data->data()), data->size())),
+                                        computer->value("text_id"))
+                                        .value_or("");
+                        }
+                        terminal = std::make_unique<game::Terminal>(
+                            title, std::string(computer->value("passcode")), std::move(strings),
+                            static_cast<int>(computer->number("textcolumns", 20)),
+                            static_cast<int>(computer->number("textrows", 6)),
+                            static_cast<int>(computer->number("difficulty")), std::move(hooks));
+                    } else {
+                        terminal = std::make_unique<game::Terminal>(
+                            std::move(def), std::move(strings), user && *user ? user : "player",
+                            computer ? static_cast<int>(computer->number("textcolumns", 36)) : 36,
+                            computer ? static_cast<int>(computer->number("textrows", 24)) : 24,
+                            computer ? static_cast<int>(computer->number("difficulty")) : 0, std::move(hooks));
+                    }
+                    terminal_keypad = keypad;
                     terminal_entity = id;
                     std::cout << "computer: " << file << std::endl;
                 }
                 if (terminal) {
+                    // A keypad's key (CPropKeypad: pad_keystroke_1.wav).
+                    if (terminal_keypad && !input.text().empty() && world.player()) {
+                        world.play_sound(terminal_entity, "environmental/electronic/pad_keystroke_1.wav");
+                    }
                     terminal->type(input.text());
                     if (input.pressed(platform::Key::Enter)) {
                         terminal->enter();
