@@ -811,3 +811,57 @@ TEST_CASE("Keypads integration: used, it asks for its screen; solved, it is done
     CHECK_FALSE(world.entity(pad)->can_use());
     CHECK_FALSE(world.use_icon(pad));
 }
+
+TEST_CASE("Containers integration: the haven's trunk, locked, picked, looted; money picked up") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    vfs::GameFileSystem fs(*dir);
+    const Rules rules = Rules::load(fs);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/sm_apartment_1.bsp"));
+    World world(bsp);
+    world.set_rules(&rules);
+    world.start();
+    Player& player = world.spawn_player();
+    world.advance(0.1);
+    Character& c = *player.character();
+    const EntityId trunk = named(world, "trunk"), lock = named(world, "trunk_lock");
+    Entity& box = *world.entity(trunk);
+    REQUIRE(box.contents());
+    CHECK(*box.contents() == std::vector<std::string>{"item_g_garys_tape"});
+    CHECK(world.use_icon(trunk)->material == "hud/context_icons/Lootable");
+
+    // Locked: using it goes to its lock (no lockpicks: the message).
+    CHECK(box.is_locked(world));
+    world.take_infobars();
+    box.use(world, player.id());
+    CHECK_FALSE(world.take_loot_request());
+    CHECK(world.take_infobars() == std::vector<std::string>{"Need Lockpicks"});
+
+    // Open: it asks for its loot screen; take, give back, take.
+    world.fire_input(lock, "Unlock", {}, kNoEntity, kNoEntity);
+    CHECK_FALSE(box.is_locked(world));
+    CHECK(box.use(world, player.id()));
+    CHECK(world.take_loot_request() == trunk);
+    CHECK(box.take_item(world, 0, player.id()));
+    CHECK(box.contents()->empty());
+    CHECK(c.items["item_g_garys_tape"] == 1);
+    CHECK(box.give_item(world, "item_g_garys_tape", player.id()));
+    CHECK_FALSE(c.items.contains("item_g_garys_tape"));
+    CHECK_FALSE(box.give_item(world, "item_g_garys_tape", player.id())); // None left.
+    // Scripts' inputs.
+    world.fire_input(trunk, "SpawnItemInContainer", "item_g_bloodpack", kNoEntity, kNoEntity);
+    CHECK(box.contents()->size() == 2);
+    world.fire_input(trunk, "DeleteItems", {}, kNoEntity, kNoEntity);
+    CHECK(box.contents()->empty());
+
+    // A money clip: its starting_money as cash, not an item.
+    const EntityId clip = named(world, "moolah");
+    const int cash = static_cast<int>(world.entity(clip)->number("starting_money"));
+    REQUIRE(cash > 0);
+    const int before = c.money;
+    CHECK(world.entity(clip)->use(world, player.id()));
+    CHECK(c.money == before + cash);
+    CHECK_FALSE(c.items.contains("item_m_money_clip"));
+}

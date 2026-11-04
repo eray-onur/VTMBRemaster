@@ -8,10 +8,17 @@
 //
 // Bartering (npc.StartBarter) is the same screen with the vendor's goods in
 // a column on the right, the money carried at the top, the selected item's
-// price, and Buy or Sell.
+// price, and Buy or Sell. Looting a container is the same again: its items
+// on the right under the loot picture, and Take or Give (UIBarterActionStrs).
+
 
 #include "openbl/render/ui_renderer.hpp"
 #include "openbl/sim/character.hpp"
+#include "openbl/sim/entity.hpp"
+
+namespace openbl::sim {
+class World;
+}
 
 #include <optional>
 #include <string>
@@ -35,6 +42,11 @@ public:
     void open_shop(const formats::Vendor& vendor, int stage, int vendor_state);
     void close_shop() { shop_.reset(); }
     bool shopping() const { return shop_.has_value(); }
+    // Looting a container (sim::Entity::contents); `world` outlives it.
+    void open_loot(sim::World& world, sim::EntityId container);
+    void close_loot() { loot_world_ = nullptr; loot_ = sim::kNoEntity; }
+    bool looting() const { return loot_world_ != nullptr; }
+    sim::EntityId loot_container() const { return loot_; }
 
     // A click at (x, y): an arrow changes the category, a tile selects its
     // item, Buy and Sell trade. True if it was on Exit (the screen closes).
@@ -68,6 +80,10 @@ private:
     std::size_t category_ = 0;
     std::size_t selected_ = 0;
     std::optional<Shop> shop_;
+    sim::World* loot_world_ = nullptr;
+    sim::EntityId loot_ = sim::kNoEntity;
+    // The right-hand column: the vendor's goods or the container's items.
+    const std::vector<std::string>* other() const;
     bool vendor_side_ = false; // The selection is in the vendor's column.
     std::size_t vendor_selected_ = 0;
     // The tiles as last drawn (screen), for clicks.

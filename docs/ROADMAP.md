@@ -210,6 +210,8 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] Locks and keys: door knobs, padlocks and locked containers picked with lockpicks over (5 − Lockpicking / 4) / Celerity seconds, Lockpicking against their difficulty; keys open them (and may be used up); the lockpick bar, the infobar texts ([scripting/locks.md](scripting/locks.md))
 - [x] Computers: terminals (`vdata/HackTerminals/*.txt`): menus, commands and their triggers, email, passwords, hacking with the Hacking feat ([scripting/computers.md](scripting/computers.md))
 - [x] Keypads (`prop_keypad`): their titles, passcodes, `OnCorrectPassword`/`OnIncorrectPassword`, hacking ([scripting/computers.md](scripting/computers.md#keypads))
+- [x] Containers: what they hold, their locks, the loot screen (Take, Give), `SpawnItemInContainer` and `DeleteItems`; money picked up as cash ([scripting/containers.md](scripting/containers.md))
+- [ ] Containers: lids opening, breaking them, looting bodies
 - [ ] Computers and keypads drawn on their monitors; terminal state kept between uses and in saves
 - [ ] Disciplines: what the effects do (Celerity's motion trail and bullet models, NPCs' moods for Auspex), powers aimed at others (`disciplinetgt_*.txt`), sounds, how the selection shows while the wheel turns, hotkeys
 - [ ] HUD: `SetSafeArea`, the stealth meter, the infobar icons

@@ -192,7 +192,7 @@ struct Options {
     bool menu = false;                // --menu: open the main menu over the game.
     std::optional<std::string> barter; // --barter VENDOR: barter with a vendor (vendors.txt) at story stage 0.
     std::optional<std::string> talk;   // --talk NAME: start talking with that NPC once the map runs.
-    std::optional<std::string> computer; // --computer NAME: use that computer (prop_hacking) once the map runs.
+    std::optional<std::string> computer; // --use NAME (--computer): use that computer, keypad or container once the map runs.
     std::vector<int> picks;            // --pick N[,N...]: then choose those replies (1-based).
 };
 
@@ -416,7 +416,7 @@ Options parse_args(int argc, char** argv) {
             }
         } else if (a == "--talk") {
             o.talk = next();
-        } else if (a == "--computer") {
+        } else if (a == "--computer" || a == "--use") {
             o.computer = next();
         } else if (a == "--pick") {
             std::istringstream list(next());
@@ -4034,8 +4034,21 @@ int run(const Options& options) {
                         std::cout << "barter: no vendor named " << (npc ? npc->targetname() : "?") << "\n";
                     }
                 }
+                // A container opened: its loot screen (docs/scripting/containers.md).
+                if (const auto box = session->world().take_loot_request()) {
+                    inventory->open_loot(session->world(), *box);
+                    inventory_open = true;
+                    sheet_open = false;
+                }
                 if (!inventory_open) {
                     inventory->close_shop();
+                    if (inventory->looting()) {
+                        sim::World& w = session->world();
+                        if (sim::Entity* e = w.entity(inventory->loot_container())) {
+                            e->close_container(w, w.player() ? w.player()->id() : sim::kNoEntity);
+                        }
+                        inventory->close_loot();
+                    }
                 }
             }
             if (inventory && session && !menu_open && !terminal && (!session->dialogue() || inventory->shopping()) &&

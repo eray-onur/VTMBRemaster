@@ -1,5 +1,8 @@
 #include "openbl/ui/inventory.hpp"
 
+#include "openbl/sim/player.hpp"
+#include "openbl/sim/world.hpp"
+
 #include "openbl/formats/keyvalues.hpp"
 #include "openbl/game/barter.hpp"
 
@@ -77,7 +80,28 @@ std::vector<Inventory::Category> Inventory::categories(const sim::Character& cha
     return out;
 }
 
+void Inventory::open_loot(sim::World& world, sim::EntityId container) {
+    shop_.reset();
+    loot_world_ = &world;
+    loot_ = container;
+    const auto* items = other();
+    vendor_side_ = items && !items->empty();
+    vendor_selected_ = 0;
+}
+
+const std::vector<std::string>* Inventory::other() const {
+    if (shop_) {
+        return &shop_->items;
+    }
+    if (loot_world_) {
+        const sim::Entity* e = loot_world_->entity(loot_);
+        return e ? e->contents() : nullptr;
+    }
+    return nullptr;
+}
+
 void Inventory::open_shop(const formats::Vendor& vendor, int stage, int vendor_state) {
+    close_loot();
     shop_ = Shop{vendor.image, game::stock(vendor, stage, vendor_state)};
     vendor_side_ = !shop_->items.empty();
     vendor_selected_ = 0;
@@ -98,8 +122,8 @@ std::string Inventory::sprite(const sim::Character& character, const formats::It
 }
 
 std::optional<std::pair<std::string, bool>> Inventory::selection(const sim::Character& character) const {
-    if (shop_ && vendor_side_ && vendor_selected_ < shop_->items.size()) {
-        return std::pair{shop_->items[vendor_selected_], true};
+    if (const auto* items = other(); items && vendor_side_ && vendor_selected_ < items->size()) {
+        return std::pair{(*items)[vendor_selected_], true};
     }
     const auto cats = categories(character);
     if (cats.empty()) {
@@ -122,6 +146,21 @@ bool Inventory::click(sim::Character& character, float x, float y) {
         vendor_side_ = false;
     } else if (in(kButtons[2])) {
         return true;
+    } else if (in(kButtons[0]) && loot_world_) {
+        // Take what the container's column has selected, or give ours.
+        const auto picked = selection(character);
+        sim::Entity* box = loot_world_->entity(loot_);
+        const sim::Player* me = loot_world_->player();
+        if (picked && box && me) {
+            if (picked->second) {
+                box->take_item(*loot_world_, vendor_selected_, me->id());
+            } else {
+                const auto def = character.rules().item_defs.find(picked->first);
+                if (def != character.rules().item_defs.end() && def->second.droppable) {
+                    box->give_item(*loot_world_, picked->first, me->id());
+                }
+            }
+        }
     } else if (in(kButtons[0]) && shop_) {
         // Buy what the vendor's column has selected, or sell ours.
         const auto picked = selection(character);
@@ -147,7 +186,7 @@ bool Inventory::click(sim::Character& character, float x, float y) {
                 vendor_side_ = false;
             }
         }
-    } else if (shop_ && x >= X(kVendorTileX) && x <= X(kVendorTileX + kTileW)) {
+    } else if (other() && x >= X(kVendorTileX) && x <= X(kVendorTileX + kTileW)) {
         for (std::size_t i = 0; i < vendor_tiles_.size(); ++i) {
             if (y >= vendor_tiles_[i].first && y <= vendor_tiles_[i].second) {
                 vendor_selected_ = i;
@@ -200,10 +239,11 @@ void Inventory::draw(const sim::Character& character) {
     const auto rect = [&](const UiRect& r) { return UiRect{X(r.x), Y(r.y), X(r.w), Y(r.h)}; };
     tiles_.clear();
     vendor_tiles_.clear();
-    if (cats.empty() && !shop_) {
+    const std::vector<std::string>* theirs = other();
+    if (cats.empty() && !theirs) {
         return;
     }
-    if (shop_ && shop_->items.empty()) {
+    if (theirs && theirs->empty()) {
         vendor_side_ = false;
     }
     if (cats.empty()) {
@@ -223,6 +263,14 @@ void Inventory::draw(const sim::Character& character) {
         ui_.image(over(kRight) ? "hud/barter_loot/bart_catcycle_r_dwn" : "hud/barter_loot/bart_catcycle_r_up", rect(kRight));
         ui_.image("hud/catagory_icons/" + cat.icon, rect(kIcon));
         tiles_ = column(character, cat.items, kTileX, vendor_side_ ? std::nullopt : std::optional(selected_));
+    }
+
+    // A container's: the loot picture and its items.
+    if (loot_world_ && theirs) {
+        ui_.image("hud/barter_loot/bart_icon_loot", rect(kVendorIcon));
+        vendor_selected_ = std::min(vendor_selected_, theirs->empty() ? 0 : theirs->size() - 1);
+        vendor_tiles_ = column(character, *theirs, kVendorTileX,
+                               vendor_side_ ? std::optional(vendor_selected_) : std::nullopt);
     }
 
     // The vendor's: the cash register, its picture, its goods; the money.
@@ -288,7 +336,11 @@ void Inventory::draw(const sim::Character& character) {
     // Drop (if it can be); Exit.
     const std::string type = first_word(def.type);
     std::pair<std::string, bool> first;
-    if (shop_ && vendors) {
+    if (loot_world_ && vendors) {
+        first = {"Take", true};
+    } else if (loot_world_) {
+        first = {def.droppable ? "Give" : "Can't drop", def.droppable};
+    } else if (shop_ && vendors) {
         first = {"Buy", character.money >= game::buy_price(character, def)};
     } else if (shop_) {
         first = {def.droppable ? "Sell" : "Can't Sell", def.droppable};

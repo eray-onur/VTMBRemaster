@@ -116,6 +116,14 @@ public:
     // A lock being picked: how far, 0 to 1 (the HUD's lockpick bar); nullopt
     // when not.
     virtual std::optional<float> lock_progress(const World&) const { return std::nullopt; }
+    // A container (docs/scripting/containers.md): what it holds, by item
+    // classname; null for anything else. Taking one moves it to the player
+    // (OnItemRemove), giving one moves it in (OnItemInsert); closing ends the
+    // looting (its close sound, OnUseEnd).
+    virtual const std::vector<std::string>* contents() const { return nullptr; }
+    virtual bool take_item(World&, std::size_t, EntityId) { return false; }
+    virtual bool give_item(World&, std::string_view, EntityId) { return false; }
+    virtual void close_container(World&, EntityId) {}
     // NPCs with a dialogue file ("dialogname"): using them starts talking,
     // which the game layer runs.
     bool talks() const { return !value("dialogname").empty(); }

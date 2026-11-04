@@ -321,6 +321,9 @@ public:
     // strings.txt's Infobar_Strings at `index`, then `detail`): its sound
     // (Interface/Infobar/<name>.wav) now, its text for the HUD to take.
     void infobar(std::string_view name, int index, std::string_view detail = {});
+    // A container opened: the game shows its loot screen (docs/scripting/containers.md).
+    void request_loot(EntityId container) { loot_request_ = container; }
+    std::optional<EntityId> take_loot_request() { return std::exchange(loot_request_, std::nullopt); }
     // A computer used: the game opens its terminal (docs/scripting/computers.md).
     void request_terminal(EntityId computer) { terminal_request_ = computer; }
     std::optional<EntityId> take_terminal_request() { return std::exchange(terminal_request_, std::nullopt); }
@@ -413,6 +416,7 @@ private:
     Perception perception_;
     std::vector<std::string> infobars_;
     std::optional<EntityId> terminal_request_;
+    std::optional<EntityId> loot_request_;
     SoundSchemes sound_schemes_;
     mutable std::map<std::string, std::optional<SoundFile>, std::less<>> sound_files_;
     std::optional<double> last_combat_;

@@ -232,6 +232,130 @@ private:
     bool enabled_ = true, solved_ = false;
 };
 
+// item_container, item_container_animated, item_container_one_item_filtered:
+// things that hold items (vampire.dll's CItemContainer and its kinds;
+// docs/scripting/containers.md): equip0..equip11 at the start. Used, a
+// container whose item_container_lock (parented to it) is locked passes the
+// use to the lock (picked or keyed: locks.md); else it opens (its
+// soundgroup's "open", usable/openable/<group>, OnUseBegin) and the game
+// shows its loot screen. The one-item kind (the temple's pedestals) holds
+// at most one. SpawnItemInContainer (an item's classname) and DeleteItems.
+class Container final : public Entity {
+public:
+    Container(EntityId id, formats::BspEntityPairs kv) : Entity(id, std::move(kv)) {
+        for (int i = 0; i < 12; ++i) {
+            if (const auto item = value("equip" + std::to_string(i)); !item.empty() && !iequals(item, "None")) {
+                items_.emplace_back(item);
+            }
+        }
+    }
+    float use_radius() const override { return 24.0f; }
+    bool can_use() const override { return !hidden(); }
+    bool is_locked(const World& world) const override { return lock(world) != nullptr; }
+    bool use(World& world, EntityId activator) override {
+        if (hidden() || !world.player() || activator != world.player()->id()) {
+            return false;
+        }
+        if (Entity* l = lock(world)) {
+            return l->use(world, activator);
+        }
+        sound(world, "open");
+        fire_output(world, "OnUseBegin", activator);
+        world.request_loot(id());
+        return true;
+    }
+    const std::vector<std::string>* contents() const override { return &items_; }
+    bool take_item(World& world, std::size_t index, EntityId taker) override {
+        Player* player = world.player();
+        Character* c = player ? player->character() : nullptr;
+        if (index >= items_.size() || !c) {
+            return false;
+        }
+        const std::string item = items_[index];
+        items_.erase(items_.begin() + static_cast<std::ptrdiff_t>(index));
+        ++c->items[item];
+        fire_output(world, "OnItemRemove", taker);
+        return true;
+    }
+    bool give_item(World& world, std::string_view item, EntityId giver) override {
+        Player* player = world.player();
+        Character* c = player ? player->character() : nullptr;
+        const auto it = c ? c->items.find(std::string(item)) : decltype(c->items.end()){};
+        if (!c || it == c->items.end() || it->second <= 0 || (one_item() && !items_.empty())) {
+            return false;
+        }
+        if (--it->second <= 0) {
+            c->items.erase(it);
+        }
+        items_.emplace_back(item);
+        fire_output(world, "OnItemInsert", giver);
+        return true;
+    }
+    void close_container(World& world, EntityId activator) override {
+        sound(world, "close");
+        fire_output(world, "OnUseEnd", activator);
+    }
+    bool input(World& world, std::string_view name, std::string_view parameter, EntityId activator,
+               EntityId caller) override {
+        if (iequals(name, "SpawnItemInContainer")) {
+            if (!parameter.empty()) {
+                items_.emplace_back(parameter);
+            }
+        } else if (iequals(name, "DeleteItems")) {
+            items_.clear();
+        } else if (iequals(name, "Use")) { // Source's InputUse, as if the player used it.
+            return world.player() && use(world, world.player()->id());
+        } else {
+            return Entity::input(world, name, parameter, activator, caller);
+        }
+        return true;
+    }
+    void save_state(formats::KvNode& out) const override {
+        Entity::save_state(out);
+        std::string all;
+        for (const std::string& i : items_) {
+            all += (all.empty() ? "" : " ") + i;
+        }
+        formats::add_value(out, "items", all);
+    }
+    void load_state(World& world, const formats::KvNode& in) override {
+        Entity::load_state(world, in);
+        if (const formats::KvNode* n = in.find("items")) {
+            items_.clear();
+            std::size_t at = 0;
+            const std::string& all = n->value;
+            while (at < all.size()) {
+                const std::size_t sp = std::min(all.find(' ', at), all.size());
+                if (sp > at) {
+                    items_.push_back(all.substr(at, sp - at));
+                }
+                at = sp + 1;
+            }
+        }
+    }
+
+private:
+    bool one_item() const { return classname() == "item_container_one_item_filtered"; }
+    // Its lock, while it holds (CItemContainer's m_hLockEnt: the
+    // item_container_lock parented to it).
+    Entity* lock(const World& world) const {
+        for (EntityId e = 0; e < world.entity_count(); ++e) {
+            Entity* l = const_cast<World&>(world).entity(e);
+            if (l && !l->removed() && l->parent() == id() && l->classname() == "item_container_lock" &&
+                l->is_locked(world)) {
+                return l;
+            }
+        }
+        return nullptr;
+    }
+    void sound(World& world, std::string_view name) {
+        if (const auto group = value("soundgroup"); !group.empty()) {
+            world.play_sound(id(), world.scheme_sound("usable/openable/" + std::string(group), name));
+        }
+    }
+    std::vector<std::string> items_;
+};
+
 // item_* (the item's class, as vdata/items names it): lying in the world,
 // the player picks it up by using it (it joins their inventory) and it goes.
 // OnPlayerPickup fires.
@@ -246,7 +370,14 @@ public:
         if (hidden() || !c) {
             return false;
         }
-        ++c->items[classname()];
+        // Money (item_m_*, its "starting_money"): cash, not an item
+        // (vampire.dll's m_iCashAmount; Interface/InfoBar/Money_Gained.wav).
+        if (classname().starts_with("item_m_") && number("starting_money") > 0) {
+            c->money += static_cast<int>(number("starting_money"));
+            player->infobar(world, "money_gained");
+        } else {
+            ++c->items[classname()];
+        }
         // Its "pickup" sound, from the player (the item goes now).
         play_item_sound(world, classname(), "pickup", player->id());
         fire_output(world, "OnPlayerPickup", activator);
@@ -387,6 +518,9 @@ void add_usable_classes(EntityClasses& classes) {
     classes["prop_doorknob_electronic"] = make<Lock>();
     classes["prop_padlock"] = make<Lock>();
     classes["prop_hacking"] = make<Computer>();
+    classes["item_container"] = make<Container>();
+    classes["item_container_animated"] = make<Container>();
+    classes["item_container_one_item_filtered"] = make<Container>();
     classes["prop_keypad"] = make<Computer>();
     classes["item_container_lock"] = make<Lock>();
     classes["func_button"] = make<FuncButton>();
