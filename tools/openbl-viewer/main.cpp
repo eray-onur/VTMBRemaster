@@ -37,6 +37,7 @@
 #include "openbl/game/camera.hpp"
 #include "openbl/game/melee.hpp"
 #include "openbl/game/npc_actions.hpp"
+#include "openbl/game/anim_events.hpp"
 #include "openbl/game/feed_animation.hpp"
 #include "openbl/game/stealth_kill.hpp"
 #include "openbl/sim/stealth_kill.hpp"
@@ -1609,6 +1610,7 @@ public:
             characters_->set_player_body(walking_ ? body_ : std::nullopt, time);
             characters_->set_view_model(walking_ ? view_model_ : std::nullopt, time);
             characters_->update(time, main_visibility_.get());
+            handle_anim_events(time);
             update_ragdolls(time);
             set_view_frame(camera, projection);
             update_character_effects(time);
@@ -2246,6 +2248,44 @@ private:
     // Dynamic lights (a Potence hit's flash; docs/RENDERING.md#dynamic-lights).
     render::DynamicLights dynamic_lights_;
     std::vector<render::DynamicLight> frame_lights_; // Alive this frame.
+    // The characters' animation events this frame (docs/formats/models.md#events):
+    // particle emitters at their bones, ornaments in their hands, sounds.
+    void handle_anim_events(float time) {
+        for (const render::CharacterRenderer::AnimEvent& ev : characters_->take_anim_events()) {
+            const bool mine = ev.entity == render::CharacterRenderer::kPlayerBody;
+            const sim::Player* p = simulation_->player();
+            const auto id = static_cast<sim::EntityId>(ev.entity);
+            const sim::Entity* e = mine ? nullptr : simulation_->entity(id);
+            if (!mine && !e) {
+                continue;
+            }
+            const std::string model = mine ? body_model_ : std::string(e->value("model"));
+            const bool female = mine ? player_female_ : sim::npc_female(*simulation_, id);
+            const auto mdl = npc_actions_.model(formats::normalize_game_path(model));
+            const game::AnimEventAction a = game::anim_event_action(
+                ev.id, ev.options, mdl.get(), female, [&](const std::string& path) { return gfs_.exists(path); });
+            switch (a.kind) {
+            case game::AnimEventAction::Kind::Particles:
+                if (auto fx = start_effect(a.name, ev.entity, a.bone, false, {}, time + 10.0f)) {
+                    timed_effects_.push_back(std::move(*fx));
+                }
+                break;
+            case game::AnimEventAction::Kind::OrnamentOn:
+                characters_->set_ornament(ev.entity, a.path);
+                std::cout << "ornament: " << (e ? e->targetname() : std::string("player")) << " holds " << a.path
+                          << " (" << ev.sequence << ")" << (gfs_.exists(a.path) ? "" : ": no such model") << "\n";
+                break;
+            case game::AnimEventAction::Kind::OrnamentOff:
+                characters_->set_ornament(ev.entity, {});
+                break;
+            case game::AnimEventAction::Kind::Sound:
+                simulation_->play_sound(mine && p ? p->id() : id, a.path);
+                break;
+            case game::AnimEventAction::Kind::None:
+                break;
+            }
+        }
+    }
     std::optional<CharacterEffect> start_effect(const std::string& definition, std::int32_t entity, std::string bone,
                                                 bool tree, const formats::Vec3& offset, float until,
                                                 CharacterEffect::Screen screen = CharacterEffect::Screen::No) {

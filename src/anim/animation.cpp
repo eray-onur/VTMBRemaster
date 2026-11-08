@@ -247,6 +247,15 @@ float AnimationPlayer::cycle(float time) const {
     return tracks_.empty() ? 0.0f : track_cycle(tracks_.back(), time);
 }
 
+std::optional<AnimationPlayer::Current> AnimationPlayer::current() const {
+    if (tracks_.empty()) {
+        return std::nullopt;
+    }
+    const Track& t = tracks_.back();
+    return Current{t.file.get(), t.sequence,
+                   (t.file->sequences[t.sequence].flags & formats::sequence_flags::Looping) != 0};
+}
+
 const std::vector<int>& AnimationPlayer::bone_map(const MdlFile& file) {
     auto [it, inserted] = bone_maps_.try_emplace(&file);
     if (inserted) {

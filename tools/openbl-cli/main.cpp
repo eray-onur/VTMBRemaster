@@ -51,6 +51,7 @@
 #include <iterator>
 #include <iostream>
 #include <map>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -783,6 +784,54 @@ int cmd_mdl(const std::vector<std::string_view>& args) {
     if (args.size() >= 3 && args[1] == "sequences") {
         const vfs::GameFileSystem gfs(game_dir_arg(args, 3), game_mods());
         list_sequences(gfs, model_path(args[2]));
+        return 0;
+    }
+    if (args.size() >= 2 && args[1] == "events") {
+        // Every animation event in the models under a prefix (default all):
+        // by id, how many, the options seen, and where.
+        const vfs::GameFileSystem gfs(game_dir_arg(args, 3), game_mods());
+        const std::string prefix = args.size() >= 3 ? std::string(args[2]) : "models/";
+        struct Use {
+            std::string model, sequence, options;
+        };
+        std::map<std::int32_t, std::vector<Use>> uses;
+        for (const std::string& path : gfs.list_files()) {
+            if (!path.starts_with(prefix) || !path.ends_with(".mdl")) {
+                continue;
+            }
+            const auto data = gfs.read(path);
+            if (!data) {
+                continue;
+            }
+            try {
+                const auto mdl = formats::parse_mdl(*data);
+                for (const auto& seq : mdl.sequences) {
+                    for (const auto& ev : seq.events) {
+                        uses[ev.id].push_back({path, seq.label, ev.options});
+                    }
+                }
+            } catch (const std::exception&) {
+            }
+        }
+        for (const auto& [id, list] : uses) {
+            std::map<std::string, int> options;
+            std::set<std::string> models;
+            for (const Use& u : list) {
+                ++options[u.options];
+                models.insert(u.model);
+            }
+            std::cout << id << ": " << list.size() << " uses in " << models.size() << " models\n";
+            for (const auto& [o, n] : options) {
+                std::cout << "    " << n << " x \"" << o << "\"";
+                for (const Use& u : list) {
+                    if (u.options == o) {
+                        std::cout << "  e.g. " << u.model << " / " << u.sequence;
+                        break;
+                    }
+                }
+                std::cout << "\n";
+            }
+        }
         return 0;
     }
     if (args.size() >= 6 && args[1] == "pose") {

@@ -42,6 +42,7 @@ add_executable(openbl_tests
     test_keyvalues.cpp
     test_lip.cpp
     test_mdl.cpp
+    test_anim_events.cpp
     test_melee.cpp
     test_perception.cpp
     test_reactions.cpp

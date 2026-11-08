@@ -9,6 +9,7 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -32,6 +33,32 @@ struct BlendSample {
 // parameters (wrap 360), which wrap into it. Broken grid entries (-1) are
 // left out and the remaining weights renormalised.
 BlendSample blend_sample(const formats::MdlFile& file, const formats::MdlSequence& sequence, std::span<const float> params);
+
+// A sequence's animation events (MdlEvent, by cycle) crossed as its cycle
+// moves from `from` to `to`: those at a cycle in (from, to]. A looping
+// sequence whose cycle wrapped (to < from) crossed those in (from, 1] and
+// [0, to]. `fn(const formats::MdlEvent&)` for each, in order.
+template <typename F>
+void events_between(const formats::MdlSequence& sequence, float from, float to, bool looping, F&& fn) {
+    if (to < from && looping) {
+        for (const formats::MdlEvent& ev : sequence.events) {
+            if (ev.cycle > from && ev.cycle <= 1.0f) {
+                fn(ev);
+            }
+        }
+        for (const formats::MdlEvent& ev : sequence.events) {
+            if (ev.cycle >= 0.0f && ev.cycle <= to) {
+                fn(ev);
+            }
+        }
+        return;
+    }
+    for (const formats::MdlEvent& ev : sequence.events) {
+        if (ev.cycle > from && ev.cycle <= to) {
+            fn(ev);
+        }
+    }
+}
 
 // Seconds for one pass through a sequence: (frames - 1) / fps of its first animation.
 float sequence_duration(const formats::MdlFile& file, const formats::MdlSequence& sequence);
@@ -68,6 +95,13 @@ public:
     bool playing() const { return !tracks_.empty(); }
     // Cycle (0-1) of the current sequence at `time`; finished non-looping sequences stay at 1.
     float cycle(float time) const;
+    // The current sequence (the last played), for its events.
+    struct Current {
+        const formats::MdlFile* file = nullptr;
+        std::size_t sequence = 0;
+        bool looping = false;
+    };
+    std::optional<Current> current() const;
 
     // Local pose of the model's bones at `time`; the bind pose where nothing animates a bone.
     std::vector<formats::MdlBonePose> pose(float time);

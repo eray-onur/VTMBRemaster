@@ -122,10 +122,26 @@ void CharacterRenderer::set_player_weapon(const std::string& path) {
     attach_weapon(player_ ? std::optional<std::size_t>(player_->instance) : std::nullopt, path);
 }
 
-void CharacterRenderer::attach_weapon(std::optional<std::size_t> owner, const std::string& path) {
+void CharacterRenderer::set_ornament(std::int32_t entity, const std::string& path) {
+    std::optional<std::size_t> owner;
+    if (entity == kPlayerBody) {
+        if (player_) {
+            owner = player_->instance;
+        }
+    } else {
+        for (std::size_t i = 0; i < instances_.size(); ++i) {
+            if (instances_[i].entity == entity && !instances_[i].owner) {
+                owner = i;
+            }
+        }
+    }
+    attach_weapon(owner, path, true);
+}
+
+void CharacterRenderer::attach_weapon(std::optional<std::size_t> owner, const std::string& path, bool ornament) {
     // The one it holds now goes.
     for (Instance& inst : instances_) {
-        if (inst.owner && owner && *inst.owner == *owner) {
+        if (inst.owner && owner && *inst.owner == *owner && inst.ornament == ornament) {
             inst.owner.reset(); // Stays hidden: no longer updated.
             inst.hidden = true;
         }
@@ -139,6 +155,7 @@ void CharacterRenderer::attach_weapon(std::optional<std::size_t> owner, const st
     Instance inst;
     inst.model = model;
     inst.owner = owner;
+    inst.ornament = ornament;
     inst.owner_bone.assign(bones.size(), -1);
     inst.carried.resize(bones.size());
     const auto bind = formats::mdl_world_transforms(bones, formats::mdl_bind_pose(bones));
@@ -1309,6 +1326,14 @@ void CharacterRenderer::update(float time, const formats::ViewVisibility* visibl
                 std::fprintf(stderr, "animation: %s\n", e.what());
                 inst.player.reset();
             }
+            if (inst.player) {
+                const std::size_t index = static_cast<std::size_t>(&inst - instances_.data());
+                const bool body = player_ && index == player_->instance;
+                const bool view = view_ && index == view_->instance;
+                if (!view) {
+                    collect_events(inst, body ? kPlayerBody : inst.entity, time);
+                }
+            }
         }
         update_blink(inst, time);
         if (!inst.cloth.empty()) {
@@ -1317,6 +1342,28 @@ void CharacterRenderer::update(float time, const formats::ViewVisibility* visibl
             inst.cloth_time = time;
         }
     }
+}
+
+void CharacterRenderer::collect_events(Instance& inst, std::int32_t entity, float time) {
+    const auto current = inst.player->current();
+    if (!current) {
+        return;
+    }
+    const float cycle = inst.player->cycle(time);
+    if (current->file != inst.event_file || current->sequence != inst.event_sequence) {
+        // A new sequence: from its start (a crowd's idle started part-way
+        // skips what it started past).
+        inst.event_file = current->file;
+        inst.event_sequence = current->sequence;
+        inst.event_cycle = cycle < 0.5f ? 0.0f : cycle;
+    }
+    const formats::MdlSequence& seq = current->file->sequences[current->sequence];
+    if (!seq.events.empty() && cycle != inst.event_cycle) {
+        anim::events_between(seq, inst.event_cycle, cycle, current->looping, [&](const formats::MdlEvent& ev) {
+            anim_events_.push_back({entity, ev.id, ev.options, seq.label});
+        });
+    }
+    inst.event_cycle = cycle;
 }
 
 void CharacterRenderer::update_cloth(Instance& inst, float dt) {

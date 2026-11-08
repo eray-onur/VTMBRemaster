@@ -1,0 +1,125 @@
+#pragma once
+
+// What a character's animation events ask of the game (docs/formats/models.md#events):
+// vampire.dll's CBaseCombatCharacter::HandleAnimEvent (0x1032e330: the
+// ornaments 4100-4102), the interesting-places task (0x1029b290: the
+// sounds 4150-4154), client.dll's particle events (0x100935a0: 5111-5120)
+// and CBaseAnimating's (0x10091da0: the physics chains 2070, 2071).
+
+#include "openbl/formats/keyvalues.hpp"
+#include "openbl/formats/mdl.hpp"
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+
+namespace openbl::game {
+
+struct AnimEventAction {
+    enum class Kind {
+        None,
+        Particles,   // `name` at `bone` of the character (empty: its origin) for `seconds`.
+        OrnamentOn,  // `path`: a model bone-merged onto it (a cigarette, a bottle).
+        OrnamentOff, // Its ornament goes.
+        Sound,       // `path`: a sound from it.
+    } kind = Kind::None;
+    std::string name, bone, path;
+};
+
+// The action for event `id` with `options`, on a character of `model` (its
+// attachments name the bones for 5115 "eyes", 5116 "mouth", 5119 "crotch",
+// 5120 "slampoint"; null: the origin), a woman if `female` (the sex-specific
+// ornament models of 4102 and sounds of 4150). `exists`: whether a game
+// file is there (the sounds try the sex's folder first).
+// - 5111-5120: a particle emitter (particles/<options>.txt); 5118's options
+//   are "<bone>;<emitter>".
+// - 4100: ornament <options>.mdl; 4102: <options>_<male|female>.mdl; 4101: off.
+// - 4150, 4151, 4154: Interesting_places/<sex>/<options>.wav, else
+//   Interesting_places/<options>.wav. 5005: the sound named.
+// Other ids (footsteps 2050-2053, the grapples' 4006 and 4007, the stealth
+// kill's 4050 and 4051, weapons' 3000s, 5000s and 6000s) are the game's
+// elsewhere, or not built: None.
+template <typename Exists>
+AnimEventAction anim_event_action(std::int32_t id, std::string_view options, const formats::MdlFile* model,
+                                  bool female, Exists&& exists) {
+    AnimEventAction a;
+    const auto attachment_bone = [&](std::string_view attachment) -> std::string {
+        if (!model) {
+            return {};
+        }
+        for (const formats::MdlAttachment& at : model->attachments) {
+            if (formats::iequals(at.name, attachment) && at.bone >= 0 &&
+                static_cast<std::size_t>(at.bone) < model->bones.size()) {
+                return model->bones[static_cast<std::size_t>(at.bone)].name;
+            }
+        }
+        return {};
+    };
+    const auto strip_mdl = [](std::string_view s) {
+        return s.size() > 4 && formats::iequals(s.substr(s.size() - 4), ".mdl") ? s.substr(0, s.size() - 4) : s;
+    };
+    switch (id) {
+    case 5111:
+    case 5112:
+    case 5113:
+    case 5114:
+    case 5117:
+        a.kind = AnimEventAction::Kind::Particles;
+        a.name = std::string(options);
+        break;
+    case 5115:
+    case 5116:
+    case 5119:
+    case 5120:
+        a.kind = AnimEventAction::Kind::Particles;
+        a.name = std::string(options);
+        a.bone = attachment_bone(id == 5115 ? "eyes" : id == 5116 ? "mouth" : id == 5119 ? "crotch" : "slampoint");
+        break;
+    case 5118: {
+        a.kind = AnimEventAction::Kind::Particles;
+        const std::size_t semi = options.find(';');
+        if (semi == std::string_view::npos) {
+            a.name = std::string(options);
+        } else {
+            a.bone = std::string(options.substr(0, semi));
+            a.name = std::string(options.substr(semi + 1));
+        }
+        break;
+    }
+    case 4100:
+        a.kind = AnimEventAction::Kind::OrnamentOn;
+        a.path = std::string(strip_mdl(options)) + ".mdl";
+        break;
+    case 4102:
+        a.kind = AnimEventAction::Kind::OrnamentOn;
+        a.path = std::string(strip_mdl(options)) + (female ? "_female.mdl" : "_male.mdl");
+        break;
+    case 4101:
+        a.kind = AnimEventAction::Kind::OrnamentOff;
+        break;
+    case 4150:
+    case 4151:
+    case 4154: {
+        if (options.empty()) {
+            break;
+        }
+        const std::string sexed = std::string("sound/Interesting_places/") + (female ? "female/" : "male/") +
+                                  std::string(options) + ".wav";
+        a.kind = AnimEventAction::Kind::Sound;
+        a.path = exists(sexed) ? sexed.substr(6) : "Interesting_places/" + std::string(options) + ".wav";
+        break;
+    }
+    case 5005:
+        if (!options.empty()) {
+            a.kind = AnimEventAction::Kind::Sound;
+            a.path = std::string(options);
+        }
+        break;
+    default:
+        break;
+    }
+    return a;
+}
+
+} // namespace openbl::game

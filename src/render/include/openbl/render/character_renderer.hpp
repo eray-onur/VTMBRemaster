@@ -26,6 +26,7 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace openbl::render {
@@ -203,6 +204,21 @@ public:
     void set_weapon(std::int32_t entity, const std::string& path);
     // The same for the player's body (set_player_body).
     void set_player_weapon(const std::string& path);
+    // An ornament a character holds besides its weapon (a cigarette, a
+    // bottle: the animation events 4100-4102, docs/formats/models.md#events),
+    // bone-merged as a weapon is; empty takes it away. kPlayerBody for the player's.
+    void set_ornament(std::int32_t entity, const std::string& path);
+    // An animation event a character's sequence crossed in the last update()
+    // (docs/formats/models.md#events): whose (a map entity, or kPlayerBody),
+    // which, with its options.
+    struct AnimEvent {
+        std::int32_t entity = -1;
+        std::int32_t id = 0;
+        std::string options;
+        std::string sequence; // The sequence's label.
+    };
+    // The events since last taken, in the order crossed.
+    std::vector<AnimEvent> take_anim_events() { return std::exchange(anim_events_, {}); }
     // A ragdoll's pose for a map entity's character from now on: every bone
     // in the world, as bone_pose gives them, instead of its animation;
     // empty: back to its animation.
@@ -317,11 +333,20 @@ private:
         std::optional<std::size_t> owner;
         std::vector<std::int32_t> owner_bone;
         std::vector<formats::MdlMatrix> carried;
+        bool ornament = false; // Held as an ornament (set_ornament), not the weapon.
+        // Its animation events: the sequence last looked at and the cycle
+        // reached, so that each event fires once as it is crossed.
+        const formats::MdlFile* event_file = nullptr;
+        std::size_t event_sequence = 0;
+        float event_cycle = 0;
     };
 
     const Model* load_model(const std::string& path);
-    // set_weapon for the instance `owner` (nothing: takes it away).
-    void attach_weapon(std::optional<std::size_t> owner, const std::string& path);
+    // set_weapon for the instance `owner` (nothing: takes it away);
+    // `ornament`: set_ornament's slot instead of the weapon's.
+    void attach_weapon(std::optional<std::size_t> owner, const std::string& path, bool ornament = false);
+    void collect_events(Instance& inst, std::int32_t entity, float time);
+    std::vector<AnimEvent> anim_events_;
     // Morphs the instance's flexes by the options' controllers plus `face`.
     void apply_flex(Instance& inst, const std::map<std::string, float>& face) const;
     void update_blink(Instance& inst, float time) const;

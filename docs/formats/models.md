@@ -271,20 +271,25 @@ Two combo links in the release point at sequences that don't exist: `Fists_attac
 
 Blend grids step evenly from the start to the end value. Andrei's `run` blends `run_180`, `run_225` … `run_135`, `run_180` across `move_yaw` −180…180.
 
-**Event** (76 bytes): `f32 cycle` (0–1 through the sequence; all 1,726 events are in range), `i32 event id`, `i32 type` (always 0), `char options[64]`. The ids are game codes. The most common, with the options they carry:
+**Event** (76 bytes): `f32 cycle` (0–1 through the sequence; all 1,726 events are in range), `i32 event id`, `i32 type` (always 0), `char options[64]`. The ids are game codes (`openbl-cli mdl events` lists every one in the shipped models, with its options and where). What they do, read from `vampire.dll` (`CBaseAnimating::HandleAnimEvent` `0x10091da0`, `CBaseCombatCharacter::HandleAnimEvent` `0x1032e330`, the player's `0x10178a10`, the interesting-places task `0x1029b290`) and `client.dll` (`C_BaseAnimating::FireEvent` `0x10099c00`, its particle events `0x100935a0`):
 
-| Id | Uses | Options seen | Probably |
+| Id | Uses | Options | What |
 |---|---|---|---|
-| 4006, 4007 | 272, 104 | — | creature footsteps or attacks (rat) |
-| 2050–2053 | 567 | — | NPC footsteps: 2050 and 2051 normal, 2052 and 2053 heavy (`vampire.dll`'s `CAI_BaseNPC::HandleAnimEvent`; [AUDIO.md](../AUDIO.md#footsteps)) |
-| 3031 | 105 | — | Ming Xiao attack |
-| 5001, 5003 | 146 | `4` | weapon fire or reload |
-| 5118, 5116, 5117, 5120, 5112, 5115 | 111 | `Root;d_animalism_bat_trail_emitter`, `BlowSmoke_Emitter` | start a particle emitter, optionally at an attachment |
-| 4100–4102 | 65 | `models/items/Bum_Bottle/Bum_Bottle` | attach or detach a prop model |
-| 4050, 4051 | 80 | `Stealth_Kill` | stealth kill |
-| 4150–4154 | 16 | `cel_ring`, `Cough` | phone and character sounds |
-| 1003, 1005 | 27 | `MX_CHARGE_ROAR` | sounds |
-| 6001, 6002, 6013 | 57 | `0 6` | view-model weapon events |
+| 2050–2053 | 567 | — | NPC footsteps: 2050 and 2051 normal, 2052 and 2053 heavy ([AUDIO.md](../AUDIO.md#footsteps); `game::NpcActions`) |
+| 4006, 4007 | 376 | — | a grapple's beats: 4006 calls the partner's feed/bite step (vtable `0x584`), 4007 its release (`0x57c`), while this side is the attacker (rats, feeding, seduction); OpenBL times the feeding's phases by the sequences' ends instead |
+| 4050, 4051 | 80 | `Stealth_Kill` | a stealth kill's cinematic camera begins and ends ([scripting/stealth_kills.md](../scripting/stealth_kills.md)) |
+| 4100, 4102 | 61 | `models/items/Cigarette/Cigarette` | an ornament in the hand: a `prop_dynamic_ornament` of `<options>.mdl` (4102: `<options>_male.mdl` or `_female.mdl` by the character's sex) bone-merged onto it (cards, a walkie-talkie, a spray can, a bottle, a can, a cellphone, a cigarette, a wine glass); 4101 (4 uses) takes it away. `CharacterRenderer::set_ornament` |
+| 4150, 4151, 4154 | 14 | `cel_ring`, `Whistling`, `Cough` | a sound from the character: `sound/Interesting_places/<male|female>/<options>.wav` if there is one, else `Interesting_places/<options>.wav` (4152, 2 uses: a dynamic light with it, not built) |
+| 5111–5120 | 111 | `Bip01 Neck;stealth_knife_emitter`, `CigSmoke_CIGINHALE_Emitter` | a particle emitter (`particles/<options>.txt`) on the character (`client.dll`): 5118's options are `<bone>;<emitter>`; 5115 at the `eyes` attachment, 5116 at `mouth`, 5119 `crotch`, 5120 `slampoint`, 5111–5114 at attachments 1–4, 5112 and 5117 at the origin. The stealth kills' blood, the cigarette's glow and smoke, bleeding eyes, vomit, Animalism's beasts, the sledgehammer's pound |
+| 5005 | 1 | `Animalism/.../Anm_Lvl4_Activate.wav` | a sound by path |
+| 2070, 2071 | 36 | `Bip01 L MainTenticleRoot` | a physics chain (cloth) off and on by its root bone (Ming Xiao's tentacles regrowing; not built) |
+| 4005 | — | a number | sets the model's body group (`CBaseAnimating`, `0x6f0`) |
+| 4020 | 2 | `Thaumaturgy_Purge` | triggers a targeted discipline's effect (`CVTgt_DisciplineFXMgr_t`; not built) |
+| 1003 | 26 | `1`..`3` | fires the entity's numbered animation output (a monster class's table at `0x730`; not built); 1005 (1 use) `MX_CHARGE_ROAR` a sound |
+| 2022, 2060, 2100, 2101, 2006, 2021, 2040, 3001–3200 | 180 | `-22`, `Exhale 1.0 0.25 0.75` | knockback and breathing details, monsters' attack frames (OpenBL's melee uses the hit windows instead) |
+| 5001, 5003, 5101, 5102, 5105, 6001, 6002, 6013 | 211 | `4`, `0 6`, `ACT_VM_IDLE2` | guns: the shot's muzzle attachment (5003, 5013, 5023, 5033 are attachments 1–4 on the client), shells, reloads, the view model's next activity; OpenBL's guns fire from their own timing (not built) |
+
+OpenBL collects the events every character's sequence crosses each frame (`CharacterRenderer::take_anim_events`, `anim::events_between`) and `game::anim_event_action` says what each asks: the viewer starts the emitters, holds the ornaments and plays the sounds. Tests: `tests/test_anim_events.cpp`.
 
 **Melee hit** (188 bytes): `f32 start cycle`, `f32 end cycle`, `i32 bone` (usually a hand), `f32 value` (often 15, probably damage or reach), five `f32` (unknown), four `i32` counts at +40 (how many activities each reaction slot holds), then four 16-byte **reaction slots** at +120, +136, +152 and +168, by the side of the victim struck (in front, its right, behind, its left): up to four record-relative activity names each, such as `ACT_KNOCKBACK_NORMAL_HIGH_RIGHT` ([scripting/melee.md](../scripting/melee.md#reactions)). There are 1,460 hits in 528 sequences.
 
