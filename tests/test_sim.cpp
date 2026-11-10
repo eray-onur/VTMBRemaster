@@ -935,4 +935,31 @@ TEST_CASE("Bodies integration: a dead NPC's body is looted for what it kept") {
     REQUIRE(world.hurt_npc(gunman, 1000.0f, 0, player.id()));
     CHECK(world.entity_count() == count + 1); // The .38 lies on the floor.
     CHECK_FALSE(world.entity(gunman)->contents());
+
+    // Saved and loaded: the dead stay dead, the body's loot with it.
+    REQUIRE(body.take_item(world, 0, player.id()) == false); // Nothing left on the thug.
+    const EntityId third = world.create({{"classname", "npc_VHumanCombatant"},
+                                         {"origin", origin},
+                                         {"angles", "0 0 0"},
+                                         {"model", "models/character/npc/common/gangmember_male_2/gangmember_male_2.mdl"},
+                                         {"stattemplate", "NPCGeneric"},
+                                         {"alternateequipment", "item_w_tire_iron"}});
+    world.spawn(third);
+    REQUIRE(world.hurt_npc(third, 1000.0f, 0, player.id()));
+    formats::KvNode saved;
+    saved.is_block = true;
+    world.save_state(saved);
+    World again(bsp);
+    again.set_rules(&rules);
+    again.start();
+    again.load_state(saved);
+    REQUIRE(again.entity(third));
+    REQUIRE(again.character(third));
+    CHECK(dead(*again.character(third)));
+    CHECK(dead(*again.character(pedestrian)));
+    REQUIRE(again.entity(third)->contents());
+    CHECK(*again.entity(third)->contents() == std::vector<std::string>{"item_w_tire_iron"});
+    CHECK_FALSE(again.entity(thug)->contents());
+    CHECK_FALSE(again.character(thug) == nullptr);
+    CHECK(dead(*again.character(thug)));
 }

@@ -24,6 +24,8 @@ A tree of KeyValues text, `.oblsave`. Keys and values are always quoted, and `%`
 
 **A world** holds its clock (`time`), `next_order` (the event queue's tie-breaker), `new_game`, the 64 light styles on or off (`styles`), the area portals (`portals`), the touch triggers the player stands in (`touched`, entity ids), the queued inputs and statements (`events`: `input` or `script` blocks with their time, order, target, input or statement, parameter, activator and caller), and `entities`.
 
+**NPCs** (`npcs`) are the sheets of the NPCs the game has looked at (fought, hurt, killed: `World::character` makes one on demand), blocks keyed by entity id with the same fields as the player's `character`; so the dead stay dead and keep what their bodies hold (the body's `loot`, on its entity). Where a body lies is its entity's `motion`; the ragdoll's pose is not kept (a loaded body falls limp again where it is).
+
 **Entities** are blocks keyed by entity id, which is the entity's place in the world's table: map entities come first, in the map's order, then those created while playing (scripts' `CreateEntityNoSpawn`, the player), and removed ones stay in the table, so ids never move. A map entity is written only if it has something to say; a created one always, with `created` (the keyvalues it was made from) or `player`. Every entity can write:
 
 | Field | |

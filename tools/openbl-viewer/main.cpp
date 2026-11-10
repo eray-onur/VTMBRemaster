@@ -705,6 +705,19 @@ public:
         dying_.clear();
         ragdolls_.clear();
         items_drawn_ = 0;
+        // A loaded game: the dead lie where they fell (their ragdolls, once
+        // posed), their dropped weapons out of their hands.
+        for (sim::EntityId id = 0; id < simulation_->entity_count(); ++id) {
+            const sim::Entity* e = simulation_->entity(id);
+            const sim::Character* c = e && sim::npc_character_class(e->classname()) ? simulation_->character(id) : nullptr;
+            if (!c || !sim::dead(*c) || e->removed() || e->hidden()) {
+                continue;
+            }
+            dying_[id] = {0.0f, 0.0f, 0.0f};
+            if (characters_ && e->number("cantdropweapons") == 0) {
+                characters_->set_weapon(static_cast<std::int32_t>(id), {});
+            }
+        }
         if (first && options.third_person) {
             camera_mode_.set_third_person(true);
             third_person_.settle(true);

@@ -76,7 +76,7 @@ NPCs holding a weapon for hand-to-hand fighting fight the player (code: `game::N
 
 **Warned.** As the player's swing begins, each NPC it is aimed at (within 100 units, in front) that can dodge or block is rolled for then (`MeleeRollAndSendNotice`), and starts its block or dodge at once; the blow uses that roll when it lands.
 
-Not yet: NPCs with guns or no weapon do not fight; NPCs do not path round obstacles (they walk straight at the player); the weapons the dead drop (footage: the tire iron picked up, "Item Gained: Tire Iron"); what `knockback_chance` (0.3 for the fists) and `KnockbackPreventTime` decide (the hit code knocks back only when a check on the victim, vtable +0x518 or +0x640, says so); ragdolls; the defence bonus; NPC sheets and poses are not saved.
+Not yet: NPCs with guns or no weapon do not fight; NPCs do not path round obstacles (they walk straight at the player); the weapons the dead drop (footage: the tire iron picked up, "Item Gained: Tire Iron"); what `knockback_chance` (0.3 for the fists) and `KnockbackPreventTime` decide (the hit code knocks back only when a check on the victim, vtable +0x518 or +0x640, says so); ragdolls; the defence bonus; NPCs' poses are not saved (their sheets are: [openbl_saves.md](../formats/openbl_saves.md)).
 
 ## Dropped weapons
 

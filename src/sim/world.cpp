@@ -229,6 +229,13 @@ void World::save_state(formats::KvNode& out) const {
             entities.children.push_back(std::move(state));
         }
     }
+    // NPCs' sheets (those the game has looked at: fought, hurt, killed),
+    // by entity id (docs/formats/openbl_saves.md).
+    formats::KvNode& npcs = formats::add_block(out, "npcs");
+    for (const auto& [id, c] : npc_characters_) {
+        formats::KvNode& sheet = formats::add_block(npcs, std::to_string(id));
+        c.save_state(sheet);
+    }
 }
 
 void World::load_state(const formats::KvNode& in) {
@@ -281,6 +288,13 @@ void World::load_state(const formats::KvNode& in) {
         for (const formats::KvNode& state : entities->children) {
             if (Entity* e = entity(static_cast<EntityId>(std::strtol(state.key.c_str(), nullptr, 10)))) {
                 e->load_state(*this, state);
+            }
+        }
+    }
+    if (const formats::KvNode* npcs = formats::block_of(in, "npcs")) {
+        for (const formats::KvNode& sheet : npcs->children) {
+            if (Character* c = character(static_cast<EntityId>(std::strtol(sheet.key.c_str(), nullptr, 10)))) {
+                c->load_state(sheet);
             }
         }
     }
