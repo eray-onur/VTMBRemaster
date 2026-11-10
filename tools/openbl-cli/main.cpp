@@ -910,6 +910,13 @@ int cmd_mdl(const std::vector<std::string_view>& args) {
             const std::string mat = find_model_material(gfs, mdl, static_cast<std::int32_t>(t));
             std::cout << "  " << mdl.textures[t] << "  ->  " << (mat.empty() ? "(not found)" : mat) << "\n";
         }
+        for (const auto& at : mdl.attachments) {
+            std::cout << "attachment '" << at.name << "' on bone "
+                      << (at.bone >= 0 && static_cast<std::size_t>(at.bone) < mdl.bones.size()
+                              ? mdl.bones[static_cast<std::size_t>(at.bone)].name
+                              : std::string("?"))
+                      << " at " << at.local[0][3] << " " << at.local[1][3] << " " << at.local[2][3] << "\n";
+        }
         for (std::size_t b = 0; b < mdl.body_parts.size(); ++b) {
             const auto& part = mdl.body_parts[b];
             std::cout << "body part '" << part.name << "'\n";

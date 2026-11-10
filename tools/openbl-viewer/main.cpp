@@ -113,7 +113,7 @@ namespace {
 
 constexpr const char* kUsage =
     "usage: openbl-viewer [--game DIR] [--mod NAME]... [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH]\n"
-    "                     [--light-scale F] [--fullbright] [--no-fog] [--no-water] [--no-envmap] [--no-bump] [--no-sprites] [--no-ropes] [--no-detail-props] [--no-cull] [--no-area-portals] [--no-prop-fade] [--no-cloth] [--no-shadows] [--no-light-styles] [--no-props] [--no-characters] [--screenshot out.png [--frames N] [--hold KEY[@SECONDS],...] [--click SECONDS,...] [--wheel SECONDS,...] [--turn DEG/S]] [--time T] [--sequence N [--fps F]] [--shots FILE --out DIR]\n"
+    "                     [--light-scale F] [--fullbright] [--no-fog] [--no-water] [--no-envmap] [--no-bump] [--no-sprites] [--no-ropes] [--no-detail-props] [--no-cull] [--no-area-portals] [--no-prop-fade] [--no-cloth] [--no-shadows] [--no-light-styles] [--no-props] [--no-characters] [--screenshot out.png [--frames N | --capture-at SECONDS] [--hold KEY[@SECONDS],...] [--click SECONDS,...] [--wheel SECONDS,...] [--turn DEG/S]] [--time T] [--sequence N [--fps F]] [--shots FILE --out DIR]\n"
     "                     [--validation] [--no-vsync] [--no-hud] [--dialogue-npc-lines] [--talk NAME [--pick N,...]] [--load SAVE] [--give ITEM]...";
 
 struct Options {
@@ -180,6 +180,7 @@ struct Options {
     std::optional<std::filesystem::path> shots;     // Shot list: "name x y z pitch yaw" per line.
     std::filesystem::path shots_dir = ".";
     int frames = 0; // With --screenshot: frames to render before capturing.
+    std::optional<float> capture_at; // --capture-at SECONDS: capture at this run time instead.
     std::optional<float> time; // Fixed scene clock in seconds (animated materials, light styles).
     // With --screenshot: capture this many consecutive frames, `sequence_fps`
     // apart in scene time starting at --time (or 0), as out_000.png, out_001.png, ...
@@ -388,6 +389,8 @@ Options parse_args(int argc, char** argv) {
             o.shots_dir = next();
         } else if (a == "--frames") {
             o.frames = std::stoi(next());
+        } else if (a == "--capture-at") {
+            o.capture_at = std::stof(next());
         } else if (a == "--time") {
             o.time = std::stof(next());
         } else if (a == "--sequence") {
@@ -2251,6 +2254,7 @@ private:
         enum class Screen { No, Center, Border, BottomAndSides } screen = Screen::No;
         formats::Vec3 offset{};
         float until = -1;        // Scene time it ends; negative: while its discipline holds.
+        std::optional<std::array<float, 3>> fixed; // Placed once, here (a muzzle flash), not following the entity.
     };
     std::map<std::string, CharacterEffect> discipline_effects_; // By discipline, definition and bone.
     std::vector<CharacterEffect> timed_effects_;
@@ -2268,10 +2272,20 @@ private:
     void handle_anim_events(float time) {
         for (const render::CharacterRenderer::AnimEvent& ev : characters_->take_anim_events()) {
             const bool mine = ev.entity == render::CharacterRenderer::kPlayerBody;
+            const bool view = ev.entity == render::CharacterRenderer::kViewModel;
             const sim::Player* p = simulation_->player();
             const auto id = static_cast<sim::EntityId>(ev.entity);
-            const sim::Entity* e = mine ? nullptr : simulation_->entity(id);
-            if (!mine && !e) {
+            const sim::Entity* e = mine || view ? nullptr : simulation_->entity(id);
+            if (!mine && !view && !e) {
+                continue;
+            }
+            if (view) {
+                // The first-person weapon's own events: its muzzle flash.
+                const auto a = game::anim_event_action(ev.id, ev.options, nullptr, player_female_,
+                                                       [](const std::string&) { return false; });
+                if (a.kind == game::AnimEventAction::Kind::MuzzleFlash) {
+                    muzzle_flash(ev.entity, readied_gun_, a, true, time);
+                }
                 continue;
             }
             const std::string model = mine ? body_model_ : std::string(e->value("model"));
@@ -2296,8 +2310,54 @@ private:
             case game::AnimEventAction::Kind::Sound:
                 simulation_->play_sound(mine && p ? p->id() : id, a.path);
                 break;
+            case game::AnimEventAction::Kind::MuzzleFlash:
+                // An NPC's gun, or the player's in third person (its view
+                // model's event does the flash when the view is first person).
+                if (!mine) {
+                    muzzle_flash(ev.entity, std::string(e->value("additionalequipment")), a, false, time);
+                } else if (!view_model_) {
+                    muzzle_flash(ev.entity, readied_gun_, a, false, time);
+                }
+                break;
             case game::AnimEventAction::Kind::None:
                 break;
+            }
+        }
+    }
+    // A shot's flash (docs/formats/models.md#animation): the item's
+    // muzzleflash_particle (viewmuzzleflash_particle in first person), else
+    // MuzzleFlash_Emitter, at the weapon's attachment, and its smoke when the
+    // event asks; each a second.
+    void muzzle_flash(std::int32_t entity, const std::string& item, const game::AnimEventAction& a, bool view,
+                      float time) {
+        if (!particles_ || !characters_ || !simulation_->rules()) {
+            return;
+        }
+        const auto& items = simulation_->rules()->item_defs;
+        const auto def = items.find(item);
+        std::string flash = def != items.end() ? (view ? def->second.view_muzzle_flash : def->second.muzzle_flash) : "";
+        const std::string smoke = def != items.end() ? (view ? def->second.view_muzzle_smoke : def->second.muzzle_smoke) : "";
+        if (flash.empty()) {
+            flash = "MuzzleFlash_Emitter";
+        }
+        auto at = characters_->attachment_position(entity, a.attachment, !view);
+        if (!at) {
+            at = characters_->attachment_position(entity, "0", !view);
+        }
+        if (!at) {
+            std::cout << "muzzle flash: no attachment " << a.attachment << " on " << item << "\n";
+            return;
+        }
+        std::cout << "muzzle flash: " << flash << (a.smoke && !smoke.empty() ? " + " + smoke : "") << " at " << (*at)[0]
+                  << " " << (*at)[1] << " " << (*at)[2] << "\n";
+        for (const std::string& name : {flash, a.smoke ? smoke : std::string()}) {
+            if (name.empty()) {
+                continue;
+            }
+            if (const auto index = particles_->add(name, {(*at)[0], (*at)[1], (*at)[2]})) {
+                timed_effects_.push_back(CharacterEffect{*index, entity, {}, false, CharacterEffect::Screen::No,
+                                                         {0, 0, 0}, time + 1.0f});
+                timed_effects_.back().fixed = *at;
             }
         }
     }
@@ -2316,6 +2376,9 @@ private:
         return fx;
     }
     void place_effect(const CharacterEffect& fx) {
+        if (fx.fixed) {
+            return;
+        }
         particles::SystemPlacement placement;
         if (fx.screen != CharacterEffect::Screen::No) {
             // client.dll (0x100af150, by attach type): in the view model's
@@ -4663,7 +4726,9 @@ int run(const Options& options) {
 
             const bool in_sequence = options.screenshot && options.sequence > 0 && frame >= options.frames;
             const bool capture =
-                (options.screenshot && (in_sequence || (options.sequence == 0 && frame == options.frames))) || shot_capture;
+                (options.screenshot && (in_sequence || (options.sequence == 0 && !options.capture_at && frame == options.frames) ||
+                                        (options.capture_at && run_time >= *options.capture_at))) ||
+                shot_capture;
             if (capture) {
                 device->request_capture();
             }

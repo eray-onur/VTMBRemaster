@@ -242,6 +242,10 @@ ItemDef parse_item_def(const KvDocument& doc) {
         d.worth = number(root, "item_worth");
         d.anim_prefix = text(root, "anim_prefix");
         d.criminal_level = number(root, "CriminalLevel");
+        d.muzzle_flash = text(root, "muzzleflash_particle");
+        d.muzzle_smoke = text(root, "muzzlesmoke_particle");
+        d.view_muzzle_flash = text(root, "viewmuzzleflash_particle");
+        d.view_muzzle_smoke = text(root, "viewmuzzlesmoke_particle");
         if (const KvNode* m = root.find("Magazine"); m && m->is_block) {
             d.magazine = static_cast<int>(number(*m, "Size"));
         }

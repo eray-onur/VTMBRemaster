@@ -75,6 +75,19 @@ TEST_CASE("Animation events: what each asks of the game") {
     CHECK(a.kind == Kind::Sound);
     CHECK(a.path == "Animalism/x.wav");
 
+    // Guns: the flash's attachment by id, smoke with the first three.
+    a = game::anim_event_action(5001, "4", &model, false, none);
+    CHECK(a.kind == Kind::MuzzleFlash);
+    CHECK(a.attachment == "0");
+    CHECK(a.smoke);
+    a = game::anim_event_action(5003, "", &model, false, none);
+    CHECK(a.attachment == "1");
+    CHECK(a.smoke);
+    a = game::anim_event_action(5013, "", &model, false, none);
+    CHECK(a.attachment == "0");
+    CHECK_FALSE(a.smoke);
+    CHECK(game::anim_event_action(5023, "", &model, false, none).attachment == "2");
+
     CHECK(game::anim_event_action(2050, "", &model, false, none).kind == Kind::None);
     CHECK(game::anim_event_action(4050, "Stealth_Kill", &model, false, none).kind == Kind::None);
 }
@@ -130,4 +143,13 @@ TEST_CASE("Animation events integration: the shipped models' events, by sequence
         rang = rang || (a.kind == game::AnimEventAction::Kind::Sound && a.path == "Interesting_places/cel_ring.wav");
     });
     CHECK(rang);
+    // The .38's muzzle emitters, named by its item; the Brokk's unnamed (the default).
+    const sim::Rules rules = sim::Rules::load(gfs);
+    const auto& thirtyeight = rules.item_defs.at("item_w_thirtyeight");
+    CHECK(thirtyeight.muzzle_flash == "W_ThirtyEight_Emitter");
+    CHECK(thirtyeight.muzzle_smoke == "W_ThirtyEight_Emitter-Smoke");
+    CHECK(thirtyeight.view_muzzle_flash == "W_ThirtyEight_Emitter");
+    CHECK(rules.item_defs.at("item_w_glock_17c").muzzle_flash.empty());
+    CHECK(gfs.exists("particles/W_ThirtyEight_Emitter.txt"));
+    CHECK(gfs.exists("particles/MuzzleFlash_Emitter.txt"));
 }

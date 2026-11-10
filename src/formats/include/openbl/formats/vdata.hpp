@@ -237,6 +237,11 @@ struct ItemDef {
     std::string anim_prefix;
     // CriminalLevel: what attacking with it is to onlookers (docs/scripting/reactions.md).
     int criminal_level = 0;
+    // Guns: the particle emitters of a shot's muzzle flash and smoke on the
+    // world model (muzzleflash_particle, muzzlesmoke_particle) and the view
+    // model (viewmuzzleflash_particle, viewmuzzlesmoke_particle); empty: the
+    // default MuzzleFlash_Emitter, no smoke (docs/formats/models.md#animation).
+    std::string muzzle_flash, muzzle_smoke, view_muzzle_flash, view_muzzle_smoke;
     // SoundData blocks: by lowercase name ("pickup", "swish", "attack",
     // "attack_npc", "empty", "deploy", "reload", ...), the files under
     // sound/ ("sound1", "sound2", ...: one is picked). The item's own, each

@@ -210,6 +210,9 @@ const CharacterRenderer::Instance* CharacterRenderer::instance_of(std::int32_t e
     if (entity == kPlayerBody) {
         return player_ ? &instances_[player_->instance] : nullptr;
     }
+    if (entity == kViewModel) {
+        return view_ ? &instances_[view_->instance] : nullptr;
+    }
     for (const Instance& inst : instances_) {
         if (inst.entity == entity && inst.model && inst.model->mdl) {
             return &inst;
@@ -232,14 +235,18 @@ std::optional<std::size_t> CharacterRenderer::bone_index(const Instance& inst, s
 }
 
 std::array<float, 3> CharacterRenderer::bone_at(const Instance& inst, std::size_t b) {
-    // The bone's origin in the mesh's bind pose (the inverse of
-    // pose_to_bone, a rotation and translation, applied to zero), moved by
-    // its skinning matrix, then into the world by the instance's transform
-    // (column-major).
+    return point_at(inst, b, {0, 0, 0});
+}
+
+std::array<float, 3> CharacterRenderer::point_at(const Instance& inst, std::size_t b, const std::array<float, 3>& local) {
+    // The point in the mesh's bind pose (the inverse of pose_to_bone, a
+    // rotation and translation, applied to it), moved by the bone's skinning
+    // matrix, then into the world by the instance's transform (column-major).
     const auto& inv = inst.model->mdl->bones[b].pose_to_bone;
     std::array<float, 3> p{};
     for (int r = 0; r < 3; ++r) {
-        p[r] = -(inv[0][r] * inv[0][3] + inv[1][r] * inv[1][3] + inv[2][r] * inv[2][3]);
+        // The inverse of a rotation and translation: R^T (x - t).
+        p[r] = inv[0][r] * (local[0] - inv[0][3]) + inv[1][r] * (local[1] - inv[1][3]) + inv[2][r] * (local[2] - inv[2][3]);
     }
     if (b < inst.skinning.size()) {
         const auto& m = inst.skinning[b];
@@ -250,6 +257,32 @@ std::array<float, 3> CharacterRenderer::bone_at(const Instance& inst, std::size_
     const auto& t = inst.transform;
     return {t[0] * p[0] + t[4] * p[1] + t[8] * p[2] + t[12], t[1] * p[0] + t[5] * p[1] + t[9] * p[2] + t[13],
             t[2] * p[0] + t[6] * p[1] + t[10] * p[2] + t[14]};
+}
+
+std::optional<std::array<float, 3>> CharacterRenderer::attachment_position(std::int32_t entity,
+                                                                            std::string_view attachment,
+                                                                            bool weapon) const {
+    const Instance* inst = instance_of(entity);
+    if (inst && weapon && entity != kViewModel) {
+        const auto owner = static_cast<std::size_t>(inst - instances_.data());
+        inst = nullptr;
+        for (const Instance& w : instances_) {
+            if (w.owner && *w.owner == owner && !w.ornament && w.model && w.model->mdl) {
+                inst = &w;
+                break;
+            }
+        }
+    }
+    if (!inst || !inst->posed) {
+        return std::nullopt;
+    }
+    for (const formats::MdlAttachment& at : inst->model->mdl->attachments) {
+        if (formats::iequals(at.name, attachment) && at.bone >= 0 &&
+            static_cast<std::size_t>(at.bone) < inst->model->mdl->bones.size()) {
+            return point_at(*inst, static_cast<std::size_t>(at.bone), {at.local[0][3], at.local[1][3], at.local[2][3]});
+        }
+    }
+    return std::nullopt;
 }
 
 std::optional<std::array<float, 3>> CharacterRenderer::bone_position(std::int32_t entity, std::string_view bone) const {
@@ -1330,9 +1363,7 @@ void CharacterRenderer::update(float time, const formats::ViewVisibility* visibl
                 const std::size_t index = static_cast<std::size_t>(&inst - instances_.data());
                 const bool body = player_ && index == player_->instance;
                 const bool view = view_ && index == view_->instance;
-                if (!view) {
-                    collect_events(inst, body ? kPlayerBody : inst.entity, time);
-                }
+                collect_events(inst, body ? kPlayerBody : view ? kViewModel : inst.entity, time);
             }
         }
         update_blink(inst, time);
@@ -1355,7 +1386,7 @@ void CharacterRenderer::collect_events(Instance& inst, std::int32_t entity, floa
         // skips what it started past).
         inst.event_file = current->file;
         inst.event_sequence = current->sequence;
-        inst.event_cycle = cycle < 0.5f ? 0.0f : cycle;
+        inst.event_cycle = cycle < 0.5f ? -1.0f : cycle; // Below 0: those at cycle 0 fire too.
     }
     const formats::MdlSequence& seq = current->file->sequences[current->sequence];
     if (!seq.events.empty() && cycle != inst.event_cycle) {

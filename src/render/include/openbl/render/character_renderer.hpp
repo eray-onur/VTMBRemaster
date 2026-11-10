@@ -181,6 +181,16 @@ public:
     // The entity number for the player's body (set_player_body) in
     // bone_position and bone_tree.
     static constexpr std::int32_t kPlayerBody = -2;
+    // The entity number for the first-person weapon (set_view_model) in
+    // take_anim_events and attachment_position.
+    static constexpr std::int32_t kViewModel = -3;
+    // Where a model attachment (MdlAttachment, by name: "mouth", "0") of a
+    // map entity's character is now, in the world; `weapon`: of the weapon in
+    // its hands (set_weapon) instead (the view model is its own weapon).
+    // nullopt if there is no such character, weapon or attachment, or it has
+    // not been posed yet.
+    std::optional<std::array<float, 3>> attachment_position(std::int32_t entity, std::string_view attachment,
+                                                            bool weapon = false) const;
     // Where a bone of a map entity's character is now, in the world (the pose
     // of the last update); nullopt if there is no such character or bone, or
     // it has not been posed yet.
@@ -395,6 +405,8 @@ private:
     // A map entity's character (kPlayerBody: the player's body), or null.
     const Instance* instance_of(std::int32_t entity) const;
     static std::optional<std::size_t> bone_index(const Instance& inst, std::string_view bone);
+    // A point given in bone `b`'s space, in the world (bone_at: its origin).
+    static std::array<float, 3> point_at(const Instance& inst, std::size_t b, const std::array<float, 3>& local);
     static std::array<float, 3> bone_at(const Instance& inst, std::size_t b);
     struct ViewState {
         std::size_t instance = 0;

@@ -23,8 +23,11 @@ struct AnimEventAction {
         OrnamentOn,  // `path`: a model bone-merged onto it (a cigarette, a bottle).
         OrnamentOff, // Its ornament goes.
         Sound,       // `path`: a sound from it.
+        MuzzleFlash, // A gun fired: its flash at the weapon's attachment `attachment` ("0"), `smoke` with it.
     } kind = Kind::None;
     std::string name, bone, path;
+    std::string attachment;
+    bool smoke = false;
 };
 
 // The action for event `id` with `options`, on a character of `model` (its
@@ -37,6 +40,11 @@ struct AnimEventAction {
 // - 4100: ornament <options>.mdl; 4102: <options>_<male|female>.mdl; 4101: off.
 // - 4150, 4151, 4154: Interesting_places/<sex>/<options>.wav, else
 //   Interesting_places/<options>.wav. 5005: the sound named.
+// - 5001, 5003, 5011 (with smoke), 5013, 5021, 5023 (without): a gun's
+//   muzzle flash at its weapon model's attachment "0", "1" or "2"
+//   (client.dll 0x1009c970: 5001 and 5013 the first, 5003 and 5021 the
+//   second, 5011 and 5023 the third). The game picks the emitter by the
+//   item (muzzleflash_particle...).
 // Other ids (footsteps 2050-2053, the grapples' 4006 and 4007, the stealth
 // kill's 4050 and 4051, weapons' 3000s, 5000s and 6000s) are the game's
 // elsewhere, or not built: None.
@@ -115,6 +123,16 @@ AnimEventAction anim_event_action(std::int32_t id, std::string_view options, con
             a.kind = AnimEventAction::Kind::Sound;
             a.path = std::string(options);
         }
+        break;
+    case 5001:
+    case 5003:
+    case 5011:
+    case 5013:
+    case 5021:
+    case 5023:
+        a.kind = AnimEventAction::Kind::MuzzleFlash;
+        a.attachment = id == 5001 || id == 5013 ? "0" : id == 5003 || id == 5021 ? "1" : "2";
+        a.smoke = id <= 5011;
         break;
     default:
         break;
