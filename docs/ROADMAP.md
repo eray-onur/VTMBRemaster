@@ -215,6 +215,8 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] Computers: terminals (`vdata/HackTerminals/*.txt`): menus, commands and their triggers, email, passwords, hacking with the Hacking feat ([scripting/computers.md](scripting/computers.md))
 - [x] Keypads (`prop_keypad`): their titles, passcodes, `OnCorrectPassword`/`OnIncorrectPassword`, hacking ([scripting/computers.md](scripting/computers.md#keypads))
 - [x] Containers: what they hold, their locks, the loot screen (Take, Give), `SpawnItemInContainer` and `DeleteItems`; money picked up as cash ([scripting/containers.md](scripting/containers.md))
+- [x] Bodies: a dead NPC looted for the weapons it kept (`cantdropweapons`, `alternateequipment`) and its items, the Lootable icon over it ([scripting/containers.md](scripting/containers.md#bodies))
+- [ ] Bodies and containers: guns' ammo looted, carrying bodies, breakable containers (`func_breakable` with `spawnobject`), NPC characters and bodies kept in saves
 - [ ] Containers: lids opening, breaking them, looting bodies
 - [ ] Computers and keypads drawn on their monitors; terminal state kept between uses and in saves
 - [ ] Disciplines: what the effects do (Celerity's motion trail and bullet models, NPCs' moods for Auspex), powers aimed at others (`disciplinetgt_*.txt`), sounds, how the selection shows while the wheel turns, hotkeys

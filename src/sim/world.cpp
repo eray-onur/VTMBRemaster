@@ -1,3 +1,4 @@
+#include "openbl/sim/npc.hpp"
 #include "openbl/sim/world.hpp"
 
 #include "classes.hpp"
@@ -88,6 +89,8 @@ std::unique_ptr<Entity> World::make_entity(EntityId id, formats::BspEntityPairs 
         e = it->second(id, std::move(pairs));
     } else if (classname.starts_with("item_")) {
         e = make_item(id, std::move(pairs));
+    } else if (npc_character_class(classname)) {
+        e = std::make_unique<Npc>(id, std::move(pairs));
     } else {
         e = std::make_unique<Entity>(id, std::move(pairs));
         ++stats_.generic_classes[classname];
@@ -570,7 +573,10 @@ bool World::hurt_npc(EntityId id, float points, int bits, EntityId attacker) {
     }
     play_character_sound(*this, id, "death");
     e->fire_output(*this, "OnDeath", attacker);
-    drop_weapon(id);
+    const EntityId dropped = drop_weapon(id);
+    if (Npc* npc = dynamic_cast<Npc*>(e)) {
+        npc->fill_loot(*this, dropped != kNoEntity); // What the body keeps (containers.md#bodies).
+    }
     return true;
 }
 
@@ -581,6 +587,10 @@ EntityId World::drop_weapon(EntityId id) {
     }
     const std::string item = lower(std::string(e->value("additionalequipment")));
     const auto def = rules_->item_defs.find(item);
+    // "cantdropweapons": it keeps its weapon (on the body, to be looted).
+    if (e->number("cantdropweapons") != 0) {
+        return kNoEntity;
+    }
     if (def == rules_->item_defs.end() || !def->second.droppable || !def->second.type.starts_with("weapon") ||
         def->second.type.find("hidden") != std::string::npos || def->second.world_model.empty() ||
         lower(def->second.world_model).ends_with("w_null.mdl")) {

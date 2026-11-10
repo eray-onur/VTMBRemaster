@@ -865,3 +865,74 @@ TEST_CASE("Containers integration: the haven's trunk, locked, picked, looted; mo
     CHECK(c.money == before + cash);
     CHECK_FALSE(c.items.contains("item_m_money_clip"));
 }
+
+TEST_CASE("Bodies integration: a dead NPC's body is looted for what it kept") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    vfs::GameFileSystem fs(*dir);
+    const Rules rules = Rules::load(fs);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/sm_hub_1.bsp"));
+    World world(bsp);
+    world.set_rules(&rules);
+    world.start();
+    Player& player = world.spawn_player();
+    world.advance(0.1);
+    // A thug that keeps its knife (cantdropweapons) and carries a baton
+    // besides, where the pedestrian stands.
+    const EntityId pedestrian = world.find("pedestrian_male").front();
+    const formats::Vec3 at = world.entity(pedestrian)->position();
+    char origin[96];
+    std::snprintf(origin, sizeof origin, "%g %g %g", at[0], at[1] + 200.0f, at[2]);
+    const EntityId thug = world.create({{"classname", "npc_VHumanCombatant"},
+                                        {"targetname", "test_thug"},
+                                        {"origin", origin},
+                                        {"angles", "0 0 0"},
+                                        {"model", "models/character/npc/common/gangmember_male_2/gangmember_male_2.mdl"},
+                                        {"stattemplate", "NPCGeneric"},
+                                        {"additionalequipment", "item_w_knife"},
+                                        {"alternateequipment", "item_w_baton"},
+                                        {"cantdropweapons", "1"}});
+    world.spawn(thug);
+    Entity& body = *world.entity(thug);
+    CHECK_FALSE(body.can_use()); // Alive: nothing to loot (and no dialogue).
+    CHECK_FALSE(body.contents());
+    const std::size_t before = world.entity_count();
+    REQUIRE(world.hurt_npc(thug, 1000.0f, 0, player.id()));
+    CHECK(world.entity_count() == before); // Its knife stayed with it: no pickup.
+    REQUIRE(body.contents());
+    CHECK(*body.contents() == std::vector<std::string>{"item_w_knife", "item_w_baton"});
+    CHECK(body.can_use());
+    CHECK(world.use_icon(thug)->material == "hud/context_icons/Lootable");
+    // Using it opens the loot screen; taking moves the item to the player.
+    const formats::Vec3 eye{at[0], at[1] + 200.0f - 40.0f, at[2] + 64.0f};
+    CHECK(world.use_target(player.id(), eye, {0, 1, -0.5f}) == thug);
+    CHECK(world.use(player.id(), eye, {0, 1, -0.5f}) == thug);
+    CHECK(world.take_loot_request() == thug);
+    CHECK(body.take_item(world, 0, player.id()));
+    CHECK(player.character()->items["item_w_knife"] == 1);
+    CHECK(*body.contents() == std::vector<std::string>{"item_w_baton"});
+    CHECK_FALSE(body.give_item(world, "item_w_knife", player.id()));
+    CHECK(body.take_item(world, 0, player.id()));
+    CHECK_FALSE(body.contents());
+    CHECK_FALSE(body.can_use());
+    CHECK_FALSE(world.use_icon(thug));
+
+    // The pedestrian, unarmed: its body holds nothing. One that drops its
+    // gun on the floor holds nothing of it either.
+    REQUIRE(world.hurt_npc(pedestrian, 1000.0f, 0, player.id()));
+    CHECK_FALSE(world.entity(pedestrian)->contents());
+    std::snprintf(origin, sizeof origin, "%g %g %g", at[0], at[1] + 300.0f, at[2]);
+    const EntityId gunman = world.create({{"classname", "npc_VHumanCombatant"},
+                                          {"origin", origin},
+                                          {"angles", "0 0 0"},
+                                          {"model", "models/character/npc/common/gangmember_male_2/gangmember_male_2.mdl"},
+                                          {"stattemplate", "NPCGeneric"},
+                                          {"additionalequipment", "item_w_thirtyeight"}});
+    world.spawn(gunman);
+    const std::size_t count = world.entity_count();
+    REQUIRE(world.hurt_npc(gunman, 1000.0f, 0, player.id()));
+    CHECK(world.entity_count() == count + 1); // The .38 lies on the floor.
+    CHECK_FALSE(world.entity(gunman)->contents());
+}

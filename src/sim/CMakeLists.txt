@@ -11,6 +11,7 @@ add_library(openbl_sim
     feeding.cpp
     logic.cpp
     movers.cpp
+    npc.cpp
     perception.cpp
     player.cpp
     reactions.cpp

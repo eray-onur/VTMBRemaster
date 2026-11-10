@@ -571,6 +571,15 @@ std::optional<World::UseIcon> World::use_icon(EntityId target) const {
     if (!e || e->removed() || !e->can_use()) {
         return std::nullopt;
     }
+    // A body: Lootable while it holds something (containers.md#bodies).
+    if (const auto c = npc_characters_.find(target); c != npc_characters_.end() && dead(c->second)) {
+        if (!e->contents()) {
+            return std::nullopt;
+        }
+        UseIcon icon;
+        icon.material = icon_material(6);
+        return icon;
+    }
     // Someone to talk to: their gender's mouth (the footage; no glow).
     if (e->talks()) {
         UseIcon icon;

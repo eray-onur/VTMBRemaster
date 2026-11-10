@@ -1412,7 +1412,9 @@ public:
         } else if (input.pressed(Key::E)) {
             const glm::vec3 f = camera.forward();
             const sim::EntityId target = simulation_->use_target(player.id(), eye, {f.x, f.y, f.z});
-            if (const sim::Entity* npc = simulation_->entity(target); npc && npc->talks()) {
+            const sim::Character* sheet = simulation_->character(target);
+            if (const sim::Entity* npc = simulation_->entity(target);
+                npc && npc->talks() && !(sheet && sim::dead(*sheet))) {
                 if (session_.start_dialogue(target)) {
                     std::cout << "talking to " << npc->targetname() << "\n";
                 } else {
@@ -2114,7 +2116,7 @@ private:
         npc_combat_.interrupt(id);
         const std::string played = npc_actions_.react(*simulation_, id, player.feet(), sim::DefenderReaction::Hit,
                                                       reactions, {}, killed, raw_attack, fight_clock_, melee_rng_);
-        if (killed && characters_) {
+        if (killed && characters_ && simulation_->entity(id)->number("cantdropweapons") == 0) {
             characters_->set_weapon(static_cast<std::int32_t>(id), {}); // Dropped.
         }
         if (killed) {
