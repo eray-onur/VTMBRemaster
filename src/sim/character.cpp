@@ -401,6 +401,13 @@ Character Character::from_template(const Rules& rules, std::string_view template
     }
     if (const auto clan = clan_number(formats::vdata_field(t.general, "Clan"))) {
         c.set("Clan", *clan);
+        // The clan's trait effects ("Clan (Nosferatu)": Appearance capped,
+        // more blood from rats; "Clan (Ventrue)": none from rats; the
+        // Tremere's physical caps, the Malkavian's Inspection).
+        const std::string group = "Clan (" + std::string(clan_name(*clan)) + ")";
+        if (rules.trait_effect(group)) {
+            c.add_effect(group);
+        }
     }
     c.set("Gender", gender);
     if (const std::string_view k = formats::vdata_field(t.general, "Kindred"); !k.empty()) {
@@ -531,6 +538,24 @@ void Character::remove_effect(std::string_view group) {
 int Character::fx(std::string_view name) const {
     const auto it = fx_.find(name);
     return it == fx_.end() ? 0 : it->second;
+}
+
+int Character::damage_mod(std::string_view trait) const {
+    int sum = 0;
+    for (const std::string& name : effects_) {
+        const formats::TraitEffectGroup* g = rules_->trait_effect(name);
+        if (!g) {
+            continue;
+        }
+        for (const auto& e : g->effects) {
+            const std::string_view m = e.modifier;
+            if (!iequals(e.trait, trait) || m.size() < 7 || !iequals(m.substr(0, 6), "Damage") || m.back() == '%') {
+                continue;
+            }
+            sum += static_cast<int>(std::strtol(e.modifier.c_str() + 6, nullptr, 10));
+        }
+    }
+    return sum;
 }
 
 void Character::apply_effects() {

@@ -198,7 +198,8 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] Feeding (F held): the victim in front as `vampire.dll` finds it, the attempt (NoBiting, sated, Ventrue blue bloods, bad blood; resisted with Hacking against Close_Combat_Brawl only in a fight), the pulses speeding up, blood and healing, the victim's health falling with its blood until it dies; the paired embrace from behind or in front, tall or short, on one origin; its sounds ([scripting/feeding.md](scripting/feeding.md))
 - [x] Feeding camera: circling up from the eyes as `client.dll`'s `camfeed_` ConVars move it, eased in and out ([scripting/feeding.md](scripting/feeding.md#the-feeding-camera))
 - [x] Feeding: the phases as `vampire.dll`'s grapple update changes them (the release after the loop's round; a plain release when let go during the grab)
-- [ ] Feeding: the thrown-off release (`RELEASE_PC_FLYBACK`), rat feeding, the feed bonus roll and tramps, Masquerade violations when seen, humanity for killing, AI states that skip the roll
+- [x] Feeding: the thrown-off release (`RELEASE_PC_FLYBACK` when the victim's back is to a wall, the player landing where the body does), rat feeding (the cone search, the `ACT_RAT_FEED_` embrace, the Nosferatu's three points and the Ventrue's none), the histories' feed bonus and penalty gated by sex and tramps, the clans' trait effects at creation ([scripting/feeding.md](scripting/feeding.md))
+- [ ] Feeding: humanity for killing, AI states that skip the roll (mesmerized, disoriented, lost, cowering)
 - [x] Disciplines' particles on the body and in the view (Fortitude's and Protean's views)
 - [x] Potence: Strength per level, its glow on the body, its blows' and killing blows' effects, sounds, flash of light and screen shake
 - [x] Dynamic lights (`te->DynamicLight`) on the world, props and characters

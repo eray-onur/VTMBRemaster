@@ -3,6 +3,7 @@
 #include "openbl/anim/animation.hpp"
 #include "openbl/formats/error.hpp"
 #include "openbl/formats/path.hpp"
+#include "openbl/sim/feeding.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -123,11 +124,11 @@ std::optional<FeedAnimation::Found> FeedAnimation::find(const std::string& model
 }
 
 std::string FeedAnimation::attacker(std::string_view phase) const {
-    return "ACT_FEEDING_" + std::string(phase) + "_ATTACKER_" + attacker_size_ + "_" + side_;
+    return "ACT_" + prefix_ + "_" + std::string(phase) + "_ATTACKER_" + attacker_size_ + "_" + side_;
 }
 
 std::string FeedAnimation::victim_activity(std::string_view phase) const {
-    return "ACT_FEEDING_" + std::string(phase) + "_VICTIM_" + victim_size_ + "_" + side_;
+    return "ACT_" + prefix_ + "_" + std::string(phase) + "_VICTIM_" + victim_size_ + "_" + side_;
 }
 
 bool FeedAnimation::start(sim::World& world, NpcActions& actions, sim::Player& player, const std::string& player_model,
@@ -140,6 +141,9 @@ bool FeedAnimation::start(sim::World& world, NpcActions& actions, sim::Player& p
     }
     player_model_ = player_model;
     victim_model_ = std::string(e->value("model"));
+    rat_ = sim::rat_victim(world, victim);
+    prefix_ = rat_ ? "RAT_FEED" : "FEEDING";
+    thrown_ = false;
     // A man is the tall one, a woman the short one.
     attacker_size_ = them->male() ? "TALLVICTIM" : "SHORTVICTIM";
     victim_size_ = me->male() ? "TALLATTACKER" : "SHORTATTACKER";
@@ -185,13 +189,48 @@ bool FeedAnimation::start(sim::World& world, NpcActions& actions, sim::Player& p
     return true;
 }
 
-void FeedAnimation::release(std::string_view phase, bool dead, sim::World& world, NpcActions& actions, float time) {
+void FeedAnimation::release(std::string_view plain, bool dead, sim::World& world, NpcActions& actions, float time) {
     // Drained, the victim falls where it is (the caller's ragdoll) and plays
-    // no release; alive, it stumbles off by its release's motion.
+    // no release; alive, it stumbles off by its release's motion, or throws
+    // the player off when its back is to a wall (not a rat: it has no such
+    // sequence).
     phase_ = Phase::Release;
-    begin(phase, world, actions, time, false, !dead, true);
+    const sim::Player* player = world.player();
+    thrown_ = !dead && !rat_ && player && sim::thrown_back(world, victim_, player->id()) &&
+              find(player_model_, attacker("RELEASE_PC_FLYBACK")) &&
+              find(victim_model_, victim_activity("RELEASE_PC_FLYBACK"));
+    begin(thrown_ ? "RELEASE_PC_FLYBACK" : plain, world, actions, time, false, !dead, true);
     if (dead) {
         drained_ = victim_;
+    }
+}
+
+void FeedAnimation::land(sim::World& world) {
+    sim::Player* player = world.player();
+    if (!player || !body_found_) {
+        return;
+    }
+    const formats::MdlFile& file = *body_found_->file;
+    for (std::size_t b = 0; b < file.bones.size(); ++b) {
+        if (!formats::iequals(file.bones[b].name, "Bip01")) {
+            continue;
+        }
+        try {
+            const auto first = anim::sample_sequence(file, body_found_->index, 0.0f, {});
+            const auto last = anim::sample_sequence(file, body_found_->index, 1.0f, {});
+            const float dx = last[b].position[0] - first[b].position[0];
+            const float dy = last[b].position[1] - first[b].position[1];
+            const float c = std::cos(yaw_ / kDegrees), s = std::sin(yaw_ / kDegrees);
+            const formats::Vec3 feet = player->feet();
+            const formats::Vec3 there{feet[0] + c * dx - s * dy, feet[1] + s * dx + c * dy, feet[2]};
+            const sim::Trace t = world.trace(feet, there, player->mins(), player->maxs(),
+                                             sim::contents::Solid | sim::contents::Moveable | sim::contents::Window);
+            if (t.fraction >= 1.0f && !t.start_solid) {
+                player->teleport(world, there);
+            }
+        } catch (const formats::FormatError&) {
+        }
+        break;
     }
 }
 
@@ -201,6 +240,7 @@ void FeedAnimation::begin(std::string_view phase, sim::World& world, NpcActions&
     phase_start_ = time;
     phase_length_ = mine ? mine->duration : 0.0f;
     body_ = {mine ? mine->label : std::string(), ++number_};
+    body_found_ = mine;
     if (!victim) {
         return;
     }
@@ -227,10 +267,14 @@ std::optional<FeedAnimation::Body> FeedAnimation::update(sim::World& world, NpcA
     // vampire.dll's grapple update (0x101655b0): the next phase as a
     // sequence ends. The grab ends in the bite while the player feeds,
     // else a plain release; the bite and each round of the feed loop in
-    // the loop again, else the feed release.
+    // the loop again, else the feed release. A rat: the grab in the loop,
+    // the loop in the release.
     switch (phase_) {
     case Phase::Engage:
-        if (feeds) {
+        if (feeds && rat_) {
+            phase_ = Phase::Loop;
+            begin("LOOP", world, actions, time, true);
+        } else if (feeds) {
             phase_ = Phase::Bite;
             begin("BITE", world, actions, time, false);
         } else {
@@ -247,10 +291,13 @@ std::optional<FeedAnimation::Body> FeedAnimation::update(sim::World& world, NpcA
                 begin("FEED_LOOP", world, actions, time, true);
             }
         } else {
-            release("FEED_RELEASE", dead, world, actions, time);
+            release(rat_ ? "RELEASE" : "FEED_RELEASE", dead, world, actions, time);
         }
         break;
     case Phase::Release:
+        if (thrown_) {
+            land(world);
+        }
         victim_ = sim::kNoEntity;
         phase_ = Phase::Engage;
         return std::nullopt;

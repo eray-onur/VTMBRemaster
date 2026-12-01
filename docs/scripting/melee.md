@@ -36,7 +36,7 @@ What a blow does, as `vampire.dll` works it out (read from its code; code: `sim:
 
 **The rolls** (`CBaseCombatCharacter::CalcAndStoreMeleeDiceRolls`, made for each defender as the blow is aimed; OpenBL rolls when the blow lands, which comes to the same):
 
-- **Attack** (`GetRawAttackValue`): no dice. The weapon activation's `BaseLethality`, plus the attacker's value of the `Dmg`'s feat (the sum of its bases: Brawl + Strength for `Close_Combat_Brawl`), less its `SkillRequirement`, not below 0. A new Brujah (Strength 2, Brawl 1) attacks at 8 + 3 − 1 = 10 with the fists, every time; Potence adds to Strength, so to this. The cvar `raw_attack_value_forced` (−1: off) overrides the feat's value.
+- **Attack** (`GetRawAttackValue`): no dice. The weapon activation's `BaseLethality`, plus the attacker's value of the `Dmg`'s feat (the sum of its bases: Brawl + Strength for `Close_Combat_Brawl`), less its `SkillRequirement`, not below 0. A new Brujah (Strength 2, Brawl 1) attacks at 8 + 3 − 1 = 10 with the fists, every time, 11 with the clan's effect (`Clan (Brujah)`: `Close_Combat_Brawl` +1, [characters.md](characters.md)); Potence adds to Strength, so to this. The cvar `raw_attack_value_forced` (−1: off) overrides the feat's value.
 - **Defence:** the defender's `Defensive_Maneuvers` (Dodge + Wits) rolled at `Damage_Info`'s `Defense_Difficulty_NPC` (7; the player's is 3): its successes less ones. Against the player, NPCs add a bonus capped by the cvar `defense_bonus_cap` (not yet).
 - **Soak:** the defender's soak feat for the weapon's damage (`Soak_vs_Bashing`, Armor_Rating + Stamina + Soak_Pool, for a mortal hit by fists) at `Soak_Difficulty_NPC` (7; the player's 3).
 

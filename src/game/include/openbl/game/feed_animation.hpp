@@ -11,7 +11,10 @@
 // body stays where it was. The phases change as a sequence ends: engage,
 // then the bite if the player feeds (else RELEASE); the bite and each round
 // of the feed loop lead to the loop again while the player feeds, else to
-// FEED_RELEASE.
+// FEED_RELEASE. Either release is RELEASE_PC_FLYBACK, the victim throwing
+// the player off, when its back is to a wall (sim::thrown_back); the
+// player's feet follow where the body landed. A rat (grapple type 6) plays
+// ACT_RAT_FEED_ENGAGE, _LOOP and _RELEASE instead, with no bite.
 
 #include "openbl/game/camera.hpp"
 #include "openbl/game/npc_actions.hpp"
@@ -70,6 +73,10 @@ public:
     sim::EntityId victim() const { return victim_; }
     // The player's facing while it lasts.
     float yaw() const { return yaw_; }
+    // A rat is being fed on.
+    bool rat() const { return rat_; }
+    // The release playing throws the player off.
+    bool thrown() const { return thrown_; }
 
 private:
     struct Found {
@@ -79,24 +86,33 @@ private:
         std::size_t index = 0;
     };
     std::optional<Found> find(const std::string& model, const std::string& activity);
-    // ACT_FEEDING_<phase>_<role>... for the side and sizes chosen.
+    // ACT_<FEEDING|RAT_FEED>_<phase>_<role>... for the side and sizes chosen.
     std::string attacker(std::string_view phase) const;
     std::string victim_activity(std::string_view phase) const;
     // `victim`: the victim plays its side too (moving by its root motion if
     // `moving`).
     void begin(std::string_view phase, sim::World& world, NpcActions& actions, float time, bool loop,
                bool victim = true, bool moving = false);
-    void release(std::string_view phase, bool dead, sim::World& world, NpcActions& actions, float time);
+    // `plain`: the release when the victim keeps its feet (RELEASE,
+    // FEED_RELEASE); thrown back, RELEASE_PC_FLYBACK.
+    void release(std::string_view plain, bool dead, sim::World& world, NpcActions& actions, float time);
+    // The fly-back over: the player stands where its body landed (the
+    // sequence's last Bip01 offset from its first, turned to the facing),
+    // if nothing is in the way.
+    void land(sim::World& world);
 
     NpcActions& models_;
     sim::EntityId victim_ = sim::kNoEntity;
     sim::EntityId drained_ = sim::kNoEntity;
     std::string player_model_, victim_model_;
+    std::string prefix_ = "FEEDING";                 // RAT_FEED for a rat.
     std::string attacker_size_, victim_size_, side_; // TALLVICTIM, TALLATTACKER, BACK.
     float yaw_ = 0;
+    bool rat_ = false, thrown_ = false;
     enum class Phase { Engage, Bite, Loop, Release } phase_ = Phase::Engage;
     float phase_start_ = 0, phase_length_ = 0;
     Body body_;
+    std::optional<Found> body_found_; // The attacker's sequence playing.
     std::uint32_t number_ = 0x40000000u;
 };
 

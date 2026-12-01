@@ -9,6 +9,7 @@
 
 #include "openbl/sim/script_host.hpp"
 #include "openbl/formats/bsp.hpp"
+#include "openbl/formats/vdata.hpp"
 
 #include <random>
 
@@ -16,17 +17,44 @@ namespace openbl::sim {
 
 class World;
 class Player;
+class Character;
 
 // The victim the feed key would take: the character a box 8 units each way,
 // swept from the eyes to 32 units ahead and 32 below along the view, hits
-// (alive, a character with a sheet); kNoEntity if none.
+// (alive, a character with a sheet); failing that, the nearest living rat
+// (npc_VRat) within rat_feed_radius (120 units) and rat_feed_arc (90
+// degrees, 45 each side of the view's yaw) that the eyes can see; kNoEntity
+// if none.
 EntityId find_feed_victim(World& world, const Player& player, float pitch, float yaw);
+
+// A rat (the original's Classify 13): fed on with the ACT_RAT_FEED_
+// activities, as grapple type 6.
+bool rat_victim(const World& world, EntityId victim);
+
+// FeedBegin's bonus: the points the first pulse gives over its one, the sum
+// of the player's "Damage N" trait effects on BloodPool (History (Lowborn)'s
+// 2, History (Blunt Fangs)' -2), where the player's Fx_Feed_Bonus_Opp_Gender
+// asks a victim of the other sex and Fx_Feed_Bonus_Tramps a victim whose
+// template is a "Tramp" (bums, hookers) or else gives nothing. A penalty
+// skips that many points of the pulses to come, never past the victim's
+// last (bonus + its blood >= 1). The shipped Perv and Slut histories set
+// the sex gate over no bonus at all: OpenBL gives them the point the gate
+// implies, the original none.
+int feed_bonus(const Character& me, const Character& them, const formats::CharTemplate& theirs);
+
+// The grapple update's choice of release (CBasePlayer virtual 0x6a8,
+// 0x10165790): the player is thrown off (RELEASE_PC_FLYBACK) when a hull the
+// victim's size, swept from where it stands to 100 units behind its facing,
+// is blocked (or starts in something): with its back near a wall the victim
+// shoves the player away instead of stumbling back.
+bool thrown_back(const World& world, EntityId victim, EntityId player);
 
 enum class FeedAttempt {
     Fed,           // Feeding began.
     NoVictim,      // Nothing to feed on.
     NotFeedable,   // Not a victim (dead, drained, "NoBiting", already feeding).
     Sated,         // The player's blood is full (Feed_Failed_Sated).
+    CannotRatFeed, // A Ventrue (Fx_Cannot_Rat_Feed) on a rat (Feed_Failed_Cannot_Rat_Feed).
     NotBlueblood,  // A Ventrue, and the victim no blue blood (Feed_Failed_Not_Blueblood).
     BadBlood,      // The victim's blood is bad (Feed_Failed_BadBlood).
     Resisted,      // It fought the player off (Feed_Attempt_Failed).

@@ -263,10 +263,14 @@ TEST_CASE("Damage: melee blows, as the original rolls them") {
     CHECK(weapon.damage.kind == DamageKind::Bashing);
     CHECK(weapon.damage.dice == 2);
 
-    // A Brujah of Strength 2 and Brawl 1 attacks at 8 + 3 - 1, every time.
+    // A Brujah of Strength 2 and Brawl 1 attacks at 8 + 3 + 1 - 1, every
+    // time: the clan's effect adds one to Close_Combat_Brawl. Without it
+    // (the worked numbers below), 10.
     Character me = Character::from_template(rules, "Player_Brujah", 1);
     me.set("Strength", 2);
     me.set("Brawl", 1);
+    CHECK(melee_attack_value(me, weapon) == 11);
+    me.remove_effect("Clan (Brujah)");
     CHECK(melee_attack_value(me, weapon) == 10);
     me.add_effect("Discipline (Potence)"); // Strength +1.
     CHECK(melee_attack_value(me, weapon) == 11);

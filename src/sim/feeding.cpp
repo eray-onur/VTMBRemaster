@@ -53,13 +53,86 @@ EntityId find_feed_victim(World& world, const Player& player, float pitch, float
                             eye[2] + 32 * forward[2] - 32 * up[2]};
     const Trace t = world.trace(eye, end, {-8, -8, -8}, {8, 8, 8},
                                 contents::Solid | contents::Moveable | contents::Window | contents::Monster, player.id());
-    if (t.fraction >= 1.0f || t.entity < 0) {
-        return kNoEntity;
+    if (t.fraction < 1.0f && t.entity >= 0) {
+        const auto id = static_cast<EntityId>(t.entity);
+        const Entity* e = world.entity(id);
+        Character* c = e && npc_character_class(e->classname()) ? world.character(id) : nullptr;
+        if (c && !dead(*c)) {
+            return id;
+        }
     }
-    const auto id = static_cast<EntityId>(t.entity);
-    const Entity* e = world.entity(id);
-    Character* c = e && npc_character_class(e->classname()) ? world.character(id) : nullptr;
-    return c && !dead(*c) ? id : kNoEntity;
+    // Nothing in front: the nearest living rat in the cone (rat_feed_arc 90
+    // degrees, rat_feed_radius 120 units; LookForGrappleVictim's RatFilter,
+    // Classify 13) the eyes can see.
+    constexpr float kRadius = 120.0f, kCosHalfArc = 0.70710678f;
+    const formats::Vec3 feet = player.feet();
+    EntityId nearest = kNoEntity;
+    float best = kRadius;
+    for (const EntityId id : world.find_by_class("npc_VRat")) {
+        const Entity* e = world.entity(id);
+        if (!e || e->hidden() || e->removed()) {
+            continue;
+        }
+        const formats::Vec3 at = e->position();
+        const float dx = at[0] - feet[0], dy = at[1] - feet[1], dz = at[2] - feet[2];
+        const float distance = std::sqrt(dx * dx + dy * dy + dz * dz);
+        const float flat = std::sqrt(dx * dx + dy * dy);
+        if (distance > best || (flat > 1.0f && (dx * std::cos(y) + dy * std::sin(y)) / flat < kCosHalfArc)) {
+            continue;
+        }
+        const Character* c = world.character(id);
+        if (!c || dead(*c)) {
+            continue;
+        }
+        const Trace sight = world.trace(eye, {at[0], at[1], at[2] + 4.0f}, {}, {},
+                                        contents::Solid | contents::Moveable | contents::Window, player.id());
+        if (sight.fraction < 1.0f) {
+            continue;
+        }
+        nearest = id;
+        best = distance;
+    }
+    return nearest;
+}
+
+bool rat_victim(const World& world, EntityId victim) {
+    const Entity* e = world.entity(victim);
+    return e && formats::iequals(e->classname(), "npc_VRat");
+}
+
+int feed_bonus(const Character& me, const Character& them, const formats::CharTemplate& theirs) {
+    // The gates (FeedBegin's flag checks), then the modifiers' sum
+    // (CVTraitEffectList_t::Effect_ModInfo on BloodPool).
+    const bool other_sex = me.fx("Fx_Feed_Bonus_Opp_Gender") > 0;
+    const bool tramps = me.fx("Fx_Feed_Bonus_Tramps") > 0;
+    if (other_sex && me.current("Gender") == them.current("Gender")) {
+        return 0;
+    }
+    if (tramps && !general_flag(theirs, "Tramp")) {
+        return 0;
+    }
+    int bonus = me.damage_mod("BloodPool");
+    if (bonus == 0 && (other_sex || tramps)) {
+        bonus = 1; // OpenBL's: the gate over nothing (Perv, Slut) gives a point.
+    }
+    const int blood = them.current("BloodPool");
+    if (bonus + blood < 1) {
+        bonus = 1 - blood;
+    }
+    return bonus;
+}
+
+bool thrown_back(const World& world, EntityId victim, EntityId player) {
+    const Entity* e = world.entity(victim);
+    if (!e) {
+        return false;
+    }
+    const formats::Vec3 at = e->position();
+    const float yaw = e->yaw() * 3.14159265f / 180.0f;
+    const formats::Vec3 behind{at[0] - std::cos(yaw) * 100.0f, at[1] - std::sin(yaw) * 100.0f, at[2]};
+    const Trace t = world.trace(at, behind, kNpcHullMins, kNpcHullMaxs,
+                                contents::Solid | contents::Moveable | contents::Window | contents::Monster, player);
+    return t.fraction < 1.0f || t.start_solid || t.all_solid;
 }
 
 FeedAttempt attempt_feed(World& world, Player& player, EntityId victim, bool fighting, std::mt19937& rng) {
@@ -80,6 +153,13 @@ FeedAttempt attempt_feed(World& world, Player& player, EntityId victim, bool fig
         player.infobar(world, "feed_failed_sated");
         return FeedAttempt::Sated;
     }
+    // Fx_Cannot_Rat_Feed (the Ventrue): the original takes hold of the rat
+    // and its pulses give nothing (Feed, 0x1033a5f1); OpenBL refuses with
+    // the message the data keeps for it (no sound shipped).
+    if (rat_victim(world, victim) && me->fx("Fx_Cannot_Rat_Feed") > 0) {
+        world.infobar("Feed_Failed_Cannot_Rat_Feed", 53);
+        return FeedAttempt::CannotRatFeed;
+    }
     if (general_flag(template_of(world, player.id()), "Is_BlueBlood") && !general_flag(theirs, "Is_BlueBlood")) {
         player.infobar(world, "feed_failed_not_blueblood");
         return FeedAttempt::NotBlueblood;
@@ -99,12 +179,8 @@ FeedAttempt attempt_feed(World& world, Player& player, EntityId victim, bool fig
             return FeedAttempt::Resisted;
         }
     }
-    // FeedBegin: the bonus a feeding trait gives against the other sex.
-    int bonus = 0;
-    if (me->fx("Fx_Feed_Bonus_Opp_Gender") > 0 && me->current("Gender") != them->current("Gender")) {
-        bonus = me->fx("Fx_Feed_Bonus_Opp_Gender");
-    }
-    player.begin_feeding(world, victim, bonus);
+    // FeedBegin: the histories' bonus or penalty.
+    player.begin_feeding(world, victim, feed_bonus(*me, *them, theirs));
     // StartGrappleAttack's criminal act (1), then Feed's (3, supernatural 2)
     // with each pulse (docs/scripting/reactions.md).
     world.criminal_act(1, -1, "Grapple");
@@ -122,6 +198,13 @@ void Player::begin_feeding(World& world, EntityId victim, int bonus) {
     Feeding f;
     f.victim = victim;
     f.bonus = bonus;
+    f.rat = rat_victim(world, victim);
+    // Feed: a rat gives the Nosferatu (FX_Increased_Rat_Feed) three points a
+    // pulse, and a penalty is forgotten on one.
+    if (f.rat && character() && character()->fx("FX_Increased_Rat_Feed") > 0) {
+        f.per_pulse = 3;
+        f.bonus = std::max(f.bonus, 0);
+    }
     // The victim's blood when full, against which its health falls.
     f.victim_full = std::max(them->stat("BloodPool") ? them->stat("BloodPool")->base : 0, 1);
     // The first pulse comes after (its blood + 1) x 0.15 + 0.3 seconds.
@@ -143,9 +226,10 @@ void Player::begin_feeding(World& world, EntityId victim, int bonus) {
     };
     f.heartbeat = loop(id(), "Interface/heartbeat_loop.wav", 0);
     const std::string mine = std::string("character/") + (character() && character()->male() ? "male" : "female");
-    world.play_sound(id(), world.scheme_sound(mine, "feed_on_start"));
+    const std::string on = f.rat ? "feed_on_animal_" : "feed_on_";
+    world.play_sound(id(), world.scheme_sound(mine, on + "start"));
     play_character_sound(world, victim, "fed_upon_start");
-    f.loop = loop(id(), world.scheme_sound(mine, "feed_on_loop"), 75);
+    f.loop = loop(id(), world.scheme_sound(mine, on + "loop"), 75);
     f.victim_loop = loop(victim, world.scheme_sound(character_sound_folder(world, victim), "fed_upon_loop"), 75);
     feeding_ = f;
 }
@@ -158,7 +242,7 @@ void Player::stop_feeding(World& world) {
         world.stop_sound(s);
     }
     const std::string mine = std::string("character/") + (character() && character()->male() ? "male" : "female");
-    world.play_sound(id(), world.scheme_sound(mine, "feed_on_end"));
+    world.play_sound(id(), world.scheme_sound(mine, feeding_->rat ? "feed_on_animal_end" : "feed_on_end"));
     if (const Character* them = world.character(feeding_->victim); them && !sim::dead(*them)) {
         play_character_sound(world, feeding_->victim, "fed_upon_end");
     }
@@ -179,9 +263,17 @@ void Player::feed_tick(World& world) {
     while (feeding_ && world.time() >= feeding_->next_pulse) {
         world.criminal_act(3, -1, "Feed");
         world.supernatural_act(2, -1, "Feed");
-        // A pulse: a point of blood (the bonus once, with the first), each
-        // healing the player by VampFeedingHeal_Info's ratio.
-        const int points = 1 + std::exchange(feeding_->bonus, 0);
+        // A pulse: its points of blood (a bonus once, with the first; a
+        // penalty skipping points until it is paid), each healing the
+        // player by VampFeedingHeal_Info's ratio.
+        int points = feeding_->per_pulse;
+        if (feeding_->bonus > 0) {
+            points += std::exchange(feeding_->bonus, 0);
+        }
+        while (feeding_->bonus < 0 && points > 0) {
+            ++feeding_->bonus;
+            --points;
+        }
         for (int i = 0; i < points; ++i) {
             me->add("BloodPool", 1);
             heal(*me, me->rules().health.blood_to_health);

@@ -165,7 +165,9 @@ private:
         EntityId victim = kNoEntity;
         double next_pulse = 0;
         float interval = 0;  // Seconds to the next pulse (m_flNextFeedDuration).
-        int bonus = 0;       // Points more with the next pulse.
+        int bonus = 0;       // Points more with the next pulse; below 0, points the pulses skip.
+        int per_pulse = 1;   // Points a pulse gives (3 from a rat with FX_Increased_Rat_Feed).
+        bool rat = false;    // A rat: the Feed_On_Animal_ sounds.
         int victim_full = 1; // The victim's blood when full.
         SoundId heartbeat = 0, loop = 0, victim_loop = 0;
     };

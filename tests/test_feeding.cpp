@@ -228,3 +228,209 @@ TEST_CASE("Feeding integration: let go during the grab, a plain release") {
     CHECK(phases[1] == "feeding_attacker_tallvictim_back_release");
     CHECK_FALSE(feed.active());
 }
+
+TEST_CASE("Feeding: the histories' bonus, gated by sex and tramps; the clans' rat flags") {
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem gfs(*game);
+    const sim::Rules rules = sim::Rules::load(gfs);
+    // The clan's trait effects come with the character.
+    const sim::Character nosferatu = sim::Character::from_template(rules, "Player_Nosferatu", 1);
+    CHECK(nosferatu.fx("FX_Increased_Rat_Feed") == 1);
+    CHECK(nosferatu.current("Appearance") <= 0);
+    CHECK(sim::Character::from_template(rules, "Player_Ventrue", 1).fx("Fx_Cannot_Rat_Feed") == 1);
+    const sim::Character tremere = sim::Character::from_template(rules, "Player_Tremere", 0);
+    CHECK(tremere.fx("Fx_Cannot_Rat_Feed") == 0);
+
+    sim::Character me = sim::Character::from_template(rules, "Player_Toreador", 1);
+    sim::Character bum = sim::Character::from_template(rules, "Bum", 1);
+    sim::Character woman = sim::Character::from_template(rules, "NPCGeneric", 0);
+    const auto bum_template = formats::resolve_char_template(rules.templates, "Bum");
+    const auto generic = formats::resolve_char_template(rules.templates, "NPCGeneric");
+    bum.set("BloodPool", 5);
+    woman.set("BloodPool", 5);
+    // No history: nothing over the pulse's point.
+    CHECK(sim::feed_bonus(me, bum, bum_template) == 0);
+    CHECK(sim::feed_bonus(me, woman, generic) == 0);
+    // Lowborn: "Damage 2" on BloodPool, for tramps only.
+    me.add_effect("History (Lowborn)");
+    CHECK(me.damage_mod("BloodPool") == 2);
+    CHECK(sim::feed_bonus(me, bum, bum_template) == 2);
+    CHECK(sim::feed_bonus(me, woman, generic) == 0);
+    me.remove_effect("History (Lowborn)");
+    // Perv: the other sex's gate over no bonus; OpenBL's point.
+    me.add_effect("History (Perv)");
+    CHECK(me.damage_mod("BloodPool") == 0);
+    CHECK(sim::feed_bonus(me, woman, generic) == 1);
+    CHECK(sim::feed_bonus(me, bum, bum_template) == 0); // A man on a man.
+    me.remove_effect("History (Perv)");
+    // Blunt Fangs: a penalty of 2, never past the victim's last point.
+    me.add_effect("History (Blunt Fangs)");
+    CHECK(sim::feed_bonus(me, woman, generic) == -2);
+    woman.set("BloodPool", 2);
+    CHECK(sim::feed_bonus(me, woman, generic) == -1);
+    woman.set("BloodPool", 1);
+    CHECK(sim::feed_bonus(me, woman, generic) == 0);
+}
+
+namespace {
+
+// A rat put down `ahead` units from the player along `yaw`, spawned.
+sim::EntityId make_rat(sim::World& w, const sim::Player& player, float yaw, float ahead) {
+    const formats::Vec3 feet = player.feet();
+    const float r = yaw * 3.14159265f / 180.0f;
+    const std::string origin = std::to_string(feet[0] + std::cos(r) * ahead) + " " +
+                               std::to_string(feet[1] + std::sin(r) * ahead) + " " + std::to_string(feet[2]);
+    const sim::EntityId rat = w.create({{"classname", "npc_VRat"},
+                                        {"origin", origin},
+                                        {"angles", "0 0 0"},
+                                        {"model", "models/character/monster/rat/rat.mdl"},
+                                        {"stattemplate", "Rat"}});
+    w.spawn(rat);
+    return rat;
+}
+
+} // namespace
+
+TEST_CASE("Feeding integration: rats in the cone, one pulse each; the Nosferatu's three points, the Ventrue's none") {
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem gfs(*game);
+    game::Session session(gfs, {});
+    session.start("sm_hub_1");
+    sim::World& w = session.world();
+    sim::Player& player = *w.player();
+    sim::Character& me = *player.character();
+    std::mt19937 rng(3);
+    player.teleport(w, {-953.0f, -2267.35f, -106.0f});
+    // Facing away from the pedestrian (+x): a rat 60 units ahead.
+    const sim::EntityId rat = make_rat(w, player, 180.0f, 60.0f);
+    REQUIRE(w.character(rat));
+    CHECK(w.character(rat)->current("BloodPool") == 1);
+    CHECK(sim::rat_victim(w, rat));
+    // Looked at: taken; looked away from (outside the 90 degree arc): not.
+    CHECK(sim::find_feed_victim(w, player, 0.0f, 180.0f) == rat);
+    CHECK(sim::find_feed_victim(w, player, 0.0f, 150.0f) == rat);
+    CHECK(sim::find_feed_victim(w, player, 0.0f, 90.0f) == sim::kNoEntity);
+    // Its one point of blood: one pulse at (1 + 1) x 0.15 + 0.3 s, and it
+    // is dead.
+    me.set("BloodPool", 1);
+    REQUIRE(sim::attempt_feed(w, player, rat, false, rng) == sim::FeedAttempt::Fed);
+    w.advance(0.55);
+    CHECK(me.current("BloodPool") == 1);
+    w.advance(0.1);
+    CHECK(me.current("BloodPool") == 2);
+    CHECK(sim::dead(*w.character(rat)));
+    CHECK(player.feeding() == sim::kNoEntity);
+    // A Nosferatu: three points from one.
+    me.add_effect("Clan (Nosferatu)");
+    const sim::EntityId second = make_rat(w, player, 180.0f, 50.0f);
+    me.set("BloodPool", 1);
+    REQUIRE(sim::attempt_feed(w, player, second, false, rng) == sim::FeedAttempt::Fed);
+    w.advance(0.7);
+    CHECK(me.current("BloodPool") == 4);
+    CHECK(sim::dead(*w.character(second)));
+    me.remove_effect("Clan (Nosferatu)");
+    // A Ventrue: refused.
+    me.add_effect("Clan (Ventrue)");
+    const sim::EntityId third = make_rat(w, player, 180.0f, 50.0f);
+    CHECK(sim::attempt_feed(w, player, third, false, rng) == sim::FeedAttempt::CannotRatFeed);
+    CHECK(player.feeding() == sim::kNoEntity);
+    me.remove_effect("Clan (Ventrue)");
+    // The embrace on a rat: the grab, the loop, the release, no bite.
+    const sim::EntityId fourth = make_rat(w, player, 180.0f, 50.0f);
+    me.set("BloodPool", 1);
+    REQUIRE(sim::attempt_feed(w, player, fourth, false, rng) == sim::FeedAttempt::Fed);
+    game::NpcActions actions(gfs);
+    game::FeedAnimation feed(actions);
+    REQUIRE(feed.start(w, actions, player, game::player_body_model(*w.rules(), me), fourth, 0.0f));
+    CHECK(feed.rat());
+    std::vector<std::string> phases;
+    for (float t = 0.0f; t < 2.0f; t += 0.05f) {
+        const auto b = feed.update(w, actions, true, t);
+        REQUIRE(b);
+        if (phases.empty() || phases.back() != b->sequence) {
+            phases.push_back(b->sequence);
+        }
+    }
+    player.stop_feeding(w);
+    for (float t = 2.0f; t < 8.0f; t += 0.05f) {
+        const auto b = feed.update(w, actions, false, t);
+        if (!b) {
+            break;
+        }
+        if (phases.back() != b->sequence) {
+            phases.push_back(b->sequence);
+        }
+    }
+    REQUIRE(phases.size() == 3);
+    CHECK(phases[0].starts_with("rat_feed_attacker_"));
+    CHECK(phases[0].ends_with("_engage"));
+    CHECK(phases[1].ends_with("_loop"));
+    CHECK(phases[2].ends_with("_release"));
+    CHECK_FALSE(feed.active());
+}
+
+TEST_CASE("Feeding integration: a victim with its back to a wall throws the player off") {
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem gfs(*game);
+    game::Session session(gfs, {});
+    session.start("sm_hub_1");
+    sim::World& w = session.world();
+    sim::Player& player = *w.player();
+    const sim::EntityId victim = w.find("pedestrian_male").front();
+    sim::Entity* e = w.entity(victim);
+    REQUIRE(e);
+    // A wall to the -x of where it stands: it is put 30 units from it.
+    const formats::Vec3 pos = e->position();
+    const sim::Trace wall = w.trace(pos, {pos[0] - 600.0f, pos[1], pos[2]}, sim::kNpcHullMins, sim::kNpcHullMaxs,
+                                    sim::contents::PlayerSolid, victim);
+    REQUIRE(wall.fraction < 1.0f);
+    REQUIRE(pos[0] - wall.end[0] > 160.0f);
+    const formats::Vec3 near{wall.end[0] + 30.0f, pos[1], pos[2]};
+    // Facing +x, the wall behind it: thrown. Facing the wall, open behind: not.
+    e->place(w, near, 0.0f);
+    CHECK(sim::thrown_back(w, victim, player.id()));
+    e->place(w, near, 180.0f);
+    CHECK_FALSE(sim::thrown_back(w, victim, player.id()));
+    // The embrace from the front (the player at +x facing it), let go at
+    // once: the fly-back release, and the player's feet follow the body.
+    e->place(w, near, 0.0f);
+    player.teleport(w, {near[0] + 24.0f, near[1], near[2]});
+    std::mt19937 rng(1);
+    player.character()->set("BloodPool", 1);
+    REQUIRE(sim::attempt_feed(w, player, victim, false, rng) == sim::FeedAttempt::Fed);
+    game::NpcActions actions(gfs);
+    game::FeedAnimation feed(actions);
+    REQUIRE(feed.start(w, actions, player, game::player_body_model(*w.rules(), *player.character()), victim, 0.0f));
+    const formats::Vec3 held = player.feet();
+    player.stop_feeding(w);
+    std::vector<std::string> phases;
+    for (float t = 0.0f; t < 8.0f; t += 0.05f) {
+        const auto b = feed.update(w, actions, false, t);
+        if (!b) {
+            break;
+        }
+        if (phases.empty() || phases.back() != b->sequence) {
+            phases.push_back(b->sequence);
+        }
+    }
+    REQUIRE(phases.size() == 2);
+    CHECK(phases[0] == "feeding_attacker_tallvictim_front_engage");
+    CHECK(phases[1] == "feeding_attacker_tallvictim_front_release_pc_flyback");
+    CHECK(feed.thrown());
+    CHECK_FALSE(feed.active());
+    const formats::Vec3 after = player.feet();
+    MESSAGE("thrown from " << held[0] << "," << held[1] << " to " << after[0] << "," << after[1]);
+    CHECK(std::abs(after[0] - held[0]) + std::abs(after[1] - held[1]) > 8.0f);
+}

@@ -169,6 +169,10 @@ public:
     const std::vector<std::string>& effects() const { return effects_; }
     // An Fx_ trait's value from the effects in force; 0 without one.
     int fx(std::string_view name) const;
+    // The sum of the "Damage N" modifiers on `trait` from the effects in
+    // force, whole numbers only (the disciplines' "Damage 135%" are not
+    // counted): on BloodPool, the feeding bonus (docs/scripting/feeding.md#drinking).
+    int damage_mod(std::string_view trait) const;
 
     // Fields by the original's keyvalue names, as scripts read and write
     // them: "stealth" is the current value, "base_stealth" the base one; a
