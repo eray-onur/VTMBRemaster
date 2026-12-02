@@ -11,7 +11,7 @@ The **Health** stat counts damage taken: 0 is unhurt, `Max_Health` (100) is dead
 `CBaseCombatCharacter::OnTakeDamage_Alive` takes a damage's points:
 
 - The amount is Bloodlines' damage object's result (`CVDmg_t`, below) when there is one, else Source's plain float damage. Nothing happens at 0 or less.
-- `HealthBuffer` (Thaumaturgy's Blood Shield) absorbs a percentage first (not yet: `OnTakeDamage` reads the stat (index `0x19`) with the `Thaumaturgy_Bloodshield` effect looked up (`0x103307de`) and debits it with `SubBase` before the rest goes on, the split not read; waits for Thaumaturgy).
+- `HealthBuffer` (stat `0x19`, Thaumaturgy's Blood Shield: [disciplines.md](disciplines.md#blood-shield)) takes its share first (`0x10330733`): while it is not 0, the block percent the shield set (`Health_Buffer_Block_Percent`, 50) times the damage times 0.01, truncated, comes off the damage. A share smaller than what is left of the buffer is debited from it (`SubBase`); a share as large or larger is still taken off the damage whole, the buffer is set to 0 and the shield ends on the character (`0x103307e9`, by the power's name). Nothing more happens if no damage is left. OpenBL: `sim::take_damage`, the block percent kept on the character (`Character::health_buffer_block_percent`).
 - With the player made unkillable (`events_player`'s `MakePlayerUnkillable`, which the tutorial sends on loading and `tutorial.py` undoes on leaving), damage stops at 75.
 - Its whole points (truncated) go onto Health. Damage with any of the bits `0xC8000008` (`DMG_BURN` and three of Bloodlines' own) also goes onto `Health_Aggravated_Dmg`.
 - Then `OnTakeDamage` starts the slow healing over (`BeginVampHeal_HOT`), and if Health has reached `Max_Health` the character dies (`Event_Killed`). The `events_player` entities fire `OnPlayerTookDamage` and `OnPlayerKilled` (one map uses the latter).
@@ -58,7 +58,7 @@ Dead, the player stops moving. The client shows `vdata/signs/death.txt`: "You've
 
 ## Not yet
 
-Knockbacks, Blood Shield's `HealthBuffer`, burning (a burn sets NPCs alight) and the weighting tables Heavy and Light. These belong with combat. Melee blows, their defence and soak rolls and damage to NPCs are in [melee.md](melee.md#resolution). The frenzy check a big hit asks (`VampFrenzy_Info`'s `Dmg_Amount` 26, `AggrDmg_Amount` 22) is in [frenzy.md](frenzy.md).
+Knockbacks, burning (a burn sets NPCs alight) and the weighting tables Heavy and Light. These belong with combat. Melee blows, their defence and soak rolls and damage to NPCs are in [melee.md](melee.md#resolution). The frenzy check a big hit asks (`VampFrenzy_Info`'s `Dmg_Amount` 26, `AggrDmg_Amount` 22) is in [frenzy.md](frenzy.md).
 
 ## Death
 

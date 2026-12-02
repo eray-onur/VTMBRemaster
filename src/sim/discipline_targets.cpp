@@ -289,6 +289,13 @@ void DisciplineHits::land(World& world, const formats::DisciplineTarget& power, 
     h.caster = caster;
     h.schedule = hit->field("AI_Schedule");
     h.effect = hit->field("Effect");
+    // Or its TraitEffect block's (Blood Shield's Fx_Bloodshield, Presence's
+    // and Dementation's: 33 hits name theirs so).
+    if (h.effect.empty()) {
+        if (const formats::DisciplineBlock* trait = hit->block("TraitEffect")) {
+            h.effect = trait->field("Effect");
+        }
+    }
     h.remove_on_damage = power.remove_on_damage;
     h.remove_on_bump = power.remove_on_bump;
     if (const formats::DisciplineBlock* on_end = hit->block("OnEnd")) {
@@ -320,8 +327,14 @@ void DisciplineHits::land(World& world, const formats::DisciplineTarget& power, 
         victim->set("BloodPool",
                     std::min(max, victim->current("BloodPool") + static_cast<int>(roll_range(blood, rng_))));
     }
+    // Blood Shield: a buffer of health (80; the Blood Guardian's 300) that
+    // takes Health_Buffer_Block_Percent of each damage (50%) until spent
+    // (docs/scripting/damage.md#taking-damage).
     if (const std::string_view buffer = hit->field("Health_Buffer"); !buffer.empty() && victim) {
         victim->set("HealthBuffer", static_cast<int>(roll_range(buffer, rng_)));
+        victim->health_buffer_block_percent =
+            std::atoi(std::string(hit->field("Health_Buffer_Block_Percent")).c_str());
+        h.buffer = victim->current("HealthBuffer") > 0;
     }
     if (!h.effect.empty() && victim && !dead(*victim)) {
         victim->add_effect(h.effect);
@@ -399,7 +412,10 @@ void DisciplineHits::advance(World& world) {
     for (std::size_t i = 0; i < hits_.size();) {
         const Character* c = character_of(world, hits_[i].target);
         const bool gone = !c || dead(*c);
-        if (gone || (hits_[i].until >= 0 && now >= hits_[i].until)) {
+        // A buffer spent ends its hit (OnTakeDamage_Alive ends the power
+        // as the damage empties it, 0x103307e9).
+        const bool spent = hits_[i].buffer && c && c->current("HealthBuffer") <= 0;
+        if (gone || spent || (hits_[i].until >= 0 && now >= hits_[i].until)) {
             end(world, i, false);
         } else {
             ++i;
@@ -458,6 +474,13 @@ void DisciplineHits::end(World& world, std::size_t index, bool interrupted) {
             }
             if (const formats::DisciplineBlock* table = p.hit(h.table)) {
                 if (const formats::DisciplineBlock* after = table->block(interrupted ? "OnInterrupt" : "OnEnd")) {
+                    // Blood Shield's end: "Health_Buffer" "-1", the buffer gone.
+                    if (const std::string_view buffer = after->field("Health_Buffer"); !buffer.empty()) {
+                        if (Character* victim = character_of(world, h.target); victim && std::atoi(std::string(buffer).c_str()) < 0) {
+                            victim->set("HealthBuffer", 0);
+                            victim->health_buffer_block_percent = 0;
+                        }
+                    }
                     if (const formats::DisciplineBlock* casting = after->block("Trigger_Casting")) {
                         cast_back(world, *casting, h.caster, h.target);
                     }

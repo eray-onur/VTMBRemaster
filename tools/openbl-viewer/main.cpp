@@ -1791,11 +1791,17 @@ public:
         // player is: 1 - clamp((light - low) / (255 - low)), the light where
         // they stand (0 to 255) and low 16 x (12 - the level). One overlay a
         // frame: Obfuscate's over Celerity's.
+        // Blood Shield's (CViewRender::DrawBloodshieldOverlay, 0x101a00a0):
+        // while the player's HealthBuffer is 1 or more, its
+        // effects/Bloodshield_overlay at cl_overlay_bloodshield_scale (0.6),
+        // blurred by cl_overlay_bloodshield_blur (0.002); over Celerity's,
+        // under Obfuscate's.
         const sim::Player* player = simulation_->player();
         const sim::Character* sheet = walking_ && player ? player->character() : nullptr;
         const int trail = sheet ? sheet->fx("Fx_Motion_Trail") : 0;
         const int obfuscate = sheet ? std::clamp(sheet->current("Active_Obfuscate"), 0, 5) : 0;
-        if (trail > 0 || obfuscate > 0) {
+        const bool shielded = sheet && sheet->current("HealthBuffer") >= 1;
+        if (trail > 0 || obfuscate > 0 || shielded) {
             if (!feedback_) {
                 feedback_ = std::make_unique<render::ScreenFeedback>(device_);
             }
@@ -1807,7 +1813,9 @@ public:
                 const float low = 16.0f * static_cast<float>(12 - obfuscate);
                 const float light = characters_ ? characters_->player_light_level().value_or(0.0f) : 0.0f;
                 const float hidden = 1.0f - std::clamp((light - low) / (255.0f - low), 0.0f, 1.0f);
-                feedback_->combine(cmd, 0.0f, 0.6f * hidden, 0.002f, obfuscate_mask());
+                feedback_->combine(cmd, 0.0f, 0.6f * hidden, 0.002f, overlay_mask("obfuscate_overlay"));
+            } else if (shielded) {
+                feedback_->combine(cmd, 0.0f, 0.6f, 0.002f, overlay_mask("bloodshield_overlay"));
             } else {
                 const float x = static_cast<float>(std::clamp(trail - 1, 0, 4)) * 0.125f;
                 feedback_->combine(cmd, (0.005f + 0.025f * x) * 0.5f, (0.5f + 0.2f * x) * 0.3f);
@@ -2098,21 +2106,28 @@ private:
     }
     rhi::Device& device_;
     std::unique_ptr<render::ScreenFeedback> feedback_; // Celerity's motion blur, Obfuscate's overlay.
-    std::unique_ptr<rhi::Texture> obfuscate_mask_;
-    bool obfuscate_mask_read_ = false;
-    // effects/Obfuscate_overlay's $masktexture; null if it cannot be read.
-    const rhi::Texture* obfuscate_mask() {
-        if (!obfuscate_mask_read_) {
-            obfuscate_mask_read_ = true;
-            if (const auto data = gfs_.read("materials/effects/obfuscate_overlay.vtf")) {
+    std::map<std::string, std::unique_ptr<rhi::Texture>> overlay_masks_; // Read once each; null if unreadable.
+    // A ScreenFeedback overlay's $masktexture (effects/Obfuscate_overlay,
+    // effects/Bloodshield_overlay), a .tth/.ttz pair as the game ships
+    // textures; null if it cannot be read.
+    const rhi::Texture* overlay_mask(const std::string& name) {
+        const auto [it, fresh] = overlay_masks_.try_emplace(name);
+        if (fresh) {
+            const std::string path = "materials/effects/" + name;
+            if (const auto tth = gfs_.read(path + ".tth")) {
                 try {
-                    obfuscate_mask_ = render::upload_vtf(device_, formats::VtfTexture::parse(*data));
+                    const auto ttz = gfs_.read(path + ".ttz");
+                    auto vtf = formats::assemble_vtf(*tth, ttz ? std::optional(std::span<const std::byte>(*ttz))
+                                                               : std::nullopt);
+                    it->second = render::upload_vtf(device_, formats::VtfTexture::parse(std::move(vtf.data)));
                 } catch (const std::exception& e) {
-                    std::cout << "effects/obfuscate_overlay: " << e.what() << "\n";
+                    std::cout << "effects/" << name << ": " << e.what() << "\n";
                 }
+            } else {
+                std::cout << "effects/" << name << ": not found\n";
             }
         }
-        return obfuscate_mask_.get();
+        return it->second.get();
     }
     const vfs::GameFileSystem& gfs_;
     bool water_targets_ = true; // false: water without reflection and refraction (--no-water).

@@ -67,7 +67,8 @@ So `bounds` is the box's half-width, and the drops are thin because the sprite k
 ## Not done yet
 
 - Calibration on more effects (steam, smoke, water drops): the smoke above the barrel fire is too bright.
-- Bursts on later frames, `distance` emission, `depth_offset`, `no_z_test`, `flat`, `sortfront`, `lighting` (scaled by scene lighting).
+- Bursts on later frames, `distance` emission, `depth_offset` in the world, `no_z_test`, `flat`, `sortfront`, `lighting` (scaled by scene lighting).
+- Effects drawn in the view (`ScreenCenter`, `ScreenBorder`) take `Depth_offset` as a depth: a negative offset sets their particles that much farther ahead at the same size, as their sizes suggest (Fortitude's 0.6 at 0, Dominate's cast 15 at -10, Blood Shot's 39 at -20, the shock's 10 to 80 and Blood Shield's drops 10 to 20 at -100); `client.dll`'s use of the key is not read. They draw over the world (no depth test, after every other translucent), as the original draws the view model's space after the world.
 - `collide`'s `self` (bounce, gravity, friction) and `vdecal` decals; collisions with displacements and props; `refract` and `normal` (refracting effects).
 - Rain: the 1.6× brighter streak peaks; the splashes and ripple rings not compared yet.
 - The light that fire effects cast (the original lights the bums around the barrel; probably a separate dynamic light).

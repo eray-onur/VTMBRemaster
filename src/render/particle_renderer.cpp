@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <optional>
 #include <sstream>
 
@@ -182,6 +183,13 @@ void ParticleRenderer::collect_quads(Emitter& em) {
         return out;
     };
     for (particles::ParticleQuad& q : em.quads) {
+        // Depth_offset, in the view's units: a negative offset sets the
+        // particle that much farther ahead, at the same size (smaller on
+        // screen). The in-view sprites' sizes follow it (Fortitude's 0.6 at
+        // 0, Presence's 3 at 0, Dominate's cast 15 at -10, Blood Shot's 39 at
+        // -20, the shock's 10 to 80 and Blood Shield's 10 to 20 at -100), so
+        // OpenBL reads it as a depth; client.dll's use of it is not read.
+        q.position[0] -= q.depth_offset;
         q.position = carry(q.position, true);
         q.velocity = carry(q.velocity, false);
         if (q.normal != particles::Vec3{}) {
@@ -225,6 +233,9 @@ void ParticleRenderer::create_pipeline() {
     pd.depth_write = false;
     pd.blend = rhi::BlendMode::Premultiplied;
     pipeline_ = device_.create_pipeline(pd);
+    // Effects drawn in the view: over the world, whatever stands in front.
+    pd.depth_test = false;
+    view_pipeline_ = device_.create_pipeline(pd);
     rhi::SamplerDesc sd;
     sd.address = rhi::AddressMode::Clamp;
     sampler_ = device_.create_sampler(sd);
@@ -335,6 +346,18 @@ void ParticleRenderer::collect_translucent(const formats::BspDrawOrder& order, c
         if (em.quads.empty()) {
             continue;
         }
+        // Drawn in the view: in front of everything, as the original draws
+        // the view model's space after the world (never culled, the nearest
+        // slot, and no depth test: draw_translucent_item).
+        if (em.frame) {
+            TranslucentItem item;
+            item.slot = std::numeric_limits<std::uint32_t>::max();
+            item.distance = 0.0f;
+            item.source = source;
+            item.index = static_cast<std::uint32_t>(i);
+            out.push_back(item);
+            continue;
+        }
         formats::Vec3 lo{1e30f, 1e30f, 1e30f}, hi{-1e30f, -1e30f, -1e30f};
         for (const auto& q : em.quads) {
             const float r = 0.5f * std::max(q.width, q.height);
@@ -410,7 +433,7 @@ void ParticleRenderer::draw_translucent_item(rhi::CommandList& cmd, std::uint32_
     std::copy(pass_fog_.color.begin(), pass_fog_.color.end(), pc.fog);
     pc.fog[3] = pass_fog_.mode();
     pc.eye[3] = pass_fog_.water_z;
-    cmd.set_pipeline(*pipeline_);
+    cmd.set_pipeline(emitters_[index].frame ? *view_pipeline_ : *pipeline_);
     cmd.set_vertex_buffer(*corners_);
     cmd.set_index_buffer(*indices_);
     cmd.push_constants(&pc, sizeof(pc));

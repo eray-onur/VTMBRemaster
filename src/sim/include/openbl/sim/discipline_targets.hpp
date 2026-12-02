@@ -67,6 +67,8 @@ struct DisciplineHit {
     bool remove_on_damage = false, remove_on_bump = false;
     std::string end_schedule, interrupt_schedule; // OnEnd's and OnInterrupt's AI_Schedule.
     bool interrupted = false; // Ended by damage or a bump rather than its time.
+    // It gave a HealthBuffer (Blood Shield): it ends when that is spent.
+    bool buffer = false;
 };
 
 enum class UseOutcome {

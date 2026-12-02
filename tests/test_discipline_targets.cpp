@@ -353,3 +353,49 @@ TEST_CASE("Discipline targets integration: Trance and Blood Strike on a pedestri
     w.advance(5.0);
     CHECK(hits.use(w, player, *trance, victim, rng) == sim::UseOutcome::NoBlood);
 }
+
+TEST_CASE("Discipline targets integration: Blood Shield takes half of each damage until its buffer is spent") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    vfs::GameFileSystem gfs(*dir);
+    game::Session session(gfs, {"Tremere", false, {}, {}});
+    session.start("sm_hub_1");
+    sim::World& w = session.world();
+    sim::Player& player = *w.player();
+    sim::Character& me = *player.character();
+    me.set("BloodPool", 10);
+    const formats::DisciplineTarget* shield = power(w.rules()->discipline_targets, "Bloodshield");
+    REQUIRE(shield);
+    CHECK(shield->level == 3);
+    std::mt19937 rng{5};
+    sim::DisciplineHits& hits = w.discipline_hits();
+    // Cast on the caster: three blood, a buffer of 80 taking 50% of each
+    // damage, Fx_Bloodshield on, with no end but the buffer's.
+    REQUIRE(hits.use(w, player, *shield, sim::kNoEntity, rng) == sim::UseOutcome::Used);
+    CHECK(me.current("BloodPool") == 7);
+    const sim::DisciplineHit* h = hits.on(player.id());
+    REQUIRE(h);
+    CHECK(h->buffer);
+    CHECK(h->until < 0);
+    CHECK(me.current("HealthBuffer") == 80);
+    CHECK(me.health_buffer_block_percent == 50);
+    CHECK(me.fx("Fx_Bloodshield") == 1);
+    // 30 points: the buffer takes 15, the player 15.
+    const int before = me.current("Health");
+    CHECK(player.hurt(w, 30.0f, 0) == 15);
+    CHECK(me.current("Health") - before == 15);
+    CHECK(me.current("HealthBuffer") == 65);
+    // 131 points: a share of 65 or more is still blocked whole (65), and
+    // the buffer is gone; the shield ends with it.
+    CHECK(player.hurt(w, 131.0f, 0) == 66);
+    CHECK(me.current("HealthBuffer") == 0);
+    w.advance(0.1);
+    CHECK(hits.on(player.id()) == nullptr);
+    CHECK(me.fx("Fx_Bloodshield") == 0);
+    CHECK(me.health_buffer_block_percent == 0);
+    // Without it, damage goes on whole.
+    CHECK(player.hurt(w, 4.0f, 0) == 4);
+}

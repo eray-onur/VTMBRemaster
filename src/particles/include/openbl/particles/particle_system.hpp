@@ -51,6 +51,9 @@ struct Definition {
     std::vector<SpawnDefinition> spawns;
     // "precipitation": spawned in a box around the viewer by an effect that follows it.
     bool precipitation = false;
+    // "Depth_offset": for effects drawn in the view, how far nearer the
+    // eye (negative: farther) its particles sit (OpenBL's reading).
+    float depth_offset = 0;
     // "collide": the particle ends where it meets the world, starting its
     // `spawn` particle there and its `decal` particle lying flat on the surface.
     bool collides = false;
@@ -93,6 +96,7 @@ struct ParticleQuad {
     Vec3 velocity{};
     Vec3 normal{};                     // Non-zero: lies flat on a surface facing this way (collision decals).
     const std::string* sprite = nullptr; // Stable per definition, usable as a cache key.
+    float depth_offset = 0;            // Its definition's Depth_offset (in the view only).
 };
 
 // Where a particle meets the world.

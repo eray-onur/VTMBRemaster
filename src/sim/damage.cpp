@@ -78,6 +78,18 @@ int take_damage(Character& c, float amount, int bits, bool unkillable) {
     if (!(amount > 0)) {
         return 0;
     }
+    // Blood Shield's buffer first (OnTakeDamage_Alive, 0x10330733): the
+    // block percent of the damage, truncated, is taken off it; a share as
+    // large as what is left of the buffer is still blocked whole, and the
+    // buffer is gone (the shield's hit then ends: DisciplineHits::advance).
+    if (const int buffer = c.current("HealthBuffer"); buffer != 0) {
+        const int share = static_cast<int>(static_cast<float>(c.health_buffer_block_percent) * amount * 0.01f);
+        amount -= static_cast<float>(share);
+        c.set("HealthBuffer", share >= buffer ? 0 : buffer - share);
+        if (!(amount > 0)) {
+            return 0;
+        }
+    }
     int points = static_cast<int>(amount); // Truncated, as the original's ftol.
     const int before = c.current("Health");
     if (unkillable) {

@@ -241,6 +241,9 @@ public:
     std::map<std::string, int, ILess> ammo; // Rounds carried, by weapon classname.
     // Rounds in each gun's magazine, by classname; a gun not in it is full.
     std::map<std::string, int, ILess> magazines;
+    // Blood Shield's Health_Buffer_Block_Percent: the part of each damage
+    // its HealthBuffer takes while it lasts (docs/scripting/damage.md#taking-damage).
+    int health_buffer_block_percent = 0;
     // Experience awards and quest states already paid out ("Museum04",
     // "Quest/State"), so each pays once.
     std::set<std::string, ILess> awarded;

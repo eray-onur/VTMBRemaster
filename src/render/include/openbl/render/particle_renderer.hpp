@@ -104,6 +104,7 @@ private:
     std::vector<Emitter> emitters_;
     float time_ = 0;
     std::unique_ptr<rhi::Pipeline> pipeline_;
+    std::unique_ptr<rhi::Pipeline> view_pipeline_; // For effects drawn in the view: no depth test.
     std::unique_ptr<rhi::Sampler> sampler_;
     std::unique_ptr<rhi::Buffer> corners_;
     std::unique_ptr<rhi::Buffer> indices_;
