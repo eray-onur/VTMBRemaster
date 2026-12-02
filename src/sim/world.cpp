@@ -588,6 +588,15 @@ bool World::hurt_npc(EntityId id, float points, int bits, EntityId attacker) {
     }
     play_character_sound(*this, id, "death");
     e->fire_output(*this, "OnDeath", attacker);
+    if (player_ && attacker == player_->id()) {
+        // The player's kill (CNPC_VPlayerController::Event_TookLife): a
+        // criminal act of 4, and an innocent's costs Humanity
+        // (docs/scripting/reactions.md#humanity).
+        criminal_act(4, -1, "Event_TookLife");
+        if (innocent(*this, id)) {
+            humanity_toward(*this, 3);
+        }
+    }
     const EntityId dropped = drop_weapon(id);
     if (Npc* npc = dynamic_cast<Npc*>(e)) {
         npc->fill_loot(*this, dropped != kNoEntity); // What the body keeps (containers.md#bodies).

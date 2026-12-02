@@ -482,8 +482,7 @@ bool Player::input(World& world, std::string_view name, std::string_view paramet
             infobar(world, "masquerade_violation");
         }
     } else if (iequals(name, "HumanityAdd")) {
-        c->add("Humanity", amount);
-        infobar(world, amount >= 0 ? "humanity_gain" : "humanity_loss");
+        humanity_add(world, amount); // Its message with it (reactions.md#humanity).
     } else if (iequals(name, "Bloodgain")) {
         c->add("BloodPool", amount);
     } else if (iequals(name, "Bloodloss")) {

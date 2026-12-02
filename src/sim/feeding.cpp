@@ -20,6 +20,8 @@ namespace {
 
 // A character's template: the player's clan's ("Player_Ventrue"), an NPC's
 // stattemplate (else NPCGeneric).
+} // namespace
+
 formats::CharTemplate template_of(const World& world, EntityId id) {
     const Rules* rules = world.rules();
     const Entity* e = world.entity(id);
@@ -36,6 +38,8 @@ formats::CharTemplate template_of(const World& world, EntityId id) {
     auto t = formats::resolve_char_template(rules->templates, name.empty() ? "NPCGeneric" : name);
     return t.template_name.empty() ? formats::resolve_char_template(rules->templates, "NPCGeneric") : t;
 }
+
+namespace {
 
 bool general_flag(const formats::CharTemplate& t, std::string_view key) {
     return std::atoi(std::string(formats::vdata_field(t.general, key)).c_str()) != 0;

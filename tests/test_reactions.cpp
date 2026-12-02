@@ -95,6 +95,65 @@ struct Scene {
 
 } // namespace
 
+TEST_CASE("Humanity integration: killing an innocent in the hub, and HumanityAdd") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    Scene s(*dir);
+    sim::World& w = *s.w;
+    sim::Character& me = *s.player->character();
+    me.set("Humanity", 7);
+    std::vector<sim::EntityId> folk;
+    for (const sim::EntityId id : w.find_by_class("npc_VPedestrian")) {
+        if (w.character(id) && !w.entity(id)->hidden()) {
+            folk.push_back(id);
+        }
+    }
+    REQUIRE(folk.size() >= 4);
+    // A pedestrian of the hub (safearea 1) is an innocent: killed by the
+    // player's hand, the kill is a criminal act of 4 and costs a point.
+    CHECK(sim::innocent(w, folk[0]));
+    w.take_infobars();
+    REQUIRE(w.hurt_npc(folk[0], 10000, 0, s.player->id()));
+    CHECK(me.current("Humanity") == 6);
+    CHECK(w.acts().criminal == 4);
+    auto said = w.take_infobars();
+    REQUIRE_FALSE(said.empty());
+    CHECK(said.back().type == "Humanity_Loss");
+    // One that hates the player is no innocent; nor is one killed by another.
+    w.entity(folk[1])->set_value("player_reaction", "D_HT 5");
+    CHECK_FALSE(sim::innocent(w, folk[1]));
+    w.hurt_npc(folk[1], 10000, 0, s.player->id());
+    CHECK(me.current("Humanity") == 6);
+    w.hurt_npc(folk[2], 10000, 0, folk[1]);
+    CHECK(me.current("Humanity") == 6);
+    // The cost pulls towards 3 and no further.
+    me.set("Humanity", 3);
+    w.hurt_npc(folk[3], 10000, 0, s.player->id());
+    CHECK(me.current("Humanity") == 3);
+    // HumanityAdd: within 0 and 10, told; nothing to tell at the ends.
+    w.take_infobars();
+    sim::humanity_add(w, 20);
+    CHECK(me.current("Humanity") == 10);
+    said = w.take_infobars();
+    REQUIRE_FALSE(said.empty());
+    CHECK(said.back().type == "Humanity_Gain");
+    sim::humanity_add(w, -20);
+    CHECK(me.current("Humanity") == 0);
+    CHECK(w.take_infobars().back().type == "Humanity_Loss");
+    sim::humanity_add(w, -1);
+    CHECK(w.take_infobars().empty());
+    // A combat area: no one is innocent.
+    const auto events = w.find_by_class("events_world");
+    REQUIRE_FALSE(events.empty());
+    REQUIRE(w.fire_input(events.front(), "SetSafeArea", "0", sim::kNoEntity, sim::kNoEntity));
+    if (folk.size() >= 5) {
+        CHECK_FALSE(sim::innocent(w, folk[4]));
+    }
+}
+
 TEST_CASE("Reactions integration: pedestrians flee crimes and the supernatural, cops suspect and attack") {
     auto game = test::game_dir();
     if (!game) {

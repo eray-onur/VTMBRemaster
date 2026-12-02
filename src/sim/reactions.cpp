@@ -12,6 +12,7 @@
 
 #include "openbl/formats/path.hpp"
 #include "openbl/sim/damage.hpp"
+#include "openbl/sim/feeding.hpp"
 #include "openbl/sim/perception.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/world.hpp"
@@ -94,6 +95,90 @@ Disposition player_disposition(const Entity& npc) {
         return Disposition::Like;
     }
     return Disposition::Neutral;
+}
+
+namespace {
+
+bool template_flag(const formats::CharTemplate& t, std::string_view key) {
+    return std::atoi(std::string(formats::vdata_field(t.general, key)).c_str()) != 0;
+}
+
+int safe_area_of(World& world) {
+    const auto spawn = world.find_by_class("worldspawn");
+    const Entity* ws = spawn.empty() ? nullptr : world.entity(spawn.front());
+    return ws ? static_cast<int>(ws->number("safearea", 0.0f)) : 0;
+}
+
+// The player's Humanity moved by `delta` (its sign the kind), within
+// [0, its Max], with the message; nothing when already there.
+void move_humanity(World& world, int delta) {
+    Player* p = world.player();
+    Character* c = p ? p->character() : nullptr;
+    if (!c || delta == 0) {
+        return;
+    }
+    const int cur = c->current("Humanity");
+    const formats::StatDef* def = c->rules().stat("Humanity");
+    const int max = def ? def->max : 10;
+    const int next = std::clamp(cur + delta, 0, max);
+    if (next == cur) {
+        return;
+    }
+    c->set("Humanity", next);
+    world.infobar(next < cur ? "Humanity_Loss" : "Humanity_Gain");
+}
+
+int humanity_step(const Character& c) {
+    return c.fx("Fx_Humanity_Mods_Doubled") > 0 ? 2 : 1;
+}
+
+} // namespace
+
+bool innocent(World& world, EntityId npc) {
+    const Entity* e = world.entity(npc);
+    if (!e) {
+        return false;
+    }
+    const formats::CharTemplate t = template_of(world, npc);
+    if (template_flag(t, "AlwaysInnocent")) {
+        return true;
+    }
+    if (template_flag(t, "NeverInnocent") || template_flag(t, "Kindred") || template_flag(t, "Supernatural") ||
+        template_flag(t, "Boss")) {
+        return false;
+    }
+    if (player_disposition(*e) == Disposition::Hate || world.perception().alert(npc)) {
+        return false;
+    }
+    const int area = safe_area_of(world);
+    return area == 1 || area == 2;
+}
+
+void humanity_toward(World& world, int level) {
+    const Player* p = world.player();
+    const Character* c = p ? p->character() : nullptr;
+    if (!c) {
+        return;
+    }
+    const int cur = c->current("Humanity");
+    const int step = humanity_step(*c);
+    // Below 7 it pulls down to the level; at 7 or more, up to it (the
+    // original subtracts there too, 0x1022db80, and tells a gain: a bug it
+    // never meets, no caller asking above 3).
+    if (level < 7 && cur > level) {
+        move_humanity(world, -std::min(step, cur - level));
+    } else if (level >= 7 && cur < level) {
+        move_humanity(world, std::min(step, level - cur));
+    }
+}
+
+void humanity_add(World& world, int delta) {
+    const Player* p = world.player();
+    const Character* c = p ? p->character() : nullptr;
+    if (!c) {
+        return;
+    }
+    move_humanity(world, delta * humanity_step(*c));
 }
 
 bool investigate_mode_allows(int mode, bool player, Disposition toward) {

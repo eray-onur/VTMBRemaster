@@ -111,6 +111,20 @@ int reaction_level(const Entity& npc, std::string_view key);
 enum class Disposition { Hate, Fear, Like, Neutral };
 Disposition player_disposition(const Entity& npc);
 
+// Humanity (docs/scripting/reactions.md#humanity). An innocent
+// (CBaseCombatCharacter::IsInnocent, 0x1033d580): its template
+// AlwaysInnocent, or neither NeverInnocent, Kindred, Supernatural nor Boss,
+// one that has never hated the player (here: does not now) nor fights it
+// (here: is not alert), in a safe area or Elysium. Killing one pulls the
+// player's Humanity a point towards 3 (CBasePlayer's Event_KilledOther,
+// 0x1017fb30, through 0x1022d9d0; two points with the
+// Fx_Humanity_Mods_Doubled effect), telling Humanity_Loss.
+bool innocent(World& world, EntityId npc);
+void humanity_toward(World& world, int level);
+// InputHumanityAdd (0x1022dc30): the change, doubled by the same effect,
+// held within the stat's range, told as a loss or a gain.
+void humanity_add(World& world, int delta);
+
 // Whether an NPC's investigate_mode (investigate_mode_combat for combat
 // sounds) has it look into a noise (CAI_BaseNPCTroika 0x102b3270): `player`,
 // the noise is the player's, toward whom it feels `toward`; else another's

@@ -1147,8 +1147,11 @@ public:
         if (input.pressed(Key::F) && player.feeding() == sim::kNoEntity && !feed_animation_.active() &&
             !fighter_.current() && !knockdown_) {
             const sim::EntityId victim = sim::find_feed_victim(*simulation_, player, camera.pitch, camera.yaw);
-            const sim::FeedAttempt a =
-                sim::attempt_feed(*simulation_, player, victim, npc_combat_.fighting(victim), melee_rng_);
+            // A victim fighting resists, unless it cowers (the original's
+            // mesmerized, disoriented and lost wait for those disciplines).
+            const bool resists = npc_combat_.fighting(victim) &&
+                                 npc_reactions_.state(victim) != game::NpcReactions::State::Cowering;
+            const sim::FeedAttempt a = sim::attempt_feed(*simulation_, player, victim, resists, melee_rng_);
             std::cout << "feed: " << static_cast<int>(a) << "\n";
             if (a == sim::FeedAttempt::Fed) {
                 npc_combat_.interrupt(victim);
@@ -1366,7 +1369,6 @@ public:
                 characters_->set_weapon(static_cast<std::int32_t>(slain), {}); // Dropped.
             }
             dying_[slain] = {0.0f, 0.0f, 0.0f};
-            simulation_->criminal_act(4, -1, "Event_TookLife");
             std::cout << "stealth kill: " << simulation_->entity(slain)->targetname() << " dead\n";
         }
         if (stealth_body) {
@@ -2140,7 +2142,7 @@ private:
         }
         const float points = sim::melee_damage(*victim, roll, melee_weapon_.damage);
         const bool killed = simulation_->hurt_npc(id, points, melee_weapon_.damage.bits, player.id());
-        criminal_attack(wielded_, killed);
+        criminal_attack(wielded_);
         if (!killed && !npc_combat_.armed(*simulation_, id)) {
             npc_reactions_.struck(*simulation_, npc_actions_, id, fight_clock_);
         }
@@ -2774,9 +2776,9 @@ private:
         return false;
     }
     // An attack with `item` as onlookers see it (docs/scripting/reactions.md):
-    // the item's CriminalLevel (the fists' 1), and a kill a level 4 act
-    // (CNPC_VPlayerController::Event_TookLife).
-    void criminal_attack(const std::string& item, bool killed) {
+    // the item's CriminalLevel (the fists' 1). A kill is the sim's act of 4
+    // (World::hurt_npc, CNPC_VPlayerController::Event_TookLife).
+    void criminal_attack(const std::string& item) {
         const auto& items = simulation_->rules()->item_defs;
         const auto it = items.find(item);
         int level = it != items.end() ? it->second.criminal_level : 0;
@@ -2785,9 +2787,6 @@ private:
         }
         if (level > 0) {
             simulation_->criminal_act(level, -1, item);
-        }
-        if (killed) {
-            simulation_->criminal_act(4, -1, "Event_TookLife");
         }
     }
     // A discipline used at `level`: Protean's supernatural acts (1, 2, 2, 4,
@@ -2911,7 +2910,7 @@ private:
         roll.defense = 0;
         const float points = sim::melee_damage(*victim, roll, gun_weapon_.damage);
         const bool killed = simulation_->hurt_npc(id, points, gun_weapon_.damage.bits, player.id());
-        criminal_attack(readied_gun_, killed);
+        criminal_attack(readied_gun_);
         if (!killed && !npc_combat_.armed(*simulation_, id)) {
             npc_reactions_.struck(*simulation_, npc_actions_, id, fight_clock_);
         }

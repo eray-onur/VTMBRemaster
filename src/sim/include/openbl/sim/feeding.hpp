@@ -19,6 +19,10 @@ class World;
 class Player;
 class Character;
 
+// An entity's character template: the player's clan's, an NPC's
+// stattemplate (else NPCGeneric).
+formats::CharTemplate template_of(const World& world, EntityId id);
+
 // The victim the feed key would take: the character a box 8 units each way,
 // swept from the eyes to 32 units ahead and 32 below along the view, hits
 // (alive, a character with a sheet); failing that, the nearest living rat
