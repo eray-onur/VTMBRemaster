@@ -267,6 +267,10 @@ public:
     // stealth's vision; unless it is fighting or alert), in its view cone,
     // in clear sight, and not Obfuscated from it.
     bool sees_player(World& world, EntityId npc);
+    // Whether an NPC sees a place: within its view cone (its own, unshrunk)
+    // and in clear sight from its eyes through NPCs and the player (what
+    // stands at the place): the static acts' test (0x1028ebc0).
+    bool sees_place(World& world, EntityId npc, const formats::Vec3& place);
     // Whether an NPC hears a noise: within its volume times the NPC's
     // hearing (less stealth's hearing distance for the player's), and,
     // when occludable, nothing solid between.

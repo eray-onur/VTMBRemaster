@@ -53,8 +53,14 @@ public:
     // fighting): the pursuit mode starts with the first and ends with the
     // last, into the heightened alert.
     void set_pursuing(World& world, int count);
+    // How many hunters (npc_VHunter) chase the player now: their pursuit
+    // mode (0x1017f7b0, 0x1017f830) fires OnStartHunterPursuitMode with
+    // the first and OnEndHunterPursuitMode with the last, and no more (no
+    // shipped map listens).
+    void set_hunting(World& world, int count);
 
     int pursuing() const { return pursuing_; }
+    int hunting() const { return hunting_; }
     bool heightened() const { return alert_; }
     // A response is due at this time (world time); below 0: none pending.
     double due() const { return due_; }
@@ -77,7 +83,7 @@ private:
     double grace_until_ = -1; // The grace after the last response, and the level it answered.
     int grace_level_ = 0;
     bool coming_ = false;
-    int pursuing_ = 0;
+    int pursuing_ = 0, hunting_ = 0;
     bool alert_ = false;
     double alert_until_ = -1;
     std::vector<Spawned> spawned_;

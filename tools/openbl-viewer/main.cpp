@@ -1268,14 +1268,20 @@ public:
         npc_reactions_.update(*simulation_, npc_actions_, npc_combat_, player, fight_clock_, dt, melee_rng_);
         // The cops (docs/scripting/reactions.md#cops): those fighting the
         // player are its pursuit; those made for a crime are sent to the scene.
-        int pursuing = 0;
+        int pursuing = 0, hunting = 0;
         for (sim::EntityId id = 0; id < simulation_->entity_count(); ++id) {
             const sim::Entity* e = simulation_->entity(id);
-            if (e && !e->removed() && formats::iequals(e->classname(), "npc_VCop") && npc_combat_.fighting(id)) {
+            if (!e || e->removed() || !npc_combat_.fighting(id)) {
+                continue;
+            }
+            if (formats::iequals(e->classname(), "npc_VCop")) {
                 ++pursuing;
+            } else if (formats::iequals(e->classname(), "npc_VHunter")) {
+                ++hunting;
             }
         }
         simulation_->cops().set_pursuing(*simulation_, pursuing);
+        simulation_->cops().set_hunting(*simulation_, hunting);
         for (const sim::CopResponse::Spawned& s : simulation_->cops().take_spawned()) {
             npc_reactions_.send(*simulation_, npc_actions_, s.cop, s.where, fight_clock_);
         }
@@ -2798,7 +2804,14 @@ private:
     void discipline_act(const std::string& discipline, int level) {
         if (discipline == "Protean" && level >= 1) {
             static constexpr int kProtean[5] = {1, 2, 2, 4, 5};
-            simulation_->supernatural_act(kProtean[std::clamp(level, 1, 5) - 1], -1, "Protean");
+            const int act = kProtean[std::clamp(level, 1, 5) - 1];
+            simulation_->supernatural_act(act, -1, "Protean");
+            // The transformation seen from where it happened, a static act
+            // of the level's worth of seconds (0x101f8b81; reactions.md).
+            if (const sim::Player* p = simulation_->player()) {
+                simulation_->reactions().add_static_act(
+                    {true, p->feet(), act, simulation_->time() + act, p->id(), p->id()});
+            }
         }
     }
     // The player's guns (docs/scripting/melee.md#the-players-guns): readied

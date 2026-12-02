@@ -125,4 +125,14 @@ void CopResponse::set_pursuing(World& world, int count) {
     pursuing_ = count;
 }
 
+void CopResponse::set_hunting(World& world, int count) {
+    count = std::max(count, 0);
+    if (count > 0 && hunting_ == 0) {
+        fire(world, "OnStartHunterPursuitMode");
+    } else if (count == 0 && hunting_ > 0) {
+        fire(world, "OnEndHunterPursuitMode");
+    }
+    hunting_ = count;
+}
+
 } // namespace openbl::sim

@@ -152,6 +152,15 @@ TEST_CASE("Cops integration: the pursuit mode's outputs and the heightened alert
     CHECK(cops.heightened());
     cops.set_pursuing(w, 1);
     CHECK_FALSE(cops.heightened());
+    // The hunters' pursuit is counted apart, with no alert of its own.
+    cops.set_pursuing(w, 0);
+    w.advance(45.0);
+    CHECK_FALSE(cops.heightened());
+    cops.set_hunting(w, 2);
+    CHECK(cops.hunting() == 2);
+    cops.set_hunting(w, 0);
+    CHECK(cops.hunting() == 0);
+    CHECK_FALSE(cops.heightened());
 }
 
 TEST_CASE("Cops integration: a wait area's cops come by the map's own hand; events_world's inputs") {

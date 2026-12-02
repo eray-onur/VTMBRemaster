@@ -213,6 +213,11 @@ void Reactions::advance(World& world, double seconds) {
     }
 }
 
+void Reactions::add_static_act(StaticAct act) {
+    act.id = next_static_++;
+    static_acts_.push_back(act);
+}
+
 void Reactions::react(World& world, EntityId npc, Witness& w, bool supernatural, int level,
                       const formats::Vec3& where, int flee, int attack) {
     const double now = world.time();
@@ -269,15 +274,12 @@ void Reactions::sense(World& world) {
     const bool nosferatu = clan_name(me->current("Clan")) == "Nosferatu";
     const formats::Vec3 feet = p->feet();
     const formats::Vec3 centre{feet[0], feet[1], feet[2] + 36.0f};
+    std::erase_if(static_acts_, [&](const StaticAct& s) { return s.until < now; });
     for (EntityId id = 0; id < world.entity_count(); ++id) {
         const Entity* e = world.entity(id);
         const Character* c = e && npc_character_class(e->classname()) ? world.character(id) : nullptr;
         if (!c || e->hidden() || e->removed() || dead(*c)) {
             witnesses_.erase(id);
-            continue;
-        }
-        const Awareness* a = world.perception().awareness(id);
-        if (!a || !a->sees) {
             continue;
         }
         Witness& w = witnesses_[id];
@@ -293,6 +295,25 @@ void Reactions::sense(World& world) {
         const int supernatural_flee = reaction_level(*e, "pl_supernatural_flee");
         const int supernatural_attack = reaction_level(*e, "pl_supernatural_attack");
         const int investigate = reaction_level(*e, "pl_investigate");
+        // The static acts it sees (the place, not the player), each once;
+        // one with no offender is only fled.
+        for (const StaticAct& s : static_acts_) {
+            if ((s.supernatural && !safe) ||
+                std::find(w.static_seen.begin(), w.static_seen.end(), s.id) != w.static_seen.end() ||
+                !world.perception().sees_place(world, id, s.where)) {
+                continue;
+            }
+            w.static_seen.push_back(s.id);
+            const int attack = s.offender == kNoEntity ? kNeverReacts
+                               : s.supernatural            ? supernatural_attack
+                                                           : criminal_attack;
+            react(world, id, w, s.supernatural, s.level, s.where, s.supernatural ? supernatural_flee : criminal_flee,
+                  attack);
+        }
+        const Awareness* a = world.perception().awareness(id);
+        if (!a || !a->sees) {
+            continue;
+        }
         // A new criminal act since it last looked.
         if (acts.criminal_count > w.criminal_processed) {
             w.criminal_processed = acts.criminal_count;

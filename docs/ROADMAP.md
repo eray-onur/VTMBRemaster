@@ -217,7 +217,9 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] Cops: crimes witnessed reported to the player, the response after 5–7.5 s under the 30 s grace (a cop fewer than the level), the CopGenerator maker's cops sent to the scene or a wait area's OnCopsOutside/OnCopsComing, the pursuit mode's outputs and the 40 s heightened alert; the events_world entity and its inputs ([scripting/reactions.md](scripting/reactions.md#cops))
 - [x] NPC reactions: the HUD's sneak icon and light gauge ([UI.md](UI.md))
 - [x] NPC reactions: the hunt after the player is lost from sight (to where they were last known, looking about and waiting there, given up after a minute; [scripting/melee.md](scripting/melee.md#npcs-fighting-back))
-- [ ] NPC reactions: the static acts, the hunters' pursuit
+- [x] NPC reactions: the hunters' pursuit mode's outputs ([scripting/reactions.md](scripting/reactions.md#cops))
+- [x] NPC reactions: the static acts (bodies fled and reported by NPCs that see them, Protean's transformation seen from its place; [scripting/reactions.md](scripting/reactions.md#who-sees-them))
+- [ ] NPC reactions: `TASK_SUPERNATURAL_ACT` on the victims of Blood Boil, Purge and Suicide (with the targeted disciplines); the ignore timers and vehicles
 - [x] Animation events: the sequences' events collected as characters cross them (`CharacterRenderer::take_anim_events`); the particle emitters (5111-5120: stealth kills' blood, cigarettes, Animalism), the ornaments in hand (4100-4102: cigarettes, bottles, cellphones, cards), the interesting-place sounds (4150-4154) ([formats/models.md](formats/models.md#animation))
 - [x] Animation events: guns' muzzle flashes and smoke at the weapon's attachment, by the item's emitters (5001-5023)
 - [ ] Animation events: shells and reloads (6001-6014), physics chains (2070, 2071), targeted discipline triggers (4020), monsters' outputs (1003)

@@ -411,6 +411,22 @@ bool Perception::player_seen() const {
     return std::any_of(awareness_.begin(), awareness_.end(), [](const auto& kv) { return kv.second.sees; });
 }
 
+bool Perception::sees_place(World& world, EntityId npc, const formats::Vec3& place) {
+    if (!world.rules() || !alive_npc(world, npc)) {
+        return false;
+    }
+    const Entity& e = *world.entity(npc);
+    const NpcSenses& s = senses_of(world, npc);
+    const formats::Vec3 eye = npc_eye(e);
+    if (length(sub(place, eye)) > kLookDistance || !in_view_cone(eye, npc_forward(e), place, s.fov, 1.0f)) {
+        return false;
+    }
+    // Through NPCs and the player (the body itself, or whoever stands at
+    // the place), against the world.
+    const Trace t = world.trace(eye, place, {0, 0, 0}, {0, 0, 0}, kSightMask & ~contents::Monster, npc);
+    return !t.start_solid && t.fraction >= 1.0f;
+}
+
 ThreatReading threat_reading(float seek, float vision, float fudge_percent, float distance) {
     ThreatReading r;
     if (seek <= 0) {

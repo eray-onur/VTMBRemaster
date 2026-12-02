@@ -95,6 +95,57 @@ struct Scene {
 
 } // namespace
 
+TEST_CASE("Static acts integration: a body in a pedestrian's view is fled, and the cops hear of it") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    Scene s(*dir);
+    sim::World& w = *s.w;
+    // The witness faces the player; another pedestrian, put at the player's
+    // feet, dies there by no one's hand: its body is a criminal act of 3
+    // the witness sees.
+    s.face(s.pedestrian);
+    sim::EntityId victim = sim::kNoEntity;
+    for (const sim::EntityId id : w.find_by_class("npc_VPedestrian")) {
+        if (id != s.pedestrian && w.character(id) && !w.entity(id)->hidden()) {
+            victim = id;
+            break;
+        }
+    }
+    REQUIRE(victim != sim::kNoEntity);
+    const formats::Vec3 at = s.player->feet();
+    w.entity(victim)->place(w, {at[0], at[1], at[2]}, 0.0f);
+    w.reactions().take();
+    w.take_infobars();
+    REQUIRE(w.hurt_npc(victim, 10000, 0, sim::kNoEntity));
+    REQUIRE(w.reactions().static_acts().size() == 1);
+    const sim::StaticAct& body = w.reactions().static_acts().front();
+    CHECK_FALSE(body.supernatural);
+    CHECK(body.level == 3);
+    CHECK(body.owner == victim);
+    CHECK(body.offender == sim::kNoEntity);
+    w.advance(0.3);
+    bool fled = false, attacked = false;
+    for (const sim::Reaction& r : w.reactions().take()) {
+        if (r.npc != s.pedestrian) {
+            continue;
+        }
+        fled = fled || (r.kind == sim::ReactionKind::Flee && r.level == 3 && !r.supernatural);
+        attacked = attacked || r.kind == sim::ReactionKind::Attack;
+    }
+    CHECK(fled);
+    CHECK_FALSE(attacked); // No one to attack over a body.
+    CHECK(w.cops().due() >= 0);
+    // Taken in once: no second reaction to the same body.
+    w.advance(0.5);
+    for (const sim::Reaction& r : w.reactions().take()) {
+        CHECK(r.npc != s.pedestrian);
+    }
+    CHECK(w.reactions().static_acts().size() == 1); // For good.
+}
+
 TEST_CASE("Humanity integration: killing an innocent in the hub, and HumanityAdd") {
     const auto dir = test::game_dir();
     if (!dir) {

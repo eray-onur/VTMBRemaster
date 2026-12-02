@@ -12,6 +12,7 @@
 #include "openbl/formats/bsp.hpp"
 #include "openbl/sim/entity.hpp"
 
+#include <cstdint>
 #include <functional>
 #include <map>
 #include <string>
@@ -59,6 +60,25 @@ struct Reaction {
     formats::Vec3 where{};     // Where the offender was.
 };
 
+// A static act (the original's CSActs manager, 0x102ca2a0): an act that
+// stays at a place for a time, which NPCs that see the place (0x1028ebc0:
+// in their view cone, in clear sight) take as an act of its level, each
+// once. The shipped sources: a body (an NPC's death, 0x102bf340: criminal
+// 3 at the body, 16 units up, for good, with no offender, so it is fled but
+// no one is attacked over it), Protean's transformation (0x101f8b81:
+// supernatural at the player, a level's worth of seconds, the player the
+// offender), and TASK_SUPERNATURAL_ACT (2, for 2 s) on the victims of
+// Blood Boil, Purge and Suicide (not built: the targeted disciplines).
+struct StaticAct {
+    bool supernatural = false;
+    formats::Vec3 where{};
+    int level = 0;
+    double until = 0;              // World time it ends.
+    EntityId offender = kNoEntity; // Who to attack over it; none: only fled.
+    EntityId owner = kNoEntity;    // What holds it (the body).
+    std::uint32_t id = 0;          // Given as added.
+};
+
 // What NPCs make of the player's acts, each perception tick (0.1 s): one
 // that sees the player (perception.md) and has not yet processed its
 // latest act compares the act's level with its keys; -1 (or none) never
@@ -78,6 +98,7 @@ public:
         double criminal_at = -1, supernatural_at = -1;           // When (m_fl*WitnessedTimer: 20 s on).
         double nosferatu_at = -1;                                // The last time it noticed one.
         formats::Vec3 where{};
+        std::vector<std::uint32_t> static_seen; // The static acts it has taken in.
     };
     void set_busy(std::function<bool(EntityId)> busy) { busy_ = std::move(busy); }
     // Run by World::advance.
@@ -85,9 +106,13 @@ public:
     // The reactions since last taken.
     std::vector<Reaction> take() { return std::exchange(pending_, {}); }
     const Witness* witness(EntityId npc) const;
+    // A static act placed (its id given here); those not yet over.
+    void add_static_act(StaticAct act);
+    const std::vector<StaticAct>& static_acts() const { return static_acts_; }
     void reset() {
         witnesses_.clear();
         pending_.clear();
+        static_acts_.clear();
         accumulated_ = 0;
     }
 
@@ -98,6 +123,8 @@ private:
 
     std::map<EntityId, Witness> witnesses_;
     std::vector<Reaction> pending_;
+    std::vector<StaticAct> static_acts_;
+    std::uint32_t next_static_ = 1;
     std::function<bool(EntityId)> busy_;
     double accumulated_ = 0;
 };
