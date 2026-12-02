@@ -270,6 +270,11 @@ public:
                     EntityId caller, std::string_view named = {});
     // Queues a Python statement for the script host, after `delay` seconds.
     void queue_script(std::string_view statement, double delay, const ScriptContext& context);
+    // Evaluates a Python expression now (logic_pythoncheck): its truth, or
+    // nullopt without a script host or if it raised.
+    std::optional<bool> check_script(std::string_view expression, const ScriptContext& context) {
+        return scripts_ ? scripts_->check(expression, context) : std::nullopt;
+    }
     void remove(EntityId id);
     // Drops the queued inputs and statements an entity's outputs sent (logic_relay's CancelPending).
     void cancel_pending(EntityId caller);

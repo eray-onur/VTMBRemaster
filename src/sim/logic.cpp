@@ -7,6 +7,7 @@
 #include "openbl/sim/world.hpp"
 
 #include <algorithm>
+#include <cstdio>
 #include <cstdlib>
 #include <random>
 #include <string>
@@ -365,6 +366,104 @@ private:
     std::vector<EntityId> children_;
 };
 
+namespace {
+
+// logic_case (15 maps): InValue fires OnCaseNN for the first CaseNN equal to
+// the parameter (without case), else OnDefault; PickRandom fires one of the
+// sixteen OnCaseNN outputs that have a connection, at random (CLogicCase,
+// 0x10134420; with none it warns, as vampire.dll does).
+class LogicCase final : public Entity {
+public:
+    LogicCase(EntityId id, formats::BspEntityPairs kv) : Entity(id, std::move(kv)), rng_(id) {}
+    bool input(World& world, std::string_view name, std::string_view parameter, EntityId activator,
+               EntityId) override {
+        char key[16];
+        if (iequals(name, "InValue")) {
+            for (int i = 1; i <= 16; ++i) {
+                std::snprintf(key, sizeof(key), "Case%02d", i);
+                const std::string_view v = value(key);
+                if (!v.empty() && iequals(v, parameter)) {
+                    std::snprintf(key, sizeof(key), "OnCase%02d", i);
+                    fire_output(world, key, activator);
+                    return true;
+                }
+            }
+            fire_output(world, "OnDefault", activator, parameter);
+        } else if (iequals(name, "PickRandom")) {
+            std::vector<int> cases;
+            for (int i = 1; i <= 16; ++i) {
+                std::snprintf(key, sizeof(key), "OnCase%02d", i);
+                if (output_connections(key) > 0) {
+                    cases.push_back(i);
+                }
+            }
+            if (cases.empty()) {
+                std::fprintf(stderr, "Firing PickRandom input on logic_case %s with no cases set up\n",
+                             targetname().c_str());
+                return true;
+            }
+            const int pick = cases[std::uniform_int_distribution<std::size_t>(0, cases.size() - 1)(rng_)];
+            std::snprintf(key, sizeof(key), "OnCase%02d", pick);
+            fire_output(world, key, activator);
+        } else {
+            return false;
+        }
+        return true;
+    }
+
+private:
+    std::mt19937 rng_; // Seeded per entity: runs repeat exactly.
+};
+
+// logic_pythoncheck (Bloodlines', 51 in 19 maps): Test evaluates its
+// python_script ("G.Kiki_Rescued == 1", "IsDead(\"Chunk\")") and fires
+// OnTrue or OnFalse; a script that raises fires neither (the traceback
+// goes to the script output).
+class LogicPythonCheck final : public Entity {
+public:
+    using Entity::Entity;
+    bool input(World& world, std::string_view name, std::string_view, EntityId activator, EntityId caller) override {
+        if (!iequals(name, "Test")) {
+            return false;
+        }
+        if (const auto truth = world.check_script(value("python_script"), {caller, activator})) {
+            fire_output(world, *truth ? "OnTrue" : "OnFalse", activator);
+        }
+        return true;
+    }
+};
+
+// logic_npc_condition (Bloodlines', hw_tawni_1 and la_ventruetower_1b):
+// Test asks whether "target_npc" has "condition" now: COND_SEE_PLAYER (it
+// sees the player) or COND_HEAR_PLAYER (it heard them within half a
+// second), as its senses have it; OnTrue or OnFalse. Other conditions are
+// reported ("%s has invalid condition %s!").
+class LogicNpcCondition final : public Entity {
+public:
+    using Entity::Entity;
+    bool input(World& world, std::string_view name, std::string_view, EntityId activator, EntityId) override {
+        if (!iequals(name, "Test")) {
+            return false;
+        }
+        const std::string_view condition = value("condition");
+        const bool see = iequals(condition, "COND_SEE_PLAYER"), hear = iequals(condition, "COND_HEAR_PLAYER");
+        if (!see && !hear) {
+            std::fprintf(stderr, "%s has invalid condition %s!\n", targetname().c_str(), std::string(condition).c_str());
+            return true;
+        }
+        bool truth = false;
+        for (const EntityId npc : world.find_by_name(value("target_npc"))) {
+            if (const Awareness* a = world.perception().awareness(npc)) {
+                truth = truth || (see ? a->sees : a->heard_player_at >= 0 && world.time() - a->heard_player_at < 0.5);
+            }
+        }
+        fire_output(world, truth ? "OnTrue" : "OnFalse", activator);
+        return true;
+    }
+};
+
+} // namespace
+
 EntityId spawn_from_maker(World& world, EntityId maker, bool force) {
     auto* m = dynamic_cast<NpcMaker*>(world.entity(maker));
     return m ? m->make_npc(world, force) : kNoEntity;
@@ -378,6 +477,9 @@ void add_logic_classes(EntityClasses& classes) {
     classes["logic_auto"] = make<LogicAuto>();
     classes["logic_relay"] = make<LogicRelay>();
     classes["logic_timer"] = make<LogicTimer>();
+    classes["logic_case"] = make<LogicCase>();
+    classes["logic_pythoncheck"] = make<LogicPythonCheck>();
+    classes["logic_npc_condition"] = make<LogicNpcCondition>();
     classes["light"] = make<SwitchableLight>();
     classes["light_spot"] = make<SwitchableLight>();
 }

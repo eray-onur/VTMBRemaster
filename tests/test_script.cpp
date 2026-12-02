@@ -322,6 +322,40 @@ TEST_CASE("Python host: scripts find entities, call their inputs and read their 
     CHECK(host.eval("Find('crate')") == "None");
 }
 
+// logic_pythoncheck: Test evaluates its python_script (escaped quotes kept
+// by the entity lump's parser) and fires OnTrue or OnFalse; one that raises
+// fires neither.
+TEST_CASE("Python host: logic_pythoncheck tests the scripts' state") {
+    Files files;
+    std::string out;
+    PythonHost host(files.reader(), [&](std::string_view text) { out += text; });
+    const auto bsp = map_from(R"MAP(
+{ "classname" "worldspawn" }
+{ "classname" "logic_pythoncheck" "targetname" "kiki_rescue" "python_script" "G.Kiki_Rescued == 1"
+  "OnTrue" ",,,0,-1,G.Said = 'true'," "OnFalse" ",,,0,-1,G.Said = 'false'," }
+{ "classname" "logic_pythoncheck" "targetname" "quoted" "python_script" "G.Name == \"Kiki\""
+  "OnTrue" ",,,0,-1,G.Quoted = 1," }
+{ "classname" "logic_pythoncheck" "targetname" "broken" "python_script" "NoSuchFunction()"
+  "OnTrue" ",,,0,-1,G.Broken = 1," "OnFalse" ",,,0,-1,G.Broken = 2," }
+)MAP");
+    sim::World world(bsp, &host);
+    host.bind(&world);
+    world.start();
+    world.queue_input("kiki_rescue", "Test", "", 0, sim::kNoEntity, sim::kNoEntity);
+    world.advance(0.1);
+    CHECK(host.eval("G.Said") == "false");
+    CHECK(host.exec("G.Kiki_Rescued = 1\nG.Name = 'Kiki'"));
+    world.queue_input("kiki_rescue", "Test", "", 0, sim::kNoEntity, sim::kNoEntity);
+    world.queue_input("quoted", "Test", "", 0, sim::kNoEntity, sim::kNoEntity);
+    world.queue_input("broken", "Test", "", 0, sim::kNoEntity, sim::kNoEntity);
+    world.advance(0.1);
+    CHECK(host.eval("G.Said") == "true");
+    CHECK(host.eval("G.Quoted") == "1");
+    CHECK(host.eval("G.Broken") == "0");
+    CHECK(out.find("NameError") != std::string::npos);
+    host.bind(nullptr);
+}
+
 TEST_CASE("Python host: the player's character") {
     Files files;
     files.files["python/vamputil.py"] = "import __main__\n"

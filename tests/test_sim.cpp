@@ -1,5 +1,6 @@
 #include "openbl/formats/bsp.hpp"
 #include "openbl/formats/entity_io.hpp"
+#include "openbl/sim/filters.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/triggers.hpp"
 #include "openbl/sim/world.hpp"
@@ -13,6 +14,7 @@
 #include <cstdio>
 #include <iostream>
 #include <random>
+#include <set>
 
 using namespace openbl;
 using namespace openbl::sim;
@@ -1234,4 +1236,101 @@ TEST_CASE("Bodies integration: a dead NPC's body is looted for what it kept") {
     CHECK_FALSE(again.entity(thug)->contents());
     CHECK_FALSE(again.character(thug) == nullptr);
     CHECK(dead(*again.character(thug)));
+}
+
+TEST_CASE("Logic: logic_case's values and random picks") {
+    RecordingScriptHost scripts;
+    World world(map_from(R"(
+{ "classname" "logic_case" "targetname" "cases" "Case01" "red" "Case02" "blue"
+  "OnCase01" ",,,0,-1,one()," "OnCase02" ",,,0,-1,two()," "OnCase03" ",,,0,-1,three()," "OnDefault" ",,,0,-1,other()," }
+)"),
+                &scripts);
+    world.start();
+    const auto fired = [&] {
+        world.advance(0.1);
+        std::string out;
+        for (const auto& c : scripts.calls) {
+            out += c.statement + ";";
+        }
+        scripts.calls.clear();
+        return out;
+    };
+    world.queue_input("cases", "InValue", "BLUE", 0, kNoEntity, kNoEntity);
+    CHECK(fired() == "two();");
+    world.queue_input("cases", "InValue", "green", 0, kNoEntity, kNoEntity);
+    CHECK(fired() == "other();");
+    // PickRandom: one of the three cases with a connection, each in turn.
+    std::set<std::string> picked;
+    for (int i = 0; i < 40; ++i) {
+        world.queue_input("cases", "PickRandom", "", 0, kNoEntity, kNoEntity);
+        const std::string f = fired();
+        CHECK((f == "one();" || f == "two();" || f == "three();"));
+        picked.insert(f);
+    }
+    CHECK(picked.size() == 3);
+}
+
+TEST_CASE("Filters: by name, class and several, reversed; TestActivator") {
+    RecordingScriptHost scripts;
+    World world(map_from(R"(
+{ "classname" "logic_relay" "targetname" "prostitute_2" }
+{ "classname" "logic_relay" "targetname" "Ash" }
+{ "classname" "info_target" "targetname" "thing" }
+{ "classname" "filter_activator_name" "targetname" "f_whores" "filtername" "prostitut*" }
+{ "classname" "filter_activator_name" "targetname" "f_not_ash" "filtername" "ash" "reverse_outcome" "1" }
+{ "classname" "filter_activator_class" "targetname" "f_target" "filterclass" "INFO_TARGET" }
+{ "classname" "filter_multi" "targetname" "f_any" "filtertype" "1" "Filter01" "f_whores" "Filter02" "f_target"
+  "OnPass" ",,,0,-1,pass()," "OnFail" ",,,0,-1,fail()," }
+{ "classname" "filter_multi" "targetname" "f_all" "filtertype" "0" "Filter01" "f_whores" "Filter02" "f_not_ash" }
+)"),
+                &scripts);
+    world.start();
+    const EntityId whore = named(world, "prostitute_2"), ash = named(world, "Ash"), thing = named(world, "thing");
+    CHECK(passes_filter(world, "f_whores", whore));
+    CHECK_FALSE(passes_filter(world, "f_whores", ash));
+    CHECK_FALSE(passes_filter(world, "f_not_ash", ash));
+    CHECK(passes_filter(world, "f_not_ash", thing));
+    CHECK(passes_filter(world, "f_target", thing));
+    CHECK(passes_filter(world, "f_any", thing));
+    CHECK_FALSE(passes_filter(world, "f_any", ash));
+    CHECK(passes_filter(world, "f_all", whore));
+    CHECK_FALSE(passes_filter(world, "f_all", thing));
+    // No such filter: everyone passes.
+    CHECK(passes_filter(world, "nobody", ash));
+    world.queue_input("f_any", "TestActivator", "", 0, thing, kNoEntity);
+    world.queue_input("f_any", "TestActivator", "", 0, ash, kNoEntity);
+    world.advance(0.1);
+    REQUIRE(scripts.calls.size() == 2);
+    CHECK(scripts.calls[0].statement == "pass()");
+    CHECK(scripts.calls[1].statement == "fail()");
+}
+
+TEST_CASE("Filters integration: the theatre's camera mount takes only a player with a camera") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    vfs::GameFileSystem fs(*dir);
+    const Rules rules = Rules::load(fs);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/sp_theatre.bsp"));
+    World world(bsp);
+    world.set_rules(&rules);
+    world.set_player_character(Character::from_template(rules, "Player_Brujah", 1));
+    world.start();
+    Player& player = world.spawn_player();
+    const EntityId button = named(world, "camera_button_2");
+    // Without a wireless camera the mount is as good as locked.
+    CHECK(world.entity(button)->is_locked(world));
+    CHECK_FALSE(passes_filter(world, "filter_inventory", player.id()));
+    world.entity(button)->use(world, player.id());
+    world.advance(0.1);
+    CHECK(world.entity(named(world, "camera_placed_relay")) != nullptr);
+    CHECK_FALSE(world.entity(named(world, "camera_placed_relay"))->removed());
+    // With one, it takes it: the relay fires once and goes.
+    player.character()->items["item_g_wireless_camera_3"] = 1;
+    CHECK(passes_filter(world, "filter_inventory", player.id()));
+    CHECK_FALSE(world.entity(button)->is_locked(world));
+    world.entity(button)->use(world, player.id());
+    world.advance(0.5);
+    CHECK(world.find("camera_placed_relay").empty());
 }

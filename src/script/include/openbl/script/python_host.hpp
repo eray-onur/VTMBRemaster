@@ -64,6 +64,10 @@ public:
 
     // sim::ScriptHost: an entity output's statement, run in __main__.
     void run(std::string_view statement, const sim::ScriptContext& context) override;
+    // sim::ScriptHost: an expression's truth in __main__ (test()).
+    std::optional<bool> check(std::string_view expression, const sim::ScriptContext&) override {
+        return test(expression);
+    }
     // Runs Python source in __main__; false if it raised.
     bool exec(std::string_view source);
     // Evaluates an expression in __main__: its str(), or nullopt if it raised.

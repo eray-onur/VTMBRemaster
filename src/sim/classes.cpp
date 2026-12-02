@@ -11,6 +11,7 @@ const EntityClasses& entity_classes() {
         add_trigger_classes(c);
         add_usable_classes(c);
         add_sound_classes(c);
+        add_filter_classes(c);
         return c;
     }();
     return classes;

@@ -425,6 +425,14 @@ bool Entity::common_input(World& world, std::string_view name, std::string_view 
     return false;
 }
 
+std::size_t Entity::output_connections(std::string_view name) const {
+    std::size_t n = 0;
+    for (const Connection& c : outputs_) {
+        n += iequals(c.output, name) && c.target.times != 0 ? 1 : 0;
+    }
+    return n;
+}
+
 void Entity::fire_output(World& world, std::string_view name, EntityId activator, std::string_view parameter) {
     for (Connection& c : outputs_) {
         if (!iequals(c.output, name) || c.target.times == 0) {

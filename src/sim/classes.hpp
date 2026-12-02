@@ -21,6 +21,7 @@ void add_mover_classes(EntityClasses& classes);  // movers.cpp
 void add_trigger_classes(EntityClasses& classes); // triggers.cpp
 void add_usable_classes(EntityClasses& classes);  // usables.cpp
 void add_sound_classes(EntityClasses& classes);   // sound.cpp
+void add_filter_classes(EntityClasses& classes);  // filters.cpp
 // item_*: an item lying in the world, picked up by using it (usables.cpp).
 std::unique_ptr<Entity> make_item(EntityId id, formats::BspEntityPairs kv);
 

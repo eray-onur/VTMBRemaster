@@ -10,6 +10,7 @@ add_library(openbl_sim
     effects.cpp
     entity.cpp
     feeding.cpp
+    filters.cpp
     logic.cpp
     movers.cpp
     npc.cpp

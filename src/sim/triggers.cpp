@@ -2,6 +2,7 @@
 // stays in and leaves them.
 
 #include "classes.hpp"
+#include "openbl/sim/filters.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/triggers.hpp"
 
@@ -15,10 +16,15 @@ Trigger::Trigger(EntityId id, formats::BspEntityPairs kv) : Entity(id, std::move
 }
 
 bool Trigger::active() const {
-    // Spawnflag 1: clients (the player) touch it. Filters (filter_activator_*)
-    // are not read yet; the shipped ones mostly pick out NPCs, so a filtered
-    // trigger waits for them.
-    return enabled_ && !hidden() && !removed() && (spawnflags() & 1) && value("filtername").empty();
+    // Spawnflag 1: clients (the player) touch it. Most filtered triggers
+    // (spawnflag 2 alone, filter_activator_name on an NPC's name) wait for
+    // NPCs touching triggers.
+    return enabled_ && !hidden() && !removed() && (spawnflags() & 1);
+}
+
+bool Trigger::accepts(World& world, EntityId activator) const {
+    const std::string_view filter = value("filtername");
+    return filter.empty() || passes_filter(world, filter, activator);
 }
 
 void Trigger::restore(World& world, const SavedFields& saved) {

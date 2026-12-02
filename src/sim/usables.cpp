@@ -1,6 +1,7 @@
 // Things the player uses: door knobs, buttons, switches and items lying about.
 
 #include "classes.hpp"
+#include "openbl/sim/filters.hpp"
 
 #include "openbl/sim/disciplines.hpp"
 #include "openbl/sim/player.hpp"
@@ -396,8 +397,15 @@ public:
         locked_ = (spawnflags() & 2048) != 0;
     }
     bool can_use() const override { return true; }
+    // "use_filter_name" (5 buttons: the theatre's camera mounts, the
+    // Malkavian mansion's bookshelf): one the activator does not pass is as
+    // good as locked for them (its locked sound and icon).
+    bool refuses(World& world, EntityId activator) const {
+        const std::string_view filter = value("use_filter_name");
+        return !filter.empty() && !passes_filter(world, filter, activator);
+    }
     bool use(World& world, EntityId activator) override {
-        if (locked_) {
+        if (locked_ || refuses(world, activator)) {
             fire_output(world, "OnUseLocked", activator);
             world.play_sound(id(), std::string(value("locked_sound")));
             return true;
@@ -453,7 +461,11 @@ private:
     bool locked_;
 
 public:
-    bool is_locked(const World&) const override { return locked_; }
+    bool is_locked(const World& world) const override {
+        // The filters only look (names, items, feats): asking one changes nothing.
+        World& w = const_cast<World&>(world);
+        return locked_ || (w.player() && refuses(w, w.player()->id()));
+    }
     bool in_ = false;
     EntityId activator_ = kNoEntity;
 };

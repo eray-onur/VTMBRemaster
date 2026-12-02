@@ -147,6 +147,8 @@ public:
     // after its delay. Connections that have used up their times are dropped.
     void fire_output(World& world, std::string_view name, EntityId activator, std::string_view parameter = {});
     std::size_t output_count() const { return outputs_.size(); }
+    // Connections of output `name` that can still fire.
+    std::size_t output_connections(std::string_view name) const;
 
 protected:
     void set_next_think(std::optional<double> time) { next_think_ = time; }

@@ -6,6 +6,7 @@
 // them for tests and tools.
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -26,6 +27,12 @@ class ScriptHost {
 public:
     virtual ~ScriptHost() = default;
     virtual void run(std::string_view statement, const ScriptContext& context) = 0;
+    // A Python expression's truth (logic_pythoncheck's python_script);
+    // nullopt if it raised, or the host cannot evaluate.
+    virtual std::optional<bool> check(std::string_view expression, const ScriptContext&) {
+        (void)expression;
+        return std::nullopt;
+    }
 };
 
 class RecordingScriptHost final : public ScriptHost {

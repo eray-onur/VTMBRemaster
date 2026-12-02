@@ -785,7 +785,7 @@ void World::touch_volumes(bool fire) {
             continue;
         }
         bool inside = false;
-        if (t.active()) {
+        if (t.active() && t.accepts(*this, who)) {
             Transform pose = Transform::translate(t.origin());
             if (const auto moved = render_transform(t.id())) {
                 pose = moved->after(pose);

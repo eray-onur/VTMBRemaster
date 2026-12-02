@@ -14,6 +14,8 @@ public:
 
     // Whether the player can touch it now.
     virtual bool active() const;
+    // Whether `activator` passes its filter ("filtername"; none: everyone).
+    bool accepts(World& world, EntityId activator) const;
     // Whether the player can use it from a distance (looking at its volume
     // and pressing use), as Bloodlines' doors to other maps.
     // A trigger_changelevel: arriving inside one does not touch it.
