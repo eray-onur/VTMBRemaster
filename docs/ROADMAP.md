@@ -153,7 +153,7 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] Death: the body a ragdoll, the death camera circling it (the original has no red flash on a hit)
 - [x] Damage effects: burning, freezing and shocks on the body and the player's screen
 - [x] Frenzy: the checks (big hits, hunger, scripts' inputs) against Humanity with the blood's and `Frenzy_Check_Mod`'s weight, the cooldowns, the clan's effect and the messages for ten seconds, the no-frenzy areas; the viewer's Beast runs the player at the nearest NPC along the nav graph, feeds or strikes, the view red ([scripting/frenzy.md](scripting/frenzy.md))
-- [ ] Frenzy: the shadow's hunt with no one near, the FrenzyBar, the RedVision post effect proper
+- [ ] Frenzy: the shadow's hunt with no one near (the NPCs' patrol-point hunt, unbuilt), the FrenzyBar (its value never written as far as read; wants footage of a frenzy), the RedVision post effect proper ([scripting/frenzy.md](scripting/frenzy.md))
 - [x] Damage: blasts' throw of the player (`DMG_BLAST`: away from the attacker at the damage × 50, 200 to 1000, played as a flying knockback; `la_ventruetower_2`'s explosion trigger); `trigger_hurt`'s `damagevelocitymag` moves physics objects only, never the player ([scripting/damage.md](scripting/damage.md#trigger_hurt))
 - [ ] Damage: Blood Shield's `HealthBuffer` (with Thaumaturgy); NPC throwing attacks (the Chang brothers' blasts)
 - [ ] Triggers: filters (`filter_activator_name` and the others), NPCs touching, `trigger_look`, the Bloodlines-specific ones (stealth, werewolf zones, discipline context)
@@ -236,7 +236,9 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [ ] Bodies: guns' ammo looted, carrying bodies (no shipped `func_breakable` spawns anything: there are no breakable containers to build)
 - [ ] Containers: lids opening, breaking them, looting bodies
 - [ ] Computers and keypads drawn on their monitors; terminal state kept between uses and in saves
-- [ ] Disciplines: what the effects do (Celerity's motion trail and bullet models, NPCs' moods for Auspex), powers aimed at others (`disciplinetgt_*.txt`), sounds, how the selection shows while the wheel turns, hotkeys
+- [x] Targeted disciplines, the data: `disciplinetgt_000` to `_004.txt` read (thirty powers: range and spread, the filters and chance tables by the target's kind and stratum, the hit tables with their inheritance, the caster's and target's particles and sounds, projectiles) ([scripting/disciplines.md](scripting/disciplines.md#powers-aimed-at-others))
+- [ ] Targeted disciplines, the use: the aim and highlight, the hit picked by the tables, the victims' schedules as NPC states (trance, hysteria, purge, the knockback), damage and effects, projectiles, recovery times, the casts back
+- [ ] Disciplines: what the effects do (Celerity's motion trail and bullet models, NPCs' moods for Auspex), sounds, how the selection shows while the wheel turns, hotkeys
 - [x] HUD: `SetSafeArea`'s area icon, the stealth meter, the infobar icons
 - [x] Sound, first part: the mixer in software (pitch, loops, panning, pausing), sounds kept by the server and played by the client, Source's fall-off and panning from `engine.dll`; sound schemes as `vampire.dll` runs them (music, combat and alert music fading by the mood, the ambient loop, random sounds around the player, FadeIn and FadeOut); `ambient_generic` (loops, one-shots, fades, volume, sources); WAV loop points ([AUDIO.md](AUDIO.md))
 - [x] Sound, effects: the player's footsteps by surface as `vampire.dll` times them (`surfaceproperties.txt`, `$surfaceprop`); weapons by their items' `SoundData` (player and NPCs); impacts by `impact_snd_group` and soak, norm or crit; the folder schemes (`sndscheme_*.txt`) for doors, switches and NPC voices (pain, death); pickups; the infobar's sounds ([AUDIO.md](AUDIO.md#effects))

@@ -124,6 +124,9 @@ struct Rules {
     std::map<std::string, std::vector<std::string>, ILess> name_tables;
     // infobartypes.txt: the HUD's message types, in their order (World::infobar).
     std::vector<formats::InfobarType> infobar_types;
+    // The powers aimed at others (vdata/system/disciplinetgt_NNN.txt, every
+    // file in turn), in file order.
+    std::vector<formats::DisciplineTarget> discipline_targets;
     const formats::InfobarType* infobar_type(std::string_view internal_name) const;
 
     // Reads the rules from the game's vdata/system files and vdata/items.

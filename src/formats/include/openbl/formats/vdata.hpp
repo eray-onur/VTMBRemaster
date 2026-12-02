@@ -12,6 +12,7 @@
 #include "openbl/formats/keyvalues.hpp"
 
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -374,5 +375,70 @@ struct InfobarType {
     int r = 230, g = 230, b = 255;
 };
 std::vector<InfobarType> parse_infobar_types(const KvDocument& doc);
+
+// disciplinetgt_NNN.txt: the powers aimed at others (Animalism, Dementation,
+// Dominate, Presence, Thaumaturgy), one file a discipline, a DisciplineTgt
+// block a power (docs/scripting/disciplines.md#powers-aimed-at-others).
+struct DisciplineTargetParticle {
+    std::string name;        // ParticleName.
+    std::string entity;      // disc_particle (ends with the effect), env_particle.
+    std::string attach_type; // BoneSinglePoint, BoneTree, BoneTreeWithColors, ScreenCenter, ...
+    std::string attach_name; // The bone (Bip01 Head, Bip01 Spine); empty for the tree or the screen.
+    bool first_person = false; // Particle_FirstPerson: on the caster's screen.
+    bool detach = false;       // Left where it was made.
+    float rate = 1, opacity = 1, size = 1; // RateMin, OpacityMin, SizeMin.
+};
+// A block of a power's definition: its own key-values, the particles and
+// sounds it plays (Particle_ThirdPerson, Particle_FirstPerson and SoundFX
+// children), and its other child blocks by name (Effect_Tgt_Hit, OnEnd,
+// OnInterrupt, Trigger_Casting, OnCallback, TraitEffect, ...). FREEME_ and
+// Old_ blocks, the files' commented-out ones, are left out.
+struct DisciplineBlock {
+    VdataFields fields;
+    std::vector<DisciplineTargetParticle> particles;
+    std::vector<std::string> sounds;
+    std::vector<std::pair<std::string, DisciplineBlock>> blocks;
+    std::string_view field(std::string_view key) const { return vdata_field(fields, key); }
+    const DisciplineBlock* block(std::string_view name) const;
+};
+struct DisciplineTarget {
+    std::string name, internal_name, discipline;
+    int level = 0;
+    std::string highlight_particle; // TgtHightlightParticle: on what the player aims at.
+    int blood_cost = 0;
+    bool overt = false;             // Seen as the discipline's use by onlookers.
+    int supernatural_level = 0;     // SupernaturalLvl: the act it is to them.
+    float recovery_time = 0;        // Seconds before the next use.
+    bool remove_on_damage = false;  // ShouldRemove_OnTakeDamage: the hit ends when the target is hurt...
+    bool remove_on_bump = false;    // ...or bumped.
+    bool trigger_ai_sound = false;
+    // AoE: how far (Range), from the caster or the target (Source), and
+    // what is affected (Affects: Target, Self, Radius, Cone), with the
+    // block's other fields (MaxRadius, ...).
+    float range = 0;
+    std::string source, affects;
+    VdataFields aoe;
+    VdataFields filters; // Affects_Filters: who may be affected at all (Critter 1, No_Self 1).
+    // Affects_Table, in order: the first whose filters the target meets
+    // decides its hit table, by chance (Mapping: Chance%, HitTable) and
+    // else the Default_Mapping's.
+    struct Table {
+        VdataFields filters;
+        std::vector<std::pair<int, std::string>> chances; // Percent, hit table.
+        std::string default_hit;
+    };
+    std::vector<Table> tables;
+    DisciplineBlock source_instant; // Effect_Src_Instant: on the caster as it is used.
+    DisciplineBlock source_hit;     // Effect_Src_Hit: on the caster as it lands.
+    std::optional<DisciplineBlock> projectile; // Projectile: Speed, Model, Particle, ParticleDiesOnHit, SoundFX.
+    // The Hit_* tables, each with what it InheritFrom folded in: the
+    // parent's fields it does not set, its particles and sounds when it has
+    // none, its blocks it lacks.
+    std::vector<std::pair<std::string, DisciplineBlock>> hits;
+    VdataFields fields; // The block's other key-values.
+    std::vector<std::pair<std::string, DisciplineBlock>> blocks; // Its other blocks.
+    const DisciplineBlock* hit(std::string_view name) const;
+};
+std::vector<DisciplineTarget> parse_discipline_targets(const KvDocument& doc);
 
 } // namespace openbl::formats

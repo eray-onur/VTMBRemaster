@@ -780,4 +780,189 @@ std::vector<InfobarType> parse_infobar_types(const KvDocument& doc) {
     return out;
 }
 
+const DisciplineBlock* DisciplineBlock::block(std::string_view name) const {
+    for (const auto& [key, child] : blocks) {
+        if (iequals(key, name)) {
+            return &child;
+        }
+    }
+    return nullptr;
+}
+
+const DisciplineBlock* DisciplineTarget::hit(std::string_view name) const {
+    for (const auto& [key, table] : hits) {
+        if (iequals(key, name)) {
+            return &table;
+        }
+    }
+    return nullptr;
+}
+
+namespace {
+
+bool has_field(const VdataFields& fields, std::string_view key) {
+    for (const auto& [k, v] : fields) {
+        if (iequals(k, key)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+float number_or(std::string_view text, float fallback) {
+    return text.empty() ? fallback : static_cast<float>(std::atof(std::string(text).c_str()));
+}
+
+DisciplineTargetParticle discipline_particle(const KvNode& node, bool first_person) {
+    const VdataFields f = fields(&node);
+    DisciplineTargetParticle p;
+    p.name = vdata_field(f, "ParticleName");
+    p.entity = vdata_field(f, "Entity");
+    p.attach_type = vdata_field(f, "AttachType");
+    p.attach_name = vdata_field(f, "AttachName");
+    p.first_person = first_person;
+    p.detach = vdata_field(f, "Detach") == "1";
+    p.rate = number_or(vdata_field(f, "RateMin"), 1.0f);
+    p.opacity = number_or(vdata_field(f, "OpacityMin"), 1.0f);
+    p.size = number_or(vdata_field(f, "SizeMin"), 1.0f);
+    return p;
+}
+
+DisciplineBlock discipline_block(const KvNode& node) {
+    DisciplineBlock b;
+    for (const KvNode& child : node.children) {
+        if (!child.is_block) {
+            b.fields.emplace_back(child.key, child.value);
+        } else if (iequals(child.key, "Particle_ThirdPerson")) {
+            b.particles.push_back(discipline_particle(child, false));
+        } else if (iequals(child.key, "Particle_FirstPerson")) {
+            b.particles.push_back(discipline_particle(child, true));
+        } else if (iequals(child.key, "SoundFX")) {
+            for (const KvNode& s : child.children) {
+                if (!s.is_block && iequals(s.key, "Sound") && !s.value.empty()) {
+                    b.sounds.push_back(s.value);
+                }
+            }
+        } else if (child.key.starts_with("FREEME_") || child.key.starts_with("Old_")) {
+            continue; // Commented out in the files' way.
+        } else {
+            b.blocks.emplace_back(child.key, discipline_block(child));
+        }
+    }
+    return b;
+}
+
+// What `parent` gives `child`: the fields it does not set, its particles
+// and sounds when it has none, its blocks it lacks.
+void inherit_block(DisciplineBlock& child, const DisciplineBlock& parent) {
+    for (const auto& f : parent.fields) {
+        if (!iequals(f.first, "InheritFrom") && !has_field(child.fields, f.first)) {
+            child.fields.push_back(f);
+        }
+    }
+    if (child.particles.empty()) {
+        child.particles = parent.particles;
+    }
+    if (child.sounds.empty()) {
+        child.sounds = parent.sounds;
+    }
+    for (const auto& b : parent.blocks) {
+        if (!child.block(b.first)) {
+            child.blocks.push_back(b);
+        }
+    }
+}
+
+void resolve_hit(DisciplineTarget& t, std::size_t index, int depth) {
+    DisciplineBlock& hit = t.hits[index].second;
+    const std::string parent(hit.field("InheritFrom"));
+    if (parent.empty() || depth > 8) {
+        return;
+    }
+    for (std::size_t i = 0; i < t.hits.size(); ++i) {
+        if (i != index && iequals(t.hits[i].first, parent)) {
+            resolve_hit(t, i, depth + 1);
+            inherit_block(t.hits[index].second, t.hits[i].second);
+            return;
+        }
+    }
+}
+
+} // namespace
+
+std::vector<DisciplineTarget> parse_discipline_targets(const KvDocument& doc) {
+    std::vector<DisciplineTarget> out;
+    each_root(doc, "DisciplineTgtList", [&](const KvNode& root) {
+        for (const KvNode& p : root.children) {
+            if (!p.is_block || !iequals(p.key, "DisciplineTgt")) {
+                continue;
+            }
+            DisciplineTarget t;
+            for (const KvNode& child : p.children) {
+                if (!child.is_block) {
+                    t.fields.emplace_back(child.key, child.value);
+                } else if (iequals(child.key, "AoE")) {
+                    for (const KvNode& a : child.children) {
+                        if (!a.is_block) {
+                            t.aoe.emplace_back(a.key, a.value);
+                        } else if (iequals(a.key, "Affects_Filters")) {
+                            t.filters = fields(&a);
+                        } else if (iequals(a.key, "Affects_Table")) {
+                            DisciplineTarget::Table table;
+                            for (const KvNode& m : a.children) {
+                                if (!m.is_block) {
+                                    continue;
+                                }
+                                if (iequals(m.key, "Affects_Filters")) {
+                                    table.filters = fields(&m);
+                                } else if (iequals(m.key, "Mapping")) {
+                                    const VdataFields f = fields(&m);
+                                    table.chances.emplace_back(std::atoi(std::string(vdata_field(f, "Chance")).c_str()),
+                                                               std::string(vdata_field(f, "HitTable")));
+                                } else if (iequals(m.key, "Default_Mapping")) {
+                                    table.default_hit = vdata_field(fields(&m), "HitTable");
+                                }
+                            }
+                            t.tables.push_back(std::move(table));
+                        }
+                    }
+                } else if (iequals(child.key, "Effect_Src_Instant")) {
+                    t.source_instant = discipline_block(child);
+                } else if (iequals(child.key, "Effect_Src_Hit")) {
+                    t.source_hit = discipline_block(child);
+                } else if (iequals(child.key, "Projectile")) {
+                    t.projectile = discipline_block(child);
+                } else if (child.key.starts_with("Hit_")) {
+                    t.hits.emplace_back(child.key, discipline_block(child));
+                } else if (child.key.starts_with("FREEME_") || child.key.starts_with("Old_")) {
+                    continue;
+                } else {
+                    t.blocks.emplace_back(child.key, discipline_block(child));
+                }
+            }
+            for (std::size_t i = 0; i < t.hits.size(); ++i) {
+                resolve_hit(t, i, 0);
+            }
+            const auto flag = [&](std::string_view key) { return vdata_field(t.fields, key) == "1"; };
+            t.name = vdata_field(t.fields, "Name");
+            t.internal_name = vdata_field(t.fields, "InternalName");
+            t.discipline = vdata_field(t.fields, "Discipline");
+            t.level = static_cast<int>(number_or(vdata_field(t.fields, "Level"), 0.0f));
+            t.highlight_particle = vdata_field(t.fields, "TgtHightlightParticle");
+            t.blood_cost = static_cast<int>(number_or(vdata_field(t.fields, "BloodCost"), 0.0f));
+            t.overt = flag("Overt");
+            t.supernatural_level = static_cast<int>(number_or(vdata_field(t.fields, "SupernaturalLvl"), 0.0f));
+            t.recovery_time = number_or(vdata_field(t.fields, "RecoveryTime"), 0.0f);
+            t.remove_on_damage = flag("ShouldRemove_OnTakeDamage");
+            t.remove_on_bump = flag("ShouldRemove_OnWasBumped");
+            t.trigger_ai_sound = flag("TriggerAISound");
+            t.range = number_or(vdata_field(t.aoe, "Range"), 0.0f);
+            t.source = vdata_field(t.aoe, "Source");
+            t.affects = vdata_field(t.aoe, "Affects");
+            out.push_back(std::move(t));
+        }
+    });
+    return out;
+}
+
 } // namespace openbl::formats

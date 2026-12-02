@@ -150,6 +150,19 @@ Rules Rules::load(const vfs::GameFileSystem& files) {
     r.leveling = formats::parse_leveling_templates(doc("vdata/system/levelingtemplate_000.txt"));
     r.trait_effects = formats::parse_trait_effects(doc("vdata/system/traiteffects000.txt"));
     r.infobar_types = formats::parse_infobar_types(doc("vdata/system/infobartypes.txt"));
+    // The targeted disciplines' files, numbered from 000 (the original loads
+    // DisciplineTgt_%d until one is missing).
+    for (int n = 0; n < 1000; ++n) {
+        char path[48];
+        std::snprintf(path, sizeof(path), "vdata/system/disciplinetgt_%03d.txt", n);
+        const std::string source = text(path);
+        if (source.empty()) {
+            break;
+        }
+        std::vector<formats::DisciplineTarget> powers = formats::parse_discipline_targets(doc(path));
+        r.discipline_targets.insert(r.discipline_targets.end(), std::make_move_iterator(powers.begin()),
+                                    std::make_move_iterator(powers.end()));
+    }
     for (const std::string& path : files.list_files()) {
         if (path.starts_with("vdata/items/") && path.ends_with(".txt")) {
             r.item_names.insert(path.substr(12, path.size() - 16));
