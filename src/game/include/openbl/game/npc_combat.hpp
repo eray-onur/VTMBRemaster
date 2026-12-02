@@ -124,6 +124,8 @@ public:
     void recoil(sim::World& world, NpcActions& actions, sim::EntityId id, float time);
     // Struck: its attack under way is cut short (its knockback plays).
     void interrupt(sim::EntityId id);
+    // It forgets its fight and the player (Brainwipe): as if never provoked.
+    void forget(sim::EntityId id) { fighters_.erase(id); }
 
     // How close an NPC stands to attack: its centre this far from the
     // player's.

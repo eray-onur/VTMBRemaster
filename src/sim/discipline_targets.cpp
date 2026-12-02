@@ -353,9 +353,20 @@ void DisciplineHits::cast_back(World& world, const formats::DisciplineBlock& cas
             continue;
         }
         // The hit's target casts it (Source Target), so it is no cast at
-        // oneself for the power's No_Self.
+        // oneself for the power's No_Self. A power that spreads (Blood
+        // Boil's blasts) takes everyone within its range of there.
         const Entity* source = world.entity(from);
         formats::Vec3 at = source ? source->position() : formats::Vec3{};
+        if (formats::iequals(p.affects, "Radius") || formats::iequals(p.affects, "Cone")) {
+            float radius = p.range;
+            if (radius <= 0) {
+                radius = static_cast<float>(std::atof(std::string(formats::vdata_field(p.aoe, "MaxRadius")).c_str()));
+            }
+            for (const EntityId id : characters_within(world, at, radius)) {
+                land(world, p, from, id, false);
+            }
+            return;
+        }
         at[2] += 48.0f;
         if (p.projectile) {
             launch(world, p, from, caster, at, true);
