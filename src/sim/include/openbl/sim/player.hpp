@@ -27,6 +27,7 @@ struct UserCommand {
     float forward = 0; // -1..1
     float side = 0;    // -1..1, right positive.
     float yaw = 0;     // Degrees; where "forward" points.
+    float pitch = 0;   // Degrees, down positive; swimming follows it.
     bool jump = false;
     bool crouch = false;
     bool walk = false; // Slow walk instead of running.
@@ -56,6 +57,14 @@ struct MoveSettings {
     // high; held: 0.82 s, 65 units.
     float jump_speed = 185;
     float jump_hold = 0.2f;
+    // Swimming (Source's WaterMove; docs/scripting/movement.md#water):
+    // sv_wateraccelerate and sv_waterfriction (vampire.dll's defaults 10
+    // and 1), the swim's share of the run speed, and how fast an idle
+    // swimmer sinks.
+    float water_accelerate = 10;
+    float water_friction = 1;
+    float swim_scale = 0.8f;
+    float sink_speed = 60;
 };
 
 class Player final : public Entity {
@@ -78,6 +87,9 @@ public:
     }
     formats::Vec3 eye() const { return {feet_[0], feet_[1], feet_[2] + (crouched_ ? 28.0f : 64.0f)}; }
     bool on_ground() const { return on_ground_; }
+    // How deep in water (Source's water level): 0 dry, 1 the feet, 2 the
+    // waist (swimming from here), 3 the eyes.
+    int water_level() const { return water_level_; }
     // Off the ground because it jumped (not stepped or fallen off something),
     // until it lands.
     bool jumping() const { return jumping_; }
@@ -140,6 +152,8 @@ public:
 
 private:
     void categorize(World& world);
+    void check_water(World& world);                                // The water level and its material.
+    void swim(World& world, const UserCommand& cmd, float dt);     // Waist-deep or more.
     void slide(World& world, float dt); // TryPlayerMove: move, clipping velocity against what it hits.
     void walk(World& world, float dt);  // Slide, and also try it a step up; keep the farther.
     void stay_on_ground(World& world);
@@ -161,6 +175,8 @@ private:
     float step_time_ = 0;          // Milliseconds to the next footstep.
     bool step_left_ = false;       // The foot that steps next.
     std::int32_t ground_texinfo_ = -1; // What the player stands on.
+    int water_level_ = 0;              // 0 dry, 1 the feet, 2 the waist, 3 the eyes.
+    std::int32_t water_texinfo_ = -1;  // The water's surface material, for the steps.
     std::map<std::string, SoundId, std::less<>> maintain_sounds_; // Active powers' loops.
     struct Feeding {
         EntityId victim = kNoEntity;

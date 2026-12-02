@@ -94,6 +94,77 @@ void Player::categorize(World& world) {
     ground_texinfo_ = on_ground_ ? t.texinfo : -1;
 }
 
+// Source's CheckWater (docs/scripting/movement.md#water): a point an inch
+// above the feet in a water brush is level 1, the hull's middle level 2,
+// the eyes level 3. The leaf's water gives the surface's material, which
+// the wading steps sound of.
+void Player::check_water(World& world) {
+    const auto in_water = [&](const Vec3& p) {
+        return world.trace(p, p, {0, 0, 0}, {0, 0, 0}, contents::Water, id()).start_solid;
+    };
+    water_level_ = 0;
+    water_texinfo_ = -1;
+    if (!in_water({feet_[0], feet_[1], feet_[2] + 1.0f})) {
+        return;
+    }
+    water_level_ = 1;
+    const float waist = (mins()[2] + maxs()[2]) * 0.5f;
+    if (in_water({feet_[0], feet_[1], feet_[2] + waist})) {
+        water_level_ = in_water(eye()) ? 3 : 2;
+    }
+    const formats::BspFile& bsp = world.bsp();
+    if (bsp.leafs.empty()) {
+        return;
+    }
+    const formats::BspLeaf& leaf = bsp.leafs[bsp.leaf_at({feet_[0], feet_[1], feet_[2] + 1.0f})];
+    if (leaf.water_data >= 0 && static_cast<std::size_t>(leaf.water_data) < bsp.leaf_water.size()) {
+        water_texinfo_ = bsp.leaf_water[static_cast<std::size_t>(leaf.water_data)].texinfo;
+    }
+}
+
+// Swimming (Source's CGameMovement::WaterMove as the 2003 branch has it,
+// with vampire.dll's sv_wateraccelerate 10 and sv_waterfriction 1): the
+// controls move along the view, forward by its pitch too; jump swims up;
+// idle, the swimmer sinks at 60 units a second; the speed wanted is 0.8 of
+// the run's (the walk's walking); the water's friction takes speed times
+// the friction each second; no gravity.
+void Player::swim(World& world, const UserCommand& cmd, float dt) {
+    const MoveSettings& s = settings;
+    const float yaw = cmd.yaw * 3.14159265f / 180.0f, pitch = cmd.pitch * 3.14159265f / 180.0f;
+    const Vec3 forward{std::cos(pitch) * std::cos(yaw), std::cos(pitch) * std::sin(yaw), -std::sin(pitch)};
+    const Vec3 right{std::sin(yaw), -std::cos(yaw), 0};
+    const float f = cmd.forward < 0 ? cmd.forward * s.back_scale : cmd.forward;
+    const float max_speed = cmd.walk ? s.walk_speed : s.run_speed;
+    Vec3 wish{(forward[0] * f + right[0] * cmd.side) * max_speed, (forward[1] * f + right[1] * cmd.side) * max_speed,
+              forward[2] * f * max_speed};
+    if (cmd.jump) {
+        wish[2] += max_speed;
+    } else if (cmd.forward == 0 && cmd.side == 0) {
+        wish[2] -= s.sink_speed;
+    }
+    float wish_speed = std::sqrt(dot(wish, wish));
+    const Vec3 dir = wish_speed > 0 ? Vec3{wish[0] / wish_speed, wish[1] / wish_speed, wish[2] / wish_speed} : Vec3{};
+    wish_speed = std::min(wish_speed, max_speed) * s.swim_scale;
+    const float speed = std::sqrt(dot(velocity_, velocity_));
+    if (speed > 0) {
+        const float slowed = std::max(speed - dt * speed * s.friction * s.water_friction, 0.0f);
+        for (float& v : velocity_) {
+            v *= slowed / speed;
+        }
+    }
+    const float add = wish_speed - dot(velocity_, dir);
+    if (add > 0 && wish_speed >= 0.1f) {
+        const float gain = std::min(s.water_accelerate * wish_speed * dt, add);
+        for (int k = 0; k < 3; ++k) {
+            velocity_[k] += gain * dir[k];
+        }
+    }
+    on_ground_ = false;
+    jumping_ = false;
+    jump_sustain_ = false;
+    slide(world, dt);
+}
+
 void Player::step_sounds(World& world, const UserCommand& cmd, float dt) {
     // vampire.dll's step sound update (0x1011e940): Source's, with
     // Bloodlines' speeds and volumes. The ladder, water and wading steps
@@ -111,7 +182,9 @@ void Player::step_sounds(World& world, const UserCommand& cmd, float dt) {
     if (ground_speed <= 100.0f) {
         step_time_ = 800.0f;
     }
-    const formats::SurfaceProperty& surface = world.surface(ground_texinfo_);
+    // Wading: the water's surface sounds the steps.
+    const formats::SurfaceProperty& surface =
+        world.surface(water_level_ >= 1 && water_texinfo_ >= 0 ? water_texinfo_ : ground_texinfo_);
     float volume = walking ? 0.2f : 0.5f;
     if (surface.game_material == 'D') { // Dirt.
         volume = walking ? 0.25f : 0.55f;
@@ -158,8 +231,9 @@ void Player::move(World& world, const UserCommand& cmd, float dt) {
     }
 
     categorize(world);
+    check_water(world);
 
-    if (cmd.jump && !jump_held_ && on_ground_) {
+    if (cmd.jump && !jump_held_ && on_ground_ && water_level_ < 2) {
         velocity_[2] = s.jump_speed;
         jump_time_ = 0;
         jump_sustain_ = true;
@@ -204,7 +278,7 @@ void Player::move(World& world, const UserCommand& cmd, float dt) {
     const float accel = cmd.driven ? 0.0f : on_ground_ ? s.accelerate : s.air_accelerate;
     const float capped = on_ground_ ? wish_speed : std::min(wish_speed, s.air_speed_cap);
     const float add = capped - dot(velocity_, wish);
-    if (add > 0 && amount > 0) {
+    if (add > 0 && amount > 0 && water_level_ < 2) {
         const float gain = std::min(accel * dt * wish_speed, add);
         velocity_[0] += gain * wish[0];
         velocity_[1] += gain * wish[1];
@@ -212,7 +286,9 @@ void Player::move(World& world, const UserCommand& cmd, float dt) {
 
     const bool airborne = !on_ground_;
     float falling = 0; // Downward speed as it may land.
-    if (on_ground_) {
+    if (water_level_ >= 2) {
+        swim(world, cmd, dt);
+    } else if (on_ground_) {
         velocity_[2] = 0;
         walk(world, dt);
         stay_on_ground(world);
@@ -243,9 +319,9 @@ void Player::move(World& world, const UserCommand& cmd, float dt) {
 
 void Player::land(World& world, float speed) {
     // CheckFalling, then the game rules' FlPlayerFallDamage: past the safe
-    // distance the fall is dice of damage.
+    // distance the fall is dice of damage; landing in water, none.
     const Character* c = character();
-    if (!c) {
+    if (!c || water_level_ >= 1) {
         return;
     }
     const int dice = fall_dice(c->rules().health, speed, settings.gravity);

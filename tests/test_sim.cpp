@@ -417,6 +417,91 @@ TEST_CASE("Collision: player starts, floors, walls, and agreement with line-of-s
     CHECK(missed == 0);
 }
 
+TEST_CASE("Player: water: the level by depth, swimming up and sinking") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    vfs::GameFileSystem fs(*dir);
+    // The deepest water leaf among the maps with water.
+    std::optional<formats::BspFile> found;
+    std::string map;
+    formats::Vec3 bottom{};
+    float surface = 0, depth = 0;
+    for (const char* name : {"hw_warrens_2", "hw_hub_1", "la_hub_1", "ch_temple_2", "hw_warrens_4", "hw_ash_sewer_1"}) {
+        const auto data = fs.read(std::string("maps/") + name + ".bsp");
+        if (!data) {
+            continue;
+        }
+        formats::BspFile bsp = formats::parse_bsp(*data);
+        // The tallest leaf of water contents: its top is the surface there
+        // (the leaf water's surface_z is a sentinel on some).
+        for (const formats::BspLeaf& leaf : bsp.leafs) {
+            if (!(leaf.contents & formats::contents::Water) || (leaf.contents & formats::contents::Solid)) {
+                continue;
+            }
+            const float d = static_cast<float>(leaf.maxs[2] - leaf.mins[2]);
+            if (d > depth && leaf.maxs[0] - leaf.mins[0] >= 48 && leaf.maxs[1] - leaf.mins[1] >= 48) {
+                depth = d;
+                surface = leaf.maxs[2];
+                bottom = {(leaf.mins[0] + leaf.maxs[0]) * 0.5f, (leaf.mins[1] + leaf.maxs[1]) * 0.5f,
+                          static_cast<float>(leaf.mins[2])};
+                map = name;
+                found = bsp;
+            }
+        }
+        if (depth >= 80) {
+            break;
+        }
+    }
+    REQUIRE(found);
+    REQUIRE(depth >= 80);
+    World world(*found);
+    world.start();
+    Player& player = world.spawn_player();
+    // The surface proper: the highest point above the bottom still in water
+    // (the leaf's bounds are loose).
+    const auto in_water = [&](float z) {
+        const formats::Vec3 p{bottom[0], bottom[1], z};
+        return world.trace(p, p, {0, 0, 0}, {0, 0, 0}, contents::Water).start_solid;
+    };
+    REQUIRE(in_water(bottom[2] + 2.0f));
+    surface = bottom[2] + 2.0f;
+    while (surface < bottom[2] + 4096.0f && in_water(surface + 4.0f)) {
+        surface += 4.0f;
+    }
+    depth = surface - bottom[2];
+    MESSAGE("water in " << map << " at " << bottom[0] << " " << bottom[1] << " " << bottom[2] << ", surface " << surface
+                        << ", depth " << depth);
+    REQUIRE(depth >= 80);
+    // Standing on the bottom: swimming (the waist under), the eyes under if it is deep enough.
+    REQUIRE(player.teleport(world, {bottom[0], bottom[1], bottom[2] + 2.0f}));
+    UserCommand idle;
+    player.move(world, idle, 0.05f);
+    CHECK(player.water_level() >= 2);
+    if (depth >= 70) {
+        CHECK(player.water_level() == 3);
+    }
+    // Only the feet in it near the surface.
+    REQUIRE(player.teleport(world, {bottom[0], bottom[1], surface - 10.0f}));
+    player.move(world, idle, 0.05f);
+    CHECK(player.water_level() == 1);
+    // Swimming up with the jump key: it rises; let go, it sinks slowly.
+    REQUIRE(player.teleport(world, {bottom[0], bottom[1], bottom[2] + 2.0f}));
+    UserCommand up;
+    up.jump = true;
+    for (int i = 0; i < 40; ++i) {
+        player.move(world, up, 0.05f);
+    }
+    const float risen = player.feet()[2];
+    CHECK(risen > bottom[2] + 30.0f);
+    for (int i = 0; i < 60; ++i) {
+        player.move(world, idle, 0.05f);
+    }
+    CHECK(player.feet()[2] < risen);
+    CHECK(player.feet()[2] > bottom[2] - 1.0f);
+}
+
 TEST_CASE("Player: standing, falling, jumping, and walking every map without passing into solid") {
     const auto dir = test::game_dir();
     if (!dir) {

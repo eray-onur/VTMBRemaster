@@ -936,6 +936,7 @@ public:
         cmd.forward = (input.down(Key::W) ? 1.0f : 0.0f) - (input.down(Key::S) ? 1.0f : 0.0f);
         cmd.side = (input.down(Key::D) ? 1.0f : 0.0f) - (input.down(Key::A) ? 1.0f : 0.0f);
         cmd.yaw = camera.yaw;
+        cmd.pitch = camera.pitch;
         cmd.jump = input.down(Key::Space);
         cmd.crouch = input.down(Key::Ctrl);
         cmd.walk = input.down(Key::Shift);
