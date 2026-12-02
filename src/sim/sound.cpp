@@ -441,10 +441,33 @@ bool SoundSchemes::step(World& world, Track& t, float dt) {
 
 void SoundSchemes::update(World& world, double dt_seconds) {
     const auto dt = static_cast<float>(dt_seconds);
-    // The mood: alert while police are after the player (not yet: OpenBL
-    // has no police), combat within 15 s of a fight, else calm.
+    // The mood (0x10228a80): alert through the heightened alert that
+    // follows a chase, before all; else combat within 15 s of a fight or
+    // while cops or hunters pursue the player; else calm. A change tells
+    // events_world.
     constexpr double kCombatMusicTime = 15.0; // soundscheme_combat_music_time.
-    mood_ = world.last_combat() && world.time() - *world.last_combat() < kCombatMusicTime ? Mood::Combat : Mood::Calm;
+    const bool fighting = world.last_combat() && world.time() - *world.last_combat() < kCombatMusicTime;
+    const Mood was = mood_;
+    mood_ = world.cops().heightened()                                                   ? Mood::Alert
+            : fighting || world.cops().pursuing() > 0 || world.cops().hunting() > 0 ? Mood::Combat
+                                                                                    : Mood::Calm;
+    if (mood_ != was) {
+        const auto events = world.find_by_class("events_world");
+        if (!events.empty()) {
+            Entity* e = world.entity(events.front());
+            const EntityId activator = world.player() ? world.player()->id() : kNoEntity;
+            if (was == Mood::Combat) {
+                e->fire_output(world, "OnCombatMusicEnd", activator);
+            } else if (was == Mood::Alert) {
+                e->fire_output(world, "OnAlertMusicEnd", activator);
+            }
+            if (mood_ == Mood::Combat) {
+                e->fire_output(world, "OnCombatMusicStart", activator);
+            } else if (mood_ == Mood::Alert) {
+                e->fire_output(world, "OnAlertMusicStart", activator);
+            }
+        }
+    }
     // It fades one music track up to its full volume and the other two down.
     tracks_[kMusic].target = mood_ == Mood::Calm ? tracks_[kMusic].full : 0.0f;
     tracks_[kCombat].target = mood_ == Mood::Combat ? tracks_[kCombat].full : 0.0f;

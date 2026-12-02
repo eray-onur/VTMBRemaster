@@ -126,11 +126,14 @@ TEST_CASE("Cops integration: the pursuit mode's outputs and the heightened alert
     // The map wires OnStartCopPursuitMode to unhide the backup cop timer and
     // OnEndCopPursuitMode to hide it again.
     REQUIRE(hidden(w, "backup_cop_timer"));
+    using Mood = sim::SoundSchemes::Mood;
+    CHECK(w.sound_schemes().mood() == Mood::Calm);
     cops.set_pursuing(w, 1);
     w.advance(0.1);
     CHECK_FALSE(hidden(w, "backup_cop_timer"));
     CHECK(cops.pursuing() == 1);
     CHECK_FALSE(cops.heightened());
+    CHECK(w.sound_schemes().mood() == Mood::Combat); // The chase's music.
     cops.set_pursuing(w, 2);
     w.advance(0.1);
     CHECK_FALSE(hidden(w, "backup_cop_timer"));
@@ -141,11 +144,13 @@ TEST_CASE("Cops integration: the pursuit mode's outputs and the heightened alert
     CHECK(hidden(w, "backup_cop_timer"));
     CHECK(cops.heightened());
     CHECK_FALSE(w.take_infobars().empty());
+    CHECK(w.sound_schemes().mood() == Mood::Alert); // The alert's music.
     w.advance(39.0);
     CHECK(cops.heightened());
     w.advance(1.5);
     CHECK_FALSE(cops.heightened());
     CHECK_FALSE(w.take_infobars().empty());
+    CHECK(w.sound_schemes().mood() == Mood::Calm);
     // Taken up again within the alert, the alert yields to the pursuit.
     cops.set_pursuing(w, 1);
     cops.set_pursuing(w, 0);

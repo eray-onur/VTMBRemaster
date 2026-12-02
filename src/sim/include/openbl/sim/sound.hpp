@@ -93,7 +93,8 @@ class SoundSchemes {
 public:
     enum Slot { kAmbient, kMusic, kCombat, kAlert };
     // Calm: the music; combat: the player fought within
-    // soundscheme_combat_music_time (15 s); alert: police after the player.
+    // soundscheme_combat_music_time (15 s) or while cops or hunters pursue
+    // the player; alert, before either: the heightened alert after a chase.
     enum class Mood { Calm = 1, Combat = 2, Alert = 3 };
 
     struct Track {

@@ -340,11 +340,11 @@ void World::advance(double seconds) {
         }
     }
     time_ = end;
-    update_sounds(seconds);
     perception_.advance(*this, seconds);
     acts_.expire(time_);
     reactions_.advance(*this, seconds);
     cops_.advance(*this);
+    update_sounds(seconds); // After the cops: the music's mood follows their alert.
 }
 
 bool World::masquerade_violation(EntityId witness) {

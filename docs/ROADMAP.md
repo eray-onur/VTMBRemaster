@@ -238,7 +238,8 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] Sound, effects: the player's footsteps by surface as `vampire.dll` times them (`surfaceproperties.txt`, `$surfaceprop`); weapons by their items' `SoundData` (player and NPCs); impacts by `impact_snd_group` and soak, norm or crit; the folder schemes (`sndscheme_*.txt`) for doors, switches and NPC voices (pain, death); pickups; the infobar's sounds ([AUDIO.md](AUDIO.md#effects))
 - [x] Sound: NPC footsteps on their animations' events, disciplines' activate, maintain and deactivate sounds ([AUDIO.md](AUDIO.md#effects))
 - [ ] Sound, waiting for their gameplay: physics impacts and scrapes, computers, stealth kills, targeted disciplines, ejected shells; also NPC barks and idles, the original's levels for effect sounds
-- [ ] Sound: room effects (`RoomDSP`, dry), occlusion, ducking under speech, the alert music once police chase the player
+- [x] Sound: the combat music while cops or hunters chase the player, the alert music through the heightened alert after ([AUDIO.md](AUDIO.md))
+- [ ] Sound: room effects (`RoomDSP`, dry), occlusion, ducking under speech
 - [ ] Dialogue camera: turn limits, `DialogPOV` and `AutoPositionFromTarget`, attachments and named entities; NPCs turning over time
 - [x] Lip-sync, as the original's client does it: phonemes of the voice's `.lip` blended over the model's phoneme filter window, through the default and the character's own phoneme sets, onto its flex controllers in step with the voice; eyelids from the eyeballs' lid heights; blinking every 2.5 to 6 s with the client's 0.3 s curve ([ANIMATION.md](ANIMATION.md#lip-sync))
 - [x] Faces in conversation: the disposition's resting and talking expressions (`npc.SetDisposition`, `dispositiontable.txt` with its Neutral and CopyDataFrom inheritance), loud expressions on the voice's `loud` stretches, lip-sync on top ([ANIMATION.md](ANIMATION.md#faces))
