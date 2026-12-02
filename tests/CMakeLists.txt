@@ -47,6 +47,7 @@ add_executable(openbl_tests
     test_perception.cpp
     test_reactions.cpp
     test_cops.cpp
+    test_frenzy.cpp
     test_stealth_kill.cpp
     test_terminal.cpp
     test_text_data.cpp

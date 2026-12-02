@@ -20,6 +20,7 @@ add_library(openbl_sim
     triggers.cpp
     usables.cpp
     cops.cpp
+    frenzy.cpp
     world.cpp)
 add_library(openbl::sim ALIAS openbl_sim)
 

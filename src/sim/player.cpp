@@ -269,6 +269,7 @@ int Player::hurt(World& world, float amount, int bits) {
     }
     const int taken = take_damage(*c, amount, bits, unkillable);
     hurt_events(world, taken);
+    world.frenzy().on_damage(world, taken, bits);
     return taken;
 }
 
@@ -285,6 +286,7 @@ int Player::hurt(World& world, const DiceDamage& damage) {
     }
     const int taken = points > 0 ? take_damage(*c, static_cast<float>(points), damage.bits, unkillable) : 0;
     hurt_events(world, taken);
+    world.frenzy().on_damage(world, taken, damage.bits);
     return taken;
 }
 
@@ -491,6 +493,14 @@ bool Player::input(World& world, std::string_view name, std::string_view paramet
         if (const auto hundredths = award_experience(parameter)) {
             infobar(world, "experience_rewarded", std::to_string(*hundredths / 100));
         }
+    } else if (iequals(name, "FrenzyCheck")) {
+        world.frenzy().check(world, amount); // Frenzy (docs/scripting/frenzy.md).
+    } else if (iequals(name, "HungerCheck")) {
+        world.frenzy().hunger_check(world, amount);
+    } else if (iequals(name, "FrenzyTrigger")) {
+        world.frenzy().trigger(world);
+    } else if (iequals(name, "FrenzyUpdate")) {
+        // The sim counts the frenzy's seconds itself.
     } else {
         return false;
     }

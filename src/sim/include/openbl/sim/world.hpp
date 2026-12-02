@@ -10,6 +10,7 @@
 #include "openbl/sim/collision.hpp"
 #include "openbl/sim/cops.hpp"
 #include "openbl/sim/entity.hpp"
+#include "openbl/sim/frenzy.hpp"
 #include "openbl/sim/perception.hpp"
 #include "openbl/sim/reactions.hpp"
 #include "openbl/sim/script_host.hpp"
@@ -163,6 +164,9 @@ public:
     PlayerActs& acts() { return acts_; }
     const PlayerActs& acts() const { return acts_; }
     Reactions& reactions() { return reactions_; }
+    // The player's frenzy (openbl/sim/frenzy.hpp).
+    Frenzy& frenzy() { return frenzy_; }
+    const Frenzy& frenzy() const { return frenzy_; }
     // The cops' response to the crimes NPCs saw (docs/scripting/reactions.md#cops).
     CopResponse& cops() { return cops_; }
     const CopResponse& cops() const { return cops_; }
@@ -450,6 +454,7 @@ private:
     PlayerActs acts_;
     Reactions reactions_;
     CopResponse cops_;
+    Frenzy frenzy_;
     double masquerade_grace_until_ = -1;
     std::vector<InfobarMessage> infobars_;
     std::optional<EntityId> terminal_request_;

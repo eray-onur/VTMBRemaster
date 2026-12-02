@@ -1,0 +1,19 @@
+# Frenzy
+
+How the Beast takes the player, as `vampire.dll`'s `CBaseCombatCharacter` runs it (`FrenzyCheck` `0x1033eb60`, `HungerCheck` `0x1033f4c0`, `InputFrenzyTrigger` `0x1033f270`, `InputFrenzyUpdate` `0x1033f590`, the end `0x1033f6d0`; the player's own start `CheckForPlayerFrenzy` `0x10161fc0`). Code: `openbl/sim/frenzy.hpp`; tests: `tests/test_frenzy.cpp`. The numbers are `rules.txt`'s `VampFrenzy_Info`.
+
+## The check
+
+A frenzy check comes three ways:
+
+- **a blow**: damage of `Dmg_Amount` (26) or more in one hit, or aggravated damage (`DMG_BURN` and Bloodlines' three aggravated bits) of `AggrDmg_Amount` (22) or more, asks a check at `Default_Difficulty` (5) (`CBaseCombatCharacter::OnTakeDamage`, `0x10330a35`);
+- **hunger**: with the blood under `BloodPool_Min_For_Hunger` (3), the player's think asks a `HungerCheck` at `Hunger_Difficulty` (5) less the blood (`0x1016c4c4`); a frenzy from it is a hunger frenzy (`m_bFrenzyHunger`);
+- **a script**: the player's inputs `FrenzyCheck` (its parameter the difficulty), `HungerCheck` and `FrenzyTrigger` (no roll: the frenzy begins, whoever is near); the console's `frenzyplayer` asks a check at 99999.
+
+The check (`FrenzyCheck`) is nothing while frenzying, in a no-frenzy area (`events_world`'s `SetNoFrenzyArea`, `m_bNoFrenzyArea`), while grappled by a zombie, in a conversation (`m_iDialog`; OpenBL's sim does not know of conversations), or within the **cooldown** of the last check: `Success_CoolDown_Time` (190 s) after a frenzy, `Failure_CoolDown_Time` (120 s) after one resisted. A difficulty of 1000 or more is neither waited for nor resisted. The dice are **Humanity** less the blood short of `BloodPool_Min_Penalty` (5), rolled against the difficulty less the player's `Frenzy_Check_Mod` (the Brujah's clan effect −2 and the Gangrel's −1 make it harder, a history's +3 easier; OpenBL subtracts the stat as the original does and reads the roll's successes less its ones): two successes resist. Resisted, or lost with no one near to turn on, the failure cooldown starts and, with less than 4 blood, `Need_Blood` is told. Two conditions on the player read but not understood (`[player+0x168]` of 30, or a flag at `[player+0x1edc]`) defer the check by the failure cooldown; OpenBL does not model them.
+
+## The frenzy
+
+Lost, the player's own start (`CheckForPlayerFrenzy`) wants the player not holding anyone and someone alive and conscious within a box of 1024 units (the `npc_VFrenzyShadow` controller's enemy list); without them the check counts as resisted. Then: the weapon drops to the fists; the clan's `FrenzyEffect` from `clandoc000.txt` goes on (`Frenzy(Kindred)`: Strength, Stamina and Wits +5 and the fists' clawed form; `Frenzy (Gangrel)`: +10); the `Frenzy` message shows (the centred infobar with its icon); `events_player` fires `OnFrenzyBegin`; and the controller takes the player: `SCHED_VFRENZYSHADOW_FEED` runs them at the nearest enemy to feed on it (`TASK_VFRENZYSHADOW_ATTEMPT_FEED`), and with no enemy the shadow hunts (`SCHED_VFRENZYSHADOW_HUNT*`: patrol points, looking about). The frenzy is ten `FrenzyUpdate`s, each one second apart (one over the character's speed scale, `[0x1488]`); the last ends it: the effect off, `OnFrenzyEnd`, the player's control back (`0x10012503` restores what the shadow held). The client's `DoFrenzy` draws the frenzy's screen effect, and its `FrenzyBar` element (`hud/FrenzyBar_Full`, `_Empty`) shows `m_nFrenzyHunger` (not read).
+
+OpenBL: `sim::Frenzy` keeps the checks, cooldowns, the effect, the messages and the player events, and counts the ten seconds; the game (the viewer) answers `take_change()`: a frenzy begun drops the weapon to the fists and drives the player at the nearest living NPC, feeding on those that can be fed on and striking the rest, under a red filter, until it ends. Not built: the shadow's hunt when no one is near (the frenzy then just runs out), the frenzy bar, the client's effect proper.

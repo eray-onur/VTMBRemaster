@@ -58,7 +58,7 @@ Dead, the player stops moving. The client shows `vdata/signs/death.txt`: "You've
 
 ## Not yet
 
-Knockbacks, frenzy checks on big hits (`VampFrenzy_Info`'s `Dmg_Amount` 26, `AggrDmg_Amount` 22), Blood Shield's `HealthBuffer`, burning (a burn sets NPCs alight) and the weighting tables Heavy and Light. These belong with combat. Melee blows, their defence and soak rolls and damage to NPCs are in [melee.md](melee.md#resolution).
+Knockbacks, Blood Shield's `HealthBuffer`, burning (a burn sets NPCs alight) and the weighting tables Heavy and Light. These belong with combat. Melee blows, their defence and soak rolls and damage to NPCs are in [melee.md](melee.md#resolution). The frenzy check a big hit asks (`VampFrenzy_Info`'s `Dmg_Amount` 26, `AggrDmg_Amount` 22) is in [frenzy.md](frenzy.md).
 
 ## Death
 

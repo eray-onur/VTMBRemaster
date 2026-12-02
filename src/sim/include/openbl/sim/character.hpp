@@ -72,6 +72,14 @@ struct HealthRules {
     // orange within this percent of a threat's (stealth-shrunk) seek
     // distance (the shipped file: 14; sim::threat_reading).
     float stealth_meter_fudge_percent = 14;
+    // VampFrenzy_Info (openbl/sim/frenzy.hpp): the blow that calls for a
+    // frenzy check (26 points, or 22 aggravated), the checks' difficulty
+    // (5), the blood under which the dice shrink (5), the cooldowns after a
+    // frenzy (190 s) and after one resisted (120 s), the blood under which
+    // hunger checks come (3), at a difficulty (5) less the blood.
+    int frenzy_dmg_amount = 26, frenzy_aggr_dmg_amount = 22, frenzy_default_difficulty = 5,
+        frenzy_blood_min_penalty = 5, frenzy_blood_min_for_hunger = 3, frenzy_hunger_difficulty = 5;
+    float frenzy_success_cooldown = 190, frenzy_failure_cooldown = 120;
 
     static HealthRules from_rules_txt(const formats::KvDocument& doc);
 };

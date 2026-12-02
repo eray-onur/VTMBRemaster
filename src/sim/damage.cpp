@@ -51,6 +51,18 @@ HealthRules HealthRules::from_rules_txt(const formats::KvDocument& doc) {
         formats::vdata_number(doc, "RuleData/Obfuscate_Info/Obf_Broke_Reset_Delay", r.obfuscate_reset_delay);
     r.stealth_meter_fudge_percent = formats::vdata_number(doc, "RuleData/Obfuscate_Info/StealthMeter_FudgePercent",
                                                           r.stealth_meter_fudge_percent);
+    const auto frenzy = [&](std::string_view key, auto& out) {
+        out = static_cast<std::remove_reference_t<decltype(out)>>(
+            formats::vdata_number(doc, "RuleData/VampFrenzy_Info/" + std::string(key), static_cast<float>(out)));
+    };
+    frenzy("Dmg_Amount", r.frenzy_dmg_amount);
+    frenzy("AggrDmg_Amount", r.frenzy_aggr_dmg_amount);
+    frenzy("Default_Difficulty", r.frenzy_default_difficulty);
+    frenzy("BloodPool_Min_Penalty", r.frenzy_blood_min_penalty);
+    frenzy("BloodPool_Min_For_Hunger", r.frenzy_blood_min_for_hunger);
+    frenzy("Hunger_Difficulty", r.frenzy_hunger_difficulty);
+    frenzy("Success_CoolDown_Time", r.frenzy_success_cooldown);
+    frenzy("Failure_CoolDown_Time", r.frenzy_failure_cooldown);
     return r;
 }
 
