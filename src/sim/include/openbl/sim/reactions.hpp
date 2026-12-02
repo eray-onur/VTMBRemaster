@@ -104,6 +104,21 @@ private:
 
 // An NPC's reaction level from its keys: -1 (never) for -1 or an absent key.
 int reaction_level(const Entity& npc, std::string_view key);
+
+// What an NPC thinks of the player, from its player_reaction (Source's
+// dispositions: D_HT hate, D_FR fear, D_LI like, D_NU neutral; D_ER and an
+// absent key neutral).
+enum class Disposition { Hate, Fear, Like, Neutral };
+Disposition player_disposition(const Entity& npc);
+
+// Whether an NPC's investigate_mode (investigate_mode_combat for combat
+// sounds) has it look into a noise (CAI_BaseNPCTroika 0x102b3270): `player`,
+// the noise is the player's, toward whom it feels `toward`; else another's
+// (an NPC's, the world's), which OpenBL counts neutral. 0 never; 1 a player
+// it hates; 2 a player it is not neutral to; 3 any player; 4 anyone it hates;
+// 5 anyone it is not neutral to; 6 anyone; over 6, never ("bad investigate
+// mode").
+bool investigate_mode_allows(int mode, bool player, Disposition toward);
 // The key's default when absent: 6 for the shipped NPCs' values; so an
 // absent key is -1 here (never), the only reading that fits spawned NPCs.
 constexpr int kNeverReacts = -1;

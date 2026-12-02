@@ -63,6 +63,16 @@ enum class NoiseType {
 // Its name in the table ("PLAYER_FOOTSTEP_SNEAK").
 std::string_view noise_type_name(NoiseType type);
 
+// The class a noise is inserted with (CSoundEnt's SOUND_ flags, what an
+// NPC's hearing tells apart: COMBAT 1, WORLD 2, PLAYER 4, DANGER 8,
+// BULLET_IMPACT 0x10, PHYSICS_DANGER 0x400, FLINCH 0x800), as the
+// original's emitters pass them (docs/scripting/reactions.md#noises): the
+// player's movement PLAYER; guns COMBAT; bullet and melee impacts
+// BULLET_IMPACT; feeding, NPCs hurt or fleeing DANGER; physics, doors and
+// bottles WORLD. Explosions OpenBL reckons COMBAT.
+enum class NoiseClass { Player, Combat, World, Danger, BulletImpact, PhysicsDanger, Flinch };
+NoiseClass noise_class(NoiseType type);
+
 // How far an average human hears a kind of noise (its level's volume, in
 // units) and whether the world stops it (its level occludable). Unknown
 // kinds or levels: 0, unheard.
@@ -164,6 +174,7 @@ struct Noise {
     EntityId owner = kNoEntity;
     bool player = false; // The player's: stealth's hearing distance comes off its range.
     double time = 0;     // When it was made.
+    bool listened = false; // NPCs have had their chance to hear it (the next think drops it).
 };
 
 // What an NPC has sensed of the player.
@@ -171,10 +182,12 @@ struct Awareness {
     bool sees = false;      // Sees the player now.
     bool close = false;     // Within 70% of the distance it can see it at.
     double seen_at = -1;    // World time it last saw the player.
-    double heard_at = -1;   // World time it last heard a noise: what, and where.
+    double heard_at = -1;   // World time it last heard a noise: what, where, and whose.
     formats::Vec3 heard_from{};
     NoiseType heard{};
-    double heard_player_at = -1; // ... one the player made.
+    NoiseClass heard_class{};
+    EntityId heard_owner = kNoEntity; // Its maker (kNoEntity: the world's).
+    double heard_player_at = -1;      // ... one the player made.
 };
 
 // Perception over a world: the noises, the player's stealth and noise, and
@@ -250,7 +263,6 @@ private:
     std::map<EntityId, NpcSenses> senses_;
     std::map<EntityId, bool> alert_;
     double next_think_ = 0;
-    double last_listen_ = -1;
     std::uint32_t actions_ = 0;
     bool cover_ = true;
     double cover_back_at_ = -1;

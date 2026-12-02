@@ -317,7 +317,8 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
             }
             const sim::Awareness* a = world.perception().awareness(id);
             if (!a || !a->sees) {
-                if (a && a->heard_player_at >= 0 && world.time() - a->heard_player_at < 0.5) {
+                if (a && a->heard_player_at >= 0 && world.time() - a->heard_player_at < 0.5 &&
+                    !(handled_ && handled_(id))) {
                     const float yaw = std::atan2(a->heard_from[1] - at[1], a->heard_from[0] - at[0]) * 57.29578f;
                     e->set_value("angles", "0 " + std::to_string(yaw) + " 0");
                 }

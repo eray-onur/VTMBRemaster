@@ -255,3 +255,210 @@ TEST_CASE("Reactions integration: a pedestrian runs from the player and cowers")
     CHECK(reactions.state(s.pedestrian) == game::NpcReactions::State::Fleeing);
     CHECK(reactions.take_log().back() == "pedestrian_male flees (struck)");
 }
+
+TEST_CASE("Noises: their classes, and whose an NPC's investigate_mode looks into") {
+    using sim::Disposition;
+    using sim::NoiseClass;
+    using sim::NoiseType;
+    CHECK(sim::noise_class(NoiseType::PlayerFootstepWalk) == NoiseClass::Player);
+    CHECK(sim::noise_class(NoiseType::PlayerJump) == NoiseClass::Player);
+    CHECK(sim::noise_class(NoiseType::PlayerGunshotPistol) == NoiseClass::Combat);
+    CHECK(sim::noise_class(NoiseType::Explosion) == NoiseClass::Combat);
+    CHECK(sim::noise_class(NoiseType::BulletImpact) == NoiseClass::BulletImpact);
+    CHECK(sim::noise_class(NoiseType::MeleeImpact) == NoiseClass::BulletImpact);
+    CHECK(sim::noise_class(NoiseType::PlayerAggressiveFeed) == NoiseClass::Danger);
+    CHECK(sim::noise_class(NoiseType::NpcTakeDamage) == NoiseClass::Danger);
+    CHECK(sim::noise_class(NoiseType::NpcFlee) == NoiseClass::Danger);
+    CHECK(sim::noise_class(NoiseType::DoorNormal) == NoiseClass::World);
+    CHECK(sim::noise_class(NoiseType::PhysicsLoud) == NoiseClass::World);
+    // 0 never; 1 a hated player; 2 a non-neutral player; 3 any player; 4
+    // anyone hated; 5 anyone non-neutral; 6 anyone.
+    CHECK_FALSE(sim::investigate_mode_allows(0, true, Disposition::Hate));
+    CHECK(sim::investigate_mode_allows(1, true, Disposition::Hate));
+    CHECK_FALSE(sim::investigate_mode_allows(1, true, Disposition::Fear));
+    CHECK_FALSE(sim::investigate_mode_allows(1, false, Disposition::Hate));
+    CHECK(sim::investigate_mode_allows(2, true, Disposition::Fear));
+    CHECK(sim::investigate_mode_allows(2, true, Disposition::Like));
+    CHECK_FALSE(sim::investigate_mode_allows(2, true, Disposition::Neutral));
+    CHECK(sim::investigate_mode_allows(3, true, Disposition::Neutral));
+    CHECK_FALSE(sim::investigate_mode_allows(3, false, Disposition::Neutral));
+    CHECK(sim::investigate_mode_allows(4, false, Disposition::Hate));
+    CHECK_FALSE(sim::investigate_mode_allows(4, true, Disposition::Neutral));
+    CHECK(sim::investigate_mode_allows(5, false, Disposition::Like));
+    CHECK_FALSE(sim::investigate_mode_allows(5, false, Disposition::Neutral));
+    CHECK(sim::investigate_mode_allows(6, false, Disposition::Neutral));
+    CHECK_FALSE(sim::investigate_mode_allows(7, true, Disposition::Hate));
+}
+
+namespace {
+
+// The player's footsteps where it stands, as its own noise.
+void footstep(sim::World& w, const sim::Player& player) {
+    const formats::Vec3 feet = player.feet();
+    w.make_noise(sim::NoiseType::PlayerFootstepWalk, {feet[0], feet[1], feet[2] + 36.0f}, player.id());
+}
+
+// Runs the scene `seconds` on, the reactions with it.
+void run(Scene& s, game::NpcActions& actions, game::NpcCombat& combat, game::NpcReactions& reactions, float& t,
+         float seconds, std::mt19937& rng) {
+    for (float end = t + seconds; t < end - 1e-4f;) {
+        t += 0.05f;
+        s.w->advance(0.05);
+        reactions.update(*s.w, actions, combat, *s.player, t, 0.05f, rng);
+        actions.update(*s.w, t);
+    }
+}
+
+} // namespace
+
+TEST_CASE("Reactions integration: noises heard, the alert level rising from a turn to a step to a walk") {
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    Scene s(*game);
+    sim::World& w = *s.w;
+    s.face(s.pedestrian);
+    sim::Entity* ped = w.entity(s.pedestrian);
+    game::NpcActions actions(s.gfs);
+    game::NpcCombat combat(s.gfs);
+    combat.reset(game::NavGraph::load(s.gfs, "sm_hub_1"));
+    game::NpcReactions reactions;
+    reactions.reset(combat.graph());
+    std::mt19937 rng(5);
+    float t = 0;
+    using State = game::NpcReactions::State;
+    using Errand = game::NpcReactions::Errand;
+    // As shipped (investigate_mode 4, neutral to the player, no looking
+    // around): its footsteps are no business of its.
+    REQUIRE(ped->value("investigate_mode") == "4");
+    ped->set_value("allow_alert_lookaround", "0");
+    footstep(w, *s.player);
+    run(s, actions, combat, reactions, t, 0.3f, rng);
+    CHECK(reactions.state(s.pedestrian) == State::None);
+    CHECK(reactions.alert_level(s.pedestrian) == 0);
+    CHECK(reactions.take_log().empty());
+    // Any player's (mode 3): the first noise turns it (alert 1).
+    ped->set_value("investigate_mode", "3");
+    const formats::Vec3 start = ped->position();
+    const float start_yaw = ped->yaw();
+    footstep(w, *s.player);
+    run(s, actions, combat, reactions, t, 0.2f, rng);
+    REQUIRE(reactions.state(s.pedestrian) == State::Alert);
+    CHECK(reactions.alert_level(s.pedestrian) == 1);
+    auto log = reactions.take_log();
+    REQUIRE(log.size() == 1);
+    CHECK(log[0] == "pedestrian_male turns to a noise (alert 1)");
+    // Its footsteps meanwhile are the same noise, looked into already.
+    footstep(w, *s.player);
+    run(s, actions, combat, reactions, t, 0.2f, rng);
+    CHECK(reactions.alert_level(s.pedestrian) == 1);
+    for (int i = 0; i < 80 && reactions.state(s.pedestrian) != State::None; ++i) {
+        run(s, actions, combat, reactions, t, 0.05f, rng);
+    }
+    CHECK(reactions.state(s.pedestrian) == State::None);
+    CHECK(std::hypot(ped->position()[0] - start[0], ped->position()[1] - start[1]) < 2.0f);
+    // The second: two seconds' walk towards it (alert 2), a look around,
+    // and back where it stood.
+    footstep(w, *s.player);
+    run(s, actions, combat, reactions, t, 0.2f, rng);
+    REQUIRE(reactions.state(s.pedestrian) == State::Investigating);
+    CHECK(reactions.errand(s.pedestrian) == Errand::Step);
+    CHECK(reactions.alert_level(s.pedestrian) == 2);
+    CHECK(reactions.take_log().back() == "pedestrian_male steps towards a noise (alert 2)");
+    const formats::Vec3 player_at = s.player->feet();
+    const float before = std::hypot(start[0] - player_at[0], start[1] - player_at[1]);
+    float nearest = before;
+    for (int i = 0; i < 600 && reactions.state(s.pedestrian) != State::None; ++i) {
+        run(s, actions, combat, reactions, t, 0.05f, rng);
+        const formats::Vec3 at = ped->position();
+        nearest = std::min(nearest, std::hypot(at[0] - player_at[0], at[1] - player_at[1]));
+    }
+    CHECK(reactions.state(s.pedestrian) == State::None);
+    CHECK(nearest < before - 20.0f);
+    CHECK(std::hypot(ped->position()[0] - start[0], ped->position()[1] - start[1]) < 8.0f);
+    CHECK(std::abs(std::remainder(ped->yaw() - start_yaw, 360.0f)) < 6.0f);
+    // The third: all the way (alert 3, heightened), the player having moved
+    // off; it ends within 20 units of where the noise was.
+    footstep(w, *s.player);
+    const formats::Vec3 noise_at = s.player->feet();
+    run(s, actions, combat, reactions, t, 0.2f, rng);
+    REQUIRE(reactions.state(s.pedestrian) == State::Investigating);
+    CHECK(reactions.errand(s.pedestrian) == Errand::Sound);
+    CHECK(reactions.alert_level(s.pedestrian) == game::NpcReactions::kHeightened);
+    CHECK(reactions.take_log().back() == "pedestrian_male investigates a noise (alert 3)");
+    const bool moved_off = s.player->teleport(w, {noise_at[0] + 120.0f, noise_at[1], noise_at[2]}) ||
+                           s.player->teleport(w, {noise_at[0] - 120.0f, noise_at[1], noise_at[2]}) ||
+                           s.player->teleport(w, {noise_at[0], noise_at[1] + 120.0f, noise_at[2]});
+    REQUIRE(moved_off);
+    float closest = 1e9f;
+    for (int i = 0; i < 800 && reactions.state(s.pedestrian) != State::None; ++i) {
+        run(s, actions, combat, reactions, t, 0.05f, rng);
+        const formats::Vec3 at = ped->position();
+        closest = std::min(closest, std::hypot(at[0] - noise_at[0], at[1] - noise_at[1]));
+    }
+    CHECK(reactions.state(s.pedestrian) == State::None);
+    CHECK(closest <= 21.0f);
+    CHECK(std::hypot(ped->position()[0] - start[0], ped->position()[1] - start[1]) < 12.0f);
+    // Heightened it stays: the next noise is a walk again.
+    footstep(w, *s.player);
+    run(s, actions, combat, reactions, t, 0.2f, rng);
+    CHECK(reactions.errand(s.pedestrian) == Errand::Sound);
+    CHECK(reactions.alert_level(s.pedestrian) == 3);
+}
+
+TEST_CASE("Reactions integration: a gunshot heard is heightened at once and run to; no_alert_state hears nothing") {
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    Scene s(*game);
+    sim::World& w = *s.w;
+    s.face(s.cop);
+    sim::Entity* cop = w.entity(s.cop);
+    game::NpcActions actions(s.gfs);
+    game::NpcCombat combat(s.gfs);
+    combat.reset(game::NavGraph::load(s.gfs, "sm_hub_1"));
+    game::NpcReactions reactions;
+    reactions.reset(combat.graph());
+    std::mt19937 rng(9);
+    float t = 0;
+    using State = game::NpcReactions::State;
+    // The patrol cop as shipped: investigate_mode 0 (never), the combat mode
+    // 6 (anyone), looking around allowed.
+    REQUIRE(cop->value("investigate_mode") == "0");
+    REQUIRE(cop->value("investigate_mode_combat") == "6");
+    const formats::Vec3 feet = s.player->feet();
+    w.make_noise(sim::NoiseType::PlayerGunshotPistol, {feet[0], feet[1], feet[2] + 60.0f}, s.player->id());
+    run(s, actions, combat, reactions, t, 0.2f, rng);
+    REQUIRE(reactions.state(s.cop) == State::Investigating);
+    CHECK(reactions.errand(s.cop) == game::NpcReactions::Errand::Sound);
+    CHECK(reactions.alert_level(s.cop) == game::NpcReactions::kHeightened);
+    CHECK(reactions.take_log().back() == "patrol_cop investigates a noise (alert 3, at a run)");
+    // Footsteps now: a mode of 0 never looks into them, but it may look
+    // about (allow_alert_lookaround, a chance each second). Once it is
+    // free, roll until it does.
+    for (int i = 0; i < 800 && reactions.state(s.cop) != State::None; ++i) {
+        run(s, actions, combat, reactions, t, 0.05f, rng);
+    }
+    REQUIRE(reactions.state(s.cop) == State::None);
+    bool looked = false;
+    for (int i = 0; i < 60 && !looked; ++i) {
+        footstep(w, *s.player);
+        run(s, actions, combat, reactions, t, 1.0f, rng);
+        looked = reactions.state(s.cop) == State::LookAround;
+    }
+    CHECK(looked);
+    CHECK(reactions.alert_level(s.cop) == game::NpcReactions::kHeightened); // Unchanged by a look.
+    // no_alert_state: deaf to it all.
+    sim::Entity* ped = w.entity(s.pedestrian);
+    ped->set_value("investigate_mode", "6");
+    ped->set_value("no_alert_state", "1");
+    s.face(s.pedestrian);
+    w.make_noise(sim::NoiseType::PlayerGunshotPistol, s.player->feet(), s.player->id());
+    run(s, actions, combat, reactions, t, 0.3f, rng);
+    CHECK(reactions.state(s.pedestrian) == State::None);
+    CHECK(reactions.alert_level(s.pedestrian) == 0);
+}

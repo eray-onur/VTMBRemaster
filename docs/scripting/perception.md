@@ -10,7 +10,7 @@ What NPCs see and hear of the player: noises and how far they carry, the player'
 
 **Other noises** OpenBL makes: feeding on someone (`PLAYER_AGGRESSIVE_FEED`, `Player::begin_feeding`), an NPC hurt (`NPC_TAKE_DAMAGE`, `World::hurt_npc`), the player's shots (`PLAYER_GUNSHOT_BASE`). Not yet: impacts, doors, physics, explosions, NPCs fleeing.
 
-**Hearing** (`CAI_Senses::Listen`, `0x1030f940`; `CanHearSound`, `0x1030f7b0`): each think an NPC hears the noises made since its last, its own aside, within the noise's volume times its hearing scale (below); a noise the player made less the stealth's hearing distance (`CBaseEntity::AdjustSoundDistForStealth`, `0x1009d850`), and not at all from the NPC's deaf zone while the player sneaks ([stealth_kills.md](stealth_kills.md#the-deaf-zone)). A noise of an occludable level is not heard at all with the world between (`0x102703f0`, `debug_sound_occlusion` 1: a line from a point near the noise, within its maker's bounds or 8 units around it, to the ear; OpenBL's line starts at the noise itself).
+**Hearing** (`CAI_Senses::Listen`, `0x1030f940`; `CanHearSound`, `0x1030f7b0`): each think an NPC hears the noises not yet listened to (a noise lives until the think after it was made), its own aside, within the noise's volume times its hearing scale (below); a noise the player made less the stealth's hearing distance (`CBaseEntity::AdjustSoundDistForStealth`, `0x1009d850`), and not at all from the NPC's deaf zone while the player sneaks ([stealth_kills.md](stealth_kills.md#the-deaf-zone)). A noise of an occludable level is not heard at all with the world between (`0x102703f0`, `debug_sound_occlusion` 1: a line from a point near the noise, within its maker's bounds or 8 units around it, to the ear; OpenBL's line starts at the noise itself).
 
 ## Stealth
 
@@ -33,7 +33,7 @@ Each NPC (`CAI_BaseNPC`, `0x1028fb70`) has an Inspection: its `npc_perception` k
 
 OpenBL's NPCs' eyes are 64 units above their feet, facing their `angles`; what they look at is the middle of the player's box.
 
-**What they do with it** (`game::NpcCombat`): an NPC that hates the player (`player_reaction` `D_HT`, [melee.md](melee.md#npcs-fighting-back)) fights once it sees them; one that hears them turns to where the noise was. Fighting, an NPC sees as far as it looks. What they do about the player's crimes and powers (fleeing, suspecting, attacking, the Masquerade) is in [reactions.md](reactions.md). Not built: the alert states and their timers (`0x6604`), searching, the HUD's awareness eye (`0x10182a90` with `StealthMeter_FudgePercent`).
+**What they do with it** (`game::NpcCombat`, `game::NpcReactions`): an NPC that hates the player (`player_reaction` `D_HT`, [melee.md](melee.md#npcs-fighting-back)) fights once it sees them; one that hears a noise it cares about turns to it, steps towards it or walks over by its alert level ([reactions.md](reactions.md#noises); each noise carries a class, `sim::noise_class`, which says whose business it is). Fighting or alerted, an NPC sees as far as it looks. What they do about the player's crimes and powers (fleeing, suspecting, attacking, the Masquerade) is in [reactions.md](reactions.md). Not built: the hunt after an enemy lost (`SCHED_TROIKA_HUNT_*`), the HUD's sneak icon and light gauge (`client.dll`'s `VStealth` element, `0x100622c0`, with `StealthMeter_FudgePercent`).
 
 ## Obfuscate
 

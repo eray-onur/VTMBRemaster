@@ -16,6 +16,7 @@
 #include "openbl/sim/world.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
 
+#include <functional>
 #include <map>
 #include <random>
 #include <string>
@@ -58,6 +59,9 @@ public:
     bool fighting(sim::EntityId id) const;
     // Whether any NPC alive fights the player (the schemes' combat music).
     bool fighting_anyone(sim::World& world) const;
+    // NPCs something else moves or turns now (NpcReactions::handling): a
+    // hater not yet fighting leaves its turning to noises to that.
+    void set_handled(std::function<bool(sim::EntityId)> handled) { handled_ = std::move(handled); }
 
     // Moves the fights on to `time`: NPCs that hate the player and see them
     // within 512 units join; each fighting NPC not reacting to something
@@ -131,6 +135,7 @@ private:
 
     const vfs::GameFileSystem& files_;
     std::map<sim::EntityId, Fighter> fighters_;
+    std::function<bool(sim::EntityId)> handled_;
     std::vector<Bullet> bullets_;
     std::uint32_t bullet_number_ = 0;
     float slow_bullets_ = 0;

@@ -82,6 +82,39 @@ int reaction_level(const Entity& npc, std::string_view key) {
     return n < 0 ? kNeverReacts : n;
 }
 
+Disposition player_disposition(const Entity& npc) {
+    const std::string_view v = npc.value("player_reaction");
+    if (v.starts_with("D_HT")) {
+        return Disposition::Hate;
+    }
+    if (v.starts_with("D_FR")) {
+        return Disposition::Fear;
+    }
+    if (v.starts_with("D_LI")) {
+        return Disposition::Like;
+    }
+    return Disposition::Neutral;
+}
+
+bool investigate_mode_allows(int mode, bool player, Disposition toward) {
+    switch (mode) {
+    case 1:
+        return player && toward == Disposition::Hate;
+    case 2:
+        return player && toward != Disposition::Neutral;
+    case 3:
+        return player;
+    case 4:
+        return toward == Disposition::Hate;
+    case 5:
+        return toward != Disposition::Neutral;
+    case 6:
+        return true;
+    default:
+        return false;
+    }
+}
+
 const Reactions::Witness* Reactions::witness(EntityId npc) const {
     const auto it = witnesses_.find(npc);
     return it == witnesses_.end() ? nullptr : &it->second;

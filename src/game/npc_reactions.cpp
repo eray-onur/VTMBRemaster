@@ -2,6 +2,7 @@
 
 #include "openbl/sim/damage.hpp"
 #include "openbl/sim/perception.hpp"
+#include "openbl/sim/sound.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -11,13 +12,23 @@ namespace {
 
 constexpr float kDegrees = 57.29577951308232f;
 constexpr float kTurnRate = 360.0f;
-constexpr float kCowerSeconds = 20.0f;    // m_flCriminalWitnessedTimer: 20 s.
+constexpr float kCowerSeconds = 20.0f; // m_flCriminalWitnessedTimer: 20 s.
 constexpr float kSuspicionSeconds = 10.0f;
 constexpr float kSuspicionReach = 96.0f;
-constexpr float kInvestigateSeconds = 4.0f;
-constexpr float kAlertSeconds = 3.0f;
-constexpr float kFleeRadius = 1500.0f; // Nodes considered when running away.
-constexpr float kFleeStraight = 400.0f; // Without a graph: this far straight away.
+constexpr float kZoneLookSeconds = 4.0f;
+constexpr float kZoneReach = 48.0f, kZoneReturnReach = 24.0f;
+// The sound schedules' numbers (SCHED_TROIKA_ALERT_STEP_TOWARDS_SOUND,
+// INVESTIGATE_SOUND, ALERT_LOOK_AROUND, ALERT_LOOK_AROUND_NI).
+constexpr float kSoundLookSeconds = 5.0f;  // The agro look-around fidget, 5 s.
+constexpr float kStepSeconds = 2.0f;       // TASK_WALK_PATH_TIMED 2.
+constexpr float kSoundReach = 20.0f;       // TASK_SET_TOLERANCE_DISTANCE 20 on the way there...
+constexpr float kReturnReach = 5.0f;       // ... 5 on the way back.
+constexpr float kIgnoreAfterCombat = 2.0f; // A gun heard: no more sounds for 2 s (0x102b9209).
+constexpr float kFlinchSeconds = 1.0f;     // The cower-into before a combat sound's investigation.
+constexpr float kLookAroundSeconds = 3.0f; // ALERT_LOOK_AROUND_NI: 3 s plus up to 3, then up to 2 idle.
+constexpr int kLookAroundChanceMax = 30;   // allow_alert_lookaround: min(30, 5 x (npc_perception + 2)) %.
+constexpr float kFleeRadius = 1500.0f;     // Nodes considered when running away.
+constexpr float kFleeStraight = 400.0f;    // Without a graph: this far straight away.
 
 float yaw_to(const formats::Vec3& from, const formats::Vec3& to) {
     return std::atan2(to[1] - from[1], to[0] - from[0]) * kDegrees;
@@ -31,7 +42,32 @@ void turn(sim::World& world, sim::Entity& e, float want, float dt) {
     }
 }
 
+// TASK_WAIT_RANDOM n: a tenth of a second to n.
+float wait_random(std::mt19937& rng, float n) {
+    return std::uniform_real_distribution<float>(0.1f, std::max(n, 0.1f))(rng);
+}
+
 } // namespace
+
+std::string NpcReactions::name_of(const sim::Entity& e) const {
+    return e.targetname().empty() ? std::string(e.classname()) : e.targetname();
+}
+
+std::string NpcReactions::describe(sim::EntityId id) const {
+    const auto it = npcs_.find(id);
+    if (it == npcs_.end()) {
+        return "none";
+    }
+    static constexpr const char* kStates[] = {"none", "fleeing", "cowering", "suspicion", "investigating", "alert",
+                                              "look-around"};
+    static constexpr const char* kErrands[] = {"zone", "step", "sound"};
+    const Npc& n = it->second;
+    return std::string(kStates[static_cast<int>(n.state)]) + " " + kErrands[static_cast<int>(n.errand)] +
+           (n.arrived ? " arrived" : "") + (n.returning ? " returning" : "") + (n.said ? " said" : "") +
+           " alert " + std::to_string(n.alert_level) + " until " + std::to_string(n.until) + " move_at " +
+           std::to_string(n.move_at) + " goal " + std::to_string(n.goal[0]) + "," + std::to_string(n.goal[1]) +
+           " start " + std::to_string(n.start[0]) + "," + std::to_string(n.start[1]);
+}
 
 formats::Vec3 NpcReactions::flee_goal(sim::World& world, sim::EntityId id, const formats::Vec3& from) const {
     const sim::Player* p = world.player();
@@ -65,7 +101,8 @@ bool NpcReactions::go(sim::World& world, NpcActions& actions, sim::Entity& e, Np
                       std::string_view activity, float reach, float time, float dt) {
     const formats::Vec3 at = e.position();
     const float distance = std::hypot(goal[0] - at[0], goal[1] - at[1]);
-    if (distance <= reach) {
+    // Within reach, give or take the step the ground lets it take.
+    if (distance <= reach + 0.5f) {
         n.path.clear();
         return true;
     }
@@ -115,6 +152,7 @@ void NpcReactions::begin(sim::World& world, NpcActions& actions, sim::EntityId i
     n.next_plan = 0;
     n.arrived = false;
     n.returning = false;
+    n.said = false;
     const formats::Vec3 at = e->position();
     switch (state) {
     case State::Fleeing:
@@ -132,16 +170,33 @@ void NpcReactions::begin(sim::World& world, NpcActions& actions, sim::EntityId i
         break;
     case State::Investigating:
         n.start = at;
+        n.start_yaw = e->yaw();
+        n.best_distance = 1e9f;
+        n.moved_at = time;
         n.until = 0;
         n.look_yaw = e->yaw();
         n.next_turn = time;
+        // A zone's act: straight there. A noise: it stops, looks at it, says
+        // its line, then sets off (the wait randoms set by hear()); after a
+        // gun, a flinch first.
+        if (n.errand == Errand::Zone) {
+            n.line_at = n.move_at = time;
+        } else {
+            if (n.run) {
+                actions.play(world, id, {"ACT_COWER_INTO"}, time, std::nullopt, false);
+            }
+            world.perception().set_alert(id, true);
+        }
+        n.walk_until = n.move_at + kStepSeconds;
         break;
     case State::Alert:
-        n.until = time + kAlertSeconds;
+    case State::LookAround:
+        world.perception().set_alert(id, true);
         break;
     case State::None:
         actions.stop(world, id);
         world.perception().set_alert(id, false);
+        n.noise_owner = sim::kNoEntity;
         break;
     }
 }
@@ -158,7 +213,118 @@ void NpcReactions::struck(sim::World& world, NpcActions& actions, sim::EntityId 
         return;
     }
     begin(world, actions, id, n, State::Fleeing, time);
-    log_.push_back((e->targetname().empty() ? std::string(e->classname()) : e->targetname()) + " flees (struck)");
+    log_.push_back(name_of(*e) + " flees (struck)");
+}
+
+void NpcReactions::look_about(sim::World& world, NpcActions& actions, sim::Entity& e, Npc& n, std::string_view fidget,
+                              float time, float dt, std::mt19937& rng) {
+    if (actions.loop(world, e.id(), fidget, time)) {
+        return; // The fidget turns its head itself.
+    }
+    actions.loop(world, e.id(), "ACT_IDLE", time);
+    // Looking about: a new way every second or so.
+    if (time >= n.next_turn) {
+        n.look_yaw = e.yaw() + std::uniform_real_distribution<float>(-120.0f, 120.0f)(rng);
+        n.next_turn = time + 1.0f;
+    }
+    turn(world, e, n.look_yaw, dt);
+}
+
+void NpcReactions::hear(sim::World& world, NpcActions& actions, NpcCombat& combat, float time, std::mt19937& rng) {
+    const sim::Player* p = world.player();
+    for (sim::EntityId id = 0; id < world.entity_count(); ++id) {
+        const sim::Entity* e = world.entity(id);
+        if (!e || e->hidden() || e->removed() || !sim::npc_character_class(e->classname()) || combat.fighting(id) ||
+            e->number("no_alert_state") != 0) {
+            continue;
+        }
+        const sim::Character* c = world.character(id);
+        if (!c || sim::dead(*c)) {
+            continue;
+        }
+        const sim::Awareness* a = world.perception().awareness(id);
+        if (!a || a->heard_at < 0) {
+            continue;
+        }
+        Npc& n = npcs_[id];
+        if (a->heard_at == n.last_noise) {
+            continue; // Weighed already.
+        }
+        n.last_noise = a->heard_at;
+        if (time < n.ignore_until || n.state == State::Fleeing || n.state == State::Cowering ||
+            n.state == State::Suspicion) {
+            continue;
+        }
+        // Whether its investigate_mode has it look into whose noise this is
+        // (0x102b1cd0: danger always; a gun or an impact by the combat mode).
+        const bool player_noise = p && a->heard_owner == p->id();
+        const sim::NoiseClass cls = a->heard_class;
+        const bool combat_sound = cls == sim::NoiseClass::Combat || cls == sim::NoiseClass::BulletImpact;
+        const int mode = static_cast<int>(e->number(combat_sound ? "investigate_mode_combat" : "investigate_mode", 0.0f));
+        const bool looks =
+            cls == sim::NoiseClass::Danger ||
+            sim::investigate_mode_allows(mode, player_noise,
+                                         player_noise ? sim::player_disposition(*e) : sim::Disposition::Neutral);
+        if (!looks) {
+            // Not its business, but it may look about where it stands
+            // (allow_alert_lookaround; 0x102af7f4: a chance by its perception,
+            // rolled as it picks what to do; OpenBL rolls once a second).
+            if (e->number("allow_alert_lookaround") != 0 && n.state == State::None && time >= n.next_roll) {
+                n.next_roll = time + 1.0f;
+                const int perception = static_cast<int>(e->number("npc_perception", 3.0f));
+                const int chance = std::min(kLookAroundChanceMax, 5 * (perception + 2));
+                if (std::uniform_int_distribution<int>(0, 99)(rng) < chance) {
+                    begin(world, actions, id, n, State::LookAround, time);
+                    n.until = time + kLookAroundSeconds + wait_random(rng, 3.0f) + wait_random(rng, 2.0f);
+                    log_.push_back(name_of(*e) + " looks around (a noise)");
+                }
+            }
+            continue;
+        }
+        const bool on_it = (n.state == State::Alert || (n.state == State::Investigating && n.errand != Errand::Zone)) &&
+                           n.noise_owner == a->heard_owner;
+        if (on_it) {
+            continue; // Still looking into that one's last noise (the original's ignored entity).
+        }
+        // What the noise asks of it, by its alert level (0x102b9060, 0x102b8980).
+        State state = State::Investigating;
+        n.errand = Errand::Sound;
+        n.run = false;
+        if (combat_sound) {
+            n.alert_level = kHeightened;
+            n.ignore_until = time + kIgnoreAfterCombat;
+            n.run = true;
+        } else if (cls != sim::NoiseClass::World) {
+            if (e->number("full_investigate") != 0) {
+                n.alert_level = kHeightened;
+            }
+            if (n.alert_level <= 0) {
+                n.alert_level = 1;
+                state = State::Alert;
+            } else if (n.alert_level == 1) {
+                n.alert_level = 2;
+                n.errand = Errand::Step;
+            } else {
+                n.alert_level = kHeightened;
+            }
+        }
+        n.goal = a->heard_from;
+        n.noise_owner = a->heard_owner;
+        // It looks at the noise a moment, says its line, and sets off.
+        const float flinch = n.run ? kFlinchSeconds : 0.0f;
+        n.line_at = time + flinch + wait_random(rng, 0.5f);
+        n.move_at = n.line_at + wait_random(rng, 1.5f);
+        begin(world, actions, id, n, state, time);
+        if (state == State::Alert) {
+            n.until = n.move_at;
+            log_.push_back(name_of(*e) + " turns to a noise (alert 1)");
+        } else if (n.errand == Errand::Step) {
+            log_.push_back(name_of(*e) + " steps towards a noise (alert 2)");
+        } else {
+            log_.push_back(name_of(*e) + " investigates a noise (alert " + std::to_string(n.alert_level) +
+                           (n.run ? ", at a run)" : ")"));
+        }
+    }
 }
 
 void NpcReactions::update(sim::World& world, NpcActions& actions, NpcCombat& combat, const sim::Player& player,
@@ -170,7 +336,7 @@ void NpcReactions::update(sim::World& world, NpcActions& actions, NpcCombat& com
             continue;
         }
         Npc& n = npcs_[r.npc];
-        const std::string who = e->targetname().empty() ? std::string(e->classname()) : e->targetname();
+        const std::string who = name_of(*e);
         const std::string act = (r.supernatural ? "supernatural " : "criminal ") + std::to_string(r.level);
         switch (r.kind) {
         case sim::ReactionKind::Attack:
@@ -199,13 +365,16 @@ void NpcReactions::update(sim::World& world, NpcActions& actions, NpcCombat& com
                     begin(world, actions, r.npc, n, State::None, time);
                     log_.push_back(who + " attacks (" + act + ", suspected already)");
                 }
-            } else if (n.state == State::None || n.state == State::Alert || n.state == State::Investigating) {
+            } else if (n.state == State::None || n.state == State::Alert || n.state == State::Investigating ||
+                       n.state == State::LookAround) {
                 begin(world, actions, r.npc, n, State::Suspicion, time);
                 log_.push_back(who + " suspects (" + act + ")");
             }
             break;
         case sim::ReactionKind::Investigate:
-            if (n.state == State::None || n.state == State::Alert) {
+            if (n.state == State::None || n.state == State::Alert || n.state == State::LookAround) {
+                n.errand = Errand::Zone;
+                n.run = false;
                 begin(world, actions, r.npc, n, State::Investigating, time);
                 n.goal = r.where;
                 log_.push_back(who + " investigates (level " + std::to_string(r.level) + ")");
@@ -213,31 +382,8 @@ void NpcReactions::update(sim::World& world, NpcActions& actions, NpcCombat& com
             break;
         }
     }
-    // Noises: an NPC that may look around turns to one of the player's.
-    for (sim::EntityId id = 0; id < world.entity_count(); ++id) {
-        const sim::Entity* e = world.entity(id);
-        if (!e || e->hidden() || e->removed() || !sim::npc_character_class(e->classname()) ||
-            e->number("allow_alert_lookaround") == 0 || combat.fighting(id)) {
-            continue;
-        }
-        const sim::Character* c = world.character(id);
-        if (!c || sim::dead(*c)) {
-            continue;
-        }
-        const auto it = npcs_.find(id);
-        if (it != npcs_.end() && it->second.state != State::None && it->second.state != State::Alert) {
-            continue;
-        }
-        const sim::Awareness* a = world.perception().awareness(id);
-        if (a && a->heard_player_at >= 0 && world.time() - a->heard_player_at < 0.2 && !a->sees) {
-            Npc& n = npcs_[id];
-            if (n.state != State::Alert) {
-                begin(world, actions, id, n, State::Alert, time);
-            }
-            n.goal = a->heard_from;
-            n.until = time + kAlertSeconds;
-        }
-    }
+    // The noises heard.
+    hear(world, actions, combat, time, rng);
     // Each under way.
     const formats::Vec3 feet = player.feet();
     for (auto it = npcs_.begin(); it != npcs_.end();) {
@@ -245,13 +391,17 @@ void NpcReactions::update(sim::World& world, NpcActions& actions, NpcCombat& com
         Npc& n = it->second;
         sim::Entity* e = world.entity(id);
         const sim::Character* c = e ? world.character(id) : nullptr;
-        if (!e || !c || sim::dead(*c) || e->removed() || n.state == State::None) {
+        if (!e || !c || sim::dead(*c) || e->removed()) {
             it = npcs_.erase(it);
             continue;
         }
+        if (n.state == State::None) {
+            ++it; // Its alert level kept.
+            continue;
+        }
         if (combat.fighting(id)) {
-            n.state = State::None;
-            it = npcs_.erase(it);
+            begin(world, actions, id, n, State::None, time);
+            ++it;
             continue;
         }
         const formats::Vec3 at = e->position();
@@ -281,33 +431,91 @@ void NpcReactions::update(sim::World& world, NpcActions& actions, NpcCombat& com
                 begin(world, actions, id, n, State::None, time);
             }
             break;
-        case State::Investigating:
+        case State::Investigating: {
+            const bool zone = n.errand == Errand::Zone;
             if (!n.arrived) {
-                if (go(world, actions, *e, n, n.goal, "ACT_WALK", 48.0f, time, dt)) {
+                if (time < n.move_at) {
+                    // Looking at the noise, its line in between (TASK_ALERT_LOOK_AT_BEST_SOUND, Target_Suspect).
+                    if (!actions.reacting(id)) {
+                        actions.loop(world, id, "ACT_IDLE", time);
+                        turn(world, *e, yaw_to(at, n.goal), dt);
+                    }
+                    if (!n.said && time >= n.line_at) {
+                        sim::play_character_sound(world, id, "target_suspect");
+                        n.said = true;
+                    }
+                    break;
+                }
+                bool there = go(world, actions, *e, n, n.goal, n.run ? "ACT_RUN" : "ACT_WALK",
+                                zone ? kZoneReach : kSoundReach, time, dt);
+                // Held up (the player standing on the spot, a wall): getting no
+                // nearer for most of a second, it is as far as it gets.
+                const formats::Vec3 now = e->position();
+                const float left = std::hypot(n.goal[0] - now[0], n.goal[1] - now[1]);
+                if (left < n.best_distance - 1.0f) {
+                    n.best_distance = left;
+                    n.moved_at = time;
+                } else if (time - n.moved_at > 0.75f && time > n.move_at + 0.75f) {
+                    there = true;
+                }
+                if (there || (n.errand == Errand::Step && time >= n.walk_until)) {
                     n.arrived = true;
-                    n.until = time + kInvestigateSeconds;
+                    n.until = time + (zone ? kZoneLookSeconds : kSoundLookSeconds);
                     actions.loop(world, id, "ACT_IDLE", time);
                     n.look_yaw = e->yaw();
+                    n.next_turn = time;
+                    n.said = false;
                 }
             } else if (!n.returning) {
-                // Looking about: a new way every second or so.
-                if (time >= n.next_turn) {
-                    n.look_yaw = e->yaw() + std::uniform_real_distribution<float>(-120.0f, 120.0f)(rng);
-                    n.next_turn = time + 1.0f;
+                if (n.said) {
+                    // Its line said: a moment's idle (TASK_WAIT_RANDOM 1), then back.
+                    if (time >= n.until) {
+                        n.returning = true;
+                        n.path.clear();
+                    }
+                    break;
                 }
-                turn(world, *e, n.look_yaw, dt);
+                look_about(world, actions, *e, n, "ACT_ALERT_FIDGET_AGRO_LOOKAROUND", time, dt, rng);
                 if (time >= n.until) {
-                    n.returning = true;
-                    n.path.clear();
+                    if (zone) {
+                        n.returning = true;
+                        n.path.clear();
+                    } else {
+                        sim::play_character_sound(world, id, "suspect_giveup");
+                        n.said = true;
+                        n.until = time + wait_random(rng, 1.0f);
+                        actions.loop(world, id, "ACT_IDLE", time);
+                    }
                 }
-            } else if (go(world, actions, *e, n, n.start, "ACT_WALK", 24.0f, time, dt)) {
+            } else if (go(world, actions, *e, n, n.start, "ACT_WALK", zone ? kZoneReturnReach : kReturnReach, time,
+                          dt)) {
+                // Back where it stood, facing as it did (TASK_FACE_LASTANGLE).
+                actions.loop(world, id, "ACT_IDLE", time);
+                turn(world, *e, n.start_yaw, dt);
+                if (std::abs(std::remainder(n.start_yaw - e->yaw(), 360.0f)) < 5.0f) {
+                    begin(world, actions, id, n, State::None, time);
+                }
+            }
+            break;
+        }
+        case State::Alert:
+            // Turned to the noise, its line, then as it was.
+            if (!actions.reacting(id)) {
+                actions.loop(world, id, "ACT_IDLE", time);
+            }
+            turn(world, *e, yaw_to(at, n.goal), dt);
+            if (!n.said && time >= n.line_at) {
+                sim::play_character_sound(world, id, "target_suspect");
+                n.said = true;
+            }
+            if (time >= n.until) {
                 begin(world, actions, id, n, State::None, time);
             }
             break;
-        case State::Alert:
-            turn(world, *e, yaw_to(at, n.goal), dt);
+        case State::LookAround:
+            look_about(world, actions, *e, n, "ACT_ALERT_FIDGET_LOOKAROUND", time, dt, rng);
             if (time >= n.until) {
-                n.state = State::None;
+                begin(world, actions, id, n, State::None, time);
             }
             break;
         case State::None:

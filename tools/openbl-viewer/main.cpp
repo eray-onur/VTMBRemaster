@@ -696,6 +696,8 @@ public:
         simulation_ = &session.world();
         npc_combat_.reset(game::NavGraph::load(gfs_, session.map()));
         npc_reactions_.reset(npc_combat_.graph());
+        // An NPC the reactions turn or move (to a noise) is theirs to turn.
+        npc_combat_.set_handled([this](sim::EntityId id) { return npc_reactions_.handling(id); });
         // NPCs fighting, talking, fed on or being killed do not react to
         // the player's acts.
         simulation_->reactions().set_busy([this](sim::EntityId id) {

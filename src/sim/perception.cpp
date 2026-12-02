@@ -113,6 +113,52 @@ std::string_view noise_type_name(NoiseType type) {
     return i < kNoiseNames.size() ? kNoiseNames[i] : std::string_view();
 }
 
+NoiseClass noise_class(NoiseType type) {
+    switch (type) {
+    case NoiseType::PlayerFootstepSneak:
+    case NoiseType::PlayerFootstepWalk:
+    case NoiseType::PlayerFootstepRun:
+    case NoiseType::PlayerJump:
+    case NoiseType::PlayerLandSoft:
+    case NoiseType::PlayerLandHard:
+        return NoiseClass::Player;
+    case NoiseType::PlayerAggressiveFeed:
+    case NoiseType::NpcTakeDamage:
+    case NoiseType::NpcFlee:
+    case NoiseType::NpcDisciplineAlert:
+        return NoiseClass::Danger;
+    case NoiseType::PlayerGunshotBase:
+    case NoiseType::PlayerGunshotPistol:
+    case NoiseType::PlayerGunshotMachinegun:
+    case NoiseType::PlayerGunshotSniper:
+    case NoiseType::PlayerGunshotGeneric:
+    case NoiseType::PlayerGunshotShotgun:
+    case NoiseType::PlayerGunshotShotgun2:
+    case NoiseType::GrenadeExplosion:
+    case NoiseType::MissileExplosion:
+    case NoiseType::HomingGrenadeExplosion:
+    case NoiseType::MolotovGrenadeExplosion:
+    case NoiseType::PathGrenadeExplosion:
+    case NoiseType::ScannerGrenadeExplosion:
+    case NoiseType::Explosion:
+        return NoiseClass::Combat;
+    case NoiseType::BulletImpact:
+    case NoiseType::MeleeImpact:
+        return NoiseClass::BulletImpact;
+    case NoiseType::GrenadePreDetonate:
+        return NoiseClass::Flinch;
+    case NoiseType::GrenadeBounce:
+    case NoiseType::BottleBreak:
+    case NoiseType::PhysicsSoft:
+    case NoiseType::PhysicsMedium:
+    case NoiseType::PhysicsLoud:
+    case NoiseType::DoorStealth:
+    case NoiseType::DoorNormal:
+        return NoiseClass::World;
+    }
+    return NoiseClass::World;
+}
+
 NoiseLevel noise_level(const formats::SoundVolumeTable& table, NoiseType type) {
     const auto it = table.types.find(std::string(noise_type_name(type)));
     if (it == table.types.end() || it->second < 0 || it->second >= static_cast<int>(table.volumes.size())) {
@@ -221,10 +267,9 @@ void Perception::advance(World& world, double seconds) {
         return;
     }
     next_think_ = world.time() + kThink;
+    // What was listened to last think is gone; the player's noise is made anew.
+    std::erase_if(noises_, [](const Noise& n) { return n.listened; });
     sense(world);
-    // What has been listened to is gone; the player's noise is made anew.
-    const double listened = last_listen_;
-    std::erase_if(noises_, [&](const Noise& n) { return n.time <= listened; });
 }
 
 void Perception::update_player(World& world, double seconds) {
@@ -482,17 +527,21 @@ void Perception::sense(World& world) {
             a.seen_at = now;
         }
         for (const Noise& n : noises_) {
-            if (n.time > last_listen_ && hears(world, id, n)) {
+            if (!n.listened && hears(world, id, n)) {
                 a.heard_at = now;
                 a.heard_from = n.origin;
                 a.heard = n.type;
+                a.heard_class = noise_class(n.type);
+                a.heard_owner = n.owner;
                 if (n.player) {
                     a.heard_player_at = now;
                 }
             }
         }
     }
-    last_listen_ = now;
+    for (Noise& n : noises_) {
+        n.listened = true;
+    }
     if (p && p->character()) {
         p->character()->watched = player_seen();
     }
