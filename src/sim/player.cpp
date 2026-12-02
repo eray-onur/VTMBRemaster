@@ -199,6 +199,44 @@ bool Player::ladder_move(World& world, const UserCommand& cmd, float dt) {
     return true;
 }
 
+// The water jump (Source's CheckWaterJump; docs/scripting/movement.md#water):
+// waist-deep, not sinking fast, moving (if at all) the way the view
+// looks, with something solid 24 units ahead at the hull's middle but
+// nothing 8 above the eyes, and a floor to land on past it: the player
+// is pushed up at 256 and 50 a second into the edge for two seconds.
+void Player::check_water_jump(World& world, const UserCommand& cmd) {
+    if (velocity_[2] < -180.0f) {
+        return;
+    }
+    const float yaw = cmd.yaw * 3.14159265f / 180.0f;
+    const Vec3 flat_forward{std::cos(yaw), std::sin(yaw), 0};
+    const float flat_speed = std::sqrt(velocity_[0] * velocity_[0] + velocity_[1] * velocity_[1]);
+    if (flat_speed > 0 && (velocity_[0] * flat_forward[0] + velocity_[1] * flat_forward[1]) < 0) {
+        return; // Backing into it.
+    }
+    const Vec3 half{0, 0, (mins()[2] + maxs()[2]) * 0.5f};
+    const Vec3 start{feet_[0] + half[0], feet_[1] + half[1], feet_[2] + half[2]};
+    const Vec3 end{start[0] + 24.0f * flat_forward[0], start[1] + 24.0f * flat_forward[1], start[2]};
+    const Trace waist = world.trace(start, end, mins(), maxs(), contents::PlayerSolid, id());
+    if (waist.fraction >= 1.0f) {
+        return;
+    }
+    const Vec3 eyes{feet_[0], feet_[1], eye()[2] + 8.0f};
+    const Vec3 past{eyes[0] + 24.0f * flat_forward[0], eyes[1] + 24.0f * flat_forward[1], eyes[2]};
+    const Trace above = world.trace(eyes, past, mins(), maxs(), contents::PlayerSolid, id());
+    if (above.fraction < 1.0f) {
+        return;
+    }
+    const Trace down = world.trace(past, {past[0], past[1], past[2] - 1024.0f}, mins(), maxs(), contents::PlayerSolid, id());
+    if (down.fraction >= 1.0f || down.normal[2] < kFloorNormal) {
+        return;
+    }
+    water_jump_velocity_ = {-50.0f * waist.normal[0], -50.0f * waist.normal[1], 0};
+    water_jump_time_ = 2.0f;
+    velocity_[2] = 256.0f;
+    jump_held_ = true;
+}
+
 // Swimming (Source's CGameMovement::WaterMove as the 2003 branch has it,
 // with vampire.dll's sv_wateraccelerate 10 and sv_waterfriction 1): the
 // controls move along the view, forward by its pitch too; jump swims up;
@@ -372,7 +410,22 @@ void Player::move(World& world, const UserCommand& cmd, float dt) {
 
     const bool airborne = !on_ground_;
     float falling = 0; // Downward speed as it may land.
-    if (water_level_ >= 2) {
+    if (water_level_ == 2 && water_jump_time_ <= 0) {
+        check_water_jump(world, cmd);
+    }
+    if (water_jump_time_ > 0) {
+        // Climbing out: pushed over the edge for up to two seconds, the
+        // rise it was given falling under gravity, until out of the water.
+        water_jump_time_ -= dt;
+        velocity_[0] = water_jump_velocity_[0];
+        velocity_[1] = water_jump_velocity_[1];
+        velocity_[2] -= s.gravity * s.gravity_scale * dt;
+        on_ground_ = false;
+        slide(world, dt);
+        if (water_jump_time_ <= 0 || water_level_ == 0) {
+            water_jump_time_ = 0;
+        }
+    } else if (water_level_ >= 2) {
         swim(world, cmd, dt);
     } else if (on_ground_) {
         velocity_[2] = 0;

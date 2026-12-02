@@ -34,7 +34,8 @@ std::string player_body_model(const sim::Rules& rules, const sim::Character& cha
 }
 
 BodyAnimation BodyAnimator::update(const formats::Vec3& velocity, float facing, bool on_ground, bool jumping,
-                                   bool crouched, float walk_speed, float run_speed, float seconds) {
+                                   bool crouched, float walk_speed, float run_speed, float seconds, bool swimming,
+                                   int ladder) {
     BodyAnimation out;
     const float speed = std::sqrt(velocity[0] * velocity[0] + velocity[1] * velocity[1]);
     // The travel in the body's frame: x forward, y left.
@@ -107,6 +108,22 @@ BodyAnimation BodyAnimator::update(const formats::Vec3& velocity, float facing, 
         if (landing_ > 0.0f) {
             return out;
         }
+    }
+    if (ladder != 0) {
+        // The climb's cycle (ladder_up, ladder_down: 29 frames at 30 fps)
+        // paced by the rise, as the run's is by the ground covered; still
+        // on the rungs it holds.
+        out.sequence = ladder < 0 ? "ladder_down" : "ladder_up";
+        out.speed = std::abs(velocity[2]);
+        out.move_yaw = 0.0f;
+        landing_ = 0.0f;
+        return out;
+    }
+    if (swimming) {
+        out.sequence = moving_ ? "swim" : "treadwater";
+        out.speed = moving_ ? speed : 0.0f;
+        landing_ = 0.0f;
+        return out;
     }
     if (crouched) {
         out.sequence = moving_ ? "sneak" : "crouch";

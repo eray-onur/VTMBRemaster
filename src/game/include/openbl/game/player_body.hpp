@@ -35,8 +35,11 @@ public:
     // `facing`: the body's yaw in degrees. `jumping`: off the ground by a
     // jump. `walk_speed`, `run_speed`: the player's; it runs once clearly
     // faster than halfway between them, and walks once clearly slower.
+    // `swimming`: waist-deep or more (swim moving, treadwater still).
+    // `ladder`: on a ladder: 1 climbing up, -1 down, 2 hanging (ladder_up,
+    // ladder_down, the climb's pace following the rise).
     BodyAnimation update(const formats::Vec3& velocity, float facing, bool on_ground, bool jumping, bool crouched,
-                         float walk_speed, float run_speed, float seconds);
+                         float walk_speed, float run_speed, float seconds, bool swimming = false, int ladder = 0);
 
 private:
     // In the air, as vampire.dll's m_VAirMovement tells it: a leap (a

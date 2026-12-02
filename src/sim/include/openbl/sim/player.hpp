@@ -157,6 +157,7 @@ private:
     void check_water(World& world);                                // The water level and its material.
     void swim(World& world, const UserCommand& cmd, float dt);     // Waist-deep or more.
     bool ladder_move(World& world, const UserCommand& cmd, float dt); // True while a ladder has the controls.
+    void check_water_jump(World& world, const UserCommand& cmd);      // Waist-deep against an edge: out it goes.
     void slide(World& world, float dt); // TryPlayerMove: move, clipping velocity against what it hits.
     void walk(World& world, float dt);  // Slide, and also try it a step up; keep the farther.
     void stay_on_ground(World& world);
@@ -182,6 +183,10 @@ private:
     std::int32_t water_texinfo_ = -1;  // The water's surface material, for the steps.
     bool on_ladder_ = false;
     formats::Vec3 ladder_normal_{};    // The ladder's face, toward the player.
+    // The water jump (climbing out onto an edge): seconds left of its push,
+    // and the push over the ground meanwhile.
+    float water_jump_time_ = 0;
+    formats::Vec3 water_jump_velocity_{};
     std::map<std::string, SoundId, std::less<>> maintain_sounds_; // Active powers' loops.
     struct Feeding {
         EntityId victim = kNoEntity;

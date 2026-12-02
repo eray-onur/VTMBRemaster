@@ -1399,9 +1399,14 @@ public:
         }
         // The body, while the view is not wholly at the eyes: an attack under
         // way, else how it moves.
-        game::BodyAnimation animation =
-            body_animator_.update(player.velocity(), player.facing(), player.on_ground(), player.jumping(), player.crouched(),
-                                  player.settings.walk_speed, player.settings.run_speed, dt);
+        // On a ladder: climbing up, down, or hanging; waist-deep: swimming.
+        const int ladder = !player.on_ladder()           ? 0
+                           : player.velocity()[2] > 5.0f  ? 1
+                           : player.velocity()[2] < -5.0f ? -1
+                                                          : 2;
+        game::BodyAnimation animation = body_animator_.update(
+            player.velocity(), player.facing(), player.on_ground(), player.jumping(), player.crouched(),
+            player.settings.walk_speed, player.settings.run_speed, dt, player.water_level() >= 2 && ladder == 0, ladder);
         // Feeding: the body plays the embrace; a victim drained falls limp.
         const auto fed = feed_animation_.update(*simulation_, npc_actions_, player.feeding() != sim::kNoEntity,
                                                 fight_clock_);
