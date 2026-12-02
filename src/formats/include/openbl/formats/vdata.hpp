@@ -361,4 +361,18 @@ struct Disposition {
 };
 std::vector<Disposition> parse_dispositions(const KvDocument& doc);
 
+// infobartypes.txt: the HUD's messages by type (InfoBarMessages/InfoBarMsg,
+// in file order, which is the type's number and its Infobar_Strings index).
+struct InfobarType {
+    std::string internal_name;
+    bool needs_gender = false;    // Its sound comes in a male and a female form.
+    bool hud_msg = false;         // A line of the feedback window at the top left; else the centred message.
+    bool filter_multiple = false; // Not shown again while one of its type shows.
+    bool reset_timer = false;     // Repeated, it starts the one showing over instead.
+    bool disabled = false;
+    std::string print_type;       // Default, Data, Passed_Str, Compound_Passed_Str.
+    int r = 230, g = 230, b = 255;
+};
+std::vector<InfobarType> parse_infobar_types(const KvDocument& doc);
+
 } // namespace openbl::formats

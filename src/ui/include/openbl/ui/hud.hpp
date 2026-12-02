@@ -29,6 +29,10 @@ public:
     // Adds message lines (split at newlines; empty lines dropped), shown from
     // `now` (seconds) for a few seconds.
     void message(std::string_view text, double now);
+    // An infobar message (sim::World::InfobarMessage; docs/UI.md#messages): a
+    // HudMsg one joins the lines at the top left in its type's colour; the
+    // rest show one at a time at the top centre between two of their icon.
+    void infobar(const sim::World::InfobarMessage& m, double now);
 
     // Draws the HUD for the player of `world` (none if null) at time `now`.
     // `use_target`: what the player is looking at within use reach.
@@ -61,7 +65,15 @@ private:
     struct Line {
         std::string text;
         double shown;
+        render::UiColor colour{1, 1, 1, 1};
+        std::string type; // The infobar type's, for ResetTimer; empty: a print.
     };
+    // A centred infobar notice waiting its turn (shown < 0) or showing.
+    struct Notice {
+        std::string type, text;
+        double shown = -1;
+    };
+    void draw_notice(double now);
     void draw_bars(const sim::World& world, double now);
     void draw_crosshair(const sim::World& world, sim::EntityId use_target, double now);
     // The use icon (client.dll's CHudUseIcon): what the player can use, in
@@ -85,6 +97,10 @@ private:
 
     render::UiRenderer& ui_;
     std::deque<Line> lines_;
+    std::deque<Notice> notices_;
+    float notice_alpha_ = 0;
+    double notice_clock_ = 0;
+    std::map<std::string, double> recent_; // When each HudMsg type last joined the lines (FilterMultiple).
     std::string partial_; // Text after the last newline, waiting for the rest of its line.
     float shown_health_ = -1; // The health bar's level, in percent (-1: not drawn yet).
     double bars_clock_ = 0;

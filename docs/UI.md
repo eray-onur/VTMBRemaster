@@ -58,7 +58,7 @@ What the player can use within reach (`World::use_target`) shows in the original
 
 **The glow** (`client.dll`'s highlight materials, `0x10270094`): the thing's model drawn again over itself, unlit, with the material's texture at its `Sine` proxy's `$alpha`: door knobs `hud/LockHighlight_OPEN` (green, 0.15 to 0.45 over 1.5 s, blended) or `hud/LockHighlight_LOCKED` when locked (0.70 to 0.75); weapons `highlights/weapon` (red, 0.25 to 1 every quarter second, added); the rest `highlights/default` (0 to 0.15 every half second, added). A door aimed at lights its knob nearest the aim. Brush entities (doors themselves, buttons) do not glow; nor do people. How the original picks the highlight for each class is not read (the classes' `GetUseIcon` and their highlight are virtuals); OpenBL's choice follows the footage. Not yet: the `Context_Icon_Ring` model the original also draws.
 
-**Messages.** Script output (`print` statements) and events (entering a map) show at the top left in `HudFont` for six seconds, fading over the last, six lines at most.
+**Messages.** Script output (`print` statements) and events (entering a map) show at the top left in `HudFont` for six seconds, fading over the last, six lines at most. Infobar messages (`vdata/system/infobartypes.txt`, the server's `InfoBarMsg` by type number, their texts `strings.txt`'s `Infobar_Strings` in the same order; `sim::World::infobar`, `ui::Hud::infobar`) come in two kinds, read from `client.dll`'s `CHudInfoBar` (`0x10056bc0` its handler, `0x10056910` its paint): `HudMsg` ones (the Obfuscate lines, locks, keys, saves, feeding) join those lines in their type's colour (`R`, `G`, `B`: most (230, 230, 255), saving green, refusals red); the rest (quests, money, experience, humanity, the Masquerade and the cops' alerts, new disciplines, items gained, frenzy) show one at a time at the top centre, 20 of 768 down, in `PercolatorMedium` (`Vamp_MainFont`), white at 210 of 255, with the type's icon (`hud/infobar_icons/<type>`, `default` for the types without one; 32 units square, vertically centred on a 35-unit line) 48 units left of the text and 16 right of it, in 1024×768 units by the height: in at 420 a second, held 4 seconds, out the same way, then the next queued. A `FilterMultiple` type is not shown while one of its kind shows (a line's type counts for 12 seconds); a `ResetTimer` one repeated starts the one showing over. Each plays `Interface/Infobar/<type>.wav` (`Door_Locked_By_Wanted_Level` plays `Interface/error.wav`); `Disabled` types say nothing. The original also marks each line at the top left with a small red tick (its `CTextMessagePanel`; not built).
 
 ## Weapon menus
 
@@ -95,7 +95,7 @@ Replies are picked with the number keys only: the original has no mouse selectio
 
 Not yet: the `[P]`/`[S]` markers from `vdata/system/dialog.txt` (unconfirmed on screen); the replies fading in after the NPC's line (footage of the Red Spot clerk shows them brightening from dim).
 
-Not yet: the weapon and discipline icons, the stealth meter and the infobar icons (`materials/hud/infobar_icons`), the dialogue box (`hud/dialogfrmcrnrs`, `dialogfrmedgs`), the inventory, character sheet and other screens.
+Not yet: the red ticks before the top-left lines (`CTextMessagePanel`), the dialogue box's frame art (`hud/dialogfrmcrnrs`, `dialogfrmedgs`) and the screens not described here.
 
 ## Character sheet
 

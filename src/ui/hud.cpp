@@ -21,6 +21,12 @@ using render::UiRect;
 constexpr double kMessageSeconds = 6.0;
 constexpr double kMessageFade = 1.0;
 constexpr std::size_t kMaxLines = 6;
+// The centred infobar notice (client.dll's CHudInfoBar, 0x10056910): held
+// 4 s, its alpha to 210 of 255 at 420 a second; a FilterMultiple type's
+// line not again within 12 s.
+constexpr double kNoticeSeconds = 4.0;
+constexpr float kNoticeAlpha = 210.0f / 255.0f, kNoticeRate = 420.0f / 255.0f;
+constexpr double kRecentSeconds = 12.0;
 
 // The bar art, in its textures' pixels as measured from their alpha, and
 // placed as overlaying footage of the original shows. The frames are
@@ -278,6 +284,86 @@ void Hud::message(std::string_view text, double now) {
     }
 }
 
+void Hud::infobar(const sim::World::InfobarMessage& m, double now) {
+    if (m.hud) {
+        // The handler (0x10056bc0): FilterMultiple drops it while its type
+        // shows (a line's for 12 s); ResetTimer starts the same line over.
+        if (m.filter_multiple) {
+            if (const auto it = recent_.find(m.type); it != recent_.end() && now - it->second < kRecentSeconds) {
+                return;
+            }
+        }
+        recent_[m.type] = now;
+        if (m.reset_timer) {
+            for (Line& line : lines_) {
+                if (line.type == m.type && line.text == m.text) {
+                    line.shown = now;
+                    return;
+                }
+            }
+        }
+        lines_.push_back({m.text, now, UiColor::rgba8(m.r, m.g, m.b), m.type});
+        while (lines_.size() > kMaxLines) {
+            lines_.pop_front();
+        }
+        return;
+    }
+    if (m.filter_multiple) {
+        for (const Notice& n : notices_) {
+            if (n.type == m.type) {
+                return;
+            }
+        }
+    }
+    if (m.reset_timer && !notices_.empty() && notices_.front().type == m.type && notices_.front().text == m.text) {
+        notices_.front().shown = now;
+        return;
+    }
+    notices_.push_back({m.type, m.text});
+}
+
+// The centred notice (docs/UI.md#messages): the front of the queue, its
+// text in PercolatorMedium at the top centre, 20 of 768 down, white, with
+// its type's icon (hud/infobar_icons/<type>, default for those without one;
+// 32 units square) 48 units left of the text and 16 right of it, all in
+// 1024x768 units by the height; held 4 s between its fades, then the next.
+void Hud::draw_notice(double now) {
+    const double dt = std::clamp(now - notice_clock_, 0.0, 0.25);
+    notice_clock_ = now;
+    if (notices_.empty()) {
+        notice_alpha_ = 0;
+        return;
+    }
+    Notice& n = notices_.front();
+    if (n.shown < 0) {
+        n.shown = now;
+    }
+    const bool out = now - n.shown > kNoticeSeconds;
+    const float step = static_cast<float>(dt) * kNoticeRate;
+    notice_alpha_ += std::clamp((out ? 0.0f : kNoticeAlpha) - notice_alpha_, -step, step);
+    if (out && notice_alpha_ <= 0) {
+        notices_.pop_front();
+        return;
+    }
+    const render::UiFont* font = ui_.font("PercolatorMedium");
+    if (!font) {
+        return;
+    }
+    const float s = ui_.height() / 768.0f;
+    const float tw = ui_.text_width(*font, n.text);
+    const float x = std::round((ui_.width() - tw) * 0.5f), y = std::round(20.0f * s);
+    const UiColor tint{1, 1, 1, notice_alpha_};
+    ui_.text(*font, x, y + font->ascent(), n.text, tint);
+    std::string icon = "hud/infobar_icons/" + n.type;
+    std::transform(icon.begin(), icon.end(), icon.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (!ui_.image_size(icon)) {
+        icon = "hud/infobar_icons/default";
+    }
+    const float size = std::round(32.0f * s), iy = std::round(y + (35.0f * s - size) * 0.5f);
+    ui_.image(icon, {std::round(x - 48.0f * s), iy, size, size}, tint);
+    ui_.image(icon, {std::round(x + tw + 16.0f * s), iy, size, size}, tint);
+}
+
 void Hud::draw_bars(const sim::World& world, double now) {
     const sim::Player* player = world.player();
     const sim::Character* c = player ? player->character() : nullptr;
@@ -444,7 +530,7 @@ void Hud::draw_messages(const sim::World* world, double now) {
         const double left = kMessageSeconds - (now - line.shown);
         const float alpha = static_cast<float>(std::clamp(left / kMessageFade, 0.0, 1.0));
         ui_.text(*font, std::round(16.0f * s) + 1, y + 1, line.text, {0, 0, 0, alpha * 0.8f}); // Shadow.
-        ui_.text(*font, std::round(16.0f * s), y, line.text, {1, 1, 1, alpha});
+        ui_.text(*font, std::round(16.0f * s), y, line.text, {line.colour.r, line.colour.g, line.colour.b, alpha});
         y += font->line_height();
     }
 }
@@ -625,6 +711,7 @@ void Hud::draw(const sim::World* world, sim::EntityId use_target, double now) {
         draw_item_menu(*world);
     }
     draw_messages(world, now);
+    draw_notice(now);
 }
 
 } // namespace openbl::ui

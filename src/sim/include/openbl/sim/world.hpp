@@ -340,15 +340,27 @@ public:
     std::optional<UseIcon> use_icon(EntityId target) const;
     // An infobar message for the player (infobartypes.txt by name, its text
     // strings.txt's Infobar_Strings at `index`, then `detail`): its sound
-    // (Interface/Infobar/<name>.wav) now, its text for the HUD to take.
+    // (Interface/Infobar/<name>.wav) now, the message for the HUD to take
+    // (docs/UI.md#messages). Disabled types say nothing.
+    struct InfobarMessage {
+        std::string type; // infobartypes.txt's InternalName, as asked.
+        std::string text;
+        bool hud = true; // HudMsg: a line at the top left in its colour; else the centred notice with its icon.
+        bool filter_multiple = false, reset_timer = false;
+        int r = 230, g = 230, b = 255;
+    };
     void infobar(std::string_view name, int index, std::string_view detail = {});
+    // The same, the type's place in infobartypes.txt its index. `detail` is
+    // the text of a Passed_Str type, what follows the string of the others
+    // (a Data type's number).
+    void infobar(std::string_view name, std::string_view detail = {});
     // A container opened: the game shows its loot screen (docs/scripting/containers.md).
     void request_loot(EntityId container) { loot_request_ = container; }
     std::optional<EntityId> take_loot_request() { return std::exchange(loot_request_, std::nullopt); }
     // A computer used: the game opens its terminal (docs/scripting/computers.md).
     void request_terminal(EntityId computer) { terminal_request_ = computer; }
     std::optional<EntityId> take_terminal_request() { return std::exchange(terminal_request_, std::nullopt); }
-    std::vector<std::string> take_infobars() { return std::exchange(infobars_, {}); }
+    std::vector<InfobarMessage> take_infobars() { return std::exchange(infobars_, {}); }
 
     // Area portals by portalnumber: open or closed (func_areaportal, and the
     // doors they name as their target).
@@ -439,7 +451,7 @@ private:
     Reactions reactions_;
     CopResponse cops_;
     double masquerade_grace_until_ = -1;
-    std::vector<std::string> infobars_;
+    std::vector<InfobarMessage> infobars_;
     std::optional<EntityId> terminal_request_;
     std::optional<EntityId> loot_request_;
     SoundSchemes sound_schemes_;

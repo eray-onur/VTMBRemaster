@@ -149,6 +149,7 @@ Rules Rules::load(const vfs::GameFileSystem& files) {
     r.stealth_kill = formats::parse_stealth_kill_rules(doc("vdata/system/stealthkillrules.txt"));
     r.leveling = formats::parse_leveling_templates(doc("vdata/system/levelingtemplate_000.txt"));
     r.trait_effects = formats::parse_trait_effects(doc("vdata/system/traiteffects000.txt"));
+    r.infobar_types = formats::parse_infobar_types(doc("vdata/system/infobartypes.txt"));
     for (const std::string& path : files.list_files()) {
         if (path.starts_with("vdata/items/") && path.ends_with(".txt")) {
             r.item_names.insert(path.substr(12, path.size() - 16));
@@ -189,6 +190,15 @@ Rules Rules::load(const vfs::GameFileSystem& files) {
         }
     }
     return r;
+}
+
+const formats::InfobarType* Rules::infobar_type(std::string_view internal_name) const {
+    for (const auto& t : infobar_types) {
+        if (iequals(t.internal_name, internal_name)) {
+            return &t;
+        }
+    }
+    return nullptr;
 }
 
 const formats::StatDef* Rules::stat(std::string_view internal_name) const {

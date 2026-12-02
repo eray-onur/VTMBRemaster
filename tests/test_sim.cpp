@@ -31,6 +31,15 @@ EntityId named(const World& world, std::string_view name) {
     return ids[0];
 }
 
+// The infobar messages since the last call, their texts.
+std::vector<std::string> infobar_texts(World& world) {
+    std::vector<std::string> out;
+    for (const auto& m : world.take_infobars()) {
+        out.push_back(m.text);
+    }
+    return out;
+}
+
 } // namespace
 
 TEST_CASE("Entity outputs: Bloodlines' seven fields") {
@@ -730,7 +739,7 @@ TEST_CASE("Locks integration: lockpicks, the time it takes, skill against diffic
     world.take_infobars();
     world.entity(easy)->use(world, player.id());
     CHECK(world.entity(easy)->is_locked(world));
-    CHECK(world.take_infobars() == std::vector<std::string>{"Need Lockpicks"});
+    CHECK(infobar_texts(world) == std::vector<std::string>{"Need Lockpicks"});
     CHECK_FALSE(world.entity(easy)->lock_progress(world));
 
     // With them: (5 - 4 / 4) = 4 seconds, then Lockpicking 4 against 3 opens it.
@@ -743,7 +752,7 @@ TEST_CASE("Locks integration: lockpicks, the time it takes, skill against diffic
     world.advance(2.2);
     CHECK_FALSE(world.entity(easy)->lock_progress(world));
     CHECK_FALSE(world.entity(easy)->is_locked(world));
-    CHECK(world.take_infobars() == std::vector<std::string>{"Lockpicking skill succeeded."});
+    CHECK(infobar_texts(world) == std::vector<std::string>{"Lockpicking skill succeeded."});
     CHECK(world.use_icon(easy)->material == "hud/context_icons/Portal");
     CHECK(c.items["item_g_lockpick"] == 1); // Not used up.
 
@@ -751,7 +760,7 @@ TEST_CASE("Locks integration: lockpicks, the time it takes, skill against diffic
     world.entity(hard)->use(world, player.id());
     world.advance(4.2);
     CHECK(world.entity(hard)->is_locked(world));
-    CHECK(world.take_infobars() == std::vector<std::string>{"Lockpicking skill below lock difficulty: 10"});
+    CHECK(infobar_texts(world) == std::vector<std::string>{"Lockpicking skill below lock difficulty: 10"});
 
     // Its key opens it at once, and is gone after; carried, the icon says so.
     c.items["item_k_test_key"] = 1;
@@ -761,10 +770,51 @@ TEST_CASE("Locks integration: lockpicks, the time it takes, skill against diffic
     world.entity(keyed)->use(world, player.id());
     CHECK_FALSE(world.entity(keyed)->is_locked(world));
     CHECK_FALSE(c.items.contains("item_k_test_key"));
-    const auto said = world.take_infobars();
+    const auto said = infobar_texts(world);
     REQUIRE(said.size() == 2);
     CHECK(said[0].starts_with("Used Key: "));
     CHECK(said[1].starts_with("Lost Key: "));
+}
+
+TEST_CASE("Infobar messages: their types' colours, and which are centred") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const Rules rules = Rules::load(fs);
+    // infobartypes.txt in order: the type numbers the server sends, which
+    // index Infobar_Strings too.
+    REQUIRE(rules.infobar_types.size() == 83);
+    CHECK(rules.infobar_types[5].internal_name == "Criminal_Violation");
+    CHECK(rules.infobar_types[59].internal_name == "Cop_Heightened_Alert_Start");
+    const formats::InfobarType* quest = rules.infobar_type("Quest_Log_Updated");
+    REQUIRE(quest);
+    CHECK_FALSE(quest->hud_msg);
+    CHECK(quest->r == 230);
+    CHECK(quest->g == 100);
+    CHECK(quest->b == 100);
+    CHECK(rules.infobar_type("Need_Lockpicks")->hud_msg);
+    CHECK(rules.infobar_type("Frenzy")->reset_timer);
+    CHECK(rules.infobar_type("Experience_Rewarded")->print_type == "Data");
+    // A world's messages carry them: lines at the top left, or centred.
+    World world(map_from("{ \"classname\" \"worldspawn\" }"));
+    world.set_rules(&rules);
+    world.infobar("Need_Lockpicks", 15);
+    world.infobar("Quest_Log_Updated", 8);
+    world.infobar("Game_Saved", 54);
+    const auto said = world.take_infobars();
+    REQUIRE(said.size() == 3);
+    CHECK(said[0].text == "Need Lockpicks");
+    CHECK(said[0].hud);
+    CHECK(said[0].r == 230);
+    CHECK_FALSE(said[1].hud);
+    CHECK(said[1].type == "Quest_Log_Updated");
+    CHECK(said[1].g == 100);
+    CHECK(said[2].hud);
+    CHECK(said[2].r == 25);
+    CHECK(said[2].g == 250);
 }
 
 TEST_CASE("Computers integration: using one asks for its terminal") {
@@ -837,7 +887,7 @@ TEST_CASE("Containers integration: the haven's trunk, locked, picked, looted; mo
     world.take_infobars();
     box.use(world, player.id());
     CHECK_FALSE(world.take_loot_request());
-    CHECK(world.take_infobars() == std::vector<std::string>{"Need Lockpicks"});
+    CHECK(infobar_texts(world) == std::vector<std::string>{"Need Lockpicks"});
 
     // Open: it asks for its loot screen; take, give back, take.
     world.fire_input(lock, "Unlock", {}, kNoEntity, kNoEntity);

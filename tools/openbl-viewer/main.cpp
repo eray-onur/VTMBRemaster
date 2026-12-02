@@ -510,6 +510,8 @@ public:
     virtual sim::EntityId stealth_target() const { return sim::kNoEntity; }
     // A stealth kill's camera shot wanted now (its name); empty: none.
     virtual std::string stealth_shot() const { return {}; }
+    // Infobar messages since the last call, for the HUD (docs/UI.md#messages).
+    virtual std::vector<sim::World::InfobarMessage> take_infobars() { return {}; }
     // Rounds in the magazine of each gun the player has readied (by class).
     virtual const std::map<std::string, int>& magazines() const {
         static const std::map<std::string, int> none;
@@ -2631,9 +2633,12 @@ private:
         // 0x10147710) and Obfuscate_Unhidden.wav; back, Obfuscate_Hidden.wav
         // (stats.txt's Snd_Extra2UI and Snd_Extra1UI).
         if (player) {
-            // Infobar messages (locks, keys, ...): their text among the HUD's lines.
-            for (const std::string& text : simulation_->take_infobars()) {
-                session_.print(text + "\n");
+            // Infobar messages (locks, keys, ...): the console, and the HUD's
+            // lines or its centred notice (docs/UI.md#messages).
+            for (sim::World::InfobarMessage& m : simulation_->take_infobars()) {
+                std::fwrite(m.text.data(), 1, m.text.size(), stdout);
+                std::fputc('\n', stdout);
+                infobars_.push_back(std::move(m));
             }
             sim::Perception& senses = simulation_->perception();
             // The HUD's lines (strings.txt): why it broke, and its timer.
@@ -2932,9 +2937,11 @@ private:
     int gun_size_ = 1;
     std::string gun_model_;
     std::map<std::string, int> magazines_; // Rounds in each gun's magazine.
+    std::vector<sim::World::InfobarMessage> infobars_;
 
 public:
     const std::map<std::string, int>& magazines() const override { return magazines_; }
+    std::vector<sim::World::InfobarMessage> take_infobars() override { return std::exchange(infobars_, {}); }
     sim::EntityId stealth_target() const override { return stealth_target_; }
     std::string stealth_shot() const override {
         return stealth_kill_.shot(fight_clock_) ? stealth_shot_ : std::string();
@@ -4852,6 +4859,9 @@ int run(const Options& options) {
                     }
                     sneak_spotted = sneak.spotted;
                     hud->set_sneak(sneak);
+                    for (const sim::World::InfobarMessage& m : scene->take_infobars()) {
+                        hud->infobar(m, time);
+                    }
                     hud->set_stealth_target(scene->stealth_target());
                     hud->draw(&world, conversation ? sim::kNoEntity : target, time);
                     ui_renderer->set_opacity(1.0f);

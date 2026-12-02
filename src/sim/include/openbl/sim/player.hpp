@@ -104,7 +104,7 @@ public:
     bool set_quest(World& world, std::string_view title, int state);
     int quest_state(std::string_view title) const;
     // Pays a named experience award once; false if unknown or already paid.
-    bool award_experience(std::string_view title);
+    std::optional<int> award_experience(std::string_view title); // The hundredths awarded; nullopt: none (unknown, or had).
 
     // Damage (openbl/sim/damage.hpp): plain (trigger_hurt) or in dice
     // (falls). Either restarts the slow healing; the events_player entities
@@ -134,8 +134,9 @@ public:
     void stop_feeding(World& world);
     // The pulses due (the world calls it each tick).
     void feed_tick(World& world);
-    // An infobar message's sound (client.dll: Interface/Infobar/<name>.wav).
-    void infobar(World& world, std::string_view name);
+    // An infobar message by type (World::infobar: its sound and the HUD's
+    // message; `detail` a Data type's number).
+    void infobar(World& world, std::string_view name, std::string_view detail = {});
 
 private:
     void categorize(World& world);

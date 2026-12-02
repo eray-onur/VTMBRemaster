@@ -460,8 +460,8 @@ void Player::discipline_sounds(World& world) {
     }
 }
 
-void Player::infobar(World& world, std::string_view name) {
-    world.play_sound(id(), "Interface/Infobar/" + std::string(name) + ".wav", 1.0f, 0);
+void Player::infobar(World& world, std::string_view name, std::string_view detail) {
+    world.infobar(name, detail);
 }
 
 bool Player::input(World& world, std::string_view name, std::string_view parameter, EntityId, EntityId) {
@@ -472,10 +472,10 @@ bool Player::input(World& world, std::string_view name, std::string_view paramet
     const int amount = std::atoi(std::string(parameter).c_str());
     if (iequals(name, "MoneyAdd")) {
         c->money += amount;
-        infobar(world, "money_gained");
+        infobar(world, "money_gained", std::to_string(amount));
     } else if (iequals(name, "MoneyRemove")) {
         c->money = std::max(0, c->money - amount);
-        infobar(world, "money_lost");
+        infobar(world, "money_lost", std::to_string(amount));
     } else if (iequals(name, "ChangeMasqueradeLevel")) {
         c->add("Masquerade", amount);
         if (amount > 0) {
@@ -489,8 +489,8 @@ bool Player::input(World& world, std::string_view name, std::string_view paramet
     } else if (iequals(name, "Bloodloss")) {
         c->add("BloodPool", -amount);
     } else if (iequals(name, "AwardExperience")) {
-        if (award_experience(parameter)) {
-            infobar(world, "experience_rewarded");
+        if (const auto hundredths = award_experience(parameter)) {
+            infobar(world, "experience_rewarded", std::to_string(*hundredths / 100));
         }
     } else {
         return false;
@@ -542,11 +542,11 @@ int Player::quest_state(std::string_view title) const {
     return it == c->quests.end() ? 0 : it->second;
 }
 
-bool Player::award_experience(std::string_view title) {
+std::optional<int> Player::award_experience(std::string_view title) {
     Character* c = character();
     const auto xp = c ? c->rules().experience_award(title) : std::nullopt;
     if (!xp || !c->awarded.insert(std::string(title)).second) {
-        return false;
+        return std::nullopt;
     }
     // vampire.dll: an award of 3 points or more is moved by the
     // character's Experience_Modifier (whole points), down to 1 at least.
@@ -555,7 +555,7 @@ bool Player::award_experience(std::string_view title) {
         hundredths = std::max(hundredths + c->current("Experience_Modifier") * 100, 100);
     }
     c->award_experience(hundredths);
-    return true;
+    return hundredths;
 }
 
 } // namespace openbl::sim

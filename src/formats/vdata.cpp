@@ -750,4 +750,34 @@ std::vector<Disposition> parse_dispositions(const KvDocument& doc) {
     return out;
 }
 
+std::vector<InfobarType> parse_infobar_types(const KvDocument& doc) {
+    std::vector<InfobarType> out;
+    each_root(doc, "InfoBarMessages", [&](const KvNode& root) {
+        for (const KvNode& m : root.children) {
+            if (!m.is_block) {
+                continue;
+            }
+            const VdataFields f = fields(&m);
+            const auto flag = [&](std::string_view key) { return vdata_field(f, key) == "1"; };
+            const auto number = [&](std::string_view key, int fallback) {
+                const std::string_view v = vdata_field(f, key);
+                return v.empty() ? fallback : std::atoi(std::string(v).c_str());
+            };
+            InfobarType t;
+            t.internal_name = vdata_field(f, "InternalName");
+            t.needs_gender = flag("NeedsGender");
+            t.hud_msg = flag("HudMsg");
+            t.filter_multiple = flag("FilterMultiple");
+            t.reset_timer = flag("ResetTimer");
+            t.disabled = flag("Disabled");
+            t.print_type = vdata_field(f, "PrintType");
+            t.r = number("R", t.r);
+            t.g = number("G", t.g);
+            t.b = number("B", t.b);
+            out.push_back(std::move(t));
+        }
+    });
+    return out;
+}
+
 } // namespace openbl::formats

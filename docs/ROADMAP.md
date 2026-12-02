@@ -174,7 +174,8 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] UI drawing: screen-space images of the game's UI materials, fills, and text in its bitmap fonts, named as the UI scheme names them and sized for the screen as the original picks ([UI.md](UI.md))
 - [x] HUD: health and blood bars in their frames with their emblems, placed by overlaying footage of the original (within a pixel or two); the crosshair and the use cursor over usable things; script output and events as fading message lines
 - [x] HUD: the sneak gauge and its threat orb (`VStealth`; [UI.md](UI.md))
-- [ ] HUD: weapon and discipline icons, infobar icons; text spacing confirmed against the original
+- [x] HUD: the infobar messages' two kinds: the lines' colours by type, the centred notices with their icons ([UI.md](UI.md))
+- [ ] HUD: weapon and discipline icons; text spacing confirmed against the original
 - [x] Dialogue: conversations run as the original runs them (starting conditions, reply blocks up to the first empty row, `Trait N`/`Trait -N` conditions, NPC-line statements, actions, links and scripted links, auto-end and auto-link, female and Malkavian text, `npc`/`pc` in scripts, `times_talked`); the original's dialogue box measured from footage (panel, frame, fill, fonts, colours, spacing; text matches letter for letter); use talks to NPCs; number keys pick, the left mouse button shows the NPC's line. The Santa Monica diner's two conversations match footage of the original line for line ([formats/dialogue.md](formats/dialogue.md), [UI.md](UI.md#dialogue))
 - [x] Sound output (`audio::Mixer`, SDL3 streams); dialogue voice lines (`line<N>_col_<e|f|m|n>.mp3`, the female and Malkavian recordings where they exist), replies after the voice, the last pick dimmed meanwhile, a number key interrupting, auto-end and auto-link lines continuing when said; checked against the original's speaking state
 - [x] Dialogue camera: camera shots (`vdata/camerashots`, every file read), the NPC's `default_camera` shot or one a line asks for (`pc.SetCamera`), flown to from the player's eyes and back, looking at the head bone; NPCs turn to the player; the killer's close-up matches footage of the original ([formats/camera_shots.md](formats/camera_shots.md))
@@ -227,8 +228,7 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [ ] Containers: lids opening, breaking them, looting bodies
 - [ ] Computers and keypads drawn on their monitors; terminal state kept between uses and in saves
 - [ ] Disciplines: what the effects do (Celerity's motion trail and bullet models, NPCs' moods for Auspex), powers aimed at others (`disciplinetgt_*.txt`), sounds, how the selection shows while the wheel turns, hotkeys
-- [x] HUD: `SetSafeArea`'s area icon, the stealth meter
-- [ ] HUD: the infobar icons
+- [x] HUD: `SetSafeArea`'s area icon, the stealth meter, the infobar icons
 - [x] Sound, first part: the mixer in software (pitch, loops, panning, pausing), sounds kept by the server and played by the client, Source's fall-off and panning from `engine.dll`; sound schemes as `vampire.dll` runs them (music, combat and alert music fading by the mood, the ambient loop, random sounds around the player, FadeIn and FadeOut); `ambient_generic` (loops, one-shots, fades, volume, sources); WAV loop points ([AUDIO.md](AUDIO.md))
 - [x] Sound, effects: the player's footsteps by surface as `vampire.dll` times them (`surfaceproperties.txt`, `$surfaceprop`); weapons by their items' `SoundData` (player and NPCs); impacts by `impact_snd_group` and soak, norm or crit; the folder schemes (`sndscheme_*.txt`) for doors, switches and NPC voices (pain, death); pickups; the infobar's sounds ([AUDIO.md](AUDIO.md#effects))
 - [x] Sound: NPC footsteps on their animations' events, disciplines' activate, maintain and deactivate sounds ([AUDIO.md](AUDIO.md#effects))

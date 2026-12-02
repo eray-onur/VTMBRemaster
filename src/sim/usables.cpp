@@ -552,9 +552,26 @@ std::string icon_material(int n) {
 
 } // namespace
 
+void World::infobar(std::string_view name, std::string_view detail) {
+    int index = -1;
+    if (rules_) {
+        for (std::size_t i = 0; i < rules_->infobar_types.size(); ++i) {
+            if (iequals(rules_->infobar_types[i].internal_name, name)) {
+                index = static_cast<int>(i);
+                break;
+            }
+        }
+    }
+    infobar(name, index, detail);
+}
+
 void World::infobar(std::string_view name, int index, std::string_view detail) {
+    const formats::InfobarType* type = rules_ ? rules_->infobar_type(name) : nullptr;
+    if (type && type->disabled) {
+        return;
+    }
     if (player_) {
-        player_->infobar(*this, name);
+        play_sound(player_->id(), "Interface/Infobar/" + std::string(name) + ".wav", 1.0f, 0);
     }
     std::string text;
     if (rules_) {
@@ -563,7 +580,22 @@ void World::infobar(std::string_view name, int index, std::string_view detail) {
             text = it->second[static_cast<std::size_t>(index)];
         }
     }
-    infobars_.push_back((text.empty() ? std::string(name) : text) + std::string(detail));
+    InfobarMessage m;
+    m.type = std::string(name);
+    if (type && iequals(type->print_type, "Passed_Str") && !detail.empty()) {
+        m.text = std::string(detail);
+    } else {
+        m.text = (text.empty() ? std::string(name) : text) + std::string(detail);
+    }
+    if (type) {
+        m.hud = type->hud_msg;
+        m.filter_multiple = type->filter_multiple;
+        m.reset_timer = type->reset_timer;
+        m.r = type->r;
+        m.g = type->g;
+        m.b = type->b;
+    }
+    infobars_.push_back(std::move(m));
 }
 
 std::optional<World::UseIcon> World::use_icon(EntityId target) const {
