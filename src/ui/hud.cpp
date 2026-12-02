@@ -640,8 +640,12 @@ void Hud::draw_readied_gun(const sim::World& world) {
     if (gun_.empty()) {
         return; // No rounds to count.
     }
-    if (const render::UiFont* font = ui_.font("HudFont")) {
-        const render::UiColor pale{0.95f, 0.88f, 0.62f, 1.0f};
+    // The counts: the ammo display element's (client.dll 0x10064144) in
+    // the scheme's Copperplate (its width taken in BenguiatBig for the
+    // upper one, a slip), (204, 204, 153), centred 51 units right of its
+    // panel, 53 units apart.
+    if (const render::UiFont* font = ui_.font("Copperplate")) {
+        const render::UiColor pale = render::UiColor::rgba8(204, 204, 153);
         const std::string top = std::to_string(gun_rounds_) + "/" + std::to_string(gun_size_);
         const std::string bottom = std::to_string(gun_carried_);
         ui_.text(*font, std::round(57 * s - ui_.text_width(*font, top) * 0.5f), std::round(633 * s), top, pale);
