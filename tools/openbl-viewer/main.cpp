@@ -3385,6 +3385,7 @@ int run(const Options& options) {
         // lip-sync; and the disposition each was last given.
         std::map<sim::EntityId, game::Face> faces;
         float hud_opacity = 1.0f, box_opacity = 0.0f; // Conversations fade one for the other.
+        bool sneak_spotted = false;                   // The sneak HUD's "!" last frame.
         std::map<sim::EntityId, std::pair<std::string, int>> face_dispositions;
         // The dialogue camera: the NPC's shot while talking, then back to the
         // player's eyes; and the view it left.
@@ -4842,6 +4843,15 @@ int run(const Options& options) {
                                          holder && holder->character() && carried != holder->character()->ammo.end()
                                              ? carried->second
                                              : 0);
+                    // The sneak HUD (docs/UI.md#sneaking). On being spotted
+                    // the original asks for player/stealth_discovered.wav,
+                    // a file the shipped game lacks (a mod's would play).
+                    const sim::SneakReading sneak = world.perception().sneak_reading(world);
+                    if (sneak.spotted && !sneak_spotted && holder) {
+                        world.play_sound(holder->id(), "player/stealth_discovered.wav");
+                    }
+                    sneak_spotted = sneak.spotted;
+                    hud->set_sneak(sneak);
                     hud->set_stealth_target(scene->stealth_target());
                     hud->draw(&world, conversation ? sim::kNoEntity : target, time);
                     ui_renderer->set_opacity(1.0f);

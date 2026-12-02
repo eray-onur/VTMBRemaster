@@ -118,6 +118,33 @@ struct NpcSenses {
 };
 NpcSenses npc_senses(const Rules& rules, const Entity& npc);
 
+// The sneak HUD's reading of a threat (vampire.dll 0x10182a90, sent as the
+// player's m_tgtStealthInfo; docs/UI.md#sneaking). With A the NPC's seek
+// distance, A' what the player's stealth leaves of it (A times its vision
+// scalar, 80 units at least) and B 0.7 A': the player at `distance` reads
+// red at 100 percent within B, nothing beyond A, and between them
+// (A - distance) / (A - B) of 100 percent, orange within `fudge_percent`
+// of A' (never with the shipped 14, which lies inside B), else green.
+struct ThreatReading {
+    enum class Colour { Green, Orange, Red };
+    bool within = false; // Within A at all.
+    int percent = 0;
+    Colour colour = Colour::Green;
+};
+ThreatReading threat_reading(float seek, float vision, float fudge_percent, float distance);
+
+// What the sneak HUD shows (client.dll's VStealth element): the light gauge
+// and the threat orb while the player sneaks, Obfuscate's mask while it
+// hides the player, the "!" once an NPC sees it.
+struct SneakReading {
+    bool sneaking = false;       // Crouched.
+    int light = 0;               // The stealth light level, 0 (lit) to 10 (dark): the gauge.
+    bool hidden = false;         // Obfuscate is up (its cover holding or not) and no NPC sees through.
+    bool spotted = false;        // An NPC sees the player while it sneaks or hides.
+    EntityId threat = kNoEntity; // The nearest hostile NPC not yet fighting the player, within its seek distance.
+    ThreatReading reading;       // Its reading (green at 0 without one).
+};
+
 // CBaseCombatCharacter::FinViewCone3dNew (0x103264d0): `target` in front of
 // `eye` along unit `forward`, and within the cone seen from 40 units behind
 // the eye (debug_viewcone_back_dist): its direction's dot with `forward`,
@@ -230,6 +257,10 @@ public:
     // Whether any NPC sees the player now (Obfuscate's ObfuscateCanInc
     // asks that none does).
     bool player_seen() const;
+    // The sneak HUD's state now. Its threat is the server's stealth target
+    // (0x101828b0): the nearest alive NPC hating the player whose enemy it
+    // is not yet (here, one the fighting has not put on alert).
+    SneakReading sneak_reading(World& world) const;
     const std::vector<Noise>& noises() const { return noises_; }
 
     // An NPC's look at the player now: within its seek distance (times the

@@ -68,6 +68,10 @@ struct HealthRules {
     // Obfuscate_Info/Obf_Broke_Reset_Delay: seconds after Obfuscate's cover
     // breaks before it hides the player again (the shipped file: 2.5).
     float obfuscate_reset_delay = 2.5f;
+    // Obfuscate_Info/StealthMeter_FudgePercent: the sneak HUD's orb turns
+    // orange within this percent of a threat's (stealth-shrunk) seek
+    // distance (the shipped file: 14; sim::threat_reading).
+    float stealth_meter_fudge_percent = 14;
 
     static HealthRules from_rules_txt(const formats::KvDocument& doc);
 };

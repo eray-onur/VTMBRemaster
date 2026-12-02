@@ -3,6 +3,7 @@
 #include "openbl/sim/collision.hpp"
 #include "openbl/sim/damage.hpp"
 #include "openbl/sim/player.hpp"
+#include "openbl/sim/reactions.hpp"
 #include "openbl/sim/stealth_kill.hpp"
 #include "openbl/sim/world.hpp"
 
@@ -411,6 +412,71 @@ const Awareness* Perception::awareness(EntityId npc) const {
 
 bool Perception::player_seen() const {
     return std::any_of(awareness_.begin(), awareness_.end(), [](const auto& kv) { return kv.second.sees; });
+}
+
+ThreatReading threat_reading(float seek, float vision, float fudge_percent, float distance) {
+    ThreatReading r;
+    if (seek <= 0) {
+        return r; // Blind (the original would still read red within 56 units).
+    }
+    // 0x1029c9f0 and 0x1029ca30: A' at least 80 units, B 0.7 of it.
+    const float left = std::max(seek * vision, 80.0f);
+    const float close = 0.7f * left;
+    if (distance <= close) {
+        r.within = true;
+        r.percent = 100;
+        r.colour = ThreatReading::Colour::Red;
+        return r;
+    }
+    if (distance > seek) {
+        return r;
+    }
+    r.within = true;
+    r.percent = std::clamp(static_cast<int>((seek - distance) * 100.0f / (seek - close)), 0, 100);
+    r.colour = distance < fudge_percent * 0.01f * left ? ThreatReading::Colour::Orange : ThreatReading::Colour::Green;
+    return r;
+}
+
+SneakReading Perception::sneak_reading(World& world) const {
+    SneakReading r;
+    Player* p = world.player();
+    if (!p || p->dead() || !world.rules()) {
+        return r;
+    }
+    const Character* c = p->character();
+    r.sneaking = p->crouched();
+    r.light = std::clamp(stealth_.light, 0, 10);
+    // The player's m_bitsCharState (0x10181780): Obfuscate up, and spotted
+    // while sneaking or hidden.
+    const bool cloaked = c && c->current("Active_Obfuscate") >= 1;
+    r.spotted = (r.sneaking || cloaked) && player_seen();
+    r.hidden = cloaked && !r.spotted;
+    // The nearest threat (SetStealthTarget: by distance alone), then its reading.
+    const Rules& rules = *world.rules();
+    const formats::Vec3 me = player_centre(*p);
+    float nearest = 0;
+    for (EntityId id = 0; id < static_cast<EntityId>(world.entity_count()); ++id) {
+        if (!alive_npc(world, id) || alert(id)) {
+            continue;
+        }
+        const Entity& e = *world.entity(id);
+        if (player_disposition(e) != Disposition::Hate) {
+            continue;
+        }
+        const float distance = length(sub(me, npc_eye(e)));
+        if (r.threat == kNoEntity || distance < nearest) {
+            r.threat = id;
+            nearest = distance;
+        }
+    }
+    if (r.threat != kNoEntity) {
+        r.reading = threat_reading(npc_senses(rules, *world.entity(r.threat)).seek, stealth_.vision,
+                                   rules.health.stealth_meter_fudge_percent, nearest);
+        if (!r.reading.within) {
+            r.threat = kNoEntity;
+        }
+    }
+    return r;
 }
 
 void Perception::set_alert(EntityId npc, bool alert) {

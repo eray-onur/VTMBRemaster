@@ -2,12 +2,14 @@
 
 // The in-game HUD (docs/UI.md): the health bar on the left and the blood bar
 // on the right in their frames, with their emblems below; the crosshair, which
-// turns into the use cursor over something the player can use; and a few
-// lines of messages at the top left (script prints, events), which fade.
+// turns into the use cursor over something the player can use; the sneak
+// gauge up the left edge while the player sneaks; and a few lines of
+// messages at the top left (script prints, events), which fade.
 //
 // The art is the game's (materials/hud/new_ui, materials/hud/crosshairs); its
 // placement is measured from footage of the original at 1280x720 and scales
-// with the screen height.
+// with the screen height (the sneak gauge's is the original's own, in its
+// 1024x768 units).
 
 #include "openbl/render/ui_renderer.hpp"
 #include "openbl/sim/world.hpp"
@@ -51,6 +53,9 @@ public:
     // the use icon shows stealth_succeed (the original's icon 19) for it
     // before anything else; kNoEntity: none.
     void set_stealth_target(sim::EntityId npc) { stealth_target_ = npc; }
+    // The sneak HUD's state (sim::Perception::sneak_reading; docs/UI.md#sneaking),
+    // set each frame: the light gauge, the threat orb, Obfuscate's mask.
+    void set_sneak(const sim::SneakReading& reading) { sneak_ = reading; }
 
 private:
     struct Line {
@@ -65,6 +70,9 @@ private:
     // A lock being picked: hud/lockpick_progressbar, filled with
     // lockpick_progressliquid as far as it is picked.
     void draw_lockpick(const sim::World& world);
+    // The sneak HUD (client.dll's VStealth element): the light gauge, the
+    // orb in its ring for the nearest threat, Obfuscate's mask.
+    void draw_sneak(const sim::World& world, double now);
     void draw_messages(const sim::World* world, double now);
     void draw_item_menu(const sim::World& world);
     std::vector<std::string> menu_;
@@ -84,6 +92,10 @@ private:
     float use_alpha_ = 0;
     sim::EntityId stealth_target_ = sim::kNoEntity;
     double use_clock_ = 0;
+    sim::SneakReading sneak_;
+    float sneak_alpha_ = 0, mask_alpha_ = 0; // The gauge's and the mask's fades, 0..1.
+    float gauge_level_ = -1;                 // The gauge's eased light level times 10, 0 (lit) to 100 (dark); -1: not shown yet.
+    double sneak_clock_ = 0;
 };
 
 } // namespace openbl::ui

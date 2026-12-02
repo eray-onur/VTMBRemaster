@@ -49,6 +49,8 @@ HealthRules HealthRules::from_rules_txt(const formats::KvDocument& doc) {
     shake("Radius", r.potence_shake_radius);
     r.obfuscate_reset_delay =
         formats::vdata_number(doc, "RuleData/Obfuscate_Info/Obf_Broke_Reset_Delay", r.obfuscate_reset_delay);
+    r.stealth_meter_fudge_percent = formats::vdata_number(doc, "RuleData/Obfuscate_Info/StealthMeter_FudgePercent",
+                                                          r.stealth_meter_fudge_percent);
     return r;
 }
 

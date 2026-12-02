@@ -113,6 +113,152 @@ TEST_CASE("Perception: the shipped noise, stealth and Inspection tables") {
     CHECK(senses("3", "1500", "0").hearing == 0);
 }
 
+TEST_CASE("Perception: the sneak HUD's threat reading by distance") {
+    using R = sim::ThreatReading;
+    // Standing (vision 1) before an NPC seeing 440 units: red within 308
+    // (0.7 of it), nothing beyond 440, between them the percent of the way
+    // in from 440 to 308.
+    CHECK_FALSE(sim::threat_reading(440, 1, 14, 500).within);
+    R r = sim::threat_reading(440, 1, 14, 300);
+    CHECK(r.within);
+    CHECK(r.percent == 100);
+    CHECK(r.colour == R::Colour::Red);
+    r = sim::threat_reading(440, 1, 14, 374);
+    CHECK(r.within);
+    CHECK(r.percent == 50);
+    CHECK(r.colour == R::Colour::Green);
+    r = sim::threat_reading(440, 1, 14, 440);
+    CHECK(r.within);
+    CHECK(r.percent == 0);
+    // Sneaking in the dark (vision 0.25): what is left is 110, red within 77;
+    // 100 units off reads (440 - 100) / (440 - 77).
+    r = sim::threat_reading(440, 0.25f, 14, 100);
+    CHECK(r.percent == 93);
+    CHECK(r.colour == R::Colour::Green);
+    // What is left is 80 units at least: at vision 0.1 red within 56.
+    CHECK(sim::threat_reading(440, 0.1f, 14, 56).percent == 100);
+    CHECK(sim::threat_reading(440, 0.1f, 14, 57).percent < 100);
+    // Orange wants a fudge beyond 70 percent of what is left: 80 of 110.
+    r = sim::threat_reading(440, 0.25f, 80, 80);
+    CHECK(r.within);
+    CHECK(r.colour == R::Colour::Orange);
+    CHECK(sim::threat_reading(440, 0.25f, 14, 80).colour == R::Colour::Green);
+    // Blind: nothing.
+    CHECK_FALSE(sim::threat_reading(0, 1, 14, 10).within);
+}
+
+TEST_CASE("Perception integration: the sneak HUD's reading before the warehouse thug") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/sm_warehouse_1.bsp"));
+    sim::World world(bsp);
+    world.set_rules(&rules);
+    sim::Character me = sim::Character::from_template(rules, "Player_Brujah", 1);
+    me.set("Obfuscate", 4);
+    me.set("BloodPool", me.current("BloodPool_Max"));
+    world.set_player_character(std::move(me));
+    world.start();
+    sim::Player& player = world.spawn_player();
+    world.advance(0.1);
+    const auto ids = world.find_by_name("thug_outback");
+    REQUIRE(ids.size() == 1);
+    const sim::EntityId thug = ids[0];
+    world.fire_input(thug, "ScriptUnhide", {}, sim::kNoEntity, sim::kNoEntity);
+    world.entity(thug)->set_value("player_reaction", "D_HT 5");
+    world.advance(0.1);
+    const sim::NpcSenses senses = sim::npc_senses(rules, *world.entity(thug));
+    const formats::Vec3 at = world.entity(thug)->position();
+    float toward = -1;
+    for (const float yaw : {0.0f, 90.0f, 180.0f, 270.0f}) {
+        const float r = yaw / 57.29578f;
+        const formats::Vec3 to{at[0] + 150.0f * std::cos(r), at[1] + 150.0f * std::sin(r), at[2]};
+        const sim::Trace clear = world.trace({at[0], at[1], at[2] + 64}, {to[0], to[1], to[2] + 64}, {0, 0, 0},
+                                             {0, 0, 0}, sim::contents::Solid, thug);
+        if (clear.fraction == 1.0f && player.teleport(world, to)) {
+            toward = yaw;
+            break;
+        }
+    }
+    REQUIRE(toward >= 0);
+    const auto face = [&](float yaw) {
+        char angles[64];
+        std::snprintf(angles, sizeof(angles), "0 %g 0", yaw);
+        world.entity(thug)->set_value("angles", angles);
+    };
+    const auto settle = [&](const sim::UserCommand& cmd, float seconds) {
+        for (int i = 0; i < static_cast<int>(seconds * 60); ++i) {
+            player.move(world, cmd, 1.0f / 60.0f);
+            world.advance(1.0 / 60.0);
+        }
+    };
+    world.perception().set_player_light(1.0f);
+    face(toward);
+    settle({}, 0.3f);
+    // Standing in its sight: no gauge, and "spotted" wants sneaking; the
+    // thug, hating the player and not fighting it, is the threat, 150 units
+    // into its seek distance.
+    sim::SneakReading r = world.perception().sneak_reading(world);
+    CHECK_FALSE(r.sneaking);
+    CHECK_FALSE(r.spotted);
+    CHECK_FALSE(r.hidden);
+    CHECK(r.threat == thug);
+    CHECK(r.reading.within);
+    if (0.7f * senses.seek >= 170) {
+        CHECK(r.reading.percent == 100);
+        CHECK(r.reading.colour == sim::ThreatReading::Colour::Red);
+    }
+    // Crouched in the light: the gauge full (level 0), and spotted.
+    sim::UserCommand duck;
+    duck.crouch = true;
+    settle(duck, 0.3f);
+    r = world.perception().sneak_reading(world);
+    CHECK(r.sneaking);
+    CHECK(r.light == 0);
+    CHECK(r.spotted);
+    // Turned away, in the dark: not spotted, the gauge empty (level 10),
+    // and the thug reads the player by what its stealth leaves of the seek
+    // distance.
+    face(toward + 180);
+    world.perception().set_player_light(0.0f);
+    settle(duck, 0.5f);
+    r = world.perception().sneak_reading(world);
+    CHECK(r.sneaking);
+    CHECK_FALSE(r.spotted);
+    CHECK(r.light == 10);
+    CHECK(r.threat == thug);
+    const float vision = world.perception().stealth().vision;
+    CHECK(vision < 1);
+    if (0.7f * std::max(senses.seek * vision, 80.0f) < 140) {
+        CHECK(r.reading.percent < 100);
+    }
+    // A thug fighting (alert) is past the meter: the next hostile, if any
+    // (the warehouse has a dozen), is the threat.
+    world.perception().set_alert(thug, true);
+    CHECK(world.perception().sneak_reading(world).threat != thug);
+    world.perception().set_alert(thug, false);
+    // Obfuscate up, unseen: hidden, the mask; standing too.
+    settle({}, 5.0f);
+    REQUIRE(sim::activate_discipline(*player.character(), "Obfuscate", 4) == sim::Activation::Activated);
+    settle({}, 0.2f);
+    r = world.perception().sneak_reading(world);
+    CHECK_FALSE(r.sneaking);
+    CHECK(r.hidden);
+    CHECK_FALSE(r.spotted);
+    // Facing the hidden player, the thug (no true sight) does not spot it.
+    face(toward);
+    settle({}, 0.3f);
+    r = world.perception().sneak_reading(world);
+    if (!senses.true_sight) {
+        CHECK(r.hidden);
+        CHECK_FALSE(r.spotted);
+    }
+}
+
 TEST_CASE("Perception integration: an NPC sees the player in front, hears it behind; Obfuscate hides it") {
     const auto dir = test::game_dir();
     if (!dir) {

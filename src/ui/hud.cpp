@@ -539,11 +539,87 @@ void Hud::draw_readied_gun(const sim::World& world) {
     }
 }
 
+// The sneak HUD (client.dll's VStealth element; docs/UI.md#sneaking), in the
+// original's 1024x768 units, both axes by the screen's height over 768 (its
+// paint's "width" is that of a 4:3 screen of the height; footage of the
+// original at 1280x720 has the gauge where that puts it, 18 pixels left of
+// a width-scaled one). Up the left edge a light gauge:
+// hud/new_ui/stealthframe, a ruler with a ring at its top, over the empty
+// bar stealthfillbg and, from the bottom as far up as the light on the
+// player reaches, the lit stealthfillfull. In the ring the orb for the
+// nearest threat (stealth_green, _orange, _red, with the percent in
+// Copperplate; stealth_seen, the red "!", once spotted), or, while
+// Obfuscate hides the player, its mask (hud/sneak_icon_obfuscated), which
+// shows standing too.
+void Hud::draw_sneak(const sim::World& world, double now) {
+    const double dt = std::clamp(now - sneak_clock_, 0.0, 0.25);
+    sneak_clock_ = now;
+    const bool alive = world.player() && !world.player()->dead();
+    const bool gauge = alive && sneak_.sneaking;
+    const bool mask = alive && sneak_.hidden;
+    // The original draws the gauge at 240 of 255 the moment the player
+    // crouches (its one fade, 120 a second, is at the HUD's creation);
+    // OpenBL fades it a quarter of a second in and out, as the use icon.
+    // The mask fades a second in and out, as the original's.
+    sneak_alpha_ = std::clamp(sneak_alpha_ + static_cast<float>(dt / 0.25) * (gauge ? 1.0f : -1.0f), 0.0f, 1.0f);
+    mask_alpha_ = std::clamp(mask_alpha_ + static_cast<float>(dt) * (mask ? 1.0f : -1.0f), 0.0f, 1.0f);
+    // The gauge eases to the light level: 3 of 100 a frame in the original,
+    // 180 a second here.
+    const float level = static_cast<float>(std::clamp(sneak_.light, 0, 10)) * 10.0f;
+    if (gauge_level_ < 0 || !gauge) {
+        gauge_level_ = level;
+    } else {
+        const float step = static_cast<float>(180.0 * dt);
+        gauge_level_ += std::clamp(level - gauge_level_, -step, step);
+    }
+    if (sneak_alpha_ <= 0 && mask_alpha_ <= 0) {
+        return;
+    }
+    const float sy = ui_.height() / 768.0f, sx = sy;
+    const auto at = [&](float x, float y, float w, float h) {
+        return render::UiRect{std::round(x * sx), std::round(y * sy), std::round(w * sx), std::round(h * sy)};
+    };
+    if (sneak_alpha_ > 0) {
+        const render::UiColor tint{1, 1, 1, 240.0f / 255.0f * sneak_alpha_};
+        // The bars' art fills rows 107 to 404 of their 512 (the sprite's
+        // 404); the lit bar shows its lower 2.97 rows per percent of light.
+        ui_.image("hud/new_ui/stealthfillbg", at(30, 128, 64, 404), tint, {0, 0, 1, 404.0f / 512.0f});
+        const float from = 404.0f - 2.97f * (100.0f - gauge_level_);
+        if (from < 404.0f) {
+            ui_.image("hud/new_ui/stealthfillfull", at(30, 128 + from, 64, 404 - from), tint,
+                      {0, from / 512.0f, 1, (404.0f - from) / 512.0f});
+        }
+        ui_.image("hud/new_ui/stealthframe", at(31, 110, 64, 512), tint);
+        if (!mask) {
+            using Colour = sim::ThreatReading::Colour;
+            const char* orb = sneak_.spotted                            ? "hud/new_ui/stealth_seen"
+                              : sneak_.reading.colour == Colour::Red    ? "hud/new_ui/stealth_red"
+                              : sneak_.reading.colour == Colour::Orange ? "hud/new_ui/stealth_orange"
+                                                                        : "hud/new_ui/stealth_green";
+            ui_.image(orb, at(31, 187, 64, 64), tint);
+            if (!sneak_.spotted) {
+                // The percent, centred on (52, 204): over the orb's upper left.
+                if (const render::UiFont* font = ui_.font("Copperplate")) {
+                    const std::string text = std::to_string(sneak_.reading.percent);
+                    const float w = ui_.text_width(*font, text);
+                    const float tall = font->ascent() + font->descent();
+                    ui_.text(*font, std::round(52.0f * sx - w * 0.5f),
+                             std::round(204.0f * sy - tall * 0.5f + font->ascent()), text, {1, 1, 1, tint.a});
+                }
+            }
+        }
+    }
+    if (mask_alpha_ > 0) {
+        ui_.image("hud/sneak_icon_obfuscated", at(31, 183, 64, 64), {1, 1, 1, mask_alpha_});
+    }
+}
+
 void Hud::draw(const sim::World* world, sim::EntityId use_target, double now) {
     if (world) {
         draw_bars(*world, now);
         draw_use_icon(*world, use_target, now);
         draw_lockpick(*world);
+        draw_sneak(*world, now);
         draw_crosshair(*world, use_target, now);
         draw_readied_gun(*world);
         draw_item_menu(*world);
