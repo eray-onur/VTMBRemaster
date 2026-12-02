@@ -76,6 +76,17 @@ enum class UseOutcome {
     NoBlood,    // Short of its BloodCost.
 };
 
+// A power's projectile in flight (Blood Strike's bolt, the blood shot's
+// return): it lands its hit on `target` when it arrives.
+struct DisciplineFlight {
+    std::string power, name; // The power's InternalName and Name.
+    EntityId caster = kNoEntity, target = kNoEntity;
+    formats::Vec3 from{};    // Where it left.
+    double started = 0, arrives = 0; // World times.
+    std::string particle, model, sound; // The Projectile block's.
+    bool primary = true;
+};
+
 // The hits of the player's powers on others.
 class DisciplineHits {
 public:
@@ -83,11 +94,15 @@ public:
     // a power that spreads from the caster): the blood paid and the
     // recovery started, then each affected character's hit picked and
     // applied: its damage (Dmg_Health, a percent of Max_Health), its
-    // effect, its duration; the power's supernatural act registered.
+    // effect, its duration; the power's supernatural act registered. A
+    // power with a Projectile flies first (take_flights) and lands on
+    // arrival.
     UseOutcome use(World& world, Player& player, const formats::DisciplineTarget& power, EntityId target,
                    std::mt19937& rng);
-    // Ends the hits whose time is up.
+    // Ends the hits whose time is up, lands the flights that have arrived.
     void advance(World& world);
+    const std::vector<DisciplineFlight>& flights() const { return flights_; }
+    std::vector<DisciplineFlight> take_flights() { return std::exchange(flights_begun_, {}); }
     // ShouldRemove_OnTakeDamage and _OnWasBumped: the hits on `victim` so marked end.
     void on_damage(World& world, EntityId victim);
     void on_bump(World& world, EntityId victim);
@@ -101,9 +116,18 @@ public:
     double ready_at(std::string_view power) const;
 
 private:
+    // `power` reaches `id` (the one aimed at when `primary`): its hit picked and applied.
+    void land(World& world, const formats::DisciplineTarget& power, EntityId caster, EntityId id, bool primary);
+    // `power` sent at `id` from `from` (one with a Projectile), to land on arrival.
+    void launch(World& world, const formats::DisciplineTarget& power, EntityId caster, EntityId id,
+                const formats::Vec3& from, bool primary);
+    // A Trigger_Casting block: its power cast from `from` at `caster`.
+    void cast_back(World& world, const formats::DisciplineBlock& casting, EntityId caster, EntityId from);
     void end(World& world, std::size_t index, bool interrupted);
     std::vector<DisciplineHit> hits_, begun_, ended_;
+    std::vector<DisciplineFlight> flights_, flights_begun_;
     std::map<std::string, double> ready_;
+    std::mt19937 rng_{20041116};
 };
 
 } // namespace openbl::sim

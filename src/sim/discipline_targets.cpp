@@ -17,8 +17,10 @@ bool general_flag(const formats::CharTemplate& t, std::string_view key) {
     return std::atoi(std::string(formats::vdata_field(t.general, key)).c_str()) != 0;
 }
 
-bool on(const formats::VdataFields& filters, std::string_view key) {
-    return formats::vdata_field(filters, key) == "1";
+// The character of `id`: the player's own, or an NPC's.
+Character* character_of(World& world, EntityId id) {
+    Player* player = world.player();
+    return player && id == player->id() ? player->character() : world.character(id);
 }
 
 // The characters within `radius` of `at`, alive, the player left out.
@@ -220,78 +222,171 @@ UseOutcome DisciplineHits::use(World& world, Player& player, const formats::Disc
     } else {
         affected.push_back(target);
     }
+    rng_.seed(rng());
     for (const EntityId id : affected) {
-        const TargetKind kind = target_kind(world, id);
-        const int roll = std::uniform_int_distribution<int>(0, 100)(rng);
-        const std::string table = pick_hit(power, kind, roll, id == player.id(), false, id == target);
-        const formats::DisciplineBlock* hit = table.empty() ? nullptr : power.hit(table);
-        if (!hit) {
-            continue;
+        if (power.projectile) {
+            launch(world, power, player.id(), id, player.eye(), id == target);
+        } else {
+            land(world, power, player.id(), id, id == target);
         }
-        // One hit at a time on a target: the newer replaces the older.
-        for (std::size_t i = 0; i < hits_.size(); ++i) {
-            if (hits_[i].target == id) {
-                end(world, i, true);
-                break;
-            }
-        }
-        DisciplineHit h;
-        h.power = power.internal_name;
-        h.name = power.name;
-        h.table = table;
-        h.target = id;
-        h.caster = player.id();
-        h.schedule = hit->field("AI_Schedule");
-        h.effect = hit->field("Effect");
-        h.remove_on_damage = power.remove_on_damage;
-        h.remove_on_bump = power.remove_on_bump;
-        if (const formats::DisciplineBlock* on_end = hit->block("OnEnd")) {
-            h.end_schedule = on_end->field("AI_Schedule");
-        }
-        if (const formats::DisciplineBlock* on_interrupt = hit->block("OnInterrupt")) {
-            h.interrupt_schedule = on_interrupt->field("AI_Schedule");
-        }
-        const std::string_view duration = hit->field("Duration");
-        const float seconds = duration.empty() ? 0.0f : roll_range(duration, rng);
-        h.until = seconds < 0 ? -1.0 : now + seconds;
-        // The damage: a percent of the target's Max_Health, plain.
-        Character* victim = world.character(id);
-        if (const std::string_view dmg = hit->field("Dmg_Health"); !dmg.empty() && victim) {
-            const float percent = roll_range(dmg, rng);
-            h.damage = std::round(victim->current("Max_Health") * percent / 100.0f);
-            if (h.damage > 0) {
-                if (id == player.id()) {
-                    player.hurt(world, h.damage, 0, player.id());
-                } else {
-                    world.hurt_npc(id, h.damage, 0, player.id());
-                }
-            }
-        }
-        // The caster's blood back, and a buffer of health (Bloodshield).
-        if (const std::string_view blood = hit->field("Heal_Blood"); !blood.empty()) {
-            const int max = c->current("BloodPool_Max");
-            c->set("BloodPool", std::min(max, c->current("BloodPool") + static_cast<int>(roll_range(blood, rng))));
-        }
-        if (const std::string_view buffer = hit->field("Health_Buffer"); !buffer.empty() && victim) {
-            victim->set("HealthBuffer", static_cast<int>(roll_range(buffer, rng)));
-        }
-        if (!h.effect.empty() && victim && !dead(*victim)) {
-            victim->add_effect(h.effect);
-        }
-        if (seconds == 0.0f || (victim && dead(*victim))) {
-            begun_.push_back(h);
-            continue; // Over as it lands.
-        }
-        hits_.push_back(h);
-        begun_.push_back(h);
     }
     return UseOutcome::Used;
 }
 
+void DisciplineHits::launch(World& world, const formats::DisciplineTarget& power, EntityId caster, EntityId id,
+                            const formats::Vec3& from, bool primary) {
+    const Entity* e = world.entity(id);
+    if (!e || !power.projectile) {
+        return;
+    }
+    const Player* player = world.player();
+    formats::Vec3 to = e->position();
+    if (player && id == player->id()) {
+        to = player->feet(); // The player's entity stays where it spawned.
+    }
+    const float speed = std::max(1.0f, static_cast<float>(std::atof(std::string(power.projectile->field("Speed")).c_str())));
+    const float dx = to[0] - from[0], dy = to[1] - from[1], dz = to[2] + 48.0f - from[2];
+    const float distance = std::sqrt(dx * dx + dy * dy + dz * dz);
+    DisciplineFlight f;
+    f.power = power.internal_name;
+    f.name = power.name;
+    f.caster = caster;
+    f.target = id;
+    f.from = from;
+    f.started = world.time();
+    f.arrives = world.time() + distance / speed;
+    f.particle = power.projectile->field("Particle");
+    f.model = power.projectile->field("Model");
+    f.sound = power.projectile->sounds.empty() ? std::string() : power.projectile->sounds.front();
+    f.primary = primary;
+    flights_.push_back(f);
+    flights_begun_.push_back(f);
+}
+
+void DisciplineHits::land(World& world, const formats::DisciplineTarget& power, EntityId caster, EntityId id,
+                          bool primary) {
+    Player* player = world.player();
+    const double now = world.time();
+    const TargetKind kind = target_kind(world, id);
+    const int roll = std::uniform_int_distribution<int>(0, 100)(rng_);
+    const std::string table = pick_hit(power, kind, roll, id == caster, false, primary);
+    const formats::DisciplineBlock* hit = table.empty() ? nullptr : power.hit(table);
+    if (!hit) {
+        return;
+    }
+    // One hit at a time on a target: the newer replaces the older.
+    for (std::size_t i = 0; i < hits_.size(); ++i) {
+        if (hits_[i].target == id) {
+            end(world, i, true);
+            break;
+        }
+    }
+    DisciplineHit h;
+    h.power = power.internal_name;
+    h.name = power.name;
+    h.table = table;
+    h.target = id;
+    h.caster = caster;
+    h.schedule = hit->field("AI_Schedule");
+    h.effect = hit->field("Effect");
+    h.remove_on_damage = power.remove_on_damage;
+    h.remove_on_bump = power.remove_on_bump;
+    if (const formats::DisciplineBlock* on_end = hit->block("OnEnd")) {
+        h.end_schedule = on_end->field("AI_Schedule");
+    }
+    if (const formats::DisciplineBlock* on_interrupt = hit->block("OnInterrupt")) {
+        h.interrupt_schedule = on_interrupt->field("AI_Schedule");
+    }
+    const std::string_view duration = hit->field("Duration");
+    const float seconds = duration.empty() ? 0.0f : roll_range(duration, rng_);
+    h.until = seconds < 0 ? -1.0 : now + seconds;
+    // The damage: a percent of the target's Max_Health, plain.
+    Character* victim = character_of(world, id);
+    if (const std::string_view dmg = hit->field("Dmg_Health"); !dmg.empty() && victim) {
+        const float percent = roll_range(dmg, rng_);
+        h.damage = std::round(victim->current("Max_Health") * percent / 100.0f);
+        if (h.damage > 0) {
+            if (player && id == player->id()) {
+                player->hurt(world, h.damage, 0, caster);
+            } else {
+                world.hurt_npc(id, h.damage, 0, caster);
+            }
+        }
+    }
+    // Blood back to the one it lands on (the blood shot's return to its
+    // caster), and a buffer of health (Bloodshield).
+    if (const std::string_view blood = hit->field("Heal_Blood"); !blood.empty() && victim) {
+        const int max = victim->current("BloodPool_Max");
+        victim->set("BloodPool",
+                    std::min(max, victim->current("BloodPool") + static_cast<int>(roll_range(blood, rng_))));
+    }
+    if (const std::string_view buffer = hit->field("Health_Buffer"); !buffer.empty() && victim) {
+        victim->set("HealthBuffer", static_cast<int>(roll_range(buffer, rng_)));
+    }
+    if (!h.effect.empty() && victim && !dead(*victim)) {
+        victim->add_effect(h.effect);
+    }
+    if (seconds == 0.0f || (victim && dead(*victim))) {
+        begun_.push_back(h);
+        // Over as it lands: what its end casts back goes at once.
+        if (const formats::DisciplineBlock* on_end = hit->block("OnEnd")) {
+            if (const formats::DisciplineBlock* casting = on_end->block("Trigger_Casting")) {
+                cast_back(world, *casting, caster, id);
+            }
+        }
+        return;
+    }
+    hits_.push_back(h);
+    begun_.push_back(h);
+}
+
+void DisciplineHits::cast_back(World& world, const formats::DisciplineBlock& casting, EntityId caster, EntityId from) {
+    // Trigger_Casting: another power (DisciplineFX, by InternalName) cast
+    // from the hit's target (Source Target) at the caster (Affects Self):
+    // the blood shot's return.
+    const std::string_view name = casting.field("DisciplineFX");
+    if (name.empty() || !world.rules()) {
+        return;
+    }
+    for (const formats::DisciplineTarget& p : world.rules()->discipline_targets) {
+        if (!formats::iequals(p.internal_name, name)) {
+            continue;
+        }
+        // The hit's target casts it (Source Target), so it is no cast at
+        // oneself for the power's No_Self.
+        const Entity* source = world.entity(from);
+        formats::Vec3 at = source ? source->position() : formats::Vec3{};
+        at[2] += 48.0f;
+        if (p.projectile) {
+            launch(world, p, from, caster, at, true);
+        } else {
+            land(world, p, from, caster, true);
+        }
+        return;
+    }
+}
+
 void DisciplineHits::advance(World& world) {
     const double now = world.time();
+    for (std::size_t i = 0; i < flights_.size();) {
+        if (now < flights_[i].arrives) {
+            ++i;
+            continue;
+        }
+        const DisciplineFlight f = flights_[i];
+        flights_.erase(flights_.begin() + static_cast<std::ptrdiff_t>(i));
+        const Character* c = character_of(world, f.target);
+        if (c && !dead(*c) && world.rules()) {
+            for (const formats::DisciplineTarget& p : world.rules()->discipline_targets) {
+                if (formats::iequals(p.internal_name, f.power)) {
+                    land(world, p, f.caster, f.target, f.primary);
+                    break;
+                }
+            }
+        }
+    }
     for (std::size_t i = 0; i < hits_.size();) {
-        const Character* c = world.character(hits_[i].target);
+        const Character* c = character_of(world, hits_[i].target);
         const bool gone = !c || dead(*c);
         if (gone || (hits_[i].until >= 0 && now >= hits_[i].until)) {
             end(world, i, false);
@@ -339,11 +434,27 @@ void DisciplineHits::end(World& world, std::size_t index, bool interrupted) {
     DisciplineHit h = std::move(hits_[index]);
     hits_.erase(hits_.begin() + static_cast<std::ptrdiff_t>(index));
     if (!h.effect.empty()) {
-        if (Character* victim = world.character(h.target)) {
+        if (Character* victim = character_of(world, h.target)) {
             victim->remove_effect(h.effect);
         }
     }
     h.interrupted = interrupted;
+    // Its end's cast back (OnEnd's or OnInterrupt's Trigger_Casting).
+    if (world.rules()) {
+        for (const formats::DisciplineTarget& p : world.rules()->discipline_targets) {
+            if (!formats::iequals(p.internal_name, h.power)) {
+                continue;
+            }
+            if (const formats::DisciplineBlock* table = p.hit(h.table)) {
+                if (const formats::DisciplineBlock* after = table->block(interrupted ? "OnInterrupt" : "OnEnd")) {
+                    if (const formats::DisciplineBlock* casting = after->block("Trigger_Casting")) {
+                        cast_back(world, *casting, h.caster, h.target);
+                    }
+                }
+            }
+            break;
+        }
+    }
     ended_.push_back(std::move(h));
 }
 

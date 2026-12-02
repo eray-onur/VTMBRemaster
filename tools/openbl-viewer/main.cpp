@@ -2332,6 +2332,14 @@ private:
         formats::Vec3 offset{};
         float until = -1;        // Scene time it ends; negative: while its discipline holds.
         std::optional<std::array<float, 3>> fixed; // Placed once, here (a muzzle flash), not following the entity.
+        // In flight (a power's projectile): from `from` to its target's
+        // chest (the player's eyes) between these scene times.
+        struct Flight {
+            formats::Vec3 from{};
+            sim::EntityId target = sim::kNoEntity;
+            float start = 0, end = 0;
+        };
+        std::optional<Flight> flight;
     };
     std::map<std::string, CharacterEffect> discipline_effects_; // By discipline, definition and bone.
     std::vector<CharacterEffect> timed_effects_;
@@ -2744,6 +2752,22 @@ private:
             }
             cast_fx_ = nullptr;
         }
+        // Projectiles sent: their particle flies from where they left to
+        // the target until they land (the bolt's model is not drawn).
+        for (const sim::DisciplineFlight& f : simulation_->discipline_hits().take_flights()) {
+            const float end = time + static_cast<float>(std::max(0.0, f.arrives - simulation_->time()));
+            if (!f.particle.empty()) {
+                if (auto fx = start_effect(f.particle, render::CharacterRenderer::kPlayerBody, "", false, {}, end)) {
+                    fx->fixed = {f.from[0], f.from[1], f.from[2]};
+                    fx->flight = CharacterEffect::Flight{f.from, f.target, time, end};
+                    timed_effects_.push_back(std::move(*fx));
+                }
+            }
+            if (!f.sound.empty()) {
+                simulation_->play_sound(f.caster, f.sound);
+            }
+            std::cout << "discipline: " << f.name << " flies\n";
+        }
         for (const sim::DisciplineHit& h : simulation_->discipline_hits().take_begun()) {
             discipline_victims_.begin(*simulation_, npc_actions_, npc_combat_, npc_reactions_, h, fight_clock_);
             if (const formats::DisciplineBlock* table = hit_table(h)) {
@@ -2830,6 +2854,20 @@ private:
                 particles_->remove(it->index);
                 it = timed_effects_.erase(it);
                 continue;
+            }
+            if (it->flight) {
+                // Along the straight line to where its target is now.
+                const CharacterEffect::Flight& f = *it->flight;
+                formats::Vec3 to = f.from;
+                if (const sim::Player* p = simulation_->player(); p && f.target == p->id()) {
+                    to = p->eye();
+                } else if (const sim::Entity* e = simulation_->entity(f.target)) {
+                    to = e->position();
+                    to[2] += 48.0f;
+                }
+                const float t = f.end > f.start ? std::clamp((time - f.start) / (f.end - f.start), 0.0f, 1.0f) : 1.0f;
+                it->fixed = {f.from[0] + (to[0] - f.from[0]) * t, f.from[1] + (to[1] - f.from[1]) * t,
+                             f.from[2] + (to[2] - f.from[2]) * t};
             }
             place_effect(*it);
             ++it;

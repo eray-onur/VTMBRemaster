@@ -307,15 +307,36 @@ TEST_CASE("Discipline targets integration: Trance and Blood Strike on a pedestri
     CHECK(hits.hits().empty());
     REQUIRE(hits.take_ended().size() == 1);
     CHECK(hits.take_ended().empty());
-    // Blood Strike: 35% of the pedestrian's health, a supernatural act.
+    // Blood Strike: its bolt flies at 650 units a second and lands 35% of
+    // the pedestrian's health, a supernatural act; two seconds on, the hit
+    // ends and the blood shot's return flies back, two blood points to the
+    // player when it arrives.
     const sim::Character& them = *w.character(victim);
     const int before = sim::hit_points(them);
     REQUIRE(hits.use(w, player, *strike, victim, rng) == sim::UseOutcome::Used);
     CHECK(me.current("BloodPool") == 2);
+    CHECK(before == sim::hit_points(them)); // In flight.
+    REQUIRE(hits.flights().size() == 1);
+    CHECK(hits.flights()[0].name == "Blood Strike");
+    CHECK(hits.flights()[0].particle == "D_Thaumaturgy_Bloodshot_Emitter");
+    CHECK(hits.flights()[0].arrives > w.time());
+    CHECK(hits.flights()[0].arrives < w.time() + 0.5);
+    CHECK(hits.take_flights().size() == 1);
+    w.advance(0.5);
+    CHECK(hits.flights().empty());
     const int expected = static_cast<int>(std::round(them.current("Max_Health") * 0.35f));
     CHECK(before - sim::hit_points(them) == expected);
     CHECK(w.acts().supernatural >= 2);
     CHECK(w.acts().last_supernatural == "Blood Strike");
+    REQUIRE(hits.hits().size() == 1);
+    CHECK(hits.hits()[0].table == "Hit_Human");
+    w.advance(2.5);
+    REQUIRE(hits.flights().size() == 1);
+    CHECK(hits.flights()[0].power == "Thaumaturgy_BloodShot_Return");
+    CHECK(hits.flights()[0].target == player.id());
+    w.advance(1.0);
+    CHECK(hits.flights().empty());
+    CHECK(me.current("BloodPool") == 4);
     // A hit on one who dies ends with them.
     me.set("BloodPool", 5);
     w.advance(5.0);
