@@ -20,6 +20,7 @@
 
 #include <functional>
 #include <map>
+#include <optional>
 #include <random>
 #include <string>
 #include <utility>
@@ -28,11 +29,13 @@
 namespace openbl::game {
 
 // A blow an NPC lands on the player: a melee attack's strike, or (both
-// null) a shot that hits.
+// null) a shot that hits, or (both null, `blast` set) an energy ball's
+// detonation catching them: its dice damage (the ball item's Dmg).
 struct NpcBlow {
     sim::EntityId attacker = sim::kNoEntity;
     const MeleeAttack* attack = nullptr;
     const MeleeHitWindow* hit = nullptr;
+    std::optional<sim::DiceDamage> blast;
 };
 
 // The weapon class NPC models name a gun's activities by
@@ -119,6 +122,44 @@ public:
     const sim::MeleeWeapon* weapon(sim::EntityId id) const;
     // Whether it fights with a gun (docs/scripting/melee.md#npcs-with-guns).
     bool shoots(sim::EntityId id) const;
+
+    // The Chang brothers' energy balls (docs/scripting/melee.md#npcs-throwing):
+    // each leaves the hand up at 45 degrees at 800 units a second, is
+    // steered toward the player's waist for its first 0.65 s (5000
+    // units/s^2, every 0.1 s), its speed held between 800 and 1400; it
+    // stops on what it touches and detonates at its next think, hurting
+    // the player within 256 units in clear line of it.
+    struct EnergyBall {
+        std::uint32_t number = 0; // New for each ball.
+        sim::EntityId attacker = sim::kNoEntity;
+        formats::Vec3 position{}, velocity{};
+        float launched = 0;   // When it left the hand.
+        float last_think = 0; // Its last think, and the next.
+        float next_think = 0;
+        bool touched = false; // Stopped on something: it detonates at its next think.
+        sim::DiceDamage damage;
+    };
+    const std::vector<EnergyBall>& balls() const { return balls_; }
+    // Where energy balls detonated since the last call.
+    std::vector<formats::Vec3> take_bursts() { return std::exchange(bursts_, {}); }
+    // Whether NPC `id` throws energy balls (a Chang brother), and whether
+    // it is charging one now (the ball glows in its hand until it leaves).
+    bool throws(sim::EntityId id) const;
+    bool charging(sim::EntityId id) const;
+    // The ball's figures (CNPC_VChangBros::SpawnEnergyBall, the ball's Launch
+    // and Think in vampire.dll) and OpenBL's own (the points, the range, the pause).
+    static constexpr float kBallSpeed = 800.0f;     // Units a second: thrown at, and the least it flies at.
+    static constexpr float kBallMaxSpeed = 1400.0f; // The most.
+    static constexpr float kBallSteer = 5000.0f;    // Units/s^2 toward the target,
+    static constexpr float kBallSteerFor = 0.65f;   // for this long after the throw.
+    static constexpr float kBallThink = 0.1f;       // Its think's step.
+    static constexpr float kBallAimUp = 40.0f;      // Above the target's feet.
+    static constexpr float kBallRadius = 256.0f;    // Its detonation's reach.
+    static constexpr float kBallLife = 8.0f;        // OpenBL's: seconds before one that touched nothing detonates.
+    static constexpr float kThrowRange = 180.0f;    // Farther than this it throws rather than closes in.
+    static constexpr float kThrowSeconds = 1.5f;    // RangedAttack01: 45 frames.
+    static constexpr float kThrowRelease = 0.591f;  // The cycle at which the ball leaves the hand.
+    static constexpr float kThrowPauseMin = 3.0f, kThrowPauseMax = 6.0f; // OpenBL's: between throws.
     // Its blow was blocked: its attack is cut short for the attack's blocked
     // reaction (ACT_BLOCKED_REACTION_LEFT_<weapon>).
     void recoil(sim::World& world, NpcActions& actions, sim::EntityId id, float time);
@@ -154,6 +195,13 @@ private:
         float projectile_velocity = 1000;
         std::string projectile_particles;
         bool aiming = false;
+        // A thrower (a Chang brother): its next throw, the throw under way
+        // (-1: none) and whether its ball has left the hand.
+        bool throws = false;
+        sim::DiceDamage ball_damage; // The ball item's Dmg.
+        float next_throw = 0;
+        float throw_started = -1;
+        bool thrown = false;
         float next_plan = 0; // When it looks for the way again.
         // Its memory of the player (the original's enemy memory): where it
         // last knew them, since when it has not seen them (-1: it does),
@@ -173,12 +221,18 @@ private:
     Fighter* fighter(sim::World& world, sim::EntityId id);
     // Walks `e` by (dx, dy) as a hull: sliding, up steps, down to the floor.
     void walk(sim::World& world, sim::Entity& e, float dx, float dy) const { npc_step(world, e, dx, dy); }
+    // An energy ball leaves `e`'s hand (40 ahead, 10 to the left, 50 up of
+    // its origin) along its facing, raised 45 degrees, at kBallSpeed.
+    void launch_ball(const sim::Entity& e, sim::EntityId id, const sim::DiceDamage& damage, float time);
 
     const vfs::GameFileSystem& files_;
     std::map<sim::EntityId, Fighter> fighters_;
     std::function<bool(sim::EntityId)> handled_;
     std::vector<Bullet> bullets_;
     std::uint32_t bullet_number_ = 0;
+    std::vector<EnergyBall> balls_;
+    std::vector<formats::Vec3> bursts_;
+    std::uint32_t ball_number_ = 0;
     float slow_bullets_ = 0;
     std::map<sim::EntityId, bool> unarmed_; // Looked at, and cannot fight.
     std::optional<float> last_;

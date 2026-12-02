@@ -2363,6 +2363,8 @@ private:
     std::map<std::string, CharacterEffect> discipline_effects_; // By discipline, definition and bone.
     std::vector<CharacterEffect> timed_effects_;
     std::map<std::uint32_t, std::size_t> bullet_trails_; // Bullets in flight: their trail effects.
+    std::map<std::uint32_t, std::size_t> ball_trails_;   // Energy balls in flight: theirs.
+    std::map<sim::EntityId, CharacterEffect> charge_effects_; // The ball charging in a thrower's hand.
     std::map<sim::EntityId, std::pair<std::string, CharacterEffect>> aura_effects_; // Auspex's, by character.
     // The view as this frame draws it, for effects drawn in the view.
     std::optional<render::ParticleRenderer::ViewFrame> view_frame_;
@@ -2866,6 +2868,62 @@ private:
                 it = bullet_trails_.erase(it);
             } else {
                 ++it;
+            }
+        }
+        // The Chang brothers' energy balls (docs/scripting/melee.md#npcs-throwing):
+        // the ball's trail (chang_projectile_emitter) where it flies, its
+        // detonation (grenade_frag_emitter and a screen shake: amplitude 25,
+        // frequency 150, a second, within 256 units) where it ends, and the
+        // charge in the thrower's hand (chang_ball_charge_emitter on Bip01
+        // R Hand) until it leaves.
+        std::set<std::uint32_t> balls_flying;
+        for (const game::NpcCombat::EnergyBall& b : npc_combat_.balls()) {
+            balls_flying.insert(b.number);
+            auto it = ball_trails_.find(b.number);
+            if (it == ball_trails_.end()) {
+                const auto index = particles_->add("chang_projectile_emitter", b.position);
+                if (!index) {
+                    continue;
+                }
+                it = ball_trails_.emplace(b.number, *index).first;
+            }
+            particles_->place(it->second, b.position, {});
+        }
+        for (auto it = ball_trails_.begin(); it != ball_trails_.end();) {
+            if (!balls_flying.contains(it->first)) {
+                particles_->remove(it->second);
+                it = ball_trails_.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        for (const formats::Vec3& at : npc_combat_.take_bursts()) {
+            if (const auto index = particles_->add("grenade_frag_emitter", at)) {
+                timed_effects_.push_back(CharacterEffect{*index, 0, {}, false, CharacterEffect::Screen::No,
+                                                         {0, 0, 0}, time + 2.0f});
+                timed_effects_.back().fixed = {at[0], at[1], at[2]};
+            }
+            if (player) {
+                shake_.start({25.0f, 150.0f, 1.0f, game::NpcCombat::kBallRadius}, at, player->eye(), fight_clock_);
+            }
+            std::cout << "combat: an energy ball detonates at " << at[0] << " " << at[1] << " " << at[2] << "\n";
+        }
+        for (auto it = charge_effects_.begin(); it != charge_effects_.end();) {
+            if (!npc_combat_.charging(it->first)) {
+                particles_->remove(it->second.index);
+                it = charge_effects_.erase(it);
+            } else {
+                place_effect(it->second);
+                ++it;
+            }
+        }
+        for (sim::EntityId id = 0; id < simulation_->entity_count(); ++id) {
+            if (!npc_combat_.charging(id) || charge_effects_.contains(id)) {
+                continue;
+            }
+            if (auto fx = start_effect("chang_ball_charge_emitter", static_cast<std::int32_t>(id), "Bip01 R Hand", false,
+                                       {}, -1.0f)) {
+                charge_effects_.emplace(id, std::move(*fx));
             }
         }
         for (auto it = timed_effects_.begin(); it != timed_effects_.end();) {
@@ -3543,6 +3601,16 @@ private:
             return;
         }
         sim::MeleeRoll roll = sim::roll_melee(*attacker, *me, *weapon, melee_rng_);
+        if (blow.blast) {
+            // An energy ball's detonation catching the player: the ball's
+            // dice (10 aggravated, DMG_BLAST), whose blast throws them away
+            // from the thrower (the damage effects).
+            const int taken = player.hurt(*simulation_, *blow.blast, blow.attacker);
+            impact(player.id(), "item_w_chang_energy_ball", static_cast<float>(taken), player.dead());
+            std::cout << (e->targetname().empty() ? e->classname() : e->targetname())
+                      << "'s energy ball catches you: " << taken << " damage, " << sim::hit_points(*me) << " left\n";
+            return;
+        }
         if (!blow.attack) {
             // A shot: no dodging nor blocking it; the attack against soak.
             roll.defense = 0;

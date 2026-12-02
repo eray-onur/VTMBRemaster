@@ -215,6 +215,8 @@ MeleeWeapon MeleeWeapon::from_activation(const formats::VdataFields& activation)
             w.damage.bits |= damage_bits::Burn;
         } else if (formats::iequals(words[i], "DMG_FALL")) {
             w.damage.bits |= damage_bits::Fall;
+        } else if (formats::iequals(words[i], "DMG_BLAST")) {
+            w.damage.bits |= damage_bits::Blast;
         }
     }
     return w;

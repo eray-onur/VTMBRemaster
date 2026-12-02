@@ -688,6 +688,106 @@ TEST_CASE("Melee integration: an NPC with a gun shoots the player from where he 
     CHECK(shots <= 12);
 }
 
+TEST_CASE("Melee integration: a Chang brother throws energy balls at the player from afar") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/sp_giovanni_5.bsp"));
+    sim::World world(bsp);
+    world.set_rules(&rules);
+    world.set_player_character(sim::Character::from_template(rules, "Player_Brujah", 1));
+    world.start();
+    sim::Player& player = world.spawn_player();
+    world.advance(0.1);
+    const sim::EntityId blade = world.find_by_name("ChangBrosBlade").at(0);
+    game::NpcCombat combat(fs);
+    game::NpcActions actions(fs);
+    std::mt19937 rng(7);
+    // The blade brother fights with his blade (item_w_chang_blade) by his
+    // model's CHANG_BLADE attacks, and throws.
+    REQUIRE(combat.armed(world, blade));
+    CHECK(combat.throws(blade));
+    CHECK(combat.weapon(blade)->feat == "Close_Combat_Melee");
+    CHECK(combat.weapon(blade)->base_lethality == 16);
+    // The fight's relay turns both brothers on the player (SetRelationship
+    // !player D_HT 6); the player stands 400 units off, in sight.
+    for (const sim::EntityId relay : world.find_by_name("Relay_Start_Combat")) {
+        world.fire_input(relay, "Trigger", {}, sim::kNoEntity, sim::kNoEntity);
+    }
+    world.advance(0.1);
+    CHECK(std::string_view(world.entity(blade)->value("player_reaction")).starts_with("D_HT"));
+    const formats::Vec3 at = world.entity(blade)->position();
+    bool placed = false;
+    for (const float yaw : {0.0f, 45.0f, 90.0f, 135.0f, 180.0f, 225.0f, 270.0f, 315.0f}) {
+        const float r = yaw / 57.29578f;
+        const formats::Vec3 to{at[0] + 400.0f * std::cos(r), at[1] + 400.0f * std::sin(r), at[2]};
+        const sim::Trace clear = world.trace({at[0], at[1], at[2] + 56}, {to[0], to[1], to[2] + 56}, {-16, -16, -16},
+                                             {16, 16, 16}, sim::contents::Solid, blade);
+        if (clear.fraction == 1.0f && player.teleport(world, to)) {
+            placed = true;
+            break;
+        }
+    }
+    REQUIRE(placed);
+    player.move(world, {}, 1.0f / 60.0f);
+    // The dialogue before the fight leaves him facing the player.
+    {
+        const formats::Vec3 to = player.feet();
+        world.entity(blade)->face(world, std::atan2(to[1] - at[1], to[0] - at[0]) * 57.29578f);
+    }
+    int bursts_on_me = 0;
+    bool launched = false, charged = false;
+    float top_speed = 0, least_speed = 1e9f;
+    std::size_t bursts = 0;
+    int blows = 0;
+    for (int i = 1; i <= 60 * 12; ++i) {
+        const float t = i / 60.0f;
+        world.advance(1.0 / 60.0);
+        for (const game::NpcBlow& b : combat.update(world, actions, player, t, rng)) {
+            if (b.blast) {
+                ++bursts_on_me;
+                // The ball item's Dmg: 10 aggravated dice, a blast.
+                CHECK(b.blast->dice == 10);
+                CHECK(b.blast->kind == sim::DamageKind::Aggravated);
+                CHECK((b.blast->bits & sim::damage_bits::Blast) != 0);
+            } else {
+                ++blows; // Closing in between throws, he fights hand to hand.
+            }
+        }
+        actions.update(world, t);
+        charged = charged || combat.charging(blade);
+        for (const auto& ball : combat.balls()) {
+            launched = true;
+            CHECK(ball.attacker == blade);
+            if (!ball.touched) {
+                const auto& v = ball.velocity;
+                const float speed = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+                top_speed = std::max(top_speed, speed);
+                least_speed = std::min(least_speed, speed);
+            }
+        }
+        bursts += combat.take_bursts().size();
+    }
+    for (const std::string& line : combat.take_log()) {
+        MESSAGE(line);
+    }
+    CHECK(charged);
+    CHECK(launched);
+    // Held between 800 and 1400 units a second.
+    CHECK(top_speed <= game::NpcCombat::kBallMaxSpeed + 1.0f);
+    CHECK(least_speed >= game::NpcCombat::kBallSpeed - 1.0f);
+    CHECK(bursts >= 1);
+    // The player 80 units from the arena's wall: the ball, too fast to turn
+    // onto them, detonates on the wall behind, within its 256 units.
+    CHECK(bursts_on_me >= 1);
+    MESSAGE(bursts << " detonations, " << bursts_on_me << " catching the player, " << blows
+                   << " blows hand to hand, in 12 s");
+}
+
 TEST_CASE("Melee integration: under Celerity, bullets fly slowly enough to step out of their way") {
     const auto dir = test::game_dir();
     if (!dir) {

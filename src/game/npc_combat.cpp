@@ -82,6 +82,36 @@ NpcCombat::Fighter* NpcCombat::fighter(sim::World& world, sim::EntityId id) {
         return nullptr;
     }
     const auto item = rules->item_defs.find(e->value("additionalequipment"));
+    // The Chang brothers (npc_VChangBros*, sp_giovanni_5): their blade and
+    // claws (item_w_chang_blade, anim_prefix katana; item_w_chang_claw,
+    // claw) are their weapons, but their models name the attacks by the
+    // brother (ACT_MELEE_ATTACK_CHANG_BLADE, _CHANG_CLAW); they also throw
+    // the energy ball, item_w_chang_energy_ball (docs/scripting/melee.md#npcs-throwing).
+    if (std::string_view(e->classname()).starts_with("npc_VChangBros") && item != rules->item_defs.end() &&
+        !item->second.activations.empty()) {
+        const bool claw = formats::iequals(item->second.anim_prefix, "claw");
+        const std::string suffix = claw ? "CHANG_CLAW" : "CHANG_BLADE";
+        MeleeMoves moves = MeleeMoves::load(files_, formats::normalize_game_path(e->value("model")), suffix);
+        if (moves.ground().empty()) {
+            return nullptr;
+        }
+        unarmed_.erase(id);
+        Fighter f;
+        f.moves = std::move(moves);
+        f.weapon = sim::MeleeWeapon::from_activation(item->second.activations.front());
+        f.suffix = suffix;
+        const auto ball = rules->item_defs.find("item_w_chang_energy_ball");
+        if (ball != rules->item_defs.end() && !ball->second.activations.empty()) {
+            f.throws = true;
+            f.ball_damage = sim::MeleeWeapon::from_activation(ball->second.activations.front()).damage;
+            // Aggravated by Bloodlines' own bits, not DMG_BURN (the item
+            // names DMG_BLAST alone: the ball sets no one alight).
+            if (f.ball_damage.kind == sim::DamageKind::Aggravated) {
+                f.ball_damage.bits |= sim::damage_bits::Aggravated & ~sim::damage_bits::Burn;
+            }
+        }
+        return &fighters_.emplace(id, std::move(f)).first->second;
+    }
     if (item != rules->item_defs.end() && item->second.type.starts_with("weapon_firearm") &&
         !item->second.activations.empty()) {
         // A gun.
@@ -131,8 +161,41 @@ void NpcCombat::reset(std::optional<NavGraph> graph) {
     fighters_.clear();
     unarmed_.clear();
     bullets_.clear();
+    balls_.clear();
+    bursts_.clear();
     last_.reset();
     graph_ = std::move(graph);
+}
+
+bool NpcCombat::throws(sim::EntityId id) const {
+    const auto it = fighters_.find(id);
+    return it != fighters_.end() && it->second.throws;
+}
+
+bool NpcCombat::charging(sim::EntityId id) const {
+    const auto it = fighters_.find(id);
+    return it != fighters_.end() && it->second.throw_started >= 0 && !it->second.thrown;
+}
+
+void NpcCombat::launch_ball(const sim::Entity& e, sim::EntityId id, const sim::DiceDamage& damage, float time) {
+    // CNPC_VChangBros::SpawnEnergyBall (0x1036dd20): the origin, 40 along
+    // the forward, -10 along the right and 50 up; the ball's Launch
+    // (0x103efe40): the owner's angles with the pitch raised 45 degrees,
+    // at 800 (0x104ada30), gravity off.
+    const float yaw = e.yaw() / kDegrees;
+    const formats::Vec3 at = e.position();
+    const float c = std::cos(yaw), s = std::sin(yaw);
+    EnergyBall b;
+    b.number = ++ball_number_;
+    b.attacker = id;
+    b.position = {at[0] + c * 40.0f - s * 10.0f, at[1] + s * 40.0f + c * 10.0f, at[2] + 50.0f};
+    const float level = kBallSpeed * 0.70710678f;
+    b.velocity = {c * level, s * level, level};
+    b.launched = time;
+    b.last_think = time;
+    b.next_think = time + kBallThink;
+    b.damage = damage;
+    balls_.push_back(b);
 }
 
 std::string gun_class(std::string_view item, std::string_view anim_prefix) {
@@ -301,6 +364,83 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
         b.position = to;
         ++it;
     }
+    // Energy balls in flight (the ball's Think, 0x103efa30, every 0.1 s):
+    // for its first 0.65 s each is steered toward the player's waist, 5000
+    // units/s^2 times the time since its last think, then flies straight;
+    // its speed held between 800 and 1400. Touching the world or the
+    // player it stops (its touch, 0x103f00c0) and detonates at its next
+    // think (0x103ef780: grenade_frag_emitter, a light, a screen shake, the
+    // game rules' RadiusDamage over 256 units): the player within reach, in
+    // clear line from the burst, takes the ball's dice damage.
+    for (auto it = balls_.begin(); it != balls_.end();) {
+        EnergyBall& b = *it;
+        if (b.touched || time - b.launched > kBallLife) {
+            if (!b.touched || time >= b.next_think) {
+                bursts_.push_back(b.position);
+                const formats::Vec3 centre{target[0], target[1], target[2] + 36.0f};
+                const float reach = std::sqrt((centre[0] - b.position[0]) * (centre[0] - b.position[0]) +
+                                              (centre[1] - b.position[1]) * (centre[1] - b.position[1]) +
+                                              (centre[2] - b.position[2]) * (centre[2] - b.position[2]));
+                if (reach <= kBallRadius) {
+                    const sim::Trace line = world.trace(b.position, centre, {0, 0, 0}, {0, 0, 0},
+                                                        sim::contents::Solid | sim::contents::Moveable, b.attacker);
+                    if (line.fraction >= 1.0f || line.start_solid) {
+                        blows.push_back({b.attacker, nullptr, nullptr, b.damage});
+                    }
+                }
+                it = balls_.erase(it);
+            } else {
+                ++it;
+            }
+            continue;
+        }
+        if (time >= b.next_think) {
+            const float since = time - b.last_think;
+            b.last_think = time;
+            b.next_think = time + kBallThink;
+            if (time - b.launched <= kBallSteerFor) {
+                const formats::Vec3 to{target[0] - b.position[0], target[1] - b.position[1],
+                                       target[2] + kBallAimUp - b.position[2]};
+                const float len = std::sqrt(to[0] * to[0] + to[1] * to[1] + to[2] * to[2]);
+                if (len > 1e-6f) {
+                    for (int k = 0; k < 3; ++k) {
+                        b.velocity[k] += to[k] / len * kBallSteer * since;
+                    }
+                }
+            }
+            const float speed = std::sqrt(b.velocity[0] * b.velocity[0] + b.velocity[1] * b.velocity[1] +
+                                          b.velocity[2] * b.velocity[2]);
+            if (speed > 1e-6f) {
+                const float wanted = std::clamp(speed, kBallSpeed, kBallMaxSpeed);
+                for (int k = 0; k < 3; ++k) {
+                    b.velocity[k] *= wanted / speed;
+                }
+            }
+        }
+        const float speed = std::sqrt(b.velocity[0] * b.velocity[0] + b.velocity[1] * b.velocity[1] +
+                                      b.velocity[2] * b.velocity[2]);
+        const float step = speed * dt;
+        const formats::Vec3 dir = speed > 1e-3f ? formats::Vec3{b.velocity[0] / speed, b.velocity[1] / speed,
+                                                                b.velocity[2] / speed}
+                                                : formats::Vec3{1, 0, 0};
+        const formats::Vec3 to{b.position[0] + dir[0] * step, b.position[1] + dir[1] * step,
+                               b.position[2] + dir[2] * step};
+        const sim::Trace wall = world.trace(b.position, to, {0, 0, 0}, {0, 0, 0},
+                                            sim::contents::Solid | sim::contents::Moveable, b.attacker);
+        const auto t = segment_box(b.position, dir, step, box_lo, box_hi);
+        if (t && *t <= wall.fraction * step) {
+            b.touched = true;
+            b.position = {b.position[0] + dir[0] * *t, b.position[1] + dir[1] * *t, b.position[2] + dir[2] * *t};
+        } else if (wall.fraction < 1.0f) {
+            // Stopped a unit short of the surface, so its blast's line starts in the open.
+            const float back = std::max(wall.fraction * step - 1.0f, 0.0f);
+            b.touched = true;
+            b.position = {b.position[0] + dir[0] * back, b.position[1] + dir[1] * back, b.position[2] + dir[2] * back};
+        } else {
+            b.position = to;
+        }
+        ++it;
+    }
     // Haters within sight of the player join the fight.
     for (sim::EntityId id = 0; id < world.entity_count(); ++id) {
         const sim::Entity* e = world.entity(id);
@@ -431,7 +571,11 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
                                                 sim::contents::Solid | sim::contents::Moveable, id);
             shooting = line.fraction >= 1.0f;
         }
-        const float reach = shooting ? distance : sees ? kReach : kKnownReach;
+        // A thrower stands to throw from afar (and through the throw).
+        const bool throwing = f.throws && f.throw_started >= 0;
+        const bool may_throw = f.throws && sees && distance > kThrowRange && time >= f.next_throw &&
+                               !actions.reacting(id);
+        const float reach = shooting || throwing || may_throw ? distance : sees ? kReach : kKnownReach;
         // Where it heads: the aim, or the next node on its way to it (the
         // way kept while it makes progress and the aim stays, else looked
         // for again; nodes passed once reached or once the one after is in
@@ -487,6 +631,33 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
         const float turn = std::clamp(off, -kTurnRate * dt, kTurnRate * dt);
         if (turn != 0.0f) {
             e->face(world, e->yaw() + turn);
+        }
+        // The throw (ACT_CHANG_RANGE_ATTACK, 1.5 s, standing): the ball
+        // leaves the hand at the sequence's 0.591 (RunTask, 0x104ada38),
+        // then the next throw waits 3 to 6 s; a thrower that sees the player
+        // farther than 180 units throws once it faces them.
+        if (throwing) {
+            if (!f.thrown && time - f.throw_started >= kThrowRelease * kThrowSeconds) {
+                f.thrown = true;
+                launch_ball(*e, id, f.ball_damage, time);
+                log_.push_back(name_of(*e) + " throws an energy ball");
+            }
+            if (time - f.throw_started >= kThrowSeconds) {
+                f.throw_started = -1;
+                f.next_attack = std::max(f.next_attack, time + 0.5f);
+            }
+            continue;
+        }
+        if (may_throw && std::abs(off) < 20.0f) {
+            if (actions.play(world, id, {"ACT_CHANG_RANGE_ATTACK"}, time, std::nullopt, false)) {
+                f.throw_started = time;
+                f.thrown = false;
+                f.next_throw = time + kThrowSeconds +
+                               std::uniform_real_distribution<float>(kThrowPauseMin, kThrowPauseMax)(rng);
+                log_.push_back(name_of(*e) + " charges an energy ball");
+                continue;
+            }
+            f.throws = false; // Its model has no throw.
         }
         if (distance > reach + 8.0f) {
             // Running at the player, up to reach.

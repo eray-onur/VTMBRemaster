@@ -23,6 +23,7 @@ namespace openbl::sim {
 namespace damage_bits {
 constexpr int Burn = 8;
 constexpr int Fall = 32;
+constexpr int Blast = 64;
 // DMG_BURN and three of Bloodlines' own: aggravated damage.
 constexpr int Aggravated = static_cast<int>(0xC8000008u);
 } // namespace damage_bits
