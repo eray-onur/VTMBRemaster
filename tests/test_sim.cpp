@@ -218,6 +218,51 @@ TEST_CASE("Movers: a swinging door, its portal, a linked door and a knob it carr
     CHECK_FALSE(world.render_transform(named(world, "door2"))); // Linked: it closes with it.
 }
 
+TEST_CASE("Movers: a func_movelinear lift") {
+    RecordingScriptHost scripts;
+    World world(map_from(R"(
+{ "classname" "worldspawn" }
+{ "classname" "func_movelinear" "targetname" "lift" "origin" "0 0 0" "angles" "-90 0 0" "startposition" "0.25"
+  "speed" "100" "movedistance" "160" "OnReachEnd" ",,,0,-1,top()," "OnReachStart" ",,,0,-1,bottom(),"
+  "OnStop" ",,,0,-1,stop()," "OnMoveTowardsEnd" ",,,0,-1,up()," }
+)"),
+                &scripts);
+    world.start();
+    const EntityId lift = named(world, "lift");
+    // A quarter of the way up to begin with.
+    auto t = world.render_transform(lift);
+    REQUIRE(t);
+    CHECK(t->translation[2] == doctest::Approx(40.0).epsilon(0.01));
+    world.queue_input("lift", "Open", "", 0, kNoEntity, kNoEntity);
+    world.advance(0.7); // 120 units to go at 100 a second: on its way.
+    t = world.render_transform(lift);
+    REQUIRE(t);
+    CHECK(t->translation[2] > 100.0);
+    CHECK(t->translation[2] < 160.0);
+    REQUIRE(scripts.calls.size() == 1);
+    CHECK(scripts.calls[0].statement == "up()");
+    world.advance(0.7);
+    t = world.render_transform(lift);
+    REQUIRE(t);
+    CHECK(t->translation[2] == doctest::Approx(160.0));
+    REQUIRE(scripts.calls.size() == 3);
+    CHECK(scripts.calls[1].statement == "top()");
+    CHECK(scripts.calls[2].statement == "stop()");
+    world.advance(5.0); // It stays: no wait.
+    CHECK(world.render_transform(lift)->translation[2] == doctest::Approx(160.0));
+    world.queue_input("lift", "SetPosition", "0.5", 0, kNoEntity, kNoEntity);
+    world.advance(1.0);
+    CHECK(world.render_transform(lift)->translation[2] == doctest::Approx(80.0));
+    REQUIRE(scripts.calls.size() == 4);
+    CHECK(scripts.calls[3].statement == "stop()"); // Neither end reached.
+    world.queue_input("lift", "Close", "", 0, kNoEntity, kNoEntity);
+    world.advance(1.0);
+    CHECK_FALSE(world.render_transform(lift)); // At its start: no motion.
+    REQUIRE(scripts.calls.size() == 6);
+    CHECK(scripts.calls[4].statement == "bottom()");
+    CHECK(scripts.calls[5].statement == "stop()");
+}
+
 TEST_CASE("Movers: a sliding door and a fan") {
     formats::BspFile bsp = map_from(R"(
 { "classname" "worldspawn" }

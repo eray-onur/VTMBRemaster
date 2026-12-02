@@ -90,16 +90,7 @@ public:
             set_next_think(world.time() + kMoveStep);
             return;
         }
-        if (target_ == 1.0) {
-            fire_output(world, "OnFullyOpen", activator_);
-            if (wait_ >= 0) {
-                set_next_think(world.time() + wait_);
-            }
-        } else {
-            fire_output(world, "OnFullyClosed", activator_);
-            set_portals(world, false);
-            door_sound(world, "close");
-        }
+        arrived(world, target_ == 1.0);
     }
 
     bool locked() const { return locked_; }
@@ -189,8 +180,31 @@ protected:
     virtual Transform motion_at(double position) const = 0;
     // How far open a saved door is, from its saved place.
     virtual std::optional<double> saved_position(const SavedFields& saved) const = 0;
+    // As it sets off (`open`: toward open): the outputs and sounds.
+    virtual void started(World& world, bool open) {
+        if (open) {
+            fire_output(world, "OnOpen", activator_);
+            set_portals(world, true);
+            door_sound(world, "open");
+        } else {
+            fire_output(world, "OnClose", activator_);
+            door_sound(world, "swing");
+        }
+    }
+    // As it arrives.
+    virtual void arrived(World& world, bool open) {
+        if (open) {
+            fire_output(world, "OnFullyOpen", activator_);
+            if (wait_ >= 0) {
+                set_next_think(world.time() + wait_);
+            }
+        } else {
+            fire_output(world, "OnFullyClosed", activator_);
+            set_portals(world, false);
+            door_sound(world, "close");
+        }
+    }
 
-private:
     void move(World& world, double target, EntityId activator) {
         if (target == target_) {
             return;
@@ -200,14 +214,7 @@ private:
         }
         target_ = target;
         activator_ = activator;
-        if (target == 1.0) {
-            fire_output(world, "OnOpen", activator);
-            set_portals(world, true);
-            door_sound(world, "open");
-        } else {
-            fire_output(world, "OnClose", activator);
-            door_sound(world, "swing");
-        }
+        started(world, target == 1.0);
         if (const std::string_view linked = value("linked_door"); !linked.empty()) {
             world.queue_input(linked, target == 1.0 ? "Open" : "Close", "", 0.0, activator, id());
         }
@@ -285,6 +292,77 @@ protected:
         const formats::Vec3 o = origin();
         const double along = dir_[0] * ((*at)[0] - o[0]) + dir_[1] * ((*at)[1] - o[1]) + dir_[2] * ((*at)[2] - o[2]);
         return along / distance_;
+    }
+
+private:
+    mutable formats::Vec3 dir_{};
+    mutable float distance_ = 0;
+};
+
+// func_movelinear: a brush moved "movedistance" units along its "angles"
+// direction at "speed" from "startposition" (0 to 1) of the way; Open and
+// Close send it to either end, SetPosition to a fraction, SetSpeed changes
+// its speed; it never comes back by itself. OnMoveTowardsEnd and
+// OnMoveTowardsStart as it sets off; OnReachEnd, OnReachStart and OnStop as
+// it arrives; "startsound" as it sets off and "stopsound" as it arrives (the
+// "loopsound" meanwhile is not played). The shipped maps' 33 are lifts and
+// platforms (ch_fulab_1's ten, la_museum_1's eight, the sewer's train).
+class FuncMoveLinear final : public Door {
+public:
+    FuncMoveLinear(EntityId id, formats::BspEntityPairs kv) : Door(id, std::move(kv)) {
+        wait_ = -1.0f;
+        locked_ = false;
+        position_ = target_ = std::clamp(static_cast<double>(number("startposition", 0.0f)), 0.0, 1.0);
+    }
+
+    bool input(World& world, std::string_view name, std::string_view parameter, EntityId activator,
+               EntityId caller) override {
+        if (iequals(name, "SetPosition")) {
+            move(world, std::clamp(std::atof(std::string(parameter).c_str()), 0.0, 1.0), activator);
+            return true;
+        }
+        if (iequals(name, "SetSpeed")) {
+            speed_ = std::max(std::atof(std::string(parameter).c_str()), 1e-3);
+            return true;
+        }
+        return Door::input(world, name, parameter, activator, caller);
+    }
+
+protected:
+    double travel(World&) const override {
+        dir_ = angle_forward(parse_vec3(value("angles")));
+        distance_ = std::max(number("movedistance", 0.0f), 0.0f);
+        return distance_;
+    }
+    Transform motion_at(double position) const override {
+        const float d = static_cast<float>(position) * distance_;
+        return Transform::translate({dir_[0] * d, dir_[1] * d, dir_[2] * d});
+    }
+    std::optional<double> saved_position(const SavedFields& saved) const override {
+        const auto at = saved_vec3(saved, "m_vecAbsOrigin");
+        if (!at || distance_ <= 0) {
+            return std::nullopt;
+        }
+        const formats::Vec3 o = origin();
+        const double along = dir_[0] * ((*at)[0] - o[0]) + dir_[1] * ((*at)[1] - o[1]) + dir_[2] * ((*at)[2] - o[2]);
+        return along / distance_;
+    }
+    void started(World& world, bool open) override {
+        fire_output(world, open ? "OnMoveTowardsEnd" : "OnMoveTowardsStart", activator_);
+        if (const std::string_view s = value("startsound"); !s.empty()) {
+            world.play_sound(id(), std::string(s));
+        }
+    }
+    void arrived(World& world, bool) override {
+        if (position_ >= 1.0) {
+            fire_output(world, "OnReachEnd", activator_);
+        } else if (position_ <= 0.0) {
+            fire_output(world, "OnReachStart", activator_);
+        }
+        fire_output(world, "OnStop", activator_);
+        if (const std::string_view s = value("stopsound"); !s.empty()) {
+            world.play_sound(id(), std::string(s));
+        }
     }
 
 private:
@@ -467,6 +545,7 @@ private:
 void add_mover_classes(EntityClasses& classes) {
     classes["func_door"] = make<FuncDoor>();
     classes["func_door_rotating"] = make<FuncDoorRotating>();
+    classes["func_movelinear"] = make<FuncMoveLinear>();
     classes["func_rotating"] = make<FuncRotating>();
     classes["func_areaportal"] = make<FuncAreaPortal>();
 }
