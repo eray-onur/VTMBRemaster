@@ -65,6 +65,14 @@ float sequence_duration(const formats::MdlFile& file, const formats::MdlSequence
 // How fast its first animation's root motion travels over the ground (units
 // per second, Source's GetSequenceGroundSpeed); 0 without root motion.
 float sequence_ground_speed(const formats::MdlFile& file, const formats::MdlSequence& sequence);
+
+// Picks one of several sequences by weight, as Source's
+// SelectWeightedSequence picks among an activity's sequences: each in turn
+// takes the place with a chance of its weight (its absolute value) over the
+// weights seen so far; while they sum to 0, each takes it. Returns an index
+// into `weights` (0 for an empty list). `seed` is the caller's generator
+// state, advanced once per weight.
+std::size_t pick_weighted(std::span<const int> weights, std::uint32_t& seed);
 // How far its first animation's root motion has carried it by `cycle` (0 to
 // 1), in model space (x forward, y left): along its movement pieces, each
 // linear over its frames.

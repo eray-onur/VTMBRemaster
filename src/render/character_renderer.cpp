@@ -634,6 +634,27 @@ CharacterRenderer::CharacterRenderer(rhi::Device& device, MaterialSystem& materi
     stats_.instances = instances_.size();
 }
 
+std::optional<ModelLibrary::SequenceRef> CharacterRenderer::pick_idle(Instance& inst) {
+    const auto idles = library_.find_sequences(inst.path, [](const formats::MdlSequence& s) {
+        return formats::iequals(s.activity_name, "ACT_IDLE");
+    });
+    std::optional<ModelLibrary::SequenceRef> pick;
+    if (!idles.empty()) {
+        std::vector<int> weights;
+        for (const auto& ref : idles) {
+            weights.push_back(ref.file->sequences[ref.sequence].activity_weight);
+        }
+        pick = idles[anim::pick_weighted(weights, inst.idle_seed)];
+    }
+    if (!pick) {
+        pick = library_.find_sequence(inst.path, [](const formats::MdlSequence& s) {
+            std::string label = formats::normalize_game_path(s.label);
+            return label.find("idle") != std::string::npos;
+        });
+    }
+    return pick;
+}
+
 void CharacterRenderer::add_character(std::int32_t entity, const formats::BspEntity& e) {
     auto cls = e.find("classname");
     auto model_key = e.find("model");
@@ -671,8 +692,15 @@ void CharacterRenderer::add_character(std::int32_t entity, const formats::BspEnt
     light_instance(inst, origin, angles[1]);
     stats_.styled_lighting += inst.styled != nullptr;
 
-    // The requested sequence, else the idle: the first ACT_IDLE sequence,
-    // else any sequence named like an idle.
+    // The requested sequence, else an idle picked by weight (pick_idle).
+    apply_flex(inst, {});
+    seed_ = seed_ * 1664525u + 1013904223u;
+    inst.blink_seed = seed_;
+    inst.idle_seed = seed_ ^ 0x5bd1e995u;
+    for (const auto& c : model->mdl->flex_controllers) {
+        inst.blinks = inst.blinks || (formats::iequals(c.name, "blink") && !model->flexes.empty());
+    }
+    inst.path = path;
     std::optional<ModelLibrary::SequenceRef> found;
     if (!options_.sequence.empty()) {
         found = library_.find_sequence(path, [&](const formats::MdlSequence& s) {
@@ -680,23 +708,9 @@ void CharacterRenderer::add_character(std::int32_t entity, const formats::BspEnt
         });
     }
     if (!found) {
-        found = library_.find_sequence(path, [](const formats::MdlSequence& s) {
-            return formats::iequals(s.activity_name, "ACT_IDLE");
-        });
+        found = pick_idle(inst);
+        inst.idling = found.has_value();
     }
-    if (!found) {
-        found = library_.find_sequence(path, [](const formats::MdlSequence& s) {
-            std::string label = formats::normalize_game_path(s.label);
-            return label.find("idle") != std::string::npos;
-        });
-    }
-    apply_flex(inst, {});
-    seed_ = seed_ * 1664525u + 1013904223u;
-    inst.blink_seed = seed_;
-    for (const auto& c : model->mdl->flex_controllers) {
-        inst.blinks = inst.blinks || (formats::iequals(c.name, "blink") && !model->flexes.empty());
-    }
-    inst.path = path;
     inst.idle = found;
     inst.placed = origin;
     if (found) {
@@ -1293,17 +1307,40 @@ void CharacterRenderer::update(float time, const formats::ViewVisibility* visibl
             continue;
         }
         if (inst.player && !inst.path.empty() && inst.wanted_number != inst.played_number) {
-            // The simulation's sequence (or, asked for none, the idle again).
+            // The simulation's sequence (or, asked for none or for ACT_IDLE,
+            // an idle picked by weight).
             inst.played_number = inst.wanted_number;
             inst.held = false;
-            std::optional<ModelLibrary::SequenceRef> found = inst.idle;
-            if (!inst.wanted.empty()) {
+            std::optional<ModelLibrary::SequenceRef> found;
+            inst.idling = inst.wanted.empty() || formats::iequals(inst.wanted, "ACT_IDLE");
+            if (inst.idling) {
+                found = pick_idle(inst);
+            } else {
                 found = library_.find_sequence(inst.path, [&](const formats::MdlSequence& s) {
                     return formats::iequals(s.label, inst.wanted) || formats::iequals(s.activity_name, inst.wanted);
                 });
             }
             if (found) {
                 inst.player->play(found->file, found->sequence, time);
+            }
+            inst.idle_cycle = 0.0f;
+        } else if (inst.player && inst.idling && !inst.hold) {
+            // An idle finished (a fidget's end, or a loop come round): the
+            // next is picked by weight again, so idle01 mostly loops on and a
+            // fidget plays now and then. Source's NPCs pick their activity's
+            // sequence afresh as the last one finishes (OpenBL's reading).
+            const float c = inst.player->cycle(time);
+            const auto current = inst.player->current();
+            const bool finished = current && (current->looping ? c + 0.5f < inst.idle_cycle : c >= 1.0f);
+            inst.idle_cycle = c;
+            if (finished) {
+                if (const auto next = pick_idle(inst)) {
+                    const bool same = next->file.get() == current->file && next->sequence == current->sequence;
+                    if (!same || !current->looping) {
+                        inst.player->play(next->file, next->sequence, time);
+                        inst.idle_cycle = 0.0f;
+                    }
+                }
             }
         }
         if (inst.player && inst.hold && !inst.held && inst.player->cycle(time) >= *inst.hold) {

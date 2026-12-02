@@ -23,7 +23,7 @@ Sequences can come from the model's include files (e.g. `models/character/shared
 
 ## In the viewer
 
-NPCs play their idle (the first `ACT_IDLE` sequence), starting at a random cycle. Until AI drives them (Phase 2), `openbl-viewer --npc-sequence NAME` makes every NPC play a sequence by label or activity, and `--pose NAME=VALUE` sets pose parameters, e.g. `--npc-sequence ACT_RUN --pose move_yaw=90` for a sideways run. Root motion is not applied.
+NPCs play an idle picked by weight among their model's `ACT_IDLE` sequences, as Source's `SelectWeightedSequence` picks an activity's sequence (`anim::pick_weighted`: each in turn takes the place with a chance of its activity weight over the weights seen so far), starting at a random cycle. Every NPC that includes the shared `misc.mdl` has four: `idle01` (looping, weight 30) and the one-shot `fidget01`…`fidget03` (weight 1 each). Each time the idle finishes (a loop come round, a fidget's end) the next is picked the same way, so `idle01` mostly loops on and a fidget plays now and then; a request for `ACT_IDLE` (reactions, combat) idles the same way. Until this, OpenBL took the first `ACT_IDLE` it found, which for 196 of the 229 NPC models in `models/character/npc` is the one-shot `fidget01`: they held its last frame from about 2.5 s on, standing frozen everywhere and in conversations. That Source picks afresh as each idle finishes is OpenBL's reading; VTMB's NPC AI is not read. Until AI drives them (Phase 2), `openbl-viewer --npc-sequence NAME` makes every NPC play a sequence by label or activity, and `--pose NAME=VALUE` sets pose parameters, e.g. `--npc-sequence ACT_RUN --pose move_yaw=90` for a sideways run. Root motion is not applied.
 
 ## Facial flexes
 

@@ -137,6 +137,21 @@ float sequence_ground_speed(const MdlFile& file, const MdlSequence& seq) {
     return std::sqrt(d[0] * d[0] + d[1] * d[1]) / duration;
 }
 
+std::size_t pick_weighted(std::span<const int> weights, std::uint32_t& seed) {
+    std::size_t pick = 0;
+    int total = 0;
+    for (std::size_t i = 0; i < weights.size(); ++i) {
+        const int weight = weights[i] < 0 ? -weights[i] : weights[i];
+        total += weight;
+        seed = seed * 1664525u + 1013904223u;
+        // RandomInt(0, total - 1) < weight (each weight-0 one taking the place while the sum is 0).
+        if (total == 0 || static_cast<int>((seed >> 8) % static_cast<std::uint32_t>(total)) < weight) {
+            pick = i;
+        }
+    }
+    return pick;
+}
+
 std::array<float, 3> sequence_root_motion(const MdlFile& file, const MdlSequence& seq, float cycle) {
     if (seq.animation < 0 || static_cast<std::size_t>(seq.animation) >= file.animations.size()) {
         return {};

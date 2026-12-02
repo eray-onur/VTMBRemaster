@@ -46,6 +46,8 @@ public:
     // Searches `model_path` and its include models (depth first) for the first
     // playable sequence accepted by `accept`.
     template <typename Fn> std::optional<SequenceRef> find_sequence(const std::string& model_path, Fn&& accept);
+    // Every playable sequence accepted by `accept`, in the same order.
+    template <typename Fn> std::vector<SequenceRef> find_sequences(const std::string& model_path, Fn&& accept);
 
 private:
     const AssetSource& assets_;
@@ -336,6 +338,11 @@ private:
         std::uint32_t wanted_number = 0, played_number = 0;
         std::optional<float> hold;
         bool held = false;
+        // Idling (no sequence asked for, or ACT_IDLE): the idle picked by
+        // weight is picked again each time it finishes (pick_idle).
+        bool idling = false;
+        float idle_cycle = 0.0f;       // Its cycle last update, to see a loop wrap.
+        std::uint32_t idle_seed = 0;   // Its picks' random numbers.
         formats::Vec3 placed{}; // Where its leaves and box were taken.
         // A weapon (set_weapon): the instance it is held by, and per bone of
         // its own the owner's bone of that name (-1: carried by its parent,
@@ -355,6 +362,11 @@ private:
     // set_weapon for the instance `owner` (nothing: takes it away);
     // `ornament`: set_ornament's slot instead of the weapon's.
     void attach_weapon(std::optional<std::size_t> owner, const std::string& path, bool ornament = false);
+    // An idle for `inst`, picked as Source's SelectWeightedSequence picks
+    // among a model's ACT_IDLE sequences: each in turn takes the place with
+    // a chance of its activity weight over the weights seen so far (misc.mdl:
+    // idle01 30, fidget01..03 1 each); else any sequence named like an idle.
+    std::optional<ModelLibrary::SequenceRef> pick_idle(Instance& inst);
     void collect_events(Instance& inst, std::int32_t entity, float time);
     std::vector<AnimEvent> anim_events_;
     // Morphs the instance's flexes by the options' controllers plus `face`.
@@ -446,6 +458,34 @@ std::optional<ModelLibrary::SequenceRef> ModelLibrary::find_sequence(const std::
         }
     }
     return std::nullopt;
+}
+
+template <typename Fn>
+std::vector<ModelLibrary::SequenceRef> ModelLibrary::find_sequences(const std::string& model_path, Fn&& accept) {
+    std::vector<SequenceRef> out;
+    std::vector<std::string> stack{model_path};
+    std::vector<std::string> seen;
+    while (!stack.empty() && seen.size() < 64) {
+        const std::string path = stack.back();
+        stack.pop_back();
+        if (std::find(seen.begin(), seen.end(), path) != seen.end()) {
+            continue;
+        }
+        seen.push_back(path);
+        const auto file = load(path);
+        if (!file) {
+            continue;
+        }
+        for (std::size_t s = 0; s < file->sequences.size(); ++s) {
+            if (file->sequences[s].animation >= 0 && accept(file->sequences[s])) {
+                out.push_back(SequenceRef{file, s});
+            }
+        }
+        for (auto it = file->include_models.rbegin(); it != file->include_models.rend(); ++it) {
+            stack.push_back(*it);
+        }
+    }
+    return out;
 }
 
 } // namespace openbl::render

@@ -150,6 +150,36 @@ TEST_CASE("Animation integration: Andrei's run blends across move_yaw and fades 
     CHECK(player.cycle(later) == doctest::Approx(std::fmod(fade / anim::sequence_duration(*file, file->sequences[run]), 1.0f)));
 }
 
+// Source's SelectWeightedSequence, as NPCs pick their idle among misc.mdl's
+// ACT_IDLE sequences (fidget01..03 weight 1, idle01 weight 30).
+TEST_CASE("Animation: sequences picked by weight") {
+    const int idles[] = {1, 1, 1, 30};
+    std::uint32_t seed = 12345;
+    int counts[4] = {};
+    for (int i = 0; i < 33000; ++i) {
+        ++counts[anim::pick_weighted(idles, seed)];
+    }
+    // About 30/33 of the picks are idle01, about 1/33 each fidget.
+    CHECK(counts[3] > 29000);
+    CHECK(counts[3] < 31000);
+    for (int i = 0; i < 3; ++i) {
+        CHECK(counts[i] > 700);
+        CHECK(counts[i] < 1300);
+    }
+    // Negative weights count as their size; zero weights only while nothing weighs.
+    const int signs[] = {-3, 0, 3};
+    int picked[3] = {};
+    for (int i = 0; i < 6000; ++i) {
+        ++picked[anim::pick_weighted(signs, seed)];
+    }
+    CHECK(picked[1] == 0);
+    CHECK(picked[0] > 2500);
+    CHECK(picked[2] > 2500);
+    const int none[] = {0, 0};
+    CHECK(anim::pick_weighted(none, seed) == 1);
+    CHECK(anim::pick_weighted(std::span<const int>{}, seed) == 0);
+}
+
 TEST_CASE("Flex rules and mesh flex ramps") {
     // upper_right_raiser = right_lid_raiser * (1 - 0.8 * c1) * (1 - c2), then a flex reading it.
     MdlFile file;
