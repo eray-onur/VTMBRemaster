@@ -1240,6 +1240,11 @@ public:
             warn_npcs(player);
         }
         player.move(*simulation_, cmd, dt);
+        if (player.on_ladder() != was_on_ladder_) {
+            was_on_ladder_ = player.on_ladder();
+            std::cout << "ladder: " << (was_on_ladder_ ? "on" : "off") << " at " << player.feet()[0] << " "
+                      << player.feet()[1] << " " << player.feet()[2] << "\n";
+        }
         // Thrown and down: the landing (and getting up) plays as a reaction.
         if (knockdown_ && fight_clock_ - knockdown_->started > 0.1f && player.on_ground()) {
             fighter_.recoil(*knockdown_->land, player_clock_);
@@ -3378,6 +3383,7 @@ public:
 private:
     std::string wielded_ = "item_w_fists";
     float discipline_menu_until_ = 0;    // The discipline bucket shows until this scene time.
+    bool was_on_ladder_ = false;         // For the console's ladder lines.
     std::vector<std::string> item_menu_; // The weapon menu open: what it offers (empty: closed).
     int menu_kind_ = 0;                  // Which: 1 melee (F1), 2 ranged (F2), 3 armour (F3).
     std::string readied_gun_, worn_;     // The F2 and F3 menus' picks.
