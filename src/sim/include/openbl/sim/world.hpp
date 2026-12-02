@@ -139,6 +139,8 @@ public:
     // in time order (inputs queued with no delay run in the same step).
     void advance(double seconds);
     double time() const { return time_; }
+    // Inputs and statements queued and not yet due.
+    std::size_t pending_events() const { return events_.size(); }
 
     // Sounds (openbl/sim/sound.hpp, docs/AUDIO.md): what the map has
     // playing, for the client to play. Sound files are read from `files`

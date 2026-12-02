@@ -9,6 +9,7 @@
 #include "openbl/formats/keyvalues.hpp"
 #include "openbl/formats/mdl.hpp"
 #include "openbl/formats/mp3.hpp"
+#include "openbl/formats/pickle.hpp"
 #include "openbl/formats/sav.hpp"
 #include "openbl/formats/save_state.hpp"
 #ifdef OPENBL_WITH_FFMPEG
@@ -91,7 +92,7 @@ void usage() {
                  "  openbl-cli audio export <sound> <out.wav> [game-dir]\n"
                  "  openbl-cli save info <in.sav>   what the load menu lists\n"
                   "  openbl-cli save rewrite <in.sav> <out.sav>\n"
-                 "  openbl-cli save entity <in.sav> <classname|-> [map]   saved fields (- : globals, classes)\n"
+                 "  openbl-cli save entity <in.sav> <classname|-> [map]   saved fields (- : globals, classes, events, pickles)\n"
                  "  openbl-cli video frame <movie> <n> <out.png> [game-dir]\n"
                  "\n"
                  "<texture> and <material> are game paths with or without extension, e.g.\n"
@@ -1237,15 +1238,87 @@ std::string describe_save_value(const formats::SaveRecord& r) {
     return std::to_string(d.size()) + " bytes " + hex + (d.size() > 24 ? "..." : "");
 }
 
-// A saved struct's fields, and the structs nested in them, indented.
-void print_save_fields(const formats::SaveStruct& s, int indent) {
+// A field's bytes as the records they pack (formats::packed_records: a
+// vector field such as the player's m_QuestList), nested.
+void print_records(std::span<const std::byte> data, const std::vector<std::string>& tokens, int indent) {
+    for (const auto& [name, body] : formats::packed_records(data, tokens)) {
+        const std::string pad(static_cast<std::size_t>(indent), ' ');
+        if (!formats::packed_records(body, tokens).empty()) {
+            std::cout << pad << name << "\n";
+            print_records(body, tokens, indent + 2);
+        } else {
+            formats::SaveRecord r;
+            r.name = name;
+            r.data.assign(body.begin(), body.end());
+            std::cout << pad << name << " = " << describe_save_value(r) << "\n";
+        }
+    }
+}
+
+// A saved struct's fields, and the structs nested in them, indented; with
+// the file's name table, fields packed as records are unpacked too (a
+// leading i32 count, as vectors have, is printed first).
+void print_save_fields(const formats::SaveStruct& s, int indent, const std::vector<std::string>* tokens = nullptr) {
     for (const auto& r : s.fields) {
         std::cout << std::string(static_cast<std::size_t>(indent), ' ') << r.name << " = " << describe_save_value(r)
                   << "\n";
         for (const auto& n : r.nested) {
             std::cout << std::string(static_cast<std::size_t>(indent + 2), ' ') << n.name << "\n";
-            print_save_fields(n, indent + 4);
+            print_save_fields(n, indent + 4, tokens);
         }
+        if (tokens && r.nested.empty() && r.data.size() > 8) {
+            const std::span<const std::byte> data(r.data);
+            if (!formats::packed_records(data, *tokens).empty()) {
+                print_records(data, *tokens, indent + 2);
+            } else if (!formats::packed_records(data.subspan(4), *tokens).empty()) {
+                std::int32_t count = 0;
+                std::memcpy(&count, data.data(), 4);
+                std::cout << std::string(static_cast<std::size_t>(indent + 2), ' ') << "count = " << count << "\n";
+                print_records(data.subspan(4), *tokens, indent + 2);
+            }
+        }
+    }
+}
+
+void print_pickle(const formats::PickleValue& v, int indent) {
+    using Kind = formats::PickleValue::Kind;
+    const std::string pad(static_cast<std::size_t>(indent), ' ');
+    switch (v.kind) {
+    case Kind::Dict:
+        std::cout << "{\n";
+        for (const auto& [key, value] : v.dict) {
+            std::cout << pad << "  ";
+            print_pickle(key, indent + 2);
+            std::cout << ": ";
+            print_pickle(value, indent + 2);
+            std::cout << "\n";
+        }
+        std::cout << pad << "}";
+        break;
+    case Kind::List:
+    case Kind::Tuple:
+        std::cout << (v.kind == Kind::List ? "[" : "(");
+        for (std::size_t i = 0; i < v.items.size(); ++i) {
+            std::cout << (i ? ", " : "");
+            print_pickle(v.items[i], indent);
+        }
+        std::cout << (v.kind == Kind::List ? "]" : ")");
+        break;
+    case Kind::Int:
+        std::cout << v.integer;
+        break;
+    case Kind::Float:
+        std::cout << v.real;
+        break;
+    case Kind::Bool:
+        std::cout << (v.boolean ? "True" : "False");
+        break;
+    case Kind::None:
+        std::cout << "None";
+        break;
+    default:
+        std::cout << "'" << v.text << "'";
+        break;
     }
 }
 
@@ -1291,6 +1364,19 @@ int cmd_save(const std::vector<std::string_view>& args) {
                 for (const auto& [name, n] : classes) {
                     std::cout << "class " << name << " " << n << "\n";
                 }
+                for (const auto& s : state.event_queue) {
+                    std::cout << "event " << s.name << "\n";
+                    print_save_fields(s, 4, &state.tokens);
+                }
+                for (std::size_t i = 0; i < state.python_pickles.size(); ++i) {
+                    std::cout << "pickle " << i << " = ";
+                    try {
+                        print_pickle(formats::parse_pickle(state.python_pickles[i]), 0);
+                    } catch (const formats::FormatError& e) {
+                        std::cout << "(" << e.what() << ")";
+                    }
+                    std::cout << "\n";
+                }
                 return 0;
             }
             for (const auto& e : state.entities) {
@@ -1300,7 +1386,7 @@ int cmd_save(const std::vector<std::string_view>& args) {
                 std::cout << e.classname << " (entity " << e.id << ") in " << file.name << "\n";
                 for (const auto& s : e.data) {
                     std::cout << "  " << s.name << "\n";
-                    print_save_fields(s, 4);
+                    print_save_fields(s, 4, &state.tokens);
                 }
             }
             return 0;

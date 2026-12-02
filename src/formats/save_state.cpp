@@ -410,6 +410,25 @@ ClientSaveState parse_client_state(std::span<const std::byte> data) {
     return out;
 }
 
+std::vector<std::pair<std::string, std::span<const std::byte>>> packed_records(std::span<const std::byte> data,
+                                                                               const std::vector<std::string>& tokens) {
+    std::vector<std::pair<std::string, std::span<const std::byte>>> out;
+    std::size_t at = 0;
+    while (at + 4 <= data.size()) {
+        const std::size_t size = static_cast<unsigned>(data[at]) | static_cast<unsigned>(data[at + 1]) << 8;
+        const std::size_t token = static_cast<unsigned>(data[at + 2]) | static_cast<unsigned>(data[at + 3]) << 8;
+        if (at + 4 + size > data.size() || token >= tokens.size() || tokens[token].empty()) {
+            return {};
+        }
+        out.emplace_back(tokens[token], data.subspan(at + 4, size));
+        at += 4 + size;
+    }
+    if (at != data.size()) {
+        return {};
+    }
+    return out;
+}
+
 std::vector<std::int32_t> parse_transition_list(std::span<const std::byte> data) {
     detail::BinaryReader in(data, "TRANSITION LIST");
     const std::int32_t n = in.i32();

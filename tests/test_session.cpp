@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <span>
@@ -527,11 +528,31 @@ TEST_CASE("Session: loading the original's saves") {
         std::vector<std::pair<formats::Vec3, std::string>> props; // Saved prop_physics places and models.
         int money = 0;
         bool has_quests = false;
+        std::vector<std::pair<std::string, int>> quests; // Titles with their idxState.
+        std::map<std::string, int> magazines;             // The player's guns' rounds.
+        std::int32_t player_id = -1;
+        std::size_t events = 0;      // PEvents with a target and input, or a statement.
+        std::set<std::string> other_maps; // The other maps the save holds.
+        std::set<std::string> owned;      // The item classes the player owns.
+        const auto text_of = [](std::span<const std::byte> bytes) {
+            std::string s(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+            s.resize(std::strlen(s.c_str()));
+            return s;
+        };
         for (const auto& f : sav.files) {
+            if (f.name.size() > 4 && formats::iequals(f.name.substr(f.name.size() - 4), ".HL1") &&
+                !formats::iequals(f.name, map + ".HL1")) {
+                other_maps.insert(game::map_name(f.name.substr(0, f.name.size() - 4)));
+            }
             if (!formats::iequals(f.name, map + ".HL1")) {
                 continue;
             }
             const auto state = formats::parse_save_state(f.data);
+            for (const auto& s : state.event_queue) {
+                if (s.name == "PEvent" && ((s.field("m_iTarget") && s.field("m_iTargetInput")) || s.field("m_pPyObj"))) {
+                    ++events;
+                }
+            }
             for (const auto& e : state.entities) {
                 if (e.classname == "prop_physics") {
                     formats::Vec3 at{};
@@ -559,6 +580,7 @@ TEST_CASE("Session: loading the original's saves") {
                 if (e.classname != "player") {
                     continue;
                 }
+                player_id = e.id;
                 for (const auto& s : e.data) {
                     for (const auto& r : s.fields) {
                         if (r.name == "m_vecAbsOrigin") {
@@ -567,9 +589,41 @@ TEST_CASE("Session: loading the original's saves") {
                             strength = *r.as_int();
                         } else if (r.name == "m_iMoney") {
                             money = *r.as_int();
-                        } else if (r.name == "m_QuestList") {
+                        } else if (r.name == "m_QuestList" && r.data.size() > 4) {
                             has_quests = true;
+                            const std::span<const std::byte> list(r.data);
+                            for (const auto& [name, body] : formats::packed_records(list.subspan(4), state.tokens)) {
+                                if (name != "elems") {
+                                    continue;
+                                }
+                                std::string title;
+                                std::int32_t index = 0;
+                                for (const auto& [field, value] : formats::packed_records(body, state.tokens)) {
+                                    if (field == "szTitle") {
+                                        title = text_of(value);
+                                    } else if (field == "idxState" && value.size() == 4) {
+                                        std::memcpy(&index, value.data(), 4);
+                                    }
+                                }
+                                quests.emplace_back(title, index);
+                            }
                         }
+                    }
+                }
+            }
+            // What the player carries; the guns with the rounds in their magazines.
+            for (const auto& e : state.entities) {
+                const auto* owner = e.field("m_hOwnerEntity");
+                const auto* mags = e.field("m_iMagazineCurAmts");
+                if (e.classname.starts_with("item_") && owner && owner->as_int() == player_id) {
+                    owned.insert(e.classname);
+                }
+                if (e.classname.starts_with("item_w_") && owner && owner->as_int() == player_id && mags &&
+                    mags->data.size() >= 4) {
+                    std::int32_t rounds = 0;
+                    std::memcpy(&rounds, mags->data.data(), 4);
+                    if (rounds >= 0) {
+                        magazines[e.classname] = rounds;
                     }
                 }
             }
@@ -587,15 +641,49 @@ TEST_CASE("Session: loading the original's saves") {
         CHECK(player->character()->current("Strength") == strength);
         CHECK(player->character()->money == money);
         CHECK(player->character()->quests.empty() == !has_quests);
-        // What the tutorial's player carries in every test save.
-        CHECK(player->character()->items.contains("item_g_wallet"));
-        CHECK(player->character()->items.contains("item_g_keyring"));
-        // The map's entities: nearly all found in the save, a few gone.
+        // Each quest at its saved state (idxState among the quest's states).
+        for (const auto& [title, index] : quests) {
+            CAPTURE(title);
+            const formats::Quest* quest = session.rules().quest(title);
+            if (!quest || quest->states.empty()) {
+                continue;
+            }
+            const auto it = player->character()->quests.find(title);
+            REQUIRE(it != player->character()->quests.end());
+            CHECK(it->second == quest->states[std::min<std::size_t>(static_cast<std::size_t>(index), quest->states.size() - 1)].id);
+        }
+        // The guns' magazines as saved.
+        for (const auto& [gun, rounds] : magazines) {
+            CAPTURE(gun);
+            const auto it = player->character()->magazines.find(gun);
+            REQUIRE(it != player->character()->magazines.end());
+            CHECK(it->second == rounds);
+        }
+        // What the player carries (the wallet and the keyring past the
+        // tutorial's first minute).
+        for (const std::string& item : owned) {
+            CAPTURE(item);
+            CHECK(player->character()->items.contains(item));
+        }
+        // The map's entities: nearly all found in the save, a few gone; those
+        // made while playing made again where OpenBL can, the rest named.
         const auto& entities = session.loaded_entities();
         CHECK(entities.restored > 0);
         CHECK(entities.removed < entities.restored / 10);
+        CHECK(entities.created + entities.left_out.size() == entities.unmatched_saved);
+        CHECK(entities.events == events);
+        CHECK(session.world().pending_events() >= events);
+        std::map<std::string, int> left_out;
+        for (const std::string& line : entities.left_out) {
+            ++left_out[line.substr(0, line.find(' '))];
+        }
+        std::string left;
+        for (const auto& [classname, n] : left_out) {
+            left += " " + classname + " " + std::to_string(n);
+        }
         MESSAGE(map << ": " << entities.restored << " entities restored, " << entities.removed << " removed, "
-                    << entities.unmatched_saved << " saved entities spawned while playing");
+                    << entities.unmatched_saved << " saved entities spawned while playing (" << entities.created
+                    << " made again; left out:" << left << "), " << entities.events << " events queued");
         // Every physics prop is where the save has it (54 in the tutorial,
         // most knocked about).
         // (Props of models the map has: not the gibs of broken ones.)
@@ -634,6 +722,27 @@ TEST_CASE("Session: loading the original's saves") {
         for (const auto& [name, value] : globals) {
             CAPTURE(name);
             CHECK(session.scripts().eval("G." + name) == std::to_string(value));
+        }
+        // Into another map the save holds, through one of this map's level
+        // changes: it comes back as saved.
+        std::string trigger, other;
+        for (const sim::EntityId id : session.world().find_by_class("trigger_changelevel")) {
+            const sim::Entity* t = session.world().entity(id);
+            const std::string to = game::map_name(t->value("map"));
+            if (other_maps.contains(to) && !t->targetname().empty()) {
+                trigger = t->targetname();
+                other = to;
+                break;
+            }
+        }
+        if (!trigger.empty()) {
+            session.world().queue_input(trigger, "ChangeLevel", "", 0, sim::kNoEntity, sim::kNoEntity);
+            REQUIRE(session.advance(0.1));
+            CHECK(session.map() == other);
+            const auto& there = session.loaded_entities();
+            CHECK(there.restored > 0);
+            MESSAGE(other << " entered from " << map << ": " << there.restored << " entities restored, "
+                          << there.created << " made again, " << there.events << " events queued");
         }
     }
     MESSAGE(loaded << " saves loaded");

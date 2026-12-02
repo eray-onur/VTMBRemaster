@@ -336,6 +336,54 @@ TEST_CASE("Save state integration: every map state in the user's saves parses") 
     CHECK(story_states >= 1); // The global-variables pickle of each map state.
 }
 
+// A field's bytes as the records a vector packs (the player's m_QuestList).
+TEST_CASE("Save state: packed records") {
+    const std::vector<std::string> tokens = {"", "uv", "elems", "szTitle", "idxState", "iOrder"};
+    std::vector<std::byte> blob;
+    const auto put = [&](std::uint16_t v) {
+        blob.push_back(static_cast<std::byte>(v & 0xff));
+        blob.push_back(static_cast<std::byte>(v >> 8));
+    };
+    const auto record = [&](std::uint16_t token, std::span<const std::byte> data) {
+        put(static_cast<std::uint16_t>(data.size()));
+        put(token);
+        blob.insert(blob.end(), data.begin(), data.end());
+    };
+    const std::byte one[4] = {std::byte{1}, std::byte{0}, std::byte{0}, std::byte{0}};
+    const std::byte two[4] = {std::byte{2}, std::byte{0}, std::byte{0}, std::byte{0}};
+    const char title[8] = "Romero";
+    std::vector<std::byte> quest;
+    {
+        std::vector<std::byte> inner;
+        std::swap(blob, inner);
+        record(3, std::as_bytes(std::span(title)));
+        record(4, two);
+        record(5, one);
+        std::swap(blob, inner);
+        quest = std::move(inner);
+    }
+    record(1, one);
+    record(2, quest);
+    const auto records = packed_records(blob, tokens);
+    REQUIRE(records.size() == 2);
+    CHECK(records[0].first == "uv");
+    CHECK(records[1].first == "elems");
+    const auto fields = packed_records(records[1].second, tokens);
+    REQUIRE(fields.size() == 3);
+    CHECK(fields[0].first == "szTitle");
+    CHECK(std::string(reinterpret_cast<const char*>(fields[0].second.data())) == "Romero");
+    CHECK(fields[1].first == "idxState");
+    CHECK(fields[1].second[0] == std::byte{2});
+    CHECK(fields[2].first == "iOrder");
+    // Not records: a token the table lacks, bytes left over, plain values.
+    blob[3] = std::byte{9};
+    CHECK(packed_records(blob, tokens).empty());
+    blob[3] = std::byte{0};
+    blob.push_back(std::byte{0});
+    CHECK(packed_records(blob, tokens).empty());
+    CHECK(packed_records(two, tokens).empty());
+}
+
 TEST_CASE("Save name hash and table") {
     // Slots seen in the game's own files.
     CHECK(save_name_hash("uv") % SaveTokenTable::kSlots == 118);

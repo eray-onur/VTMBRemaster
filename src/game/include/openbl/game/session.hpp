@@ -16,6 +16,8 @@
 
 #include <functional>
 #include <array>
+#include <cstddef>
+#include <map>
 #include <memory>
 #include <span>
 #include <optional>
@@ -31,11 +33,14 @@ namespace openbl::game {
 // "hw_hub_1", lowercase.
 std::string map_name(std::string_view name);
 
-// What loading a save did to the map's entities.
+// What loading a save (or entering a map it holds) did to the map's entities.
 struct LoadedEntities {
     std::size_t restored = 0;        // Map entities given their saved state.
     std::size_t removed = 0;         // Map entities the save no longer has.
-    std::size_t unmatched_saved = 0; // Saved entities not from the map (spawned while playing): not restored yet.
+    std::size_t unmatched_saved = 0; // Saved entities not from the map: made while playing.
+    std::size_t created = 0;         // Of those, made again: loose items, makers' NPCs, physics props.
+    std::vector<std::string> left_out; // The rest, "classname name" (player_manager, NPCs without a maker, ...).
+    std::size_t events = 0;          // Queued inputs and statements restored.
 };
 
 struct SessionOptions {
@@ -65,14 +70,17 @@ public:
     // with this session's rules()).
     void start(std::string_view map, sim::Character character);
     // Loads a save of the original game (.sav): its current map, the player
-    // where it stood with its character sheet, and the scripts' global
-    // variables (G), and the map's entities as saved: names, hidden, doors
-    // where they were, triggers, relays and timers disabled, the ones gone
-    // removed (loaded_entities()). Returns the player's view (pitch, yaw).
-    // The player's items too. Entities spawned while playing, money and
-    // quests are not restored yet. The save must be loaded over the map it was made on
-    // (with the mod it was made with). Throws std::runtime_error (or formats::FormatError)
-    // for a save it cannot use.
+    // where it stood with its character sheet (money, quests at their
+    // states, items, the guns' magazines and ammunition), the scripts'
+    // global variables (G), the map's entities as saved (names, hidden,
+    // doors where they were, triggers, relays and timers disabled, the ones
+    // gone removed, loose items, makers' NPCs and physics props made while
+    // playing made again; loaded_entities()) and its queued inputs and
+    // statements. The other maps the save holds come back as saved when a
+    // level change enters them. Returns the player's view (pitch, yaw). The
+    // save must be loaded over the map it was made on (with the mod it was
+    // made with). Throws std::runtime_error (or formats::FormatError) for a
+    // save it cannot use.
     std::array<float, 2> load_save(std::span<const std::byte> sav);
     const LoadedEntities& loaded_entities() const { return loaded_; }
     // OpenBL's own saves (docs/formats/openbl_saves.md): every visited map's
@@ -148,6 +156,9 @@ private:
     std::size_t level_changes_ = 0;
     double play_time_ = 0;
     LoadedEntities loaded_;
+    // The original save's state for every map it holds (<map>.HL1), by map
+    // name, for the maps not yet entered since it was loaded.
+    std::map<std::string, std::vector<std::byte>> saved_maps_;
 };
 
 } // namespace openbl::game

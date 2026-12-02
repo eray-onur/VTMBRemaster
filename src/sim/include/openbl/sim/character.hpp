@@ -238,7 +238,9 @@ public:
     std::map<std::string, int, ILess> quests;
     // Items carried, by classname, with how many.
     std::map<std::string, int, ILess> items;
-    std::map<std::string, int, ILess> ammo; // By weapon classname.
+    std::map<std::string, int, ILess> ammo; // Rounds carried, by weapon classname.
+    // Rounds in each gun's magazine, by classname; a gun not in it is full.
+    std::map<std::string, int, ILess> magazines;
     // Experience awards and quest states already paid out ("Museum04",
     // "Quest/State"), so each pays once.
     std::set<std::string, ILess> awarded;

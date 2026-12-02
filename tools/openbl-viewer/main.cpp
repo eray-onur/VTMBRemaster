@@ -532,10 +532,7 @@ public:
     // Infobar messages since the last call, for the HUD (docs/UI.md#messages).
     virtual std::vector<sim::World::InfobarMessage> take_infobars() { return {}; }
     // Rounds in the magazine of each gun the player has readied (by class).
-    virtual const std::map<std::string, int>& magazines() const {
-        static const std::map<std::string, int> none;
-        return none;
-    }
+    virtual std::map<std::string, int> magazines() const { return {}; }
     // Where a camera shot's point is, `npc` being the one talked to.
     virtual std::optional<game::ShotPlacement> shot_point(const formats::ShotPoint&, sim::EntityId) const {
         return std::nullopt;
@@ -1089,7 +1086,7 @@ public:
             vm.pitch = -camera.pitch;
             vm.activity = vm_activity_;
             vm.restart = vm_restart_;
-            vm.idle = magazines_[readied_gun_] > 0 ? "ACT_VM_IDLE" : "ACT_VM_IDLE_EMPTY";
+            vm.idle = magazine(readied_gun_) > 0 ? "ACT_VM_IDLE" : "ACT_VM_IDLE_EMPTY";
             // Nosferatu hands for the Nosferatu, else the shared ones.
             const sim::Character* c = player.character();
             const bool nosferatu = c && sim::clan_name(c->current("Clan")) == "Nosferatu";
@@ -3247,7 +3244,7 @@ private:
         gun_spread_ = number("SpreadAngle", 5.0f);
         gun_rate_ = number("Attack_Rate", 0.5f);
         gun_size_ = std::max(item->second.magazine, 1);
-        magazines_.try_emplace(name, gun_size_); // Given loaded.
+        magazine(name); // Given loaded, unless a save says otherwise.
         gun_model_ = player_female_ && !item->second.wield_model_f.empty() ? item->second.wield_model_f
                                                                            : item->second.wield_model_m;
         if (formats::normalize_game_path(gun_model_).ends_with("w_null.mdl")) {
@@ -3270,7 +3267,7 @@ private:
         if (!c) {
             return;
         }
-        int& rounds = magazines_[readied_gun_];
+        int& rounds = magazine(readied_gun_);
         int& carried = c->ammo[readied_gun_];
         const int taken = std::min(gun_size_ - rounds, carried);
         rounds += std::max(taken, 0);
@@ -3290,7 +3287,7 @@ private:
         }
         next_shot_ = fight_clock_ + gun_rate_;
         simulation_->note_combat();
-        int& rounds = magazines_[readied_gun_];
+        int& rounds = magazine(readied_gun_);
         if (rounds <= 0) {
             sim::play_item_sound(*simulation_, readied_gun_, "empty", player.id());
             std::cout << "click: empty (R reloads)\n";
@@ -3369,11 +3366,30 @@ private:
     float gun_spread_ = 0, gun_rate_ = 0.5f, next_shot_ = 0;
     int gun_size_ = 1;
     std::string gun_model_;
-    std::map<std::string, int> magazines_; // Rounds in each gun's magazine.
+    int no_magazine_ = 0; // Without a character to keep them.
     std::vector<sim::World::InfobarMessage> infobars_;
+    // Rounds in a gun's magazine: the character keeps them (a save's guns
+    // come with theirs); a gun not yet in it is full.
+    int& magazine(const std::string& gun) {
+        sim::Player* p = simulation_ ? simulation_->player() : nullptr;
+        sim::Character* c = p ? p->character() : nullptr;
+        if (!c) {
+            return no_magazine_;
+        }
+        return c->magazines.try_emplace(gun, gun_size_).first->second;
+    }
 
 public:
-    const std::map<std::string, int>& magazines() const override { return magazines_; }
+    std::map<std::string, int> magazines() const override {
+        std::map<std::string, int> out;
+        const sim::Player* p = simulation_ ? simulation_->player() : nullptr;
+        if (const sim::Character* c = p ? p->character() : nullptr) {
+            for (const auto& [gun, rounds] : c->magazines) {
+                out[gun] = rounds;
+            }
+        }
+        return out;
+    }
     std::vector<sim::World::InfobarMessage> take_infobars() override { return std::exchange(infobars_, {}); }
     bool frenzying() const override { return simulation_ && simulation_->frenzy().frenzying(); }
     std::string wielded() const override { return wielded_; }
@@ -3385,8 +3401,9 @@ public:
         if (!gun_ready_) {
             return {};
         }
-        const auto it = magazines_.find(readied_gun_);
-        return {readied_gun_, it != magazines_.end() ? it->second : gun_size_, gun_size_};
+        const auto mags = magazines();
+        const auto it = mags.find(readied_gun_);
+        return {readied_gun_, it != mags.end() ? it->second : gun_size_, gun_size_};
     }
 
 private:
@@ -4018,6 +4035,12 @@ int run(const Options& options) {
             camera.yaw = view[1];
             last_save = path;
             std::cout << "loaded " << path.filename().string() << ": " << session->map() << "\n";
+            if (!own) {
+                const game::LoadedEntities& e = session->loaded_entities();
+                std::cout << "save: " << e.restored << " entities restored, " << e.removed << " removed, "
+                          << e.created << " made again of " << e.unmatched_saved << " made while playing, "
+                          << e.events << " events queued\n";
+            }
         };
         // OpenBL's own save of the game being played.
         auto write_save = [&](const std::filesystem::path& path, const std::string& title) {

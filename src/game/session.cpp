@@ -91,6 +91,8 @@ void Session::start(std::string_view name, sim::Character character) {
     scripts_->bind(nullptr);
     current_ = nullptr;
     maps_.clear();
+    saved_maps_.clear();
+    loaded_ = {};
     Map& map = load(name);
     map.world->set_player_character(std::move(character));
     enter(map);
@@ -195,24 +197,87 @@ bool may_have_moved(std::string_view classname) {
 // none of are left as they are (the engine never saves some: info_node,
 // infodecal). Lights are never removed: the engine drops the unnamed ones
 // at spawn, and the map's light styles do not depend on them.
-LoadedEntities restore_entities(sim::World& world, const formats::SaveState& saved) {
-    LoadedEntities out;
-    struct Saved {
-        sim::SavedFields fields;
-        std::string name;
-        std::string model; // Normalised; empty if not saved.
-        formats::Vec3 origin{};
+struct SavedEntityView {
+    std::int32_t id = -1; // Its slot in the save's entity table.
+    sim::SavedFields fields;
+    std::string name;       // Lowercase, for matching.
+    std::string exact_name; // As saved.
+    std::string model;      // Normalised; empty if not saved.
+    formats::Vec3 origin{};
+    formats::Vec3 angles{};
+    bool matched = false;
+};
+
+// Makes again an entity made while playing, from what the save has of it:
+// a loose item (owned by no one: the player's are in its inventory, and an
+// NPC's go with the NPC), an NPC from the maker whose NPCType and
+// NPCTargetname it bears (spawn_from_maker: the maker's template), or a
+// physics prop (a broken prop's parts). kNoEntity for the rest
+// (player_manager and the engine's own, NPCs without a maker).
+sim::EntityId create_saved(sim::World& world, const std::string& classname, const SavedEntityView& s) {
+    const auto pairs_of = [&] {
+        formats::BspEntityPairs pairs;
+        pairs.emplace_back("classname", classname);
+        if (!s.exact_name.empty()) {
+            pairs.emplace_back("targetname", s.exact_name);
+        }
+        char buf[96];
+        std::snprintf(buf, sizeof(buf), "%g %g %g", s.origin[0], s.origin[1], s.origin[2]);
+        pairs.emplace_back("origin", buf);
+        std::snprintf(buf, sizeof(buf), "%g %g %g", s.angles[0], s.angles[1], s.angles[2]);
+        pairs.emplace_back("angles", buf);
+        if (!s.model.empty()) {
+            pairs.emplace_back("model", s.model);
+        }
+        if (const int skin = sim::saved_int(s.fields, "m_nSkin")) {
+            pairs.emplace_back("skin", std::to_string(skin));
+        }
+        return pairs;
     };
-    std::map<std::string, std::vector<Saved>> by_class;
+    if (classname.starts_with("item_")) {
+        if (sim::saved_int(s.fields, "m_hOwnerEntity", -1) >= 0) {
+            return sim::kNoEntity;
+        }
+        const sim::EntityId id = world.create(pairs_of());
+        world.spawn(id);
+        return id;
+    }
+    if (classname.starts_with("npc_")) {
+        for (const sim::EntityId maker : world.find_by_class("npc_maker*")) {
+            const sim::Entity* m = world.entity(maker);
+            if (m && !m->removed() && formats::iequals(m->value("NPCType"), classname) &&
+                formats::iequals(m->value("NPCTargetname"), s.exact_name)) {
+                return sim::spawn_from_maker(world, maker, true);
+            }
+        }
+        return sim::kNoEntity;
+    }
+    if (classname == "prop_physics" && !s.model.empty()) {
+        const sim::EntityId id = world.create(pairs_of());
+        world.spawn(id);
+        return id;
+    }
+    return sim::kNoEntity;
+}
+
+// Returns the world's entity for each saved slot restored or made again.
+std::map<std::int32_t, sim::EntityId> restore_entities(sim::World& world, const formats::SaveState& saved,
+                                                       LoadedEntities& out) {
+    std::map<std::int32_t, sim::EntityId> by_saved_id;
+    std::map<std::string, std::vector<SavedEntityView>> by_class;
     for (const formats::SaveEntity& e : saved.entities) {
         if (e.classname.empty() || e.classname == "player") {
             continue;
         }
-        Saved s{sim::saved_fields(e), {}, {}};
+        SavedEntityView s;
+        s.id = e.id;
+        s.fields = sim::saved_fields(e);
         if (const auto it = s.fields.find("m_iName"); it != s.fields.end()) {
-            s.name = lower(it->second->as_string());
+            s.exact_name = it->second->as_string();
+            s.name = lower(s.exact_name);
         }
         s.origin = sim::saved_vec3(s.fields, "m_vecAbsOrigin").value_or(formats::Vec3{});
+        s.angles = sim::saved_vec3(s.fields, "m_angAbsRotation").value_or(formats::Vec3{});
         if (const auto it = s.fields.find("m_ModelName"); it != s.fields.end()) {
             s.model = formats::normalize_game_path(it->second->as_string());
         }
@@ -225,12 +290,13 @@ LoadedEntities restore_entities(sim::World& world, const formats::SaveState& sav
             map_by_class[lower(e->classname())].push_back(id);
         }
     }
+    const auto ids_out_of = [&](sim::EntityId world_id, std::int32_t saved_id) { by_saved_id[saved_id] = world_id; };
     for (const auto& [classname, ids] : map_by_class) {
         const auto found = by_class.find(classname);
         if (found == by_class.end()) {
             continue;
         }
-        const std::vector<Saved>& sv = found->second;
+        std::vector<SavedEntityView>& sv = found->second;
         const bool moves = may_have_moved(classname);
         const auto pairs = [&](std::size_t i, std::size_t j) {
             const sim::Entity* e = world.entity(ids[i]);
@@ -266,6 +332,8 @@ LoadedEntities restore_entities(sim::World& world, const formats::SaveState& sav
             if (pairs(i, j) && at(i, j) == at(i + 1, j + 1) + 1) {
                 world.entity(ids[i])->restore(world, sv[j].fields);
                 matched[i] = true;
+                sv[j].matched = true;
+                ids_out_of(ids[i], sv[j].id);
                 ++out.restored;
                 ++i;
                 ++j;
@@ -275,7 +343,6 @@ LoadedEntities restore_entities(sim::World& world, const formats::SaveState& sav
                 ++j;
             }
         }
-        out.unmatched_saved += m - static_cast<std::size_t>(at(0, 0));
         if (classname == "light" || classname == "light_spot") {
             continue;
         }
@@ -286,43 +353,164 @@ LoadedEntities restore_entities(sim::World& world, const formats::SaveState& sav
             }
         }
     }
+    // The saved entities the map does not have were made while playing.
+    for (auto& [classname, sv] : by_class) {
+        for (SavedEntityView& s : sv) {
+            if (s.matched) {
+                continue;
+            }
+            ++out.unmatched_saved;
+            if (const sim::EntityId id = create_saved(world, classname, s); id != sim::kNoEntity) {
+                if (sim::Entity* e = world.entity(id)) {
+                    e->restore(world, s.fields);
+                }
+                by_saved_id[s.id] = id;
+                ++out.created;
+            } else {
+                out.left_out.push_back(s.exact_name.empty() ? classname : classname + " " + s.exact_name);
+            }
+        }
+    }
+    return by_saved_id;
+}
+
+std::int32_t int_of(std::span<const std::byte> data) {
+    std::int32_t v = 0;
+    if (data.size() >= 4) {
+        std::memcpy(&v, data.data(), 4);
+    }
+    return v;
+}
+
+std::string text_of(std::span<const std::byte> data) {
+    std::string s(reinterpret_cast<const char*>(data.data()), data.size());
+    if (const auto end = s.find('\0'); end != std::string::npos) {
+        s.resize(end);
+    }
+    return s;
+}
+
+// The i32s of an array field (m_iAmmo, m_iMagazineCurAmts).
+std::vector<std::int32_t> ints_of(std::span<const std::byte> data) {
+    std::vector<std::int32_t> out(data.size() / 4);
+    for (std::size_t i = 0; i < out.size(); ++i) {
+        out[i] = int_of(data.subspan(4 * i, 4));
+    }
     return out;
 }
 
-// The quest titles in a saved m_QuestList: an i32, then records {u16 size,
-// u16 token, data} ("uv": the count; "elems": the ASSIGNED_QUEST structs,
-// records again), the titles in their "szTitle" records.
-void collect_titles(std::span<const std::byte> data, const std::vector<std::string>& tokens,
-                    std::vector<std::string>& out) {
-    std::size_t at = 0;
-    while (at + 4 <= data.size()) {
-        const auto u16 = [&](std::size_t o) {
-            return static_cast<std::uint16_t>(static_cast<unsigned>(data[o]) | static_cast<unsigned>(data[o + 1]) << 8);
-        };
-        const std::size_t size = u16(at);
-        const std::size_t token = u16(at + 2);
-        if (at + 4 + size > data.size()) {
-            return;
-        }
-        const auto body = data.subspan(at + 4, size);
-        const std::string_view name = token < tokens.size() ? std::string_view(tokens[token]) : std::string_view{};
-        if (name == "elems") {
-            collect_titles(body, tokens, out);
-        } else if (name == "szTitle") {
-            std::string title(reinterpret_cast<const char*>(body.data()), body.size());
-            title.resize(std::strlen(title.c_str()));
-            out.push_back(std::move(title));
-        }
-        at += 4 + size;
-    }
-}
+// The journal's quests in a saved m_QuestList: an i32 count, then per
+// quest "uv", 1, and "elems", the ASSIGNED_QUEST struct's records: szTitle,
+// idxQuestTable (the quest's place in the game's own table), idxState (the
+// current state's place among the quest's states, 0 first: left out at 0),
+// iOrder (the journal's), bIsDirty (vampire.dll 0x10580c08).
+struct SavedQuest {
+    std::string title;
+    int state_index = 0;
+    int order = 0;
+};
 
-std::vector<std::string> quest_titles(std::span<const std::byte> data, const std::vector<std::string>& tokens) {
-    std::vector<std::string> out;
-    if (data.size() > 4) {
-        collect_titles(data.subspan(4), tokens, out);
+std::vector<SavedQuest> saved_quests(std::span<const std::byte> data, const std::vector<std::string>& tokens) {
+    std::vector<SavedQuest> out;
+    if (data.size() <= 4) {
+        return out;
+    }
+    for (const auto& [name, body] : formats::packed_records(data.subspan(4), tokens)) {
+        if (name != "elems") {
+            continue;
+        }
+        SavedQuest q;
+        for (const auto& [field, value] : formats::packed_records(body, tokens)) {
+            if (field == "szTitle") {
+                q.title = text_of(value);
+            } else if (field == "idxState") {
+                q.state_index = int_of(value);
+            } else if (field == "iOrder") {
+                q.order = int_of(value);
+            }
+        }
+        if (!q.title.empty()) {
+            out.push_back(std::move(q));
+        }
     }
     return out;
+}
+
+// The save's event queue: the inputs and Python statements still to fire.
+// A PEvent's m_flFireTime is seconds from the save (the engine writes its
+// times relative to the clock), its target m_iTarget by name (or
+// m_pEntTarget, an entity slot) with m_iTargetInput, its parameter
+// m_VariantValue (a variant_t's iszVal, iVal, flVal, bVal or vecVal), its
+// m_pActivator and m_pCaller slots; a statement is m_pPyObj {u8 1, i32
+// length, text} with m_qeType 1.
+void queue_saved_events(sim::World& world, const formats::SaveState& saved,
+                        const std::map<std::int32_t, sim::EntityId>& ids, LoadedEntities& out) {
+    const auto entity_of = [&](const formats::SaveRecord& r) {
+        const auto it = ids.find(r.as_int().value_or(-1));
+        return it == ids.end() ? sim::kNoEntity : it->second;
+    };
+    for (const formats::SaveStruct& s : saved.event_queue) {
+        if (s.name != "PEvent") {
+            continue;
+        }
+        double delay = 0;
+        std::string target, input, parameter, statement;
+        sim::EntityId activator = sim::kNoEntity, caller = sim::kNoEntity;
+        for (const formats::SaveRecord& r : s.fields) {
+            if (r.name == "m_flFireTime") {
+                delay = r.as_float().value_or(0.0f);
+            } else if (r.name == "m_iTarget") {
+                target = r.as_string();
+            } else if (r.name == "m_iTargetInput") {
+                input = r.as_string();
+            } else if (r.name == "m_pEntTarget" && target.empty()) {
+                if (const sim::Entity* e = world.entity(entity_of(r))) {
+                    target = e->targetname();
+                }
+            } else if (r.name == "m_pActivator") {
+                activator = entity_of(r);
+            } else if (r.name == "m_pCaller") {
+                caller = entity_of(r);
+            } else if (r.name == "m_VariantValue") {
+                auto records = formats::packed_records(r.data, saved.tokens);
+                if (records.empty() && r.data.size() > 4) {
+                    records = formats::packed_records(std::span(r.data).subspan(4), saved.tokens);
+                }
+                for (const auto& [field, value] : records) {
+                    char buf[64];
+                    if (field == "iszVal") {
+                        parameter = text_of(value);
+                    } else if (field == "iVal") {
+                        parameter = std::to_string(int_of(value));
+                    } else if (field == "flVal" && value.size() == 4) {
+                        float f = 0;
+                        std::memcpy(&f, value.data(), 4);
+                        std::snprintf(buf, sizeof(buf), "%g", static_cast<double>(f));
+                        parameter = buf;
+                    } else if (field == "bVal" && !value.empty()) {
+                        parameter = value[0] != std::byte{0} ? "1" : "0";
+                    } else if (field == "vecVal" && value.size() == 12) {
+                        float v[3];
+                        std::memcpy(v, value.data(), 12);
+                        std::snprintf(buf, sizeof(buf), "%g %g %g", static_cast<double>(v[0]),
+                                      static_cast<double>(v[1]), static_cast<double>(v[2]));
+                        parameter = buf;
+                    }
+                }
+            } else if (r.name == "m_pPyObj" && r.data.size() >= 5) {
+                const auto length = static_cast<std::size_t>(std::max(int_of(std::span(r.data).subspan(1, 4)), 0));
+                statement = text_of(std::span(r.data).subspan(5, std::min(length, r.data.size() - 5)));
+            }
+        }
+        if (!statement.empty()) {
+            world.queue_script(statement, delay, {activator, caller});
+        } else if (!target.empty() && !input.empty()) {
+            world.queue_input(target, input, parameter, delay, activator, caller);
+        } else {
+            continue;
+        }
+        ++out.events;
+    }
 }
 
 bool identifier(std::string_view s) {
@@ -401,35 +589,66 @@ std::array<float, 2> Session::load_save(std::span<const std::byte> data) {
     }
 
     // Money, and the journal's quests: m_QuestList holds an ASSIGNED_QUEST
-    // per quest given (szTitle, idxQuestTable: its place in the game's own
-    // quest table, iOrder: the journal's). Its state is not written while it
-    // is the first (fields at zero are left out), and no test save has a
-    // quest past that yet: each is taken at its first state.
+    // per quest given, at its idxState-th state (saved_quests). The states
+    // up to it were reached and their awards paid (the experience is in the
+    // sheet), so they pay no more.
+    std::vector<std::int32_t> ammo_carried; // m_iAmmo: rounds by ammo type.
     for (const formats::SaveStruct& s : player->data) {
         for (const formats::SaveRecord& r : s.fields) {
             if (r.name == "m_iMoney") {
                 character.money = r.as_int().value_or(0);
             } else if (r.name == "m_QuestList") {
-                for (const std::string& title : quest_titles(r.data, saved.tokens)) {
-                    const formats::Quest* quest = rules_.quest(title);
-                    if (quest && !quest->states.empty()) {
-                        character.quests[quest->title] = quest->states.front().id;
+                for (const SavedQuest& q : saved_quests(r.data, saved.tokens)) {
+                    const formats::Quest* quest = rules_.quest(q.title);
+                    if (!quest || quest->states.empty()) {
+                        continue;
+                    }
+                    const std::size_t index =
+                        std::min(static_cast<std::size_t>(std::max(q.state_index, 0)), quest->states.size() - 1);
+                    character.quests[quest->title] = quest->states[index].id;
+                    for (std::size_t i = 0; i <= index; ++i) {
+                        character.awarded.insert(quest->title + "/" + std::to_string(quest->states[i].id));
                     }
                 }
+            } else if (r.name == "m_iAmmo") {
+                ammo_carried = ints_of(r.data);
             }
         }
     }
 
     // What it carries: the items the player owns (m_hOwnerEntity is the
     // owner's slot in the entity table), each m_iItemCount of it (at least
-    // one).
+    // one); a gun's magazine (m_iMagazineCurAmts, its first) and the rounds
+    // carried for it (m_iAmmo by its ammo type, m_iAmmoTypes' first;
+    // written to the engine's fields, no test save carries any).
     for (const auto& e : saved.entities) {
         if (!e.classname.starts_with("item_")) {
             continue;
         }
         const sim::SavedFields fields = sim::saved_fields(e);
-        if (sim::saved_int(fields, "m_hOwnerEntity", -1) == player->id) {
-            character.items[e.classname] += std::max(1, sim::saved_int(fields, "m_iItemCount"));
+        if (sim::saved_int(fields, "m_hOwnerEntity", -1) != player->id) {
+            continue;
+        }
+        character.items[e.classname] += std::max(1, sim::saved_int(fields, "m_iItemCount"));
+        if (const formats::SaveRecord* mags = e.field("m_iMagazineCurAmts")) {
+            if (const auto v = ints_of(mags->data); !v.empty() && v[0] >= 0) {
+                character.magazines[e.classname] = v[0];
+            }
+        }
+        if (const formats::SaveRecord* types = e.field("m_iAmmoTypes")) {
+            if (const auto v = ints_of(types->data);
+                !v.empty() && v[0] >= 0 && static_cast<std::size_t>(v[0]) < ammo_carried.size()) {
+                character.ammo[e.classname] = ammo_carried[static_cast<std::size_t>(v[0])];
+            }
+        }
+    }
+
+    // Every map the save holds: this one now, the others as level changes
+    // enter them.
+    saved_maps_.clear();
+    for (const auto& f : sav.files) {
+        if (f.name.size() > 4 && formats::iequals(f.name.substr(f.name.size() - 4), ".HL1")) {
+            saved_maps_[lower(f.name.substr(0, f.name.size() - 4))] = f.data;
         }
     }
 
@@ -441,11 +660,14 @@ std::array<float, 2> Session::load_save(std::span<const std::byte> data) {
     m.world->set_player_character(std::move(character));
     enter(m);
     m.world->start(false);
-    loaded_ = restore_entities(*m.world, saved);
+    loaded_ = {};
+    std::map<std::int32_t, sim::EntityId> ids = restore_entities(*m.world, saved, loaded_);
     sim::Player& p = m.world->spawn_player();
     if (feet && !p.teleport(*m.world, *feet)) {
         std::fprintf(stderr, "load: no room for the player where the save has it\n");
     }
+    ids[player->id] = p.id();
+    queue_saved_events(*m.world, saved, ids, loaded_);
 
     // The scripts' global variables: the first pickle of the Python block.
     if (!saved.python_pickles.empty()) {
@@ -507,6 +729,7 @@ std::array<float, 2> Session::load_game(std::string_view text) {
     current_ = nullptr;
     dialogue_.reset();
     maps_.clear();
+    saved_maps_.clear();
     loaded_ = {};
     play_time_ = formats::number_of(*root, "play_time");
     // Each map as it was: built and started as a loaded game (each bound to
@@ -695,12 +918,30 @@ bool Session::change_level() {
         }
     }
     enter(*to);
+    // A map first entered since an original save was loaded comes back as
+    // the save has it (load_save), its queued events once the player is in.
+    std::optional<formats::SaveState> state;
+    std::map<std::int32_t, sim::EntityId> ids;
     if (fresh) {
         to->world->start(false);
+        if (const auto it = saved_maps_.find(to->name); it != saved_maps_.end()) {
+            state = formats::parse_save_state(it->second);
+            loaded_ = {};
+            ids = restore_entities(*to->world, *state, loaded_);
+            saved_maps_.erase(it);
+        }
     } else {
         to->world->revisit();
     }
-    to->world->arrive(*change, std::move(character));
+    sim::Player& arrived = to->world->arrive(*change, std::move(character));
+    if (state) {
+        for (const formats::SaveEntity& e : state->entities) {
+            if (e.classname == "player") {
+                ids[e.id] = arrived.id();
+            }
+        }
+        queue_saved_events(*to->world, *state, ids, loaded_);
+    }
     ++level_changes_;
     return true;
 }

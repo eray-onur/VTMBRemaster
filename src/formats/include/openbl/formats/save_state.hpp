@@ -12,6 +12,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace openbl::formats {
@@ -69,6 +70,14 @@ struct SaveState {
 
 // Throws FormatError on malformed data.
 SaveState parse_save_state(std::span<const std::byte> data);
+
+// The records {u16 size, u16 token, data} a field's bytes may pack, named
+// from the file's table: a vector field (the player's m_QuestList, after
+// its i32 count: per element "uv", 1, and "elems", the element's struct
+// records), an event's parameter (m_VariantValue). Empty unless the records
+// fill the bytes exactly with names the table has.
+std::vector<std::pair<std::string, std::span<const std::byte>>> packed_records(std::span<const std::byte> data,
+                                                                               const std::vector<std::string>& tokens);
 
 // Client-side state (<map>.HL2): the same record format as .HL1 with a longer
 // header, holding client entities (C_BaseEntity) and the decals placed in the
