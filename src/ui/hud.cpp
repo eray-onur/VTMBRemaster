@@ -600,8 +600,11 @@ void Hud::draw_item_menu(const sim::World& world) {
 
 void Hud::draw_readied_gun(const sim::World& world) {
     const sim::Rules* rules = world.rules();
-    const auto found = rules && !gun_.empty() ? rules->item_defs.find(gun_) : decltype(rules->item_defs.end()){};
-    if (!rules || gun_.empty() || found == rules->item_defs.end()) {
+    // The readied gun, else what the hands hold (footage of the original
+    // shows the fists' art in the ring bare-handed).
+    const std::string& item = gun_.empty() ? wielded_ : gun_;
+    const auto found = rules && !item.empty() ? rules->item_defs.find(item) : decltype(rules->item_defs.end()){};
+    if (!rules || item.empty() || found == rules->item_defs.end()) {
         return;
     }
     // Measured from the original at 1280x720: its plain art (100 wide) in the
@@ -616,6 +619,9 @@ void Hud::draw_readied_gun(const sim::World& world) {
     const float w = 100.0f, h = w * uh / uw;
     ui_.image(art, {std::round(6 * s), std::round((660 - h * 0.5f) * s), std::round(w * s), std::round(h * s)}, {},
               {0, 0, uw / tw, uh / th});
+    if (gun_.empty()) {
+        return; // No rounds to count.
+    }
     if (const render::UiFont* font = ui_.font("HudFont")) {
         const render::UiColor pale{0.95f, 0.88f, 0.62f, 1.0f};
         const std::string top = std::to_string(gun_rounds_) + "/" + std::to_string(gun_size_);

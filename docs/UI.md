@@ -66,7 +66,7 @@ F1 (melee), F2 (ranged) and F3 (clothes) each open a menu of what the player car
 
 ## The readied gun
 
-With a gun readied, the health bar's emblem shows it (code: `ui::Hud::set_readied_gun`), measured from the original at 1280x720: its plain inventory art (`weapon_s`) 100 wide, centred at (56, 660), the rounds in its magazine over its size above it ("6/6", centred at x 57, baseline 633) and the rounds carried below ("0", x 60, baseline 683), pale yellow. OpenBL writes them in `HudFont`, smaller than the original's digits (their font is not identified yet).
+With a gun readied, the health bar's emblem shows it (code: `ui::Hud::set_readied_gun`), measured from the original at 1280x720: its plain inventory art (`weapon_s`) 100 wide, centred at (56, 660), the rounds in its magazine over its size above it ("6/6", centred at x 57, baseline 633) and the rounds carried below ("0", x 60, baseline 683), pale yellow. OpenBL writes them in `HudFont`, smaller than the original's digits (their font is not identified yet). With no gun readied the emblem shows the melee weapon in hand the same way, without the counts: bare-handed, `item_w_fists`' art, a pale fist (footage of the original; `ui::Hud::set_wielded`).
 
 ## Dialogue
 

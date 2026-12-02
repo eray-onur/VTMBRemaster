@@ -51,6 +51,9 @@ public:
         gun_size_ = size;
         gun_carried_ = carried;
     }
+    // The melee weapon in hand (item_w_fists bare-handed), shown in the
+    // emblem while no gun is readied.
+    void set_wielded(std::string item) { wielded_ = std::move(item); }
     // Rounds in the guns' magazines, by class (a gun not in it: full).
     void set_magazines(std::map<std::string, int> rounds) { magazines_ = std::move(rounds); }
     // An NPC the player could stealth kill now (docs/scripting/stealth_kills.md):
@@ -91,8 +94,10 @@ private:
     std::size_t menu_highlight_ = 0;
     std::string menu_icon_;
     std::map<std::string, int> magazines_;
-    std::string gun_;
+    std::string gun_, wielded_;
     int gun_rounds_ = 0, gun_size_ = 0, gun_carried_ = 0;
+    // The weapon in hand in the health bar's emblem: the readied gun with
+    // its rounds, else the melee weapon or the fists.
     void draw_readied_gun(const sim::World& world);
 
     render::UiRenderer& ui_;

@@ -506,6 +506,8 @@ public:
     virtual std::tuple<std::vector<std::string>, std::size_t, std::string> item_menu() const { return {}; }
     // The gun readied (empty: none), the rounds in its magazine and its size.
     virtual std::tuple<std::string, int, int> readied_gun() const { return {}; }
+    // The melee weapon in hand (item_w_fists bare-handed); empty: not walking.
+    virtual std::string wielded() const { return {}; }
     // An NPC the player could stealth kill now (the HUD's icon); kNoEntity: none.
     virtual sim::EntityId stealth_target() const { return sim::kNoEntity; }
     // A stealth kill's camera shot wanted now (its name); empty: none.
@@ -2942,6 +2944,7 @@ private:
 public:
     const std::map<std::string, int>& magazines() const override { return magazines_; }
     std::vector<sim::World::InfobarMessage> take_infobars() override { return std::exchange(infobars_, {}); }
+    std::string wielded() const override { return wielded_; }
     sim::EntityId stealth_target() const override { return stealth_target_; }
     std::string stealth_shot() const override {
         return stealth_kill_.shot(fight_clock_) ? stealth_shot_ : std::string();
@@ -4863,6 +4866,7 @@ int run(const Options& options) {
                         hud->infobar(m, time);
                     }
                     hud->set_stealth_target(scene->stealth_target());
+                    hud->set_wielded(scene->wielded());
                     hud->draw(&world, conversation ? sim::kNoEntity : target, time);
                     ui_renderer->set_opacity(1.0f);
                 }
