@@ -40,9 +40,10 @@ public:
 
     // The weapon menus (F1 melee, F2 ranged, F3 clothes; docs/UI.md#weapon-menus):
     // the items offered, by class, `highlighted` framed, under the menu's
-    // emblem (`icon`: hud/catagory_icons/meleeweapons...); empty: no menu.
-    void set_item_menu(std::vector<std::string> items, std::size_t highlighted,
-                       std::string icon = "meleeweapons");
+    // emblem (`icon`: hud/catagory_icons/meleeweapons...), `active` the one
+    // in use (in hand, or worn) on its own frame; empty: no menu.
+    void set_item_menu(std::vector<std::string> items, std::size_t highlighted, std::string icon = "meleeweapons",
+                       std::string active = {});
     // The gun readied (empty: none), shown in the health bar's emblem with
     // the rounds in its magazine over its size, and those carried below.
     void set_readied_gun(std::string item, int rounds, int size, int carried) {
@@ -96,7 +97,7 @@ private:
     void draw_item_menu(const sim::World& world);
     std::vector<std::string> menu_;
     std::size_t menu_highlight_ = 0;
-    std::string menu_icon_;
+    std::string menu_icon_, menu_active_;
     std::map<std::string, int> magazines_;
     std::string gun_, wielded_;
     int gun_rounds_ = 0, gun_size_ = 0, gun_carried_ = 0;

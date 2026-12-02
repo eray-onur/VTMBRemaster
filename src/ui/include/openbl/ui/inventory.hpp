@@ -63,7 +63,13 @@ private:
     const render::UiFont* font(std::string_view face, int tall_at_720) const;
     // An item's tile art for this character: armor pictures are per clan
     // and sex (the files name Brujah's female ones).
-    std::string sprite(const sim::Character& character, const formats::ItemDef& item, bool selected) const;
+public:
+    // The item's art for the player: its selected (`weapon`) or plain
+    // (`weapon_s`) sprite, the armour pictures (drawn for a Brujah woman in
+    // the item files) made the player's clan's and sex's.
+    static std::string sprite(const sim::Character& character, const formats::ItemDef& item, bool selected);
+
+private:
     // A column of tiles from x down; returns their screen spans.
     std::vector<std::pair<float, float>> column(const sim::Character& character, const std::vector<std::string>& items,
                                                 float x, std::optional<std::size_t> selected);

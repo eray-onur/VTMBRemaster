@@ -107,7 +107,7 @@ void Inventory::open_shop(const formats::Vendor& vendor, int stage, int vendor_s
     vendor_selected_ = 0;
 }
 
-std::string Inventory::sprite(const sim::Character& character, const formats::ItemDef& item, bool selected) const {
+std::string Inventory::sprite(const sim::Character& character, const formats::ItemDef& item, bool selected) {
     std::string file = selected || item.sprite_unselected.empty() ? item.sprite : item.sprite_unselected;
     std::replace(file.begin(), file.end(), '\\', '/');
     std::string lower = file;

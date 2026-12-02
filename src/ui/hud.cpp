@@ -1,9 +1,11 @@
 #include "openbl/ui/hud.hpp"
 
+#include "openbl/formats/vdata.hpp"
 #include "openbl/sim/damage.hpp"
 #include "openbl/sim/disciplines.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/sound.hpp"
+#include "openbl/ui/inventory.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -535,53 +537,69 @@ void Hud::draw_messages(const sim::World* world, double now) {
     }
 }
 
-void Hud::set_item_menu(std::vector<std::string> items, std::size_t highlighted, std::string icon) {
+void Hud::set_item_menu(std::vector<std::string> items, std::size_t highlighted, std::string icon, std::string active) {
     menu_ = std::move(items);
     menu_icon_ = std::move(icon);
+    menu_active_ = std::move(active);
     menu_highlight_ = highlighted;
 }
 
+// client.dll's CHudWeaponSelection (its paint at 0x101a7fa0), in the
+// original's 1024x768 units, both axes by the screen's height over 768
+// (docs/UI.md#weapon-menus): the bucket's emblem (Category_N) at (100, 0),
+// 100 square; a tile per item at x 100 from y 100, 100 by 64 and 64 apart
+// (armour: 100 by 128, 128 apart), each on hud/ItemFrame, the one in use
+// (the weapon in hand, the armour worn) on hud/ItemFrame_Active (armour:
+// hud/ArmorFrame_Active, 127 by 128), its plain art on that (weapon_s's 100
+// by 64 of the texture; armour's a_<clan>_<sex>_<n> sprites, 100 by 128),
+// the highlighted one's selected art (weapon) under hud/SelectionFrame drawn
+// 135 square from 30 above the tile (armour: SelectionFrame_Armor, 138 by
+// 184); guns' rounds "in/carried" at the tile's bottom right, 5 in from the
+// right and 17 up (the original draws them under the art, so the opaque
+// selected art hides the highlighted gun's; OpenBL draws them over it).
 void Hud::draw_item_menu(const sim::World& world) {
     const sim::Rules* rules = world.rules();
     if (menu_.empty() || !rules) {
         return;
     }
-    // Measured from the original at 1280x720: a column at the top left, over
-    // the health bar's top: the menu's emblem, then a tile per item, the
-    // highlighted one in its selected art and the selection frame, the
-    // others in their plain art in a faint box.
-    const float s = ui_.height() / 720.0f;
+    const float s = ui_.height() / 768.0f;
+    const auto at = [&](float x, float y, float w, float h) {
+        return UiRect{std::round(x * s), std::round(y * s), std::round(w * s), std::round(h * s)};
+    };
     const sim::Player* player = world.player();
     const sim::Character* character = player ? player->character() : nullptr;
-    float y = 93;
-    ui_.image("hud/catagory_icons/" + menu_icon_, {std::round(95 * s), 0, std::round(92 * s), std::round(92 * s)});
-    for (std::size_t i = 0; i < menu_.size(); ++i) {
+    const bool armour = menu_icon_ == "armors";
+    const float step = armour ? 128.0f : 64.0f;
+    ui_.image("hud/catagory_icons/" + menu_icon_, at(100, 0, 100, 100));
+    float y = 100;
+    for (std::size_t i = 0; i < menu_.size(); ++i, y += step) {
         const auto found = rules->item_defs.find(menu_[i]);
         if (found == rules->item_defs.end()) {
             continue;
         }
         const formats::ItemDef& def = found->second;
         const bool on = i == menu_highlight_;
-        std::string art = on || def.sprite_unselected.empty() ? def.sprite : def.sprite_unselected;
+        const bool in_use = !menu_active_.empty() && formats::iequals(menu_[i], menu_active_);
+        if (in_use && armour) {
+            ui_.image("hud/armorframe_active", at(100, y, 127, 128));
+        } else {
+            ui_.image(in_use ? "hud/itemframe_active" : "hud/itemframe", at(100, y, 100, step), {},
+                      {0, 0, 100.0f / 128, 1});
+        }
+        std::string art = character ? Inventory::sprite(*character, def, on)
+                          : on || def.sprite_unselected.empty() ? def.sprite
+                                                                : def.sprite_unselected;
         std::replace(art.begin(), art.end(), '\\', '/');
         const auto size = ui_.image_size(art);
-        const float tw = size ? size->first : 128, th = size ? size->second : 64;
-        // The art's used part, as the inventory's: 100 wide, the sprite's
-        // height (all of it for the taller armour pictures). Tiles 92 wide,
-        // one under the other (60 high for weapons, 59.5 apart).
-        const float uw = std::min(def.sprite_width, tw), uh = th > 64 ? th : std::min(def.sprite_height, th);
-        const float h = th > 64 ? 92.0f * uh / uw : 60.0f;
-        const UiRect tile{std::round(94 * s), std::round(y * s), std::round(92 * s), std::round(h * s)};
-        y += th > 64 ? h : 59.5f;
-        ui_.image(art, tile, {}, {0, 0, uw / tw, uh / th});
+        const float tw = size ? size->first : 128, th = size ? size->second : step;
+        const float uw = std::min(def.sprite_width, tw), uh = armour ? th : std::min(def.sprite_height, th);
+        ui_.image(art, at(100, y, 100, step), {}, {0, 0, uw / tw, uh / th});
         if (on) {
-            ui_.image("hud/selectionframe", tile, {}, {0, 55.0f / 256, 191.0f / 256, 127.0f / 256});
-        } else {
-            const render::UiColor faint{0.6f, 0.6f, 0.6f, 0.12f};
-            ui_.fill({tile.x, tile.y, tile.w, 1}, faint);
-            ui_.fill({tile.x, tile.y + tile.h - 1, tile.w, 1}, faint);
-            ui_.fill({tile.x, tile.y, 1, tile.h}, faint);
-            ui_.fill({tile.x + tile.w - 1, tile.y, 1, tile.h}, faint);
+            if (armour) {
+                ui_.image("hud/selectionframe_armor", at(100, y - 30, 138, 184));
+            } else {
+                ui_.image("hud/selectionframe", at(100, y - 30, 135, 135));
+            }
         }
         // Guns: the rounds in the magazine and those carried ("6/0").
         if (def.magazine > 0 && character) {
@@ -591,8 +609,8 @@ void Hud::draw_item_menu(const sim::World& world) {
                 const int in = loaded != magazines_.end() ? loaded->second : def.magazine;
                 const std::string rounds = std::to_string(in) + "/" +
                                            std::to_string(carried == character->ammo.end() ? 0 : carried->second);
-                ui_.text(*font, tile.x + tile.w - 8 * s - ui_.text_width(*font, rounds), tile.y + tile.h - 8 * s, rounds,
-                         {1, 1, 1, 1});
+                ui_.text(*font, std::round(195 * s - ui_.text_width(*font, rounds)),
+                         std::round((y + 47) * s + font->ascent()), rounds, {1, 1, 1, 1});
             }
         }
     }

@@ -502,8 +502,11 @@ public:
     // First or third person; kept over level changes.
     virtual bool third_person() const { return false; }
     virtual void set_third_person(bool) {}
-    // The weapon menu open (the items it offers, the highlighted one); empty: none.
-    virtual std::tuple<std::vector<std::string>, std::size_t, std::string> item_menu() const { return {}; }
+    // The weapon menu open (the items it offers, the highlighted one, the
+    // menu's emblem, the item in use); empty: none.
+    virtual std::tuple<std::vector<std::string>, std::size_t, std::string, std::string> item_menu() const {
+        return {};
+    }
     // The gun readied (empty: none), the rounds in its magazine and its size.
     virtual std::tuple<std::string, int, int> readied_gun() const { return {}; }
     // The melee weapon in hand (item_w_fists bare-handed); empty: not walking.
@@ -3130,8 +3133,12 @@ private:
     std::size_t menu_pick_ = 0;          // Its highlighted one.
 
 public:
-    std::tuple<std::vector<std::string>, std::size_t, std::string> item_menu() const override {
-        return {item_menu_, menu_pick_, menu_kind_ == 2 ? "rangedweapons" : menu_kind_ == 3 ? "armors" : "meleeweapons"};
+    std::tuple<std::vector<std::string>, std::size_t, std::string, std::string> item_menu() const override {
+        // In use: the weapon in hand (the gun readied, else the melee weapon
+        // when readied), or the armour worn.
+        const std::string& active = menu_kind_ == 3 ? worn_ : gun_ready_ ? readied_gun_ : fists_ ? wielded_ : worn_;
+        return {item_menu_, menu_pick_, menu_kind_ == 2 ? "rangedweapons" : menu_kind_ == 3 ? "armors" : "meleeweapons",
+                menu_kind_ == 3 || gun_ready_ || fists_ ? active : std::string()};
     }
 
 private:
@@ -5016,8 +5023,8 @@ int run(const Options& options) {
                     inventory->draw(*pc);
                 } else if (hud_opacity > 0.0f) {
                     ui_renderer->set_opacity(hud_opacity);
-                    const auto [menu_items, menu_pick, menu_icon] = scene->item_menu();
-                    hud->set_item_menu(menu_items, menu_pick, menu_icon);
+                    const auto [menu_items, menu_pick, menu_icon, menu_active] = scene->item_menu();
+                    hud->set_item_menu(menu_items, menu_pick, menu_icon, menu_active);
                     hud->set_magazines(scene->magazines());
                     const auto [gun, gun_rounds, gun_size] = scene->readied_gun();
                     const sim::Player* holder = world.player();
