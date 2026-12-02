@@ -345,6 +345,7 @@ void World::advance(double seconds) {
     reactions_.advance(*this, seconds);
     cops_.advance(*this);
     frenzy_.advance(*this);
+    discipline_hits_.advance(*this);
     update_sounds(seconds); // After the cops: the music's mood follows their alert.
 }
 

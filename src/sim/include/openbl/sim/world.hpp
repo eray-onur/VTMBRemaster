@@ -10,6 +10,7 @@
 #include "openbl/sim/collision.hpp"
 #include "openbl/sim/cops.hpp"
 #include "openbl/sim/entity.hpp"
+#include "openbl/sim/discipline_targets.hpp"
 #include "openbl/sim/frenzy.hpp"
 #include "openbl/sim/perception.hpp"
 #include "openbl/sim/reactions.hpp"
@@ -167,6 +168,9 @@ public:
     // The player's frenzy (openbl/sim/frenzy.hpp).
     Frenzy& frenzy() { return frenzy_; }
     const Frenzy& frenzy() const { return frenzy_; }
+    // The player's powers aimed at others, in force (docs/scripting/disciplines.md#powers-aimed-at-others).
+    DisciplineHits& discipline_hits() { return discipline_hits_; }
+    const DisciplineHits& discipline_hits() const { return discipline_hits_; }
     // The cops' response to the crimes NPCs saw (docs/scripting/reactions.md#cops).
     CopResponse& cops() { return cops_; }
     const CopResponse& cops() const { return cops_; }
@@ -212,6 +216,7 @@ public:
             damage_events_.erase(damage_events_.begin());
         }
         damage_events_.push_back(event);
+        discipline_hits_.on_damage(*this, event.victim); // ShouldRemove_OnTakeDamage.
     }
     std::vector<DamageEvent> take_damage_events() { return std::exchange(damage_events_, {}); }
     std::optional<double> last_combat() const { return last_combat_; }
@@ -455,6 +460,7 @@ private:
     Reactions reactions_;
     CopResponse cops_;
     Frenzy frenzy_;
+    DisciplineHits discipline_hits_;
     double masquerade_grace_until_ = -1;
     std::vector<InfobarMessage> infobars_;
     std::optional<EntityId> terminal_request_;

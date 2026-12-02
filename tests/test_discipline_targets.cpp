@@ -1,10 +1,17 @@
 #include "openbl/formats/vdata.hpp"
+#include "openbl/game/session.hpp"
 #include "openbl/sim/character.hpp"
+#include "openbl/sim/damage.hpp"
+#include "openbl/sim/discipline_targets.hpp"
+#include "openbl/sim/player.hpp"
+#include "openbl/sim/world.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
 #include "test_support.hpp"
 
 #include <doctest/doctest.h>
 
+#include <cmath>
+#include <random>
 #include <string>
 
 using namespace openbl;
@@ -166,4 +173,152 @@ TEST_CASE("Discipline targets: the five files' thirty powers") {
     CHECK(awe->affects == "Radius");
     CHECK(awe->range == doctest::Approx(150.0f));
     CHECK(power(all, "Presence-5")->range == doctest::Approx(700.0f));
+}
+
+TEST_CASE("Discipline targets: the filters and the hit picked by kind, stratum and chance") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const std::vector<formats::DisciplineTarget> all = sim::Rules::load(fs).discipline_targets;
+    const formats::DisciplineTarget* trance = power(all, "Trance");
+    const formats::DisciplineTarget* hysteria = power(all, "Hysteria");
+    REQUIRE(trance);
+    REQUIRE(hysteria);
+    sim::TargetKind human;
+    human.critter = true;
+    sim::TargetKind vampire = human;
+    vampire.supernatural = true;
+    vampire.strata = 1;
+    sim::TargetKind boss = vampire;
+    boss.boss = true;
+    boss.strata = 5;
+    sim::TargetKind nobody;
+    // Trance: a human gets the human hit, a stratum-1 vampire its shorter
+    // one, a boss nothing; no one who is not a character, nor the caster.
+    CHECK(sim::pick_hit(*trance, human, 50) == "Hit_Human");
+    CHECK(sim::pick_hit(*trance, vampire, 50) == "Hit_Strata_1");
+    CHECK(sim::pick_hit(*trance, boss, 50) == "Hit_Strata_5");
+    CHECK(sim::pick_hit(*trance, nobody, 50).empty());
+    CHECK(sim::pick_hit(*trance, human, 50, true).empty());
+    // Hysteria's chance table (supernaturals that are no boss: 40% the hit,
+    // else none) comes after the strata tables, which take every stratum
+    // the shipped templates use (0 to 7): a vampire of a stratum beyond
+    // them reaches it.
+    sim::TargetKind odd = vampire;
+    odd.strata = 9;
+    for (int roll = 0; roll <= 100; roll += 10) {
+        const std::string table = sim::pick_hit(*hysteria, odd, roll);
+        CHECK(table == (roll < 40 ? "Hit_Supernatural" : "Hit_Supernatural_NoEffect"));
+    }
+    CHECK(sim::pick_hit(*hysteria, vampire, 10) == "Hit_Strata_1");
+    // The filters one by one.
+    CHECK(sim::affects({{"Human", "1"}}, human, false, false, true));
+    CHECK_FALSE(sim::affects({{"Human", "1"}}, vampire, false, false, true));
+    CHECK_FALSE(sim::affects({{"Human", "1"}}, boss, false, false, true));
+    CHECK(sim::affects({{"Supernatural", "1"}, {"No_Boss", "1"}}, vampire, false, false, true));
+    CHECK_FALSE(sim::affects({{"Supernatural", "1"}, {"No_Boss", "1"}}, boss, false, false, true));
+    CHECK(sim::affects({{"Boss", "1"}}, boss, false, false, true));
+    CHECK_FALSE(sim::affects({{"No_Self", "1"}}, human, true, false, true));
+    CHECK_FALSE(sim::affects({{"No_Friends", "1"}}, human, false, true, true));
+    CHECK_FALSE(sim::affects({{"Primary_Target", "1"}}, human, false, false, false));
+    CHECK_FALSE(sim::affects({{"Invulnerable", "1"}}, human, false, false, true));
+    CHECK(sim::affects({{"No_Invulnerable", "1"}}, human, false, false, true));
+    CHECK_FALSE(sim::affects({{"Player", "1"}}, human, false, false, true));
+    CHECK(sim::affects({{"DisciplineStrata", "1"}}, vampire, false, false, true));
+    CHECK_FALSE(sim::affects({{"DisciplineStrata", "2"}}, vampire, false, false, true));
+    vampire.template_name = "VampireCritical";
+    CHECK(sim::affects({{"CharTemplate", "VampireCritical"}}, vampire, false, false, true));
+    CHECK_FALSE(sim::affects({{"CharTemplate", "Bach"}}, vampire, false, false, true));
+    // Ranges and percents.
+    std::mt19937 rng{7};
+    CHECK(sim::roll_range("35%", rng) == doctest::Approx(35.0f));
+    CHECK(sim::roll_range("3", rng) == doctest::Approx(3.0f));
+    CHECK(sim::roll_range("-1", rng) == doctest::Approx(-1.0f));
+    for (int i = 0; i < 20; ++i) {
+        const float d = sim::roll_range("10-14", rng);
+        CHECK(d >= 10.0f);
+        CHECK(d <= 14.0f);
+        const float p = sim::roll_range("19-35%", rng);
+        CHECK(p >= 19.0f);
+        CHECK(p <= 35.0f);
+    }
+}
+
+TEST_CASE("Discipline targets integration: Trance and Blood Strike on a pedestrian") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    vfs::GameFileSystem gfs(*dir);
+    game::Session session(gfs, {});
+    session.start("sm_hub_1");
+    sim::World& w = session.world();
+    sim::Player& player = *w.player();
+    sim::Character& me = *player.character();
+    me.set("BloodPool", 5);
+    const auto folk = w.find("pedestrian_male");
+    REQUIRE_FALSE(folk.empty());
+    const sim::EntityId victim = folk.front();
+    const formats::Vec3 at = player.feet();
+    w.entity(victim)->place(w, {at[0] + 100.0f, at[1], at[2]}, 180.0f);
+    w.advance(0.1);
+    const std::vector<formats::DisciplineTarget>& all = w.rules()->discipline_targets;
+    const formats::DisciplineTarget* trance = power(all, "Trance");
+    const formats::DisciplineTarget* strike = power(all, "Blood Strike");
+    REQUIRE(trance);
+    REQUIRE(strike);
+    // The aim: along the view, within the power's range.
+    CHECK(sim::find_discipline_target(w, player, 0.0f, 0.0f, 600.0f) == victim);
+    CHECK(sim::find_discipline_target(w, player, 0.0f, 0.0f, 50.0f) == sim::kNoEntity);
+    CHECK(sim::find_discipline_target(w, player, 0.0f, 180.0f, 600.0f) == sim::kNoEntity);
+    std::mt19937 rng{3};
+    sim::DisciplineHits& hits = w.discipline_hits();
+    // Trance: a blood point, the human hit for 10 to 14 seconds in the
+    // trance schedule, then disoriented; another within four seconds waits.
+    REQUIRE(hits.use(w, player, *trance, victim, rng) == sim::UseOutcome::Used);
+    CHECK(me.current("BloodPool") == 4);
+    REQUIRE(hits.hits().size() == 1);
+    const sim::DisciplineHit* h = hits.on(victim);
+    REQUIRE(h);
+    CHECK(h->power == "Dominate_Trance");
+    CHECK(h->table == "Hit_Human");
+    CHECK(h->schedule == "SCHED_TROIKA_D_TRANCE");
+    CHECK(h->end_schedule == "SCHED_TROIKA_DISORIENTED");
+    CHECK(h->until >= w.time() + 10.0);
+    CHECK(h->until <= w.time() + 14.0);
+    CHECK(h->remove_on_damage);
+    const auto begun = hits.take_begun();
+    REQUIRE(begun.size() == 1);
+    CHECK(begun[0].target == victim);
+    CHECK(hits.use(w, player, *trance, victim, rng) == sim::UseOutcome::Recovering);
+    CHECK(hits.ready_at("Dominate_Trance") == doctest::Approx(w.time() + 4.0));
+    w.advance(15.0);
+    CHECK(hits.hits().empty());
+    const auto ended = hits.take_ended();
+    REQUIRE(ended.size() == 1);
+    CHECK_FALSE(ended[0].interrupted);
+    // Trance again, broken by a blow.
+    REQUIRE(hits.use(w, player, *trance, victim, rng) == sim::UseOutcome::Used);
+    w.hurt_npc(victim, 1.0f, 0, player.id());
+    CHECK(hits.hits().empty());
+    REQUIRE(hits.take_ended().size() == 1);
+    CHECK(hits.take_ended().empty());
+    // Blood Strike: 35% of the pedestrian's health, a supernatural act.
+    const sim::Character& them = *w.character(victim);
+    const int before = sim::hit_points(them);
+    REQUIRE(hits.use(w, player, *strike, victim, rng) == sim::UseOutcome::Used);
+    CHECK(me.current("BloodPool") == 2);
+    const int expected = static_cast<int>(std::round(them.current("Max_Health") * 0.35f));
+    CHECK(before - sim::hit_points(them) == expected);
+    CHECK(w.acts().supernatural >= 2);
+    CHECK(w.acts().last_supernatural == "Blood Strike");
+    // No one aimed at, no blood.
+    CHECK(hits.use(w, player, *trance, sim::kNoEntity, rng) == sim::UseOutcome::NoTarget);
+    me.set("BloodPool", 0);
+    w.advance(5.0);
+    CHECK(hits.use(w, player, *trance, victim, rng) == sim::UseOutcome::NoBlood);
 }

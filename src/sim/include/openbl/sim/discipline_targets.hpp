@@ -1,0 +1,109 @@
+#pragma once
+
+// The powers aimed at others (docs/scripting/disciplines.md#powers-aimed-at-others),
+// as vampire.dll picks their hits: a target's kind against a power's
+// Affects_Filters and Affects_Tables (the check at 0x101daad0, the table's
+// pick by a roll at 0x101db430), the hit applied to it for its Duration,
+// and the caster's blood and recovery time.
+
+#include "openbl/formats/vdata.hpp"
+#include "openbl/sim/entity.hpp"
+
+#include <map>
+#include <random>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace openbl::sim {
+
+class World;
+class Player;
+
+// What a target is to a power's filters.
+struct TargetKind {
+    bool critter = false;      // A character at all.
+    bool supernatural = false; // IsSupernatural: the template's Supernatural.
+    bool boss = false;         // IsBossMonster: the template's Boss.
+    bool invulnerable = false; // FL_GODMODE (the player's MakePlayerUnkillable).
+    bool player = false;
+    std::string template_name;
+    int strata = 0; // The template's DisciplineStrata (humans 0).
+};
+TargetKind target_kind(World& world, EntityId id);
+
+// Whether `kind` passes `filters` (an Affects_Filters block; vampire.dll's
+// 0x101daad0): Critter, Human (neither supernatural nor a boss),
+// Supernatural and No_Supernatural, Boss and No_Boss, Invulnerable and
+// No_Invulnerable, Player, No_Self (`self`), No_Friends (`friendly`),
+// Primary_Target (`primary`: the one aimed at), a CharTemplate by name, a
+// DisciplineStrata. NonCombatant and Combatant pass (not modelled).
+bool affects(const formats::VdataFields& filters, const TargetKind& kind, bool self, bool friendly, bool primary);
+
+// The hit table `power` deals `kind`: nothing when its Affects_Filters
+// refuse it; else the first Affects_Table whose filters it meets decides,
+// `roll` (0 to 100) laid over its Mappings' chances in order and the
+// Default_Mapping's table for the rest; empty: no hit (0x101db430).
+std::string pick_hit(const formats::DisciplineTarget& power, const TargetKind& kind, int roll, bool self = false,
+                     bool friendly = false, bool primary = true);
+
+// The character the player aims a power at: the first hit by a ray from
+// the eyes along the view, within `range`; kNoEntity when none.
+EntityId find_discipline_target(World& world, const Player& player, float pitch, float yaw, float range);
+
+// A number or a range ("10-14", "19-35%", "35%") rolled with `rng`.
+float roll_range(std::string_view text, std::mt19937& rng);
+
+// A hit in force on a target.
+struct DisciplineHit {
+    std::string power; // The power's InternalName.
+    std::string name;  // The power's Name.
+    std::string table; // The hit table's name.
+    EntityId target = kNoEntity, caster = kNoEntity;
+    std::string schedule;     // Its AI_Schedule, the victim's state for the game.
+    std::string effect;       // Its trait effect group on the target, off when it ends.
+    float damage = 0;         // Dmg_Health dealt.
+    double until = 0;         // When it ends; below 0, not by time.
+    bool remove_on_damage = false, remove_on_bump = false;
+    std::string end_schedule, interrupt_schedule; // OnEnd's and OnInterrupt's AI_Schedule.
+    bool interrupted = false; // Ended by damage or a bump rather than its time.
+};
+
+enum class UseOutcome {
+    Used,       // Cast: the hits begun (take_begun), or none when no one was affected.
+    NoTarget,   // Aimed at no one.
+    Recovering, // Its RecoveryTime is not up.
+    NoBlood,    // Short of its BloodCost.
+};
+
+// The hits of the player's powers on others.
+class DisciplineHits {
+public:
+    // The player casts `power` at `target` (the one aimed at; kNoEntity for
+    // a power that spreads from the caster): the blood paid and the
+    // recovery started, then each affected character's hit picked and
+    // applied: its damage (Dmg_Health, a percent of Max_Health), its
+    // effect, its duration; the power's supernatural act registered.
+    UseOutcome use(World& world, Player& player, const formats::DisciplineTarget& power, EntityId target,
+                   std::mt19937& rng);
+    // Ends the hits whose time is up.
+    void advance(World& world);
+    // ShouldRemove_OnTakeDamage and _OnWasBumped: the hits on `victim` so marked end.
+    void on_damage(World& world, EntityId victim);
+    void on_bump(World& world, EntityId victim);
+    const std::vector<DisciplineHit>& hits() const { return hits_; }
+    const DisciplineHit* on(EntityId target) const;
+    // Since the last call: the hits begun, and those ended (`interrupted`
+    // says how), for the game's particles, sounds and NPC states.
+    std::vector<DisciplineHit> take_begun() { return std::exchange(begun_, {}); }
+    std::vector<DisciplineHit> take_ended() { return std::exchange(ended_, {}); }
+    // When `power` (by InternalName) may be used again; 0 if at once.
+    double ready_at(std::string_view power) const;
+
+private:
+    void end(World& world, std::size_t index, bool interrupted);
+    std::vector<DisciplineHit> hits_, begun_, ended_;
+    std::map<std::string, double> ready_;
+};
+
+} // namespace openbl::sim
