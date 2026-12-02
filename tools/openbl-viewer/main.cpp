@@ -1033,8 +1033,12 @@ public:
                 menu_kind_ = 0;
                 fighter_.stop();
                 gun_ready_ = false;
-                if (!wield("item_w_fists")) {
-                    std::cout << "frenzy: no fists to wield\n";
+                if (!formats::iequals(wielded_, "item_w_fists")) {
+                    // The moves change under a knockdown's animations: it ends.
+                    knockdown_.reset();
+                    if (!wield("item_w_fists")) {
+                        std::cout << "frenzy: no fists to wield\n";
+                    }
                 }
                 fists_ = true;
                 camera_mode_.wield(game::CameraClass::Melee);
@@ -2662,6 +2666,38 @@ private:
                 }
                 simulation_->play_sound(d.victim, "disciplines/potence/melee_hit.wav");
             }
+            // A blast (DMG_BLAST, 64) throws the player: away from the
+            // damage's attacker, centre to centre (backward with none), at
+            // its damage x 50 units a second within 200 and 1000, the
+            // vertical share tripled, added to its velocity (0x10331144;
+            // CBasePlayer's 0x10171150 takes it, NPCs' is empty). OpenBL
+            // plays the flying knockback for it.
+            if ((d.bits & 64) && mine && !player->dead()) {
+                const formats::Vec3 at = player->feet();
+                const formats::Vec3 centre{at[0], at[1], at[2] + 36.0f};
+                const sim::Entity* from = d.attacker != sim::kNoEntity ? simulation_->entity(d.attacker) : nullptr;
+                formats::Vec3 source;
+                if (from) {
+                    source = from->origin();
+                } else {
+                    const float yaw = player->facing() * 0.017453292f;
+                    source = {centre[0] + std::cos(yaw), centre[1] + std::sin(yaw), centre[2]};
+                }
+                const formats::Vec3 dir{centre[0] - source[0], centre[1] - source[1], centre[2] - source[2]};
+                const float length = std::max(std::sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]), 1e-3f);
+                const float speed = sim::blast_throw_speed(d.points);
+                const formats::Vec3& v = player->velocity();
+                const formats::Vec3 thrown{v[0] + dir[0] / length * speed, v[1] + dir[1] / length * speed,
+                                           v[2] + dir[2] / length * speed * 3.0f};
+                static constexpr const char* kAway[] = {"BACK", "LEFT", "FORWARD", "RIGHT"};
+                const game::StruckSide side = game::struck_side(at, player->facing(), source);
+                const std::string into = std::string("ACT_KNOCKBACK_FLYING_INTO_") + kAway[static_cast<int>(side)];
+                sim::Player& me = *simulation_->player();
+                if (!throw_player(me, thrown, source, into)) {
+                    me.launch(thrown);
+                }
+                std::cout << "blast: thrown at " << speed << " (" << into << ")\n";
+            }
         }
         // Obfuscate's cover (docs/scripting/perception.md#obfuscate): broken,
         // D_ObfuscateBroke_Emitter on the player's spine (vampire.dll
@@ -2935,6 +2971,25 @@ private:
                             player_clock_);
             simulation_->perception().note_player_action(sim::kObfuscateAttacking);
         }
+    }
+    // The player thrown (a flying knockback, a blast): off the ground at
+    // `velocity`, playing `into` (an ACT_KNOCKBACK_FLYING_INTO_* reaction)
+    // facing square to `from`, then the flight's loop in the air and the
+    // landing once down; false without the animations (nothing done).
+    bool throw_player(sim::Player& player, const formats::Vec3& velocity, const formats::Vec3& from,
+                      const std::string& into_name) {
+        const game::MeleeAttack* into = melee_moves_.reaction(into_name);
+        const game::MeleeAttack* idle = melee_moves_.reaction("ACT_KNOCKBACK_FLYING_IDLE");
+        const game::MeleeAttack* land = melee_moves_.reaction("ACT_KNOCKBACK_FLYING_LAND");
+        if (!into || !idle || !land) {
+            return false;
+        }
+        const formats::Vec3 at = player.feet();
+        const game::StruckSide side = game::struck_side(at, player.facing(), from);
+        player.launch(velocity);
+        fighter_.stop();
+        knockdown_ = Knockdown{fight_clock_, ++knockdown_number_, into, idle, land, game::struck_yaw(at, from, side)};
+        return true;
     }
     // An attack with `item` as onlookers see it (docs/scripting/reactions.md):
     // the item's CriminalLevel (the fists' 1). A kill is the sim's act of 4
@@ -3282,22 +3337,13 @@ private:
         // the attacker, harder for a higher attack value): the throw, the
         // flight's loop in the air, the landing once down.
         if (std::string_view(knockback).starts_with("ACT_KNOCKBACK_FLYING") && !player.dead()) {
-            const game::MeleeAttack* into = melee_moves_.reaction(knockback);
-            const game::MeleeAttack* idle = melee_moves_.reaction("ACT_KNOCKBACK_FLYING_IDLE");
-            const game::MeleeAttack* land = melee_moves_.reaction("ACT_KNOCKBACK_FLYING_LAND");
-            if (into && idle && land) {
-                float dx = at[0] - from[0], dy = at[1] - from[1];
-                const float length = std::max(std::hypot(dx, dy), 1e-3f);
-                dx /= length;
-                dy /= length;
-                const auto [ground, up] =
-                    game::NpcActions::launch_speed(static_cast<float>(attacker->trait(weapon->feat).value_or(0)));
-                player.launch({dx * ground, dy * ground, up});
-                fighter_.stop();
-                knockdown_ = Knockdown{fight_clock_, ++knockdown_number_, into, idle, land,
-                                       game::struck_yaw(at, from, side)};
-                std::cout << ", " << taken << " damage, " << sim::hit_points(*me) << " left (thrown: " << into->label
-                          << ")\n";
+            const float dx = at[0] - from[0], dy = at[1] - from[1];
+            const float length = std::max(std::hypot(dx, dy), 1e-3f);
+            const auto [ground, up] =
+                game::NpcActions::launch_speed(static_cast<float>(attacker->trait(weapon->feat).value_or(0)));
+            if (throw_player(player, {dx / length * ground, dy / length * ground, up}, from, knockback)) {
+                std::cout << ", " << taken << " damage, " << sim::hit_points(*me) << " left (thrown: "
+                          << knockdown_->into->label << ")\n";
                 return;
             }
             knockback = "ACT_KNOCKBACK_FLYING_LAND";

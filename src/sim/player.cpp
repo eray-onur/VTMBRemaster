@@ -259,13 +259,13 @@ bool Player::dead() const {
     return c && sim::dead(*c);
 }
 
-int Player::hurt(World& world, float amount, int bits) {
+int Player::hurt(World& world, float amount, int bits, EntityId attacker) {
     Character* c = character();
     if (!c || dead()) {
         return 0;
     }
     if (amount > 0) {
-        world.note_damage({id(), amount, bits, kNoEntity});
+        world.note_damage({id(), amount, bits, attacker});
     }
     const int taken = take_damage(*c, amount, bits, unkillable);
     hurt_events(world, taken);
@@ -273,7 +273,7 @@ int Player::hurt(World& world, float amount, int bits) {
     return taken;
 }
 
-int Player::hurt(World& world, const DiceDamage& damage) {
+int Player::hurt(World& world, const DiceDamage& damage, EntityId attacker) {
     Character* c = character();
     if (!c || dead()) {
         return 0;
@@ -282,7 +282,7 @@ int Player::hurt(World& world, const DiceDamage& damage) {
     // damage's bits.
     const int points = roll_damage(*c, damage, rng_);
     if (points > 0) {
-        world.note_damage({id(), static_cast<float>(points), damage.bits, kNoEntity});
+        world.note_damage({id(), static_cast<float>(points), damage.bits, attacker});
     }
     const int taken = points > 0 ? take_damage(*c, static_cast<float>(points), damage.bits, unkillable) : 0;
     hurt_events(world, taken);

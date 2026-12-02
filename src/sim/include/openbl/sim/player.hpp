@@ -110,8 +110,8 @@ public:
     // (falls). Either restarts the slow healing; the events_player entities
     // fire OnPlayerTookDamage, and OnPlayerKilled when it kills. Returns the
     // points taken.
-    int hurt(World& world, float amount, int bits);
-    int hurt(World& world, const DiceDamage& damage);
+    int hurt(World& world, float amount, int bits, EntityId attacker = kNoEntity);
+    int hurt(World& world, const DiceDamage& damage, EntityId attacker = kNoEntity);
     bool dead() const;
     // MakePlayerUnkillable (the tutorial): damage stops short of death.
     bool unkillable = false;

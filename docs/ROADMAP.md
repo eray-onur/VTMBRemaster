@@ -154,7 +154,8 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] Damage effects: burning, freezing and shocks on the body and the player's screen
 - [x] Frenzy: the checks (big hits, hunger, scripts' inputs) against Humanity with the blood's and `Frenzy_Check_Mod`'s weight, the cooldowns, the clan's effect and the messages for ten seconds, the no-frenzy areas; the viewer's Beast runs the player at the nearest NPC along the nav graph, feeds or strikes, the view red ([scripting/frenzy.md](scripting/frenzy.md))
 - [ ] Frenzy: the shadow's hunt with no one near, the FrenzyBar, the RedVision post effect proper
-- [ ] Damage: `trigger_hurt`'s push (`damagevelocitymag`), blasts' throw, Blood Shield
+- [x] Damage: blasts' throw of the player (`DMG_BLAST`: away from the attacker at the damage × 50, 200 to 1000, played as a flying knockback; `la_ventruetower_2`'s explosion trigger); `trigger_hurt`'s `damagevelocitymag` moves physics objects only, never the player ([scripting/damage.md](scripting/damage.md#trigger_hurt))
+- [ ] Damage: Blood Shield's `HealthBuffer` (with Thaumaturgy); NPC throwing attacks (the Chang brothers' blasts)
 - [ ] Triggers: filters (`filter_activator_name` and the others), NPCs touching, `trigger_look`, the Bloodlines-specific ones (stealth, werewolf zones, discipline context)
 - [x] Player: the jump as `rules.txt` and `vampire.dll` make it (BaseJumpVelocity 185, kept while the button is held for JumpHoldTime 0.2 s: 28 units tapped, 65 held), checked on footage
 - [ ] Player: speeds measured against the original (provisional 190 run, 90 walk); the Jumping feat's tables; static props and models as obstacles; ladders, water

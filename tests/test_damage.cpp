@@ -387,3 +387,10 @@ TEST_CASE("Damage: melee blows, as the original rolls them") {
                                       {16, 16, 36}, contents::Monster);
     CHECK(through.fraction == 1.0f);
 }
+
+TEST_CASE("Damage: a blast throws at its damage times 50, within 200 and 1000") {
+    CHECK(sim::blast_throw_speed(1.0f) == doctest::Approx(200.0f));
+    CHECK(sim::blast_throw_speed(4.0f) == doctest::Approx(200.0f));
+    CHECK(sim::blast_throw_speed(10.0f) == doctest::Approx(500.0f));
+    CHECK(sim::blast_throw_speed(30.0f) == doctest::Approx(1000.0f));
+}

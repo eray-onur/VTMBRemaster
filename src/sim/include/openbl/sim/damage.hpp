@@ -73,6 +73,13 @@ int defense_difficulty(const Character& c);
 // burns use DamageFilterFlame).
 float damage_filter(const Character& c, DamageKind kind, int bits);
 
+// A blast's throw of the player (DMG_BLAST; CreateDamageEffects at
+// 0x10331211): the damage times 50 units a second, within 200 and 1000.
+inline float blast_throw_speed(float points) {
+    const float speed = points * 50.0f;
+    return speed < 200.0f ? 200.0f : speed > 1000.0f ? 1000.0f : speed;
+}
+
 // --- Melee (docs/scripting/melee.md#resolution) ------------------------------
 
 // A melee weapon's attack, from its item's activation.
