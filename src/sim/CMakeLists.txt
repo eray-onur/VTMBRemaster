@@ -19,6 +19,7 @@ add_library(openbl_sim
     stealth_kill.cpp
     triggers.cpp
     usables.cpp
+    cops.cpp
     world.cpp)
 add_library(openbl::sim ALIAS openbl_sim)
 

@@ -1,0 +1,87 @@
+#pragma once
+
+// The cops' response to the player's crimes (docs/scripting/reactions.md#cops),
+// as vampire.dll's CBasePlayer keeps it: an NPC fleeing or attacking a
+// criminal act reports it (CriminalActWitnessed 0x1017f2a0: the
+// Criminal_Violation line, and SpawnResponseCops 0x1017ed00), which after
+// debug_response_timer_min..max seconds (5 to 7.5) becomes the response
+// (0x1017ee80): one cop fewer than the act's level, at least one, unless an
+// act of that level or higher was answered within debug_cop_grace_time (30
+// s). In a cop wait area (events_world's copwaitarea: the shops and
+// apartments) nothing is spawned: events_world fires OnCopsOutside with the
+// copwaitgrace and OnCopsComing, and the map does the rest; elsewhere the
+// npc_maker named CopGenerator makes them (the hubs). Cops chasing the
+// player are the pursuit mode (0x1017f650, 0x1017f6e0: OnStartCopPursuitMode
+// with the first, OnEndCopPursuitMode with the last), whose end starts the
+// heightened alert, debug_heightened_alert_expire_time (40 s) of
+// OnStartCopAlertMode and Cop_Heightened_Alert_Start, then
+// OnEndCopAlertMode and Cop_Heightened_Alert_End (0x1017f900-0x1017fa14).
+
+#include "openbl/formats/bsp.hpp"
+#include "openbl/sim/entity.hpp"
+
+#include <random>
+#include <utility>
+#include <vector>
+
+namespace openbl::sim {
+
+class World;
+
+class CopResponse {
+public:
+    static constexpr double kResponseMin = 5.0, kResponseMax = 7.5; // debug_response_timer_min, _max.
+    static constexpr double kGraceSeconds = 30.0;                   // debug_cop_grace_time.
+    static constexpr double kAlertSeconds = 40.0;                   // debug_heightened_alert_expire_time.
+    static constexpr int kCriminalViolation = 5;                    // infobartypes.txt's Criminal_Violation.
+    static constexpr int kAlertStart = 59, kAlertEnd = 60;          // Cop_Heightened_Alert_Start, _End.
+
+    // A cop made for the player, and the scene it is sent to.
+    struct Spawned {
+        EntityId cop = kNoEntity;
+        formats::Vec3 where{};
+    };
+
+    // NPC `npc` fled or attacked a criminal act of `level` done at `where`:
+    // nothing outside a safe area (worldspawn's safearea 0); else the
+    // player's Criminal_Violation line and a response asked for, or the
+    // one pending raised to the level.
+    void witnessed(World& world, int level, EntityId npc, const formats::Vec3& where);
+    // World::advance: the response when its time comes, the alert's end.
+    void advance(World& world);
+    // How many cops chase the player now (the game's NpcCombat: its npc_VCops
+    // fighting): the pursuit mode starts with the first and ends with the
+    // last, into the heightened alert.
+    void set_pursuing(World& world, int count);
+
+    int pursuing() const { return pursuing_; }
+    bool heightened() const { return alert_; }
+    // A response is due at this time (world time); below 0: none pending.
+    double due() const { return due_; }
+    int due_level() const { return level_; }
+    // A wait area's cops are on their way (OnCopsOutside fired).
+    bool coming() const { return coming_; }
+    // How many cops a level brings (CopsForLevel 0x1017ec10).
+    static int cops_for(int level) { return std::max(level - 1, 1); }
+    // The cops made since last taken, for the game to send to the scene.
+    std::vector<Spawned> take_spawned() { return std::exchange(spawned_, {}); }
+
+private:
+    void respond(World& world, int level, EntityId npc, const formats::Vec3& where);
+    void fire(World& world, std::string_view output, std::string_view parameter = {});
+
+    double due_ = -1;
+    int level_ = 0;
+    EntityId npc_ = kNoEntity;
+    formats::Vec3 where_{};
+    double grace_until_ = -1; // The grace after the last response, and the level it answered.
+    int grace_level_ = 0;
+    bool coming_ = false;
+    int pursuing_ = 0;
+    bool alert_ = false;
+    double alert_until_ = -1;
+    std::vector<Spawned> spawned_;
+    std::mt19937 rng_{19970101};
+};
+
+} // namespace openbl::sim

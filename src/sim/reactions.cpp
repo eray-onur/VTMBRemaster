@@ -162,6 +162,8 @@ void Reactions::react(World& world, EntityId npc, Witness& w, bool supernatural,
     } else {
         w.criminal_level = std::max(w.criminal_level, level);
         w.criminal_at = now;
+        // CriminalActWitnessed (0x1017f2a0): the cops hear of it.
+        world.cops().witnessed(world, level, npc, where);
     }
 }
 

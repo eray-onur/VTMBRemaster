@@ -8,6 +8,7 @@
 #include "openbl/formats/bsp.hpp"
 #include "openbl/sim/character.hpp"
 #include "openbl/sim/collision.hpp"
+#include "openbl/sim/cops.hpp"
 #include "openbl/sim/entity.hpp"
 #include "openbl/sim/perception.hpp"
 #include "openbl/sim/reactions.hpp"
@@ -162,6 +163,9 @@ public:
     PlayerActs& acts() { return acts_; }
     const PlayerActs& acts() const { return acts_; }
     Reactions& reactions() { return reactions_; }
+    // The cops' response to the crimes NPCs saw (docs/scripting/reactions.md#cops).
+    CopResponse& cops() { return cops_; }
+    const CopResponse& cops() const { return cops_; }
     void criminal_act(int level, double seconds = -1, std::string_view name = {}) {
         acts_.criminal_act(time_, level, seconds, name);
     }
@@ -433,6 +437,7 @@ private:
     Perception perception_;
     PlayerActs acts_;
     Reactions reactions_;
+    CopResponse cops_;
     double masquerade_grace_until_ = -1;
     std::vector<std::string> infobars_;
     std::optional<EntityId> terminal_request_;
@@ -453,5 +458,10 @@ private:
 using EntityFactory = std::function<std::unique_ptr<Entity>(EntityId, formats::BspEntityPairs)>;
 using EntityClasses = std::map<std::string, EntityFactory, std::less<>>; // By lowercase classname.
 const EntityClasses& entity_classes();
+
+// Makes an NPC from npc_maker `maker` now (its Spawn), `force` ignoring its
+// MaxLiveChildren and MaxNPCCount (the cops' CopGenerator). kNoEntity if
+// `maker` is no npc_maker or its limits forbid.
+EntityId spawn_from_maker(World& world, EntityId maker, bool force);
 
 } // namespace openbl::sim

@@ -1259,6 +1259,19 @@ public:
             simulation_->note_combat(); // The schemes' combat music.
         }
         npc_reactions_.update(*simulation_, npc_actions_, npc_combat_, player, fight_clock_, dt, melee_rng_);
+        // The cops (docs/scripting/reactions.md#cops): those fighting the
+        // player are its pursuit; those made for a crime are sent to the scene.
+        int pursuing = 0;
+        for (sim::EntityId id = 0; id < simulation_->entity_count(); ++id) {
+            const sim::Entity* e = simulation_->entity(id);
+            if (e && !e->removed() && formats::iequals(e->classname(), "npc_VCop") && npc_combat_.fighting(id)) {
+                ++pursuing;
+            }
+        }
+        simulation_->cops().set_pursuing(*simulation_, pursuing);
+        for (const sim::CopResponse::Spawned& s : simulation_->cops().take_spawned()) {
+            npc_reactions_.send(*simulation_, npc_actions_, s.cop, s.where, fight_clock_);
+        }
         for (const std::string& line : npc_reactions_.take_log()) {
             std::cout << "reaction: " << line << "\n";
         }

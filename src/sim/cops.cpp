@@ -1,0 +1,128 @@
+#include "openbl/sim/cops.hpp"
+
+#include "openbl/formats/path.hpp"
+#include "openbl/sim/player.hpp"
+#include "openbl/sim/world.hpp"
+
+#include <algorithm>
+#include <string>
+
+namespace openbl::sim {
+namespace {
+
+Entity* events_world(World& world) {
+    const auto ids = world.find_by_class("events_world");
+    return ids.empty() ? nullptr : world.entity(ids.front());
+}
+
+int safe_area(World& world) {
+    const auto spawn = world.find_by_class("worldspawn");
+    const Entity* ws = spawn.empty() ? nullptr : world.entity(spawn.front());
+    return ws ? static_cast<int>(ws->number("safearea", 0.0f)) : 0;
+}
+
+} // namespace
+
+void CopResponse::fire(World& world, std::string_view output, std::string_view parameter) {
+    Entity* events = events_world(world);
+    const Player* p = world.player();
+    if (events) {
+        events->fire_output(world, output, p ? p->id() : kNoEntity, parameter);
+    }
+}
+
+void CopResponse::witnessed(World& world, int level, EntityId npc, const formats::Vec3& where) {
+    if (level <= 0 || safe_area(world) == 0) {
+        return; // Combat areas have no law.
+    }
+    // SpawnResponseCops: a new request, or the pending one raised.
+    if (due_ < 0) {
+        world.infobar("Criminal_Violation", kCriminalViolation);
+        level_ = level;
+        npc_ = npc;
+        where_ = where;
+        due_ = world.time() + std::uniform_real_distribution<double>(kResponseMin, kResponseMax)(rng_);
+    } else if (level > level_) {
+        world.infobar("Criminal_Violation", kCriminalViolation);
+        level_ = level;
+        npc_ = npc;
+        where_ = where;
+    }
+}
+
+void CopResponse::respond(World& world, int level, EntityId npc, const formats::Vec3& where) {
+    const double now = world.time();
+    // The grace: the first act's cops, then only what a higher level adds.
+    int cops = 0;
+    if (now > grace_until_) {
+        cops = cops_for(level);
+        grace_level_ = level;
+        grace_until_ = now + kGraceSeconds;
+    } else if (level > grace_level_) {
+        cops = cops_for(level) - cops_for(grace_level_);
+        grace_level_ = level;
+        grace_until_ = now + kGraceSeconds;
+    }
+    Entity* events = events_world(world);
+    if (events && events->number("copwaitarea") != 0) {
+        // A wait area: the map's cops come in copwaitgrace seconds (the
+        // scripts and triggers spawn them); told once.
+        if (!coming_) {
+            coming_ = true;
+            const float grace = events->number("copwaitgrace", 0.0f);
+            if (grace != 0.0f) {
+                fire(world, "OnCopsComing");
+            }
+            fire(world, "OnCopsOutside", std::to_string(grace));
+        }
+        return;
+    }
+    // The CopGenerator makes them (the original's CopGenerator: "Could not
+    // find NPCMaker( CopGenerator )" without one), as many as the level says,
+    // and they go to the scene (take_spawned).
+    const auto makers = world.find_by_name("CopGenerator");
+    if (makers.empty()) {
+        return;
+    }
+    for (int i = 0; i < cops; ++i) {
+        const EntityId cop = spawn_from_maker(world, makers.front(), true);
+        if (cop != kNoEntity) {
+            spawned_.push_back({cop, where});
+        }
+    }
+    (void)npc;
+}
+
+void CopResponse::advance(World& world) {
+    const double now = world.time();
+    if (due_ >= 0 && now >= due_) {
+        due_ = -1;
+        // The witness must still be about (the original keeps its handle).
+        if (const Entity* e = world.entity(npc_); e && !e->removed()) {
+            respond(world, level_, npc_, where_);
+        }
+    }
+    if (alert_ && pursuing_ == 0 && now >= alert_until_) {
+        alert_ = false;
+        fire(world, "OnEndCopAlertMode");
+        world.infobar("Cop_Heightened_Alert_End", kAlertEnd);
+    }
+}
+
+void CopResponse::set_pursuing(World& world, int count) {
+    count = std::max(count, 0);
+    if (count > 0 && pursuing_ == 0) {
+        fire(world, "OnStartCopPursuitMode");
+        alert_ = false;
+    } else if (count == 0 && pursuing_ > 0) {
+        fire(world, "OnEndCopPursuitMode");
+        // The heightened alert: 40 seconds of it, unless they take up the chase again.
+        alert_ = true;
+        alert_until_ = world.time() + kAlertSeconds;
+        fire(world, "OnStartCopAlertMode");
+        world.infobar("Cop_Heightened_Alert_Start", kAlertStart);
+    }
+    pursuing_ = count;
+}
+
+} // namespace openbl::sim

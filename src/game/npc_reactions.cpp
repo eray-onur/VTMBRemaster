@@ -216,6 +216,25 @@ void NpcReactions::struck(sim::World& world, NpcActions& actions, sim::EntityId 
     log_.push_back(name_of(*e) + " flees (struck)");
 }
 
+void NpcReactions::send(sim::World& world, NpcActions& actions, sim::EntityId id, const formats::Vec3& where,
+                        float time) {
+    const sim::Entity* e = world.entity(id);
+    const sim::Character* c = e ? world.character(id) : nullptr;
+    if (!c || sim::dead(*c)) {
+        return;
+    }
+    Npc& n = npcs_[id];
+    n.alert_level = kHeightened;
+    n.errand = Errand::Sound;
+    n.run = true;
+    n.goal = where;
+    n.noise_owner = sim::kNoEntity;
+    n.line_at = n.move_at = time;
+    begin(world, actions, id, n, State::Investigating, time);
+    n.said = true; // No line: it was sent.
+    log_.push_back(name_of(*e) + " is sent to the scene");
+}
+
 void NpcReactions::look_about(sim::World& world, NpcActions& actions, sim::Entity& e, Npc& n, std::string_view fidget,
                               float time, float dt, std::mt19937& rng) {
     if (actions.loop(world, e.id(), fidget, time)) {

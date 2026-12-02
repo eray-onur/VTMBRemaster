@@ -230,6 +230,60 @@ public:
     }
 };
 
+// events_world (one a map, targetname "world"; docs/scripting/reactions.md#cops):
+// the map's standing with the law and the Masquerade, and the outputs the
+// cops' response fires (OnCopsOutside, OnCopsComing, OnStart/EndCopPursuitMode,
+// OnStart/EndCopAlertMode; CopResponse). Keys: copwaitarea and copwaitgrace
+// (a wait area's cops come later, outside), nosferatu_tolerrant,
+// nofrenzyarea, the wetness fades. Inputs: SetSafeArea (0 combat, 1 safe, 2
+// elysium; the original keeps it here, OpenBL on worldspawn's safearea,
+// which the reactions and the HUD read), SetCopWaitArea, SetCopGrace,
+// SetNosferatuTolerant (worldspawn's nosferatu_tolerrant), SetNoFrenzyArea.
+// Taken and left: AIEnable, FadeGlobalWetness, HideCutsceneInterferingEntities,
+// UnhideCutsceneInterferingEntities, PlayEndCredits.
+class EventsWorld final : public Entity {
+public:
+    using Entity::Entity;
+    bool input(World& world, std::string_view name, std::string_view parameter, EntityId activator,
+               EntityId caller) override {
+        const auto worldspawn = [&]() -> Entity* {
+            const auto ids = world.find_by_class("worldspawn");
+            return ids.empty() ? nullptr : world.entity(ids.front());
+        };
+        if (iequals(name, "SetSafeArea")) {
+            const int level = std::clamp(std::atoi(std::string(parameter).c_str()), 0, 2);
+            if (Entity* ws = worldspawn()) {
+                ws->set_value("safearea", std::to_string(level));
+            }
+            return true;
+        }
+        if (iequals(name, "SetNosferatuTolerant")) {
+            if (Entity* ws = worldspawn()) {
+                ws->set_value("nosferatu_tolerrant", std::atoi(std::string(parameter).c_str()) != 0 ? "1" : "0");
+            }
+            return true;
+        }
+        if (iequals(name, "SetCopWaitArea")) {
+            set_value("copwaitarea", std::atoi(std::string(parameter).c_str()) != 0 ? "1" : "0");
+            return true;
+        }
+        if (iequals(name, "SetCopGrace")) {
+            set_value("copwaitgrace", std::string(parameter));
+            return true;
+        }
+        if (iequals(name, "SetNoFrenzyArea")) {
+            set_value("nofrenzyarea", std::atoi(std::string(parameter).c_str()) != 0 ? "1" : "0");
+            return true;
+        }
+        if (iequals(name, "AIEnable") || iequals(name, "FadeGlobalWetness") ||
+            iequals(name, "HideCutsceneInterferingEntities") || iequals(name, "UnhideCutsceneInterferingEntities") ||
+            iequals(name, "PlayEndCredits")) {
+            return true; // Nothing of theirs is built.
+        }
+        return Entity::input(world, name, parameter, activator, caller);
+    }
+};
+
 } // namespace
 
 // npc_maker, npc_maker_zombie: makes the NPC whose keys it carries (its
@@ -267,22 +321,17 @@ public:
         }
     }
     const std::vector<EntityId>& children() const { return children_; }
-
-private:
-    void schedule(World& world) {
-        const float every = number("SpawnFrequency", 0.0f);
-        set_next_think(enabled_ && every > 0 ? std::optional<double>(world.time() + every) : std::nullopt);
-    }
-    void make_npc(World& world) {
+    // One now; `force` past its limits (the cops' CopGenerator).
+    EntityId make_npc(World& world, bool force = false) {
         std::size_t alive = 0;
         for (const EntityId child : children_) {
             const Entity* e = world.entity(child);
             const Character* c = world.character(child);
             alive += e && !e->removed() && !(c && dead(*c)) ? 1 : 0;
         }
-        if (alive >= static_cast<std::size_t>(std::max(number("MaxLiveChildren", 1.0f), 0.0f)) ||
-            (value("Flag_InfChild") != "1" && made_ >= static_cast<int>(number("MaxNPCCount", 1.0f)))) {
-            return;
+        if (!force && (alive >= static_cast<std::size_t>(std::max(number("MaxLiveChildren", 1.0f), 0.0f)) ||
+                       (value("Flag_InfChild") != "1" && made_ >= static_cast<int>(number("MaxNPCCount", 1.0f))))) {
+            return kNoEntity;
         }
         static constexpr std::string_view kOwn[] = {"classname", "targetname", "spawnflags", "MaxNPCCount",
                                                     "SpawnFrequency", "MaxLiveChildren", "NPCType", "NPCTargetname"};
@@ -302,6 +351,13 @@ private:
         children_.push_back(child);
         ++made_;
         fire_output(world, "OnSpawnNPC", child);
+        return child;
+    }
+
+private:
+    void schedule(World& world) {
+        const float every = number("SpawnFrequency", 0.0f);
+        set_next_think(enabled_ && every > 0 ? std::optional<double>(world.time() + every) : std::nullopt);
     }
 
     bool enabled_ = true;
@@ -309,10 +365,16 @@ private:
     std::vector<EntityId> children_;
 };
 
+EntityId spawn_from_maker(World& world, EntityId maker, bool force) {
+    auto* m = dynamic_cast<NpcMaker*>(world.entity(maker));
+    return m ? m->make_npc(world, force) : kNoEntity;
+}
+
 void add_logic_classes(EntityClasses& classes) {
     classes["npc_maker"] = make<NpcMaker>();
     classes["npc_maker_zombie"] = make<NpcMaker>();
     classes["events_player"] = make<EventsPlayer>();
+    classes["events_world"] = make<EventsWorld>();
     classes["logic_auto"] = make<LogicAuto>();
     classes["logic_relay"] = make<LogicRelay>();
     classes["logic_timer"] = make<LogicTimer>();

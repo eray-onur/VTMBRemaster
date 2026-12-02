@@ -66,6 +66,9 @@ public:
     // back: it runs (the original's damage conditions put an unarmed NPC
     // to flight; an armed one fights, NpcCombat::provoke).
     void struck(sim::World& world, NpcActions& actions, sim::EntityId id, float time);
+    // NPC `id` sent to `where` at a run, heightened (a cop made for the
+    // player's crime: the original tells them where the player was).
+    void send(sim::World& world, NpcActions& actions, sim::EntityId id, const formats::Vec3& where, float time);
     State state(sim::EntityId id) const {
         const auto it = npcs_.find(id);
         return it == npcs_.end() ? State::None : it->second.state;

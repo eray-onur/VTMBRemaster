@@ -344,6 +344,7 @@ void World::advance(double seconds) {
     perception_.advance(*this, seconds);
     acts_.expire(time_);
     reactions_.advance(*this, seconds);
+    cops_.advance(*this);
 }
 
 bool World::masquerade_violation(EntityId witness) {

@@ -1,0 +1,191 @@
+#include "openbl/game/npc_actions.hpp"
+#include "openbl/game/npc_combat.hpp"
+#include "openbl/game/npc_reactions.hpp"
+#include "openbl/game/session.hpp"
+#include "openbl/sim/cops.hpp"
+#include "openbl/sim/player.hpp"
+#include "openbl/sim/world.hpp"
+#include "openbl/vfs/game_filesystem.hpp"
+#include "test_support.hpp"
+
+#include <doctest/doctest.h>
+
+#include <cmath>
+#include <string>
+
+using namespace openbl;
+
+namespace {
+
+std::size_t cops_in(const sim::World& w) {
+    return w.find_by_class("npc_VCop").size();
+}
+
+bool hidden(const sim::World& w, std::string_view name) {
+    const auto ids = w.find_by_name(name);
+    REQUIRE_FALSE(ids.empty());
+    return w.entity(ids.front())->hidden();
+}
+
+} // namespace
+
+TEST_CASE("Cops: how many a level brings") {
+    CHECK(sim::CopResponse::cops_for(1) == 1);
+    CHECK(sim::CopResponse::cops_for(2) == 1);
+    CHECK(sim::CopResponse::cops_for(3) == 2);
+    CHECK(sim::CopResponse::cops_for(5) == 4);
+}
+
+TEST_CASE("Cops integration: a crime seen in the hub brings the CopGenerator's cops after a few seconds") {
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem gfs(*game);
+    game::Session session(gfs, {});
+    session.start("sm_hub_1");
+    sim::World& w = session.world();
+    sim::Player& player = *w.player();
+    sim::CopResponse& cops = w.cops();
+    // Santa Monica: a safe area with a CopGenerator maker and an events_world
+    // whose pursuit outputs unhide the backup cop timer.
+    REQUIRE_FALSE(w.find_by_name("CopGenerator").empty());
+    REQUIRE_FALSE(w.find_by_class("events_world").empty());
+    const auto worldspawn = w.find_by_class("worldspawn");
+    REQUIRE(w.entity(worldspawn.front())->number("safearea") == 1);
+    const std::size_t before = cops_in(w);
+    w.take_infobars();
+    // A pedestrian saw a knife drawn (criminal 3): the Criminal_Violation
+    // line, and a response due in 5 to 7.5 s.
+    const sim::EntityId witness = w.find("pedestrian_male").front();
+    const formats::Vec3 scene = player.feet();
+    cops.witnessed(w, 3, witness, scene);
+    REQUIRE(cops.due() >= w.time() + 5.0);
+    CHECK(cops.due() <= w.time() + 7.5);
+    CHECK(cops.due_level() == 3);
+    CHECK_FALSE(w.take_infobars().empty());
+    // A lesser act meanwhile changes nothing; a worse one raises it.
+    cops.witnessed(w, 2, witness, scene);
+    CHECK(cops.due_level() == 3);
+    cops.witnessed(w, 4, witness, scene);
+    CHECK(cops.due_level() == 4);
+    w.advance(4.9);
+    CHECK(cops_in(w) == before);
+    w.advance(3.0);
+    // Level 4: three cops, hating the player, sent to the scene.
+    CHECK(cops.due() < 0);
+    CHECK(cops_in(w) == before + 3);
+    const auto spawned = cops.take_spawned();
+    REQUIRE(spawned.size() == 3);
+    for (const auto& s : spawned) {
+        const sim::Entity* e = w.entity(s.cop);
+        REQUIRE(e);
+        CHECK(e->classname() == "npc_VCop");
+        CHECK(std::string_view(e->value("player_reaction")).starts_with("D_HT"));
+        CHECK(s.where[0] == scene[0]);
+    }
+    // Within the grace, another act of the same level brings nothing; a
+    // higher one only the difference (level 6: five less three).
+    cops.witnessed(w, 4, witness, scene);
+    w.advance(8.0);
+    CHECK(cops_in(w) == before + 3);
+    cops.witnessed(w, 6, witness, scene);
+    w.advance(8.0);
+    CHECK(cops_in(w) == before + 5);
+    CHECK(cops.take_spawned().size() == 2);
+    // The grace over, a level 2 act brings its one.
+    w.advance(31.0);
+    cops.witnessed(w, 2, witness, scene);
+    w.advance(8.0);
+    CHECK(cops_in(w) == before + 6);
+    // A cop sent to the scene runs there, heightened.
+    game::NpcActions actions(gfs);
+    game::NpcCombat combat(gfs);
+    combat.reset(game::NavGraph::load(gfs, "sm_hub_1"));
+    game::NpcReactions reactions;
+    reactions.reset(combat.graph());
+    const sim::EntityId cop = cops.take_spawned().front().cop;
+    reactions.send(w, actions, cop, scene, 0.0f);
+    CHECK(reactions.state(cop) == game::NpcReactions::State::Investigating);
+    CHECK(reactions.alert_level(cop) == game::NpcReactions::kHeightened);
+    CHECK(reactions.take_log().back().ends_with(" is sent to the scene"));
+}
+
+TEST_CASE("Cops integration: the pursuit mode's outputs and the heightened alert after it") {
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem gfs(*game);
+    game::Session session(gfs, {});
+    session.start("sm_hub_1");
+    sim::World& w = session.world();
+    sim::CopResponse& cops = w.cops();
+    // The map wires OnStartCopPursuitMode to unhide the backup cop timer and
+    // OnEndCopPursuitMode to hide it again.
+    REQUIRE(hidden(w, "backup_cop_timer"));
+    cops.set_pursuing(w, 1);
+    w.advance(0.1);
+    CHECK_FALSE(hidden(w, "backup_cop_timer"));
+    CHECK(cops.pursuing() == 1);
+    CHECK_FALSE(cops.heightened());
+    cops.set_pursuing(w, 2);
+    w.advance(0.1);
+    CHECK_FALSE(hidden(w, "backup_cop_timer"));
+    w.take_infobars();
+    // The last cop gives up: the heightened alert, told, for 40 seconds.
+    cops.set_pursuing(w, 0);
+    w.advance(0.1);
+    CHECK(hidden(w, "backup_cop_timer"));
+    CHECK(cops.heightened());
+    CHECK_FALSE(w.take_infobars().empty());
+    w.advance(39.0);
+    CHECK(cops.heightened());
+    w.advance(1.5);
+    CHECK_FALSE(cops.heightened());
+    CHECK_FALSE(w.take_infobars().empty());
+    // Taken up again within the alert, the alert yields to the pursuit.
+    cops.set_pursuing(w, 1);
+    cops.set_pursuing(w, 0);
+    CHECK(cops.heightened());
+    cops.set_pursuing(w, 1);
+    CHECK_FALSE(cops.heightened());
+}
+
+TEST_CASE("Cops integration: a wait area's cops come by the map's own hand; events_world's inputs") {
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem gfs(*game);
+    game::Session session(gfs, {});
+    session.start("sm_hub_1");
+    sim::World& w = session.world();
+    sim::Player& player = *w.player();
+    sim::CopResponse& cops = w.cops();
+    const sim::EntityId events = w.find_by_class("events_world").front();
+    const sim::EntityId witness = w.find("pedestrian_male").front();
+    const std::size_t before = cops_in(w);
+    // SetCopWaitArea and SetCopGrace, as the scripts call them.
+    REQUIRE(w.fire_input(events, "SetCopWaitArea", "1", witness, witness));
+    REQUIRE(w.fire_input(events, "SetCopGrace", "20", witness, witness));
+    CHECK(w.entity(events)->number("copwaitarea") == 1);
+    CHECK(w.entity(events)->number("copwaitgrace") == 20);
+    cops.witnessed(w, 3, witness, player.feet());
+    w.advance(8.0);
+    CHECK(cops_in(w) == before); // Nothing made here: OnCopsOutside and OnCopsComing told the map.
+    CHECK(cops.coming());
+    // SetSafeArea 0 makes a combat area: no law.
+    REQUIRE(w.fire_input(events, "SetSafeArea", "0", witness, witness));
+    CHECK(w.entity(w.find_by_class("worldspawn").front())->number("safearea") == 0);
+    cops.witnessed(w, 5, witness, player.feet());
+    CHECK(cops.due() < 0);
+    REQUIRE(w.fire_input(events, "SetSafeArea", "2", witness, witness));
+    CHECK(w.entity(w.find_by_class("worldspawn").front())->number("safearea") == 2);
+    REQUIRE(w.fire_input(events, "SetNosferatuTolerant", "1", witness, witness));
+    CHECK(w.entity(w.find_by_class("worldspawn").front())->number("nosferatu_tolerrant") == 1);
+    CHECK(w.fire_input(events, "AIEnable", "1", witness, witness));
+}
