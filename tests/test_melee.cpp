@@ -281,6 +281,7 @@ TEST_CASE("Melee integration: an NPC with a melee weapon fights the player") {
     float nearest = 1e9f;
     for (int i = 1; i <= 60 * 15; ++i) {
         const float t = i / 60.0f;
+        world.advance(1.0 / 60.0); // His senses run with the world.
         blows += static_cast<int>(combat.update(world, actions, player, t, rng).size());
         actions.update(world, t);
         const formats::Vec3 p = world.entity(bat)->position();
@@ -343,6 +344,124 @@ TEST_CASE("Melee integration: an NPC with fists fights the player on sight") {
     }
     CHECK(combat.fighting(thug));
     CHECK(blows >= 2);
+}
+
+TEST_CASE("Melee integration: an NPC that loses sight of the player hunts where they were, then gives up") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/sm_warehouse_1.bsp"));
+    sim::World world(bsp);
+    world.set_rules(&rules);
+    world.set_player_character(sim::Character::from_template(rules, "Player_Brujah", 1));
+    world.start();
+    sim::Player& player = world.spawn_player();
+    world.advance(0.1);
+    const auto ids = world.find_by_name("thug_outback");
+    REQUIRE(ids.size() == 1);
+    const sim::EntityId thug = ids[0];
+    game::NpcCombat combat(fs);
+    game::NpcActions actions(fs);
+    std::mt19937 rng(7);
+    REQUIRE(combat.armed(world, thug));
+    world.fire_input(thug, "ScriptUnhide", {}, sim::kNoEntity, sim::kNoEntity);
+    const formats::Vec3 at = world.entity(thug)->position();
+    float facing = -1;
+    formats::Vec3 before{};
+    for (const float yaw : {0.0f, 90.0f, 180.0f, 270.0f}) {
+        const float r = yaw / 57.29578f;
+        const formats::Vec3 to{at[0] + 150.0f * std::cos(r), at[1] + 150.0f * std::sin(r), at[2]};
+        const sim::Trace clear = world.trace({at[0], at[1], at[2] + 64}, {to[0], to[1], to[2] + 64}, {0, 0, 0},
+                                             {0, 0, 0}, sim::contents::Solid, thug);
+        if (clear.fraction == 1.0f && player.teleport(world, to)) {
+            world.entity(thug)->set_value("angles", "0 " + std::to_string(yaw) + " 0");
+            facing = yaw;
+            before = to;
+            break;
+        }
+    }
+    REQUIRE(facing >= 0);
+    const auto run = [&](float seconds) {
+        for (int i = 0; i < static_cast<int>(seconds * 60); ++i) {
+            world.advance(1.0 / 60.0);
+            combat.update(world, actions, player, static_cast<float>(world.time()), rng);
+            actions.update(world, static_cast<float>(world.time()));
+        }
+    };
+    // Seen, he comes at the player.
+    const formats::Vec3 home = world.player()->feet();
+    player.move(world, {}, 1.0f / 60.0f);
+    run(3.0f);
+    REQUIRE(combat.fighting(thug));
+    CHECK_FALSE(combat.hunting(thug));
+    combat.take_log();
+    // The player gone from his sight to behind him (out of his view cone):
+    // for 2.5 s he still knows where they are (the free knowledge), runs
+    // there, and seeing them again fights on.
+    bool behind = false;
+    for (const float d : {300.0f, 200.0f, 150.0f}) {
+        const float r = facing / 57.29578f;
+        const formats::Vec3 to{at[0] - d * std::cos(r), at[1] - d * std::sin(r), at[2]};
+        const sim::Trace clear = world.trace({at[0], at[1], at[2] + 64}, {to[0], to[1], to[2] + 64}, {0, 0, 0},
+                                             {0, 0, 0}, sim::contents::Solid, thug);
+        if (clear.fraction == 1.0f && player.teleport(world, to)) {
+            behind = true;
+            break;
+        }
+    }
+    REQUIRE(behind);
+    run(4.0f);
+    CHECK(combat.fighting(thug));
+    CHECK_FALSE(combat.hunting(thug));
+    auto log = combat.take_log();
+    REQUIRE(log.size() >= 2);
+    CHECK(log.front().ends_with(" loses sight of the player"));
+    CHECK(log.back().ends_with(" sees the player again"));
+    // Gone for good (far off, out of his sight, by the node graph): he hunts
+    // where he last knew them and looks about there.
+    const formats::Vec3 known = player.feet();
+    const auto graph = game::NavGraph::load(fs, "sm_warehouse_1");
+    REQUIRE(graph);
+    bool away = false;
+    for (const formats::Vec3& n : graph->nodes()) {
+        const formats::Vec3 here = world.entity(thug)->position();
+        if (std::hypot(n[0] - here[0], n[1] - here[1]) < 700 || game::NavGraph::clear(world, thug, here, n)) {
+            continue;
+        }
+        if (player.teleport(world, {n[0], n[1], n[2] + 8})) {
+            away = true;
+            break;
+        }
+    }
+    REQUIRE(away);
+    (void)home;
+    run(1.0f);
+    REQUIRE_FALSE(world.perception().awareness(thug)->sees);
+    run(6.0f);
+    CHECK(combat.fighting(thug));
+    CHECK(combat.hunting(thug));
+    log = combat.take_log();
+    REQUIRE_FALSE(log.empty());
+    CHECK(log.front().ends_with(" loses sight of the player"));
+    CHECK(log.back().ends_with(" looks about where the player was"));
+    const formats::Vec3 where = world.entity(thug)->position();
+    MESSAGE("hunting " << std::hypot(where[0] - known[0], where[1] - known[1]) << " units from where the player was");
+    // A minute unseen, he gives up: no longer fighting, nor alert.
+    run(55.0f);
+    CHECK_FALSE(combat.fighting(thug));
+    CHECK_FALSE(combat.hunting(thug));
+    CHECK_FALSE(world.perception().alert(thug));
+    log = combat.take_log();
+    REQUIRE_FALSE(log.empty());
+    CHECK(log.back().ends_with(" gives up the hunt"));
+    // Back in his sight, he fights again.
+    REQUIRE(player.teleport(world, before));
+    run(1.5f);
+    CHECK(combat.fighting(thug));
 }
 
 TEST_CASE("Melee integration: an NPC finds its way to the player by the node graph") {
@@ -553,6 +672,7 @@ TEST_CASE("Melee integration: an NPC with a gun shoots the player from where he 
     float nearest = 1e9f;
     for (int i = 1; i <= 60 * 15; ++i) {
         const float t = i / 60.0f;
+        world.advance(1.0 / 60.0); // His senses run with the world.
         for (const game::NpcBlow& b : combat.update(world, actions, player, t, rng)) {
             shots += b.attack == nullptr ? 1 : 0;
         }
@@ -616,6 +736,7 @@ TEST_CASE("Melee integration: under Celerity, bullets fly slowly enough to step 
         int step = 0;
         while (++step <= 60 * 6 && !seen) {
             const float t = step / 60.0f;
+            world.advance(1.0 / 60.0); // His senses run with the world.
             for (const game::NpcBlow& b : combat.update(world, actions, player, t, rng)) {
                 hits += b.attack == nullptr ? 1 : 0;
             }
@@ -641,6 +762,7 @@ TEST_CASE("Melee integration: under Celerity, bullets fly slowly enough to step 
             if (!flying) {
                 break;
             }
+            world.advance(1.0 / 60.0);
             for (const game::NpcBlow& b : combat.update(world, actions, player, t, rng)) {
                 hits += b.attack == nullptr ? 1 : 0;
             }

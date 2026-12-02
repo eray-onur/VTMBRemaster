@@ -72,13 +72,10 @@ formats::Vec3 npc_eye(const Entity& npc) {
     return {o[0], o[1], o[2] + kEyeHeight};
 }
 
-// Where the NPC faces: its yaw ("angles").
+// Where the NPC faces: its yaw (its "angles" and the turn it has made since,
+// Entity::yaw).
 formats::Vec3 npc_forward(const Entity& npc) {
-    float pitch = 0, yaw = 0, roll = 0;
-    if (const auto a = npc.value("angles"); !a.empty()) {
-        std::sscanf(std::string(a).c_str(), "%f %f %f", &pitch, &yaw, &roll);
-    }
-    const float y = yaw * 3.14159265f / 180.0f;
+    const float y = npc.yaw() * 3.14159265f / 180.0f;
     return {std::cos(y), std::sin(y), 0};
 }
 

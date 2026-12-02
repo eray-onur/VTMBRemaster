@@ -6,7 +6,9 @@
 // it runs at the player, stands ready within reach, turns to face them and
 // swings its weapon's attacks (ACT_MELEE_ATTACK_<weapon>), whose hit
 // records strike as the player's do. What a blow does is the caller's:
-// the same dice as the player's blows, the other way round.
+// the same dice as the player's blows, the other way round. Losing sight
+// of the player it hunts where it last knew them, and gives up after a
+// minute unseen (docs/scripting/melee.md#losing-the-player).
 
 #include "openbl/game/melee.hpp"
 #include "openbl/game/nav.hpp"
@@ -20,6 +22,7 @@
 #include <map>
 #include <random>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace openbl::game {
@@ -56,7 +59,29 @@ public:
     bool armed(sim::World& world, sim::EntityId id);
     // NPC `id` fights the player from now on (struck by them), if armed.
     void provoke(sim::World& world, sim::EntityId id);
+    // Engaged: it has seen the player and not given up since (hunting counts).
     bool fighting(sim::EntityId id) const;
+    // Engaged but out of sight of the player: on its way to where it last
+    // knew them, looking about there, or waiting there.
+    bool hunting(sim::EntityId id) const;
+    // What the fights did since the last call, a line each ("thug loses
+    // sight of the player").
+    std::vector<std::string> take_log() { return std::exchange(log_, {}); }
+    // Where a fighting NPC believes the player to be (seen, or last known),
+    // and where it heads this moment (that, or a node of its way there).
+    std::optional<formats::Vec3> known(sim::EntityId id) const {
+        const auto it = fighters_.find(id);
+        return fighting(id) ? std::optional(it->second.known) : std::nullopt;
+    }
+    std::optional<formats::Vec3> heading(sim::EntityId id) const {
+        const auto it = fighters_.find(id);
+        return fighting(id) ? std::optional(it->second.goal) : std::nullopt;
+    }
+    // The nodes left on its way (0: it goes straight).
+    std::size_t way_left(sim::EntityId id) const {
+        const auto it = fighters_.find(id);
+        return it == fighters_.end() ? 0 : it->second.path.size();
+    }
     // Whether any NPC alive fights the player (the schemes' combat music).
     bool fighting_anyone(sim::World& world) const;
     // NPCs something else moves or turns now (NpcReactions::handling): a
@@ -128,6 +153,20 @@ private:
         std::string projectile_particles;
         bool aiming = false;
         float next_plan = 0; // When it looks for the way again.
+        // Its memory of the player (the original's enemy memory): where it
+        // last knew them, since when it has not seen them (-1: it does),
+        // and the hunt there.
+        formats::Vec3 known{}, goal{};
+        float lost_at = -1;
+        double struck_at = -1; // World time it was last struck: it knows where from for a moment.
+        enum class Hunt { None, Chase, Look, Wait } hunt = Hunt::None;
+        float hunt_until = 0;
+        formats::Vec3 stood{}; // Its progress: where it last moved from, and when.
+        float moved_at = 0;
+        formats::Vec3 planned{};              // What the way was looked for to.
+        std::optional<formats::Vec3> passed;  // The way's last node passed (none: its first is ahead).
+        NavGraph::Avoid avoid;                // What it found it could not walk, for a while.
+        float avoid_until = 0;
     };
     Fighter* fighter(sim::World& world, sim::EntityId id);
     // Walks `e` by (dx, dy) as a hull: sliding, up steps, down to the floor.
@@ -142,6 +181,7 @@ private:
     std::map<sim::EntityId, bool> unarmed_; // Looked at, and cannot fight.
     std::optional<float> last_;
     std::optional<NavGraph> graph_;
+    std::vector<std::string> log_;
 };
 
 } // namespace openbl::game

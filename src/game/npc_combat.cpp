@@ -36,6 +36,24 @@ std::optional<float> segment_box(const formats::Vec3& from, const formats::Vec3&
 
 constexpr float kDegrees = 57.29577951308232f;
 constexpr float kTurnRate = 360.0f;  // Degrees a second, turning to face the player.
+// Losing the player (docs/scripting/melee.md#losing-the-player): Source's
+// enemy memory knows their true place 2.5 s more (its free knowledge) and
+// drops them after 60 s unseen; the original's SCHED_TROIKA_CHASE_ENEMY_LKP
+// goes to where they were last known within 24 units, looks about 3 to 6 s
+// (ACT_ALERT_FIDGET_AGRO_LOOKAROUND), idles up to a second, and waits 10
+// to 30 s before the schedule runs again.
+constexpr float kFreeKnowledge = 2.5f, kDiscard = 60.0f, kKnownReach = 24.0f;
+constexpr float kLookMin = 3.0f, kLookRandom = 3.0f, kWaitMin = 10.0f, kWaitRandom = 20.0f;
+constexpr float kStuck = 1.5f;  // Seconds without moving: the way is looked for again.
+constexpr float kStall = 4.0f;  // Seconds without moving on a hunt's chase (a door takes a while): it hunts where it stands.
+constexpr float kReplan = 5.0f; // Seconds a way is kept while it makes progress (looked for sooner, the start node
+                                // found nearest can change with each step, and the NPC turn back and forth).
+constexpr float kAvoidSeconds = 30.0f; // How long a link it could not walk is kept off its ways.
+constexpr double kStruckKnowledge = 0.5; // Seconds a blow tells it where the player is (the original's memory of the attacker).
+
+std::string name_of(const sim::Entity& e) {
+    return e.targetname().empty() ? e.classname() : e.targetname();
+}
 constexpr float kSight = 2048.0f;    // How far a hater looks (whether it sees: openbl/sim/perception.hpp).
 constexpr float kStepSize = 18.0f;   // As the player's.
 constexpr std::int32_t kMask = sim::contents::Solid | sim::contents::Window | sim::contents::Grate |
@@ -149,20 +167,26 @@ void NpcCombat::provoke(sim::World& world, sim::EntityId id) {
     if (Fighter* f = fighter(world, id)) {
         f->hostile = true;
         f->next_look = -1; // Struck: it knows where the player is.
+        f->struck_at = world.time();
         world.perception().set_alert(id, true); // Fighting, it sees as far as it looks.
     }
 }
 
 bool NpcCombat::fighting(sim::EntityId id) const {
     const auto it = fighters_.find(id);
-    return it != fighters_.end() && it->second.hostile;
+    return it != fighters_.end() && it->second.hostile && it->second.next_look < 0;
+}
+
+bool NpcCombat::hunting(sim::EntityId id) const {
+    const auto it = fighters_.find(id);
+    return fighting(id) && it->second.lost_at >= 0;
 }
 
 bool NpcCombat::fighting_anyone(sim::World& world) const {
     for (const auto& [id, f] : fighters_) {
         const sim::Entity* e = world.entity(id);
         const sim::Character* c = world.character(id);
-        if (f.hostile && e && !e->removed() && c && !sim::dead(*c)) {
+        if (f.hostile && f.next_look < 0 && e && !e->removed() && c && !sim::dead(*c)) {
             return true;
         }
     }
@@ -320,13 +344,56 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
                 if (a && a->heard_player_at >= 0 && world.time() - a->heard_player_at < 0.5 &&
                     !(handled_ && handled_(id))) {
                     const float yaw = std::atan2(a->heard_from[1] - at[1], a->heard_from[0] - at[0]) * 57.29578f;
-                    e->set_value("angles", "0 " + std::to_string(yaw) + " 0");
+                    e->face(world, yaw);
                 }
                 f.next_look = time + 0.1f;
                 continue;
             }
             f.next_look = -1; // Seen: no more looking.
             world.perception().set_alert(id, true);
+        }
+        // Its memory of the player: seen, it knows where they are; lost, it
+        // keeps the place it last saw or heard them (their true place 2.5 s
+        // longer), hunts there, and a minute unseen gives up: it hates them
+        // still, and fights again on sight.
+        const sim::Awareness* a = world.perception().awareness(id);
+        const bool sees = !a || a->sees || (f.struck_at >= 0 && world.time() - f.struck_at < kStruckKnowledge);
+        if (sees) {
+            f.known = target;
+            if (f.lost_at >= 0) {
+                log_.push_back(name_of(*e) + " sees the player again");
+            }
+            f.lost_at = -1;
+            f.hunt = Fighter::Hunt::None;
+        } else {
+            if (f.lost_at < 0) {
+                f.lost_at = time;
+                f.known = target;
+                f.hunt = Fighter::Hunt::Chase;
+                f.path.clear();
+                f.stood = at;
+                f.moved_at = time;
+                log_.push_back(name_of(*e) + " loses sight of the player");
+            } else if (time - f.lost_at < kFreeKnowledge) {
+                f.known = target;
+            } else if (a && a->heard_player_at >= 0 && world.time() - a->heard_player_at < 0.5) {
+                f.known = a->heard_from; // A noise of theirs places them anew.
+                if (f.hunt != Fighter::Hunt::Chase) {
+                    f.hunt = Fighter::Hunt::Chase;
+                    f.path.clear();
+                    f.stood = at;
+                    f.moved_at = time;
+                }
+            }
+            if (time - f.lost_at >= kDiscard) {
+                log_.push_back(name_of(*e) + " gives up the hunt");
+                f.next_look = time;
+                f.hunt = Fighter::Hunt::None;
+                f.fighter.stop();
+                actions.stop(world, id);
+                world.perception().set_alert(id, false);
+                continue;
+            }
         }
         // An attack under way: its strikes on the player.
         if (f.fighter.current()) {
@@ -344,27 +411,57 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
         if (actions.reacting(id)) {
             continue; // Knocked back, blocking, dodging, firing.
         }
-        const float distance = std::hypot(target[0] - at[0], target[1] - at[1]);
+        // Its progress: stuck a while, the way is looked for again; a hunt's
+        // chase stuck longer hunts where it stands.
+        if (std::hypot(at[0] - f.stood[0], at[1] - f.stood[1]) > 1.0f) {
+            f.stood = at;
+            f.moved_at = time;
+        }
+        const bool stuck = time - f.moved_at > kStuck;
+        if (!sees && f.hunt == Fighter::Hunt::Chase && time - f.moved_at > kStall) {
+            f.known = at;
+        }
+        const formats::Vec3 aim = sees ? target : f.known;
+        const float distance = std::hypot(aim[0] - at[0], aim[1] - at[1]);
         // A gunman stands where he sees the player within his gun's range;
         // others close in to reach.
         bool shooting = false;
-        if (f.ranged && distance <= f.range) {
+        if (sees && f.ranged && distance <= f.range) {
             const sim::Trace line = world.trace({at[0], at[1], at[2] + 56.0f}, player.eye(), {0, 0, 0}, {0, 0, 0},
                                                 sim::contents::Solid | sim::contents::Moveable, id);
             shooting = line.fraction >= 1.0f;
         }
-        const float reach = shooting ? distance : kReach;
-        // Where it heads: the player, or the next node on its way to them
-        // (the way looked for again every second, nodes passed once reached
-        // or once the one after is in a straight line).
-        formats::Vec3 goal = target;
-        if (graph_ && distance > reach + 8.0f && !NavGraph::clear(world, id, at, target)) {
-            if (f.path.empty() || time >= f.next_plan) {
-                f.path = graph_->path(world, id, at, target);
-                f.next_plan = time + 1.0f;
+        const float reach = shooting ? distance : sees ? kReach : kKnownReach;
+        // Where it heads: the aim, or the next node on its way to it (the
+        // way kept while it makes progress and the aim stays, else looked
+        // for again; nodes passed once reached or once the one after is in
+        // a straight line).
+        formats::Vec3 goal = aim;
+        if (graph_ && distance > reach + 8.0f && !NavGraph::clear(world, id, at, aim)) {
+            const bool moved = std::hypot(aim[0] - f.planned[0], aim[1] - f.planned[1]) > 64.0f;
+            if (f.path.empty() || time >= f.next_plan || moved || stuck) {
+                if (stuck && f.path.size() > 1) {
+                    // The node ahead it could not walk to (a link the graph
+                    // has that its stepping cannot take): kept off its ways
+                    // for a while, and another way looked for.
+                    if (f.passed) {
+                        f.avoid.links.emplace_back(*f.passed, f.path.front());
+                    } else {
+                        f.avoid.starts.push_back(f.path.front());
+                    }
+                    f.avoid_until = time + kAvoidSeconds;
+                } else if (time >= f.avoid_until) {
+                    f.avoid = {};
+                }
+                f.path = graph_->path(world, id, at, aim, f.avoid.empty() ? nullptr : &f.avoid);
+                f.passed.reset();
+                f.next_plan = time + kReplan;
+                f.planned = aim;
+                f.moved_at = time;
             }
             while (f.path.size() > 1 && (std::hypot(f.path[0][0] - at[0], f.path[0][1] - at[1]) < 16.0f ||
                                          NavGraph::clear(world, id, at, f.path[1]))) {
+                f.passed = f.path.front();
                 f.path.erase(f.path.begin());
             }
             if (!f.path.empty()) {
@@ -381,6 +478,7 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
         } else {
             f.path.clear();
         }
+        f.goal = goal;
         // Turn to face it.
         const float dx = goal[0] - at[0], dy = goal[1] - at[1];
         const float ahead = std::max(std::hypot(dx, dy), 1e-3f);
@@ -403,6 +501,37 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
             f.next_attack = std::max(f.next_attack, time + std::uniform_real_distribution<float>(0.5f, 1.0f)(rng));
             if (step > 0.0f && std::abs(off) < 90.0f) {
                 walk(world, *e, dx / ahead * step, dy / ahead * step);
+            }
+            continue;
+        }
+        if (!sees) {
+            // At where it last knew them: it looks about 3 to 6 s, idles up
+            // to a second, waits 10 to 30 s, and looks about again.
+            if (f.hunt != Fighter::Hunt::Look && f.hunt != Fighter::Hunt::Wait) {
+                f.hunt = Fighter::Hunt::Look;
+                f.hunt_until = time + kLookMin + std::uniform_real_distribution<float>(0, kLookRandom)(rng);
+                log_.push_back(name_of(*e) + " looks about where the player was");
+            }
+            if (f.hunt == Fighter::Hunt::Look) {
+                if (!actions.loop(world, id, "ACT_ALERT_FIDGET_AGRO_LOOKAROUND_" + f.suffix, time) &&
+                    !actions.loop(world, id, "ACT_ALERT_FIDGET_AGRO_LOOKAROUND", time) &&
+                    !actions.loop(world, id, "ACT_ALERT_FIDGET_LOOKAROUND", time)) {
+                    actions.loop(world, id, "ACT_IDLE", time);
+                }
+                if (time >= f.hunt_until) {
+                    f.hunt = Fighter::Hunt::Wait;
+                    f.hunt_until = time + std::uniform_real_distribution<float>(0, 1)(rng) + kWaitMin +
+                                   std::uniform_real_distribution<float>(0, kWaitRandom)(rng);
+                }
+            } else {
+                if (!actions.loop(world, id, "ACT_IDLE_" + f.suffix, time)) {
+                    actions.loop(world, id, "ACT_IDLE", time);
+                }
+                if (time >= f.hunt_until) {
+                    f.hunt = Fighter::Hunt::Chase;
+                    f.stood = at;
+                    f.moved_at = time;
+                }
             }
             continue;
         }

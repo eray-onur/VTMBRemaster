@@ -1282,6 +1282,9 @@ public:
         for (const std::string& line : npc_reactions_.take_log()) {
             std::cout << "reaction: " << line << "\n";
         }
+        for (const std::string& line : npc_combat_.take_log()) {
+            std::cout << "combat: " << line << "\n";
+        }
         // Celerity in force: a supernatural act of its level less one, half a
         // second at a time (0x1017e760).
         if (const sim::Character* c = player.character(); c && c->current("Active_Celerity") > 1) {

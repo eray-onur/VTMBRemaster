@@ -60,12 +60,47 @@ NavGraph::NavGraph(formats::AinGraph graph) {
 bool NavGraph::clear(const sim::World& world, sim::EntityId id, const formats::Vec3& from, const formats::Vec3& to) {
     const sim::Trace t = world.trace({from[0], from[1], from[2] + kLift}, {to[0], to[1], to[2] + kLift},
                                      sim::kNpcHullMins, sim::kNpcHullMaxs, kMask, id);
-    return !t.start_solid && t.fraction >= 1.0f;
+    if (t.start_solid || t.fraction < 1.0f) {
+        return false;
+    }
+    // And a floor to walk on all the way: under each few units of the line
+    // a floor no more than a step above the last one's (drops are walked
+    // off). Nodes hover some 40 units above their floors, so the floors are
+    // measured, not the line: a hull sweeping clear through the air to a
+    // node over a ledge is no way to walk.
+    constexpr float kStep = 18.0f, kEvery = 32.0f, kDrop = 128.0f;
+    const auto floor_under = [&](float x, float y, float top, float bottom) -> std::optional<float> {
+        const sim::Trace down = world.trace({x, y, top}, {x, y, bottom}, {0, 0, 0}, {0, 0, 0}, kMask, id);
+        return !down.start_solid && down.fraction < 1.0f ? std::optional(down.end[2]) : std::nullopt;
+    };
+    const auto start = floor_under(from[0], from[1], from[2] + kLift, from[2] - kDrop);
+    if (!start) {
+        return true; // In the air: nothing to say.
+    }
+    float last = *start;
+    const float dx = to[0] - from[0], dy = to[1] - from[1];
+    const int samples = std::max(1, static_cast<int>(std::hypot(dx, dy) / kEvery));
+    for (int i = 1; i <= samples; ++i) {
+        const float f = static_cast<float>(i) / static_cast<float>(samples);
+        const auto floor = floor_under(from[0] + dx * f, from[1] + dy * f, last + kStep + 2.0f, last - kDrop);
+        if (!floor) {
+            return false;
+        }
+        last = *floor;
+    }
+    // And the walk must end on the floor the goal stands on, not on the one
+    // under it (a mezzanine's node from the ground floor below).
+    const auto end = floor_under(to[0], to[1], to[2] + kLift, to[2] - kDrop);
+    return !end || std::abs(*end - last) <= kStep + 2.0f;
 }
 
-std::optional<std::size_t> NavGraph::nearest(const sim::World& world, sim::EntityId id, const formats::Vec3& at) const {
+std::optional<std::size_t> NavGraph::nearest(const sim::World& world, sim::EntityId id, const formats::Vec3& at,
+                                             const std::vector<formats::Vec3>* not_these) const {
     std::vector<std::pair<float, std::size_t>> near;
     for (std::size_t i = 0; i < nodes_.size(); ++i) {
+        if (not_these && std::find(not_these->begin(), not_these->end(), nodes_[i]) != not_these->end()) {
+            continue;
+        }
         if (const float d = distance(nodes_[i], at); d <= kNearest) {
             near.emplace_back(d, i);
         }
@@ -81,12 +116,23 @@ std::optional<std::size_t> NavGraph::nearest(const sim::World& world, sim::Entit
 }
 
 std::vector<formats::Vec3> NavGraph::path(const sim::World& world, sim::EntityId id, const formats::Vec3& from,
-                                          const formats::Vec3& to) const {
-    const auto start = nearest(world, id, from);
+                                          const formats::Vec3& to, const Avoid* avoid) const {
+    const auto start = nearest(world, id, from, avoid ? &avoid->starts : nullptr);
     const auto goal = nearest(world, id, to);
     if (!start || !goal) {
         return {};
     }
+    const auto kept_off = [&](std::size_t a, std::size_t b) {
+        if (!avoid) {
+            return false;
+        }
+        for (const auto& [p, q] : avoid->links) {
+            if (p == nodes_[a] && q == nodes_[b]) {
+                return true;
+            }
+        }
+        return false;
+    };
     // A* over the links, by their lengths.
     const float inf = std::numeric_limits<float>::infinity();
     std::vector<float> cost(nodes_.size(), inf);
@@ -102,6 +148,9 @@ std::vector<formats::Vec3> NavGraph::path(const sim::World& world, sim::EntityId
             break;
         }
         for (const auto& [m, length] : links_[n]) {
+            if (kept_off(n, m)) {
+                continue;
+            }
             if (cost[n] + length < cost[m]) {
                 cost[m] = cost[n] + length;
                 came[m] = n;
