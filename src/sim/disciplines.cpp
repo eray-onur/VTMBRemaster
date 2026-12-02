@@ -366,7 +366,7 @@ std::string_view activation_message(Activation a) {
     case Activation::NotHad:
         return "You have no such discipline.";
     case Activation::Targeted:
-        return "Targeted disciplines are not available yet.";
+        return "That power is aimed at others: the game casts it at whoever is in view.";
     case Activation::Conditions:
         return "You cannot use that discipline now.";
     case Activation::NotRenewable:

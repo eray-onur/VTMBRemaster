@@ -42,6 +42,7 @@
 #include "openbl/game/stealth_kill.hpp"
 #include "openbl/sim/stealth_kill.hpp"
 #include "openbl/game/npc_combat.hpp"
+#include "openbl/game/discipline_victims.hpp"
 #include "openbl/game/npc_reactions.hpp"
 #include "openbl/game/ragdoll.hpp"
 #include "openbl/formats/error.hpp"
@@ -130,6 +131,7 @@ struct Options {
     // --hold W,Shift,Space@1.5,...: keys held down all along, or from a time on (screenshot runs).
     std::vector<std::pair<platform::Key, float>> held;
     std::vector<float> clicks; // --click 1.0,1.3,...: the left mouse button pressed at these times (screenshot runs).
+    std::vector<float> uses;   // --use 1.0,...: the right mouse button (a discipline's use) pressed at these times.
     std::vector<float> wheel;  // --wheel 1.0,...: the mouse wheel turned down a notch at these times.
     float turn = 0; // --turn DEG/S: the view turns at this rate while walking (screenshot runs).
     std::string clan = "Brujah"; // The player's clan (template Player_<clan>).
@@ -239,6 +241,11 @@ Options parse_args(int argc, char** argv) {
             std::stringstream list(next());
             for (std::string t; std::getline(list, t, ',');) {
                 o.clicks.push_back(static_cast<float>(std::atof(t.c_str())));
+            }
+        } else if (a == "--use") {
+            std::stringstream list(next());
+            for (std::string t; std::getline(list, t, ',');) {
+                o.uses.push_back(static_cast<float>(std::atof(t.c_str())));
             }
         } else if (a == "--hold") {
             const std::string keys = next();
@@ -706,14 +713,15 @@ public:
         npc_combat_.reset(game::NavGraph::load(gfs_, session.map()));
         npc_reactions_.reset(npc_combat_.graph());
         // An NPC the reactions turn or move (to a noise) is theirs to turn.
-        npc_combat_.set_handled([this](sim::EntityId id) { return npc_reactions_.handling(id); });
-        // NPCs fighting, talking, fed on or being killed do not react to
-        // the player's acts.
+        npc_combat_.set_handled(
+            [this](sim::EntityId id) { return npc_reactions_.handling(id) || discipline_victims_.held(id); });
+        // NPCs fighting, talking, fed on, being killed or held by a power do
+        // not react to the player's acts.
         simulation_->reactions().set_busy([this](sim::EntityId id) {
             const game::Dialogue* talk = session_.dialogue();
             const sim::Player* p = simulation_->player();
             return npc_combat_.fighting(id) || (talk && talk->npc() == id) || (p && p->feeding() == id) ||
-                   feed_animation_.victim() == id || stealth_kill_.victim() == id;
+                   feed_animation_.victim() == id || stealth_kill_.victim() == id || discipline_victims_.held(id);
         });
         arm_npcs();
         dying_.clear();
@@ -1464,16 +1472,29 @@ public:
                 const std::string picked = sim::select_next_discipline(*c, input.wheel() > 0);
                 std::cout << "discipline: " << (picked.empty() ? "none" : picked) << "\n";
             }
-            if (input.pressed(platform::MouseButton::Right)) {
+            if (input.pressed(platform::MouseButton::Right) && !beast) {
                 const auto shown = c->shown_discipline();
                 const sim::Activation a = sim::activate_selected_discipline(*c);
                 if ((a == sim::Activation::Activated || a == sim::Activation::Renewed) && shown) {
                     discipline_act(shown->discipline, c->current("Active_" + shown->discipline));
                 }
-                std::cout << (shown ? shown->discipline : std::string("no discipline")) << ": "
-                          << (sim::activation_message(a).empty() ? std::string_view("on") : sim::activation_message(a))
-                          << "\n";
+                if (a == sim::Activation::Targeted && shown) {
+                    cast_targeted(player, camera, shown->discipline, shown->level);
+                } else {
+                    std::cout << (shown ? shown->discipline : std::string("no discipline")) << ": "
+                              << (sim::activation_message(a).empty() ? std::string_view("on")
+                                                                     : sim::activation_message(a))
+                              << "\n";
+                }
             }
+            // A power aimed at others shown: whom it is aimed at, for its
+            // highlight (docs/scripting/disciplines.md#powers-aimed-at-others).
+            const auto shown_now = c->shown_discipline();
+            aim_power_ = shown_now ? targeted_power(shown_now->discipline, shown_now->level) : nullptr;
+            aim_target_ = aim_power_ && !formats::iequals(aim_power_->affects, "Self")
+                              ? sim::find_discipline_target(*simulation_, player, camera.pitch, camera.yaw,
+                                                            aim_power_->range)
+                              : sim::kNoEntity;
             if (input.pressed(Key::F8)) {
                 sim::end_all_disciplines(*c);
             }
@@ -2566,6 +2587,19 @@ private:
                     }
                 }
             }
+            // The highlight (TgtHightlightParticle) on whom a power aimed at
+            // others is aimed at, kept while the view stays on them.
+            if (aim_power_ && aim_target_ != sim::kNoEntity && !aim_power_->highlight_particle.empty()) {
+                const std::string key =
+                    "aim|" + aim_power_->highlight_particle + "|" + std::to_string(aim_target_);
+                wanted.insert(key);
+                if (!discipline_effects_.contains(key)) {
+                    if (auto fx = start_effect(aim_power_->highlight_particle, static_cast<std::int32_t>(aim_target_),
+                                               "Bip01", true, {}, -1.0f)) {
+                        discipline_effects_.emplace(key, std::move(*fx));
+                    }
+                }
+            }
         }
         for (auto it = discipline_effects_.begin(); it != discipline_effects_.end();) {
             if (!wanted.contains(it->first)) {
@@ -2698,6 +2732,38 @@ private:
                 }
                 std::cout << "blast: thrown at " << speed << " (" << into << ")\n";
             }
+        }
+        // Powers aimed at others (docs/scripting/disciplines.md#powers-aimed-at-others):
+        // a cast's effects on the caster; the hits begun take their victims
+        // (their schedules, the particles and sounds on them), those ended
+        // let them go with their end's.
+        if (cast_fx_) {
+            if (player) {
+                play_discipline_fx(cast_fx_->source_instant, player->id(), -1.0, time);
+                play_discipline_fx(cast_fx_->source_hit, player->id(), -1.0, time);
+            }
+            cast_fx_ = nullptr;
+        }
+        for (const sim::DisciplineHit& h : simulation_->discipline_hits().take_begun()) {
+            discipline_victims_.begin(*simulation_, npc_actions_, npc_combat_, npc_reactions_, h, fight_clock_);
+            if (const formats::DisciplineBlock* table = hit_table(h)) {
+                if (const formats::DisciplineBlock* fx = table->block("Effect_Tgt_Hit")) {
+                    play_discipline_fx(*fx, h.target, h.until, time);
+                }
+            }
+        }
+        for (const sim::DisciplineHit& h : simulation_->discipline_hits().take_ended()) {
+            discipline_victims_.end(*simulation_, npc_actions_, h, fight_clock_);
+            if (const formats::DisciplineBlock* table = hit_table(h)) {
+                const formats::DisciplineBlock* after = table->block(h.interrupted ? "OnInterrupt" : "OnEnd");
+                if (const formats::DisciplineBlock* fx = after ? after->block("Effect_Tgt_Hit") : nullptr) {
+                    play_discipline_fx(*fx, h.target, -1.0, time);
+                }
+            }
+        }
+        discipline_victims_.update(*simulation_, npc_actions_, fight_clock_);
+        for (const std::string& line : discipline_victims_.take_log()) {
+            std::cout << "discipline: " << line << "\n";
         }
         // Obfuscate's cover (docs/scripting/perception.md#obfuscate): broken,
         // D_ObfuscateBroke_Emitter on the player's spine (vampire.dll
@@ -3008,6 +3074,82 @@ private:
     // A discipline used at `level`: Protean's supernatural acts (1, 2, 2, 4,
     // 5 by level; 0x1017e840); the others are not acts the original counts
     // from the player's own powers.
+    // The power of `discipline` at `level` aimed at others (the first so
+    // named and levelled in the files: the ones cast back come after).
+    const formats::DisciplineTarget* targeted_power(std::string_view discipline, int level) const {
+        for (const formats::DisciplineTarget& t : simulation_->rules()->discipline_targets) {
+            if (t.level == level && formats::iequals(t.discipline, discipline)) {
+                return &t;
+            }
+        }
+        return nullptr;
+    }
+    const formats::DisciplineBlock* hit_table(const sim::DisciplineHit& h) const {
+        for (const formats::DisciplineTarget& t : simulation_->rules()->discipline_targets) {
+            if (formats::iequals(t.internal_name, h.power)) {
+                return t.hit(h.table);
+            }
+        }
+        return nullptr;
+    }
+    // The player casts the power shown at whoever the view is on
+    // (docs/scripting/disciplines.md#powers-aimed-at-others).
+    void cast_targeted(sim::Player& player, const viewer::Camera& camera, const std::string& discipline, int level) {
+        const formats::DisciplineTarget* power = targeted_power(discipline, level);
+        if (!power) {
+            std::cout << discipline << " " << level << ": no such power\n";
+            return;
+        }
+        const sim::EntityId target = formats::iequals(power->affects, "Self")
+                                         ? player.id()
+                                         : sim::find_discipline_target(*simulation_, player, camera.pitch,
+                                                                       camera.yaw, power->range);
+        const sim::UseOutcome outcome =
+            simulation_->discipline_hits().use(*simulation_, player, *power, target, melee_rng_);
+        const char* said = outcome == sim::UseOutcome::Used         ? "cast"
+                           : outcome == sim::UseOutcome::NoTarget   ? "no one in view"
+                           : outcome == sim::UseOutcome::Recovering ? "not yet"
+                                                                    : "not enough blood";
+        std::cout << power->name << ": " << said;
+        if (const sim::Entity* e = target != sim::kNoEntity ? simulation_->entity(target) : nullptr) {
+            std::cout << " (" << (e->targetname().empty() ? e->classname() : e->targetname()) << ")";
+        }
+        std::cout << "\n";
+        if (outcome == sim::UseOutcome::Used) {
+            cast_fx_ = power;
+        }
+    }
+    // A power's particles and sounds (Effect_Src_Instant, Effect_Src_Hit,
+    // Effect_Tgt_Hit and the ends') on `on`: a bone's, the bone tree's or
+    // the screen's (the caster's only), kept to the hit's end (world time
+    // `world_until`; below 0, a few seconds), an env_particle's a few seconds.
+    void play_discipline_fx(const formats::DisciplineBlock& fx, sim::EntityId on, double world_until, float time) {
+        const sim::Player* p = simulation_->player();
+        const bool mine = p && on == p->id();
+        const std::int32_t body = mine ? render::CharacterRenderer::kPlayerBody : static_cast<std::int32_t>(on);
+        const float until =
+            world_until < 0 ? time + 4.0f : time + static_cast<float>(std::max(0.0, world_until - simulation_->time()));
+        for (const formats::DisciplineTargetParticle& part : fx.particles) {
+            if (part.first_person && !mine) {
+                continue;
+            }
+            std::string type = part.attach_type;
+            std::transform(type.begin(), type.end(), type.begin(),
+                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            const bool tree = type.starts_with("bonetree");
+            const auto screen = type == "screencenter"   ? CharacterEffect::Screen::Center
+                                : type == "screenborder" ? CharacterEffect::Screen::Border
+                                                         : CharacterEffect::Screen::No;
+            const bool one_shot = formats::iequals(part.entity, "env_particle");
+            if (auto e = start_effect(part.name, body, tree ? std::string("Bip01") : part.attach_name, tree, {},
+                                      one_shot ? time + 4.0f : until, screen)) {
+                timed_effects_.push_back(std::move(*e));
+            }
+        }
+        for (const std::string& sound : fx.sounds) {
+            simulation_->play_sound(on, sound);
+        }
+    }
     void discipline_act(const std::string& discipline, int level) {
         if (discipline == "Protean" && level >= 1) {
             static constexpr int kProtean[5] = {1, 2, 2, 4, 5};
@@ -3204,6 +3346,13 @@ private:
     game::NpcActions npc_actions_{gfs_};
     game::NpcCombat npc_combat_{gfs_};
     game::NpcReactions npc_reactions_;
+    // The player's powers aimed at others (docs/scripting/disciplines.md#powers-aimed-at-others):
+    // their victims, the power shown and whom it is aimed at (its highlight),
+    // and a cast made this frame whose caster's effects are to play.
+    game::DisciplineVictims discipline_victims_;
+    const formats::DisciplineTarget* aim_power_ = nullptr;
+    sim::EntityId aim_target_ = sim::kNoEntity;
+    const formats::DisciplineTarget* cast_fx_ = nullptr;
     // Feeding (F held): the paired animation, and the view before it.
     game::FeedAnimation feed_animation_{npc_actions_};
     // A stealth kill under way (docs/scripting/stealth_kills.md), and the NPC
@@ -4069,6 +4218,11 @@ int run(const Options& options) {
             for (const float t : options.clicks) {
                 if (run_time >= t && run_time - dt < t) {
                     held_input.press(platform::MouseButton::Left);
+                }
+            }
+            for (const float t : options.uses) {
+                if (run_time >= t && run_time - dt < t) {
+                    held_input.press(platform::MouseButton::Right);
                 }
             }
 
