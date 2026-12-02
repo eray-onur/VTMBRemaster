@@ -63,6 +63,8 @@ public:
     // The sneak HUD's state (sim::Perception::sneak_reading; docs/UI.md#sneaking),
     // set each frame: the light gauge, the threat orb, Obfuscate's mask.
     void set_sneak(const sim::SneakReading& reading) { sneak_ = reading; }
+    // The player frenzying (docs/scripting/frenzy.md): the screen seen red.
+    void set_frenzy(bool on) { frenzy_ = on; }
 
 private:
     struct Line {
@@ -88,6 +90,8 @@ private:
     // The sneak HUD (client.dll's VStealth element): the light gauge, the
     // orb in its ring for the nearest threat, Obfuscate's mask.
     void draw_sneak(const sim::World& world, double now);
+    // The frenzy's red over the view (client.dll's CViewRender::DrawRedVision).
+    void draw_frenzy(double now);
     void draw_messages(const sim::World* world, double now);
     void draw_item_menu(const sim::World& world);
     std::vector<std::string> menu_;
@@ -117,6 +121,9 @@ private:
     float sneak_alpha_ = 0, mask_alpha_ = 0; // The gauge's and the mask's fades, 0..1.
     float gauge_level_ = -1;                 // The gauge's eased light level times 10, 0 (lit) to 100 (dark); -1: not shown yet.
     double sneak_clock_ = 0;
+    bool frenzy_ = false;
+    float frenzy_alpha_ = 0; // The red's fade, 0..1.
+    double frenzy_clock_ = 0;
 };
 
 } // namespace openbl::ui

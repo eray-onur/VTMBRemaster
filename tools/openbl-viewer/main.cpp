@@ -508,6 +508,8 @@ public:
     virtual std::tuple<std::string, int, int> readied_gun() const { return {}; }
     // The melee weapon in hand (item_w_fists bare-handed); empty: not walking.
     virtual std::string wielded() const { return {}; }
+    // The player frenzying (docs/scripting/frenzy.md): the HUD's red view.
+    virtual bool frenzying() const { return false; }
     // An NPC the player could stealth kill now (the HUD's icon); kNoEntity: none.
     virtual sim::EntityId stealth_target() const { return sim::kNoEntity; }
     // A stealth kill's camera shot wanted now (its name); empty: none.
@@ -922,6 +924,9 @@ public:
         cmd.crouch = input.down(Key::Ctrl);
         cmd.walk = input.down(Key::Shift);
         sim::Player& player = simulation_->spawn_player();
+        // Frenzying, the Beast has the controls (docs/scripting/frenzy.md):
+        // the keys and buttons do nothing until it passes.
+        const bool beast = simulation_->frenzy().frenzying();
         // The body's model, for its look and its moves.
         bool menu_click = false, menu_wheel = false; // Used by the weapon menu this frame.
         if (player.character() && simulation_->rules()) {
@@ -942,7 +947,7 @@ public:
             // button wields the highlighted one and closes the menu; F1 again
             // closes it.
             const int asked = input.pressed(Key::F1) ? 1 : input.pressed(Key::F2) ? 2 : input.pressed(Key::F3) ? 3 : 0;
-            if (asked != 0 && !knockdown_) {
+            if (asked != 0 && !knockdown_ && !beast) {
                 if (asked == menu_kind_) {
                     item_menu_.clear(); // Its key again: closed.
                     menu_kind_ = 0;
@@ -1014,6 +1019,34 @@ public:
                 }
             }
         }
+        // Frenzy (docs/scripting/frenzy.md): begun, the weapon in hand drops
+        // to the fists (the clan's effect gives them their clawed form) and
+        // the Beast takes the controls; over, they are the player's again
+        // and the embrace it was in is let go.
+        if (const auto change = simulation_->frenzy().take_change()) {
+            if (*change) {
+                std::cout << "frenzy: begins\n";
+                item_menu_.clear();
+                menu_kind_ = 0;
+                fighter_.stop();
+                gun_ready_ = false;
+                if (!wield("item_w_fists")) {
+                    std::cout << "frenzy: no fists to wield\n";
+                }
+                fists_ = true;
+                camera_mode_.wield(game::CameraClass::Melee);
+                if (characters_) {
+                    characters_->set_player_weapon(wield_model_);
+                }
+                frenzy_target_ = sim::kNoEntity;
+                frenzy_tried_ = -10;
+            } else {
+                std::cout << "frenzy: ends\n";
+                if (player.feeding() != sim::kNoEntity) {
+                    player.stop_feeding(*simulation_);
+                }
+            }
+        }
         // Fists (docs/scripting/melee.md): the left button readies them (a
         // melee weapon: third person) and attacks, the attack picked for the
         // movement keys held; again within an attack's combo window chains
@@ -1053,7 +1086,7 @@ public:
         // behind an NPC that has not noticed the player, with a melee
         // weapon, the attack (or the use key) kills it in one move; the HUD
         // shows the offer meanwhile.
-        const bool may_stealth = !stealth_kill_.active() && !fighter_.current() && !knockdown_ &&
+        const bool may_stealth = !stealth_kill_.active() && !fighter_.current() && !knockdown_ && !beast &&
                                  player.feeding() == sim::kNoEntity && !feed_animation_.active();
         const auto busy = [&](sim::EntityId id) {
             const game::Dialogue* talk = session_.dialogue();
@@ -1096,12 +1129,16 @@ public:
             stealth_shot_ = "Stealth_Kill_" + std::to_string(1 + static_cast<int>(melee_rng_() % 4));
             return true;
         };
-        if (gun_ready_ && input.pressed(platform::MouseButton::Left) && !knockdown_ && !menu_click) {
+        if (beast && !knockdown_) {
+            frenzy_drive(player, camera, cmd, dt);
+        }
+        const bool click = !beast && input.pressed(platform::MouseButton::Left) && !knockdown_ && !menu_click;
+        if (gun_ready_ && click) {
             const glm::vec3 f = camera.forward();
             fire(player, {f.x, f.y, f.z});
-        } else if (input.pressed(platform::MouseButton::Left) && !knockdown_ && !menu_click && try_stealth_kill()) {
+        } else if (click && try_stealth_kill()) {
             // Killed instead of swinging (CWeaponMelee's attack, 0x103eaca0).
-        } else if (input.pressed(platform::MouseButton::Left) && !knockdown_ && !menu_click) {
+        } else if (click) {
             if (!fists_) {
                 fists_ = true;
                 camera_mode_.wield(game::CameraClass::Melee);
@@ -1144,29 +1181,11 @@ public:
         // Feeding (+feed, F): held on someone in front, the player tries to
         // feed (docs/scripting/feeding.md); let go, it ends. While the
         // embrace lasts the player stands still, seen from behind.
-        if (input.pressed(Key::F) && player.feeding() == sim::kNoEntity && !feed_animation_.active() &&
+        if (!beast && input.pressed(Key::F) && player.feeding() == sim::kNoEntity && !feed_animation_.active() &&
             !fighter_.current() && !knockdown_) {
-            const sim::EntityId victim = sim::find_feed_victim(*simulation_, player, camera.pitch, camera.yaw);
-            // A victim fighting resists, unless it cowers (the original's
-            // mesmerized, disoriented and lost wait for those disciplines).
-            const bool resists = npc_combat_.fighting(victim) &&
-                                 npc_reactions_.state(victim) != game::NpcReactions::State::Cowering;
-            const sim::FeedAttempt a = sim::attempt_feed(*simulation_, player, victim, resists, melee_rng_);
-            std::cout << "feed: " << static_cast<int>(a) << "\n";
-            if (a == sim::FeedAttempt::Fed) {
-                npc_combat_.interrupt(victim);
-                feed_animation_.start(*simulation_, npc_actions_, player, body_model_, victim, fight_clock_);
-                if (!feed_view_held_) {
-                    fed_in_third_person_ = camera_mode_.third_person();
-                }
-                feed_view_held_ = true;
-                feed_started_ = fight_clock_;
-                feed_eye_ = player.eye();
-                feed_yaw_ = camera.yaw;
-                camera_mode_.set_third_person(true);
-            }
+            begin_feed(player, sim::find_feed_victim(*simulation_, player, camera.pitch, camera.yaw), camera.yaw);
         }
-        if (player.feeding() != sim::kNoEntity && !input.down(Key::F)) {
+        if (player.feeding() != sim::kNoEntity && !input.down(Key::F) && !beast) {
             player.stop_feeding(*simulation_);
         }
         if (player.feeding() != sim::kNoEntity || feed_animation_.active()) {
@@ -1188,7 +1207,7 @@ public:
         }
         // TAB (+wpn_secondaryatk) with a melee weapon readied: the guard,
         // which blocks or dodges blows it faces (docs/scripting/melee.md).
-        guarding_ = fists_ && input.down(Key::Tab) && !fighter_.current() && !knockdown_;
+        guarding_ = fists_ && !beast && input.down(Key::Tab) && !fighter_.current() && !knockdown_;
         // A swing beginning warns the NPCs it is aimed at
         // (MeleeRollAndSendNotice): their rolls are made now, and one that
         // will dodge or block starts to.
@@ -1211,7 +1230,7 @@ public:
         camera.position = {eye[0], eye[1], eye[2]};
         // The view: at the eyes, or the third-person camera behind them.
         // Unarmed (camera class noswitch), togglecamera (Z) flips it.
-        if (input.pressed(Key::Z)) {
+        if (input.pressed(Key::Z) && !beast) {
             if (gun_ready_) {
                 gun_ready_ = false; // Holstered.
                 if (characters_) {
@@ -2784,6 +2803,136 @@ private:
         }
         return false;
     }
+    // The player tries to feed on `victim` (docs/scripting/feeding.md); fed,
+    // the embrace's animation and its camera begin. A victim fighting
+    // resists, unless it cowers (the original's mesmerized, disoriented and
+    // lost wait for those disciplines).
+    bool begin_feed(sim::Player& player, sim::EntityId victim, float view_yaw) {
+        const bool resists = npc_combat_.fighting(victim) &&
+                             npc_reactions_.state(victim) != game::NpcReactions::State::Cowering;
+        const sim::FeedAttempt a = sim::attempt_feed(*simulation_, player, victim, resists, melee_rng_);
+        std::cout << "feed: " << static_cast<int>(a) << "\n";
+        if (a != sim::FeedAttempt::Fed) {
+            return false;
+        }
+        npc_combat_.interrupt(victim);
+        feed_animation_.start(*simulation_, npc_actions_, player, body_model_, victim, fight_clock_);
+        if (!feed_view_held_) {
+            fed_in_third_person_ = camera_mode_.third_person();
+        }
+        feed_view_held_ = true;
+        feed_started_ = fight_clock_;
+        feed_eye_ = player.eye();
+        feed_yaw_ = view_yaw;
+        camera_mode_.set_third_person(true);
+        return true;
+    }
+    // The Beast at the controls (the original's npc_VFrenzyShadow and its
+    // SCHED_VFRENZYSHADOW_FEED; docs/scripting/frenzy.md): the nearest NPC
+    // alive within 1024 units is run at, the view swung onto it; in reach it
+    // is fed on or, when it cannot be (a vampire, one that fights the player
+    // off), struck, the feed tried again each second. With no one near the
+    // player stands (the shadow's hunt is not built).
+    void frenzy_drive(sim::Player& player, viewer::Camera& camera, sim::UserCommand& cmd, float dt) {
+        const auto alive = [&](sim::EntityId id) {
+            const sim::Entity* e = simulation_->entity(id);
+            const sim::Character* c = e ? simulation_->character(id) : nullptr;
+            return e && !e->removed() && !e->hidden() && sim::npc_character_class(e->classname()) && c &&
+                   !sim::dead(*c);
+        };
+        const formats::Vec3 at = player.feet();
+        constexpr float kReach = static_cast<float>(sim::Frenzy::kReach);
+        if (frenzy_target_ != sim::kNoEntity && !alive(frenzy_target_)) {
+            frenzy_target_ = sim::kNoEntity;
+        }
+        if (frenzy_target_ == sim::kNoEntity) {
+            float best = 3 * kReach * kReach + 1;
+            for (sim::EntityId id = 0; id < simulation_->entity_count(); ++id) {
+                if (!alive(id)) {
+                    continue;
+                }
+                const formats::Vec3 o = simulation_->entity(id)->origin();
+                const float dx = o[0] - at[0], dy = o[1] - at[1], dz = o[2] - at[2];
+                if (std::abs(dx) > kReach || std::abs(dy) > kReach || std::abs(dz) > kReach) {
+                    continue;
+                }
+                if (const float d2 = dx * dx + dy * dy + dz * dz; d2 < best) {
+                    best = d2;
+                    frenzy_target_ = id;
+                }
+            }
+            if (frenzy_target_ != sim::kNoEntity) {
+                const sim::Entity* e = simulation_->entity(frenzy_target_);
+                std::cout << "frenzy: at " << (e->targetname().empty() ? e->classname() : e->targetname()) << "\n";
+                frenzy_strikes_ = false;
+                frenzy_near_since_ = fight_clock_;
+            }
+        }
+        if (player.feeding() != sim::kNoEntity || feed_animation_.active() || fighter_.current()) {
+            return; // Held by the embrace, or the blow under way.
+        }
+        cmd.forward = 0;
+        cmd.side = 0;
+        cmd.jump = false;
+        cmd.crouch = false;
+        cmd.walk = false;
+        if (frenzy_target_ == sim::kNoEntity) {
+            return;
+        }
+        const formats::Vec3 o = simulation_->entity(frenzy_target_)->origin();
+        const float dx = o[0] - at[0], dy = o[1] - at[1];
+        const float dist = std::sqrt(dx * dx + dy * dy);
+        // The way there: straight when clear, else an NPC's through the
+        // nav graph's nodes (docs/formats/ai_graphs.md), planned again each
+        // second or as the prey moves; nodes passed once reached or once
+        // the one after is in a straight line.
+        formats::Vec3 goal = o;
+        const game::NavGraph* graph = npc_combat_.graph();
+        if (graph && dist > 48.0f && !game::NavGraph::clear(*simulation_, player.id(), at, o)) {
+            const bool moved = std::hypot(o[0] - frenzy_planned_[0], o[1] - frenzy_planned_[1]) > 64.0f;
+            if (frenzy_way_.empty() || fight_clock_ >= frenzy_replan_ || moved) {
+                frenzy_way_ = graph->path(*simulation_, player.id(), at, o);
+                frenzy_replan_ = fight_clock_ + 1.0f;
+                frenzy_planned_ = o;
+            }
+            while (frenzy_way_.size() > 1 &&
+                   (std::hypot(frenzy_way_[0][0] - at[0], frenzy_way_[0][1] - at[1]) < 16.0f ||
+                    game::NavGraph::clear(*simulation_, player.id(), at, frenzy_way_[1]))) {
+                frenzy_way_.erase(frenzy_way_.begin());
+            }
+            if (!frenzy_way_.empty()) {
+                goal = frenzy_way_.front();
+            }
+        } else {
+            frenzy_way_.clear();
+        }
+        const float yaw = std::atan2(goal[1] - at[1], goal[0] - at[0]) * 57.29577951308232f;
+        // The view swings onto it, 540 degrees a second at most.
+        const float turn = std::clamp(std::remainder(yaw - camera.yaw, 360.0f), -540.0f * dt, 540.0f * dt);
+        camera.yaw = std::remainder(camera.yaw + turn, 360.0f);
+        cmd.yaw = yaw;
+        cmd.forward = dist > 40.0f ? 1.0f : 0.0f;
+        if (dist > 90.0f || goal != o) {
+            frenzy_near_since_ = fight_clock_;
+            return;
+        }
+        // Within the feed's reach (its victim is found 32 units before the
+        // eyes) it is fed on, tried once a second; refused, it is struck
+        // from then on, the lunge from farther off. One that keeps out of
+        // the embrace's reach for over a second and a half is lunged at too.
+        if (dist <= 44.0f && fight_clock_ - frenzy_tried_ >= 1.0f) {
+            frenzy_tried_ = fight_clock_;
+            if (begin_feed(player, sim::find_feed_victim(*simulation_, player, 0.0f, yaw), yaw)) {
+                return;
+            }
+            frenzy_strikes_ = true;
+        }
+        if (frenzy_strikes_ || (dist > 44.0f && fight_clock_ - frenzy_near_since_ > 1.5f)) {
+            fighter_.attack(melee_moves_, dist > 48.0f ? game::buttons::Forward : 0u, !player.on_ground(),
+                            player_clock_);
+            simulation_->perception().note_player_action(sim::kObfuscateAttacking);
+        }
+    }
     // An attack with `item` as onlookers see it (docs/scripting/reactions.md):
     // the item's CriminalLevel (the fists' 1). A kill is the sim's act of 4
     // (World::hurt_npc, CNPC_VPlayerController::Event_TookLife).
@@ -2959,6 +3108,7 @@ private:
 public:
     const std::map<std::string, int>& magazines() const override { return magazines_; }
     std::vector<sim::World::InfobarMessage> take_infobars() override { return std::exchange(infobars_, {}); }
+    bool frenzying() const override { return simulation_ && simulation_->frenzy().frenzying(); }
     std::string wielded() const override { return wielded_; }
     sim::EntityId stealth_target() const override { return stealth_target_; }
     std::string stealth_shot() const override {
@@ -3155,6 +3305,15 @@ private:
                   << "\n";
     }
     bool fists_ = false;    // Readied.
+    // The frenzy's prey (docs/scripting/frenzy.md), when it last tried to
+    // feed on it, and whether that was refused (it is struck from then on).
+    sim::EntityId frenzy_target_ = sim::kNoEntity;
+    float frenzy_tried_ = -10;
+    bool frenzy_strikes_ = false;
+    float frenzy_near_since_ = 0; // Since when it has been within 90 units, in a straight line.
+    std::vector<formats::Vec3> frenzy_way_; // The nodes still to pass on the way to it.
+    formats::Vec3 frenzy_planned_{};        // Where it was when the way was planned.
+    float frenzy_replan_ = 0;
     float fight_clock_ = 0; // Seconds walked on the world's clock (slowed by Celerity): NPCs, feeding.
     float player_clock_ = 0; // Seconds walked on the player's: their attacks.
     // The world's clock against the scene's: slower by the player's
@@ -4882,6 +5041,7 @@ int run(const Options& options) {
                     }
                     hud->set_stealth_target(scene->stealth_target());
                     hud->set_wielded(scene->wielded());
+                    hud->set_frenzy(scene->frenzying());
                     hud->draw(&world, conversation ? sim::kNoEntity : target, time);
                     ui_renderer->set_opacity(1.0f);
                 }
