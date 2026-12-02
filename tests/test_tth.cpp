@@ -101,19 +101,60 @@ TEST_CASE("TTH rejects malformed headers") {
     SUBCASE("version") {
         pair.tth[4] = std::byte{2};
     }
-    SUBCASE("resident count above mip count") {
-        pair.tth[7] = std::byte{9};
+    SUBCASE("no mips") {
+        pair.tth[6] = std::byte{0};
     }
-    SUBCASE("prefix size mismatch") {
+    SUBCASE("prefix too short for a VTF header") {
         put_u32(pair.tth, 8, 1);
     }
-    SUBCASE("descending ranges") {
-        put_u32(pair.tth, 12 + 8 * 2, 0);
+    SUBCASE("VTF size below the prefix") {
+        put_u32(pair.tth, 12 + 8 * 7, 1);
+    }
+    SUBCASE("no VTF signature after the header") {
+        pair.tth[12 + 8 * 8] = std::byte{'X'};
     }
     SUBCASE("truncated prefix") {
         pair.tth.resize(pair.tth.size() - 1);
     }
     CHECK_THROWS_AS(parse_tth_header(pair.tth), FormatError);
+}
+
+// The Unofficial Patch's converted textures write junk in the range table
+// before its last entry; the prefix size and the last entry stay right.
+TEST_CASE("TTH tolerates the converters' range tables") {
+    const auto vtf = sample_vtf();
+    std::uint8_t resident = 3;
+    SUBCASE("a first entry of zero (the patch's pop-ups, HUD art)") {
+        resident = 0;
+    }
+    SUBCASE("a first entry of 16 (the patch's normal maps, icons)") {
+        resident = 0;
+    }
+    SUBCASE("an entry out of order") {
+    }
+    SUBCASE("the resident entry disagreeing with the prefix size") {
+    }
+    bool cubemap = false;
+    SUBCASE("a resident count above the mip count (the patch's maps' cubemaps)") {
+        cubemap = true;
+    }
+    auto pair = build_tth(vtf, resident);
+    if (cubemap) {
+        pair.tth[7] = std::byte{9};
+    } else if (resident == 0) {
+        put_u32(pair.tth, 12, 16);
+        put_u32(pair.tth, 16, 0);
+    } else {
+        put_u32(pair.tth, 12 + 8 * 2, 0);
+        put_u32(pair.tth, 12 + 8 * 3, 0);
+    }
+    const auto h = parse_tth_header(pair.tth);
+    CHECK(h.resident_mip_count == (cubemap ? 7 : resident));
+    CHECK(h.vtf_prefix_size == vtf.boundaries[resident]);
+    CHECK(h.vtf_size() == vtf.data.size());
+    const auto out = assemble_vtf(pair.tth, as_span(pair.ttz));
+    CHECK(out.damage == TextureDamage::None);
+    CHECK(out.data == vtf.data);
 }
 
 TEST_CASE("TTH integration: every texture in the real install loads") {

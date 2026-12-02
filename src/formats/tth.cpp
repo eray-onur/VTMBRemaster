@@ -5,6 +5,8 @@
 
 #include <zlib.h>
 
+#include <algorithm>
+#include <cstring>
 #include <limits>
 #include <string>
 
@@ -79,25 +81,37 @@ TthHeader parse_tth_header(std::span<const std::byte> tth) {
     }
     h.mip_count = in.u8();
     h.resident_mip_count = in.u8();
-    if (h.mip_count == 0 || h.resident_mip_count > h.mip_count) {
-        in.fail("bad mip counts");
+    if (h.mip_count == 0) {
+        in.fail("bad mip count");
     }
+    // The Unofficial Patch's maps' cubemaps (577 in their pakfiles) say 3
+    // resident mips of 1, the whole VTF in the .tth; the count is a note.
+    h.resident_mip_count = std::min(h.resident_mip_count, h.mip_count);
     h.vtf_prefix_size = in.u32();
 
+    // The original tools fill the table consistently: [0] ends the VTF
+    // header and thumbnail, [resident] ends the prefix, and the ends ascend.
+    // Textures re-encoded by the community's converters (the Unofficial
+    // Patch's pop-ups, HUD art and normal maps: 508 of its 735) leave junk
+    // before the last entry (a first end of 0, 16 or 35; an entry out of
+    // order) while their last entry and prefix size are right (checked
+    // against the inflated .ttz of all 735), so only those two are trusted
+    // and nothing reads the entries between.
     h.ranges.resize(static_cast<std::size_t>(h.mip_count) + 1);
-    for (std::size_t i = 0; i < h.ranges.size(); ++i) {
-        h.ranges[i].vtf_end = in.u32();
-        h.ranges[i].ttz_end = in.u32();
-        if (i > 0 && (h.ranges[i].vtf_end < h.ranges[i - 1].vtf_end || h.ranges[i].ttz_end < h.ranges[i - 1].ttz_end)) {
-            in.fail("mip ranges are not ascending");
-        }
+    for (auto& range : h.ranges) {
+        range.vtf_end = in.u32();
+        range.ttz_end = in.u32();
     }
-    if (h.ranges[h.resident_mip_count].vtf_end != h.vtf_prefix_size) {
-        in.fail("VTF prefix size does not match the resident mips");
+    if (h.ranges.back().vtf_end < h.vtf_prefix_size) {
+        in.fail("VTF size below the prefix");
     }
     h.vtf_offset = in.pos();
     if (in.remaining() < h.vtf_prefix_size) {
         in.fail("truncated VTF prefix");
+    }
+    const char vtf_magic[4] = {'V', 'T', 'F', 0};
+    if (h.vtf_prefix_size < sizeof(vtf_magic) || std::memcmp(tth.data() + h.vtf_offset, vtf_magic, sizeof(vtf_magic)) != 0) {
+        in.fail("no VTF after the header");
     }
     // Any bytes after the prefix are uninitialised padding from the original tools.
     return h;

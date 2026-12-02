@@ -23,7 +23,9 @@ struct TthHeader {
     std::uint8_t resident_mip_count = 0; // Smallest mips stored uncompressed in the .tth.
     std::uint32_t vtf_prefix_size = 0;   // Bytes of VTF stored in the .tth.
     // mip_count + 1 entries. [0] ends the VTF header and thumbnail; [i] ends
-    // the (i-1)-th smallest mip, i.e. VTF mip (mip_count - i).
+    // the (i-1)-th smallest mip, i.e. VTF mip (mip_count - i). Only the last
+    // is checked: converted textures (the Unofficial Patch's) leave junk in
+    // the others.
     std::vector<TthMipRange> ranges;
     std::size_t vtf_offset = 0; // Where the VTF prefix starts inside the .tth.
 

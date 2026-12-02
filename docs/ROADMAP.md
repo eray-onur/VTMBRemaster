@@ -270,7 +270,7 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] Load original saves: props, NPCs and other moving entities where the save has them
 - [x] Load original saves: money (`m_iMoney`) and the journal's quests (`m_QuestList`); 14 saves of the unpatched game load over the Steam maps
 - [ ] Load original saves: quests past their first state, entities spawned while playing, ammunition, the event queue, the other visited maps
-- [ ] Mods: the Unofficial Patch's textures that the TTH reader rejects, its Python's `import nt`
+- [x] Mods: the Unofficial Patch's re-encoded textures (the range table trusted only at its end, the cubemaps' resident count clamped; [formats/textures.md](formats/textures.md#tth-layout)), its Python (`import nt` finds a module that refuses the file system; packages and their relative imports for `zvtool`; [scripting/README.md](scripting/README.md#modules)); its character creation and the tutorial run over it
 - [ ] Parity test suite passes for every map
 
 ## Phase 4: modding API

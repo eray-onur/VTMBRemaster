@@ -33,11 +33,20 @@ struct PythonHost::Impl {
     PyObject* main_dict = nullptr; // Borrowed from __main__.
     PyObject* builtin_import = nullptr;
     ScriptStats stats;
+    // The console as scripts reach it: the lines `ccmd` ran, until the game
+    // takes them; the variables `cvar` reads and sets.
+    std::vector<std::string> console_commands;
+    std::map<std::string, std::string, std::less<>> cvars;
+    // __main__.Character: the class entities answer to for what scripts set
+    // on it (the original's entities are instances of such classes).
+    PyObject* character_class = nullptr;
 
     void write(std::string_view text) const { output(text); }
     void report_error(std::string_view what);
     void clear_entities();
+    int load_from(const std::string& dir, const std::string& name, const std::string& full_name, bool package);
     int load_module(const std::string& name);
+    int load_submodule(const std::string& parent_name, const std::string& child);
 };
 
 namespace {
@@ -646,6 +655,16 @@ PyObject* entity_getattr(PyObject* self, char* name) {
     if (e->talks() && std::strcmp(name, "times_talked") == 0) {
         return PyInt_FromLong(0);
     }
+    // What scripts set on the Character class (the Unofficial Patch's
+    // vamputil: `Character.Near = _Near`): a function is a method of the entity.
+    if (PyObject* attr = PyDict_GetItemString(reinterpret_cast<PyClassObject*>(g_host->character_class)->cl_dict,
+                                              name)) {
+        if (PyFunction_Check(attr)) {
+            return PyMethod_New(attr, self, g_host->character_class);
+        }
+        Py_INCREF(attr);
+        return attr;
+    }
     if (std::isupper(static_cast<unsigned char>(name[0])) || is_common_input(name)) {
         PyObject* bound = Py_BuildValue(cs("(Os)"), self, name);
         if (!bound) {
@@ -838,6 +857,58 @@ void output_dealloc(PyObject* self) {
     PyObject_DEL(self);
 }
 
+// ---------------------------------------------------------------------------
+// The console as scripts reach it: `ccmd.NAME = "ARGS"` runs the console
+// command NAME with those arguments (`__main__.ccmd.holster = ""`, the
+// Unofficial Patch's `c.Lost = ""` for its aliases), and `cvar.NAME` is a
+// console variable, read and set (`cvar.sv_runscale = 1.2`,
+// `__main__.cvar.name` for the player's). OpenBL has no console: the
+// commands queue for the game to take, the variables are a table the game
+// and the scripts fill, read back as strings.
+
+struct ConsoleObject {
+    PyObject_HEAD
+    bool commands; // ccmd; else cvar.
+};
+
+PyTypeObject ConsoleType;
+
+std::string text_of(PyObject* value) {
+    PyObject* s = PyObject_Str(value);
+    std::string out = s && PyString_Check(s) ? PyString_AsString(s) : std::string{};
+    Py_XDECREF(s);
+    PyErr_Clear();
+    return out;
+}
+
+PyObject* console_getattr(PyObject* self, char* name) {
+    if (!reinterpret_cast<ConsoleObject*>(self)->commands) {
+        if (const auto it = g_host->cvars.find(name); it != g_host->cvars.end()) {
+            return PyString_FromString(it->second.c_str());
+        }
+    }
+    PyErr_SetString(PyExc_AttributeError, name);
+    return nullptr;
+}
+
+int console_setattr(PyObject* self, char* name, PyObject* value) {
+    if (!value) {
+        PyErr_SetString(PyExc_TypeError, "the console's names cannot be deleted");
+        return -1;
+    }
+    const std::string text = text_of(value);
+    if (reinterpret_cast<ConsoleObject*>(self)->commands) {
+        g_host->console_commands.push_back(text.empty() ? std::string(name) : std::string(name) + " " + text);
+    } else {
+        g_host->cvars[name] = text;
+    }
+    return 0;
+}
+
+void console_dealloc(PyObject* self) {
+    PyObject_DEL(self);
+}
+
 void init_type(PyTypeObject& t, const char* name, int size, destructor dealloc, getattrfunc get, setattrfunc set,
                reprfunc repr) {
     std::memset(&t, 0, sizeof(t));
@@ -987,6 +1058,46 @@ PyMethodDef vampire_functions[] = {
 };
 
 // ---------------------------------------------------------------------------
+// nt: Windows Python's file system module (the os module's back end). The
+// Unofficial Patch's vamputil.py and fileutil.py import it at the top, so
+// without it none of the patch's scripts load; its functions are only called
+// by a few of the patch's own actions (copying kb_act.lst for the hunter
+// mode, rewriting the haven computer's text). OpenBL's scripts have no
+// access to the operating system (docs/scripting/README.md), so the module
+// is there to be imported: every function raises nt.error (OSError, as the
+// real one's), which fileutil.py catches and reports.
+
+PyObject* nt_refused(PyObject*, PyObject*) {
+    PyErr_SetString(PyExc_OSError, "OpenBL's scripts have no access to the file system");
+    return nullptr;
+}
+
+PyMethodDef nt_functions[] = {
+    {cs("getcwd"), nt_refused, METH_VARARGS, nullptr}, {cs("chdir"), nt_refused, METH_VARARGS, nullptr},
+    {cs("stat"), nt_refused, METH_VARARGS, nullptr},   {cs("listdir"), nt_refused, METH_VARARGS, nullptr},
+    {cs("access"), nt_refused, METH_VARARGS, nullptr}, {cs("mkdir"), nt_refused, METH_VARARGS, nullptr},
+    {cs("rmdir"), nt_refused, METH_VARARGS, nullptr},  {cs("unlink"), nt_refused, METH_VARARGS, nullptr},
+    {cs("remove"), nt_refused, METH_VARARGS, nullptr}, {cs("rename"), nt_refused, METH_VARARGS, nullptr},
+    {cs("chmod"), nt_refused, METH_VARARGS, nullptr},  {cs("system"), nt_refused, METH_VARARGS, nullptr},
+    {nullptr, nullptr, 0, nullptr},
+};
+
+void init_nt_module() {
+    PyObject* nt = Py_InitModule4(cs("nt"), nt_functions,
+                                  cs("The file system, refused: OpenBL's scripts have no access to it."), nullptr,
+                                  PYTHON_API_VERSION);
+    if (!nt) {
+        return;
+    }
+    Py_INCREF(PyExc_OSError);
+    PyModule_AddObject(nt, cs("error"), PyExc_OSError);
+    PyModule_AddIntConstant(nt, cs("F_OK"), 0);
+    PyModule_AddIntConstant(nt, cs("X_OK"), 1);
+    PyModule_AddIntConstant(nt, cs("W_OK"), 2);
+    PyModule_AddIntConstant(nt, cs("R_OK"), 4);
+}
+
+// ---------------------------------------------------------------------------
 // Imports: __import__ is wrapped so that modules not yet loaded are looked
 // for in the game's file system (each search directory's NAME.py, else
 // NAME.pyc) before Python's own import runs; sys.path stays empty, so Python
@@ -1001,18 +1112,86 @@ bool is_builtin_module(const std::string& name) {
     return false;
 }
 
+bool module_loaded(const std::string& name) {
+    return PyDict_GetItemString(PyImport_GetModuleDict(), cs(name.c_str())) != nullptr;
+}
+
+// Loads into sys.modules what Python's own import then finds there: the
+// dotted name part by part, packages (a directory with __init__.py) and
+// their submodules, and the names of `fromlist` that are submodules. As
+// Python 2 resolves a bare name from inside a package, the importing
+// package's own submodule of that name comes first (the Unofficial Patch's
+// zvtool modules import each other so). False with the exception set.
+bool load_for_import(const std::string& name, PyObject* globals, PyObject* fromlist) {
+    std::vector<std::string> parts;
+    for (std::size_t start = 0;;) {
+        const auto dot = name.find('.', start);
+        parts.push_back(name.substr(start, dot == std::string::npos ? std::string::npos : dot - start));
+        if (dot == std::string::npos) {
+            break;
+        }
+        start = dot + 1;
+    }
+    // The importing module's package (Python's get_parent): itself if it is
+    // one (__path__ among its globals), else its name before the last dot.
+    std::string package;
+    if (globals && PyDict_Check(globals)) {
+        if (PyObject* n = PyDict_GetItemString(globals, cs("__name__")); n && PyString_Check(n)) {
+            package = PyString_AsString(n);
+            if (!PyDict_GetItemString(globals, cs("__path__"))) {
+                const auto dot = package.rfind('.');
+                package = dot == std::string::npos ? std::string{} : package.substr(0, dot);
+            }
+        }
+    }
+    std::string full;
+    if (!package.empty()) {
+        const std::string relative = package + "." + parts[0];
+        if (!module_loaded(relative) && g_host->load_submodule(package, parts[0]) < 0) {
+            return false;
+        }
+        if (module_loaded(relative)) {
+            full = relative;
+        }
+    }
+    if (full.empty()) {
+        full = parts[0];
+        if (!full.empty() && !module_loaded(full) && !is_builtin_module(full) && g_host->load_module(full) < 0) {
+            return false;
+        }
+    }
+    for (std::size_t i = 1; i < parts.size() && module_loaded(full); ++i) {
+        if (!module_loaded(full + "." + parts[i]) && g_host->load_submodule(full, parts[i]) < 0) {
+            return false;
+        }
+        full += "." + parts[i];
+    }
+    if (fromlist && PySequence_Check(fromlist) && module_loaded(full)) {
+        const int count = PySequence_Size(fromlist);
+        for (int i = 0; i < count; ++i) {
+            PyObject* item = PySequence_GetItem(fromlist, i);
+            bool ok = true;
+            if (item && PyString_Check(item)) {
+                const std::string child = PyString_AsString(item);
+                ok = child == "*" || module_loaded(full + "." + child) || g_host->load_submodule(full, child) >= 0;
+            }
+            Py_XDECREF(item);
+            if (!ok) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 PyObject* host_import(PyObject*, PyObject* args) {
     char* name = nullptr;
     PyObject *globals = nullptr, *locals = nullptr, *fromlist = nullptr;
     if (!PyArg_ParseTuple(args, cs("s|OOO:__import__"), &name, &globals, &locals, &fromlist)) {
         return nullptr;
     }
-    std::string top(name);
-    top = top.substr(0, top.find('.'));
-    if (!top.empty() && !PyDict_GetItemString(PyImport_GetModuleDict(), cs(top.c_str())) && !is_builtin_module(top)) {
-        if (g_host->load_module(top) < 0) {
-            return nullptr;
-        }
+    if (!load_for_import(name, globals, fromlist)) {
+        return nullptr;
     }
     return PyObject_CallObject(g_host->builtin_import, args);
 }
@@ -1053,49 +1232,112 @@ bool is_identifier(std::string_view name) {
 
 } // namespace
 
-// Loads NAME from the search path into sys.modules: 1 if loaded, 0 if no
-// such file, -1 if it raised (the exception is set).
-int PythonHost::Impl::load_module(const std::string& name) {
-    for (const std::string& dir : search_path) {
-        const std::string base = dir + "/" + name;
-        PyObject* code = nullptr;
-        std::string path;
-        if (auto source = read(base + ".py")) {
-            path = base + ".py";
-            code = Py_CompileString(cs(unix_lines(*source).c_str()), cs(path.c_str()), Py_file_input);
-            if (!code) {
-                return -1;
-            }
-        } else if (auto compiled = read(base + ".pyc")) {
-            path = base + ".pyc";
-            const auto magic = static_cast<unsigned long>(PyImport_GetMagicNumber());
-            const auto* bytes = reinterpret_cast<const unsigned char*>(compiled->data());
-            if (compiled->size() < 8 ||
-                (bytes[0] | bytes[1] << 8 | static_cast<unsigned long>(bytes[2]) << 16 |
-                 static_cast<unsigned long>(bytes[3]) << 24) != magic) {
-                PyErr_Format(PyExc_ImportError, "Bad magic number in %s", path.c_str());
-                return -1;
-            }
-            code = PyMarshal_ReadObjectFromString(cs(compiled->data() + 8), static_cast<int>(compiled->size() - 8));
-            if (!code) {
-                return -1;
-            }
-            if (!PyCode_Check(code)) {
-                Py_DECREF(code);
-                PyErr_Format(PyExc_ImportError, "Non-code object in %s", path.c_str());
-                return -1;
-            }
-        } else {
-            continue;
-        }
-        PyObject* module = PyImport_ExecCodeModuleEx(cs(name.c_str()), code, cs(path.c_str()));
-        Py_DECREF(code);
-        if (!module) {
+// Compiles DIR/NAME.py (else DIR/NAME.pyc) into the module `full_name`
+// in sys.modules; as a `package`, DIR/NAME/__init__.py (else .pyc) into a
+// package whose __path__ is that directory. 1 if loaded, 0 if no such
+// file, -1 if it raised (the exception is set).
+int PythonHost::Impl::load_from(const std::string& dir, const std::string& name, const std::string& full_name,
+                                bool package) {
+    const std::string base = dir + "/" + name;
+    const std::string stem = package ? base + "/__init__" : base;
+    PyObject* code = nullptr;
+    std::string path;
+    if (auto source = read(stem + ".py")) {
+        path = stem + ".py";
+        code = Py_CompileString(cs(unix_lines(*source).c_str()), cs(path.c_str()), Py_file_input);
+        if (!code) {
             return -1;
         }
-        Py_DECREF(module);
-        ++stats.imports;
-        return 1;
+    } else if (auto compiled = read(stem + ".pyc")) {
+        path = stem + ".pyc";
+        const auto magic = static_cast<unsigned long>(PyImport_GetMagicNumber());
+        const auto* bytes = reinterpret_cast<const unsigned char*>(compiled->data());
+        if (compiled->size() < 8 ||
+            (bytes[0] | bytes[1] << 8 | static_cast<unsigned long>(bytes[2]) << 16 |
+             static_cast<unsigned long>(bytes[3]) << 24) != magic) {
+            PyErr_Format(PyExc_ImportError, "Bad magic number in %s", path.c_str());
+            return -1;
+        }
+        code = PyMarshal_ReadObjectFromString(cs(compiled->data() + 8), static_cast<int>(compiled->size() - 8));
+        if (!code) {
+            return -1;
+        }
+        if (!PyCode_Check(code)) {
+            Py_DECREF(code);
+            PyErr_Format(PyExc_ImportError, "Non-code object in %s", path.c_str());
+            return -1;
+        }
+    } else {
+        return 0;
+    }
+    if (package) {
+        // Made before it runs, so that its __init__ can import its own
+        // submodules; PyImport_ExecCodeModuleEx then fills the same module.
+        PyObject* module = PyImport_AddModule(cs(full_name.c_str()));
+        PyObject* dirs = Py_BuildValue(cs("[s]"), base.c_str());
+        if (!module || !dirs || PyDict_SetItemString(PyModule_GetDict(module), cs("__path__"), dirs) < 0) {
+            Py_XDECREF(dirs);
+            Py_DECREF(code);
+            return -1;
+        }
+        Py_DECREF(dirs);
+    }
+    PyObject* module = PyImport_ExecCodeModuleEx(cs(full_name.c_str()), code, cs(path.c_str()));
+    Py_DECREF(code);
+    if (!module) {
+        return -1;
+    }
+    Py_DECREF(module);
+    ++stats.imports;
+    return 1;
+}
+
+// Loads NAME from the search path into sys.modules: a module from any
+// directory before a package from any (the level scripts' directories hold
+// no __init__.py, but a mod's could). 1 if loaded, 0 if no such file, -1 if
+// it raised.
+int PythonHost::Impl::load_module(const std::string& name) {
+    for (const bool package : {false, true}) {
+        for (const std::string& dir : search_path) {
+            if (const int loaded = load_from(dir, name, name, package)) {
+                return loaded;
+            }
+        }
+    }
+    return 0;
+}
+
+// Loads a package's submodule from the directories of its __path__, as
+// PARENT.CHILD in sys.modules and the package's attribute CHILD. 1 if
+// loaded, 0 if the parent is no package or has no such file, -1 if it
+// raised.
+int PythonHost::Impl::load_submodule(const std::string& parent_name, const std::string& child) {
+    PyObject* parent = PyDict_GetItemString(PyImport_GetModuleDict(), cs(parent_name.c_str()));
+    if (!parent || !PyModule_Check(parent)) {
+        return 0;
+    }
+    PyObject* dirs = PyDict_GetItemString(PyModule_GetDict(parent), cs("__path__"));
+    if (!dirs || !PyList_Check(dirs)) {
+        return 0;
+    }
+    const std::string full_name = parent_name + "." + child;
+    for (const bool package : {false, true}) {
+        for (int i = 0; i < PyList_Size(dirs); ++i) {
+            PyObject* dir = PyList_GetItem(dirs, i);
+            if (!dir || !PyString_Check(dir)) {
+                continue;
+            }
+            const int loaded = load_from(PyString_AsString(dir), child, full_name, package);
+            if (loaded < 0) {
+                return -1;
+            }
+            if (loaded > 0) {
+                if (PyObject* module = PyDict_GetItemString(PyImport_GetModuleDict(), cs(full_name.c_str()))) {
+                    PyObject_SetAttrString(parent, cs(child.c_str()), module);
+                }
+                return 1;
+            }
+        }
     }
     return 0;
 }
@@ -1137,6 +1379,8 @@ PythonHost::PythonHost(FileReader read, OutputSink output) : impl_(std::make_uni
                   globals_setattr, nullptr);
         init_type(OutputType, "output", sizeof(OutputObject), output_dealloc, output_getattr, output_setattr,
                   nullptr);
+        init_type(ConsoleType, "console", sizeof(ConsoleObject), console_dealloc, console_getattr, console_setattr,
+                  nullptr);
         types_ready = true;
     }
 
@@ -1164,8 +1408,23 @@ PythonHost::PythonHost(FileReader read, OutputSink output) : impl_(std::make_uni
     Py_DECREF(hook);
     Py_DECREF(builtins);
 
-    Py_InitModule4(cs("vampire"), vampire_functions, cs("The engine's functions for game scripts."), nullptr,
-                   PYTHON_API_VERSION);
+    PyObject* vampire = Py_InitModule4(cs("vampire"), vampire_functions,
+                                       cs("The engine's functions for game scripts."), nullptr, PYTHON_API_VERSION);
+    for (const bool commands : {true, false}) {
+        auto* console = PyObject_NEW(ConsoleObject, &ConsoleType);
+        console->commands = commands;
+        PyModule_AddObject(vampire, cs(commands ? "ccmd" : "cvar"), reinterpret_cast<PyObject*>(console));
+    }
+    {
+        PyObject* dict = PyDict_New();
+        PyObject* name = PyString_FromString(cs("Character"));
+        impl_->character_class = PyClass_New(nullptr, dict, name);
+        Py_DECREF(dict);
+        Py_DECREF(name);
+        Py_INCREF(impl_->character_class);
+        PyModule_AddObject(vampire, cs("Character"), impl_->character_class);
+    }
+    init_nt_module();
 
     impl_->main_dict = PyModule_GetDict(PyImport_AddModule(cs("__main__")));
     auto* g = PyObject_NEW(GlobalsObject, &GlobalsType);
@@ -1187,6 +1446,7 @@ PythonHost::PythonHost(FileReader read, OutputSink output) : impl_(std::make_uni
 PythonHost::~PythonHost() {
     impl_->clear_entities();
     Py_XDECREF(impl_->builtin_import);
+    Py_XDECREF(impl_->character_class);
     impl_->builtin_import = nullptr;
     Py_Finalize();
     g_host = nullptr;
@@ -1333,6 +1593,19 @@ void PythonHost::set_entity(std::string_view name, sim::EntityId id) {
     } else {
         PyErr_Clear();
     }
+}
+
+std::vector<std::string> PythonHost::take_console_commands() {
+    return std::exchange(impl_->console_commands, {});
+}
+
+void PythonHost::set_cvar(std::string_view name, std::string value) {
+    impl_->cvars[std::string(name)] = std::move(value);
+}
+
+std::optional<std::string> PythonHost::cvar(std::string_view name) const {
+    const auto it = impl_->cvars.find(name);
+    return it == impl_->cvars.end() ? std::nullopt : std::optional(it->second);
 }
 
 const ScriptStats& PythonHost::stats() const {

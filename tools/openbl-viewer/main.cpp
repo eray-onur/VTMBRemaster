@@ -1336,6 +1336,10 @@ public:
         for (const std::string& line : npc_combat_.take_log()) {
             std::cout << "combat: " << line << "\n";
         }
+        // Console commands the scripts ran (`ccmd`): nothing carries them out yet.
+        for (const std::string& line : session_.scripts().take_console_commands()) {
+            std::cout << "console: " << line << "\n";
+        }
         // Celerity in force: a supernatural act of its level less one, half a
         // second at a time (0x1017e760).
         if (const sim::Character* c = player.character(); c && c->current("Active_Celerity") > 1) {
@@ -3978,6 +3982,8 @@ int run(const Options& options) {
             session = std::make_unique<game::Session>(*gfs, session_options);
         };
         auto begin_map = [&](bool from_save) {
+            // The player's name, as scripts read it (`cvar.name`).
+            session->scripts().set_cvar("name", sheet ? sheet->name : "unnamed");
             auto map = std::make_unique<MapScene>(*device, *gfs, *session, options, first_map);
             first_map = false;
             camera.render_from.reset(); // The new map's walking places it again.

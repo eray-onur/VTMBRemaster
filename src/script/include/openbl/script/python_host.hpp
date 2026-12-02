@@ -81,6 +81,14 @@ public:
     // dialogue's `npc` and `pc`.
     void set_entity(std::string_view name, sim::EntityId id);
 
+    // The console as scripts reach it (docs/scripting/README.md): `ccmd.NAME
+    // = "ARGS"` queues the console line "NAME ARGS", which the game takes
+    // here; `cvar.NAME` reads a console variable, as a string, that the game
+    // set here or a script set (`cvar.NAME = VALUE`); unknown ones raise.
+    std::vector<std::string> take_console_commands();
+    void set_cvar(std::string_view name, std::string value);
+    std::optional<std::string> cvar(std::string_view name) const;
+
     const ScriptStats& stats() const;
 
     struct Impl;

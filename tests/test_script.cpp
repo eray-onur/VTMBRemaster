@@ -64,9 +64,11 @@ TEST_CASE("Python host: the interpreter is Python 2.1") {
     CHECK(out.find("NameError") != std::string::npos);
     CHECK_FALSE(host.exec("raise SystemExit"));
     CHECK(host.stats().errors == 2);
-    // Nothing reaches the disk or the operating system.
+    // Nothing reaches the disk or the operating system: nt is there for the
+    // Unofficial Patch's scripts to import, and refuses.
     CHECK_FALSE(host.exec("import os"));
-    CHECK_FALSE(host.exec("import nt"));
+    CHECK(host.exec("import nt"));
+    CHECK_FALSE(host.exec("nt.listdir('.')"));
 }
 
 TEST_CASE("Python host: runaway recursion raises instead of overflowing the stack") {
@@ -155,6 +157,63 @@ TEST_CASE("Python host: modules from the game's files, level scripts, G") {
     CHECK_FALSE(host.load_level("bad name"));
 }
 
+// The Unofficial Patch's vamputil.py imports nt and its zvtool package,
+// whose modules import each other by their bare names.
+TEST_CASE("Python host: packages, their modules' imports of each other, and nt") {
+    Files files;
+    files.files["python/vamputil.py"] = "import nt\n"
+                                        "import fileutil\n"
+                                        "from tools.tool import *\n";
+    files.files["python/fileutil.py"] = "import nt\n"
+                                        "def getcwd():\n"
+                                        "    try: return nt.getcwd()\n"
+                                        "    except nt.error: return 'refused'\n";
+    files.files["python/tools/__init__.py"] = "# a package\n";
+    files.files["python/tools/tool.py"] = "from tool_util import *\n"
+                                          "import tool_globals\n"
+                                          "def Total():\n"
+                                          "    return BASE + tool_globals.N\n";
+    files.files["python/tools/tool_util.py"] = "BASE = 10\n";
+    files.files["python/tools/tool_globals.py"] = "N = 5\n";
+    std::string out;
+    PythonHost host(files.reader(), [&](std::string_view text) { out += text; });
+    CHECK(out.find("Python error") == std::string::npos);
+    CHECK(host.eval("Total()") == "15");
+    CHECK(host.exec("import tools.tool\nimport sys"));
+    CHECK(host.eval("tools.tool.tool_globals.N") == "5");
+    CHECK(host.eval("sys.modules.has_key('tools.tool_util')") == "1");
+    CHECK(host.eval("tools.__path__") == "['python/tools']");
+    CHECK(host.eval("sys.modules.has_key('tool_util')") == "0");
+    CHECK(host.exec("from tools import tool_util"));
+    CHECK(host.eval("tool_util.BASE") == "10");
+    CHECK(host.stats().imports == 6);
+
+    CHECK(host.eval("fileutil.getcwd()") == "refused");
+    CHECK(host.eval("nt.W_OK") == "2");
+    CHECK(host.eval("nt.error is __import__('exceptions').OSError") == "1");
+    CHECK_FALSE(host.exec("nt.listdir('.')"));
+    CHECK(out.find("no access to the file system") != std::string::npos);
+}
+
+// The patch's vamputil.py runs console commands and reads and sets console
+// variables through the engine's ccmd and cvar.
+TEST_CASE("Python host: the console's ccmd and cvar") {
+    Files files;
+    std::string out;
+    PythonHost host(files.reader(), [&](std::string_view text) { out += text; });
+    CHECK(host.exec("c = __main__.ccmd\nc.Lost = ''\nccmd.vstats = 'get divine_vision 1'\nccmd.detaildist = 1200"));
+    CHECK(host.take_console_commands() == std::vector<std::string>{"Lost", "vstats get divine_vision 1", "detaildist 1200"});
+    CHECK(host.take_console_commands().empty());
+
+    host.set_cvar("name", "Smiling Jack");
+    CHECK(host.eval("__main__.cvar.name") == "Smiling Jack");
+    CHECK(host.exec("cvar.sv_runscale = 1.5"));
+    CHECK(host.cvar("sv_runscale") == "1.5");
+    CHECK_FALSE(host.exec("cvar.sv_nosuch"));
+    CHECK(out.find("AttributeError") != std::string::npos);
+    CHECK_FALSE(host.cvar("sv_nosuch"));
+}
+
 TEST_CASE("Python host: scripts find entities, call their inputs and read their fields") {
     Files files;
     files.files["python/vamputil.py"] = "import __main__\nFind = __main__.FindEntityByName\n";
@@ -209,6 +268,18 @@ TEST_CASE("Python host: scripts find entities, call their inputs and read their 
     CHECK(host.eval("G.Relayed") == "1");
     CHECK(host.exec("Find('crate').Explode('now')"));
     CHECK(host.stats().unhandled_inputs.at("prop_dynamic.Explode") == 1);
+
+    // What scripts put on the Character class, every entity answers to (the
+    // Unofficial Patch's vamputil adds Character.Near).
+    CHECK(host.exec("from __main__ import Character\n"
+                    "def _Near(self, loc, r=200):\n"
+                    "    o = self.GetOrigin()\n"
+                    "    return r * r > (o[0] - loc[0]) ** 2 + (o[1] - loc[1]) ** 2 + (o[2] - loc[2]) ** 2\n"
+                    "Character.Near = _Near\n"
+                    "Character.kind = 'kindred'"));
+    CHECK(host.eval("Find('crate').Near((1, 2, 100))") == "1");
+    CHECK(host.eval("Find('crate').Near((1, 2, 300))") == "0");
+    CHECK(host.eval("Find('crate').kind") == "kindred");
 
     CHECK(host.exec("ScheduleTask(1.5, 'G.Later = 1')"));
     world.advance(1.0);

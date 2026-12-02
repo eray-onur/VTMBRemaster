@@ -30,6 +30,8 @@ The range table describes the VTF in storage order. Entry 0 ends the VTF header 
 - `ttz_end` is the end offset of that range in the `.ttz` stream. It is 0 for ranges held in the `.tth`, which is exactly entries 0 to `resident_mips`.
 - `vtf_end` of entry `resident_mips` equals `vtf_prefix_size`.
 
+That holds for every texture the original tools wrote. Textures re-encoded by the community's converters keep the layout but fill the table carelessly: of the Unofficial Patch's 735 textures (its pop-ups, HUD art, signs, normal maps, upscaled to 1024×1024 or re-saved as BGR888), 508 have a first `vtf_end` of 0, 16 or 35 instead of the thumbnail's end, 32 an entry out of order, and 4 every entry but the last at zero. Their last entry and `vtf_prefix_size` are right in all 735 (checked against the inflated `.ttz`: it holds exactly `vtf_end − vtf_prefix_size` bytes, and in 27 DXT3 files more image data than the VTF header calls for, which the VTF reader leaves unread). So the reader trusts only the last entry and the prefix size, checks that the prefix starts with the VTF signature, and never reads the entries between. The patch's maps carry their cubemaps in their pakfiles with `resident_mips` 3 of a `mip_count` of 1 (577 of them, the whole VTF in the `.tth`); the count is clamped. The original engine evidently reads these the same lenient way, since the patch's textures show in it.
+
 A few `.tth` files carry extra bytes after the VTF prefix: 16 to 192 bytes, all `0xCD`. That is the MSVC debug heap's fill pattern for uninitialised memory, written out by the original tools. These bytes are ignored.
 
 ## `.ttz` layout

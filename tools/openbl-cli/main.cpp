@@ -1734,6 +1734,13 @@ int cmd_sim(const std::vector<std::string_view>& all_args) {
         }
         std::cout << "\n";
     }
+    if (const auto commands = session.scripts().take_console_commands(); !commands.empty()) {
+        std::cout << "console commands scripts ran (nothing handles them):";
+        for (const std::string& line : commands) {
+            std::cout << " [" << line << "]";
+        }
+        std::cout << "\n";
+    }
     std::cout << "classes without behaviour yet:";
     for (const auto& [cls, n] : st.generic_classes) {
         std::cout << " " << cls << " " << n;
