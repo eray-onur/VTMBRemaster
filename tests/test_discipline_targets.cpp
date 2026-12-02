@@ -316,6 +316,16 @@ TEST_CASE("Discipline targets integration: Trance and Blood Strike on a pedestri
     CHECK(before - sim::hit_points(them) == expected);
     CHECK(w.acts().supernatural >= 2);
     CHECK(w.acts().last_supernatural == "Blood Strike");
+    // A hit on one who dies ends with them.
+    me.set("BloodPool", 5);
+    w.advance(5.0);
+    REQUIRE(hits.use(w, player, *trance, victim, rng) == sim::UseOutcome::Used);
+    hits.take_begun();
+    hits.take_ended();
+    w.hurt_npc(victim, 1.0e6f, 0, sim::kNoEntity);
+    w.advance(0.1);
+    CHECK(hits.hits().empty());
+    CHECK(hits.take_ended().size() == 1);
     // No one aimed at, no blood.
     CHECK(hits.use(w, player, *trance, sim::kNoEntity, rng) == sim::UseOutcome::NoTarget);
     me.set("BloodPool", 0);

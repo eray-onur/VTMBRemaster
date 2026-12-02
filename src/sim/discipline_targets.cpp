@@ -291,7 +291,9 @@ UseOutcome DisciplineHits::use(World& world, Player& player, const formats::Disc
 void DisciplineHits::advance(World& world) {
     const double now = world.time();
     for (std::size_t i = 0; i < hits_.size();) {
-        if (hits_[i].until >= 0 && now >= hits_[i].until) {
+        const Character* c = world.character(hits_[i].target);
+        const bool gone = !c || dead(*c);
+        if (gone || (hits_[i].until >= 0 && now >= hits_[i].until)) {
             end(world, i, false);
         } else {
             ++i;

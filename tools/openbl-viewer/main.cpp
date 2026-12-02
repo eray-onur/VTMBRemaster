@@ -2754,6 +2754,10 @@ private:
         }
         for (const sim::DisciplineHit& h : simulation_->discipline_hits().take_ended()) {
             discipline_victims_.end(*simulation_, npc_actions_, h, fight_clock_);
+            // Dead of it (a suicide, the vision of death): limp where it stands.
+            if (const sim::Character* c = simulation_->character(h.target); c && sim::dead(*c) && !dying_.contains(h.target)) {
+                dying_[h.target] = {0.0f, 0.0f, 0.0f};
+            }
             if (const formats::DisciplineBlock* table = hit_table(h)) {
                 const formats::DisciplineBlock* after = table->block(h.interrupted ? "OnInterrupt" : "OnEnd");
                 if (const formats::DisciplineBlock* fx = after ? after->block("Effect_Tgt_Hit") : nullptr) {

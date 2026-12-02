@@ -70,6 +70,24 @@ void DisciplineVictims::begin(sim::World& world, NpcActions& actions, NpcCombat&
         combat.provoke(world, hit.target);
         log_.push_back(who + " berserk (" + hit.name + ")");
         return;
+    } else if (formats::iequals(s, "SCHED_TROIKA_D_SUICIDE") ||
+               formats::iequals(s, "SCHED_TROIKA_D_VISION_OF_DEATH")) {
+        // The death sequence (TASK_PLAY_DEATH_SEQUENCE), held at its end,
+        // then death as the player's kill; the suicide a supernatural act
+        // of 2 where it stands (TASK_SUPERNATURAL_ACT 2).
+        const bool suicide = formats::iequals(s, "SCHED_TROIKA_D_SUICIDE");
+        v.oblivious = true;
+        v.phase = Phase::Dying;
+        combat.interrupt(hit.target);
+        const bool plays = actions.play(world, hit.target, {suicide ? "ACT_CHOKING" : "ACT_VISION_OF_DEATH"}, time, 1.0f);
+        v.until = time + (plays ? 4.0f : 0.0f);
+        if (suicide) {
+            if (const sim::Player* p = world.player()) {
+                world.reactions().add_static_act({true, world.entity(hit.target)->position(), 2,
+                                                  world.time() + 2.0, p->id(), hit.target});
+            }
+        }
+        log_.push_back(who + (suicide ? " chokes (" : " sees death (") + hit.name + ")");
     } else {
         log_.push_back(who + ": " + s + " not built (" + hit.name + ")");
         return;
@@ -83,6 +101,10 @@ void DisciplineVictims::end(sim::World& world, NpcActions& actions, const sim::D
         return;
     }
     Victim& v = it->second;
+    if (v.phase == Phase::Dying) {
+        victims_.erase(it); // Dead, or the hit let go before it died: the sequence runs on.
+        return;
+    }
     const std::string& after = hit.interrupted ? hit.interrupt_schedule : hit.end_schedule;
     log_.push_back(name_of(world, hit.target) + (hit.interrupted ? " broken out of " : " out of ") + hit.name);
     if (v.phase == Phase::Into || v.phase == Phase::Loop) {
@@ -141,6 +163,14 @@ void DisciplineVictims::update(sim::World& world, NpcActions& actions, float tim
         case Phase::Disoriented:
             if (!actions.reacting(id) || time >= v.until) {
                 actions.stop(world, id);
+                done = true;
+            }
+            break;
+        case Phase::Dying:
+            if (!actions.reacting(id) || time >= v.until) {
+                const sim::Player* p = world.player();
+                world.hurt_npc(id, 1.0e6f, 0, p ? p->id() : sim::kNoEntity);
+                log_.push_back(name_of(world, id) + " dies");
                 done = true;
             }
             break;

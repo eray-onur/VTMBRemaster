@@ -43,13 +43,15 @@ public:
     std::vector<std::string> take_log() { return std::exchange(log_, {}); }
 
 private:
-    enum class Phase { Into, Loop, GetOut, Disoriented };
+    // Dying: the death sequence (a suicide's choking, the vision of death)
+    // plays, then it dies as the player's kill (TASK_DIE_DUE_TO_PLAYER).
+    enum class Phase { Into, Loop, GetOut, Disoriented, Dying };
     struct Victim {
         std::string schedule;
         Phase phase = Phase::Loop;
         std::string loop_activity, getout_activity;
         bool oblivious = false;
-        float until = -1; // The disoriented end's, when playing it.
+        float until = -1; // The disoriented end's or the death's, when playing it.
     };
     void disorient(sim::World& world, NpcActions& actions, sim::EntityId id, Victim& v, float time);
     std::map<sim::EntityId, Victim> victims_;
