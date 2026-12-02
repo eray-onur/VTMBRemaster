@@ -66,6 +66,19 @@ public:
     void set_sneak(const sim::SneakReading& reading) { sneak_ = reading; }
     // The player frenzying (docs/scripting/frenzy.md): the screen seen red.
     void set_frenzy(bool on) { frenzy_ = on; }
+    // The discipline bucket while the wheel turns (docs/UI.md#the-hud): the
+    // disciplines the character has by internal name, each with whether it
+    // is active, `selected` highlighted, under the clan's emblem (`icon`:
+    // hud/catagory_icons/d_brujah, character); empty: not shown.
+    struct DisciplineEntry {
+        std::string name;
+        bool active = false;
+    };
+    void set_discipline_menu(std::vector<DisciplineEntry> entries, std::size_t selected, std::string icon) {
+        discipline_menu_ = std::move(entries);
+        discipline_selected_ = selected;
+        discipline_icon_ = std::move(icon);
+    }
 
 private:
     struct Line {
@@ -95,6 +108,10 @@ private:
     void draw_frenzy(double now);
     void draw_messages(const sim::World* world, double now);
     void draw_item_menu(const sim::World& world);
+    void draw_discipline_menu();
+    std::vector<DisciplineEntry> discipline_menu_;
+    std::size_t discipline_selected_ = 0;
+    std::string discipline_icon_;
     std::vector<std::string> menu_;
     std::size_t menu_highlight_ = 0;
     std::string menu_icon_, menu_active_;

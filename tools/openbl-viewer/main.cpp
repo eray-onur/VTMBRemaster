@@ -516,6 +516,11 @@ public:
     }
     // The gun readied (empty: none), the rounds in its magazine and its size.
     virtual std::tuple<std::string, int, int> readied_gun() const { return {}; }
+    // The discipline bucket while the wheel turns: the disciplines (name,
+    // active), the selected one, the clan's emblem; empty: not shown.
+    virtual std::tuple<std::vector<std::pair<std::string, bool>>, std::size_t, std::string> discipline_menu() const {
+        return {};
+    }
     // The melee weapon in hand (item_w_fists bare-handed); empty: not walking.
     virtual std::string wielded() const { return {}; }
     // The player frenzying (docs/scripting/frenzy.md): the HUD's red view.
@@ -1468,9 +1473,11 @@ public:
         // attacking.
         if (sim::Character* c = player.character()) {
             if (input.wheel() != 0 && !menu_wheel) {
-                // Down: the next; up: the previous.
+                // Down: the next; up: the previous. The bucket shows for
+                // hud_drawhistory_time (5 s) from the turn.
                 const std::string picked = sim::select_next_discipline(*c, input.wheel() > 0);
                 std::cout << "discipline: " << (picked.empty() ? "none" : picked) << "\n";
+                discipline_menu_until_ = last_scene_time_.value_or(0.0f) + 5.0f;
             }
             if (input.pressed(platform::MouseButton::Right) && !beast) {
                 const auto shown = c->shown_discipline();
@@ -2955,8 +2962,11 @@ private:
     // resists, unless it cowers (the original's mesmerized, disoriented and
     // lost wait for those disciplines).
     bool begin_feed(sim::Player& player, sim::EntityId victim, float view_yaw) {
+        // One held by a power (entranced, mesmerized) does not resist either
+        // (the original's mesmerized, disoriented and lost).
         const bool resists = npc_combat_.fighting(victim) &&
-                             npc_reactions_.state(victim) != game::NpcReactions::State::Cowering;
+                             npc_reactions_.state(victim) != game::NpcReactions::State::Cowering &&
+                             !discipline_victims_.held(victim);
         const sim::FeedAttempt a = sim::attempt_feed(*simulation_, player, victim, resists, melee_rng_);
         std::cout << "feed: " << static_cast<int>(a) << "\n";
         if (a != sim::FeedAttempt::Fed) {
@@ -3366,12 +3376,36 @@ public:
 
 private:
     std::string wielded_ = "item_w_fists";
+    float discipline_menu_until_ = 0;    // The discipline bucket shows until this scene time.
     std::vector<std::string> item_menu_; // The weapon menu open: what it offers (empty: closed).
     int menu_kind_ = 0;                  // Which: 1 melee (F1), 2 ranged (F2), 3 armour (F3).
     std::string readied_gun_, worn_;     // The F2 and F3 menus' picks.
     std::size_t menu_pick_ = 0;          // Its highlighted one.
 
 public:
+    std::tuple<std::vector<std::pair<std::string, bool>>, std::size_t, std::string> discipline_menu() const override {
+        const sim::Player* p = simulation_ ? simulation_->player() : nullptr;
+        const sim::Character* c = p ? p->character() : nullptr;
+        if (!c || !walking_ || last_scene_time_.value_or(0.0f) >= discipline_menu_until_) {
+            return {};
+        }
+        std::vector<std::pair<std::string, bool>> entries;
+        std::size_t selected = 0;
+        const auto shown = c->shown_discipline();
+        for (const std::string& name : sim::usable_disciplines(*c)) {
+            if (shown && formats::iequals(name, shown->discipline)) {
+                selected = entries.size();
+            }
+            entries.emplace_back(name, c->current("Active_" + name) > 0);
+        }
+        std::string icon = "character";
+        if (const std::string_view clan = sim::clan_name(c->current("Clan")); !clan.empty() && clan != "None") {
+            icon = "d_" + std::string(clan);
+            std::transform(icon.begin(), icon.end(), icon.begin(),
+                           [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+        }
+        return {std::move(entries), selected, std::move(icon)};
+    }
     std::tuple<std::vector<std::string>, std::size_t, std::string, std::string> item_menu() const override {
         // In use: the weapon in hand (the gun readied, else the melee weapon
         // when readied), or the armour worn.
@@ -5267,6 +5301,14 @@ int run(const Options& options) {
                     ui_renderer->set_opacity(hud_opacity);
                     const auto [menu_items, menu_pick, menu_icon, menu_active] = scene->item_menu();
                     hud->set_item_menu(menu_items, menu_pick, menu_icon, menu_active);
+                    {
+                        const auto [names, selected, emblem] = scene->discipline_menu();
+                        std::vector<ui::Hud::DisciplineEntry> entries;
+                        for (const auto& [name, active] : names) {
+                            entries.push_back({name, active});
+                        }
+                        hud->set_discipline_menu(std::move(entries), selected, emblem);
+                    }
                     hud->set_magazines(scene->magazines());
                     const auto [gun, gun_rounds, gun_size] = scene->readied_gun();
                     const sim::Player* holder = world.player();
