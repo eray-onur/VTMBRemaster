@@ -23,6 +23,7 @@ constexpr std::int32_t Solid = 0x1;
 constexpr std::int32_t Window = 0x2;
 constexpr std::int32_t Grate = 0x8;
 constexpr std::int32_t Water = 0x20; // Water brushes (not solid: for what is in them).
+constexpr std::int32_t Ladder = 0x20000000; // Ladder brushes (solid as grates or windows besides).
 constexpr std::int32_t Moveable = 0x4000;
 constexpr std::int32_t PlayerClip = 0x10000;
 constexpr std::int32_t MonsterClip = 0x20000;

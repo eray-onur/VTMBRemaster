@@ -502,6 +502,98 @@ TEST_CASE("Player: water: the level by depth, swimming up and sinking") {
     CHECK(player.feet()[2] > bottom[2] - 1.0f);
 }
 
+TEST_CASE("Player: ladders: climbing a ladder brush, and leaping off it") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    vfs::GameFileSystem fs(*dir);
+    const formats::BspFile bsp = formats::parse_bsp(*fs.read("maps/sm_hub_1.bsp"));
+    World world(bsp);
+    world.start();
+    Player& player = world.spawn_player();
+    // A ladder brush (CONTENTS_LADDER), its box from its axial sides, and a
+    // side of it the player can stand before, facing it.
+    bool found = false;
+    formats::Vec3 stand{};
+    float yaw = 0;
+    for (std::size_t b = 0; b < bsp.brushes.size() && !found; ++b) {
+        const formats::BspBrush& brush = bsp.brushes[b];
+        if (!(brush.contents & contents::Ladder)) {
+            continue;
+        }
+        formats::Vec3 lo{-1e9f, -1e9f, -1e9f}, hi{1e9f, 1e9f, 1e9f};
+        for (std::int32_t s = 0; s < brush.num_sides; ++s) {
+            const formats::BspBrushSide& side = bsp.brush_sides[static_cast<std::size_t>(brush.first_side + s)];
+            const formats::BspPlane& plane = bsp.planes[side.plane];
+            for (int k = 0; k < 3; ++k) {
+                if (plane.normal[k] > 0.99f) {
+                    hi[k] = std::min(hi[k], plane.dist);
+                } else if (plane.normal[k] < -0.99f) {
+                    lo[k] = std::max(lo[k], -plane.dist);
+                }
+            }
+        }
+        if (hi[0] - lo[0] > 4096 || hi[1] - lo[1] > 4096 || hi[2] - lo[2] > 4096 || hi[2] - lo[2] < 80) {
+            continue;
+        }
+        // Before each of its four sides in turn.
+        const formats::Vec3 centre{(lo[0] + hi[0]) * 0.5f, (lo[1] + hi[1]) * 0.5f, lo[2]};
+        const float tries[4][3] = {{lo[0] - 24, centre[1], 0}, {hi[0] + 24, centre[1], 180},
+                                   {centre[0], lo[1] - 24, 90}, {centre[0], hi[1] + 24, 270}};
+        for (const auto& t : tries) {
+            if (!player.teleport(world, {t[0], t[1], lo[2]})) {
+                continue;
+            }
+            // Settle on the floor, then push into the ladder for a second.
+            UserCommand idle;
+            for (int i = 0; i < 20; ++i) {
+                player.move(world, idle, 0.05f);
+            }
+            if (!player.on_ground()) {
+                continue;
+            }
+            const float start = player.feet()[2];
+            UserCommand push;
+            push.forward = 1;
+            push.yaw = t[2];
+            for (int i = 0; i < 20; ++i) {
+                player.move(world, push, 0.05f);
+            }
+            if (player.on_ladder() && player.feet()[2] > start + 40.0f) {
+                found = true;
+                stand = {t[0], t[1], lo[2]};
+                yaw = t[2];
+                MESSAGE("ladder brush " << b << " climbed from " << t[0] << " " << t[1] << " " << lo[2] << " facing "
+                                        << t[2] << ": up " << player.feet()[2] - start << " in a second");
+                break;
+            }
+        }
+    }
+    REQUIRE(found);
+    // Hanging there without a key: it stays; back climbs down; jump leaps off.
+    UserCommand hold;
+    hold.yaw = yaw;
+    const float hung = player.feet()[2];
+    for (int i = 0; i < 20; ++i) {
+        player.move(world, hold, 0.05f);
+    }
+    CHECK(player.on_ladder());
+    CHECK(player.feet()[2] == doctest::Approx(hung).epsilon(0.01));
+    UserCommand down = hold;
+    down.forward = -1;
+    for (int i = 0; i < 6; ++i) {
+        player.move(world, down, 0.05f);
+    }
+    CHECK(player.feet()[2] < hung - 20.0f);
+    UserCommand leap = hold;
+    leap.jump = true;
+    player.move(world, leap, 0.05f);
+    CHECK_FALSE(player.on_ladder());
+    const formats::Vec3 v = player.velocity();
+    CHECK(std::sqrt(v[0] * v[0] + v[1] * v[1]) > 100.0f);
+}
+
 TEST_CASE("Player: standing, falling, jumping, and walking every map without passing into solid") {
     const auto dir = test::game_dir();
     if (!dir) {

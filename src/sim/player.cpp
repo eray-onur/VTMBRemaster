@@ -122,6 +122,83 @@ void Player::check_water(World& world) {
     }
 }
 
+// Ladders (vampire.dll's CGameMovement::LadderMove, 0x10123500; docs/scripting/movement.md#ladders):
+// the player's hull is traced two units the way the controls push (the
+// way into the ladder once on one); a ladder brush (CONTENTS_LADDER) hit
+// takes the controls. Forward and back climb at 200 units a second, left
+// and right move along the ladder: the controls' velocity along the view
+// has the part into the ladder's face turned up the face (perp = up x
+// normal, climb = normal x perp), the rest kept; on the floor and pushing
+// away, 200 more away from it; no gravity. Jump leaps off at 270 along
+// the face's normal.
+bool Player::ladder_move(World& world, const UserCommand& cmd, float dt) {
+    constexpr float kReach = 2.0f, kClimb = 200.0f, kLeap = 270.0f;
+    const float yaw = cmd.yaw * 3.14159265f / 180.0f, pitch = cmd.pitch * 3.14159265f / 180.0f;
+    const Vec3 forward{std::cos(pitch) * std::cos(yaw), std::cos(pitch) * std::sin(yaw), -std::sin(pitch)};
+    const Vec3 right{std::sin(yaw), -std::cos(yaw), 0};
+    Vec3 wish{};
+    if (on_ladder_) {
+        wish = {-ladder_normal_[0], -ladder_normal_[1], -ladder_normal_[2]};
+    } else if (cmd.forward != 0 || cmd.side != 0) {
+        wish = {forward[0] * cmd.forward + right[0] * cmd.side, forward[1] * cmd.forward + right[1] * cmd.side,
+                forward[2] * cmd.forward};
+        const float len = std::sqrt(dot(wish, wish));
+        wish = {wish[0] / len, wish[1] / len, wish[2] / len};
+    } else {
+        return false;
+    }
+    const Vec3 end{feet_[0] + wish[0] * kReach, feet_[1] + wish[1] * kReach, feet_[2] + wish[2] * kReach};
+    const Trace t = world.trace(feet_, end, mins(), maxs(), contents::PlayerSolid, id());
+    if (t.fraction >= 1.0f || !(t.contents & contents::Ladder)) {
+        on_ladder_ = false;
+        return false;
+    }
+    on_ladder_ = true;
+    ladder_normal_ = t.normal;
+    const Vec3& n = ladder_normal_;
+    const bool on_floor = on_ground_;
+    float climb = 0, lateral = 0;
+    if (cmd.forward > 0) {
+        climb += kClimb;
+    } else if (cmd.forward < 0) {
+        climb -= kClimb;
+    }
+    if (cmd.side > 0) {
+        lateral += kClimb;
+    } else if (cmd.side < 0) {
+        lateral -= kClimb;
+    }
+    if (cmd.jump && !jump_held_) {
+        on_ladder_ = false;
+        velocity_ = {n[0] * kLeap, n[1] * kLeap, n[2] * kLeap};
+    } else if (climb != 0 || lateral != 0) {
+        const Vec3 v{forward[0] * climb + right[0] * lateral, forward[1] * climb + right[1] * lateral,
+                     forward[2] * climb};
+        constexpr Vec3 up{0, 0, 1};
+        Vec3 perp{up[1] * n[2] - up[2] * n[1], up[2] * n[0] - up[0] * n[2], up[0] * n[1] - up[1] * n[0]};
+        const float plen = std::sqrt(dot(perp, perp));
+        if (plen > 1e-4f) {
+            perp = {perp[0] / plen, perp[1] / plen, perp[2] / plen};
+        }
+        const float into = dot(v, n);
+        const Vec3 along{v[0] - n[0] * into, v[1] - n[1] * into, v[2] - n[2] * into};
+        const Vec3 rise{n[1] * perp[2] - n[2] * perp[1], n[2] * perp[0] - n[0] * perp[2], n[0] * perp[1] - n[1] * perp[0]};
+        velocity_ = {along[0] - rise[0] * into, along[1] - rise[1] * into, along[2] - rise[2] * into};
+        if (on_floor && into > 0) {
+            for (int k = 0; k < 3; ++k) {
+                velocity_[k] += n[k] * kClimb;
+            }
+        }
+    } else {
+        velocity_ = {0, 0, 0};
+    }
+    on_ground_ = false;
+    jumping_ = false;
+    jump_sustain_ = false;
+    slide(world, dt);
+    return true;
+}
+
 // Swimming (Source's CGameMovement::WaterMove as the 2003 branch has it,
 // with vampire.dll's sv_wateraccelerate 10 and sv_waterfriction 1): the
 // controls move along the view, forward by its pitch too; jump swims up;
@@ -232,6 +309,15 @@ void Player::move(World& world, const UserCommand& cmd, float dt) {
 
     categorize(world);
     check_water(world);
+
+    // A ladder (a ladder brush within two units the way the controls push,
+    // or the one being climbed) takes the controls.
+    if (water_level_ < 2 && ladder_move(world, cmd, dt)) {
+        jump_held_ = cmd.jump;
+        categorize(world);
+        world.update_touches();
+        return;
+    }
 
     if (cmd.jump && !jump_held_ && on_ground_ && water_level_ < 2) {
         velocity_[2] = s.jump_speed;

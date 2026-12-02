@@ -90,6 +90,8 @@ public:
     // How deep in water (Source's water level): 0 dry, 1 the feet, 2 the
     // waist (swimming from here), 3 the eyes.
     int water_level() const { return water_level_; }
+    // Climbing a ladder brush (docs/scripting/movement.md#ladders).
+    bool on_ladder() const { return on_ladder_; }
     // Off the ground because it jumped (not stepped or fallen off something),
     // until it lands.
     bool jumping() const { return jumping_; }
@@ -154,6 +156,7 @@ private:
     void categorize(World& world);
     void check_water(World& world);                                // The water level and its material.
     void swim(World& world, const UserCommand& cmd, float dt);     // Waist-deep or more.
+    bool ladder_move(World& world, const UserCommand& cmd, float dt); // True while a ladder has the controls.
     void slide(World& world, float dt); // TryPlayerMove: move, clipping velocity against what it hits.
     void walk(World& world, float dt);  // Slide, and also try it a step up; keep the farther.
     void stay_on_ground(World& world);
@@ -177,6 +180,8 @@ private:
     std::int32_t ground_texinfo_ = -1; // What the player stands on.
     int water_level_ = 0;              // 0 dry, 1 the feet, 2 the waist, 3 the eyes.
     std::int32_t water_texinfo_ = -1;  // The water's surface material, for the steps.
+    bool on_ladder_ = false;
+    formats::Vec3 ladder_normal_{};    // The ladder's face, toward the player.
     std::map<std::string, SoundId, std::less<>> maintain_sounds_; // Active powers' loops.
     struct Feeding {
         EntityId victim = kNoEntity;
