@@ -15,6 +15,7 @@ add_library(openbl_game
     npc_actions.cpp
     npc_bodies.cpp
     npc_patrols.cpp
+    npc_places.cpp
     chang_brothers.cpp
     npc_walk.cpp
     scripted_sequences.cpp

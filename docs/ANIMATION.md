@@ -73,7 +73,7 @@ An idle NPC plays its disposition's stances all the while, not `ACT_IDLE` (`game
   - stances change about twice as often: 0.86 changes per loop end for Neutral, one every 7.4 s, against 0.44 in a conversation (`tests/test_npc_bodies.cpp`).
 - **Looking around.** Every 5 s the idle schedule is picked again. An NPC with `allow_alert_lookaround` (and no patrol) then rolls min(30, 5 × (enemy sightings + 2)) in 100 to look around, 10 for one that has met no enemy (0x102af7f4): `ALERT_LOOK_AROUND_NI`, `ACT_ALERT_FIDGET_LOOKAROUND` for 3 to 6 s, then up to 2 s idle. A model without that fidget stays in its stance, as the original falls back to `ACT_DISPOSITION` for an activity with no sequence. OpenBL rolls only for NPCs in view.
 - **Who keeps the weighted idle:**
-  - NPCs with `use_interesting` 1 (446 standing humans, Doris and Jack among them). They walk between interesting places in the original, which is not built; the renderer's idle is the commonest place type's.
+  - NPCs with `use_interesting` 1 (446 standing humans, Doris and Jack among them). They go about their interesting places ([scripting/interesting_places.md](scripting/interesting_places.md)), whose types say what they play; at a place of an idle type (`Idle`, `Citizen_Idle`: over half of them) that is the renderer's weighted `ACT_IDLE`.
   - Models without the disposition's stances (the cabbie). The original loops one weighted `ACT_IDLE` pick forever there, sometimes a fidget; OpenBL keeps picking by weight.
 - **Where OpenBL differs:**
   - The first stance starts at a cycle of the NPC's own, so crowds do not move together. The original starts every stance at 0.

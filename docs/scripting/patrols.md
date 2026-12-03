@@ -54,5 +54,5 @@ So the order matters: Setup, then Follow. Follow then Setup leaves a path withou
 
 ## Not built
 
-- **Stops at points.** A point's `ip_percent` rolls for its `target_name`, an interesting place, where the NPC would act a while. Interesting places are not built (51 stops in 15 maps).
+- **Stops at points.** A point's `ip_percent` rolls for its `target_name`, an interesting place, where the NPC would act a while. These stops are not built (51 in 15 maps); the places themselves are ([interesting_places.md](interesting_places.md)).
 - Ten patrols are broken in the shipped maps and stay so. Among them `la_malkavian_3`'s `malk3_MapLoad`, which names a ghoul that does not exist (the Python error OpenBL prints is the original's too).

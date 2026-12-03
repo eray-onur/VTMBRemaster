@@ -41,6 +41,7 @@
 #include "openbl/game/npc_actions.hpp"
 #include "openbl/game/npc_bodies.hpp"
 #include "openbl/game/npc_owner.hpp"
+#include "openbl/game/npc_places.hpp"
 #include "openbl/game/chang_brothers.hpp"
 #include "openbl/game/npc_patrols.hpp"
 #include "openbl/game/scripted_sequences.hpp"
@@ -759,6 +760,8 @@ public:
         npc_combat_.reset(game::NavGraph::load(gfs_, session.map()));
         npc_reactions_.reset(npc_combat_.graph());
         patrols_.reset(npc_combat_.graph());
+        places_.reset(npc_combat_.graph());
+        pvs_cluster_ = -2;
         scripted_.reset(npc_combat_.graph());
         chang_.reset();
         boss_bars_.reset();
@@ -3763,8 +3766,8 @@ private:
         }};
     std::uint64_t bodies_signature_ = 0;
     std::uint32_t talk_shown_ = 0; // The talker's body's number last logged.
-    // The NPCs that may idle in stances: of a class that does, not walking
-    // between interesting places (use_interesting, not built).
+    // The NPCs that may idle in stances: of a class that does, not going
+    // about interesting places (use_interesting: places_ has those).
     std::vector<sim::EntityId> stance_npcs_;
     std::size_t stance_npcs_counted_ = 0;
     // What each entity's drawn sequence came from (NpcActions or its body)
@@ -3856,7 +3859,9 @@ private:
                 look.partner = conversation_.look_at ? conversation_.look_at : player_eye;
             } else if (npc_combat_.fighting(id)) {
                 look.enemy = player_eye;
-            } else if (const auto next = scripted_.waypoint(id) ? scripted_.waypoint(id) : patrols_.waypoint(id)) {
+            } else if (const auto next = scripted_.waypoint(id)   ? scripted_.waypoint(id)
+                                         : patrols_.waypoint(id) ? patrols_.waypoint(id)
+                                                                 : places_.waypoint(id)) {
                 look.waypoint = formats::Vec3{(*next)[0], (*next)[1], eyes.position[2]}; // At its eyes' height.
             }
             characters_->set_view_target(static_cast<std::int32_t>(id),
@@ -3953,6 +3958,14 @@ private:
         for (const std::string& line : patrols_.take_log()) {
             std::cout << "patrol: " << line << "\n";
         }
+        // Interesting places (docs/scripting/interesting_places.md), for
+        // the NPCs nothing else has, a patrol included.
+        places_.update(
+            *simulation_, npc_actions_, time, dt, melee_rng_, [this](sim::EntityId id) { return owner(id); },
+            [this](sim::EntityId id) { return in_player_pvs(id); });
+        for (const std::string& line : places_.take_log()) {
+            std::cout << "place: " << line << "\n";
+        }
         update_bodies(time);
         npc_actions_.update(*simulation_, time);
     }
@@ -4038,6 +4051,30 @@ private:
         }
     }
 
+    // Whether NPC `id` stands in the player's potentially visible set (all
+    // of the map, where it has no visibility data).
+    bool in_player_pvs(sim::EntityId id) {
+        const formats::BspFile& bsp = simulation_->bsp();
+        const sim::Player* p = simulation_->player();
+        const sim::Entity* e = simulation_->entity(id);
+        if (!p || !e || bsp.visibility.clusters <= 0 || bsp.leafs.empty()) {
+            return true;
+        }
+        const auto eye = p->eye();
+        const std::int32_t mine = bsp.leafs[bsp.leaf_at({eye[0], eye[1], eye[2]})].cluster;
+        if (mine < 0) {
+            return true;
+        }
+        if (mine != pvs_cluster_) {
+            pvs_cluster_ = mine;
+            pvs_bits_ = bsp.visibility.decompress(mine);
+        }
+        const formats::Vec3 at = e->position();
+        const std::int32_t its = bsp.leafs[bsp.leaf_at({at[0], at[1], at[2] + 36.0f})].cluster;
+        return its >= 0 && static_cast<std::size_t>(its >> 3) < pvs_bits_.size() &&
+               ((pvs_bits_[static_cast<std::size_t>(its >> 3)] >> (its & 7)) & 1) != 0;
+    }
+
     // Which system has an NPC now (game::NpcOwner).
     game::NpcOwner owner(sim::EntityId id) {
         game::NpcFacts f;
@@ -4052,7 +4089,9 @@ private:
                      (p && p->feeding() == id);
             f.talking = talk && talk->npc() == id;
             f.fighting = npc_combat_.fighting(id);
-            f.reacting = npc_reactions_.handling(id) || npc_actions_.reacting(id);
+            // (What an NPC plays at its interesting place is no reaction.)
+            f.visiting = places_.driving(id);
+            f.reacting = npc_reactions_.handling(id) || (npc_actions_.reacting(id) && !f.visiting);
             f.patrolling = patrols_.driving(id);
             f.scripted = scripted_.possessed(id);
         }
@@ -4136,6 +4175,9 @@ private:
     game::NpcCombat npc_combat_{gfs_};
     game::NpcReactions npc_reactions_;
     game::NpcPatrols patrols_;
+    game::NpcPlaces places_{gfs_};
+    std::int32_t pvs_cluster_ = -2;      // The player's cluster the bits below are of.
+    std::vector<std::uint8_t> pvs_bits_; // Its potentially visible set, a bit a cluster.
     game::ScriptedSequences scripted_;
     game::ChangBrothers chang_;
     // The player's powers aimed at others (docs/scripting/disciplines.md#powers-aimed-at-others):
@@ -4636,6 +4678,10 @@ int run(const Options& options) {
         // The voice of the NPC line being said, and which line it is.
         audio::Mixer::Sound voice = 0;
         std::uint64_t voiced = 0;
+        // The conversation `voiced` counts the lines of: each one counts
+        // its own from 1, so a new one's first line is new whatever the
+        // last one's count was.
+        const game::Dialogue* voiced_talk = nullptr;
         // An NPC's line made ready to be heard: its voice and speaker. It is
         // said as it is given (kVoiceDelay 0). Recordings of the original
         // have its voice 0.45 to 0.54 s after a reply is picked, but its
@@ -4785,11 +4831,9 @@ int run(const Options& options) {
         auto new_session = [&]() {
             end_game();
             game::SessionOptions session_options{options.clan, options.female, {}, {}};
-            // Script output: the console and the HUD's message lines.
-            session_options.output = [&hud, &hud_clock](std::string_view text) {
-                std::fwrite(text.data(), 1, text.size(), stdout);
-                hud->message(text, hud_clock);
-            };
+            // Script output (print statements): the console alone, as the
+            // original's goes to its console and not onto the screen.
+            session_options.output = [](std::string_view text) { std::fwrite(text.data(), 1, text.size(), stdout); };
             session = std::make_unique<game::Session>(*gfs, session_options);
         };
         auto begin_map = [&](bool from_save) {
@@ -4858,10 +4902,7 @@ int run(const Options& options) {
             end_game();
             scene = std::make_unique<EmptyScene>();
             game::SessionOptions session_options{options.clan, options.female, {}, {}};
-            session_options.output = [&hud, &hud_clock](std::string_view text) {
-                std::fwrite(text.data(), 1, text.size(), stdout);
-                hud->message(text, hud_clock);
-            };
+            session_options.output = [](std::string_view text) { std::fwrite(text.data(), 1, text.size(), stdout); };
             creation_session = std::make_unique<game::Session>(*gfs, session_options);
             creation.reset();
             sheet->creation = nullptr;
@@ -5819,8 +5860,13 @@ int run(const Options& options) {
                                      {{at.x, at.y, at.z}, {std::sin(yaw), -std::cos(yaw), 0.0f}},
                                      menu_open || creating || paused);
             }
-            if (talk && talk->said() != voiced) {
+            if (!talk) {
+                voiced_talk = nullptr;
+                voiced = 0;
+            }
+            if (talk && (talk != voiced_talk || talk->said() != voiced)) {
                 // A new NPC line: its voice, the best one the game has.
+                voiced_talk = talk;
                 voiced = talk->said();
                 line_events.reset();
                 line_cut = false;

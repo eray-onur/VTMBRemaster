@@ -1,6 +1,7 @@
 add_library(openbl_sim
     advancement.cpp
     camera_track.cpp
+    interesting_place.cpp
     character.cpp
     classes.cpp
     collision.cpp

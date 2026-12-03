@@ -1,0 +1,121 @@
+#pragma once
+
+// NPCs at interesting places (docs/scripting/interesting_places.md): an NPC
+// with use_interesting picks a place of its groups, walks there, turns as
+// the place faces, acts as the place's type has it for the place's time,
+// and goes on to another, as vampire.dll's schedules have it
+// (SCHED_TROIKA_WALK_TO_INTERESTING_PLACE_SETUP, _WALK_TO_INTERESTING_PLACE,
+// _DO_INTEREST_ACTIVITY). Only while nothing else has the NPC: one that
+// fights, flees or is scripted gives its place up and picks anew after.
+
+#include "openbl/game/nav.hpp"
+#include "openbl/game/npc_actions.hpp"
+#include "openbl/game/npc_owner.hpp"
+#include "openbl/game/npc_walk.hpp"
+#include "openbl/sim/world.hpp"
+#include "openbl/vfs/game_filesystem.hpp"
+
+#include <functional>
+#include <map>
+#include <optional>
+#include <random>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace openbl::game {
+
+// A type of place (vdata/system/interestingplacetypelist.txt): what an NPC
+// plays there, each activity with its frequency in a hundred.
+struct PlaceType {
+    using Activities = std::vector<std::pair<std::string, float>>;
+    std::string name;
+    Activities into, activities, outof, death, talker, listener;
+    // One of `list` by its frequencies (0x102dd470): a number from 0 to 100
+    // is taken off by each in turn, the first to bring it under 0 chosen;
+    // none (they need not add up to 100): ACT_IDLE.
+    static std::string pick(const Activities& list, std::mt19937& rng);
+};
+
+class PlaceTypes {
+public:
+    static PlaceTypes load(const vfs::GameFileSystem& files);
+    static PlaceTypes parse(std::string_view text);
+    const PlaceType* find(std::string_view name) const;
+    std::size_t size() const { return types_.size(); }
+
+private:
+    std::vector<PlaceType> types_;
+};
+
+class NpcPlaces {
+public:
+    explicit NpcPlaces(const vfs::GameFileSystem& files) : types_(PlaceTypes::load(files)) {}
+    explicit NpcPlaces(PlaceTypes types) : types_(std::move(types)) {}
+
+    // A new map: its graph (null: straight lines only).
+    void reset(const NavGraph* graph);
+
+    // Every NPC with use_interesting, to `time`, `dt` seconds on. `owner`:
+    // which system has an NPC (one something else has leaves its place;
+    // one talked to keeps it and goes on after). `in_player_pvs`: whether
+    // the player could see where an NPC stands; one that has finished at a
+    // place waits to be so before it sets off again (TASK_WAIT_PVS).
+    void update(sim::World& world, NpcActions& actions, float time, float dt, std::mt19937& rng,
+                const std::function<NpcOwner(sim::EntityId)>& owner,
+                const std::function<bool(sim::EntityId)>& in_player_pvs = {});
+
+    enum class Stage : std::uint8_t {
+        None,   // Nowhere to be yet.
+        Walk,   // On its way.
+        Face,   // There, turning as the place faces.
+        Into,   // The type's way into its activity (sitting down, leaning back).
+        Stay,   // Its activity, for the place's time.
+        Outof,  // The way out of it.
+        Wait,   // Done, until the player could see it.
+    };
+    Stage stage(sim::EntityId id) const;
+    // The place it goes to or is at; kNoEntity: none.
+    sim::EntityId place(sim::EntityId id) const;
+    // Whether this system moves or animates it now: on its way, turning,
+    // or playing something of the place's (not while it merely idles there).
+    bool driving(sim::EntityId id) const;
+    // Where it heads this moment, on its way.
+    std::optional<formats::Vec3> waypoint(sim::EntityId id) const;
+    std::vector<std::string> take_log() { return std::exchange(log_, {}); }
+    const PlaceTypes& types() const { return types_; }
+
+    static constexpr float kReach = 4.0f;       // Within this of its spot it is there.
+    static constexpr float kRetryMin = 5.0f, kRetryRandom = 5.0f; // ..._WALK_TO_INTERESTING_PLACE_FAILED.
+    static constexpr float kChangeMin = 2.0f, kChangeMax = 10.0f; // Between picks of its activity.
+
+private:
+    struct Visitor {
+        Stage stage = Stage::None;
+        sim::EntityId place = sim::kNoEntity, last = sim::kNoEntity;
+        formats::Vec3 spot{};
+        NpcWalk walk;
+        float retry_at = 0;
+        float stay_until = 0;  // The place's time is up.
+        float next_change = 0; // The activity is picked again.
+        float act_until = 0;   // What it plays now is over (Into, Outof, a one-shot activity).
+        std::string activity;  // What it plays in Stay; empty: its own idle.
+        bool looping = false;
+        bool acting = false;   // This system has its animation.
+        bool paused = false;   // Talked to: it goes on after.
+    };
+    void leave(sim::World& world, NpcActions& actions, sim::EntityId id, Visitor& v, bool stop);
+    sim::EntityId find_place(sim::World& world, const sim::Entity& npc, const Visitor& v, std::mt19937& rng) const;
+    void start_activity(sim::World& world, NpcActions& actions, sim::EntityId id, Visitor& v, const PlaceType& type,
+                        float time, std::mt19937& rng);
+
+    PlaceTypes types_;
+    const NavGraph* graph_ = nullptr;
+    std::vector<sim::EntityId> npcs_;
+    std::size_t counted_ = 0;
+    std::map<sim::EntityId, Visitor> visitors_;
+    std::vector<std::string> log_;
+};
+
+} // namespace openbl::game

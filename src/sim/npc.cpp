@@ -81,6 +81,13 @@ bool Npc::take_item(World& world, std::size_t index, EntityId taker) {
 }
 
 bool Npc::input(World& world, std::string_view name, std::string_view parameter, EntityId, EntityId) {
+    // UseInteresting (InputUseInteresting, 0x102c2a70): whether it goes
+    // about its interesting places (docs/scripting/interesting_places.md).
+    if (formats::iequals(name, "UseInteresting")) {
+        set_value("use_interesting", parameter.empty() || parameter == "0" ? "0" : "1");
+        world.touch();
+        return true;
+    }
     const bool setup = formats::iequals(name, "SetupPatrolType"), follow = formats::iequals(name, "FollowPatrolPath");
     if (!setup && !follow && !formats::iequals(name, "ClearPatrolPath")) {
         return false;

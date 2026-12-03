@@ -281,7 +281,8 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] Blood Shield's highlight on the player's body, as two passes over the model (the original's is a Refract material; [RENDERING.md](RENDERING.md#highlights-on-characters))
 - [x] Armed NPCs play their weapons' activities: idles, walks, runs, as the weapons' activity tables translate them ([ANIMATION.md](ANIMATION.md#armed-npcs))
 - [x] NPCs touch triggers (spawnflag 2, with their filters); `trigger_look`; light patterns (`SetPattern`); `RemoveDisciplinesNow` ([scripting/triggers.md](scripting/triggers.md))
-- [ ] Interesting places (`intersting_place`, 1,242 in 58 maps; 730 NPCs with `use_interesting`: Doris at her register, Jack leaning on his wall, the dancers), which those NPCs walk between and act at
+- [x] Interesting places (`intersting_place`, 1,242 in 58 maps; 730 NPCs with `use_interesting`: Doris at her register, Jack leaning on his wall, the dancers), which those NPCs walk between and act at ([scripting/interesting_places.md](scripting/interesting_places.md))
+- [ ] Interesting places: conversations (talker and listener in turn), rats, dogs and zombies, deaths at a place, the weapon put away, the stops at patrol points
 - [ ] Dialogue: NPCs walking up to start a conversation, `PlayDialogFile`, `SeductiveFeed`, `IsFollowerOf`, `HasWeaponEquipped`, `Whisper`; faces of NPCs not talked to, dialogue disciplines (`DialogDiscipline`, `SeductiveFeed`), replies fading in (no mouse selection: the original picks replies by number only)
 - [ ] UI screens: inventory, character sheet, journal, menus
 - [ ] Input bindings, audio

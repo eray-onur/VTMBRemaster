@@ -25,6 +25,7 @@ void add_filter_classes(EntityClasses& classes);  // filters.cpp
 void add_scripted_classes(EntityClasses& classes); // scripted.cpp
 void add_prop_classes(EntityClasses& classes);     // props.cpp
 void add_camera_classes(EntityClasses& classes);   // camera_track.cpp
+void add_place_classes(EntityClasses& classes);    // interesting_place.cpp
 // item_*: an item lying in the world, picked up by using it (usables.cpp).
 std::unique_ptr<Entity> make_item(EntityId id, formats::BspEntityPairs kv);
 
