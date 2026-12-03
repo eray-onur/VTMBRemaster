@@ -65,7 +65,7 @@ How vampire.dll plays them, when a dialogue line's `.vcd` runs as a `scripted_sc
 - **`loud` (14)** marks a loud stretch, which pulls a loud expression onto the face ([ANIMATION.md](../ANIMATION.md#faces)).
 - **`gesture` (6)** layers its sequence over the body, stretched to the event, with eased blends over the first and last fifth.
 - **`sequence` (7)** replaces the body's sequence until it finishes, at its own pace.
-- **`expression` (2)** pulls the model's expression named by `param2` onto the face along its ramp. OpenBL does not play these yet.
+- **`expression` (2)** pulls the model's expression named by `param2` (the `param` set name is not read) onto the face, weighted along its ramp by a normalised Catmull-Rom spline ([ANIMATION.md](../ANIMATION.md#faces)).
 - **`python` (15)** runs `param2` formatted with `param`.
 - **`firetrigger` (9)** fires the scene's `OnTrigger1`–`4`.
 - `fixedlength` and `sequenceduration` are only used by the authoring tool.

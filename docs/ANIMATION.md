@@ -102,15 +102,35 @@ Code: `openbl/anim/lipsync.hpp`. Read from the original's `client.dll` (the per-
 
 ## Faces
 
-Code: `openbl/game/face.hpp`. The face of an NPC being talked to is, each frame, in this order:
+Code: `openbl/game/face.hpp`. The face of an NPC talked to is the one vampire.dll's `CBaseCombatCharacter::UpdateExpressions` (0x10106050) keeps.
 
-1. **Its disposition's expression** (`vdata/system/dispositiontable.txt`): the resting one, or the talking one while it speaks (`Joy` and `Joy_NoDeform`), at the disposition's intensity, from its own `expressions/<model name>_expressions.vfe`. The disposition is the one a dialogue line set (`npc.SetDisposition("Anger", 3)`, 2,080 calls) or its `default_disposition`, at level 1.
-2. **A loud expression**: when the voice reaches a `loud` event of its choreography (`.vcd`, channel "Speech Triggers"; the diner's lines have one or two each), one of the disposition's `LoudExpressions` (Neutral's: Raised Both, Raised Right, Raised Left, Lowered Both), picked at random, unless one is already on. It fades in over 0.45 s, holds for the loud stretch clamped to 4–10 s (so 4 s, as the stretches are a few tenths of a second), and fades out over 0.5 s, at intensity 0.25.
-3. **Lip-sync** (below), added on top, as the client adds its visemes to the weights the server sends.
+**What pulls on the face.**
+- **The line's expression events** (`.vcd` `expression`; 1,127 events in 228 dialogue lines: Lacroix, Jack, Larry, Mercurio, Jeanette, Therese and others).
+  - Each pulls the expression its `param2` names. The `param` set name is not read.
+  - The name is looked up, trimmed and in any case, in the character's own `expressions/<model name>_expressions.vfe`, then in the shared `expressions/expressions.vfe`. A name found in neither is dropped, as the DLL drops it: 19 events, Jeanette's 'eyes narrowed' and 'Joy_NoDeform' and three of Mercurio's.
+  - An event starts when the line reaches it. Its weight follows `CChoreoEvent::GetIntensity` (0x10076280): HL2's `Catmull_Rom_Spline_Normalize` through the ramp's (time, value) points, with (0, 0) before the first and (duration, 0) after the last, clamped to 0–1. The weight is 1 throughout without points, and 0 in the event's first millisecond.
+  - The line keeps its own clock (the voice's while it plays). That clock carries on after the voice, for the 24 events that end up to 0.7 s after the speech.
+- **A loud expression** (the loud handler, 0x102c17ff). When the voice reaches a `loud` event, it picks one of the disposition's `LoudExpressions` (Neutral's: Raised Both, Raised Right, Raised Left, Lowered Both), unless the last one was pulled less than hold + fades + 0.1 s ago.
+  - It pulls at full strength: the DLL passes 1.0, and the table's `intensity` (0.25) is read but never used.
+  - It fades in over 0.45 s and out over 0.5 s with smoothstep, holding in between for the loud event's length clamped to 4–10 s (so 4 s).
+  - The pick draws from the DLL's slot count, not the names. The count grows with each entry that inherits the names (0x100ebdc3): 5 for Neutral, 9 for an entry with a block of its own. So 1 pick in 5 (Neutral) or 5 in 9 finds nothing, yet still blocks the next.
+- **The disposition's expression** (`vdata/system/dispositiontable.txt`): the resting one, or the talking one while it speaks (`Joy` and `Joy_NoDeform`). The disposition is the one a dialogue line set (`npc.SetDisposition("Anger", 3)`, 2,080 calls), else the NPC's `default_disposition` at level 1.
 
-Expressions layer as Source's flex settings do: each key moves from v to v (1 − min(1, s × weight)) + s × value, s being the intensity; the weight is the `.vfe`'s second column. That is HL2's `AddFlexSetting`; that VTMB's server does the same is unverified.
+**How they combine.**
+- A new line or a cut line ends everything the last line pulled (`FadeoutExpressions`, 0x101063a0).
+- Each expression is a whole face: its `.vfe` values above 0 on its controllers and 0 on every other. The `.vfe` weight column is never read.
+- Each update, every active expression in the order it began pulls every controller f to f (1 − w) + value × w (`BlendTowards`). Then the disposition's expression pulls with weight intensity × (1 − Σw), if that weight is positive. So while the weights reach 1, the disposition's expression is gone.
+- The original keeps the face from one update to the next and steps it every 0.03 s. It settles within two or three steps, at b / (1 − a), where a is the product of the (1 − w)s and b is one update applied to a blank face.
+  - OpenBL takes that settled face directly, the same at any frame rate. With one event of weight w over the disposition's D, it is (w²T + (1 − w)D) / (1 − w + w²).
+  - Lacroix's first line matches values worked out from the DLL's code to 0.002 (`tests/test_face.cpp`).
+- **Lip-sync** (below) is added on top, as the client adds its visemes to the weights the server sends. The client's blink replaces any expression's `blink`.
 
-**Dispositions.** An entry is chosen by name and `DispositionLevel` (the first of each pair: Anger level 1 appears twice), falling back to its level 1, then to the entry whose `Animation Name` it is (78 dialogue lines call Flirtatious "Flirt"), then to Neutral. It starts from Neutral's values ("The "Neutral" disposition must be the first on in the list, it is what the others will get their starting values from"), then those of the entry its `CopyDataFrom` names (the first of that name). An entry naming a resting expression but no talking one (Anger, Enraged) talks with its resting one; inheriting Neutral's would blank an angry face whenever it spoke, which is a guess, unverified. The body's stances and the eyes follow vampire.dll's own lookup, which matches names by their start ([Conversation stances](#conversation-stances), [Eyes](#eyes)).
+**Where OpenBL differs.**
+- **Missing disposition expressions.** The original freezes the face when the disposition's resting expression is missing from the character's sets ('Happy', 'Frightened'), and blanks it when the talking one is ('Joy_NoDeform', Joy's). OpenBL pulls toward a blank face in both cases.
+- **Network quantisation.** The original rounds the weights to 1/64 to network them. OpenBL does not.
+- **The 0.03 s steps** are taken as their settled result, as above.
+
+**Dispositions.** An entry is chosen by name and `DispositionLevel` (the first of each pair: Anger level 1 appears twice), falling back to its level 1, then to the entry whose `Animation Name` it is (78 dialogue lines call Flirtatious "Flirt"), then to Neutral. It starts from Neutral's values ("The "Neutral" disposition must be the first on in the list, it is what the others will get their starting values from"), then those of the entry its `CopyDataFrom` names (the first of that name). An entry naming a resting expression but no talking one (Anger, Enraged) talks with its resting one, as the DLL reads it ("Talking Expression" defaults to the entry's own "Expression Name", 0x100ebb5d). The body's stances and the eyes follow vampire.dll's own lookup, which matches names by their start ([Conversation stances](#conversation-stances), [Eyes](#eyes)).
 
 ## Blinking
 
@@ -140,5 +160,5 @@ Unknown and unused: the piece parameter (0.3 to 8; 0.3 on furniture cloth), the 
 
 - **Layers** (`MdlSequence::layers`; `openbl-cli mdl sequences` lists them): every layered sequence is a weapon sequence, and every layer a weapon overlay: `*_aim_layer` on the aiming sequences of the firearms, crossbow and throwing stars, `*_idle_layer`, `*_bobble_layer` on weapon runs, `*_relaxed_move_layer` on weapon walks. They play only once characters carry weapons (Phase 2), and how they combine with the base sequence (added or replacing) has to be seen in combat in the original.
 - **Root motion** (`MdlAnimation::movements`), which needs entities that move.
-- **Flex drivers**: expressions (`.vfe`, `expressions/*.txt`) and the choreography's expressions (`.vcd` expression events: a per-model expression by name, its weight along a Catmull-Rom curve through the event's ramp).
+- **Flex drivers**: expressions outside conversations (scripts' `SetExpression`, the cinematic scenes' 240 expression events).
 - **Confirmation against the original**: fade timing, cycle convention ((N − 1) / fps), and the third fade time.

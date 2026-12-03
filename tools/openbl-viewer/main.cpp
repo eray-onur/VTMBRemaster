@@ -4053,8 +4053,9 @@ std::optional<formats::ExpressionSet> read_vfe(const vfs::GameFileSystem& gfs, c
     }
 }
 
-// An NPC's face: its expressions (expressions/<model name>_expressions.vfe),
-// the default phoneme set by its gender (phonemes_male for men) and its own
+// An NPC's face: its expressions (expressions/<model name>_expressions.vfe,
+// then the shared expressions/expressions.vfe for names it lacks), the
+// default phoneme set by its gender (phonemes_male for men) and its own
 // (<model name>_phonemes.vfe), and its model's phoneme filter.
 game::Face load_face(const vfs::GameFileSystem& gfs, const sim::Entity& npc) {
     const std::string model = formats::normalize_game_path(npc.value("model"));
@@ -4071,6 +4072,7 @@ game::Face load_face(const vfs::GameFileSystem& gfs, const sim::Entity& npc) {
         }
     }
     return game::Face(read_vfe(gfs, "expressions/" + name + "_expressions.vfe"),
+                      read_vfe(gfs, "expressions/expressions.vfe"),
                       read_vfe(gfs, npc.number("base_gender") != 0.0f ? "expressions/phonemes_male.vfe"
                                                                        : "expressions/phonemes.vfe"),
                       read_vfe(gfs, "expressions/" + name + "_phonemes.vfe"), filter_min, filter_max,
@@ -4079,11 +4081,13 @@ game::Face load_face(const vfs::GameFileSystem& gfs, const sim::Entity& npc) {
 
 // A voice's line: the phonemes beside it (line11_col_e.mp3: line11_col_e.lip),
 // the loud stretches its choreography marks (line11_col_e.vcd, "loud"
-// events) and the choreography's events for the body (silence, sequence,
-// gesture), by start.
+// events), its expression events, and the choreography's events for the
+// body (silence, sequence, gesture), by start. Inactive actors and channels
+// are left out, as the scene leaves them out.
 struct VoiceLine {
     formats::LipFile lip;
     std::vector<std::pair<float, float>> loud;
+    std::vector<game::ExpressionEvent> expressions;
     std::shared_ptr<const std::vector<formats::VcdEvent>> events;
 };
 VoiceLine voice_line(const vfs::GameFileSystem& gfs, const std::string& voice) {
@@ -4097,9 +4101,14 @@ VoiceLine voice_line(const vfs::GameFileSystem& gfs, const std::string& voice) {
         const auto scene = formats::parse_vcd({reinterpret_cast<const char*>(data->data()), data->size()});
         for (const auto& actor : scene.actors) {
             for (const auto& channel : actor.channels) {
+                if (!actor.active || !channel.active) {
+                    continue;
+                }
                 for (const auto& event : channel.events) {
                     if (event.type == "loud") {
                         line.loud.emplace_back(event.start, event.end);
+                    } else if (event.type == "expression") {
+                        line.expressions.push_back({event.param2, event.start, event.end, event.ramp});
                     } else if (event.type == "silence" || event.type == "sequence" || event.type == "gesture") {
                         events->push_back(event);
                     }
@@ -5324,7 +5333,8 @@ int run(const Options& options) {
                             }
                             VoiceLine line = voice_line(*gfs, path);
                             line_events = line.events;
-                            it->second.speak(std::move(line.lip), std::move(line.loud));
+                            it->second.speak(std::chrono::duration<float>(now - start_time).count(),
+                                             std::move(line.lip), std::move(line.loud), std::move(line.expressions));
                         }
                         break;
                     }
@@ -5357,9 +5367,6 @@ int run(const Options& options) {
                         game::disposition_face(session->dispositions(), disposition.first, disposition.second));
                 }
                 const bool says = speaking && talk->npc() == id;
-                if (!says) {
-                    face.stop();
-                }
                 scene->set_face(id, face.controllers(std::chrono::duration<float>(now - start_time).count(),
                                                      says ? std::optional(mixer.position(voice)) : std::nullopt));
             }
@@ -5382,6 +5389,9 @@ int run(const Options& options) {
                     if (input.pressed(k)) {
                         mixer.stop(voice);
                         line_cut = true;
+                        if (const auto f = faces.find(talk->npc()); f != faces.end()) {
+                            f->second.cut();
+                        }
                         break;
                     }
                 }
