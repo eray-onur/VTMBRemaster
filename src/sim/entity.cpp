@@ -121,6 +121,7 @@ void Entity::place(World& world, const formats::Vec3& p, float yaw) {
     t.rotation = {c, -s, 0, s, c, 0, 0, 0, 1};
     t.translation = {p[0] - (c * o[0] - s * o[1]), p[1] - (s * o[0] + c * o[1]), p[2] - o[2]};
     set_motion(world, t);
+    world.note_moved(id_); // An NPC moved may touch a trigger.
 }
 
 void Entity::set_motion(World& world, std::optional<Transform> motion) {
@@ -440,6 +441,9 @@ bool Entity::common_input(World& world, std::string_view name, std::string_view 
         if (hidden_ != hide) {
             hidden_ = hide;
             world.touch();
+            if (!hide) {
+                world.note_moved(id_); // Shown, an NPC touches what it stands in.
+            }
         }
         return true;
     }

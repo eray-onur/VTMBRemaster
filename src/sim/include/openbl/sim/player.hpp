@@ -102,6 +102,8 @@ public:
     bool jumping() const { return jumping_; }
     // The way the body faces: the yaw of the last command (degrees).
     float facing() const { return facing_; }
+    // The way the view points: the last command's yaw and pitch, as a unit vector.
+    formats::Vec3 view_direction() const;
     bool crouched() const { return crouched_; }
     formats::Vec3 mins() const { return {-16, -16, 0}; }
     formats::Vec3 maxs() const { return {16, 16, crouched_ ? 36.0f : 72.0f}; }
@@ -205,6 +207,7 @@ private:
     };
     std::optional<Feeding> feeding_;
     std::optional<float> view_yaw_;
+    float view_pitch_ = 0; // Degrees, down positive.
     std::optional<Character> character_;
     std::mt19937 rng_{20040110}; // The dice; seeded so that runs repeat.
 };

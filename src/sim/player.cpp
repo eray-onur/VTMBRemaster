@@ -1,4 +1,5 @@
 #include "openbl/sim/player.hpp"
+#include "openbl/sim/disciplines.hpp"
 
 #include "openbl/sim/world.hpp"
 
@@ -327,12 +328,18 @@ void Player::step_sounds(World& world, const UserCommand& cmd, float dt) {
     world.start_sound(std::move(s));
 }
 
+formats::Vec3 Player::view_direction() const {
+    const float p = view_pitch_ * 3.14159265f / 180.0f, y = facing_ * 3.14159265f / 180.0f;
+    return {std::cos(p) * std::cos(y), std::cos(p) * std::sin(y), -std::sin(p)};
+}
+
 void Player::move(World& world, const UserCommand& cmd, float dt) {
     if (dt <= 0 || dead()) {
         return;
     }
     dt = std::min(dt, 0.1f);
     facing_ = cmd.yaw;
+    view_pitch_ = cmd.pitch;
     const MoveSettings& s = settings;
 
     // Crouching: the hull shrinks from the top; standing needs room for it.
@@ -691,6 +698,13 @@ bool Player::input(World& world, std::string_view name, std::string_view paramet
     Character* c = character();
     if (!c) {
         return false;
+    }
+    if (iequals(name, "RemoveDisciplinesNow")) {
+        // pc.RemoveDisciplinesNow(): the disciplines in force end at once
+        // (events_player's input, sent to the player by scripts).
+        end_all_disciplines(*c);
+        world.touch();
+        return true;
     }
     const int amount = std::atoi(std::string(parameter).c_str());
     if (iequals(name, "MoneyAdd")) {

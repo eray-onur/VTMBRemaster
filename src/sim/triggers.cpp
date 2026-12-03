@@ -6,6 +6,7 @@
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/triggers.hpp"
 
+#include <cmath>
 #include <cstdlib>
 #include <string>
 
@@ -16,10 +17,13 @@ Trigger::Trigger(EntityId id, formats::BspEntityPairs kv) : Entity(id, std::move
 }
 
 bool Trigger::active() const {
-    // Spawnflag 1: clients (the player) touch it. Most filtered triggers
-    // (spawnflag 2 alone, filter_activator_name on an NPC's name) wait for
-    // NPCs touching triggers.
+    // Spawnflag 1: clients (the player) touch it.
     return enabled_ && !hidden() && !removed() && (spawnflags() & 1);
+}
+
+bool Trigger::active_for_npcs() const {
+    // Spawnflag 2: NPCs do (Source's PassesTriggerFilters).
+    return enabled_ && !hidden() && !removed() && (spawnflags() & 2);
 }
 
 bool Trigger::accepts(World& world, EntityId activator) const {
@@ -42,7 +46,7 @@ void Trigger::load_state(World& world, const formats::KvNode& in) {
     enabled_ = formats::value_of(in, "enabled") != "0";
 }
 
-bool Trigger::input(World&, std::string_view name, std::string_view, EntityId, EntityId) {
+bool Trigger::input(World& world, std::string_view name, std::string_view, EntityId, EntityId) {
     if (iequals(name, "Enable")) {
         enabled_ = true;
     } else if (iequals(name, "Disable")) {
@@ -51,6 +55,9 @@ bool Trigger::input(World&, std::string_view name, std::string_view, EntityId, E
         enabled_ = !enabled_;
     } else {
         return false;
+    }
+    if (enabled_) {
+        world.retouch_npcs(); // Whoever stands in it now touches it.
     }
     return true;
 }
@@ -148,17 +155,24 @@ public:
 };
 
 // trigger_teleport: moves the player to its target's origin (an
-// info_teleport_destination). The landmark offset and the destination's
-// angles wait for the player's view to live on the server.
+// info_teleport_destination), an NPC there facing as the target does. The
+// landmark offset and the destination's angles for the player wait for the
+// player's view to live on the server.
 class TriggerTeleport final : public Trigger {
 public:
     using Trigger::Trigger;
     void start_touch(World& world, EntityId activator) override {
         Trigger::start_touch(world, activator);
         const auto targets = world.find(value("target"));
+        if (targets.empty()) {
+            return;
+        }
+        const Entity& to = *world.entity(targets.front());
         Player* player = world.player();
-        if (!targets.empty() && player && activator == player->id()) {
-            player->teleport(world, world.entity(targets.front())->origin());
+        if (player && activator == player->id()) {
+            player->teleport(world, to.origin());
+        } else if (Entity* e = world.entity(activator); e && npc_character_class(e->classname())) {
+            e->place(world, to.origin(), to.yaw());
         }
     }
 };
@@ -168,6 +182,7 @@ public:
 // runs HurtAllTouchers(3.0) every 3 s, so three seconds' worth at once, on
 // entering and every 3 s while inside (the tutorial's fire, 5, takes 15 a
 // hit in the original); each hurt fires OnHurtPlayer. Negative damage heals.
+// An NPC inside is hurt likewise (OnHurt, Source's output for the others).
 // The push away (damagevelocitymag) waits for knockbacks.
 class TriggerHurt final : public Trigger {
 public:
@@ -203,10 +218,14 @@ private:
     void hurt(World& world, EntityId activator) {
         next_hurt_ = world.time() + kInterval;
         Player* player = world.player();
+        const float amount = number("damage") * static_cast<float>(kInterval);
         if (!player || activator != player->id()) {
+            if (const Entity* e = world.entity(activator); e && amount > 0 && npc_character_class(e->classname())) {
+                world.hurt_npc(activator, amount, static_cast<int>(number("damagetype")), id());
+                fire_output(world, "OnHurt", activator);
+            }
             return;
         }
-        const float amount = number("damage") * static_cast<float>(kInterval);
         if (amount < 0) {
             if (Character* c = player->character()) {
                 heal(*c, static_cast<int>(-amount));
@@ -219,6 +238,63 @@ private:
         fire_output(world, "OnHurtPlayer", activator);
     }
     double next_hurt_ = 0;
+};
+
+// trigger_look (47 in the maps; Source's CTriggerLook): OnTrigger once the
+// player, inside it, has looked at its "target" for "LookTime" seconds on
+// end: the view within "FieldOfView" of the line from the eyes to the
+// target, as the cosine of the angle between them. Looking away starts the
+// count again. Spawnflag 128: once, then it is gone.
+class TriggerLook final : public Trigger {
+public:
+    using Trigger::Trigger;
+    void start_touch(World& world, EntityId activator) override {
+        Trigger::start_touch(world, activator);
+        looked_ = 0;
+        last_ = world.time();
+    }
+    void touching(World& world, EntityId activator) override {
+        const Player* player = world.player();
+        if (!player || activator != player->id()) {
+            return;
+        }
+        const double dt = world.time() - last_;
+        last_ = world.time();
+        const auto targets = world.find(value("target"));
+        if (targets.empty()) {
+            return;
+        }
+        const formats::Vec3 at = world.entity(targets.front())->position(), eye = player->eye(),
+                            view = player->view_direction();
+        const formats::Vec3 to{at[0] - eye[0], at[1] - eye[1], at[2] - eye[2]};
+        const float length = std::sqrt(to[0] * to[0] + to[1] * to[1] + to[2] * to[2]);
+        const float dot = length > 0 ? (view[0] * to[0] + view[1] * to[1] + view[2] * to[2]) / length : 1.0f;
+        if (dot < number("FieldOfView")) {
+            looked_ = 0;
+            return;
+        }
+        looked_ += dt;
+        if (looked_ >= number("LookTime")) {
+            looked_ = 0;
+            fire_output(world, "OnTrigger", activator);
+            if (spawnflags() & 128) {
+                world.remove(id());
+            }
+        }
+    }
+    void save_state(formats::KvNode& out) const override {
+        Trigger::save_state(out);
+        formats::add_number(out, "looked", looked_);
+    }
+    void load_state(World& world, const formats::KvNode& in) override {
+        Trigger::load_state(world, in);
+        looked_ = formats::number_of(in, "looked");
+        last_ = world.time();
+    }
+
+private:
+    double looked_ = 0; // Seconds looked at the target on end.
+    double last_ = 0;   // When it was last checked.
 };
 
 // trigger_changelevel: takes the player to another map ("map"), at the same
@@ -264,6 +340,7 @@ private:
 void add_trigger_classes(EntityClasses& classes) {
     classes["trigger_changelevel"] = make<TriggerChangeLevel>();
     classes["trigger_hurt"] = make<TriggerHurt>();
+    classes["trigger_look"] = make<TriggerLook>();
     classes["trigger_multiple"] = make<TriggerMultiple>();
     classes["trigger_once"] = make<TriggerOnce>();
     classes["trigger_player_activity_level"] = make<TriggerPlayerActivityLevel>();

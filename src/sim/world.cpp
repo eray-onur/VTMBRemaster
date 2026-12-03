@@ -143,6 +143,11 @@ void World::start(bool new_game) {
             const auto index = static_cast<std::size_t>(std::strtoul(std::string(model.substr(1)).c_str(), nullptr, 10));
             if (index > 0 && index < bsp_.models.size()) {
                 triggers_.push_back({trigger, index});
+                // Spawnflag 2: NPCs touch it. (On a trigger_changelevel the
+                // flag means something else: not touched at all.)
+                if ((trigger->spawnflags() & 2) && !trigger->changes_level()) {
+                    npc_triggers_.push_back({trigger, index, {}});
+                }
             }
         }
     }
@@ -185,6 +190,12 @@ void World::save_state(formats::KvNode& out) const {
         styles += on ? '1' : '0';
     }
     formats::add_value(out, "styles", styles);
+    formats::KvNode& patterns = formats::add_block(out, "style_patterns");
+    for (std::size_t s = kFirstSwitchableStyle; s < kLightStyleCount; ++s) {
+        if (!style_patterns_[s].empty()) {
+            formats::add_value(patterns, std::to_string(s), style_patterns_[s]);
+        }
+    }
     formats::KvNode& portals = formats::add_block(out, "portals");
     for (const auto& [portal, open] : portals_) {
         formats::add_value(portals, std::to_string(portal), open ? "1" : "0");
@@ -196,6 +207,16 @@ void World::save_state(formats::KvNode& out) const {
         }
     }
     formats::add_value(out, "touched", touched);
+    formats::KvNode& npc_touched = formats::add_block(out, "npc_touched");
+    for (const NpcTouchVolume& v : npc_triggers_) {
+        if (!v.inside.empty()) {
+            std::string ids;
+            for (const EntityId id : v.inside) {
+                ids += std::to_string(id) + " ";
+            }
+            formats::add_value(npc_touched, std::to_string(v.trigger->id()), ids);
+        }
+    }
     formats::KvNode& events = formats::add_block(out, "events");
     auto queue = events_;
     while (!queue.empty()) {
@@ -265,6 +286,17 @@ void World::load_state(const formats::KvNode& in) {
     time_ = formats::number_of(in, "time", time_);
     next_order_ = static_cast<std::uint64_t>(formats::number_of(in, "next_order", static_cast<double>(next_order_)));
     new_game_ = formats::value_of(in, "new_game") == "1";
+    for (std::string& pattern : style_patterns_) {
+        pattern.clear();
+    }
+    if (const formats::KvNode* patterns = formats::block_of(in, "style_patterns")) {
+        for (const formats::KvNode& p : patterns->children) {
+            const auto style = static_cast<std::size_t>(std::strtoul(p.key.c_str(), nullptr, 10));
+            if (style < kLightStyleCount) {
+                style_patterns_[style] = p.value;
+            }
+        }
+    }
     const std::string_view styles = formats::value_of(in, "styles");
     for (std::size_t s = 0; s < kLightStyleCount && s < styles.size(); ++s) {
         style_on_[s] = styles[s] == '1';
@@ -282,6 +314,20 @@ void World::load_state(const formats::KvNode& in) {
         }
         for (TouchVolume& t : triggers_) {
             t.touched = ids.contains(t.trigger->id());
+        }
+    }
+    // The NPCs in the triggers; those not listed are looked at anew.
+    moved_npcs_.clear();
+    retouch_npcs_ = false;
+    for (NpcTouchVolume& v : npc_triggers_) {
+        v.inside.clear();
+        if (const formats::KvNode* block = formats::block_of(in, "npc_touched")) {
+            std::istringstream inside{std::string(formats::value_of(*block, std::to_string(v.trigger->id())))};
+            for (long id; inside >> id;) {
+                v.inside.push_back(static_cast<EntityId>(id));
+            }
+        } else {
+            retouch_npcs_ = true; // A save from before NPCs touched triggers.
         }
     }
     if (const formats::KvNode* entities = formats::block_of(in, "entities")) {
@@ -313,7 +359,72 @@ void World::load_state(const formats::KvNode& in) {
     touch();
 }
 
+void World::touch_npcs() {
+    if (npc_triggers_.empty() || (moved_npcs_.empty() && !retouch_npcs_ &&
+                                  std::all_of(npc_triggers_.begin(), npc_triggers_.end(),
+                                              [](const NpcTouchVolume& v) { return v.inside.empty(); }))) {
+        moved_npcs_.clear();
+        return;
+    }
+    // Who to look at: every NPC, or those moved.
+    std::vector<EntityId> moved = std::exchange(moved_npcs_, {});
+    if (std::exchange(retouch_npcs_, false)) {
+        moved.clear();
+        for (EntityId id = 0; id < entities_.size(); ++id) {
+            if (dynamic_cast<Npc*>(entities_[id].get())) {
+                moved.push_back(id);
+            }
+        }
+    }
+    std::sort(moved.begin(), moved.end());
+    moved.erase(std::unique(moved.begin(), moved.end()), moved.end());
+    // An NPC there to touch: alive, shown.
+    const auto present = [&](EntityId id) {
+        const Entity* e = entity(id);
+        if (!e || e->removed() || e->hidden() || !dynamic_cast<const Npc*>(e)) {
+            return false;
+        }
+        const Character* c = character(id);
+        return !(c && dead(*c));
+    };
+    for (std::size_t i = 0; i < npc_triggers_.size(); ++i) { // By index: touches may not add volumes, but be safe.
+        Trigger& t = *npc_triggers_[i].trigger;
+        const std::size_t model = npc_triggers_[i].model;
+        const bool active = t.active_for_npcs();
+        Transform pose = Transform::translate(t.origin());
+        if (const auto carried = render_transform(t.id())) {
+            pose = carried->after(pose);
+        }
+        const auto in = [&](EntityId id) {
+            if (!active || !present(id) || !t.accepts(*this, id)) {
+                return false;
+            }
+            const formats::Vec3 p = entity(id)->position();
+            return collision_->trace_moved(model, pose, p, p, kNpcHullMins, kNpcHullMaxs, contents::Any).start_solid;
+        };
+        // Those inside: still there (touching), or gone.
+        std::vector<EntityId> were = npc_triggers_[i].inside;
+        for (const EntityId id : were) {
+            if (in(id)) {
+                t.touching(*this, id);
+            } else {
+                auto& inside = npc_triggers_[i].inside;
+                inside.erase(std::remove(inside.begin(), inside.end(), id), inside.end());
+                t.end_touch(*this, id);
+            }
+        }
+        // Those moved: come in.
+        for (const EntityId id : moved) {
+            if (std::find(were.begin(), were.end(), id) == were.end() && in(id)) {
+                npc_triggers_[i].inside.push_back(id);
+                t.start_touch(*this, id);
+            }
+        }
+    }
+}
+
 void World::advance(double seconds) {
+    touch_npcs();
     const double end = time_ + std::max(seconds, 0.0);
     for (std::size_t step = 0; step < kMaxStepsPerAdvance; ++step) {
         double think_time = std::numeric_limits<double>::infinity();
@@ -1165,6 +1276,25 @@ void World::set_portal_open(int portal, bool open) {
         it->second = open;
         touch();
     }
+}
+
+void World::set_light_pattern(std::size_t style, std::string_view pattern) {
+    if (style >= kFirstSwitchableStyle && style < kLightStyleCount && style_patterns_[style] != pattern) {
+        style_patterns_[style] = std::string(pattern);
+        touch();
+    }
+}
+
+float World::light_style_value(std::size_t style, double time) const {
+    if (!light_style_on(style)) {
+        return 0.0f;
+    }
+    const std::string& pattern = style_patterns_[style];
+    if (pattern.empty()) {
+        return 1.0f;
+    }
+    const char c = pattern[static_cast<std::size_t>(std::max(time, 0.0) * 10.0) % pattern.size()];
+    return static_cast<float>(std::clamp(std::tolower(static_cast<unsigned char>(c)) - 'a', 0, 25)) / 12.0f;
 }
 
 void World::set_light_style(std::size_t style, bool on) {

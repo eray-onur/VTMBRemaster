@@ -303,6 +303,15 @@ public:
     // switched here (0 is always on, 1..12 animate on their own).
     bool light_style_on(std::size_t style) const { return style < kLightStyleCount && style_on_[style]; }
     void set_light_style(std::size_t style, bool on);
+    // A switchable style's pattern (a light's "pattern", SetPattern): its
+    // brightness letter by letter, ten a second, 'a' dark, 'm' as lit, 'z'
+    // twice as bright; empty: steady.
+    std::string_view light_pattern(std::size_t style) const {
+        return style < kLightStyleCount ? std::string_view(style_patterns_[style]) : std::string_view();
+    }
+    void set_light_pattern(std::size_t style, std::string_view pattern);
+    // What a style shows at `time`: 0 off, 1 as lit.
+    float light_style_value(std::size_t style, double time) const;
     // Where an entity is drawn relative to its map pose: its own motion after
     // its parents' (a knob turns with its door); empty if none of them moved.
     std::optional<Transform> render_transform(EntityId id) const;
@@ -357,6 +366,16 @@ public:
     // Fires the touch triggers the player has entered, is in, or has left
     // (after each move).
     void update_touches();
+    // NPCs touch the triggers that let them (spawnflag 2) as the player
+    // does: checked as the clock advances, for the NPCs moved since
+    // (Entity::place tells) and those inside one already. retouch_npcs:
+    // every NPC is checked anew (a trigger was enabled, an NPC shown).
+    void note_moved(EntityId id) {
+        if (!npc_triggers_.empty()) {
+            moved_npcs_.push_back(id);
+        }
+    }
+    void retouch_npcs() { retouch_npcs_ = true; }
     // `activator` presses use looking from `eye` along unit `direction`: the
     // nearest usable thing within reach, a brush entity the ray hits or a
     // small prop it passes close to. Returns what was used, or kNoEntity.
@@ -476,6 +495,16 @@ private:
         bool touched = false;
     };
     std::vector<TouchVolume> triggers_;
+    // Those NPCs can touch, and the NPCs in each.
+    struct NpcTouchVolume {
+        Trigger* trigger;
+        std::size_t model;
+        std::vector<EntityId> inside;
+    };
+    std::vector<NpcTouchVolume> npc_triggers_;
+    std::vector<EntityId> moved_npcs_;
+    bool retouch_npcs_ = true;
+    void touch_npcs();
     // Solid brush entities and their brush models, found when the map starts.
     std::vector<std::pair<EntityId, std::size_t>> solid_brushes_;
     std::vector<std::pair<EntityId, std::size_t>> solid_props_; // Prop entities and their hull groups.
@@ -484,6 +513,7 @@ private:
     double time_ = 0.0;
     ScriptHost* scripts_ = nullptr;
     std::array<bool, kLightStyleCount> style_on_{};
+    std::array<std::string, kLightStyleCount> style_patterns_;
     std::uint64_t revision_ = 0;
     WorldStats stats_;
     std::function<void(const TraceEntry&)> trace_;

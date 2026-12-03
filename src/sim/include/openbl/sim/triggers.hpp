@@ -1,7 +1,8 @@
 #pragma once
 
 // Touch triggers: a brush volume the world checks the player against after
-// each move (World::update_touches). Enable, Disable, Toggle; StartDisabled;
+// each move (World::update_touches), and the NPCs against as they are moved
+// (docs/scripting/triggers.md#npcs). Enable, Disable, Toggle; StartDisabled;
 // hidden triggers do not fire.
 
 #include "openbl/sim/entity.hpp"
@@ -12,8 +13,10 @@ class Trigger : public Entity {
 public:
     Trigger(EntityId id, formats::BspEntityPairs kv);
 
-    // Whether the player can touch it now.
+    // Whether the player can touch it now (spawnflag 1).
     virtual bool active() const;
+    // Whether NPCs can (spawnflag 2).
+    virtual bool active_for_npcs() const;
     // Whether `activator` passes its filter ("filtername"; none: everyone).
     bool accepts(World& world, EntityId activator) const;
     // Whether the player can use it from a distance (looking at its volume
@@ -27,7 +30,7 @@ public:
     void save_state(formats::KvNode& out) const override;
     void load_state(World& world, const formats::KvNode& in) override;
 
-    // The player entered, is still inside (each check), left.
+    // The player (or an NPC) entered, is still inside (each check), left.
     virtual void start_touch(World& world, EntityId activator);
     virtual void touching(World& world, EntityId activator);
     virtual void end_touch(World& world, EntityId activator);

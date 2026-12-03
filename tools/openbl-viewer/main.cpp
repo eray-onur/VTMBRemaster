@@ -1819,7 +1819,8 @@ public:
         auto& styles = frame_styles_;
         styles = light_styles_->values(time);
         for (std::size_t s = sim::kFirstSwitchableStyle; s < styles.size(); ++s) {
-            styles[s] = simulation_->light_style_on(s) ? 1.0f : 0.0f; // Switched by entity I/O.
+            // Switched by entity I/O, and given patterns (SetPattern).
+            styles[s] = simulation_->light_style_value(s, simulation_->time());
         }
         if (!settings_.light_styles) {
             std::fill(styles.begin() + 1, styles.end(), 0.0f);

@@ -3,6 +3,7 @@
 
 #include "classes.hpp"
 #include "openbl/sim/damage.hpp"
+#include "openbl/sim/disciplines.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/world.hpp"
 
@@ -194,12 +195,22 @@ private:
 
 // light, light_spot: TurnOn, TurnOff and Toggle switch the light style the map
 // compiler gave it (32 and up; lights without one cannot be switched).
+// SetPattern gives the style a pattern of brightness (World::light_pattern),
+// as the light's "pattern" key does from the start. Source's CLight.
 class SwitchableLight final : public Entity {
 public:
     using Entity::Entity;
-    bool input(World& world, std::string_view name, std::string_view, EntityId, EntityId) override {
+    void spawn(World& world) override {
+        Entity::spawn(world);
+        if (const std::string_view pattern = value("pattern"); !pattern.empty()) {
+            world.set_light_pattern(static_cast<std::size_t>(number("style")), pattern);
+        }
+    }
+    bool input(World& world, std::string_view name, std::string_view parameter, EntityId, EntityId) override {
         const auto style = static_cast<std::size_t>(number("style"));
-        if (iequals(name, "TurnOn")) {
+        if (iequals(name, "SetPattern")) {
+            world.set_light_pattern(style, parameter);
+        } else if (iequals(name, "TurnOn")) {
             world.set_light_style(style, true);
         } else if (iequals(name, "TurnOff")) {
             world.set_light_style(style, false);
@@ -224,6 +235,14 @@ public:
         if (iequals(name, "MakePlayerUnkillable") || iequals(name, "MakePlayerKillable")) {
             if (player) {
                 player->unkillable = iequals(name, "MakePlayerUnkillable");
+            }
+            return true;
+        }
+        if (iequals(name, "RemoveDisciplinesNow")) {
+            // Before a scene: the player's disciplines in force end at once.
+            if (Character* c = player ? player->character() : nullptr) {
+                end_all_disciplines(*c);
+                world.touch();
             }
             return true;
         }

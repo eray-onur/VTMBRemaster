@@ -1,6 +1,8 @@
 #include "openbl/formats/keyvalues.hpp"
 #include "openbl/game/session.hpp"
+#include "openbl/sim/disciplines.hpp"
 #include "openbl/sim/player.hpp"
+#include "openbl/sim/triggers.hpp"
 #include "openbl/sim/world.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
 #include "test_support.hpp"
@@ -356,4 +358,182 @@ TEST_CASE("Props integration: the cemetery's gate, its bats, and Romero's shotgu
     CHECK_FALSE(gate.animation()->loops);
     CHECK(gate.animation()->then.empty());
     CHECK_FALSE(gate.hidden());
+}
+
+// (The hub's prophet_trigger volumes, for clients and NPCs, are set off by
+// the prophet himself as the map starts, and disable themselves.)
+TEST_CASE("Triggers integration: NPCs touch the triggers that let them") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {"Gangrel", false, [](std::string_view) {}, {}});
+    session.start("sm_hub_1");
+    sim::World& world = session.world();
+    std::map<std::string, int, std::less<>> sent;
+    int scripts = 0;
+    world.set_trace([&](const sim::TraceEntry& t) {
+        if (t.script) {
+            scripts += t.input == "prostituteInit()";
+        } else {
+            ++sent[std::string(t.target) + "." + std::string(t.input)];
+        }
+    });
+    session.advance(1.0);
+    const int inits = scripts;
+    // A place to stand in a trigger's volume (its brushes need not fill its box).
+    const auto spot_in = [&](sim::EntityId trigger) {
+        const sim::Entity& t = *world.entity(trigger);
+        const auto index = static_cast<std::size_t>(std::atoi(std::string(t.value("model")).c_str() + 1));
+        const auto& m = world.bsp().models[index];
+        const formats::Vec3 o = t.origin();
+        const sim::Transform pose = sim::Transform::translate(o);
+        for (float x = m.mins[0] + 20; x < m.maxs[0]; x += 40) {
+            for (float y = m.mins[1] + 20; y < m.maxs[1]; y += 40) {
+                const formats::Vec3 p{o[0] + x, o[1] + y, o[2] + m.mins[2] + 2.0f};
+                if (world.collision().trace_moved(index, pose, p, p, sim::kNpcHullMins, sim::kNpcHullMaxs, sim::contents::Any).start_solid) {
+                    return p;
+                }
+            }
+        }
+        FAIL("no spot in the trigger");
+        return o;
+    };
+    // Two NPCs: the patrol cop, and one of the street's prostitutes.
+    sim::Entity& cop = *world.entity(world.find_by_name("patrol_cop").front());
+    const auto girls = world.find_by_name("prostitut*");
+    REQUIRE_FALSE(girls.empty());
+    sim::Entity& girl = *world.entity(girls.front());
+    const formats::Vec3 cop_home = cop.position();
+    // A trigger filtered to the prostitutes' names: the cop does not pass, a prostitute does.
+    const formats::Vec3 corner = spot_in(world.find_by_name("trigger_prostitute_3").front());
+    cop.place(world, corner, 0.0f);
+    session.advance(0.05);
+    CHECK(scripts == inits);
+    cop.place(world, cop_home, 0.0f);
+    girl.place(world, corner, 0.0f);
+    session.advance(0.05);
+    CHECK(scripts == inits + 1);
+    // OnStartTouch is for entering: standing there fires no more; out and in again does.
+    session.advance(2.5);
+    CHECK(scripts == inits + 1);
+    girl.place(world, cop_home, 0.0f);
+    session.advance(0.05);
+    girl.place(world, corner, 0.0f);
+    session.advance(0.05);
+    CHECK(scripts == inits + 2);
+    // Hidden, she is not there: the touch ends; shown again, it starts anew.
+    world.fire_input(girl.id(), "ScriptHide", "", sim::kNoEntity, sim::kNoEntity);
+    session.advance(0.05);
+    world.fire_input(girl.id(), "ScriptUnhide", "", sim::kNoEntity, sim::kNoEntity);
+    session.advance(0.05);
+    CHECK(scripts == inits + 3);
+}
+
+TEST_CASE("Lights: a switchable light's pattern") {
+    Stage s(R"MAP(
+{ "classname" "worldspawn" }
+{ "classname" "light" "targetname" "flame" "style" "33" }
+{ "classname" "light_spot" "targetname" "sconce" "style" "34" "pattern" "mz" }
+)MAP");
+    sim::World& w = *s.world;
+    CHECK(w.light_pattern(33).empty());
+    CHECK(w.light_style_value(33, 0.0) == 1.0f);
+    CHECK(w.light_pattern(34) == "mz"); // From its key.
+    CHECK(s.send("flame", "SetPattern", "mtoz"));
+    CHECK(w.light_pattern(33) == "mtoz");
+    // Ten letters a second: 'm' as lit, 'z' 25/12 of it, round again.
+    CHECK(w.light_style_value(33, 0.0) == doctest::Approx(1.0f));
+    CHECK(w.light_style_value(33, 0.1) == doctest::Approx(19.0f / 12.0f));
+    CHECK(w.light_style_value(33, 0.25) == doctest::Approx(14.0f / 12.0f));
+    CHECK(w.light_style_value(33, 0.3) == doctest::Approx(25.0f / 12.0f));
+    CHECK(w.light_style_value(33, 0.4) == doctest::Approx(1.0f));
+    CHECK(s.send("flame", "SetPattern", "a"));
+    CHECK(w.light_style_value(33, 5.0) == 0.0f);
+    // Off is off, whatever its pattern; on again, the pattern is still its.
+    CHECK(s.send("sconce", "TurnOff"));
+    CHECK(w.light_style_value(34, 0.1) == 0.0f);
+    CHECK(s.send("sconce", "TurnOn"));
+    CHECK(w.light_style_value(34, 0.1) == doctest::Approx(25.0f / 12.0f));
+    // Saved and loaded with the world.
+    formats::KvNode saved;
+    w.save_state(saved);
+    s.send("sconce", "SetPattern", "m");
+    w.load_state(saved);
+    CHECK(w.light_pattern(34) == "mz");
+    CHECK(w.light_pattern(33) == "a");
+    CHECK(w.stats().unhandled_inputs.empty());
+}
+
+TEST_CASE("Triggers integration: the Ocean House dryer pops when looked at; disciplines end for a scene") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {"Gangrel", false, [](std::string_view) {}, {}});
+    session.start("sm_oceanhouse_2");
+    sim::World& world = session.world();
+    sim::Player& player = world.spawn_player();
+    session.advance(0.5);
+    const sim::Entity& dryer = *world.entity(world.find_by_name("dryer").front());
+    const sim::EntityId look_id = world.find_by_name("HeadInDryer_Triggers").front();
+    const sim::Entity& look = *world.entity(look_id);
+    REQUIRE(look.classname() == "trigger_look");
+    const float seconds = look.number("LookTime");
+    const sim::Entity& target = *world.entity(world.find(look.value("target")).front());
+    // A place to stand in its volume.
+    const auto index = static_cast<std::size_t>(std::atoi(std::string(look.value("model")).c_str() + 1));
+    const auto& m = world.bsp().models[index];
+    const formats::Vec3 o = look.origin();
+    bool placed = false;
+    for (float x = m.mins[0] + 8; x < m.maxs[0] && !placed; x += 16) {
+        for (float y = m.mins[1] + 8; y < m.maxs[1] && !placed; y += 16) {
+            const formats::Vec3 p{o[0] + x, o[1] + y, o[2] + m.mins[2] + 1.0f};
+            if (player.teleport(world, p) &&
+                world.collision().trace_moved(index, sim::Transform::translate(o), player.feet(), player.feet(), player.mins(),
+                                              player.maxs(), sim::contents::Any).start_solid) {
+                placed = true;
+            }
+        }
+    }
+    REQUIRE(placed);
+    // Hidden until the map shows it: nothing to look at yet.
+    CHECK(look.hidden());
+    // Looking for `time` along the line to the target (or straight away from it).
+    const auto look_for = [&](double time, bool away) {
+        for (double t = 0; t < time; t += 0.05) {
+            const formats::Vec3 eye = player.eye(), at = target.position();
+            const float dx = at[0] - eye[0], dy = at[1] - eye[1], dz = at[2] - eye[2];
+            sim::UserCommand cmd;
+            cmd.yaw = std::atan2(dy, dx) * 57.29578f + (away ? 180.0f : 0.0f);
+            cmd.pitch = away ? 0.0f : -std::atan2(dz, std::hypot(dx, dy)) * 57.29578f;
+            player.move(world, cmd, 0.05f);
+            world.update_touches();
+            session.advance(0.05);
+        }
+    };
+    look_for(seconds + 0.5, false);
+    CHECK_FALSE(dryer.animation());
+    world.fire_input(look_id, "ScriptUnhide", "", sim::kNoEntity, sim::kNoEntity);
+    look_for(seconds + 1.0, true);
+    CHECK_FALSE(dryer.animation());
+    look_for(std::max(seconds - 0.15, 0.0), false);
+    CHECK_FALSE(dryer.animation()); // Not long enough yet.
+    look_for(0.4, false);
+    REQUIRE(dryer.animation());
+    CHECK(dryer.animation()->sequence == "pop");
+    if (look.spawnflags() & 128) {
+        CHECK(look.removed()); // Once.
+    }
+
+    // RemoveDisciplinesNow, as the scenes' events_player entities are sent it, and scripts send the player.
+    sim::Character& c = *player.character();
+    c.set("Fortitude", 2);
+    c.set("BloodPool", 10);
+    sim::activate_discipline(c, "Fortitude");
+    REQUIRE(sim::active_disciplines(c).size() == 1);
+    CHECK(world.fire_input(player.id(), "RemoveDisciplinesNow", "", sim::kNoEntity, sim::kNoEntity));
+    CHECK(sim::active_disciplines(c).empty());
 }

@@ -467,4 +467,16 @@ TEST_CASE("Scripted sequences integration: Romero leaves his couch for the gate"
         CHECK(world.entity(leg_ids[i])->removed());
     }
     CHECK(world.entity(romero)->hidden()); // The last leg's OnEndSequence hides him.
+    // On his way he walked through the trigger_once outside the door, one
+    // only NPCs touch (it ends the camera's shot): fired, it is gone.
+    bool found = false;
+    for (sim::EntityId id = 0; id < world.entity_count(); ++id) {
+        const sim::Entity* e = world.entity(id);
+        if (e->classname() == "trigger_once" && e->value("model") == "*55") {
+            found = true;
+            CHECK(e->spawnflags() == 2);
+            CHECK(e->removed());
+        }
+    }
+    CHECK(found);
 }

@@ -19,6 +19,31 @@ Each takes `reverse_outcome`, which turns its answer round, and the input `TestA
 
 **Who asks.** A trigger with `filtername` fires only for an activator that passes: 71 triggers in 22 maps name one. Until now OpenBL treated any of them as never firing. Most (55) accept only NPCs (`spawnflags` 2) and name an NPC (Ash, Venus, Kiki, the prostitutes); they wait for NPCs touching triggers. The player-touched ones are the idol and camera triggers (`filter_multi` over inventory filters) and a few name and mass filters. A `func_button` with `use_filter_name` (5 in 3 maps) refuses an activator that does not pass as if it were locked: `OnUseLocked`, its locked sound and the locked use icon. So the theatre's camera mounts take a camera only from a player carrying one.
 
+## NPCs
+
+NPCs touch the triggers whose spawnflag 2 lets them, as Source's `PassesTriggerFilters` has it: 200 or so in 40 maps. They end scripted routes, count arrivals, start the hubs' prostitutes and the downtown plague victims, hurt or teleport whoever walks in.
+
+- A trigger with a `filtername` asks its filter about the NPC, as it does about the player. Most name an NPC (`prostitut*`, `Ash`, `Kiki`).
+- The NPC is the outputs' activator.
+- `trigger_once`, `trigger_multiple` (its `OnTrigger` again every `wait` seconds while the NPC stays), `trigger_hurt` (`OnHurt`) and `trigger_teleport` (the NPC is put at the target, facing as it does) work for NPCs.
+- A dead, hidden or removed NPC is not there: its touch ends. Shown again, it touches what it stands in.
+- A trigger that is enabled is touched by whoever stands in it already. So the Santa Monica prophet sets off his own `prophet_trigger` as the map starts.
+- On `trigger_changelevel` spawnflag 2 means something else (not touched at all), so NPCs never change the level.
+
+**How.** NPCs only move when the game places them (`Entity::place`), which notes them; as the clock advances, the noted NPCs are checked against the NPC triggers (23 at most in a map), and those already inside are checked again. Code: `World::touch_npcs`.
+
+Not built: the triggers for pushables and physics props (spawnflag 8: 15 or so), `trigger_small_hull`, `trigger_push`, `trigger_discipline_context`.
+
+## Looking (`trigger_look`)
+
+47 in the maps (Source's `CTriggerLook`). `OnTrigger` fires once the player, inside the volume, has looked at its `target` for `LookTime` seconds on end. Looking means the view is within `FieldOfView` of the line from the eyes to the target, as the cosine of the angle between them (0.9 is about 26 degrees). Looking away starts the count again. Spawnflag 128 fires once and removes it. The Ocean House's dryer, its axe-throwing ghost and its sconces are these.
+
+The Bloodlines handler was not read; this is Source's.
+
+## Light patterns
+
+`SetPattern` on a `light` or `light_spot` (28 connections in 7 maps: the Ocean House's flames, the Fu Syndicate's lab) gives its switchable style a pattern: a letter of brightness every tenth of a second, `a` dark, `m` as lit, `z` just over twice as bright, round and round. A light's `pattern` key sets it from the start. Off is off whatever the pattern. Code: `World::light_pattern`, `light_style_value`.
+
 ## Map logic
 
 **`logic_case`** (15 maps): `InValue` fires `OnCaseNN` for the first `CaseNN` equal to the parameter (without case), else `OnDefault`. `PickRandom` (704 calls in 6 maps: creaking floors, random news, the Giovanni party's patrons) fires one of the sixteen `OnCaseNN` outputs that have a connection, at random (`CLogicCase`, `0x10134420`); with none it warns, as `vampire.dll` does.
@@ -29,4 +54,4 @@ Each takes `reverse_outcome`, which turns its answer round, and the input `TestA
 
 ## Not yet
 
-What the census of the Steam maps still finds unhandled, by maps affected: `events_player.CreateControllerNPC` (7; with it the 52 `scripted_sequence`s for the player's puppet, [scripted_sequences.md](scripted_sequences.md)), cinematic camera tracks (6), `logic_choreographed_scene` (5), the newscaster's `SetFakeSilence` (5), `env_physimpact` (1,899 calls in 3 maps), NPCs touching triggers, `trigger_look`. Switches, buttons, animated props, `point_teleport` and `env_shake` are in [props.md](props.md).
+What the census of the Steam maps still finds unhandled, by maps affected: `events_player.CreateControllerNPC` (7; with it the 52 `scripted_sequence`s for the player's puppet, [scripted_sequences.md](scripted_sequences.md)), cinematic camera tracks (6), `logic_choreographed_scene` (5), the newscaster's `SetFakeSilence` (5), `env_physimpact` (1,899 calls in 3 maps). Switches, buttons, animated props, `point_teleport` and `env_shake` are in [props.md](props.md).
