@@ -682,6 +682,12 @@ void Player::infobar(World& world, std::string_view name, std::string_view detai
 }
 
 bool Player::input(World& world, std::string_view name, std::string_view parameter, EntityId, EntityId) {
+    if (iequals(name, "RemoveCamera")) {
+        // The conversation's camera back to its own shot (pc.RemoveCamera(),
+        // 0x10171f10): an empty request.
+        world.request_camera({});
+        return true;
+    }
     Character* c = character();
     if (!c) {
         return false;

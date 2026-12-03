@@ -29,12 +29,38 @@ Which replies belong to an NPC line is not stored. Replies are the unbroken run 
 From the shipped files, the names in `vampire.dll` (`CDialog::GetStartingLine`, "Checking starting conditions for line: %d") and footage of the original, which `game::Dialogue` reproduces (`tests/test_dialogue.cpp` checks the Santa Monica diner against it):
 
 - **Starting conditions.** Rows whose text is `(Starting Condition)` (741, at the end of 120 files) each name an NPC line and a condition. The conversation opens at the first one, in file order, whose condition holds. The NPC's `times_talked` already counts this conversation, so a first meeting tests `npc.times_talked == 1`. The killer in the Santa Monica diner opens at 161 through `G.Story_State < 5 and npc.times_talked == 1`.
-- **Conditions** on replies are Python, with one extra form: `Trait N` holds when the trait is at least N, `Trait -N` when it is at most N (1,231 of them; parts are separated by `;`, as in `Haggle 3; pc.CurrentMoney() >= 100`). The traits are feats (Persuasion, Seduction, Intimidate, Haggle, Research; a feat is the sum of its base stats in `feats.txt`), disciplines (Dominate, Dementation), abilities (Intimidation, Firearms, Brawl) and attributes (Humanity, Wits, Intelligence, Appearance). `F_` and `M_` versions (`F_Seduction 1`) are only offered to that gender. The feat or discipline a reply tests decides how it is shown (below).
+- **Conditions** on replies are Python, with one extra form: `Trait N` holds when the trait is at least N, `Trait -N` when it is at most N (1,231 of them).
+  - Conditions combine with `|` and `&`, as the original splits them (`CDialogDependency::Parse`, 0x100e9060): at the first `|`, either side holding, else at the first `&`, both holding. So `A & B | C` is (A and B) or C. 508 conditions in 68 files combine so, as in `Seduction 7 & not pc.IsMale()`.
+  - OpenBL also takes `;` as an and: 5 conditions use it, as in `Haggle 3; pc.CurrentMoney() >= 100`. Whether the original honours it is not read. The traits are feats (Persuasion, Seduction, Intimidate, Haggle, Research; a feat is the sum of its base stats in `feats.txt`), disciplines (Dominate, Dementation), abilities (Intimidation, Firearms, Brawl) and attributes (Humanity, Wits, Intelligence, Appearance). `F_` and `M_` versions (`F_Seduction 1`) are only offered to that gender. The feat or discipline a reply tests decides how it is shown (below).
 - **NPC lines'** condition column holds statements, run when the line is said (`npc.SetDisposition("Neutral", 1)` 2,080 times, `pc.SetCamera(...)` 100), then the action column.
+  - Statement cells are split at `;` and then at `&`, and each statement runs on its own (`CallEventScript`, 0x100e4f30). Ocean House's `G.Therese_Quest = 2 & pc.SetQuest("Hotel",2) & pc.GiveItem("item_g_ghost_pendant")` is three statements; run whole, Python would refuse it and the pendant would never be given.
+  - Script cells have their Windows-1252 curly quotes made straight and their tabs made spaces, as the original's reader does (0x100e7108): 22 cells are written `CalcFeat(“Persuasion”)`. The shown text keeps its own.
 - **Replies' links** name an NPC line, `0` to end, or a script expression that gives the line (`RandomLine([571, 561])`). A chosen reply's action runs before its link is followed.
 - `(Auto-End)` (464, also spelt `(Auto_End)`) and `(Auto-Link)` (450, once `(Auo-Link)`) replies are not offered: the NPC line ends the conversation, or leads on, once it has been said. The client holds the text "(press 1 to continue)".
 - Text: the female column for a female player, the Malkavian column for a Malkavian when it has one. Acting directions in brackets (`[rote politeness, put out]`) are not shown.
 - Scripts see the NPC and the player as `npc` and `pc` in `__main__` while the conversation runs.
+  - The `vampire` module's `OneOfSet(i, n)` holds for one of n choices a frame: the engine's frame count modulo n against i − 1 (0x10196c50). Of the replies offered together, one of a set shows (589 conditions in `ji`, `doll1`–`doll4` and `clinic_guard`).
+  - `pc.CalcFeat(name)` gives a feat's value. `pc.BumpStat(stat, n)` raises a stat a point a step while it is below 5.
+
+## Talkers' inputs and outputs
+
+Every NPC and payphone with a `dialogname` can be talked to, and maps and scripts steer that through these hooks (vampire.dll's CAI_BaseNPCTroika and CBaseCombatCharacter):
+
+- **`WillTalk n`** (86 connections in 32 maps, 44 Python calls, 1 `.dlg` action) silences the talker for 0 and lets it talk again otherwise (0x103418f0). The flag gates `CanTalk`: use, the talk icon and NPC-started conversations. OpenBL keeps it as the key `will_talk`, saved with the entity's keys. Typical uses:
+  - silent from the start (`sm_diner_1`'s phone until the thugs are dead, Jack in the tutorial);
+  - silenced after one conversation (`OnDialogEnd` → `!self WillTalk 0`);
+  - allowed just before a forced conversation.
+- **`OnDialogBegin`** (49 connections) fires when a conversation starts, and **`OnDialogEnd`** (245 in 65 maps) when it ends, the player as the activator (0x102c0270, 0x102c0360). 115 `OnDialogEnd` connections run story functions, such as the diner's `dorisDialog()` and the pier's `copperDialog()`.
+- **`StartPlayerDialog distance`** (78 connections in 33 maps, 17 of them Jack's in the tutorial), **`StartPlayerDialogRemote`** (47) and **`StartPlayerDialogUnforced`** (3): the NPC starts a conversation with the player, if it would talk now.
+  - The original first walks it to within the distance (`SCHED_TROIKA_START_PLAYER_DIALOG`); OpenBL starts the conversation where the NPC stands.
+  - The unforced form waits until the player's last fight is 10 s past; OpenBL keeps no such timers, and `events_player.ClearDialogCombatTimers` does nothing.
+- **`SetDontFacePlayerInDialog`** sets spawnflag 8: the NPC does not turn to the player when a conversation starts.
+- **`SetDefaultDialogCamera shot`** changes the NPC's `default_camera`. `pc.RemoveCamera()` takes the conversation's camera back to it from a `pc.SetCamera` shot.
+- **`npc.SetGesture`**: both shipped calls (`tourette.dlg` 901, 911) are written `npc.SetDisposition(...) and npc.SetGesture(...)`. `SetDisposition` returns None, so neither runs in the original, and the sequences they name are not on Tourette's model anyway.
+
+Not done:
+- `PlayDialogFile`: an NPC voicing a line outside a conversation, 18 Python calls.
+- The methods that need gameplay OpenBL lacks: `SeductiveFeed` (the seduction grapple), `IsFollowerOf` (followers), `HasWeaponEquipped`, `Whisper` (Malkavian whispers).
 
 ## Voice lines
 

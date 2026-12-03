@@ -8,6 +8,7 @@
 #include "openbl/formats/keyvalues.hpp"
 #include "openbl/formats/path.hpp"
 #include "openbl/sim/advancement.hpp"
+#include "openbl/sim/damage.hpp"
 #include "openbl/sim/disciplines.hpp"
 #include "openbl/sim/player.hpp"
 
@@ -773,7 +774,10 @@ void Session::print(std::string_view text) const {
 
 bool Session::start_dialogue(sim::EntityId npc) {
     const sim::Entity* e = current_ ? current_->world->entity(npc) : nullptr;
-    if (!e || !e->talks()) {
+    if (!e || !e->talks() || e->removed()) {
+        return false;
+    }
+    if (const sim::Character* c = current_->world->character(npc); c && sim::dead(*c)) {
         return false;
     }
     const auto data = files_.read(formats::normalize_game_path(e->value("dialogname")));
@@ -787,22 +791,40 @@ bool Session::start_dialogue(sim::EntityId npc) {
         voices.resize(voices.size() - 4);
     }
     // The NPC turns to face where the player stands (vampire.dll's
-    // StartDialog, 0x102c0270: LookAtEntity sets the ideal yaw once).
+    // StartDialog, 0x102c0270: LookAtEntity sets the ideal yaw once),
+    // unless its spawnflag 8 keeps it as it faces.
     turning_.reset();
-    if (const sim::Player* player = current_->world->player()) {
+    const bool stays = (static_cast<int>(e->number("spawnflags", 0.0f)) & 8) != 0;
+    if (const sim::Player* player = current_->world->player(); player && !stays) {
         const formats::Vec3 from = e->position();
         const formats::Vec3 to = player->feet();
         if (to[0] != from[0] || to[1] != from[1]) {
             turning_.emplace(npc, std::atan2(to[1] - from[1], to[0] - from[0]) * 57.29577951308232f);
         }
     }
+    end_dialogue();
     dialogue_ = std::make_unique<Dialogue>(std::move(file), *current_->world, *scripts_, npc, std::move(voices));
-    if (!dialogue()) {
+    if (!dialogue_->active()) {
+        dialogue_.reset();
         turning_.reset();
         return false;
     }
+    talker_ = npc;
+    const sim::Player* player = current_->world->player();
+    current_->world->entity(npc)->fire_output(*current_->world, "OnDialogBegin", player ? player->id() : sim::kNoEntity);
     turn_talker(0.1);
     return true;
+}
+
+void Session::end_dialogue() {
+    if (talker_ != sim::kNoEntity && current_) {
+        if (sim::Entity* e = current_->world->entity(talker_); e && !e->removed()) {
+            const sim::Player* player = current_->world->player();
+            e->fire_output(*current_->world, "OnDialogEnd", player ? player->id() : sim::kNoEntity);
+        }
+    }
+    talker_ = sim::kNoEntity;
+    dialogue_.reset();
 }
 
 void Session::turn_talker(double seconds) {
@@ -900,7 +922,7 @@ std::pair<std::string, int> Session::disposition_of(sim::EntityId npc) {
 
 Dialogue* Session::dialogue() {
     if (dialogue_ && !dialogue_->active()) {
-        dialogue_.reset();
+        end_dialogue();
     }
     return dialogue_.get();
 }
@@ -912,9 +934,14 @@ bool Session::advance(double seconds) {
     if (sim::Player* p = current_->world->player(); p && p->character()) {
         sim::run_disciplines(*p->character(), std::max(seconds, 0.0) * sim::celerity_rate(*p->character()));
     }
+    scripts_->next_frame();
     current_->world->advance(seconds);
     if (turning_) {
         turn_talker(seconds);
+    }
+    // A conversation an NPC starts (StartPlayerDialog), unless one is on.
+    if (const auto npc = current_->world->take_dialogue_request(); npc && !dialogue()) {
+        start_dialogue(*npc);
     }
     return change_level();
 }

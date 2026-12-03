@@ -5436,8 +5436,8 @@ int run(const Options& options) {
             if (talk && (!shot_camera || (requested && !shot_camera->returning()))) {
                 const sim::Entity* npc = session->world().entity(talk->npc());
                 std::string_view name = npc ? npc->value("default_camera") : std::string_view{};
-                if (requested) {
-                    name = *requested;
+                if (requested && !requested->empty()) {
+                    name = *requested; // pc.SetCamera; empty (pc.RemoveCamera): its own shot.
                 }
                 wanted = session->camera_shot(name.empty() ? "DialogDefault" : name);
             } else if (!talk && !stealth_shot.empty() && !shot_camera) {

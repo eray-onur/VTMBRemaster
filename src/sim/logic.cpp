@@ -227,6 +227,12 @@ public:
             }
             return true;
         }
+        if (iequals(name, "ClearDialogCombatTimers")) {
+            // The original forgets the player's last fights, so that an
+            // unforced conversation can start (0x10178140). OpenBL keeps no
+            // such timers: StartPlayerDialogUnforced is not held back.
+            return true;
+        }
         return false;
     }
 };

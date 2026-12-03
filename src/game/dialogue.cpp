@@ -128,28 +128,76 @@ std::string Dialogue::text_of(const formats::DlgLine& line) const {
     return line.male_text;
 }
 
+std::string Dialogue::script_text(std::string text) {
+    // The original reads its dialogue files with Windows-1252 curly quotes
+    // made straight and tabs made spaces (CDialog's reader, 0x100e7108), so
+    // scripts written CalcFeat(\x93Persuasion\x94) run.
+    for (char& ch : text) {
+        const auto u = static_cast<unsigned char>(ch);
+        if (u == 0x93 || u == 0x94) {
+            ch = '"';
+        } else if (u == 0x91 || u == 0x92) {
+            ch = '\'';
+        } else if (ch == '\t') {
+            ch = ' ';
+        }
+    }
+    return text;
+}
+
 void Dialogue::run(const std::string& statements) {
-    if (statements.find_first_not_of(" \t") != std::string::npos) {
-        scripts_.exec(statements);
+    // CallEventScript (0x100e4f30): the cell split at ';', each piece at
+    // '&', each statement run on its own ("G.Therese_Quest = 2 &
+    // pc.SetQuest(\"Hotel\", 2)").
+    const std::string text = script_text(statements);
+    std::size_t start = 0;
+    while (start <= text.size()) {
+        std::size_t end = text.find_first_of(";&", start);
+        if (end == std::string::npos) {
+            end = text.size();
+        }
+        const std::string piece = text.substr(start, end - start);
+        start = end + 1;
+        if (piece.find_first_not_of(" ") != std::string::npos) {
+            scripts_.exec(piece.substr(piece.find_first_not_of(" ")));
+        }
     }
 }
 
 bool Dialogue::holds(const std::string& condition, ReplyKind* kind) {
+    const std::string text = script_text(condition);
+    std::size_t start = 0;
+    while (start <= text.size()) {
+        std::size_t end = text.find(';', start);
+        if (end == std::string::npos) {
+            end = text.size();
+        }
+        const std::string part = text.substr(start, end - start);
+        start = end + 1;
+        if (part.find_first_not_of(" ") != std::string::npos && !depends(part, kind)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool Dialogue::depends(const std::string& part, ReplyKind* kind) {
+    // CDialogDependency::Parse (0x100e9060): split at the first '|' (either
+    // side), else the first '&' (both sides), else one test.
+    if (const std::size_t bar = part.find('|'); bar != std::string::npos) {
+        return depends(part.substr(0, bar), kind) || depends(part.substr(bar + 1), kind);
+    }
+    if (const std::size_t amp = part.find('&'); amp != std::string::npos) {
+        return depends(part.substr(0, amp), kind) && depends(part.substr(amp + 1), kind);
+    }
     static const std::regex trait(R"(^\s*([A-Za-z_]+)\s*(-)?\s*(\d+)\s*$)");
     const sim::Player* player = world_.player();
     const sim::Character* c = player ? player->character() : nullptr;
-    std::size_t start = 0;
-    while (start <= condition.size()) {
-        std::size_t end = condition.find(';', start);
-        if (end == std::string::npos) {
-            end = condition.size();
-        }
-        const std::string part = condition.substr(start, end - start);
-        start = end + 1;
-        if (part.find_first_not_of(" \t") == std::string::npos) {
-            continue;
-        }
+    {
         std::smatch m;
+        if (part.find_first_not_of(" ") == std::string::npos) {
+            return true;
+        }
         if (std::regex_match(part, m, trait)) {
             // "Trait N": at least N; "Trait -N": at most N. F_ and M_ traits
             // are offered to that gender only.
@@ -170,13 +218,11 @@ bool Dialogue::holds(const std::string& condition, ReplyKind* kind) {
             if (kind && kind_of_trait(name) != ReplyKind::Normal) {
                 *kind = kind_of_trait(name);
             }
-            continue;
+            return true;
         }
-        if (!scripts_.test(part).value_or(false)) {
-            return false;
-        }
+        const std::size_t first = part.find_first_not_of(" ");
+        return scripts_.test(part.substr(first, part.find_last_not_of(" ") - first + 1)).value_or(false);
     }
-    return true;
 }
 
 void Dialogue::say(int line) {
@@ -250,7 +296,7 @@ void Dialogue::follow(const formats::DlgLine& reply) {
         end();
     } else if (const auto n = reply.next_number()) {
         say(*n);
-    } else if (const auto value = scripts_.eval(reply.next)) {
+    } else if (const auto value = scripts_.eval(script_text(reply.next))) {
         // A script picks the line (RandomLine([571, 561])).
         say(std::atoi(value->c_str()));
     } else {

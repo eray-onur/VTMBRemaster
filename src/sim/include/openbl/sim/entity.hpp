@@ -124,9 +124,10 @@ public:
     virtual bool take_item(World&, std::size_t, EntityId) { return false; }
     virtual bool give_item(World&, std::string_view, EntityId) { return false; }
     virtual void close_container(World&, EntityId) {}
-    // NPCs with a dialogue file ("dialogname"): using them starts talking,
-    // which the game layer runs.
-    bool talks() const { return !value("dialogname").empty(); }
+    // NPCs (and payphones) with a dialogue file ("dialogname"): using them
+    // starts talking, which the game layer runs; not while a WillTalk 0 has
+    // silenced them (CanTalk, vampire.dll 0x102c21c0).
+    bool talks() const { return !value("dialogname").empty() && value("will_talk") != "0"; }
     // Usable from a distance without solid geometry (props): within this
     // radius of its origin. 0: only brush entities hit by the use ray.
     virtual float use_radius() const { return talks() ? 24.0f : 0.0f; }
@@ -139,7 +140,10 @@ public:
     std::optional<double> next_think() const { return next_think_; }
 
     // The inputs every entity has: Kill, ScriptHide, ScriptUnhide,
-    // FireUser1..4 (fire OnUser1..4) and AddOutput; Skin on model entities.
+    // FireUser1..4 (fire OnUser1..4) and AddOutput; Skin on model entities;
+    // the talkers' WillTalk, StartPlayerDialog (and its Remote and Unforced
+    // forms), SetDontFacePlayerInDialog and SetDefaultDialogCamera
+    // (docs/scripting/dialogue.md).
     bool common_input(World& world, std::string_view name, std::string_view parameter, EntityId activator);
 
     // Fires every connection of output `name`: their inputs are queued on

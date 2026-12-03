@@ -378,6 +378,35 @@ bool Entity::common_input(World& world, std::string_view name, std::string_view 
         world.remove(id_);
         return true;
     }
+    if (iequals(name, "WillTalk")) {
+        // CBaseCombatCharacter::InputWillTalk (vampire.dll 0x103418f0): talked
+        // to again for a number other than 0, silenced otherwise.
+        set_value("will_talk", std::atoi(std::string(parameter).c_str()) != 0 ? "1" : "0");
+        return true;
+    }
+    if (iequals(name, "StartPlayerDialog") || iequals(name, "StartPlayerDialogRemote") ||
+        iequals(name, "StartPlayerDialogUnforced")) {
+        // The NPC starts a conversation with the player (0x1029ef80), if it
+        // would talk now. The original first walks it to within the
+        // parameter's distance (SCHED_TROIKA_START_PLAYER_DIALOG); OpenBL
+        // starts where it stands. Unforced waits out the player's last 10 s
+        // of combat in the original; OpenBL has no such timers yet.
+        if (talks()) {
+            world.request_dialogue(id_);
+        }
+        return true;
+    }
+    if (iequals(name, "SetDontFacePlayerInDialog")) {
+        // Spawnflag 8: it stays as it faces when a conversation starts (0x102c34b0).
+        const int flags = static_cast<int>(number("spawnflags", 0.0f));
+        const bool on = std::atoi(std::string(parameter).c_str()) != 0;
+        set_value("spawnflags", std::to_string(on ? flags | 8 : flags & ~8));
+        return true;
+    }
+    if (iequals(name, "SetDefaultDialogCamera")) {
+        set_value("default_camera", std::string(parameter)); // 0x102c2910.
+        return true;
+    }
     if (iequals(name, "ScriptHide") || iequals(name, "ScriptUnhide")) {
         const bool hide = iequals(name, "ScriptHide");
         if (hidden_ != hide) {

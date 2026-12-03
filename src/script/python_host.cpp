@@ -40,6 +40,7 @@ struct PythonHost::Impl {
     // __main__.Character: the class entities answer to for what scripts set
     // on it (the original's entities are instances of such classes).
     PyObject* character_class = nullptr;
+    std::uint64_t frame = 0; // next_frame()'s count, for OneOfSet.
 
     void write(std::string_view text) const { output(text); }
     void report_error(std::string_view what);
@@ -604,6 +605,45 @@ PyObject* character_SetCamera(PyObject* self, PyObject* args) {
     return none();
 }
 
+PyObject* character_CalcFeat(PyObject* self, PyObject* args) {
+    char* name = nullptr;
+    if (!PyArg_ParseTuple(args, cs("s:CalcFeat"), &name)) {
+        return nullptr;
+    }
+    const sim::Character* c = live_character(self);
+    if (!c) {
+        return nullptr;
+    }
+    // The feat's value now (0x10198cc0): what dialogue tests as a trait.
+    const auto value = c->trait(name);
+    if (!value) {
+        PyErr_SetString(PyExc_ValueError, ("invalid feat name: " + std::string(name)).c_str());
+        return nullptr;
+    }
+    return PyInt_FromLong(*value);
+}
+
+PyObject* character_BumpStat(PyObject* self, PyObject* args) {
+    char* name = nullptr;
+    int steps = 0;
+    if (!PyArg_ParseTuple(args, cs("si:BumpStat"), &name, &steps)) {
+        return nullptr;
+    }
+    sim::Character* c = live_character(self);
+    if (!c) {
+        return nullptr;
+    }
+    if (!c->stat(name)) {
+        PyErr_SetString(PyExc_ValueError, ("invalid stat name: " + std::string(name)).c_str());
+        return nullptr;
+    }
+    // One point a step while below 5 (0x10199a70).
+    for (int i = 0; i < steps && c->current(name) < 5; ++i) {
+        c->add(name, 1);
+    }
+    return none();
+}
+
 PyMethodDef character_methods[] = {
     {cs("HasItem"), character_HasItem, METH_VARARGS, cs("HasItem(item) -> 1 if carried")},
     {cs("GiveItem"), character_GiveItem, METH_VARARGS, cs("GiveItem(item): adds an item to the inventory")},
@@ -618,6 +658,9 @@ PyMethodDef character_methods[] = {
     {cs("AmmoCount"), character_AmmoCount, METH_VARARGS, cs("AmmoCount(weapon) -> ammunition for the weapon")},
     {cs("SetCamera"), character_SetCamera, METH_VARARGS,
      cs("SetCamera(shot): the conversation's camera moves to a camera shot")},
+    {cs("CalcFeat"), character_CalcFeat, METH_VARARGS, cs("CalcFeat(feat) -> the character's value for the feat")},
+    {cs("BumpStat"), character_BumpStat, METH_VARARGS,
+     cs("BumpStat(stat, steps): raises a stat a point a step, up to 5")},
     {nullptr, nullptr, 0, nullptr},
 };
 
@@ -1038,6 +1081,18 @@ PyObject* vampire_CallEntitySpawn(PyObject*, PyObject* args) {
     return none();
 }
 
+PyObject* vampire_OneOfSet(PyObject*, PyObject* args) {
+    int which = 0, of = 0;
+    if (!PyArg_ParseTuple(args, cs("ii:OneOfSet"), &which, &of)) {
+        return nullptr;
+    }
+    // 1 for one of `of` choices a frame (0x10196c50: the engine's frame
+    // count modulo `of` against which - 1), so of the replies offered
+    // together, exactly one of a set shows.
+    const bool on = of > 0 && static_cast<long long>(g_host->frame % static_cast<std::uint64_t>(of)) == which - 1;
+    return PyInt_FromLong(on ? 1 : 0);
+}
+
 PyMethodDef vampire_functions[] = {
     {cs("FindEntityByName"), vampire_FindEntityByName, METH_VARARGS,
      cs("FindEntityByName(name) -> the entity so named, or None")},
@@ -1054,6 +1109,8 @@ PyMethodDef vampire_functions[] = {
      cs("CreateEntityNoSpawn(classname, origin, angles) -> a new entity, not yet spawned")},
     {cs("CallEntitySpawn"), vampire_CallEntitySpawn, METH_VARARGS,
      cs("CallEntitySpawn(entity): spawns an entity made by CreateEntityNoSpawn")},
+    {cs("OneOfSet"), vampire_OneOfSet, METH_VARARGS,
+     cs("OneOfSet(which, of) -> 1 for one of `of` choices, changing each frame")},
     {nullptr, nullptr, 0, nullptr},
 };
 
@@ -1606,6 +1663,10 @@ void PythonHost::set_cvar(std::string_view name, std::string value) {
 std::optional<std::string> PythonHost::cvar(std::string_view name) const {
     const auto it = impl_->cvars.find(name);
     return it == impl_->cvars.end() ? std::nullopt : std::optional(it->second);
+}
+
+void PythonHost::next_frame() {
+    ++impl_->frame;
 }
 
 const ScriptStats& PythonHost::stats() const {

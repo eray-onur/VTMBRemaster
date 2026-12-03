@@ -194,3 +194,90 @@ TEST_CASE("Dialogue: a female player hears Doris's other recording") {
     CHECK(her.dialogue()->voice_files().front() == "sound/character/dlg/santa monica/doris/line1_col_f.mp3");
     CHECK(fs.exists(her.dialogue()->voice_files().front()));
 }
+
+// The original's script cells: conditions split at '|' then '&', statements
+// at ';' and '&', curly quotes made straight; OneOfSet shows one of a set.
+TEST_CASE("Dialogue: compound conditions, joined statements, curly quotes, OneOfSet") {
+    const std::string dlg =
+        row("1", "Line.", "#", "", "G.A = 1 & G.B = 2; G.C = 3 & G.Q = \x93yes\x94 & pc.BumpStat(\x93" "Computer\x94, 9)") +
+        row("2", "Both.", "0", "Humanity 1 & G.A == 1") +
+        row("3", "Either.", "0", "G.A == 5 | G.B == 2") +
+        row("4", "Neither.", "0", "G.A == 5 | G.B == 5 & G.C == 3") +
+        row("5", "Curly.", "0", "G.Q == \x93yes\x94") +
+        row("6", "One.", "0", "OneOfSet(1, 3)") +
+        row("7", "Two.", "0", "OneOfSet(2, 3)") +
+        row("8", "Three.", "0", "OneOfSet(3, 3)") +
+        row("9", "Feat.", "0", "pc.CalcFeat(\"Strength\") >= 0") +
+        row("10", "Bad feat.", "0", "pc.CalcFeat(\"Nonsense\") >= 0") +
+        row("11", "", "") +
+        row("41", "(Starting Condition)", "1", "1");
+    std::map<std::string, std::string, std::less<>> files{{"python/vamputil.py", "import __main__\n"}};
+    script::PythonHost host([&](std::string_view p) -> std::optional<std::string> {
+        const auto it = files.find(p);
+        return it == files.end() ? std::nullopt : std::optional(it->second);
+    }, [](std::string_view) {});
+    const sim::Rules rules = test::character_rules();
+    formats::BspFile bsp;
+    bsp.entity_pairs = formats::parse_bsp_entity_pairs(
+        R"({ "classname" "worldspawn" } { "classname" "npc_VPedestrian" "targetname" "doris" "dialogname" "x.dlg" })");
+    sim::World world(bsp, &host);
+    world.set_rules(&rules);
+    world.set_player_character(sim::Character::from_template(rules, "Player_Malkavian", 1));
+    host.bind(&world);
+    world.start();
+    world.spawn_player();
+    game::Dialogue d(formats::parse_dlg(dlg), world, host, 1);
+    REQUIRE(d.active());
+    CHECK(host.eval("G.C") == "3");
+    CHECK(host.eval("G.Q") == "yes");
+    CHECK(world.player()->character()->current("Computer") == 5); // Raised a point a step, up to 5.
+    const auto shown = texts(d);
+    REQUIRE(shown.size() == 5);
+    CHECK(shown[0] == "Both.");
+    CHECK(shown[1] == "Either.");
+    CHECK(shown[2] == "Curly.");
+    CHECK((shown[3] == "One." || shown[3] == "Two." || shown[3] == "Three.")); // One of the set.
+    CHECK(shown[4] == "Feat.");
+}
+
+// The diner's talkers: the phone silenced on load (WillTalk 0), Doris's
+// OnDialogEnd story function, a conversation an NPC starts.
+TEST_CASE("Dialogue integration: WillTalk, OnDialogBegin and End, StartPlayerDialog on sm_diner_1") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {"Gangrel", false, [](std::string_view) {}, {}});
+    session.start("sm_diner_1");
+    session.advance(0.1);
+    sim::World& world = session.world();
+    const sim::EntityId phone = world.find_by_name("SMphone").front();
+    CHECK_FALSE(world.entity(phone)->talks()); // OnMapLoad: WillTalk 0.
+    CHECK_FALSE(session.start_dialogue(phone));
+    world.queue_input("SMphone", "WillTalk", "1", 0.0, sim::kNoEntity, sim::kNoEntity);
+    session.advance(0.1);
+    CHECK(world.entity(phone)->talks());
+
+    // Doris starts talking (StartPlayerDialog): the conversation begins at
+    // the next advance; when it ends, her OnDialogEnd runs the level script's
+    // dorisDialog().
+    session.scripts().exec(std::string("def dorisDialog():") + '\n' + "    G.Doris_Ended = G.Doris_Ended + 1" + '\n');
+    session.scripts().exec("G.Doris_Ended = 0");
+    const sim::EntityId doris = world.find_by_name("Doris").front();
+    world.queue_input("Doris", "StartPlayerDialog", "128", 0.0, sim::kNoEntity, sim::kNoEntity);
+    session.advance(0.1);
+    REQUIRE(session.dialogue());
+    CHECK(session.dialogue()->npc() == doris);
+    CHECK(session.dialogue()->npc_text() == "What'll it be?");
+    session.dialogue()->end();
+    CHECK_FALSE(session.dialogue());
+    session.advance(0.1);
+    CHECK(session.scripts().eval("G.Doris_Ended") == "1");
+    // Silenced, the Killer starts none.
+    world.queue_input("Killer", "WillTalk", "0", 0.0, sim::kNoEntity, sim::kNoEntity);
+    world.queue_input("Killer", "StartPlayerDialogRemote", "", 0.05, sim::kNoEntity, sim::kNoEntity);
+    session.advance(0.1);
+    session.advance(0.1);
+    CHECK_FALSE(session.dialogue());
+}

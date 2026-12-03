@@ -111,6 +111,10 @@ public:
     // line): the last one until the game takes it.
     void request_camera(std::string shot) { camera_request_ = std::move(shot); }
     std::optional<std::string> take_camera_request() { return std::exchange(camera_request_, std::nullopt); }
+    // An NPC that starts a conversation with the player (StartPlayerDialog):
+    // the last until the game takes it.
+    void request_dialogue(EntityId npc) { dialogue_request_ = npc; }
+    std::optional<EntityId> take_dialogue_request() { return std::exchange(dialogue_request_, std::nullopt); }
     // Barter a script opened (npc.StartBarter(G.Story_State, 0) on a
     // dialogue line): with whom, at which story stage and vendor state.
     struct BarterRequest {
@@ -437,6 +441,7 @@ private:
     std::map<EntityId, Character> npc_characters_;
     std::optional<LevelChange> level_change_;
     std::optional<std::string> camera_request_;
+    std::optional<EntityId> dialogue_request_;
     std::optional<BarterRequest> barter_request_;
     std::optional<MapScreenRequest> map_screen_request_;
     bool new_game_ = true;

@@ -117,7 +117,10 @@ public:
     // Degrees per second: Source's MaxYawSpeed (45 in a disposition stance)
     // times 10 (vampire.dll's UpdateYaw, 0x102e1e20).
     static constexpr float kTalkTurnSpeed = 450.0f;
-    // The conversation going on, or null; it is dropped once it ends.
+    // The conversation going on, or null; it is dropped once it ends, and
+    // the NPC fires OnDialogEnd (as it fired OnDialogBegin at the start:
+    // vampire.dll 0x102c0270, 0x102c0360), the player its activator.
+    // Conversations NPCs start (StartPlayerDialog) begin in advance().
     Dialogue* dialogue();
     // The camera shot an NPC's "default_camera" names: a shot
     // ("DialogDefault") or a file ("vdata/CameraShots/Cabbie.txt", its first
@@ -154,7 +157,10 @@ private:
     std::unique_ptr<Dialogue> dialogue_;
     // The NPC talked to, turning to the facing it turns to.
     std::optional<std::pair<sim::EntityId, float>> turning_;
+    sim::EntityId talker_ = sim::kNoEntity; // Whom the conversation is with, for OnDialogEnd.
     void turn_talker(double seconds);
+    // The conversation is over: OnDialogEnd, and it is dropped.
+    void end_dialogue();
     // vdata/camerashots, read at the first camera_shot(): every shot, and
     // each file's first.
     std::vector<formats::CameraShot> shots_;

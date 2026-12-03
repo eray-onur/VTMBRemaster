@@ -95,6 +95,10 @@ public:
 
     const ScriptStats& stats() const;
 
+    // The game's frames, as OneOfSet counts them: the game calls this once
+    // a frame (Session::advance).
+    void next_frame();
+
     struct Impl;
 
 private:

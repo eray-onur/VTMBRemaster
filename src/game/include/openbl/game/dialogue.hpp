@@ -77,9 +77,15 @@ private:
     void say(int line);
     void follow(const formats::DlgLine& reply);
     std::optional<std::size_t> find_npc_line(int line) const;
+    // A condition cell: its ';'-separated parts all hold (depends: one part,
+    // split at '|' and '&' as the original splits it).
     bool holds(const std::string& condition, ReplyKind* kind);
+    bool depends(const std::string& part, ReplyKind* kind);
     std::string text_of(const formats::DlgLine& line) const;
+    // A statement cell, split at ';' and '&', each statement run.
     void run(const std::string& statements);
+    // A script cell as the original reads it: curly quotes straight, tabs spaces.
+    static std::string script_text(std::string text);
 
     formats::DlgFile file_;
     sim::World& world_;
