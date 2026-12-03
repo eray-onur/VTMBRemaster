@@ -216,6 +216,16 @@ public:
     void set_weapon(std::int32_t entity, const std::string& path);
     // The same for the player's body (set_player_body).
     void set_player_weapon(const std::string& path);
+    // A highlight over a character's body (Blood Shield's, docs/RENDERING.md#highlights-on-characters):
+    // its opaque meshes drawn again over themselves, first multiplying what
+    // is there by `multiply`, then adding the body's own lit colour times
+    // `sheen`. nullopt takes it away. kPlayerBody for the player's.
+    struct Overlay {
+        std::array<float, 3> multiply{1, 1, 1};
+        std::array<float, 3> sheen{0, 0, 0};
+    };
+    void set_overlay(std::int32_t entity, const std::optional<Overlay>& overlay);
+
     // An ornament a character holds besides its weapon (a cigarette, a
     // bottle: the animation events 4100-4102, docs/formats/models.md#events),
     // bone-merged as a weapon is; empty takes it away. kPlayerBody for the player's.
@@ -380,6 +390,7 @@ private:
         std::vector<std::int32_t> owner_bone;
         std::vector<formats::MdlMatrix> carried;
         bool ornament = false; // Held as an ornament (set_ornament), not the weapon.
+        std::optional<Overlay> overlay; // set_overlay.
         // Its animation events: the sequence last looked at and the cycle
         // reached, so that each event fires once as it is crossed.
         const formats::MdlFile* event_file = nullptr;
@@ -409,8 +420,12 @@ private:
                    bool translucent);
     // Draws one character's opaque or translucent meshes (it places its own shader data).
     // `shadow_build`: its opaque meshes as a silhouette (shadow textures).
+    // `overlay`: its opaque meshes through `overlay_pipeline` (set_overlay's
+    // passes): in that one colour (its fourth component 1), or in their own
+    // lit colour times it (0).
     void draw_instance(rhi::CommandList& cmd, const std::array<float, 16>& vp, const CharacterDrawSettings& settings,
-                       const Instance& inst, bool translucent, bool shadow_build = false);
+                       const Instance& inst, bool translucent, bool shadow_build = false,
+                       const std::array<float, 4>* overlay = nullptr, const rhi::Pipeline* overlay_pipeline = nullptr);
     void create_shadow(Instance& inst, const formats::BspFile& bsp, const formats::Vec3& origin);
     // Its lighting at `origin` facing `yaw` (sampled at chest height).
     void light_instance(Instance& inst, const formats::Vec3& origin, float yaw);
@@ -431,6 +446,7 @@ private:
     std::unique_ptr<rhi::Sampler> sampler_;
     std::array<std::array<std::unique_ptr<rhi::Pipeline>, 2>, 3> pipelines_; // [blend][cull]
     std::unique_ptr<rhi::Pipeline> shadow_pipeline_;
+    std::unique_ptr<rhi::Pipeline> overlay_modulate_; // set_overlay's first pass: what is there times a colour.
     std::unique_ptr<rhi::Sampler> shadow_sampler_;
     std::unordered_map<std::string, std::unique_ptr<Model>> models_;
     std::vector<Instance> instances_;

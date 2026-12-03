@@ -1892,6 +1892,16 @@ public:
         const int trail = sheet ? sheet->fx("Fx_Motion_Trail") : 0;
         const int obfuscate = sheet ? std::clamp(sheet->current("Active_Obfuscate"), 0, 5) : 0;
         const bool shielded = sheet && sheet->current("HealthBuffer") >= 1;
+        // And its body's highlight (highlights/Bloodshield_character: a
+        // Refract material, tint 0.6 0 0 with a red reflection): the body
+        // multiplied by that tint, its own lit red added back as the sheen.
+        if (characters_ && shielded != body_shielded_) {
+            body_shielded_ = shielded;
+            characters_->set_overlay(render::CharacterRenderer::kPlayerBody,
+                                     shielded ? std::optional(render::CharacterRenderer::Overlay{{0.6f, 0.0f, 0.0f},
+                                                                                                 {1.0f, 0.0f, 0.0f}})
+                                              : std::nullopt);
+        }
         if (trail > 0 || obfuscate > 0 || shielded) {
             if (!feedback_) {
                 feedback_ = std::make_unique<render::ScreenFeedback>(device_);
@@ -3654,6 +3664,7 @@ private:
     std::map<std::size_t, std::pair<std::uint64_t, std::uint32_t>> sequence_stamps_;
     std::vector<sim::EntityId> animated_props_;           // Entities with a sequence to pose them by.
     std::vector<sim::EntityId> armed_npcs_;               // NPCs holding a weapon (arm_npc).
+    bool body_shielded_ = false;                          // The player's body shows Blood Shield's highlight.
     std::map<sim::EntityId, std::string> worn_ornaments_; // By wearer: the ornament's model.
     std::uint32_t sequence_stamp_ = 0;
     Conversation conversation_;

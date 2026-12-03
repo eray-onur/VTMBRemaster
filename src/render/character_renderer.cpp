@@ -54,8 +54,9 @@ struct PushConstants {
     std::uint32_t cloth_count; // Particles; their normals follow the positions.
     std::uint32_t envmap_block; // Shader-data element of the eye, then the model-to-world rows; 0: none.
     std::uint32_t lights_block; // Shader-data element of the two local lights (8 float4); 0: none.
+    float overlay[4];           // kOverlay: the colour drawn.
 };
-static_assert(sizeof(PushConstants) == 112);
+static_assert(sizeof(PushConstants) == 128);
 
 } // namespace
 
@@ -120,6 +121,20 @@ void CharacterRenderer::set_weapon(std::int32_t entity, const std::string& path)
 
 void CharacterRenderer::set_player_weapon(const std::string& path) {
     attach_weapon(player_ ? std::optional<std::size_t>(player_->instance) : std::nullopt, path);
+}
+
+void CharacterRenderer::set_overlay(std::int32_t entity, const std::optional<Overlay>& overlay) {
+    if (entity == kPlayerBody) {
+        if (player_) {
+            instances_[player_->instance].overlay = overlay;
+        }
+        return;
+    }
+    for (Instance& inst : instances_) {
+        if (inst.entity == entity && !inst.owner) {
+            inst.overlay = overlay;
+        }
+    }
 }
 
 void CharacterRenderer::set_ornament(std::int32_t entity, const std::string& path) {
@@ -508,6 +523,7 @@ constexpr std::uint32_t kDetail = 8192; // $detail.
 constexpr std::uint32_t kShadowBuild = 16384;
 constexpr std::uint32_t kFade = 32768;
 constexpr std::uint32_t kIrisProjected = 65536; // Eyes: the iris from MaterialParams::transform2_u/v.
+constexpr std::uint32_t kOverlay = 131072;      // One colour, whatever the material (set_overlay).
 
 // Height above an NPC's origin at which its lighting is sampled (roughly chest height).
 constexpr float kLightingHeight = 40.0f;
@@ -773,6 +789,10 @@ CharacterRenderer::CharacterRenderer(rhi::Device& device, MaterialSystem& materi
             pipelines_[b][c] = device.create_pipeline(pd);
         }
     }
+    pd.blend = rhi::BlendMode::Modulate;
+    pd.depth_write = false;
+    pd.cull = rhi::CullMode::Back;
+    overlay_modulate_ = device.create_pipeline(pd);
     sampler_ = device.create_sampler({});
 
     rhi::PipelineDesc sd;
@@ -1655,7 +1675,8 @@ void CharacterRenderer::draw_pass(rhi::CommandList& cmd, const std::array<float,
 
 void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<float, 16>& vp,
                                       const CharacterDrawSettings& settings, const Instance& inst, bool translucent,
-                                      bool shadow_build) {
+                                      bool shadow_build, const std::array<float, 4>* overlay,
+                                      const rhi::Pipeline* overlay_pipeline) {
     const glm::mat4 view_projection = glm::make_mat4(vp.data());
     std::vector<float> data;
     {
@@ -1766,8 +1787,9 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
             }
             const std::size_t blend_mode = !m.translucent ? (fading ? 1 : 0) : (m.additive ? 2 : 1);
             // Silhouettes: opaque and two-sided (the original's ShadowBuild material is $nocull).
-            const rhi::Pipeline& pipeline =
-                shadow_build ? *pipelines_[0][1] : *pipelines_[blend_mode][m.no_cull ? 1 : 0];
+            const rhi::Pipeline& pipeline = overlay        ? *overlay_pipeline
+                                            : shadow_build ? *pipelines_[0][1]
+                                                           : *pipelines_[blend_mode][m.no_cull ? 1 : 0];
             if (&pipeline != bound) {
                 cmd.set_pipeline(pipeline);
                 cmd.set_vertex_buffer(*inst.model->vertices);
@@ -1782,6 +1804,14 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
                        (m.detail ? kDetail : 0) | (fading ? kFade : 0) | (m.eyes && projected ? kIrisProjected : 0);
             if (shadow_build) {
                 pc.flags = (m.alpha_test ? kAlphaTest : 0) | kShadowBuild;
+            }
+            if (overlay) {
+                // The eyes keep their own look; the rest in the one colour.
+                if (m.eyes) {
+                    continue;
+                }
+                pc.flags = ((*overlay)[3] >= 0.5f ? (m.alpha_test ? kAlphaTest : 0) : pc.flags) | kOverlay;
+                std::copy(overlay->begin(), overlay->end(), pc.overlay);
             }
             const rhi::BindGroup* group = mesh.frame_bind_groups.empty()
                                               ? mesh.bind_group.get()
@@ -1815,7 +1845,7 @@ void CharacterRenderer::collect_translucent(const formats::BspDrawOrder& order, 
                                             std::uint32_t source, std::vector<TranslucentItem>& out) const {
     for (std::size_t i = 0; i < instances_.size(); ++i) {
         const Instance& inst = instances_[i];
-        if (inst.hidden || !inst.has_translucent ||
+        if (inst.hidden || !(inst.has_translucent || inst.overlay) ||
             (settings.visibility && !settings.visibility->object(inst.leaves, inst.mins, inst.maxs))) {
             continue;
         }
@@ -1838,7 +1868,23 @@ void CharacterRenderer::begin_translucent(const std::array<float, 16>& view_proj
 
 void CharacterRenderer::draw_translucent_item(rhi::CommandList& cmd, std::uint32_t index) {
     if (index < instances_.size()) {
-        draw_instance(cmd, pass_view_projection_, pass_settings_, instances_[index], true);
+        const Instance& inst = instances_[index];
+        // A highlight goes over the body, under its own translucent parts.
+        if (inst.overlay) {
+            // The blend is Source's mod2x (twice the product): half the colour multiplies by it.
+            const Overlay& o = *inst.overlay;
+            const std::array<float, 4> multiply{o.multiply[0] * 0.5f, o.multiply[1] * 0.5f, o.multiply[2] * 0.5f, 1.0f};
+            draw_instance(cmd, pass_view_projection_, pass_settings_, inst, false, false, &multiply,
+                          overlay_modulate_.get());
+            if (o.sheen != std::array<float, 3>{0, 0, 0}) {
+                const std::array<float, 4> sheen{o.sheen[0], o.sheen[1], o.sheen[2], 0.0f};
+                draw_instance(cmd, pass_view_projection_, pass_settings_, inst, false, false, &sheen,
+                              pipelines_[2][0].get());
+            }
+        }
+        if (inst.has_translucent) {
+            draw_instance(cmd, pass_view_projection_, pass_settings_, inst, true);
+        }
     }
 }
 

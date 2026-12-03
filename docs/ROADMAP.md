@@ -272,6 +272,7 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [ ] Scripted sequences: the player's puppet (`CreateControllerNPC`), `OnScriptEvent`, `aiscripted_schedule`, `logic_choreographed_scene`
 - [x] Props that do things: `prop_switch` turns on and off with `OnActivate`/`OnDeactivate` after its sequence (the hubs' manholes and sewer pipes work), `prop_button` states and its `locked` key, `prop_dynamic` `LoopSequence` and `SetAnimation` with their outputs, shown in steps; ornaments worn by their owners; `point_teleport`; `env_shake` ([scripting/props.md](scripting/props.md))
 - [x] The Chang brothers' own moves: the blade's leaps and teleports, the jump to a ledge to throw from, the united attack's blast, as `CNPC_VChangBros` chooses them ([scripting/chang_brothers.md](scripting/chang_brothers.md)); not the ghost
+- [x] Blood Shield's highlight on the player's body, as two passes over the model (the original's is a Refract material; [RENDERING.md](RENDERING.md#highlights-on-characters))
 - [x] Armed NPCs play their weapons' activities: idles, walks, runs, as the weapons' activity tables translate them ([ANIMATION.md](ANIMATION.md#armed-npcs))
 - [x] NPCs touch triggers (spawnflag 2, with their filters); `trigger_look`; light patterns (`SetPattern`); `RemoveDisciplinesNow` ([scripting/triggers.md](scripting/triggers.md))
 - [ ] Interesting places (`intersting_place`, 1,242 in 58 maps; 730 NPCs with `use_interesting`: Doris at her register, Jack leaning on his wall, the dancers), which those NPCs walk between and act at

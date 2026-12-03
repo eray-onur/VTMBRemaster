@@ -18,6 +18,8 @@ struct PushConstants {
     uint envmap_block; // Element of the eye (xyz), then the model-to-world rows (3); 0: none.
     uint lights_block; // Element of the two local lights (8 float4; local_light in color.hlsli), then the
                        // dynamic lights (4 x 2 float4, model space; dynamic_light); 0: none.
+    float4 overlay;    // kOverlay: with a 1, the colour drawn, whatever the material; with a 0, the
+                       // material's own lit colour times it.
 };
 [[vk::push_constant]] ConstantBuffer<PushConstants> pc;
 
@@ -36,6 +38,7 @@ static const uint kDetail = 8192;       // $detail, at the untransformed coordin
 static const uint kShadowBuild = 16384; // The silhouette for the character's shadow: alpha 1 where covered.
 static const uint kFade = 32768;        // Fading out (the player near the camera): alpha from the colour's alpha.
 static const uint kIrisProjected = 65536; // Eyes: the iris's u and v rows over model space in material params 4 and 5.
+static const uint kOverlay = 131072;      // The body again in one colour (a discipline's highlight), blended over itself.
 
 // Iris size as a fraction of the eye mesh's UV square, measured on the
 // original (the iris spans about 0.58 of the eye opening; docs/RENDERING.md).
@@ -181,6 +184,9 @@ float4 ps_main(VSOutput input) : SV_Target {
     if (pc.flags & kAlphaTest) {
         clip(base.a - pc.alpha_ref);
     }
+    if ((pc.flags & kOverlay) && pc.overlay.a >= 0.5) {
+        return float4(pc.overlay.rgb, 1.0);
+    }
     if (pc.flags & kShadowBuild) {
         return float4(0.0, 0.0, 0.0, 1.0);
     }
@@ -215,6 +221,9 @@ float4 ps_main(VSOutput input) : SV_Target {
         encoded = add_envmap(encoded, input.world_normal, shader_data[pc.envmap_block].xyz - input.world, envmap,
                              envmap_mask, texture_sampler, input.uv, base.a, (pc.flags >> kEnvmapMaskShift) & 3,
                              shader_data[pc.params_row + 6], shader_data[pc.params_row + 7].x);
+    }
+    if (pc.flags & kOverlay) {
+        return float4(encoded * pc.overlay.rgb * (1.0 - fog), 1.0);
     }
     const float3 result = (pc.flags & kAdditive) ? encoded * (1.0 - fog) : fogged(encoded, fog_color, fog);
     return float4(result, (pc.flags & kTranslucent) ? base.a * tint.a : ((pc.flags & kFade) ? tint.a : 1.0));
