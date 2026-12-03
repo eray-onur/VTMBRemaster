@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 
 using namespace openbl;
 namespace buttons = game::buttons;
@@ -277,19 +278,42 @@ TEST_CASE("Melee integration: an NPC with a melee weapon fights the player") {
     player.move(world, {}, 1.0f / 60.0f);
     combat.provoke(world, bat);
     CHECK(combat.fighting(bat));
-    int blows = 0;
-    float nearest = 1e9f;
+    // Each blow knocks the player back for half a second, and no attack
+    // begins until that is over and a second more: between his attacks he
+    // moves about them.
+    int blows = 0, moved = 0;
+    float nearest = 1e9f, first = -1, farthest = 0;
     for (int i = 1; i <= 60 * 15; ++i) {
         const float t = i / 60.0f;
         world.advance(1.0 / 60.0); // His senses run with the world.
-        blows += static_cast<int>(combat.update(world, actions, player, t, rng).size());
+        const auto landed = combat.update(world, actions, player, t, rng);
+        if (!landed.empty()) {
+            combat.player_knocked(t + 0.5f);
+            if (first < 0) {
+                first = std::hypot(world.entity(bat)->position()[0] - player.feet()[0],
+                                   world.entity(bat)->position()[1] - player.feet()[1]);
+            }
+        }
+        blows += static_cast<int>(landed.size());
+        moved += combat.brawl(bat) == game::NpcCombat::Brawl::Idle;
         actions.update(world, t);
         const formats::Vec3 p = world.entity(bat)->position();
         nearest = std::min(nearest, std::hypot(p[0] - player.feet()[0], p[1] - player.feet()[1]));
+        if (first >= 0) {
+            farthest = std::max(farthest, std::hypot(p[0] - player.feet()[0], p[1] - player.feet()[1]));
+        }
+    }
+    MESSAGE(blows << " blows in 15 s, the first landing " << first << " units off; " << moved << " frames moving about; "
+                  << nearest << " to " << farthest << " units off after it");
+    for (const std::string& line : combat.take_log()) {
+        MESSAGE(line);
     }
     CHECK(blows >= 3);
-    CHECK(blows <= 8); // A swing every 1.5 to 3.5 s.
+    CHECK(blows <= 8); // A swing, then a second and a half at the least.
+    CHECK(moved > 60);
     CHECK(nearest >= 28.0f);
+    CHECK(combat.places().member(bat));
+    CHECK(combat.choices(bat) > 3);
 }
 
 TEST_CASE("Melee integration: an NPC with fists fights the player on sight") {
@@ -420,7 +444,8 @@ TEST_CASE("Melee integration: an NPC that loses sight of the player hunts where 
     auto log = combat.take_log();
     REQUIRE(log.size() >= 2);
     CHECK(log.front().ends_with(" loses sight of the player"));
-    CHECK(log.back().ends_with(" sees the player again"));
+    CHECK(std::any_of(log.begin(), log.end(),
+                      [](const std::string& line) { return line.ends_with(" sees the player again"); }));
     // Gone for good (far off, out of his sight, by the node graph): he hunts
     // where he last knew them and looks about there.
     const formats::Vec3 known = player.feet();
@@ -887,5 +912,189 @@ TEST_CASE("Melee integration: under Celerity, bullets fly slowly enough to step 
         }
         MESSAGE(std::string(dodge ? "dodging: " : "standing: ") << hits << " hit");
         CHECK(hits == (dodge ? 0 : 1));
+    }
+}
+
+TEST_CASE("Melee integration: an NPC's attacks name the distances they are made from") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const game::MeleeMoves blade = game::MeleeMoves::load(
+        fs, "models/character/npc/unique/giovanni_mansion/chang_brothers/chang1.mdl", "CHANG_BLADE");
+    const game::MeleeAttack* jump = blade.find("attack_jump");
+    REQUIRE(jump);
+    CHECK(jump->directions == -1); // An NPC's: it answers no movement key.
+    CHECK(jump->range[0] == doctest::Approx(205.0f));
+    CHECK(jump->range[1] == doctest::Approx(233.3f).epsilon(0.01));
+    CHECK(jump->travel > 150.0f); // It carries him most of the way.
+    CHECK(jump->weight == 2);
+    REQUIRE_FALSE(jump->sweep.empty());
+    const game::MeleeAttack* kick = blade.find("attack_FlipKick");
+    REQUIRE(kick);
+    CHECK(kick->range[0] == doctest::Approx(33.0f));
+    CHECK(kick->travel < 10.0f);
+    // The tire iron's slash comes twice: the player's answers a key, the NPCs' none.
+    const game::MeleeMoves iron = game::MeleeMoves::load(
+        fs, "models/character/npc/unique/giovanni_mansion/chang_brothers/chang1.mdl", "TIREIRON");
+    REQUIRE(iron.find("tireiron_attack_slash"));
+    REQUIRE(iron.find("tireiron_attack_slash2"));
+    CHECK(iron.find("tireiron_attack_slash")->directions == -1);
+    CHECK(iron.find("tireiron_attack_slash2")->directions == 512);
+    CHECK(iron.find("tireiron_attack_slash")->range[1] == doctest::Approx(83.76f).epsilon(0.01));
+    // The knockbacks the brothers' attacks name are the player's only under
+    // the shared weapon names: found all the same, so their blows knock back.
+    const game::MeleeMoves fists =
+        game::MeleeMoves::load(fs, "models/character/pc/male/brujah/armor0/brujah_male_armor_0.mdl", "FISTS");
+    for (const char* name : {"ACT_Knockback_biguppercutleft", "ACT_Knockback_smallhighleft", "ACT_KNOCKBACK_SMALLHIGH"}) {
+        CAPTURE(name);
+        CHECK(fists.reaction(name));
+    }
+}
+
+TEST_CASE("Melee places: two fight, a nearer one takes the farthest's place") {
+    game::MeleePlaces places;
+    std::map<sim::EntityId, float> far{{1, 80.0f}, {2, 120.0f}, {3, 150.0f}, {4, 60.0f}};
+    const auto distance = [&](sim::EntityId id) { return far.at(id); };
+    CHECK(places.add(1, distance));
+    CHECK(places.add(2, distance));
+    CHECK_FALSE(places.has_room());
+    // A third, farther than both, gets none; nearer than the farthest, it
+    // takes that one's.
+    CHECK_FALSE(places.add(3, distance));
+    CHECK(places.add(4, distance));
+    CHECK(places.member(1));
+    CHECK(places.member(4));
+    CHECK_FALSE(places.member(2));
+    // Asked for outright, the farthest gives way to anyone.
+    CHECK(places.take(3, false, distance));
+    CHECK(places.member(3));
+    CHECK_FALSE(places.member(1));
+    places.remove(3);
+    CHECK(places.has_room());
+    // Round the enemy: each keeps to its own side of the other.
+    places.clear();
+    places.add(1, distance);
+    const auto where = [](sim::EntityId id) {
+        return id == 1 ? formats::Vec3{100, 10, 0} : formats::Vec3{100, -10, 0};
+    };
+    CHECK(places.spread(1, {0, 0, 0}, where) == 0);
+    places.add(2, distance);
+    CHECK(places.spread(1, {0, 0, 0}, where) == 1);
+    CHECK(places.spread(2, {0, 0, 0}, where) == -1);
+}
+
+TEST_CASE("Melee integration: of three NPCs at the player two fight and one waits its turn") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/sm_warehouse_1.bsp"));
+    sim::World world(bsp);
+    world.set_rules(&rules);
+    world.set_player_character(sim::Character::from_template(rules, "Player_Brujah", 1));
+    world.start();
+    sim::Player& player = world.spawn_player();
+    world.advance(0.1);
+    game::NpcCombat combat(fs);
+    game::NpcActions actions(fs);
+    std::mt19937 rng(11);
+    // Three that fight hand to hand: the thug outside and two more of the
+    // map's, stood by him, the player 250 units off in the open.
+    const auto first = world.find_by_name("thug_outback");
+    REQUIRE(first.size() == 1);
+    std::vector<sim::EntityId> three{first[0]};
+    for (sim::EntityId id = 0; id < world.entity_count() && three.size() < 3; ++id) {
+        const sim::Entity* e = world.entity(id);
+        if (e && id != first[0] && sim::npc_character_class(e->classname()) && combat.armed(world, id) &&
+            !combat.shoots(id)) {
+            three.push_back(id);
+        }
+    }
+    REQUIRE(three.size() == 3);
+    const formats::Vec3 at = world.entity(three[0])->position();
+    constexpr std::int32_t solid = sim::contents::Solid | sim::contents::Moveable | sim::contents::MonsterClip;
+    float toward = -1;
+    for (const float yaw : {0.0f, 90.0f, 180.0f, 270.0f}) {
+        const float r = yaw / 57.29578f;
+        const formats::Vec3 to{at[0] + 250.0f * std::cos(r), at[1] + 250.0f * std::sin(r), at[2]};
+        const sim::Trace clear = world.trace({at[0], at[1], at[2] + 2}, {to[0], to[1], to[2] + 2}, sim::kNpcHullMins,
+                                             sim::kNpcHullMaxs, solid, three[0]);
+        if (clear.fraction == 1.0f && player.teleport(world, to)) {
+            toward = yaw;
+            break;
+        }
+    }
+    REQUIRE(toward >= 0);
+    player.move(world, {}, 1.0f / 60.0f);
+    std::size_t stood = 1;
+    for (const auto& [ahead, side] : {std::pair{20.0f, 60.0f}, {20.0f, -60.0f}, {-50.0f, 0.0f}, {-50.0f, 70.0f},
+                                      {-50.0f, -70.0f}, {70.0f, 70.0f}, {70.0f, -70.0f}}) {
+        if (stood == three.size()) {
+            break;
+        }
+        const float r = toward / 57.29578f;
+        const formats::Vec3 spot{at[0] + std::cos(r) * ahead - std::sin(r) * side,
+                                 at[1] + std::sin(r) * ahead + std::cos(r) * side, at[2] + 2};
+        if (world.trace(spot, spot, sim::kNpcHullMins, sim::kNpcHullMaxs, solid, three[stood]).start_solid) {
+            continue;
+        }
+        world.fire_input(three[stood], "ScriptUnhide", {}, sim::kNoEntity, sim::kNoEntity);
+        world.entity(three[stood])->place(world, {spot[0], spot[1], at[2]}, toward);
+        ++stood;
+    }
+    REQUIRE(stood == three.size());
+    world.fire_input(three[0], "ScriptUnhide", {}, sim::kNoEntity, sim::kNoEntity);
+    for (const sim::EntityId id : three) {
+        combat.provoke(world, id);
+    }
+    const auto waiting = [&](sim::EntityId id) {
+        const game::NpcCombat::Brawl b = combat.brawl(id);
+        return b == game::NpcCombat::Brawl::WaitCircle || b == game::NpcCombat::Brawl::WaitCheer ||
+               b == game::NpcCombat::Brawl::WaitAdvance;
+    };
+    int waited = 0, stood_by = 0, crowded = 0;
+    float t = 0;
+    const auto run = [&](float seconds) {
+        for (int i = 0; i < static_cast<int>(seconds * 60); ++i) {
+            t += 1.0f / 60.0f;
+            world.advance(1.0 / 60.0);
+            if (!combat.update(world, actions, player, t, rng).empty()) {
+                combat.player_knocked(t + 0.5f);
+            }
+            actions.update(world, t);
+            int out = 0, by = 0;
+            for (const sim::EntityId id : three) {
+                out += !combat.places().member(id);
+                by += waiting(id);
+            }
+            waited += out == 1;
+            stood_by += by == 1;
+            crowded += combat.places().members().size() > game::MeleePlaces::kPlaces;
+        }
+    };
+    run(12.0f);
+    for (const std::string& line : combat.take_log()) {
+        MESSAGE(line);
+    }
+    CHECK(combat.places().members().size() == 2);
+    CHECK(crowded == 0);
+    CHECK(waited > 60 * 8);   // One of them has no place, most of the time,
+    CHECK(stood_by > 60 * 3); // and stands by or circles (when the two do not hide the player from it).
+    // One of the two goes (hidden away): the one waiting takes its place.
+    const sim::EntityId gone = combat.places().members().front();
+    world.fire_input(gone, "ScriptHide", {}, sim::kNoEntity, sim::kNoEntity);
+    run(6.0f);
+    CHECK(combat.places().members().size() == 2);
+    CHECK_FALSE(combat.places().member(gone));
+    for (const sim::EntityId id : three) {
+        if (id != gone) {
+            CHECK(combat.places().member(id));
+        }
     }
 }

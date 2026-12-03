@@ -19,6 +19,7 @@ add_library(openbl_game
     npc_walk.cpp
     scripted_sequences.cpp
     discipline_victims.cpp
+    npc_brawl.cpp
     npc_combat.cpp
     npc_reactions.cpp
     options.cpp

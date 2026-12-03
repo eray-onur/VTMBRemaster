@@ -86,8 +86,10 @@ public:
     // Where a launch sends an NPC: its speed over the ground and upwards.
     static std::array<float, 2> launch_speed(float attack_value);
     // How fast `activity`'s sequence moves over the ground (its root
-    // motion); 0 without one.
-    float ground_speed(const sim::World& world, sim::EntityId id, std::string_view activity);
+    // motion); 0 without one. `move_yaw`: the way it travels against its
+    // facing, for a sequence blended by it (a combat move goes faster
+    // sideways than forward).
+    float ground_speed(const sim::World& world, sim::EntityId id, std::string_view activity, float move_yaw = 0.0f);
     // Whether the NPC's model has a sequence for `activity`.
     bool has(const sim::World& world, sim::EntityId id, std::string_view activity);
     // The weapon an NPC holds, as its activities name it ("KNIFE"; empty:
@@ -119,7 +121,14 @@ public:
         std::string activity;
         std::uint32_t number = 0;
         std::optional<float> hold;
+        // Which way it travels against its facing, degrees, to its right
+        // positive (the models' move_yaw pose parameter): a combat move's
+        // strafe.
+        float move_yaw = 0;
     };
+    // The way NPC `id` travels in what it plays now (a loop started anew
+    // travels forward again).
+    void set_move_yaw(sim::EntityId id, float yaw);
     // Null: its idle.
     const Playing* playing(sim::EntityId id) const;
     bool busy(sim::EntityId id) const { return actors_.count(id) != 0; }

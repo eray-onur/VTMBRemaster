@@ -123,6 +123,11 @@ struct MdlSequence {
     std::string follow_up;               // e.g. knockback_flying_wall_hit.
     std::array<float, 3> combo_window{0.0f, 1.0f, 1.0f}; // Cycles; e.g. 0.5, 0.9, 0.91 on combo attacks.
     std::vector<std::array<float, 6>> melee_sweep; // Pairs of points, probably the weapon's path.
+    // How far from its victim an attack is made: the least and the most, from
+    // the attacker's origin to the victim's middle over the ground
+    // (CBaseCombatCharacter::ChooseMeleeAttackSequence, 0x10347180). Both 0
+    // on sequences without melee data.
+    std::array<float, 2> melee_range{};
     std::vector<MdlMeleeHit> melee_hits;
 
     std::int32_t blend(std::int32_t i, std::int32_t j) const {

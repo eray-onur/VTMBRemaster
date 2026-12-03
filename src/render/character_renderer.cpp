@@ -1474,6 +1474,10 @@ void CharacterRenderer::set_entity_states(const std::vector<EntityState>& states
         inst.wanted_number = state.sequence_number;
         inst.wanted_cycle = state.sequence_cycle;
         inst.hold = state.sequence_hold;
+        if (inst.player && !inst.path.empty() && state.move_yaw != inst.move_yaw) {
+            inst.move_yaw = state.move_yaw;
+            inst.player->set_pose_parameter("move_yaw", inst.move_yaw);
+        }
         // Moved away (knocked back): the leaves and box it stands in again.
         const formats::Vec3 at{inst.transform[12], inst.transform[13], inst.transform[14]};
         const float dx = at[0] - inst.placed[0], dy = at[1] - inst.placed[1], dz = at[2] - inst.placed[2];

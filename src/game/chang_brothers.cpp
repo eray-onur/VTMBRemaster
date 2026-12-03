@@ -12,9 +12,6 @@ namespace {
 
 constexpr float kDegrees = 57.29577951308232f;
 constexpr int kBlast = 0x40; // DMG_BLAST: the united attack's damage is lethal, a blast.
-// OpenBL's: within this of the player a brother is in his melee schedules,
-// which end every moment; farther off he is on his way, one schedule long.
-constexpr float kChoiceReach = 100.0f;
 
 float distance(const formats::Vec3& a, const formats::Vec3& b) {
     return std::hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
@@ -262,14 +259,17 @@ void ChangBrothers::update(sim::World& world, NpcActions& actions, NpcCombat& co
         const float damage = damage_of(world, b.id);
         const int mine = sector(centre_, at), theirs = sector(centre_, feet);
         // He chooses when a schedule of his ends: none of these moves
-        // interrupts one. In reach of the player his schedules (a blow, a
-        // moment's guard) end all the time, and his own moves' ends are
-        // such moments; but his way to a player farther off is one
-        // schedule, walked to its end. Only a player he has no way to (the
-        // pit against the gallery) ends that.
+        // interrupts one. The melee's choices (NpcCombat::choices: an
+        // attack over, a combat move done, a run up ended) are those ends,
+        // and his own moves' ends; and a player he has no way to (the pit
+        // against the gallery).
         const auto pit = [](int s) { return s == 1 || s == 2; };
         const bool unreachable = (theirs == 3 && pit(mine)) || (pit(theirs) && mine == 3);
-        if (!b.fresh && !unreachable && distance(at, feet) > kChoiceReach) {
+        const std::uint32_t choices = combat.choices(b.id);
+        const bool chose = choices != b.choices_seen;
+        b.choices_seen = choices;
+        const bool blocked = combat.take_blocked(b.id);
+        if (!b.fresh && !unreachable && !chose) {
             continue;
         }
         b.fresh = false;
@@ -317,10 +317,13 @@ void ChangBrothers::update(sim::World& world, NpcActions& actions, NpcCombat& co
             }
             continue;
         }
-        // Not built: the melee schedule's own teleport, when he is too far
-        // to strike and the other brother stands in his way (0x1036d800). It
-        // comes after the melee manager's slots, which keep a brother
-        // waiting his turn; without them it fires over and over.
+        // The melee schedule's own teleport (SelectScheduleMeleeCombat,
+        // 0x1036d800): too far to strike, with the other brother between
+        // him and the player.
+        if (blocked) {
+            begin_teleport(world, actions, b, Plan::Teleport, false, time, "his brother is in the way");
+            continue;
+        }
     }
 }
 

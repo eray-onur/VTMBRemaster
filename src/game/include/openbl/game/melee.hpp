@@ -56,6 +56,17 @@ struct MeleeAttack {
     std::array<float, 3> window{0.0f, 1.0f, 1.0f}; // A click in [0, 1] chains the next, which starts at [2].
     float duration = 0;                          // Seconds.
     std::vector<MeleeHitWindow> hits;
+    // What an NPC picks its attack by (docs/scripting/melee.md#the-attack-an-npc-makes):
+    // how far from its victim it is made (the least and the most, the
+    // attacker's origin to the victim's middle over the ground; both 0:
+    // not known), the boxes its swing passes through in the attacker's
+    // space as it starts (x forward, y left; mins then maxs), its weight
+    // among its activity's, and how far its root motion carries the
+    // attacker forward.
+    std::array<float, 2> range{};
+    std::vector<std::array<float, 6>> sweep;
+    std::int32_t weight = 0;
+    float travel = 0;
     std::shared_ptr<const formats::MdlFile> file; // Holding the sequence.
     std::size_t sequence = 0;
 };

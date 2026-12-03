@@ -66,9 +66,9 @@ What the NPC does, on screen (code: `game::NpcActions`; tests: `tests/test_melee
 
 NPCs holding a weapon for hand-to-hand fighting fight the player (code: `game::NpcCombat`; tests: `tests/test_melee.cpp`). That is their `additionalequipment` item whose damage goes by a close-combat feat (`sim::melee_item`: `Close_Combat_Brawl` for fists and claws, `Close_Combat_Melee` for knives, bats and swords; the claws' `item_type` is `hidden`), when their model has the weapon's attacks. Activities name the weapon by its `anim_prefix` in capitals, or that plural: `ACT_MELEE_ATTACK_TIREIRON`, `ACT_READY_BASEBALLBAT`, `ACT_RUN_CLAWS`. In the tutorial: the thug with the baseball bat and the clawed shovelhead (the thug with the .38 shoots: [NPCs with guns](#npcs-with-guns)); not Jack. Across the maps, `item_w_fists` arms 85 NPCs (zombies, thugs such as sm_warehouse_1's `thug_outback`, the pier's vampires) and the claws 31; `item_w_unarmed` (no `anim_prefix`) arms none. Without a weapon's run or ready sequence (the undead models have only `ACT_MELEE_ATTACK_FISTS`), an NPC runs and stands with `ACT_RUN` and `ACT_IDLE`. The 58 `npc_maker_zombie`s of hw_cemetery_1 name an `item_w_fists_zombie` that no item file defines: their zombies come unarmed ([NPC makers](#npc-makers)).
 
-**Joining.** Struck by the player, an armed NPC fights at once; one that hates the player (`player_reaction` `D_HT`) joins once it sees them, as its senses have it ([perception.md](perception.md#eyes-and-ears): its seek distance and view cone, stealth, Obfuscate), and turns toward the player's noises it hears. The original's AI (its schedules and tasks, `SCHED_TROIKA_*`) is not read; what follows is OpenBL's, matched to footage of the original.
+**Joining.** Struck by the player, an armed NPC fights at once; one that hates the player (`player_reaction` `D_HT`) joins once it sees them, as its senses have it ([perception.md](perception.md#eyes-and-ears): its seek distance and view cone, stealth, Obfuscate), and turns toward the player's noises it hears. What it does then is the melee's: [NPCs in a melee](#npcs-in-a-melee).
 
-**Fighting.** Not reacting to anything, the NPC turns to face the player (360° a second) and closes in running (`ACT_RUN_<weapon>`; by the map's node graph when it cannot go straight, [AI graphs](../formats/ai_graphs.md#pathfinding)) at its sequence's speed going forward (the `move_yaw` blend's animation at 0), as the player's hull swept against walls, NPCs and the player, up 18-unit steps. Within 36 units of the player's centre it stands ready (`ACT_READY_<weapon>`), and once it faces the player, after half a second to a second, swings one of its weapon's attacks (`ACT_MELEE_ATTACK_<weapon>`, at random) where it stands, its root motion left out; then waits 1 to 2.5 s after the attack ends before the next. Footage of the original shows a tire iron swung every 1.5 to 2.8 s.
+**Fighting.** Not reacting to anything, the NPC turns to face the player (360° a second) and does what the [melee](#npcs-in-a-melee) has it do: runs up (`ACT_RUN_<weapon>`; by the map's node graph when it cannot go straight, [AI graphs](../formats/ai_graphs.md#pathfinding)) at its sequence's speed going forward (the `move_yaw` blend's animation at 0), as the player's hull swept against walls, NPCs and the player, up 18-unit steps; moves about the player; attacks. Footage of the original shows a tire iron swung every 1.5 to 2.8 s.
 
 **Its blows** strike as the player's do (the attack's hit records, its bones posed, against the player as a cylinder 16 units round and 72 tall, once an attack) and are rolled the same way the other way round: the NPC's attack value (its weapon's lethality, plus Melee + Strength for a bat, less the skill required), the player's defence and soak rolls at the player's difficulties (3). Landing, they take the damage off the player's health (`Player::hurt`, which the tutorial's unkillable player survives) and knock the player back by the side struck, as NPCs are, the controls waiting until it is over; a flying knockback throws the player as NPCs are thrown (away from the attacker, harder for its higher attack value): the throw (`ACT_KNOCKBACK_FLYING_INTO_*`), the flight's loop while in the air, and once down the landing, which lies a moment and gets up again (`ACT_KNOCKBACK_FLYING_LAND`). Of the two families answering these activities with equal weight, OpenBL plays the gut one (`knockback_flyinggut_*`): footage of the original (Ming Xiao's tentacle) shows the thrown player tumble, lie on his back about 1.5 s with the legs up, and rise in half a second, as `knockback_flyinggut_land_back` does; `knockback_flying_land` sits up at once. The landing's first frames carry on from the flight (the legs still up from it), so it is never played from standing. Footage of the original shows the player knocked down by a tire iron.
 
@@ -79,6 +79,92 @@ NPCs holding a weapon for hand-to-hand fighting fight the player (code: `game::N
 **Warned.** As the player's swing begins, each NPC it is aimed at (within 100 units, in front) that can dodge or block is rolled for then (`MeleeRollAndSendNotice`), and starts its block or dodge at once; the blow uses that roll when it lands.
 
 Not yet: NPCs with guns or no weapon do not fight; NPCs do not path round obstacles (they walk straight at the player); the weapons the dead drop (footage: the tire iron picked up, "Item Gained: Tire Iron"); what `knockback_chance` (0.3 for the fists) and `KnockbackPreventTime` decide (the hit code knocks back only when a check on the victim, vtable +0x518 or +0x640, says so); ragdolls; the defence bonus; NPCs' poses are not saved (their sheets are: [openbl_saves.md](../formats/openbl_saves.md)).
+
+## NPCs in a melee
+
+What an NPC that fights hand to hand does while it sees the player, as `vampire.dll`'s melee schedules have it (code: `src/game/npc_brawl.cpp`, `NpcCombat::brawl_think` and `brawl_act`; tests: `tests/test_melee.cpp`). Read from `SelectScheduleMeleeCombat` (`CNPC_VHuman`'s `0x10385e40`, which the vampires share; the Chang brothers' `0x1036d800`), the tasks' `StartTask` and `RunTask` cases in `CAI_BaseNPCTroika` (`0x102a1910`, `0x102aacf0`), and the schedules, which the DLL keeps as text. The viewer prints each change ("combat: thug_2 moves about the player").
+
+### Places
+
+The melee manager gives out the places in a melee (`0x1025d880`-`0x1025e0ae`; code: `game::MeleePlaces`). The DLL makes three managers, "Normal", "Player" and "Boss", of two places each; every NPC is given "Normal" as it spawns (`0x10298c57`) and nothing asks for another, so **a map has two places**: two NPCs fight and the rest wait.
+
+- **Taking one** (`CanEnterMelee`, `0x10385ab0`): its own if it has one, a free one, else the place of the member farthest from its enemy, if that one is farther than the asker. So one that comes nearer than a fighter takes that fighter's place. One holding a gun does not ask from farther than 200 units, nor for 5 to 10 s after leaving.
+- **Leaving** (`MustLeaveMelee`, `0x10385d70`; a human's choice only): its place taken, or 200 units off with both places full. One holding a gun leaves 7.5 to 15 s after it came (OpenBL's NPCs hold a gun or a melee weapon, not both, so this is not built).
+- The dead, the hidden and those who no longer know where the player is give up their place (OpenBL's).
+
+**Without a place** it waits its turn:
+
+| Schedule | When | What |
+|---|---|---|
+| `SCHED_TROIKA_WAIT_FOR_MELEE_ADVANCE` | farther than 300 units | runs up to 100 to 164 units |
+| `SCHED_TROIKA_WAIT_FOR_MELEE_CHEER` | a human, three times in four, not nearer than 100 | stands by for 1 to 3 s, in its idle or its fidget (`TASK_MELEE_CHEER`); ends if the player comes within 36 units |
+| `SCHED_TROIKA_WAIT_FOR_MELEE` | else | a combat move round the player for 1 to 3 s, toward 100 units from them |
+
+and asks for a place again as each ends.
+
+### The attack an NPC makes
+
+Each attack sequence names the distances it is made from (the sequence's `+716`, `+720`: [models.md](../formats/models.md)) and the boxes its swing passes through, in the attacker's space as it starts. An NPC's attacks are those of its weapon's activity that answer no movement key (attack directions −1): `tireiron_attack_slash`, where the player's is `tireiron_attack_slash2`; `knife_attack_npc_Slash`. `ChooseMeleeAttackSequence` (`0x10347180`) keeps those
+
+- made from this distance: the attacker's origin to the victim's middle, over the ground;
+- whose own movement nothing but the victim stops (by more than 8 units; OpenBL also asks that no other fighter stands in the way);
+- whose swing passes through where the victim stands, taken as straight ahead (a box of the sequence's meeting the victim's);
+
+and picks one by their activity weights (`ChooseSequenceFromList`, `0x10348100`). The attack moves the attacker by its root motion, and the attacker turns to keep facing its victim through it (`0x102ab2b2`). Some of them:
+
+| Weapon | Attack | From | Carries it |
+|---|---|---|---|
+| Chang blade | `attack_FlipKick` | 33 to 62 | 4 |
+| | `attack_far_spin` | 70 to 118 | 48 |
+| | `katana_attack_far_roll` | 160 to 198 | 119 |
+| | `attack_Run` | 150 to 192 | 160 |
+| | `attack_jump` | 205 to 233 | 174 |
+| Chang claw | `claws_attack_short` | 35 to 51 | 6 |
+| | `claws_attack_far` | 39 to 92 | 49 |
+| | `claws_attack_jump` | 149 to 213 | 173 |
+| Tire iron | `tireiron_attack_slash` | 12 to 84 | |
+| | `tireiron_attack_hack2` | 0 to 85 | |
+
+**The attack condition** (the melee weapon's, `0x103ea7e0`), with *least* and *most* the nearest and farthest any of its attacks is made from:
+
+| Condition | When |
+|---|---|
+| `COND_CAN_MELEE_ATTACK1` | facing the victim (within about 45°), its last attack over, the victim open to attack, and an attack found as above |
+| `COND_TOO_FAR_FOR_MELEE` | farther than 1.2 × *most*, or than 256 units if that is more |
+| `COND_TOO_FAR_TO_ATTACK` | farther than *most* |
+| `COND_NOT_FACING_ATTACK` | not facing |
+| `COND_TOO_CLOSE_TO_ATTACK` | nearer than *least* |
+
+**No pause between attacks:** the weapon's next attack time is the swing's end (`0x103e9e00`). What spaces them is the victim: a player knocked back is not open to attack until the knockback is over and `knockback_no_attack_time` (1 s) more (the player's knockback sets the time, `0x101606e0`; the weapon's condition asks it, `0x10160f60`). An NPC victim is always open. Code: `NpcCombat::player_knocked`.
+
+**The knockbacks these attacks name** (`ACT_Knockback_biguppercutleft`, `ACT_Knockback_smallhighleft`) exist in the models only under the shared weapon names (`ACT_KNOCKBACK_BIGUPPERCUTLEFT_MELEESHARED_ONEHAND`, `_TWOHAND`), which the weapon classes' activity tables fall back on: a victim's reaction is looked for as its weapon's, plain, then shared (`MeleeMoves::reaction`, `NpcActions::react`). Without that fallback a Chang brother's blow never knocked the player back, and he struck again at once from where he stood.
+
+### With a place
+
+Each time what it does ends, in this order (a human's; the Chang brothers' own choice has only the lines marked *):
+
+1. Its place lost: it waits its turn (above).
+2. `COND_SHOULD_DODGE`, `COND_SHOULD_BLOCK`: the dodge*, the block (OpenBL: [warned](#npcs-fighting-back), as the player's swing begins).
+3. `COND_SHOULD_KICK`, `COND_SHOULD_STEPBACK`: the kick, the step back (`ACT_STEPBACK`, facing the player).
+4. `COND_CAN_MELEE_ATTACK1`*: the attack.
+5. Not too far*: `SCHED_TROIKA_MELEE_IDLE`, up to four combat moves of half a second to a second round the player, 80° to 120° off its facing, to the side away from the other fighter (the manager's, `0x1025df40`; either side when alone). No room to either side: it stands facing the player half a second. Cut short when it can attack, and when the player is too close or too far.
+6. Too far, a friend between it and the player: `SCHED_TROIKA_MELEE_CIRCLE_ADVANCE`, two combat moves round them. (A Chang brother teleports instead*: [chang_brothers.md](chang_brothers.md).)
+7. 100 units off or more*, or the player above or below it by 64 units for 3 to 4 s: `SCHED_TROIKA_MELEE_ADVANCE`, a run to within 36 to 100 units, cut short when it can attack and after 2 to 3 s.
+8. Else*: `SCHED_TROIKA_MELEE_ADVANCE_SLOW`, closing in at the combat move's pace, until it can attack or the player is 200 to 264 units off.
+
+**The step back** is wanted (`GatherMeleeConditions`, `0x102b2570`, ten times a second) once it has attacked since its last one, or 3 s after it: a time in five while the player is too close, and a time in eleven while it is in reach with nothing to strike with.
+
+**The combat move** (`ACT_COMBATMOVE_<weapon>`; the shared `combatmove` of `meleeshared_onehand.mdl` for most): a looping sequence blended by `move_yaw` (the direction of travel against the facing, to the right positive), 35 units a second forward and 46 sideways, the NPC facing the player throughout. Room for a move is asked first (`0x102a1650`: 40 units a second ahead and 64 to the side, for the move's time; OpenBL also asks for a floor under its end). A weapon's activities fall back as the weapon classes' activity tables do: the Chang blade's on the katana's, then the shared one-handed ones.
+
+**Where OpenBL differs.**
+
+- The melee kick (`SCHED_TROIKA_MELEE_KICK`) is not built. Its condition asks a flag of the weapon held that was not traced to any weapon, and in play NPCs are seen to kick only at doors (the door schedules, also not built: OpenBL's NPCs open them).
+- A schedule's interrupts are looked at ten times a second, as its conditions are gathered; damage ends what the NPC does (the knockback takes over).
+- **The idle's moves are cut short only by a condition come up since it was chosen.** The original's schedule is cut short by one that holds: with the player nearer than its nearest attack it would start over ten times a second, each time to either side. OpenBL lets the move run.
+- **A combat move's direction is turned to** (270° a second), not jumped to; closing in stops 34 units from the player (the hulls meet at 29).
+- `COND_ENEMY_UNREACHABLE` and `COND_ENEMY_OCCLUDED` are OpenBL's own hunt ([Losing the player](#npcs-fighting-back)), which goes on from 2.5 s after sight is lost; an NPC touching the player knows where they are whichever way it faces.
+- An NPC and the player moved into each other are moved apart.
+- Whether a blow knocks the player back at all is OpenBL's (below, "Not yet").
 
 ## Dropped weapons
 

@@ -169,6 +169,8 @@ NpcCombat::Fighter* NpcCombat::fighter(sim::World& world, sim::EntityId id) {
 }
 
 void NpcCombat::reset(std::optional<NavGraph> graph) {
+    places_.clear();
+    no_attack_until_ = 0;
     fighters_.clear();
     unarmed_.clear();
     bullets_.clear();
@@ -521,9 +523,11 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
         sim::Entity* e = world.entity(id);
         const sim::Character* c = world.character(id);
         if (!e || e->hidden() || e->removed() || !c || sim::dead(*c)) {
+            brawl_leave(id, f); // The dead give up their place.
             continue;
         }
         if (!f.hostile || (busy_ && busy_(id))) {
+            f.brain.doing = Brawl::None; // A move of its own: it chooses anew after.
             continue;
         }
         const formats::Vec3 at = e->position();
@@ -553,7 +557,11 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
         // longer), hunts there, and a minute unseen gives up: it hates them
         // still, and fights again on sight.
         const sim::Awareness* a = world.perception().awareness(id);
-        const bool sees = !a || a->sees || (f.struck_at >= 0 && world.time() - f.struck_at < kStruckKnowledge);
+        // (One touching the player knows where they are, whichever way it
+        // faces: an attack's own movement can carry it past them.)
+        const bool touching = std::hypot(at[0] - target[0], at[1] - target[1]) < 48.0f && std::abs(at[2] - target[2]) < 72.0f;
+        const bool sees = !a || a->sees || touching ||
+                          (f.struck_at >= 0 && world.time() - f.struck_at < kStruckKnowledge);
         if (sees) {
             f.known = target;
             if (f.lost_at >= 0) {
@@ -591,8 +599,16 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
                 continue;
             }
         }
-        // An attack under way: its strikes on the player.
+        // An attack under way: its strikes on the player. It turns to
+        // keep facing them through it (the attack task's run, 0x102ab2b2).
         if (f.fighter.current()) {
+            if (sees && !f.ranged) {
+                const float want = std::atan2(target[1] - at[1], target[0] - at[0]) * kDegrees;
+                const float turn = std::clamp(std::remainder(want - e->yaw(), 360.0f), -kTurnRate * dt, kTurnRate * dt);
+                if (turn != 0.0f) {
+                    e->face(world, e->yaw() + turn);
+                }
+            }
             const std::uint32_t number = f.fighter.count();
             for (const MeleeStrike& s : f.fighter.update(f.moves, time, at, e->yaw())) {
                 const float dx = s.at[0] - target[0], dy = s.at[1] - target[1];
@@ -605,7 +621,13 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
             continue;
         }
         if (actions.reacting(id)) {
-            continue; // Knocked back, blocking, dodging, firing.
+            // Knocked back, blocking, dodging, firing: what it did in the
+            // melee is over (but a step back or an attack's last frames,
+            // which are its own).
+            if (f.brain.doing != Brawl::Stepback && f.brain.doing != Brawl::Attack) {
+                f.brain.doing = Brawl::None;
+            }
+            continue;
         }
         // Its progress: stuck a while, the way is looked for again; a hunt's
         // chase stuck longer hunts where it stands.
@@ -631,7 +653,23 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
         const bool throwing = f.throws && f.throw_started >= 0;
         const bool may_throw = f.throws && !throws_elsewhere_ && sees && distance > kThrowRange && time >= f.next_throw &&
                                !actions.reacting(id);
-        const float reach = shooting || throwing || may_throw ? distance : sees ? kReach : kKnownReach;
+        // Hand to hand with the player in sight: the melee
+        // (npc_brawl.cpp), which runs it up to some distance or does
+        // something else itself.
+        // (A friend passing before its eyes does not end it: for as long
+        // as it knows where the player is.)
+        const bool knows = sees || (f.lost_at >= 0 && time - f.lost_at < kFreeKnowledge);
+        const bool brawls = knows && !f.ranged && !throwing && !may_throw;
+        std::optional<float> run_to;
+        if (brawls) {
+            run_to = brawl_think(world, actions, player, id, f, *e, time, rng);
+        } else {
+            brawl_leave(id, f);
+        }
+        const float reach = shooting || throwing || may_throw ? distance
+                            : brawls ? run_to.value_or(distance)
+                            : sees ? kReach
+                            : kKnownReach;
         // Where it heads: the aim, or the next node on its way to it (the
         // way kept while it makes progress and the aim stays, else looked
         // for again; nodes passed once reached or once the one after is in
@@ -715,6 +753,10 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
             }
             f.throws = false; // Its model has no throw.
         }
+        if (brawls && !run_to) {
+            brawl_act(world, actions, player, id, f, *e, time, dt);
+            continue;
+        }
         if (distance > reach + 8.0f) {
             // Running at the player, up to reach.
             std::string move = "ACT_RUN_" + f.suffix;
@@ -730,6 +772,9 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
                 walk(world, *e, dx / ahead * step, dy / ahead * step);
             }
             continue;
+        }
+        if (brawls) {
+            continue; // Arrived: its next choice is the melee's.
         }
         if (!sees) {
             // At where it last knew them: it looks about 3 to 6 s, idles up
@@ -816,21 +861,6 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
                 blows.push_back({id, nullptr, nullptr});
             }
             continue;
-        }
-        if (!actions.loop(world, id, "ACT_READY_" + f.suffix, time)) {
-            actions.loop(world, id, "ACT_IDLE", time);
-        }
-        if (time >= f.next_attack && std::abs(off) < 20.0f) {
-            const auto& attacks = f.moves.ground();
-            const MeleeAttack& a = attacks[std::uniform_int_distribution<std::size_t>(0, attacks.size() - 1)(rng)];
-            f.fighter.start(a, time);
-            actions.play(world, id, {a.label}, time, std::nullopt, false); // In place.
-            if (!sim::play_item_sound(world, e->value("additionalequipment"), "attack_npc", id)) {
-                sim::play_item_sound(world, e->value("additionalequipment"), "swish", id);
-            }
-            // Then a while before the next: footage of the original shows a
-            // tire iron swung every 1.5 to 2.8 s.
-            f.next_attack = time + a.duration + std::uniform_real_distribution<float>(1.0f, 2.5f)(rng);
         }
     }
     return blows;

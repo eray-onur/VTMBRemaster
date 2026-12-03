@@ -93,6 +93,7 @@ private:
         float last_jump = 0, last_united = 0, united_until = 0;
         bool thrown = false;
         bool fresh = false; // A move of his has just ended: he chooses again wherever he is.
+        std::uint32_t choices_seen = 0; // NpcCombat::choices as last looked at.
     };
     void find(sim::World& world);
     Brother* other(const Brother& b);

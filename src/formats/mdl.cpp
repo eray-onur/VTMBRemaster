@@ -369,6 +369,9 @@ private:
                 s.melee_sweep.push_back(pts);
             }
             const std::uint32_t hits = count(at + 708, "melee hit");
+            if (hits > 0) {
+                s.melee_range = {f32(at + 716), f32(at + 720)};
+            }
             const std::size_t hit_base = rel(at, i32(at + 712));
             need(hit_base, std::uint64_t{hits} * kMeleeHitSize);
             for (std::uint32_t k = 0; k < hits; ++k) {

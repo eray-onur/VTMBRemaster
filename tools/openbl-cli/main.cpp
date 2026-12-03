@@ -685,6 +685,15 @@ void list_sequences(const vfs::GameFileSystem& gfs, const std::string& path, int
             std::cout << inner << "event " << e.id << " at " << e.cycle << (e.options.empty() ? "" : " : ") << e.options
                       << "\n";
         }
+        if (!s.melee_hits.empty()) {
+            std::cout << inner << "range " << s.melee_range[0] << ".." << s.melee_range[1] << " directions "
+                      << s.attack_directions << " weight " << s.activity_weight;
+            for (const auto& b : s.melee_sweep) {
+                std::cout << " sweep (" << b[0] << " " << b[1] << " " << b[2] << ")-(" << b[3] << " " << b[4] << " " << b[5]
+                          << ")";
+            }
+            std::cout << std::endl;
+        }
         for (const auto& h : s.melee_hits) {
             std::cout << inner << "hit " << h.start_cycle << ".." << h.end_cycle << " value " << h.value << " :";
             for (const auto& choices : h.reaction_choices) {

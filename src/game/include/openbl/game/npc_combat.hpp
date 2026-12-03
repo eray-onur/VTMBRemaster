@@ -11,6 +11,7 @@
 // minute unseen (docs/scripting/melee.md#losing-the-player).
 
 #include "openbl/game/melee.hpp"
+#include "openbl/game/melee_places.hpp"
 #include "openbl/game/nav.hpp"
 #include "openbl/game/npc_actions.hpp"
 #include "openbl/sim/damage.hpp"
@@ -191,14 +192,86 @@ public:
     // It forgets its fight and the player (Brainwipe): as if never provoked.
     void forget(sim::EntityId id) { fighters_.erase(id); }
 
-    // How close an NPC stands to attack: its centre this far from the
-    // player's.
+    // How close an NPC stands to attack with an attack that names no
+    // distances: its centre this far from the player's.
     static constexpr float kReach = 36.0f;
+
+    // The melee (docs/scripting/melee.md#npcs-in-a-melee): what an NPC that
+    // fights hand to hand and sees the player does, as vampire.dll's melee
+    // schedules have it (SelectScheduleMeleeCombat, 0x10385e40; the Chang
+    // brothers' 0x1036d800). Each is one of its schedules.
+    enum class Brawl {
+        None,
+        Idle,          // SCHED_TROIKA_MELEE_IDLE: up to four combat moves round the player.
+        StandStill,    // ..._IDLE_STAND_STILL: no room to move; half a second facing them.
+        Advance,       // ..._MELEE_ADVANCE_NR: running up.
+        AdvanceSlow,   // ..._MELEE_ADVANCE_SLOW_NR: closing in at the combat move's pace.
+        CircleAdvance, // ..._MELEE_CIRCLE_ADVANCE_NR: round a friend in the way.
+        Stepback,      // ..._MELEE_STEPBACK.
+        Attack,        // ..._MELEE_ATTACK1_NR.
+        WaitCircle,    // SCHED_TROIKA_WAIT_FOR_MELEE: no place; circling at the combat move distance.
+        WaitCheer,     // ..._WAIT_FOR_MELEE_CHEER: no place; standing by.
+        WaitAdvance,   // ..._WAIT_FOR_MELEE_ADVANCE: no place; running up to circling distance.
+    };
+    Brawl brawl(sim::EntityId id) const {
+        const auto it = fighters_.find(id);
+        return it == fighters_.end() ? Brawl::None : it->second.brain.doing;
+    }
+    // Who holds the melee's two places.
+    const MeleePlaces& places() const { return places_; }
+    // How many times NPC `id` has chosen what to do next in the melee: each
+    // choice is the end of what it did before (a schedule's end).
+    std::uint32_t choices(sim::EntityId id) const {
+        const auto it = fighters_.find(id);
+        return it == fighters_.end() ? 0 : it->second.brain.choices;
+    }
+    // At its last choice it was too far to strike with a friend between it
+    // and the player (told once): a Chang brother teleports then.
+    bool take_blocked(sim::EntityId id) {
+        const auto it = fighters_.find(id);
+        return it != fighters_.end() && std::exchange(it->second.brain.blocked, false);
+    }
+    // debug_melee_advance_combatmove_dist: how near the player a melee is
+    // moved about in.
+    static constexpr float kCombatMove = 100.0f;
+    // The player is knocked back, their reaction over at `over`: no NPC
+    // begins an attack on them until then and knockback_no_attack_time (1 s)
+    // more (the player's knockback, 0x101606e0, and the check the melee
+    // weapon's attack condition makes of its victim, 0x10160f60).
+    void player_knocked(float over) { no_attack_until_ = std::max(no_attack_until_, over + kNoAttackTime); }
+    static constexpr float kNoAttackTime = 1.0f;
     // The map's node graph (reset); null without one.
     const NavGraph* graph() const { return graph_ ? &*graph_ : nullptr; }
 
 private:
+    // An NPC's part in the melee.
+    struct Brain {
+        Brawl doing = Brawl::None;
+        bool ready = false;   // Its attacks are looked at.
+        std::vector<std::size_t> attacks; // The ones an NPC makes, in MeleeMoves::ground().
+        float least = 0, most = 0;        // The nearest and the farthest any of them is made from.
+        bool placed = false;  // m_bInMelee: it holds a place.
+        float wait = 0;       // TASK_WAIT_FINISH_SET's seconds.
+        float until = 0;      // When what it does ends by itself.
+        float move_until = 0; // A combat move's end,
+        float cycle = 1, cycle_end = 0; // its sequence's length and next end,
+        float angle = 0;      // and its direction against the facing, to the right positive.
+        float going = 0;      // The direction it travels in now, turning to `angle`,
+        float stepped = -1e9f; // and when it last stepped.
+        int chose_in = 0;     // The attack condition it chose what it does in.
+        int moves = 0;        // Combat moves left in the schedule.
+        float tolerance = 0;  // Running up: to within this of the player.
+        float outside = 0, inside = 0; // It ends beyond (within) this distance; 0: no such end.
+        float last_attack = -1e9f, last_stepback = -1e9f;
+        float high_at = -1;   // m_flMeleeHeightDiffTimer: when a player above or below has been so long enough.
+        float next_think = 0; // Its conditions are gathered ten times a second.
+        bool stepback = false; // COND_SHOULD_STEPBACK.
+        std::string cheer;    // The activity it stands by with.
+        std::uint32_t choices = 0;
+        bool blocked = false;
+    };
     struct Fighter {
+        Brain brain;
         bool hostile = false;
         MeleeMoves moves;
         MeleeFighter fighter;
@@ -242,6 +315,20 @@ private:
         float avoid_until = 0;
     };
     Fighter* fighter(sim::World& world, sim::EntityId id);
+    // The melee (npc_brawl.cpp). brawl_think: its conditions, the end of
+    // what it does and its next choice; returns how near the player it
+    // runs up to, when running is what it does (the chase does the
+    // running). brawl_act: what it does otherwise, this frame.
+    std::optional<float> brawl_think(sim::World& world, NpcActions& actions, const sim::Player& player, sim::EntityId id,
+                                     Fighter& f, sim::Entity& e, float time, std::mt19937& rng);
+    void brawl_act(sim::World& world, NpcActions& actions, const sim::Player& player, sim::EntityId id, Fighter& f,
+                   sim::Entity& e, float time, float dt);
+    void brawl_leave(sim::EntityId id, Fighter& f);
+    const MeleeAttack* pick_attack(sim::World& world, sim::EntityId id, const Fighter& f, const sim::Entity& e,
+                                   const formats::Vec3& target, std::mt19937& rng) const;
+    // Another fighter between `e` and `target`, within `length` of `e`.
+    bool friend_between(sim::World& world, sim::EntityId id, const sim::Entity& e, const formats::Vec3& target,
+                        float length) const;
     // Walks `e` by (dx, dy) as a hull: sliding, up steps, down to the floor.
     void walk(sim::World& world, sim::Entity& e, float dx, float dy) const { npc_step(world, e, dx, dy); }
     // An energy ball leaves `e`'s hand (40 ahead, 10 to the left, 50 up of
@@ -250,6 +337,8 @@ private:
 
     const vfs::GameFileSystem& files_;
     std::map<sim::EntityId, Fighter> fighters_;
+    MeleePlaces places_;
+    float no_attack_until_ = 0;
     std::map<sim::EntityId, int> sightings_;
     std::function<bool(sim::EntityId)> handled_;
     std::function<bool(sim::EntityId)> busy_;

@@ -374,6 +374,7 @@ private:
         std::string wanted;
         std::uint32_t wanted_number = 0, played_number = 0;
         float wanted_cycle = 0;
+        float move_yaw = 0; // EntityState::move_yaw, as last given to its player.
         bool in_view = false; // Posed in the last update (not culled).
         std::optional<float> hold;
         bool held = false;

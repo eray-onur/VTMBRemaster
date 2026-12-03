@@ -38,9 +38,9 @@ Each time a schedule of his ends, a brother chooses, in this order (`SelectSched
 3. **The teleport** (the blade's), if he has lost a tenth of his health since his last, or the player has kept him in front of them, within 150 units on their level and within 70 degrees of their facing, for 21 s (7 with the other brother dead).
 4. **The super jump**, for either, when he has no way to the player: one of the two in the pit and the other on the gallery (`IsUnreachable`). A way that is not clear is teleported instead. So a brother comes down from his ledge.
 
-Otherwise he fights as any NPC.
+Otherwise he fights hand to hand, by his own choice of the melee's schedules (`SelectScheduleMeleeCombat`, `0x1036d800`; [melee.md](melee.md#with-a-place)): he dodges, attacks when an attack of his fits the distance (the blade's reach from 33 to 233 units, the claw's from 35 to 213: [the attack an NPC makes](melee.md#the-attack-an-npc-makes)), moves about a player in reach he cannot strike yet, teleports when too far to strike with his brother between him and the player, and else runs up (from 100 units or more) or closes in. He does not step back, kick or block, and never gives up his place: with two places in a melee and two brothers, neither ever waits for the other.
 
-**None of these interrupts a schedule.** In reach of the player his schedules (a blow, a moment's guard) end all the time; his way to a player farther off is one schedule, walked to its end. So a brother crossing the pit to the player does not break off to leap.
+**None of these interrupts a schedule.** A blow, a combat move and a run up are schedules, and each one's end is a choice (`NpcCombat::choices`). So a brother crossing the pit to the player does not break off to leap.
 
 **The rhythm this makes**, with the player in the open pit: the jump attack is due, but a player within 100 units of him blocks every way to a ledge, so he teleports away; from there a ledge is clear, he leaps up, throws, and the landing starts the 16 s; he comes down by a super jump, closes in and fights for what is left of them; then again. By the walls, the niche and on the ramps (outside the arena) no jump attack is made, and he fights on.
 
@@ -76,9 +76,7 @@ If the other brother dies while one waits, the one comes back as from a teleport
 
 ## Where OpenBL differs
 
-- **When a schedule ends** is OpenBL's measure: a brother within 100 units of the player chooses every moment; farther off he chooses only as a move of his own ends, or when he has no way to the player. The original's schedules have their own lengths (half a second to two in melee).
 - **No way to the player** is only the pit against the gallery. The original's route failures (a path task failing) lead to the super jump too, and so does taking cover.
-- **The brothers do not take turns.** The original's melee manager gives out places in the melee, a brother without one waiting his turn (`CanEnterMelee`, `0x10385ab0`); OpenBL's both strike when they can.
 - **The jump's arc** is a plain parabola under 800 units/s²; the original's `TASK_JUMP` was not read.
 - **A brother's moves wait for his blow to finish**; the original's schedules are not interrupted either, but its blows are schedules too.
 - **The united blast** is not checked for a clear line to the player.
@@ -86,7 +84,6 @@ If the other brother dies while one waits, the one comes back as from a teleport
 
 ## Not built
 
-- **The teleport round a brother in the way:** too far to strike, with the other brother between him and the player, he teleports (`0x1036d800`). It comes after the melee manager's places; without them it fires over and over.
 - **The ghost** (`item_w_chang_ghost`, "spawned when a coffin is broken open": a spirit that flies at the player for 12 aggravated dice) and the coffin reliefs a ball breaks.
 - The ball's falloff with distance, its light and its sound (see [melee.md](melee.md#npcs-throwing)).
 - The debug cvars `changbros_force_united_attack`, `_teleport`, `_ledge_attack`.

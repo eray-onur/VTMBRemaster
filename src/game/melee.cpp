@@ -21,6 +21,10 @@ MeleeAttack make_attack(const std::shared_ptr<const formats::MdlFile>& file, std
     a.blocked = s.blocked_activity;
     a.window = s.combo_window;
     a.duration = anim::sequence_duration(*file, s);
+    a.range = s.melee_range;
+    a.sweep = s.melee_sweep;
+    a.weight = s.activity_weight;
+    a.travel = anim::sequence_root_motion(*file, s, 1.0f)[0];
     a.file = file;
     a.sequence = index;
     for (const formats::MdlMeleeHit& h : s.melee_hits) {
@@ -68,8 +72,10 @@ MeleeMoves MeleeMoves::load(const vfs::GameFileSystem& files, const std::string&
                 continue;
             }
             const std::string_view act = s.activity_name;
-            if (act.starts_with("ACT_BLOCK") || act.starts_with("ACT_PREBLOCK") || act.starts_with("ACT_DODGE") ||
-                act.starts_with("ACT_KNOCKBACK")) {
+            const auto begins = [&](std::string_view head) {
+                return act.size() >= head.size() && formats::iequals(act.substr(0, head.size()), head);
+            };
+            if (begins("ACT_BLOCK") || begins("ACT_PREBLOCK") || begins("ACT_DODGE") || begins("ACT_KNOCKBACK")) {
                 // All of them (the first of an activity answers it; others
                 // by label, as flight_sequence's).
                 moves.reactions_.emplace_back(s.activity_name, make_attack(file, i));
@@ -134,7 +140,15 @@ const MeleeAttack* MeleeMoves::reaction(std::string_view activity) const {
             }
         }
     }
-    for (const std::string& name : {std::string(activity) + "_" + weapon_, std::string(activity)}) {
+    // The weapon's own, the plain one, then the shared ones the weapon
+    // classes' activity tables fall back on: the knockbacks some attacks
+    // name (ACT_Knockback_biguppercutleft, the Chang brothers') exist only
+    // as ACT_KNOCKBACK_BIGUPPERCUTLEFT_MELEESHARED_ONEHAND and _TWOHAND.
+    const bool two = weapon_ == "SLEDGEHAMMER" || weapon_ == "BUSHHOOK";
+    for (const std::string& name :
+         {std::string(activity) + "_" + weapon_, std::string(activity),
+          std::string(activity) + (two ? "_MELEESHARED_TWOHAND" : "_MELEESHARED_ONEHAND"),
+          std::string(activity) + (two ? "_MELEESHARED_ONEHAND" : "_MELEESHARED_TWOHAND")}) {
         for (const auto& [act, attack] : reactions_) {
             if (formats::iequals(act, name)) {
                 return &attack;

@@ -262,9 +262,9 @@ Characters keep almost no animation of their own. The cop, for example, has only
 | +660, +664 | count and offset (rel) of **layer sequences**: `i32` sequence indices overlaid on this one, e.g. `katana_aggressive_walk` → `katana_bobble_layer` (461 sequences, all references valid) |
 | +672 | `f32` a second bounding box |
 | +696, +728, +736 | always −1 |
-| +700, +704 | count, offset (rel) of **melee sweep points** (24 bytes: two points) |
+| +700, +704 | count, offset (rel) of the **melee sweep boxes** (24 bytes: mins, maxs), what the swing passes through in the attacker's space as the attack starts (x forward, y left) |
 | +708, +712 | count, offset (rel) of **melee hits** (188 bytes) |
-| +716, +720 | `f32` pair set with the melee data (e.g. 120, 213); FLT_MIN/FLT_MAX otherwise |
+| +716, +720 | `f32` the **distances an attack is made from**, least and most: the attacker's origin to the victim's middle over the ground (`ChooseMeleeAttackSequence`, `0x10347180`; [scripting/melee.md](../scripting/melee.md#the-attack-an-npc-makes)). They span the sweep boxes' extent ahead. FLT_MIN/FLT_MAX on sequences without melee data |
 | +724 | `i32` **attack-direction mask**: the movement buttons (Source's `IN_` bits) an attack answers: 8 forward (`_W` attacks), 16 back (the `attack_jump` sequences), 512 and 1024 strafing left and right, 0 none held (and air attacks); −1 on combo steps and other sequences ([scripting/melee.md](../scripting/melee.md)) |
 | +732 | `i32` sequence-relative name of the **dodge activity** (`ACT_DODGE_DUCK`), −1 if none |
 | +740 | `i32` sequence-relative name of the **blocked reaction** (`ACT_BLOCKED_REACTION_LEFT`), −1 if none |

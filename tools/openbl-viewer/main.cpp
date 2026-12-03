@@ -1776,6 +1776,7 @@ public:
                 if (const game::NpcActions::Playing* p = npc_actions_.playing(static_cast<sim::EntityId>(i))) {
                     states[i].sequence = p->activity.empty() ? p->sequence : p->activity;
                     states[i].sequence_hold = p->hold;
+                    states[i].move_yaw = p->move_yaw;
                     key = (std::uint64_t{1} << 32) | p->number;
                 } else if (const auto shown = bodies_.shown(static_cast<sim::EntityId>(i))) {
                     states[i].sequence = shown->label;
@@ -4303,6 +4304,9 @@ private:
             fighter_.recoil(*r, player_clock_);
             faced_attack_ = fighter_.count();
             attack_yaw_ = game::struck_yaw(at, from, side);
+            // Knocked back: NPCs hold their attacks until it is over and a
+            // second more.
+            npc_combat_.player_knocked(fight_clock_ + r->duration);
         }
         std::cout << ", " << taken << " damage, " << sim::hit_points(*me) << " left" << (r ? " (" + r->label + ")" : "")
                   << "\n";

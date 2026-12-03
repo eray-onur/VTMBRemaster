@@ -198,16 +198,17 @@ std::optional<NpcActions::SequenceInfo> NpcActions::heaviest(const sim::World& w
     return best;
 }
 
-float NpcActions::ground_speed(const sim::World& world, sim::EntityId id, std::string_view activity) {
+float NpcActions::ground_speed(const sim::World& world, sim::EntityId id, std::string_view activity, float move_yaw) {
     const sim::Entity* e = world.entity(id);
     const auto s = e ? find_for(id, formats::normalize_game_path(e->value("model")), activity) : std::nullopt;
     if (!s) {
         return 0.0f;
     }
-    // Moving forward: a move_yaw blend's animation at 0 (NPCs play it so).
+    // A move_yaw blend's animation for the way it travels: forward (0) but
+    // in a combat move.
     formats::MdlSequence seq = s->file->sequences[s->index];
     if (seq.grid[0] > 1 && seq.blend_end[0] > seq.blend_start[0] && !seq.blend_animations.empty()) {
-        const float at = (0.0f - seq.blend_start[0]) / (seq.blend_end[0] - seq.blend_start[0]);
+        const float at = (move_yaw - seq.blend_start[0]) / (seq.blend_end[0] - seq.blend_start[0]);
         const auto row = static_cast<std::int32_t>(std::lround(at * static_cast<float>(seq.grid[0] - 1)));
         if (row >= 0 && row < seq.grid[0] && seq.blend(row, 0) >= 0) {
             seq.animation = seq.blend(row, 0);
@@ -541,7 +542,20 @@ std::string NpcActions::react(sim::World& world, sim::EntityId id, const formats
     if (std::string_view(knockback).starts_with("ACT_KNOCKBACK_FLYING_INTO")) {
         return thrown(knockback, std::nullopt);
     }
-    return first({knockback});
+    // Its own, else the shared ones the weapon classes fall back on
+    // (ACT_KNOCKBACK_BIGUPPERCUTLEFT_MELEESHARED_ONEHAND).
+    for (const std::string& name : {knockback, knockback + "_MELEESHARED_ONEHAND", knockback + "_MELEESHARED_TWOHAND"}) {
+        if (has(world, id, name)) {
+            return first({name});
+        }
+    }
+    return {};
+}
+
+void NpcActions::set_move_yaw(sim::EntityId id, float yaw) {
+    if (const auto it = actors_.find(id); it != actors_.end()) {
+        it->second.playing.move_yaw = yaw;
+    }
 }
 
 const NpcActions::Playing* NpcActions::playing(sim::EntityId id) const {

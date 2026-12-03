@@ -23,6 +23,9 @@ struct EntityState {
     std::uint32_t sequence_number = 0;
     std::optional<float> sequence_hold;
     float sequence_cycle = 0; // Where in its cycle (0 to 1) a newly started sequence begins.
+    // NPCs: which way it travels against its facing, degrees, to its right
+    // positive (the move_yaw pose parameter of a combat move).
+    float move_yaw = 0;
 };
 
 // A moved entity's transform as a column-major 4x4 matrix.
