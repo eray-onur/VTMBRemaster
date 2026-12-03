@@ -4549,6 +4549,50 @@ VoiceLine voice_line(const vfs::GameFileSystem& gfs, const std::string& voice) {
     return line;
 }
 
+// The time the game steps by each frame. The clock's intervals between
+// frames scatter about the display's (measured with vsync on a 144 Hz
+// display: 5.8 to 11.3 ms where each frame is shown 6.9 ms after the last),
+// and a game stepped by them moves unevenly across evenly shown frames: the
+// world judders as the player runs. So a frame steps by the mean of the
+// last twenty intervals, what that leaves owing to the clock paid back a
+// twentieth a frame (the game keeps time with its sound); an interval far
+// from the usual (a hitch, a load, the first frames) is taken as it is.
+class FramePacer {
+public:
+    float step(float raw) {
+        if (count_ >= 4) {
+            const float usual = mean();
+            if (raw > usual * 2.5f || raw < usual * 0.25f) {
+                count_ = 0;
+                owed_ = 0.0f;
+                return raw;
+            }
+        }
+        recent_[next_] = raw;
+        next_ = (next_ + 1) % recent_.size();
+        count_ = std::min(count_ + 1, recent_.size());
+        if (count_ < 4) {
+            return raw;
+        }
+        const float usual = mean();
+        const float used = usual + std::clamp(owed_ * 0.05f, -0.1f * usual, 0.1f * usual);
+        owed_ += raw - used;
+        return used;
+    }
+
+private:
+    float mean() const {
+        float sum = 0.0f;
+        for (std::size_t i = 0; i < count_; ++i) {
+            sum += recent_[i];
+        }
+        return sum / static_cast<float>(count_);
+    }
+    std::array<float, 20> recent_{};
+    std::size_t next_ = 0, count_ = 0;
+    float owed_ = 0.0f; // Clock time not yet stepped (negative: stepped ahead of it).
+};
+
 int run(const Options& options) {
     platform::Window window({"OpenBL Viewer", options.width, options.height});
     auto device = rhi::create_vulkan_device(window, {options.validation, options.vsync});
@@ -5059,10 +5103,12 @@ int run(const Options& options) {
         // Sequence captures step the game by a frame of the sequence each
         // frame, so that movement and animation keep time with each other.
         const bool fixed_step = options.screenshot && options.sequence > 0;
+        FramePacer frame_pacer;
         float run_time = 0.0f; // Seconds since the start, as --hold reads them.
         while (window.poll_events()) {
             const auto now = std::chrono::steady_clock::now();
-            const float dt = fixed_step ? 1.0f / options.sequence_fps : std::chrono::duration<float>(now - last).count();
+            const float dt = fixed_step ? 1.0f / options.sequence_fps
+                                        : frame_pacer.step(std::chrono::duration<float>(now - last).count());
             last = now;
             run_time += dt;
             platform::Input held_input = window.input();
