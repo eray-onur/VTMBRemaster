@@ -32,6 +32,7 @@
 #include "openbl/sim/reactions.hpp"
 #include "openbl/sim/world.hpp"
 
+#include <functional>
 #include <map>
 #include <random>
 #include <string>
@@ -84,6 +85,9 @@ public:
     // Whether the reactions move or turn NPC `id` now (NpcCombat leaves its
     // own turning to noises to them then).
     bool handling(sim::EntityId id) const { return state(id) != State::None; }
+    // NPCs that take no notice of what they hear now (the one talked to, one
+    // held): skipped by hear().
+    void set_skip(std::function<bool(sim::EntityId)> skip) { skip_ = std::move(skip); }
     // What happened, one line each ("pedestrian_male flees (criminal 3)"),
     // since last taken.
     std::vector<std::string> take_log() { return std::exchange(log_, {}); }
@@ -133,6 +137,7 @@ private:
     const NavGraph* graph_ = nullptr;
     std::map<sim::EntityId, Npc> npcs_;
     std::vector<std::string> log_;
+    std::function<bool(sim::EntityId)> skip_;
 };
 
 } // namespace openbl::game

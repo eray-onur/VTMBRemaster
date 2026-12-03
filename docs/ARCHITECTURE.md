@@ -41,6 +41,8 @@ The interpreter is **Python 2.1, the version the game embeds** (its compiled scr
 
 The game layer (`src/game`) holds a game being played: `game::Session` owns the rules, the script host and every visited map's world, and carries out level changes, moving the player with their character from one world to the next. A map the player returns to is the world they left, as the original keeps each visited map's state.
 
+The NPCs' game systems (fights, reactions, the cops, the sequences they play) tick once a frame on the world's clock, whether the player walks, talks or has a screen up, as the original's server runs on through conversations. The clock is slowed by Celerity and stops while the game is paused. The NPC talked to, and one held by the player (fed on, grappled, under a power), take no part in reactions meanwhile.
+
 **Current shape.** `cmake/Python21.cmake` builds the interpreter as a static library with OpenBL's own `config.h` and module table: no threads, no dynamic loading, no modules that reach the operating system. `script::PythonHost` (`src/script`) embeds it, one per process for the whole session as in the original. It imports modules through the game's file system (so packs and mods layer as for every other asset), provides the engine's `vampire` module and `G`, and acts on the `sim::World` it is bound to. [scripting/README.md](scripting/README.md) records the API and what is implemented of it.
 
 ### 4. Rendering goes through an RHI

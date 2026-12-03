@@ -738,6 +738,13 @@ public:
         // An NPC the reactions turn or move (to a noise) is theirs to turn.
         npc_combat_.set_handled(
             [this](sim::EntityId id) { return npc_reactions_.handling(id) || discipline_victims_.held(id); });
+        // Nor does the NPC talked to, or one held, react to what it hears.
+        npc_reactions_.set_skip([this](sim::EntityId id) {
+            const game::Dialogue* talk = session_.dialogue();
+            const sim::Player* p = simulation_->player();
+            return (talk && talk->npc() == id) || (p && p->feeding() == id) || feed_animation_.victim() == id ||
+                   stealth_kill_.victim() == id || discipline_victims_.held(id);
+        });
         // NPCs fighting, talking, fed on, being killed or held by a power do
         // not react to the player's acts.
         simulation_->reactions().set_busy([this](sim::EntityId id) {
@@ -1102,8 +1109,6 @@ public:
         // its next. Z with them readied holsters them (unarmed, first person).
         // The world's clock, slowed by Celerity, and the player's, which is
         // not (docs/scripting/disciplines.md#celerity).
-        const float celerity = player.character() ? sim::celerity_rate(*player.character()) : 1.0f;
-        fight_clock_ += dt / celerity;
         player_clock_ += dt;
         if (gun_ready_ && input.pressed(Key::R)) {
             reload(player);
@@ -1324,46 +1329,6 @@ public:
                 }
             }
         }
-        // NPCs fighting back, and their blows on the player.
-        // Celerity 3 and up: others' bullets fly where the player can see
-        // them, slower (docs/scripting/disciplines.md#celerity).
-        {
-            static constexpr float kSlowBullets[6] = {0, 0, 0, 1.1f, 1.3f, 1.5f};
-            const int level = player.character() ? std::clamp(player.character()->current("Active_Celerity"), 0, 5) : 0;
-            npc_combat_.set_slow_bullets(kSlowBullets[level]);
-        }
-        for (const game::NpcBlow& blow : npc_combat_.update(*simulation_, npc_actions_, player, fight_clock_, melee_rng_)) {
-            resolve_npc_blow(player, blow);
-        }
-        if (npc_combat_.fighting_anyone(*simulation_)) {
-            simulation_->note_combat(); // The schemes' combat music.
-        }
-        npc_reactions_.update(*simulation_, npc_actions_, npc_combat_, player, fight_clock_, dt, melee_rng_);
-        // The cops (docs/scripting/reactions.md#cops): those fighting the
-        // player are its pursuit; those made for a crime are sent to the scene.
-        int pursuing = 0, hunting = 0;
-        for (sim::EntityId id = 0; id < simulation_->entity_count(); ++id) {
-            const sim::Entity* e = simulation_->entity(id);
-            if (!e || e->removed() || !npc_combat_.fighting(id)) {
-                continue;
-            }
-            if (formats::iequals(e->classname(), "npc_VCop")) {
-                ++pursuing;
-            } else if (formats::iequals(e->classname(), "npc_VHunter")) {
-                ++hunting;
-            }
-        }
-        simulation_->cops().set_pursuing(*simulation_, pursuing);
-        simulation_->cops().set_hunting(*simulation_, hunting);
-        for (const sim::CopResponse::Spawned& s : simulation_->cops().take_spawned()) {
-            npc_reactions_.send(*simulation_, npc_actions_, s.cop, s.where, fight_clock_);
-        }
-        for (const std::string& line : npc_reactions_.take_log()) {
-            std::cout << "reaction: " << line << "\n";
-        }
-        for (const std::string& line : npc_combat_.take_log()) {
-            std::cout << "combat: " << line << "\n";
-        }
         // Console commands the scripts ran (`ccmd`): nothing carries them out yet.
         for (const std::string& line : session_.scripts().take_console_commands()) {
             std::cout << "console: " << line << "\n";
@@ -1373,7 +1338,6 @@ public:
         if (const sim::Character* c = player.character(); c && c->current("Active_Celerity") > 1) {
             simulation_->supernatural_act(c->current("Active_Celerity") - 1, 0.5, "Celerity");
         }
-        npc_actions_.update(*simulation_, fight_clock_);
         const sim::EntityId self = player.id();
         third_person_.set_airborne(!player.on_ground());
         const game::CameraView view = third_person_.update(
@@ -1496,6 +1460,7 @@ public:
         const float seen =
             player.character() ? 1.0f - std::clamp(player.character()->fx("Fx_Translucency"), 0, 100) / 100.0f : 1.0f;
         if ((third_person_.body_visible() || glowing) && !body_model_.empty()) {
+            const float celerity = player.character() ? sim::celerity_rate(*player.character()) : 1.0f;
             body_ = render::PlayerBody{body_model_,
                                        player.feet(),
                                        player.facing(),
@@ -1616,6 +1581,7 @@ public:
         simulation_clock_ = time;
         if (!map_changed_) {
             update_conversation(time);
+            update_npcs(time);
         }
         // What the player can use glows (docs/UI.md#use-icons): the
         // material's Sine proxy on $alpha, as its vmt has it.
@@ -3635,6 +3601,58 @@ private:
                      .first;
         }
         return it->second;
+    }
+
+    // The NPCs' game systems, once a frame on the world's clock (slowed by
+    // Celerity; stopped while paused), whether the player walks, talks or
+    // has a screen up, as the original's server runs on: fights and their
+    // blows on the player, reactions, the cops, the sequences played.
+    float npc_time_ = -1.0f;
+    void update_npcs(float time) {
+        const float dt = npc_time_ < 0.0f ? 0.0f : std::clamp(time - npc_time_, 0.0f, 0.1f);
+        npc_time_ = time;
+        fight_clock_ = time;
+        if (sim::Player* player = simulation_->player()) {
+            // Celerity 3 and up: others' bullets fly where the player can see
+            // them, slower (docs/scripting/disciplines.md#celerity).
+            static constexpr float kSlowBullets[6] = {0, 0, 0, 1.1f, 1.3f, 1.5f};
+            const int level =
+                player->character() ? std::clamp(player->character()->current("Active_Celerity"), 0, 5) : 0;
+            npc_combat_.set_slow_bullets(kSlowBullets[level]);
+            for (const game::NpcBlow& blow : npc_combat_.update(*simulation_, npc_actions_, *player, time, melee_rng_)) {
+                resolve_npc_blow(*player, blow);
+            }
+            if (npc_combat_.fighting_anyone(*simulation_)) {
+                simulation_->note_combat(); // The schemes' combat music.
+            }
+            npc_reactions_.update(*simulation_, npc_actions_, npc_combat_, *player, time, dt, melee_rng_);
+        }
+        // The cops (docs/scripting/reactions.md#cops): those fighting the
+        // player are its pursuit; those made for a crime are sent to the scene.
+        int pursuing = 0, hunting = 0;
+        for (sim::EntityId id = 0; id < simulation_->entity_count(); ++id) {
+            const sim::Entity* e = simulation_->entity(id);
+            if (!e || e->removed() || !npc_combat_.fighting(id)) {
+                continue;
+            }
+            if (formats::iequals(e->classname(), "npc_VCop")) {
+                ++pursuing;
+            } else if (formats::iequals(e->classname(), "npc_VHunter")) {
+                ++hunting;
+            }
+        }
+        simulation_->cops().set_pursuing(*simulation_, pursuing);
+        simulation_->cops().set_hunting(*simulation_, hunting);
+        for (const sim::CopResponse::Spawned& s : simulation_->cops().take_spawned()) {
+            npc_reactions_.send(*simulation_, npc_actions_, s.cop, s.where, time);
+        }
+        for (const std::string& line : npc_reactions_.take_log()) {
+            std::cout << "reaction: " << line << "\n";
+        }
+        for (const std::string& line : npc_combat_.take_log()) {
+            std::cout << "combat: " << line << "\n";
+        }
+        npc_actions_.update(*simulation_, time);
     }
 
     // The NPC talked to plays its disposition's stances, changing them on

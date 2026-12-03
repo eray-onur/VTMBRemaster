@@ -254,7 +254,7 @@ void NpcReactions::hear(sim::World& world, NpcActions& actions, NpcCombat& comba
     for (sim::EntityId id = 0; id < world.entity_count(); ++id) {
         const sim::Entity* e = world.entity(id);
         if (!e || e->hidden() || e->removed() || !sim::npc_character_class(e->classname()) || combat.fighting(id) ||
-            e->number("no_alert_state") != 0) {
+            e->number("no_alert_state") != 0 || (skip_ && skip_(id))) {
             continue;
         }
         const sim::Character* c = world.character(id);
