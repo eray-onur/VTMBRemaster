@@ -1,0 +1,58 @@
+# Patrols
+
+NPCs walk patrol paths in 31 of the Steam maps: the Santa Monica cops' beats, guards' rounds, the tutorial's Sabbat. Read from `vampire.dll`: the inputs (`0x1029eb30`, `0x1029ed90`, `0x1029ef60`), the path type table (`0x1049df20`), the point lookup (`0x102d2840`) and the three schedules' texts. Code: `sim::PatrolPath`, `sim::Npc`'s inputs, `game::NpcPatrols`.
+
+## Inputs
+
+Maps fire them as inputs (159 `SetupPatrolType` and 159 `FollowPatrolPath` connections, 87 `ClearPatrolPath`), and level scripts call them as methods (`npc.SetupPatrolType("9999 2 FOLLOW_PATROL_PATH_WALK")`). The dead take none of them.
+
+- **`SetupPatrolType "RepeatCount PathType Schedule"`** (split at spaces or commas) starts a path anew, without points.
+  - A negative repeat count drops the input ("Could not get repeat type").
+  - A path type other than 0–3 counts as 0 ("Invalid Path Type String").
+  - The schedule is found as `NAME`, `SCHED_NAME` or `SCHED_TROIKA_NAME`, in any case.
+- **`FollowPatrolPath "Group Group …"`** adds patrol points to the path and starts it from its first point.
+  - A point is the last entity made whose `hinttype` is 10000 or 800 and whose `Group` is exactly the name (case matters): the 526 `info_node_patrol_point`s, and 31 `info_node_hint`s.
+  - One name that finds nothing drops the whole call ("Could not find node with id …").
+  - A path holds at most 64 points.
+  - With no path yet, it makes one of type 0 with no schedule; such a path is cleared when it is first walked ("Patrol path for '…' has no schedule").
+- **`ClearPatrolPath`** ends the patrol; the NPC stands where it is.
+
+So the order matters: Setup, then Follow. Follow then Setup leaves a path without points.
+
+## Path types
+
+| Type | Walks |
+|---|---|
+| 0 | forward, then round again from the first point |
+| 1 | backward, then round again from the last |
+| 2 | forward, then back (the end point heads the way back) |
+| 3 | backward, then forward |
+
+`RepeatCount` counts the passes after the first: 0 is one pass; 9999, 1000 and 255 are forever for all purposes. A finished patrol clears itself.
+
+## Walking
+
+| Schedule | Gait |
+|---|---|
+| `FOLLOW_PATROL_PATH` | `ACT_RUN` |
+| `FOLLOW_PATROL_PATH_WALK` | `ACT_WALK` |
+| `FOLLOW_PATROL_PATH_HUNT` | `ACT_HUNT_WALK` where the model has it, else `ACT_WALK` |
+
+- The NPC walks to the point the path is at, by the map's node graph (every patrol point is a graph node), at its sequence's ground speed. The Santa Monica cop's forward walk is 53.8 units a second.
+- Within 20 units of the point (`TASK_SET_TOLERANCE_DISTANCE 20`) the path moves on. There is no stop at a point by default.
+- Only an NPC nothing else has patrols (`game::NpcOwner`): the original picks the patrol in its Idle state's branch, before the disposition's stances. One that fights, reacts or talks keeps its place in the path and heads for the same point after.
+- An NPC with a patrol does not roll to look around.
+- While it walks, its eyes look at where it goes next.
+
+## Where OpenBL differs
+
+- It turns at 360 degrees a second, as OpenBL's other walkers do.
+- A point no way leads to: the NPC stands and tries again every 2 seconds. The original's failure schedule is not read.
+- Weapon gaits (`ACT_WALK_<weapon>`, the relaxed runs) are not picked.
+- A walking NPC keeps the lighting of where it stood at the map's start.
+
+## Not built
+
+- **Stops at points.** A point's `ip_percent` rolls for its `target_name`, an interesting place, where the NPC would act a while. Interesting places are not built (51 stops in 15 maps).
+- **Doors on the way** are not opened by patrollers.
+- Ten patrols are broken in the shipped maps and stay so. Among them `la_malkavian_3`'s `malk3_MapLoad`, which names a ghoul that does not exist (the Python error OpenBL prints is the original's too).

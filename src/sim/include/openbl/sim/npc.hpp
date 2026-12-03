@@ -8,8 +8,12 @@
 // take_item); the HUD's Lootable icon while there is something.
 
 #include "openbl/sim/entity.hpp"
+#include "openbl/sim/patrol.hpp"
+
+#include <optional>
 
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace openbl::sim {
@@ -36,11 +40,31 @@ public:
     // Nothing goes into a body.
     bool give_item(World&, std::string_view, EntityId) override { return false; }
 
+    // Its patrol (docs/scripting/patrols.md), by its inputs:
+    // SetupPatrolType "repeats type schedule" starts a path anew;
+    // FollowPatrolPath "group group ..." adds those patrol points (all of
+    // them, or none if one is missing) and starts from the path's first;
+    // ClearPatrolPath ends it. The dead take none of them.
+    bool input(World& world, std::string_view name, std::string_view parameter, EntityId activator,
+               EntityId caller) override;
+    const std::optional<PatrolPath>& patrol() const { return patrol_; }
+    // The game walks it: on to the next point (the patrol over when there is
+    // none), or cleared.
+    void advance_patrol();
+    void clear_patrol() { patrol_.reset(); }
+    // A number new with each change of the path by an input.
+    std::uint32_t patrol_epoch() const { return patrol_epoch_; }
+    // What the inputs complained of, as the original prints it, until taken.
+    std::vector<std::string> take_patrol_warnings() { return std::exchange(patrol_warnings_, {}); }
+
     void save_state(formats::KvNode& out) const override;
     void load_state(World& world, const formats::KvNode& in) override;
 
 private:
     std::vector<std::string> loot_;
+    std::optional<PatrolPath> patrol_;
+    std::uint32_t patrol_epoch_ = 0;
+    std::vector<std::string> patrol_warnings_;
 };
 
 } // namespace openbl::sim

@@ -41,6 +41,8 @@
 #include "openbl/game/npc_actions.hpp"
 #include "openbl/game/npc_bodies.hpp"
 #include "openbl/game/npc_owner.hpp"
+#include "openbl/game/npc_patrols.hpp"
+#include "openbl/sim/npc.hpp"
 #include "openbl/game/anim_events.hpp"
 #include "openbl/game/feed_animation.hpp"
 #include "openbl/game/stealth_kill.hpp"
@@ -737,6 +739,7 @@ public:
         simulation_ = &session.world();
         npc_combat_.reset(game::NavGraph::load(gfs_, session.map()));
         npc_reactions_.reset(npc_combat_.graph());
+        patrols_.reset(npc_combat_.graph());
         // An NPC the reactions turn or move (to a noise) is theirs to turn.
         npc_combat_.set_handled(
             [this](sim::EntityId id) { return npc_reactions_.handling(id) || discipline_victims_.held(id); });
@@ -3652,6 +3655,8 @@ private:
                 look.partner = conversation_.look_at ? conversation_.look_at : player_eye;
             } else if (npc_combat_.fighting(id)) {
                 look.enemy = player_eye;
+            } else if (const auto next = patrols_.waypoint(id)) {
+                look.waypoint = formats::Vec3{(*next)[0], (*next)[1], eyes.position[2]}; // At its eyes' height.
             }
             characters_->set_view_target(static_cast<std::int32_t>(id),
                                          gaze.update(time, dt, eyes.position, eyes.forward, look));
@@ -3706,6 +3711,11 @@ private:
         }
         for (const std::string& line : npc_combat_.take_log()) {
             std::cout << "combat: " << line << "\n";
+        }
+        // Patrols (docs/scripting/patrols.md), for the NPCs nothing else has.
+        patrols_.update(*simulation_, npc_actions_, time, dt, [this](sim::EntityId id) { return owner(id); });
+        for (const std::string& line : patrols_.take_log()) {
+            std::cout << "patrol: " << line << "\n";
         }
         update_bodies(time);
         npc_actions_.update(*simulation_, time);
@@ -3804,6 +3814,7 @@ private:
             f.talking = talk && talk->npc() == id;
             f.fighting = npc_combat_.fighting(id);
             f.reacting = npc_reactions_.handling(id) || npc_actions_.reacting(id);
+            f.patrolling = patrols_.driving(id);
         }
         return game::npc_owner(f);
     }
@@ -3840,7 +3851,9 @@ private:
                     npc_actions_.stop(*simulation_, id);
                 }
                 const sim::Entity* e = simulation_->entity(id);
-                idle.push_back({id, &d, e->number("allow_alert_lookaround") != 0, npc_combat_.enemy_sightings(id)});
+                const auto* npc = dynamic_cast<const sim::Npc*>(e);
+                idle.push_back({id, &d, e->number("allow_alert_lookaround") != 0 && !(npc && npc->patrol()),
+                                npc_combat_.enemy_sightings(id)});
             }
         }
         const auto looking = bodies_.update(
@@ -3859,6 +3872,7 @@ private:
     }
     game::NpcCombat npc_combat_{gfs_};
     game::NpcReactions npc_reactions_;
+    game::NpcPatrols patrols_;
     // The player's powers aimed at others (docs/scripting/disciplines.md#powers-aimed-at-others):
     // their victims, the power shown and whom it is aimed at (its highlight),
     // and a cast made this frame whose caster's effects are to play.

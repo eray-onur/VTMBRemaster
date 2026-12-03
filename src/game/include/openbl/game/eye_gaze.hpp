@@ -31,9 +31,10 @@ sim::EntityId pick_look(const formats::Vec3& eye, const formats::Vec3& head_forw
                         const formats::Vec3& origin, std::span<const LookCandidate> candidates, sim::EntityId self);
 
 // What an NPC may look at, first to last: whom it talks to, its enemy (each
-// only within the cone), else a random look among the candidates.
+// only within the cone), where it walks to next (wherever that is), else a
+// random look among the candidates.
 struct Look {
-    std::optional<formats::Vec3> partner, enemy;
+    std::optional<formats::Vec3> partner, enemy, waypoint;
     std::span<const LookCandidate> candidates;
     formats::Vec3 origin{};
     float body_yaw = 0;

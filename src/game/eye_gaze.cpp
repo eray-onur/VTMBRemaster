@@ -133,6 +133,10 @@ formats::Vec3 EyeGaze::update(float now, float dt, const formats::Vec3& eyes, co
         goal = *look.enemy;
         look_target_ = sim::kNoEntity;
         look_until_ = -1e30f;
+    } else if (look.waypoint) {
+        goal = *look.waypoint; // Walking a way: its next point (0x1026b810).
+        look_target_ = sim::kNoEntity;
+        look_until_ = -1e30f;
     } else if (now < suppress_until_) {
         look_target_ = sim::kNoEntity; // Random looks wait: it was just talking.
         look_until_ = -1e30f;

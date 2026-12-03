@@ -7,6 +7,8 @@
 #include "openbl/sim/world.hpp"
 
 #include <algorithm>
+#include <cstdlib>
+#include <string>
 
 namespace openbl::sim {
 namespace {
@@ -78,8 +80,75 @@ bool Npc::take_item(World& world, std::size_t index, EntityId taker) {
     return true;
 }
 
+bool Npc::input(World& world, std::string_view name, std::string_view parameter, EntityId, EntityId) {
+    const bool setup = formats::iequals(name, "SetupPatrolType"), follow = formats::iequals(name, "FollowPatrolPath");
+    if (!setup && !follow && !formats::iequals(name, "ClearPatrolPath")) {
+        return false;
+    }
+    if (const Character* c = world.character(id()); c && dead(*c)) {
+        return true;
+    }
+    ++patrol_epoch_;
+    if (setup) {
+        const PatrolSetup s = parse_patrol_setup(parameter);
+        for (const std::string& w : s.warnings) {
+            patrol_warnings_.push_back(w);
+        }
+        if (s.ok) {
+            patrol_ = PatrolPath{s.type, s.repeats, s.kind, {}, -1};
+        }
+    } else if (follow) {
+        std::vector<EntityId> points;
+        std::size_t at = 0;
+        while (at < parameter.size()) {
+            const std::size_t end = std::min(parameter.find_first_of(" ,", at), parameter.size());
+            if (end > at) {
+                const std::string_view group = parameter.substr(at, end - at);
+                const EntityId point = find_patrol_point(world, group);
+                if (point == kNoEntity) {
+                    patrol_warnings_.push_back("Could not find node with id " + std::string(group));
+                    return true; // The whole call is dropped.
+                }
+                points.push_back(point);
+            }
+            at = end + 1;
+        }
+        if (!patrol_) {
+            patrol_.emplace();
+        }
+        for (const EntityId point : points) {
+            if (patrol_->points.size() < 64) {
+                patrol_->points.push_back(point);
+            }
+        }
+        patrol_->begin();
+    } else {
+        patrol_.reset();
+    }
+    world.touch();
+    return true;
+}
+
+void Npc::advance_patrol() {
+    if (patrol_ && !patrol_->advance()) {
+        patrol_.reset();
+    }
+}
+
 void Npc::save_state(formats::KvNode& out) const {
     Entity::save_state(out);
+    if (patrol_) {
+        formats::KvNode& p = formats::add_block(out, "patrol");
+        formats::add_value(p, "type", std::to_string(patrol_->type));
+        formats::add_value(p, "repeats", std::to_string(patrol_->repeats));
+        formats::add_value(p, "kind", std::to_string(static_cast<int>(patrol_->kind)));
+        formats::add_value(p, "index", std::to_string(patrol_->index));
+        std::string points;
+        for (const EntityId point : patrol_->points) {
+            points += (points.empty() ? "" : " ") + std::to_string(point);
+        }
+        formats::add_value(p, "points", points);
+    }
     if (!loot_.empty()) {
         std::string all;
         for (const std::string& i : loot_) {
@@ -91,6 +160,24 @@ void Npc::save_state(formats::KvNode& out) const {
 
 void Npc::load_state(World& world, const formats::KvNode& in) {
     Entity::load_state(world, in);
+    patrol_.reset();
+    if (const formats::KvNode* p = formats::block_of(in, "patrol")) {
+        PatrolPath path;
+        path.type = static_cast<int>(formats::number_of(*p, "type"));
+        path.repeats = static_cast<int>(formats::number_of(*p, "repeats"));
+        path.kind = static_cast<PatrolKind>(static_cast<int>(formats::number_of(*p, "kind")));
+        path.index = static_cast<int>(formats::number_of(*p, "index"));
+        const std::string points(formats::value_of(*p, "points"));
+        std::size_t at = 0;
+        while (at < points.size()) {
+            const std::size_t sp = std::min(points.find(' ', at), points.size());
+            if (sp > at) {
+                path.points.push_back(static_cast<EntityId>(std::strtoul(points.substr(at, sp - at).c_str(), nullptr, 10)));
+            }
+            at = sp + 1;
+        }
+        patrol_ = std::move(path);
+    }
     if (const formats::KvNode* n = in.find("loot")) {
         loot_.clear();
         std::size_t at = 0;

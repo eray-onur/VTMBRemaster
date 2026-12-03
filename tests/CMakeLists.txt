@@ -20,6 +20,7 @@ add_executable(openbl_tests
     test_conversation_body.cpp
     test_dialogue.cpp
     test_npc_bodies.cpp
+    test_patrols.cpp
     test_eye_gaze.cpp
     test_discipline_targets.cpp
     test_dlg.cpp
