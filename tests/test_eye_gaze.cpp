@@ -123,3 +123,66 @@ TEST_CASE("Eye gaze: glances every 5 to 8 seconds, held 0.15 to 0.25 s") {
     CHECK(seen[1] == 2);
     CHECK(seen[2] == 0);
 }
+
+// vampire.dll's random look (0x1026ba90): who an idle NPC's eyes settle on.
+TEST_CASE("Eye gaze: an idle NPC looks at whoever is nearest ahead of it") {
+    const formats::Vec3 eyes{0, 0, 64}, ahead{1, 0, 0}, origin{0, 0, 0};
+    const auto someone = [](sim::EntityId id, float x, float y) {
+        return game::LookCandidate{id, {x, y, 64}, {x, y, 0}};
+    };
+    const auto pick = [&](std::vector<game::LookCandidate> c) {
+        return game::pick_look(eyes, ahead, 0.0f, origin, c, 1);
+    };
+    CHECK(pick({someone(2, 200, 0)}) == 2);
+    CHECK(pick({someone(2, 200, 150)}) == sim::kNoEntity); // 37 degrees off.
+    CHECK(pick({someone(2, 200, 100)}) == 2);              // 27 degrees.
+    CHECK(pick({someone(2, -100, 0)}) == sim::kNoEntity);  // Behind: outside the sphere ahead.
+    CHECK(pick({someone(2, 650, 0)}) == sim::kNoEntity);   // Past it.
+    CHECK(pick({someone(2, 590, 0)}) == 2);
+    CHECK(pick({someone(2, 300, 0), someone(3, 100, 10)}) == 3); // The nearer.
+    CHECK(pick({someone(1, 100, 0)}) == sim::kNoEntity);         // Not itself.
+
+    game::EyeGaze gaze(5);
+    gaze.set_disposition(neutral());
+    std::vector<game::LookCandidate> about{someone(2, 200, 0)};
+    game::Look look;
+    look.candidates = about;
+    look.self = 1;
+    // No one to talk to or fight: the candidate, held 1 to 5 whole seconds.
+    auto at = gaze.update(0.0f, 0.0f, eyes, ahead, look);
+    CHECK(gaze.looking_at() == 2);
+    CHECK(at == formats::Vec3{200, 0, 64});
+    // It walks out of the cone: dropped at once; no one else: ahead, tried again in 0.5 s.
+    about[0] = someone(2, 0, 200);
+    look.candidates = about;
+    for (int i = 1; i <= 10; ++i) {
+        at = gaze.update(static_cast<float>(i) * 0.03f, 0.03f, eyes, ahead, look);
+    }
+    CHECK(gaze.looking_at() == sim::kNoEntity);
+    CHECK(at[0] == doctest::Approx(25.0f).epsilon(0.01));
+    about[0] = someone(2, 150, 0);
+    look.candidates = about;
+    gaze.update(0.5f, 0.03f, eyes, ahead, look);
+    CHECK(gaze.looking_at() == sim::kNoEntity); // Not yet.
+    gaze.update(0.85f, 0.03f, eyes, ahead, look);
+    CHECK(gaze.looking_at() == 2);
+    // An enemy in the cone comes first; whom it talks to before that, and
+    // random looks stay off for 2 s after.
+    look.enemy = formats::Vec3{100, 20, 64};
+    at = gaze.update(1.0f, 10.0f, eyes, ahead, look);
+    CHECK(at[1] == doctest::Approx(20.0f));
+    look.partner = formats::Vec3{100, -20, 64};
+    at = gaze.update(1.1f, 10.0f, eyes, ahead, look);
+    CHECK(at[1] == doctest::Approx(-20.0f));
+    look.partner.reset();
+    look.enemy.reset();
+    about[0] = someone(2, 0, 200); // Its old look is gone too.
+    look.candidates = about;
+    gaze.update(1.2f, 0.03f, eyes, ahead, look);
+    about[0] = someone(2, 150, 0);
+    look.candidates = about;
+    gaze.update(2.0f, 0.03f, eyes, ahead, look);
+    CHECK(gaze.looking_at() == sim::kNoEntity); // Still within 2 s of the partner.
+    gaze.update(3.2f, 0.03f, eyes, ahead, look);
+    CHECK(gaze.looking_at() == 2);
+}

@@ -41,8 +41,47 @@ formats::Vec3 EyeGaze::keypad_point(const formats::Vec3& eyes, const formats::Ve
             eyes[2] - kAhead * std::sin(p)};
 }
 
+namespace {
+
+bool in_cone(const formats::Vec3& eyes, const formats::Vec3& forward, const formats::Vec3& point) {
+    const formats::Vec3 to{point[0] - eyes[0], point[1] - eyes[1], point[2] - eyes[2]};
+    const float d = length(to);
+    return d > 1e-3f && (to[0] * forward[0] + to[1] * forward[1] + to[2] * forward[2]) / d > kCone;
+}
+
+} // namespace
+
+sim::EntityId pick_look(const formats::Vec3& eye, const formats::Vec3& head_forward, float body_yaw,
+                        const formats::Vec3& origin, std::span<const LookCandidate> candidates, sim::EntityId self) {
+    const float yaw = body_yaw / kDegrees;
+    const formats::Vec3 centre{eye[0] + 300.0f * std::cos(yaw), eye[1] + 300.0f * std::sin(yaw), eye[2]};
+    sim::EntityId best = sim::kNoEntity;
+    float nearest = 16384.0f;
+    for (const LookCandidate& c : candidates) {
+        if (c.id == self) {
+            continue;
+        }
+        // In the sphere: where it stands, or its head.
+        const float reach = std::min(length({c.origin[0] - centre[0], c.origin[1] - centre[1], c.origin[2] - centre[2]}),
+                                     length({c.eye[0] - centre[0], c.eye[1] - centre[1], c.eye[2] - centre[2]}));
+        const float d = length({c.eye[0] - origin[0], c.eye[1] - origin[1], c.eye[2] - origin[2]});
+        if (reach <= 300.0f && d < nearest && in_cone(eye, head_forward, c.eye)) {
+            nearest = d;
+            best = c.id;
+        }
+    }
+    return best;
+}
+
 formats::Vec3 EyeGaze::update(float now, float dt, const formats::Vec3& eyes, const formats::Vec3& forward,
                               const std::optional<formats::Vec3>& partner) {
+    Look look;
+    look.partner = partner;
+    return update(now, dt, eyes, forward, look);
+}
+
+formats::Vec3 EyeGaze::update(float now, float dt, const formats::Vec3& eyes, const formats::Vec3& forward,
+                              const Look& look) {
     if (!started_) {
         // The first glance after an interval, not at once (the constructor's
         // 0 would glance on the first update; OpenBL waits).
@@ -78,15 +117,43 @@ formats::Vec3 EyeGaze::update(float now, float dt, const formats::Vec3& eyes, co
             }
         }
     }
-    // The goal: a keypad direction, else the partner within the cone, else ahead.
+    // The goal: a keypad direction; else the partner, else the enemy, within
+    // the cone; else a random look's target; else ahead.
     formats::Vec3 goal{eyes[0] + kAhead * forward[0], eyes[1] + kAhead * forward[1], eyes[2] + kAhead * forward[2]};
+    if (look.partner) {
+        suppress_until_ = now + 2.0f;
+    }
     if (relative_ > 0) {
         goal = keypad_point(eyes, forward, relative_);
-    } else if (partner) {
-        const formats::Vec3 to{(*partner)[0] - eyes[0], (*partner)[1] - eyes[1], (*partner)[2] - eyes[2]};
-        const float d = length(to);
-        if (d > 1e-3f && (to[0] * forward[0] + to[1] * forward[1] + to[2] * forward[2]) / d > kCone) {
-            goal = *partner;
+    } else if (look.partner && in_cone(eyes, forward, *look.partner)) {
+        goal = *look.partner;
+        look_target_ = sim::kNoEntity;
+        look_until_ = -1e30f;
+    } else if (look.enemy && in_cone(eyes, forward, *look.enemy)) {
+        goal = *look.enemy;
+        look_target_ = sim::kNoEntity;
+        look_until_ = -1e30f;
+    } else if (now < suppress_until_) {
+        look_target_ = sim::kNoEntity; // Random looks wait: it was just talking.
+        look_until_ = -1e30f;
+    } else {
+        const auto find = [&](sim::EntityId id) -> const LookCandidate* {
+            for (const LookCandidate& c : look.candidates) {
+                if (c.id == id) {
+                    return &c;
+                }
+            }
+            return nullptr;
+        };
+        const LookCandidate* target = look_target_ != sim::kNoEntity ? find(look_target_) : nullptr;
+        if (now >= look_until_ || (look_target_ != sim::kNoEntity && (!target || !in_cone(eyes, forward, target->eye)))) {
+            look_target_ = pick_look(eyes, forward, look.body_yaw, look.origin, look.candidates, look.self);
+            target = look_target_ != sim::kNoEntity ? find(look_target_) : nullptr;
+            seed_ = seed_ * 1664525u + 1013904223u;
+            look_until_ = now + (target ? static_cast<float>(1 + (seed_ >> 8) % 5u) : 0.5f);
+        }
+        if (target) {
+            goal = target->eye;
         }
     }
     goal_ = goal;

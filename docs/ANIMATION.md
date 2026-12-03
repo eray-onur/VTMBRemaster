@@ -92,7 +92,12 @@ All the looking is done by the eyes. No character model has a bone controller or
   - Apathy's are [7, 8, 9]: an eye-roll.
   - Lay and Damaged have [0, 0, 0]: no glance shows.
   - The footage shows one: the Killer's eyes up and back in 0.23 s.
-- **After the conversation** the eyes rest again, looking where their eyeballs point. The original's other looks are not done: random nearby entities, the enemy, the navigation goal, sounds, and the `LookAtEntity` inputs.
+- **Outside conversations** every NPC in view within 1,200 units of the player looks, in this order (0x1026b810):
+  - a glance in progress;
+  - its enemy, within the cone: an NPC fighting looks at the player;
+  - a random look (0x1026ba90). Of the NPCs and the player standing within 300 units of the point 300 units ahead of its body, and within the cone of its head, it takes the one whose eyes are nearest to where it stands, and looks at those eyes for 1 to 5 whole seconds, or until they leave the cone. With no one, it looks ahead and tries again after 0.5 s. No line of sight is asked. Random looks stay off until 2 s after a conversation.
+  - OpenBL leaves out an Obfuscated player, and does not update NPCs out of view or further off (the original slows those to a second and more between updates).
+  - Not done: the original's looks at its navigation waypoint, at combat and danger sounds, and the `LookAtEntity` inputs.
 
 The renderer aims each iris at the target and lets the lids follow ([RENDERING.md](RENDERING.md#eyes-eyes)).
 

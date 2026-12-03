@@ -3581,41 +3581,81 @@ private:
     // begins (OpenBL's; the original drops it in one frame).
     static constexpr float kGestureCut = 0.3f;
     std::optional<std::vector<game::DispositionParams>> disposition_params_;
-    // The eyes of the NPCs talked to, kept as their glances are.
+    // The NPCs' eyes, kept as their glances and looks are.
     std::map<sim::EntityId, game::EyeGaze> gazes_;
-    sim::EntityId gazing_ = sim::kNoEntity;
+    std::vector<sim::EntityId> eyed_npcs_; // Every character NPC, found as the map makes them.
+    std::size_t eyed_npcs_counted_ = 0;
     float gaze_time_ = 0;
 
-    // The NPC talked to looks at the player's eyes (its feet + 64), glancing
-    // aside now and then (docs/ANIMATION.md#eyes); after, its eyes rest.
+    // Where the NPCs in view look (docs/ANIMATION.md#eyes): the one talked
+    // to at the player's eyes, or into the camera for a shot with DialogPOV;
+    // one fighting at the player; an idle one at whoever is nearest ahead of
+    // it, a few seconds at a time; each glancing aside now and then.
     void update_gaze(float time) {
-        if (gazing_ != conversing_) {
-            if (gazing_ != sim::kNoEntity) {
-                characters_->set_view_target(static_cast<std::int32_t>(gazing_), std::nullopt);
-            }
-            gazing_ = conversing_;
-        }
         const float dt = std::clamp(time - gaze_time_, 0.0f, 0.1f);
         gaze_time_ = time;
-        if (gazing_ == sim::kNoEntity) {
-            return;
+        for (; eyed_npcs_counted_ < simulation_->entity_count(); ++eyed_npcs_counted_) {
+            const auto id = static_cast<sim::EntityId>(eyed_npcs_counted_);
+            const sim::Entity* e = simulation_->entity(id);
+            if (e && sim::npc_character_class(e->classname())) {
+                eyed_npcs_.push_back(id);
+            }
         }
-        const auto eyes = characters_->eyes(static_cast<std::int32_t>(gazing_));
-        if (!eyes) {
-            return;
+        if (!disposition_params_) {
+            disposition_params_ = game::resolve_dispositions(session_.dispositions());
         }
-        auto& gaze = gazes_.try_emplace(gazing_, static_cast<std::uint32_t>(gazing_) * 2246822519u + 3u).first->second;
-        if (disposition_params_ && !disposition_params_->empty()) {
-            const auto [name, level] = session_.disposition_of(gazing_);
-            gaze.set_disposition((*disposition_params_)[game::find_disposition(*disposition_params_, name, level)]);
-        }
-        std::optional<formats::Vec3> partner = conversation_.look_at;
-        if (const sim::Player* player = simulation_->player(); player && !partner) {
+        const sim::Player* player = simulation_->player();
+        std::optional<formats::Vec3> player_eye;
+        if (player) {
             const auto eye = player->eye(); // Its EyePosition: lower when it crouches.
-            partner = formats::Vec3{eye[0], eye[1], eye[2]};
+            player_eye = formats::Vec3{eye[0], eye[1], eye[2]};
         }
-        characters_->set_view_target(static_cast<std::int32_t>(gazing_),
-                                     gaze.update(time, dt, eyes->position, eyes->forward, partner));
+        // What an idle NPC may look at: the NPCs about, and the player.
+        std::vector<game::LookCandidate> candidates;
+        std::vector<std::pair<sim::EntityId, render::CharacterRenderer::Eyes>> seen;
+        for (const sim::EntityId id : eyed_npcs_) {
+            const sim::Entity* e = simulation_->entity(id);
+            const sim::Character* c = simulation_->character(id);
+            if (!e || e->removed() || e->hidden() || (c && sim::dead(*c))) {
+                if (gazes_.erase(id) != 0) {
+                    characters_->set_view_target(static_cast<std::int32_t>(id), std::nullopt);
+                }
+                continue;
+            }
+            const formats::Vec3 at = e->position();
+            const auto eyes = characters_->in_view(static_cast<std::int32_t>(id))
+                                  ? characters_->eyes(static_cast<std::int32_t>(id))
+                                  : std::nullopt;
+            candidates.push_back({id, eyes ? eyes->position : formats::Vec3{at[0], at[1], at[2] + 64.0f}, at});
+            // Near enough for its eyes to show (the original slows the look
+            // of NPCs past 533 units to a second and more between updates).
+            if (eyes && (!player_eye || std::hypot(at[0] - (*player_eye)[0], at[1] - (*player_eye)[1]) < 1200.0f)) {
+                seen.emplace_back(id, *eyes);
+            }
+        }
+        if (player && player_eye && !simulation_->perception().obfuscated(*simulation_)) {
+            candidates.push_back({player->id(), *player_eye, player->feet()});
+        }
+        for (const auto& [id, eyes] : seen) {
+            auto& gaze = gazes_.try_emplace(id, static_cast<std::uint32_t>(id) * 2246822519u + 3u).first->second;
+            if (!disposition_params_->empty()) {
+                const auto [name, level] = session_.disposition_of(id);
+                gaze.set_disposition((*disposition_params_)[game::find_disposition(*disposition_params_, name, level)]);
+            }
+            const sim::Entity* e = simulation_->entity(id);
+            game::Look look;
+            look.candidates = candidates;
+            look.origin = e->position();
+            look.body_yaw = e->yaw();
+            look.self = id;
+            if (id == conversing_) {
+                look.partner = conversation_.look_at ? conversation_.look_at : player_eye;
+            } else if (npc_combat_.fighting(id)) {
+                look.enemy = player_eye;
+            }
+            characters_->set_view_target(static_cast<std::int32_t>(id),
+                                         gaze.update(time, dt, eyes.position, eyes.forward, look));
+        }
     }
 
     // The NPCs' game systems, once a frame on the world's clock (slowed by

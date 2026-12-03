@@ -7,11 +7,38 @@
 
 #include "openbl/formats/bsp.hpp"
 #include "openbl/game/conversation_body.hpp"
+#include "openbl/sim/entity.hpp"
 
 #include <cstdint>
 #include <optional>
+#include <span>
 
 namespace openbl::game {
+
+// Something an idle NPC's eyes may settle on: another NPC or the player, by
+// its eyes and where it stands.
+struct LookCandidate {
+    sim::EntityId id = sim::kNoEntity;
+    formats::Vec3 eye{}, origin{};
+};
+
+// An idle NPC's random look (vampire.dll 0x1026ba90): of the candidates
+// standing within 300 units of the point 300 units ahead of its body
+// (`body_yaw`, degrees, from `eye`), and within 30 degrees of the way its
+// head faces, the one whose eyes are nearest to where it stands
+// (`origin`); kNoEntity if none. Not itself. No line of sight is asked.
+sim::EntityId pick_look(const formats::Vec3& eye, const formats::Vec3& head_forward, float body_yaw,
+                        const formats::Vec3& origin, std::span<const LookCandidate> candidates, sim::EntityId self);
+
+// What an NPC may look at, first to last: whom it talks to, its enemy (each
+// only within the cone), else a random look among the candidates.
+struct Look {
+    std::optional<formats::Vec3> partner, enemy;
+    std::span<const LookCandidate> candidates;
+    formats::Vec3 origin{};
+    float body_yaw = 0;
+    sim::EntityId self = sim::kNoEntity;
+};
 
 class EyeGaze {
 public:
@@ -28,6 +55,15 @@ public:
     // head's facing; else 25 units straight ahead.
     formats::Vec3 update(float now, float dt, const formats::Vec3& eyes, const formats::Vec3& forward,
                          const std::optional<formats::Vec3>& partner);
+    // The same with all it may look at (CAI_BaseNPC's look, 0x1026b810).
+    // With neither partner nor enemy in the cone it looks at a candidate
+    // picked by pick_look, held 1 to 5 whole seconds (or until it leaves the
+    // cone); with none to pick, ahead, picking again after 0.5 s. A partner
+    // keeps random looks off until 2 s after it has gone.
+    formats::Vec3 update(float now, float dt, const formats::Vec3& eyes, const formats::Vec3& forward,
+                         const Look& look);
+    // Whom a random look has settled on (kNoEntity: no one), for tests.
+    sim::EntityId looking_at() const { return look_target_; }
 
     // A keypad direction (1-9, 5 straight ahead; 7 8 9 up, 1 4 7 to the
     // NPC's left) from `eyes` facing `forward`: 20 degrees off in pitch and
@@ -50,6 +86,9 @@ private:
     std::optional<float> fidget_time_; // m_flEyeFidgetTime; none: none due (FLT_MAX).
     float step_time_ = 0;              // m_flEyeFidgetStepTime: held until then.
     bool started_ = false;
+    sim::EntityId look_target_ = sim::kNoEntity; // The random look's.
+    float look_until_ = -1e30f;
+    float suppress_until_ = -1e30f;
 };
 
 } // namespace openbl::game
