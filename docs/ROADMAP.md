@@ -257,10 +257,11 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [ ] Sound, waiting for their gameplay: physics impacts and scrapes, computers, stealth kills, targeted disciplines, ejected shells; also NPC barks and idles, the original's levels for effect sounds
 - [x] Sound: the combat music while cops or hunters chase the player, the alert music through the heightened alert after ([AUDIO.md](AUDIO.md))
 - [ ] Sound: room effects (`RoomDSP`, dry), occlusion, ducking under speech
-- [ ] Dialogue camera: turn limits, `DialogPOV` and `AutoPositionFromTarget`, attachments and named entities; NPCs turning over time
+- [ ] Dialogue camera: turn limits, `DialogPOV` and `AutoPositionFromTarget`, attachments and named entities
 - [x] Lip-sync, as the original's client does it: phonemes of the voice's `.lip` blended over the model's phoneme filter window, through the default and the character's own phoneme sets, onto its flex controllers in step with the voice; eyelids from the eyeballs' lid heights; blinking every 2.5 to 6 s with the client's 0.3 s curve ([ANIMATION.md](ANIMATION.md#lip-sync))
 - [x] Faces in conversation: the disposition's resting and talking expressions (`npc.SetDisposition`, `dispositiontable.txt` with its Neutral and CopyDataFrom inheritance), loud expressions on the voice's `loud` stretches, lip-sync on top ([ANIMATION.md](ANIMATION.md#faces))
-- [ ] Dialogue: the choreography's gestures, expressions and sequences (`.vcd`), dispositions' stances, fidgets and eye targets; faces of NPCs not talked to, dialogue disciplines (`DialogDiscipline`, `SeductiveFeed`), replies fading in (no mouse selection: the original picks replies by number only)
+- [x] Conversation bodies as vampire.dll plays them: the disposition's stances (`stance_<name>_idle_1..3`, picked again at each loop's end), changes on the line's pauses and while waiting for the reply, fidgets, transitions on `npc.SetDisposition`, the lines' `sequence` events; the NPC turning to the player at 450 degrees a second ([ANIMATION.md](ANIMATION.md#conversation-stances))
+- [ ] Dialogue: the choreography's gestures and expressions (`.vcd`), eye targets; stances outside conversations; faces of NPCs not talked to, dialogue disciplines (`DialogDiscipline`, `SeductiveFeed`), replies fading in (no mouse selection: the original picks replies by number only)
 - [ ] UI screens: inventory, character sheet, journal, menus
 - [ ] Input bindings, audio
 

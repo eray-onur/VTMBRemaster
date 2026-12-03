@@ -143,15 +143,26 @@ TEST_CASE("Dialogue: the Santa Monica diner as the original shows it to a Gangre
     CHECK_FALSE(session.dialogue());
 
     // The killer: replies picked by the stats of a new character. He turns
-    // from his map facing (66) to the player.
+    // from his map facing (66) to the player at 450 degrees a second, the
+    // first tenth of a second at once.
     const sim::EntityId killer = world.find_by_name("Killer").front();
     CHECK(world.entity(killer)->yaw() == doctest::Approx(66.0f));
     REQUIRE(session.start_dialogue(killer));
     {
         const auto from = world.entity(killer)->origin();
         const auto to = world.player()->feet();
-        CHECK(world.entity(killer)->yaw() ==
-              doctest::Approx(std::atan2(to[1] - from[1], to[0] - from[0]) * 57.29578f).epsilon(0.001));
+        const float want = std::atan2(to[1] - from[1], to[0] - from[0]) * 57.29578f;
+        auto off = [&] {
+            const float d = std::fmod(want - world.entity(killer)->yaw() + 540.0f, 360.0f) - 180.0f;
+            return std::abs(d);
+        };
+        const float start = std::abs(std::fmod(want - 66.0f + 540.0f, 360.0f) - 180.0f);
+        REQUIRE(start > 45.0f);
+        CHECK(off() == doctest::Approx(start - 45.0f).epsilon(0.001));
+        session.advance(0.05);
+        CHECK(off() == doctest::Approx(std::max(start - 67.5f, 0.0f)).epsilon(0.001));
+        session.advance(1.0);
+        CHECK(off() < 0.01f);
         CHECK(world.entity(killer)->origin() == from); // Turned where he stands.
     }
     d = session.dialogue();

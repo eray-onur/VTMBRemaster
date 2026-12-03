@@ -786,17 +786,45 @@ bool Session::start_dialogue(sim::EntityId npc) {
     if (voices.ends_with(".dlg")) {
         voices.resize(voices.size() - 4);
     }
-    // The NPC turns to face the player.
+    // The NPC turns to face where the player stands (vampire.dll's
+    // StartDialog, 0x102c0270: LookAtEntity sets the ideal yaw once).
+    turning_.reset();
     if (const sim::Player* player = current_->world->player()) {
         const formats::Vec3 from = e->position();
         const formats::Vec3 to = player->feet();
         if (to[0] != from[0] || to[1] != from[1]) {
-            current_->world->entity(npc)->face(*current_->world,
-                                               std::atan2(to[1] - from[1], to[0] - from[0]) * 57.29577951308232f);
+            turning_.emplace(npc, std::atan2(to[1] - from[1], to[0] - from[0]) * 57.29577951308232f);
         }
     }
     dialogue_ = std::make_unique<Dialogue>(std::move(file), *current_->world, *scripts_, npc, std::move(voices));
-    return dialogue();
+    if (!dialogue()) {
+        turning_.reset();
+        return false;
+    }
+    turn_talker(0.1);
+    return true;
+}
+
+void Session::turn_talker(double seconds) {
+    if (!turning_ || !dialogue()) {
+        turning_.reset();
+        return;
+    }
+    sim::Entity* e = current_->world->entity(turning_->first);
+    if (!e || e->removed()) {
+        turning_.reset();
+        return;
+    }
+    const float want = turning_->second;
+    float diff = std::fmod(want - e->yaw(), 360.0f);
+    diff += diff > 180.0f ? -360.0f : diff < -180.0f ? 360.0f : 0.0f;
+    const float step = kTalkTurnSpeed * static_cast<float>(std::max(seconds, 0.0));
+    if (std::abs(diff) <= step) {
+        e->face(*current_->world, want);
+        turning_.reset();
+    } else {
+        e->face(*current_->world, e->yaw() + (diff > 0.0f ? step : -step));
+    }
 }
 
 const formats::CameraShot* Session::camera_shot(std::string_view name) {
@@ -885,6 +913,9 @@ bool Session::advance(double seconds) {
         sim::run_disciplines(*p->character(), std::max(seconds, 0.0) * sim::celerity_rate(*p->character()));
     }
     current_->world->advance(seconds);
+    if (turning_) {
+        turn_talker(seconds);
+    }
     return change_level();
 }
 

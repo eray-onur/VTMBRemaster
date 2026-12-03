@@ -30,6 +30,7 @@
 #include "openbl/audio/mixer.hpp"
 #include "openbl/formats/mp3.hpp"
 #include "openbl/formats/vcd.hpp"
+#include "openbl/game/conversation_body.hpp"
 #include "openbl/game/face.hpp"
 #include "openbl/formats/expressions.hpp"
 #include "openbl/formats/lip.hpp"
@@ -490,6 +491,19 @@ bool box_visible(const glm::mat4& view_projection, const std::array<float, 3>& l
     return std::find(outside.begin(), outside.end(), 8) == outside.end();
 }
 
+// The conversation under way, as the main loop knows it each frame: the NPC
+// talked to (kNoEntity: none), the line it is on, whether its voice plays
+// and how far, whether the player cut it short, and the line's
+// choreography (its .vcd events).
+struct Conversation {
+    sim::EntityId npc = sim::kNoEntity;
+    std::uint64_t line = 0;
+    bool speaking = false;
+    float voice_time = 0;
+    bool cut = false;
+    std::shared_ptr<const std::vector<formats::VcdEvent>> events;
+};
+
 class Scene {
 public:
     virtual ~Scene() = default;
@@ -501,6 +515,9 @@ public:
     virtual void set_walking(bool, viewer::Camera&) {}
     // A character's facial flex controllers (lip-sync); empty: its own again.
     virtual void set_face(sim::EntityId, const std::map<std::string, float>&) {}
+    // The conversation now (before draw()): the NPC talked to moves as its
+    // disposition and the line's choreography have it.
+    virtual void converse(const Conversation&) {}
     virtual void walk(const platform::Input&, viewer::Camera&, float) {}
     // The game moved to another map (a level change): the scene must be rebuilt.
     virtual bool map_changed() const { return false; }
@@ -819,6 +836,8 @@ public:
             characters_->set_face(static_cast<std::int32_t>(id), controllers);
         }
     }
+
+    void converse(const Conversation& c) override { conversation_ = c; }
 
     std::optional<game::ShotPlacement> shot_point(const formats::ShotPoint& point, sim::EntityId npc) const override {
         sim::EntityId id = sim::kNoEntity;
@@ -1583,6 +1602,9 @@ public:
             map_changed_ = session_.advance(time - *simulation_clock_);
         }
         simulation_clock_ = time;
+        if (!map_changed_) {
+            update_conversation(time);
+        }
         // What the player can use glows (docs/UI.md#use-icons): the
         // material's Sine proxy on $alpha, as its vmt has it.
         if (props_) {
@@ -3526,6 +3548,107 @@ private:
     game::MeleeMoves melee_moves_;
     game::MeleeFighter fighter_;
     game::NpcActions npc_actions_{gfs_};
+    // The conversation (converse()), and the bodies of the NPCs talked to,
+    // kept from one conversation to the next as their stance is.
+    Conversation conversation_;
+    struct Talker {
+        game::ConversationBody body;
+        std::uint32_t shown = 0; // The body's number last handed to npc_actions_.
+    };
+    std::map<sim::EntityId, Talker> talkers_;
+    sim::EntityId conversing_ = sim::kNoEntity;
+    bool conversation_begins_ = false;
+    std::uint64_t conversed_line_ = 0;
+    float voice_mark_ = -1.0f; // The line's events up to here have been seen.
+    bool line_interrupted_ = false;
+    std::optional<std::vector<game::DispositionParams>> disposition_params_;
+
+    Talker& talker(sim::EntityId id) {
+        auto it = talkers_.find(id);
+        if (it == talkers_.end()) {
+            const auto stance = [](const game::NpcActions::SequenceInfo& s) {
+                return game::StanceSequence{s.label, s.duration, s.looping};
+            };
+            auto find = [this, id, stance](std::string_view label) -> std::optional<game::StanceSequence> {
+                const auto s = npc_actions_.sequence(*simulation_, id, label);
+                return s ? std::optional(stance(*s)) : std::nullopt;
+            };
+            auto heaviest = [this, id, stance]() -> std::optional<game::StanceSequence> {
+                const auto s = npc_actions_.heaviest(*simulation_, id, "ACT_IDLE");
+                return s ? std::optional(stance(*s)) : std::nullopt;
+            };
+            it = talkers_
+                     .emplace(id, Talker{game::ConversationBody(std::move(find), std::move(heaviest),
+                                                                static_cast<std::uint32_t>(id) * 2654435761u + 7u)})
+                     .first;
+        }
+        return it->second;
+    }
+
+    // The NPC talked to plays its disposition's stances, changing them on
+    // the line's pauses and while it waits for the player, and the
+    // sequences the line's choreography names
+    // (docs/ANIMATION.md#conversation-stances). Back to its idle after.
+    void update_conversation(float time) {
+        const Conversation& c = conversation_;
+        if (c.npc != conversing_) {
+            if (conversing_ != sim::kNoEntity) {
+                npc_actions_.stop(*simulation_, conversing_);
+            }
+            conversing_ = c.npc;
+            conversation_begins_ = true;
+            conversed_line_ = 0;
+            voice_mark_ = -1.0f;
+        }
+        if (conversing_ == sim::kNoEntity || !simulation_->entity(conversing_)) {
+            return;
+        }
+        Talker& t = talker(conversing_);
+        if (!disposition_params_) {
+            disposition_params_ = game::resolve_dispositions(session_.dispositions());
+        }
+        if (!disposition_params_->empty()) {
+            const auto [name, level] = session_.disposition_of(conversing_);
+            t.body.set_disposition((*disposition_params_)[game::find_disposition(*disposition_params_, name, level)],
+                                   time);
+        }
+        if (conversation_begins_) {
+            conversation_begins_ = false;
+            t.body.begin(time);
+        }
+        if (c.line != conversed_line_) {
+            conversed_line_ = c.line;
+            voice_mark_ = -1.0f;
+            line_interrupted_ = false;
+        }
+        if (c.speaking && c.events) {
+            for (const formats::VcdEvent& ev : *c.events) {
+                if (ev.start <= voice_mark_ || ev.start > c.voice_time) {
+                    continue;
+                }
+                if (ev.type == "silence") {
+                    t.body.silence(std::strtof(ev.param.c_str(), nullptr), time);
+                } else if (ev.type == "sequence") {
+                    t.body.sequence(ev.param, time);
+                }
+            }
+            voice_mark_ = c.voice_time;
+        }
+        if (c.cut && !line_interrupted_) {
+            line_interrupted_ = true;
+            t.body.interrupt(time);
+        }
+        t.body.update(time, c.speaking);
+        if (t.body.number() != t.shown) {
+            // Started over even when it is the same sequence; none: its idle.
+            t.shown = t.body.number();
+            std::cout << "body " << t.body.label() << " (stance " << t.body.stance() + 1 << ")" << std::endl;
+            npc_actions_.stop(*simulation_, conversing_);
+            if (!t.body.label().empty()) {
+                npc_actions_.loop(*simulation_, conversing_, t.body.label(), fight_clock_);
+            }
+        }
+    }
     game::NpcCombat npc_combat_{gfs_};
     game::NpcReactions npc_reactions_;
     // The player's powers aimed at others (docs/scripting/disciplines.md#powers-aimed-at-others):
@@ -3895,29 +4018,40 @@ game::Face load_face(const vfs::GameFileSystem& gfs, const sim::Entity& npc) {
                       static_cast<std::uint32_t>(npc.id()) * 2654435761u);
 }
 
-// The phonemes beside a voice (line11_col_e.mp3: line11_col_e.lip) and the
-// loud stretches its choreography marks (line11_col_e.vcd, "loud" events).
-std::pair<formats::LipFile, std::vector<std::pair<float, float>>> voice_line(const vfs::GameFileSystem& gfs,
-                                                                             const std::string& voice) {
-    const std::string stem = voice.substr(0, voice.rfind('.'));
+// A voice's line: the phonemes beside it (line11_col_e.mp3: line11_col_e.lip),
+// the loud stretches its choreography marks (line11_col_e.vcd, "loud"
+// events) and the choreography's events for the body (silence, sequence,
+// gesture), by start.
+struct VoiceLine {
     formats::LipFile lip;
-    if (const auto data = gfs.read(stem + ".lip")) {
-        lip = formats::parse_lip({reinterpret_cast<const char*>(data->data()), data->size()});
-    }
     std::vector<std::pair<float, float>> loud;
+    std::shared_ptr<const std::vector<formats::VcdEvent>> events;
+};
+VoiceLine voice_line(const vfs::GameFileSystem& gfs, const std::string& voice) {
+    const std::string stem = voice.substr(0, voice.rfind('.'));
+    VoiceLine line;
+    if (const auto data = gfs.read(stem + ".lip")) {
+        line.lip = formats::parse_lip({reinterpret_cast<const char*>(data->data()), data->size()});
+    }
+    auto events = std::make_shared<std::vector<formats::VcdEvent>>();
     if (const auto data = gfs.read(stem + ".vcd")) {
         const auto scene = formats::parse_vcd({reinterpret_cast<const char*>(data->data()), data->size()});
         for (const auto& actor : scene.actors) {
             for (const auto& channel : actor.channels) {
                 for (const auto& event : channel.events) {
                     if (event.type == "loud") {
-                        loud.emplace_back(event.start, event.end);
+                        line.loud.emplace_back(event.start, event.end);
+                    } else if (event.type == "silence" || event.type == "sequence" || event.type == "gesture") {
+                        events->push_back(event);
                     }
                 }
             }
         }
     }
-    return {std::move(lip), std::move(loud)};
+    std::stable_sort(events->begin(), events->end(),
+                     [](const formats::VcdEvent& a, const formats::VcdEvent& b) { return a.start < b.start; });
+    line.events = std::move(events);
+    return line;
 }
 
 int run(const Options& options) {
@@ -3959,6 +4093,9 @@ int run(const Options& options) {
         // The voice of the NPC line being said, and which line it is.
         audio::Mixer::Sound voice = 0;
         std::uint64_t voiced = 0;
+        // The voiced line's choreography for the body, and whether the player cut it short.
+        std::shared_ptr<const std::vector<formats::VcdEvent>> line_events;
+        bool line_cut = false;
         // The faces of the NPCs talked to: expressions, loud expressions and
         // lip-sync; and the disposition each was last given.
         std::map<sim::EntityId, game::Face> faces;
@@ -5109,6 +5246,8 @@ int run(const Options& options) {
             if (talk && talk->said() != voiced) {
                 // A new NPC line: its voice, the best one the game has.
                 voiced = talk->said();
+                line_events.reset();
+                line_cut = false;
                 mixer.stop(voice);
                 voice = 0;
                 for (const std::string& path : talk->voice_files()) {
@@ -5124,8 +5263,9 @@ int run(const Options& options) {
                             if (it == faces.end()) {
                                 it = faces.emplace(npc->id(), load_face(*gfs, *npc)).first;
                             }
-                            auto [lip, loud] = voice_line(*gfs, path);
-                            it->second.speak(std::move(lip), std::move(loud));
+                            VoiceLine line = voice_line(*gfs, path);
+                            line_events = line.events;
+                            it->second.speak(std::move(line.lip), std::move(line.loud));
                         }
                         break;
                     }
@@ -5135,6 +5275,18 @@ int run(const Options& options) {
                 voice = 0;
             }
             const bool speaking = talk && mixer.playing(voice);
+            if (scene) {
+                Conversation conversation;
+                if (talk) {
+                    conversation.npc = talk->npc();
+                    conversation.line = voiced;
+                    conversation.speaking = speaking;
+                    conversation.voice_time = speaking ? static_cast<float>(mixer.position(voice)) : 0.0f;
+                    conversation.cut = line_cut;
+                    conversation.events = line_events;
+                }
+                scene->converse(conversation);
+            }
             // Faces: each NPC talked to keeps its disposition's expression;
             // the one speaking pulls loud expressions and moves its mouth in
             // step with how far the voice has played.
@@ -5170,6 +5322,7 @@ int run(const Options& options) {
                                               platform::Key::Num7, platform::Key::Num8, platform::Key::Num9}) {
                     if (input.pressed(k)) {
                         mixer.stop(voice);
+                        line_cut = true;
                         break;
                     }
                 }

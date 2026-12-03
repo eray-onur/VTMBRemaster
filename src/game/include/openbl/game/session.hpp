@@ -110,8 +110,13 @@ public:
 
     // Starts talking with an NPC that has a dialogue file ("dialogname").
     // False if it has none, the file is missing, or no starting condition
-    // holds.
+    // holds. The NPC turns to face the player while the conversation lasts
+    // (advance()), at kTalkTurnSpeed; the first tenth of a second at once,
+    // as vampire.dll's LookAtEntity steps it.
     bool start_dialogue(sim::EntityId npc);
+    // Degrees per second: Source's MaxYawSpeed (45 in a disposition stance)
+    // times 10 (vampire.dll's UpdateYaw, 0x102e1e20).
+    static constexpr float kTalkTurnSpeed = 450.0f;
     // The conversation going on, or null; it is dropped once it ends.
     Dialogue* dialogue();
     // The camera shot an NPC's "default_camera" names: a shot
@@ -147,6 +152,9 @@ private:
     std::unique_ptr<script::PythonHost> scripts_;
     Map* current_ = nullptr;
     std::unique_ptr<Dialogue> dialogue_;
+    // The NPC talked to, turning to the facing it turns to.
+    std::optional<std::pair<sim::EntityId, float>> turning_;
+    void turn_talker(double seconds);
     // vdata/camerashots, read at the first camera_shot(): every shot, and
     // each file's first.
     std::vector<formats::CameraShot> shots_;

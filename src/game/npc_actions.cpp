@@ -66,13 +66,7 @@ std::shared_ptr<const formats::MdlFile> NpcActions::model(const std::string& nam
     return file;
 }
 
-std::optional<NpcActions::Sequence> NpcActions::find(const std::string& model, std::string_view activity) {
-    // A flying knockback: OpenBL's choice of its sequences first.
-    if (const std::string_view label = flight_sequence(activity); !label.empty()) {
-        if (auto s = find(model, label)) {
-            return s;
-        }
-    }
+template <typename Fn> void NpcActions::each_sequence(const std::string& model, Fn&& fn) {
     // Depth first through the includes, as the renderer finds sequences.
     std::vector<std::string> stack{model}, seen;
     while (!stack.empty() && seen.size() < 64) {
@@ -87,17 +81,67 @@ std::optional<NpcActions::Sequence> NpcActions::find(const std::string& model, s
             continue;
         }
         for (std::size_t i = 0; i < file->sequences.size(); ++i) {
-            const formats::MdlSequence& s = file->sequences[i];
-            if (s.animation >= 0 && (formats::iequals(s.activity_name, activity) || formats::iequals(s.label, activity))) {
-                return Sequence{file, i, anim::sequence_duration(*file, s),
-                                formats::iequals(s.activity_name, activity) ? s.activity_name : std::string()};
+            if (fn(file, i)) {
+                return;
             }
         }
         for (auto it = file->include_models.rbegin(); it != file->include_models.rend(); ++it) {
             stack.push_back(*it);
         }
     }
-    return std::nullopt;
+}
+
+std::optional<NpcActions::Sequence> NpcActions::find(const std::string& model, std::string_view activity) {
+    // A flying knockback: OpenBL's choice of its sequences first.
+    if (const std::string_view label = flight_sequence(activity); !label.empty()) {
+        if (auto s = find(model, label)) {
+            return s;
+        }
+    }
+    std::optional<Sequence> found;
+    each_sequence(model, [&](const std::shared_ptr<const formats::MdlFile>& file, std::size_t i) {
+        const formats::MdlSequence& s = file->sequences[i];
+        if (s.animation >= 0 && (formats::iequals(s.activity_name, activity) || formats::iequals(s.label, activity))) {
+            found = Sequence{file, i, anim::sequence_duration(*file, s),
+                             formats::iequals(s.activity_name, activity) ? s.activity_name : std::string()};
+            return true;
+        }
+        return false;
+    });
+    return found;
+}
+
+std::optional<NpcActions::SequenceInfo> NpcActions::sequence(const sim::World& world, sim::EntityId id,
+                                                             std::string_view activity) {
+    const sim::Entity* e = world.entity(id);
+    const auto s = e ? find(formats::normalize_game_path(e->value("model")), activity) : std::nullopt;
+    if (!s) {
+        return std::nullopt;
+    }
+    const formats::MdlSequence& seq = s->file->sequences[s->index];
+    return SequenceInfo{seq.label, s->duration, (seq.flags & formats::sequence_flags::Looping) != 0};
+}
+
+std::optional<NpcActions::SequenceInfo> NpcActions::heaviest(const sim::World& world, sim::EntityId id,
+                                                             std::string_view activity) {
+    const sim::Entity* e = world.entity(id);
+    if (!e) {
+        return std::nullopt;
+    }
+    std::optional<SequenceInfo> best;
+    int weight = 0;
+    each_sequence(formats::normalize_game_path(e->value("model")),
+                  [&](const std::shared_ptr<const formats::MdlFile>& file, std::size_t i) {
+                      const formats::MdlSequence& s = file->sequences[i];
+                      if (s.animation >= 0 && formats::iequals(s.activity_name, activity) &&
+                          (!best || s.activity_weight > weight)) {
+                          best = SequenceInfo{s.label, anim::sequence_duration(*file, s),
+                                              (s.flags & formats::sequence_flags::Looping) != 0};
+                          weight = s.activity_weight;
+                      }
+                      return false;
+                  });
+    return best;
 }
 
 float NpcActions::ground_speed(const sim::World& world, sim::EntityId id, std::string_view activity) {

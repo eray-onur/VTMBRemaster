@@ -1,6 +1,7 @@
 add_library(openbl_game
     barter.cpp
     camera.cpp
+    conversation_body.cpp
     dialogue.cpp
     face.cpp
     feed_animation.cpp

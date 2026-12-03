@@ -90,6 +90,17 @@ public:
     float ground_speed(const sim::World& world, sim::EntityId id, std::string_view activity);
     // Whether the NPC's model has a sequence for `activity`.
     bool has(const sim::World& world, sim::EntityId id, std::string_view activity);
+    // A sequence of the NPC's model, by label or activity as play() finds
+    // it: its label, seconds per pass and whether it loops.
+    struct SequenceInfo {
+        std::string label;
+        float duration = 0;
+        bool looping = false;
+    };
+    std::optional<SequenceInfo> sequence(const sim::World& world, sim::EntityId id, std::string_view activity);
+    // The heaviest of the model's sequences for `activity` (Source's
+    // SelectHeaviestSequence; the first of the heaviest).
+    std::optional<SequenceInfo> heaviest(const sim::World& world, sim::EntityId id, std::string_view activity);
 
     // What an NPC plays now, for the renderer: the sequence's label, a number
     // new with each sequence started, and the cycle it holds at.
@@ -136,6 +147,9 @@ private:
         Playing playing;
     };
     std::optional<Sequence> find(const std::string& model, std::string_view activity);
+    // `fn(file, index)` for the model's sequences, depth first through its
+    // includes as the renderer finds them, until it returns true.
+    template <typename Fn> void each_sequence(const std::string& model, Fn&& fn);
     // The footstep events (2050, 2051 normal; 2052, 2053 heavy) of `s` passed
     // between cycles `from` and `to` (counted from the sequence's start; a
     // loop's run past 1): their footsteps.

@@ -25,6 +25,37 @@ Sequences can come from the model's include files (e.g. `models/character/shared
 
 NPCs play an idle picked by weight among their model's `ACT_IDLE` sequences, as Source's `SelectWeightedSequence` picks an activity's sequence (`anim::pick_weighted`: each in turn takes the place with a chance of its activity weight over the weights seen so far), starting at a random cycle. Every NPC that includes the shared `misc.mdl` has four: `idle01` (looping, weight 30) and the one-shot `fidget01`…`fidget03` (weight 1 each). Each time the idle finishes (a loop come round, a fidget's end) the next is picked the same way, so `idle01` mostly loops on and a fidget plays now and then; a request for `ACT_IDLE` (reactions, combat) idles the same way. Until this, OpenBL took the first `ACT_IDLE` it found, which for 196 of the 229 NPC models in `models/character/npc` is the one-shot `fidget01`: they held its last frame from about 2.5 s on, standing frozen everywhere and in conversations. That Source picks afresh as each idle finishes is OpenBL's reading; VTMB's NPC AI is not read. Until AI drives them (Phase 2), `openbl-viewer --npc-sequence NAME` makes every NPC play a sequence by label or activity, and `--pose NAME=VALUE` sets pose parameters, e.g. `--npc-sequence ACT_RUN --pose move_yaw=90` for a sideways run. Root motion is not applied.
 
+## Conversation stances
+
+An NPC in a conversation plays its disposition's **stances**, as vampire.dll's `CAI_BaseNPCTroika` does under `TASK_RUN_DIALOG` (`game::ConversationBody`, driven by `MapScene` from the line's voice and choreography). The original does not use `ACT_IDLE` or the `Converse_*` loops of `conversations.mdl` here. Those loops appear only in two maps' `scripted_sequence`s; `ACT_CONVERSE_NORMAL_TALK`/`LISTEN` are registered but nothing plays them.
+
+- **The sequences** (precache, 0x100ec640). Each disposition's `Animation Name`, lowercased, gives exact labels per model: `stance_<name>_idle_1..3`, `stance_<name>_fidget_1..3` and `stance_<name>_trans_<k>_<j>`. A missing `idle_1` is the model's heaviest `ACT_IDLE` sequence (`idle01` on every model that includes `misc.mdl`), and a missing `idle_2` or `idle_3` is `idle_1`. A missing fidget is its stance's idle, and a missing transition is the idle it leads to.
+  - The shared `stances.mdl` has idles 1–3 for 18 names. Only Therese has fidgets, and the only transition is the male `Stance_Neutral_Trans_1_2`.
+  - "Very Frightened" (Fear level 2) and "Lily" have no stances on any model, so those NPCs idle in `idle01`.
+  - Every stance is a 201-frame loop at 30 fps (6.67 s), fading in over 0.45 s (0.5 s for the Neutral idles).
+- **The stance.** The NPC keeps a stance index k (0–2) from one conversation to the next. Each time the shown sequence finishes, the next is picked (`GetDispositionSequence`, 0x102c12a0):
+  - **Speaking:** stance k's idle, so the loop plays on.
+  - **Waiting for the reply:**
+    - After a fidget or a stance change, back to the idle.
+    - Otherwise, a fidget with `Standing Fidget Chance` (50).
+    - Otherwise, if more than `Standing Stance Change Threshold` (3 s) has passed since the last change, another stance with `Standing Stance Change Chance` (80).
+    - Otherwise the idle.
+  - A chance c succeeds when c > RandomInt(1, 100), so c − 1 times in 100.
+  - **Changing stance** (0x102c1230) picks one of the other two stances at random, through `trans[k][k']`.
+- **Pauses in a line** (0x102c1680). When a choreography `silence` event starts (its parameter is the pause's length, 0.11–17 s, median 0.26) and the pause is longer than `Talking Stance Change Threshold` (0.15 s), the stance changes at once with `Talking Stance Change Chance` (65). 3,094 of the 5,231 dialogue lines have such pauses, about one per 4.5 s of speech. This is the posture shift the footage shows partway through a line.
+- **A new disposition** (`npc.SetDisposition`, 0x102c0f70) switches the body at once, in the same stance k:
+  - to `stance_trans_<from>_<k>_<to>_<k>`, else `stance_trans_<from>_1_<to>_1` (none ship);
+  - else the new disposition's idle.
+  - The same disposition again changes nothing.
+- **Finding the disposition** (0x100ec530). The first entry whose name begins with the one given, at the level given, then each level below. So "Flirt" (99 calls) finds "Flirtatious". If nothing matches, Neutral at level 1. Entries after Neutral inherit its values, and `CopyDataFrom` copies another entry first.
+  - The DLL defaults a missing `Standing Stance Change Chance` to the threshold read just before it. OpenBL inherits it like the other fields. Every entry that omits it omits the threshold too.
+- **A line's `sequence` event** (127 lines, e.g. Smiling Jack's `Smiling_Jack_line141_col_E`) plays its sequence at once, at its own pace, then goes back to the stance.
+- **Where OpenBL differs:**
+  - **The start.** The original keeps the NPC's current sequence until it finishes, then switches to the stance. OpenBL crossfades to the stance at once, under the camera's fly-in.
+  - **A cut line.** When the player cuts a line short during a sequence event, the original snaps the NPC to the stance in one frame (`StopDialog`, seen in the footage). OpenBL crossfades.
+  - **The end.** Afterwards the NPC goes back to its ambient idle. The original's idle schedule (`SCHED_TROIKA_IDLE_DISPOSITION`) plays the disposition's stances outside conversations too. That is not done yet.
+- **The turn.** At the start the NPC turns toward where the player stands (`Session::start_dialogue`; `LookAtEntity` sets the ideal yaw once). It turns at 450° a second (`MaxYawSpeed` 45 in a stance, times 10, 0x102e1e20), the first tenth of a second at once, for as long as the conversation lasts.
+
 ## Facial flexes
 
 Code: `openbl/anim/flex.hpp`. A face is driven by **flex controllers** (44 on a typical head: `blink`, `smile`, `jaw_drop`, `right_lid_raiser`, ...), each with a range (0 to 1 on the shipped heads):
@@ -57,7 +88,7 @@ Code: `openbl/game/face.hpp`. The face of an NPC being talked to is, each frame,
 
 Expressions layer as Source's flex settings do: each key moves from v to v (1 − min(1, s × weight)) + s × value, s being the intensity; the weight is the `.vfe`'s second column. That is HL2's `AddFlexSetting`; that VTMB's server does the same is unverified.
 
-**Dispositions.** An entry is chosen by name and `DispositionLevel` (the first of each pair: Anger level 1 appears twice), falling back to its level 1, then to the entry whose `Animation Name` it is (78 dialogue lines call Flirtatious "Flirt"), then to Neutral. It starts from Neutral's values ("The "Neutral" disposition must be the first on in the list, it is what the others will get their starting values from"), then those of the entry its `CopyDataFrom` names (the first of that name). An entry naming a resting expression but no talking one (Anger, Enraged) talks with its resting one; inheriting Neutral's would blank an angry face whenever it spoke, which is a guess, unverified. Not yet: the dispositions' stances and fidgets (`Animation Name`, the stance change chances) and eye targets.
+**Dispositions.** An entry is chosen by name and `DispositionLevel` (the first of each pair: Anger level 1 appears twice), falling back to its level 1, then to the entry whose `Animation Name` it is (78 dialogue lines call Flirtatious "Flirt"), then to Neutral. It starts from Neutral's values ("The "Neutral" disposition must be the first on in the list, it is what the others will get their starting values from"), then those of the entry its `CopyDataFrom` names (the first of that name). An entry naming a resting expression but no talking one (Anger, Enraged) talks with its resting one; inheriting Neutral's would blank an angry face whenever it spoke, which is a guess, unverified. The body's stances follow vampire.dll's own lookup, which matches names by their start ([Conversation stances](#conversation-stances)). Not yet: eye targets.
 
 ## Blinking
 
