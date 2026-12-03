@@ -281,3 +281,26 @@ TEST_CASE("Dialogue integration: WillTalk, OnDialogBegin and End, StartPlayerDia
     session.advance(0.1);
     CHECK_FALSE(session.dialogue());
 }
+
+TEST_CASE("Dialogue: a silenced talker keeps its dialogue file and its count") {
+    std::map<std::string, std::string, std::less<>> files{{"python/vamputil.py", "import __main__\n"}};
+    script::PythonHost host([&](std::string_view p) -> std::optional<std::string> {
+        const auto it = files.find(p);
+        return it == files.end() ? std::nullopt : std::optional(it->second);
+    }, [](std::string_view) {});
+    formats::BspFile bsp;
+    bsp.entity_pairs = formats::parse_bsp_entity_pairs(
+        R"({ "classname" "worldspawn" } { "classname" "npc_VPedestrian" "targetname" "doris" "dialogname" "x.dlg" })");
+    sim::World world(bsp, &host);
+    host.bind(&world);
+    world.start();
+    world.queue_input("doris", "WillTalk", "", 0.0, sim::kNoEntity, sim::kNoEntity); // No number: silenced.
+    world.advance(0.1);
+    CHECK_FALSE(world.entity(1)->talks());
+    CHECK(world.entity(1)->has_dialogue());
+    host.set_entity("npc", 1);
+    CHECK(host.eval("npc.times_talked") == "0");
+    world.queue_input("doris", "WillTalk", "1", 0.0, sim::kNoEntity, sim::kNoEntity);
+    world.advance(0.1);
+    CHECK(world.entity(1)->talks());
+}

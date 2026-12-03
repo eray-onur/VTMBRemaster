@@ -7,6 +7,7 @@ namespace openbl::game {
 namespace {
 
 constexpr float kDegrees = 57.29577951308232f;
+constexpr float kStep = 0.01f; // Seconds a step: the shortest the original client takes.
 
 float length(const formats::Vec3& v) {
     return std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
@@ -44,8 +45,8 @@ std::array<float, 2> angles_of(const formats::Vec3& d) {
 
 } // namespace
 
-ShotCamera::ShotCamera(formats::CameraShot shot, CameraView from, float shot_fov, bool snap)
-    : shot_(std::move(shot)), view_(from), from_(from), shot_fov_(shot_fov), snap_(snap) {}
+ShotCamera::ShotCamera(formats::CameraShot shot, CameraView from, float shot_fov)
+    : shot_(std::move(shot)), view_(from), from_(from), shot_fov_(shot_fov), snap_(shot_.snap_on_shot_change) {}
 
 formats::Vec3 ShotCamera::place(const formats::ShotPoint& point, const ShotPlacement& at) {
     const formats::Vec3& o = point.offset;
@@ -60,22 +61,20 @@ formats::Vec3 ShotCamera::place(const formats::ShotPoint& point, const ShotPlace
 }
 
 float ShotCamera::time_to_arrive(float speed, float top, float accel, float distance) {
-    if (distance <= 0.0f) {
-        return 0.0f;
-    }
+    // client.dll 0x100010f0 as coded, its odd short branch (sqrt(2a - x))
+    // included: the footage's turn lag follows it.
     const float a = std::max(accel, 1e-3f);
-    const float v = std::max(speed, 0.0f);
-    top = std::max(top, v);
-    if (v * v / (2.0f * a) >= distance) {
-        return 2.0f * distance / std::max(v, 1e-3f); // Braking all the way.
+    const auto stop = [&](float v) { return v * v / (2.0f * a); };
+    const float top_stop = stop(top), now_stop = stop(speed);
+    if (2.0f * top_stop < distance) {
+        return std::abs((top - speed) / a) + (distance - (stop(top - speed) + top_stop)) / top + top / a;
     }
-    // Up to a peak, then braking; a cruise at the top speed if it is reached.
-    const float peak = std::sqrt(a * distance + v * v * 0.5f);
-    if (peak <= top) {
-        return (peak - v) / a + peak / a;
+    if (!(now_stop < distance)) {
+        return speed / a;
     }
-    const float up = (top * top - v * v) / (2.0f * a), down = top * top / (2.0f * a);
-    return (top - v) / a + (distance - up - down) / top + top / a;
+    const float x = (distance - now_stop) * 0.5f;
+    const float peak = std::sqrt(std::max(2.0f * a - x, 0.0f)) + speed;
+    return std::abs((peak - speed) / a) + peak / a;
 }
 
 std::optional<formats::Vec3> ShotCamera::point(std::size_t i, const formats::ShotPoint& p, const ShotLocator& locate) {
@@ -93,36 +92,36 @@ std::optional<formats::Vec3> ShotCamera::point(std::size_t i, const formats::Sho
     return placed;
 }
 
-void ShotCamera::move_towards(const formats::Vec3& to, float seconds) {
+float ShotCamera::move_towards(const formats::Vec3& to) {
     // C_BaseCineCamera's move (client.dll 0x10001fe0): from rest at the
     // shot's acceleration up to its speed (never below 1), braking once the
     // stopping distance reaches what is left; there within 1 unit, and then
     // holding still until the goal is the distance tolerance away.
     const formats::Vec3 d = minus(to, view_.position);
     const float distance = length(d);
-    const float tolerance = arrived_ ? std::max(shot_.distance_tolerance, 1.0f) : 1.0f;
-    if (distance < tolerance) {
-        arrived_ = true;
-        reached_ = true;
+    near_ = distance < (near_ ? shot_.distance_tolerance : 1.0f);
+    if (near_) {
         speed_ = 0.0f;
-        return;
+        reached_ = true;
+        return distance;
     }
-    arrived_ = false;
     const float a = std::max(shot_.move_accel, 1e-3f);
-    speed_ += (speed_ * speed_ / (2.0f * a) < distance ? a : -a) * seconds;
+    speed_ += (speed_ * speed_ / (2.0f * a) < distance ? a : -a) * kStep;
     speed_ = std::clamp(speed_, 1.0f, std::max(shot_.move_speed, 1.0f));
-    const float step = std::min(speed_ * seconds, distance);
+    const float step = std::min(speed_ * kStep, distance);
     for (int k = 0; k < 3; ++k) {
         view_.position[k] += d[k] / distance * step;
     }
+    return distance;
 }
 
-void ShotCamera::turn_towards(const formats::Vec3& look, float seconds, float distance) {
+void ShotCamera::turn_towards(const formats::Vec3& look, float remaining) {
     // C_BaseCineCamera's turn (0x10001d40): each angle on its own, settled
     // within 1 degree and then held until it is off by the angular
-    // tolerance. Moving with SyncRotateOnMove it turns so as to finish as
-    // the camera arrives; otherwise its rate rises at TurnAccel to
-    // MaxTurnRate and falls again to stop on the angle.
+    // tolerance. Moving with SyncRotateOnMove it turns to finish as the
+    // camera arrives; otherwise its rate rises at TurnAccel to MaxTurnRate
+    // and falls again to stop on the angle. (The original's clamp snaps a
+    // turn crossing 0/360 and lets the rate dip below 0; OpenBL's does not.)
     const formats::Vec3 to = minus(look, view_.position);
     if (length(to) < 1e-3f) {
         return;
@@ -130,45 +129,52 @@ void ShotCamera::turn_towards(const formats::Vec3& look, float seconds, float di
     const auto want = angles_of(to);
     float* angle[2] = {&view_.pitch, &view_.yaw};
     for (std::size_t k = 0; k < 2; ++k) {
-        const float tolerance = settled_[k] ? std::max(shot_.angular_tolerance[k], 1.0f) : 1.0f;
         const float diff = wrap(want[k] - *angle[k]);
-        if (std::abs(diff) <= tolerance) {
+        if (std::abs(diff) <= (settled_[k] ? shot_.angular_tolerance[k] : 1.0f)) {
             settled_[k] = true;
             turn_rate_[k] = 0.0f;
             continue;
         }
         settled_[k] = false;
         float& rate = turn_rate_[k];
-        if (shot_.sync_rotate_on_move && !arrived_) {
-            rate = std::abs(diff) / std::max(time_to_arrive(speed_, shot_.move_speed, shot_.move_accel, distance), 1e-3f);
+        if (shot_.sync_rotate_on_move && !near_) {
+            const float t = time_to_arrive(speed_, shot_.move_speed, shot_.move_accel, remaining);
+            rate = t > 0.0f ? std::abs(diff / t) : shot_.max_turn_rate[k];
         } else {
             const float a = std::max(shot_.turn_accel, 1e-3f);
             const float top = std::abs(diff) > rate * rate / (2.0f * a) ? shot_.max_turn_rate[k] : 0.0f;
-            rate = rate < top ? std::min(rate + a * seconds, top) : std::max(rate - a * seconds, top);
+            rate += rate > top ? -a * kStep : rate < top ? a * kStep : 0.0f;
+            rate = std::clamp(rate, 0.0f, shot_.max_turn_rate[k]);
         }
-        const float step = rate * seconds;
-        *angle[k] = step >= std::abs(diff) ? *angle[k] + diff : *angle[k] + (diff > 0.0f ? step : -step);
+        const float step = std::min(rate * kStep, std::abs(diff));
+        *angle[k] += diff > 0.0f ? step : -step;
     }
 }
 
 void ShotCamera::update(float seconds, const ShotLocator& locate) {
-    const float dt = std::clamp(seconds, 0.0f, 1.0f);
+    // The original's client steps once a frame, never by less than 0.01 s,
+    // so its camera runs fast above 100 frames a second (the footage's
+    // fly-in, at about 125). OpenBL steps 0.01 s at a time, at any rate.
+    accumulator_ += std::clamp(seconds, 0.0f, 1.0f);
+    const bool first = !started_;
+    if (first) {
+        started_ = true;
+        frozen_ = shot_.start && shot_.start->attach == formats::ShotAttach::None;
+    }
     if (leaving_) {
         // Flying back: the angles and field of view in step with the distance covered.
-        move_towards(leaving_->position, dt);
+        for (; accumulator_ >= kStep - 1e-6f; accumulator_ -= kStep) {
+            move_towards(leaving_->position);
+            stepped_ = true;
+        }
         const float progress =
-            arrived_ || start_distance_ <= 0.0f
+            near_ || start_distance_ <= 0.0f
                 ? 1.0f
                 : std::clamp(1.0f - length(minus(leaving_->position, view_.position)) / start_distance_, 0.0f, 1.0f);
         view_.pitch = from_.pitch + (leaving_->pitch - from_.pitch) * progress;
         view_.yaw = lerp_angle(from_.yaw, leaving_->yaw, progress);
         view_.fov = from_.fov + (leaving_->fov - from_.fov) * progress;
         return;
-    }
-    const bool first = !started_;
-    if (first) {
-        started_ = true;
-        frozen_ = shot_.start && shot_.start->attach == formats::ShotAttach::None;
     }
     // What it looks at: the target, or halfway between two.
     std::optional<formats::Vec3> look;
@@ -185,32 +191,17 @@ void ShotCamera::update(float seconds, const ShotLocator& locate) {
                 sum[k] += t[k];
             }
         }
-        look = formats::Vec3{sum[0] / static_cast<float>(targets.size()), sum[1] / static_cast<float>(targets.size()),
-                             sum[2] / static_cast<float>(targets.size())};
+        const auto n = static_cast<float>(targets.size());
+        look = formats::Vec3{sum[0] / n, sum[1] / n, sum[2] / n};
     }
     std::optional<formats::Vec3> end = shot_.end ? point(1, *shot_.end, locate) : std::nullopt;
     if (end && look && shot_.auto_position && targets.size() >= 2) {
-        // AutoPositionFromTarget (vampire.dll 0x1006f9c2): back along the
-        // line from the look point until the lower target is in view, by the
-        // shot's own field of view.
-        const formats::Vec3& low = targets[0][2] < targets[1][2] ? targets[0] : targets[1];
-        const formats::Vec3 dir = minus(*end, *look);
-        const float dd = dot(dir, dir);
-        if (dd > 1e-6f) {
-            const float t = dot(minus(low, *look), dir) / dd;
-            const formats::Vec3 q{(*look)[0] + dir[0] * t, (*look)[1] + dir[1] * t, (*look)[2] + dir[2] * t};
-            const float d = length(minus(q, low));
-            const float half = shot_.fov * 0.5f / kDegrees;
-            const float r = d / std::max(std::sin(half), 1e-3f);
-            const float far = std::sqrt(r * r + d * d);
-            const float n = std::sqrt(dd);
-            end = formats::Vec3{(*look)[0] + dir[0] / n * far, (*look)[1] + dir[1] / n * far,
-                                (*look)[2] + dir[2] / n * far};
-        }
+        end = auto_position(*end, *look, targets[0], targets[1], shot_.fov);
     }
     goal_ = end;
     if (first) {
-        // From the start point, looking at the target; or from the view.
+        // From the start point, looking at the target; or from the view. A
+        // shot with SnapOnShotChange starts on its end point (0x10002390).
         if (shot_.start) {
             if (const auto p = point(0, *shot_.start, locate)) {
                 view_.position = *p;
@@ -230,32 +221,56 @@ void ShotCamera::update(float seconds, const ShotLocator& locate) {
                 view_.yaw = a[1];
             }
         }
-        start_distance_ = end ? length(minus(*end, view_.position)) : 0.0f;
+        view_.fov = shot_fov_; // Taken at once (0x10001c20).
     }
-    view_.fov = shot_fov_; // Taken at once (0x10001c20).
-    if (end) {
-        move_towards(*end, dt);
-    } else {
-        arrived_ = true;
-        reached_ = true;
+    for (; accumulator_ >= kStep - 1e-6f; accumulator_ -= kStep) {
+        float remaining = 0.0f;
+        if (end) {
+            remaining = move_towards(*end);
+        } else {
+            near_ = true;
+            reached_ = true;
+        }
+        if (look) {
+            turn_towards(*look, remaining);
+        }
+        stepped_ = true;
     }
-    if (look) {
-        turn_towards(*look, dt, end ? length(minus(*end, view_.position)) : 0.0f);
+}
+
+formats::Vec3 ShotCamera::auto_position(const formats::Vec3& goal, const formats::Vec3& look, const formats::Vec3& a,
+                                        const formats::Vec3& b, float shot_fov) {
+    // AutoPositionFromTarget (vampire.dll 0x1006f9c2): back along the line
+    // from the look point, by the lower target's distance from that line and
+    // the shot's own field of view (a sum under the root, as coded).
+    const formats::Vec3& low = a[2] < b[2] ? a : b;
+    const formats::Vec3 dir = minus(goal, look);
+    const float dd = dot(dir, dir);
+    if (dd <= 1e-6f) {
+        return goal;
     }
+    const float t = dot(minus(low, look), dir) / dd;
+    const formats::Vec3 q{look[0] + dir[0] * t, look[1] + dir[1] * t, look[2] + dir[2] * t};
+    const float d = length(minus(q, low));
+    const float r = d / std::max(std::sin(shot_fov * 0.5f * 0.0174533f), 1e-3f);
+    const float far = std::sqrt(r * r + d * d) / std::sqrt(dd);
+    return {look[0] + dir[0] * far, look[1] + dir[1] * far, look[2] + dir[2] * far};
 }
 
 void ShotCamera::leave(CameraView to, bool cut) {
     leaving_ = to;
     if (cut) {
         view_ = to;
-        arrived_ = true;
+        near_ = true;
+        stepped_ = true;
         reached_ = true;
         return;
     }
     from_ = view_;
     start_distance_ = length(minus(to.position, view_.position));
     speed_ = 0.0f;
-    arrived_ = false;
+    near_ = false;
+    stepped_ = false;
     reached_ = false;
 }
 

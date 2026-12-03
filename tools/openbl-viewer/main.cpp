@@ -890,6 +890,8 @@ public:
             if (const sim::Player* player = simulation_->player(); player && player->id() == id) {
                 const auto eye = player->eye();
                 at.position = {eye[0], eye[1], eye[2]};
+            } else if (const auto eyes = characters_ ? characters_->eyes(drawn) : std::nullopt) {
+                at.position = eyes->position; // Between its eyes as posed.
             } else {
                 lift(64.0f);
             }
@@ -3574,8 +3576,8 @@ private:
         }
         std::optional<formats::Vec3> partner = conversation_.look_at;
         if (const sim::Player* player = simulation_->player(); player && !partner) {
-            const formats::Vec3 feet = player->feet();
-            partner = formats::Vec3{feet[0], feet[1], feet[2] + 64.0f};
+            const auto eye = player->eye(); // Its EyePosition: lower when it crouches.
+            partner = formats::Vec3{eye[0], eye[1], eye[2]};
         }
         characters_->set_view_target(static_cast<std::int32_t>(gazing_),
                                      gaze.update(time, dt, eyes->position, eyes->forward, partner));
@@ -5499,8 +5501,7 @@ int run(const Options& options) {
                     // The shot's field of view is the game's: horizontal at 4:3.
                     const float fov = glm::degrees(2.0f * std::atan(std::tan(glm::radians(shot->fov) * 0.5f) * 0.75f));
                     const bool reached = shot_camera && shot_camera->reached();
-                    const bool snap = shot_camera && shot->snap_on_shot_change;
-                    shot_camera.emplace(*shot, here, fov, snap);
+                    shot_camera.emplace(*shot, here, fov);
                     shot_talk = talk != nullptr;
                     if (reached) {
                         shot_camera->keep_reached();
@@ -5535,8 +5536,10 @@ int run(const Options& options) {
                 camera.fov = v.fov;
                 if (shot_camera->returning() && shot_camera->reached()) {
                     shot_camera.reset();
-                    // The eyes again, looking where they did.
-                    camera.pitch = player_view.pitch;
+                    // The eyes again, looking where they did; level after a
+                    // conversation, as the original's view comes back (its
+                    // footage, twice: the yaw kept, the pitch 0).
+                    camera.pitch = shot_talk ? 0.0f : player_view.pitch;
                     camera.yaw = player_view.yaw;
                     if (const sim::Player* player = session->world().player()) {
                         const auto eye = player->eye();

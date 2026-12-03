@@ -695,7 +695,7 @@ PyObject* entity_getattr(PyObject* self, char* name) {
         return to_python(e->value(name));
     }
     // Conversations count themselves on the NPC (game::Dialogue); none yet is 0.
-    if (e->talks() && std::strcmp(name, "times_talked") == 0) {
+    if (e->has_dialogue() && std::strcmp(name, "times_talked") == 0) {
         return PyInt_FromLong(0);
     }
     // What scripts set on the Character class (the Unofficial Patch's

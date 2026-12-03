@@ -42,11 +42,12 @@ public:
     // Starts at the shot's start point, looking at its target, if it has
     // one; otherwise from `from`, as it looks. `shot_fov` is the shot's field
     // of view in the caller's terms (the shot's is horizontal at 4:3); the
-    // view takes it at once. `snap`: a shot taking over another with
-    // SnapOnShotChange set starts on its end point.
-    ShotCamera(formats::CameraShot shot, CameraView from, float shot_fov, bool snap = false);
+    // view takes it at once. A shot with SnapOnShotChange starts on its end
+    // point, looking at its target.
+    ShotCamera(formats::CameraShot shot, CameraView from, float shot_fov);
 
-    // Moves and turns for `seconds`.
+    // Places the shot's points, then moves and turns for `seconds`, in steps
+    // of 0.01 s.
     void update(float seconds, const ShotLocator& locate);
     // Leaves for `to` (the player's eyes): cut there at once (a
     // conversation's end; the original deletes its camera), or flown back at
@@ -59,8 +60,9 @@ public:
     // Where it is heading: the end point as placed now (DialogPOV makes NPCs
     // look there); nullopt before the first update or without an end point.
     const std::optional<formats::Vec3>& goal() const { return goal_; }
-    // At the end point (within the shot's distance tolerance).
-    bool arrived() const { return arrived_; }
+    // At the end point (within 1 unit; once there, within the shot's
+    // distance tolerance), as of the last step.
+    bool arrived() const { return stepped_ && near_; }
     // Has got there once (the end point, or back), whatever it does after.
     bool reached() const { return reached_; }
     // Counts as having got there already: a shot taking over from one that
@@ -72,21 +74,26 @@ public:
     // turned by the facing for Follow and FollowEntAngles, in world axes for
     // None and FollowNoAngles (CBaseCineCam, 0x1006f43c).
     static formats::Vec3 place(const formats::ShotPoint& point, const ShotPlacement& at);
-    // C_BaseCineCamera's time to cover `distance` from `speed` at the shot's
-    // acceleration, never faster than `top`: what a SyncRotateOnMove turn
-    // spreads itself over.
+    // What a SyncRotateOnMove turn spreads itself over: the client's time
+    // to cover `distance` from `speed` (0x100010f0, as coded).
     static float time_to_arrive(float speed, float top, float accel, float distance);
+    // AutoPositionFromTarget: `goal` backed off along the line from `look`
+    // until the lower of the targets `a` and `b` is in the shot's field of
+    // view (degrees, the shot's own).
+    static formats::Vec3 auto_position(const formats::Vec3& goal, const formats::Vec3& look, const formats::Vec3& a,
+                                       const formats::Vec3& b, float shot_fov);
 
 private:
     std::optional<formats::Vec3> point(std::size_t i, const formats::ShotPoint& p, const ShotLocator& locate);
-    void move_towards(const formats::Vec3& to, float seconds);
-    void turn_towards(const formats::Vec3& look, float seconds, float distance);
+    float move_towards(const formats::Vec3& to); // One step; the distance before it.
+    void turn_towards(const formats::Vec3& look, float remaining);
 
     formats::CameraShot shot_;
     CameraView view_;
     CameraView from_;
     float shot_fov_;
     bool snap_ = false;
+    float accumulator_ = 0.0f;
     float start_distance_ = 0.0f;
     std::optional<formats::Vec3> goal_;
     // A shot whose start point is placed once (AttachType None) keeps all
@@ -97,7 +104,8 @@ private:
     float speed_ = 0.0f;
     std::array<float, 2> turn_rate_{};     // Pitch, yaw.
     std::array<bool, 2> settled_{};
-    bool arrived_ = false;
+    bool near_ = true; // The client's "arrived": true at a restart (0x10002210).
+    bool stepped_ = false;
     bool reached_ = false;
     bool started_ = false;
 };

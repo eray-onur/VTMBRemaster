@@ -127,7 +127,9 @@ public:
     // NPCs (and payphones) with a dialogue file ("dialogname"): using them
     // starts talking, which the game layer runs; not while a WillTalk 0 has
     // silenced them (CanTalk, vampire.dll 0x102c21c0).
-    bool talks() const { return !value("dialogname").empty() && value("will_talk") != "0"; }
+    bool talks() const { return has_dialogue() && value("will_talk") != "0"; }
+    // Has a dialogue file, whether or not it will talk now.
+    bool has_dialogue() const { return !value("dialogname").empty(); }
     // Usable from a distance without solid geometry (props): within this
     // radius of its origin. 0: only brush entities hit by the use ray.
     virtual float use_radius() const { return talks() ? 24.0f : 0.0f; }

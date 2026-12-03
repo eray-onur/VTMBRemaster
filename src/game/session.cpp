@@ -871,12 +871,16 @@ const formats::CameraShot* Session::camera_shot(std::string_view name) {
             }
         }
     }
-    const std::string path = formats::normalize_game_path(name);
-    for (const auto& [file, index] : shot_files_) {
-        if (file == path) {
-            return &shots_[index];
-        }
+    // A file's path stands for its base name (vampire.dll's SetShot,
+    // 0x1006e130): "vdata/CameraShots/DialogDefaultWoman.txt" is the shot
+    // DialogDefaultWoman. Gary.txt's only shot is Gary_Left, so "Gary" is
+    // found nowhere.
+    std::string base(name);
+    if (formats::normalize_game_path(base).ends_with(".txt")) {
+        base = base.substr(base.find_last_of("/\\") + 1);
+        base.resize(base.size() - 4);
     }
+    name = base;
     for (const std::string_view n : {name, std::string_view("DialogDefault")}) {
         // The shot's own file first (dialogdefault.txt for DialogDefault),
         // then any other that defines it.

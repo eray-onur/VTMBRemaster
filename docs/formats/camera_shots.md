@@ -53,12 +53,12 @@ Constraints (the DLLs' defaults for those a shot leaves out in brackets, client.
 | `DialogPOV` | NPCs look at where the camera is heading rather than the player's eyes (50 of the 72 shots) |
 | `AutoPositionFromTarget` | backs the camera off along the line from the look point until the lower target is in view (CenterFullView, DialogMediumShot, MediumShot) |
 | `SyncRotateOnMove` | while it moves, it turns so as to finish as it arrives |
-| `SnapOnShotChange` | a shot taking over another starts on its end point |
+| `SnapOnShotChange` | the shot starts on its end point, looking at its target: a cut (`tTherese`, `tJeanette`, `Lu`) |
 | `ShowHud`, `DrawViewmodel` | the HUD and the weapon in view (not done) |
 
 ## Conversations
 
-A conversation opens with the NPC's `default_camera` keyvalue: a shot's name (`DialogDefault` on 1,784 NPCs, `DialogDefaultWoman` on 30) or a file (`vdata/CameraShots/DialogDefaultWoman.txt` on 24, `Cabbie.txt`, `Mercurio.txt`, …), meaning that file's shot. Three names the maps use are defined nowhere (`Chunk3`, `ChangDialog`, `Zhao`); OpenBL falls back to `DialogDefault` for them and for NPCs without the key. Several files besides `dialogdefault.txt` define a shot named `DialogDefault` (`dynamic2.txt`, `johnny.txt`, `prince_beat.txt`, …); a name finds the shot in its own file first. A dialogue line can switch shots with `pc.SetCamera("tTherese")` (100 times in the dialogue files: `tTherese` 41, `tJeanette` 39, `Chunk2` 12, …).
+A conversation opens with the NPC's `default_camera` keyvalue: a shot's name (`DialogDefault` on 1,784 NPCs, `DialogDefaultWoman` on 30) or a file (`vdata/CameraShots/DialogDefaultWoman.txt` on 24, `Cabbie.txt`, `Mercurio.txt`, …), which stands for its base name as a shot's name (vampire.dll's `SetShot`, 0x1006e130). `Gary.txt` holds only `Gary_Left`, so "Gary" names no shot. Three names the maps use are defined nowhere (`Chunk3`, `ChangDialog`, `Zhao`); OpenBL falls back to `DialogDefault` for them and for NPCs without the key. Several files besides `dialogdefault.txt` define a shot named `DialogDefault` (`dynamic2.txt`, `johnny.txt`, `prince_beat.txt`, …); a name finds the shot in its own file first. A dialogue line can switch shots with `pc.SetCamera("tTherese")` (100 times in the dialogue files: `tTherese` 41, `tJeanette` 39, `Chunk2` 12, …).
 
 `DialogDefault` puts the camera 40 units in front of the NPC and 65 above its feet (61 for `DialogDefaultWoman`), looking at its head bone, at 40 degrees: a close-up.
 
@@ -70,8 +70,9 @@ A conversation opens with the NPC's `default_camera` keyvalue: a shot's name (`D
   - with `SyncRotateOnMove`, while moving, so as to finish as the camera arrives (`time_to_arrive`);
   - otherwise, at a rate rising at `TurnAccel` to `MaxTurnRate` and falling to stop on the angle.
   - An angle settles within 1 degree, then holds until it is off by `AngularTolerance`. So a close-up keeps the pitch it settled on at the start through a head's sway: `DialogDefaultWoman` holds within 7 degrees, `DialogDefault` within 10. The original has a quirk here: it snaps when a turn crosses 0/360 degrees, and OpenBL turns smoothly through it.
+- **Steps.** The original's client steps once a frame, never by less than 0.01 s, so its camera runs fast above 100 frames a second. The footage's fly-in, recorded at about 125, takes 0.43 s where the nominal 0.57 s is expected. A transcription of the client's code at that rate reproduces the footage's distance and turn-lag curves frame by frame, including the oddly coded time-to-arrive (`sqrt(2a − x)` in its short branch, 0x100010f0). OpenBL steps 0.01 s at a time at any frame rate, which is the original at up to 100 frames a second; `tests/test_camera_shot.cpp` holds the transcription's values.
 - **The field of view** is the shot's from the first frame. Footage of the original goes from the player's view to the 40-degree close-up in one frame.
-- **The end.** When a conversation ends, the original deletes its camera and the view cuts back to the player's eyes (0x10178400); the footage shows the cut for Doris and the Killer. A stealth kill's camera flies back to the eyes at the shot's speed, turning and widening as it goes (OpenBL's choice).
+- **The end.** When a conversation ends, the original deletes its camera and the view cuts back to the player's eyes (0x10178400); the footage shows the cut for Doris and the Killer, the view coming back level (the yaw kept, the pitch 0), which OpenBL does too. A stealth kill's camera flies back to the eyes at the shot's speed, turning and widening as it goes (OpenBL's choice).
 
 **Points.**
 - Attachments (`Attachment: <name>`) are the model's, as drawn.

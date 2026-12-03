@@ -92,132 +92,201 @@ TEST_CASE("Camera shots: points, offsets and the time to arrive") {
     CHECK(near(game::ShotCamera::place(none, {{100, 0, 0}, 180.0f}), {140.0f, 10.0f, 65.0f}));
     none.attach = formats::ShotAttach::FollowNoAngles;
     CHECK(near(game::ShotCamera::place(none, {{100, 0, 0}, 90.0f}), {140.0f, 10.0f, 65.0f}));
-    // From rest at 250 u/s^2 up to 500, 60 units: up to 122.5 u/s and down again.
-    CHECK(game::ShotCamera::time_to_arrive(0.0f, 500.0f, 250.0f, 60.0f) == doctest::Approx(2.0f * std::sqrt(250.0f * 60.0f) / 250.0f));
-    // Far enough to cruise: 2 s up over 500 units and 2 s down over 500,
-    // 0.5 s at 500 over the 250 left.
-    CHECK(game::ShotCamera::time_to_arrive(0.0f, 500.0f, 250.0f, 1250.0f) == doctest::Approx(4.5f));
-    // Already braking.
-    CHECK(game::ShotCamera::time_to_arrive(100.0f, 500.0f, 250.0f, 10.0f) == doctest::Approx(0.2f));
+    // The client's time to arrive, as coded (values from a transcription of 0x100010f0).
+    CHECK(game::ShotCamera::time_to_arrive(0.0f, 500.0f, 250.0f, 27.52f) == doctest::Approx(0.17641f).epsilon(0.0005));
+    CHECK(game::ShotCamera::time_to_arrive(100.0f, 500.0f, 250.0f, 10.0f) == doctest::Approx(0.4f));
+    CHECK(game::ShotCamera::time_to_arrive(0.0f, 500.0f, 250.0f, 2000.0f) == doctest::Approx(6.0f));
+    CHECK(game::ShotCamera::time_to_arrive(50.0f, 500.0f, 250.0f, 60.0f) == doctest::Approx(0.3739f).epsilon(0.0005));
+    // AutoPositionFromTarget, either order of the targets.
+    const formats::Vec3 back = game::ShotCamera::auto_position({100, 0, 50}, {0, 0, 50}, {0, 0, 80}, {0, 0, 20}, 75.0f);
+    CHECK(back[0] == doctest::Approx(57.694f).epsilon(0.0005));
+    CHECK(back[2] == doctest::Approx(50.0f));
+    CHECK(near(game::ShotCamera::auto_position({100, 0, 50}, {0, 0, 50}, {0, 0, 20}, {0, 0, 80}, 75.0f), back));
 }
 
-TEST_CASE("Camera shots: a camera moves from rest, turns within limits, holds, and leaves") {
+namespace {
+
+// DialogDefault's constraints; the end point and the target where a locator puts them.
+formats::CameraShot dialog_shot() {
     formats::CameraShot shot;
-    shot.end = formats::ShotPoint{formats::ShotAnchor::DialogTarget, "Origin", formats::ShotAttach::Follow, {40, 0, 65}};
+    shot.end = formats::ShotPoint{formats::ShotAnchor::DialogTarget, "Origin", formats::ShotAttach::None, {}};
     shot.targets.push_back({formats::ShotAnchor::DialogTarget, "Bone: Bip01 Head", formats::ShotAttach::None, {}});
     shot.move_speed = 500.0f;
     shot.move_accel = 250.0f;
-    shot.distance_tolerance = 5.0f;
-    shot.angular_tolerance = {7.0f, 7.0f, 7.0f};
+    shot.turn_accel = 30.0f;
     shot.max_turn_rate = {60.0f, 60.0f, 60.0f};
+    shot.distance_tolerance = 5.0f;
+    shot.angular_tolerance = {10.0f, 10.0f, 10.0f};
+    shot.fov = 40.0f;
     shot.sync_rotate_on_move = true;
-
-    // An NPC at (100, 0, 0) facing the player, -X; its head at 64, moved by `head`.
-    formats::Vec3 head{100, 0, 64};
-    const game::ShotLocator locate = [&](const formats::ShotPoint& p) -> std::optional<game::ShotPlacement> {
-        if (p.attach_pos == "Origin") {
-            return game::ShotPlacement{{100, 0, 0}, 180.0f};
-        }
-        return game::ShotPlacement{head, 180.0f};
-    };
-    // From the eyes at (0, 0, 64) looking 30 degrees to the left.
-    game::ShotCamera camera(shot, {{0, 0, 64}, 0.0f, 30.0f, 60.0f}, 30.0f);
-    camera.update(0.1f, locate);
-    CHECK(camera.view().fov == 30.0f);                         // Taken at once.
-    CHECK(camera.view().position[0] == doctest::Approx(2.5f).epsilon(0.001)); // From rest: 25 u/s after 0.1 s.
-    REQUIRE(camera.goal());
-    CHECK(near(*camera.goal(), {60.0f, 0.0f, 65.0f}));
-    float t = 0.1f;
-    float turned_at = -1.0f;
-    while (!camera.arrived() && t < 5.0f) {
-        camera.update(1.0f / 60.0f, locate);
-        t += 1.0f / 60.0f;
-        if (turned_at < 0.0f && std::abs(camera.view().yaw) < 1.0f) {
-            turned_at = t;
-        }
-    }
-    // 60 units from rest: about a second, there within a unit.
-    CHECK(t > 0.8f);
-    CHECK(t < 1.3f);
-    CHECK(std::abs(camera.view().position[0] - 60.0f) < 1.0f);
-    // The turn spread over the move, finishing as it arrives.
-    CHECK(turned_at > 0.6f);
-    CHECK(std::abs(camera.view().yaw) < 1.0f);
-    // The target is live, but the pitch settled at the start and holds
-    // within the 7 degree tolerance: the look drifting to 1.4 degrees down on
-    // the way in, then the head rising 2 units, leave it; 10 units more turn it.
-    head = {100, 0, 66};
-    for (int i = 0; i < 30; ++i) {
-        camera.update(1.0f / 60.0f, locate);
-    }
-    const float held = camera.view().pitch;
-    CHECK(std::abs(held) < 0.01f);
-    head = {100, 0, 76};
-    for (int i = 0; i < 120; ++i) {
-        camera.update(1.0f / 60.0f, locate);
-    }
-    CHECK(camera.view().pitch > held + 5.0f);
-
-    // A stealth kill's camera flies back.
-    camera.leave({{0, 0, 64}, 5.0f, 10.0f, 60.0f}, false);
-    CHECK(camera.returning());
-    CHECK_FALSE(camera.reached());
-    for (int i = 0; i < 300 && !camera.arrived(); ++i) {
-        camera.update(1.0f / 60.0f, locate);
-    }
-    CHECK(camera.arrived());
-    CHECK(camera.view().pitch == 5.0f);
-    CHECK(camera.view().yaw == doctest::Approx(10.0f));
-    CHECK(camera.view().fov == 60.0f);
-    // A conversation's cuts.
-    game::ShotCamera talk(shot, {{0, 0, 64}, 0.0f, 0.0f, 60.0f}, 30.0f);
-    talk.update(0.5f, locate);
-    talk.leave({{1, 2, 3}, 4.0f, 5.0f, 75.0f}, true);
-    CHECK(talk.reached());
-    CHECK(near(talk.view().position, {1.0f, 2.0f, 3.0f}));
-    CHECK(talk.view().fov == 75.0f);
+    return shot;
 }
 
-TEST_CASE("Camera shots: a None start freezes every point; AutoPositionFromTarget backs off") {
+} // namespace
+
+// Expected values from a transcription of client.dll's C_BaseCineCamera
+// (MOVE 0x10001fe0, TURN 0x10001d40) stepped at 0.01 s.
+TEST_CASE("Camera shots: moving from rest, turning in step with the move, as the original's client does") {
+    formats::Vec3 goal{100, 0, 65}, look{140, 0, 65};
+    const game::ShotLocator locate = [&](const formats::ShotPoint& p) -> std::optional<game::ShotPlacement> {
+        return game::ShotPlacement{p.attach_pos == "Origin" ? goal : look, 0.0f};
+    };
+    game::ShotCamera camera(dialog_shot(), {{0, 0, 65}, 0.0f, 0.0f, 59.86f}, 40.0f);
+    CHECK_FALSE(camera.arrived());
+    camera.update(0.01f, locate);
+    CHECK(camera.view().fov == 40.0f); // Taken at once.
+    CHECK(camera.view().position[0] == doctest::Approx(0.025f));
+    for (int i = 1; i < 10; ++i) {
+        camera.update(0.01f, locate);
+    }
+    CHECK(camera.view().position[0] == doctest::Approx(1.375f));
+    for (int i = 10; i < 50; ++i) {
+        camera.update(0.01f, locate);
+    }
+    CHECK(camera.view().position[0] == doctest::Approx(31.875f).epsilon(0.0001));
+    int steps = 50;
+    while (!camera.arrived() && steps < 400) {
+        camera.update(0.01f, locate);
+        ++steps;
+    }
+    CHECK(steps == 113);
+    CHECK(camera.view().position[0] == doctest::Approx(99.35f).epsilon(0.0005)); // There within a unit.
+    CHECK(camera.reached());
+    REQUIRE(camera.goal());
+    CHECK(near(*camera.goal(), goal));
+    // The same at any frame rate: half a second in frames of 1/30 s is the 50 steps.
+    game::ShotCamera slow(dialog_shot(), {{0, 0, 65}, 0.0f, 0.0f, 59.86f}, 40.0f);
+    for (int i = 0; i < 15; ++i) {
+        slow.update(1.0f / 30.0f, locate);
+    }
+    CHECK(slow.view().position[0] == doctest::Approx(31.875f).epsilon(0.05)); // A step either way.
+    // Once there it holds: the goal 4 units on is let be, 6 units on followed.
+    goal = {104, 0, 65};
+    for (int i = 0; i < 200; ++i) {
+        camera.update(0.01f, locate);
+    }
+    CHECK(camera.view().position[0] == doctest::Approx(99.35f).epsilon(0.0005));
+    goal = {106, 0, 65};
+    for (int i = 0; i < 400; ++i) {
+        camera.update(0.01f, locate);
+    }
+    CHECK(camera.view().position[0] > 105.0f);
+
+    // A look point off to the left: the yaw spread over the move.
+    goal = {100, 0, 65};
+    look = {140, 40, 65};
+    game::ShotCamera turning(dialog_shot(), {{0, 0, 65}, 0.0f, 0.0f, 59.86f}, 40.0f);
+    const std::pair<int, float> yaws[] = {{1, 0.8875f}, {10, 5.9329f}, {30, 10.4746f}, {60, 14.0417f}, {113, 34.2612f}};
+    int n = 0;
+    for (const auto& [at, yaw] : yaws) {
+        for (; n < at; ++n) {
+            turning.update(0.01f, locate);
+        }
+        CAPTURE(at);
+        CHECK(turning.view().yaw == doctest::Approx(yaw).epsilon(0.001));
+    }
+    CHECK(turning.arrived());
+    for (; n < 400; ++n) {
+        turning.update(0.01f, locate);
+    }
+    CHECK(turning.view().yaw == doctest::Approx(44.0022f).epsilon(0.001)); // Settled within a degree of 44.54.
+}
+
+TEST_CASE("Camera shots: a standing camera turns within its limits and holds") {
+    formats::CameraShot shot;
+    shot.targets.push_back({formats::ShotAnchor::DialogTarget, "Origin", formats::ShotAttach::None, {}});
+    shot.turn_accel = 30.0f;
+    shot.max_turn_rate = {90.0f, 90.0f, 90.0f};
+    shot.angular_tolerance = {7.0f, 7.0f, 7.0f};
+    float bearing = 45.0f;
+    const game::ShotLocator locate = [&](const formats::ShotPoint&) -> std::optional<game::ShotPlacement> {
+        return game::ShotPlacement{{100.0f * std::cos(bearing / 57.29578f), 100.0f * std::sin(bearing / 57.29578f), 0}, 0};
+    };
+    game::ShotCamera camera(shot, {{0, 0, 0}, 0.0f, 0.0f, 75.0f}, 75.0f);
+    for (int i = 0; i < 100; ++i) {
+        camera.update(0.01f, locate);
+    }
+    CHECK(camera.view().yaw == doctest::Approx(15.15f).epsilon(0.001)); // Its rate risen to 30 degrees a second.
+    for (int i = 100; i < 200; ++i) {
+        camera.update(0.01f, locate);
+    }
+    CHECK(camera.view().yaw == doctest::Approx(42.282f).epsilon(0.001)); // Slowing to stop on the angle.
+    for (int i = 200; i < 300; ++i) {
+        camera.update(0.01f, locate);
+    }
+    CHECK(camera.view().yaw == doctest::Approx(44.082f).epsilon(0.001)); // Settled within a degree.
+    // The target 5 degrees on: within the 7 it holds. 8 degrees on: it follows.
+    bearing = 50.0f;
+    for (int i = 0; i < 600; ++i) {
+        camera.update(0.01f, locate);
+    }
+    CHECK(camera.view().yaw == doctest::Approx(44.082f).epsilon(0.001));
+    bearing = 53.0f;
+    for (int i = 0; i < 600; ++i) {
+        camera.update(0.01f, locate);
+    }
+    CHECK(camera.view().yaw == doctest::Approx(52.0f).epsilon(0.02));
+}
+
+TEST_CASE("Camera shots: live points, a None start, snapping, leaving") {
     formats::Vec3 head{100, 0, 64};
     const game::ShotLocator locate = [&](const formats::ShotPoint& p) -> std::optional<game::ShotPlacement> {
         if (p.anchor == formats::ShotAnchor::World) {
             return game::ShotPlacement{};
         }
-        if (p.attach_pos == "Top") {
-            return game::ShotPlacement{{100, 0, 72}, 0.0f};
-        }
-        if (p.attach_pos == "Bottom") {
-            return game::ShotPlacement{{100, 0, 0}, 0.0f};
-        }
-        return game::ShotPlacement{head, 0.0f};
+        return game::ShotPlacement{p.attach_pos == "Origin" ? formats::Vec3{60, 0, 65} : head, 0.0f};
     };
+    // A start placed once (AttachType None): every point stays where it was.
     formats::CameraShot frozen;
     frozen.start = formats::ShotPoint{formats::ShotAnchor::World, "Origin", formats::ShotAttach::None, {0, 0, 64}};
     frozen.targets.push_back({formats::ShotAnchor::DialogTarget, "Bone: Bip01 Head", formats::ShotAttach::Follow, {}});
-    game::ShotCamera camera(frozen, {}, 40.0f);
-    camera.update(0.1f, locate);
-    CHECK(camera.view().yaw == doctest::Approx(0.0f)); // Starts looking at the target.
+    game::ShotCamera still(frozen, {}, 40.0f);
+    still.update(0.1f, locate);
+    CHECK(still.view().yaw == doctest::Approx(0.0f)); // Starts looking at the target.
     head = {100, 50, 64};
-    for (int i = 0; i < 300; ++i) {
-        camera.update(1.0f / 60.0f, locate);
+    still.update(1.0f, locate);
+    still.update(1.0f, locate);
+    CHECK(still.view().yaw == doctest::Approx(0.0f));
+    // Without one, a None target is live: the camera turns after it.
+    formats::CameraShot live = frozen;
+    live.start.reset();
+    live.max_turn_rate = {90, 90, 90};
+    head = {100, 0, 64};
+    game::ShotCamera follows(live, {{0, 0, 64}, 0.0f, 0.0f, 75.0f}, 40.0f);
+    follows.update(0.1f, locate);
+    head = {100, 50, 64};
+    for (int i = 0; i < 5; ++i) {
+        follows.update(1.0f, locate);
     }
-    CHECK(camera.view().yaw == doctest::Approx(0.0f)); // Its target stayed where it was.
+    CHECK(follows.view().yaw == doctest::Approx(26.565f).epsilon(0.04)); // Within a degree of it.
 
-    // Two targets, top and bottom: looks at their midpoint, backed off along
-    // the line from it until the lower is in its field of view.
-    formats::CameraShot wide;
-    wide.end = formats::ShotPoint{formats::ShotAnchor::World, "Origin", formats::ShotAttach::None, {50, 0, 36}};
-    wide.targets.push_back({formats::ShotAnchor::DialogTarget, "Top", formats::ShotAttach::Follow, {}});
-    wide.targets.push_back({formats::ShotAnchor::DialogTarget, "Bottom", formats::ShotAttach::Follow, {}});
-    wide.auto_position = true;
-    wide.fov = 60.0f;
-    game::ShotCamera back(wide, {}, 60.0f);
-    back.update(0.01f, locate);
-    REQUIRE(back.goal());
-    // d = 36 (the bottom below the line), r = 36 / sin 30 = 72, sqrt(72^2 + 36^2).
-    CHECK((*back.goal())[0] == doctest::Approx(100.0f - std::sqrt(72.0f * 72.0f + 36.0f * 36.0f)));
-    CHECK((*back.goal())[2] == doctest::Approx(36.0f));
+    // SnapOnShotChange: on its end point at once, looking at the target.
+    head = {100, 0, 64};
+    formats::CameraShot snap = dialog_shot();
+    snap.snap_on_shot_change = true;
+    game::ShotCamera cut(snap, {{0, 0, 0}, 20.0f, 90.0f, 75.0f}, 40.0f);
+    cut.update(0.01f, locate);
+    CHECK(near(cut.view().position, {60.0f, 0.0f, 65.0f}));
+    CHECK(cut.view().yaw == doctest::Approx(0.0f));
+    CHECK(cut.view().pitch == doctest::Approx(-std::atan2(1.0f, 40.0f) * 57.2958f));
+
+    // A stealth kill's camera flies back; a conversation's cuts.
+    cut.leave({{0, 0, 64}, 5.0f, 10.0f, 60.0f}, false);
+    CHECK(cut.returning());
+    CHECK_FALSE(cut.reached());
+    for (int i = 0; i < 300 && !cut.arrived(); ++i) {
+        cut.update(1.0f / 60.0f, locate);
+    }
+    CHECK(cut.arrived());
+    CHECK(cut.view().pitch == 5.0f);
+    CHECK(cut.view().yaw == doctest::Approx(10.0f));
+    CHECK(cut.view().fov == 60.0f);
+    game::ShotCamera talk(dialog_shot(), {{0, 0, 64}, 0.0f, 0.0f, 60.0f}, 30.0f);
+    talk.update(0.5f, locate);
+    talk.leave({{1, 2, 3}, 4.0f, 5.0f, 75.0f}, true);
+    CHECK(talk.reached());
+    CHECK(near(talk.view().position, {1.0f, 2.0f, 3.0f}));
+    CHECK(talk.view().fov == 75.0f);
 }
 
 TEST_CASE("Camera shots: every shot file, and the shots NPCs name") {
@@ -239,6 +308,21 @@ TEST_CASE("Camera shots: every shot file, and the shots NPCs name") {
     CHECK(woman->end->offset == formats::Vec3{40.0f, 0.0f, 61.0f});
     CHECK(session.camera_shot("DialogDefaultWoman") == woman);
     CHECK(session.camera_shot("vdata/CameraShots/Cabbie.txt")->end->offset == formats::Vec3{20.0f, 80.0f, 50.0f});
+    CHECK(session.camera_shot("vdata/CameraShots/Cabbie.txt")->name == "Cabbie");
+    // A file stands for its base name: Gary.txt holds only Gary_Left, so
+    // "Gary" is found nowhere (the original gives that talk no camera).
+    CHECK(session.camera_shot("vdata/CameraShots/Gary.txt") == d);
+    CHECK(session.camera_shot("Johnny") == d);
+    CHECK(woman->angular_tolerance == formats::Vec3{7.0f, 7.0f, 7.0f});
+    CHECK(woman->distance_tolerance == 5.0f);
+    CHECK(woman->sync_rotate_on_move);
+    CHECK(woman->dialog_pov);
+    CHECK(d->angular_tolerance == formats::Vec3{10.0f, 10.0f, 10.0f});
+    // Constraints a shot leaves out: the DLL's.
+    CHECK(session.camera_shot("MediumShot")->move_accel == 50.0f);
+    CHECK(session.camera_shot("Stealth_Kill_1")->move_speed == 150.0f);
+    CHECK(session.camera_shot("tTherese")->snap_on_shot_change);
+    CHECK(session.camera_shot("tJeanette")->snap_on_shot_change);
     // Names no file defines.
     CHECK(session.camera_shot("Chunk3") == d);
     CHECK(session.camera_shot("ChangDialog") == d);
