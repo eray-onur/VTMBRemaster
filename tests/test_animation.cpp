@@ -150,6 +150,65 @@ TEST_CASE("Animation integration: Andrei's run blends across move_yaw and fades 
     CHECK(player.cycle(later) == doctest::Approx(std::fmod(fade / anim::sequence_duration(*file, file->sequences[run]), 1.0f)));
 }
 
+// Source's CAnimationLayer weight: up over the first fifth, down over the
+// last, eased; a snapping gesture at full weight throughout.
+TEST_CASE("Animation: a gesture's weight over its cycle") {
+    using P = anim::AnimationPlayer;
+    CHECK(P::gesture_weight(0.0f, 0.2f) == doctest::Approx(0.0f));
+    CHECK(P::gesture_weight(0.1f, 0.2f) == doctest::Approx(0.5f)); // 3 (1/4) - 2 (1/8).
+    CHECK(P::gesture_weight(0.05f, 0.2f) == doctest::Approx(3 * 0.0625f - 2 * 0.015625f));
+    CHECK(P::gesture_weight(0.2f, 0.2f) == doctest::Approx(1.0f));
+    CHECK(P::gesture_weight(0.5f, 0.2f) == doctest::Approx(1.0f));
+    CHECK(P::gesture_weight(0.9f, 0.2f) == doctest::Approx(0.5f));
+    CHECK(P::gesture_weight(1.0f, 0.2f) == doctest::Approx(0.0f));
+    CHECK(P::gesture_weight(0.0f, 0.0f) == doctest::Approx(1.0f));
+    CHECK(P::gesture_weight(0.99f, 0.0f) == doctest::Approx(1.0f));
+}
+
+TEST_CASE("Animation integration: a gesture over an idle, stretched to its event") {
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem gfs(*game);
+    const auto data = gfs.read("models/character/monster/andrei/andrei.mdl");
+    REQUIRE(data);
+    const auto file = std::make_shared<MdlFile>(parse_mdl(*data));
+    std::size_t run = 0, idle = 0;
+    for (std::size_t s = 0; s < file->sequences.size(); ++s) {
+        run = iequals(file->sequences[s].label, "run") ? s : run;
+        idle = iequals(file->sequences[s].label, "idle") ? s : idle;
+    }
+    const std::vector<float> zero(file->pose_parameters.size(), 0.0f);
+    const float idle_length = anim::sequence_duration(*file, file->sequences[idle]);
+    auto idle_at = [&](float t) {
+        return anim::sample_sequence(*file, idle, std::fmod(t / idle_length, 1.0f), zero);
+    };
+    anim::AnimationPlayer player(file->bones);
+    player.play(file, idle, 0.0f);
+    // The run as a gesture from 1 s, stretched to 4 s: one pass.
+    player.gesture(file, run, 1.0f, 4.0f);
+    CHECK(player.gesturing());
+    CHECK(pose_distance(player.pose(1.0f), idle_at(1.0f)) < 1e-4f); // Weight 0 at its start.
+    // In the middle it is all gesture, at the middle of its cycle.
+    CHECK(pose_distance(player.pose(3.0f), anim::sample_sequence(*file, run, 0.5f, zero)) < 1e-4f);
+    // Part way in: between the two.
+    const auto blended = player.pose(1.4f);
+    CHECK(pose_distance(blended, idle_at(1.4f)) > 1e-3f);
+    CHECK(pose_distance(blended, anim::sample_sequence(*file, run, 0.1f, zero)) > 1e-3f);
+    // At its end the idle shows again, and the gesture is gone.
+    CHECK(pose_distance(player.pose(5.0f), idle_at(5.0f)) < 1e-4f);
+    CHECK_FALSE(player.gesturing());
+    // Cut short: fades out over the time given.
+    player.gesture(file, run, 6.0f, 4.0f);
+    player.end_gesture(8.0f, 0.5f);
+    const auto half = player.pose(8.25f);
+    CHECK(pose_distance(half, idle_at(8.25f)) > 1e-3f);
+    CHECK(pose_distance(player.pose(8.5f), idle_at(8.5f)) < 1e-4f);
+    CHECK_FALSE(player.gesturing());
+}
+
 // Source's SelectWeightedSequence, as NPCs pick their idle among misc.mdl's
 // ACT_IDLE sequences (fidget01..03 weight 1, idle01 weight 30).
 TEST_CASE("Animation: sequences picked by weight") {

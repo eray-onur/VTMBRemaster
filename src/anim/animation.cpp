@@ -287,6 +287,50 @@ const std::vector<int>& AnimationPlayer::bone_map(const MdlFile& file) {
     return it->second;
 }
 
+void AnimationPlayer::gesture(std::shared_ptr<const MdlFile> file, std::size_t sequence, float time, float duration) {
+    if (!file || sequence >= file->sequences.size()) {
+        return;
+    }
+    const MdlSequence& seq = file->sequences[sequence];
+    const float length = duration > 0.0f ? duration : sequence_duration(*file, seq);
+    if (length <= 0.0f) {
+        return;
+    }
+    // Source's SetupLayer: blends of 0.2 of the cycle; none for a snapping sequence.
+    const float blend = (seq.flags & formats::sequence_flags::Snap) != 0 ? 0.0f : 0.2f;
+    gesture_ = Gesture{std::move(file), sequence, time, length, blend, std::nullopt, 0.0f};
+}
+
+void AnimationPlayer::end_gesture(float time, float seconds) {
+    if (gesture_ && !gesture_->fade_start) {
+        gesture_->fade_start = time;
+        gesture_->fade = std::max(seconds, 0.0f);
+    }
+}
+
+float AnimationPlayer::gesture_weight(float cycle, float blend) {
+    float w = 1.0f;
+    if (blend > 0.0f) {
+        if (cycle < blend) {
+            w = cycle / blend;
+        } else if (cycle > 1.0f - blend) {
+            w = (1.0f - cycle) / blend;
+        }
+    }
+    w = std::clamp(w, 0.0f, 1.0f);
+    return 3.0f * w * w - 2.0f * w * w * w;
+}
+
+std::vector<float> AnimationPlayer::pose_values(const MdlFile& file) const {
+    std::vector<float> values(file.pose_parameters.size(), 0.0f);
+    for (std::size_t p = 0; p < values.size(); ++p) {
+        if (auto it = params_.find(lower(file.pose_parameters[p].name)); it != params_.end()) {
+            values[p] = it->second;
+        }
+    }
+    return values;
+}
+
 std::vector<MdlBonePose> AnimationPlayer::pose(float time) {
     // Drop tracks hidden under a fully faded-in later one.
     for (std::size_t i = tracks_.size(); i-- > 1;) {
@@ -300,13 +344,7 @@ std::vector<MdlBonePose> AnimationPlayer::pose(float time) {
     bool first = true;
     for (const Track& track : tracks_) {
         const MdlFile& file = *track.file;
-        std::vector<float> values(file.pose_parameters.size(), 0.0f);
-        for (std::size_t p = 0; p < values.size(); ++p) {
-            if (auto it = params_.find(lower(file.pose_parameters[p].name)); it != params_.end()) {
-                values[p] = it->second;
-            }
-        }
-        const auto sampled = sample_sequence(file, track.sequence, track_cycle(track, time), values);
+        const auto sampled = sample_sequence(file, track.sequence, track_cycle(track, time), pose_values(file));
         const float weight = first || track.fade_in <= 0 ? 1.0f : std::clamp((time - track.start) / track.fade_in, 0.0f, 1.0f);
         const auto& map = bone_map(file);
         for (std::size_t b = 0; b < bones_.size(); ++b) {
@@ -315,6 +353,23 @@ std::vector<MdlBonePose> AnimationPlayer::pose(float time) {
             }
         }
         first = false;
+    }
+    if (gesture_) {
+        const Gesture& g = *gesture_;
+        const float cycle = (time - g.start) / g.duration;
+        const float faded = g.fade_start ? (g.fade > 0.0f ? 1.0f - (time - *g.fade_start) / g.fade : 0.0f) : 1.0f;
+        if (cycle >= 1.0f || faded <= 0.0f) {
+            gesture_.reset(); // Source's autokill: done at its cycle's end.
+        } else if (cycle >= 0.0f) {
+            const float weight = gesture_weight(cycle, g.blend) * std::min(faded, 1.0f);
+            const auto sampled = sample_sequence(*g.file, g.sequence, cycle, pose_values(*g.file));
+            const auto& map = bone_map(*g.file);
+            for (std::size_t b = 0; b < bones_.size(); ++b) {
+                if (map[b] >= 0) {
+                    out[b] = blend(out[b], sampled[static_cast<std::size_t>(map[b])], weight);
+                }
+            }
+        }
     }
     return out;
 }

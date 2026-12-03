@@ -50,8 +50,8 @@ snap off
 
 | Type | Count | `param` | `param2` |
 |---|---|---|---|
-| `silence` | 12,078 | — | — |
-| `loud` | 9,771 | — | — |
+| `silence` | 12,078 | the pause's length in seconds (`0.190`) | — |
+| `loud` | 9,771 | its length in seconds | — |
 | `speak` | 5,363 | sound path relative to `sound/` | — |
 | `expression` | 1,367 | expression set (e.g. `dialog`) | expression name (e.g. `Joy`) |
 | `gesture` | 533 | gesture sequence | — |
@@ -60,7 +60,15 @@ snap off
 | `python` | 2 | Python code | — |
 | `bodysound` | 1 | sound | — |
 
-`silence` and `loud` events are probably markers of where the voice is quiet or loud. That is unverified.
+How vampire.dll plays them, when a dialogue line's `.vcd` runs as a `scripted_scene` on the NPC (`CSceneEntity::StartEvent`, 0x10082ee0, by type number):
+- **`silence` (13)** marks a pause in the voice; the parameter is its length, 0.11 to 17 s, median 0.26. A pause longer than the disposition's `Talking Stance Change Threshold` changes the NPC's stance, with that disposition's chance ([ANIMATION.md](../ANIMATION.md#conversation-stances)).
+- **`loud` (14)** marks a loud stretch, which pulls a loud expression onto the face ([ANIMATION.md](../ANIMATION.md#faces)).
+- **`gesture` (6)** layers its sequence over the body, stretched to the event, with eased blends over the first and last fifth.
+- **`sequence` (7)** replaces the body's sequence until it finishes, at its own pace.
+- **`expression` (2)** pulls the model's expression named by `param2` onto the face along its ramp. OpenBL does not play these yet.
+- **`python` (15)** runs `param2` formatted with `param`.
+- **`firetrigger` (9)** fires the scene's `OnTrigger1`–`4`.
+- `fixedlength` and `sequenceduration` are only used by the authoring tool.
 
 ## Sound references
 

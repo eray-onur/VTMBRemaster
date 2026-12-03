@@ -70,6 +70,7 @@ struct MdlAnimation {
 
 namespace sequence_flags {
 constexpr std::int32_t Looping = 0x1;
+constexpr std::int32_t Snap = 0x2; // Source's STUDIO_SNAP: switched to without a blend (Stance_Neutral_Trans_1_2).
 }
 
 struct MdlEvent {

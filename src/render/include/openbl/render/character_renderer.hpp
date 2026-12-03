@@ -246,6 +246,13 @@ public:
     // iris to the point (Source's eyeball projection, R_StudioEyeballPosition).
     // nullopt: they look the way its eyeballs rest.
     void set_view_target(std::int32_t entity, std::optional<std::array<float, 3>> target);
+    // A gesture over a map entity's character's sequences (a .vcd gesture
+    // event; anim::AnimationPlayer::gesture): its sequence `label` from
+    // `start` (seconds on update()'s clock), stretched to `duration`
+    // seconds. False if it has no such sequence.
+    bool play_gesture(std::int32_t entity, std::string_view label, float start, float duration);
+    // Its gesture fades out from `time` over `seconds`.
+    void end_gesture(std::int32_t entity, float time, float seconds);
     // A map entity's character's eyes, in the world (the pose of the last
     // update): the point between its eyeballs and the way they rest (a unit
     // vector). nullopt if it has no eyeballs or has not been posed yet.

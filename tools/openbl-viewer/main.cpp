@@ -3563,6 +3563,9 @@ private:
     std::uint64_t conversed_line_ = 0;
     float voice_mark_ = -1.0f; // The line's events up to here have been seen.
     bool line_interrupted_ = false;
+    // Seconds a gesture takes to fade when its line is cut short or another
+    // begins (OpenBL's; the original drops it in one frame).
+    static constexpr float kGestureCut = 0.3f;
     std::optional<std::vector<game::DispositionParams>> disposition_params_;
     // The eyes of the NPCs talked to, kept as their glances are.
     std::map<sim::EntityId, game::EyeGaze> gazes_;
@@ -3632,6 +3635,9 @@ private:
         if (c.npc != conversing_) {
             if (conversing_ != sim::kNoEntity) {
                 npc_actions_.stop(*simulation_, conversing_);
+                if (characters_) {
+                    characters_->end_gesture(static_cast<std::int32_t>(conversing_), time, kGestureCut);
+                }
             }
             conversing_ = c.npc;
             conversation_begins_ = true;
@@ -3655,9 +3661,14 @@ private:
             t.body.begin(time);
         }
         if (c.line != conversed_line_) {
+            // A new line: the last one's gesture gives way (the original
+            // drops it at once, RemoveAllGestures; OpenBL fades it).
             conversed_line_ = c.line;
             voice_mark_ = -1.0f;
             line_interrupted_ = false;
+            if (characters_) {
+                characters_->end_gesture(static_cast<std::int32_t>(conversing_), time, kGestureCut);
+            }
         }
         if (c.speaking && c.events) {
             for (const formats::VcdEvent& ev : *c.events) {
@@ -3668,6 +3679,13 @@ private:
                     t.body.silence(std::strtof(ev.param.c_str(), nullptr), time);
                 } else if (ev.type == "sequence") {
                     t.body.sequence(ev.param, time);
+                } else if (ev.type == "gesture" && characters_) {
+                    // Over the stance, stretched to the event, from its start.
+                    const bool played = characters_->play_gesture(static_cast<std::int32_t>(conversing_), ev.param,
+                                                                  time - (c.voice_time - ev.start),
+                                                                  std::max(ev.end - ev.start, 0.1f));
+                    std::cout << "gesture " << ev.param << " over " << ev.end - ev.start << " s"
+                              << (played ? "" : " (the model has none)") << std::endl;
                 }
             }
             voice_mark_ = c.voice_time;
@@ -3675,6 +3693,9 @@ private:
         if (c.cut && !line_interrupted_) {
             line_interrupted_ = true;
             t.body.interrupt(time);
+            if (characters_) {
+                characters_->end_gesture(static_cast<std::int32_t>(conversing_), time, kGestureCut);
+            }
         }
         t.body.update(time, c.speaking);
         if (t.body.number() != t.shown) {

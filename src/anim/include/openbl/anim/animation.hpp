@@ -111,6 +111,22 @@ public:
     };
     std::optional<Current> current() const;
 
+    // A gesture over the sequences playing (Source's AddGestureSequence, as
+    // a .vcd gesture event plays one): `sequence` of `file` from `time`,
+    // stretched to `duration` seconds (0: its own length), played once. Its
+    // weight eases in over the first fifth of its cycle and out over the
+    // last (gesture_weight; a snapping sequence has none), and the pose
+    // beneath blends toward it by that weight, so what plays under it shows
+    // again as it ends. Replaces a gesture still playing.
+    void gesture(std::shared_ptr<const formats::MdlFile> file, std::size_t sequence, float time, float duration);
+    // The gesture playing fades out from `time` over `seconds` (its line cut short).
+    void end_gesture(float time, float seconds);
+    bool gesturing() const { return gesture_.has_value(); }
+    // A gesture's weight at `cycle` (0 to 1): up over the first `blend` of
+    // it and down over the last, eased (3w^2 - 2w^3), as Source's
+    // CAnimationLayer::StudioFrameAdvance weighs a layer.
+    static float gesture_weight(float cycle, float blend);
+
     // Local pose of the model's bones at `time`; the bind pose where nothing animates a bone.
     std::vector<formats::MdlBonePose> pose(float time);
 
@@ -129,6 +145,15 @@ private:
 
     std::vector<formats::MdlBone> bones_;
     std::vector<Track> tracks_; // Oldest first; the last is the current sequence.
+    struct Gesture {
+        std::shared_ptr<const formats::MdlFile> file;
+        std::size_t sequence = 0;
+        float start = 0, duration = 0, blend = 0.2f;
+        std::optional<float> fade_start; // end_gesture()'s.
+        float fade = 0;
+    };
+    std::optional<Gesture> gesture_;
+    std::vector<float> pose_values(const formats::MdlFile& file) const;
     std::unordered_map<std::string, float> params_; // Lowercase name -> value.
     std::unordered_map<const formats::MdlFile*, std::vector<int>> bone_maps_;
 };

@@ -50,9 +50,15 @@ An NPC in a conversation plays its disposition's **stances**, as vampire.dll's `
 - **Finding the disposition** (0x100ec530). The first entry whose name begins with the one given, at the level given, then each level below. So "Flirt" (99 calls) finds "Flirtatious". If nothing matches, Neutral at level 1. Entries after Neutral inherit its values, and `CopyDataFrom` copies another entry first.
   - The DLL defaults a missing `Standing Stance Change Chance` to the threshold read just before it. OpenBL inherits it like the other fields. Every entry that omits it omits the threshold too.
 - **A line's `sequence` event** (127 lines, e.g. Smiling Jack's `Smiling_Jack_line141_col_E`) plays its sequence at once, at its own pace, then goes back to the stance.
+- **A line's `gesture` event** (505 dialogue lines) plays its sequence as a layer over the stance (`AnimationPlayer::gesture`; `DispatchStartGesture`, 0x10081510, into one of `CBaseAnimatingOverlay`'s four layers).
+  - **Timing.** The sequence is stretched to the event's span, played once and dropped at its end. The event's ramp is not used.
+  - **Weight.** It rises over the first 0.2 of its cycle and falls over the last 0.2, eased as 3w² − 2w³ (`CAnimationLayer::StudioFrameAdvance`). A snapping sequence (flag 0x2) gets no ramp.
+  - **What shows.** The gestures are whole-body animations made for their line, and the format has no per-bone weights, so at full weight the gesture covers the stance. The stance keeps running underneath and shows again as the gesture fades. On an 11 s line each ramp takes about 2.3 s, as the footage shows Jack settling.
+  - **Coverage.** 493 of the 523 dialogue gestures are on their NPC's model, almost all in its own .mdl. 28 of the 30 missing ones are `Smiling_Jack_Reg_*` on `Smiling_Jack.mdl`, which plays nothing for them in the original either.
 - **Where OpenBL differs:**
   - **The start.** The original keeps the NPC's current sequence until it finishes, then switches to the stance. OpenBL crossfades to the stance at once, under the camera's fly-in.
   - **A cut line.** When the player cuts a line short during a sequence event, the original snaps the NPC to the stance in one frame (`StopDialog`, seen in the footage). OpenBL crossfades.
+  - **A gesture cut off.** When a line is cut short or the next one begins, the original drops the gesture at once (`RemoveAllGestures` when the next line plays). OpenBL fades it out over 0.3 s. The original also holds the replies back until a gesture's tail has played (201 gestures run over 0.3 s past their speech); OpenBL shows them when the voice ends.
   - **The end.** Afterwards the NPC goes back to its ambient idle. The original's idle schedule (`SCHED_TROIKA_IDLE_DISPOSITION`) plays the disposition's stances outside conversations too. That is not done yet.
 - **The turn.** At the start the NPC turns toward where the player stands (`Session::start_dialogue`; `LookAtEntity` sets the ideal yaw once). It turns at 450° a second (`MaxYawSpeed` 45 in a stance, times 10, 0x102e1e20), the first tenth of a second at once, for as long as the conversation lasts.
 
@@ -134,5 +140,5 @@ Unknown and unused: the piece parameter (0.3 to 8; 0.3 on furniture cloth), the 
 
 - **Layers** (`MdlSequence::layers`; `openbl-cli mdl sequences` lists them): every layered sequence is a weapon sequence, and every layer a weapon overlay: `*_aim_layer` on the aiming sequences of the firearms, crossbow and throwing stars, `*_idle_layer`, `*_bobble_layer` on weapon runs, `*_relaxed_move_layer` on weapon walks. They play only once characters carry weapons (Phase 2), and how they combine with the base sequence (added or replacing) has to be seen in combat in the original.
 - **Root motion** (`MdlAnimation::movements`), which needs entities that move.
-- **Flex drivers**: expressions (`.vfe`, `expressions/*.txt`) and choreography (`.vcd`: expressions, gestures).
+- **Flex drivers**: expressions (`.vfe`, `expressions/*.txt`) and the choreography's expressions (`.vcd` expression events: a per-model expression by name, its weight along a Catmull-Rom curve through the event's ramp).
 - **Confirmation against the original**: fade timing, cycle convention ((N − 1) / fps), and the third fade time.

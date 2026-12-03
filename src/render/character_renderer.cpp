@@ -669,6 +669,30 @@ void CharacterRenderer::set_view_target(std::int32_t entity, std::optional<std::
     }
 }
 
+bool CharacterRenderer::play_gesture(std::int32_t entity, std::string_view label, float start, float duration) {
+    for (Instance& inst : instances_) {
+        if (inst.entity != entity || !inst.player || inst.path.empty() || inst.owner) {
+            continue;
+        }
+        const auto found = library_.find_sequence(
+            inst.path, [&](const formats::MdlSequence& s) { return formats::iequals(s.label, label); });
+        if (!found) {
+            return false;
+        }
+        inst.player->gesture(found->file, found->sequence, start, duration);
+        return true;
+    }
+    return false;
+}
+
+void CharacterRenderer::end_gesture(std::int32_t entity, float time, float seconds) {
+    for (Instance& inst : instances_) {
+        if (inst.entity == entity && inst.player) {
+            inst.player->end_gesture(time, seconds);
+        }
+    }
+}
+
 std::optional<CharacterRenderer::Eyes> CharacterRenderer::eyes(std::int32_t entity) const {
     const Instance* inst = instance_of(entity);
     if (!inst || !inst->posed || !inst->model || !inst->model->mdl || inst->skin >= inst->model->skins.size()) {
