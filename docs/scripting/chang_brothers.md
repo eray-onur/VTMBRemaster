@@ -84,6 +84,7 @@ If the other brother dies while one waits, the one comes back as from a teleport
 
 ## Not built
 
-- **The ghost** (`item_w_chang_ghost`, "spawned when a coffin is broken open": a spirit that flies at the player for 12 aggravated dice) and the coffin reliefs a ball breaks.
+- **The reliefs a ball breaks.** The ten carved reliefs round the chamber's wall are named `ChangCoffin01` in the map (`prop_dynamic`, `models/scenery/misc/relief/reliefstatue.mdl`): "coffin" is the developers' name for them, and there are no coffins as such. An energy ball that touches anything looks for the nearest solid entity within 80 units whose name begins `changcoffin` (`0x103f0200`, `0x103f01b0`), makes it no longer solid and swaps its model for one of `relief_damaged.mdl`, `relief_damaged2.mdl` and `relief_damaged3.mdl` at random (the ball's touch, `0x103f00c0`).
+- **The ghost is cut content, and never appears:** breaking a relief spawns nothing. Not to be built. The details are in [CUT_CONTENT.md](../CUT_CONTENT.md#the-chang-brothers-ghost-sp_giovanni_5).
 - The ball's falloff with distance, its light and its sound (see [melee.md](melee.md#npcs-throwing)).
 - The debug cvars `changbros_force_united_attack`, `_teleport`, `_ledge_attack`.
