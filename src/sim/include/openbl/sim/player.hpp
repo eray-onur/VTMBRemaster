@@ -77,6 +77,11 @@ public:
     // units); false if there was no room (it is then left at `feet`).
     bool teleport(World& world, const formats::Vec3& feet);
 
+    // A teleport that turns the view too (point_teleport): the yaw to look
+    // along, until the client takes it.
+    void turn_view(float yaw) { view_yaw_ = yaw; }
+    std::optional<float> take_view_yaw() { return std::exchange(view_yaw_, std::nullopt); }
+
     const formats::Vec3& feet() const { return feet_; }
     const formats::Vec3& velocity() const { return velocity_; }
     // Thrown (a flying knockback): off the ground at this velocity.
@@ -199,6 +204,7 @@ private:
         SoundId heartbeat = 0, loop = 0, victim_loop = 0;
     };
     std::optional<Feeding> feeding_;
+    std::optional<float> view_yaw_;
     std::optional<Character> character_;
     std::mt19937 rng_{20040110}; // The dice; seeded so that runs repeat.
 };

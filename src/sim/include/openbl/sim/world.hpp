@@ -202,6 +202,22 @@ public:
         bool loops = false;
     };
     std::optional<SoundFile> sound_file(std::string_view path) const;
+    // A model's sequence by its label, from the model's file: how long one
+    // pass takes (0 for a single frame), and whether it loops. nullopt
+    // without files, or if the model has no such sequence.
+    std::optional<float> sequence_seconds(std::string_view model, std::string_view label) const;
+    bool sequence_loops(std::string_view model, std::string_view label) const;
+    // A screen shake (env_shake) for the client to play (docs/scripting/effects.md#shakes):
+    // those asked for until taken.
+    struct Shake {
+        formats::Vec3 origin{};
+        float amplitude = 0, frequency = 0, duration = 0;
+        float radius = 0;    // 0: felt everywhere.
+        bool in_air = false; // Felt off the ground too.
+        bool stop = false;   // Ends the shakes under way instead.
+    };
+    void request_shake(const Shake& shake) { shakes_.push_back(shake); }
+    std::vector<Shake> take_shakes() { return std::exchange(shakes_, {}); }
     SoundSchemes& sound_schemes() { return sound_schemes_; }
     const SoundSchemes& sound_schemes() const { return sound_schemes_; }
     // The game says the player is fighting (striking, struck, or an NPC
@@ -472,6 +488,14 @@ private:
     WorldStats stats_;
     std::function<void(const TraceEntry&)> trace_;
     std::function<bool(EntityId)> npc_busy_;
+    std::vector<Shake> shakes_;
+    struct ModelSequence {
+        float seconds = 0;
+        bool loops = false;
+    };
+    // By model path, then lowercase label; an unreadable model has none.
+    mutable std::map<std::string, std::map<std::string, ModelSequence, std::less<>>, std::less<>> model_sequences_;
+    const ModelSequence* model_sequence(std::string_view model, std::string_view label) const;
     // Sounds.
     void update_sounds(double dt);
     const vfs::GameFileSystem* files_ = nullptr;

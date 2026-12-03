@@ -273,6 +273,16 @@ void Entity::save_state(formats::KvNode& out) const {
     if (next_think_) {
         formats::add_number(out, "next_think", *next_think_);
     }
+    if (animation_) {
+        formats::KvNode& a = formats::add_block(out, "animation");
+        formats::add_value(a, "sequence", animation_->sequence);
+        formats::add_number(a, "started", animation_->started);
+        formats::add_number(a, "seconds", animation_->seconds);
+        formats::add_value(a, "then", animation_->then);
+        if (animation_->loops) {
+            formats::add_value(a, "loops", "1");
+        }
+    }
     if (keyvalues_changed_) {
         formats::KvNode& kv = formats::add_block(out, "keyvalues");
         for (const auto& [key, val] : keyvalues_) {
@@ -333,9 +343,27 @@ void Entity::load_state(World& world, const formats::KvNode& in) {
     if (!formats::value_of(in, "next_think").empty()) {
         next_think_ = formats::number_of(in, "next_think");
     }
+    animation_.reset();
+    if (const formats::KvNode* a = formats::block_of(in, "animation")) {
+        animation_ = Animation{std::string(formats::value_of(*a, "sequence")), formats::number_of(*a, "started"),
+                               static_cast<float>(formats::number_of(*a, "seconds")),
+                               std::string(formats::value_of(*a, "then")), formats::value_of(*a, "loops") == "1"};
+    }
     if (formats::value_of(in, "removed") == "1") {
         world.remove(id_);
     }
+    world.touch();
+}
+
+void Entity::set_skin(World& world, std::int32_t skin) {
+    if (skin != skin_) {
+        skin_ = skin;
+        world.touch();
+    }
+}
+
+void Entity::set_animation(World& world, Animation animation) {
+    animation_ = std::move(animation);
     world.touch();
 }
 

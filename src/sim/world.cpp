@@ -1105,6 +1105,42 @@ std::size_t World::load_prop_collision(const vfs::GameFileSystem& files) {
     return solid;
 }
 
+const World::ModelSequence* World::model_sequence(std::string_view model, std::string_view label) const {
+    const std::string path = formats::normalize_game_path(model);
+    auto it = model_sequences_.find(path);
+    if (it == model_sequences_.end()) {
+        it = model_sequences_.emplace(path, std::map<std::string, ModelSequence, std::less<>>{}).first;
+        const auto data = files_ && path.ends_with(".mdl") ? files_->read(path) : std::nullopt;
+        if (data) {
+            try {
+                const formats::MdlFile mdl = formats::parse_mdl(*data);
+                for (const formats::MdlSequence& s : mdl.sequences) {
+                    ModelSequence out;
+                    if (s.animation >= 0 && static_cast<std::size_t>(s.animation) < mdl.animations.size()) {
+                        const auto& a = mdl.animations[static_cast<std::size_t>(s.animation)];
+                        out.seconds = a.frame_count > 1 && a.fps > 0 ? static_cast<float>(a.frame_count - 1) / a.fps : 0.0f;
+                    }
+                    out.loops = (s.flags & 1) != 0; // STUDIO_LOOPING.
+                    it->second.emplace(lower(s.label), out); // The first of a label.
+                }
+            } catch (const std::exception&) {
+            }
+        }
+    }
+    const auto found = it->second.find(lower(label));
+    return found == it->second.end() ? nullptr : &found->second;
+}
+
+std::optional<float> World::sequence_seconds(std::string_view model, std::string_view label) const {
+    const ModelSequence* s = model_sequence(model, label);
+    return s ? std::optional(s->seconds) : std::nullopt;
+}
+
+bool World::sequence_loops(std::string_view model, std::string_view label) const {
+    const ModelSequence* s = model_sequence(model, label);
+    return s && s->loops;
+}
+
 bool npc_character_class(std::string_view classname) {
     static constexpr std::string_view kNot[] = {"npc_VCamera", "npc_VCameraSecurity", "npc_payphone",
                                                 "npc_VNewscaster"};

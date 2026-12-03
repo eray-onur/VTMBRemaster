@@ -57,6 +57,22 @@ public:
     bool removed() const { return removed_; }
     // Model entities: the skin to draw ("skin", the Skin input); -1 for others.
     std::int32_t skin() const { return skin_; }
+    // Model entities that play their sequences (a switch thrown, a prop's
+    // SetAnimation): `sequence` from `started` over `seconds`, again and
+    // again if it `loops`, else then `then` (empty: held at its end). For
+    // the client to pose it by.
+    struct Animation {
+        std::string sequence;
+        double started = 0;
+        float seconds = 0;
+        std::string then;
+        bool loops = false;
+    };
+    const std::optional<Animation>& animation() const { return animation_; }
+    // An ornament (prop_dynamic_ornament): whom it is worn or held by, its
+    // model merged onto theirs; kNoEntity for anything else, and for an
+    // ornament nobody wears (which is then not drawn).
+    virtual EntityId worn_by() const { return kNoEntity; }
     // How far the entity has moved from its pose in the map (doors, fans);
     // empty: not at all. Parents carry their children (World::render_transform).
     const std::optional<Transform>& motion() const { return motion_; }
@@ -159,6 +175,8 @@ public:
 protected:
     void set_next_think(std::optional<double> time) { next_think_ = time; }
     void set_hidden(bool hidden) { hidden_ = hidden; }
+    void set_skin(World& world, std::int32_t skin);
+    void set_animation(World& world, Animation animation);
     void set_motion(World& world, std::optional<Transform> motion);
 
 private:
@@ -177,6 +195,7 @@ private:
     bool hidden_ = false;
     bool removed_ = false;
     std::int32_t skin_ = -1;
+    std::optional<Animation> animation_;
     std::optional<Transform> motion_;
     EntityId parent_ = kNoEntity;
     bool spawned_ = false;

@@ -93,7 +93,7 @@ TEST_CASE("Entity I/O: map load, relays, delays, scripts, lights") {
     const EntityId crate = named(world, "crate");
     CHECK(world.entity(crate)->hidden());
     CHECK(world.light_style_on(32));
-    CHECK(world.stats().generic_classes.at("prop_dynamic") == 1);
+    CHECK(world.stats().generic_classes.count("prop_dynamic") == 0); // It has a class of its own.
 
     world.start();
     CHECK(world.find("logic_auto").empty()); // Spawnflag 1: removed once fired.

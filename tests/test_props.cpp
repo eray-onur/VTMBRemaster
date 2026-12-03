@@ -1,0 +1,359 @@
+#include "openbl/formats/keyvalues.hpp"
+#include "openbl/game/session.hpp"
+#include "openbl/sim/player.hpp"
+#include "openbl/sim/world.hpp"
+#include "openbl/vfs/game_filesystem.hpp"
+#include "test_support.hpp"
+
+#include <doctest/doctest.h>
+
+#include <cmath>
+#include <map>
+#include <string>
+
+using namespace openbl;
+
+namespace {
+
+// A world of the map text, with the inputs its outputs sent counted by the
+// name they were sent to ("lamp.TurnOn").
+struct Stage {
+    formats::BspFile bsp;
+    std::unique_ptr<sim::World> world;
+    std::map<std::string, int, std::less<>> sent;
+
+    explicit Stage(std::string_view map) {
+        bsp.entity_pairs = formats::parse_bsp_entity_pairs(map);
+        world = std::make_unique<sim::World>(bsp);
+        world->set_trace([this](const sim::TraceEntry& t) {
+            if (!t.script) {
+                ++sent[std::string(t.target) + "." + std::string(t.input)];
+            }
+        });
+        world->start();
+    }
+    sim::EntityId id(std::string_view name) const { return world->find_by_name(name).front(); }
+    sim::Entity& entity(std::string_view name) const { return *world->entity(id(name)); }
+    bool send(std::string_view name, std::string_view input, std::string_view parameter = {}) {
+        return world->fire_input(id(name), input, parameter, sim::kNoEntity, sim::kNoEntity);
+    }
+    void step(double seconds = 0.05) { world->advance(seconds); }
+};
+
+} // namespace
+
+TEST_CASE("Props: a switch turns on and off, with its outputs, its skin and its linked switch") {
+    Stage s(R"MAP(
+{ "classname" "worldspawn" }
+{ "classname" "prop_switch" "targetname" "lever" "model" "models/lever.mdl" "linkedswitch" "twin" "OnUse" "used,Trigger,,0,-1" "OnActivate" "on,Trigger,,0,-1" "OnDeactivate" "off,Trigger,,0,-1" "OnLockedUse" "locked,Trigger,,0,-1" }
+{ "classname" "prop_switch" "targetname" "twin" "model" "models/lever.mdl" "OnActivate" "twin_on,Trigger,,0,-1" }
+{ "classname" "prop_switch" "targetname" "started" "model" "models/lever.mdl" "spawnflags" "24576" "reset_state" "1" }
+)MAP");
+    sim::Entity& lever = s.entity("lever");
+    CHECK(lever.can_use());
+    CHECK_FALSE(lever.is_locked(*s.world));
+    CHECK(lever.skin() == 0);
+    REQUIRE(lever.animation());
+    CHECK(lever.animation()->sequence == "idle_off");
+    // Used: OnUse, and it turns on; OnActivate when its sequence has played
+    // (at once, the model having none here). Its linked switch turns too.
+    CHECK(lever.use(*s.world, sim::kNoEntity));
+    CHECK(lever.animation()->sequence == "activate");
+    CHECK(lever.animation()->then == "idle_on");
+    s.step();
+    CHECK(s.sent["used.Trigger"] == 1);
+    CHECK(s.sent["on.Trigger"] == 1);
+    CHECK(s.sent["twin_on.Trigger"] == 1);
+    CHECK(lever.skin() == 1);
+    CHECK(s.entity("twin").skin() == 1);
+    // Already on: Activate does nothing; Deactivate turns it off without OnUse.
+    CHECK(s.send("lever", "Activate"));
+    s.step();
+    CHECK(s.sent["on.Trigger"] == 1);
+    CHECK(s.send("lever", "Deactivate"));
+    CHECK(lever.animation()->sequence == "deactivate");
+    s.step();
+    CHECK(s.sent["off.Trigger"] == 1);
+    CHECK(s.sent["used.Trigger"] == 1);
+    CHECK(lever.skin() == 0);
+    CHECK(s.entity("twin").skin() == 1); // Only using it turns the linked one.
+    // Toggle uses it.
+    CHECK(s.send("lever", "Toggle"));
+    s.step();
+    CHECK(s.sent["used.Trigger"] == 2);
+    CHECK(s.sent["on.Trigger"] == 2);
+    // Locked: only OnLockedUse.
+    CHECK(s.send("lever", "Lock"));
+    CHECK(lever.is_locked(*s.world));
+    lever.use(*s.world, sim::kNoEntity);
+    s.step();
+    CHECK(s.sent["locked.Trigger"] == 1);
+    CHECK(s.sent["used.Trigger"] == 2);
+    CHECK(lever.skin() == 1);
+    CHECK(s.send("lever", "Unlock"));
+    CHECK_FALSE(lever.is_locked(*s.world));
+    // Saved on, loaded on.
+    formats::KvNode saved;
+    lever.save_state(saved);
+    s.send("lever", "Deactivate");
+    s.step();
+    CHECK(lever.skin() == 0);
+    lever.load_state(*s.world, saved);
+    CHECK(lever.skin() == 1);
+    s.send("lever", "Activate"); // On already.
+    s.step();
+    CHECK(s.sent["on.Trigger"] == 2);
+
+    // Spawnflags: 8192 starts it on, 16384 locked. Entered again, reset_state 1 puts it off.
+    sim::Entity& started = s.entity("started");
+    CHECK(started.skin() == 1);
+    CHECK(started.is_locked(*s.world));
+    CHECK(started.animation()->sequence == "idle_on");
+    s.world->revisit();
+    CHECK(started.skin() == 0);
+    CHECK(started.animation()->sequence == "idle_off");
+    CHECK(lever.skin() == 1); // No reset_state: as it was left.
+    CHECK(s.world->stats().unhandled_inputs.empty());
+}
+
+TEST_CASE("Props: a button's states, its lock, and SetState") {
+    Stage s(R"MAP(
+{ "classname" "worldspawn" }
+{ "classname" "prop_button" "targetname" "call" "model" "models/button.mdl" "locked" "0" "current_state" "0" "max_states" "1" "OnPressed" "pressed,Trigger,,0,-1" "OnSetState1" "dark,Trigger,,0,-1" "OnSetState2" "lit,Trigger,,0,-1" "OnPressedLocked" "refused,Trigger,,0,-1" }
+{ "classname" "prop_button" "targetname" "shut" "model" "models/button.mdl" "locked" "1" "max_states" "1" "OnPressed" "pressed2,Trigger,,0,-1" "OnPressedLocked" "refused2,Trigger,,0,-1" }
+{ "classname" "prop_button" "targetname" "plain" "model" "models/button.mdl" "max_states" "0" "OnPressed" "pressed3,Trigger,,0,-1" "OnSetState1" "state3,Trigger,,0,-1" }
+)MAP");
+    sim::Entity& call = s.entity("call");
+    CHECK(call.skin() == 0);
+    // Pressed: OnPressed, and its next state: lit.
+    call.use(*s.world, sim::kNoEntity);
+    s.step();
+    CHECK(s.sent["pressed.Trigger"] == 1);
+    CHECK(s.sent["lit.Trigger"] == 1);
+    CHECK(call.skin() == 1);
+    // Pressed again: lit again (its state counts from the map's still).
+    call.use(*s.world, sim::kNoEntity);
+    s.step();
+    CHECK(s.sent["lit.Trigger"] == 2);
+    CHECK(s.sent["dark.Trigger"] == 0);
+    // SetState counts from 1, within the button's states.
+    CHECK(s.send("call", "SetState", "1"));
+    s.step();
+    CHECK(s.sent["dark.Trigger"] == 1);
+    CHECK(call.skin() == 0);
+    CHECK(s.send("call", "SetState", "7"));
+    CHECK(s.send("call", "SetState", "0"));
+    s.step();
+    CHECK(s.sent["dark.Trigger"] == 3);
+    CHECK(s.sent["lit.Trigger"] == 2);
+    // The "locked" key locks it; Unlock opens it.
+    sim::Entity& shut = s.entity("shut");
+    CHECK(shut.is_locked(*s.world));
+    shut.use(*s.world, sim::kNoEntity);
+    s.step();
+    CHECK(s.sent["refused2.Trigger"] == 1);
+    CHECK(s.sent["pressed2.Trigger"] == 0);
+    CHECK(s.send("shut", "Unlock"));
+    shut.use(*s.world, sim::kNoEntity);
+    s.step();
+    CHECK(s.sent["pressed2.Trigger"] == 1);
+    CHECK(s.send("shut", "ToggleLock"));
+    CHECK(shut.is_locked(*s.world));
+    // A button with no states: pressed, its first; SetState sets nothing.
+    s.entity("plain").use(*s.world, sim::kNoEntity);
+    CHECK(s.send("plain", "SetState", "1"));
+    s.step();
+    CHECK(s.sent["pressed3.Trigger"] == 1);
+    CHECK(s.sent["state3.Trigger"] == 1);
+    CHECK(s.world->stats().unhandled_inputs.empty());
+}
+
+TEST_CASE("Props: env_shake asks for shakes; point_teleport moves its target") {
+    Stage s(R"MAP(
+{ "classname" "worldspawn" }
+{ "classname" "info_player_start" "origin" "0 0 0" }
+{ "classname" "env_shake" "targetname" "near" "origin" "10 20 30" "amplitude" "8" "frequency" "2.5" "duration" "2" "radius" "512" "spawnflags" "4" }
+{ "classname" "env_shake" "targetname" "all" "amplitude" "4" "frequency" "50" "duration" "1" "Radius" "256" "spawnflags" "1" }
+{ "classname" "env_shake" "targetname" "none" "amplitude" "4" "frequency" "50" "duration" "1" }
+{ "classname" "npc_VHumanCombatant" "targetname" "zyg" "origin" "100 0 0" }
+{ "classname" "point_teleport" "targetname" "out" "target" "zyg" "origin" "500 600 7" "angles" "0 45 0" }
+{ "classname" "point_teleport" "targetname" "sewer" "target" "!Player" "origin" "-700 -500 -1500" "angles" "0 270 0" }
+)MAP");
+    CHECK(s.send("near", "StartShake"));
+    CHECK(s.send("all", "StartShake"));
+    CHECK(s.send("none", "StartShake")); // No radius and not global: nobody feels it.
+    CHECK(s.send("near", "Amplitude", "16"));
+    CHECK(s.send("near", "StartShake"));
+    CHECK(s.send("near", "StopShake"));
+    const auto shakes = s.world->take_shakes();
+    REQUIRE(shakes.size() == 4);
+    CHECK(shakes[0].amplitude == 8.0f);
+    CHECK(shakes[0].frequency == 2.5f);
+    CHECK(shakes[0].duration == 2.0f);
+    CHECK(shakes[0].radius == 512.0f);
+    CHECK(shakes[0].origin[2] == 30.0f);
+    CHECK(shakes[0].in_air);
+    CHECK(shakes[1].radius == 0.0f); // Global.
+    CHECK_FALSE(shakes[1].in_air);
+    CHECK(shakes[2].amplitude == 16.0f);
+    CHECK(shakes[3].stop);
+    CHECK(s.world->take_shakes().empty());
+
+    // An NPC is put where the teleport stands, facing as it faces.
+    CHECK(s.send("out", "Teleport"));
+    const formats::Vec3 at = s.entity("zyg").position();
+    CHECK(at[0] == doctest::Approx(500.0f));
+    CHECK(at[1] == doctest::Approx(600.0f));
+    CHECK(at[2] == doctest::Approx(7.0f));
+    CHECK(s.entity("zyg").yaw() == doctest::Approx(45.0f));
+    // The player too, and its view turns.
+    sim::Player& player = s.world->spawn_player();
+    CHECK_FALSE(player.take_view_yaw());
+    CHECK(s.send("sewer", "Teleport"));
+    CHECK(player.feet()[0] == doctest::Approx(-700.0f));
+    CHECK(player.feet()[2] == doctest::Approx(-1500.0f));
+    const auto yaw = player.take_view_yaw();
+    REQUIRE(yaw);
+    CHECK(*yaw == doctest::Approx(270.0f));
+    CHECK_FALSE(player.take_view_yaw());
+    CHECK(s.world->stats().unhandled_inputs.empty());
+}
+
+TEST_CASE("Props integration: a Santa Monica manhole takes the player down to the sewer") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {"Gangrel", false, [](std::string_view) {}, {}});
+    session.start("sm_hub_1");
+    sim::World& world = session.world();
+    sim::Player& player = world.spawn_player();
+    const sim::EntityId manhole = world.find_by_name("ManholeA3_street").front();
+    sim::Entity& cover = *world.entity(manhole);
+    const sim::Entity& below = *world.entity(world.find_by_name("sewerA3_sewer").front());
+    // Its sequences, from its model: a second to open, a second to close.
+    CHECK(world.sequence_seconds(cover.value("model"), "activate").value_or(0) == doctest::Approx(1.0f));
+    CHECK(world.sequence_seconds(cover.value("model"), "DEACTIVATE").value_or(0) == doctest::Approx(1.0f));
+    CHECK_FALSE(world.sequence_seconds(cover.value("model"), "no_such_sequence"));
+    CHECK(world.sequence_loops("models/scenery/plants/palmtree/palmtree.mdl", "idle"));
+    session.advance(0.5);
+    const formats::Vec3 street = player.feet();
+    REQUIRE(cover.use(world, player.id()));
+    REQUIRE(cover.animation());
+    CHECK(cover.animation()->sequence == "activate");
+    CHECK(cover.animation()->seconds == doctest::Approx(1.0f));
+    session.advance(0.9);
+    CHECK(player.feet()[2] == doctest::Approx(street[2]).epsilon(0.01)); // The cover still opening.
+    CHECK(cover.skin() == 0);
+    session.advance(0.2);
+    // Open: OnActivate teleports the player to the sewer under it.
+    CHECK(cover.skin() == 1);
+    const formats::Vec3 down = below.origin();
+    CHECK(std::hypot(player.feet()[0] - down[0], player.feet()[1] - down[1]) < 1.0f);
+    CHECK(std::abs(player.feet()[2] - down[2]) < 65.0f);
+    CHECK(down[2] < street[2] - 500.0f);
+    const auto yaw = player.take_view_yaw();
+    REQUIRE(yaw);
+    CHECK(*yaw == doctest::Approx(below.yaw()));
+    // A second later it toggles itself shut again.
+    session.advance(1.0);
+    CHECK(cover.animation()->sequence == "deactivate");
+    session.advance(1.1);
+    CHECK(cover.skin() == 0);
+}
+
+TEST_CASE("Props integration: the Ocean House dryer pops open, and says when it has") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {"Gangrel", false, [](std::string_view) {}, {}});
+    session.start("sm_oceanhouse_2");
+    sim::World& world = session.world();
+    session.advance(0.5);
+    const sim::EntityId dryer = world.find_by_name("dryer").front();
+    const sim::Entity& e = *world.entity(dryer);
+    const sim::Entity& container = *world.entity(world.find_by_name("dryer_container").front());
+    CHECK(container.hidden());
+    CHECK_FALSE(e.hidden());
+    // A sequence its model lacks does nothing.
+    CHECK(world.fire_input(dryer, "SetAnimation", "no_such", sim::kNoEntity, sim::kNoEntity));
+    CHECK_FALSE(e.animation());
+    CHECK(world.fire_input(dryer, "SetAnimation", "pop", sim::kNoEntity, sim::kNoEntity));
+    REQUIRE(e.animation());
+    CHECK(e.animation()->sequence == "pop");
+    CHECK(e.animation()->seconds == doctest::Approx(2.933f).epsilon(0.01));
+    session.advance(2.8);
+    CHECK(container.hidden());
+    session.advance(0.3);
+    // OnAnimationDone: the dryer gives way to its container.
+    CHECK_FALSE(container.hidden());
+    CHECK(e.hidden());
+}
+
+TEST_CASE("Props: an ornament is worn by its owner, or by nobody") {
+    Stage s(R"MAP(
+{ "classname" "worldspawn" }
+{ "classname" "npc_VHumanCombatant" "targetname" "romero" "origin" "0 0 0" }
+{ "classname" "npc_VHumanCombatant" "targetname" "bach" "origin" "100 0 0" }
+{ "classname" "prop_dynamic_ornament" "targetname" "shotgun" "model" "models/w_m_m37.mdl" "InitialOwner" "romero" }
+{ "classname" "prop_dynamic_ornament" "targetname" "detonator" "model" "models/detonator.mdl" }
+{ "classname" "prop_dynamic_ornament" "targetname" "orphan" "model" "models/sign.mdl" "InitialOwner" "nobody" }
+{ "classname" "prop_dynamic" "targetname" "crate" "model" "models/crate.mdl" }
+)MAP");
+    CHECK(s.entity("shotgun").worn_by() == s.id("romero"));
+    CHECK(s.entity("detonator").worn_by() == sim::kNoEntity);
+    CHECK(s.entity("crate").worn_by() == sim::kNoEntity);
+    // Its owner not found: it removes itself.
+    CHECK(s.world->find_by_name("orphan").empty());
+    CHECK(s.send("detonator", "SetParent", "bach"));
+    CHECK(s.send("detonator", "SetAttached", "bach"));
+    CHECK(s.entity("detonator").worn_by() == s.id("bach"));
+    formats::KvNode saved;
+    s.entity("detonator").save_state(saved);
+    CHECK(s.send("detonator", "Detach"));
+    CHECK(s.entity("detonator").worn_by() == sim::kNoEntity);
+    s.entity("detonator").load_state(*s.world, saved);
+    CHECK(s.entity("detonator").worn_by() == s.id("bach"));
+    // A sequence the model lacks (here: no model to read) changes nothing.
+    CHECK(s.send("crate", "SetAnimation", "open"));
+    CHECK_FALSE(s.entity("crate").animation());
+    CHECK(s.world->stats().unhandled_inputs.empty());
+}
+
+TEST_CASE("Props integration: the cemetery's gate, its bats, and Romero's shotgun") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {"Gangrel", false, [](std::string_view) {}, {}});
+    session.start("hw_cemetery_1");
+    sim::World& world = session.world();
+    const sim::Entity& shotgun = *world.entity(world.find_by_name("romero_shotgun").front());
+    CHECK(shotgun.worn_by() == world.find_by_name("romero").front());
+    // Props with a LoopSequence start it within a second of the map.
+    session.advance(1.0);
+    int looping = 0;
+    for (sim::EntityId id = 0; id < world.entity_count(); ++id) {
+        const sim::Entity* e = world.entity(id);
+        if (e && e->classname() == "prop_dynamic" && e->animation() && e->animation()->loops) {
+            CHECK(formats::iequals(e->animation()->sequence, e->value("LoopSequence")));
+            ++looping;
+        }
+    }
+    CHECK(looping >= 1); // The bats.
+    // The north gate breaks: shown, then half a second on its "bang", 1.467 s long, held at its end.
+    const sim::Entity& gate = *world.entity(world.find_by_name("gate_north_break").front());
+    CHECK_FALSE(gate.animation());
+    world.fire_input(world.find_by_name("Relay_north_gate_break").front(), "Trigger", "", sim::kNoEntity, sim::kNoEntity);
+    session.advance(0.6);
+    REQUIRE(gate.animation());
+    CHECK(gate.animation()->sequence == "bang");
+    CHECK(gate.animation()->seconds == doctest::Approx(1.467f).epsilon(0.01));
+    CHECK_FALSE(gate.animation()->loops);
+    CHECK(gate.animation()->then.empty());
+    CHECK_FALSE(gate.hidden());
+}

@@ -17,6 +17,7 @@ add_library(openbl_sim
     patrol.cpp
     perception.cpp
     player.cpp
+    props.cpp
     reactions.cpp
     scripted.cpp
     sound.cpp

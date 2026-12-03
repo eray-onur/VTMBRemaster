@@ -77,6 +77,14 @@ public:
     // hidden, skin), indexed like BspFile::entities. Until this is
     // called, entities with StartHidden are hidden unless named in `shown`.
     void set_entity_states(const std::vector<EntityState>& states);
+    // A model entity playing one of its sequences (a switch thrown, a gate
+    // banged open: sim::Entity::animation): posed by `sequence` (its label)
+    // at `cycle` (0 to 1). The mesh is posed on the CPU, so the cycle is
+    // taken in steps: one per frame of the sequence, 15 a second at most
+    // and 256 in all; each step's mesh is made once and kept. Nothing
+    // happens for a model without that sequence.
+    void set_entity_pose(std::int32_t entity, const std::string& sequence, float cycle);
+
     // The thing the player can use glowing (client.dll's highlights/*, see
     // docs/UI.md#use-icons): the entity's model drawn again over itself,
     // unlit, with `material`'s texture at `alpha`, added or blended. -1: none.
@@ -134,6 +142,8 @@ private:
     };
     struct Instance {
         const Model* model = nullptr;
+        std::string path;                  // Its model's, for posing it anew.
+        std::string pose;                  // The pose it is drawn in now.
         std::size_t skin = 0;
         std::array<float, 16> transform{}; // Column-major model matrix.
         std::array<float, 16> map_transform{}; // Its pose in the map (transform follows the simulation).
@@ -152,10 +162,14 @@ private:
         float alpha = 1.0f;                 // This frame's fade: 0 hidden, 1 solid.
     };
 
-    // `pose`: the sequence (by label) whose first frame poses the mesh, as
-    // the original draws model entities; empty: the mesh as stored (static
-    // props). Each path and pose is loaded once.
+    // `pose`: the sequence (by label; "#0": the model's first) that poses
+    // the mesh, at its first frame, or at step k of n with "label@k/n";
+    // empty: the mesh as stored (static props). Each path and pose is
+    // loaded once.
     const Model* load_model(const std::string& path, const std::string& pose = {});
+    // The steps set_entity_pose takes through a model's sequence; 0 if the
+    // model has no such sequence.
+    std::uint32_t pose_steps(const std::string& path, const std::string& sequence);
     // Places a model (static prop or entity); false if it does not load.
     bool add_instance(const formats::BspFile& bsp, const PropLighting& lighting, const std::string& path,
                       const formats::Vec3& origin, const formats::Vec3& angles, std::size_t skin,
@@ -185,6 +199,8 @@ private:
     std::unique_ptr<rhi::Sampler> sampler_;
     std::array<std::array<std::unique_ptr<rhi::Pipeline>, 2>, 3> pipelines_; // [blend][cull]
     std::unordered_map<std::string, std::unique_ptr<Model>> models_; // Null caches failures.
+    std::unordered_map<std::string, std::uint32_t> pose_steps_;      // By "path|sequence".
+    std::unordered_map<std::int32_t, std::vector<std::size_t>> entity_instances_; // Built when first asked.
     std::vector<Instance> instances_;
     std::vector<float> shader_data_; // Fog rows, eye, material params table, envmap blocks.
     std::vector<std::uint32_t> instance_blocks_; // Per instance, this pass: its block, or UINT32_MAX.

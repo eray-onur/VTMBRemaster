@@ -134,6 +134,10 @@ PropRenderer::PropRenderer(rhi::Device& device, MaterialSystem& materials, const
             !formats::normalize_game_path(model->second).ends_with(".mdl")) {
             continue;
         }
+        // Ornaments are worn: drawn on whoever has them (CharacterRenderer::set_ornament).
+        if (cls->second == "prop_dynamic_ornament") {
+            continue;
+        }
         // StartHidden: invisible until a script shows it.
         bool hidden = false;
         if (auto h = e.find("StartHidden"); h != e.end() && h->second == "1") {
@@ -146,12 +150,9 @@ PropRenderer::PropRenderer(rhi::Device& device, MaterialSystem& materials, const
             skin = static_cast<std::size_t>(std::max(0, std::atoi(s->second.c_str())));
         }
         const auto origin = parse_vec3(e, "origin");
-        // Model entities are drawn posed by their animation: DefaultAnim, else
-        // the model's first sequence ("#0").
-        std::string pose = "#0";
-        if (auto a = e.find("DefaultAnim"); a != e.end() && !a->second.empty()) {
-            pose = a->second;
-        }
+        // Model entities are drawn posed by their animation: the model's
+        // first sequence ("#0") until they play another (set_entity_pose).
+        const std::string pose = "#0";
         add(formats::normalize_game_path(model->second), origin, parse_vec3(e, "angles"), skin, std::nullopt, nullptr,
             pose);
         if (instances_.size() > before) {
@@ -246,6 +247,8 @@ bool PropRenderer::add_instance(const formats::BspFile& bsp, const PropLighting&
     }
     Instance inst;
     inst.model = model;
+    inst.path = path;
+    inst.pose = pose;
     inst.skybox = sky_area_ && bsp.leafs[bsp.leaf_at(origin)].area == *sky_area_;
     inst.skin = skin < model->skins.size() ? skin : 0;
     const glm::mat4 m = prop_transform(origin, angles);
@@ -332,6 +335,7 @@ bool PropRenderer::add_entity_model(std::int32_t entity, const std::string& path
     }
     instances_.back().entity = entity;
     stats_.instances = instances_.size();
+    entity_instances_.clear(); // Found again when next asked.
     return true;
 }
 
@@ -355,10 +359,20 @@ const PropRenderer::Model* PropRenderer::load_model(const std::string& path, con
             // some bone of it moves the mesh from where it was modelled.
             std::vector<formats::MdlMatrix> skinning;
             if (!pose.empty() && !mdl.bones.empty()) {
+                // "label@k/n": step k of n through the sequence.
+                std::string label = pose;
+                float cycle = 0.0f;
+                if (const std::size_t at = pose.rfind('@'); at != std::string::npos) {
+                    unsigned k = 0, n = 0;
+                    if (std::sscanf(pose.c_str() + at + 1, "%u/%u", &k, &n) == 2 && n > 0) {
+                        label = pose.substr(0, at);
+                        cycle = std::min(static_cast<float>(k) / static_cast<float>(n), 1.0f);
+                    }
+                }
                 std::optional<std::size_t> sequence;
                 for (std::size_t s = 0; s < mdl.sequences.size(); ++s) {
                     if (mdl.sequences[s].animation >= 0 &&
-                        (pose == "#0" || formats::iequals(mdl.sequences[s].label, pose))) {
+                        (label == "#0" || formats::iequals(mdl.sequences[s].label, label))) {
                         sequence = s;
                         break;
                     }
@@ -366,7 +380,7 @@ const PropRenderer::Model* PropRenderer::load_model(const std::string& path, con
                 if (sequence) {
                     const std::vector<float> params(mdl.pose_parameters.size(), 0.0f);
                     skinning = formats::mdl_skinning_matrices(
-                        mdl.bones, formats::mdl_world_transforms(mdl.bones, anim::sample_sequence(mdl, *sequence, 0.0f, params)));
+                        mdl.bones, formats::mdl_world_transforms(mdl.bones, anim::sample_sequence(mdl, *sequence, cycle, params)));
                     bool moved = false;
                     for (const auto& m : skinning) {
                         for (int r = 0; r < 3; ++r) {
@@ -715,6 +729,64 @@ void PropRenderer::set_entity_states(const std::vector<EntityState>& states) {
                                       (inst.mins[2] + inst.maxs[2]) * 0.5f};
                 inst.cubemap = materials_.nearest_cubemap(c);
             }
+        }
+    }
+}
+
+std::uint32_t PropRenderer::pose_steps(const std::string& path, const std::string& sequence) {
+    const std::string key = path + "|" + sequence;
+    if (const auto it = pose_steps_.find(key); it != pose_steps_.end()) {
+        return it->second;
+    }
+    std::uint32_t steps = 0;
+    try {
+        if (const auto data = assets_.read(path)) {
+            const auto mdl = formats::parse_mdl(*data);
+            for (const formats::MdlSequence& s : mdl.sequences) {
+                if (s.animation < 0 || static_cast<std::size_t>(s.animation) >= mdl.animations.size() ||
+                    !formats::iequals(s.label, sequence)) {
+                    continue;
+                }
+                // A step a frame, 15 a second at most, 256 in all; one for a single frame.
+                const auto& a = mdl.animations[static_cast<std::size_t>(s.animation)];
+                const std::uint32_t frames = a.frame_count > 1 ? a.frame_count - 1 : 1;
+                const float seconds = a.fps > 0 ? static_cast<float>(frames) / a.fps : 0.0f;
+                steps = std::clamp(std::min(frames, static_cast<std::uint32_t>(seconds * 15.0f + 0.5f)), 1u, 256u);
+                break;
+            }
+        }
+    } catch (const std::exception&) {
+    }
+    pose_steps_.emplace(key, steps);
+    return steps;
+}
+
+void PropRenderer::set_entity_pose(std::int32_t entity, const std::string& sequence, float cycle) {
+    if (entity_instances_.empty()) {
+        for (std::size_t i = 0; i < instances_.size(); ++i) {
+            if (instances_[i].entity >= 0) {
+                entity_instances_[instances_[i].entity].push_back(i);
+            }
+        }
+    }
+    const auto found = entity_instances_.find(entity);
+    if (found == entity_instances_.end()) {
+        return;
+    }
+    for (const std::size_t i : found->second) {
+        Instance& inst = instances_[i];
+        const std::uint32_t steps = pose_steps(inst.path, sequence);
+        if (steps == 0) {
+            continue;
+        }
+        const auto step = static_cast<std::uint32_t>(std::clamp(cycle, 0.0f, 1.0f) * static_cast<float>(steps) + 0.5f);
+        const std::string pose = sequence + "@" + std::to_string(step) + "/" + std::to_string(steps);
+        if (pose == inst.pose) {
+            continue;
+        }
+        if (const Model* model = load_model(inst.path, pose); model && model->skins.size() == inst.model->skins.size()) {
+            inst.model = model;
+            inst.pose = pose;
         }
     }
 }

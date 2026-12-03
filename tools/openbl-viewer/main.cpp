@@ -993,6 +993,11 @@ public:
         cmd.crouch = input.down(Key::Ctrl);
         cmd.walk = input.down(Key::Shift);
         sim::Player& player = simulation_->spawn_player();
+        // A teleport that turns the view (point_teleport): level, along its facing.
+        if (const auto yaw = player.take_view_yaw()) {
+            camera.yaw = cmd.yaw = *yaw;
+            camera.pitch = cmd.pitch = 0.0f;
+        }
         // Frenzying, the Beast has the controls (docs/scripting/frenzy.md):
         // the keys and buttons do nothing until it passes.
         const bool beast = simulation_->frenzy().frenzying();
@@ -1692,10 +1697,19 @@ public:
                 props_->add_entity_model(static_cast<std::int32_t>(items_drawn_), model, e->position(), angles);
             }
             std::vector<render::EntityState> states(simulation_->entity_count());
+            animated_props_.clear();
+            std::map<sim::EntityId, std::string> worn;
             for (std::size_t i = 0; i < states.size(); ++i) {
                 const sim::Entity* e = simulation_->entity(static_cast<sim::EntityId>(i));
                 states[i].hidden = e->hidden() || e->removed();
                 states[i].skin = e->skin();
+                if (e->animation() && !e->removed()) {
+                    animated_props_.push_back(static_cast<sim::EntityId>(i));
+                }
+                // An ornament someone wears, shown: merged onto them.
+                if (const sim::EntityId owner = e->worn_by(); owner != sim::kNoEntity && !states[i].hidden) {
+                    worn[owner] = formats::normalize_game_path(e->value("model"));
+                }
                 // What it plays: a sequence the game's systems started, else
                 // its body's stance, else its own idle. A change of either
                 // starts the new one.
@@ -1726,6 +1740,19 @@ public:
                         t->rotation[6], t->rotation[7], t->rotation[8], t->translation[2]};
                 }
             }
+            if (characters_ && worn != worn_ornaments_) {
+                for (const auto& [owner, model] : worn_ornaments_) {
+                    if (!worn.contains(owner)) {
+                        characters_->set_ornament(static_cast<std::int32_t>(owner), {});
+                    }
+                }
+                for (const auto& [owner, model] : worn) {
+                    if (const auto had = worn_ornaments_.find(owner); had == worn_ornaments_.end() || had->second != model) {
+                        characters_->set_ornament(static_cast<std::int32_t>(owner), model);
+                    }
+                }
+                worn_ornaments_ = std::move(worn);
+            }
             world_->set_entity_states(states);
             sprites_->set_entity_states(states);
             if (props_) {
@@ -1740,6 +1767,29 @@ public:
                     visibility_->set_portal_open(static_cast<std::uint16_t>(portal), open);
                     main_visibility_->set_portal_open(static_cast<std::uint16_t>(portal), open);
                 }
+            }
+        }
+        // Props playing their sequences (sim::Entity::animation): a switch
+        // thrown, a gate banged open, the palms swaying.
+        if (props_) {
+            for (const sim::EntityId id : animated_props_) {
+                const sim::Entity* e = simulation_->entity(id);
+                if (!e || !e->animation()) {
+                    continue;
+                }
+                const sim::Entity::Animation& a = *e->animation();
+                const auto elapsed = static_cast<float>(simulation_->time() - a.started);
+                std::string_view sequence = a.sequence;
+                float cycle = 1.0f;
+                if (a.seconds > 0 && a.loops) {
+                    cycle = std::fmod(std::max(elapsed, 0.0f) / a.seconds, 1.0f);
+                } else if (a.seconds > 0 && elapsed < a.seconds) {
+                    cycle = std::max(elapsed, 0.0f) / a.seconds;
+                } else if (!a.then.empty()) {
+                    sequence = a.then;
+                    cycle = 0.0f;
+                }
+                props_->set_entity_pose(static_cast<std::int32_t>(id), std::string(sequence), cycle);
             }
         }
         settings_.time = time;
@@ -2948,6 +2998,14 @@ private:
                 ++it;
             }
         }
+        // The shakes the map asks for (env_shake; docs/scripting/props.md#shakes).
+        for (const sim::World::Shake& s : simulation_->take_shakes()) {
+            if (s.stop) {
+                shake_ = game::ScreenShake();
+            } else if (player && (s.in_air || player->on_ground())) {
+                shake_.start({s.amplitude, s.frequency, s.duration, s.radius}, s.origin, player->eye(), fight_clock_);
+            }
+        }
         for (const formats::Vec3& at : npc_combat_.take_bursts()) {
             if (const auto index = particles_->add("grenade_frag_emitter", at)) {
                 timed_effects_.push_back(CharacterEffect{*index, 0, {}, false, CharacterEffect::Screen::No,
@@ -3583,6 +3641,8 @@ private:
     // What each entity's drawn sequence came from (NpcActions or its body)
     // and its number there, with the number handed to the renderer.
     std::map<std::size_t, std::pair<std::uint64_t, std::uint32_t>> sequence_stamps_;
+    std::vector<sim::EntityId> animated_props_;           // Entities with a sequence to pose them by.
+    std::map<sim::EntityId, std::string> worn_ornaments_; // By wearer: the ornament's model.
     std::uint32_t sequence_stamp_ = 0;
     Conversation conversation_;
     sim::EntityId conversing_ = sim::kNoEntity;

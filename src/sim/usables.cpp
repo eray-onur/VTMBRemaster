@@ -470,56 +470,6 @@ public:
     EntityId activator_ = kNoEntity;
 };
 
-// prop_button: OnPressed (OnPressedLocked when locked); prop_switch: OnUse.
-class PropButton final : public Entity {
-public:
-    PropButton(EntityId id, formats::BspEntityPairs kv) : Entity(id, std::move(kv)) {
-        locked_ = (spawnflags() & 2048) != 0;
-    }
-    float use_radius() const override { return kPropUseRadius; }
-    bool can_use() const override { return true; }
-    bool use(World& world, EntityId activator) override {
-        const std::string_view group = value("soundgroup");
-        const std::string folder = "usable/switches/" + std::string(group);
-        if (classname() == "prop_switch") {
-            fire_output(world, "OnUse", activator);
-            // A switch turns on and off in turn.
-            on_ = !on_;
-            if (!group.empty()) {
-                world.play_sound(id(), world.scheme_sound(folder, on_ ? "on" : "off"));
-            }
-        } else {
-            if (!group.empty() && !locked_) {
-                world.play_sound(id(), world.scheme_sound(folder, "on"));
-            }
-            fire_output(world, locked_ ? "OnPressedLocked" : "OnPressed", activator);
-        }
-        return true;
-    }
-    void save_state(formats::KvNode& out) const override {
-        Entity::save_state(out);
-        formats::add_value(out, "locked", locked_ ? "1" : "0");
-    }
-    void load_state(World& world, const formats::KvNode& in) override {
-        Entity::load_state(world, in);
-        locked_ = formats::value_of(in, "locked") == "1";
-    }
-    bool input(World&, std::string_view name, std::string_view, EntityId, EntityId) override {
-        if (iequals(name, "Lock") || iequals(name, "Unlock")) {
-            locked_ = iequals(name, "Lock");
-            return true;
-        }
-        return false;
-    }
-
-private:
-    bool locked_;
-
-public:
-    bool is_locked(const World&) const override { return locked_; }
-    bool on_ = false; // A prop_switch: on after an odd number of uses.
-};
-
 } // namespace
 
 std::unique_ptr<Entity> make_item(EntityId id, formats::BspEntityPairs kv) {
@@ -537,8 +487,6 @@ void add_usable_classes(EntityClasses& classes) {
     classes["prop_keypad"] = make<Computer>();
     classes["item_container_lock"] = make<Lock>();
     classes["func_button"] = make<FuncButton>();
-    classes["prop_button"] = make<PropButton>();
-    classes["prop_switch"] = make<PropButton>();
 }
 
 namespace {
