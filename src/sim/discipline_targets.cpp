@@ -35,7 +35,7 @@ std::vector<EntityId> characters_within(World& world, const formats::Vec3& at, f
         if (!c || dead(*c)) {
             continue;
         }
-        const formats::Vec3 o = e->origin();
+        const formats::Vec3 o = e->position();
         const float dx = o[0] - at[0], dy = o[1] - at[1], dz = o[2] - at[2];
         if (dx * dx + dy * dy + dz * dz <= radius * radius) {
             out.push_back(id);
@@ -208,7 +208,7 @@ UseOutcome DisciplineHits::use(World& world, Player& player, const formats::Disc
         formats::Vec3 at = player.feet();
         if (from_target) {
             if (const Entity* e = world.entity(target)) {
-                at = e->origin();
+                at = e->position();
             }
         }
         float radius = power.range;

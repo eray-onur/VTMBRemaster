@@ -41,6 +41,7 @@
 #include "openbl/game/npc_actions.hpp"
 #include "openbl/game/npc_bodies.hpp"
 #include "openbl/game/npc_owner.hpp"
+#include "openbl/game/chang_brothers.hpp"
 #include "openbl/game/npc_patrols.hpp"
 #include "openbl/game/scripted_sequences.hpp"
 #include "openbl/sim/npc.hpp"
@@ -742,11 +743,14 @@ public:
         npc_reactions_.reset(npc_combat_.graph());
         patrols_.reset(npc_combat_.graph());
         scripted_.reset(npc_combat_.graph());
+        chang_.reset();
+        npc_combat_.set_throws_elsewhere(true); // The brothers throw from their ledges (chang_).
         // An NPC the reactions turn or move (to a noise) is theirs to turn;
         // one a script holds that cannot be interrupted is the script's.
         npc_combat_.set_handled([this](sim::EntityId id) {
             return npc_reactions_.handling(id) || discipline_victims_.held(id) || scripted_.shielded(id);
         });
+        npc_combat_.set_busy([this](sim::EntityId id) { return chang_.busy(id); });
         // Nor does the NPC talked to, one held, or one in a script react to
         // what it hears.
         npc_reactions_.set_skip([this](sim::EntityId id) {
@@ -3757,6 +3761,18 @@ private:
                 simulation_->note_combat(); // The schemes' combat music.
             }
             npc_reactions_.update(*simulation_, npc_actions_, npc_combat_, *player, time, dt, melee_rng_);
+            // The Chang brothers' own moves (docs/scripting/chang_brothers.md).
+            chang_.update(*simulation_, npc_actions_, npc_combat_, *player, time, dt, melee_rng_);
+            for (const game::ChangBrothers::Effect& fx : chang_.take_effects()) {
+                if (const auto index = particles_ ? particles_->add(fx.name, fx.at) : std::nullopt) {
+                    timed_effects_.push_back(CharacterEffect{*index, 0, {}, false, CharacterEffect::Screen::No,
+                                                             {0, 0, 0}, time + fx.seconds});
+                    timed_effects_.back().fixed = {fx.at[0], fx.at[1], fx.at[2]};
+                }
+            }
+            for (const std::string& line : chang_.take_log()) {
+                std::cout << "combat: " << line << "\n";
+            }
         }
         // The cops (docs/scripting/reactions.md#cops): those fighting the
         // player are its pursuit; those made for a crime are sent to the scene.
@@ -3966,6 +3982,7 @@ private:
     game::NpcReactions npc_reactions_;
     game::NpcPatrols patrols_;
     game::ScriptedSequences scripted_;
+    game::ChangBrothers chang_;
     // The player's powers aimed at others (docs/scripting/disciplines.md#powers-aimed-at-others):
     // their victims, the power shown and whom it is aimed at (its highlight),
     // and a cast made this frame whose caster's effects are to play.

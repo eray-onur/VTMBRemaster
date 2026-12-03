@@ -458,8 +458,26 @@ TEST_CASE("Melee integration: an NPC that loses sight of the player hunts where 
     log = combat.take_log();
     REQUIRE_FALSE(log.empty());
     CHECK(log.back().ends_with(" gives up the hunt"));
-    // Back in his sight, he fights again.
-    REQUIRE(player.teleport(world, before));
+    // Back in his sight (before him where he stands now: he sees from
+    // there, not from where the map put him), he fights again.
+    {
+        sim::Entity& e = *world.entity(thug);
+        const formats::Vec3 here = e.position();
+        bool placed = false;
+        for (int k = 0; k < 16 && !placed; ++k) {
+            const float yaw = static_cast<float>(k) * 22.5f / 57.29578f;
+            for (const float away : {80.0f, 50.0f, 120.0f}) {
+                const formats::Vec3 to{here[0] + away * std::cos(yaw), here[1] + away * std::sin(yaw), here[2] + 2.0f};
+                if (game::NavGraph::clear(world, thug, here, to) && player.teleport(world, to)) {
+                    e.face(world, yaw * 57.29578f); // And he looks that way.
+                    placed = true;
+                    break;
+                }
+            }
+        }
+        (void)before;
+        REQUIRE(placed);
+    }
     run(1.5f);
     CHECK(combat.fighting(thug));
 }

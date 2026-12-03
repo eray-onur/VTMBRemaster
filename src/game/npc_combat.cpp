@@ -177,6 +177,35 @@ bool NpcCombat::charging(sim::EntityId id) const {
     return it != fighters_.end() && it->second.throw_started >= 0 && !it->second.thrown;
 }
 
+bool NpcCombat::throw_due(sim::EntityId id, float time) const {
+    const auto it = fighters_.find(id);
+    return it != fighters_.end() && it->second.throws && it->second.throw_started < 0 && time >= it->second.next_throw;
+}
+
+void NpcCombat::charge(sim::EntityId id, float time) {
+    if (const auto it = fighters_.find(id); it != fighters_.end()) {
+        it->second.throw_started = time;
+        it->second.thrown = false;
+    }
+}
+
+void NpcCombat::release(sim::World& world, sim::EntityId id, float time, std::mt19937& rng) {
+    const auto it = fighters_.find(id);
+    const sim::Entity* e = world.entity(id);
+    if (it == fighters_.end() || !e) {
+        return;
+    }
+    it->second.thrown = true;
+    it->second.next_throw = time + std::uniform_real_distribution<float>(kThrowPauseMin, kThrowPauseMax)(rng);
+    launch_ball(*e, id, it->second.ball_damage, time);
+}
+
+void NpcCombat::end_throw(sim::EntityId id) {
+    if (const auto it = fighters_.find(id); it != fighters_.end()) {
+        it->second.throw_started = -1;
+    }
+}
+
 void NpcCombat::launch_ball(const sim::Entity& e, sim::EntityId id, const sim::DiceDamage& damage, float time) {
     // CNPC_VChangBros::SpawnEnergyBall (0x1036dd20): the origin, 40 along
     // the forward, -10 along the right and 50 up; the ball's Launch
@@ -483,7 +512,7 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
         if (!e || e->hidden() || e->removed() || !c || sim::dead(*c)) {
             continue;
         }
-        if (!f.hostile) {
+        if (!f.hostile || (busy_ && busy_(id))) {
             continue;
         }
         const formats::Vec3 at = e->position();
@@ -589,7 +618,7 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
         }
         // A thrower stands to throw from afar (and through the throw).
         const bool throwing = f.throws && f.throw_started >= 0;
-        const bool may_throw = f.throws && sees && distance > kThrowRange && time >= f.next_throw &&
+        const bool may_throw = f.throws && !throws_elsewhere_ && sees && distance > kThrowRange && time >= f.next_throw &&
                                !actions.reacting(id);
         const float reach = shooting || throwing || may_throw ? distance : sees ? kReach : kKnownReach;
         // Where it heads: the aim, or the next node on its way to it (the

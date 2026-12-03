@@ -152,6 +152,20 @@ public:
     // it is charging one now (the ball glows in its hand until it leaves).
     bool throws(sim::EntityId id) const;
     bool charging(sim::EntityId id) const;
+    // The brothers' own moves, run elsewhere (game::ChangBrothers): combat
+    // then starts no throw itself, and is told of each. throw_due: a
+    // thrower's pause since its last throw is over. charge: the ball glows
+    // in its hands. release: it leaves them (and the next waits 3 to 6 s).
+    // end_throw: the throw is over.
+    void set_throws_elsewhere(bool elsewhere) { throws_elsewhere_ = elsewhere; }
+    // NPCs in a move of their own now (a Chang brother's teleport or
+    // leap): combat neither moves them, has them attack, nor counts what
+    // they see meanwhile.
+    void set_busy(std::function<bool(sim::EntityId)> busy) { busy_ = std::move(busy); }
+    bool throw_due(sim::EntityId id, float time) const;
+    void charge(sim::EntityId id, float time);
+    void release(sim::World& world, sim::EntityId id, float time, std::mt19937& rng);
+    void end_throw(sim::EntityId id);
     // The ball's figures (CNPC_VChangBros::SpawnEnergyBall, the ball's Launch
     // and Think in vampire.dll) and OpenBL's own (the points, the range, the pause).
     static constexpr float kBallSpeed = 800.0f;     // Units a second: thrown at, and the least it flies at.
@@ -235,12 +249,14 @@ private:
     std::map<sim::EntityId, Fighter> fighters_;
     std::map<sim::EntityId, int> sightings_;
     std::function<bool(sim::EntityId)> handled_;
+    std::function<bool(sim::EntityId)> busy_;
     std::vector<Bullet> bullets_;
     std::uint32_t bullet_number_ = 0;
     std::vector<EnergyBall> balls_;
     std::vector<formats::Vec3> bursts_;
     std::uint32_t ball_number_ = 0;
     float slow_bullets_ = 0;
+    bool throws_elsewhere_ = false;
     std::map<sim::EntityId, bool> unarmed_; // Looked at, and cannot fight.
     std::optional<float> last_;
     std::optional<NavGraph> graph_;

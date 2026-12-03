@@ -68,7 +68,7 @@ float cell(const std::vector<std::vector<float>>& grid, int row, int column, flo
 }
 
 formats::Vec3 npc_eye(const Entity& npc) {
-    const formats::Vec3 o = npc.origin();
+    const formats::Vec3 o = npc.position(); // Where it stands now, not where the map put it.
     return {o[0], o[1], o[2] + kEyeHeight};
 }
 
@@ -354,7 +354,7 @@ void Perception::update_cover(World& world, double seconds) {
             if (!e || e->removed() || e->hidden() || !npc_solid_class(e->classname()) || !alive_npc(world, id)) {
                 continue;
             }
-            const formats::Vec3 o = e->origin();
+            const formats::Vec3 o = e->position();
             if (std::hypot(o[0] - f[0], o[1] - f[1]) < kTouch && std::abs(o[2] - f[2]) < 72) {
                 bits |= kObfuscateBumped;
                 break;
