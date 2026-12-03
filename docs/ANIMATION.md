@@ -59,8 +59,26 @@ An NPC in a conversation plays its disposition's **stances**, as vampire.dll's `
   - **The start.** The original keeps the NPC's current sequence until it finishes, then switches to the stance. OpenBL crossfades to the stance at once, under the camera's fly-in.
   - **A cut line.** When the player cuts a line short during a sequence event, the original snaps the NPC to the stance in one frame (`StopDialog`, seen in the footage). OpenBL crossfades.
   - **A gesture cut off.** When a line is cut short or the next one begins, the original drops the gesture at once (`RemoveAllGestures` when the next line plays). OpenBL fades it out over 0.3 s. The original also holds the replies back until a gesture's tail has played (201 gestures run over 0.3 s past their speech); OpenBL shows them when the voice ends.
-  - **The end.** Afterwards the NPC goes back to its ambient idle. The original's idle schedule (`SCHED_TROIKA_IDLE_DISPOSITION`) plays the disposition's stances outside conversations too. That is not done yet.
+  - **The end.** Afterwards the NPC's body carries on in its stances, as an idle NPC's does (below).
 - **The turn.** At the start the NPC turns toward where the player stands (`Session::start_dialogue`; `LookAtEntity` sets the ideal yaw once). It turns at 450° a second (`MaxYawSpeed` 45 in a stance, times 10, 0x102e1e20), the first tenth of a second at once, for as long as the conversation lasts.
+
+## Stances outside conversations
+
+An idle NPC plays its disposition's stances all the while, not `ACT_IDLE` (`game::NpcBodies`; one body an NPC, shared with its conversations, as the original keeps its stance on the NPC).
+
+- **Who.** The classes whose `SelectSchedule` falls through to `CAI_BaseNPCTroika`'s (0x102af660): the humans, pedestrians, cops, guards, hunters and vampires (`game::disposition_idle_class`). In the Idle state that function ends in `SCHED_TROIKA_IDLE_DISPOSITION`, unless a patrol, a follow leader, a door or `use_interesting` takes over first. Not the animals, rats, zombies, cameras, or the bosses with schedules of their own.
+- **The pick.** Each time the sequence shown finishes, `GetDispositionSequence` picks with the disposition's Standing values (above). Outside conversations the original picks twice in the same think (`SetActivity` 0x10272684, then `MaintainActivity` 0x102728a1) and shows the second:
+  - a first pick's stance change shows without its transition;
+  - a first pick's fidget does not show at all;
+  - stances change about twice as often: 0.86 changes per loop end for Neutral, one every 7.4 s, against 0.44 in a conversation (`tests/test_npc_bodies.cpp`).
+- **Looking around.** Every 5 s the idle schedule is picked again. An NPC with `allow_alert_lookaround` (and no patrol) then rolls min(30, 5 × (enemy sightings + 2)) in 100 to look around, 10 for one that has met no enemy (0x102af7f4): `ALERT_LOOK_AROUND_NI`, `ACT_ALERT_FIDGET_LOOKAROUND` for 3 to 6 s, then up to 2 s idle. A model without that fidget stays in its stance, as the original falls back to `ACT_DISPOSITION` for an activity with no sequence. OpenBL rolls only for NPCs in view.
+- **Who keeps the weighted idle:**
+  - NPCs with `use_interesting` 1 (446 standing humans, Doris and Jack among them). They walk between interesting places in the original, which is not built; the renderer's idle is the commonest place type's.
+  - Models without the disposition's stances (the cabbie). The original loops one weighted `ACT_IDLE` pick forever there, sometimes a fidget; OpenBL keeps picking by weight.
+- **Where OpenBL differs:**
+  - The first stance starts at a cycle of the NPC's own, so crowds do not move together. The original starts every stance at 0.
+  - An NPC back from a reaction or a fight picks at once and crossfades. The original lets the last sequence finish.
+  - The stance index is not saved (the original saves `m_CurrStance`).
 
 ## Eyes
 

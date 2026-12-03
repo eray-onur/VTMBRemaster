@@ -88,6 +88,10 @@ public:
     // NPCs that take no notice of what they hear now (the one talked to, one
     // held): skipped by hear().
     void set_skip(std::function<bool(sim::EntityId)> skip) { skip_ = std::move(skip); }
+    // An idle NPC looks around where it stands (ALERT_LOOK_AROUND_NI: 3 s
+    // and up to 3 more of it, then up to 2 idle), unless something has it.
+    // The idle schedule rolls for it (NpcBodies::update).
+    void look_around(sim::World& world, NpcActions& actions, sim::EntityId id, float time, std::mt19937& rng);
     // What happened, one line each ("pedestrian_male flees (criminal 3)"),
     // since last taken.
     std::vector<std::string> take_log() { return std::exchange(log_, {}); }

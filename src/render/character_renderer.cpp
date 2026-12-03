@@ -661,6 +661,11 @@ void CharacterRenderer::update_gaze(Instance& inst) const {
     }
 }
 
+bool CharacterRenderer::in_view(std::int32_t entity) const {
+    const Instance* inst = instance_of(entity);
+    return inst && inst->in_view;
+}
+
 void CharacterRenderer::set_view_target(std::int32_t entity, std::optional<std::array<float, 3>> target) {
     for (Instance& inst : instances_) {
         if (inst.entity == entity) {
@@ -1447,6 +1452,7 @@ void CharacterRenderer::set_entity_states(const std::vector<EntityState>& states
                                          : inst.map_transform;
         inst.wanted = state.sequence;
         inst.wanted_number = state.sequence_number;
+        inst.wanted_cycle = state.sequence_cycle;
         inst.hold = state.sequence_hold;
         // Moved away (knocked back): the leaves and box it stands in again.
         const formats::Vec3 at{inst.transform[12], inst.transform[13], inst.transform[14]};
@@ -1470,7 +1476,8 @@ void CharacterRenderer::update_lighting(const std::array<float, LightStyles::kCo
 
 void CharacterRenderer::update(float time, const formats::ViewVisibility* visible) {
     for (Instance& inst : instances_) {
-        if (visible && !visible->any_leaf(inst.leaves)) {
+        inst.in_view = !visible || visible->any_leaf(inst.leaves);
+        if (!inst.in_view) {
             continue;
         }
         if (inst.player && !inst.path.empty() && inst.wanted_number != inst.played_number) {
@@ -1488,7 +1495,7 @@ void CharacterRenderer::update(float time, const formats::ViewVisibility* visibl
                 });
             }
             if (found) {
-                inst.player->play(found->file, found->sequence, time);
+                inst.player->play(found->file, found->sequence, time, inst.idling ? 0.0f : inst.wanted_cycle);
             }
             inst.idle_cycle = 0.0f;
         } else if (inst.player && inst.idling && !inst.hold) {

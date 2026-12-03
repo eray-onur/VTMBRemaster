@@ -39,6 +39,8 @@
 #include "openbl/game/camera.hpp"
 #include "openbl/game/melee.hpp"
 #include "openbl/game/npc_actions.hpp"
+#include "openbl/game/npc_bodies.hpp"
+#include "openbl/game/npc_owner.hpp"
 #include "openbl/game/anim_events.hpp"
 #include "openbl/game/feed_animation.hpp"
 #include "openbl/game/stealth_kill.hpp"
@@ -1681,10 +1683,28 @@ public:
                 const sim::Entity* e = simulation_->entity(static_cast<sim::EntityId>(i));
                 states[i].hidden = e->hidden() || e->removed();
                 states[i].skin = e->skin();
+                // What it plays: a sequence the game's systems started, else
+                // its body's stance, else its own idle. A change of either
+                // starts the new one.
+                std::uint64_t key = 0;
                 if (const game::NpcActions::Playing* p = npc_actions_.playing(static_cast<sim::EntityId>(i))) {
                     states[i].sequence = p->activity.empty() ? p->sequence : p->activity;
-                    states[i].sequence_number = p->number;
                     states[i].sequence_hold = p->hold;
+                    key = (std::uint64_t{1} << 32) | p->number;
+                } else if (const auto shown = bodies_.shown(static_cast<sim::EntityId>(i))) {
+                    states[i].sequence = shown->label;
+                    states[i].sequence_cycle = shown->start_cycle;
+                    key = (std::uint64_t{2} << 32) | shown->number;
+                }
+                if (auto it = sequence_stamps_.find(i); it == sequence_stamps_.end()) {
+                    if (key != 0) {
+                        states[i].sequence_number = sequence_stamps_.emplace(i, std::pair(key, ++sequence_stamp_)).first->second.second;
+                    }
+                } else {
+                    if (it->second.first != key) {
+                        it->second = {key, ++sequence_stamp_};
+                    }
+                    states[i].sequence_number = it->second.second;
                 }
                 if (const auto t = simulation_->render_transform(static_cast<sim::EntityId>(i))) {
                     states[i].transform = std::array<float, 12>{
@@ -3529,14 +3549,29 @@ private:
     game::MeleeMoves melee_moves_;
     game::MeleeFighter fighter_;
     game::NpcActions npc_actions_{gfs_};
-    // The conversation (converse()), and the bodies of the NPCs talked to,
-    // kept from one conversation to the next as their stance is.
+    // The NPCs' bodies in their dispositions' stances, idle and talking
+    // (docs/ANIMATION.md#conversation-stances), and the conversation
+    // (converse()).
+    game::NpcBodies bodies_{
+        [this](sim::EntityId id, std::string_view label) -> std::optional<game::StanceSequence> {
+            const auto s = npc_actions_.sequence(*simulation_, id, label);
+            return s ? std::optional(game::StanceSequence{s->label, s->duration, s->looping}) : std::nullopt;
+        },
+        [this](sim::EntityId id) -> std::optional<game::StanceSequence> {
+            const auto s = npc_actions_.heaviest(*simulation_, id, "ACT_IDLE");
+            return s ? std::optional(game::StanceSequence{s->label, s->duration, s->looping}) : std::nullopt;
+        }};
+    std::uint64_t bodies_signature_ = 0;
+    std::uint32_t talk_shown_ = 0; // The talker's body's number last logged.
+    // The NPCs that may idle in stances: of a class that does, not walking
+    // between interesting places (use_interesting, not built).
+    std::vector<sim::EntityId> stance_npcs_;
+    std::size_t stance_npcs_counted_ = 0;
+    // What each entity's drawn sequence came from (NpcActions or its body)
+    // and its number there, with the number handed to the renderer.
+    std::map<std::size_t, std::pair<std::uint64_t, std::uint32_t>> sequence_stamps_;
+    std::uint32_t sequence_stamp_ = 0;
     Conversation conversation_;
-    struct Talker {
-        game::ConversationBody body;
-        std::uint32_t shown = 0; // The body's number last handed to npc_actions_.
-    };
-    std::map<sim::EntityId, Talker> talkers_;
     sim::EntityId conversing_ = sim::kNoEntity;
     bool conversation_begins_ = false;
     std::uint64_t conversed_line_ = 0;
@@ -3581,28 +3616,6 @@ private:
         }
         characters_->set_view_target(static_cast<std::int32_t>(gazing_),
                                      gaze.update(time, dt, eyes->position, eyes->forward, partner));
-    }
-
-    Talker& talker(sim::EntityId id) {
-        auto it = talkers_.find(id);
-        if (it == talkers_.end()) {
-            const auto stance = [](const game::NpcActions::SequenceInfo& s) {
-                return game::StanceSequence{s.label, s.duration, s.looping};
-            };
-            auto find = [this, id, stance](std::string_view label) -> std::optional<game::StanceSequence> {
-                const auto s = npc_actions_.sequence(*simulation_, id, label);
-                return s ? std::optional(stance(*s)) : std::nullopt;
-            };
-            auto heaviest = [this, id, stance]() -> std::optional<game::StanceSequence> {
-                const auto s = npc_actions_.heaviest(*simulation_, id, "ACT_IDLE");
-                return s ? std::optional(stance(*s)) : std::nullopt;
-            };
-            it = talkers_
-                     .emplace(id, Talker{game::ConversationBody(std::move(find), std::move(heaviest),
-                                                                static_cast<std::uint32_t>(id) * 2654435761u + 7u)})
-                     .first;
-        }
-        return it->second;
     }
 
     // The NPCs' game systems, once a frame on the world's clock (slowed by
@@ -3654,6 +3667,7 @@ private:
         for (const std::string& line : npc_combat_.take_log()) {
             std::cout << "combat: " << line << "\n";
         }
+        update_bodies(time);
         npc_actions_.update(*simulation_, time);
     }
 
@@ -3664,32 +3678,32 @@ private:
     void update_conversation(float time) {
         const Conversation& c = conversation_;
         if (c.npc != conversing_) {
-            if (conversing_ != sim::kNoEntity) {
-                npc_actions_.stop(*simulation_, conversing_);
-                if (characters_) {
-                    characters_->end_gesture(static_cast<std::int32_t>(conversing_), time, kGestureCut);
-                }
+            if (conversing_ != sim::kNoEntity && characters_) {
+                characters_->end_gesture(static_cast<std::int32_t>(conversing_), time, kGestureCut);
             }
             conversing_ = c.npc;
             conversation_begins_ = true;
             conversed_line_ = 0;
             voice_mark_ = -1.0f;
+            if (conversing_ != sim::kNoEntity) {
+                npc_actions_.stop(*simulation_, conversing_); // Its body shows.
+            }
         }
         if (conversing_ == sim::kNoEntity || !simulation_->entity(conversing_)) {
             return;
         }
-        Talker& t = talker(conversing_);
+        game::ConversationBody& body = bodies_.body(conversing_);
         if (!disposition_params_) {
             disposition_params_ = game::resolve_dispositions(session_.dispositions());
         }
         if (!disposition_params_->empty()) {
             const auto [name, level] = session_.disposition_of(conversing_);
-            t.body.set_disposition((*disposition_params_)[game::find_disposition(*disposition_params_, name, level)],
+            body.set_disposition((*disposition_params_)[game::find_disposition(*disposition_params_, name, level)],
                                    time);
         }
         if (conversation_begins_) {
             conversation_begins_ = false;
-            t.body.begin(time);
+            body.begin(time);
         }
         if (c.line != conversed_line_) {
             // A new line: the last one's gesture gives way (the original
@@ -3707,9 +3721,9 @@ private:
                     continue;
                 }
                 if (ev.type == "silence") {
-                    t.body.silence(std::strtof(ev.param.c_str(), nullptr), time);
+                    body.silence(std::strtof(ev.param.c_str(), nullptr), time);
                 } else if (ev.type == "sequence") {
-                    t.body.sequence(ev.param, time);
+                    body.sequence(ev.param, time);
                 } else if (ev.type == "gesture" && characters_) {
                     // Over the stance, stretched to the event, from its start.
                     const bool played = characters_->play_gesture(static_cast<std::int32_t>(conversing_), ev.param,
@@ -3723,20 +3737,84 @@ private:
         }
         if (c.cut && !line_interrupted_) {
             line_interrupted_ = true;
-            t.body.interrupt(time);
+            body.interrupt(time);
             if (characters_) {
                 characters_->end_gesture(static_cast<std::int32_t>(conversing_), time, kGestureCut);
             }
         }
-        t.body.update(time, c.speaking);
-        if (t.body.number() != t.shown) {
-            // Started over even when it is the same sequence; none: its idle.
-            t.shown = t.body.number();
-            std::cout << "body " << t.body.label() << " (stance " << t.body.stance() + 1 << ")" << std::endl;
-            npc_actions_.stop(*simulation_, conversing_);
-            if (!t.body.label().empty()) {
-                npc_actions_.loop(*simulation_, conversing_, t.body.label(), fight_clock_);
+        body.update(time, c.speaking);
+        if (body.number() != talk_shown_) {
+            talk_shown_ = body.number();
+            std::cout << "body " << body.label() << " (stance " << body.stance() + 1 << ")" << std::endl;
+        }
+    }
+
+    // Which system has an NPC now (game::NpcOwner).
+    game::NpcOwner owner(sim::EntityId id) {
+        game::NpcFacts f;
+        const sim::Entity* e = simulation_->entity(id);
+        f.gone = !e || e->removed() || e->hidden() || !sim::npc_character_class(e->classname());
+        if (!f.gone) {
+            const sim::Character* c = simulation_->character(id);
+            const sim::Player* p = simulation_->player();
+            const game::Dialogue* talk = session_.dialogue();
+            f.dead = (c && sim::dead(*c)) || dying_.count(id) != 0 || ragdolls_.count(id) != 0;
+            f.held = discipline_victims_.held(id) || feed_animation_.victim() == id || stealth_kill_.victim() == id ||
+                     (p && p->feeding() == id);
+            f.talking = talk && talk->npc() == id;
+            f.fighting = npc_combat_.fighting(id);
+            f.reacting = npc_reactions_.handling(id) || npc_actions_.reacting(id);
+        }
+        return game::npc_owner(f);
+    }
+
+    // The idle NPCs in their dispositions' stances, and those of them that
+    // look around (docs/ANIMATION.md#stances-outside-conversations).
+    void update_bodies(float time) {
+        // The NPCs that may: found as the map makes them.
+        for (; stance_npcs_counted_ < simulation_->entity_count(); ++stance_npcs_counted_) {
+            const auto id = static_cast<sim::EntityId>(stance_npcs_counted_);
+            const sim::Entity* e = simulation_->entity(id);
+            if (e && game::disposition_idle_class(e->classname()) && e->number("use_interesting") == 0) {
+                stance_npcs_.push_back(id);
             }
+        }
+        if (!disposition_params_) {
+            disposition_params_ = game::resolve_dispositions(session_.dispositions());
+        }
+        std::vector<game::NpcBodies::Idle> idle;
+        if (!disposition_params_->empty()) {
+            for (const sim::EntityId id : stance_npcs_) {
+                if (owner(id) != game::NpcOwner::Idle) {
+                    continue;
+                }
+                const auto [name, level] = session_.disposition_of(id);
+                const game::DispositionParams& d =
+                    (*disposition_params_)[game::find_disposition(*disposition_params_, name, level)];
+                if (!bodies_.has_stances(id, d.animation)) {
+                    continue; // Its model has none: the renderer's idle.
+                }
+                // An idle loop a reaction or a fight left on it gives way.
+                if (const game::NpcActions::Playing* p = npc_actions_.playing(id);
+                    p && formats::iequals(p->activity, "ACT_IDLE")) {
+                    npc_actions_.stop(*simulation_, id);
+                }
+                const sim::Entity* e = simulation_->entity(id);
+                idle.push_back({id, &d, e->number("allow_alert_lookaround") != 0, npc_combat_.enemy_sightings(id)});
+            }
+        }
+        const auto looking = bodies_.update(
+            time, idle, [this](sim::EntityId id) { return characters_ && characters_->in_view(static_cast<std::int32_t>(id)); },
+            melee_rng_);
+        for (const sim::EntityId id : looking) {
+            npc_reactions_.look_around(*simulation_, npc_actions_, id, time, melee_rng_);
+        }
+        if (conversing_ != sim::kNoEntity) {
+            bodies_.keep(conversing_);
+        }
+        if (const std::uint64_t signature = bodies_.signature(); signature != bodies_signature_) {
+            bodies_signature_ = signature;
+            simulation_->touch(); // What the NPCs show changed.
         }
     }
     game::NpcCombat npc_combat_{gfs_};

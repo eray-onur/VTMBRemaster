@@ -228,6 +228,9 @@ bool NpcCombat::armed(sim::World& world, sim::EntityId id) {
 
 void NpcCombat::provoke(sim::World& world, sim::EntityId id) {
     if (Fighter* f = fighter(world, id)) {
+        if (!f->hostile) {
+            ++sightings_[id];
+        }
         f->hostile = true;
         f->next_look = -1; // Struck: it knows where the player is.
         f->struck_at = world.time();

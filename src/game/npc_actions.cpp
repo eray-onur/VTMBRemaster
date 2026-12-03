@@ -98,6 +98,13 @@ std::optional<NpcActions::Sequence> NpcActions::find(const std::string& model, s
             return s;
         }
     }
+    std::string lower(activity);
+    std::transform(lower.begin(), lower.end(), lower.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    const auto key = std::pair(model, std::move(lower));
+    if (const auto it = found_.find(key); it != found_.end()) {
+        return it->second;
+    }
     std::optional<Sequence> found;
     each_sequence(model, [&](const std::shared_ptr<const formats::MdlFile>& file, std::size_t i) {
         const formats::MdlSequence& s = file->sequences[i];
@@ -108,6 +115,7 @@ std::optional<NpcActions::Sequence> NpcActions::find(const std::string& model, s
         }
         return false;
     });
+    found_.emplace(key, found);
     return found;
 }
 

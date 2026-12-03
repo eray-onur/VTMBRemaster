@@ -547,20 +547,20 @@ TEST_CASE("Reactions integration: a gunshot heard is heightened at once and run 
     CHECK(reactions.errand(s.cop) == game::NpcReactions::Errand::Sound);
     CHECK(reactions.alert_level(s.cop) == game::NpcReactions::kHeightened);
     CHECK(reactions.take_log().back() == "patrol_cop investigates a noise (alert 3, at a run)");
-    // Footsteps now: a mode of 0 never looks into them, but it may look
-    // about (allow_alert_lookaround, a chance each second). Once it is
-    // free, roll until it does.
+    // Footsteps now: a mode of 0 never looks into them. Looking around is
+    // the idle schedule's roll (NpcBodies), not a noise's.
     for (int i = 0; i < 800 && reactions.state(s.cop) != State::None; ++i) {
         run(s, actions, combat, reactions, t, 0.05f, rng);
     }
     REQUIRE(reactions.state(s.cop) == State::None);
-    bool looked = false;
-    for (int i = 0; i < 60 && !looked; ++i) {
+    for (int i = 0; i < 10; ++i) {
         footstep(w, *s.player);
         run(s, actions, combat, reactions, t, 1.0f, rng);
-        looked = reactions.state(s.cop) == State::LookAround;
     }
-    CHECK(looked);
+    CHECK(reactions.state(s.cop) == State::None);
+    reactions.look_around(w, actions, s.cop, t, rng);
+    CHECK(reactions.state(s.cop) == State::LookAround);
+    CHECK(reactions.take_log().back() == "patrol_cop looks around");
     CHECK(reactions.alert_level(s.cop) == game::NpcReactions::kHeightened); // Unchanged by a look.
     // no_alert_state: deaf to it all.
     sim::Entity* ped = w.entity(s.pedestrian);

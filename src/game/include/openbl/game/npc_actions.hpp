@@ -162,6 +162,8 @@ private:
 
     const vfs::GameFileSystem& files_;
     std::map<std::string, std::shared_ptr<const formats::MdlFile>> files_cache_;
+    // find()'s answers by model and activity (lowercase): models do not change.
+    std::map<std::pair<std::string, std::string>, std::optional<Sequence>> found_;
     std::map<sim::EntityId, Actor> actors_;
     std::uint32_t number_ = 0;
 };

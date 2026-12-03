@@ -26,7 +26,6 @@ constexpr float kReturnReach = 5.0f;       // ... 5 on the way back.
 constexpr float kIgnoreAfterCombat = 2.0f; // A gun heard: no more sounds for 2 s (0x102b9209).
 constexpr float kFlinchSeconds = 1.0f;     // The cower-into before a combat sound's investigation.
 constexpr float kLookAroundSeconds = 3.0f; // ALERT_LOOK_AROUND_NI: 3 s plus up to 3, then up to 2 idle.
-constexpr int kLookAroundChanceMax = 30;   // allow_alert_lookaround: min(30, 5 x (npc_perception + 2)) %.
 constexpr float kFleeRadius = 1500.0f;     // Nodes considered when running away.
 constexpr float kFleeStraight = 400.0f;    // Without a graph: this far straight away.
 
@@ -249,6 +248,23 @@ void NpcReactions::look_about(sim::World& world, NpcActions& actions, sim::Entit
     turn(world, e, n.look_yaw, dt);
 }
 
+void NpcReactions::look_around(sim::World& world, NpcActions& actions, sim::EntityId id, float time,
+                               std::mt19937& rng) {
+    const sim::Entity* e = world.entity(id);
+    // A model without the fidget stays in its stance (the original falls
+    // back to ACT_DISPOSITION for an activity it has no sequence for).
+    if (!e || !actions.has(world, id, "ACT_ALERT_FIDGET_LOOKAROUND")) {
+        return;
+    }
+    Npc& n = npcs_[id];
+    if (n.state != State::None) {
+        return;
+    }
+    begin(world, actions, id, n, State::LookAround, time);
+    n.until = time + kLookAroundSeconds + wait_random(rng, 3.0f) + wait_random(rng, 2.0f);
+    log_.push_back(name_of(*e) + " looks around");
+}
+
 void NpcReactions::hear(sim::World& world, NpcActions& actions, NpcCombat& combat, float time, std::mt19937& rng) {
     const sim::Player* p = world.player();
     for (sim::EntityId id = 0; id < world.entity_count(); ++id) {
@@ -285,20 +301,7 @@ void NpcReactions::hear(sim::World& world, NpcActions& actions, NpcCombat& comba
             sim::investigate_mode_allows(mode, player_noise,
                                          player_noise ? sim::player_disposition(*e) : sim::Disposition::Neutral);
         if (!looks) {
-            // Not its business, but it may look about where it stands
-            // (allow_alert_lookaround; 0x102af7f4: a chance by its perception,
-            // rolled as it picks what to do; OpenBL rolls once a second).
-            if (e->number("allow_alert_lookaround") != 0 && n.state == State::None && time >= n.next_roll) {
-                n.next_roll = time + 1.0f;
-                const int perception = static_cast<int>(e->number("npc_perception", 3.0f));
-                const int chance = std::min(kLookAroundChanceMax, 5 * (perception + 2));
-                if (std::uniform_int_distribution<int>(0, 99)(rng) < chance) {
-                    begin(world, actions, id, n, State::LookAround, time);
-                    n.until = time + kLookAroundSeconds + wait_random(rng, 3.0f) + wait_random(rng, 2.0f);
-                    log_.push_back(name_of(*e) + " looks around (a noise)");
-                }
-            }
-            continue;
+            continue; // Not its business.
         }
         const bool on_it = (n.state == State::Alert || (n.state == State::Investigating && n.errand != Errand::Zone)) &&
                            n.noise_owner == a->heard_owner;

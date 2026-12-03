@@ -167,18 +167,18 @@ void ConversationBody::set_disposition(const DispositionParams& d, float now) {
     show(next, now);
 }
 
-void ConversationBody::begin(float now) {
+void ConversationBody::begin(float now, float phase) {
     if (!set_) {
         return;
     }
     fidgeting_ = changing_ = scripted_ = false;
-    show(set_->idle[static_cast<std::size_t>(stance_)], now);
+    const StanceSequence& idle = set_->idle[static_cast<std::size_t>(stance_)];
+    show(idle, now);
+    start_cycle_ = std::clamp(phase, 0.0f, 0.999f);
+    ends_ = now + (1.0f - start_cycle_) * std::max(idle.duration, kShortest);
 }
 
-void ConversationBody::update(float now, bool talking) {
-    if (!set_ || now < ends_) {
-        return;
-    }
+StanceSequence ConversationBody::pick(float now, bool talking) {
     // vampire.dll's GetDispositionSequence (0x102c12a0).
     const auto k = static_cast<std::size_t>(stance_);
     StanceSequence next = set_->idle[k];
@@ -190,6 +190,17 @@ void ConversationBody::update(float now, bool talking) {
     } else if (now - stance_time_ > disposition_->standing_threshold && disposition_->standing_chance > roll()) {
         next = change_stance(now);
         changing_ = true;
+    }
+    return next;
+}
+
+void ConversationBody::update(float now, bool talking, Picks picks) {
+    if (!set_ || now < ends_) {
+        return;
+    }
+    StanceSequence next = pick(now, talking);
+    if (picks == Picks::Twice && !talking) {
+        next = pick(now, talking);
     }
     if (!scripted_ && next.label == shown_.label && next.looping && shown_.looping) {
         // The same loop: it plays on (the original starts it over at its end).
@@ -234,6 +245,7 @@ void ConversationBody::interrupt(float now) {
 }
 
 void ConversationBody::show(const StanceSequence& s, float now) {
+    start_cycle_ = 0.0f;
     shown_ = s;
     ends_ = now + std::max(s.duration, kShortest);
     ++number_;

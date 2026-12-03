@@ -260,6 +260,9 @@ public:
         std::array<float, 3> position{}, forward{};
     };
     std::optional<Eyes> eyes(std::int32_t entity) const;
+    // Whether a map entity's character was in view at the last update (in a
+    // leaf the view sees), so posed.
+    bool in_view(std::int32_t entity) const;
 
 private:
     struct Mesh {
@@ -360,6 +363,8 @@ private:
         std::optional<ModelLibrary::SequenceRef> idle;
         std::string wanted;
         std::uint32_t wanted_number = 0, played_number = 0;
+        float wanted_cycle = 0;
+        bool in_view = false; // Posed in the last update (not culled).
         std::optional<float> hold;
         bool held = false;
         // Idling (no sequence asked for, or ACT_IDLE): the idle picked by

@@ -22,6 +22,7 @@ struct EntityState {
     std::string sequence;
     std::uint32_t sequence_number = 0;
     std::optional<float> sequence_hold;
+    float sequence_cycle = 0; // Where in its cycle (0 to 1) a newly started sequence begins.
 };
 
 // A moved entity's transform as a column-major 4x4 matrix.

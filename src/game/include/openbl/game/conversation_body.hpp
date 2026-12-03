@@ -1,11 +1,13 @@
 #pragma once
 
-// A talked-to NPC's body: the stances its disposition names, as
-// vampire.dll's CAI_BaseNPCTroika plays them in a conversation
-// (TASK_RUN_DIALOG). See docs/ANIMATION.md#conversation-stances.
+// An NPC's body in its disposition's stances, as vampire.dll's
+// CAI_BaseNPCTroika plays them: in a conversation (TASK_RUN_DIALOG) and,
+// idle, all the while (SCHED_TROIKA_IDLE_DISPOSITION). See
+// docs/ANIMATION.md#conversation-stances.
 
 #include "openbl/formats/vdata.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <functional>
@@ -87,15 +89,24 @@ public:
     // else stance_trans_<from>_1_<to>_1, else the new disposition's idle in
     // the same stance k. The first only sets it.
     void set_disposition(const DispositionParams& d, float now);
-    // A conversation starts: the stance's idle from `now`. (The original
-    // lets the sequence playing finish first; OpenBL crossfades at once.)
-    void begin(float now);
+    // The stance's idle from `now` (a conversation starts, or the NPC is
+    // first seen idle), `phase` (0 to 1) of the way through its cycle, so
+    // crowds do not move together. (The original lets the sequence playing
+    // finish first, and starts at 0; OpenBL crossfades at once.)
+    void begin(float now, float phase = 0.0f);
     // To `now`: where the sequence shown has finished, the next. Speaking
-    // (`talking`), its stance's idle. Waiting for the player's reply, back
-    // to the idle after a fidget or a change; else a fidget with
-    // fidget_chance, else, standing_threshold seconds after the last
-    // change, another stance with standing_chance; else the idle.
-    void update(float now, bool talking);
+    // (`talking`), its stance's idle. Otherwise, back to the idle after a
+    // fidget or a change; else a fidget with fidget_chance, else,
+    // standing_threshold seconds after the last change, another stance with
+    // standing_chance; else the idle. `Twice`: outside conversations the
+    // original picks twice in the same think and shows the second
+    // (SetActivity, then MaintainActivity: 0x10272684, 0x102728a1), so a
+    // first pick's change shows without its transition, its fidget not at
+    // all, and stances change about twice as often.
+    enum class Picks { Once, Twice };
+    void update(float now, bool talking, Picks picks = Picks::Once);
+    // The next update picks at once (an NPC back from something else).
+    void expire(float now) { ends_ = std::min(ends_, now); }
     // A pause of `seconds` in the line (a .vcd silence event) begins: longer
     // than talking_threshold, another stance with talking_chance, at once.
     void silence(float seconds, float now);
@@ -109,11 +120,14 @@ public:
     // What to show: a sequence's label; a new number starts it over.
     const std::string& label() const { return shown_.label; }
     std::uint32_t number() const { return number_; }
+    // Where in its cycle the sequence shown started (begin's phase; else 0).
+    float start_cycle() const { return start_cycle_; }
     int stance() const { return stance_; }
     bool has_disposition() const { return disposition_.has_value(); }
 
 private:
     void show(const StanceSequence& s, float now);
+    StanceSequence pick(float now, bool talking);
     StanceSequence change_stance(float now);
     int roll(); // 1 to 100, as RandomInt(1, 100).
 
@@ -129,6 +143,7 @@ private:
     bool scripted_ = false;    // Showing a .vcd sequence event.
     StanceSequence shown_;
     float ends_ = 0; // When the shown sequence finishes.
+    float start_cycle_ = 0;
     std::uint32_t number_ = 0;
     std::uint32_t seed_;
 };

@@ -62,6 +62,12 @@ public:
     bool armed(sim::World& world, sim::EntityId id);
     // NPC `id` fights the player from now on (struck by them), if armed.
     void provoke(sim::World& world, sim::EntityId id);
+    // How many times it has turned on an enemy (m_iEnemySightings): the more,
+    // the likelier it looks around when idle.
+    int enemy_sightings(sim::EntityId id) const {
+        const auto it = sightings_.find(id);
+        return it == sightings_.end() ? 0 : it->second;
+    }
     // Engaged: it has seen the player and not given up since (hunting counts).
     bool fighting(sim::EntityId id) const;
     // Engaged but out of sight of the player: on its way to where it last
@@ -227,6 +233,7 @@ private:
 
     const vfs::GameFileSystem& files_;
     std::map<sim::EntityId, Fighter> fighters_;
+    std::map<sim::EntityId, int> sightings_;
     std::function<bool(sim::EntityId)> handled_;
     std::vector<Bullet> bullets_;
     std::uint32_t bullet_number_ = 0;
