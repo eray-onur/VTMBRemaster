@@ -34,6 +34,11 @@ struct RenderMaterial {
     bool unlit = false;      // Ignores lightmaps (UnlitGeneric and friends).
     bool no_cull = false;
     bool skip = false;       // Never drawn (tool materials).
+    // $decal: drawn over the surface it lies on. Source gives such a
+    // material a depth offset wherever it is drawn, so a brush face of it
+    // laid in the plane of the ground shows (the leaves of ch_temple_1's
+    // garden, decals/details/leaves on a func_illusionary).
+    bool decal = false;
     float decal_scale = 1.0f; // $decalscale: world units per base-texture texel when used as a decal.
     std::string model_material; // $modelmaterial: the variant used when this decal lands on a model.
     bool modulate = false;    // DecalModulate: multiplies what is behind it by 2 x the texture.

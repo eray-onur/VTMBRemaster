@@ -43,6 +43,7 @@ static_assert(sizeof(Vertex) == 80);
 
 // Lightmap styles drawn per face (faces store up to 8; the Steam release uses at most 4).
 constexpr std::size_t kMaxFaceStyles = 4;
+constexpr float kDecalFaceLift = 0.1f; // Units a brush face of a $decal material is lifted off its plane.
 constexpr std::int32_t kSurfBumpLight = formats::surf_flags::BumpLight;
 
 struct PushConstants {
@@ -552,8 +553,13 @@ WorldRenderer::WorldRenderer(rhi::Device& device, MaterialSystem& materials, con
             const auto normals = face_normals(bsp, ref.face, mesh);
             for (std::size_t v = 0; v < mesh.positions.size(); ++v) {
                 Vertex out{};
+                // A brush face of a $decal material lies in the plane of
+                // what it is laid on: lifted off it, as the infodecals are
+                // (Source offsets its depth instead), or the two would
+                // fight for each pixel and the face come and go with the view.
+                const float lift = mat.decal ? kDecalFaceLift : 0.0f;
                 for (int k = 0; k < 3; ++k) {
-                    out.position[k] = mesh.positions[v][k] + ref.origin[k];
+                    out.position[k] = mesh.positions[v][k] + ref.origin[k] + normals[v][k] * lift;
                 }
                 out.uv[0] = mesh.uvs[v][0];
                 out.uv[1] = mesh.uvs[v][1];

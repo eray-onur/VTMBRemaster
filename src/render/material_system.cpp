@@ -457,6 +457,7 @@ RenderMaterial MaterialSystem::load(const std::string& name, std::optional<forma
     out.translucent = flag(*mat, "$translucent") || out.additive;
     out.self_illum = flag(*mat, "$selfillum");
     out.no_cull = flag(*mat, "$nocull");
+    out.decal = flag(*mat, "$decal");
     out.unlit = out.shader.starts_with("unlitgeneric") || out.shader == "sprite" || out.shader == "unlittwotexture";
     out.modulate = out.shader == "decalmodulate";
     if (auto variant = mat->param("$modelmaterial")) {

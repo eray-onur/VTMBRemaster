@@ -231,6 +231,10 @@ The original draws translucent things in BSP order, back to front from the eye, 
 
 OpenBL follows this with one queue per view (`render/translucent.hpp`, `formats/draw_order.hpp`): each renderer lists its translucent items with their BSP slot and distance, and the queue draws them in order. Water comes first. A particle effect is one item, placed by the bounds of its current particles. Sprite bounds are half the picture's larger side around the origin; props use their model bounds, characters a 32 × 32 × 72 box. With the skyline light cones of `sm_hub_1`, placing sprites by their origin alone put the skybox's translucent building facades over them (0.60 of the original's cone light); with their bounds the cones measure 0.87 as before.
 
+## Decal materials on brush faces
+
+A material with `$decal 1` is drawn over the surface it lies on: Source offsets its depth wherever it is used. Maps rely on it with brush faces laid in the very plane of the ground: the fallen leaves of `ch_temple_1`'s garden are `decals/details/leaves` on `func_illusionary` slabs a unit thick, one of them with its top exactly at the ground's height. Drawn as any translucent face, such a face and the ground fight for each pixel, and the whole face comes and goes with the view. OpenBL lifts a brush face of a `$decal` material 0.1 units off its plane as the map loads (`kDecalFaceLift`, as the infodecals' pieces are lifted), which holds to about 1,500 units from the eye with the 2-unit near plane.
+
 ## Detail props
 
 The `dprp` game lump ([formats/maps.md](formats/maps.md#detail-props-dprp-v2-dplt)) places small models across the outdoor maps: 134,490 in all, up to 25,434 on one map (`sp_observatory_1`). This version has no detail sprites: every entry is a model, mostly `grassa`/`grassb` (12 triangles each), weeds and pebbles. Each stores one light colour (`ColorRGBExp32`), plus optional extra light styles in `dplt`.
