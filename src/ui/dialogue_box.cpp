@@ -25,7 +25,6 @@ constexpr float kCorner = 64;
 // Measured on the original's text (video, so within a few levels).
 const UiColor kNpcColor = UiColor::rgba8(172, 144, 12);
 const UiColor kReplyColor = UiColor::rgba8(192, 192, 192);
-const UiColor kLastPickColor = UiColor::rgba8(118, 118, 118);
 
 } // namespace
 
@@ -44,7 +43,7 @@ void DialogueBox::draw_frame(const UiRect& p, float s) {
     ui_.image(kFrame, {x1 - c, y0 + c, c, mh}, {}, {0.5f, 0.5f, 0.5f, 0});
 }
 
-void DialogueBox::update(const game::Dialogue& dialogue, bool malkavian, bool speaking) {
+void DialogueBox::update(const game::Dialogue& dialogue, bool malkavian, bool speaking, float pick_age) {
     const float s = ui_.height() / 720.0f;
     const render::UiFont* base = ui_.font("Dlg_Base");
     if (!base) {
@@ -76,12 +75,20 @@ void DialogueBox::update(const game::Dialogue& dialogue, bool malkavian, bool sp
     if (show_npc_line || (dialogue.waits() && !speaking)) {
         entries.push_back({ui_.wrap(*base, dialogue.npc_text(), text_w), base, kNpcColor, true});
     }
+    bool picked_only = false;
     if (speaking) {
-        // While the NPC answers: the reply that led here, dimmed.
-        if (!dialogue.last_pick().empty()) {
+        // As the NPC begins to answer: the reply that led here, as it was
+        // offered, for half a second. Alone in the box it then goes with
+        // the box; under the NPC's line it fades by itself.
+        if (!dialogue.last_pick().empty() && pick_age < kReplyHold + kReplyFade) {
+            UiColor colour = kReplyColor;
+            if (show_npc_line) {
+                colour.a = std::clamp(1.0f - (pick_age - kReplyHold) / kReplyFade, 0.0f, 1.0f);
+            }
             entries.push_back({ui_.wrap(*base, std::to_string(dialogue.last_pick_number()) + ". " + dialogue.last_pick(),
                                         text_w),
-                               base, kLastPickColor, false});
+                               base, colour, false});
+            picked_only = !show_npc_line;
         }
     } else if (dialogue.waits()) {
         entries.push_back({{"(press 1 to continue)"}, base, kReplyColor, false});
@@ -92,8 +99,10 @@ void DialogueBox::update(const game::Dialogue& dialogue, bool malkavian, bool sp
         entries.push_back(
             {ui_.wrap(*font, std::to_string(i + 1) + ". " + r.text, text_w), font, color, false});
     }
-    has_content_ = !entries.empty();
-    if (has_content_) {
+    // The reply alone holds the box up for its half second; then the box
+    // fades with it still in it.
+    has_content_ = !entries.empty() && !(picked_only && pick_age >= kReplyHold);
+    if (!entries.empty()) {
         entries_ = std::move(entries);
     }
 }

@@ -50,7 +50,7 @@ Switches, buttons, the props maps animate, the ornaments NPCs hold, and two smal
 
 `Teleport` puts its `target` where the entity stands, facing as it faces. For the player the view turns too, level. The hubs' manholes and pipes are these: 60 or so, fired by their switches' `OnActivate`.
 
-`!playercontroller` targets move the player, since the player's puppet is not built.
+A `!playercontroller` target (4 of them) moves the player's controller NPC, and the player with it; with no controller it moves nobody ([scripted_sequences.md](scripted_sequences.md#the-players-puppet)).
 
 ## Shakes (`env_shake`)
 

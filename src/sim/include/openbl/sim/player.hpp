@@ -77,6 +77,13 @@ public:
     // units); false if there was no room (it is then left at `feet`).
     bool teleport(World& world, const formats::Vec3& feet);
 
+    // Put where the player's controller NPC is, facing as it faces
+    // (World::follow_controller): no lifting out of anything, no falling.
+    void follow(World& world, const formats::Vec3& feet, float yaw);
+    // ImmobilizePlayer (events_player): the player looks about but does not
+    // walk or jump, until MobilizePlayer.
+    bool immobile = false;
+
     // A teleport that turns the view too (point_teleport): the yaw to look
     // along, until the client takes it.
     void turn_view(float yaw) { view_yaw_ = yaw; }
@@ -125,7 +132,9 @@ public:
     bool set_quest(World& world, std::string_view title, int state);
     int quest_state(std::string_view title) const;
     // Pays a named experience award once; false if unknown or already paid.
-    std::optional<int> award_experience(std::string_view title); // The hundredths awarded; nullopt: none (unknown, or had).
+    // The hundredths awarded; nullopt: none (unknown, or had). With a
+    // world, the award's description is a line of the HUD.
+    std::optional<int> award_experience(std::string_view title, World* world = nullptr);
 
     // Damage (openbl/sim/damage.hpp): plain (trigger_hurt) or in dice
     // (falls). Either restarts the slow healing; the events_player entities

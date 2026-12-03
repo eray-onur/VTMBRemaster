@@ -4,6 +4,7 @@
 #include "classes.hpp"
 
 #include "openbl/sim/advancement.hpp"
+#include "openbl/sim/camera_track.hpp"
 #include "openbl/sim/damage.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/triggers.hpp"
@@ -252,6 +253,27 @@ void World::save_state(formats::KvNode& out) const {
     }
     // NPCs' sheets (those the game has looked at: fought, hurt, killed),
     // by entity id (docs/formats/openbl_saves.md).
+    if (player_controller() != kNoEntity) {
+        formats::add_number(out, "controller", controller_);
+    }
+    if (camera_[0].track != kNoEntity || camera_[1].track != kNoEntity) {
+        formats::KvNode& camera = formats::add_block(out, "camera");
+        static constexpr const char* kRoles[] = {"position", "target"};
+        for (std::size_t role = 0; role < camera_.size(); ++role) {
+            if (camera_[role].track != kNoEntity) {
+                formats::KvNode& r = formats::add_block(camera, kRoles[role]);
+                formats::add_number(r, "track", camera_[role].track);
+                formats::add_number(r, "since", camera_[role].since);
+                formats::add_number(r, "fade", camera_[role].fade);
+            }
+        }
+        if (camera_restore_) {
+            formats::KvNode& r = formats::add_block(camera, "restore");
+            formats::add_number(r, "start", camera_restore_->start);
+            formats::add_number(r, "seconds", camera_restore_->seconds);
+            formats::add_number(r, "from", camera_restore_->from);
+        }
+    }
     formats::KvNode& npcs = formats::add_block(out, "npcs");
     for (const auto& [id, c] : npc_characters_) {
         formats::KvNode& sheet = formats::add_block(npcs, std::to_string(id));
@@ -300,6 +322,23 @@ void World::load_state(const formats::KvNode& in) {
     const std::string_view styles = formats::value_of(in, "styles");
     for (std::size_t s = 0; s < kLightStyleCount && s < styles.size(); ++s) {
         style_on_[s] = styles[s] == '1';
+    }
+    controller_ = in.find("controller") ? static_cast<EntityId>(formats::number_of(in, "controller")) : kNoEntity;
+    camera_ = {};
+    camera_restore_.reset();
+    if (const formats::KvNode* camera = formats::block_of(in, "camera")) {
+        static constexpr const char* kRoles[] = {"position", "target"};
+        for (std::size_t role = 0; role < camera_.size(); ++role) {
+            if (const formats::KvNode* r = formats::block_of(*camera, kRoles[role])) {
+                camera_[role] = {static_cast<EntityId>(formats::number_of(*r, "track")), formats::number_of(*r, "since"),
+                                 static_cast<float>(formats::number_of(*r, "fade"))};
+            }
+        }
+        if (const formats::KvNode* r = formats::block_of(*camera, "restore")) {
+            camera_restore_ = CameraRestore{formats::number_of(*r, "start"),
+                                            static_cast<float>(formats::number_of(*r, "seconds")),
+                                            static_cast<float>(formats::number_of(*r, "from", 1.0))};
+        }
     }
     if (const formats::KvNode* portals = formats::block_of(in, "portals")) {
         for (const formats::KvNode& p : portals->children) {
@@ -424,6 +463,7 @@ void World::touch_npcs() {
 }
 
 void World::advance(double seconds) {
+    follow_controller();
     touch_npcs();
     const double end = time_ + std::max(seconds, 0.0);
     for (std::size_t step = 0; step < kMaxStepsPerAdvance; ++step) {
@@ -451,6 +491,12 @@ void World::advance(double seconds) {
         }
     }
     time_ = end;
+    follow_controller();
+    if (camera_restore_ && time_ >= camera_restore_->start + camera_restore_->seconds) {
+        camera_ = {}; // The camera is the player's again.
+        camera_restore_.reset();
+        touch();
+    }
     perception_.advance(*this, seconds);
     acts_.expire(time_);
     reactions_.advance(*this, seconds);
@@ -531,8 +577,12 @@ std::vector<EntityId> World::resolve(std::string_view target, EntityId activator
     if (iequals(target, "!activator")) {
         return alive(activator);
     }
-    if (iequals(target, "!player") || iequals(target, "!playercontroller")) {
+    if (iequals(target, "!player")) {
         return player_ ? alive(player_->id()) : std::vector<EntityId>{};
+    }
+    if (iequals(target, "!playercontroller")) {
+        // The controller NPC or nobody, never the player (FindEntityProcedural, 0x100f7460).
+        return alive(player_controller());
     }
     if (!target.empty() && target.front() == '!') {
         return {};
@@ -610,6 +660,127 @@ void World::remove(EntityId id) {
         e->next_think_.reset();
         touch();
     }
+}
+
+EntityId World::player_controller() const {
+    const Entity* e = entity(controller_);
+    return e && !e->removed() ? controller_ : kNoEntity;
+}
+
+EntityId World::create_player_controller() {
+    if (const EntityId has = player_controller(); has != kNoEntity) {
+        return has;
+    }
+    // CBasePlayer::GetControllerNPC (0x10161a70): where the player stands,
+    // facing as it faces, with its model, not drawn; its Spawn (0x103a4510)
+    // names it.
+    Player& player = spawn_player();
+    const formats::Vec3 feet = player.feet();
+    formats::BspEntityPairs pairs;
+    pairs.emplace_back("classname", "npc_VPlayerController");
+    pairs.emplace_back("targetname", "playercontroller");
+    pairs.emplace_back("origin", std::to_string(feet[0]) + " " + std::to_string(feet[1]) + " " + std::to_string(feet[2]));
+    pairs.emplace_back("angles", "0 " + std::to_string(player.facing()) + " 0");
+    pairs.emplace_back("model", std::string(player.value("model")));
+    pairs.emplace_back("spawnflags", "4");
+    pairs.emplace_back("StartHidden", "1");
+    controller_ = create(std::move(pairs));
+    spawn(controller_);
+    // The player stands where it stood, still: its commands are dropped from
+    // now on, so a run would never end.
+    player.follow(*this, feet, player.facing());
+    touch();
+    return controller_;
+}
+
+void World::remove_player_controller() {
+    if (const EntityId has = player_controller(); has != kNoEntity) {
+        follow_controller(); // The player takes its place (0x101618e0).
+        remove(has);
+        // A mark may sit a hair inside the floor (sp_giovanni_5's perch):
+        // the player is lifted clear of it, to walk again.
+        if (player_) {
+            player_->teleport(*this, player_->feet());
+            update_touches();
+        }
+    }
+    controller_ = kNoEntity;
+}
+
+void World::follow_controller() {
+    const Entity* npc = entity(player_controller());
+    if (!npc || !player_) {
+        return;
+    }
+    const formats::Vec3 at = npc->position();
+    const formats::Vec3 feet = player_->feet();
+    if (at[0] != feet[0] || at[1] != feet[1] || at[2] != feet[2] || npc->yaw() != player_->facing()) {
+        player_->follow(*this, at, npc->yaw());
+        update_touches();
+        touch();
+    }
+}
+
+float World::camera_weight() const {
+    // Coming from the player's view (the position track's time, else the
+    // target's), and going back to it.
+    const CameraRole& role = camera_[0].track != kNoEntity ? camera_[0] : camera_[1];
+    float w = role.fade > 0 ? std::clamp(static_cast<float>((time_ - role.since) / role.fade), 0.0f, 1.0f) : 1.0f;
+    if (camera_restore_) {
+        const float left = 1.0f - static_cast<float>((time_ - camera_restore_->start) / camera_restore_->seconds);
+        w = camera_restore_->from * std::clamp(left, 0.0f, 1.0f);
+    }
+    return w;
+}
+
+std::optional<World::CameraOverride> World::camera_override() const {
+    if (camera_[0].track == kNoEntity && camera_[1].track == kNoEntity) {
+        return std::nullopt;
+    }
+    CameraOverride out;
+    if (const auto* track = dynamic_cast<const CameraKey*>(entity(camera_[0].track))) {
+        if (const auto at = track->sample(*this, false, time_)) {
+            out.position = at->position;
+            out.fov = at->fov;
+            out.roll = at->roll;
+        }
+    }
+    if (const auto* track = dynamic_cast<const CameraKey*>(entity(camera_[1].track))) {
+        if (const auto at = track->sample(*this, true, time_)) {
+            out.target = at->position;
+        }
+    }
+    out.weight = camera_weight();
+    return out;
+}
+
+void World::play_camera(EntityId track, bool as_target) {
+    auto* key = dynamic_cast<CameraKey*>(entity(track));
+    if (!key || key->removed()) {
+        return;
+    }
+    // From the player's view it comes over its FromPlayerTime (0x1017d280);
+    // from another track it cuts (the original fades between the two).
+    const bool from_player = camera_[0].track == kNoEntity && camera_[1].track == kNoEntity;
+    camera_restore_.reset();
+    camera_[as_target ? 1 : 0] = {track, time_, from_player ? std::max(key->number("FromPlayerTime"), 0.0f) : 0.0f};
+    key->play(*this, as_target);
+    touch();
+}
+
+void World::restore_camera(float seconds) {
+    for (const CameraRole& role : camera_) {
+        if (const Entity* track = entity(role.track)) {
+            seconds = std::max(seconds, track->number("ToPlayerTime"));
+        }
+    }
+    if (seconds <= 0) {
+        camera_ = {};
+        camera_restore_.reset();
+    } else if (camera_[0].track != kNoEntity || camera_[1].track != kNoEntity) {
+        camera_restore_ = CameraRestore{time_, seconds, camera_weight()};
+    }
+    touch();
 }
 
 std::optional<Transform> World::render_transform(EntityId id) const {

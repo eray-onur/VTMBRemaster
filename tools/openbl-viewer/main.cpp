@@ -55,6 +55,8 @@
 #include "openbl/game/ragdoll.hpp"
 #include "openbl/formats/error.hpp"
 #include "openbl/game/player_body.hpp"
+#include "openbl/game/boss_bars.hpp"
+#include "openbl/game/damage_floaters.hpp"
 #include "openbl/game/player_view.hpp"
 #include "openbl/game/session.hpp"
 #include "openbl/game/screen_shake.hpp"
@@ -123,7 +125,7 @@ namespace {
 constexpr const char* kUsage =
     "usage: openbl-viewer [--game DIR] [--mod NAME]... [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH]\n"
     "                     [--light-scale F] [--fullbright] [--no-fog] [--no-water] [--no-envmap] [--no-bump] [--no-sprites] [--no-ropes] [--no-detail-props] [--no-cull] [--no-area-portals] [--no-prop-fade] [--no-cloth] [--no-shadows] [--no-light-styles] [--no-props] [--no-characters] [--screenshot out.png [--frames N | --capture-at SECONDS] [--hold KEY[@SECONDS],...] [--click SECONDS,...] [--wheel SECONDS,...] [--turn DEG/S]] [--time T] [--sequence N [--fps F]] [--shots FILE --out DIR]\n"
-    "                     [--validation] [--no-vsync] [--no-hud] [--dialogue-npc-lines] [--talk NAME [--pick N,...]] [--load SAVE] [--give ITEM]...";
+    "                     [--validation] [--no-vsync] [--no-hud] [--dialogue-npc-lines] [--talk NAME [--pick N,...]] [--load SAVE] [--give ITEM]... [--hurt-npc NAME,AMOUNT[,SECONDS]]...";
 
 struct Options {
     std::optional<std::filesystem::path> game_dir;
@@ -133,6 +135,8 @@ struct Options {
     std::vector<std::string> gives;  // Items put in the player's inventory at the start.
     std::vector<std::string> disciplines; // --discipline NAME[,LEVEL]: activated on the player at the start.
     std::vector<std::string> hurts; // --hurt AMOUNT[,BITS]: plain damage to the player at the start (Source's hurtme).
+    // --hurt-npc NAME,AMOUNT[,SECONDS]: plain damage to the NPCs of that name at that scene time (screenshot runs).
+    std::vector<std::string> npc_hurts;
     std::vector<std::string> python; // --python STATEMENT: run in __main__ at the start, as the console's "python".
     bool walk = false; // Start walking at the player start instead of flying.
     bool third_person = false; // --third-person: start in the third-person view.
@@ -271,7 +275,9 @@ Options parse_args(int argc, char** argv) {
                                                              {"D", Key::D},         {"E", Key::E},       {"Z", Key::Z},
                                                              {"Space", Key::Space}, {"Ctrl", Key::Ctrl}, {"Shift", Key::Shift},
                                                              {"Tab", Key::Tab},     {"F1", Key::F1},       {"F2", Key::F2},     {"F3", Key::F3},
-                                                             {"R", Key::R},         {"F", Key::F}};
+                                                             {"R", Key::R},         {"F", Key::F},
+                                                             {"1", Key::Num1},      {"2", Key::Num2},    {"3", Key::Num3},
+                                                             {"4", Key::Num4},      {"5", Key::Num5}};
                 const auto it = std::find_if(std::begin(names), std::end(names),
                                              [&](const auto& n) { return formats::iequals(n.first, name); });
                 if (it == std::end(names)) {
@@ -290,6 +296,8 @@ Options parse_args(int argc, char** argv) {
             o.disciplines.push_back(next());
         } else if (a == "--hurt") {
             o.hurts.push_back(next());
+        } else if (a == "--hurt-npc") {
+            o.npc_hurts.push_back(next());
         } else if (a == "--python") {
             o.python.push_back(next());
         } else if (a == "--flex") {
@@ -512,6 +520,7 @@ struct Conversation {
     // What the NPC looks at instead of the player's eyes: where the camera
     // is heading, for a shot with DialogPOV (vampire.dll 0x1026b871).
     std::optional<formats::Vec3> look_at;
+
 };
 
 class Scene {
@@ -528,6 +537,10 @@ public:
     // The conversation now (before draw()): the NPC talked to moves as its
     // disposition and the line's choreography have it.
     virtual void converse(const Conversation&) {}
+    // An NPC saying its last line after the conversation (the line pressed
+    // through): it does not fight until it has said it (footage of the Chang
+    // brothers: the speaker's health bar comes up as his line ends).
+    virtual void set_still_speaking(sim::EntityId) {}
     virtual void walk(const platform::Input&, viewer::Camera&, float) {}
     // The game moved to another map (a level change): the scene must be rebuilt.
     virtual bool map_changed() const { return false; }
@@ -550,6 +563,10 @@ public:
     }
     // The melee weapon in hand (item_w_fists bare-handed); empty: not walking.
     virtual std::string wielded() const { return {}; }
+    // The bosses whose health the HUD shows (docs/UI.md#boss-health-bars).
+    virtual std::vector<game::BossBars::Bar> bosses() const { return {}; }
+    // The damage numbers in the air now (docs/UI.md#damage-floaters).
+    virtual std::vector<game::DamageFloaters::Drawn> floaters() const { return {}; }
     // The player frenzying (docs/scripting/frenzy.md): the HUD's red view.
     virtual bool frenzying() const { return false; }
     // An NPC the player could stealth kill now (the HUD's icon); kNoEntity: none.
@@ -744,13 +761,17 @@ public:
         patrols_.reset(npc_combat_.graph());
         scripted_.reset(npc_combat_.graph());
         chang_.reset();
+        boss_bars_.reset();
+        floaters_.reset();
+        floaters_drawn_.clear();
         npc_combat_.set_throws_elsewhere(true); // The brothers throw from their ledges (chang_).
         // An NPC the reactions turn or move (to a noise) is theirs to turn;
         // one a script holds that cannot be interrupted is the script's.
         npc_combat_.set_handled([this](sim::EntityId id) {
             return npc_reactions_.handling(id) || discipline_victims_.held(id) || scripted_.shielded(id);
         });
-        npc_combat_.set_busy([this](sim::EntityId id) { return chang_.busy(id); });
+        npc_combat_.set_busy(
+            [this](sim::EntityId id) { return chang_.busy(id) || still_speaking_ == id; });
         // Nor does the NPC talked to, one held, or one in a script react to
         // what it hears.
         npc_reactions_.set_skip([this](sim::EntityId id) {
@@ -827,6 +848,7 @@ public:
             std::cout << "discipline " << name << ": "
                       << (sim::activation_message(a).empty() ? std::string_view("on") : sim::activation_message(a)) << "\n";
         }
+        npc_hurts_ = first ? options.npc_hurts : std::vector<std::string>{};
         for (const std::string& spec : first ? options.hurts : std::vector<std::string>{}) {
             if (sim::Player* player = simulation_->player()) {
                 const auto comma = spec.find(',');
@@ -853,7 +875,20 @@ public:
     bool walking() const override { return walking_; }
     bool map_changed() const override { return map_changed_; }
     std::optional<game::CameraView> player_view() const override {
-        return walking_ ? player_view_ : std::nullopt;
+        if (!walking_ || !player_view_) {
+            return std::nullopt;
+        }
+        // The view goes with a player moved since it was last placed (a
+        // scene's controller NPC put on a mark during a conversation): the
+        // cut back from the conversation's camera lands where the player is.
+        game::CameraView view = *player_view_;
+        if (const sim::Player* player = simulation_->player()) {
+            const formats::Vec3 feet = player->feet();
+            for (std::size_t i = 0; i < 3; ++i) {
+                view.position[i] += feet[i] - player_view_feet_[i];
+            }
+        }
+        return view;
     }
     bool third_person() const override { return camera_mode_.third_person(); }
     void set_third_person(bool on) override {
@@ -868,6 +903,7 @@ public:
     }
 
     void converse(const Conversation& c) override { conversation_ = c; }
+    void set_still_speaking(sim::EntityId npc) override { still_speaking_ = npc; }
 
     std::optional<game::ShotPlacement> shot_point(const formats::ShotPoint& point, sim::EntityId npc) const override {
         sim::EntityId id = sim::kNoEntity;
@@ -948,6 +984,9 @@ public:
     // Draws from `view` when it is not the eyes (the camera keeps them).
     void view_from(viewer::Camera& camera, const game::CameraView& view) {
         player_view_ = view;
+        if (const sim::Player* player = simulation_->player()) {
+            player_view_feet_ = player->feet();
+        }
         player_view_->fov = camera.fov;
         if (third_person_.transition() > 0.0f) {
             camera.render_from = viewer::Camera::Eye{{view.position[0], view.position[1], view.position[2]},
@@ -1013,6 +1052,7 @@ public:
             if (key != body_key_) {
                 body_key_ = key;
                 body_model_ = game::player_body_model(*simulation_->rules(), c);
+                player.set_value("model", body_model_); // What its controller NPC is made with.
                 feed_animation_.preload(body_model_);
                 player_female_ = !c.male();
                 if (!wield(wielded_)) {
@@ -1477,6 +1517,18 @@ public:
             // as footage of the original shows.
             animation.sequence = "fists_ready";
         }
+        // A scene (docs/scripting/camera_tracks.md): a controller NPC stands
+        // in for the player, or a camera track has the view. The body is
+        // seen whatever the view, where the controller is, playing what it
+        // plays (draw() places and fades it each frame).
+        const sim::EntityId puppet = simulation_->player_controller();
+        staged_ = puppet != sim::kNoEntity || simulation_->camera_override().has_value();
+        if (const game::NpcActions::Playing* p = puppet != sim::kNoEntity ? npc_actions_.playing(puppet) : nullptr) {
+            animation.sequence = p->activity.empty() ? p->sequence : p->activity;
+            animation.restart = p->number;
+            animation.move_yaw = 0;
+            animation.speed = npc_actions_.ground_speed(*simulation_, puppet, animation.sequence);
+        }
         body_.reset();
         // Unseen in first person, the body still moves while disciplines
         // show particles on it (their glow at its bones).
@@ -1485,7 +1537,7 @@ public:
         // per cent; docs/scripting/disciplines.md#obfuscate).
         const float seen =
             player.character() ? 1.0f - std::clamp(player.character()->fx("Fx_Translucency"), 0, 100) / 100.0f : 1.0f;
-        if ((third_person_.body_visible() || glowing) && !body_model_.empty()) {
+        if ((third_person_.body_visible() || glowing || staged_) && !body_model_.empty()) {
             const float celerity = player.character() ? sim::celerity_rate(*player.character()) : 1.0f;
             body_ = render::PlayerBody{body_model_,
                                        player.feet(),
@@ -1674,6 +1726,9 @@ public:
             // world models, once each.
             for (; props_ && items_drawn_ < simulation_->entity_count(); ++items_drawn_) {
                 const sim::Entity* e = simulation_->entity(static_cast<sim::EntityId>(items_drawn_));
+                if (e && e->id() == simulation_->player_controller()) {
+                    continue; // Never drawn: the player's body is, in its place.
+                }
                 if (e && characters_ && items_drawn_ >= bsp_.entities.size() && sim::npc_character_class(e->classname())) {
                     // Made while the map runs (an npc_maker's): drawn, armed.
                     formats::BspEntity keys;
@@ -1810,8 +1865,45 @@ public:
             }
         }
         if (characters_) {
+            // The damage numbers due, from the victims' eyes, sized by how
+            // far the view is.
+            {
+                const glm::vec3 from = camera.view_position();
+                floaters_.update(
+                    time,
+                    [this](sim::EntityId id) -> std::optional<formats::Vec3> {
+                        const sim::Entity* e = simulation_->entity(id);
+                        if (!e || e->removed()) {
+                            return std::nullopt;
+                        }
+                        const formats::Vec3 p = e->position();
+                        return formats::Vec3{p[0], p[1], p[2] + 64.0f};
+                    },
+                    [this](sim::EntityId id) {
+                        const sim::Character* c = simulation_->character(id);
+                        const int whole = c ? c->current("Max_Health") : 0;
+                        return whole > 0 ? std::clamp(sim::hit_points(*c) * 100 / whole, 0, 100) : 0;
+                    },
+                    {from.x, from.y, from.z});
+                floaters_drawn_ = floaters_.drawn(time);
+            }
+            const sim::Player* staged = simulation_->player();
+            staged_ = staged_ && (simulation_->player_controller() != sim::kNoEntity ||
+                                  simulation_->camera_override().has_value());
+            if (staged_ && body_ && staged) {
+                // In a scene the body is where the controller NPC has the
+                // player, seen from wherever the view is; but not from
+                // inside its own head, where sp_giovanni_5's shot ends
+                // (footage of the original shows nothing of it there). It
+                // fades within 32 units of the eyes: OpenBL's measure.
+                body_->feet = staged->feet();
+                body_->yaw = staged->facing();
+                const auto eye = staged->eye();
+                const float gap = glm::length(camera.view_position() - glm::vec3(eye[0], eye[1], eye[2]));
+                body_->alpha = std::clamp((gap - 16.0f) / 16.0f, 0.0f, 1.0f);
+            }
             characters_->set_player_body(walking_ ? body_ : std::nullopt, time);
-            characters_->set_view_model(walking_ ? view_model_ : std::nullopt, time);
+            characters_->set_view_model(walking_ && !staged_ ? view_model_ : std::nullopt, time);
             characters_->update(time, main_visibility_.get());
             update_gaze(time);
             handle_anim_events(time);
@@ -2257,10 +2349,17 @@ private:
     std::optional<float> simulation_clock_ = 0.0f; // Scene time it has run to (it starts at 0).
     std::uint64_t simulation_revision_ = UINT64_MAX;
     bool walking_ = false;
+    bool staged_ = false; // A scene has the player: a controller NPC, or a camera track.
+    game::BossBars boss_bars_;
+    game::DamageFloaters floaters_;
+    sim::EntityId still_speaking_ = sim::kNoEntity;
+    std::vector<std::string> npc_hurts_; // --hurt-npc, not yet due.
+    std::vector<game::DamageFloaters::Drawn> floaters_drawn_;
     // The player's view and body (docs/CAMERA.md).
     game::CameraMode camera_mode_;
     game::ThirdPersonCamera third_person_;
     std::optional<game::CameraView> player_view_;
+    formats::Vec3 player_view_feet_{}; // Where the player stood when it was placed.
     game::BodyAnimator body_animator_;
     // Melee with the fists (docs/scripting/melee.md).
     // A fist's blow landing on an NPC (docs/scripting/melee.md#resolution):
@@ -2821,6 +2920,12 @@ private:
         // player theirs on the screen; each with its sound.
         for (const sim::World::DamageEvent& d : simulation_->take_damage_events()) {
             const bool mine = player && d.victim == player->id();
+            // Its points float up over an NPC (never the player, nor the
+            // invincible): docs/UI.md#damage-floaters.
+            if (const sim::Entity* hit = mine ? nullptr : simulation_->entity(d.victim);
+                hit && sim::npc_character_class(hit->classname()) && hit->number("invincible") == 0) {
+                floaters_.hit(d.victim, static_cast<int>(d.points), time);
+            }
             const std::int32_t body =
                 mine ? render::CharacterRenderer::kPlayerBody : static_cast<std::int32_t>(d.victim);
             auto effect = [&](const char* definition, float seconds, CharacterEffect::Screen screen) {
@@ -3581,6 +3686,8 @@ public:
     std::vector<sim::World::InfobarMessage> take_infobars() override { return std::exchange(infobars_, {}); }
     bool frenzying() const override { return simulation_ && simulation_->frenzy().frenzying(); }
     std::string wielded() const override { return wielded_; }
+    std::vector<game::BossBars::Bar> bosses() const override { return boss_bars_.bars(); }
+    std::vector<game::DamageFloaters::Drawn> floaters() const override { return floaters_drawn_; }
     sim::EntityId stealth_target() const override { return stealth_target_; }
     std::string stealth_shot() const override {
         return stealth_kill_.shot(fight_clock_) ? stealth_shot_ : std::string();
@@ -3763,6 +3870,21 @@ private:
     float npc_time_ = -1.0f;
     void update_npcs(float time) {
         const float dt = npc_time_ < 0.0f ? 0.0f : std::clamp(time - npc_time_, 0.0f, 0.1f);
+        // --hurt-npc: the NPCs named take their damage as its time comes.
+        for (const std::string& spec : npc_hurts_) {
+            const auto c1 = spec.find(',');
+            const auto c2 = c1 == std::string::npos ? c1 : spec.find(',', c1 + 1);
+            const float at = c2 == std::string::npos ? 0.0f : static_cast<float>(std::atof(spec.c_str() + c2 + 1));
+            if (c1 == std::string::npos || !(at <= time && (npc_time_ < 0.0f || at > npc_time_))) {
+                continue;
+            }
+            const sim::Player* by = simulation_->player();
+            for (const sim::EntityId id : simulation_->find_by_name(spec.substr(0, c1))) {
+                const bool died = simulation_->hurt_npc(id, static_cast<float>(std::atof(spec.c_str() + c1 + 1)), 0,
+                                                        by ? by->id() : sim::kNoEntity);
+                std::cout << "hurt-npc: " << spec.substr(0, c1) << (died ? " dies" : " hurt") << std::endl;
+            }
+        }
         npc_time_ = time;
         fight_clock_ = time;
         if (sim::Player* player = simulation_->player()) {
@@ -3822,6 +3944,9 @@ private:
         for (const std::string& line : scripted_.take_log()) {
             std::cout << "script: " << line << "\n";
         }
+        simulation_->follow_controller(); // The player goes with its controller NPC.
+        // The bosses fought, for the HUD's bars.
+        boss_bars_.update(*simulation_, time, [this](sim::EntityId id) { return npc_combat_.fighting(id); });
         // Patrols (docs/scripting/patrols.md), for the NPCs nothing else has.
         patrols_.update(*simulation_, npc_actions_, time, dt, [this](sim::EntityId id) { return owner(id); });
         for (const std::string& line : patrols_.take_log()) {
@@ -4463,6 +4588,30 @@ int run(const Options& options) {
         // The voice of the NPC line being said, and which line it is.
         audio::Mixer::Sound voice = 0;
         std::uint64_t voiced = 0;
+        // An NPC's line made ready to be heard: its voice and speaker. It is
+        // said as it is given (kVoiceDelay 0). Recordings of the original
+        // have its voice 0.45 to 0.54 s after a reply is picked, but its
+        // dialogue code sets no such wait (CDialog::Pick, 0x100e4bd0, hands
+        // the NPC the line at once, and the NPC starts it at its next think
+        // when it is free: 0x102c1400), so the gap is the original's own
+        // latency somewhere between there and the speaker, not a rule to
+        // copy (docs/formats/dialogue.md).
+        struct PendingVoice {
+            // Read and decoded as the line is given, so that nothing stalls
+            // when it starts: the sound (none: the line has no voice), its
+            // file, its lip-sync and choreography.
+            std::optional<formats::AudioClip> clip;
+            std::string path;
+            VoiceLine line;
+            sim::EntityId npc = sim::kNoEntity;
+            float at = 0; // On the scene's clock.
+        };
+        std::optional<PendingVoice> pending_voice;
+        // The voice began after its conversation was over (the line pressed
+        // through before it was heard): it is said all the same.
+        bool voice_trails = false;
+        sim::EntityId voice_npc = sim::kNoEntity; // Whose voice plays.
+        constexpr float kVoiceDelay = 0.0f;
         // The voiced line's choreography for the body, and whether the player cut it short.
         std::shared_ptr<const std::vector<formats::VcdEvent>> line_events;
         bool line_cut = false;
@@ -4470,6 +4619,8 @@ int run(const Options& options) {
         // lip-sync; and the disposition each was last given.
         std::map<sim::EntityId, game::Face> faces;
         float hud_opacity = 1.0f, box_opacity = 0.0f; // Conversations fade one for the other.
+        float picked_at = -1e9f; // When the player last picked a reply, on the scene's clock.
+        bool box_seen = false;   // The box has been up in this conversation: it comes back quicker.
         bool sneak_spotted = false;                   // The sneak HUD's "!" last frame.
         std::map<sim::EntityId, std::pair<std::string, int>> face_dispositions;
         // The dialogue camera: the NPC's shot while talking, then back to the
@@ -4478,6 +4629,9 @@ int run(const Options& options) {
         bool shot_talk = false; // The shot is a conversation's: it cuts back at the end.
         sim::EntityId shot_npc = sim::kNoEntity;
         game::CameraView player_view;
+        // A camera track has the view (docs/scripting/camera_tracks.md): the
+        // player's own field of view, to go back to.
+        std::optional<float> track_fov;
         double hud_clock = 0.0; // Seconds, for the HUD's messages.
         std::unique_ptr<game::Session> session; // Outlives the scene drawing its map.
         // Death: the death sign (vdata/signs/death.txt) over the game, then,
@@ -4575,6 +4729,7 @@ int run(const Options& options) {
             face_dispositions.clear();
             mixer.stop(voice);
             voice = 0;
+            pending_voice.reset();
             sheet_open = inventory_open = false;
             session.reset();
         };
@@ -5621,32 +5776,72 @@ int run(const Options& options) {
                 line_cut = false;
                 mixer.stop(voice);
                 voice = 0;
+                voice_trails = false;
+                // The best voice file the game has, made ready now.
+                PendingVoice next;
+                next.npc = talk->npc();
+                next.at = static_cast<float>(scene_clock) + kVoiceDelay;
                 for (const std::string& path : talk->voice_files()) {
                     if (const auto data = gfs->read(path)) {
                         try {
-                            voice = mixer.play(formats::decode_mp3(*data));
-                            std::cout << "voice " << path << (voice ? "" : " (not played)") << "\n";
+                            next.clip = formats::decode_mp3(*data);
                         } catch (const std::exception& e) {
-                            std::cout << path << ": " << e.what() << "\n";
+                            std::cout << path << ": " << e.what() << std::endl;
                         }
-                        if (const sim::Entity* npc = session->world().entity(talk->npc())) {
-                            auto it = faces.find(npc->id());
-                            if (it == faces.end()) {
-                                it = faces.emplace(npc->id(), load_face(*gfs, *npc)).first;
-                            }
-                            VoiceLine line = voice_line(*gfs, path);
-                            line_events = line.events;
-                            it->second.speak(std::chrono::duration<float>(now - start_time).count(),
-                                             std::move(line.lip), std::move(line.loud), std::move(line.expressions));
-                        }
+                        next.path = path;
+                        next.line = voice_line(*gfs, path);
                         break;
                     }
                 }
-            } else if (!talk && voice) {
+                if (faces.find(next.npc) == faces.end()) {
+                    if (const sim::Entity* npc = session->world().entity(next.npc)) {
+                        faces.emplace(npc->id(), load_face(*gfs, *npc));
+                    }
+                }
+                pending_voice = std::move(next);
+                // A line with nothing to answer but (Auto-End) closes the
+                // conversation as it is given: the view is the player's
+                // again at once, and the line is said after (footage of the
+                // original: Doris's and the Chang brothers' last lines). The
+                // box shows it, and the reply that led to it, as it fades.
+                if (talk->auto_ends()) {
+                    if (dialogue_box) {
+                        const sim::Player* speaker = session->world().player();
+                        const sim::Character* pc = speaker ? speaker->character() : nullptr;
+                        dialogue_box->update(*talk, pc && pc->current("Clan") == *sim::clan_number("Malkavian"), true,
+                                             static_cast<float>(scene_clock) - picked_at);
+                    }
+                    talk->continue_();
+                    talk = session->dialogue();
+                }
+            } else if (!talk && voice && !voice_trails) {
                 mixer.stop(voice);
                 voice = 0;
             }
+            if (pending_voice && static_cast<float>(scene_clock) >= pending_voice->at && session) {
+                // Its time has come, whether or not the conversation still runs.
+                PendingVoice due = std::move(*pending_voice);
+                pending_voice.reset();
+                if (!due.path.empty()) {
+                    if (due.clip) {
+                        voice = mixer.play(*due.clip);
+                    }
+                    std::cout << "voice " << due.path << (voice ? "" : " (not played)") << std::endl;
+                    voice_trails = !talk || talk->npc() != due.npc;
+                    voice_npc = due.npc;
+                    if (!voice_trails) {
+                        line_events = due.line.events;
+                    }
+                    if (const auto it = faces.find(due.npc); it != faces.end()) {
+                        it->second.speak(std::chrono::duration<float>(now - start_time).count(), std::move(due.line.lip),
+                                         std::move(due.line.loud), std::move(due.line.expressions));
+                    }
+                }
+            }
             const bool speaking = talk && mixer.playing(voice);
+            // The line just given, its voice half a second off still: it is
+            // being said as far as the conversation goes (no replies yet).
+            const bool line_pending = talk && pending_voice && pending_voice->npc == talk->npc();
             if (scene) {
                 Conversation conversation;
                 if (talk) {
@@ -5673,7 +5868,9 @@ int run(const Options& options) {
                     face.set_disposition(
                         game::disposition_face(session->dispositions(), disposition.first, disposition.second));
                 }
-                const bool says = speaking && talk->npc() == id;
+                // The one whose voice plays moves its mouth: in the
+                // conversation, or saying its last line after it.
+                const bool says = voice_npc == id && (speaking || (voice_trails && mixer.playing(voice)));
                 scene->set_face(id, face.controllers(std::chrono::duration<float>(now - start_time).count(),
                                                      says ? std::optional(mixer.position(voice)) : std::nullopt));
             }
@@ -5688,13 +5885,20 @@ int run(const Options& options) {
             const std::string stealth_shot = session && scene ? scene->stealth_shot() : std::string();
             if (menu_open || creating) {
                 // The game waits.
-            } else if (talk && speaking) {
-                // A number key cuts the line short (the original's dlg_interrupt).
+            } else if (talk && (speaking || (line_pending && !talk->waits()))) {
+                // A number key cuts the line short (the original's
+                // dlg_interrupt); one not yet begun is not said at all. (A
+                // line that only waits to be continued is another matter:
+                // pressed on before its voice begins, it is said after the
+                // conversation.)
                 for (const platform::Key k : {platform::Key::Num1, platform::Key::Num2, platform::Key::Num3,
                                               platform::Key::Num4, platform::Key::Num5, platform::Key::Num6,
                                               platform::Key::Num7, platform::Key::Num8, platform::Key::Num9}) {
                     if (input.pressed(k)) {
                         mixer.stop(voice);
+                        if (line_pending) {
+                            pending_voice.reset();
+                        }
                         line_cut = true;
                         if (const auto f = faces.find(talk->npc()); f != faces.end()) {
                             f->second.cut();
@@ -5717,6 +5921,16 @@ int run(const Options& options) {
                             talk->continue_();
                         } else {
                             talk->choose(n);
+                            // The reply picked shows alone from this frame
+                            // on, whatever comes of it (the conversation
+                            // may be over with it).
+                            picked_at = static_cast<float>(scene_clock);
+                            if (dialogue_box) {
+                                const sim::Player* chooser = session->world().player();
+                                const sim::Character* pc = chooser ? chooser->character() : nullptr;
+                                dialogue_box->update(*talk, pc && pc->current("Clan") == *sim::clan_number("Malkavian"),
+                                                     true, 0.0f);
+                            }
                         }
                         break;
                     }
@@ -5728,12 +5942,25 @@ int run(const Options& options) {
                 // A screen is up: the player stands still.
             } else if (shot_camera && stealth_shot.empty()) {
                 // Flying back to the player's eyes.
+            } else if (scene->walking() && session && session->world().player_controller() != sim::kNoEntity) {
+                // A controller NPC has the player (CreateControllerNPC): the
+                // keys, the buttons and the mouse do nothing (0x10351090).
+                static const platform::Input nothing;
+                scene->walk(nothing, camera, std::min(dt, 0.1f));
             } else if (scene->walking()) {
                 camera.look(input, interactive); // Screenshot runs keep their view.
                 camera.yaw += options.turn * std::min(dt, 0.1f);
                 scene->walk(input, camera, std::min(dt, 0.1f));
             } else {
                 camera.update(input, std::min(dt, 0.1f));
+            }
+            // Whoever still has a line to say once the conversation is over
+            // (it may have ended just now, by the keys above).
+            if (scene && session) {
+                const bool over = !session->dialogue();
+                scene->set_still_speaking(over && pending_voice                           ? pending_voice->npc
+                                          : over && voice_trails && mixer.playing(voice) ? voice_npc
+                                                                                         : sim::kNoEntity);
             }
             // The conversation's camera shot: the NPC's "default_camera", or
             // one a line asks for (pc.SetCamera), moving on from where the
@@ -5757,7 +5984,7 @@ int run(const Options& options) {
                     // The camera keeps the eyes and where they look, to go
                     // back to; the shot starts from the view drawn.
                     const game::CameraView eyes{{camera.position.x, camera.position.y, camera.position.z},
-                                                camera.pitch, camera.yaw, camera.fov};
+                                                camera.pitch, camera.yaw, track_fov.value_or(camera.fov)};
                     game::CameraView here = eyes;
                     if (camera.render_from) {
                         const glm::vec3 p = camera.render_from->position;
@@ -5822,6 +6049,57 @@ int run(const Options& options) {
                             {drawn->position[0], drawn->position[1], drawn->position[2]}, drawn->pitch, drawn->yaw};
                     }
                 }
+            }
+            // A cutscene's camera (camera_track; docs/scripting/camera_tracks.md):
+            // the view from where the position track is, looking at where
+            // the target track is, as client.dll blends it with the eyes'
+            // (0x100ffb90). It has the view over a conversation's shot too:
+            // the shot's camera flies unseen under it (the dialogue box comes
+            // up when it arrives), and is cut to when the track ends
+            // (footage of the original, sp_giovanni_5).
+            const auto track = session && scene && !menu_open && !creating ? session->world().camera_override()
+                                                                           : std::nullopt;
+            if (track) {
+                if (!track_fov) {
+                    track_fov = shot_camera ? player_view.fov : camera.fov;
+                }
+                const float w = track->weight * track->weight * (3.0f - 2.0f * track->weight);
+                const glm::vec3 eye = camera.position, ahead = camera.forward();
+                const glm::vec3 at = track->position ? glm::vec3((*track->position)[0], (*track->position)[1],
+                                                                 (*track->position)[2])
+                                                     : eye;
+                // No target track: it looks as the player looks (the
+                // original leaves the last target there).
+                const glm::vec3 to = track->target ? glm::vec3((*track->target)[0], (*track->target)[1],
+                                                               (*track->target)[2])
+                                                   : at + ahead * 240.0f;
+                const glm::vec3 from = glm::mix(eye, at, w);
+                const glm::vec3 d = glm::mix(eye + ahead * 240.0f, to, w) - from;
+                viewer::Camera::Eye view{from, camera.pitch, camera.yaw};
+                if (glm::dot(d, d) > 1e-6f) {
+                    view.pitch = glm::degrees(std::atan2(d.z, std::hypot(d.x, d.y)));
+                    if (std::hypot(d.x, d.y) > 1e-4f) {
+                        view.yaw = glm::degrees(std::atan2(d.y, d.x));
+                    }
+                }
+                view.roll = w * track->roll;
+                camera.render_from = view;
+                if (track->fov > 0) {
+                    // The track's is the game's: horizontal at 4:3.
+                    const float fov =
+                        glm::degrees(2.0f * std::atan(std::tan(glm::radians(track->fov) * 0.5f) * 0.75f));
+                    camera.fov = glm::mix(*track_fov, fov, w);
+                }
+            } else if (track_fov) {
+                // The camera is the player's again, or a conversation's shot's
+                // (which draws from the camera itself, with its own lens).
+                if (!shot_camera) {
+                    camera.fov = *track_fov;
+                    if (!scene || !scene->walking()) {
+                        camera.render_from.reset(); // Walking places the view itself.
+                    }
+                }
+                track_fov.reset();
             }
             // Quick save and load (the original's F9 "save quick", F12 "load
             // quick"), as OpenBL's own saves in the user folder.
@@ -5928,6 +6206,44 @@ int run(const Options& options) {
                                                       {f.x, f.y, f.z})
                                    : sim::kNoEntity;
                 ui_renderer->begin(device->frame_width(), device->frame_height(), time);
+                // Damage floaters (docs/UI.md#damage-floaters): each number a
+                // digit a sprite over its victim, facing the view, its digits
+                // set along the view's left. Not while talking, nor with the
+                // option off.
+                if (settings.damage_floaters && !session->dialogue() && scene) {
+                    const glm::mat4 projection = camera.projection(aspect);
+                    const glm::mat4 view_projection = projection * camera.view();
+                    const float yaw = glm::radians(camera.render_from ? camera.render_from->yaw : camera.yaw);
+                    const glm::vec3 left(-std::sin(yaw), std::cos(yaw), 0.0f);
+                    const float fw = static_cast<float>(device->frame_width()), fh = static_cast<float>(device->frame_height());
+                    for (const game::DamageFloaters::Drawn& num : scene->floaters()) {
+                        // Ones, tens, hundreds: one digit in the middle, two
+                        // at 0.4 of the spacing either side, three a spacing apart.
+                        const int digits[3] = {num.amount % 10, num.amount / 10 % 10, num.amount / 100 % 10};
+                        const int count = num.amount >= 100 ? 3 : num.amount >= 10 ? 2 : 1;
+                        for (int i = 0; i < count; ++i) {
+                            const float place = count == 1 ? 0.0f : count == 2 ? (i == 0 ? -0.4f : 0.4f) : static_cast<float>(i - 1);
+                            const glm::vec3 at = glm::vec3(num.position[0], num.position[1], num.position[2]) + left * (place * num.spacing);
+                            const glm::vec4 clip = view_projection * glm::vec4(at, 1.0f);
+                            if (clip.w <= 2.0f) {
+                                continue;
+                            }
+                            const float x = (clip.x / clip.w * 0.5f + 0.5f) * fw, y = (clip.y / clip.w * 0.5f + 0.5f) * fh;
+                            const float h = 32.0f * num.scale * std::abs(projection[1][1]) / clip.w * fh * 0.5f;
+                            const float w = h * 0.5f;
+                            ui_renderer->image("sprites/floaters/number" + std::to_string(digits[i]),
+                                               {x - w * 0.5f, y - h * 0.5f, w, h},
+                                               render::UiColor{num.colour[0], num.colour[1], num.colour[2], num.alpha});
+                        }
+                    }
+                }
+                // A script leaving the map (ChangeMap) fades the picture to
+                // black first, under the HUD.
+                if (const float black = world.screen_fade(); black > 0.0f) {
+                    ui_renderer->fill({0.0f, 0.0f, static_cast<float>(device->frame_width()),
+                                       static_cast<float>(device->frame_height())},
+                                      render::UiColor::rgba8(0, 0, 0, static_cast<int>(black * 255.0f)));
+                }
                 // Footage of the original: in a conversation the HUD fades
                 // out over 2 s, and back in after; the box fades in over
                 // 0.8 s once it has something to show (with the camera at
@@ -5935,14 +6251,39 @@ int run(const Options& options) {
                 game::Dialogue* conversation = session->dialogue();
                 if (conversation) {
                     const sim::Character* pc = world.player() ? world.player()->character() : nullptr;
+                    // A line whose voice is about to begin counts as being
+                    // said: its replies wait, as they do while it is heard.
                     dialogue_box->update(*conversation, pc && pc->current("Clan") == *sim::clan_number("Malkavian"),
-                                         mixer.playing(voice));
+                                         mixer.playing(voice) || conversation->said() != voiced ||
+                                             (pending_voice && pending_voice->npc == conversation->npc()),
+                                         static_cast<float>(scene_clock) - picked_at);
                 }
                 const bool box_up = conversation && dialogue_box->has_content() &&
                                     (!shot_camera || shot_camera->reached());
                 const float ui_dt = std::min(dt, 0.1f);
-                hud_opacity = std::clamp(hud_opacity + (conversation ? -ui_dt : ui_dt) / 2.0f, 0.0f, 1.0f);
-                box_opacity = std::clamp(box_opacity + (box_up ? ui_dt : -ui_dt) / 0.8f, 0.0f, 1.0f);
+                // A camera track has the view: the HUD is gone at once and
+                // whole, its notices waiting, and is back when the track
+                // ends; only then does a conversation fade it (footage of
+                // the original, sp_giovanni_5).
+                const bool track_on = world.camera_override().has_value();
+                if (track_on) {
+                    hud_opacity = 1.0f;
+                } else {
+                    hud_opacity = std::clamp(hud_opacity + (conversation ? -ui_dt : ui_dt) / 2.0f, 0.0f, 1.0f);
+                }
+                // From footage: the box comes up over 0.8 s the first time in
+                // a conversation and over a quarter of a second after
+                // that (the replies as a line ends or is cut), and goes in
+                // about a third of a second. The reply just picked keeps
+                // it up for its half second, the conversation over or not.
+                const bool reply_held = static_cast<float>(scene_clock) - picked_at < ui::DialogueBox::kReplyHold;
+                if (box_up || reply_held) {
+                    box_opacity = std::min(box_opacity + ui_dt / (box_seen ? 0.25f : 0.8f), 1.0f);
+                    box_seen = box_seen || box_opacity >= 1.0f;
+                } else {
+                    box_opacity = std::max(box_opacity - ui_dt / ui::DialogueBox::kReplyFade, 0.0f);
+                    box_seen = box_seen && (conversation || box_opacity > 0.0f);
+                }
                 const sim::Character* pc = world.player() ? world.player()->character() : nullptr;
                 if (sheet_open && pc) {
                     // The quest log lights the region being played.
@@ -5955,7 +6296,20 @@ int run(const Options& options) {
                     sheet_drawn = true;
                 } else if (inventory_open && pc) {
                     inventory->draw(*pc);
-                } else if (hud_opacity > 0.0f) {
+                } else if (track_on) {
+                    // Nothing of the HUD but its message lines; the centred
+                    // notices wait their turn until it is back.
+                    for (const sim::World::InfobarMessage& m : scene->take_infobars()) {
+                        hud->infobar(m, time);
+                    }
+                    hud->draw_lines(&world, time);
+                } else if (hud_opacity <= 0.0f) {
+                    // Faded away by a conversation: the notices still show.
+                    for (const sim::World::InfobarMessage& m : scene->take_infobars()) {
+                        hud->infobar(m, time);
+                    }
+                    hud->draw_notices(time);
+                } else {
                     ui_renderer->set_opacity(hud_opacity);
                     const auto [menu_items, menu_pick, menu_icon, menu_active] = scene->item_menu();
                     hud->set_item_menu(menu_items, menu_pick, menu_icon, menu_active);
@@ -5990,9 +6344,17 @@ int run(const Options& options) {
                     }
                     hud->set_stealth_target(scene->stealth_target());
                     hud->set_wielded(scene->wielded());
+                    {
+                        std::vector<ui::Hud::BossBar> bars;
+                        for (const game::BossBars::Bar& b : scene->bosses()) {
+                            bars.push_back({b.name, b.percent});
+                        }
+                        hud->set_bosses(std::move(bars), time);
+                    }
                     hud->set_frenzy(scene->frenzying());
                     hud->draw(&world, conversation ? sim::kNoEntity : target, time);
                     ui_renderer->set_opacity(1.0f);
+                    hud->draw_notices(time);
                 }
                 if (death_sign) {
                     death_sign->draw();

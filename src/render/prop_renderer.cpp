@@ -629,7 +629,13 @@ void PropRenderer::draw_instance(rhi::CommandList& cmd, const std::array<float, 
             bound.model = inst.model;
         }
         pc.alpha_ref = m.alpha_ref;
-        pc.flags = (m.alpha_test ? kAlphaTest : 0) | ((m.unlit || settings.fullbright) ? kUnlit : 0) |
+        // An additive, self-illuminated model (sp_giovanni_5's shafts of
+        // light, beam.mdl) shows its texture's own colour, added by its
+        // alpha: fitted to footage of the original, where the shafts are
+        // about three times as bright as the little light that reaches them
+        // would make them (docs/RENDERING.md#additive-surfaces).
+        const bool glows = m.additive && m.self_illum;
+        pc.flags = (m.alpha_test ? kAlphaTest : 0) | ((m.unlit || glows || settings.fullbright) ? kUnlit : 0) |
                    (m.self_illum ? kSelfIllum : 0) | (m.translucent ? kTranslucent : 0) |
                    (m.multiply_layers ? kMultiplyLayers : 0) | (m.additive ? kAdditive : 0) |
                    (m.bumpmap && settings.bumpmaps ? kBump : 0) | (m.detail ? kDetail : 0) | light_bits | fade_bits;

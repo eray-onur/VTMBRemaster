@@ -50,6 +50,28 @@ Inputs: `BeginSequence`, `MoveToPosition` (no map uses it), `CancelSequence`. Ou
 
 **Scripts of one name start together.** Each NPC on its way to a mark is counted over all scripts of that name; when the last has arrived, all their actions start 0.05 s later. A named script that started on spawn and was never begun still plays on arrival, for the same reason.
 
+## The player's puppet
+
+52 scripts in 23 maps name `!playercontroller`: the NPC a scene puts in the player's place, so that scripts can walk and pose the player. `events_player`'s `CreateControllerNPC` makes it (72 connections in 40 maps) and `RemoveControllerNPC` takes it away.
+
+Read from `vampire.dll`: `CBasePlayer::GetControllerNPC` `0x10161a70`, `RemoveControllerNPC` `0x101618e0`, the NPC's Spawn `0x103a4510`, the player following it `0x1016c5be`, the commands dropped `0x10351090`, the name's lookup `0x100f7460`.
+
+- **The NPC** is an `npc_VPlayerController` named `playercontroller`, made where the player stands, facing as the player faces, with the player's model. It is never drawn.
+- **While there is one** the player's commands are dropped whole (keys, buttons, mouse), and every frame the player is put where the NPC is, facing as it faces, playing what it plays. What is seen is the player's own body. A player caught running stands still at once.
+- **`!playercontroller`** names that NPC and nothing else. With no controller it names nobody, never the player: a script for it finds no one and looks again each second, a `point_teleport` of it does nothing.
+- **A script takes it as any NPC.** The Chang brothers' `player_perch` (move-to 4, no action) puts it on the balcony's mark, and the player with it.
+- **Removed,** the player stays where the NPC stood and has the controls back. The view's direction is not changed.
+- **`RemoveDisciplinesNow`** takes a controller away too; `RemoveDisciplines` only ends the disciplines.
+
+`ImmobilizePlayer` and `MobilizePlayer` (13 connections each) stop and free the player's legs without a controller; the view still turns.
+
+Where OpenBL differs:
+
+- The player is lifted clear of the floor when the controller is removed. `sp_giovanni_5`'s mark is a hair inside it.
+- Whether the original forces a third-person view while a controller has the player was not determined; OpenBL keeps the view as it is and draws the body whenever the view is away from the eyes.
+
+Not built: the controller's `LookAtEntityEye`, `LookAtEntityCenter` and `LookAtEntityDefault` inputs (18 connections), `TeleportToEntity`, and the Protean wolf, which is a controller NPC of another class.
+
 ## Interruptions
 
 - `CancelSequence` makes every script of that name let its NPC go, with no `OnEndSequence`. `Kill` lets the script's own NPC go first.
@@ -79,9 +101,8 @@ Inputs: `BeginSequence`, `MoveToPosition` (no map uses it), `CancelSequence`. Ou
 
 ## Not built
 
-- **The player's puppet.** 52 scripts in 23 maps name `!playercontroller`, the NPC `events_player.CreateControllerNPC` puts in the player's place for a scene. They do nothing and fire nothing; the CLI counts them as `scripted_sequence.!playercontroller`.
 - **`OnScriptEvent01`–`08`**, fired by animation events (6 scripts).
 - **Where the action leaves the NPC** when its animation moves the skeleton without root motion (spawnflags 128 and 8192).
 - **Spawnflag 4096** (the NPC walks through others) and 8 (leave the corpse).
-- **`aiscripted_schedule`** (23 in 8 maps), **`logic_choreographed_scene`** (100 in 29 maps) and the cinematic camera tracks, which many scenes combine with their scripts.
+- **`aiscripted_schedule`** (23 in 8 maps), **`logic_choreographed_scene`** (100 in 29 maps), which many scenes combine with their scripts. The cutscene camera is in [camera_tracks.md](camera_tracks.md).
 - **What begins some scripts:** the NPC outputs `OnHearCombat` (Doris's cower) and `OnFoundPlayer`.

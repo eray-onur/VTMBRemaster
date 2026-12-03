@@ -92,6 +92,7 @@ private:
         float damage_at_teleport = 0;
         float last_jump = 0, last_united = 0, united_until = 0;
         bool thrown = false;
+        bool fresh = false; // A move of his has just ended: he chooses again wherever he is.
     };
     void find(sim::World& world);
     Brother* other(const Brother& b);
@@ -104,7 +105,8 @@ private:
     bool node_clear(sim::World& world, const Brother& b, const formats::Vec3& node) const;
     // CheckJumpPathToHintNode (0x1036df50).
     bool can_jump(sim::World& world, const Brother& b, const formats::Vec3& node, const formats::Vec3& player) const;
-    void begin_teleport(sim::World& world, NpcActions& actions, Brother& b, Plan plan, bool emergency, float time);
+    void begin_teleport(sim::World& world, NpcActions& actions, Brother& b, Plan plan, bool emergency, float time,
+                        std::string_view why = {});
     void begin_jump(sim::World& world, Brother& b, Plan plan, const formats::Vec3& node);
     void run(sim::World& world, NpcActions& actions, NpcCombat& combat, sim::Player& player, Brother& b, float time,
              float dt, std::mt19937& rng);

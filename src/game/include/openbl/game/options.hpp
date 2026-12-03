@@ -32,7 +32,7 @@ struct Settings {
     float particles = 1.0f;       // 0..1: Min..Normal.
     // Gameplay.
     bool auto_renew_disciplines = false;
-    bool damage_floaters = false;
+    bool damage_floaters = true; // The original's damage_floaters, "1" by default.
 
     bool operator==(const Settings&) const = default;
 };

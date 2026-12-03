@@ -24,9 +24,10 @@ glm::mat4 Camera::view() const {
     }
     const glm::vec3 eye = view_position();
     glm::vec3 up(0, 0, 1);
-    if (shake_roll != 0.0f) {
+    const float roll = shake_roll + (render_from ? render_from->roll : 0.0f);
+    if (roll != 0.0f) {
         // Rolled about the view's direction (Rodrigues' rotation of up).
-        const float r = glm::radians(shake_roll);
+        const float r = glm::radians(roll);
         const glm::vec3 k = glm::normalize(f);
         up = up * std::cos(r) + glm::cross(k, up) * std::sin(r) + k * glm::dot(k, up) * (1.0f - std::cos(r));
     }

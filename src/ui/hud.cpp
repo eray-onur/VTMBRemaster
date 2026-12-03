@@ -817,6 +817,41 @@ void Hud::draw_frenzy(double now) {
     ui_.fill({0, 0, ui_.width(), ui_.height()}, render::UiColor{0.6f, 0.03f, 0.03f, 0.32f * frenzy_alpha_});
 }
 
+// The boss health bars (docs/UI.md#boss-health-bars): client.dll's
+// CBossHealthBar, in 1024x768 units by the screen's height, centred. Each
+// bar is hud/BloodBar_Empty, the frame with its trough, 512 by 64 at 47
+// down, and over it the part of hud/BloodBar_Full that is its health: the
+// texture's columns from 75 + 360 - 3.6 x the hundredths to 435, drawn from
+// 77 units into the frame, so the fill's left edge stays and its right end
+// draws in. The name under it in the scheme's Copperplate, white, centred.
+// A second boss's bar is a bar's height below. The element fades in over
+// half a second as it comes on.
+void Hud::draw_boss_bars(double now) {
+    if (bosses_.empty()) {
+        return;
+    }
+    const float s = ui_.height() / 768.0f;
+    const float w = std::floor(512.0f * s), h = std::floor(64.0f * s);
+    const float x0 = std::floor((ui_.width() - w) * 0.5f), y0 = std::floor(47.0f * s);
+    const float fill_off = std::floor(77.0f * s);
+    const float alpha = std::clamp(static_cast<float>(now - bosses_since_) / 0.5f, 0.0f, 1.0f);
+    const render::UiColor tint{1, 1, 1, alpha};
+    const render::UiFont* font = ui_.font("Copperplate");
+    for (std::size_t i = 0; i < bosses_.size() && i < 2; ++i) {
+        const float y = y0 + static_cast<float>(i) * h;
+        ui_.image("hud/BloodBar_Empty", {x0, y, w, h}, tint);
+        const int hp = std::clamp(bosses_[i].percent, 0, 100);
+        const float left = static_cast<float>(75 + 360 - hp * 360 / 100);
+        ui_.image("hud/BloodBar_Full", {x0 + fill_off, y, (w - fill_off) - s * left, h}, tint,
+                  {left / 512.0f, 0.0f, (435.0f - left) / 512.0f, 1.0f});
+        if (font && !bosses_[i].name.empty()) {
+            const float tw = ui_.text_width(*font, bosses_[i].name);
+            ui_.text(*font, std::round(x0 + (w - tw) * 0.5f), std::round(y + h - 2.0f * s), bosses_[i].name,
+                     render::UiColor{1, 1, 1, alpha});
+        }
+    }
+}
+
 void Hud::draw(const sim::World* world, sim::EntityId use_target, double now) {
     draw_frenzy(now);
     if (world) {
@@ -831,8 +866,16 @@ void Hud::draw(const sim::World* world, sim::EntityId use_target, double now) {
             draw_discipline_menu(); // One bucket at a time: a weapon menu open has the place.
         }
     }
+    draw_boss_bars(now);
     draw_messages(world, now);
+}
+
+void Hud::draw_notices(double now) {
     draw_notice(now);
+}
+
+void Hud::draw_lines(const sim::World* world, double now) {
+    draw_messages(world, now);
 }
 
 } // namespace openbl::ui

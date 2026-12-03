@@ -25,6 +25,7 @@ struct Camera {
     struct Eye {
         glm::vec3 position{0.0f};
         float pitch = 0.0f, yaw = 0.0f;
+        float roll = 0.0f; // Degrees about the view's direction (a camera track's).
     };
     std::optional<Eye> render_from;
     // A screen shake (game::ScreenShake): moves the picture's viewpoint and

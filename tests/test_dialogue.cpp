@@ -101,6 +101,7 @@ TEST_CASE("Dialogue: starting conditions, reply blocks, traits, links, auto-end"
     CHECK(d.npc_line() == 21); // Through RandomLine.
     CHECK(host.eval("G.Said") == "1");
     CHECK(d.waits()); // Its only reply is (Auto-End).
+    CHECK(d.auto_ends()); // So the conversation is over as the line is given.
     d.continue_();
     CHECK_FALSE(d.active());
     CHECK(host.eval("G.Ended") == "1");
@@ -109,6 +110,7 @@ TEST_CASE("Dialogue: starting conditions, reply blocks, traits, links, auto-end"
     game::Dialogue again(formats::parse_dlg(dlg), world, host, 1);
     CHECK(again.npc_line() == 31);
     CHECK(again.waits());
+    CHECK_FALSE(again.auto_ends()); // An (Auto-Link) leads on instead.
     again.continue_(); // (Auto-Link) to line 11.
     CHECK(again.npc_line() == 11);
     CHECK(world.entity(1)->value("times_talked") == "2");
@@ -280,6 +282,36 @@ TEST_CASE("Dialogue integration: WillTalk, OnDialogBegin and End, StartPlayerDia
     session.advance(0.1);
     session.advance(0.1);
     CHECK_FALSE(session.dialogue());
+}
+
+TEST_CASE("Dialogue: with no starting condition that holds, it opens on line 1") {
+    std::map<std::string, std::string, std::less<>> files{{"python/vamputil.py", "import __main__\n"}};
+    script::PythonHost host([&](std::string_view p) -> std::optional<std::string> {
+        const auto it = files.find(p);
+        return it == files.end() ? std::nullopt : std::optional(it->second);
+    }, [](std::string_view) {});
+    formats::BspFile bsp;
+    bsp.entity_pairs = formats::parse_bsp_entity_pairs(
+        R"({ "classname" "worldspawn" } { "classname" "npc_VChangBrosClaw" "targetname" "Chang" "dialogname" "x.dlg" })");
+    sim::World world(bsp, &host);
+    host.bind(&world);
+    world.start();
+    // The Chang brothers' file has no starting conditions at all.
+    const std::string plain = row("1", "Kindred!", "#") + row("2", "What?", "11") + row("11", "Leave.", "#") +
+                              row("12", "(Auto-End)", "0");
+    game::Dialogue chang(formats::parse_dlg(plain), world, host, 1);
+    REQUIRE(chang.active());
+    CHECK(chang.npc_line() == 1);
+    CHECK(chang.npc_text() == "Kindred!");
+    // One whose conditions all fail opens there too.
+    const std::string failing = plain + row("21", "(Starting Condition)", "11", "npc.times_talked > 5");
+    game::Dialogue again(formats::parse_dlg(failing), world, host, 1);
+    CHECK(again.npc_line() == 1);
+    // With no line 1 to open on, it does not start.
+    const std::string none = row("11", "Leave.", "#") + row("12", "(Auto-End)", "0") +
+                             row("21", "(Starting Condition)", "11", "npc.times_talked > 5");
+    game::Dialogue silent(formats::parse_dlg(none), world, host, 1);
+    CHECK_FALSE(silent.active());
 }
 
 TEST_CASE("Dialogue: a silenced talker keeps its dialogue file and its count") {

@@ -1,5 +1,7 @@
 add_library(openbl_game
     barter.cpp
+    boss_bars.cpp
+    damage_floaters.cpp
     camera.cpp
     conversation_body.cpp
     dialogue.cpp

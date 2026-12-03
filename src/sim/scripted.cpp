@@ -19,12 +19,6 @@ Npc* npc_of(World& world, EntityId id) {
     return n && !n->removed() ? n : nullptr;
 }
 
-// The player's controller NPC (events_player.CreateControllerNPC) is not
-// built: a script for it does nothing.
-bool for_player(std::string_view target) {
-    return iequals(target, "!player") || iequals(target, "!playercontroller");
-}
-
 bool moving(ScriptState s) {
     return s == ScriptState::WalkToMark || s == ScriptState::RunToMark || s == ScriptState::CustomMoveToMark;
 }
@@ -50,10 +44,6 @@ template <typename Fn> void ScriptedSequence::each_named(World& world, Fn&& fn) 
 void ScriptedSequence::spawn(World& world) {
     Entity::spawn(world);
     if (!targetname().empty() && !has(script_flags::StartOnSpawn)) {
-        return;
-    }
-    if (for_player(value("m_iszEntity"))) {
-        world.note_unbuilt("scripted_sequence.!playercontroller");
         return;
     }
     searching_ = true;
@@ -92,10 +82,6 @@ void ScriptedSequence::think(World& world) {
 bool ScriptedSequence::input(World& world, std::string_view name, std::string_view, EntityId activator, EntityId) {
     const bool begin = iequals(name, "BeginSequence");
     if (begin || iequals(name, "MoveToPosition")) {
-        if (for_player(value("m_iszEntity"))) {
-            world.note_unbuilt("scripted_sequence.!playercontroller");
-            return true;
-        }
         const double after = begin ? 0.05 : 1e6;
         if (Npc* held = npc_of(world, npc_); held && held->script() == id()) {
             // It has its NPC already. In its post-idle, the script waits
@@ -161,6 +147,10 @@ bool ScriptedSequence::find_and_possess(World& world) {
     std::vector<EntityId> candidates;
     if (iequals(target, "!activator")) {
         candidates.push_back(activator_);
+    } else if (iequals(target, "!playercontroller")) {
+        // The player's controller NPC, taken as any NPC is; without one
+        // there is nobody (and the player itself, "!player", is no NPC).
+        candidates.push_back(world.player_controller());
     } else if (!target.empty() && target.front() != '!') {
         // By targetname, then by classname (FindEntityGenericWithin).
         candidates = world.find_by_name(target);

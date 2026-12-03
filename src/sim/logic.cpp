@@ -12,6 +12,7 @@
 #include <cstdlib>
 #include <random>
 #include <string>
+#include <utility>
 
 namespace openbl::sim {
 
@@ -225,7 +226,10 @@ public:
 
 // events_player: the player's events and a few orders for the player.
 // MakePlayerUnkillable (the tutorial, on loading) keeps damage short of
-// death; MakePlayerKillable ends that. The player fires its outputs
+// death; MakePlayerKillable ends that. CreateControllerNPC puts an unseen
+// NPC in the player's place for scripts to move (World::create_player_controller),
+// RemoveControllerNPC takes it away; ImmobilizePlayer and MobilizePlayer
+// stop and free the player's legs. The player fires its outputs
 // (OnPlayerTookDamage, OnPlayerKilled: Player::hurt).
 class EventsPlayer final : public Entity {
 public:
@@ -238,11 +242,31 @@ public:
             }
             return true;
         }
-        if (iequals(name, "RemoveDisciplinesNow")) {
-            // Before a scene: the player's disciplines in force end at once.
+        if (iequals(name, "RemoveDisciplines") || iequals(name, "RemoveDisciplinesNow")) {
+            // Before a scene: the player's disciplines in force end at once
+            // (0x10147a60). Now ends a frenzy and a wolf's form too, and with
+            // them the controller NPC (0x1016bd50); OpenBL has neither form
+            // to end, and takes the controller away.
             if (Character* c = player ? player->character() : nullptr) {
                 end_all_disciplines(*c);
                 world.touch();
+            }
+            if (iequals(name, "RemoveDisciplinesNow")) {
+                world.remove_player_controller();
+            }
+            return true;
+        }
+        if (iequals(name, "CreateControllerNPC")) {
+            world.create_player_controller();
+            return true;
+        }
+        if (iequals(name, "RemoveControllerNPC")) {
+            world.remove_player_controller();
+            return true;
+        }
+        if (iequals(name, "ImmobilizePlayer") || iequals(name, "MobilizePlayer")) {
+            if (player) {
+                player->immobile = iequals(name, "ImmobilizePlayer");
             }
             return true;
         }
@@ -440,6 +464,82 @@ private:
     std::mt19937 rng_; // Seeded per entity: runs repeat exactly.
 };
 
+// math_counter (29 in 13 maps: the deaths that end a fight, the switches
+// thrown): a number, "startvalue", kept within "min" and "max" unless both
+// are 0. Add, Subtract, Multiply, Divide and SetValue change it; OutValue
+// fires with each new value, OnHitMax when it comes to the maximum and
+// OnHitMin to the minimum, once until it has been between the two again
+// (vampire.dll's CMathCounter, 0x10133950).
+class MathCounter final : public Entity {
+public:
+    MathCounter(EntityId id, formats::BspEntityPairs kv)
+        : Entity(id, std::move(kv)), min_(number("min")), max_(number("max")), value_(number("startvalue")) {
+        if (bounded()) {
+            value_ = std::clamp(value_, min_, max_);
+        }
+    }
+    float count() const { return value_; }
+    void save_state(formats::KvNode& out) const override {
+        Entity::save_state(out);
+        formats::add_number(out, "value", value_);
+        formats::add_value(out, "hit", hit_max_ ? "max" : hit_min_ ? "min" : "");
+    }
+    void load_state(World& world, const formats::KvNode& in) override {
+        Entity::load_state(world, in);
+        value_ = static_cast<float>(formats::number_of(in, "value", value_));
+        hit_max_ = formats::value_of(in, "hit") == "max";
+        hit_min_ = formats::value_of(in, "hit") == "min";
+    }
+    bool input(World& world, std::string_view name, std::string_view parameter, EntityId activator,
+               EntityId) override {
+        const float by = std::strtof(std::string(parameter).c_str(), nullptr);
+        if (iequals(name, "Add")) {
+            set(world, value_ + by, activator);
+        } else if (iequals(name, "Subtract")) {
+            set(world, value_ - by, activator);
+        } else if (iequals(name, "Multiply")) {
+            set(world, value_ * by, activator);
+        } else if (iequals(name, "Divide")) {
+            if (by != 0) {
+                set(world, value_ / by, activator);
+            }
+        } else if (iequals(name, "SetValue")) {
+            set(world, by, activator);
+        } else {
+            return false;
+        }
+        return true;
+    }
+
+private:
+    bool bounded() const { return min_ != 0 || max_ != 0; }
+    void set(World& world, float value, EntityId activator) {
+        if (bounded()) {
+            // UpdateOutValue (0x10133950): at the maximum, else at the
+            // minimum, else between, where both may be reached anew.
+            if (value >= max_) {
+                if (!std::exchange(hit_max_, true)) {
+                    fire_output(world, "OnHitMax", activator);
+                }
+            } else if (value <= min_) {
+                if (!std::exchange(hit_min_, true)) {
+                    fire_output(world, "OnHitMin", activator);
+                }
+            } else {
+                hit_max_ = hit_min_ = false;
+            }
+            value = std::clamp(value, min_, max_);
+        }
+        value_ = value;
+        char text[32];
+        std::snprintf(text, sizeof(text), "%g", value_);
+        fire_output(world, "OutValue", activator, text);
+    }
+
+    float min_, max_, value_;
+    bool hit_max_ = false, hit_min_ = false;
+};
+
 // logic_pythoncheck (Bloodlines', 51 in 19 maps): Test evaluates its
 // python_script ("G.Kiki_Rescued == 1", "IsDead(\"Chunk\")") and fires
 // OnTrue or OnFalse; a script that raises fires neither (the traceback
@@ -503,6 +603,7 @@ void add_logic_classes(EntityClasses& classes) {
     classes["logic_relay"] = make<LogicRelay>();
     classes["logic_timer"] = make<LogicTimer>();
     classes["logic_case"] = make<LogicCase>();
+    classes["math_counter"] = make<MathCounter>();
     classes["logic_pythoncheck"] = make<LogicPythonCheck>();
     classes["logic_npc_condition"] = make<LogicNpcCondition>();
     classes["light"] = make<SwitchableLight>();

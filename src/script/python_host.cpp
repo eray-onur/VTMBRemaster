@@ -1045,6 +1045,10 @@ PyObject* vampire_ChangeMap(PyObject*, PyObject* args) {
     if (!world) {
         return nullptr;
     }
+    // CBasePlayer's side of it (0x1023c760): the screen fades to black over
+    // the delay, kept within 0.1 and 10 s, and the map changes when it has.
+    delay = std::clamp(delay, 0.1, 10.0);
+    world->fade_out(static_cast<float>(delay));
     world->queue_input(trigger, "ChangeLevel", landmark, delay, sim::kNoEntity, sim::kNoEntity);
     return none();
 }

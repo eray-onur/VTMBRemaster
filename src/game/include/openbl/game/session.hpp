@@ -109,8 +109,8 @@ public:
     void print(std::string_view text) const;
 
     // Starts talking with an NPC that has a dialogue file ("dialogname").
-    // False if it has none, the file is missing, or no starting condition
-    // holds. The NPC turns to face the player while the conversation lasts
+    // False if it has none, the file is missing, or it has neither a
+    // starting condition that holds nor a line 1 to open on. The NPC turns to face the player while the conversation lasts
     // (advance()), at kTalkTurnSpeed; the first tenth of a second at once,
     // as vampire.dll's LookAtEntity steps it.
     bool start_dialogue(sim::EntityId npc);

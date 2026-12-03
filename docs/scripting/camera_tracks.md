@@ -1,0 +1,96 @@
+# Camera tracks
+
+The cutscene camera. A `camera_track` is the first key of a chain of `camera_keyframe`s; played, it runs along the chain. One track gives the camera its place, another what it looks at. 147 tracks and 695 keyframes stand in 40 of the Steam maps: the Chang brothers' chamber, the museum, the endings.
+
+Read from `vampire.dll`: `CCameraKeyFrame` (vtable `0x104536ec`) and `CCameraTrack` (`0x10453b9c`), Activate `0x100cb750`, the walk along the chain `0x100cc430`, the outputs `0x100ccea0`, the lens `0x100cce10`, the player's side `0x1017d280` (position), `0x1017d460` (target), `0x1017d6d0` (restore); and from `client.dll` the blend with the eyes' view (`0x100ffb90`).
+
+Code: `sim::CameraKey` (both classes), `World::camera_override`; the viewer draws from it. Tests: `tests/test_camera_track.cpp`.
+
+Checked against footage of the original (`chang_brothers_fight.mp4`, the whole of `sp_giovanni_5`): the shot's frames at 0.8, 3.5 and 8 s after the trigger lie on OpenBL's, and the cut at 9.03 s.
+
+## Keys
+
+| Key | On | Meaning |
+|---|---|---|
+| `NextKey` | both | The next key's name. None: the chain ends here |
+| `TimeControl` | both | 1: the way to the next key takes `MoveTime` seconds. 0: it is travelled at `MoveSpeed` |
+| `MoveTime`, `MoveSpeed` | both | Seconds, or units a second, from this key to the next |
+| `Pause` | both | Seconds held at this key on arriving, before leaving it |
+| `RateOut`, `RateIn` | both | The speed it leaves a key with and arrives at one with, against the mean (1 and 1: steady; 0: from or to rest) |
+| `Corner` | both | 1: the path's curve ends at this key |
+| `FocalLength` | both | The lens. 28.2, the usual, is a 74° field of view |
+| `Roll` | both | Degrees about the view's direction |
+| `HoldAtEnd` | track | 1: the view stays on the last key when the chain ends. 0: the camera goes back to the player |
+| `FromPlayerTime`, `ToPlayerTime` | track | Seconds to blend in from the player's view, and back to it |
+
+`PositionInterpolator` is in every entity (always 1) and is read by nothing.
+
+## Playing
+
+`PlayAsCameraPosition` and `PlayAsCameraTarget` give the player's camera a track in that role and start it. The camera is at the position track's place with its field of view and roll, and looks at the target track's place.
+
+- **Only a target track:** the camera stays at the player's eyes and looks at it.
+- **Only a position track** (three maps): OpenBL looks as the player looks. The original leaves the last target in place, and those maps pair the track with an NPC as the target (`SetHeadAsCameraTarget`, `SetBodyAsCameraTarget`), which is not built.
+
+Playing a track does nothing else: the player is not frozen by it. Maps freeze the player themselves, with the controller NPC ([scripted_sequences.md](scripted_sequences.md#the-players-puppet)).
+
+**While a track has the view** (from the footage):
+
+- **It has it over a conversation's camera too.** A conversation begun under a track runs with its own camera unseen: the dialogue box comes up when that camera has reached the speaker (2.4 s into the Chang brothers'), over the track's picture. When the track gives the view back, the picture cuts to the conversation's camera.
+- **The HUD is gone at once and whole,** and back at once when the track ends. Only then does a conversation fade it out.
+- **The message lines at the top left still show.** The centred notices ("Experience Rewarded: 2") wait until the HUD is back.
+
+## Along the chain
+
+From a key to the next:
+
+1. The track's own `Pause` is held first.
+2. The way takes `MoveTime`, or the distance over `MoveSpeed` (the mean of both keys' speeds unless the next key is a corner).
+3. With `f` the share of that time gone, the share of the way is `s = Ro·f + (3 − Ri − 2Ro)·f² + (Ri + Ro − 2)·f³`, with `Ro` this key's `RateOut` and `Ri` the next key's `RateIn`.
+4. The place is a Catmull-Rom spline at `s` through the two keys, with the key before and the key after as its outer points. A corner key, or a missing one, stands in for itself. Field of view and roll go the same way.
+5. The next key is reached, and held for its `Pause`.
+
+Between two corners the path is straight but not even: the place is `0.5s + 1.5s² − s³` of the way.
+
+**A cut.** A key with `TimeControl` whose `MoveTime` is 0.05 s or less jumps to the next. Its little time is added to the next key's `Pause` if that has one, else to its own; both keys become corners. Cuts are common: `MoveTime` is 0 on 359 keys and 0.03 on 154.
+
+## Outputs
+
+Each fires once per play, and only while the camera still has the track in that role:
+
+- `OnReachedKeyframe` as a key is come to, before its pause. The track's own fires as it starts.
+- `OnLeavingKeyframe` when the pause is over.
+- `OnAnimationCompleted` on the track, after the last key's pause.
+
+## Back to the player
+
+`RestoreCameraToPlayerControl` works on the position track only. The camera goes back over the longest of its parameter and the tracks' `ToPlayerTime`; with none, at once. A position track that is not held at its end does the same when its chain ends.
+
+While blending in or out the view is between the eyes' and the tracks', by a weight `w` smoothed as `w²(3 − 2w)`: the place between the eye and the camera, the look point between 240 units ahead of the eye and the target.
+
+## The Chang brothers' chamber
+
+`sp_giovanni_5`, from the trigger in the doorway:
+
+| Time | What happens |
+|---|---|
+| 0 s | `Cam_1` plays as the position and `Cam_Tar_1` as the target; the controller NPC is made; the player's disciplines end. `foundSarcophagusRoom()` moves the quest on |
+| 0–3 s | The camera flies from the doorway to over the balcony's mark |
+| 1–8 s | What it looks at sinks from eye height to the pit's floor |
+| 3 s | `Cam_2` is reached: the claw's brother starts the conversation, and `player_perch` puts the controller NPC, and so the player, on the balcony's mark |
+| 5.4 s | The dialogue box comes up over the shot: the conversation's unseen camera has reached the speaker |
+| 9 s | The camera is given back: the picture cuts to the conversation's camera, and the HUD shows again, with "Experience Rewarded: 2", then "Quest Log Updated" |
+| The conversation's end | The way back up is hidden, the controller NPC removed, both brothers hate the player: the fight ([chang_brothers.md](chang_brothers.md)) |
+| Both dead | `chang_death_counter` reaches 2: `killedChangs()` moves the quest on ("Experience Rewarded: 3", "Quest Log Updated", "Quest Complete"). 4 s later `gio5_changDefeated()` calls `ChangeMap(3, …)`: the screen fades to black over 3 s, and the map changes to the truck's |
+
+## Where OpenBL differs
+
+- **The player's body is not drawn within 16 units of the view,** and fades in over the next 16. The balcony's mark puts the camera inside the player's head, and the footage shows nothing of the body there; how the original keeps it out of the picture was not read.
+- **A new track in a role cuts in.** The original fades from the old track to the new over the new one's `FromPlayerTime`. Only two tracks have one.
+- **A target track that is not held at its end** stays as it is. Only a position track's end gives the camera back.
+- **On a cut the original moves the other track 0.1 s ahead,** so both cut in the same frame. OpenBL does not.
+
+## Not built
+
+- NPCs as the camera's target (`SetHeadAsCameraTarget`, `SetBodyAsCameraTarget`; 11 connections).
+- The player input `RemoveCamera`, which restores over 1 s.

@@ -1,3 +1,4 @@
+#include "openbl/game/damage_floaters.hpp"
 #include "openbl/formats/bsp.hpp"
 #include "openbl/sim/damage.hpp"
 #include "openbl/sim/player.hpp"
@@ -8,6 +9,8 @@
 
 #include <doctest/doctest.h>
 
+#include <array>
+#include <optional>
 #include <cmath>
 #include <cstdlib>
 #include <string>
@@ -393,4 +396,54 @@ TEST_CASE("Damage: a blast throws at its damage times 50, within 200 and 1000") 
     CHECK(sim::blast_throw_speed(4.0f) == doctest::Approx(200.0f));
     CHECK(sim::blast_throw_speed(10.0f) == doctest::Approx(500.0f));
     CHECK(sim::blast_throw_speed(30.0f) == doctest::Approx(1000.0f));
+}
+
+TEST_CASE("Damage floaters: the queue, the colours, the rise and the fade") {
+    using game::DamageFloaters;
+    // Yellow from 90 hundredths of health up; below it from red by the health.
+    CHECK(DamageFloaters::colour(100) == std::array<float, 3>{1.0f, 200.0f / 255.0f, 0.0f});
+    CHECK(DamageFloaters::colour(90) == std::array<float, 3>{1.0f, 200.0f / 255.0f, 0.0f});
+    CHECK(DamageFloaters::colour(75) == std::array<float, 3>{1.0f, 150.0f / 255.0f, 0.0f});
+    CHECK(DamageFloaters::colour(0) == std::array<float, 3>{1.0f, 0.0f, 0.0f});
+    CHECK(DamageFloaters::distance_fraction(64.0f) == doctest::Approx(0.0f));
+    CHECK(DamageFloaters::distance_fraction(800.0f) == doctest::Approx(1.0f));
+
+    DamageFloaters floaters;
+    int health = 95;
+    const auto eyes = [](sim::EntityId id) -> std::optional<formats::Vec3> {
+        return id == 9 ? std::nullopt : std::optional(formats::Vec3{0, 0, 64});
+    };
+    const auto left = [&](sim::EntityId) { return health; };
+    const formats::Vec3 view{432.0f, 0, 64}; // 432 units off: half way between 64 and 800.
+    // Two hits on one victim at once: the later goes first, the other 0.2 s on.
+    floaters.hit(1, 13, 0.0);
+    floaters.hit(1, 1600, 0.0); // More than three digits hold: 999.
+    floaters.hit(9, 5, 0.0);    // A victim that is gone: nothing.
+    floaters.update(0.0, eyes, left, view);
+    auto drawn = floaters.drawn(0.0);
+    REQUIRE(drawn.size() == 1);
+    CHECK(drawn[0].amount == 999);
+    CHECK(drawn[0].colour[1] == doctest::Approx(200.0f / 255.0f));
+    CHECK(drawn[0].scale == doctest::Approx(0.6f));    // 0.3 + 0.6 t.
+    CHECK(drawn[0].spacing == doctest::Approx(6.5f));  // 5 + 3 t.
+    CHECK(drawn[0].position[2] == doctest::Approx(64.0f));
+    health = 40;
+    floaters.update(0.1, eyes, left, view);
+    CHECK(floaters.drawn(0.1).size() == 1);
+    floaters.update(0.2, eyes, left, view);
+    drawn = floaters.drawn(0.2);
+    REQUIRE(drawn.size() == 2);
+    CHECK(drawn[1].amount == 13);
+    CHECK(drawn[1].colour[1] == doctest::Approx(80.0f / 255.0f)); // The health as it is when it goes.
+    // Straight up at 50 + 50 t a second; whole for half its 0.7 + 0.3 t s, then fading.
+    CHECK(drawn[0].position[2] == doctest::Approx(64.0f + 75.0f * 0.2f));
+    CHECK(drawn[0].alpha == 1.0f);
+    floaters.update(0.6375, eyes, left, view);
+    drawn = floaters.drawn(0.6375);
+    REQUIRE(drawn.size() == 2);
+    CHECK(drawn[0].alpha == doctest::Approx(0.5f)); // Three quarters through its 0.85 s.
+    floaters.update(0.86, eyes, left, view);
+    CHECK(floaters.drawn(0.86).size() == 1);
+    floaters.update(1.2, eyes, left, view);
+    CHECK(floaters.drawn(1.2).empty());
 }

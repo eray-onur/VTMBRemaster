@@ -333,9 +333,24 @@ formats::Vec3 Player::view_direction() const {
     return {std::cos(p) * std::cos(y), std::cos(p) * std::sin(y), -std::sin(p)};
 }
 
-void Player::move(World& world, const UserCommand& cmd, float dt) {
-    if (dt <= 0 || dead()) {
+void Player::follow(World& world, const Vec3& feet, float yaw) {
+    feet_ = feet;
+    velocity_ = {};
+    facing_ = yaw;
+    jumping_ = false;
+    categorize(world);
+}
+
+void Player::move(World& world, const UserCommand& given, float dt) {
+    // A controller NPC stands in for the player: its commands are dropped
+    // whole (0x10351090), and it is where the NPC is (World::follow_controller).
+    if (dt <= 0 || dead() || world.player_controller() != kNoEntity) {
         return;
+    }
+    UserCommand cmd = given;
+    if (immobile) {
+        cmd.forward = cmd.side = 0;
+        cmd.jump = false;
     }
     dt = std::min(dt, 0.1f);
     facing_ = cmd.yaw;
@@ -725,7 +740,7 @@ bool Player::input(World& world, std::string_view name, std::string_view paramet
     } else if (iequals(name, "Bloodloss")) {
         c->add("BloodPool", -amount);
     } else if (iequals(name, "AwardExperience")) {
-        if (const auto hundredths = award_experience(parameter)) {
+        if (const auto hundredths = award_experience(parameter, &world)) {
             infobar(world, "experience_rewarded", std::to_string(*hundredths / 100));
         }
     } else if (iequals(name, "FrenzyCheck")) {
@@ -749,30 +764,39 @@ bool Player::set_quest(World& world, std::string_view title, int state) {
         return false;
     }
     c->quests[quest->title] = state;
-    // The infobar: the quest done, or its log updated.
     bool done = false;
     for (const formats::QuestState& s : quest->states) {
         done = done || (s.id == state && formats::iequals(s.type, "success"));
     }
-    infobar(world, done ? "quest_complete" : "quest_log_updated");
     for (const formats::QuestState& s : quest->states) {
         if (s.id != state || !c->awarded.insert(quest->title + "/" + std::to_string(state)).second) {
             continue;
         }
         if (!s.award_xp.empty()) {
             // Usually an award's name in the experience table; once a number,
-            // in the table's hundredths ("401": 4).
-            const int xp = std::atoi(s.award_xp.c_str());
+            // in the table's hundredths ("401": 4). The award is announced
+            // before the quest ("Experience Rewarded: 2", then "Quest Log
+            // Updated": footage of the original, sp_giovanni_5).
+            int xp = std::atoi(s.award_xp.c_str());
             if (xp > 0) {
                 c->award_experience(xp);
             } else {
-                award_experience(s.award_xp);
+                xp = award_experience(s.award_xp, &world).value_or(0);
+            }
+            if (xp >= 100) {
+                infobar(world, "experience_rewarded", std::to_string(xp / 100));
             }
         }
         c->money += s.award_money;
         if (!s.event.empty()) {
             world.queue_script(s.event, 0.0, {id(), id()});
         }
+    }
+    // The infobar: the log updated, and the quest done when it is (footage
+    // of the original: "Quest Log Updated", then "Quest Complete").
+    infobar(world, "quest_log_updated");
+    if (done) {
+        infobar(world, "quest_complete");
     }
     return true;
 }
@@ -786,7 +810,7 @@ int Player::quest_state(std::string_view title) const {
     return it == c->quests.end() ? 0 : it->second;
 }
 
-std::optional<int> Player::award_experience(std::string_view title) {
+std::optional<int> Player::award_experience(std::string_view title, World* world) {
     Character* c = character();
     const auto xp = c ? c->rules().experience_award(title) : std::nullopt;
     if (!xp || !c->awarded.insert(std::string(title)).second) {
@@ -799,6 +823,16 @@ std::optional<int> Player::award_experience(std::string_view title) {
         hundredths = std::max(hundredths + c->current("Experience_Modifier") * 100, 100);
     }
     c->award_experience(hundredths);
+    // The award's description as a line of the HUD ("Found the Sarcophagus
+    // room": footage of the original).
+    for (const formats::ExperienceRow& row : c->rules().experience.rows) {
+        if (iequals(row.title, title) && !row.description.empty()) {
+            if (world) {
+                world->infobar("award_table_experience", row.description);
+            }
+            break;
+        }
+    }
     return hundredths;
 }
 

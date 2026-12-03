@@ -52,7 +52,7 @@ Every name below is imported into `__main__`, so scripts call them bare or as `_
 | `FindEntitiesByClass(classname)` | A list of the entities of that class. | Yes |
 | `FindPlayer()` | The player, or `None` before one is spawned. | Yes |
 | `ScheduleTask(delay, statement)` | Runs a statement after `delay` seconds (41 calls in the scripts). | Yes, through the simulation's event queue |
-| `ChangeMap(delay, landmark, trigger)` | Changes level after `delay` seconds through the named `trigger_changelevel`, which names the map; the player arrives at `landmark`. | Yes: the trigger's `ChangeLevel` input with the landmark as its parameter ([formats/maps.md](../formats/maps.md#level-changes)) |
+| `ChangeMap(delay, landmark, trigger)` | Fades the screen to black over `delay` seconds (kept within 0.1 and 10; `CBasePlayer`'s side, 0x1023c760), then changes level through the named `trigger_changelevel`, which names the map; the player arrives at `landmark`. | Yes: the trigger's `ChangeLevel` input with the landmark as its parameter ([formats/maps.md](../formats/maps.md#level-changes)) |
 | `CreateEntityNoSpawn(classname, origin, angles)` | Creates an entity without spawning it. | Yes |
 | `CallEntitySpawn(entity)` | Spawns an entity made by `CreateEntityNoSpawn`. | Yes |
 | `ccmd.NAME = "ARGS"` | Runs the console command NAME with those arguments (`__main__.ccmd.holster = ""`; the Unofficial Patch's `vamputil.py` runs its `cfg/autoexec.cfg` aliases so: `c.Lost = ""`, `c.incVision = ""`, `ccmd.npc_ignore_player = 1`). | The line queues for the game (`PythonHost::take_console_commands`); the viewer prints it as `console: …` and the CLI's `sim` lists them. No command is carried out yet |

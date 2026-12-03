@@ -88,10 +88,10 @@ private:
 };
 
 // point_teleport: Teleport puts its "target" where the entity stands,
-// facing as it faces: the player (!player; !playercontroller too, the
-// player's puppet not being built), whose view turns with it, or the first
-// entity of that name. Source's CPointTeleport. The hubs' manholes and
-// sewer pipes are these.
+// facing as it faces: the player (!player), whose view turns with it, the
+// player's controller NPC (!playercontroller: the player follows it;
+// nobody when there is none), or the first entity of that name. Source's
+// CPointTeleport. The hubs' manholes and sewer pipes are these.
 class PointTeleport final : public Entity {
 public:
     using Entity::Entity;
@@ -100,7 +100,14 @@ public:
             return false;
         }
         const std::string_view target = value("target");
-        if (iequals(target, "!player") || iequals(target, "!playercontroller")) {
+        if (iequals(target, "!playercontroller")) {
+            if (Entity* npc = world.entity(world.player_controller())) {
+                npc->place(world, origin(), yaw());
+                world.follow_controller();
+            }
+            return true;
+        }
+        if (iequals(target, "!player")) {
             if (Player* player = world.player()) {
                 player->teleport(world, origin());
                 player->turn_view(yaw());

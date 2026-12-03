@@ -37,6 +37,12 @@ public:
     // Draws the HUD for the player of `world` (none if null) at time `now`.
     // `use_target`: what the player is looking at within use reach.
     void draw(const sim::World* world, sim::EntityId use_target, double now);
+    // The centred notice ("Quest Log Updated"), which shows whether or not
+    // a conversation has faded the rest away.
+    void draw_notices(double now);
+    // The message lines at the top left alone: they show while a cutscene's
+    // camera has hidden the rest.
+    void draw_lines(const sim::World* world, double now);
 
     // The weapon menus (F1 melee, F2 ranged, F3 clothes; docs/UI.md#weapon-menus):
     // the items offered, by class, `highlighted` framed, under the menu's
@@ -64,6 +70,19 @@ public:
     // The sneak HUD's state (sim::Perception::sneak_reading; docs/UI.md#sneaking),
     // set each frame: the light gauge, the threat orb, Obfuscate's mask.
     void set_sneak(const sim::SneakReading& reading) { sneak_ = reading; }
+    // The bosses fought (docs/UI.md#boss-health-bars; game::BossBars): their
+    // names and health in hundredths, the top bar first, two at most; set
+    // each frame, empty for none.
+    struct BossBar {
+        std::string name;
+        int percent = 0;
+    };
+    void set_bosses(std::vector<BossBar> bars, double now) {
+        if (bosses_.empty() && !bars.empty()) {
+            bosses_since_ = now; // The element fades in as it comes on.
+        }
+        bosses_ = std::move(bars);
+    }
     // The player frenzying (docs/scripting/frenzy.md): the screen seen red.
     void set_frenzy(bool on) { frenzy_ = on; }
     // The discipline bucket while the wheel turns (docs/UI.md#the-hud): the
@@ -93,6 +112,10 @@ private:
         double shown = -1;
     };
     void draw_notice(double now);
+    // client.dll's CBossHealthBar (its paint: 0x1004d890).
+    void draw_boss_bars(double now);
+    std::vector<BossBar> bosses_;
+    double bosses_since_ = 0;
     void draw_bars(const sim::World& world, double now);
     void draw_crosshair(const sim::World& world, sim::EntityId use_target, double now);
     // The use icon (client.dll's CHudUseIcon): what the player can use, in

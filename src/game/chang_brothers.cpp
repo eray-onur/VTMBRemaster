@@ -12,7 +12,9 @@ namespace {
 
 constexpr float kDegrees = 57.29577951308232f;
 constexpr int kBlast = 0x40; // DMG_BLAST: the united attack's damage is lethal, a blast.
-constexpr float kRest = 0.5f; // OpenBL's: between one move's end and the next's choice.
+// OpenBL's: within this of the player a brother is in his melee schedules,
+// which end every moment; farther off he is on his way, one schedule long.
+constexpr float kChoiceReach = 100.0f;
 
 float distance(const formats::Vec3& a, const formats::Vec3& b) {
     return std::hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
@@ -198,7 +200,7 @@ std::optional<formats::Vec3> ChangBrothers::ledge_node(sim::World& world, const 
 }
 
 void ChangBrothers::begin_teleport(sim::World& world, NpcActions& actions, Brother& b, Plan plan, bool emergency,
-                                   float time) {
+                                   float time, std::string_view why) {
     b.plan = plan;
     b.emergency = emergency;
     b.phase = Phase::TeleportPre;
@@ -210,7 +212,9 @@ void ChangBrothers::begin_teleport(sim::World& world, NpcActions& actions, Broth
             b.phase_end = time + info->duration;
         }
     }
-    say(world, b, plan == Plan::United ? "goes to join its brother" : "teleports");
+    say(world, b, plan == Plan::United ? "goes to join its brother"
+                  : why.empty()         ? std::string("teleports")
+                                        : "teleports (" + std::string(why) + ")");
 }
 
 void ChangBrothers::begin_jump(sim::World& world, Brother& b, Plan plan, const formats::Vec3& node) {
@@ -257,6 +261,18 @@ void ChangBrothers::update(sim::World& world, NpcActions& actions, NpcCombat& co
         }
         const float damage = damage_of(world, b.id);
         const int mine = sector(centre_, at), theirs = sector(centre_, feet);
+        // He chooses when a schedule of his ends: none of these moves
+        // interrupts one. In reach of the player his schedules (a blow, a
+        // moment's guard) end all the time, and his own moves' ends are
+        // such moments; but his way to a player farther off is one
+        // schedule, walked to its end. Only a player he has no way to (the
+        // pit against the gallery) ends that.
+        const auto pit = [](int s) { return s == 1 || s == 2; };
+        const bool unreachable = (theirs == 3 && pit(mine)) || (pit(theirs) && mine == 3);
+        if (!b.fresh && !unreachable && distance(at, feet) > kChoiceReach) {
+            continue;
+        }
+        b.fresh = false;
         // SelectSchedule (0x1036b250), in its order. The united attack:
         // every 30 s once either brother has lost half its health.
         if (o && bases_.size() >= 2 && centre_ && time >= b.last_united + kUnitedPause &&
@@ -264,39 +280,47 @@ void ChangBrothers::update(sim::World& world, NpcActions& actions, NpcCombat& co
             begin_teleport(world, actions, b, Plan::United, false, time);
             continue;
         }
-        // The jump attack (the blade's): unless either landed on the gallery
-        // in the last 16 s. A way the player or the brother stands in is no
-        // way to jump: it teleports instead.
+        // The jump attack (the blade's; CheckForJumpAttack 0x1036c8d0, the
+        // schedule JUMP_TO_LEDGE): a leap to a ledge of the gallery to throw
+        // an energy ball from, unless either brother landed on the gallery
+        // in the last 16 s, and with neither he nor the player outside the
+        // arena. With no ledge the way to which is clear (the player or the
+        // other brother within 100 units of it) he teleports, and the
+        // attack is due still at his next choice.
         if (b.index == 0 && theirs != 4 && mine != 4 && time - b.last_jump >= kJumpPause &&
             (!o || time - o->last_jump >= kJumpPause)) {
-            if (const auto node = teleport_node(world, b, feet); node && can_jump(world, b, *node, feet)) {
-                begin_jump(world, b, Plan::SuperJump, *node);
-            } else {
-                begin_teleport(world, actions, b, Plan::Teleport, false, time);
-            }
-            continue;
-        }
-        // The teleport (the blade's): a tenth of its health lost since the
-        // last, or the player has faced it long enough.
-        if (b.index == 0 &&
-            (damage - b.damage_at_teleport >= kTeleportDamage || (o && time - b.faced_since >= kFacedTogether))) {
-            begin_teleport(world, actions, b, Plan::Teleport, false, time);
-            continue;
-        }
-        // The energy ball: from a ledge.
-        if (combat.throw_due(b.id, time) && distance(at, feet) > NpcCombat::kThrowRange) {
             if (const auto ledge = ledge_node(world, b, feet)) {
                 begin_jump(world, b, Plan::Ledge, *ledge);
             } else {
-                begin_teleport(world, actions, b, Plan::Teleport, false, time);
+                begin_teleport(world, actions, b, Plan::Teleport, false, time, "no ledge is clear to leap to");
             }
             continue;
         }
-        // IsUnreachable (0x1036e700): one in the pit, the other on the gallery.
-        const auto pit = [](int s) { return s == 1 || s == 2; };
-        if ((theirs == 3 && pit(mine)) || (pit(theirs) && mine == 3)) {
-            begin_teleport(world, actions, b, Plan::Teleport, false, time);
+        // The teleport (the blade's; CheckForTeleport 0x1036cab0): a tenth of
+        // its health lost since the last, or the player has faced it long
+        // enough: 21 s with both alive, 7 with the other gone.
+        if (b.index == 0 && (damage - b.damage_at_teleport >= kTeleportDamage ||
+                             (other(b) && time - b.faced_since >= (o ? kFacedTogether : kFacedAlone)))) {
+            begin_teleport(world, actions, b, Plan::Teleport, false, time,
+                           damage - b.damage_at_teleport >= kTeleportDamage ? "hurt" : "faced too long");
+            continue;
         }
+        // COND_ENEMY_UNREACHABLE (IsUnreachable, 0x1036e6f0): one in the pit,
+        // the other on the gallery. Either brother super-jumps to a node by
+        // the player; a way that is not clear is teleported instead (the
+        // schedule's failure). So a brother comes down from his ledge.
+        if (unreachable) {
+            if (const auto node = teleport_node(world, b, feet); node && can_jump(world, b, *node, feet)) {
+                begin_jump(world, b, Plan::SuperJump, *node);
+            } else {
+                begin_teleport(world, actions, b, Plan::Teleport, false, time, "no way to leap to the player");
+            }
+            continue;
+        }
+        // Not built: the melee schedule's own teleport, when he is too far
+        // to strike and the other brother stands in his way (0x1036d800). It
+        // comes after the melee manager's slots, which keep a brother
+        // waiting his turn; without them it fires over and over.
     }
 }
 
@@ -307,7 +331,8 @@ void ChangBrothers::run(sim::World& world, NpcActions& actions, NpcCombat& comba
     const auto done = [&] {
         b.phase = Phase::Normal;
         b.plan = Plan::None;
-        b.phase_end = time + kRest;
+        b.phase_end = time;
+        b.fresh = true; // A move's end is a moment to choose the next, at once, where he stands.
         actions.stop(world, b.id);
     };
     const auto seconds_of = [&](std::string_view activity, float fallback) {

@@ -27,7 +27,9 @@ Entity::Entity(EntityId id, formats::BspEntityPairs keyvalues) : id_(id), keyval
         skin_ = static_cast<std::int32_t>(number("skin"));
     }
     for (const auto& [key, val] : keyvalues_) {
-        if (key.size() > 2 && (key[0] == 'O' || key[0] == 'o') && (key[1] == 'n' || key[1] == 'N')) {
+        // Outputs are named On...; math_counter's OutValue is the one that is not.
+        if ((key.size() > 2 && (key[0] == 'O' || key[0] == 'o') && (key[1] == 'n' || key[1] == 'N')) ||
+            iequals(key, "OutValue")) {
             if (auto output = formats::parse_entity_output(val)) {
                 outputs_.push_back({key, std::move(*output)});
             }
@@ -430,6 +432,11 @@ bool Entity::common_input(World& world, std::string_view name, std::string_view 
         const int flags = static_cast<int>(number("spawnflags", 0.0f));
         const bool on = std::atoi(std::string(parameter).c_str()) != 0;
         set_value("spawnflags", std::to_string(on ? flags | 8 : flags & ~8));
+        return true;
+    }
+    if (iequals(name, "SetBossMonster")) {
+        // m_bIsBossMonster (0x102c3500): its health shows on the HUD once it fights.
+        set_value("is_bossmonster", std::atoi(std::string(parameter).c_str()) != 0 ? "1" : "0");
         return true;
     }
     if (iequals(name, "SetDefaultDialogCamera")) {

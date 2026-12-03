@@ -1,0 +1,472 @@
+#include "openbl/formats/keyvalues.hpp"
+#include "openbl/game/session.hpp"
+#include "openbl/sim/camera_track.hpp"
+#include "openbl/sim/damage.hpp"
+#include "openbl/sim/npc.hpp"
+#include "openbl/sim/player.hpp"
+#include "openbl/sim/scripted.hpp"
+#include "openbl/sim/world.hpp"
+#include "openbl/vfs/game_filesystem.hpp"
+#include "test_support.hpp"
+
+#include <doctest/doctest.h>
+
+#include <cmath>
+#include <map>
+#include <string>
+#include <vector>
+
+using namespace openbl;
+
+namespace {
+
+// A world of the map text, the inputs its outputs sent counted by
+// "name.Input".
+struct Stage {
+    formats::BspFile bsp;
+    std::unique_ptr<sim::World> world;
+    std::map<std::string, int, std::less<>> sent;
+
+    explicit Stage(std::string_view map) {
+        bsp.entity_pairs = formats::parse_bsp_entity_pairs(map);
+        world = std::make_unique<sim::World>(bsp);
+        world->set_trace([this](const sim::TraceEntry& t) {
+            if (!t.script) {
+                ++sent[std::string(t.target) + "." + std::string(t.input)];
+            }
+        });
+        world->start();
+    }
+    sim::EntityId id(std::string_view name) const { return world->find_by_name(name).front(); }
+    void send(std::string_view name, std::string_view input, std::string_view parameter = {}) {
+        world->queue_input(name, input, parameter, 0.0, sim::kNoEntity, sim::kNoEntity);
+        world->advance(0.0);
+    }
+    void to(double time) { world->advance(time - world->time()); }
+};
+
+// sp_giovanni_5's shot: the camera from the doorway to the balcony in 3 s,
+// what it looks at sinking to the pit's floor from 1 s to 8 s.
+constexpr std::string_view kShot = R"MAP(
+{ "classname" "worldspawn" }
+{ "classname" "camera_track" "targetname" "Cam_1" "NextKey" "Cam_2" "TimeControl" "1" "MoveSpeed" "77.3" "MoveTime" "3"
+  "PositionInterpolator" "1" "Corner" "1" "Pause" "0" "RateIn" "1" "RateOut" "1" "FocalLength" "28.2" "HoldAtEnd" "1"
+  "origin" "568 68 316" "OnReachedKeyframe" "started,Trigger,,0,-1" "OnAnimationCompleted" "done,Trigger,,0,-1" }
+{ "classname" "camera_keyframe" "targetname" "Cam_2" "TimeControl" "1" "MoveSpeed" "64" "MoveTime" "0" "Corner" "1"
+  "Pause" "6" "RateIn" "0" "RateOut" "1" "FocalLength" "28.2" "origin" "336 68 316"
+  "OnReachedKeyframe" "reached,Trigger,,0,-1" "OnLeavingKeyframe" "left,Trigger,,0,-1" }
+{ "classname" "camera_track" "targetname" "Cam_Tar_1" "NextKey" "Cam_Tar_2" "TimeControl" "1" "MoveTime" "7" "Corner" "1"
+  "Pause" "1" "RateIn" "1" "RateOut" "0" "FocalLength" "28.2" "HoldAtEnd" "1" "origin" "-60 68 316" }
+{ "classname" "camera_keyframe" "targetname" "Cam_Tar_2" "TimeControl" "1" "MoveTime" "0" "Corner" "1" "Pause" "1"
+  "RateIn" "0" "RateOut" "1" "FocalLength" "28.2" "origin" "-60 68 68" }
+)MAP";
+
+} // namespace
+
+TEST_CASE("Camera tracks: the lens, the easing and the spline") {
+    using sim::CameraKey;
+    CHECK(CameraKey::fov_of(28.2f) == doctest::Approx(74.0).epsilon(0.001));
+    CHECK(CameraKey::fov_of(8.0f) == 170.0f);
+    CHECK(CameraKey::fov_of(100000.0f) == 2.0f);
+    // Steady, eased both ways, and leaving at speed to arrive at rest.
+    CHECK(CameraKey::ease(0.5f, 1, 1) == doctest::Approx(0.5));
+    CHECK(CameraKey::ease(0.25f, 0, 0) == doctest::Approx(3 * 0.0625 - 2 * 0.015625));
+    CHECK(CameraKey::ease(0.5f, 1, 0) == doctest::Approx(0.625));
+    CHECK(CameraKey::ease(1.0f, 1, 0) == doctest::Approx(1.0));
+    // Through the middle keys at its ends; between two corners not a line.
+    CHECK(CameraKey::spline(0, 1, 2, 3, 0.0f) == doctest::Approx(1.0));
+    CHECK(CameraKey::spline(0, 1, 2, 3, 1.0f) == doctest::Approx(2.0));
+    CHECK(CameraKey::spline(0, 1, 2, 3, 0.5f) == doctest::Approx(1.5));
+    CHECK(CameraKey::spline(0, 0, 1, 1, 0.25f) == doctest::Approx(0.125 + 1.5 * 0.0625 - 0.015625));
+}
+
+TEST_CASE("Camera tracks: a position and a target track, their outputs, the restore") {
+    Stage s(kShot);
+    CHECK_FALSE(s.world->camera_override());
+    s.send("Cam_1", "PlayAsCameraPosition");
+    s.send("Cam_Tar_1", "PlayAsCameraTarget");
+    auto view = s.world->camera_override();
+    REQUIRE(view);
+    REQUIRE(view->position);
+    REQUIRE(view->target);
+    CHECK((*view->position)[0] == doctest::Approx(568));
+    CHECK((*view->target)[2] == doctest::Approx(316));
+    CHECK(view->fov == doctest::Approx(74.0).epsilon(0.001));
+    CHECK(view->weight == 1.0f);
+    CHECK(s.sent["started.Trigger"] == 1); // The track's own key, as it starts.
+    CHECK(s.world->camera_plays(s.id("Cam_1"), false));
+    CHECK_FALSE(s.world->camera_plays(s.id("Cam_1"), true));
+
+    // Half way in time: 0.625 of the way by its rates, 0.654 on the spline.
+    s.to(1.5);
+    view = s.world->camera_override();
+    CHECK((*view->position)[0] == doctest::Approx(568 - 232 * 0.654297).epsilon(0.0001));
+    CHECK((*view->position)[2] == doctest::Approx(316));
+    // The target has held a second and just set off.
+    CHECK((*view->target)[2] < 316.0f);
+    CHECK((*view->target)[2] > 300.0f);
+    CHECK(s.sent["reached.Trigger"] == 0);
+    s.to(3.0);
+    CHECK(s.sent["reached.Trigger"] == 1); // On arrival, before its pause.
+    CHECK(s.sent["left.Trigger"] == 0);
+    s.to(4.5); // The target half way: eased both ways, half the drop.
+    view = s.world->camera_override();
+    CHECK((*view->position)[0] == doctest::Approx(336));
+    CHECK((*view->target)[2] == doctest::Approx(192));
+    s.to(8.9);
+    CHECK(s.sent["done.Trigger"] == 0);
+    s.to(9.01);
+    CHECK(s.sent["left.Trigger"] == 1);
+    CHECK(s.sent["done.Trigger"] == 1);
+    CHECK(s.sent["reached.Trigger"] == 1);
+    // Held at its end.
+    s.to(12.0);
+    view = s.world->camera_override();
+    REQUIRE(view);
+    CHECK((*view->position)[0] == doctest::Approx(336));
+    CHECK((*view->target)[2] == doctest::Approx(68));
+
+    // Only the position track gives the camera back.
+    s.send("Cam_Tar_1", "RestoreCameraToPlayerControl");
+    CHECK(s.world->camera_override());
+    s.send("Cam_1", "RestoreCameraToPlayerControl", "0.5");
+    view = s.world->camera_override();
+    REQUIRE(view);
+    CHECK(view->weight == doctest::Approx(1.0));
+    s.to(12.25);
+    CHECK(s.world->camera_override()->weight == doctest::Approx(0.5));
+    s.to(12.6);
+    CHECK_FALSE(s.world->camera_override());
+    CHECK_FALSE(s.world->camera_plays(s.id("Cam_1"), false));
+}
+
+TEST_CASE("Camera tracks: speeds, cuts, a chain's end, coming from the player's view; saved and loaded") {
+    Stage s(R"MAP(
+{ "classname" "worldspawn" }
+{ "classname" "camera_track" "targetname" "run" "NextKey" "k1" "TimeControl" "0" "MoveSpeed" "100" "Corner" "1"
+  "HoldAtEnd" "0" "FromPlayerTime" "2" "origin" "0 0 0" "OnAnimationCompleted" "done,Trigger,,0,-1" }
+{ "classname" "camera_keyframe" "targetname" "k1" "NextKey" "k2" "TimeControl" "1" "MoveTime" "0.03" "MoveSpeed" "50"
+  "Corner" "0" "origin" "200 0 0" "OnReachedKeyframe" "at1,Trigger,,0,-1" }
+{ "classname" "camera_keyframe" "targetname" "k2" "TimeControl" "1" "Pause" "1" "Corner" "0" "origin" "200 300 0"
+  "OnReachedKeyframe" "at2,Trigger,,0,-1" }
+{ "classname" "camera_track" "targetname" "alone" "HoldAtEnd" "1" "Pause" "2" "origin" "5 5 5"
+  "OnLeavingKeyframe" "left,Trigger,,0,-1" }
+)MAP");
+    // A cut: its 0.03 s are spent standing at the next key, both ends corners.
+    const auto& k1 = dynamic_cast<const sim::CameraKey&>(*s.world->entity(s.id("k1")));
+    const auto& k2 = dynamic_cast<const sim::CameraKey&>(*s.world->entity(s.id("k2")));
+    CHECK(k1.move_time() == 0.0f);
+    CHECK(k1.corner());
+    CHECK(k2.corner());
+    CHECK(k2.pause() == doctest::Approx(1.03));
+
+    s.send("run", "PlayAsCameraPosition");
+    auto view = s.world->camera_override();
+    REQUIRE(view);
+    CHECK_FALSE(view->target); // No target track: as the player looks.
+    CHECK(view->weight == 0.0f);
+    s.to(1.0);
+    view = s.world->camera_override();
+    CHECK(view->weight == doctest::Approx(0.5)); // Half way in from the player's view.
+    // 200 units at 100 a second (the next key a corner): half way in time.
+    CHECK((*view->position)[0] == doctest::Approx(200 * (0.25 + 0.375 - 0.125)));
+    CHECK(s.sent["at1.Trigger"] == 0);
+
+    // Saved here and loaded onto a fresh world of the map.
+    formats::KvNode saved;
+    s.world->save_state(saved);
+    Stage loaded(R"MAP(
+{ "classname" "worldspawn" }
+{ "classname" "camera_track" "targetname" "run" "NextKey" "k1" "TimeControl" "0" "MoveSpeed" "100" "Corner" "1"
+  "HoldAtEnd" "0" "FromPlayerTime" "2" "origin" "0 0 0" "OnAnimationCompleted" "done,Trigger,,0,-1" }
+{ "classname" "camera_keyframe" "targetname" "k1" "NextKey" "k2" "TimeControl" "1" "MoveTime" "0.03" "MoveSpeed" "50"
+  "Corner" "0" "origin" "200 0 0" "OnReachedKeyframe" "at1,Trigger,,0,-1" }
+{ "classname" "camera_keyframe" "targetname" "k2" "TimeControl" "1" "Pause" "1" "Corner" "0" "origin" "200 300 0"
+  "OnReachedKeyframe" "at2,Trigger,,0,-1" }
+{ "classname" "camera_track" "targetname" "alone" "HoldAtEnd" "1" "Pause" "2" "origin" "5 5 5"
+  "OnLeavingKeyframe" "left,Trigger,,0,-1" }
+)MAP");
+    loaded.world->load_state(saved);
+    for (Stage* w : {&s, &loaded}) {
+        CAPTURE(w == &loaded);
+        w->sent.clear();
+        REQUIRE(w->world->camera_override());
+        CHECK(w->world->camera_override()->weight == doctest::Approx(0.5));
+        w->to(2.0);
+        CHECK(w->sent["at1.Trigger"] == 1);
+        CHECK(w->sent["at2.Trigger"] == 1); // The cut: reached in the same instant.
+        CHECK((*w->world->camera_override()->position)[1] == doctest::Approx(300));
+        CHECK(w->world->camera_override()->weight == 1.0f);
+        w->to(3.0);
+        CHECK(w->sent["done.Trigger"] == 0);
+        // The chain ends after the last key's pause; not held, the camera
+        // is the player's again.
+        w->to(3.05);
+        CHECK(w->sent["done.Trigger"] == 1);
+        CHECK_FALSE(w->world->camera_override());
+    }
+
+    // A track of one key: left after its pause; played again it starts over.
+    s.send("alone", "PlayAsCameraTarget");
+    view = s.world->camera_override();
+    REQUIRE(view);
+    CHECK_FALSE(view->position); // No position track: from the player's eyes.
+    CHECK((*view->target)[0] == doctest::Approx(5));
+    s.to(s.world->time() + 2.0);
+    CHECK(s.sent["left.Trigger"] == 1);
+    s.send("alone", "PlayAsCameraTarget");
+    s.to(s.world->time() + 2.0);
+    CHECK(s.sent["left.Trigger"] == 2);
+    // A keyframe is no track: it takes none of the inputs.
+    CHECK_FALSE(s.world->fire_input(s.id("k1"), "PlayAsCameraPosition", "", sim::kNoEntity, sim::kNoEntity));
+}
+
+TEST_CASE("The player's controller NPC: made, followed, scripted, removed") {
+    Stage s(R"MAP(
+{ "classname" "worldspawn" }
+{ "classname" "info_player_start" "origin" "0 0 0" "angles" "0 90 0" }
+{ "classname" "events_player" "targetname" "events_player" }
+{ "classname" "scripted_sequence" "targetname" "perch" "m_iszEntity" "!playercontroller" "m_fMoveTo" "4"
+  "m_flRadius" "512" "spawnflags" "13024" "origin" "300 40 16" "angles" "0 180 0" }
+{ "classname" "scripted_sequence" "targetname" "self" "m_iszEntity" "!player" "m_fMoveTo" "4" "origin" "9 9 9" }
+{ "classname" "point_teleport" "targetname" "tp" "target" "!playercontroller" "origin" "-50 -60 8" "angles" "0 45 0" }
+{ "classname" "logic_relay" "targetname" "poke" "OnTrigger" "!playercontroller,Kill,,0,-1" }
+)MAP");
+    sim::World& world = *s.world;
+    sim::Player& player = world.spawn_player();
+    player.set_value("model", "models/character/pc/male/brujah/armor0/brujah_male_armor_0.mdl");
+    const formats::Vec3 start = player.feet();
+    auto& perch = dynamic_cast<sim::ScriptedSequence&>(*world.entity(s.id("perch")));
+
+    // Without one, !playercontroller is nobody: not the player.
+    CHECK(world.player_controller() == sim::kNoEntity);
+    s.send("poke", "Trigger");
+    CHECK_FALSE(player.removed());
+    s.send("tp", "Teleport");
+    CHECK(player.feet()[0] == start[0]);
+    s.send("perch", "BeginSequence");
+    CHECK(perch.npc() == sim::kNoEntity);
+
+    s.send("events_player", "CreateControllerNPC");
+    const sim::EntityId npc = world.player_controller();
+    REQUIRE(npc != sim::kNoEntity);
+    const sim::Entity* e = world.entity(npc);
+    CHECK(e->classname() == "npc_VPlayerController");
+    CHECK(e->targetname() == "playercontroller");
+    CHECK(e->hidden()); // Never drawn: the player's body is.
+    CHECK(e->value("model") == player.value("model"));
+    CHECK(e->position()[0] == doctest::Approx(start[0]));
+    CHECK(dynamic_cast<const sim::Npc*>(e) != nullptr);
+    s.send("events_player", "CreateControllerNPC"); // The one there is.
+    CHECK(world.player_controller() == npc);
+
+    // The player's commands are dropped.
+    sim::UserCommand cmd;
+    cmd.forward = 1;
+    cmd.yaw = 0;
+    player.move(world, cmd, 0.1f);
+    CHECK(player.feet()[0] == start[0]);
+    CHECK(player.feet()[2] == start[2]);
+
+    // A script for it takes it as any NPC, and the player goes where it is put.
+    s.send("self", "BeginSequence"); // The player itself is no NPC.
+    CHECK(dynamic_cast<sim::ScriptedSequence&>(*world.entity(s.id("self"))).npc() == sim::kNoEntity);
+    s.to(world.time() + 1.0); // The perch looks again each second.
+    CHECK(perch.npc() == npc);
+    CHECK(player.feet()[0] == doctest::Approx(300));
+    CHECK(player.feet()[1] == doctest::Approx(40));
+    CHECK(player.feet()[2] == doctest::Approx(16));
+    CHECK(player.facing() == doctest::Approx(180));
+    // A teleport of it takes the player along.
+    s.send("tp", "Teleport");
+    CHECK(player.feet()[0] == doctest::Approx(-50));
+    CHECK(player.facing() == doctest::Approx(45));
+
+    // RemoveDisciplines leaves it; saved and loaded, it is still the player's.
+    s.send("events_player", "RemoveDisciplines");
+    CHECK(world.player_controller() == npc);
+    formats::KvNode saved;
+    world.save_state(saved);
+    CHECK(formats::number_of(saved, "controller", -1.0) == npc);
+
+    // Removed: the player stays where it stood, and walks again.
+    s.send("events_player", "RemoveControllerNPC");
+    CHECK(world.player_controller() == sim::kNoEntity);
+    CHECK(world.entity(npc)->removed());
+    CHECK(player.feet()[0] == doctest::Approx(-50));
+    const float y = player.feet()[1];
+    for (int i = 0; i < 5; ++i) {
+        player.move(world, cmd, 0.1f);
+    }
+    CHECK(player.feet()[0] > -50.0f);
+    s.send("perch", "CancelSequence");
+
+    // ImmobilizePlayer: it does not walk until MobilizePlayer.
+    s.send("events_player", "ImmobilizePlayer");
+    player.launch({0, 0, 0});
+    const float x = player.feet()[0];
+    for (int i = 0; i < 5; ++i) {
+        player.move(world, cmd, 0.1f);
+    }
+    CHECK(player.feet()[0] == doctest::Approx(x).epsilon(0.0001));
+    CHECK(player.feet()[1] == doctest::Approx(y));
+    s.send("events_player", "MobilizePlayer");
+    CHECK_FALSE(player.immobile);
+
+    // RemoveDisciplinesNow takes a controller away with the rest.
+    s.send("events_player", "CreateControllerNPC");
+    CHECK(world.player_controller() != sim::kNoEntity);
+    CHECK(world.player_controller() != npc);
+    s.send("events_player", "RemoveDisciplinesNow");
+    CHECK(world.player_controller() == sim::kNoEntity);
+}
+
+// The whole of sp_giovanni_5: the doorway's shot, the brothers' words, the
+// fight's beginning and its end.
+TEST_CASE("Scenes integration: the Chang brothers' chamber, from the doorway to the truck") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {"Brujah", false, [](std::string_view) {}, {}});
+    session.start("sp_giovanni_5");
+    session.advance(0.1);
+    sim::World& world = session.world();
+    sim::Player& player = world.spawn_player();
+    const sim::EntityId claw = world.find_by_name("Chang").front();
+    const sim::EntityId blade = world.find_by_name("ChangBrosBlade").front();
+    CHECK(player.quest_state("Giovanni") < 3);
+
+    // Through the doorway: the trigger starts the shot.
+    sim::UserCommand cmd;
+    cmd.forward = 1;
+    cmd.yaw = 180;
+    REQUIRE(player.teleport(world, {640, 68, 258}));
+    double started = -1;
+    for (int i = 0; i < 100 && started < 0; ++i) {
+        player.move(world, cmd, 0.05f);
+        world.update_touches();
+        session.advance(0.05);
+        if (world.camera_override()) {
+            started = world.time();
+        }
+    }
+    REQUIRE(started >= 0);
+    CHECK(player.quest_state("Giovanni") == 3); // foundSarcophagusRoom().
+    // The award is told before the quest (footage of the original): its
+    // description as a line, its points, then the log.
+    {
+        std::vector<std::string> told;
+        for (const auto& m : world.take_infobars()) {
+            told.push_back(m.text);
+        }
+        REQUIRE(told.size() == 3);
+        CHECK(told[0] == "Found the Sarcophagus room");
+        CHECK(told[1] == "Experience Rewarded: 2");
+        CHECK(told[2] == "Quest Log Updated");
+    }
+    REQUIRE(world.player_controller() != sim::kNoEntity);
+    const formats::Vec3 stopped = player.feet();
+    CHECK(stopped[0] > 500.0f);
+    // Stopped in its tracks: it stands, it does not keep running on the spot.
+    CHECK(player.velocity()[0] == 0.0f);
+    // The player's keys do nothing now.
+    player.move(world, cmd, 0.1f);
+    CHECK(player.feet()[0] == stopped[0]);
+    CHECK_FALSE(session.dialogue());
+    auto view = world.camera_override();
+    REQUIRE(view->position);
+    REQUIRE(view->target);
+    CHECK((*view->position)[0] > 500.0f);
+
+    // Three seconds on the camera is over the balcony's mark: the player is
+    // put there, and the brothers speak.
+    while (world.time() < started + 3.2) {
+        session.advance(0.05);
+    }
+    view = world.camera_override();
+    REQUIRE(view);
+    CHECK((*view->position)[0] == doctest::Approx(336));
+    CHECK(player.feet()[0] == doctest::Approx(336));
+    CHECK(player.feet()[1] == doctest::Approx(68));
+    CHECK(player.facing() == doctest::Approx(180));
+    REQUIRE(session.dialogue());
+    CHECK(session.dialogue()->npc() == claw);
+    CHECK(world.entity(claw)->talks()); // Not yet an enemy.
+    CHECK(session.dialogue()->npc_line() == 1); // The file has no starting condition.
+    CHECK(session.dialogue()->npc_text().starts_with("Kindred!"));
+    CHECK_FALSE(world.entity(world.find_by_name("trig_from_4").front())->hidden());
+
+    // The camera goes back to the player under the conversation.
+    while (world.time() < started + 9.3) {
+        session.advance(0.05);
+    }
+    CHECK_FALSE(world.camera_override());
+    CHECK(world.player_controller() != sim::kNoEntity);
+
+    // Every way through the conversation ends in the fight.
+    for (int i = 0; i < 12 && session.dialogue(); ++i) {
+        game::Dialogue& d = *session.dialogue();
+        if (d.waits()) {
+            d.continue_();
+        } else {
+            d.choose(0);
+        }
+    }
+    CHECK_FALSE(session.dialogue());
+    session.advance(0.1);
+    CHECK(session.scripts().eval("G.Story_State") == "65");
+    CHECK(world.player_controller() == sim::kNoEntity);
+    CHECK(world.entity(claw)->value("player_reaction") == "D_HT 6");
+    // There is no talking to him now: no mouth icon, no conversation.
+    CHECK_FALSE(world.entity(claw)->talks());
+    CHECK_FALSE(world.use_icon(claw));
+    CHECK_FALSE(session.start_dialogue(claw));
+    CHECK(world.entity(blade)->value("player_reaction") == "D_HT 6");
+    CHECK(world.entity(world.find_by_name("trig_from_4").front())->hidden()); // No way back up.
+    // The player has the controls again, on the balcony.
+    const float x = player.feet()[0];
+    CHECK(x == doctest::Approx(336));
+    for (int i = 0; i < 4; ++i) {
+        player.move(world, cmd, 0.05f);
+    }
+    CHECK(player.feet()[0] < x - 5.0f);
+
+    // Both dead: the quest moves on, and the truck waits outside.
+    world.hurt_npc(blade, 100000.0f, 0, player.id());
+    session.advance(0.1);
+    CHECK(player.quest_state("Giovanni") == 3);
+    world.take_infobars();
+    world.hurt_npc(claw, 100000.0f, 0, player.id());
+    session.advance(0.1);
+    CHECK(player.quest_state("Giovanni") == 4); // killedChangs().
+    {
+        std::vector<std::string> told;
+        for (const auto& m : world.take_infobars()) {
+            told.push_back(m.text);
+        }
+        REQUIRE(told.size() == 4);
+        CHECK(told[1] == "Experience Rewarded: 3");
+        CHECK(told[2] == "Quest Log Updated");
+        CHECK(told[3] == "Quest Complete");
+    }
+    // gio5_changDefeated() 4 s on: ChangeMap fades the screen to black over
+    // its 3 s, then the map changes: 7 s from the last death.
+    const double died = world.time();
+    CHECK(world.screen_fade() == 0.0f);
+    bool changed = false;
+    float black = 0;
+    for (int i = 0; i < 160 && !changed; ++i) {
+        if (world.time() < died + 3.9) {
+            CHECK(world.screen_fade() == 0.0f);
+        } else if (world.time() > died + 4.1) {
+            CHECK(world.screen_fade() >= black); // Ever blacker.
+            black = world.screen_fade();
+        }
+        changed = session.advance(0.05);
+    }
+    CHECK(changed);
+    CHECK(black > 0.9f);
+    CHECK(session.map() == "sp_giovanni_1");
+}

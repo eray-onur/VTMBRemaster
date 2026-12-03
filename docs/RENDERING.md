@@ -144,6 +144,16 @@ Not done: the small specular glint near the pupil, and `$vampire` (10 materials)
 
 Base texture × vertex colour, with no doubling.
 
+## Additive surfaces
+
+`$additive` adds a surface's colour to what is behind it. How much of it depends on what the base texture's alpha is for:
+
+- **On the world** (`LightmappedGeneric`), an additive material whose alpha is its self-illumination mask (`$selfillum`) or its envmap mask (`$basealphaenvmapmask`) adds its lit colour whole: the alpha is no opacity. This is Source's rule (`SetAdditiveBlendingShadowState`: ONE, ONE unless the texture counts as translucent). `sp_giovanni_5`'s rosette of light on the pit's floor (`objects/ritual_light`, a `func_illusionary` lying on the floor, alpha at most 29 of 255) is one: taken as opacity, the alpha left a tenth of it.
+- **On models** (`VertexLitGeneric`), an additive self-illuminated material shows its texture's own colour, unlit, added by its alpha. This is fitted to footage, not read: the same map's shafts of light (`beam.mdl`, 1,124 triangles of overlapping rays, alpha at most 16 of 255) are about three times as bright in the original as the little light that reaches them makes them with the alpha as opacity, and blown out to white with the world's rule.
+- Other additive materials add their colour times their alpha, as before.
+
+Checked against footage of the original: the doorway's first sight of the shafts and the rosette under the camera's last frame match in place and strength.
+
 ## Fog and the 3D skybox
 
 **Fog** comes from `worldspawn` (`fogenable`, `fogcolor` 0-255, `fogstart`, `fogend`; 26 maps enable it) and is linear in view depth, blended on encoded colour like Direct3D's fixed-function fog: opaque and alpha-blended surfaces blend towards the fog colour, additive surfaces and particles fade out, `DecalModulate` fades to neutral. Code: `render/fog.hpp`, `shaders/color.hlsli`.

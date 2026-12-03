@@ -42,7 +42,8 @@ struct DialogueReply {
 class Dialogue {
 public:
     // Starts talking with `npc` (the player is the world's player). Ends at
-    // once (active() false) if no starting condition holds. `voices`: where
+    // once (active() false) if no starting condition holds and the file has
+    // no line 1 to open on instead. `voices`: where
     // the NPC's voice lines are ("sound/character/dlg/santa monica/doris").
     Dialogue(formats::DlgFile file, sim::World& world, script::PythonHost& scripts, sim::EntityId npc,
              std::string voices = {});
@@ -57,6 +58,11 @@ public:
     const std::vector<DialogueReply>& replies() const { return replies_; }
     // The NPC line has no replies to offer: continue() ends or follows it.
     bool waits() const { return active_ && replies_.empty(); }
+    // The NPC line's only reply is (Auto-End): the conversation is over as
+    // the line is given, and the line is said after it (the original closes
+    // the conversation on the frame the reply leading to it is picked:
+    // footage of Doris's and the Chang brothers' last lines).
+    bool auto_ends() const;
     // The reply the player chose last, and its number as it was offered (1-based).
     const std::string& last_pick() const { return last_pick_; }
     std::size_t last_pick_number() const { return last_pick_number_; }

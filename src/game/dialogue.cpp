@@ -104,6 +104,13 @@ Dialogue::Dialogue(formats::DlgFile file, sim::World& world, script::PythonHost&
             }
         }
     }
+    // No starting condition holds, or the file has none (18 of the 138, the
+    // Chang brothers' among them): it opens on line 1 (CDialog::GetStartingLine,
+    // 0x100e0b00).
+    if (find_npc_line(1)) {
+        say(1);
+        return;
+    }
     active_ = false;
 }
 
@@ -312,6 +319,10 @@ void Dialogue::choose(std::size_t i) {
     last_pick_ = picked.text;
     last_pick_number_ = i + 1;
     follow(file_.lines[picked.record]);
+}
+
+bool Dialogue::auto_ends() const {
+    return waits() && pending_ && auto_kind(file_.lines[*pending_]) == Auto::End;
 }
 
 void Dialogue::continue_() {

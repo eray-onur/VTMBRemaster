@@ -1,5 +1,6 @@
 #include "openbl/formats/bsp.hpp"
 #include "openbl/formats/keyvalues.hpp"
+#include "openbl/game/boss_bars.hpp"
 #include "openbl/game/chang_brothers.hpp"
 #include "openbl/game/npc_actions.hpp"
 #include "openbl/game/npc_combat.hpp"
@@ -148,6 +149,66 @@ TEST_CASE("Chang brothers integration: the leap, the ledge and its ball, the uni
     CHECK(t - after == doctest::Approx(10.0f).epsilon(0.01));
     const bool lost = world.entity(blade)->hidden() && !brothers.busy(blade);
     CHECK_FALSE(lost); // Never left hidden.
+}
+
+TEST_CASE("Boss bars integration: the Chang brothers listed as they enter combat, their health, their going") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/sp_giovanni_5.bsp"));
+    sim::World world(bsp);
+    world.set_rules(&rules);
+    world.set_files(&fs);
+    world.start();
+    sim::Player& player = world.spawn_player();
+    const sim::EntityId blade = world.find_by_name("ChangBrosBlade").at(0);
+    const sim::EntityId claw = world.find_by_name("Chang").at(0);
+    game::BossBars bars;
+    std::vector<sim::EntityId> fighting;
+    const auto fights = [&](sim::EntityId id) { return std::find(fighting.begin(), fighting.end(), id) != fighting.end(); };
+    // Flagged, but not fighting yet: no bar.
+    bars.update(world, 0.0, fights);
+    CHECK(bars.bars().empty());
+    // The claw's brother enters combat first: his bar is on top, by his
+    // template's name; the blade's joins under it.
+    fighting.push_back(claw);
+    bars.update(world, 1.0, fights);
+    REQUIRE(bars.bars().size() == 1);
+    CHECK(bars.bars()[0].npc == claw);
+    CHECK(bars.bars()[0].name == "Claw Brother");
+    CHECK(bars.bars()[0].percent == 100);
+    fighting.push_back(blade);
+    bars.update(world, 2.0, fights);
+    REQUIRE(bars.bars().size() == 2);
+    CHECK(bars.bars()[1].name == "Blade Brother");
+    // Health in hundredths of the whole, rounded down.
+    const sim::Character& sheet = *world.character(blade);
+    const int whole = sheet.current("Max_Health");
+    world.hurt_npc(blade, static_cast<float>(whole) / 3.0f, 0, player.id());
+    bars.update(world, 3.0, fights);
+    CHECK(bars.bars()[1].percent == sim::hit_points(sheet) * 100 / whole);
+    CHECK(bars.bars()[1].percent < 100);
+    CHECK(bars.bars()[1].percent > 50);
+    // Dead, his bar stays, empty, for a while; then the other's is alone.
+    world.hurt_npc(claw, 100000.0f, 0, player.id());
+    bars.update(world, 4.0, fights);
+    REQUIRE(bars.bars().size() == 2);
+    CHECK(bars.bars()[0].percent == 0);
+    bars.update(world, 4.0 + game::BossBars::kDeadSeconds - 0.1, fights);
+    CHECK(bars.bars().size() == 2);
+    bars.update(world, 4.0 + game::BossBars::kDeadSeconds + 0.1, fights);
+    REQUIRE(bars.bars().size() == 1);
+    CHECK(bars.bars()[0].npc == blade);
+    // The last one dead: nothing is shown at once.
+    world.hurt_npc(blade, 100000.0f, 0, player.id());
+    bars.update(world, 30.0, fights);
+    CHECK(bars.bars().empty());
+    // SetBossMonster flags and unflags.
+    CHECK(world.fire_input(blade, "SetBossMonster", "0", sim::kNoEntity, sim::kNoEntity));
+    CHECK(world.entity(blade)->number("is_bossmonster") == 0);
 }
 
 TEST_CASE("Armed NPCs integration: what an NPC plays is its weapon's") {

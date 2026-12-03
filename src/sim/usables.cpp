@@ -542,7 +542,11 @@ void World::infobar(std::string_view name, int index, std::string_view detail) {
     }
     InfobarMessage m;
     m.type = std::string(name);
-    if (type && iequals(type->print_type, "Passed_Str") && !detail.empty()) {
+    // Passed_Str types are their text; so is the experience table's award,
+    // whose line is the award's own description (client-side in the
+    // original, from the award's number).
+    if (type && !detail.empty() &&
+        (iequals(type->print_type, "Passed_Str") || iequals(name, "award_table_experience"))) {
         m.text = std::string(detail);
     } else {
         m.text = (text.empty() ? std::string(name) : text) + std::string(detail);

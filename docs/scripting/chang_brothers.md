@@ -4,7 +4,11 @@ The boss fight of `sp_giovanni_5`: `npc_VChangBrosBlade` (targetname `ChangBrosB
 
 Read from the DLL: `SelectSchedule` `0x1036b250`, `GatherConditions` `0x1036b590`, the three checks (`0x1036c8d0`, `0x1036cab0`, `0x1036cbd0`), the node choices (`0x1036cce0`, `0x1036cfa0`, `0x1036d100`), `StartTask` `0x1036b750`, `RunTask` `0x1036bfc0`, `GetSector` `0x1036e580`, and the five schedules' texts. Code: `game::ChangBrothers`; tests: `tests/test_chang.cpp`.
 
-**What was not checked:** there is no footage of this fight, so how it plays is the code's word alone. The rhythm in particular (how often the blade's brother moves) follows from the conditions as read and may feel different in the original.
+**Checked against footage** of the whole fight (`chang_brothers_fight.mp4`), which showed the first reading wrong: it had the blade's brother leaping or teleporting every few seconds, where the original's fights hand to hand for long stretches. Read again, the conditions belong to other schedules than first thought (their registrations, `0x1036a495`-`0x1036a813`): the timed "jump attack" is the leap to a ledge with the energy ball, and the super jump is what a brother does when he has no way to the player. The footage's energy balls 18 s apart (1:03, 1:21) and its long melees by the walls (outside the arena's 370 units, where no jump attack is made) fit the reading below.
+
+## Before the fight
+
+The player comes in by a doorway onto a balcony over the pit. A trigger there starts a shot of the chamber, puts the player on the balcony's mark, and has the claw's brother speak; however the conversation goes, it ends in the fight. When both are dead the quest moves on and the map changes to `sp_giovanni_1`, at the truck. The timeline is in [camera_tracks.md](camera_tracks.md#the-chang-brothers-chamber).
 
 ## The arena
 
@@ -27,17 +31,18 @@ The map marks it with hint nodes:
 
 The blade's brother is brother 0, the claw's brother 1 (their `NPCInit`s). **Only the blade's leaps and teleports of his own accord**, and he sets off the united attack's blast. The claw's fights hand to hand, and both throw from ledges and teleport when they cannot reach the player.
 
-Each time a brother is free to choose, in this order:
+Each time a schedule of his ends, a brother chooses, in this order (`SelectSchedule`):
 
 1. **The united attack**, if the other lives, 30 s have passed since the last, and either has lost half his health.
-2. **The jump attack** (the blade's), unless either brother landed on the gallery in the last 16 s. Neither he nor the player may be outside the arena.
-3. **The teleport** (the blade's), if he has lost a tenth of his health since his last, or the player has kept him in front of them, within 150 units on their level and within 70 degrees of their facing, for 21 s.
-4. **The ledge**, to throw an energy ball.
-5. **The teleport** again, for either, when one of the two is in the pit and the other on the gallery (`IsUnreachable`).
+2. **The jump attack** (the blade's): a leap to a ledge of the gallery to throw an energy ball from. It is due unless either brother landed on the gallery in the last 16 s, and only with neither he nor the player outside the arena. With no ledge the way to which is clear, he teleports instead, and the attack is due still.
+3. **The teleport** (the blade's), if he has lost a tenth of his health since his last, or the player has kept him in front of them, within 150 units on their level and within 70 degrees of their facing, for 21 s (7 with the other brother dead).
+4. **The super jump**, for either, when he has no way to the player: one of the two in the pit and the other on the gallery (`IsUnreachable`). A way that is not clear is teleported instead. So a brother comes down from his ledge.
 
 Otherwise he fights as any NPC.
 
-So the blade's brother does not stand and fight: most of the time he is leaping or teleporting about the player. He settles only for the 16 s after a brother has been up on the gallery.
+**None of these interrupts a schedule.** In reach of the player his schedules (a blow, a moment's guard) end all the time; his way to a player farther off is one schedule, walked to its end. So a brother crossing the pit to the player does not break off to leap.
+
+**The rhythm this makes**, with the player in the open pit: the jump attack is due, but a player within 100 units of him blocks every way to a ledge, so he teleports away; from there a ledge is clear, he leaps up, throws, and the landing starts the 16 s; he comes down by a super jump, closes in and fights for what is left of them; then again. By the walls, the niche and on the ramps (outside the arena) no jump attack is made, and he fights on.
 
 ## The teleport
 
@@ -48,16 +53,17 @@ So the blade's brother does not stand and fight: most of the time he is leaping 
 
 ## The super jump
 
-- To the same kind of node as a teleport.
+- When he has no way to the player (the pit against the gallery), to the same kind of node as a teleport.
 - The way must be clear: the player and the other brother both more than 100 units from the stretch jumped, and neither end outside the arena. If not, he teleports instead.
 - He turns to the node and leaps (`ACT_LEAP_ASCEND_CHANG_BLADE`), rising 150 units on the level, or 50 over the higher end when the ends differ by more than 40; then lands (`ACT_LAND_CHANG_BLADE`, 0.73 s).
 - Landing on the gallery starts the 16 s in which no jump attack is made.
 
 ## The ledge and the ball
 
+- The blade's alone: the ball is thrown in this schedule and nowhere else (`SpawnEnergyBall` has the one caller, `0x1036c1cb`), so once in 16 s at most.
 - The ledge is the farthest from him that a jump can reach. With none, he teleports.
 - Up there he charges for 1.5 s (`ACT_CHANG_UNITED_IDLE`, the ball glowing in his hands), then throws (`ACT_CHANG_RANGE_ATTACK`, the ball leaving at its 0.591).
-- He comes down by teleporting, being unreachable from the pit.
+- He comes down by a super jump, the player in the pit being out of his reach; by a teleport if the way is not clear.
 
 ## The united attack
 
@@ -70,8 +76,9 @@ If the other brother dies while one waits, the one comes back as from a teleport
 
 ## Where OpenBL differs
 
-- **When a ball is thrown** is OpenBL's: a throw falls due 3 to 6 s after the last, with the player more than 180 units away. The original jumps to a ledge when it cannot find a way to the player (`COND_ENEMY_UNREACHABLE`, and route failures), which OpenBL's navigation does not report the same way.
-- **Half a second passes** between one move's end and the next's choice. The original chooses again at once.
+- **When a schedule ends** is OpenBL's measure: a brother within 100 units of the player chooses every moment; farther off he chooses only as a move of his own ends, or when he has no way to the player. The original's schedules have their own lengths (half a second to two in melee).
+- **No way to the player** is only the pit against the gallery. The original's route failures (a path task failing) lead to the super jump too, and so does taking cover.
+- **The brothers do not take turns.** The original's melee manager gives out places in the melee, a brother without one waiting his turn (`CanEnterMelee`, `0x10385ab0`); OpenBL's both strike when they can.
 - **The jump's arc** is a plain parabola under 800 units/s²; the original's `TASK_JUMP` was not read.
 - **A brother's moves wait for his blow to finish**; the original's schedules are not interrupted either, but its blows are schedules too.
 - **The united blast** is not checked for a clear line to the player.
@@ -79,6 +86,7 @@ If the other brother dies while one waits, the one comes back as from a teleport
 
 ## Not built
 
+- **The teleport round a brother in the way:** too far to strike, with the other brother between him and the player, he teleports (`0x1036d800`). It comes after the melee manager's places; without them it fires over and over.
 - **The ghost** (`item_w_chang_ghost`, "spawned when a coffin is broken open": a spirit that flies at the player for 12 aggravated dice) and the coffin reliefs a ball breaks.
 - The ball's falloff with distance, its light and its sound (see [melee.md](melee.md#npcs-throwing)).
 - The debug cvars `changbros_force_united_attack`, `_teleport`, `_ledge_attack`.

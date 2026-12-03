@@ -19,6 +19,7 @@
 #include "openbl/formats/surface_properties.hpp"
 #include "openbl/formats/zip.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <functional>
@@ -105,7 +106,23 @@ public:
     // at the landmark plus the offset (the player start if it lacks the
     // landmark).
     void request_level_change(std::string_view map, std::string_view landmark);
-    std::optional<LevelChange> take_level_change() { return std::exchange(level_change_, std::nullopt); }
+    std::optional<LevelChange> take_level_change() {
+        if (level_change_) {
+            screen_fade_.reset(); // The map is left: its fade with it.
+        }
+        return std::exchange(level_change_, std::nullopt);
+    }
+    // The screen fades to black over `seconds` from now and stays so
+    // (scripts' ChangeMap, before it changes the map).
+    void fade_out(float seconds) { screen_fade_ = std::pair<double, float>(time_, seconds); }
+    // How black the screen is now: 0 not at all, 1 wholly.
+    float screen_fade() const {
+        if (!screen_fade_) {
+            return 0.0f;
+        }
+        const double gone = time_ - screen_fade_->first;
+        return screen_fade_->second > 0 ? std::clamp(static_cast<float>(gone / screen_fade_->second), 0.0f, 1.0f) : 1.0f;
+    }
     Player& arrive(const LevelChange& change, Character character);
     // Camera shots scripts ask for (pc.SetCamera("tTherese") on a dialogue
     // line): the last one until the game takes it.
@@ -137,6 +154,40 @@ public:
     // <landmark> <trigger> <map>"): the trigger_changelevel named `trigger`
     // takes the player to `map` at `landmark`. False without that trigger.
     bool map_transition(std::string_view landmark, std::string_view trigger, std::string_view map);
+    // The cutscene camera (openbl/sim/camera_track.hpp; docs/scripting/camera_tracks.md):
+    // the camera_tracks the player's camera is on, one for where it is and
+    // one for what it looks at, and how much of the view they have.
+    struct CameraOverride {
+        std::optional<formats::Vec3> position; // nullopt: the player's eyes.
+        std::optional<formats::Vec3> target;   // nullopt: as the player looks.
+        float fov = 0;    // Degrees, horizontal at 4:3; 0: the player's.
+        float roll = 0;   // Degrees.
+        float weight = 1; // 0 the player's view, 1 the tracks'; the client smooths it (w²(3 - 2w)).
+    };
+    // nullopt: the camera is the player's.
+    std::optional<CameraOverride> camera_override() const;
+    // A track takes a role (PlayAsCameraPosition, PlayAsCameraTarget) and
+    // starts; coming from the player's view, over its "FromPlayerTime".
+    void play_camera(EntityId track, bool as_target);
+    // The camera back to the player (RestoreCameraToPlayerControl): at once,
+    // or over the longest of `seconds` and the tracks' "ToPlayerTime".
+    void restore_camera(float seconds);
+    bool camera_plays(EntityId track, bool as_target) const {
+        return camera_[as_target ? 1 : 0].track == track && track != kNoEntity;
+    }
+    // The player's controller NPC (docs/scripting/scripted_sequences.md#the-players-puppet):
+    // an unseen npc_VPlayerController named "playercontroller" where the
+    // player stands, with the player's model, for scripts to move in the
+    // player's place. While there is one the player takes no commands and
+    // is wherever it is, facing as it faces. kNoEntity: none.
+    EntityId player_controller() const;
+    // events_player's CreateControllerNPC: the one there is, or a new one.
+    EntityId create_player_controller();
+    // RemoveControllerNPC: the player stays where it stood; it is gone.
+    void remove_player_controller();
+    // The player to where its controller is now (the game calls it after
+    // moving NPCs; the world as its clock advances).
+    void follow_controller();
     // An info_landmark's origin, by name.
     std::optional<formats::Vec3> landmark(std::string_view name) const;
     // Runs the clock `seconds` forward: queued inputs and thinks due by then,
@@ -278,8 +329,9 @@ public:
     void spawn(EntityId id);
 
     // Queues `input` on every entity `target` names, after `delay` seconds.
-    // Keywords: !self and !caller (the caller), !activator, !player and
-    // !playercontroller (the player, once spawned).
+    // Keywords: !self and !caller (the caller), !activator, !player (the
+    // player, once spawned) and !playercontroller (the player's controller
+    // NPC: nobody when there is none).
     void queue_input(std::string_view target, std::string_view input, std::string_view parameter, double delay,
                      EntityId activator, EntityId caller);
     // Delivers `input` to one entity now (scripts calling inputs as methods);
@@ -483,10 +535,25 @@ private:
     std::optional<Character> player_character_;
     std::map<EntityId, Character> npc_characters_;
     std::optional<LevelChange> level_change_;
+    std::optional<std::pair<double, float>> screen_fade_; // Since when, over how long.
     std::optional<std::string> camera_request_;
     std::optional<EntityId> dialogue_request_;
     std::optional<BarterRequest> barter_request_;
     std::optional<MapScreenRequest> map_screen_request_;
+    struct CameraRole {
+        EntityId track = kNoEntity;
+        double since = 0; // When it took the role.
+        float fade = 0;   // Seconds from the player's view to it.
+    };
+    std::array<CameraRole, 2> camera_; // The position's track, the target's.
+    struct CameraRestore {
+        double start = 0;
+        float seconds = 0;
+        float from = 1; // The weight it had.
+    };
+    std::optional<CameraRestore> camera_restore_;
+    float camera_weight() const;
+    EntityId controller_ = kNoEntity;
     bool new_game_ = true;
     // Touch triggers with their brush models, and whether the player is in each.
     struct TouchVolume {

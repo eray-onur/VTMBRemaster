@@ -23,9 +23,16 @@ public:
 
     // Lays out what the box shows now. malkavian: the player is a Malkavian,
     // whose replies use their own font. speaking: the NPC's voice line is
-    // playing; the replies wait for it, and the player's last pick shows
-    // dimmed meanwhile. The last content stays for draw() to fade out.
-    void update(const game::Dialogue& dialogue, bool malkavian, bool speaking = false);
+    // playing, and the replies wait for it. pick_age: seconds since the
+    // player picked a reply: the reply picked shows alone for kReplyHold,
+    // as it was offered, and then the box has nothing to show until the
+    // next replies (footage of the original; with the NPC's line shown, the
+    // line stays and the reply fades from under it). The last content stays
+    // for draw() to fade out.
+    void update(const game::Dialogue& dialogue, bool malkavian, bool speaking = false, float pick_age = 1e9f);
+    // The reply picked is shown this long, then fades over kReplyFade
+    // (measured on footage: 0.47 to 0.53 s, then about a third of a second).
+    static constexpr float kReplyHold = 0.5f, kReplyFade = 0.35f;
     // Whether the last update() had anything to show.
     bool has_content() const { return has_content_; }
     // Draws the last content that had any, at this opacity.

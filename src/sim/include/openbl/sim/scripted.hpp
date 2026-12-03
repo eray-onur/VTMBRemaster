@@ -44,8 +44,9 @@ public:
     // unless its next is its own m_iszNextScript or has Priority.
     // MoveToPosition: the same, held before the action. CancelSequence (and
     // Kill): every script of this name lets its NPC go, no OnEndSequence.
-    // A script for the player (!player, !playercontroller) is not handled:
-    // the player's controller NPC is not built.
+    // A script for !playercontroller takes the player's controller NPC
+    // (World::player_controller), which the player follows; with none it
+    // finds nobody, as one for !player does.
     bool input(World& world, std::string_view name, std::string_view parameter, EntityId activator,
                EntityId caller) override;
 

@@ -143,7 +143,10 @@ public:
     // NPCs (and payphones) with a dialogue file ("dialogname"): using them
     // starts talking, which the game layer runs; not while a WillTalk 0 has
     // silenced them (CanTalk, vampire.dll 0x102c21c0).
-    bool talks() const { return has_dialogue() && value("will_talk") != "0"; }
+    // Nor one that hates the player: there is no talking to an enemy (no
+    // mouth icon on a Chang brother once the fight is on).
+    bool talks() const { return has_dialogue() && value("will_talk") != "0" && !hates_player(); }
+    bool hates_player() const { return value("player_reaction").starts_with("D_HT"); }
     // Has a dialogue file, whether or not it will talk now.
     bool has_dialogue() const { return !value("dialogname").empty(); }
     // Usable from a distance without solid geometry (props): within this

@@ -327,7 +327,7 @@ TEST_CASE("Entity I/O: every shipped map runs") {
         }
     }
     CHECK(maps == 101);
-    CHECK(outputs == 16214);
+    CHECK(outputs == 16222); // 8 of them math_counter OutValue, the rest On...
     std::vector<std::pair<std::size_t, std::string>> top;
     for (const auto& [name, n] : unhandled) {
         top.emplace_back(n, name);
@@ -1268,6 +1268,43 @@ TEST_CASE("Logic: logic_case's values and random picks") {
         picked.insert(f);
     }
     CHECK(picked.size() == 3);
+}
+
+TEST_CASE("Logic: math_counter counts within its bounds and fires on reaching them") {
+    RecordingScriptHost scripts;
+    World world(map_from(R"(
+{ "classname" "math_counter" "targetname" "deaths" "startvalue" "0" "min" "0" "max" "2"
+  "OnHitMax" ",,,0,-1,all()," "OnHitMin" ",,,0,-1,none()," "OutValue" ",,,0,-1,now()," }
+{ "classname" "math_counter" "targetname" "free" "startvalue" "5" "min" "0" "max" "0" "OnHitMax" ",,,0,-1,never()," }
+)"),
+                &scripts);
+    world.start();
+    const auto fired = [&] {
+        world.advance(0.1);
+        std::string out;
+        for (const auto& c : scripts.calls) {
+            out += c.statement + ";";
+        }
+        scripts.calls.clear();
+        return out;
+    };
+    // The Chang brothers' deaths (sp_giovanni_5): the second fires OnHitMax, once.
+    world.queue_input("deaths", "Add", "1", 0, kNoEntity, kNoEntity);
+    CHECK(fired() == "now();");
+    world.queue_input("deaths", "Add", "1", 0, kNoEntity, kNoEntity);
+    CHECK(fired() == "all();now();");
+    world.queue_input("deaths", "Add", "1", 0, kNoEntity, kNoEntity); // Held at the maximum: not again.
+    CHECK(fired() == "now();");
+    world.queue_input("deaths", "Subtract", "1", 0, kNoEntity, kNoEntity);
+    CHECK(fired() == "now();");
+    world.queue_input("deaths", "Add", "1", 0, kNoEntity, kNoEntity); // Back up to it: again.
+    CHECK(fired() == "all();now();");
+    world.queue_input("deaths", "SetValue", "-3", 0, kNoEntity, kNoEntity);
+    CHECK(fired() == "none();now();");
+    // Without bounds (both 0) nothing is reached.
+    world.queue_input("free", "Multiply", "4", 0, kNoEntity, kNoEntity);
+    world.queue_input("free", "Divide", "0", 0, kNoEntity, kNoEntity);
+    CHECK(fired().empty());
 }
 
 TEST_CASE("Filters: by name, class and several, reversed; TestActivator") {

@@ -300,12 +300,15 @@ TEST_CASE("Scripted sequences: the busy, the player's puppet, and saves") {
     s.to(1.0); // A looks again.
     CHECK(a.npc() == s.id("bob"));
     s.send("A", "CancelSequence");
-    // The player's controller NPC is not built: such a script does nothing.
+    // A script for the player's controller NPC finds nobody while there is
+    // none, and looks again each second (tests/test_camera_track.cpp has
+    // it taken).
     CHECK(s.send("puppet", "BeginSequence"));
     CHECK(s.script("puppet").npc() == sim::kNoEntity);
-    CHECK_FALSE(s.script("puppet").next_think());
-    CHECK(s.world->stats().unhandled_inputs.at("scripted_sequence.!playercontroller") == 1);
+    CHECK(s.script("puppet").next_think());
+    CHECK(s.world->stats().unhandled_inputs.empty());
     s.to(3.0);
+    CHECK(s.script("puppet").npc() == sim::kNoEntity);
     CHECK(s.sent["began.Trigger"] == 0);
 
     // Saved on its way to the mark, and loaded.

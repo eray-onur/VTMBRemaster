@@ -1041,6 +1041,13 @@ void WorldRenderer::draw_batch(rhi::CommandList& cmd, const Batch& batch, const 
                (m.multiply_layers ? kMultiplyLayers : 0) | ((m.additive && !batch.decal) ? kAdditive : 0) |
                (m.envmap && settings.envmaps ? kEnvmap | (static_cast<std::uint32_t>(m.envmap_mask_mode) << kEnvmapMaskShift) : 0) |
                (m.bumpmap && settings.bumpmaps && !batch.decal ? kBump : 0) | (m.detail && !m.modulate ? kDetail : 0);
+    // An additive material whose base alpha is its self-illumination or
+    // envmap mask adds its colour whole (ONE, ONE): the alpha is no opacity
+    // (Source's SetAdditiveBlendingShadowState, by TextureIsTranslucent).
+    // sp_giovanni_5's rosette of light on the pit's floor is one.
+    if (m.additive && !batch.decal && (m.self_illum || m.envmap_mask_mode == RenderMaterial::EnvmapMask::BaseAlpha)) {
+        pc.flags |= kOpacityOnly;
+    }
     pc.params_index = m.params_index < rows ? m.params_index : 0;
     pc.opacity = opacity;
     if (batch.portal_fade) {
