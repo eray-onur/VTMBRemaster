@@ -1,4 +1,5 @@
 #include "openbl/formats/bsp.hpp"
+#include "openbl/formats/keyvalues.hpp"
 #include "openbl/game/chang_brothers.hpp"
 #include "openbl/game/npc_actions.hpp"
 #include "openbl/game/npc_combat.hpp"
@@ -147,4 +148,57 @@ TEST_CASE("Chang brothers integration: the leap, the ledge and its ball, the uni
     CHECK(t - after == doctest::Approx(10.0f).epsilon(0.01));
     const bool lost = world.entity(blade)->hidden() && !brothers.busy(blade);
     CHECK_FALSE(lost); // Never left hidden.
+}
+
+TEST_CASE("Armed NPCs integration: what an NPC plays is its weapon's") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    // How the items' activities are named.
+    CHECK(game::NpcCombat::weapon_suffix(rules, "item_w_knife") == "KNIFE");
+    CHECK(game::NpcCombat::weapon_suffix(rules, "item_w_katana") == "KATANA");
+    CHECK(game::NpcCombat::weapon_suffix(rules, "item_w_glock_17c") == "GLOCK");
+    CHECK(game::NpcCombat::weapon_suffix(rules, "item_g_lockpick").empty());
+    CHECK(game::NpcCombat::weapon_suffix(rules, "no_such_item").empty());
+
+    formats::BspFile bsp;
+    bsp.entity_pairs = formats::parse_bsp_entity_pairs(R"MAP(
+{ "classname" "worldspawn" }
+{ "classname" "npc_VHumanCombatant" "targetname" "guard" "origin" "0 0 0" "model" "models/character/npc/unique/Chinatown/Temple_Guard/Temple_Guard.mdl" }
+{ "classname" "npc_VHumanCombatant" "targetname" "other" "origin" "100 0 0" "model" "models/character/npc/unique/Chinatown/Temple_Guard/Temple_Guard.mdl" }
+)MAP");
+    sim::World world(bsp);
+    world.start();
+    const sim::EntityId guard = world.find_by_name("guard").front(), other = world.find_by_name("other").front();
+    game::NpcActions actions(fs);
+    const auto plain = actions.sequence(world, guard, "ACT_IDLE");
+    REQUIRE(plain);
+    CHECK(actions.weapon_activity(world, guard, "ACT_IDLE").empty());
+    actions.arm(guard, "KNIFE");
+    // Its idle, its gaits, its ready stance: the knife's.
+    const auto idle = actions.sequence(world, guard, "ACT_IDLE");
+    REQUIRE(idle);
+    CHECK(idle->label == "knife_idle");
+    CHECK(idle->label != plain->label);
+    CHECK(actions.weapon_activity(world, guard, "ACT_IDLE") == "ACT_IDLE_KNIFE");
+    CHECK(actions.sequence(world, guard, "ACT_WALK")->label == "knife_aggressive_walk");
+    CHECK(actions.sequence(world, guard, "ACT_WALK_RELAXED")->label == "knife_relaxed_walk");
+    CHECK(actions.sequence(world, guard, "ACT_RUN_RELAXED")->label == "knife_relaxed_run");
+    CHECK(actions.sequence(world, guard, "ACT_AIM")->label == "knife_ready");
+    // One that names a weapon already, a label, or an activity the weapon has none of: as asked.
+    CHECK(actions.sequence(world, guard, "ACT_IDLE_KATANA")->label == "katana_idle");
+    CHECK(actions.sequence(world, guard, "knife_ready")->label == "knife_ready");
+    CHECK(actions.weapon_activity(world, guard, "ACT_COWER").empty());
+    // The NPC beside him holds nothing.
+    CHECK(actions.sequence(world, other, "ACT_IDLE")->label == plain->label);
+    // It walks at its weapon's gait, and loops it.
+    REQUIRE(actions.loop(world, guard, "ACT_WALK", 0.0f));
+    REQUIRE(actions.playing(guard));
+    CHECK(actions.playing(guard)->sequence == "knife_aggressive_walk");
+    CHECK(actions.playing(guard)->activity == "ACT_WALK_KNIFE");
+    actions.arm(guard, {});
+    CHECK(actions.sequence(world, guard, "ACT_IDLE")->label == plain->label);
 }

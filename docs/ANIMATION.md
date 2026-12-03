@@ -80,6 +80,16 @@ An idle NPC plays its disposition's stances all the while, not `ACT_IDLE` (`game
   - An NPC back from a reaction or a fight picks at once and crossfades. The original lets the last sequence finish.
   - The stance index is not saved (the original saves `m_CurrStance`).
 
+## Armed NPCs
+
+An NPC's `additionalequipment` is its weapon, held from the start (625 NPCs in the Steam maps hold a knife, a pistol, a katana, a bat…). In `vampire.dll` each weapon class has a table that turns the activity an NPC asks for into the weapon's own: `ACT_IDLE` into `ACT_IDLE_KNIFE`, `ACT_WALK` into `ACT_WALK_KNIFE`, `ACT_WALK_RELAXED` into `ACT_WALK_RELAXED_KNIFE`, `ACT_AIM` into `ACT_READY_KNIFE`, and so on for runs, turns, dodges, look-arounds and knockbacks (the classes' `ActivityList`s; 110 entries for the bat). A model that lacks the weapon's activity plays the plain one.
+
+OpenBL does the same in one place: `game::NpcActions::arm(id, suffix)` names the NPC's weapon, and every activity asked of it afterwards is looked up as the weapon's first. The suffix is the item's `anim_prefix` in capitals for a melee weapon and the gun's class for a gun (`game::NpcCombat::weapon_suffix`). So an armed patroller walks with its weapon's walk, a scripted one runs with its run, and an armed NPC with nothing to do stands in its weapon's idle (`knife_idle`, with `knife_fidget` now and then as the renderer picks among the activity's sequences).
+
+- Sequence labels and activities that already name a weapon are played as asked.
+- An NPC whose disposition's stances show (see above) keeps them, weapon in hand. Whether the original's weapon idle or its stance wins there was not read.
+- The tables' fallback chains (a bat's activities fall back to the one-handed melee set, then the katana's) are not followed: only the weapon's own suffix is tried, and its plural.
+
 ## Eyes
 
 All the looking is done by the eyes. No character model has a bone controller or a head pose parameter (`aim_yaw` and `aim_pitch` are for weapons), so heads move only as their sequences move them. The NPC talked to looks at the player (`game::EyeGaze`, fed by `MapScene` each frame), as vampire.dll's look (0x1026b810) and eye fidget (0x102c0010) have it:

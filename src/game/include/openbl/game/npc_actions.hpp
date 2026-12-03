@@ -90,6 +90,14 @@ public:
     float ground_speed(const sim::World& world, sim::EntityId id, std::string_view activity);
     // Whether the NPC's model has a sequence for `activity`.
     bool has(const sim::World& world, sim::EntityId id, std::string_view activity);
+    // The weapon an NPC holds, as its activities name it ("KNIFE"; empty:
+    // none). From then on an activity asked of it is its weapon's where its
+    // model has one, as vampire.dll's weapons translate them by their
+    // activity tables (docs/ANIMATION.md#armed-npcs): ACT_IDLE is
+    // ACT_IDLE_KNIFE, ACT_WALK ACT_WALK_KNIFE, ACT_AIM ACT_READY_KNIFE.
+    void arm(sim::EntityId id, std::string suffix);
+    // `activity` as the NPC's weapon has it, if its model has that; else empty.
+    std::string weapon_activity(const sim::World& world, sim::EntityId id, std::string_view activity);
     // A sequence of the NPC's model, by label or activity as play() finds
     // it: its label, seconds per pass and whether it loops.
     struct SequenceInfo {
@@ -147,6 +155,8 @@ private:
         Playing playing;
     };
     std::optional<Sequence> find(const std::string& model, std::string_view activity);
+    // find, for NPC `id`: its weapon's form of the activity first.
+    std::optional<Sequence> find_for(sim::EntityId id, const std::string& model, std::string_view activity);
     // `fn(file, index)` for the model's sequences, depth first through its
     // includes as the renderer finds them, until it returns true.
     template <typename Fn> void each_sequence(const std::string& model, Fn&& fn);
@@ -165,6 +175,7 @@ private:
     // find()'s answers by model and activity (lowercase): models do not change.
     std::map<std::pair<std::string, std::string>, std::optional<Sequence>> found_;
     std::map<sim::EntityId, Actor> actors_;
+    std::map<sim::EntityId, std::string> armed_; // By NPC: its weapon's suffix.
     std::uint32_t number_ = 0;
 };
 

@@ -119,10 +119,56 @@ std::optional<NpcActions::Sequence> NpcActions::find(const std::string& model, s
     return found;
 }
 
+void NpcActions::arm(sim::EntityId id, std::string suffix) {
+    if (suffix.empty()) {
+        armed_.erase(id);
+    } else {
+        armed_[id] = std::move(suffix);
+    }
+}
+
+std::optional<NpcActions::Sequence> NpcActions::find_for(sim::EntityId id, const std::string& model,
+                                                         std::string_view activity) {
+    const auto armed = armed_.find(id);
+    if (armed != armed_.end() && activity.size() > 4 && formats::iequals(activity.substr(0, 4), "ACT_")) {
+        const std::string& suffix = armed->second;
+        const auto ends_with = [&](std::string_view tail) {
+            return activity.size() > tail.size() &&
+                   formats::iequals(activity.substr(activity.size() - tail.size()), tail);
+        };
+        // Not one that names a weapon already. The weapons' tables give
+        // ACT_AIM as their ACT_READY; the rest take the suffix (some models
+        // name the fists' and claws' in the plural).
+        if (!ends_with("_" + suffix) && !ends_with("_" + suffix + "S")) {
+            const std::string base = formats::iequals(activity, "ACT_AIM") ? "ACT_READY" : std::string(activity);
+            for (const std::string& name : {base + "_" + suffix, base + "_" + suffix + "S"}) {
+                if (auto s = find(model, name)) {
+                    return s;
+                }
+            }
+        }
+    }
+    return find(model, activity);
+}
+
+std::string NpcActions::weapon_activity(const sim::World& world, sim::EntityId id, std::string_view activity) {
+    const sim::Entity* e = world.entity(id);
+    if (!e || !armed_.contains(id)) {
+        return {};
+    }
+    const std::string model = formats::normalize_game_path(e->value("model"));
+    const auto translated = find_for(id, model, activity);
+    const auto plain = find(model, activity);
+    if (!translated || (plain && plain->file == translated->file && plain->index == translated->index)) {
+        return {};
+    }
+    return translated->activity;
+}
+
 std::optional<NpcActions::SequenceInfo> NpcActions::sequence(const sim::World& world, sim::EntityId id,
                                                              std::string_view activity) {
     const sim::Entity* e = world.entity(id);
-    const auto s = e ? find(formats::normalize_game_path(e->value("model")), activity) : std::nullopt;
+    const auto s = e ? find_for(id, formats::normalize_game_path(e->value("model")), activity) : std::nullopt;
     if (!s) {
         return std::nullopt;
     }
@@ -154,7 +200,7 @@ std::optional<NpcActions::SequenceInfo> NpcActions::heaviest(const sim::World& w
 
 float NpcActions::ground_speed(const sim::World& world, sim::EntityId id, std::string_view activity) {
     const sim::Entity* e = world.entity(id);
-    const auto s = e ? find(formats::normalize_game_path(e->value("model")), activity) : std::nullopt;
+    const auto s = e ? find_for(id, formats::normalize_game_path(e->value("model")), activity) : std::nullopt;
     if (!s) {
         return 0.0f;
     }
@@ -172,7 +218,7 @@ float NpcActions::ground_speed(const sim::World& world, sim::EntityId id, std::s
 
 bool NpcActions::has(const sim::World& world, sim::EntityId id, std::string_view activity) {
     const sim::Entity* e = world.entity(id);
-    return e && find(formats::normalize_game_path(e->value("model")), activity).has_value();
+    return e && find_for(id, formats::normalize_game_path(e->value("model")), activity).has_value();
 }
 
 void NpcActions::start(Actor& actor, std::size_t step, float time) {
@@ -307,7 +353,7 @@ bool NpcActions::loop(sim::World& world, sim::EntityId id, std::string_view acti
     if (!e) {
         return false;
     }
-    auto s = find(formats::normalize_game_path(e->value("model")), activity);
+    auto s = find_for(id, formats::normalize_game_path(e->value("model")), activity);
     if (!s) {
         return false;
     }
@@ -340,7 +386,7 @@ bool NpcActions::play(sim::World& world, sim::EntityId id, const std::vector<std
     const std::string model = formats::normalize_game_path(e->value("model"));
     Actor actor;
     for (const std::string& activity : activities) {
-        if (auto s = find(model, activity)) {
+        if (auto s = find_for(id, model, activity)) {
             actor.chain.push_back(std::move(*s));
         }
     }

@@ -2390,6 +2390,12 @@ private:
                                                                                    : item->second.wield_model_m;
             if (!wield.empty() && !formats::normalize_game_path(wield).ends_with("w_null.mdl")) {
                 characters_->set_weapon(static_cast<std::int32_t>(id), wield);
+                // What it plays is its weapon's from now on (docs/ANIMATION.md#armed-npcs).
+                if (const std::string suffix = game::NpcCombat::weapon_suffix(*simulation_->rules(), item->first);
+                    !suffix.empty()) {
+                    npc_actions_.arm(id, suffix);
+                    armed_npcs_.push_back(id);
+                }
             }
         }
     }
@@ -3647,6 +3653,7 @@ private:
     // and its number there, with the number handed to the renderer.
     std::map<std::size_t, std::pair<std::uint64_t, std::uint32_t>> sequence_stamps_;
     std::vector<sim::EntityId> animated_props_;           // Entities with a sequence to pose them by.
+    std::vector<sim::EntityId> armed_npcs_;               // NPCs holding a weapon (arm_npc).
     std::map<sim::EntityId, std::string> worn_ornaments_; // By wearer: the ornament's model.
     std::uint32_t sequence_stamp_ = 0;
     Conversation conversation_;
@@ -3962,6 +3969,17 @@ private:
                 const auto* npc = dynamic_cast<const sim::Npc*>(e);
                 idle.push_back({id, &d, e->number("allow_alert_lookaround") != 0 && !(npc && npc->patrol()),
                                 npc_combat_.enemy_sightings(id)});
+            }
+        }
+        // An armed NPC with nothing else to do stands as its weapon has it
+        // (ACT_IDLE_KNIFE), unless its disposition's stances show.
+        for (const sim::EntityId id : armed_npcs_) {
+            if (owner(id) != game::NpcOwner::Idle || npc_actions_.busy(id) ||
+                std::any_of(idle.begin(), idle.end(), [&](const game::NpcBodies::Idle& i) { return i.id == id; })) {
+                continue;
+            }
+            if (const std::string held = npc_actions_.weapon_activity(*simulation_, id, "ACT_IDLE"); !held.empty()) {
+                npc_actions_.loop(*simulation_, id, "ACT_IDLE", time);
             }
         }
         const auto looking = bodies_.update(

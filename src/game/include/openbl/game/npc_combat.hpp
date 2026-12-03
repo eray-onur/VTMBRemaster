@@ -126,6 +126,9 @@ public:
 
     // The weapon NPC `id` fights with (its dice); null if not armed.
     const sim::MeleeWeapon* weapon(sim::EntityId id) const;
+    // How an item's activities are named ("item_w_knife": KNIFE, a gun its
+    // class: GLOCK, SUBMACHINEGUN); empty for what is no weapon.
+    static std::string weapon_suffix(const sim::Rules& rules, std::string_view item);
     // Whether it fights with a gun (docs/scripting/melee.md#npcs-with-guns).
     bool shoots(sim::EntityId id) const;
 

@@ -68,6 +68,17 @@ std::string upper(std::string s) {
 
 } // namespace
 
+std::string NpcCombat::weapon_suffix(const sim::Rules& rules, std::string_view item) {
+    const auto def = rules.item_defs.find(std::string(item));
+    if (def == rules.item_defs.end() || def->second.anim_prefix.empty() || !def->second.type.starts_with("weapon")) {
+        return {};
+    }
+    if (sim::melee_item(def->second)) {
+        return upper(def->second.anim_prefix);
+    }
+    return gun_class(def->first, def->second.anim_prefix);
+}
+
 NpcCombat::Fighter* NpcCombat::fighter(sim::World& world, sim::EntityId id) {
     if (const auto it = fighters_.find(id); it != fighters_.end()) {
         return &it->second;
