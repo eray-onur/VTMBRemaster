@@ -96,10 +96,10 @@ All offsets are relative to the model.
 | 0x00 | name offset (0: unnamed) |
 | 0x04 | bone |
 | 0x08 | origin in the bone's space (3 floats) |
-| 0x14 | z offset |
+| 0x14 | z offset: the iris turned this much to the side of where it looks (a tangent; 0 on the heads checked) |
 | 0x18 | radius (0.5 on the heads checked) |
-| 0x1c, 0x28 | up and forward (3 floats each) |
-| 0x34, 0x38, 0x3c, 0x40 | texture, iris material, iris scale, glint material |
+| 0x1c, 0x28 | up and forward in the bone's space (3 floats each, unit, at right angles). Forward points into the head: the eye rests looking along −forward |
+| 0x34, 0x38, 0x3c, 0x40 | texture, iris material, iris scale (the iris texture spans 1 / scale units: 2 on Doris), glint material |
 | 0x44 | upper lid: lowerer, neutral and raiser flexes (3 × `i32`, flex indices) |
 | 0x50 | lower lid: the same |
 | 0x5c | upper lid: the height each of those stands for (3 floats; the killer's −0.244, 0.167, 0.385) |
@@ -107,7 +107,12 @@ All offsets are relative to the model.
 | 0x74, 0x78 | the upper and lower lid flexes (`upper_right`, `lower_right`) |
 | 0x7c | unused |
 
-A lid flex has no rule. Its weight is the lid's height: radius × sin(Σ wᵢ · asin(heightᵢ / radius)) over its three posed flexes, as Source's `R_StudioEyelidFACS` sets it (without the lids following the eyes' pitch). At rest the neutral flex weighs 1, the lid sits at its neutral height and neither of its mesh flexes (−11 −10 −0.244 0.167 lowering, 0.167 0.385 10 11 raising) applies. Left at 0, the lids would close 40%.
+A lid flex has no rule. Its weight is the lid's height, as Source's `R_StudioEyelidFACS` sets it:
+- The lid's angle on the eye is a = Σ wᵢ · asin(heightᵢ / radius) over its three posed flexes.
+- That angle becomes a direction in the head, d = forward · cos a + up · sin a.
+- The height is radius × d · up′, where up′ is the up of the eye as it looks (`R_StudioEyeballPosition`).
+
+Looking ahead, up′ is the eyeball's up and the height is radius × sin a. Looking up by φ, it is radius × sin(a + φ), so the lids rise with the eye. At rest the neutral flex weighs 1, the lid sits at its neutral height and neither of its mesh flexes (−11 −10 −0.244 0.167 lowering, 0.167 0.385 10 11 raising) applies. Left at 0, the lids would close 40%.
 
 **Cloth table:** model-relative `i32` pointers to cloth bodies, ending where the first body starts. A slot holds one piece at one LOD, and 0 marks an LOD without cloth. There are 1, 2, 6 or 7 slots, and slot *p* is piece *p* at LOD 0.
 

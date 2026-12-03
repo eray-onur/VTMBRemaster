@@ -337,7 +337,8 @@ void CharacterRenderer::apply_flex(Instance& inst, const std::map<std::string, f
     for (const auto& [name, value] : face) {
         anim::set_flex_controller(mdl, controllers, name, value);
     }
-    const auto weights = anim::evaluate_flex_rules(mdl, controllers);
+    const auto weights = anim::evaluate_flex_rules(mdl, controllers, inst.gaze_up);
+    inst.flex_dirty = false;
     inst.flex_deltas.assign(std::size_t{model->flex_slots} * 8, 0.0f);
     bool any = false;
     for (const ModelFlex& f : model->flexes) {
@@ -372,6 +373,9 @@ void CharacterRenderer::set_face(std::int32_t entity, const std::map<std::string
 
 void CharacterRenderer::update_blink(Instance& inst, float time) const {
     if (!inst.blinks) {
+        if (inst.flex_dirty) {
+            apply_flex(inst, inst.face);
+        }
         return;
     }
     const auto random = [&] {
@@ -388,7 +392,7 @@ void CharacterRenderer::update_blink(Instance& inst, float time) const {
         inst.next_blink = std::max(inst.next_blink, time) + 2.5f + 3.5f * random();
     }
     const float b = inst.blink_start >= 0.0f ? anim::blink_weight(time - inst.blink_start) : 0.0f;
-    if (b > 0.0f || inst.blinking) {
+    if (b > 0.0f || inst.blinking || inst.flex_dirty) {
         auto controllers = inst.face;
         controllers["blink"] = b;
         apply_flex(inst, controllers);
@@ -429,6 +433,64 @@ anim::Vec3 transform(const formats::MdlMatrix& m, const anim::Vec3& p) {
             m[2][0] * p[0] + m[2][1] * p[1] + m[2][2] * p[2] + m[2][3]};
 }
 
+// An eyeball in the model's posed space: its centre, up, and the way it
+// rests (-forward), by its bone's pose (the skinning after the bind pose).
+struct EyeballPose {
+    glm::vec3 origin{}, up{}, rest{};
+    formats::MdlMatrix bone{}; // Bone to model.
+};
+std::optional<EyeballPose> eyeball_pose(const std::vector<formats::MdlMatrix>& skinning,
+                                        const std::vector<formats::MdlBone>& bones, const formats::MdlEyeball& eye) {
+    const auto b = static_cast<std::size_t>(eye.bone);
+    if (eye.bone < 0 || b >= skinning.size() || b >= bones.size()) {
+        return std::nullopt;
+    }
+    const formats::MdlMatrix m = concat(skinning[b], invert(bones[b].pose_to_bone));
+    const auto rotate = [&](const std::array<float, 3>& v) {
+        return glm::vec3(m[0][0] * v[0] + m[0][1] * v[1] + m[0][2] * v[2],
+                         m[1][0] * v[0] + m[1][1] * v[1] + m[1][2] * v[2],
+                         m[2][0] * v[0] + m[2][1] * v[1] + m[2][2] * v[2]);
+    };
+    const glm::vec3 up = rotate(eye.up), forward = rotate(eye.forward);
+    if (glm::length(up) < 1e-6f || glm::length(forward) < 1e-6f) {
+        return std::nullopt;
+    }
+    const auto o = transform(m, eye.origin);
+    return EyeballPose{{o[0], o[1], o[2]}, glm::normalize(up), -glm::normalize(forward), m};
+}
+
+// An eye as it looks (model space): turned to `target` (model space), or
+// with none the way it rests, then 2 z_offset to its side; its right and up.
+struct EyeAim {
+    glm::vec3 right{}, up{}, forward{};
+};
+EyeAim aim_eye(const EyeballPose& eye, float z_offset, const std::optional<glm::vec3>& target) {
+    glm::vec3 forward = eye.rest;
+    if (target && glm::length(*target - eye.origin) > 1e-3f) {
+        forward = glm::normalize(*target - eye.origin);
+    }
+    glm::vec3 right = glm::cross(forward, eye.up);
+    if (glm::length(right) < 1e-6f) {
+        right = glm::cross(eye.rest, eye.up);
+    }
+    right = glm::normalize(right);
+    forward = glm::normalize(forward + 2.0f * z_offset * right);
+    right = glm::normalize(glm::cross(forward, eye.up));
+    return {right, glm::normalize(glm::cross(right, forward)), forward};
+}
+
+// Source's R_StudioEyeballPosition (StudioRender.dll 0x2c0502c0): the iris
+// texture's u and v rows over model-space positions, the iris turned to
+// `target` (model space), or with none the way the eyeball rests, then
+// 2 z_offset to its side. It spans 1 / iris_scale units.
+std::pair<std::array<float, 4>, std::array<float, 4>> iris_rows(const EyeballPose& eye, const formats::MdlEyeball& ball,
+                                                                const std::optional<glm::vec3>& target) {
+    const EyeAim aim = aim_eye(eye, ball.z_offset, target);
+    const float scale = ball.iris_scale > 0.0f ? ball.iris_scale : 1.0f;
+    const glm::vec3 u = -scale * aim.right, v = -scale * aim.up;
+    return {{u.x, u.y, u.z, 0.5f - glm::dot(u, eye.origin)}, {v.x, v.y, v.z, 0.5f - glm::dot(v, eye.origin)}};
+}
+
 // Simulated time a character's cloth gets on its first frame, so it starts
 // settled rather than in the bind pose.
 constexpr float kClothSettleTime = 1.0f;
@@ -445,6 +507,7 @@ constexpr std::uint32_t kBump = 2048;
 constexpr std::uint32_t kDetail = 8192; // $detail.
 constexpr std::uint32_t kShadowBuild = 16384;
 constexpr std::uint32_t kFade = 32768;
+constexpr std::uint32_t kIrisProjected = 65536; // Eyes: the iris from MaterialParams::transform2_u/v.
 
 // Height above an NPC's origin at which its lighting is sampled (roughly chest height).
 constexpr float kLightingHeight = 40.0f;
@@ -562,6 +625,79 @@ formats::Vec3 parse_vec3(const formats::BspEntity& e, const char* key) {
 }
 
 } // namespace
+
+void CharacterRenderer::update_gaze(Instance& inst) const {
+    std::vector<std::array<float, 3>> gaze;
+    if (inst.view_target && inst.posed && inst.model && inst.model->mdl) {
+        const auto t = transform(invert(rows_of(inst.transform)), *inst.view_target);
+        const glm::vec3 target(t[0], t[1], t[2]);
+        for (const auto& part : inst.model->mdl->body_parts) {
+            for (const auto& model : part.models) {
+                for (const formats::MdlEyeball& eye : model.eyeballs) {
+                    const auto pose = eyeball_pose(inst.skinning, inst.model->mdl->bones, eye);
+                    if (!pose) {
+                        gaze.push_back(eye.up);
+                        continue;
+                    }
+                    // Into the bone's space: the transpose of its rotation.
+                    const glm::vec3 u = aim_eye(*pose, eye.z_offset, target).up;
+                    const formats::MdlMatrix& m = pose->bone;
+                    gaze.push_back({m[0][0] * u.x + m[1][0] * u.y + m[2][0] * u.z,
+                                    m[0][1] * u.x + m[1][1] * u.y + m[2][1] * u.z,
+                                    m[0][2] * u.x + m[1][2] * u.y + m[2][2] * u.z});
+                }
+            }
+        }
+    }
+    bool changed = gaze.size() != inst.gaze_up.size();
+    for (std::size_t i = 0; !changed && i < gaze.size(); ++i) {
+        for (std::size_t k = 0; k < 3; ++k) {
+            changed = changed || std::abs(gaze[i][k] - inst.gaze_up[i][k]) > 0.002f;
+        }
+    }
+    if (changed) {
+        inst.gaze_up = std::move(gaze);
+        inst.flex_dirty = true;
+    }
+}
+
+void CharacterRenderer::set_view_target(std::int32_t entity, std::optional<std::array<float, 3>> target) {
+    for (Instance& inst : instances_) {
+        if (inst.entity == entity) {
+            inst.view_target = target;
+        }
+    }
+}
+
+std::optional<CharacterRenderer::Eyes> CharacterRenderer::eyes(std::int32_t entity) const {
+    const Instance* inst = instance_of(entity);
+    if (!inst || !inst->posed || !inst->model || !inst->model->mdl || inst->skin >= inst->model->skins.size()) {
+        return std::nullopt;
+    }
+    glm::vec3 position(0.0f), forward(0.0f);
+    std::vector<const formats::MdlEyeball*> seen;
+    for (const Mesh& mesh : inst->model->skins[inst->skin]) {
+        if (!mesh.eyeball || std::find(seen.begin(), seen.end(), mesh.eyeball) != seen.end()) {
+            continue;
+        }
+        seen.push_back(mesh.eyeball);
+        if (const auto pose = eyeball_pose(inst->skinning, inst->model->mdl->bones, *mesh.eyeball)) {
+            position += pose->origin;
+            forward += pose->rest;
+        }
+    }
+    if (seen.empty() || glm::length(forward) < 1e-6f) {
+        return std::nullopt;
+    }
+    position /= static_cast<float>(seen.size());
+    const formats::MdlMatrix m = rows_of(inst->transform);
+    const auto p = transform(m, {position.x, position.y, position.z});
+    const glm::vec3 f = glm::normalize(glm::vec3(m[0][0] * forward.x + m[0][1] * forward.y + m[0][2] * forward.z,
+                                                 m[1][0] * forward.x + m[1][1] * forward.y + m[1][2] * forward.z,
+                                                 m[2][0] * forward.x + m[2][1] * forward.y + m[2][2] * forward.z));
+    return Eyes{p, {f.x, f.y, f.z}};
+}
+
 
 std::shared_ptr<const formats::MdlFile> ModelLibrary::load(const std::string& path) {
     if (auto it = files_.find(path); it != files_.end()) {
@@ -1096,6 +1232,7 @@ const CharacterRenderer::Model* CharacterRenderer::load_model(const std::string&
             struct MeshRange {
                 std::uint32_t first, count;
                 std::int32_t material;
+                const formats::MdlEyeball* eyeball = nullptr;
             };
             std::vector<MeshRange> ranges;
             std::vector<ModelFlex> flexes;
@@ -1197,8 +1334,13 @@ const CharacterRenderer::Model* CharacterRenderer::load_model(const std::string&
                     if (tris.empty()) {
                         continue;
                     }
+                    // An eye's mesh (material type 1) names its eyeball.
+                    const formats::MdlMesh& mm = mo.meshes[me];
+                    const bool eye = mm.material_type == 1 && mm.material_param >= 0 &&
+                                     static_cast<std::size_t>(mm.material_param) < mo.eyeballs.size();
                     ranges.push_back({static_cast<std::uint32_t>(indices.size()), static_cast<std::uint32_t>(tris.size()),
-                                      mo.meshes[me].material});
+                                      mm.material,
+                                      eye ? &mo.eyeballs[static_cast<std::size_t>(mm.material_param)] : nullptr});
                     for (std::uint32_t t : tris) {
                         indices.push_back(base + mo.meshes[me].vertex_offset + t);
                     }
@@ -1233,6 +1375,7 @@ const CharacterRenderer::Model* CharacterRenderer::load_model(const std::string&
                         Mesh mesh;
                         mesh.first_index = r.first;
                         mesh.index_count = r.count;
+                        mesh.eyeball = r.eyeball;
                         mesh.material =
                             &materials_.material(detail::model_material_name(assets_, *mdl, mdl->texture_for(r.material, f)));
                         if (mesh.material->skip) {
@@ -1403,6 +1546,7 @@ void CharacterRenderer::update(float time, const formats::ViewVisibility* visibl
                 collect_events(inst, body ? kPlayerBody : view ? kViewModel : inst.entity, time);
             }
         }
+        update_gaze(inst);
         update_blink(inst, time);
         if (!inst.cloth.empty()) {
             // After a gap (unseen, or the first frame), settle as on the first frame.
@@ -1506,6 +1650,12 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
         }
         const bool fading = inst.alpha < 1.0f && !shadow_build;
         std::vector<std::uint32_t> params_rows;
+        std::vector<bool> iris_projected;
+        std::optional<glm::vec3> target;
+        if (inst.view_target) {
+            const auto t = transform(invert(rows_of(inst.transform)), *inst.view_target);
+            target = glm::vec3(t[0], t[1], t[2]);
+        }
         for (const Mesh& mesh : inst.model->skins[inst.skin]) {
             const std::uint32_t index = mesh.material->params_index;
             MaterialParams p = settings.material_params && index < settings.material_params->size()
@@ -1514,6 +1664,15 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
             if (fading) {
                 p.color[3] *= inst.alpha;
             }
+            // An eye: its iris turned to where it looks, in the rows of the
+            // second texture's transform (which the eyes shader has not).
+            const auto pose = mesh.eyeball && mesh.material->eyes
+                                  ? eyeball_pose(inst.skinning, inst.model->mdl->bones, *mesh.eyeball)
+                                  : std::nullopt;
+            if (pose) {
+                std::tie(p.transform2_u, p.transform2_v) = iris_rows(*pose, *mesh.eyeball, target);
+            }
+            iris_projected.push_back(pose.has_value());
             params_rows.push_back(static_cast<std::uint32_t>(data.size() / 4));
             const auto* f = reinterpret_cast<const float*>(&p);
             data.insert(data.end(), f, f + sizeof(p) / sizeof(float));
@@ -1569,6 +1728,7 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
         std::size_t mesh_index = 0;
         for (const Mesh& mesh : inst.model->skins[inst.skin]) {
             const RenderMaterial& m = *mesh.material;
+            const bool projected = iris_projected[mesh_index];
             pc.params_row = params_rows[mesh_index++];
             if (m.translucent != translucent) {
                 continue;
@@ -1588,7 +1748,7 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
             pc.flags = (m.alpha_test ? kAlphaTest : 0) | ((m.unlit || settings.fullbright) ? kUnlit : 0) |
                        (m.self_illum ? kSelfIllum : 0) | (m.translucent ? kTranslucent : 0) | (m.eyes ? kEyes : 0) |
                        (m.additive ? kAdditive : 0) | (m.bumpmap && settings.bumpmaps ? kBump : 0) |
-                       (m.detail ? kDetail : 0) | (fading ? kFade : 0);
+                       (m.detail ? kDetail : 0) | (fading ? kFade : 0) | (m.eyes && projected ? kIrisProjected : 0);
             if (shadow_build) {
                 pc.flags = (m.alpha_test ? kAlphaTest : 0) | kShadowBuild;
             }

@@ -115,9 +115,10 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] Skinned and animated models: GPU skinning (per-draw bone data), NPCs from map entities playing their first `ACT_IDLE` sequence
 - [x] Animation: blend grids across pose parameters, fades between sequences, viewer `--npc-sequence`/`--pose` ([ANIMATION.md](ANIMATION.md))
 - [x] Eyes: irises drawn over the eyeball from the eye mesh's front projection, sized from the original
+- [x] Eyes looking at a target: each iris projected toward a view target as StudioRender's `R_StudioEyeballPosition` does (the eyeball's up, forward, z offset and iris scale), the lids following the gaze (`R_StudioEyelidFACS`); NPCs talked to look at the player and glance aside every few seconds as their disposition's `EyeTarget` has it ([RENDERING.md](RENDERING.md#eyes-eyes), [ANIMATION.md](ANIMATION.md#eyes))
 - [x] Facial flexes: controllers through the flex rules and mesh-flex ramps to GPU vertex offsets; viewer `--flex`
 - [x] Animation: flex normal offsets (creases shade as faces move)
-- [ ] Animation: sequence layers (all weapon overlays; need weapons and a look at combat in the original), root motion, flex drivers (expressions, lip-sync; Phase 2); eyes looking at a target, eye glints
+- [ ] Animation: sequence layers (all weapon overlays; need weapons and a look at combat in the original), root motion, flex drivers (expressions, lip-sync; Phase 2); eye glints
 - [x] Free-fly map viewer on Windows: the cursor held while looking, position, angles and frame rate in the title, **C** copies the view as `--pos`/`--angles` (and a `--shots` line), **P** pauses the scene clock
 - [ ] Free-fly viewer on Linux (SDL3 and Vulkan, untried)
 - [x] Material proxies at runtime: Sine, LinearRamp, noise, arithmetic chains, AnimatedTexture (base and water normal frames), TextureScroll, TextureTransform, driving the base texture transform, `$color`/`$alpha` and `$selfillumtint` on the world and props; `--time` for fixed-clock renders
@@ -261,7 +262,7 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] Lip-sync, as the original's client does it: phonemes of the voice's `.lip` blended over the model's phoneme filter window, through the default and the character's own phoneme sets, onto its flex controllers in step with the voice; eyelids from the eyeballs' lid heights; blinking every 2.5 to 6 s with the client's 0.3 s curve ([ANIMATION.md](ANIMATION.md#lip-sync))
 - [x] Faces in conversation: the disposition's resting and talking expressions (`npc.SetDisposition`, `dispositiontable.txt` with its Neutral and CopyDataFrom inheritance), loud expressions on the voice's `loud` stretches, lip-sync on top ([ANIMATION.md](ANIMATION.md#faces))
 - [x] Conversation bodies as vampire.dll plays them: the disposition's stances (`stance_<name>_idle_1..3`, picked again at each loop's end), changes on the line's pauses and while waiting for the reply, fidgets, transitions on `npc.SetDisposition`, the lines' `sequence` events; the NPC turning to the player at 450 degrees a second ([ANIMATION.md](ANIMATION.md#conversation-stances))
-- [ ] Dialogue: the choreography's gestures and expressions (`.vcd`), eye targets; stances outside conversations; faces of NPCs not talked to, dialogue disciplines (`DialogDiscipline`, `SeductiveFeed`), replies fading in (no mouse selection: the original picks replies by number only)
+- [ ] Dialogue: the choreography's gestures and expressions (`.vcd`); stances and eyes outside conversations; faces of NPCs not talked to, dialogue disciplines (`DialogDiscipline`, `SeductiveFeed`), replies fading in (no mouse selection: the original picks replies by number only)
 - [ ] UI screens: inventory, character sheet, journal, menus
 - [ ] Input bindings, audio
 

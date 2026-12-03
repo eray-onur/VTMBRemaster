@@ -242,12 +242,24 @@ public:
     // (lip-sync), by controller name, over CharacterOptions::flex_controllers;
     // empty: back to those alone.
     void set_face(std::int32_t entity, const std::map<std::string, float>& controllers);
+    // Where a map entity's character looks, in the world: its eyes turn each
+    // iris to the point (Source's eyeball projection, R_StudioEyeballPosition).
+    // nullopt: they look the way its eyeballs rest.
+    void set_view_target(std::int32_t entity, std::optional<std::array<float, 3>> target);
+    // A map entity's character's eyes, in the world (the pose of the last
+    // update): the point between its eyeballs and the way they rest (a unit
+    // vector). nullopt if it has no eyeballs or has not been posed yet.
+    struct Eyes {
+        std::array<float, 3> position{}, forward{};
+    };
+    std::optional<Eyes> eyes(std::int32_t entity) const;
 
 private:
     struct Mesh {
         std::uint32_t first_index = 0;
         std::uint32_t index_count = 0;
         const RenderMaterial* material = nullptr;
+        const formats::MdlEyeball* eyeball = nullptr; // An eye's mesh: its eyeball (in Model::mdl).
         std::unique_ptr<rhi::BindGroup> bind_group;
         std::vector<std::unique_ptr<rhi::BindGroup>> frame_bind_groups; // Animated base texture.
         // For "env_cubemap" materials: one bind group per cubemap an instance uses.
@@ -312,6 +324,11 @@ private:
         bool posed = false; // The skinning holds its pose (no animation, or updated once).
         std::vector<float> flex_deltas; // Per flex slot: position and normal offsets (2 float4); empty when no flex is active.
         std::map<std::string, float> face; // set_face()'s controllers.
+        std::optional<std::array<float, 3>> view_target; // set_view_target()'s.
+        // The up of each eye as it looks, in its bone's space (apply_eyelids);
+        // empty while it has no view target. flex_dirty: changed since applied.
+        std::vector<std::array<float, 3>> gaze_up;
+        bool flex_dirty = false;
         // Blinking: characters with a "blink" controller blink every 2.5 to
         // 6 seconds (dispositiontable.txt), each blink 0.3 s.
         bool blinks = false;
@@ -372,6 +389,9 @@ private:
     // Morphs the instance's flexes by the options' controllers plus `face`.
     void apply_flex(Instance& inst, const std::map<std::string, float>& face) const;
     void update_blink(Instance& inst, float time) const;
+    // The up of each eye as it looks at the view target (Instance::gaze_up),
+    // from the pose just sampled; its lids follow at the next apply_flex.
+    void update_gaze(Instance& inst) const;
     void update_cloth(Instance& inst, float dt);
     void draw_pass(rhi::CommandList& cmd, const std::array<float, 16>& vp, const CharacterDrawSettings& settings,
                    bool translucent);

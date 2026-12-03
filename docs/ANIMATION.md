@@ -56,6 +56,22 @@ An NPC in a conversation plays its disposition's **stances**, as vampire.dll's `
   - **The end.** Afterwards the NPC goes back to its ambient idle. The original's idle schedule (`SCHED_TROIKA_IDLE_DISPOSITION`) plays the disposition's stances outside conversations too. That is not done yet.
 - **The turn.** At the start the NPC turns toward where the player stands (`Session::start_dialogue`; `LookAtEntity` sets the ideal yaw once). It turns at 450° a second (`MaxYawSpeed` 45 in a stance, times 10, 0x102e1e20), the first tenth of a second at once, for as long as the conversation lasts.
 
+## Eyes
+
+All the looking is done by the eyes. No character model has a bone controller or a head pose parameter (`aim_yaw` and `aim_pitch` are for weapons), so heads move only as their sequences move them. The NPC talked to looks at the player (`game::EyeGaze`, fed by `MapScene` each frame), as vampire.dll's look (0x1026b810) and eye fidget (0x102c0010) have it:
+
+- **The target** is the eyes of whom it talks to: the player's feet + 64, `EyePosition`. The camera plays no part. The player must be within 30° of the way the head faces (dot > 0.866); otherwise the eyes look 25 units straight ahead. OpenBL takes the eyes' position and facing from the posed eyeballs: the point between them, and the way they rest (`CharacterRenderer::eyes`). The original uses the head bone and the model's `$eyeposition`, about 7.7 units further back.
+- **Easing.** The eyes move toward their goal by the disposition's `Eye Turn Rate` (0.9) of the remaining way per update, and the original updates every 0.03 s in a conversation. OpenBL applies it per 0.03 s of time, whatever the frame rate.
+- **Glances.** When the eyes have arrived and an interval of `Min Interval` to `Max Interval` has passed (5–8 s; the first one too, where the original glances at once), they step through the `Fidget Points`. Each is a keypad direction, 1–9: ±20° in pitch and yaw from the head's facing, 25 units out, 7 8 9 up and 1 4 7 to the NPC's left. Each step is held `Hold Min` to `Hold Max` (0.15–0.25 s) after the eyes arrive, then the eyes go back, both ways at the `EyeTarget`'s own `Eye Turn Rate` (0.3).
+  - Neutral's points are all −1, meaning one direction at random.
+  - Anger's are [0, 2, 0]: the player, down, the player.
+  - Apathy's are [7, 8, 9]: an eye-roll.
+  - Lay and Damaged have [0, 0, 0]: no glance shows.
+  - The footage shows one: the Killer's eyes up and back in 0.23 s.
+- **After the conversation** the eyes rest again, looking where their eyeballs point. The original's other looks are not done: random nearby entities, the enemy, the navigation goal, sounds, and the `LookAtEntity` inputs.
+
+The renderer aims each iris at the target and lets the lids follow ([RENDERING.md](RENDERING.md#eyes-eyes)).
+
 ## Facial flexes
 
 Code: `openbl/anim/flex.hpp`. A face is driven by **flex controllers** (44 on a typical head: `blink`, `smile`, `jaw_drop`, `right_lid_raiser`, ...), each with a range (0 to 1 on the shipped heads):
@@ -88,7 +104,7 @@ Code: `openbl/game/face.hpp`. The face of an NPC being talked to is, each frame,
 
 Expressions layer as Source's flex settings do: each key moves from v to v (1 − min(1, s × weight)) + s × value, s being the intensity; the weight is the `.vfe`'s second column. That is HL2's `AddFlexSetting`; that VTMB's server does the same is unverified.
 
-**Dispositions.** An entry is chosen by name and `DispositionLevel` (the first of each pair: Anger level 1 appears twice), falling back to its level 1, then to the entry whose `Animation Name` it is (78 dialogue lines call Flirtatious "Flirt"), then to Neutral. It starts from Neutral's values ("The "Neutral" disposition must be the first on in the list, it is what the others will get their starting values from"), then those of the entry its `CopyDataFrom` names (the first of that name). An entry naming a resting expression but no talking one (Anger, Enraged) talks with its resting one; inheriting Neutral's would blank an angry face whenever it spoke, which is a guess, unverified. The body's stances follow vampire.dll's own lookup, which matches names by their start ([Conversation stances](#conversation-stances)). Not yet: eye targets.
+**Dispositions.** An entry is chosen by name and `DispositionLevel` (the first of each pair: Anger level 1 appears twice), falling back to its level 1, then to the entry whose `Animation Name` it is (78 dialogue lines call Flirtatious "Flirt"), then to Neutral. It starts from Neutral's values ("The "Neutral" disposition must be the first on in the list, it is what the others will get their starting values from"), then those of the entry its `CopyDataFrom` names (the first of that name). An entry naming a resting expression but no talking one (Anger, Enraged) talks with its resting one; inheriting Neutral's would blank an angry face whenever it spoke, which is a guess, unverified. The body's stances and the eyes follow vampire.dll's own lookup, which matches names by their start ([Conversation stances](#conversation-stances), [Eyes](#eyes)).
 
 ## Blinking
 
@@ -118,5 +134,5 @@ Unknown and unused: the piece parameter (0.3 to 8; 0.3 on furniture cloth), the 
 
 - **Layers** (`MdlSequence::layers`; `openbl-cli mdl sequences` lists them): every layered sequence is a weapon sequence, and every layer a weapon overlay: `*_aim_layer` on the aiming sequences of the firearms, crossbow and throwing stars, `*_idle_layer`, `*_bobble_layer` on weapon runs, `*_relaxed_move_layer` on weapon walks. They play only once characters carry weapons (Phase 2), and how they combine with the base sequence (added or replacing) has to be seen in combat in the original.
 - **Root motion** (`MdlAnimation::movements`), which needs entities that move.
-- **Flex drivers**: expressions (`.vfe`, `expressions/*.txt`) and choreography (`.vcd`: expressions, gestures, head turns); eyes and lids following a look target.
+- **Flex drivers**: expressions (`.vfe`, `expressions/*.txt`) and choreography (`.vcd`: expressions, gestures).
 - **Confirmation against the original**: fade timing, cycle convention ((N − 1) / fps), and the third fade time.

@@ -29,7 +29,8 @@ bool set_flex_controller(const formats::MdlFile& file, std::vector<float>& contr
     return false;
 }
 
-std::vector<float> evaluate_flex_rules(const formats::MdlFile& file, std::span<const float> controllers) {
+std::vector<float> evaluate_flex_rules(const formats::MdlFile& file, std::span<const float> controllers,
+                                       std::span<const std::array<float, 3>> gaze_up) {
     std::vector<float> weights(file.flex_names.size(), 0.0f);
     std::vector<float> stack;
     for (const auto& rule : file.flex_rules) {
@@ -70,20 +71,32 @@ std::vector<float> evaluate_flex_rules(const formats::MdlFile& file, std::span<c
             weights[static_cast<std::size_t>(rule.flex)] = stack.back();
         }
     }
-    apply_eyelids(file, weights);
+    apply_eyelids(file, weights, gaze_up);
     return weights;
 }
 
-void apply_eyelids(const formats::MdlFile& file, std::span<float> weights) {
+void apply_eyelids(const formats::MdlFile& file, std::span<float> weights,
+                   std::span<const std::array<float, 3>> gaze_up) {
     const auto at = [&](std::int32_t i) { return i >= 0 && static_cast<std::size_t>(i) < weights.size(); };
+    const auto unit = [](const std::array<float, 3>& v) {
+        const float l = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+        return l > 1e-6f ? std::array<float, 3>{v[0] / l, v[1] / l, v[2] / l} : v;
+    };
+    std::size_t index = 0;
     for (const auto& part : file.body_parts) {
         for (const auto& model : part.models) {
             for (const formats::MdlEyeball& eye : model.eyeballs) {
+                const std::size_t this_eye = index++;
                 if (eye.radius <= 0.0f) {
                     continue;
                 }
                 // Source's eyelids: the posed heights as angles on the eye,
-                // mixed by their flexes' weights, back to a height.
+                // mixed by their flexes' weights; each angle a direction in
+                // the head (the eyeball's forward points into it), and the
+                // lid's height that direction's along the up of the eye as
+                // it looks. Looking ahead, radius sin(angle).
+                const std::array<float, 3> up = unit(eye.up), forward = unit(eye.forward);
+                const std::array<float, 3> looking = this_eye < gaze_up.size() ? unit(gaze_up[this_eye]) : up;
                 const auto lid = [&](std::int32_t lid_flex, const std::array<std::int32_t, 3>& flexes,
                                      const std::array<float, 3>& targets) {
                     if (!at(lid_flex)) {
@@ -96,7 +109,12 @@ void apply_eyelids(const formats::MdlFile& file, std::span<float> weights) {
                                      std::asin(std::clamp(targets[k] / eye.radius, -1.0f, 1.0f));
                         }
                     }
-                    weights[static_cast<std::size_t>(lid_flex)] = eye.radius * std::sin(angle);
+                    const float c = std::cos(angle), s = std::sin(angle);
+                    float along = 0.0f;
+                    for (std::size_t k = 0; k < 3; ++k) {
+                        along += (forward[k] * c + up[k] * s) * looking[k];
+                    }
+                    weights[static_cast<std::size_t>(lid_flex)] = eye.radius * along;
                 };
                 lid(eye.upper_lid_flex, eye.upper_flexes, eye.upper_targets);
                 lid(eye.lower_lid_flex, eye.lower_flexes, eye.lower_targets);

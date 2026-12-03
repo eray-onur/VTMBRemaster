@@ -299,7 +299,12 @@ struct MdlClothCapsule {
 struct MdlEyeball {
     std::int32_t bone = 0;
     std::array<float, 3> origin{}; // In the bone's space.
+    float z_offset = 0;            // How far the iris is turned to the side of where it looks (a tangent).
     float radius = 0;
+    // In the bone's space: up, and the eyeball's forward (it looks along
+    // -forward when it has no target).
+    std::array<float, 3> up{}, forward{};
+    float iris_scale = 1; // The iris texture spans 1 / iris_scale units.
     std::array<std::int32_t, 3> upper_flexes{}, lower_flexes{}; // Lowerer, neutral, raiser: MdlFile::flex_names.
     std::array<float, 3> upper_targets{}, lower_targets{};      // Their lid heights.
     std::int32_t upper_lid_flex = -1, lower_lid_flex = -1;

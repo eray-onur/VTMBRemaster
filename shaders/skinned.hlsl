@@ -35,6 +35,7 @@ static const uint kBump = 2048;         // $bumpmap: light and reflect about the
 static const uint kDetail = 8192;       // $detail, at the untransformed coordinates times $detailscale.
 static const uint kShadowBuild = 16384; // The silhouette for the character's shadow: alpha 1 where covered.
 static const uint kFade = 32768;        // Fading out (the player near the camera): alpha from the colour's alpha.
+static const uint kIrisProjected = 65536; // Eyes: the iris's u and v rows over model space in material params 4 and 5.
 
 // Iris size as a fraction of the eye mesh's UV square, measured on the
 // original (the iris spans about 0.58 of the eye opening; docs/RENDERING.md).
@@ -165,9 +166,14 @@ VSOutput vs_main(VSInput input) {
 float4 ps_main(VSOutput input) : SV_Target {
     float4 base = base_texture.Sample(texture_sampler, input.uv);
     if (pc.flags & kEyes) {
-        // The eye mesh's UVs are a front projection of the eyeball, centred on
-        // where it looks; the iris disc sits in the middle.
-        const float2 iris_uv = (input.uv - 0.5) / kIrisSize + 0.5;
+        // The iris turned to where the eye looks (Source's eyeball projection,
+        // computed per eyeball on the CPU). Without one: the eye mesh's UVs are
+        // a front projection of the eyeball, the iris disc in the middle.
+        float2 iris_uv = (input.uv - 0.5) / kIrisSize + 0.5;
+        if (pc.flags & kIrisProjected) {
+            const float4 iu = shader_data[pc.params_row + 4], iv = shader_data[pc.params_row + 5];
+            iris_uv = float2(dot(iu.xyz, input.model_position) + iu.w, dot(iv.xyz, input.model_position) + iv.w);
+        }
         const float4 iris = iris_texture.Sample(texture_sampler, iris_uv);
         const float inside = all(iris_uv >= 0.0) && all(iris_uv <= 1.0) ? 1.0 : 0.0; // The sampler repeats.
         base.rgb = lerp(base.rgb, iris.rgb, iris.a * inside);

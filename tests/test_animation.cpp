@@ -212,6 +212,41 @@ TEST_CASE("Flex rules and mesh flex ramps") {
     CHECK(anim::mesh_flex_scale({-11, -10, -0.27f, 0.18f}, -5.0f) == 1.0f); // An eyelid's lower ramp.
 }
 
+// Source's R_StudioEyelidFACS: a lid's height on the eye as it looks.
+TEST_CASE("Flex: eyelids follow where the eye looks") {
+    MdlFile file;
+    file.flex_names = {"lowerer", "neutral", "raiser", "upper_lid"};
+    MdlEyeball eye;
+    eye.radius = 0.5f;
+    eye.up = {0, 0, 1};
+    eye.forward = {-1, 0, 0}; // Into the head: the eye looks along +x.
+    eye.upper_flexes = {0, 1, 2};
+    eye.upper_targets = {-0.244f, 0.167f, 0.385f};
+    eye.upper_lid_flex = 3;
+    eye.lower_flexes = {-1, -1, -1};
+    file.body_parts.resize(1);
+    file.body_parts[0].models.resize(1);
+    file.body_parts[0].models[0].eyeballs.push_back(eye);
+    std::vector<float> w = {0, 1, 0, 0}; // At rest: the neutral height.
+    anim::apply_eyelids(file, w);
+    CHECK(w[3] == doctest::Approx(0.167f));
+    const float a = std::asin(0.167f / 0.5f);
+    // Looking ahead: the same.
+    const std::array<float, 3> ahead[] = {{0, 0, 1}};
+    anim::apply_eyelids(file, w, ahead);
+    CHECK(w[3] == doctest::Approx(0.167f));
+    // Looking up 20 degrees (the eye's up tips back, towards its forward):
+    // the lid rises with it, radius sin(a + 20).
+    const float p = 20.0f / 57.29578f;
+    const std::array<float, 3> up[] = {{-std::sin(p), 0, std::cos(p)}};
+    anim::apply_eyelids(file, w, up);
+    CHECK(w[3] == doctest::Approx(0.5f * std::sin(a + p)));
+    // Looking down: it drops.
+    const std::array<float, 3> down[] = {{std::sin(p), 0, std::cos(p)}};
+    anim::apply_eyelids(file, w, down);
+    CHECK(w[3] == doctest::Approx(0.5f * std::sin(a - p)));
+}
+
 TEST_CASE("Flex integration: every model's rules evaluate to finite weights") {
     auto game = test::game_dir();
     if (!game) {

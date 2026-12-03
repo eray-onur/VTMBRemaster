@@ -668,7 +668,11 @@ private:
                 MdlEyeball eye;
                 eye.bone = i32(r + 0x04);
                 eye.origin = vec3(r + 0x08);
+                eye.z_offset = f32(r + 0x14);
                 eye.radius = f32(r + 0x18);
+                eye.up = vec3(r + 0x1c);
+                eye.forward = vec3(r + 0x28);
+                eye.iris_scale = f32(r + 0x3c);
                 for (std::size_t k = 0; k < 3; ++k) {
                     eye.upper_flexes[k] = i32(r + 0x44 + 4 * k);
                     eye.lower_flexes[k] = i32(r + 0x50 + 4 * k);

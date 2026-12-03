@@ -175,6 +175,19 @@ TEST_CASE("Lip-sync integration: the diner's speakers move their own mouths") {
                 for (const auto& eye : model.eyeballs) {
                     CHECK(rest[static_cast<std::size_t>(eye.upper_lid_flex)] == doctest::Approx(eye.upper_targets[1]));
                     CHECK(rest[static_cast<std::size_t>(eye.lower_lid_flex)] == doctest::Approx(eye.lower_targets[1]));
+                    // The iris projection's data: unit up and forward at right
+                    // angles (the eye rests looking along -forward, out of the
+                    // head on the side where the eyeballs sit), the iris
+                    // spanning about half the eyeball.
+                    const auto& u = eye.up;
+                    const auto& f = eye.forward;
+                    CHECK(u[0] * u[0] + u[1] * u[1] + u[2] * u[2] == doctest::Approx(1.0f).epsilon(0.001));
+                    CHECK(f[0] * f[0] + f[1] * f[1] + f[2] * f[2] == doctest::Approx(1.0f).epsilon(0.001));
+                    CHECK(u[0] * f[0] + u[1] * f[1] + u[2] * f[2] == doctest::Approx(0.0f).epsilon(0.001));
+                    CHECK(-f[1] * eye.origin[1] > 0.0f);
+                    CHECK(eye.iris_scale > 1.5f);
+                    CHECK(eye.iris_scale < 2.5f);
+                    CHECK(eye.z_offset == 0.0f);
                 }
                 for (const auto& mesh : model.meshes) {
                     for (const auto& f : mesh.flexes) {

@@ -31,6 +31,7 @@
 #include "openbl/formats/mp3.hpp"
 #include "openbl/formats/vcd.hpp"
 #include "openbl/game/conversation_body.hpp"
+#include "openbl/game/eye_gaze.hpp"
 #include "openbl/game/face.hpp"
 #include "openbl/formats/expressions.hpp"
 #include "openbl/formats/lip.hpp"
@@ -1746,6 +1747,7 @@ public:
             characters_->set_player_body(walking_ ? body_ : std::nullopt, time);
             characters_->set_view_model(walking_ ? view_model_ : std::nullopt, time);
             characters_->update(time, main_visibility_.get());
+            update_gaze(time);
             handle_anim_events(time);
             update_ragdolls(time);
             set_view_frame(camera, projection);
@@ -3562,6 +3564,42 @@ private:
     float voice_mark_ = -1.0f; // The line's events up to here have been seen.
     bool line_interrupted_ = false;
     std::optional<std::vector<game::DispositionParams>> disposition_params_;
+    // The eyes of the NPCs talked to, kept as their glances are.
+    std::map<sim::EntityId, game::EyeGaze> gazes_;
+    sim::EntityId gazing_ = sim::kNoEntity;
+    float gaze_time_ = 0;
+
+    // The NPC talked to looks at the player's eyes (its feet + 64), glancing
+    // aside now and then (docs/ANIMATION.md#eyes); after, its eyes rest.
+    void update_gaze(float time) {
+        if (gazing_ != conversing_) {
+            if (gazing_ != sim::kNoEntity) {
+                characters_->set_view_target(static_cast<std::int32_t>(gazing_), std::nullopt);
+            }
+            gazing_ = conversing_;
+        }
+        const float dt = std::clamp(time - gaze_time_, 0.0f, 0.1f);
+        gaze_time_ = time;
+        if (gazing_ == sim::kNoEntity) {
+            return;
+        }
+        const auto eyes = characters_->eyes(static_cast<std::int32_t>(gazing_));
+        if (!eyes) {
+            return;
+        }
+        auto& gaze = gazes_.try_emplace(gazing_, static_cast<std::uint32_t>(gazing_) * 2246822519u + 3u).first->second;
+        if (disposition_params_ && !disposition_params_->empty()) {
+            const auto [name, level] = session_.disposition_of(gazing_);
+            gaze.set_disposition((*disposition_params_)[game::find_disposition(*disposition_params_, name, level)]);
+        }
+        std::optional<formats::Vec3> partner;
+        if (const sim::Player* player = simulation_->player()) {
+            const formats::Vec3 feet = player->feet();
+            partner = formats::Vec3{feet[0], feet[1], feet[2] + 64.0f};
+        }
+        characters_->set_view_target(static_cast<std::int32_t>(gazing_),
+                                     gaze.update(time, dt, eyes->position, eyes->forward, partner));
+    }
 
     Talker& talker(sim::EntityId id) {
         auto it = talkers_.find(id);

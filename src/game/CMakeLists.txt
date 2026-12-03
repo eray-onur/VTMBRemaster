@@ -3,6 +3,7 @@ add_library(openbl_game
     camera.cpp
     conversation_body.cpp
     dialogue.cpp
+    eye_gaze.cpp
     face.cpp
     feed_animation.cpp
     stealth_kill.cpp

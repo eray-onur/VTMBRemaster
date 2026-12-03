@@ -930,6 +930,22 @@ int cmd_mdl(const std::vector<std::string_view>& args) {
                 std::cout << "  model '" << mo.name << "': " << mo.vertices.size() << " vertices ("
                           << vertex_format_name(mo.vertex_format) << "), " << mo.meshes.size() << " meshes, " << tris
                           << " triangles\n";
+                for (std::size_t i = 0; i < mo.meshes.size(); ++i) {
+                    if (mo.meshes[i].material_type != 0) {
+                        std::cout << "    mesh " << i << ": material " << mo.meshes[i].material << ", type "
+                                  << mo.meshes[i].material_type << ", param " << mo.meshes[i].material_param << "\n";
+                    }
+                }
+                for (const auto& eye : mo.eyeballs) {
+                    std::cout << "    eyeball on bone "
+                              << (eye.bone >= 0 && static_cast<std::size_t>(eye.bone) < mdl.bones.size()
+                                      ? mdl.bones[static_cast<std::size_t>(eye.bone)].name
+                                      : std::string("?"))
+                              << " at " << eye.origin[0] << " " << eye.origin[1] << " " << eye.origin[2]
+                              << ", radius " << eye.radius << ", z offset " << eye.z_offset << ", up " << eye.up[0]
+                              << " " << eye.up[1] << " " << eye.up[2] << ", forward " << eye.forward[0] << " "
+                              << eye.forward[1] << " " << eye.forward[2] << ", iris scale " << eye.iris_scale << "\n";
+                }
             }
         }
         return 0;

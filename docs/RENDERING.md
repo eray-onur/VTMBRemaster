@@ -124,9 +124,21 @@ OpenBL evaluates the ambient cube and the two local lights (above) per pixel wit
 
 ## Eyes (`Eyes`)
 
-391 materials: `$basetexture` is the white of the eye, `$iris` an iris disc with an alpha mask. Each eye is its own small mesh (a cap about 0.5 units in radius on human heads; `MdlMesh::material_type` 1, parameter 0 or 1 for the two eyes), and its texture coordinates are an exact front projection of the cap, spanning 0 to 1 across it. OpenBL draws the iris from those coordinates: iris texture at (uv − 0.5) / 0.58 + 0.5, blended by its alpha. The size 0.58 is measured in the original, where an iris spans about 0.58 of the eye opening's width (`sm_hub_1`, the haven bum's dialogue close-up).
+391 materials: `$basetexture` is the white of the eye, `$iris` an iris disc with an alpha mask. Each eye is its own small mesh, a cap about 0.5 units in radius on human heads. Its `MdlMesh::material_type` is 1, and its parameter names its eyeball (`MdlModel::eyeballs`); on Doris and the Killer alike, the left eye's mesh names the eyeball at +z.
 
-Not done: the eyes looking at a target (in dialogue they follow the player), the small specular glint near the pupil, and `$vampire` (10 materials). The model field at +0xd8 holds one record per head with eyelid flex ramps, not eyeball geometry, so the original's projection data is still unknown.
+**The iris projection.** The iris is projected onto the eye the way StudioRender's `R_StudioEyeballPosition` (0x2c0502c0) does it:
+- The eye looks from the eyeball's centre (its bone's pose times `origin`) straight at a view target. With none set, it looks along −`forward`, the way it rests: out of the head on the side where the eyeballs sit.
+- It is turned 2 × `z_offset` to the side (0 on the heads checked).
+- `right` = forward × up and `up` = right × forward.
+- The iris texture's coordinates are u = 0.5 − s·right·(p − centre) and v = 0.5 − s·up·(p − centre), with s the eyeball's `iris_scale`.
+- `CharacterRenderer` computes the two rows per eyeball and frame in model space, puts them in the eye mesh's material rows 4 and 5 (`MaterialParams::transform2_u`/`v`, which the eyes shader does not otherwise use) and flags them with `kIrisProjected`. The shader applies them to the skinned position.
+- An iris spans 1 / `iris_scale` units: 0.5 on Doris (scale 2) and 0.55 on the Killer. That agrees with the 0.58 of the eye opening measured on the original. The earlier front projection of the mesh's texture coordinates, (uv − 0.5) / 0.58 + 0.5, still draws eyes whose mesh names no eyeball.
+
+**The lids.** They follow the gaze, as `R_StudioEyelidFACS` has them ([formats/models.md](formats/models.md#structures)). Where only the iris turns, Doris looking up over her glasses would look out under half-closed lids.
+
+**Where the eyes look:** [ANIMATION.md](ANIMATION.md#eyes).
+
+Not done: the small specular glint near the pupil, and `$vampire` (10 materials).
 
 ## Unlit surfaces (`UnlitGeneric`)
 

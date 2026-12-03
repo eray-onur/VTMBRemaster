@@ -116,7 +116,7 @@ struct MaterialParams {
     std::array<float, 4> transform_v{0, 1, 0, 0};
     std::array<float, 4> color{1, 1, 1, 1};       // $color, $alpha.
     std::array<float, 4> self_illum_tint{1, 1, 1, 0};
-    std::array<float, 4> transform2_u{1, 0, 0, 0}; // $texture2transform (UnlitTwoTexture).
+    std::array<float, 4> transform2_u{1, 0, 0, 0}; // $texture2transform (UnlitTwoTexture); eyes: the iris's rows.
     std::array<float, 4> transform2_v{0, 1, 0, 0};
     std::array<float, 4> envmap_tint{1, 1, 1, 0};   // $envmaptint (encoded, as authored); w: $envmapcontrast.
     std::array<float, 4> envmap_tone{1, 4, 0, 0};   // x: $envmapsaturation; y: $detailscale.
