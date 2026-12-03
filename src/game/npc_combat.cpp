@@ -290,6 +290,19 @@ void npc_step(sim::World& world, sim::Entity& e, float dx, float dy) {
     sim::Trace t = world.trace(lifted, {lifted[0] + dx, lifted[1] + dy, lifted[2]}, sim::kNpcHullMins,
                                sim::kNpcHullMaxs, kMask, e.id());
     if (t.start_solid) {
+        // In something (a door's leaf that swung against it, a wall it
+        // touches): out of it by the nearest free spot, a few units off at
+        // most, and on from there the next time.
+        for (const float r : {1.0f, 2.0f, 4.0f}) {
+            for (int k = 0; k < 8; ++k) {
+                const float a = static_cast<float>(k) * 0.7853982f;
+                const formats::Vec3 spot{lifted[0] + std::cos(a) * r, lifted[1] + std::sin(a) * r, lifted[2]};
+                if (!world.trace(spot, spot, sim::kNpcHullMins, sim::kNpcHullMaxs, kMask, e.id()).start_solid) {
+                    e.place(world, {spot[0], spot[1], p[2]}, e.yaw());
+                    return;
+                }
+            }
+        }
         return;
     }
     if (t.fraction < 0.5f && (t.contents & sim::contents::Monster)) {

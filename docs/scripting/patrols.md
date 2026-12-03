@@ -39,20 +39,20 @@ So the order matters: Setup, then Follow. Follow then Setup leaves a path withou
 | `FOLLOW_PATROL_PATH_HUNT` | `ACT_HUNT_WALK` where the model has it, else `ACT_WALK` |
 
 - The NPC walks to the point the path is at, by the map's node graph (every patrol point is a graph node), at its sequence's ground speed. The Santa Monica cop's forward walk is 53.8 units a second.
+- It opens the doors in its way, and steps round what stands in it (`game::npc_walk_to`, shared with the [scripted sequences](scripted_sequences.md#the-walk)).
 - Within 20 units of the point (`TASK_SET_TOLERANCE_DISTANCE 20`) the path moves on. There is no stop at a point by default.
-- Only an NPC nothing else has patrols (`game::NpcOwner`): the original picks the patrol in its Idle state's branch, before the disposition's stances. One that fights, reacts or talks keeps its place in the path and heads for the same point after.
+- Only an NPC nothing else has patrols (`game::NpcOwner`; a scripted sequence comes first): the original picks the patrol in its Idle state's branch, before the disposition's stances. One that fights, reacts or talks keeps its place in the path and heads for the same point after.
 - An NPC with a patrol does not roll to look around.
 - While it walks, its eyes look at where it goes next.
 
 ## Where OpenBL differs
 
 - It turns at 360 degrees a second, as OpenBL's other walkers do.
-- A point no way leads to: the NPC stands and tries again every 2 seconds. The original's failure schedule is not read.
+- A point no way leads to (or one it cannot get on towards for 3 seconds): the NPC stands and tries again every 2 seconds. The original's failure schedule is not read.
 - Weapon gaits (`ACT_WALK_<weapon>`, the relaxed runs) are not picked.
 - A walking NPC keeps the lighting of where it stood at the map's start.
 
 ## Not built
 
 - **Stops at points.** A point's `ip_percent` rolls for its `target_name`, an interesting place, where the NPC would act a while. Interesting places are not built (51 stops in 15 maps).
-- **Doors on the way** are not opened by patrollers.
 - Ten patrols are broken in the shipped maps and stay so. Among them `la_malkavian_3`'s `malk3_MapLoad`, which names a ghoul that does not exist (the Python error OpenBL prints is the original's too).

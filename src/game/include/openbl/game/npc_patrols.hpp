@@ -10,6 +10,7 @@
 #include "openbl/game/nav.hpp"
 #include "openbl/game/npc_actions.hpp"
 #include "openbl/game/npc_owner.hpp"
+#include "openbl/game/npc_walk.hpp"
 #include "openbl/sim/world.hpp"
 
 #include <functional>
@@ -48,16 +49,11 @@ public:
 
 private:
     struct Walker {
-        std::vector<formats::Vec3> path;
-        float next_plan = 0;
+        NpcWalk walk;
         float retry_at = 0;
         bool driving = false;
         std::uint32_t epoch = 0;
-        std::optional<formats::Vec3> next;
     };
-    // True once within kReach of `goal`; false while walking; nullopt if no way leads there.
-    std::optional<bool> go(sim::World& world, NpcActions& actions, sim::Entity& e, Walker& w, const formats::Vec3& goal,
-                           std::string_view activity, float time, float dt);
 
     const NavGraph* graph_ = nullptr;
     std::vector<sim::EntityId> npcs_;

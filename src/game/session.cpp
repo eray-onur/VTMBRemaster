@@ -7,6 +7,7 @@
 #include "openbl/formats/state_tree.hpp"
 #include "openbl/formats/keyvalues.hpp"
 #include "openbl/formats/path.hpp"
+#include "openbl/sim/scripted.hpp"
 #include "openbl/sim/advancement.hpp"
 #include "openbl/sim/damage.hpp"
 #include "openbl/sim/disciplines.hpp"
@@ -794,7 +795,20 @@ bool Session::start_dialogue(sim::EntityId npc) {
     // StartDialog, 0x102c0270: LookAtEntity sets the ideal yaw once),
     // unless its spawnflag 8 keeps it as it faces.
     turning_.reset();
-    const bool stays = (static_cast<int>(e->number("spawnflags", 0.0f)) & 8) != 0;
+    // One a scripted_sequence has (docs/scripting/scripted_sequences.md):
+    // the script lets it go, unless it cannot be interrupted; then the NPC
+    // talks as the script has it, and does not turn.
+    bool scripted = false;
+    if (const auto* n = dynamic_cast<const sim::Npc*>(e); n && n->script() != sim::kNoEntity) {
+        if (auto* s = dynamic_cast<sim::ScriptedSequence*>(current_->world->entity(n->script()))) {
+            if (s->interruptible()) {
+                s->cancel(*current_->world);
+            } else {
+                scripted = true;
+            }
+        }
+    }
+    const bool stays = scripted || (static_cast<int>(e->number("spawnflags", 0.0f)) & 8) != 0;
     if (const sim::Player* player = current_->world->player(); player && !stays) {
         const formats::Vec3 from = e->position();
         const formats::Vec3 to = player->feet();

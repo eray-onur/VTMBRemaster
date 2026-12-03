@@ -29,4 +29,4 @@ Each takes `reverse_outcome`, which turns its answer round, and the input `TestA
 
 ## Not yet
 
-What the census of the Steam maps still finds unhandled, by maps affected: `scripted_sequence` (9), `events_player.CreateControllerNPC` (7), cinematic camera tracks (6), `logic_choreographed_scene` (5), the newscaster's `SetFakeSilence` (5), `point_teleport`, `prop_dynamic.SetAnimation`, `prop_button.SetState`, `env_shake`, `env_physimpact` (1,899 calls in 3 maps), NPCs touching triggers, `trigger_look`.
+What the census of the Steam maps still finds unhandled, by maps affected: `events_player.CreateControllerNPC` (7; with it the 52 `scripted_sequence`s for the player's puppet, [scripted_sequences.md](scripted_sequences.md)), cinematic camera tracks (6), `logic_choreographed_scene` (5), the newscaster's `SetFakeSilence` (5), `point_teleport`, `prop_dynamic.SetAnimation`, `prop_button.SetState`, `env_shake`, `env_physimpact` (1,899 calls in 3 maps), NPCs touching triggers, `trigger_look`.

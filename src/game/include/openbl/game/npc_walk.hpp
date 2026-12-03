@@ -1,0 +1,42 @@
+#pragma once
+
+// An NPC walking to a place, as OpenBL's patrollers and scripted NPCs do
+// (game::NpcPatrols, game::ScriptedSequences): straight where the way is
+// clear, else by the map's node graph, looping a gait at its ground speed,
+// turning at 360 degrees a second, opening the doors in its way and
+// stepping round what stands in it (a door's open leaf, a chair).
+
+#include "openbl/game/nav.hpp"
+#include "openbl/game/npc_actions.hpp"
+#include "openbl/sim/world.hpp"
+
+#include <optional>
+#include <string_view>
+#include <vector>
+
+namespace openbl::game {
+
+// One walker's way, kept between steps.
+struct NpcWalk {
+    std::vector<formats::Vec3> path;
+    float next_plan = 0;
+    // Where it heads now: the next node of its way, or the goal.
+    std::optional<formats::Vec3> next;
+    // A point to the side it goes by first, round something in its way.
+    std::optional<formats::Vec3> detour;
+    float detour_until = 0;
+    float blocked = 0; // Seconds it has not got on.
+};
+
+// A step of `dt` seconds towards `goal`, looping `activity` (ACT_RUN where
+// the model lacks it). True once within `reach` of the goal (or where the
+// way ends short of it); false while walking; nullopt if no way leads
+// there. `graph` null: straight lines only.
+std::optional<bool> npc_walk_to(sim::World& world, NpcActions& actions, const NavGraph* graph, sim::Entity& e,
+                                NpcWalk& walk, const formats::Vec3& goal, std::string_view activity, float reach,
+                                float time, float dt);
+
+// Turns it towards `yaw` at the walkers' rate; true once it faces it.
+bool npc_turn_to(sim::World& world, sim::Entity& e, float yaw, float dt);
+
+} // namespace openbl::game

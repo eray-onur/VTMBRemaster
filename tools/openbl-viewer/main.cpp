@@ -42,6 +42,7 @@
 #include "openbl/game/npc_bodies.hpp"
 #include "openbl/game/npc_owner.hpp"
 #include "openbl/game/npc_patrols.hpp"
+#include "openbl/game/scripted_sequences.hpp"
 #include "openbl/sim/npc.hpp"
 #include "openbl/game/anim_events.hpp"
 #include "openbl/game/feed_animation.hpp"
@@ -740,24 +741,33 @@ public:
         npc_combat_.reset(game::NavGraph::load(gfs_, session.map()));
         npc_reactions_.reset(npc_combat_.graph());
         patrols_.reset(npc_combat_.graph());
-        // An NPC the reactions turn or move (to a noise) is theirs to turn.
-        npc_combat_.set_handled(
-            [this](sim::EntityId id) { return npc_reactions_.handling(id) || discipline_victims_.held(id); });
-        // Nor does the NPC talked to, or one held, react to what it hears.
+        scripted_.reset(npc_combat_.graph());
+        // An NPC the reactions turn or move (to a noise) is theirs to turn;
+        // one a script holds that cannot be interrupted is the script's.
+        npc_combat_.set_handled([this](sim::EntityId id) {
+            return npc_reactions_.handling(id) || discipline_victims_.held(id) || scripted_.shielded(id);
+        });
+        // Nor does the NPC talked to, one held, or one in a script react to
+        // what it hears.
         npc_reactions_.set_skip([this](sim::EntityId id) {
             const game::Dialogue* talk = session_.dialogue();
             const sim::Player* p = simulation_->player();
             return (talk && talk->npc() == id) || (p && p->feeding() == id) || feed_animation_.victim() == id ||
-                   stealth_kill_.victim() == id || discipline_victims_.held(id);
+                   stealth_kill_.victim() == id || discipline_victims_.held(id) || scripted_.possessed(id);
         });
         // NPCs fighting, talking, fed on, being killed or held by a power do
-        // not react to the player's acts.
+        // not react to the player's acts; nor those in a script that cannot
+        // be interrupted.
         simulation_->reactions().set_busy([this](sim::EntityId id) {
             const game::Dialogue* talk = session_.dialogue();
             const sim::Player* p = simulation_->player();
             return npc_combat_.fighting(id) || (talk && talk->npc() == id) || (p && p->feeding() == id) ||
-                   feed_animation_.victim() == id || stealth_kill_.victim() == id || discipline_victims_.held(id);
+                   feed_animation_.victim() == id || stealth_kill_.victim() == id || discipline_victims_.held(id) ||
+                   scripted_.shielded(id);
         });
+        // A scripted_sequence that does not override takes no NPC that
+        // fights, flees, talks or is held (CanPlaySequence).
+        simulation_->set_npc_busy([this](sim::EntityId id) { return taken_from_scripts(id); });
         arm_npcs();
         dying_.clear();
         ragdolls_.clear();
@@ -3655,7 +3665,7 @@ private:
                 look.partner = conversation_.look_at ? conversation_.look_at : player_eye;
             } else if (npc_combat_.fighting(id)) {
                 look.enemy = player_eye;
-            } else if (const auto next = patrols_.waypoint(id)) {
+            } else if (const auto next = scripted_.waypoint(id) ? scripted_.waypoint(id) : patrols_.waypoint(id)) {
                 look.waypoint = formats::Vec3{(*next)[0], (*next)[1], eyes.position[2]}; // At its eyes' height.
             }
             characters_->set_view_target(static_cast<std::int32_t>(id),
@@ -3712,6 +3722,11 @@ private:
         for (const std::string& line : npc_combat_.take_log()) {
             std::cout << "combat: " << line << "\n";
         }
+        // The NPCs scripted_sequences have (docs/scripting/scripted_sequences.md).
+        scripted_.update(*simulation_, npc_actions_, time, dt, [this](sim::EntityId id) { return taken_from_scripts(id); });
+        for (const std::string& line : scripted_.take_log()) {
+            std::cout << "script: " << line << "\n";
+        }
         // Patrols (docs/scripting/patrols.md), for the NPCs nothing else has.
         patrols_.update(*simulation_, npc_actions_, time, dt, [this](sim::EntityId id) { return owner(id); });
         for (const std::string& line : patrols_.take_log()) {
@@ -3735,12 +3750,15 @@ private:
             conversation_begins_ = true;
             conversed_line_ = 0;
             voice_mark_ = -1.0f;
-            if (conversing_ != sim::kNoEntity) {
+            if (conversing_ != sim::kNoEntity && !scripted_.shielded(conversing_)) {
                 npc_actions_.stop(*simulation_, conversing_); // Its body shows.
             }
         }
         if (conversing_ == sim::kNoEntity || !simulation_->entity(conversing_)) {
             return;
+        }
+        if (scripted_.shielded(conversing_)) {
+            return; // A script that cannot be interrupted keeps its body (the Prince at his desk).
         }
         game::ConversationBody& body = bodies_.body(conversing_);
         if (!disposition_params_) {
@@ -3815,8 +3833,21 @@ private:
             f.fighting = npc_combat_.fighting(id);
             f.reacting = npc_reactions_.handling(id) || npc_actions_.reacting(id);
             f.patrolling = patrols_.driving(id);
+            f.scripted = scripted_.possessed(id);
         }
         return game::npc_owner(f);
+    }
+
+    // Something a scripted_sequence gives way to has the NPC (unless the
+    // script cannot be interrupted): a fight, a flight, a hold.
+    bool taken_from_scripts(sim::EntityId id) {
+        const sim::Player* p = simulation_->player();
+        const game::Dialogue* talk = session_.dialogue();
+        const auto reaction = npc_reactions_.state(id);
+        return npc_combat_.fighting(id) || reaction == game::NpcReactions::State::Fleeing ||
+               reaction == game::NpcReactions::State::Cowering || (talk && talk->npc() == id) ||
+               discipline_victims_.held(id) || feed_animation_.victim() == id || stealth_kill_.victim() == id ||
+               (p && p->feeding() == id);
     }
 
     // The idle NPCs in their dispositions' stances, and those of them that
@@ -3873,6 +3904,7 @@ private:
     game::NpcCombat npc_combat_{gfs_};
     game::NpcReactions npc_reactions_;
     game::NpcPatrols patrols_;
+    game::ScriptedSequences scripted_;
     // The player's powers aimed at others (docs/scripting/disciplines.md#powers-aimed-at-others):
     // their victims, the power shown and whom it is aimed at (its highlight),
     // and a cast made this frame whose caster's effects are to play.

@@ -149,6 +149,10 @@ void Npc::save_state(formats::KvNode& out) const {
         }
         formats::add_value(p, "points", points);
     }
+    if (script_ != kNoEntity) {
+        formats::add_number(out, "script", script_);
+        formats::add_number(out, "script_state", static_cast<int>(script_state_));
+    }
     if (!loot_.empty()) {
         std::string all;
         for (const std::string& i : loot_) {
@@ -177,6 +181,13 @@ void Npc::load_state(World& world, const formats::KvNode& in) {
             at = sp + 1;
         }
         patrol_ = std::move(path);
+    }
+    script_ = kNoEntity;
+    script_state_ = ScriptState::None;
+    ++script_epoch_;
+    if (in.find("script")) {
+        script_ = static_cast<EntityId>(formats::number_of(in, "script"));
+        script_state_ = static_cast<ScriptState>(static_cast<int>(formats::number_of(in, "script_state")));
     }
     if (const formats::KvNode* n = in.find("loot")) {
         loot_.clear();

@@ -18,6 +18,7 @@ add_library(openbl_sim
     perception.cpp
     player.cpp
     reactions.cpp
+    scripted.cpp
     sound.cpp
     stealth_kill.cpp
     triggers.cpp

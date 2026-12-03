@@ -1,0 +1,79 @@
+#pragma once
+
+// The NPCs scripted_sequences have (sim::ScriptedSequence;
+// docs/scripting/scripted_sequences.md), moved and played as vampire.dll's
+// scripted schedules do: to the mark at a walk, a run or the script's own
+// gait, planted on it and turned as it faces; the pre-idle until the
+// script's time comes; the action, with its root motion; the post-idle,
+// once or for as long as nothing else waits for the NPC.
+
+#include "openbl/game/nav.hpp"
+#include "openbl/game/npc_actions.hpp"
+#include "openbl/game/npc_walk.hpp"
+#include "openbl/sim/scripted.hpp"
+#include "openbl/sim/world.hpp"
+
+#include <functional>
+#include <map>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace openbl::game {
+
+class ScriptedSequences {
+public:
+    // A new map: its graph (null: straight lines only).
+    void reset(const NavGraph* graph);
+
+    // Every script with an NPC, to `time`, `dt` seconds on. `taken`: an NPC
+    // something stronger has now (a fight, a flight, death, a hold); a
+    // script that can be interrupted lets it go, as do all of its name.
+    void update(sim::World& world, NpcActions& actions, float time, float dt,
+                const std::function<bool(sim::EntityId)>& taken = {});
+
+    // A script has it.
+    bool possessed(sim::EntityId npc) const { return puppets_.count(npc) != 0; }
+    // One that cannot be interrupted has it (spawnflag 32): nothing else
+    // moves the NPC, not even a conversation.
+    bool shielded(sim::EntityId npc) const {
+        const auto it = puppets_.find(npc);
+        return it != puppets_.end() && it->second.shielded;
+    }
+    // Where it walks to next, on its way to the mark.
+    std::optional<formats::Vec3> waypoint(sim::EntityId npc) const;
+    // What happened: "Romero walks to romero_move0_seq5", "doris_cower: Doris plays ACT_COWER".
+    std::vector<std::string> take_log() { return std::exchange(log_, {}); }
+
+    static constexpr float kReach = 2.0f; // TASK_SET_TOLERANCE_DISTANCE 2.
+
+private:
+    struct Puppet {
+        sim::EntityId script = sim::kNoEntity;
+        std::uint32_t epoch = 0;
+        sim::ScriptState shown = sim::ScriptState::None; // What it was last set to show.
+        bool shielded = false;
+        bool planted = false; // On the mark, turning as it faces.
+        NpcWalk walk;
+        float retry_at = 0;
+        int tries = 0;     // At a way to the mark.
+        float ends_at = 0; // The action's, or a post-idle's one pass.
+        std::uint32_t number = 0; // NpcActions' for what it was last shown (0: its idle).
+        bool seen = false; // By this update.
+    };
+    void drive(sim::World& world, NpcActions& actions, sim::ScriptedSequence& script, sim::Npc& npc, Puppet& p,
+               float time, float dt);
+    // Shows `name` (a label or an activity): looping if it loops, else once
+    // and held at its end. False if the model has none.
+    bool show(sim::World& world, NpcActions& actions, sim::EntityId npc, std::string_view name, float time,
+              float* ends_at = nullptr);
+
+    const NavGraph* graph_ = nullptr;
+    std::vector<sim::EntityId> scripts_;
+    std::size_t counted_ = 0;
+    std::map<sim::EntityId, Puppet> puppets_; // By NPC.
+    std::vector<std::string> log_;
+};
+
+} // namespace openbl::game

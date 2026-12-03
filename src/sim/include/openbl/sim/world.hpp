@@ -403,6 +403,14 @@ public:
     void load_state(const formats::KvNode& in);
 
     const WorldStats& stats() const { return stats_; }
+    // Something a map asked for that is not built, counted with the inputs
+    // nobody handled ("scripted_sequence.!playercontroller").
+    void note_unbuilt(std::string what) { ++stats_.unhandled_inputs[std::move(what)]; }
+    // Whether an NPC is too taken up for a scripted_sequence that does not
+    // override (fighting, fleeing, talking): the game's to say. Nobody is,
+    // without it.
+    void set_npc_busy(std::function<bool(EntityId)> busy) { npc_busy_ = std::move(busy); }
+    bool npc_busy(EntityId id) const { return npc_busy_ && npc_busy_(id); }
     void set_trace(std::function<void(const TraceEntry&)> trace) { trace_ = std::move(trace); }
 
 private:
@@ -463,6 +471,7 @@ private:
     std::uint64_t revision_ = 0;
     WorldStats stats_;
     std::function<void(const TraceEntry&)> trace_;
+    std::function<bool(EntityId)> npc_busy_;
     // Sounds.
     void update_sounds(double dt);
     const vfs::GameFileSystem* files_ = nullptr;

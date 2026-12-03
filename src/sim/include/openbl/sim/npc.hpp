@@ -18,6 +18,9 @@
 
 namespace openbl::sim {
 
+// Where a scripted_sequence has its NPC (docs/scripting/scripted_sequences.md).
+enum class ScriptState : std::uint8_t { None, WalkToMark, RunToMark, CustomMoveToMark, FaceMark, Wait, Playing, PostIdle };
+
 class Npc final : public Entity {
 public:
     using Entity::Entity;
@@ -57,10 +60,27 @@ public:
     // What the inputs complained of, as the original prints it, until taken.
     std::vector<std::string> take_patrol_warnings() { return std::exchange(patrol_warnings_, {}); }
 
+    // The scripted_sequence that has it (kNoEntity: none), and where in it;
+    // the script's to set (sim::ScriptedSequence).
+    EntityId script() const { return script_; }
+    ScriptState script_state() const { return script_state_; }
+    void set_script(EntityId script, ScriptState state) {
+        if (script != script_ || state == ScriptState::None) {
+            ++script_epoch_;
+        }
+        script_ = state == ScriptState::None ? kNoEntity : script;
+        script_state_ = state;
+    }
+    // A number new each time a script takes it or lets it go.
+    std::uint32_t script_epoch() const { return script_epoch_; }
+
     void save_state(formats::KvNode& out) const override;
     void load_state(World& world, const formats::KvNode& in) override;
 
 private:
+    EntityId script_ = kNoEntity;
+    ScriptState script_state_ = ScriptState::None;
+    std::uint32_t script_epoch_ = 0;
     std::vector<std::string> loot_;
     std::optional<PatrolPath> patrol_;
     std::uint32_t patrol_epoch_ = 0;

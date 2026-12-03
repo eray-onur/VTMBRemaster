@@ -12,6 +12,7 @@ const EntityClasses& entity_classes() {
         add_usable_classes(c);
         add_sound_classes(c);
         add_filter_classes(c);
+        add_scripted_classes(c);
         return c;
     }();
     return classes;

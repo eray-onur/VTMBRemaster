@@ -1,0 +1,470 @@
+#include "openbl/formats/keyvalues.hpp"
+#include "openbl/game/nav.hpp"
+#include "openbl/game/npc_actions.hpp"
+#include "openbl/game/scripted_sequences.hpp"
+#include "openbl/game/session.hpp"
+#include "openbl/sim/npc.hpp"
+#include "openbl/sim/scripted.hpp"
+#include "openbl/sim/world.hpp"
+#include "openbl/vfs/game_filesystem.hpp"
+#include "test_support.hpp"
+
+#include <doctest/doctest.h>
+
+#include <cmath>
+#include <map>
+#include <string>
+
+using namespace openbl;
+
+namespace {
+
+using State = sim::ScriptState;
+
+// A world of the map text, with its scripts and NPCs by name, and the
+// inputs its outputs sent counted by the name they were sent to.
+struct Stage {
+    formats::BspFile bsp;
+    std::unique_ptr<sim::World> world;
+    std::map<std::string, int, std::less<>> sent;
+
+    explicit Stage(std::string_view map) {
+        bsp.entity_pairs = formats::parse_bsp_entity_pairs(map);
+        world = std::make_unique<sim::World>(bsp);
+        world->set_trace([this](const sim::TraceEntry& t) {
+            if (!t.script) {
+                ++sent[std::string(t.target) + "." + std::string(t.input)];
+            }
+        });
+        world->start();
+    }
+    sim::EntityId id(std::string_view name) const { return world->find_by_name(name).front(); }
+    sim::ScriptedSequence& script(std::string_view name, std::size_t nth = 0) const {
+        return dynamic_cast<sim::ScriptedSequence&>(*world->entity(world->find_by_name(name)[nth]));
+    }
+    sim::Npc& npc(std::string_view name) const { return dynamic_cast<sim::Npc&>(*world->entity(id(name))); }
+    bool send(std::string_view name, std::string_view input) {
+        bool handled = false;
+        for (const sim::EntityId e : world->find_by_name(name)) {
+            handled = world->fire_input(e, input, "", sim::kNoEntity, sim::kNoEntity) || handled;
+        }
+        return handled;
+    }
+    void to(double time) { world->advance(time - world->time()); }
+};
+
+} // namespace
+
+TEST_CASE("Scripted sequences: scripts of one name start together") {
+    Stage s(R"MAP(
+{ "classname" "worldspawn" }
+{ "classname" "npc_VHumanCombatant" "targetname" "a" "origin" "0 0 0" }
+{ "classname" "npc_VHumanCombatant" "targetname" "b" "origin" "100 0 0" }
+{ "classname" "scripted_sequence" "targetname" "grp" "m_iszEntity" "a" "m_fMoveTo" "1" "origin" "50 0 0" "spawnflags" "4" }
+{ "classname" "scripted_sequence" "targetname" "grp" "m_iszEntity" "b" "m_fMoveTo" "2" "origin" "150 0 0" "spawnflags" "4" }
+)MAP");
+    CHECK(s.npc("a").script_state() == State::None);
+    CHECK(s.send("grp", "BeginSequence"));
+    CHECK(s.npc("a").script_state() == State::WalkToMark);
+    CHECK(s.npc("b").script_state() == State::RunToMark);
+    CHECK(s.npc("a").script() == s.world->find_by_name("grp")[0]);
+    CHECK(s.script("grp", 0).npc() == s.id("a"));
+    s.to(1.0);
+    s.script("grp", 0).arrived(*s.world);
+    CHECK(s.npc("a").script_state() == State::Wait);
+    CHECK_FALSE(s.script("grp", 0).ready(*s.world)); // The other is on its way still.
+    s.to(2.0);
+    s.script("grp", 1).arrived(*s.world);
+    s.to(2.04);
+    CHECK_FALSE(s.script("grp", 0).ready(*s.world));
+    CHECK_FALSE(s.script("grp", 1).ready(*s.world));
+    s.to(2.05);
+    CHECK(s.script("grp", 0).ready(*s.world));
+    CHECK(s.script("grp", 1).ready(*s.world));
+    // The inputs are the class's own.
+    CHECK(s.send("grp", "MoveToPosition"));
+    CHECK(s.send("grp", "CancelSequence"));
+    CHECK(s.npc("a").script_state() == State::None);
+    CHECK(s.npc("b").script() == sim::kNoEntity);
+    CHECK(s.world->stats().unhandled_inputs.empty());
+}
+
+TEST_CASE("Scripted sequences: started on spawn, held until begun; placed; found by class and radius") {
+    Stage s(R"MAP(
+{ "classname" "worldspawn" }
+{ "classname" "npc_VHumanCombatant" "targetname" "sitter" "origin" "0 0 0" }
+{ "classname" "npc_VHumanCombatant" "targetname" "walker" "origin" "500 0 0" }
+{ "classname" "npc_VPedestrian" "origin" "900 0 0" }
+{ "classname" "npc_VPedestrian" "targetname" "near" "origin" "1000 0 0" }
+{ "classname" "scripted_sequence" "targetname" "sit" "m_iszEntity" "sitter" "m_fMoveTo" "4" "origin" "10 20 30" "angles" "0 90 0" "spawnflags" "16" "m_iszIdle" "sit_idle" "m_iszPlay" "sit_up" }
+{ "classname" "scripted_sequence" "m_iszEntity" "walker" "m_fMoveTo" "0" "m_iszPlay" "wave" }
+{ "classname" "scripted_sequence" "targetname" "any" "m_iszEntity" "npc_VPedestrian" "m_flRadius" "64" "origin" "1010 0 0" "m_fMoveTo" "5" }
+{ "classname" "scripted_sequence" "targetname" "far" "m_iszEntity" "sitter" "m_flRadius" "64" "origin" "1010 0 0" }
+)MAP");
+    sim::ScriptedSequence& sit = s.script("sit");
+    CHECK(s.npc("sitter").script_state() == State::None);
+    s.to(0.99);
+    CHECK(sit.npc() == sim::kNoEntity);
+    s.to(1.0);
+    // Taken a second in, and put on the mark as it faces.
+    CHECK(sit.npc() == s.id("sitter"));
+    CHECK(s.npc("sitter").script_state() == State::Wait);
+    CHECK(s.npc("sitter").position()[0] == doctest::Approx(10.0f));
+    CHECK(s.npc("sitter").position()[2] == doctest::Approx(30.0f));
+    CHECK(s.npc("sitter").yaw() == doctest::Approx(90.0f));
+    CHECK(sit.pre_idle() == "sit_idle");
+    CHECK(sit.action() == "sit_up");
+    s.to(100.0);
+    CHECK_FALSE(sit.ready(*s.world)); // Named: held in its pre-idle.
+    CHECK(s.send("sit", "BeginSequence"));
+    CHECK_FALSE(sit.ready(*s.world));
+    s.to(100.05);
+    CHECK(sit.ready(*s.world));
+    // The unnamed one starts by itself, and is ready at once.
+    const sim::EntityId unnamed = s.npc("walker").script();
+    REQUIRE(unnamed != sim::kNoEntity);
+    auto& wave = dynamic_cast<sim::ScriptedSequence&>(*s.world->entity(unnamed));
+    CHECK(s.npc("walker").script_state() == State::Wait);
+    CHECK(wave.ready(*s.world));
+    // By classname, within the radius of the mark: the nearer pedestrian.
+    CHECK(s.send("any", "BeginSequence"));
+    CHECK(s.script("any").npc() == s.id("near"));
+    CHECK(s.npc("near").script_state() == State::FaceMark);
+    s.script("any").arrived(*s.world);
+    CHECK(s.npc("near").script_state() == State::Wait);
+    // Nobody of that name within the radius: it looks again every second.
+    CHECK(s.send("far", "BeginSequence"));
+    CHECK(s.script("far").npc() == sim::kNoEntity);
+    REQUIRE(s.script("far").next_think());
+    CHECK(*s.script("far").next_think() == doctest::Approx(101.05));
+}
+
+TEST_CASE("Scripted sequences: the action, its outputs, the post-idle, removal") {
+    Stage s(R"MAP(
+{ "classname" "worldspawn" }
+{ "classname" "npc_VHumanCombatant" "targetname" "bob" "origin" "0 0 0" }
+{ "classname" "scripted_sequence" "targetname" "once" "m_iszEntity" "bob" "m_iszPlay" "wave" "OnBeginSequence" "began,Trigger,,0,-1" "OnEndSequence" "ended,Trigger,,0,-1" }
+{ "classname" "scripted_sequence" "targetname" "again" "m_iszEntity" "bob" "m_iszPlay" "wave" "m_iszPostIdle" "rest" "spawnflags" "260" "OnEndSequence" "ended2,Trigger,,0,-1" }
+{ "classname" "scripted_sequence" "targetname" "killed" "m_iszEntity" "bob" "m_iszPlay" "wave" "OnEndSequence" "ended3,Trigger,,0,-1" }
+)MAP");
+    sim::ScriptedSequence& once = s.script("once");
+    const sim::EntityId once_id = s.id("once");
+    s.send("once", "BeginSequence");
+    CHECK(s.npc("bob").script_state() == State::Wait);
+    s.to(0.05);
+    REQUIRE(once.ready(*s.world));
+    once.begin_action(*s.world);
+    CHECK(s.npc("bob").script_state() == State::Playing);
+    s.to(1.0);
+    CHECK(s.sent["began.Trigger"] == 1);
+    CHECK(s.sent["ended.Trigger"] == 0);
+    // No post-idle: the NPC is let go, and the script removed 0.1 s on.
+    CHECK_FALSE(once.action_done(*s.world));
+    CHECK(s.npc("bob").script() == sim::kNoEntity);
+    CHECK(once.npc() == sim::kNoEntity);
+    s.to(1.09);
+    CHECK(s.sent["ended.Trigger"] == 1);
+    CHECK_FALSE(s.world->entity(once_id)->removed());
+    s.to(1.1);
+    CHECK(s.world->entity(once_id)->removed());
+
+    // Repeatable, with a post-idle that loops: it stays, the NPC in it,
+    // until something else waits for the NPC.
+    sim::ScriptedSequence& again = s.script("again");
+    s.send("again", "BeginSequence");
+    s.to(1.2);
+    again.begin_action(*s.world);
+    CHECK(again.action_done(*s.world));
+    CHECK(s.npc("bob").script_state() == State::PostIdle);
+    CHECK(again.has(sim::script_flags::LoopPostIdle));
+    CHECK_FALSE(again.next_queued());
+    // Begun again in its post-idle: it waits its own turn, and starts over.
+    s.send("again", "BeginSequence");
+    CHECK(again.next_queued());
+    const std::uint32_t epoch = s.npc("bob").script_epoch();
+    again.post_idle_done(*s.world);
+    CHECK(again.npc() == s.id("bob"));
+    CHECK(s.npc("bob").script_state() == State::Wait);
+    CHECK(s.npc("bob").script_epoch() != epoch);
+    CHECK_FALSE(again.next_queued());
+    s.to(2.0);
+    CHECK_FALSE(s.world->entity(s.id("again"))->removed());
+
+    // Killed in the middle: the NPC is let go, and nothing more is fired.
+    s.send("again", "CancelSequence");
+    s.send("killed", "BeginSequence");
+    s.to(2.1);
+    s.script("killed").begin_action(*s.world);
+    const sim::EntityId killed = s.id("killed");
+    CHECK(s.world->fire_input(killed, "Kill", "", sim::kNoEntity, sim::kNoEntity));
+    CHECK(s.world->entity(killed)->removed());
+    CHECK(s.npc("bob").script() == sim::kNoEntity);
+    s.to(3.0);
+    CHECK(s.sent["ended3.Trigger"] == 0);
+    CHECK(s.sent["ended2.Trigger"] == 1);
+}
+
+TEST_CASE("Scripted sequences: an NPC in a script is waited for; the map's chains; priority") {
+    Stage s(R"MAP(
+{ "classname" "worldspawn" }
+{ "classname" "npc_VHumanCombatant" "targetname" "bob" "origin" "0 0 0" }
+{ "classname" "npc_VHumanCombatant" "targetname" "amy" "origin" "0 100 0" }
+{ "classname" "scripted_sequence" "targetname" "A" "m_iszEntity" "bob" "m_iszPlay" "wave" "m_iszPostIdle" "rest" "spawnflags" "260" }
+{ "classname" "scripted_sequence" "targetname" "B" "m_iszEntity" "bob" "m_iszPlay" "bow" "spawnflags" "4" }
+{ "classname" "scripted_sequence" "targetname" "P" "m_iszEntity" "bob" "m_iszPlay" "bow" "spawnflags" "516" }
+{ "classname" "scripted_sequence" "targetname" "C" "m_iszEntity" "bob" "m_iszPlay" "bow" "spawnflags" "4" }
+{ "classname" "scripted_sequence" "targetname" "leg1" "m_iszEntity" "amy" "m_fMoveTo" "1" "origin" "50 100 0" "m_iszNextScript" "leg2" }
+{ "classname" "scripted_sequence" "targetname" "leg2" "m_iszEntity" "amy" "m_fMoveTo" "1" "origin" "90 100 0" }
+{ "classname" "scripted_sequence" "targetname" "X" "m_iszEntity" "amy" "m_iszPlay" "bow" "spawnflags" "4" }
+{ "classname" "aiscripted_sequence" "targetname" "ai" "m_iszEntity" "amy" "m_iszPlay" "bow" "spawnflags" "4" }
+)MAP");
+    sim::ScriptedSequence &a = s.script("A"), &b = s.script("B"), &p = s.script("P"), &c = s.script("C");
+    s.send("A", "BeginSequence");
+    s.to(0.1);
+    a.begin_action(*s.world);
+    CHECK(a.action_done(*s.world)); // Its post-idle, looping.
+    // B waits behind A: bob stays A's until its post-idle is cut short.
+    s.send("B", "BeginSequence");
+    CHECK(a.next_queued());
+    CHECK(b.npc() == sim::kNoEntity);
+    CHECK(s.npc("bob").script() == s.id("A"));
+    CHECK_FALSE(b.next_think()); // It has found its NPC.
+    // C puts B out of the queue; P, with priority, puts C out and stays.
+    s.send("C", "BeginSequence");
+    s.send("P", "BeginSequence");
+    s.send("B", "BeginSequence");
+    REQUIRE(b.next_think()); // Not taken: it looks again every second.
+    int looks = 0;
+    for (double t = 0.2; t < 3.65; t += 0.1) {
+        const double before = *b.next_think();
+        s.to(t);
+        looks += *b.next_think() != before;
+    }
+    CHECK(looks == 3);
+    a.post_idle_done(*s.world);
+    CHECK(s.npc("bob").script() == s.id("P"));
+    CHECK(p.npc() == s.id("bob"));
+    CHECK(a.npc() == sim::kNoEntity);
+    CHECK_FALSE(a.next_queued());
+    CHECK(c.npc() == sim::kNoEntity);
+
+    // A chain the map made: nothing else is let in, and it hands amy on
+    // without a post-idle.
+    sim::ScriptedSequence &leg1 = s.script("leg1"), &leg2 = s.script("leg2");
+    CHECK(leg1.next_queued());
+    s.send("leg1", "BeginSequence");
+    CHECK(s.npc("amy").script_state() == State::WalkToMark);
+    s.send("X", "BeginSequence");
+    CHECK(s.script("X").npc() == sim::kNoEntity);
+    CHECK(s.script("X").next_think());
+    s.send("X", "CancelSequence");
+    // Nor does an aiscripted_sequence wait its turn.
+    s.send("ai", "BeginSequence");
+    CHECK(s.script("ai").npc() == sim::kNoEntity);
+    CHECK(s.npc("amy").script() == s.id("leg1"));
+    leg1.arrived(*s.world);
+    s.to(s.world->time() + 0.05);
+    REQUIRE(leg1.ready(*s.world));
+    leg1.begin_action(*s.world);
+    CHECK_FALSE(leg1.action_done(*s.world));
+    CHECK(s.npc("amy").script() == s.id("leg2"));
+    CHECK(s.npc("amy").script_state() == State::WalkToMark);
+    leg2.arrived(*s.world);
+    CHECK_FALSE(leg2.ready(*s.world));
+    s.to(s.world->time() + 0.05);
+    CHECK(leg2.ready(*s.world)); // Never begun itself: its time is its arrival.
+}
+
+TEST_CASE("Scripted sequences: the busy, the player's puppet, and saves") {
+    Stage s(R"MAP(
+{ "classname" "worldspawn" }
+{ "classname" "info_player_start" "origin" "0 -200 0" }
+{ "classname" "npc_VHumanCombatant" "targetname" "bob" "origin" "0 0 0" }
+{ "classname" "npc_VHumanCombatant" "targetname" "amy" "origin" "0 100 0" }
+{ "classname" "scripted_sequence" "targetname" "A" "m_iszEntity" "bob" "m_iszPlay" "wave" "spawnflags" "4" }
+{ "classname" "scripted_sequence" "targetname" "O" "m_iszEntity" "amy" "m_iszPlay" "wave" "spawnflags" "68" }
+{ "classname" "scripted_sequence" "targetname" "N" "m_iszEntity" "amy" "m_fMoveTo" "1" "origin" "50 100 0" "m_iszPlay" "wave" "spawnflags" "36" }
+{ "classname" "scripted_sequence" "targetname" "puppet" "m_iszEntity" "!playercontroller" "m_iszPlay" "wave" "OnBeginSequence" "began,Trigger,,0,-1" }
+)MAP");
+    sim::ScriptedSequence &a = s.script("A"), &o = s.script("O"), &n = s.script("N");
+    // The busy are not taken, unless the script overrides.
+    bool busy = true;
+    s.world->set_npc_busy([&](sim::EntityId) { return busy; });
+    s.send("A", "BeginSequence");
+    CHECK(a.npc() == sim::kNoEntity);
+    s.send("O", "BeginSequence");
+    CHECK(o.npc() == s.id("amy"));
+    CHECK(o.interruptible());
+    s.send("O", "CancelSequence");
+    busy = false;
+    s.to(1.0); // A looks again.
+    CHECK(a.npc() == s.id("bob"));
+    s.send("A", "CancelSequence");
+    // The player's controller NPC is not built: such a script does nothing.
+    CHECK(s.send("puppet", "BeginSequence"));
+    CHECK(s.script("puppet").npc() == sim::kNoEntity);
+    CHECK_FALSE(s.script("puppet").next_think());
+    CHECK(s.world->stats().unhandled_inputs.at("scripted_sequence.!playercontroller") == 1);
+    s.to(3.0);
+    CHECK(s.sent["began.Trigger"] == 0);
+
+    // Saved on its way to the mark, and loaded.
+    s.send("N", "BeginSequence");
+    CHECK_FALSE(n.interruptible());
+    REQUIRE(s.npc("amy").script_state() == State::WalkToMark);
+    formats::KvNode script_saved, npc_saved;
+    n.save_state(script_saved);
+    s.npc("amy").save_state(npc_saved);
+    s.send("N", "CancelSequence");
+    CHECK(s.npc("amy").script() == sim::kNoEntity);
+    n.load_state(*s.world, script_saved);
+    s.npc("amy").load_state(*s.world, npc_saved);
+    CHECK(n.npc() == s.id("amy"));
+    CHECK(s.npc("amy").script() == s.id("N"));
+    CHECK(s.npc("amy").script_state() == State::WalkToMark);
+    n.arrived(*s.world); // The one on its way, counted still.
+    CHECK_FALSE(n.ready(*s.world));
+    s.to(s.world->time() + 0.05);
+    CHECK(n.ready(*s.world));
+}
+
+TEST_CASE("Scripted sequences integration: Doris runs to her corner and cowers") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {"Gangrel", false, [](std::string_view) {}, {}});
+    session.start("sm_diner_1");
+    sim::World& world = session.world();
+    const sim::EntityId doris = world.find_by_name("Doris").front();
+    const sim::EntityId cower = world.find_by_name("doris_cower").front();
+    auto& script = dynamic_cast<sim::ScriptedSequence&>(*world.entity(cower));
+    game::NpcActions actions(fs);
+    const auto graph = game::NavGraph::load(fs, "sm_diner_1");
+    game::ScriptedSequences scripted;
+    scripted.reset(graph ? &*graph : nullptr);
+    int plays = 0;
+    const auto run = [&](double seconds) {
+        for (const double end = world.time() + seconds; world.time() < end - 1e-6;) {
+            session.advance(0.05);
+            const float t = static_cast<float>(world.time());
+            scripted.update(world, actions, t, 0.05f);
+            actions.update(world, t);
+            for (const std::string& line : scripted.take_log()) {
+                plays += line.find("plays ACT_COWER") != std::string::npos;
+            }
+        }
+    };
+    run(0.5);
+    CHECK_FALSE(scripted.possessed(doris));
+    const formats::Vec3 mark = script.position();
+    const formats::Vec3 from = world.entity(doris)->position();
+    CHECK(std::hypot(mark[0] - from[0], mark[1] - from[1]) > 40.0f);
+    world.fire_input(cower, "BeginSequence", "", sim::kNoEntity, sim::kNoEntity);
+    run(0.2);
+    CHECK(scripted.possessed(doris));
+    CHECK(scripted.waypoint(doris));
+    REQUIRE(actions.playing(doris));
+    CHECK(actions.playing(doris)->activity == "ACT_RUN");
+    run(2.0);
+    // On the mark, facing as it faces, cowering.
+    const formats::Vec3 at = world.entity(doris)->position();
+    CHECK(std::hypot(mark[0] - at[0], mark[1] - at[1]) < 2.6f);
+    CHECK(std::abs(std::remainder(world.entity(doris)->yaw() - script.yaw(), 360.0f)) < 1.0f);
+    CHECK(plays >= 1);
+    REQUIRE(actions.playing(doris));
+    CHECK(actions.playing(doris)->activity == "ACT_COWER");
+    // Its next script is itself: she cowers again and again, the script never removed.
+    run(8.0);
+    CHECK(plays >= 3);
+    CHECK(scripted.possessed(doris));
+    CHECK_FALSE(world.entity(cower)->removed());
+    // Something stronger takes her: the script lets go.
+    scripted.update(world, actions, static_cast<float>(world.time()), 0.05f, [&](sim::EntityId id) { return id == doris; });
+    CHECK_FALSE(scripted.possessed(doris));
+    CHECK(dynamic_cast<sim::Npc&>(*world.entity(doris)).script() == sim::kNoEntity);
+    // Dead, she is let go, and not taken again.
+    world.fire_input(cower, "BeginSequence", "", sim::kNoEntity, sim::kNoEntity);
+    CHECK(script.npc() == doris);
+    world.hurt_npc(doris, 1.0e6f, 0, sim::kNoEntity);
+    run(0.1);
+    CHECK(script.npc() == sim::kNoEntity);
+    world.fire_input(cower, "BeginSequence", "", sim::kNoEntity, sim::kNoEntity);
+    CHECK(script.npc() == sim::kNoEntity);
+    CHECK(script.next_think()); // It looks again every second.
+}
+
+TEST_CASE("Scripted sequences integration: Romero leaves his couch for the gate") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {"Gangrel", false, [](std::string_view) {}, {}});
+    session.start("hw_cemetery_1");
+    sim::World& world = session.world();
+    const sim::EntityId romero = world.find_by_name("romero").front();
+    game::NpcActions actions(fs);
+    const auto graph = game::NavGraph::load(fs, "hw_cemetery_1");
+    game::ScriptedSequences scripted;
+    scripted.reset(graph ? &*graph : nullptr);
+    std::vector<std::string> log;
+    const auto run = [&](double seconds) {
+        for (const double end = world.time() + seconds; world.time() < end - 1e-6;) {
+            session.advance(0.05);
+            const float t = static_cast<float>(world.time());
+            scripted.update(world, actions, t, 0.05f);
+            actions.update(world, t);
+            for (std::string& line : scripted.take_log()) {
+                log.push_back(std::move(line));
+            }
+        }
+    };
+    // The level script begins romero_seq1 as the map loads: he is put on
+    // his couch, plays its idle once, then loops it as his post-idle.
+    run(1.0);
+    const sim::EntityId seq1 = world.find_by_name("romero_seq1").front();
+    const auto& npc = dynamic_cast<const sim::Npc&>(*world.entity(romero));
+    CHECK(npc.script() == seq1);
+    const formats::Vec3 couch = world.entity(seq1)->position();
+    CHECK(std::hypot(world.entity(romero)->position()[0] - couch[0], world.entity(romero)->position()[1] - couch[1]) < 1.0f);
+    REQUIRE(actions.playing(romero));
+    CHECK(actions.playing(romero)->sequence == "CouchTV_idle_01");
+    run(6.0);
+    CHECK(npc.script_state() == State::PostIdle);
+    // The walk out: four legs chained by the map; the first waits its turn
+    // behind the couch's script, whose post-idle it cuts short.
+    const std::string legs[] = {"romero_move0_seq5", "romero_move1_seq5", "romero_move2_seq5", "romero_seq5"};
+    world.fire_input(world.find_by_name(legs[0]).front(), "BeginSequence", "", sim::kNoEntity, sim::kNoEntity);
+    std::vector<sim::EntityId> leg_ids;
+    for (const std::string& leg : legs) {
+        leg_ids.push_back(world.find_by_name(leg).front());
+    }
+    run(0.2);
+    CHECK(npc.script() == leg_ids[0]);
+    CHECK(npc.script_state() == State::WalkToMark);
+    CHECK_FALSE(world.entity(seq1)->removed()); // Repeatable.
+    const formats::Vec3 gate = world.entity(leg_ids[3])->position();
+    double done = 0;
+    for (int i = 0; i < 600 && npc.script() != sim::kNoEntity; ++i) {
+        run(0.05);
+        done = world.time();
+    }
+    CHECK(npc.script() == sim::kNoEntity);
+    const formats::Vec3 at = world.entity(romero)->position();
+    CHECK(std::hypot(at[0] - gate[0], at[1] - gate[1]) < 3.0f);
+    // He walked all of it, through the caretaker's door (which he opens,
+    // stepping round its leaf): no leg had to put him on its mark. Some 320
+    // units at his walk's 53.8 a second, and four turns.
+    for (const std::string& line : log) {
+        CHECK(line.find("no way") == std::string::npos);
+    }
+    CHECK(done - 7.2 > 5.5);
+    CHECK(done - 7.2 < 9.5);
+    run(0.3);
+    for (int i = 0; i < 3; ++i) {
+        CHECK(world.entity(leg_ids[i])->removed());
+    }
+    CHECK(world.entity(romero)->hidden()); // The last leg's OnEndSequence hides him.
+}

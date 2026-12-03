@@ -1081,8 +1081,10 @@ std::size_t World::load_prop_collision(const vfs::GameFileSystem& files) {
         const Entity& e = *entities_[id];
         const std::string_view cls = e.classname();
         const std::string model = formats::normalize_game_path(e.value("model"));
-        if (!cls.starts_with("prop_") || cls.starts_with("prop_doorknob") || !model.ends_with(".mdl") ||
-            e.value("solid") == "0") {
+        // Not door knobs, nor ornaments (prop_dynamic_ornament: worn or held
+        // by the entity they are attached to, as Romero his shotgun).
+        if (!cls.starts_with("prop_") || cls.starts_with("prop_doorknob") ||
+            cls.starts_with("prop_dynamic_ornament") || !model.ends_with(".mdl") || e.value("solid") == "0") {
             continue;
         }
         // Solid 2: its box; otherwise (6, VPhysics, and prop_physics) its .phy.

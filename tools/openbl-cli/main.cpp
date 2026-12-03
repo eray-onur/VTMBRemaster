@@ -36,6 +36,10 @@
 #include <optional>
 #include <span>
 #include <unordered_map>
+#include "openbl/game/nav.hpp"
+#include "openbl/game/npc_actions.hpp"
+#include "openbl/game/npc_patrols.hpp"
+#include "openbl/game/scripted_sequences.hpp"
 #include "openbl/game/session.hpp"
 #include "openbl/script/python_host.hpp"
 #include "openbl/sim/player.hpp"
@@ -1808,12 +1812,37 @@ int cmd_sim(const std::vector<std::string_view>& all_args) {
                                     c2 == std::string::npos ? "" : spec.substr(c2 + 1), 0.0, sim::kNoEntity,
                                     sim::kNoEntity);
     }
+    // The NPCs' scripted sequences and patrols run as in the game
+    // (docs/scripting/scripted_sequences.md, patrols.md): what waits for a
+    // script to end goes on.
+    auto actions = std::make_unique<game::NpcActions>(gfs);
+    auto graph = game::NavGraph::load(gfs, session.map());
+    game::ScriptedSequences scripted;
+    game::NpcPatrols patrols;
+    scripted.reset(graph ? &*graph : nullptr);
+    patrols.reset(graph ? &*graph : nullptr);
     for (double t = 0; t < seconds; t += 0.1) {
         if (session.advance(std::min(0.1, seconds - t))) {
             const auto feet = session.world().player()->feet();
             std::cout << "\nlevel change to " << session.map() << ", the player at " << feet[0] << " " << feet[1]
                       << " " << feet[2] << "\n";
+            actions = std::make_unique<game::NpcActions>(gfs);
+            graph = game::NavGraph::load(gfs, session.map());
+            scripted.reset(graph ? &*graph : nullptr);
+            patrols.reset(graph ? &*graph : nullptr);
         }
+        const float now = static_cast<float>(session.world().time());
+        scripted.update(session.world(), *actions, now, 0.1f);
+        patrols.update(session.world(), *actions, now, 0.1f, [&](sim::EntityId id) {
+            return scripted.possessed(id) ? game::NpcOwner::Scripted : game::NpcOwner::Idle;
+        });
+        actions->update(session.world(), now);
+        for (const std::string& line : scripted.take_log()) {
+            char time[32];
+            std::snprintf(time, sizeof(time), "%8.2f  ", session.world().time());
+            std::cout << time << "script: " << line << "\n";
+        }
+        patrols.take_log();
     }
     // The sounds playing at the end: the schemes' tracks, then the rest.
     std::cout << "\nsounds playing:\n";
