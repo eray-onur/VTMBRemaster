@@ -31,8 +31,8 @@ struct ShotPoint {
     // "Bone: <name>" or "Attachment: <name>", as written.
     std::string attach_pos = "Origin";
     ShotAttach attach = ShotAttach::None;
-    // [forward, right, up] from the attach position, in the facing the
-    // attach type picks.
+    // [forward, left, up] from the attach position: in the facing for Follow
+    // and FollowEntAngles, in world axes for None and FollowNoAngles.
     Vec3 offset{};
 };
 
@@ -41,14 +41,15 @@ struct CameraShot {
     std::optional<ShotPoint> start; // None: from wherever the camera is.
     std::optional<ShotPoint> end;   // None: the camera does not move.
     std::vector<ShotPoint> targets; // Looks at the one, or halfway between two.
-    // CameraConstraints. The defaults are the how-to's example values.
-    float move_speed = 350.0f;  // Units per second.
-    float move_accel = 200.0f;  // Units per second per second.
-    float turn_accel = 45.0f;
-    Vec3 max_turn_rate{90.0f, 90.0f, 90.0f}; // Degrees per second.
-    float distance_tolerance = 12.0f;
-    Vec3 angular_tolerance{10.0f, 10.0f, 10.0f};
-    float fov = 75.0f;            // Degrees.
+    // CameraConstraints, with the DLLs' defaults for those a shot leaves
+    // out (client.dll's reader, 0x10028e7c).
+    float move_speed = 150.0f;  // Units per second.
+    float move_accel = 50.0f;   // Units per second per second.
+    float turn_accel = 30.0f;   // Degrees per second per second.
+    Vec3 max_turn_rate{90.0f, 90.0f, 90.0f}; // Degrees per second: pitch, yaw, roll.
+    float distance_tolerance = 10.0f;
+    Vec3 angular_tolerance{1.0f, 1.0f, 1.0f};
+    float fov = 75.0f;            // Degrees, 20 to 120.
     bool dialog_pov = false;      // NPCs look at the camera, not the player's eyes.
     bool auto_position = false;   // AutoPositionFromTarget.
     bool show_hud = false;

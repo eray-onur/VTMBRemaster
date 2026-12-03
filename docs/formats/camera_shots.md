@@ -37,27 +37,49 @@ Each point has:
 | `Position` | whose position: `Player`, `DialogTarget` (the NPC talked to), `GrappleTarget`, `GrappleAttacker`, `GrappleVictim`, `World` (the origin), `Named` (an entity the caller names) |
 | `AttachPos` | where on it: `Origin`, `Center`, `EyePosition`, `Bottom`, `Top`, `AbsMin`, `AbsMax`, `Bone: <name>` (`Bip01 Head`, `cam_bone`, …) or `Attachment: <name>` (`camera_position`, `screen`, …) |
 | `AttachType` | `Follow`: moves with it, the offset turned by its facing; `FollowEntAngles`: the same, by the entity's facing; `FollowNoAngles`: moves with it, the offset in world axes; `None`: placed once, when the shot starts |
-| `OffsetOrigin` | `[forward, right, up]` from that position, in units. The guide: "[ 40, -10, 25 ] would be 40 inches in front of our position, 10 to our left, and 25 above us" |
+| `OffsetOrigin` | `[forward, left, up]` from that position, in units: in the facing for `Follow` and `FollowEntAngles` (Source's `AngleMatrix`, whose second column is left), in world axes for `None` and `FollowNoAngles` (vampire.dll 0x1006f43c). The guide's "[ 40, -10, 25 ] would be 40 inches in front of our position, 10 to our left" has the sign backwards; `stealth_kill.txt`'s own comment calls `[64, 64, 96]` "to the left" |
 
 The how-to also names `OffsetOrig` and `OffsetAngles`, and says `OffsetAngle` "currently isn't implemented"; no shipped shot uses them. `npcfollowmove.txt` writes its vectors without quotes (`[-60, 0, 72]`), which a plain KeyValues reading would split at the spaces; OpenBL quotes bracketed runs first.
 
-Constraints (the how-to's example values in brackets, which OpenBL takes as defaults):
+Constraints (the DLLs' defaults for those a shot leaves out in brackets, client.dll's reader 0x10028e7c):
 
 | Key | Meaning |
 |---|---|
-| `MoveSpeed` [350] | units per second |
-| `MoveAccel` [200] | units per second², speeding up and slowing down |
-| `MaxTurnRate` [90 90 90], `TurnAccel` [45] | turning limits, degrees per second |
-| `DistanceTolerance` [12], `AngularTolerance` [10 10 10] | a followed point may move this far before the camera follows |
-| `FieldOfView` [75] | degrees, in the game's terms (horizontal at 4:3, as `default_fov`) |
-| `DialogPOV` | NPCs look at the camera rather than the player's eyes |
-| `AutoPositionFromTarget` | moves the camera so the two targets are at the screen's top and bottom |
-| `ShowHud`, `DrawViewmodel`, `SnapOnShotChange`, `SyncRotateOnMove` | flags the guide does not describe |
+| `MoveSpeed` [150] | units per second |
+| `MoveAccel` [50] | units per second², speeding up from rest and braking to stop |
+| `MaxTurnRate` [90 90 90], `TurnAccel` [30] | each angle's (pitch, yaw, roll) top turning rate, degrees per second, and how fast that rate rises and falls |
+| `DistanceTolerance` [10], `AngularTolerance` [1 1 1] | once there (within 1 unit, each angle within 1 degree), how far the goal or the look may move before the camera follows again |
+| `FieldOfView` [75] | degrees, 20 to 120, in the game's terms (horizontal at 4:3, as `default_fov`); the view takes it at once |
+| `DialogPOV` | NPCs look at where the camera is heading rather than the player's eyes (50 of the 72 shots) |
+| `AutoPositionFromTarget` | backs the camera off along the line from the look point until the lower target is in view (CenterFullView, DialogMediumShot, MediumShot) |
+| `SyncRotateOnMove` | while it moves, it turns so as to finish as it arrives |
+| `SnapOnShotChange` | a shot taking over another starts on its end point |
+| `ShowHud`, `DrawViewmodel` | the HUD and the weapon in view (not done) |
 
 ## Conversations
 
 A conversation opens with the NPC's `default_camera` keyvalue: a shot's name (`DialogDefault` on 1,784 NPCs, `DialogDefaultWoman` on 30) or a file (`vdata/CameraShots/DialogDefaultWoman.txt` on 24, `Cabbie.txt`, `Mercurio.txt`, …), meaning that file's shot. Three names the maps use are defined nowhere (`Chunk3`, `ChangDialog`, `Zhao`); OpenBL falls back to `DialogDefault` for them and for NPCs without the key. Several files besides `dialogdefault.txt` define a shot named `DialogDefault` (`dynamic2.txt`, `johnny.txt`, `prince_beat.txt`, …); a name finds the shot in its own file first. A dialogue line can switch shots with `pc.SetCamera("tTherese")` (100 times in the dialogue files: `tTherese` 41, `tJeanette` 39, `Chunk2` 12, …).
 
-`DialogDefault` puts the camera 40 units in front of the NPC and 65 above its feet (61 for `DialogDefaultWoman`), looking at its head bone, at 40 degrees: a close-up. Footage of the original shows the camera flying there from the player's eyes in about half a second, the HUD up until it arrives, the dialogue box after; when the talk ends it flies back. The NPC turns to face the player first.
+`DialogDefault` puts the camera 40 units in front of the NPC and 65 above its feet (61 for `DialogDefaultWoman`), looking at its head bone, at 40 degrees: a close-up.
 
-OpenBL's camera moves at `MoveSpeed`, slowing at `MoveAccel` to stop on the point (so it covers the last stretch at √(2·accel·distance)); turns straight to the target each frame; and widens or narrows its field of view in step with the distance covered. Coming back, it heads for the player's eyes at the same speeds and turns back to where the player looked. The killer in `sm_diner_1` framed this way matches the original's close-up. Not yet: the turn limits (`MaxTurnRate`, `TurnAccel`), `AngularTolerance`, `AutoPositionFromTarget`, `DialogPOV`, attachments and named entities; NPCs turn at once rather than over time. `GrappleAttacker` and `GrappleVictim` are the player and its victim during a stealth kill ([scripting/stealth_kills.md](../scripting/stealth_kills.md)), the only grapple with a shot.
+**How the camera runs a shot.** `game::ShotCamera` follows the original. vampire.dll's `CBaseCineCam` (`camera_cinematic`) places the shot's points about 24 times a second, and client.dll's `C_BaseCineCamera` moves and turns the view:
+- **The points.** They follow their entities live (the target tracks the head bone as it moves). The one exception is a shot whose Start point has `AttachType` None: then all four points stay where they were when it started (0x1006f010), which only special-case.txt's `Follow` does. The look point is the target, or halfway between two. The goal is the End point, backed off by `AutoPositionFromTarget`.
+- **The start.** From the Start point, looking at the target, if the shot has one; otherwise from the view, as it looks.
+- **Moving** (0x10001fe0). From rest at `MoveAccel` up to `MoveSpeed`, never below 1 unit a second. It brakes once its stopping distance, v²/2a, reaches what is left. It counts as there within 1 unit, and then holds still until the goal is `DistanceTolerance` away.
+- **Turning** (0x10001d40). Each angle turns on its own toward the look:
+  - with `SyncRotateOnMove`, while moving, so as to finish as the camera arrives (`time_to_arrive`);
+  - otherwise, at a rate rising at `TurnAccel` to `MaxTurnRate` and falling to stop on the angle.
+  - An angle settles within 1 degree, then holds until it is off by `AngularTolerance`. So a close-up keeps the pitch it settled on at the start through a head's sway: `DialogDefaultWoman` holds within 7 degrees, `DialogDefault` within 10. The original has a quirk here: it snaps when a turn crosses 0/360 degrees, and OpenBL turns smoothly through it.
+- **The field of view** is the shot's from the first frame. Footage of the original goes from the player's view to the 40-degree close-up in one frame.
+- **The end.** When a conversation ends, the original deletes its camera and the view cuts back to the player's eyes (0x10178400); the footage shows the cut for Doris and the Killer. A stealth kill's camera flies back to the eyes at the shot's speed, turning and widening as it goes (OpenBL's choice).
+
+**Points.**
+- Attachments (`Attachment: <name>`) are the model's, as drawn.
+- `Bone: <name>` is the bone as drawn, about the head without it.
+- `Center` and `Top` stand at 36 and 72 above the feet, and `EyePosition` at 64, where the original takes the bounding box's centre and top and the NPC's eye from its head bone.
+
+**Not yet:** named entities (cinematics' `startent`/`endent`/`target1`/`target2`), `ShowHud`, `DrawViewmodel`.
+
+**OpenBL keeps its fallback.** Where an NPC's `default_camera` names no shot, the original has no camera at all (`CreateNamedShotCamera` gives up, 0x10070506). OpenBL takes `DialogDefault`. `GrappleAttacker` and `GrappleVictim` are the player and its victim during a stealth kill ([scripting/stealth_kills.md](../scripting/stealth_kills.md)), the only grapple with a shot.
+
+**Framing against the footage.** The original's Doris close-up pitches about 3 degrees down where OpenBL's stays level. With the hold zones that pitch is whatever the camera settled on as it set off, so it depends on where the player and Doris stood. In the footage she stands at the register (her `use_interesting` walks between interesting places, not done yet). In OpenBL she stands at her map origin, 9 units above the floor there (whether the original drops NPCs to the floor is not read).

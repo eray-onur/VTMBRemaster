@@ -2,6 +2,7 @@
 
 #include "openbl/formats/keyvalues.hpp"
 
+#include <algorithm>
 #include <cstdlib>
 
 namespace openbl::formats {
@@ -164,7 +165,7 @@ std::vector<CameraShot> parse_camera_shots(std::string_view text) {
                         } else if (iequals(k, "AngularTolerance")) {
                             shot.angular_tolerance = vector(v, shot.angular_tolerance);
                         } else if (iequals(k, "FieldOfView")) {
-                            shot.fov = number(v, shot.fov);
+                            shot.fov = std::clamp(number(v, shot.fov), 20.0f, 120.0f);
                         } else if (iequals(k, "DialogPOV")) {
                             shot.dialog_pov = number(v, 0.0f) != 0.0f;
                         } else if (iequals(k, "AutoPositionFromTarget")) {

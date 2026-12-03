@@ -503,6 +503,9 @@ struct Conversation {
     float voice_time = 0;
     bool cut = false;
     std::shared_ptr<const std::vector<formats::VcdEvent>> events;
+    // What the NPC looks at instead of the player's eyes: where the camera
+    // is heading, for a shot with DialogPOV (vampire.dll 0x1026b871).
+    std::optional<formats::Vec3> look_at;
 };
 
 class Scene {
@@ -901,7 +904,15 @@ public:
                 lift(64.0f); // No such bone drawn: about the head.
             }
         } else if (pos.size() > 11 && formats::iequals(pos.substr(0, 11), "Attachment:")) {
-            lift(64.0f); // Attachments: not yet.
+            std::string_view name = pos.substr(11);
+            while (!name.empty() && name.front() == ' ') {
+                name.remove_prefix(1);
+            }
+            if (const auto p = characters_ ? characters_->attachment_position(drawn, name) : std::nullopt) {
+                at.position = *p;
+            } else {
+                lift(64.0f); // None drawn: about the head.
+            }
         }
         return at;
     }
@@ -3595,8 +3606,8 @@ private:
             const auto [name, level] = session_.disposition_of(gazing_);
             gaze.set_disposition((*disposition_params_)[game::find_disposition(*disposition_params_, name, level)]);
         }
-        std::optional<formats::Vec3> partner;
-        if (const sim::Player* player = simulation_->player()) {
+        std::optional<formats::Vec3> partner = conversation_.look_at;
+        if (const sim::Player* player = simulation_->player(); player && !partner) {
             const formats::Vec3 feet = player->feet();
             partner = formats::Vec3{feet[0], feet[1], feet[2] + 64.0f};
         }
@@ -4173,6 +4184,7 @@ int run(const Options& options) {
         // The dialogue camera: the NPC's shot while talking, then back to the
         // player's eyes; and the view it left.
         std::optional<game::ShotCamera> shot_camera;
+        bool shot_talk = false; // The shot is a conversation's: it cuts back at the end.
         sim::EntityId shot_npc = sim::kNoEntity;
         game::CameraView player_view;
         double hud_clock = 0.0; // Seconds, for the HUD's messages.
@@ -5353,6 +5365,10 @@ int run(const Options& options) {
                     conversation.voice_time = speaking ? static_cast<float>(mixer.position(voice)) : 0.0f;
                     conversation.cut = line_cut;
                     conversation.events = line_events;
+                    // DialogPOV: the NPC looks where the camera is heading.
+                    if (shot_camera && shot_talk && !shot_camera->returning() && shot_camera->shot().dialog_pov) {
+                        conversation.look_at = shot_camera->goal();
+                    }
                 }
                 scene->converse(conversation);
             }
@@ -5465,7 +5481,9 @@ int run(const Options& options) {
                     // The shot's field of view is the game's: horizontal at 4:3.
                     const float fov = glm::degrees(2.0f * std::atan(std::tan(glm::radians(shot->fov) * 0.5f) * 0.75f));
                     const bool reached = shot_camera && shot_camera->reached();
-                    shot_camera.emplace(*shot, here, fov);
+                    const bool snap = shot_camera && shot->snap_on_shot_change;
+                    shot_camera.emplace(*shot, here, fov, snap);
+                    shot_talk = talk != nullptr;
                     if (reached) {
                         shot_camera->keep_reached();
                     }
@@ -5485,7 +5503,9 @@ int run(const Options& options) {
                         back.pitch = drawn->pitch;
                         back.yaw = drawn->yaw;
                     }
-                    shot_camera->leave(back);
+                    // A conversation's camera is gone at its end: a cut
+                    // (vampire.dll 0x10178400); a stealth kill's flies back.
+                    shot_camera->leave(back, shot_talk);
                 }
                 shot_camera->update(std::min(dt, 0.1f), [&](const formats::ShotPoint& p) {
                     return scene->shot_point(p, shot_npc);
