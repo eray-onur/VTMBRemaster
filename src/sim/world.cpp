@@ -1676,6 +1676,136 @@ bool World::damage(EntityId id, const Entity::Damage& damage) {
     return e->take_damage(*this, damage);
 }
 
+bool World::explode(std::string_view params, const formats::Vec3& origin, EntityId inflictor) {
+    // The first params_explosion of that name (FindEntityByName and a cast
+    // to CParamsExplosion, 0x10104650).
+    const Entity* p = nullptr;
+    for (const EntityId id : find_by_name(params)) {
+        if (entities_[id]->classname() == "params_explosion") {
+            p = entities_[id].get();
+            break;
+        }
+    }
+    if (!p) {
+        return false; // "%s could not find explosion parameters: %s"
+    }
+    // The explosion (0x10104730): what its spawnflags pick.
+    const int flags = p->spawnflags();
+    const auto number = [&](std::string_view key) { return p->number(key); };
+    ExplosionEffect fx;
+    fx.origin = origin;
+    if ((flags & 1) && number("dl_radius") > 1.0f) {
+        fx.light = true;
+        std::sscanf(std::string(p->value("dl_color")).c_str(), "%d %d %d", &fx.r, &fx.g, &fx.b);
+        fx.radius = number("dl_radius");
+        fx.seconds = number("dl_time");
+        fx.decay = number("dl_decay");
+        fx.exponent = static_cast<int>(number("dl_exponent"));
+    }
+    if (flags & 4) {
+        fx.particle = std::string(p->value("particle"));
+    }
+    if (fx.light || !fx.particle.empty()) {
+        request_explosion_effect(fx);
+    }
+    // Damage (flag 2): the game rules' RadiusDamage (0x10128850), a blast's
+    // (and a burn's with flag 64), from the explosion to the nearest point of
+    // each thing within dmg_radius it may hurt (damage_players,
+    // damage_npcs, damage_breakables) that a line reaches unless flag 512
+    // says through walls: the amount less the distance times the amount
+    // over the radius, at least 1, as so many dice of lethal damage.
+    const float amount = number("dmg_amount"), radius = number("dmg_radius");
+    if ((flags & 2) && amount > 0 && radius > 0) {
+        const int bits = damage_bits::Blast | ((flags & 64) ? damage_bits::Burn : 0);
+        const bool through_walls = (flags & 512) != 0;
+        const float falloff = amount / radius;
+        const auto reaches = [&](EntityId id, const formats::Vec3& spot) -> std::optional<float> {
+            float d = 0;
+            for (int k = 0; k < 3; ++k) {
+                d += (spot[k] - origin[k]) * (spot[k] - origin[k]);
+            }
+            d = std::sqrt(d);
+            if (d > radius) {
+                return std::nullopt;
+            }
+            if (!through_walls) {
+                const Trace t = trace(origin, spot, {0, 0, 0}, {0, 0, 0}, contents::Solid | contents::Debris, inflictor);
+                if (t.fraction < 1.0f && t.entity != static_cast<std::int32_t>(id)) {
+                    return std::nullopt;
+                }
+                if (t.start_solid) {
+                    d = 0;
+                }
+            }
+            return std::max(1.0f, amount - d * falloff);
+        };
+        const auto nearest = [&](const formats::Vec3& at, const formats::Vec3& lo, const formats::Vec3& hi) {
+            formats::Vec3 p2{};
+            for (int k = 0; k < 3; ++k) {
+                p2[k] = std::clamp(origin[k], at[k] + lo[k], at[k] + hi[k]);
+            }
+            return p2;
+        };
+        if (player_ && p->value("damage_players") != "0" && !player_->dead()) {
+            if (const auto points = reaches(player_->id(), nearest(player_->feet(), player_->mins(), player_->maxs()))) {
+                player_->hurt(*this, DiceDamage{DamageKind::Lethal, static_cast<int>(*points), bits}, inflictor);
+            }
+        }
+        for (EntityId id = 0; id < entities_.size(); ++id) {
+            Entity& e = *entities_[id];
+            if (e.removed() || e.hidden() || id == inflictor) {
+                continue;
+            }
+            if (npc_solid_class(e.classname()) && p->value("damage_npcs") != "0") {
+                Character* c = character(id);
+                if (!c || dead(*c)) {
+                    continue;
+                }
+                if (const auto points = reaches(id, nearest(e.position(), kNpcHullMins, kNpcHullMaxs))) {
+                    const int taken = roll_damage(*c, DiceDamage{DamageKind::Lethal, static_cast<int>(*points), bits},
+                                                  sound_rng_);
+                    hurt_npc(id, static_cast<float>(taken), bits, inflictor);
+                }
+            } else if (const PhysicsProps::Body* b = physics_.body(id); b && p->value("damage_breakables") != "0") {
+                formats::Vec3 lo{1e30f, 1e30f, 1e30f}, hi{-1e30f, -1e30f, -1e30f};
+                for (std::size_t i = 0; i < b->points.size(); ++i) {
+                    const formats::Vec3 c = PhysicsProps::corner(*b, i);
+                    for (int k = 0; k < 3; ++k) {
+                        lo[k] = std::min(lo[k], c[k]);
+                        hi[k] = std::max(hi[k], c[k]);
+                    }
+                }
+                if (const auto points = reaches(id, nearest({0, 0, 0}, lo, hi))) {
+                    damage(id, {std::floor(*points), bits, origin, inflictor});
+                }
+            }
+        }
+    }
+    if (flags & 8) {
+        Shake s;
+        s.origin = origin;
+        s.amplitude = number("shk_amp");
+        s.frequency = number("shk_freq");
+        s.duration = number("shk_dur");
+        s.radius = number("shk_radius");
+        s.in_air = number("shk_inair") != 0;
+        request_shake(s);
+    }
+    if ((flags & 32) && number("snd_dist") > 1.0f && !p->value("snd_name").empty()) {
+        // Its sound, heard to snd_dist, at a pitch between snd_pitch_min and
+        // snd_pitch_max (percent; 100 each unless given).
+        const int lo = p->value("snd_pitch_min").empty() ? 100 : static_cast<int>(number("snd_pitch_min"));
+        const int hi = p->value("snd_pitch_max").empty() ? 100 : static_cast<int>(number("snd_pitch_max"));
+        Sound s;
+        s.path = std::string(p->value("snd_name"));
+        s.origin = origin;
+        s.soundlevel = soundlevel_for_radius(number("snd_dist"));
+        s.pitch = static_cast<float>(std::uniform_int_distribution<int>(std::min(lo, hi), std::max(lo, hi))(sound_rng_)) / 100.0f;
+        start_sound(std::move(s));
+    }
+    return true;
+}
+
 bool World::convert_to_physics(EntityId id, bool debris, bool restoring) {
     Entity* e = entity(id);
     if (!e || e->removed() || physics_.has(id) || !files_) {

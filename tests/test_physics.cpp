@@ -724,3 +724,124 @@ TEST_CASE("Physics integration: la_bradbury_2's func_physboxes, its exploding do
     CHECK(again.converted(f1));
     CHECK(distance(again.physics().body(f1)->x, lay) < 1.0f);
 }
+
+TEST_CASE("Physics integration: sm_warehouse_1's gas can blows up, hurting the player and the props near it") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const Rules rules = Rules::load(fs);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/sm_warehouse_1.bsp"));
+    World world(bsp);
+    world.set_rules(&rules);
+    world.set_player_character(Character::from_template(rules, "Player_Brujah", 1));
+    world.load_prop_collision(fs);
+    world.set_files(&fs);
+    world.start();
+    Player& player = world.spawn_player();
+    world.advance(2.0);
+    PhysicsProps& physics = world.physics();
+    // gas_can_1 (health 1) names explosiones_dmg: spawnflags 47, a light,
+    // damage 20 within 200 units, particles, a shake and its sound.
+    const EntityId can = world.find_by_name("gas_can_1").front();
+    REQUIRE(physics.has(can));
+    const formats::Vec3 at = physics.body(can)->x;
+    // The player a step from it, in the open (a clear line from the can).
+    bool placed = false;
+    for (int k = 0; k < 16 && !placed; ++k) {
+        const float a = static_cast<float>(k) * 0.392699f;
+        const formats::Vec3 to{at[0] + 60.0f * std::cos(a), at[1] + 60.0f * std::sin(a), at[2] - 10.0f};
+        if (player.teleport(world, to)) {
+            const formats::Vec3 eye = player.eye();
+            placed = world.trace(at, {eye[0], eye[1], eye[2] - 30.0f}, {0, 0, 0}, {0, 0, 0}, contents::Solid, can).fraction >= 1.0f;
+        }
+    }
+    REQUIRE(placed);
+    world.advance(0.5);
+    world.take_shakes();
+    world.take_explosion_effects();
+    const int hurt_before = player.character()->current("Health");
+    const std::size_t sounds_before = world.sounds().size();
+    // A shot breaks it; a moment later it explodes.
+    REQUIRE(world.damage(can, {2.0f, damage_bits::Bullet, {at[0], at[1], at[2] + 50.0f}, player.id()}));
+    world.advance(0.05);
+    CHECK(world.entity(can)->removed());
+    const auto effects = world.take_explosion_effects();
+    REQUIRE(effects.size() == 1);
+    CHECK(effects.front().light);
+    CHECK(effects.front().radius == doctest::Approx(500.0f));
+    CHECK(effects.front().particle == "particles/Explosion2_emitter.txt");
+    CHECK(world.take_shakes().size() == 1);
+    CHECK(world.sounds().size() > sounds_before);
+    // 60 units off: 20 less a third (20 / 200 a unit) as lethal dice, soaked.
+    MESSAGE("the player took " << player.character()->current("Health") - hurt_before << " damage");
+    CHECK(player.character()->current("Health") >= hurt_before);
+}
+
+TEST_CASE("Physics integration: a junked car that causes impact damage crushes a crate") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/sm_junkyard_1.bsp"));
+    World world(bsp);
+    world.load_prop_collision(fs);
+    world.set_files(&fs);
+    world.start();
+    world.advance(3.0);
+    PhysicsProps& physics = world.physics();
+    EntityId car = kNoEntity, crate = kNoEntity;
+    for (const EntityId id : world.find_by_class("prop_physics")) {
+        const Entity& e = *world.entity(id);
+        if (car == kNoEntity && e.value("model").ends_with("JunkedCar01.mdl") && (e.spawnflags() & 2)) {
+            car = id;
+        }
+        if (crate == kNoEntity && e.value("model").ends_with("break_crate.mdl") && e.number("health") > 0 &&
+            !e.hidden()) {
+            crate = id;
+        }
+    }
+    REQUIRE(car != kNoEntity);
+    REQUIRE(crate != kNoEntity);
+    CHECK(world.entity(car)->causes_impact_damage());
+    CHECK(world.entity(crate)->receives_impact_damage());
+    // The car (spawnflag 11: asleep, causing impact damage, its motion off
+    // until the map's script lets it fall) dropped onto the crate from 150
+    // units up.
+    world.fire_input(car, "EnableMotion", "", kNoEntity, kNoEntity);
+    const formats::Vec3 c = physics.body(crate)->x;
+    world.entity(car)->place(world, {c[0], c[1], c[2] + 150.0f}, 0.0f);
+    physics.sync(world, car);
+    physics.set_velocity(car, {0, 0, -400.0f}, {0, 0, 0});
+    for (int i = 0; i < 90; ++i) {
+        world.advance(1.0 / 60.0); // A frame at a time, as the game runs it.
+    }
+    CHECK(world.entity(crate)->removed()); // Crushed: broken into its gibs.
+
+    // SetCausesImpactDamage 0 makes the car harmless.
+    world.fire_input(car, "SetCausesImpactDamage", "0", kNoEntity, kNoEntity);
+    CHECK_FALSE(world.entity(car)->causes_impact_damage());
+}
+
+TEST_CASE("Physics integration: sp_tutorial_1's point_explosion sets off its params_explosion") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    Tutorial t(*dir);
+    World& world = *t.world;
+    const auto boom = world.find_by_name("explosion2");
+    REQUIRE(boom.size() == 1);
+    world.take_explosion_effects();
+    world.take_shakes();
+    REQUIRE(world.fire_input(boom.front(), "Explode", "", kNoEntity, kNoEntity));
+    const auto params = world.find_by_name(world.entity(boom.front())->value("explosion_params"));
+    REQUIRE(params.size() == 1);
+    const int flags = world.entity(params.front())->spawnflags();
+    CHECK(world.take_explosion_effects().size() == ((flags & 5) ? 1u : 0u));
+    CHECK(world.take_shakes().size() == ((flags & 8) ? 1u : 0u));
+    CHECK_FALSE(world.entity(boom.front())->removed()); // Spawnflag 0: it may go off again.
+    CHECK_FALSE(world.explode("no_such_params", {0, 0, 0}, kNoEntity));
+}

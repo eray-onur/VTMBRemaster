@@ -3203,6 +3203,29 @@ private:
                 shake_.start({s.amplitude, s.frequency, s.duration, s.radius}, s.origin, player->eye(), fight_clock_);
             }
         }
+        // Explosions' sights (params_explosion): their light and particles,
+        // the particle file named as its definition ("particles/X.txt": X).
+        for (const sim::World::ExplosionEffect& fx : simulation_->take_explosion_effects()) {
+            if (fx.light) {
+                dynamic_lights_.add({fx.origin[0], fx.origin[1], fx.origin[2]}, fx.r, fx.g, fx.b, fx.exponent, fx.radius,
+                                    fx.seconds, fx.decay, time);
+            }
+            if (!fx.particle.empty()) {
+                std::string name = formats::normalize_game_path(fx.particle);
+                if (name.starts_with("particles/")) {
+                    name = name.substr(10);
+                }
+                if (name.ends_with(".txt")) {
+                    name.resize(name.size() - 4);
+                }
+                if (const auto index = particles_->add(name, fx.origin)) {
+                    timed_effects_.push_back(CharacterEffect{*index, 0, {}, false, CharacterEffect::Screen::No,
+                                                             {0, 0, 0}, time + 5.0f});
+                    timed_effects_.back().fixed = {fx.origin[0], fx.origin[1], fx.origin[2]};
+                }
+            }
+            std::cout << "explosion at " << fx.origin[0] << " " << fx.origin[1] << " " << fx.origin[2] << "\n";
+        }
         for (const formats::Vec3& at : npc_combat_.take_bursts()) {
             if (const auto index = particles_->add("grenade_frag_emitter", at)) {
                 timed_effects_.push_back(CharacterEffect{*index, 0, {}, false, CharacterEffect::Screen::No,

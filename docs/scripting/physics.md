@@ -11,7 +11,7 @@ The original's physics is **Ipion** (IVP), in `Bin/vphysics.dll`, under Source's
 | Spawnflag | Count | Meaning |
 |---|---|---|
 | 1 | 645 | Starts asleep: still until something wakes it |
-| 2 | 39 | Takes no physics damage (not built) |
+| 2 | 39 | Causes impact damage ([below](#impact-damage)) |
 | 4 | 382 | Debris (see [below](#debris)) |
 | 8 | 53 | Motion disabled: never moves until `EnableMotion` |
 
@@ -144,7 +144,7 @@ The tutorial's crates break into seven boards and four splinters, fading after 4
 
 **`FadeOutKill`** (`0x1018f9f0`, the gibs' fade): the prop is drawn whole until the delay given, then fades out over one to two seconds (`RandomFloat(1, 2)`; OpenBL draws it at that alpha, `Entity::alpha`), debris while fading (the fade's think sets that collision group on a prop without one), and is removed.
 
-**`explosion_params`** (4 props: the junkyard's barrel, the warehouse's gas cans): the prop finds the entity it names, a `params_explosion`, and sets it off where it broke. *Not built:* `params_explosion` (its damage to players, NPCs and breakables, light, shake, particles and sound).
+**`explosion_params`** (4 props: the junkyard's barrel, the warehouse's gas cans): the prop finds the entity it names, a `params_explosion`, and sets it off at its middle ([params_explosion](#params_explosion)), before it is removed.
 
 ## Debris
 
@@ -171,13 +171,53 @@ In `hw_ash_sewer_1` the wall's 22 pieces lie in each other, hidden; the relay sh
 
 54 in the maps, most aimed at doors (32 `func_door_rotating`, 27 `func_brush`, 7 `prop_dynamic`): Bradbury's doors torn off, `hw_chinese_1`'s. `ConvertTarget` (`CPhysConvert`, `0x100502b0`) fires `OnConvert` and makes each entity `target` names a physics object where it stands, awake: the original swaps it for a `simple_physics_brush` (a brush model) or `simple_physics_prop` of the same model, name and pose (`0x1004ff40`), off its parent, debris if `makedebris`, and removes it. *OpenBL's:* the entity itself becomes the physics object (`World::convert_to_physics`): its body is a brush model's from the collision lump or a model's `.phy`, its class's own behaviour stops (only the inputs every entity has reach it: a door no longer opens), its parent no longer carries it, and damage pushes it. It keeps its classname. Saves keep what was converted and where it lies. Not built: `swapmodel` (no map sets it), `make_physhand_target` (an `AddFlag2(2)`).
 
+## params_explosion
+
+44 in the maps: an explosion's settings (`CParamsExplosion`), which `point_explosion` (90; `Explode`), breakable props and `func_breakable`s (`explosion_params`) set off at a point. Code: `World::explode`, `sim::PointExplosion`; the viewer shows the light and particles (`World::take_explosion_effects`). Tests: `tests/test_physics.cpp`, "gas can", "point_explosion".
+
+The explosion (`0x10104730`) does what the spawnflags pick:
+
+| Flag | What | Keys |
+|---|---|---|
+| 1 | A light (`te->DynamicLight`) | `dl_color`, `dl_radius` (above 1), `dl_time`, `dl_decay`, `dl_exponent` |
+| 2 | Damage | `dmg_amount`, `dmg_radius` (both above 0), `damage_players`, `damage_npcs`, `damage_breakables` |
+| 4 | Particles | `particle` (a particle file, `particles/X.txt`; the viewer starts definition X) |
+| 8 | A screen shake | `shk_amp`, `shk_freq`, `shk_dur`, `shk_radius`, `shk_inair` |
+| 32 | A sound | `snd_name`, heard to `snd_dist` (above 1; Source's sound level for that radius), pitch `snd_pitch_min` to `snd_pitch_max` percent (100 each unless given) |
+| 64 | The damage burns too (`DMG_BURN`) | |
+| 512 | The damage goes through walls | |
+
+**The damage** is the game rules' RadiusDamage (`0x10128850`). It reaches each thing within `dmg_radius` that it may hurt: the player unless `damage_players` is 0 (its `FL_CLIENT`), NPCs unless `damage_npcs` is 0 (`FL_NPC`), breakables unless `damage_breakables` is 0 (`0x20000000`; *OpenBL takes the physics props for those*). It is measured to the nearest point of each, and needs a clear line there unless flag 512 is set (or the line meets the thing itself). Each takes the amount less the distance × the amount over the radius, at least 1, as that many dice of lethal blast damage (`CVDmg_t::Set`): the player and NPCs roll and soak them as any dice, while props lose the dice as points and are pushed. *Not built:* its water rules (the explosion under water reaches only what is in water, and in air only what is not under water), and the noise NPCs hear (`0x800`). In the test, the warehouse's gas can (20 within 200 units) hurts the player standing 60 units off.
+
+`point_explosion` with spawnflag 1 is removed once it goes off.
+
+## Impact damage
+
+Things struck by a physics object are hurt by it only when the striker **causes** impact damage and the struck **receives** it (`CBaseEntity::TakeDamageFromCollision`, `0x100a8400`):
+
+| | Causes | Receives |
+|---|---|---|
+| `prop_physics` | spawnflag 2 (`0x10191770`; `SetCausesImpactDamage` sets it): 39 props, the junkyard's cars and crates, the temple's traps, `sp_soc_1`'s boulder | with health left (`m_takedamage` 2, `0x1018fe50`) |
+| `func_physbox` | spawnflag 8 (`0x1004e8a0`): 3 in the warehouse | no |
+| characters | what they strike has flag `0x20000000` | always |
+| the world, anything else | no | no |
+
+So nothing breaks by falling or being thrown against a wall: only those few strikers hurt what they hit. The damage is Source's `CalculatePhysicsImpactDamage` with the NPC table (`CalculateDefaultPhysicsDamage`, `0x10152060`; the player's table at `0x1057d268`, the NPCs' at `0x1057d360`):
+
+- **Too slight, none:** the striker under 2 kg, or under 5 kg and slower than 36 units/s, or slower than 24 units/s and turning slower than 360°/s.
+- **Turning:** if it turns faster than 360°/s, its angular momentum (its inertia times its turning, degrees) × the scale, read in the angular table (10,000: 10; 22,500: 25; 40,000: 50; 62,500: 500).
+- **The blow:** the energy each lost in the collision (the drop in speed, squared, times the mass; the striker's × 4 from 500 kg), over the struck's mass, × the scale, read in the linear table (22,500: 5; 62,500: 10; 122,500: 50; 250,000: 100; 1,000,000: 500), added on.
+- A striker under 5 kg does at most 2.
+- **The scale** is the struck's `physdamagescale` (0.1 for 0: CBreakableProp's Spawn).
+
+It is a crush's damage (`DMG_CRUSH`) from the striker, so it pushes as well. Code: `PhysicsProps::impact_damage`, `Entity::causes_impact_damage`, `receives_impact_damage`. Test: a junked car dropped on a junkyard crate crushes it. *Not built:* strikes on characters (the traps falling on the player and NPCs) wait for NPCs and the player to stand in props' way.
+
 ## Not built
 
 - NPCs against props.
 - The momentum throw (`PhysicsMomentumThrow`, `0x1014d140`: what is carried flung by the player's own movement).
-- Impact damage: props hurt by striking things and striking others (`physdamagescale`, spawnflag 2, `SetCausesImpactDamage`, `CBaseCombatCharacter::ReceivesImpactDamage`), so a thrown crate does not break.
+- Impact damage on characters (above).
 - NPCs' blows and shots at props; the original's first-frame rule (damage in the frame a prop was made only fires its events).
-- `params_explosion`.
 - `prop_ragdoll` (38), the constraints.
 - `func_breakable` (135): brushes that break.
 - Impact and scrape sounds.

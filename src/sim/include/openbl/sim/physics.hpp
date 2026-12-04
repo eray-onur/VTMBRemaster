@@ -242,6 +242,11 @@ private:
     std::optional<Carry> carry_;
     double carry_time_ = 0; // Time not yet stepped.
     std::set<EntityId> debris_; // The bodies that are debris, for World::trace.
+    // Bodies that touched each other this tick (the lower id first), for impact damage.
+    std::set<std::pair<EntityId, EntityId>> touched_;
+    // Impact damage after a tick: each pair that touched, the one struck
+    // hurt by the other if that causes it (docs/scripting/physics.md#impact-damage).
+    void impact_damage(World& world, const std::map<EntityId, std::pair<Vec3, Vec3>>& before);
 };
 
 } // namespace openbl::sim

@@ -132,6 +132,32 @@ float number(const formats::SurfaceProperty& s, std::string_view key, float fall
     return v.empty() ? fallback : std::strtof(v.front().c_str(), nullptr);
 }
 // What NPCs and props rest on: the world, brush entities, props (not NPCs).
+// Source's impact damage tables (impactdamagetable_t; vampire.dll's
+// 0x1057d268 for the player, 0x1057d360 for NPCs and all else).
+struct ImpactEntry {
+    float impulse, damage;
+};
+struct ImpactTable {
+    std::vector<ImpactEntry> linear, angular;
+    float min_speed_sqr, min_rot_speed_sqr, min_mass, small_mass_max, small_mass_cap, small_mass_min_speed_sqr,
+        large_mass_min, large_mass_scale;
+};
+const ImpactTable kNpcImpactTable{{{22500, 5}, {62500, 10}, {122500, 50}, {250000, 100}, {1000000, 500}},
+                                  {{10000, 10}, {22500, 25}, {40000, 50}, {62500, 500}},
+                                  576, 129600, 2, 5, 2, 1296, 500, 4};
+
+// ReadDamageTable: the damage of the last entry whose impulse it reaches.
+float read_damage_table(const std::vector<ImpactEntry>& table, float impulse) {
+    float damage = 0;
+    for (const ImpactEntry& e : table) {
+        if (impulse < e.impulse) {
+            break;
+        }
+        damage = e.damage;
+    }
+    return damage;
+}
+
 constexpr std::int32_t kMask =
     contents::Solid | contents::Window | contents::Grate | contents::Moveable | contents::Debris;
 
@@ -737,6 +763,10 @@ void PhysicsProps::collide(World& world, EntityId id, Body& b, float h, std::vec
             if (t.entity >= 0 && bodies_.count(static_cast<EntityId>(t.entity)) && !bodies_.at(static_cast<EntityId>(t.entity)).frozen) {
                 c.other = static_cast<EntityId>(t.entity);
             }
+            if (t.entity >= 0 && bodies_.count(static_cast<EntityId>(t.entity))) {
+                const auto o = static_cast<EntityId>(t.entity);
+                touched_.insert({std::min(id, o), std::max(id, o)});
+            }
             c.at = t.end;
             c.n = n;
             c.closing = -dot(moved, n) / h;
@@ -1021,6 +1051,7 @@ void PhysicsProps::collide_others(World& world, EntityId id, Body& b, std::vecto
             if (const float along = length(slide); along > 1e-6f) {
                 fix = sub(fix, scale(slide, std::min(1.0f, b.friction * o.friction * depth / along)));
             }
+            touched_.insert({std::min(id, other_id), std::max(id, other_id)});
             {
                 Contact k;
                 k.body = id;
@@ -1123,6 +1154,13 @@ void PhysicsProps::advance(World& world, double seconds) {
         if (active.empty()) {
             break;
         }
+        // Each moving body's velocity as the tick begins, for impact damage.
+        std::map<EntityId, std::pair<Vec3, Vec3>> before;
+        for (const EntityId id : active) {
+            const Body& b = bodies_.at(id);
+            before[id] = {b.v, b.w};
+        }
+        touched_.clear();
         for (int s = 0; s < kSubsteps; ++s) {
             for (auto& [id, b] : bodies_) {
                 b.x_prev = b.x;
@@ -1193,6 +1231,86 @@ void PhysicsProps::advance(World& world, double seconds) {
             }
         }
         watch_carried(world);
+        impact_damage(world, before);
+    }
+}
+
+void PhysicsProps::impact_damage(World& world, const std::map<EntityId, std::pair<Vec3, Vec3>>& before) {
+    // CBaseEntity::TakeDamageFromCollision (0x100a8400): the one struck is
+    // hurt if the other causes impact damage and it receives it, by
+    // CalculateDefaultPhysicsDamage (0x10152060: Source's
+    // CalculatePhysicsImpactDamage with the NPC table) times its
+    // physdamagescale; a crush's damage (DMG_CRUSH), from the other.
+    struct Hit {
+        EntityId victim, by;
+        float damage;
+        formats::Vec3 from;
+    };
+    std::vector<Hit> hits;
+    const auto pre = [&](EntityId id) {
+        const auto it = before.find(id);
+        return it != before.end() ? it->second : std::pair<Vec3, Vec3>{};
+    };
+    for (const auto& [a, c] : touched_) {
+        for (const auto& [victim, by] : {std::pair{a, c}, std::pair{c, a}}) {
+            const Entity* ve = world.entity(victim);
+            const Entity* be = world.entity(by);
+            const auto vb = bodies_.find(victim), bb = bodies_.find(by);
+            if (!ve || !be || vb == bodies_.end() || bb == bodies_.end() || !be->causes_impact_damage() ||
+                !ve->receives_impact_damage()) {
+                continue;
+            }
+            const ImpactTable& table = kNpcImpactTable;
+            const Body& me = vb->second;
+            const Body& other = bb->second;
+            const auto [other_v, other_w] = pre(by);
+            const auto [my_v, my_w] = pre(victim);
+            // Angular velocity in degrees a second, along the body's own axes (Ipion's).
+            const Vec3 local_w = scale(rotate(conj(other.q), other_w), 57.29578f);
+            const float other_speed_sqr = dot(other_v, other_v);
+            const float other_ang_sqr = dot(local_w, local_w);
+            const float other_mass = other.mass;
+            // m_impactEnergyScale: physdamagescale, 0.1 for 0 (CBreakableProp's
+            // Spawn), 1 if below.
+            float scale_e = ve->number("physdamagescale");
+            if (scale_e == 0) {
+                scale_e = 0.1f;
+            } else if (scale_e < 0) {
+                scale_e = 1.0f;
+            }
+            if (other_mass < table.min_mass ||
+                (other_mass < table.small_mass_max && other_speed_sqr < table.small_mass_min_speed_sqr) ||
+                (other_speed_sqr < table.min_speed_sqr && other_ang_sqr < table.min_rot_speed_sqr)) {
+                continue;
+            }
+            float damage = 0;
+            if (other_ang_sqr > table.min_rot_speed_sqr) {
+                const Vec3 inertia{1.0f / other.inv_inertia[0], 1.0f / other.inv_inertia[1], 1.0f / other.inv_inertia[2]};
+                const float momentum = std::abs(inertia[0] * local_w[0]) + std::abs(inertia[1] * local_w[1]) +
+                                       std::abs(inertia[2] * local_w[2]);
+                damage = read_damage_table(table.angular, momentum * scale_e);
+            }
+            // The energy the collision took from each, in this one's mass.
+            const float my_dv = length(my_v) - length(me.v);
+            float energy = my_dv * my_dv * me.mass;
+            const float other_dv = length(other_v) - length(other.v);
+            float other_energy = other_dv * other_dv * other_mass;
+            if (other_mass >= table.large_mass_min) {
+                other_energy *= table.large_mass_scale;
+            }
+            energy += other_energy;
+            energy *= scale_e / me.mass;
+            damage += read_damage_table(table.linear, energy);
+            if (other_mass < table.small_mass_max && table.small_mass_cap > 0) {
+                damage = std::clamp(damage, 0.0f, table.small_mass_cap);
+            }
+            if (damage > 0) {
+                hits.push_back({victim, by, damage, {other.x[0], other.x[1], other.x[2]}});
+            }
+        }
+    }
+    for (const Hit& h : hits) {
+        world.damage(h.victim, {h.damage, 1 /* DMG_CRUSH */, h.from, h.by});
     }
 }
 

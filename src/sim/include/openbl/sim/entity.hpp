@@ -165,6 +165,11 @@ public:
         EntityId attacker = kNoEntity;
     };
     virtual bool take_damage(World&, const Damage&) { return false; }
+    // Impact damage (docs/scripting/physics.md#impact-damage): whether this
+    // hurts what it strikes (CausesImpactDamage), and whether it is hurt by
+    // what strikes it (ReceivesImpactDamage).
+    virtual bool causes_impact_damage() const { return false; }
+    virtual bool receives_impact_damage() const { return false; }
     // How opaque it is drawn (a gib fading out): 1 solid, 0 gone.
     virtual float alpha(double /*time*/) const { return 1.0f; }
     // Characters' sheets (stats, money, quests, inventory); null for the rest.

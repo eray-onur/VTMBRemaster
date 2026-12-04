@@ -279,6 +279,23 @@ public:
     };
     void request_shake(const Shake& shake) { shakes_.push_back(shake); }
     std::vector<Shake> take_shakes() { return std::exchange(shakes_, {}); }
+    // An explosion's sights for the client (a params_explosion's light and
+    // particle effect; docs/scripting/physics.md#params_explosion): those
+    // set off until taken.
+    struct ExplosionEffect {
+        formats::Vec3 origin{};
+        bool light = false;
+        int r = 255, g = 255, b = 255, exponent = 0; // te->DynamicLight's.
+        float radius = 0, seconds = 0, decay = 0;
+        std::string particle; // A particle definition; empty: none.
+    };
+    void request_explosion_effect(ExplosionEffect e) { explosion_effects_.push_back(std::move(e)); }
+    std::vector<ExplosionEffect> take_explosion_effects() { return std::exchange(explosion_effects_, {}); }
+    // A params_explosion set off at `origin` by `inflictor`
+    // (docs/scripting/physics.md#params_explosion): its light, damage,
+    // particles, shake and sound as its spawnflags choose. False if `params`
+    // names no params_explosion.
+    bool explode(std::string_view params, const formats::Vec3& origin, EntityId inflictor);
     SoundSchemes& sound_schemes() { return sound_schemes_; }
     const SoundSchemes& sound_schemes() const { return sound_schemes_; }
     // The game says the player is fighting (striking, struck, or an NPC
@@ -640,6 +657,7 @@ private:
     std::function<void(const TraceEntry&)> trace_;
     std::function<bool(EntityId)> npc_busy_;
     std::vector<Shake> shakes_;
+    std::vector<ExplosionEffect> explosion_effects_;
     struct ModelSequence {
         float seconds = 0;
         bool loops = false;

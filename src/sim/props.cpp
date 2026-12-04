@@ -423,6 +423,12 @@ public:
         return true;
     }
 
+    // CPhysicsProp (0x10191770): spawnflag 2 (SetCausesImpactDamage) makes
+    // it hurt what it strikes; CBreakableProp (0x1018fe50): one with health
+    // left is hurt by what strikes it.
+    bool causes_impact_damage() const override { return (spawnflags() & 2) != 0; }
+    bool receives_impact_damage() const override { return takes_ == Takes::Yes; }
+
     float alpha(double time) const override {
         if (!fade_ || time < fade_->start) {
             return 1.0f;
@@ -503,6 +509,12 @@ public:
             physics.set_debris(id(), std::atoi(std::string(parameter).c_str()) != 0);
             return true;
         }
+        if (iequals(name, "SetCausesImpactDamage")) {
+            // 0x10191720: spawnflag 2, what makes it cause impact damage.
+            const int flags = spawnflags();
+            set_value("spawnflags", std::to_string(std::atoi(std::string(parameter).c_str()) != 0 ? flags | 2 : flags & ~2));
+            return true;
+        }
         if (iequals(name, "Wake")) {
             physics.wake(id());
         } else if (iequals(name, "Sleep")) {
@@ -551,8 +563,10 @@ private:
     void break_apart(World& world, EntityId breaker) {
         fire_output(world, "OnBreak", breaker);
         spawn_gibs(world);
-        if (!value("explosion_params").empty()) {
-            world.note_unbuilt("params_explosion"); // Its explosion (a params_explosion entity named here).
+        // Its explosion: the params_explosion named, set off at its middle.
+        if (const std::string_view params = value("explosion_params"); !params.empty()) {
+            const PhysicsProps::Body* b = world.physics().body(id());
+            world.explode(params, b ? formats::Vec3{b->x[0], b->x[1], b->x[2]} : position(), id());
         }
         world.remove(id());
     }
@@ -649,6 +663,9 @@ class PhysBox final : public Entity {
 public:
     using Entity::Entity;
 
+    // 0x1004e8a0: spawnflag 8 makes it hurt what it strikes; it is hurt by nothing.
+    bool causes_impact_damage() const override { return (spawnflags() & 8) != 0; }
+
     bool take_damage(World& world, const Damage& d) override {
         world.physics().push_by_damage(world, id(), d.points, d.bits, d.from, d.attacker);
         if (d.attacker != kNoEntity) {
@@ -690,6 +707,26 @@ public:
         fire_output(world, "OnConvert", activator);
         for (const EntityId t : world.find(value("target"))) {
             world.convert_to_physics(t, number("makedebris") != 0);
+        }
+        return true;
+    }
+};
+
+// point_explosion (CPointExplosion, 0x10104650): Explode sets off the
+// params_explosion "explosion_params" names where it stands (World::explode);
+// with spawnflag 1 it is then removed.
+class PointExplosion final : public Entity {
+public:
+    using Entity::Entity;
+
+    bool input(World& world, std::string_view name, std::string_view parameter, EntityId activator,
+               EntityId caller) override {
+        if (!iequals(name, "Explode")) {
+            return Entity::input(world, name, parameter, activator, caller);
+        }
+        world.explode(value("explosion_params"), position(), id());
+        if (spawnflags() & 1) {
+            world.remove(id());
         }
         return true;
     }
@@ -782,6 +819,7 @@ void add_prop_classes(EntityClasses& classes) {
     classes["env_physexplosion"] = make<PhysExplosion>();
     classes["func_physbox"] = make<PhysBox>();
     classes["phys_convert"] = make<PhysConvert>();
+    classes["point_explosion"] = make<PointExplosion>();
 }
 
 } // namespace openbl::sim
