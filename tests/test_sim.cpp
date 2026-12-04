@@ -1240,6 +1240,203 @@ TEST_CASE("Bodies integration: a dead NPC's body is looted for what it kept") {
     CHECK(dead(*again.character(thug)));
 }
 
+TEST_CASE("Containers integration: solid; the change machine breaks open; the lids open and close") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    vfs::GameFileSystem fs(*dir);
+    const Rules rules = Rules::load(fs);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/hw_sinbin_1.bsp"));
+    World world(bsp);
+    world.set_rules(&rules);
+    world.load_prop_collision(fs);
+    world.start();
+    Player& player = world.spawn_player();
+    world.advance(0.1);
+    const EntityId machine = named(world, "change_machine"), hopper = named(world, "change_hopper");
+    Entity& box = *world.entity(machine);
+    world.fire_input(machine, "ScriptUnhide", {}, kNoEntity, kNoEntity); // (Shown on the Venus quest.)
+
+    // Solid, by its .phy: a line down onto it stops on it.
+    const auto bounds = world.prop_box(machine);
+    REQUIRE(bounds);
+    const formats::Vec3 mid{(bounds->first[0] + bounds->second[0]) * 0.5f, (bounds->first[1] + bounds->second[1]) * 0.5f,
+                            (bounds->first[2] + bounds->second[2]) * 0.5f};
+    const Trace down = world.trace({mid[0], mid[1], bounds->second[2] + 16.0f}, mid, {0, 0, 0}, {0, 0, 0},
+                                   contents::Solid, kNoEntity);
+    CHECK(down.entity == static_cast<std::int32_t>(machine));
+
+    // Its 50 health: the points off it whole, broken at none left.
+    CHECK(box.breakable());
+    CHECK(box.is_locked(world));
+    CHECK(world.damage(machine, {30.5f, 0, mid, player.id()}));
+    CHECK(box.number("health") == 19.0f);
+    CHECK(box.breakable());
+    CHECK_FALSE(world.entity(hopper)->removed());
+    CHECK(world.damage(machine, {30.0f, 0, mid, player.id()}));
+    CHECK_FALSE(box.breakable());
+    CHECK(box.value("model") == "models/scenery/misc/changemachine/changemachine_damaged.mdl");
+    CHECK(world.entity(hopper)->removed()); // Its lock gone,
+    CHECK_FALSE(box.is_locked(world));
+    CHECK_FALSE(world.damage(machine, {30.0f, 0, mid, player.id()})); // and it takes no more.
+
+    // Open to anyone now. The damaged model has no "open": its first sequence.
+    CHECK(box.use(world, player.id()));
+    CHECK(world.take_loot_request() == machine);
+    REQUIRE(box.animation());
+    CHECK(box.animation()->sequence == "#0");
+    box.close_container(world, player.id());
+
+    // Broken, saved and loaded: still broken, the damaged model kept.
+    formats::KvNode saved;
+    saved.is_block = true;
+    world.save_state(saved);
+    World again(bsp);
+    again.set_rules(&rules);
+    again.start();
+    again.load_state(saved);
+    CHECK_FALSE(again.entity(machine)->breakable());
+    CHECK(again.entity(machine)->value("model") == "models/scenery/misc/changemachine/changemachine_damaged.mdl");
+    CHECK(again.entity(hopper)->removed());
+
+    // A wooden box's lid (the woodbox's "open" and "close", 44 frames at 30
+    // a second each), held at its end; one without health does not break.
+    const EntityId crate = world.create({{"classname", "item_container_animated"},
+                                         {"origin", "0 0 0"},
+                                         {"model", "models/scenery/misc/woodbox/woodbox_container.mdl"}});
+    world.spawn(crate);
+    Entity& lid = *world.entity(crate);
+    CHECK_FALSE(lid.breakable());
+    CHECK_FALSE(world.damage(crate, {30.0f, 0, mid, player.id()}));
+    REQUIRE(lid.use(world, player.id()));
+    REQUIRE(lid.animation());
+    CHECK(lid.animation()->sequence == "open");
+    CHECK(lid.animation()->seconds == doctest::Approx(44.0f / 30.0f));
+    CHECK(lid.animation()->then.empty());
+    lid.close_container(world, player.id());
+    CHECK(lid.animation()->sequence == "close");
+}
+
+TEST_CASE("Guns integration: an NPC's dropped gun, picked up; one the player has is ammunition") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    vfs::GameFileSystem fs(*dir);
+    const Rules rules = Rules::load(fs);
+    // skill1.cfg's caps by the guns' ammunition.
+    CHECK(rules.ammo_cap("item_w_thirtyeight") == 128);
+    CHECK(rules.ammo_cap("item_w_glock_17c") == 360);
+    CHECK(rules.ammo_cap("item_w_remington_m_700") == 20);
+    CHECK(rules.ammo_cap("item_w_knife") == 0);
+    // Every gun's ammunition is one the table names (the throwing star's
+    // ThrowingStar is not: none of it can be carried); blood packs stack.
+    for (const auto& [name, def] : rules.item_defs) {
+        if (keeps_rounds(def) && def.type.starts_with("weapon_firearm")) {
+            INFO(name << " takes " << def.ammo_type);
+            CHECK(rules.ammo_caps.contains(def.ammo_type));
+        }
+    }
+    CHECK_FALSE(keeps_rounds(rules.item_defs.at("item_g_bloodpack")));
+    CHECK(rules.ammo_cap("item_w_throwing_star") == 0);
+    const auto& thirtyeight = rules.item_defs.at("item_w_thirtyeight");
+    CHECK(thirtyeight.magazine == 6);
+    CHECK(thirtyeight.magazine_default == 0);
+    CHECK(thirtyeight.dropped_ammo == 3);
+
+    const auto bsp = formats::parse_bsp(*fs.read("maps/sm_hub_1.bsp"));
+    World world(bsp);
+    world.set_rules(&rules);
+    world.start();
+    Player& player = world.spawn_player();
+    world.advance(0.1);
+    Character& c = *player.character();
+    c.items.erase("item_w_thirtyeight");
+    c.ammo.erase("item_w_thirtyeight");
+    const formats::Vec3 at = world.entity(world.find("pedestrian_male").front())->position();
+    int made = 0;
+    const auto gunman_drops = [&]() -> EntityId {
+        char origin[96];
+        std::snprintf(origin, sizeof origin, "%g %g %g", at[0], at[1] + 200.0f + 40.0f * made++, at[2]);
+        const EntityId gunman = world.create({{"classname", "npc_VHumanCombatant"},
+                                              {"origin", origin},
+                                              {"angles", "0 0 0"},
+                                              {"model", "models/character/npc/common/gangmember_male_2/gangmember_male_2.mdl"},
+                                              {"stattemplate", "NPCGeneric"},
+                                              {"additionalequipment", "item_w_thirtyeight"}});
+        world.spawn(gunman);
+        const EntityId before = static_cast<EntityId>(world.entity_count());
+        REQUIRE(world.hurt_npc(gunman, 1000.0f, 0, player.id()));
+        REQUIRE(world.entity_count() == before + 1);
+        return before; // The .38 on the floor.
+    };
+
+    // Dropped, a gun holds 1 to Dropped_Ammo (3) rounds.
+    const EntityId first = gunman_drops();
+    const int rounds = static_cast<int>(world.entity(first)->number("rounds"));
+    CHECK(rounds >= 1);
+    CHECK(rounds <= 3);
+    // Not had: it joins the items with them in its magazine.
+    CHECK(world.entity(first)->use(world, player.id()));
+    CHECK(world.entity(first)->removed());
+    CHECK(c.items["item_w_thirtyeight"] == 1);
+    CHECK(c.magazines["item_w_thirtyeight"] == rounds);
+    // Had: its rounds join the ammunition, and the gun is gone.
+    const EntityId second = gunman_drops();
+    const int more = static_cast<int>(world.entity(second)->number("rounds"));
+    CHECK(world.entity(second)->use(world, player.id()));
+    CHECK(world.entity(second)->removed());
+    CHECK(c.items["item_w_thirtyeight"] == 1);
+    CHECK(c.ammo["item_w_thirtyeight"] == more);
+    // Up to the cap (128): what does not fit stays in it, where it lies.
+    c.ammo["item_w_thirtyeight"] = 127;
+    const EntityId third = gunman_drops();
+    world.entity(third)->set_value("rounds", "3");
+    CHECK(world.entity(third)->use(world, player.id()));
+    CHECK_FALSE(world.entity(third)->removed());
+    CHECK(world.entity(third)->number("rounds") == 2.0f);
+    CHECK(c.ammo["item_w_thirtyeight"] == 128);
+
+    // A container's gun is full: had, its 6 rounds are ammunition.
+    c.ammo["item_w_thirtyeight"] = 10;
+    const EntityId trunk = world.create({{"classname", "item_container_animated"},
+                                         {"origin", "0 0 0"},
+                                         {"model", "models/scenery/misc/woodbox/woodbox_container.mdl"}});
+    world.spawn(trunk);
+    world.fire_input(trunk, "SpawnItemInContainer", "item_w_thirtyeight", kNoEntity, kNoEntity);
+    CHECK(world.entity(trunk)->take_item(world, 0, player.id()));
+    CHECK(c.ammo["item_w_thirtyeight"] == 16);
+    CHECK(c.items["item_w_thirtyeight"] == 1);
+    // Past the cap, the rest stays in the gun, laid at the player's feet.
+    c.ammo["item_w_thirtyeight"] = 126;
+    world.fire_input(trunk, "SpawnItemInContainer", "item_w_thirtyeight", kNoEntity, kNoEntity);
+    const EntityId count = static_cast<EntityId>(world.entity_count());
+    CHECK(world.entity(trunk)->take_item(world, 0, player.id()));
+    CHECK(c.ammo["item_w_thirtyeight"] == 128);
+    REQUIRE(world.entity_count() == count + 1);
+    CHECK(world.entity(count)->classname() == "item_w_thirtyeight");
+    CHECK(world.entity(count)->number("rounds") == 4.0f);
+
+    // A body's gun (cantdropweapons) as it was given it: Default_Size, at
+    // least 1.
+    c.ammo["item_w_thirtyeight"] = 0;
+    char origin[96];
+    std::snprintf(origin, sizeof origin, "%g %g %g", at[0], at[1] - 200.0f, at[2]);
+    const EntityId keeper = world.create({{"classname", "npc_VHumanCombatant"},
+                                          {"origin", origin},
+                                          {"angles", "0 0 0"},
+                                          {"model", "models/character/npc/common/gangmember_male_2/gangmember_male_2.mdl"},
+                                          {"stattemplate", "NPCGeneric"},
+                                          {"additionalequipment", "item_w_thirtyeight"},
+                                          {"cantdropweapons", "1"}});
+    world.spawn(keeper);
+    REQUIRE(world.hurt_npc(keeper, 1000.0f, 0, player.id()));
+    REQUIRE(world.entity(keeper)->contents());
+    CHECK(world.entity(keeper)->take_item(world, 0, player.id()));
+    CHECK(c.ammo["item_w_thirtyeight"] == 1);
+}
+
 TEST_CASE("Logic: logic_case's values and random picks") {
     RecordingScriptHost scripts;
     World world(map_from(R"(

@@ -1065,19 +1065,61 @@ EntityId World::drop_weapon(EntityId id) {
         lower(def->second.world_model).ends_with("w_null.mdl")) {
         return kNoEntity;
     }
-    // On the floor at its side (a step to its right), as from its hand.
+    // On the floor at its side (a step to its right), as from its hand. A
+    // gun holds RandomInt(1, Dropped_Ammo) rounds as an NPC drops it
+    // (CBaseCombatCharacter::Weapon_Drop, 0x1032ce40, for FL_NPC; a gun
+    // spawns full, CBaseCombatWeapon::Spawn 0x10250ce0).
     const formats::Vec3 at = e->position();
     const float r = (e->yaw() - 90.0f) * 0.017453292f;
-    const formats::Vec3 above{at[0] + 16.0f * std::cos(r), at[1] + 16.0f * std::sin(r), at[2] + 36.0f};
-    const Trace fall = trace(above, {above[0], above[1], above[2] - 128.0f}, {-2, -2, 0}, {2, 2, 2}, contents::Solid, id);
+    int rounds = -1;
+    if (keeps_rounds(def->second)) {
+        rounds = std::uniform_int_distribution<int>(1, std::max(def->second.dropped_ammo, 1))(sound_rng_);
+    }
+    return lay_item(item, {at[0] + 16.0f * std::cos(r), at[1] + 16.0f * std::sin(r), at[2]}, e->yaw(), rounds, id);
+}
+
+EntityId World::lay_item(std::string_view item, const formats::Vec3& at, float yaw, int rounds, EntityId ignore) {
+    const auto def = rules_ ? rules_->item_defs.find(item) : decltype(rules_->item_defs.end()){};
+    if (!rules_ || def == rules_->item_defs.end() || def->second.world_model.empty() ||
+        lower(def->second.world_model).ends_with("w_null.mdl")) {
+        return kNoEntity;
+    }
+    const formats::Vec3 above{at[0], at[1], at[2] + 36.0f};
+    const Trace fall =
+        trace(above, {above[0], above[1], above[2] - 128.0f}, {-2, -2, 0}, {2, 2, 2}, contents::Solid, ignore);
     const formats::Vec3 to = fall.start_solid ? at : fall.end;
     char origin[96], angles[64];
     std::snprintf(origin, sizeof origin, "%g %g %g", to[0], to[1], to[2] + 1.0f);
-    std::snprintf(angles, sizeof angles, "0 %g 0", e->yaw());
-    const EntityId dropped = create({{"classname", item}, {"origin", origin}, {"angles", angles},
-                                     {"model", def->second.world_model}});
-    spawn(dropped);
-    return dropped;
+    std::snprintf(angles, sizeof angles, "0 %g 0", yaw);
+    formats::BspEntityPairs kv{
+        {"classname", std::string(item)}, {"origin", origin}, {"angles", angles}, {"model", def->second.world_model}};
+    if (rounds >= 0) {
+        kv.emplace_back("rounds", std::to_string(rounds));
+    }
+    const EntityId laid = create(std::move(kv));
+    spawn(laid);
+    return laid;
+}
+
+void World::take_loot(std::string_view item, int rounds) {
+    Character* c = player_ ? player_->character() : nullptr;
+    if (!c) {
+        return;
+    }
+    const auto def = rules_ ? rules_->item_defs.find(item) : decltype(rules_->item_defs.end()){};
+    if (!rules_ || def == rules_->item_defs.end() || !keeps_rounds(def->second)) {
+        ++c->items[std::string(item)];
+        return;
+    }
+    const Character::GunTaken taken = c->take_gun(item, rounds);
+    if (taken.ammo > 0) {
+        play_sound(player_->id(), "weapons/misc/ammo_pickup.wav");
+    }
+    if (taken.left > 0) {
+        // OpenBL's: the original takes the gun out of the container before
+        // its pickup turns it down (where it ends up was not traced).
+        lay_item(item, player_->feet(), player_->facing(), taken.left, player_->id());
+    }
 }
 
 bool World::can_block(EntityId id, const formats::Vec3& from) {
@@ -1328,6 +1370,28 @@ const Transform& World::prop_map_pose(EntityId id) const {
     formats::Vec3 angles{};
     std::sscanf(std::string(e.value("angles")).c_str(), "%f %f %f", &angles[0], &angles[1], &angles[2]);
     return prop_map_poses_.emplace(id, angle_pose(e.origin(), angles)).first->second;
+}
+
+std::optional<std::pair<formats::Vec3, formats::Vec3>> World::prop_box(EntityId id) const {
+    const auto it = prop_groups_.find(id);
+    if (it == prop_groups_.end()) {
+        return std::nullopt;
+    }
+    Transform pose = prop_map_pose(id);
+    if (const auto moved = render_transform(id)) {
+        pose = moved->after(pose);
+    }
+    const auto [glo, ghi] = collision_->group_bounds(it->second);
+    formats::Vec3 lo{1e30f, 1e30f, 1e30f}, hi{-1e30f, -1e30f, -1e30f};
+    for (int c = 0; c < 8; ++c) {
+        const formats::Vec3 corner =
+            pose.apply({(c & 1) ? ghi[0] : glo[0], (c & 2) ? ghi[1] : glo[1], (c & 4) ? ghi[2] : glo[2]});
+        for (int k = 0; k < 3; ++k) {
+            lo[k] = std::min(lo[k], corner[k]);
+            hi[k] = std::max(hi[k], corner[k]);
+        }
+    }
+    return std::pair{lo, hi};
 }
 
 Trace World::trace_prop(EntityId id, const formats::Vec3& start, const formats::Vec3& end) const {
@@ -1819,13 +1883,17 @@ std::size_t World::load_prop_collision(const vfs::GameFileSystem& files) {
         // Not door knobs, nor ornaments (prop_dynamic_ornament: worn or held
         // by the entity they are attached to, as Romero his shotgun).
         // (Nor the maps' ragdolls: their bodies are the client's, game::Ragdoll.)
-        if (!cls.starts_with("prop_") || cls.starts_with("prop_doorknob") ||
-            cls.starts_with("prop_dynamic_ornament") || cls == "prop_ragdoll" || !model.ends_with(".mdl") ||
-            e.value("solid") == "0") {
+        // Containers too, by their .phy whatever their "solid" says
+        // (CItemContainer::Spawn, 0x10209350: SOLID_VPHYSICS).
+        const bool container = cls.starts_with("item_container") && cls != "item_container_lock";
+        if (!model.ends_with(".mdl") ||
+            (!container && (!cls.starts_with("prop_") || cls.starts_with("prop_doorknob") ||
+                            cls.starts_with("prop_dynamic_ornament") || cls == "prop_ragdoll" ||
+                            e.value("solid") == "0"))) {
             continue;
         }
         // Solid 2: its box; otherwise (6, VPhysics, and prop_physics) its .phy.
-        const Shape& shape = shape_of(model, e.value("solid") != "2");
+        const Shape& shape = shape_of(model, container || e.value("solid") != "2");
         if (shape.pieces.empty() && !shape.box) {
             continue;
         }
@@ -2045,6 +2113,14 @@ bool World::explode(std::string_view params, const formats::Vec3& origin, Entity
                 if (const auto points = reaches(id, nearest({0, 0, 0}, lo, hi))) {
                     damage(id, {std::floor(*points), bits, origin, inflictor});
                 }
+            } else if (e.breakable() && p->value("damage_breakables") != "0") {
+                // The rest that breaks (a container with health: its flag
+                // 0x20000000), by the box about its shape.
+                if (const auto box = prop_box(id)) {
+                    if (const auto points = reaches(id, nearest({0, 0, 0}, box->first, box->second))) {
+                        damage(id, {std::floor(*points), bits, origin, inflictor});
+                    }
+                }
             }
         }
     }
@@ -2139,6 +2215,9 @@ const World::ModelSequence* World::model_sequence(std::string_view model, std::s
                         out.seconds = a.frame_count > 1 && a.fps > 0 ? static_cast<float>(a.frame_count - 1) / a.fps : 0.0f;
                     }
                     out.loops = (s.flags & 1) != 0; // STUDIO_LOOPING.
+                    if (&s == &mdl.sequences.front()) {
+                        it->second.emplace("#0", out);
+                    }
                     it->second.emplace(lower(s.label), out); // The first of a label.
                 }
             } catch (const std::exception&) {

@@ -165,6 +165,11 @@ public:
         EntityId attacker = kNoEntity;
     };
     virtual bool take_damage(World&, const Damage&) { return false; }
+    // Something that breaks besides the physics props (the original's flag
+    // 0x20000000: a container with health, docs/scripting/containers.md#breaking-them):
+    // melee swings gather it (MeleeSwingStep's mask 0x22102080) and
+    // explosions' damage_breakables reach it.
+    virtual bool breakable() const { return false; }
     // Impact damage (docs/scripting/physics.md#impact-damage): whether this
     // hurts what it strikes (CausesImpactDamage), and whether it is hurt by
     // what strikes it (ReceivesImpactDamage).

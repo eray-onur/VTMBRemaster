@@ -232,6 +232,7 @@ ItemDef parse_item_def(const KvDocument& doc) {
         d.description = text(root, "description");
         d.type = text(root, "item_type");
         d.droppable = !root.find("is_droppable") || number(root, "is_droppable") != 0;
+        d.stackable = number(root, "is_stackable") != 0;
         d.info_model = text(root, "infomodel");
         d.bucket = static_cast<int>(number(root, "bucket"));
         d.bucket_position = static_cast<int>(number(root, "bucket_position"));
@@ -248,6 +249,8 @@ ItemDef parse_item_def(const KvDocument& doc) {
         d.view_muzzle_smoke = text(root, "viewmuzzlesmoke_particle");
         if (const KvNode* m = root.find("Magazine"); m && m->is_block) {
             d.magazine = static_cast<int>(number(*m, "Size"));
+            d.magazine_default = static_cast<int>(number(*m, "Default_Size"));
+            d.dropped_ammo = static_cast<int>(number(*m, "Dropped_Ammo"));
         }
         if (const KvNode* k = root.find("knockback_chance"); k && !k->is_block) {
             d.knockback_chance = static_cast<float>(std::atof(k->value.c_str()));
@@ -268,6 +271,9 @@ ItemDef parse_item_def(const KvDocument& doc) {
             d.activations.push_back(fields(&a));
             d.activation_sounds.push_back(sound_lists(a));
         });
+        if (!d.activations.empty()) {
+            d.ammo_type = std::string(vdata_field(d.activations.front(), "Ammo_Type"));
+        }
         d.sounds = sound_lists(root);
         if (const KvNode* m = root.find("Magazine"); m && m->is_block) {
             d.magazine_sounds = sound_lists(*m);

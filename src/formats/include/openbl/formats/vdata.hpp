@@ -210,9 +210,17 @@ struct ItemDef {
     std::string print_name, description;
     std::string type; // item_type: "weapon_melee", "weapon_firearm", "weapon_thrown", "armor", "generic", "hidden", ...
     bool droppable = true;
+    bool stackable = false; // is_stackable: carried as a count (blood packs), not one by one.
     int worth = 0;          // item_worth: barter prices start from it.
     int bucket = 0, bucket_position = 0; // Its weapon menu, and its place there.
     int magazine = 0; // Guns: the Magazine block's Size (rounds); 0: none.
+    // Guns: the Magazine block's Default_Size (what an NPC's gun is loaded
+    // with as it is given one: at least 1) and Dropped_Ammo (an NPC's gun it
+    // drops holds 1 to this many rounds).
+    int magazine_default = 0, dropped_ammo = 0;
+    // The first activation's Ammo_Type ("ThirtyeightRound"): the ammunition
+    // it takes, whose most carried skill1.cfg sets (sim::Rules::ammo_caps).
+    std::string ammo_type;
     std::string info_model; // The model the inventory turns in its window.
     std::string world_model; // playermodel: drawn lying in the world (w_null.mdl: none).
     std::string view_model;  // viewmodel: in first person (w_null.mdl: none).

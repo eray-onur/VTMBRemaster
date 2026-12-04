@@ -1468,6 +1468,26 @@ public:
                     strike_prop(player, id, melee_weapon_);
                 }
             }
+            // And the rest that breaks (a container with health: the swing's
+            // mask, 0x22102080, holds the breakables' flag 0x20000000), by
+            // the box about its shape (docs/scripting/containers.md#breaking-them).
+            for (std::size_t i = 0; i < simulation_->entity_count(); ++i) {
+                const auto id = static_cast<sim::EntityId>(i);
+                const sim::Entity* e = simulation_->entity(id);
+                if (!e || e->hidden() || e->removed() || !e->breakable() || simulation_->physics().body(id) ||
+                    std::find(struck_.begin(), struck_.end(), id) != struck_.end()) {
+                    continue;
+                }
+                const auto box = simulation_->prop_box(id);
+                bool meets = box.has_value();
+                for (int k = 0; k < 3 && meets; ++k) {
+                    meets = strike.at[k] + strike.radius >= box->first[k] && strike.at[k] - strike.radius <= box->second[k];
+                }
+                if (meets) {
+                    struck_.push_back(id);
+                    strike_prop(player, id, melee_weapon_);
+                }
+            }
         }
         // Console commands the scripts ran (`ccmd`): nothing carries them out yet.
         for (const std::string& line : session_.scripts().take_console_commands()) {

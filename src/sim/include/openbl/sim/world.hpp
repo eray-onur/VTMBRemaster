@@ -281,7 +281,8 @@ public:
     std::optional<SoundFile> sound_file(std::string_view path) const;
     // A model's sequence by its label, from the model's file: how long one
     // pass takes (0 for a single frame), and whether it loops. nullopt
-    // without files, or if the model has no such sequence.
+    // without files, or if the model has no such sequence. "#0" is its
+    // first sequence, whatever its label (the renderer's too).
     std::optional<float> sequence_seconds(std::string_view model, std::string_view label) const;
     bool sequence_loops(std::string_view model, std::string_view label) const;
     // A screen shake (env_shake) for the client to play (docs/scripting/effects.md#shakes):
@@ -517,8 +518,21 @@ public:
     bool hurt_npc(EntityId id, float points, int bits, EntityId attacker);
     // An NPC dead: the weapon it held ("additionalequipment"), when one to
     // drop (droppable, a weapon not hidden, with a world model), made to lie
-    // on the floor by it, an item_* the player picks up. Its id, or kNoEntity.
+    // on the floor by it, an item_* the player picks up; a gun with 1 to its
+    // Dropped_Ammo rounds in it (Weapon_Drop, 0x1032ce40). Its id, or kNoEntity.
     EntityId drop_weapon(EntityId id);
+    // An item laid on the floor under `at` (an item_* the player picks up,
+    // facing `yaw`), a gun with `rounds` in it ("rounds"; -1: full); its id,
+    // or kNoEntity for an item with no world model.
+    EntityId lay_item(std::string_view item, const formats::Vec3& at, float yaw, int rounds = -1,
+                      EntityId ignore = kNoEntity);
+    // The player takes `item` from a container's or a body's loot screen
+    // (docs/scripting/containers.md#guns-and-their-rounds): a gun holding
+    // `rounds` as Character::take_gun takes it, with
+    // weapons/misc/ammo_pickup.wav (GiveAmmo's) when its rounds join their
+    // ammunition; what did not fit stays in the gun, laid at their feet
+    // (OpenBL's). Anything else joins their items.
+    void take_loot(std::string_view item, int rounds);
     // Whether an NPC can dodge or block a melee blow from `from`
     // (WasMeleeBlocked): alive, holding a melee weapon (its
     // "additionalequipment" a sim::melee_item), and facing it.
@@ -569,6 +583,9 @@ public:
     // the text of a Passed_Str type, what follows the string of the others
     // (a Data type's number).
     void infobar(std::string_view name, std::string_view detail = {});
+    // A prop entity's box in the world (the bounds of its collision hulls,
+    // posed where it is now); nullopt for one without (load_prop_collision).
+    std::optional<std::pair<formats::Vec3, formats::Vec3>> prop_box(EntityId id) const;
     // A container opened: the game shows its loot screen (docs/scripting/containers.md).
     void request_loot(EntityId container) { loot_request_ = container; }
     std::optional<EntityId> take_loot_request() { return std::exchange(loot_request_, std::nullopt); }

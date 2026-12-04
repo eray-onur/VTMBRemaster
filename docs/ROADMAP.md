@@ -258,8 +258,8 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] Containers: what they hold, their locks, the loot screen (Take, Give), `SpawnItemInContainer` and `DeleteItems`; money picked up as cash ([scripting/containers.md](scripting/containers.md))
 - [x] Bodies: a dead NPC looted for the weapons it kept (`cantdropweapons`, `alternateequipment`) and its items, the Lootable icon over it ([scripting/containers.md](scripting/containers.md#bodies))
 - [x] Saves keep NPCs' sheets: the dead stay dead, with their bodies' loot
-- [ ] Bodies: guns' ammo looted, carrying bodies (no shipped `func_breakable` spawns anything: there are no breakable containers to build)
-- [ ] Containers: lids opening, breaking them, looting bodies
+- [x] Guns' rounds: an NPC's dropped gun with 1 to `Dropped_Ammo`, a body's at `Default_Size`; one the player has already taken as ammunition up to `cfg/skill1.cfg`'s caps ([scripting/containers.md](scripting/containers.md#guns-and-their-rounds)). Carrying bodies was cut (the `CarryBody` icon is unused)
+- [x] Containers: solid by their `.phy`, the animated kind's lids opening and closing, breaking them (the change machine's damaged model, its lock gone, `OnBreak`) by blows, shots and blasts ([scripting/containers.md](scripting/containers.md#breaking-them))
 - [x] Computers drawn on their monitors as the original draws them: the client's terminal (its commands, margins, word wrap and scrolling), each screen written as `CPropHacking` writes it, painted in the game's own terminal font and colour schemes (read from the user's `client.dll`), the screen saver while idle, the view going up to the screen ([scripting/computers.md](scripting/computers.md#the-screen))
 - [ ] Keypads drawn on their screens; terminal state kept between uses and in saves
 - [ ] `Refract` glass bending and tinting what is behind it (drawn clear, or as its reflection alone: [RENDERING.md](RENDERING.md#refract-glass))

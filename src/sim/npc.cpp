@@ -123,7 +123,17 @@ bool Npc::take_item(World& world, std::size_t index, EntityId taker) {
     }
     const std::string item = loot_[index];
     loot_.erase(loot_.begin() + static_cast<std::ptrdiff_t>(index));
-    ++c->items[item];
+    // A gun: the one it held loaded as it was given it (Inventory_Insert,
+    // 0x10334e70: an NPC's gun at Default_Size, at least 1; what it fired
+    // since is not counted), the rest full.
+    int rounds = -1;
+    if (const Rules* rules = world.rules()) {
+        if (const auto def = rules->item_defs.find(item); def != rules->item_defs.end() && keeps_rounds(def->second)) {
+            rounds = formats::iequals(item, value("additionalequipment")) ? std::max(def->second.magazine_default, 1)
+                                                                          : def->second.magazine;
+        }
+    }
+    world.take_loot(item, rounds);
     fire_output(world, "OnItemRemove", taker);
     world.touch();
     return true;

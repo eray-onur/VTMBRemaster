@@ -85,6 +85,11 @@ struct HealthRules {
     static HealthRules from_rules_txt(const formats::KvDocument& doc);
 };
 
+// A weapon whose rounds go with it (docs/scripting/containers.md#guns-and-their-rounds):
+// a magazine to it (Size more than 0), not hidden, not carried as a count
+// (the original's pickup stacks those first, 0x10173f90).
+bool keeps_rounds(const formats::ItemDef& def);
+
 struct Rules {
     // rules.txt.
     HealthRules health;
@@ -131,6 +136,13 @@ struct Rules {
     // file in turn), in file order.
     std::vector<formats::DisciplineTarget> discipline_targets;
     const formats::InfobarType* infobar_type(std::string_view internal_name) const;
+    // cfg/skill1.cfg's sk_max_* by Ammo_Type: the most of each ammunition a
+    // character may carry (vampire.dll's ammunition table, 0x10355810, names
+    // each type's cvar; the game runs `exec skill%d.cfg` at skill 1). A cvar
+    // the file does not set is 0, its default.
+    std::map<std::string, int, ILess> ammo_caps;
+    // A gun's (its Ammo_Type's); 0 for one whose ammunition is not known.
+    int ammo_cap(std::string_view gun) const;
 
     // Reads the rules from the game's vdata/system files and vdata/items.
     static Rules load(const vfs::GameFileSystem& files);
@@ -244,6 +256,19 @@ public:
     std::map<std::string, int, ILess> ammo; // Rounds carried, by weapon classname.
     // Rounds in each gun's magazine, by classname; a gun not in it is full.
     std::map<std::string, int, ILess> magazines;
+    // Takes a gun holding `rounds` (picked up, or from a loot screen;
+    // docs/scripting/containers.md#guns-and-their-rounds). One the character
+    // has already gives its rounds to their ammunition for it instead
+    // (vampire.dll's Weapon_EquipAmmoOnly, 0x1032d6e0, from the pickup at
+    // 0x10173f90), up to the most they may carry (GiveAmmo, 0x10334180:
+    // Rules::ammo_cap); else it joins their items with those rounds in its
+    // magazine.
+    struct GunTaken {
+        bool kept = false; // It joined their items.
+        int ammo = 0;      // Rounds that joined their ammunition.
+        int left = 0;      // Rounds that did not fit: still in it.
+    };
+    GunTaken take_gun(std::string_view gun, int rounds);
     // Blood Shield's Health_Buffer_Block_Percent: the part of each damage
     // its HealthBuffer takes while it lasts (docs/scripting/damage.md#taking-damage).
     int health_buffer_block_percent = 0;

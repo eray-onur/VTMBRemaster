@@ -240,8 +240,10 @@ private:
 // container whose item_container_lock (parented to it) is locked passes the
 // use to the lock (picked or keyed: locks.md); else it opens (its
 // soundgroup's "open", usable/openable/<group>, OnUseBegin) and the game
-// shows its loot screen. The one-item kind (the temple's pedestals) holds
-// at most one. SpawnItemInContainer (an item's classname) and DeleteItems.
+// shows its loot screen; the animated kind's lid plays its "open" and
+// "close". The one-item kind (the temple's pedestals) holds at most one.
+// SpawnItemInContainer (an item's classname) and DeleteItems. One with
+// "health" breaks (docs/scripting/containers.md#breaking-them).
 class Container final : public Entity {
 public:
     Container(EntityId id, formats::BspEntityPairs kv) : Entity(id, std::move(kv)) {
@@ -262,6 +264,7 @@ public:
             return l->use(world, activator);
         }
         sound(world, "open");
+        play(world, "open");
         fire_output(world, "OnUseBegin", activator);
         world.request_loot(id());
         return true;
@@ -275,7 +278,14 @@ public:
         }
         const std::string item = items_[index];
         items_.erase(items_.begin() + static_cast<std::ptrdiff_t>(index));
-        ++c->items[item];
+        // A gun in it is full (CBaseCombatWeapon::Spawn, 0x10250ce0).
+        int rounds = -1;
+        if (const Rules* rules = world.rules()) {
+            if (const auto def = rules->item_defs.find(item); def != rules->item_defs.end()) {
+                rounds = def->second.magazine;
+            }
+        }
+        world.take_loot(item, rounds);
         fire_output(world, "OnItemRemove", taker);
         return true;
     }
@@ -295,7 +305,27 @@ public:
     }
     void close_container(World& world, EntityId activator) override {
         sound(world, "close");
+        play(world, "close");
         fire_output(world, "OnUseEnd", activator);
+    }
+    // Breaking (CItemContainer's OnTakeDamage, 0x10209c50): one spawned
+    // with "health" takes damage (m_takedamage, and the breakables' flag
+    // 0x20000000, 0x10209605), the points off its health whole
+    // (CVDmg_t::GetDmg), and breaks at none left (0x10209b20): its
+    // "dmgmodel" for its model, its lock gone (m_hLockEnt removed), OnBreak;
+    // it takes no more. Still a container, now open to anyone.
+    bool breakable() const override { return !broken_ && number("health") > 0; }
+    bool take_damage(World& world, const Damage& d) override {
+        if (!breakable()) {
+            return false;
+        }
+        const int health = static_cast<int>(number("health") - d.points);
+        set_value("health", std::to_string(health));
+        world.touch();
+        if (health <= 0) {
+            break_open(world, d.attacker);
+        }
+        return true;
     }
     bool input(World& world, std::string_view name, std::string_view parameter, EntityId activator,
                EntityId caller) override {
@@ -319,9 +349,13 @@ public:
             all += (all.empty() ? "" : " ") + i;
         }
         formats::add_value(out, "items", all);
+        if (broken_) {
+            formats::add_value(out, "broken", "1");
+        }
     }
     void load_state(World& world, const formats::KvNode& in) override {
         Entity::load_state(world, in);
+        broken_ = formats::value_of(in, "broken") == "1";
         if (const formats::KvNode* n = in.find("items")) {
             items_.clear();
             std::size_t at = 0;
@@ -355,7 +389,39 @@ private:
             world.play_sound(id(), world.scheme_sound("usable/openable/" + std::string(group), name));
         }
     }
+    // The animated kind's lid (CItemContainerAnimated, 0x10209df0 and
+    // 0x10209e10, as the loot screen opens and closes): the model's
+    // sequence of that name, held at its end; one without it takes its
+    // first sequence (0x10209e30: "%s no sequence named:%s").
+    void play(World& world, std::string_view name) {
+        if (classname() != "item_container_animated") {
+            return;
+        }
+        const std::string model(value("model"));
+        std::string sequence(name);
+        if (!world.sequence_seconds(model, sequence)) {
+            sequence = "#0";
+        }
+        set_animation(world, Animation{sequence, world.time(), world.sequence_seconds(model, sequence).value_or(0.0f),
+                                       {}, world.sequence_loops(model, sequence)});
+    }
+    void break_open(World& world, EntityId attacker) {
+        broken_ = true;
+        // (Without one the original warns "Broken container %s has an
+        // invalid break model!" and keeps its own.)
+        if (const std::string model(value("dmgmodel")); !model.empty() && world.set_model(id(), model)) {
+            set_animation(world, Animation{"#0", world.time(), 0.0f, {}, false});
+        }
+        for (EntityId e = 0; e < world.entity_count(); ++e) {
+            const Entity* l = world.entity(e);
+            if (l && !l->removed() && l->parent() == id() && l->classname() == "item_container_lock") {
+                world.remove(e);
+            }
+        }
+        fire_output(world, "OnBreak", attacker);
+    }
     std::vector<std::string> items_;
+    bool broken_ = false;
 };
 
 // item_* (the item's class, as vdata/items names it): lying in the world,
@@ -374,9 +440,31 @@ public:
         }
         // Money (item_m_*, its "starting_money"): cash, not an item
         // (vampire.dll's m_iCashAmount; Interface/InfoBar/Money_Gained.wav).
+        const auto def = world.rules() ? world.rules()->item_defs.find(classname())
+                                       : decltype(world.rules()->item_defs.end()){};
         if (classname().starts_with("item_m_") && number("starting_money") > 0) {
             c->money += static_cast<int>(number("starting_money"));
             player->infobar(world, "money_gained");
+        } else if (world.rules() && def != world.rules()->item_defs.end() && keeps_rounds(def->second)) {
+            // A gun, with its rounds: full, unless an NPC dropped it
+            // ("rounds"). One the player has already gives them to their
+            // ammunition (Character::take_gun, with GiveAmmo's sound); what
+            // does not fit stays in it, where it lies.
+            const int rounds = value("rounds").empty() ? def->second.magazine : static_cast<int>(number("rounds"));
+            const Character::GunTaken taken = c->take_gun(classname(), rounds);
+            if (!taken.kept) {
+                if (taken.ammo > 0) {
+                    world.play_sound(player->id(), "weapons/misc/ammo_pickup.wav");
+                }
+                if (taken.left > 0) {
+                    set_value("rounds", std::to_string(taken.left));
+                    world.touch();
+                    return true;
+                }
+                fire_output(world, "OnPlayerPickup", activator);
+                world.remove(id());
+                return true;
+            }
         } else {
             ++c->items[classname()];
         }

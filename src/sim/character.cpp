@@ -215,7 +215,101 @@ Rules Rules::load(const vfs::GameFileSystem& files) {
             }
         }
     }
+    // The ammunition's caps: skill1.cfg's cvars ("sk_max_thirtyeight_round"
+    // "128"), each type's named by vampire.dll's ammunition table (0x10355810).
+    {
+        static constexpr std::pair<std::string_view, std::string_view> kAmmo[] = {
+            {"MediumRound", "sk_max_medium_round"},
+            {"FragGrenade", "sk_max_grenade"},
+            {"AnacondaRound", "sk_max_anaconda_round"},
+            {"CrossbowBolt", "sk_max_crossbow_bolt"},
+            {"DesertEagle_Round", "sk_max_deserteagle_round"},
+            {"Glock_17cRound", "sk_max_glock_17c_round"},
+            {"Ithica_M37Round", "sk_max_ithica_m37_round"},
+            {"Mac_10Round", "sk_max_mac10_round"},
+            {"Remington_M_700Round", "sk_max_remington_round"},
+            {"Steyr_AugRound", "sk_max_steyr_round"},
+            {"Super_ShotgunRound", "sk_max_supershotgun_round"},
+            {"UziRound", "sk_max_uzi_round"},
+            {"FlameThrowerRound", "sk_max_flamethrower_round"},
+            {"ThirtyeightRound", "sk_max_thirtyeight_round"},
+            {"BloodRound", "sk_max_bloodpack_round"},
+            {"BlueBloodRound", "sk_max_bluebloodpack_round"},
+            {"VitaeRound", "sk_max_eldervitaepack_round"},
+        };
+        std::map<std::string, int, ILess> cvars;
+        const std::string cfg = text("cfg/skill1.cfg");
+        std::size_t at = 0;
+        while (at < cfg.size()) {
+            const std::size_t end = std::min(cfg.find('\n', at), cfg.size());
+            std::string_view line(cfg.data() + at, end - at);
+            at = end + 1;
+            if (const auto comment = line.find("//"); comment != std::string_view::npos) {
+                line = line.substr(0, comment);
+            }
+            // A cvar's name, then its value, quoted or not.
+            std::size_t i = 0;
+            const auto token = [&]() -> std::string_view {
+                while (i < line.size() && std::isspace(static_cast<unsigned char>(line[i]))) {
+                    ++i;
+                }
+                if (i < line.size() && line[i] == '"') {
+                    const std::size_t start = ++i;
+                    while (i < line.size() && line[i] != '"') {
+                        ++i;
+                    }
+                    const std::string_view t = line.substr(start, i - start);
+                    i = std::min(i + 1, line.size());
+                    return t;
+                }
+                const std::size_t start = i;
+                while (i < line.size() && !std::isspace(static_cast<unsigned char>(line[i]))) {
+                    ++i;
+                }
+                return line.substr(start, i - start);
+            };
+            const std::string_view name = token(), value = token();
+            if (!name.empty()) {
+                cvars[std::string(name)] = std::atoi(std::string(value).c_str());
+            }
+        }
+        for (const auto& [type, cvar] : kAmmo) {
+            const auto it = cvars.find(cvar);
+            r.ammo_caps[std::string(type)] = it == cvars.end() ? 0 : it->second;
+        }
+    }
     return r;
+}
+
+bool keeps_rounds(const formats::ItemDef& def) {
+    return def.magazine > 0 && !def.stackable && def.type.starts_with("weapon") &&
+           def.type.find("hidden") == std::string::npos;
+}
+
+int Rules::ammo_cap(std::string_view gun) const {
+    const auto def = item_defs.find(gun);
+    if (def == item_defs.end()) {
+        return 0;
+    }
+    const auto cap = ammo_caps.find(def->second.ammo_type);
+    return cap == ammo_caps.end() ? 0 : cap->second;
+}
+
+Character::GunTaken Character::take_gun(std::string_view gun, int rounds) {
+    GunTaken out;
+    rounds = std::max(rounds, 0);
+    const std::string name(gun);
+    if (const auto had = items.find(name); had == items.end() || had->second <= 0) {
+        ++items[name];
+        magazines[name] = rounds;
+        out.kept = true;
+        return out;
+    }
+    int& carried = ammo[name];
+    out.ammo = std::clamp(rules().ammo_cap(gun) - carried, 0, rounds);
+    carried += out.ammo;
+    out.left = rounds - out.ammo;
+    return out;
 }
 
 const formats::InfobarType* Rules::infobar_type(std::string_view internal_name) const {
