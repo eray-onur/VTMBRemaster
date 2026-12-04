@@ -201,8 +201,12 @@ public:
     // Feeding (openbl/sim/feeding.hpp): on whom, kNoEntity if not.
     EntityId feeding() const { return feeding_ ? feeding_->victim : kNoEntity; }
     // FeedBegin (attempt_feed calls it): the pulses' clock, the sounds;
-    // `bonus` points of blood more with the first pulse.
-    void begin_feeding(World& world, EntityId victim, int bonus = 0);
+    // `bonus` points of blood more with the first pulse. `seductive`: the
+    // seductive embrace (sim::seductive_feed), which neither makes a noise
+    // nor commits the pulses' acts.
+    void begin_feeding(World& world, EntityId victim, int bonus = 0, bool seductive = false);
+    // The feed under way is the seductive embrace.
+    bool feeding_seductively() const { return feeding_ && feeding_->seductive; }
     // Let go (the feed key released), or the victim gone: the sounds' ends,
     // and what the blood drunk costs (FeedEnd, 0x10169660;
     // docs/scripting/feeding.md#after-the-feed): a Ventrue who drank a
@@ -285,6 +289,7 @@ private:
         int per_pulse = 1;   // Points a pulse gives (3 from a rat with FX_Increased_Rat_Feed).
         bool rat = false;    // A rat: the Feed_On_Animal_ sounds.
         bool cannot_rat = false; // A rat under Fx_Cannot_Rat_Feed: its pulses give nothing.
+        bool seductive = false;  // SeductiveFeed's embrace (StartGrappleAttack's type 2).
         int drunk = 0;       // The points gained (m_iFedBlood, +0x14a0): what vomiting costs.
         int victim_full = 1; // The victim's blood when full.
         SoundId heartbeat = 0, loop = 0, victim_loop = 0;

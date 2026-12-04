@@ -49,6 +49,19 @@ CameraView feeding_view(const formats::Vec3& eye, float start_yaw, float t) {
     return circling_view(eye, start_yaw, t, -50.0f, 0.5f);
 }
 
+CameraView seduction_view(const formats::Vec3& eye, float start_yaw, float t) {
+    t = std::max(t, 0.0f);
+    CameraView v;
+    v.yaw = start_yaw - 58.0f * std::pow(t, 1.2f);
+    const float down = std::min(10.0f * std::max(t - 8.0f, 0.0f), 60.0f); // Source's pitch, down positive.
+    v.pitch = -down;
+    const float p = down / kDegrees, y = v.yaw / kDegrees;
+    const formats::Vec3 forward{std::cos(p) * std::cos(y), std::cos(p) * std::sin(y), -std::sin(p)};
+    const float distance = -40.0f * std::sqrt(std::max(t - 7.0f, 1.0f));
+    v.position = {eye[0] + forward[0] * distance, eye[1] + forward[1] * distance, eye[2] + forward[2] * distance};
+    return v;
+}
+
 CameraView death_view(const formats::Vec3& eye, float start_yaw, float t) {
     return circling_view(eye, start_yaw, t, -50.0f, 1.0f);
 }
@@ -132,7 +145,7 @@ std::string FeedAnimation::victim_activity(std::string_view phase) const {
 }
 
 bool FeedAnimation::start(sim::World& world, NpcActions& actions, sim::Player& player, const std::string& player_model,
-                          sim::EntityId victim, float time) {
+                          sim::EntityId victim, float time, bool seductive) {
     sim::Entity* e = world.entity(victim);
     const sim::Character* them = world.character(victim);
     const sim::Character* me = player.character();
@@ -142,7 +155,8 @@ bool FeedAnimation::start(sim::World& world, NpcActions& actions, sim::Player& p
     player_model_ = player_model;
     victim_model_ = std::string(e->value("model"));
     rat_ = sim::rat_victim(world, victim);
-    prefix_ = rat_ ? "RAT_FEED" : "FEEDING";
+    seductive_ = seductive && !rat_;
+    prefix_ = seductive_ ? "SEDUCTIVE" : rat_ ? "RAT_FEED" : "FEEDING";
     thrown_ = false;
     // A man is the tall one, a woman the short one.
     attacker_size_ = them->male() ? "TALLVICTIM" : "SHORTVICTIM";
@@ -196,7 +210,7 @@ void FeedAnimation::release(std::string_view plain, bool dead, sim::World& world
     // sequence).
     phase_ = Phase::Release;
     const sim::Player* player = world.player();
-    thrown_ = !dead && !rat_ && player && sim::thrown_back(world, victim_, player->id()) &&
+    thrown_ = !dead && !rat_ && !seductive_ && player && sim::thrown_back(world, victim_, player->id()) &&
               find(player_model_, attacker("RELEASE_PC_FLYBACK")) &&
               find(victim_model_, victim_activity("RELEASE_PC_FLYBACK"));
     begin(thrown_ ? "RELEASE_PC_FLYBACK" : plain, world, actions, time, false, !dead, true);
@@ -269,6 +283,24 @@ std::optional<FeedAnimation::Body> FeedAnimation::update(sim::World& world, NpcA
     // else a plain release; the bite and each round of the feed loop in
     // the loop again, else the feed release. A rat: the grab in the loop,
     // the loop in the release.
+    // The seductive embrace's (0x10165ae0): the grab ends in the loop while
+    // the player feeds, the loop in itself; else the release, to the
+    // mesmerized stance with blood left in the victim (GetCurrent of its
+    // stat 12, BloodPool), plain without.
+    if (seductive_ && phase_ != Phase::Release) {
+        const bool blood = !dead && them->current("BloodPool") > 0;
+        if (feeds && them->current("BloodPool") > 0) {
+            if (phase_ == Phase::Loop) {
+                phase_start_ += phase_length_; // Another round of the loop.
+            } else {
+                phase_ = Phase::Loop;
+                begin("LOOP", world, actions, time, true);
+            }
+        } else {
+            release(blood ? "RELEASE_TO_MEZ" : "RELEASE", dead, world, actions, time);
+        }
+        return body_;
+    }
     switch (phase_) {
     case Phase::Engage:
         if (feeds && rat_) {

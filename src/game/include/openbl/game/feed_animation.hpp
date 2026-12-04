@@ -35,6 +35,15 @@ namespace openbl::game {
 // draws back from the eyes along its view by camfeed_forward_base (-50) x
 // t ^ camfeed_forward_pow (0.5) units, looking at them.
 CameraView feeding_view(const formats::Vec3& eye, float start_yaw, float t);
+// The seduction camera (the same function's camseduct_ ConVars, 0x100fea97),
+// `t` seconds after the seductive embrace began, times camseduct_speedmult
+// (1): it turns from the player's yaw when it began by camseduct_yaw (-58)
+// x t ^ camseduct_yaw_pow (1.2) degrees; level for camseduct_pitch_max1 (8)
+// seconds, it then looks down camseduct_pitch (10) degrees a second, held
+// to camseduct_pitch_max (60); it draws back from the eyes along its view
+// by camseduct_forward_base (-40) x max(t + camseduct_forward_powm1 (-7),
+// camseduct_forward_powm2 (1)) ^ camseduct_forward_pow (0.5) units.
+CameraView seduction_view(const formats::Vec3& eye, float start_yaw, float t);
 // The same camera when the player is dead (the player's flag 0x400): the
 // same angles, drawn back by camdead_forward_base (-50) x t ^
 // camdead_forward_pow (1).
@@ -57,8 +66,12 @@ public:
     // The player (body model `player_model`) takes hold of `victim`: both
     // turned and placed, the engagement started. False (nothing done) if
     // the models lack the activities on both sides.
+    // `seductive`: SeductiveFeed's embrace (StartGrappleAttack's type 2,
+    // ACT_SEDUCTIVE_...): the grab, the loop while the player feeds, then
+    // the release, the victim left mesmerized if it has blood left
+    // (RELEASE_TO_MEZ), else plain (0x10165ae0).
     bool start(sim::World& world, NpcActions& actions, sim::Player& player, const std::string& player_model,
-               sim::EntityId victim, float time);
+               sim::EntityId victim, float time, bool seductive = false);
     // Each frame (`feeding`: the player still feeds): what the player's body
     // plays now; empty once the release is over.
     struct Body {
@@ -75,6 +88,8 @@ public:
     float yaw() const { return yaw_; }
     // A rat is being fed on.
     bool rat() const { return rat_; }
+    // The seductive embrace.
+    bool seductive() const { return seductive_; }
     // The release playing throws the player off.
     bool thrown() const { return thrown_; }
 
@@ -105,10 +120,10 @@ private:
     sim::EntityId victim_ = sim::kNoEntity;
     sim::EntityId drained_ = sim::kNoEntity;
     std::string player_model_, victim_model_;
-    std::string prefix_ = "FEEDING";                 // RAT_FEED for a rat.
+    std::string prefix_ = "FEEDING";                 // RAT_FEED for a rat, SEDUCTIVE for the seduction.
     std::string attacker_size_, victim_size_, side_; // TALLVICTIM, TALLATTACKER, BACK.
     float yaw_ = 0;
-    bool rat_ = false, thrown_ = false;
+    bool rat_ = false, thrown_ = false, seductive_ = false;
     enum class Phase { Engage, Bite, Loop, Release } phase_ = Phase::Engage;
     float phase_start_ = 0, phase_length_ = 0;
     Body body_;

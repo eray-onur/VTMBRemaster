@@ -5,6 +5,7 @@
 
 #include "openbl/script/python_host.hpp"
 
+#include "openbl/sim/feeding.hpp"
 #include "openbl/sim/player.hpp"
 
 #include <algorithm>
@@ -690,6 +691,30 @@ PyObject* character_BumpStat(PyObject* self, PyObject* args) {
     return none();
 }
 
+PyObject* character_SeductiveFeed(PyObject* self, PyObject* args) {
+    PyObject* target = nullptr;
+    if (!PyArg_ParseTuple(args, cs("O:SeductiveFeed"), &target)) {
+        return nullptr;
+    }
+    sim::Entity* e = nullptr;
+    if (!live_character(self, &e)) {
+        return nullptr;
+    }
+    // (NPCs' sheets are the world's, made from their templates when asked for.)
+    sim::Entity* victim = live(target);
+    if (!victim || !g_host->world->character(victim->id())) {
+        PyErr_Clear();
+        PyErr_SetString(PyExc_TypeError, "SeductiveFeed needs to be called by a conbat character, with a combat "
+                                         "character as the target");
+        return nullptr;
+    }
+    // The seductive embrace (0x10198150): the player's alone in OpenBL.
+    if (auto* player = dynamic_cast<sim::Player*>(e)) {
+        sim::seductive_feed(*g_host->world, *player, victim->id());
+    }
+    return none();
+}
+
 PyMethodDef character_methods[] = {
     {cs("HasItem"), character_HasItem, METH_VARARGS, cs("HasItem(item) -> 1 if carried")},
     {cs("GiveItem"), character_GiveItem, METH_VARARGS, cs("GiveItem(item): adds an item to the inventory")},
@@ -707,6 +732,7 @@ PyMethodDef character_methods[] = {
     {cs("CalcFeat"), character_CalcFeat, METH_VARARGS, cs("CalcFeat(feat) -> the character's value for the feat")},
     {cs("BumpStat"), character_BumpStat, METH_VARARGS,
      cs("BumpStat(stat, steps): raises a stat a point a step, up to 5")},
+    {cs("SeductiveFeed"), character_SeductiveFeed, METH_VARARGS, cs("begins a seductive feed on the target")},
     {nullptr, nullptr, 0, nullptr},
 };
 

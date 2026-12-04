@@ -149,6 +149,94 @@ TEST_CASE("Feeding integration: the embrace from behind, its phases and release"
     CHECK_FALSE(sim::dead(*w.character(victim)));
 }
 
+TEST_CASE("Seduction integration: SeductiveFeed's embrace, face to face, no acts, the victim left standing") {
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem gfs(*game);
+    game::Session session(gfs, {});
+    session.start("sm_hub_1");
+    sim::World& w = session.world();
+    sim::Player& player = *w.player();
+    const sim::EntityId victim = w.find("pedestrian_male").front();
+    player.teleport(w, {-953.0f, -2267.35f, -106.0f});
+    player.character()->set("BloodPool", 1);
+    const int criminal = w.acts().criminal_count, supernatural = w.acts().supernatural_count;
+    // A conversation's last reply: pc.SeductiveFeed(npc). The player feeds,
+    // the seductive way; no second embrace meanwhile.
+    session.scripts().set_entity("npc", victim);
+    session.scripts().set_entity("pc", player.id());
+    REQUIRE(session.scripts().exec("pc.SeductiveFeed(npc)"));
+    REQUIRE(player.feeding() == victim);
+    CHECK(player.feeding_seductively());
+    CHECK(sim::seductive_feed(w, player, victim) == sim::FeedAttempt::NotFeedable);
+    // Its pulses give blood and commit no acts.
+    const int blood = w.character(victim)->current("BloodPool");
+    for (int i = 0; i < 30 && w.character(victim)->current("BloodPool") == blood; ++i) {
+        w.advance(0.1);
+    }
+    CHECK(w.character(victim)->current("BloodPool") == blood - 1);
+    CHECK(player.character()->current("BloodPool") == 2);
+    CHECK(w.acts().criminal_count == criminal);
+    CHECK(w.acts().supernatural_count == supernatural);
+    // The embrace (ACT_SEDUCTIVE_...): face to face, the models having no
+    // other side; the grab, then the loop while the player feeds.
+    game::NpcActions actions(gfs);
+    game::FeedAnimation feed(actions);
+    const std::string body = game::player_body_model(*w.rules(), *player.character());
+    REQUIRE(feed.start(w, actions, player, body, victim, 0.0f, true));
+    CHECK(feed.seductive());
+    std::vector<std::string> phases;
+    float t = 0.0f;
+    for (; t < 8.0f; t += 0.05f) {
+        const auto b = feed.update(w, actions, true, t);
+        REQUIRE(b);
+        if (phases.empty() || phases.back() != b->sequence) {
+            phases.push_back(b->sequence);
+        }
+    }
+    REQUIRE(phases.size() == 2);
+    CHECK(phases[0] == "seductive_attacker_tallvictim_front_engage");
+    CHECK(phases[1] == "seductive_attacker_tallvictim_front_feed_loop");
+    // Let go with blood left in the victim: the loop's round, then the
+    // release to the mesmerized stance (release_standing); it lives.
+    player.stop_feeding(w);
+    std::string released;
+    for (std::optional<game::FeedAnimation::Body> b = feed.update(w, actions, false, t); b && t < 20.0f; t += 0.05f) {
+        b = feed.update(w, actions, false, t);
+        if (b && b->sequence != "seductive_attacker_tallvictim_front_feed_loop") {
+            released = b->sequence;
+        }
+    }
+    CHECK(released == "seductive_attacker_tallvictim_front_release_standing");
+    CHECK_FALSE(feed.active());
+    CHECK(feed.take_drained() == sim::kNoEntity);
+    CHECK_FALSE(sim::dead(*w.character(victim)));
+}
+
+TEST_CASE("The seduction camera, as client.dll's camseduct_ ConVars move it") {
+    const formats::Vec3 eye{0, 0, 64};
+    // At first: 40 units back along the level view, the player's yaw.
+    game::CameraView v = game::seduction_view(eye, 30.0f, 0.0f);
+    CHECK(v.yaw == doctest::Approx(30.0f));
+    CHECK(v.pitch == doctest::Approx(0.0f));
+    CHECK(v.position[2] == doctest::Approx(64.0f));
+    CHECK(std::hypot(v.position[0], v.position[1]) == doctest::Approx(40.0f));
+    // After 2 s: turned 58 x 2^1.2 = 133.2 degrees the other way, still level.
+    v = game::seduction_view(eye, 30.0f, 2.0f);
+    CHECK(v.yaw == doctest::Approx(30.0f - 58.0f * std::pow(2.0f, 1.2f)));
+    CHECK(v.pitch == doctest::Approx(0.0f));
+    // After 11 s: 30 degrees down, 40 x sqrt(4) = 80 units back; the pitch
+    // stops at 60.
+    v = game::seduction_view(eye, 0.0f, 11.0f);
+    CHECK(v.pitch == doctest::Approx(-30.0f));
+    const float dx = v.position[0] - eye[0], dy = v.position[1] - eye[1], dz = v.position[2] - eye[2];
+    CHECK(std::sqrt(dx * dx + dy * dy + dz * dz) == doctest::Approx(80.0f));
+    CHECK(game::seduction_view(eye, 0.0f, 30.0f).pitch == doctest::Approx(-60.0f));
+}
+
 TEST_CASE("The feeding camera, as client.dll's camfeed_ ConVars move it") {
     const formats::Vec3 eye{0, 0, 64};
     // At the start: at the eyes, level, the player's yaw.

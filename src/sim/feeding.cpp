@@ -174,6 +174,19 @@ FeedAttempt attempt_feed(World& world, Player& player, EntityId victim, bool fig
     return FeedAttempt::Fed;
 }
 
+FeedAttempt seductive_feed(World& world, Player& player, EntityId victim) {
+    Character* me = player.character();
+    Character* them = victim != kNoEntity && victim != player.id() ? world.character(victim) : nullptr;
+    if (!me || !them) {
+        return FeedAttempt::NoVictim;
+    }
+    if (dead(*them) || player.feeding() != kNoEntity || player.vomiting()) {
+        return FeedAttempt::NotFeedable;
+    }
+    player.begin_feeding(world, victim, feed_bonus(*me, *them, template_of(world, victim)), true);
+    return FeedAttempt::Fed;
+}
+
 bool can_drink_blood_pack(const Character& c) {
     const formats::StatDef* pool = c.rules().stat("BloodPool");
     const bool full = pool && c.current("BloodPool") >= pool->max;
@@ -204,15 +217,18 @@ bool drink_blood_pack(World& world, Character& c, std::string_view item) {
 
 // The player's side: FeedBegin, Feed's pulses, the release.
 
-void Player::begin_feeding(World& world, EntityId victim, int bonus) {
+void Player::begin_feeding(World& world, EntityId victim, int bonus, bool seductive) {
     Character* them = world.character(victim);
     if (!them) {
         return;
     }
-    world.make_noise(NoiseType::PlayerAggressiveFeed, feet(), id());
+    if (!seductive) {
+        world.make_noise(NoiseType::PlayerAggressiveFeed, feet(), id());
+    }
     Feeding f;
     f.victim = victim;
     f.bonus = bonus;
+    f.seductive = seductive;
     f.rat = rat_victim(world, victim);
     // Fx_Cannot_Rat_Feed (the Ventrue): the rat is taken, and its pulses give
     // nothing (Feed, 0x1033a5f1), counted all the same.
@@ -357,8 +373,10 @@ void Player::feed_tick(World& world) {
         return;
     }
     while (feeding_ && world.time() >= feeding_->next_pulse) {
-        world.criminal_act(3, -1, "Feed");
-        world.supernatural_act(2, -1, "Feed");
+        if (!feeding_->seductive) {
+            world.criminal_act(3, -1, "Feed");
+            world.supernatural_act(2, -1, "Feed");
+        }
         // A pulse: its points of blood (a bonus once, with the first; a
         // penalty skipping points until it is paid), each healing the
         // player by VampFeedingHeal_Info's ratio.

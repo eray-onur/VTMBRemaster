@@ -60,6 +60,17 @@ enum class FeedAttempt {
     Resisted,    // It fought the player off (Feed_Attempt_Failed).
 };
 
+// SeductiveFeed (the characters' Python method, 0x10198150;
+// docs/scripting/feeding.md#seduction): the player takes `victim` in the
+// seductive embrace (StartGrappleAttack's type 2) and feeds, unless either
+// is in an embrace already: the player feeding or vomiting (OpenBL's NPCs
+// feed on no one). No resisting and no NoBiting: the original asks neither
+// (AttemptFeed is not called). The feed then goes as any other (the
+// pulses, the key letting go), but the grab is no criminal act, the pulses
+// neither criminal nor supernatural ones (StartGrappleAttack, 0x10329061;
+// Feed, 0x1033a762), and it makes no noise.
+FeedAttempt seductive_feed(World& world, Player& player, EntityId victim);
+
 // Blood packs (item_type "bloodpack": item_g_bloodpack, item_g_bluebloodpack;
 // docs/scripting/feeding.md#blood-packs), drunk as their PrimaryAttack drinks
 // them (CBloodPack 0x103fc060, CBlueBloodPack 0x103fc4e0): not while the pool

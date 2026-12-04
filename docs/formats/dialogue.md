@@ -66,7 +66,7 @@ Every NPC and payphone with a `dialogname` can be talked to, and maps and script
 
 Not done:
 - `PlayDialogFile`: an NPC voicing a line outside a conversation, 18 Python calls.
-- The methods that need gameplay OpenBL lacks: `SeductiveFeed` (the seduction grapple), `IsFollowerOf` (followers), `HasWeaponEquipped`, `Whisper` (Malkavian whispers).
+- The methods that need gameplay OpenBL lacks: `IsFollowerOf` (followers), `HasWeaponEquipped`, `Whisper` (Malkavian whispers). (`SeductiveFeed`, the seduction a reply ends in, is in [feeding.md](../scripting/feeding.md#seduction).)
 
 ## Voice lines
 

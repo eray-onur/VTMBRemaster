@@ -181,7 +181,7 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] NPCs with guns: magazines and reloading (`ACT_RELOAD_<class>`, `reload_npc`), their shots against the player's hitboxes, the head doubled ([scripting/melee.md](scripting/melee.md#npcs-with-guns))
 - [x] NPCs with guns taking cover: the cover hints (`info_node_cover_med`, `_low`, `_corner`), the hint search and cover test, running there, and the attack, peek, wait and reload schedules with each kind's moves ([scripting/melee.md](scripting/melee.md#taking-cover))
 - [ ] Melee: NPCs' idles for holding weapons; blows against hitboxes (the original's test not read); explosions pushing ragdolls; the ragdolls' fade
-- [ ] Third person: the camera's spring (`cdamp_*`), the seduction and death cameras, where the crosshair goes, the player's shadow, the armour's body, melee holstering on Z, how `vampire.dll` picks the player's activities
+- [ ] Third person: the camera's spring (`cdamp_*`), where the crosshair goes, the player's shadow, the armour's body, melee holstering on Z, how `vampire.dll` picks the player's activities
 - [x] Static props solid: their `.phy` hulls (or model boxes) in the world's traces ([formats/physics.md](formats/physics.md#static-props))
 - [x] Physics: `prop_physics` as rigid bodies that fall, tumble, stack and sleep; asleep or awake, mass, materials and damping as the original has them, OpenBL's solver ([scripting/physics.md](scripting/physics.md))
 - [x] Physics: the physics hand (use takes hold by Strength, carrying slows, attack throws, the lift, drag and throw acts) and the player pushing props ([scripting/physics.md](scripting/physics.md#the-physics-hand))
@@ -308,7 +308,8 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] Interesting places (`intersting_place`, 1,242 in 58 maps; 730 NPCs with `use_interesting`: Doris at her register, Jack leaning on his wall, the dancers), which those NPCs walk between and act at ([scripting/interesting_places.md](scripting/interesting_places.md))
 - [x] Conversations at interesting places (`intersting_place_conversation`, 47 in 17 maps): the NPCs at a set of places take turns as talker and listeners, the listeners turning to the talker; the murmur and the lines the player overhears (the parking garage, the warehouse, the Society's guards); broken up as the player comes close ([scripting/interesting_places.md](scripting/interesting_places.md#conversations))
 - [ ] Interesting places: rats, dogs and zombies, deaths at a place, the weapon put away, the stops at patrol points
-- [ ] Dialogue: NPCs walking up to start a conversation, `PlayDialogFile`, `SeductiveFeed`, `IsFollowerOf`, `HasWeaponEquipped`, `Whisper`; faces of NPCs not talked to, dialogue disciplines (`DialogDiscipline`, `SeductiveFeed`), replies fading in (no mouse selection: the original picks replies by number only)
+- [x] Seduction: `SeductiveFeed` from a conversation's reply, the seductive embrace (face to face, the loop, the release to the mesmerized stance), a feed that commits no acts, the seduction camera ([scripting/feeding.md](scripting/feeding.md#seduction))
+- [ ] Dialogue: NPCs walking up to start a conversation, `PlayDialogFile`, `IsFollowerOf`, `HasWeaponEquipped`, `Whisper`; faces of NPCs not talked to, replies fading in (no mouse selection: the original picks replies by number only). (`DialogDiscipline` is called by nothing shipped; the discipline replies' conditions and fonts are done.)
 - [ ] UI screens: inventory, character sheet, journal, menus
 - [ ] Input bindings, audio
 

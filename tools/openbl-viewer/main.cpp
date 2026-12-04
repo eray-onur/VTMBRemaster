@@ -1349,6 +1349,19 @@ public:
         if (!input.down(Key::F)) {
             feed_refused_ = false;
         }
+        // The seductive embrace a script began (pc.SeductiveFeed, a
+        // conversation's last reply; docs/scripting/feeding.md#seduction):
+        // once the conversation is over, the embrace and its camera.
+        if (player.feeding_seductively() && !feed_animation_.active() && !session_.dialogue()) {
+            const sim::EntityId victim = player.feeding();
+            if (feed_animation_.start(*simulation_, npc_actions_, player, body_model_, victim, fight_clock_, true)) {
+                npc_combat_.interrupt(victim);
+                begin_feed_view(player, camera.yaw, true);
+                std::cout << "feed: seduces " << victim << " at " << fight_clock_ << " s\n";
+            } else {
+                player.stop_feeding(*simulation_); // No embrace in the models.
+            }
+        }
         if (!beast && input.down(Key::F) && !feed_refused_ && player.feeding() == sim::kNoEntity &&
             !feed_animation_.active() && !fighter_.current() && !knockdown_) {
             const sim::EntityId victim = sim::find_feed_victim(*simulation_, player, camera.pitch, camera.yaw);
@@ -1538,8 +1551,12 @@ public:
         // from the view and back to it over half a second.
         feed_blend_ = std::clamp(feed_blend_ + (feed_animation_.active() ? 2.0f : -2.0f) * dt, 0.0f, 1.0f);
         if (feed_blend_ > 0.0f) {
-            const game::CameraView fv = game::blend_views(
-                feed_eye_, view, game::feeding_view(feed_eye_, feed_yaw_, fight_clock_ - feed_started_), feed_blend_);
+            const float since = fight_clock_ - feed_started_;
+            const game::CameraView fv =
+                game::blend_views(feed_eye_, view,
+                                  seduced_ ? game::seduction_view(feed_eye_, feed_yaw_, since)
+                                           : game::feeding_view(feed_eye_, feed_yaw_, since),
+                                  feed_blend_);
             camera.render_from = viewer::Camera::Eye{{fv.position[0], fv.position[1], fv.position[2]}, fv.pitch, fv.yaw};
         } else if (feed_view_held_) {
             feed_view_held_ = false;
@@ -3500,6 +3517,12 @@ private:
         }
         npc_combat_.interrupt(victim);
         feed_animation_.start(*simulation_, npc_actions_, player, body_model_, victim, fight_clock_);
+        begin_feed_view(player, view_yaw, false);
+        return true;
+    }
+    // The embrace's camera from now on: the feeding's or the seduction's,
+    // from the eyes and the view's yaw.
+    void begin_feed_view(const sim::Player& player, float view_yaw, bool seduced) {
         if (!feed_view_held_) {
             fed_in_third_person_ = camera_mode_.third_person();
         }
@@ -3507,8 +3530,8 @@ private:
         feed_started_ = fight_clock_;
         feed_eye_ = player.eye();
         feed_yaw_ = view_yaw;
+        seduced_ = seduced;
         camera_mode_.set_third_person(true);
-        return true;
     }
     // The Beast at the controls (the original's npc_VFrenzyShadow and its
     // SCHED_VFRENZYSHADOW_FEED; docs/scripting/frenzy.md): the nearest NPC
@@ -4604,6 +4627,7 @@ private:
     bool fed_in_third_person_ = false;
     float feed_started_ = 0, feed_yaw_ = 0; // When the embrace began, and the view's yaw then.
     bool feed_refused_ = false; // A feed tried while F is down was refused: not again before a new press.
+    bool seduced_ = false;      // The embrace is the seductive one: the seduction camera.
     float feed_blend_ = 0;        // The feeding camera's share of the view (eased in and out).
     bool feed_view_held_ = false; // Third person forced for it; restored once it has eased out.
     std::optional<float> died_at_; // The player died then (the fight clock).
