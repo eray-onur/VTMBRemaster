@@ -394,10 +394,11 @@ void Hud::draw_bars(const sim::World& world, double now) {
         static_cast<float>(c->current("Health_Aggravated_Dmg")) / static_cast<float>(max_health);
     draw_bar(ui_, kHealth, false, shown_health_ / 100.0f, health_tint(shown_health_), nullptr,
              {aggravated, UiColor::rgba8(255, 175, 26)});
-    const int blood_max = std::max(1, c->current("BloodPool_Max"));
+    // Full at 15 (client.dll's CBloodBar, 0x1004cf7f: the blood in tenths
+    // over 150, whatever the character's maximum).
     const auto power = c->shown_discipline();
-    draw_bar(ui_, kBlood, true, static_cast<float>(c->current("BloodPool")) / static_cast<float>(blood_max),
-             tint_of(kBlood), power ? &*power : nullptr);
+    draw_bar(ui_, kBlood, true, static_cast<float>(c->current("BloodPool")) / 15.0f, tint_of(kBlood),
+             power ? &*power : nullptr);
     draw_time_bars(ui_, *c);
     // The area the player is in, from the map's worldspawn.
     const auto world_spawn = world.find_by_class("worldspawn");

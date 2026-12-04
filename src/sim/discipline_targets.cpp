@@ -323,9 +323,7 @@ void DisciplineHits::land(World& world, const formats::DisciplineTarget& power, 
     // Blood back to the one it lands on (the blood shot's return to its
     // caster), and a buffer of health (Bloodshield).
     if (const std::string_view blood = hit->field("Heal_Blood"); !blood.empty() && victim) {
-        const int max = victim->current("BloodPool_Max");
-        victim->set("BloodPool",
-                    std::min(max, victim->current("BloodPool") + static_cast<int>(roll_range(blood, rng_))));
+        victim->add("BloodPool", static_cast<int>(roll_range(blood, rng_))); // Up to the pool's Max (15).
     }
     // Blood Shield: a buffer of health (80; the Blood Guardian's 300) that
     // takes Health_Buffer_Block_Percent of each damage (50%) until spent

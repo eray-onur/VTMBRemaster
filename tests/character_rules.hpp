@@ -26,8 +26,8 @@ inline sim::Rules character_rules() {
                         stat_def("Strength", 1, 0, 5),
                         stat_def("Clan", 0, 0, 0),
                         stat_def("Gender", 1, 0, 1, "Gender"),
-                        stat_def("BloodPool", 10, 0, 20),
-                        stat_def("BloodPool_Max", 10, 0, 20),
+                        stat_def("BloodPool", 10, 0, 15), // As stats.txt has them.
+                        stat_def("BloodPool_Max", 10, 0, 15),
                         stat_def("Health", 0, 0, 0),
                         stat_def("Humanity", 7, 0, 10),
                         stat_def("Masquerade", 0, 0, 5),

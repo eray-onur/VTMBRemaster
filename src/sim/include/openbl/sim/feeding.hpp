@@ -57,7 +57,6 @@ enum class FeedAttempt {
     Fed,           // Feeding began.
     NoVictim,      // Nothing to feed on.
     NotFeedable,   // Not a victim (dead, drained, "NoBiting", already feeding).
-    Sated,         // The player's blood is full (Feed_Failed_Sated).
     CannotRatFeed, // A Ventrue (Fx_Cannot_Rat_Feed) on a rat (Feed_Failed_Cannot_Rat_Feed).
     NotBlueblood,  // A Ventrue, and the victim no blue blood (Feed_Failed_Not_Blueblood).
     BadBlood,      // The victim's blood is bad (Feed_Failed_BadBlood).

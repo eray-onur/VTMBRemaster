@@ -152,11 +152,9 @@ FeedAttempt attempt_feed(World& world, Player& player, EntityId victim, bool fig
         player.feeding() != kNoEntity) {
         return FeedAttempt::NotFeedable;
     }
-    // OpenBL's order for the original's three refusals.
-    if (me->current("BloodPool") >= me->current("BloodPool_Max")) {
-        player.infobar(world, "feed_failed_sated");
-        return FeedAttempt::Sated;
-    }
+    // A full pool refuses nothing: the original's AttemptFeed (0x10168a24)
+    // reads the blood and its maximum and lets them be; Feed_Failed_Sated is
+    // never shown. Its pulses then give no more blood (IncBloodPool's cap).
     // Fx_Cannot_Rat_Feed (the Ventrue): the original takes hold of the rat
     // and its pulses give nothing (Feed, 0x1033a5f1); OpenBL refuses with
     // the message the data keeps for it (no sound shipped).

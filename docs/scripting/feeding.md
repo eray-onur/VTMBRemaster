@@ -8,11 +8,10 @@ The feed key looks for a victim with a box 8 units each way swept from the playe
 
 A victim must be alive, have blood left, and its template's `General` must not set `NoBiting` (66 templates do). The original also refuses an NPC flagged `NOT_FEEDABLE` by its AI schedules, and one already in a grapple. Then, each with its infobar message and sound:
 
-- the player's blood is full: `Feed_Failed_Sated`;
 - the player's template has `Is_BlueBlood` (the Ventrue) and the victim's does not: `Feed_Failed_Not_Blueblood`;
 - the victim's template has `Has_Badblood`: `Feed_Failed_BadBlood`.
 
-Where in the original these three are checked is not read; OpenBL checks them in this order before the roll.
+Where in the original these two are checked is not read; OpenBL checks them in this order before the roll. A full pool refuses nothing: `AttemptFeed` reads the player's blood and its maximum (`0x10168a24`) and lets them be, and `vampire.dll` never shows `Feed_Failed_Sated` (no call passes its type, 18). The player feeds on, the victim losing its blood, the player's staying full. (Only the blood packs ask whether the pool is full: `IsBloodPoolFull`, `0x10338950`.)
 
 ## Resisting
 
@@ -24,7 +23,7 @@ A resisting victim rolls its Hacking feat (Wits + Computer; the original's log c
 
 `FeedBegin` starts a clock: the first pulse comes after (the victim's blood + 1) × 0.15 + 0.3 seconds, and each pulse after the last one's interval less 0.15 s, down to 0.3 s, so feeding speeds up as it goes. Each pulse:
 
-- the player gains a point of blood (not past `BloodPool_Max`) and heals `VampFeedingHeal_Info`'s `BloodToHealthRatio`, 10 health a point;
+- the player gains a point of blood (`IncBloodPool`, not past the stat's `Max`, 15: `BloodPool_Max`, 10, is only the blood a character starts with) and heals `VampFeedingHeal_Info`'s `BloodToHealthRatio`, 10 health a point;
 - the victim loses a point (`DecBloodPool`), and its damage rises to at least Max_Health × the share of its blood drained (its blood when full being its template's); with no blood left it dies, a kill by the player's hand: a criminal act of 4, and an innocent's costs Humanity ([reactions.md](reactions.md#humanity)).
 
 **The histories' bonus.** `FeedBegin` works out a bonus for the first pulse: `CVTraitEffectList_t::Effect_ModInfo` (`0x1000a9d9`) sums the player's trait effects on `BloodPool` of the "Damage N" kind (whole numbers, not the disciplines' "Damage 135%"; `Character::damage_mod`), two gated by character flags (a 22-entry table at `0x10619ec8`, `strings_internal.txt`'s `Name13` on, set by trait effects of the same name): `Fx_Feed_Bonus_Opp_Gender` wants a victim of the other sex, `Fx_Feed_Bonus_Tramps` one whose template's General has `Tramp` (the bums and hookers of `npctemplate008.txt`), or there is no bonus. A positive bonus is added to the first pulse; a negative one is a penalty, each pulse's point skipped until it is paid, and it is held to the victim's blood (bonus + blood ≥ 1), so a victim always gives at least a point. In `traiteffects000.txt` only histories carry these: `History (Lowborn)` has the tramps gate over "Damage 2", `History (Blunt Fangs)` "Damage −2", and `History (Perv)` and `History (Slut)` the sex gate over no "Damage" at all (their `BloodPool +2` is plain blood), so the original's gate guards nothing; OpenBL gives those two the point the gate implies. Histories are cut from the shipped game ([characters.md](characters.md#costs)), so no player gets any of it unless a script adds the effect; `sim::feed_bonus` has it ready.

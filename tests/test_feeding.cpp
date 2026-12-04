@@ -31,30 +31,31 @@ TEST_CASE("Feeding integration: a citizen drained, pulses as vampire.dll times t
     sim::Character& me = *player.character();
     std::mt19937 rng(7);
 
-    // A victim: the first NPC that can be fed on.
+    // A victim: the first NPC that can be fed on. Hungry and hurt, the
+    // player begins.
     sim::EntityId victim = sim::kNoEntity;
-    me.set("BloodPool", me.current("BloodPool_Max"));
-    for (sim::EntityId id = 0; id < w.entity_count() && victim == sim::kNoEntity; ++id) {
-        const sim::Entity* e = w.entity(id);
-        if (!e || !sim::npc_character_class(e->classname()) || e->hidden() || !w.character(id)) {
-            continue;
-        }
-        // Full, the player is refused as sated.
-        const sim::FeedAttempt a = sim::attempt_feed(w, player, id, false, rng);
-        if (a == sim::FeedAttempt::Sated) {
-            victim = id;
-        }
-    }
-    REQUIRE(victim != sim::kNoEntity);
-    sim::Character& them = *w.character(victim);
-    const int blood = them.current("BloodPool");
-    MESSAGE(w.entity(victim)->value("model") << ", " << w.entity(victim)->value("stattemplate") << ": blood " << blood);
-    REQUIRE(blood > 0);
-
-    // Hungry and hurt: it begins.
+    int blood = 0;
     me.set("BloodPool", 1);
     me.set("Health", 40); // Damage taken.
-    REQUIRE(sim::attempt_feed(w, player, victim, false, rng) == sim::FeedAttempt::Fed);
+    const auto first_victim = [&](sim::EntityId not_this) {
+        for (sim::EntityId id = 0; id < w.entity_count(); ++id) {
+            const sim::Entity* e = w.entity(id);
+            if (id == not_this || !e || !sim::npc_character_class(e->classname()) || e->hidden() || !w.character(id)) {
+                continue;
+            }
+            const int had = w.character(id)->current("BloodPool");
+            if (sim::attempt_feed(w, player, id, false, rng) == sim::FeedAttempt::Fed) {
+                blood = had;
+                return id;
+            }
+        }
+        return sim::kNoEntity;
+    };
+    victim = first_victim(sim::kNoEntity);
+    REQUIRE(victim != sim::kNoEntity);
+    sim::Character& them = *w.character(victim);
+    MESSAGE(w.entity(victim)->value("model") << ", " << w.entity(victim)->value("stattemplate") << ": blood " << blood);
+    REQUIRE(blood > 0);
     CHECK(player.feeding() == victim);
     // The first pulse after (blood + 1) x 0.15 + 0.3 s.
     const double first = (blood + 1) * 0.15 + 0.3;
@@ -73,9 +74,19 @@ TEST_CASE("Feeding integration: a citizen drained, pulses as vampire.dll times t
     CHECK(player.feeding() == sim::kNoEntity);
     CHECK(sim::dead(them));
     CHECK(them.current("BloodPool") == 0);
-    CHECK(me.current("BloodPool") == std::min(1 + blood, me.current("BloodPool_Max")));
+    CHECK(me.current("BloodPool") == std::min(1 + blood, 15)); // Up to the pool's Max, 15.
     // A dead one is no victim.
     CHECK(sim::attempt_feed(w, player, victim, false, rng) == sim::FeedAttempt::NotFeedable);
+    // Full, the player still feeds (the original refuses nothing): the
+    // victim loses its blood, the player's stays at 15.
+    me.set("BloodPool", 15);
+    const sim::EntityId second = first_victim(victim);
+    REQUIRE(second != sim::kNoEntity);
+    for (int i = 0; i < 30 && w.character(second)->current("BloodPool") == blood; ++i) {
+        w.advance(0.1);
+    }
+    CHECK(w.character(second)->current("BloodPool") == blood - 1);
+    CHECK(me.current("BloodPool") == 15);
 }
 
 TEST_CASE("Feeding integration: the embrace from behind, its phases and release") {

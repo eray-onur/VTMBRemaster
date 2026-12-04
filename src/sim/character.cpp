@@ -599,9 +599,9 @@ int Character::add(std::string_view internal_name, int amount) {
         lo = s->min;
         hi = current(s->max_stat);
     }
-    if (iequals(internal_name, "BloodPool")) {
-        hi = std::min(hi, current("BloodPool_Max"));
-    }
+    // (BloodPool too: up to its own Max, 15, as vampire.dll's IncBase and
+    // IncBloodPool have it; BloodPool_Max, 10, is the blood a character
+    // starts with, which nothing caps by.)
     it->second.current = std::clamp(it->second.current + amount, lo, hi);
     it->second.base = std::clamp(it->second.base + amount, lo, hi);
     return it->second.current;

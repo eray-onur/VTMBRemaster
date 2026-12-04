@@ -56,7 +56,8 @@ TEST_CASE("Characters: fields by the original's keyvalue names, and limits") {
 
     CHECK(c.add("Humanity", 5) == 10);   // The stat's maximum.
     CHECK(c.add("Masquerade", -1) == 0); // Its minimum.
-    CHECK(c.add("BloodPool", 5) == 10);  // No more than BloodPool_Max.
+    CHECK(c.add("BloodPool", 5) == 13);  // Past BloodPool_Max (10): it caps nothing,
+    CHECK(c.add("BloodPool", 5) == 15);  // the stat's own Max does.
     CHECK(c.add("Experience", 250) == 250); // A range of 0..0 means unbounded.
 }
 
