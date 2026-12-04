@@ -91,7 +91,7 @@ Trace Collision::trace(std::size_t model, const Vec3& start, const Vec3& end, co
     }
     if (model == 0 && (mask & contents::Solid)) {
         trace_displacements(s);
-        for (const Hull& h : hulls_) {
+        for (const Hull& h : (mask & contents::SkipProps) ? std::span<const Hull>{} : std::span<const Hull>(hulls_)) {
             if (h.maxs[0] >= s.lo[0] && h.mins[0] <= s.hi[0] && h.maxs[1] >= s.lo[1] && h.mins[1] <= s.hi[1] &&
                 h.maxs[2] >= s.lo[2] && h.mins[2] <= s.hi[2]) {
                 trace_hull(s, h);

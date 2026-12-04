@@ -3,6 +3,7 @@
 // (vtable 0x104862fc), CPropButton (0x10489724) and CDynamicProp.
 
 #include "classes.hpp"
+#include "openbl/sim/player.hpp"
 #include "openbl/sim/sound.hpp"
 
 #include <algorithm>
@@ -364,6 +365,48 @@ private:
     EntityId owner_ = kNoEntity;
 };
 
+// A prop that moves (docs/scripting/physics.md): its body is the world's
+// (World::physics, made with its collision); these are the inputs the maps
+// send it.
+class PhysicsProp final : public Entity {
+public:
+    using Entity::Entity;
+
+    bool input(World& world, std::string_view name, std::string_view parameter, EntityId activator,
+               EntityId caller) override {
+        PhysicsProps& physics = world.physics();
+        if (iequals(name, "Wake")) {
+            physics.wake(id());
+        } else if (iequals(name, "Sleep")) {
+            physics.sleep(id());
+        } else if (iequals(name, "EnableMotion")) {
+            physics.set_frozen(id(), false);
+        } else if (iequals(name, "DisableMotion")) {
+            physics.set_frozen(id(), true);
+        } else {
+            return Entity::input(world, name, parameter, activator, caller);
+        }
+        world.touch();
+        return true;
+    }
+
+    // The physics hand (docs/scripting/physics.md#the-physics-hand): use
+    // takes hold of it where the player's eyes meet it, if their Strength
+    // lifts it. (Whether it can be is the HUD's to show: World::use_icon.)
+    bool can_use() const override { return true; }
+    bool use(World& world, EntityId activator) override {
+        const Player* player = world.player();
+        if (!player || activator != player->id() || !world.physics().has(id())) {
+            return false;
+        }
+        const formats::Vec3 eye = player->eye(), dir = player->view_direction();
+        const formats::Vec3 far{eye[0] + dir[0] * 128.0f, eye[1] + dir[1] * 128.0f, eye[2] + dir[2] * 128.0f};
+        const Trace t = world.trace_prop(id(), eye, far);
+        const formats::Vec3 at = t.fraction < 1.0f ? t.end : world.physics().body(id())->x;
+        return world.physics().grab(world, id(), at);
+    }
+};
+
 } // namespace
 
 void add_prop_classes(EntityClasses& classes) {
@@ -372,6 +415,7 @@ void add_prop_classes(EntityClasses& classes) {
     classes["prop_dynamic"] = make<PropDynamic>();
     classes["dynamic_prop"] = make<PropDynamic>();
     classes["prop_dynamic_ornament"] = make<OrnamentProp>();
+    classes["prop_physics"] = make<PhysicsProp>();
 }
 
 } // namespace openbl::sim

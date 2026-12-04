@@ -1515,3 +1515,44 @@ TEST_CASE("Player: walks, runs and creeps at its body's paces, as vampire.dll re
     speed_after({}, 1.0f);
     CHECK(speed_after(creep, 2.0f) == doctest::Approx(28.41f * 2.3f).epsilon(0.01));
 }
+
+TEST_CASE("Pushers: hw_warrens_4's fan carries the player, and they slip through it to the bottom of the shaft") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/hw_warrens_4.bsp"));
+    World world(bsp);
+    world.load_prop_collision(fs);
+    world.set_files(&fs);
+    world.start();
+    Player& player = world.spawn_player();
+    // The fan: a func_rotating hub with three func_brush blades parented to
+    // it, turning at 180 degrees a second, a clip bar across the shaft above.
+    const EntityId fan = world.find_by_name("fan_rotator_1").at(0);
+    CHECK(world.family(fan) == fan);
+    std::size_t blades = 0;
+    for (const EntityId id : world.find_by_class("func_brush")) {
+        blades += world.entity(id)->parent() == fan;
+    }
+    CHECK(blades == 3);
+    // Dropped onto it, where the footage had the player stuck on the blades.
+    REQUIRE(player.teleport(world, {3243, -1175, 160}));
+    bool rode = false, through = false;
+    float lowest = 1e9f;
+    for (int i = 0; i < 60 * 4; ++i) {
+        const formats::Vec3 before = player.feet();
+        player.move(world, {}, 1.0f / 60.0f);
+        world.advance(1.0 / 60.0);
+        const formats::Vec3 now = player.feet();
+        rode = rode || (std::hypot(now[0] - before[0], now[1] - before[1]) > 0.5f && now[2] > 40.0f);
+        through = through || player.passing_through() != kNoEntity;
+        lowest = std::min(lowest, now[2]);
+    }
+    CHECK(rode);    // Carried round by a blade...
+    CHECK(through); // ...pinned against the bar, it slips through...
+    CHECK(lowest == doctest::Approx(-511.97f).epsilon(0.001)); // ...and is at the bottom of the shaft.
+    CHECK(player.on_ground());
+    CHECK(player.passing_through() == kNoEntity);
+}

@@ -135,6 +135,19 @@ Rules Rules::load(const vfs::GameFileSystem& files) {
     };
     Rules r;
     r.health = HealthRules::from_rules_txt(doc("vdata/system/rules.txt"));
+    {
+        // The file writes `Hand_Damping"` with a stray quote, which throws
+        // the reading of the Strength_1 block after it off. OpenBL reads the
+        // block as it was meant (as the Unofficial Patch's copy writes it);
+        // how vanilla's parser takes the line was not read
+        // (docs/scripting/physics.md#the-physics-hand).
+        std::string rules_txt = text("vdata/system/rules.txt");
+        if (const auto at = rules_txt.find("Hand_Damping\""); at != std::string::npos) {
+            rules_txt.erase(at + 12, 1);
+        }
+        r.hand = PhysicsHandRules::from_rules_txt(
+            formats::parse_keyvalues(rules_txt, formats::KvOptions{.escaped_quotes = true}));
+    }
     r.stats = formats::parse_stats(doc("vdata/system/stats.txt"));
     r.items = formats::parse_item_tables(doc("vdata/system/items.txt"));
     r.feats = formats::parse_feats(doc("vdata/system/feats.txt"));

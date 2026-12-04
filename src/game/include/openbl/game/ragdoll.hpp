@@ -3,7 +3,7 @@
 // Ragdolls (docs/scripting/melee.md#ragdolls): a dead character's body falling
 // limp, one rigid body per solid of its model's .phy (each a bone), held
 // together at the joints and within the joints' limits, colliding with the
-// world. Position-based dynamics; OpenBL's, not the original's Havok.
+// world. Position-based dynamics; OpenBL's, not the original's Ipion.
 
 #include "openbl/formats/mdl.hpp"
 #include "openbl/formats/phy.hpp"

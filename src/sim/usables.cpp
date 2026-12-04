@@ -563,6 +563,23 @@ void World::infobar(std::string_view name, int index, std::string_view detail) {
 }
 
 std::optional<World::UseIcon> World::use_icon(EntityId target) const {
+    // Carrying something: the hand closed (vampire.dll precaches
+    // hud/PhysicsHand_Closed.vmt with the hand, 0x1014a07e).
+    if (physics_.carried()) {
+        UseIcon icon;
+        icon.material = "hud/PhysicsHand_Closed";
+        return icon;
+    }
+    // A physics prop the player's Strength lifts, within the hand's reach:
+    // the hand (context icon 9, hud/Context_Icons/PhysicsHand).
+    if (physics_.has(target)) {
+        if (!player_ || !physics_.why_not_grab(*this, target, player_->eye()).empty()) {
+            return std::nullopt;
+        }
+        UseIcon icon;
+        icon.material = icon_material(9);
+        return icon;
+    }
     const Entity* e = entity(target);
     if (!e || e->removed() || !e->can_use()) {
         return std::nullopt;

@@ -54,4 +54,19 @@ struct Transform {
     }
 };
 
+// Source's angle matrix (yaw about Z, pitch about Y, roll about X) and an
+// origin, as a transform: where a map places a model.
+inline Transform angle_pose(const formats::Vec3& origin, const formats::Vec3& angles) {
+    constexpr float kRad = 3.14159265f / 180.0f;
+    const float sp = std::sin(angles[0] * kRad), cp = std::cos(angles[0] * kRad);
+    const float sy = std::sin(angles[1] * kRad), cy = std::cos(angles[1] * kRad);
+    const float sr = std::sin(angles[2] * kRad), cr = std::cos(angles[2] * kRad);
+    Transform t;
+    t.rotation = {cp * cy, sr * sp * cy - cr * sy, cr * sp * cy + sr * sy,
+                  cp * sy, sr * sp * sy + cr * cy, cr * sp * sy - sr * cy,
+                  -sp,     sr * cp,                cr * cp};
+    t.translation = origin;
+    return t;
+}
+
 } // namespace openbl::sim

@@ -13,6 +13,7 @@
 #include "openbl/sim/discipline_targets.hpp"
 #include "openbl/sim/frenzy.hpp"
 #include "openbl/sim/perception.hpp"
+#include "openbl/sim/physics.hpp"
 #include "openbl/sim/reactions.hpp"
 #include "openbl/sim/script_host.hpp"
 #include "openbl/sim/sound.hpp"
@@ -229,6 +230,10 @@ public:
     Reactions& reactions() { return reactions_; }
     // The player's frenzy (openbl/sim/frenzy.hpp).
     Frenzy& frenzy() { return frenzy_; }
+    // The physics props' bodies (openbl/sim/physics.hpp), made by
+    // load_prop_collision.
+    PhysicsProps& physics() { return physics_; }
+    const PhysicsProps& physics() const { return physics_; }
     const Frenzy& frenzy() const { return frenzy_; }
     // The player's powers aimed at others, in force (docs/scripting/disciplines.md#powers-aimed-at-others).
     DisciplineHits& discipline_hits() { return discipline_hits_; }
@@ -377,10 +382,17 @@ public:
     // current pose (doors, walls, breakables); hidden and removed ones let it
     // through. With contents::Monster in the mask, also the hulls of NPCs
     // standing (npc_solid_class; not the dead), unless the box starts in one.
-    // `ignore`: an entity not to collide with.
+    // `ignore`, `ignore2`: entities not to collide with; with `ignore2` the
+    // whole of its family too (what shares its topmost parent: a fan's hub
+    // and its blades). contents::SkipProps in the mask leaves the props out.
     Trace trace(const formats::Vec3& start, const formats::Vec3& end, const formats::Vec3& mins,
                 const formats::Vec3& maxs, std::int32_t mask = contents::PlayerSolid,
-                EntityId ignore = kNoEntity) const;
+                EntityId ignore = kNoEntity, EntityId ignore2 = kNoEntity) const;
+    // The topmost parent of an entity (itself if it has none).
+    EntityId family(EntityId id) const;
+    // A point swept against prop entity `id` alone, as it is posed now (as
+    // trace finds the props); fraction 1 if it has no hull.
+    Trace trace_prop(EntityId id, const formats::Vec3& start, const formats::Vec3& end) const;
     const Collision& collision() const { return *collision_; }
     // Static props stand in the way (docs/formats/physics.md#static-props): each solid
     // one's collision hulls, from its model's .phy (solid 6, VPhysics), or
@@ -591,6 +603,12 @@ private:
     // Solid brush entities and their brush models, found when the map starts.
     std::vector<std::pair<EntityId, std::size_t>> solid_brushes_;
     std::vector<std::pair<EntityId, std::size_t>> solid_props_; // Prop entities and their hull groups.
+    std::map<EntityId, std::size_t> prop_groups_;                // The same, by entity.
+    // Pushers (docs/scripting/movement.md#moving-brushes): each solid brush
+    // entity's motion when last looked at; push_player moves the player
+    // with those that moved into them or carry them.
+    std::map<EntityId, Transform> brush_poses_;
+    void push_player();
     std::priority_queue<Event, std::vector<Event>, Later> events_;
     std::uint64_t next_order_ = 0;
     double time_ = 0.0;
@@ -618,6 +636,7 @@ private:
     Reactions reactions_;
     CopResponse cops_;
     Frenzy frenzy_;
+    PhysicsProps physics_;
     DisciplineHits discipline_hits_;
     double masquerade_grace_until_ = -1;
     std::vector<InfobarMessage> infobars_;

@@ -1274,7 +1274,10 @@ public:
             frenzy_drive(player, camera, cmd, dt);
         }
         const bool click = !beast && input.pressed(platform::MouseButton::Left) && !knockdown_ && !menu_click;
-        if (gun_ready_ && click) {
+        if (click && simulation_->physics().carried()) {
+            // The physics hand: attack throws what it holds (docs/scripting/physics.md#the-physics-hand).
+            simulation_->physics().throw_carried(*simulation_);
+        } else if (gun_ready_ && click) {
             const glm::vec3 f = camera.forward();
             fire(player, {f.x, f.y, f.z});
         } else if (click && try_stealth_kill()) {

@@ -15,6 +15,20 @@
 #include <vector>
 
 namespace openbl::sim {
+namespace {
+
+// What the player's own traces pass: what they carry with the physics hand
+// (Source lets the held object through its holder), or a moving brush that
+// pinned them (World::push_player).
+EntityId carried(const World& world) {
+    if (const Player* p = world.player(); p && p->passing_through() != kNoEntity) {
+        return p->passing_through();
+    }
+    const auto& c = world.physics().carried();
+    return c ? c->body : kNoEntity;
+}
+
+} // namespace
 
 namespace {
 
@@ -85,7 +99,7 @@ bool Player::teleport(World& world, const Vec3& feet) {
     bool room = false;
     for (int lift = 0; lift <= 64 && !room; ++lift) {
         const Vec3 p{feet[0], feet[1], feet[2] + static_cast<float>(lift)};
-        if (!world.trace(p, p, mins(), maxs(), contents::PlayerSolid, id()).start_solid) {
+        if (!world.trace(p, p, mins(), maxs(), contents::PlayerSolid, id(), carried(world)).start_solid) {
             feet_ = p;
             room = true;
         }
@@ -95,9 +109,10 @@ bool Player::teleport(World& world, const Vec3& feet) {
 }
 
 void Player::categorize(World& world) {
-    const Trace t = world.trace(feet_, {feet_[0], feet_[1], feet_[2] - 2.0f}, mins(), maxs(), contents::PlayerSolid, id());
+    const Trace t = world.trace(feet_, {feet_[0], feet_[1], feet_[2] - 2.0f}, mins(), maxs(), contents::PlayerSolid, id(), carried(world));
     on_ground_ = velocity_[2] <= 140.0f && t.fraction < 1 && t.normal[2] >= kFloorNormal;
     ground_texinfo_ = on_ground_ ? t.texinfo : -1;
+    ground_entity_ = on_ground_ && t.entity >= 0 ? static_cast<EntityId>(t.entity) : kNoEntity;
 }
 
 // Source's CheckWater (docs/scripting/movement.md#water): a point an inch
@@ -154,7 +169,7 @@ bool Player::ladder_move(World& world, const UserCommand& cmd, float dt) {
         return false;
     }
     const Vec3 end{feet_[0] + wish[0] * kReach, feet_[1] + wish[1] * kReach, feet_[2] + wish[2] * kReach};
-    const Trace t = world.trace(feet_, end, mins(), maxs(), contents::PlayerSolid, id());
+    const Trace t = world.trace(feet_, end, mins(), maxs(), contents::PlayerSolid, id(), carried(world));
     if (t.fraction >= 1.0f || !(t.contents & contents::Ladder)) {
         on_ladder_ = false;
         return false;
@@ -223,17 +238,17 @@ void Player::check_water_jump(World& world, const UserCommand& cmd) {
     const Vec3 half{0, 0, (mins()[2] + maxs()[2]) * 0.5f};
     const Vec3 start{feet_[0] + half[0], feet_[1] + half[1], feet_[2] + half[2]};
     const Vec3 end{start[0] + 24.0f * flat_forward[0], start[1] + 24.0f * flat_forward[1], start[2]};
-    const Trace waist = world.trace(start, end, mins(), maxs(), contents::PlayerSolid, id());
+    const Trace waist = world.trace(start, end, mins(), maxs(), contents::PlayerSolid, id(), carried(world));
     if (waist.fraction >= 1.0f) {
         return;
     }
     const Vec3 eyes{feet_[0], feet_[1], eye()[2] + 8.0f};
     const Vec3 past{eyes[0] + 24.0f * flat_forward[0], eyes[1] + 24.0f * flat_forward[1], eyes[2]};
-    const Trace above = world.trace(eyes, past, mins(), maxs(), contents::PlayerSolid, id());
+    const Trace above = world.trace(eyes, past, mins(), maxs(), contents::PlayerSolid, id(), carried(world));
     if (above.fraction < 1.0f) {
         return;
     }
-    const Trace down = world.trace(past, {past[0], past[1], past[2] - 1024.0f}, mins(), maxs(), contents::PlayerSolid, id());
+    const Trace down = world.trace(past, {past[0], past[1], past[2] - 1024.0f}, mins(), maxs(), contents::PlayerSolid, id(), carried(world));
     if (down.fraction >= 1.0f || down.normal[2] < kFloorNormal) {
         return;
     }
@@ -336,6 +351,11 @@ void Player::step_sounds(World& world, const UserCommand& cmd, float dt) {
 formats::Vec3 Player::view_direction() const {
     const float p = view_pitch_ * 3.14159265f / 180.0f, y = facing_ * 3.14159265f / 180.0f;
     return {std::cos(p) * std::cos(y), std::cos(p) * std::sin(y), -std::sin(p)};
+}
+
+void Player::shove(World& world, const Vec3& feet) {
+    feet_ = feet;
+    categorize(world);
 }
 
 void Player::follow(World& world, const Vec3& feet, float yaw) {
@@ -460,6 +480,13 @@ void Player::move(World& world, const UserCommand& given, float dt) {
     if (dt <= 0 || dead() || world.player_controller() != kNoEntity) {
         return;
     }
+    if (pass_through_ != kNoEntity) {
+        const Trace inside = world.trace(feet_, feet_, mins(), maxs(), contents::PlayerSolid, id(), world.physics().carried() ? world.physics().carried()->body : kNoEntity);
+        if (!inside.start_solid || inside.entity < 0 ||
+            world.family(static_cast<EntityId>(inside.entity)) != world.family(pass_through_)) {
+            pass_through_ = kNoEntity; // Clear of it.
+        }
+    }
     UserCommand cmd = given;
     if (immobile) {
         cmd.forward = cmd.side = 0;
@@ -476,7 +503,7 @@ void Player::move(World& world, const UserCommand& given, float dt) {
         crouched_ = true;
     } else if (!cmd.crouch && crouched_) {
         const Vec3 tall{16, 16, 72};
-        if (!world.trace(feet_, feet_, mins(), tall, contents::PlayerSolid, id()).start_solid) {
+        if (!world.trace(feet_, feet_, mins(), tall, contents::PlayerSolid, id(), carried(world)).start_solid) {
             crouched_ = false;
         }
     }
@@ -553,6 +580,11 @@ void Player::move(World& world, const UserCommand& given, float dt) {
         wish_speed = max_speed * amount;
     }
 
+    // Carrying something heavy slows the player (rules.txt's encumbranceMod).
+    if (const auto& c = world.physics().carried(); c && c->encumbrance > 1.0f) {
+        wish_speed /= c->encumbrance;
+    }
+
     // Accelerate towards it (in the air only a little).
     const float accel = cmd.driven ? 0.0f : on_ground_ ? s.accelerate : s.air_accelerate;
     const float capped = on_ground_ ? wish_speed : std::min(wish_speed, s.air_speed_cap);
@@ -608,7 +640,45 @@ void Player::move(World& world, const UserCommand& given, float dt) {
         }
     }
     step_sounds(world, cmd, dt);
+    push_props(world, cmd);
     world.update_touches();
+}
+
+void Player::push_props(World& world, const UserCommand& cmd) {
+    // Walking into a physics prop shoves it the way the player goes, at
+    // their speed, less for one heavier than a man (OpenBL's: the
+    // original's player pushes with Ipion's shadow object, not read).
+    constexpr float kPushMass = 85.0f; // Kilograms.
+    constexpr float kReach = 4.0f;
+    if (cmd.forward == 0 && cmd.side == 0) {
+        return;
+    }
+    const float yaw = cmd.yaw * 3.14159265f / 180.0f;
+    const Vec3 forward{std::cos(yaw), std::sin(yaw), 0}, right{std::sin(yaw), -std::cos(yaw), 0};
+    Vec3 dir{forward[0] * cmd.forward + right[0] * cmd.side, forward[1] * cmd.forward + right[1] * cmd.side, 0};
+    const float l = std::sqrt(dot(dir, dir));
+    if (l <= 0) {
+        return;
+    }
+    dir = {dir[0] / l, dir[1] / l, 0};
+    const Vec3 from{feet_[0], feet_[1], feet_[2] + settings.step_size};
+    const Vec3 to{from[0] + dir[0] * kReach, from[1] + dir[1] * kReach, from[2]};
+    const Trace t = world.trace(from, to, mins(), {maxs()[0], maxs()[1], maxs()[2] - settings.step_size},
+                                contents::PlayerSolid, id(), carried(world));
+    PhysicsProps& physics = world.physics();
+    if (t.fraction >= 1.0f || t.entity < 0 || !physics.has(static_cast<EntityId>(t.entity))) {
+        return;
+    }
+    const PhysicsProps::Body& b = *physics.body(static_cast<EntityId>(t.entity));
+    const float want = std::max(settings.walk_speed, std::sqrt(velocity_[0] * velocity_[0] + velocity_[1] * velocity_[1]));
+    const float have = b.v[0] * dir[0] + b.v[1] * dir[1];
+    const float change = (want - have) * std::min(1.0f, kPushMass / b.mass);
+    if (change <= 0) {
+        return;
+    }
+    // At the height of the player's middle, where the hull meets it.
+    const Vec3 at{t.end[0] + dir[0] * 16.0f, t.end[1] + dir[1] * 16.0f, feet_[2] + 36.0f};
+    physics.push(static_cast<EntityId>(t.entity), at, {dir[0] * change * b.mass, dir[1] * change * b.mass, 0});
 }
 
 void Player::land(World& world, float speed) {
@@ -695,7 +765,7 @@ void Player::slide(World& world, float dt) {
     float time = dt;
     for (int bump = 0; bump < 4 && time > 0; ++bump) {
         const Vec3 end{feet_[0] + velocity_[0] * time, feet_[1] + velocity_[1] * time, feet_[2] + velocity_[2] * time};
-        const Trace t = world.trace(feet_, end, mins(), maxs(), contents::PlayerSolid, id());
+        const Trace t = world.trace(feet_, end, mins(), maxs(), contents::PlayerSolid, id(), carried(world));
         if (t.all_solid) {
             velocity_ = {};
             return;
@@ -768,11 +838,11 @@ void Player::walk(World& world, float dt) {
     feet_ = start;
     velocity_ = start_velocity;
     const Trace up = world.trace(feet_, {feet_[0], feet_[1], feet_[2] + settings.step_size}, mins(), maxs(),
-                                 contents::PlayerSolid, id());
+                                 contents::PlayerSolid, id(), carried(world));
     feet_ = up.end;
     slide(world, dt);
     const Trace land = world.trace(feet_, {feet_[0], feet_[1], feet_[2] - settings.step_size - 1.0f}, mins(), maxs(),
-                                   contents::PlayerSolid, id());
+                                   contents::PlayerSolid, id(), carried(world));
     feet_ = land.end;
     const bool stepped = land.fraction < 1 && land.normal[2] >= kFloorNormal && !land.all_solid;
     const float down_dist = (down[0] - start[0]) * (down[0] - start[0]) + (down[1] - start[1]) * (down[1] - start[1]);
@@ -789,7 +859,7 @@ void Player::stay_on_ground(World& world) {
     // Down stairs and slopes: if ground is within a step below, stand on it.
     const Vec3 above{feet_[0], feet_[1], feet_[2] + 2.0f};
     const Trace t = world.trace(above, {feet_[0], feet_[1], feet_[2] - settings.step_size}, mins(), maxs(),
-                                contents::PlayerSolid, id());
+                                contents::PlayerSolid, id(), carried(world));
     if (t.fraction > 0 && t.fraction < 1 && !t.start_solid && t.normal[2] >= kFloorNormal) {
         feet_ = t.end;
     }

@@ -31,6 +31,9 @@ constexpr std::int32_t MonsterClip = 0x20000;
 constexpr std::int32_t Monster = 0x2000000;
 // What stops the player (Source's MASK_PLAYERSOLID).
 constexpr std::int32_t PlayerSolid = Solid | Window | Grate | Moveable | PlayerClip | Monster;
+// Not contents: a mask with it leaves out the props, static and entities,
+// for the map's brushes alone (a physics prop's corner begun inside one).
+constexpr std::int32_t SkipProps = 0x40000000;
 // Every brush, whatever its contents (trigger volumes).
 constexpr std::int32_t Any = -1;
 } // namespace contents

@@ -184,6 +184,7 @@ protected:
 
 private:
     friend class World;
+    friend class PhysicsProps; // Moves a physics prop by its motion.
     struct Connection {
         std::string output; // e.g. "OnTrigger".
         formats::EntityOutput target;

@@ -40,6 +40,16 @@ Not built:
 
 Tested: `tests/test_sim.cpp`, "Player: walks, runs and creeps at its body's paces"; `tests/test_animation.cpp`, "a move blend's pace is the way it steps".
 
+## Moving brushes
+
+Doors, lifts, trains and fans are solid brush entities that move (their own motion, or a parent's carrying them: the blades of `hw_warrens_4`'s fan are three `func_brush`es parented to the `func_rotating` hub). As Source's pushers do (`SV_Push`, `SV_PushRotate`), each one that moved over a step moves the player by its own motion over that step if the player stands on it, or if it moved into the player (clear of it before, inside it now): the player keeps its place against it, so a lift carries them and a blade sweeps them along its face. Code: `World::push_player`, after each step's thinks; `Player::ground_entity`. A player already inside it before it moved is left alone, so nothing carries a stuck player round.
+
+The push is swept, past the brush and everything parented with it (`World::family`), and stops at anything else solid: nothing pushes the player into the world.
+
+**Pinned** (the push held back, the player still inside the brush): *OpenBL's*, the player slips through. Their own moves pass that brush and its family until they are clear of it (`Player::pass_through`). So a player who drops onto the fan in `hw_warrens_4` lands on a blade, is carried round into the clip bar across the shaft, slips through and falls to the bottom, as footage of the original shows. A Source pusher held back stalls instead (a door going back, a fan stopping); what lets the original's player through there was not read.
+
+Tested (`tests/test_sim.cpp`, "Pushers"): dropped onto that fan, the player is carried round, slips through and lands at the bottom of the shaft. Not built: NPCs and props pushed by moving brushes; a pusher's own `Blocked` (doors reversing, `dmg`).
+
 ## Water
 
 Fourteen shipped maps have water (`materials/water/...`: the Santa Monica, Hollywood, Downtown and Chinatown hubs, the sewers, the Warrens, the temple). The brushes' contents (`CONTENTS_WATER`, `0x20`; `sim::contents::Water`) say what is in them, and the leaves' water data (`BspLeafWater`: the surface's height and material) what the surface is.

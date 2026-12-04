@@ -337,7 +337,9 @@ TEST_CASE("Perception integration: an NPC sees the player in front, hears it beh
     CHECK(world.perception().player_noise() == 240);
     CHECK(world.perception().awareness(thug)->heard_player_at > before);
     CHECK(world.perception().awareness(thug)->heard == sim::NoiseType::PlayerFootstepWalk);
-    settle({}, 1.5f);
+    // (The player takes half a second to stop at Bloodlines' sv_stopspeed
+    // 16, its steps sounding until then.)
+    settle({}, 2.0f);
     CHECK(world.perception().player_noise() == 0); // 250 a second down.
 
     // Unseen (for 5 seconds, or being seen breaks it at once), Obfuscate
@@ -381,7 +383,7 @@ TEST_CASE("Perception integration: an NPC sees the player in front, hears it beh
     settle(walk, 0.5f);
     CHECK(world.perception().cover());
     CHECK_FALSE(me2.lurking);
-    settle({}, 0.5f);
+    settle({}, 1.0f); // Stopped (half a second), then still.
     CHECK(me2.lurking);
     const double kept = me2.discipline_time["Active_Obfuscate"].remaining;
     settle({}, 2.0f);

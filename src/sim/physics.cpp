@@ -1,0 +1,1077 @@
+#include "openbl/sim/physics.hpp"
+
+#include "openbl/formats/error.hpp"
+#include "openbl/formats/path.hpp"
+#include "openbl/formats/phy.hpp"
+#include "openbl/formats/state_tree.hpp"
+#include "openbl/formats/vdata.hpp"
+#include "openbl/sim/player.hpp"
+#include "openbl/sim/world.hpp"
+#include "openbl/vfs/game_filesystem.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+
+namespace openbl::sim {
+namespace {
+
+using Vec3 = PhysicsProps::Vec3;
+using Quat = PhysicsProps::Quat;
+
+Vec3 vadd(const Vec3& a, const Vec3& b) { return {a[0] + b[0], a[1] + b[1], a[2] + b[2]}; }
+Vec3 sub(const Vec3& a, const Vec3& b) { return {a[0] - b[0], a[1] - b[1], a[2] - b[2]}; }
+Vec3 scale(const Vec3& a, float s) { return {a[0] * s, a[1] * s, a[2] * s}; }
+float dot(const Vec3& a, const Vec3& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+Vec3 cross(const Vec3& a, const Vec3& b) {
+    return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
+}
+float length(const Vec3& a) { return std::sqrt(dot(a, a)); }
+
+Quat mul(const Quat& a, const Quat& b) {
+    return {a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1], a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+            a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3], a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]};
+}
+Quat conj(const Quat& q) { return {-q[0], -q[1], -q[2], q[3]}; }
+Quat normalize(const Quat& q) {
+    const float n = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
+    return n > 0 ? Quat{q[0] / n, q[1] / n, q[2] / n, q[3] / n} : Quat{0, 0, 0, 1};
+}
+Vec3 rotate(const Quat& q, const Vec3& v) {
+    const Vec3 u{q[0], q[1], q[2]};
+    const Vec3 t = scale(cross(u, v), 2.0f);
+    return vadd(vadd(v, scale(t, q[3])), cross(u, t));
+}
+// q turned by the small rotation `r` (a rotation vector in the world).
+Quat turned(const Quat& q, const Vec3& r) {
+    const Quat d = mul(Quat{r[0], r[1], r[2], 0}, q);
+    return normalize({q[0] + 0.5f * d[0], q[1] + 0.5f * d[1], q[2] + 0.5f * d[2], q[3] + 0.5f * d[3]});
+}
+Vec3 rotation_vector(Quat q) {
+    if (q[3] < 0) {
+        q = {-q[0], -q[1], -q[2], -q[3]};
+    }
+    const Vec3 v{q[0], q[1], q[2]};
+    const float s = length(v);
+    if (s < 1e-6f) {
+        return scale(v, 2.0f);
+    }
+    return scale(v, 2.0f * std::atan2(s, q[3]) / s);
+}
+Quat from_rotation(const std::array<float, 9>& m) { // Row-major.
+    const float t = m[0] + m[4] + m[8];
+    Quat q;
+    if (t > 0) {
+        const float s = std::sqrt(t + 1.0f) * 2.0f;
+        q = {(m[7] - m[5]) / s, (m[2] - m[6]) / s, (m[3] - m[1]) / s, 0.25f * s};
+    } else if (m[0] > m[4] && m[0] > m[8]) {
+        const float s = std::sqrt(1.0f + m[0] - m[4] - m[8]) * 2.0f;
+        q = {0.25f * s, (m[1] + m[3]) / s, (m[2] + m[6]) / s, (m[7] - m[5]) / s};
+    } else if (m[4] > m[8]) {
+        const float s = std::sqrt(1.0f + m[4] - m[0] - m[8]) * 2.0f;
+        q = {(m[1] + m[3]) / s, 0.25f * s, (m[5] + m[7]) / s, (m[2] - m[6]) / s};
+    } else {
+        const float s = std::sqrt(1.0f + m[8] - m[0] - m[4]) * 2.0f;
+        q = {(m[2] + m[6]) / s, (m[5] + m[7]) / s, 0.25f * s, (m[3] - m[1]) / s};
+    }
+    return normalize(q);
+}
+std::array<float, 9> to_rotation(const Quat& q) {
+    const float x = q[0], y = q[1], z = q[2], w = q[3];
+    return {1 - 2 * (y * y + z * z), 2 * (x * y - z * w),     2 * (x * z + y * w),
+            2 * (x * y + z * w),     1 - 2 * (x * x + z * z), 2 * (y * z - x * w),
+            2 * (x * z - y * w),     2 * (y * z + x * w),     1 - 2 * (x * x + y * y)};
+}
+Transform inverse(const Transform& t) {
+    Transform out;
+    for (int r = 0; r < 3; ++r) {
+        for (int c = 0; c < 3; ++c) {
+            out.rotation[r * 3 + c] = t.rotation[c * 3 + r];
+        }
+    }
+    const formats::Vec3 back = out.apply(t.translation);
+    out.translation = {-back[0], -back[1], -back[2]};
+    return out;
+}
+
+// The world's inverse inertia applied to `v`: turned into the body, scaled, turned back.
+Vec3 inv_inertia_world(const PhysicsProps::Body& b, const Vec3& v) {
+    Vec3 local = rotate(conj(b.q), v);
+    for (std::size_t k = 0; k < 3; ++k) {
+        local[k] *= b.inv_inertia[k];
+    }
+    return rotate(b.q, local);
+}
+
+// OpenBL's (how Ipion, the original's physics, lets bodies come to rest
+// is inside vphysics.dll and was not read): a body sleeps once its corners
+// have stayed within kStillReach for half a second.
+constexpr float kStillReach = 1.5f;
+// How near a surface it touched a corner counts as resting on it.
+constexpr float kSkin = 0.25f;
+// A push on a body asleep smaller than this (units) treats it as fixed and
+// lets it sleep on.
+constexpr float kWakeDepth = 0.1f;
+// How fast (units/s) an overlap a body began in is eased out.
+constexpr float kEaseOut = 60.0f;
+// Turning slowed this much each second while touching something (OpenBL's
+// rolling resistance: the original's phys_rolling_drag calls an empty
+// function, vampire.dll 0x10158550, and Ipion's own drag was not read), so
+// a barrel set rolling comes to a stop.
+constexpr float kRollDrag = 1.5f;
+// Below this closing speed nothing bounces (twice what gravity adds in a
+// substep: resting contacts stay at rest).
+constexpr float kBounceSpeed = 2.0f * PhysicsProps::kGravity * static_cast<float>(PhysicsProps::kTick) /
+                               static_cast<float>(PhysicsProps::kSubsteps);
+
+float number(const formats::SurfaceProperty& s, std::string_view key, float fallback) {
+    const auto& v = s.all(key);
+    return v.empty() ? fallback : std::strtof(v.front().c_str(), nullptr);
+}
+// What NPCs and props rest on: the world, brush entities, props (not NPCs).
+constexpr std::int32_t kMask = contents::Solid | contents::Window | contents::Grate | contents::Moveable;
+
+// The entity's pose now: its map pose, then its motion.
+Transform pose_of(const World& world, EntityId id, const Transform& map_pose) {
+    const auto moved = world.render_transform(id);
+    return moved ? moved->after(map_pose) : map_pose;
+}
+
+} // namespace
+
+const PhysicsHandRules::Strength& PhysicsHandRules::row(int strength) const {
+    return strengths[static_cast<std::size_t>(std::clamp(strength, 1, 10) - 1)];
+}
+
+PhysicsHandRules PhysicsHandRules::from_rules_txt(const formats::KvDocument& doc) {
+    PhysicsHandRules r;
+    // KeyValues' GetInt and GetFloat: "45.36" read as a whole number is 45.
+    const auto integer = [&](const std::string& path, int fallback) {
+        const std::string_view v = formats::vdata_lookup(doc, path);
+        return v.empty() ? fallback : std::atoi(std::string(v).c_str());
+    };
+    const std::string hand = "RuleData/Physics_Hand/";
+    r.min_distance = integer(hand + "Hand_Min_Distance", r.min_distance);
+    r.initial_distance = integer(hand + "Hand_Initial_Distance", r.initial_distance);
+    r.hold_distance = integer(hand + "Hand_Hold_Distance", r.hold_distance);
+    r.damping = integer(hand + "Hand_Damping", r.damping);
+    for (std::size_t i = 0; i < r.strengths.size(); ++i) {
+        const std::string row = hand + "Strength_" + std::to_string(i + 1) + "/";
+        Strength& s = r.strengths[i];
+        s.mass = integer(row + "mass", s.mass);
+        s.vel = integer(row + "vel", s.vel);
+        s.force = formats::vdata_number(doc, row + "force", s.force);
+        s.torque = integer(row + "torque", s.torque);
+        s.glue_radius = integer(row + "glueradius", s.glue_radius);
+        s.encumbrance = static_cast<float>(integer(row + "encumbranceMod", static_cast<int>(s.encumbrance)));
+    }
+    return r;
+}
+
+std::optional<PhysicsShape> PhysicsShape::load(const vfs::GameFileSystem& files, std::string_view model) {
+    std::string path = formats::normalize_game_path(model);
+    if (path.size() < 4) {
+        return std::nullopt;
+    }
+    path.replace(path.size() - 4, 4, ".phy");
+    const auto data = files.read(path);
+    if (!data) {
+        return std::nullopt;
+    }
+    formats::PhyFile phy;
+    try {
+        phy = formats::parse_phy(*data);
+    } catch (const formats::FormatError&) {
+        return std::nullopt;
+    }
+    PhysicsShape out;
+    // Candidates: the hull's corners, and the middles of its faces and
+    // edges, so two boxes turned against each other, meeting edge to edge
+    // with no corner in the other, still find each other.
+    std::vector<formats::Vec3> all, surface;
+    for (const auto& solid : phy.solids) {
+        for (const auto& piece : solid.pieces) {
+            all.insert(all.end(), piece.vertices.begin(), piece.vertices.end());
+            for (const auto& tri : piece.triangles) {
+                if (tri[0] >= piece.vertices.size() || tri[1] >= piece.vertices.size() || tri[2] >= piece.vertices.size()) {
+                    continue;
+                }
+                const auto& a = piece.vertices[tri[0]];
+                const auto& b = piece.vertices[tri[1]];
+                const auto& c = piece.vertices[tri[2]];
+                surface.push_back({(a[0] + b[0] + c[0]) / 3, (a[1] + b[1] + c[1]) / 3, (a[2] + b[2] + c[2]) / 3});
+                for (const auto& [u, v] : {std::pair{&a, &b}, std::pair{&b, &c}, std::pair{&c, &a}}) {
+                    surface.push_back({((*u)[0] + (*v)[0]) / 2, ((*u)[1] + (*v)[1]) / 2, ((*u)[2] + (*v)[2]) / 2});
+                }
+            }
+        }
+    }
+    if (all.empty()) {
+        return std::nullopt;
+    }
+    const std::size_t corners = all.size();
+    all.insert(all.end(), surface.begin(), surface.end());
+    // The mass centre: the solids', weighed by their masses.
+    float total = 0;
+    formats::Vec3 centre{};
+    for (const auto& info : phy.solid_info) {
+        if (info.index < 0 || static_cast<std::size_t>(info.index) >= phy.solids.size()) {
+            continue;
+        }
+        const float m = std::max(info.mass, 0.0f);
+        for (std::size_t k = 0; k < 3; ++k) {
+            centre[k] += phy.solids[static_cast<std::size_t>(info.index)].mass_center[k] * std::max(m, 1e-3f);
+        }
+        total += m;
+    }
+    float weights = 0;
+    for (const auto& info : phy.solid_info) {
+        if (info.index >= 0 && static_cast<std::size_t>(info.index) < phy.solids.size()) {
+            weights += std::max(std::max(info.mass, 0.0f), 1e-3f);
+        }
+    }
+    if (weights > 0) {
+        out.mass_center = {centre[0] / weights, centre[1] / weights, centre[2] / weights};
+    } else {
+        out.mass_center = phy.solids.front().mass_center;
+    }
+    out.mass = total > 0 ? total : std::max(phy.edit.total_mass, 1.0f);
+    if (!phy.solid_info.empty()) {
+        out.surface_prop = phy.solid_info.front().surface_prop;
+        out.damping = phy.solid_info.front().damping;
+        out.rot_damping = phy.solid_info.front().rotation_damping;
+    }
+    formats::Vec3 lo{1e9f, 1e9f, 1e9f}, hi{-1e9f, -1e9f, -1e9f};
+    for (const auto& p : all) {
+        for (std::size_t k = 0; k < 3; ++k) {
+            lo[k] = std::min(lo[k], p[k]);
+            hi[k] = std::max(hi[k], p[k]);
+        }
+    }
+    out.extent = {hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]};
+    // The corners that stand out most: the farthest from the middle first,
+    // then each time the one farthest from those taken.
+    const formats::Vec3 mid{(lo[0] + hi[0]) * 0.5f, (lo[1] + hi[1]) * 0.5f, (lo[2] + hi[2]) * 0.5f};
+    std::vector<float> nearest(all.size(), 1e30f);
+    std::size_t pick = 0;
+    float far = -1;
+    for (std::size_t i = 0; i < corners; ++i) {
+        const float d = length(sub(all[i], mid));
+        if (d > far) {
+            far = d;
+            pick = i;
+        }
+    }
+    while (out.points.size() < kMaxPoints) {
+        out.points.push_back(all[pick]);
+        float best = -1;
+        std::size_t next = pick;
+        for (std::size_t i = 0; i < all.size(); ++i) {
+            nearest[i] = std::min(nearest[i], length(sub(all[i], all[pick])));
+            if (nearest[i] > best) {
+                best = nearest[i];
+                next = i;
+            }
+        }
+        if (best < 0.5f) {
+            break; // The rest lie on top of those taken.
+        }
+        pick = next;
+    }
+    return out;
+}
+
+void PhysicsProps::add(World& world, EntityId id, const PhysicsShape& shape, bool held) {
+    const Entity* e = world.entity(id);
+    if (!e) {
+        return;
+    }
+    Body b;
+    formats::Vec3 angles{};
+    std::sscanf(std::string(e->value("angles")).c_str(), "%f %f %f", &angles[0], &angles[1], &angles[2]);
+    b.map_pose = angle_pose(e->origin(), angles);
+    b.com = shape.mass_center;
+    b.mass = shape.mass;
+    if (const float m = e->number("override_mass"); m > 0) {
+        b.mass = m;
+    }
+    // As CPhysicsProp's CreateVPhysics clamps it (vampire.dll 0x10191602).
+    b.mass = std::clamp(b.mass, 0.5f, 1000000.0f);
+    const formats::SurfaceProperty& material = world.surface_properties().find(shape.surface_prop);
+    b.friction = number(material, "friction", 0.8f);
+    b.elasticity = number(material, "elasticity", 0.25f);
+    b.damping = shape.damping;
+    b.rot_damping = shape.rot_damping;
+    // A box's inertia, of the hull's size (at least a few units each way).
+    const float x = std::max(shape.extent[0], 4.0f), y = std::max(shape.extent[1], 4.0f),
+                z = std::max(shape.extent[2], 4.0f);
+    b.inv_inertia = {12.0f / (b.mass * (y * y + z * z)), 12.0f / (b.mass * (x * x + z * z)),
+                     12.0f / (b.mass * (x * x + y * y))};
+    for (const auto& p : shape.points) {
+        b.points.push_back(sub(p, b.com));
+        b.radius = std::max(b.radius, length(b.points.back()));
+    }
+    b.buried.assign(b.points.size(), false);
+    b.outside.assign(b.points.size(), {});
+    b.touching.assign(b.points.size(), {});
+    const Transform pose = pose_of(world, id, b.map_pose);
+    b.q = from_rotation(pose.rotation);
+    b.x = pose.apply(b.com);
+    b.x_prev = b.x;
+    b.q_prev = b.q;
+    const int flags = e->spawnflags();
+    b.held = held;
+    b.frozen = (flags & 8) != 0 || held;
+    // Corners on (or a hair in) what they rest on are traced from a little
+    // inside the body, which is outside that; those deep in something are
+    // left be until they come out.
+    for (std::size_t i = 0; i < b.points.size(); ++i) {
+        const Vec3 p = vadd(b.x, rotate(b.q, b.points[i]));
+        const auto free = free_point(world, id, b, p);
+        b.buried[i] = !free;
+        b.outside[i] = free.value_or(p);
+        b.began_buried = b.began_buried || !free;
+    }
+    // Made asleep (spawnflag 1), else woken (vampire.dll's
+    // VPhysicsInitNormal, 0x100a5ea0, wakes the body unless the prop asks
+    // to start asleep): it falls or settles from the first tick.
+    b.asleep = (flags & 1) != 0;
+    bodies_[id] = std::move(b);
+}
+
+void PhysicsProps::pair_overlaps(const World& world) {
+    overlapping_.clear();
+    for (const auto& [id, b] : bodies_) {
+        for (const auto& [other, o] : bodies_) {
+            if (other == id || length(sub(o.x, b.x)) > b.radius + o.radius) {
+                continue;
+            }
+            for (std::size_t i = 0; i < b.points.size(); ++i) {
+                // Deep in it, not a hair (a jar set a little into its
+                // pedestal still stands on it): 2 units further into this
+                // body is in the other too.
+                const Vec3 c = corner(b, i);
+                const Vec3 to = sub(b.x, c);
+                const float l = length(to);
+                const Vec3 deeper = l > 2.0f ? vadd(c, scale(to, 2.0f / l)) : b.x;
+                if (world.trace_prop(other, c, c).start_solid && world.trace_prop(other, deeper, deeper).start_solid) {
+                    overlapping_.insert({std::min(id, other), std::max(id, other)});
+                    break;
+                }
+            }
+        }
+    }
+}
+
+const PhysicsProps::Body* PhysicsProps::body(EntityId id) const {
+    const auto it = bodies_.find(id);
+    return it == bodies_.end() ? nullptr : &it->second;
+}
+
+std::size_t PhysicsProps::awake(const World& world) const {
+    return static_cast<std::size_t>(std::count_if(bodies_.begin(), bodies_.end(), [&](const auto& kv) {
+        const Entity* e = world.entity(kv.first);
+        return !kv.second.asleep && !kv.second.frozen && e && !e->removed() && !e->hidden();
+    }));
+}
+
+void PhysicsProps::wake(EntityId id) {
+    if (auto it = bodies_.find(id); it != bodies_.end() && !it->second.frozen) {
+        it->second.asleep = false;
+        it->second.still = 0;
+    }
+}
+
+void PhysicsProps::sleep(EntityId id) {
+    if (auto it = bodies_.find(id); it != bodies_.end()) {
+        it->second.asleep = true;
+        it->second.v = it->second.w = {};
+    }
+}
+
+void PhysicsProps::set_frozen(EntityId id, bool frozen) {
+    if (auto it = bodies_.find(id); it != bodies_.end() && !it->second.held) {
+        it->second.frozen = frozen;
+        it->second.v = it->second.w = {};
+        if (!frozen) {
+            wake(id);
+        }
+    }
+}
+
+void PhysicsProps::push(EntityId id, const formats::Vec3& at, const formats::Vec3& impulse) {
+    const auto it = bodies_.find(id);
+    if (it == bodies_.end() || it->second.frozen) {
+        return;
+    }
+    Body& b = it->second;
+    wake(id);
+    b.v = vadd(b.v, scale(impulse, 1.0f / b.mass));
+    b.w = vadd(b.w, inv_inertia_world(b, cross(sub(at, b.x), impulse)));
+}
+
+void PhysicsProps::sync(const World& world, EntityId id) {
+    const auto it = bodies_.find(id);
+    if (it == bodies_.end()) {
+        return;
+    }
+    Body& b = it->second;
+    const Transform pose = pose_of(world, id, b.map_pose);
+    b.q = from_rotation(pose.rotation);
+    b.x = pose.apply(b.com);
+    b.x_prev = b.x;
+    b.q_prev = b.q;
+    b.outside.resize(b.points.size());
+    b.touching.assign(b.points.size(), {});
+    for (std::size_t i = 0; i < b.points.size(); ++i) {
+        b.outside[i] = corner(b, i);
+    }
+}
+
+std::optional<formats::Vec3> PhysicsProps::free_point(const World& world, EntityId id, const Body& b,
+                                                      const formats::Vec3& p) {
+    // The corner itself, else points on the way to the mass centre: the
+    // body's own inside is clear of what it touches.
+    for (const float f : {0.0f, 0.03f, 0.1f, 0.25f, 0.5f}) {
+        const Vec3 at = vadd(p, scale(sub(b.x, p), f));
+        if (!world.trace(at, at, {0, 0, 0}, {0, 0, 0}, kMask, id).start_solid) {
+            return at;
+        }
+    }
+    return std::nullopt;
+}
+
+formats::Vec3 PhysicsProps::point(const Body& b, const formats::Vec3& local) {
+    return vadd(b.x, rotate(b.q, local));
+}
+
+formats::Vec3 PhysicsProps::corner(const Body& b, std::size_t i) {
+    return vadd(b.x, rotate(b.q, b.points[i]));
+}
+
+void PhysicsProps::place_entity(World& world, EntityId id, const Body& b) const {
+    Entity* e = world.entity(id);
+    if (!e) {
+        return;
+    }
+    Transform now;
+    now.rotation = to_rotation(b.q);
+    const Vec3 origin = sub(b.x, rotate(b.q, b.com));
+    now.translation = origin;
+    e->set_motion(world, now.after(inverse(b.map_pose)));
+}
+
+std::pair<float, float> PhysicsProps::surface_of(const World& world, const Trace& t) const {
+    if (t.entity >= 0) {
+        if (const auto it = bodies_.find(static_cast<EntityId>(t.entity)); it != bodies_.end()) {
+            return {it->second.friction, it->second.elasticity};
+        }
+    }
+    const formats::SurfaceProperty& s = world.surface(t.texinfo);
+    return {number(s, "friction", 0.8f), number(s, "elasticity", 0.25f)};
+}
+
+void PhysicsProps::collide(World& world, EntityId id, Body& b, float h, std::vector<EntityId>& woken,
+                           std::vector<Contact>& contacts) {
+    for (std::size_t i = 0; i < b.points.size(); ++i) {
+        const Vec3 r = rotate(b.q, b.points[i]);
+        const Vec3 p = vadd(b.x, r);
+        const Vec3 before = vadd(b.x_prev, rotate(b.q_prev, b.points[i]));
+        Trace t;
+        if (b.buried[i]) {
+            // Begun deep inside something (a chair's leg in the hull of the
+            // table it is pushed under): kept out of the map's brushes, from
+            // its last substep, until it comes out of the rest.
+            if (const auto free = free_point(world, id, b, p)) {
+                b.buried[i] = false;
+                b.outside[i] = *free;
+                t = world.trace(b.outside[i], p, {0, 0, 0}, {0, 0, 0}, kMask, id);
+            } else {
+                t = world.trace(before, p, {0, 0, 0}, {0, 0, 0}, kMask | contents::SkipProps, id);
+                if (t.start_solid) {
+                    continue;
+                }
+            }
+        } else {
+            // From where the corner was last outside everything, so a corner
+            // pushed a hair into a floor is caught there, not let fall through.
+            t = world.trace(b.outside[i], p, {0, 0, 0}, {0, 0, 0}, kMask, id);
+        }
+        if (t.start_solid && !b.buried[i]) {
+            // Something moved into its last place (another prop, a door):
+            // from a free point inside the body instead.
+            const auto free = free_point(world, id, b, p);
+            if (!free) {
+                continue;
+            }
+            b.outside[i] = *free;
+            t = world.trace(*free, p, {0, 0, 0}, {0, 0, 0}, kMask, id);
+            if (t.start_solid) {
+                continue;
+            }
+        }
+        if (t.fraction < 1.0f && t.entity >= 0 && apart(id, static_cast<EntityId>(t.entity))) {
+            // Placed overlapping it: they pass through each other, and the
+            // corner goes on to what lies beyond.
+            t = world.trace(b.buried[i] ? before : b.outside[i], p, {0, 0, 0}, {0, 0, 0},
+                            b.buried[i] ? kMask | contents::SkipProps : kMask, id, static_cast<EntityId>(t.entity));
+        }
+        if (t.fraction >= 1.0f) {
+            b.outside[i] = p;
+            // Resting on a surface it touched lately: traces stop a hair
+            // short of it, so a corner at rest hovers and touches only now
+            // and then. Within kSkin of it, friction still holds it, against
+            // the load gravity puts on it (no push out: nothing to bounce).
+            const Vec3 last = b.touching[i];
+            if (dot(last, last) > 0) {
+                const Trace near = world.trace(p, vadd(p, scale(last, -kSkin)), {0, 0, 0}, {0, 0, 0}, kMask, id);
+                if (near.start_solid || near.fraction >= 1.0f) {
+                    b.touching[i] = {};
+                    continue;
+                }
+                const float load = kGravity * h * h * std::max(near.normal[2], 0.0f);
+                const Vec3 moved = sub(p, before);
+                const Vec3 slide = sub(moved, scale(near.normal, dot(moved, near.normal)));
+                const float along = length(slide);
+                if (load <= 0 || along < 1e-6f) {
+                    continue;
+                }
+                const float mu = b.friction * surface_of(world, near).first;
+                const Vec3 fix = scale(slide, -std::min(1.0f, mu * load / along));
+                const float d = length(fix);
+                const Vec3 dir = scale(fix, 1.0f / d);
+                const Vec3 a = cross(r, dir);
+                const float lambda = d / (1.0f / b.mass + dot(a, inv_inertia_world(b, a)));
+                b.x = vadd(b.x, scale(dir, lambda / b.mass));
+                b.q = turned(b.q, inv_inertia_world(b, cross(r, scale(dir, lambda))));
+            }
+            continue;
+        }
+        const Vec3 n = t.normal;
+        b.touching[i] = n;
+        // (The trace stops a hair short of the surface: no slop added, or
+        // each substep's push out would be a bounce and nothing would rest.)
+        const float full = dot(sub(t.end, p), n);
+        b.outside[i] = t.end;
+        if (full <= 0) {
+            continue;
+        }
+        const Vec3 moved = sub(p, before);
+        // What this substep's motion put in is pushed out as a contact; what
+        // was in already (a prop the map overlaps with another) is eased
+        // out, no faster than kEaseOut and adding no speed, or the push
+        // would fling it.
+        const float depth = std::min(full, std::max(0.0f, -dot(moved, n)));
+        if (const float eased = std::min(full - depth, kEaseOut * h); eased > 0) {
+            b.x = vadd(b.x, scale(n, eased));
+            b.x_prev = vadd(b.x_prev, scale(n, eased));
+        }
+        if (depth <= 0) {
+            continue;
+        }
+        // The two materials' friction and elasticity, multiplied (OpenBL's
+        // mixing; Ipion's was not read).
+        const auto [friction, elasticity] = surface_of(world, t);
+        const float mu = b.friction * friction;
+        // Out along the surface's normal, and friction (Coulomb's): its
+        // slide along the surface taken back, by no more than the push out
+        // times mu, so a prop rests on a floor or a gentle slope and
+        // slides down a wall.
+        Vec3 fix = scale(n, depth);
+        const Vec3 slide = sub(moved, scale(n, dot(moved, n)));
+        if (const float along = length(slide); along > 1e-6f) {
+            fix = sub(fix, scale(slide, std::min(1.0f, mu * depth / along)));
+        }
+        {
+            Contact c;
+            c.body = id;
+            c.other = kNoBody;
+            if (t.entity >= 0 && bodies_.count(static_cast<EntityId>(t.entity)) && !bodies_.at(static_cast<EntityId>(t.entity)).frozen) {
+                c.other = static_cast<EntityId>(t.entity);
+            }
+            c.at = t.end;
+            c.n = n;
+            c.closing = -dot(moved, n) / h;
+            c.elasticity = b.elasticity * elasticity;
+            contacts.push_back(c);
+        }
+        const float d = length(fix);
+        if (d < 1e-5f) {
+            continue;
+        }
+        const Vec3 dir = scale(fix, 1.0f / d);
+        const Vec3 a = cross(r, dir);
+        float w = 1.0f / b.mass + dot(a, inv_inertia_world(b, a));
+        // Another body struck shares the correction by its mass and turn
+        // (woken if it slept), so the blow carries over as momentum.
+        Body* other = nullptr;
+        Vec3 r2{};
+        if (t.entity >= 0 && static_cast<EntityId>(t.entity) != id) {
+            // (A body asleep is woken by a knock, not by a corner settling on
+            // it: else two at rest on each other wake each other for ever.)
+            if (auto it = bodies_.find(static_cast<EntityId>(t.entity));
+                it != bodies_.end() && !it->second.frozen && (!it->second.asleep || d > kWakeDepth)) {
+                other = &it->second;
+                if (other->asleep) {
+                    wake(static_cast<EntityId>(t.entity));
+                    woken.push_back(static_cast<EntityId>(t.entity));
+                }
+                r2 = sub(t.end, other->x);
+                const Vec3 a2 = cross(r2, dir);
+                w += 1.0f / other->mass + dot(a2, inv_inertia_world(*other, a2));
+            }
+        }
+        const float lambda = d / w;
+        b.x = vadd(b.x, scale(dir, lambda / b.mass));
+        b.q = turned(b.q, inv_inertia_world(b, cross(r, scale(dir, lambda))));
+        if (other) {
+            other->x = sub(other->x, scale(dir, lambda / other->mass));
+            other->q = turned(other->q, inv_inertia_world(*other, cross(r2, scale(dir, -lambda))));
+        }
+    }
+}
+
+namespace {
+
+constexpr float kPounds = 2.2f;          // Per kilogram, as vampire.dll weighs (0x1046d038).
+constexpr float kLiftHeight = 20.0f;     // debug_physics_lift_height: raised this far, it is seen lifted.
+constexpr float kDragDistance = 64.0f;   // debug_physics_drag_dist: moved this far, dragged.
+constexpr float kThrowSeen = 20.0f;      // debug_physics_throw_velocity: thrown this fast, a crime.
+constexpr float kInchesPerMetre = 39.37f;
+// OpenBL's: the carried body closes on the point in front of the eyes over
+// this long, and its turning is damped this much a second.
+constexpr float kHoldTime = 0.08f;
+constexpr float kHeldSpinDamping = 10.0f;
+
+int player_strength(const World& world) {
+    const Player* p = world.player();
+    const Character* c = p ? p->character() : nullptr;
+    return c ? c->current("Strength") : 1;
+}
+
+// The level a weight in pounds reaches in a rules_tables.txt table: the
+// highest of 1 .. 5 whose value it is at least (the grab, 0x1014d86c).
+int act_level(const World& world, std::string_view table, float pounds) {
+    const Rules* rules = world.rules();
+    if (!rules) {
+        return 0;
+    }
+    for (int level = 5; level > 0; --level) {
+        if (pounds >= rules->table(table, level, 1e30f)) {
+            return level;
+        }
+    }
+    return 0;
+}
+
+} // namespace
+
+std::string PhysicsProps::why_not_grab(const World& world, EntityId id, const formats::Vec3& eye) const {
+    const auto it = bodies_.find(id);
+    if (it == bodies_.end()) {
+        return "not a physics prop";
+    }
+    const Body& b = it->second;
+    if (b.frozen) {
+        return "its motion is disabled";
+    }
+    const Rules* rules = world.rules();
+    const PhysicsHandRules hand = rules ? rules->hand : PhysicsHandRules{};
+    if (length(sub(b.x, eye)) - b.radius > static_cast<float>(hand.initial_distance)) {
+        return "out of reach";
+    }
+    if (b.mass > static_cast<float>(hand.row(player_strength(world)).mass)) {
+        return "too heavy";
+    }
+    return {};
+}
+
+bool PhysicsProps::grab(World& world, EntityId id, const formats::Vec3& at) {
+    const Player* player = world.player();
+    if (!player || !why_not_grab(world, id, player->eye()).empty()) {
+        return false;
+    }
+    drop(world);
+    Body& b = bodies_.at(id);
+    const Rules* rules = world.rules();
+    const PhysicsHandRules hand = rules ? rules->hand : PhysicsHandRules{};
+    const PhysicsHandRules::Strength& row = hand.row(player_strength(world));
+    Carry c;
+    c.body = id;
+    c.grip = rotate(conj(b.q), sub(at, b.x));
+    c.distance = std::clamp(length(sub(at, player->eye())), static_cast<float>(hand.min_distance),
+                            static_cast<float>(hand.initial_distance));
+    c.force = row.force;
+    c.vel = row.vel;
+    // rules.txt: "Mass of object divided by this encumbranceMod == divisor
+    // to player velocity" (a 100 kg trash can at 50 halves it); never a
+    // quickening.
+    c.encumbrance = std::max(1.0f, b.mass / std::max(row.encumbrance, 1.0f));
+    c.start = b.x;
+    c.lowest = b.x[2];
+    const float pounds = b.mass * kPounds;
+    c.lift_level = act_level(world, "Physics_Lift_Supernatural_Value", pounds);
+    c.drag_level = act_level(world, "Physics_Drag_Supernatural_Value", pounds);
+    c.throw_level = act_level(world, "Physics_Throw_Criminal_Value", pounds);
+    carry_ = c;
+    wake(id);
+    world.touch();
+    return true;
+}
+
+void PhysicsProps::drop(World& world) {
+    if (carry_) {
+        wake(carry_->body); // Let fall where it is.
+        carry_.reset();
+        world.touch();
+    }
+}
+
+void PhysicsProps::throw_carried(World& world) {
+    if (!carry_) {
+        return;
+    }
+    const Player* player = world.player();
+    const auto it = bodies_.find(carry_->body);
+    if (!player || it == bodies_.end()) {
+        carry_.reset();
+        return;
+    }
+    Body& b = it->second;
+    float speed = static_cast<float>(carry_->vel) * 0.01f / b.mass;
+    speed = std::clamp(speed, 0.0f, b.mass < 10.0f ? 40.0f : 100.0f);
+    const formats::Vec3 forward = player->view_direction();
+    const formats::Vec3 carried_with = player->velocity();
+    b.v = vadd(scale(forward, 18.0f * speed), carried_with);
+    b.w = {};
+    b.asleep = false;
+    b.still = 0;
+    // Thrown fast enough, a crime by its weight (0x1014df4f).
+    if (speed >= kThrowSeen && carry_->throw_level > 0) {
+        world.criminal_act(carry_->throw_level, -1, "PhysicsThrow " + std::string(world.entity(carry_->body)->value("model")));
+    }
+    carry_.reset();
+    world.touch();
+}
+
+void PhysicsProps::hold(World& world, float h) {
+    if (!carry_) {
+        return;
+    }
+    const Player* player = world.player();
+    const auto it = bodies_.find(carry_->body);
+    const Entity* e = world.entity(carry_->body);
+    if (!player || it == bodies_.end() || !e || e->removed() || e->hidden() || it->second.frozen) {
+        carry_.reset();
+        return;
+    }
+    Body& b = it->second;
+    const Rules* rules = world.rules();
+    const PhysicsHandRules hand = rules ? rules->hand : PhysicsHandRules{};
+    const Vec3 eye = player->eye();
+    const Vec3 target = vadd(eye, scale(player->view_direction(), carry_->distance));
+    const Vec3 r = rotate(b.q, carry_->grip);
+    const Vec3 grip = vadd(b.x, r);
+    // Held back too far (by a wall, by what it is caught on): let go once
+    // it is beyond the reach and Hand_Hold_Distance more ("distance that you
+    // can hang onto something, added to initial distance").
+    if (length(sub(grip, eye)) > static_cast<float>(hand.initial_distance + hand.hold_distance)) {
+        drop(world);
+        return;
+    }
+    // The grip's velocity towards the point, no faster a change than the
+    // Strength's force allows the mass (its newtons as inches a second
+    // squared), against gravity as well.
+    const Vec3 want = scale(sub(target, grip), 1.0f / kHoldTime);
+    const Vec3 have = vadd(b.v, cross(b.w, r));
+    Vec3 change = sub(want, have);
+    change[2] += kGravity * h; // What gravity takes in this substep, given back.
+    const float most = carry_->force / b.mass * kInchesPerMetre * h;
+    if (const float l = length(change); l > most) {
+        change = scale(change, most / l);
+    }
+    b.v = vadd(b.v, change);
+    b.w = scale(b.w, std::max(0.0f, 1.0f - kHeldSpinDamping * h));
+    b.asleep = false;
+    b.still = 0;
+}
+
+void PhysicsProps::watch_carried(World& world) {
+    if (!carry_) {
+        return;
+    }
+    const auto it = bodies_.find(carry_->body);
+    if (it == bodies_.end()) {
+        return;
+    }
+    const Body& b = it->second;
+    const std::string what(world.entity(carry_->body)->value("model"));
+    carry_->lowest = std::min(carry_->lowest, b.x[2]);
+    // Raised above its lowest, a supernatural act by its weight; moved far
+    // from where it was taken, likewise (0x1014b792, 0x1014b8e4).
+    if (carry_->lift_level > 0 && b.x[2] > carry_->lowest + kLiftHeight) {
+        world.supernatural_act(carry_->lift_level, -1, "PhysicsLift " + what);
+        carry_->lifted = true;
+    }
+    const float dx = b.x[0] - carry_->start[0], dy = b.x[1] - carry_->start[1];
+    if (carry_->drag_level > 0 && dx * dx + dy * dy > kDragDistance * kDragDistance) {
+        world.supernatural_act(carry_->drag_level, -1, "PhysicsDrag " + what);
+        carry_->dragged = true;
+    }
+}
+
+void PhysicsProps::collide_others(World& world, EntityId id, Body& b, std::vector<EntityId>& woken,
+                                  std::vector<Contact>& contacts) {
+    for (auto& [other_id, o] : bodies_) {
+        // A body awake pushes its own corners out of this one (collide):
+        // solved here as well, each contact would be solved twice and
+        // overshoot, and the two would jostle each other for ever.
+        if (other_id == id || (!o.asleep && !o.frozen) || apart(id, other_id) ||
+            length(sub(o.x, b.x)) > b.radius + o.radius + 1.0f) {
+            continue;
+        }
+        const Entity* oe = world.entity(other_id);
+        if (!oe || oe->removed() || oe->hidden()) {
+            continue;
+        }
+        for (std::size_t j = 0; j < o.points.size(); ++j) {
+            const Vec3 c = corner(o, j);
+            // Where the corner was against this body a substep ago, carried
+            // to where this body is now: its way in, in this body's frame.
+            const Vec3 local = rotate(conj(b.q_prev), sub(c, b.x_prev));
+            const Vec3 from = vadd(b.x, rotate(b.q, local));
+            if (length(sub(from, c)) < 1e-5f) {
+                continue;
+            }
+            const Trace t = world.trace_prop(id, from, c);
+            if (t.start_solid || t.fraction >= 1.0f) {
+                continue;
+            }
+            const Vec3 n = t.normal; // Out of this body.
+            const float full = dot(sub(t.end, c), n);
+            if (full <= 0) {
+                continue;
+            }
+            // (Overlap there already eased out, as in collide.)
+            const float depth = std::min(full, std::max(0.0f, -dot(sub(c, from), n)));
+            if (const float eased = std::min(full - depth, kEaseOut * static_cast<float>(kTick) / kSubsteps); eased > 0) {
+                b.x = sub(b.x, scale(n, eased));
+                b.x_prev = sub(b.x_prev, scale(n, eased));
+            }
+            if (depth <= 0) {
+                continue;
+            }
+            // The corner out along this body's face, with friction on its
+            // slide across it; the push shared by the two (all this body's
+            // if the other cannot move).
+            const Vec3 moved = sub(c, from);
+            Vec3 fix = scale(n, depth);
+            const Vec3 slide = sub(moved, scale(n, dot(moved, n)));
+            if (const float along = length(slide); along > 1e-6f) {
+                fix = sub(fix, scale(slide, std::min(1.0f, b.friction * o.friction * depth / along)));
+            }
+            {
+                Contact k;
+                k.body = id;
+                k.other = o.frozen ? kNoBody : other_id;
+                k.at = c;
+                k.n = scale(n, -1.0f); // Out of the other's corner, for this body.
+                k.closing = -dot(moved, n) / (static_cast<float>(kTick) / kSubsteps);
+                k.elasticity = b.elasticity * o.elasticity;
+                contacts.push_back(k);
+            }
+            const float d = length(fix);
+            if (d < 1e-5f) {
+                continue;
+            }
+            const Vec3 dir = scale(fix, 1.0f / d);
+            const Vec3 r = sub(c, b.x);
+            const Vec3 a = cross(r, dir);
+            float w = 1.0f / b.mass + dot(a, inv_inertia_world(b, a));
+            const bool moves = !o.frozen && d > kWakeDepth; // (A settling touch leaves it asleep.)
+            const Vec3 r2 = sub(c, o.x);
+            if (moves) {
+                if (o.asleep) {
+                    wake(other_id);
+                    woken.push_back(other_id);
+                }
+                const Vec3 a2 = cross(r2, dir);
+                w += 1.0f / o.mass + dot(a2, inv_inertia_world(o, a2));
+            }
+            const float lambda = d / w;
+            b.x = sub(b.x, scale(dir, lambda / b.mass));
+            b.q = turned(b.q, inv_inertia_world(b, cross(r, scale(dir, -lambda))));
+            if (moves) {
+                o.x = vadd(o.x, scale(dir, lambda / o.mass));
+                o.q = turned(o.q, inv_inertia_world(o, cross(r2, scale(dir, lambda))));
+            }
+        }
+    }
+}
+
+void PhysicsProps::bounce(const std::vector<Contact>& contacts, float) {
+    for (const Contact& c : contacts) {
+        if (c.closing < kBounceSpeed || c.elasticity <= 0) {
+            continue;
+        }
+        Body& b = bodies_.at(c.body);
+        Body* o = c.other != kNoBody ? &bodies_.at(c.other) : nullptr;
+        const Vec3 r = sub(c.at, b.x);
+        Vec3 vel = vadd(b.v, cross(b.w, r));
+        Vec3 r2{};
+        if (o) {
+            r2 = sub(c.at, o->x);
+            vel = sub(vel, vadd(o->v, cross(o->w, r2)));
+        }
+        // The point's speed out of the surface now, and what it should be.
+        const float now = dot(vel, c.n);
+        const float want = c.elasticity * c.closing;
+        if (want <= now) {
+            continue;
+        }
+        const Vec3 a = cross(r, c.n);
+        float w = 1.0f / b.mass + dot(a, inv_inertia_world(b, a));
+        if (o) {
+            const Vec3 a2 = cross(r2, c.n);
+            w += 1.0f / o->mass + dot(a2, inv_inertia_world(*o, a2));
+        }
+        const float j = (want - now) / w;
+        b.v = vadd(b.v, scale(c.n, j / b.mass));
+        b.w = vadd(b.w, inv_inertia_world(b, cross(r, scale(c.n, j))));
+        if (o) {
+            o->v = sub(o->v, scale(c.n, j / o->mass));
+            o->w = vadd(o->w, inv_inertia_world(*o, cross(r2, scale(c.n, -j))));
+        }
+    }
+}
+
+void PhysicsProps::advance(World& world, double seconds) {
+    carry_time_ += std::max(seconds, 0.0);
+    int ticks = static_cast<int>(carry_time_ / kTick);
+    carry_time_ -= ticks * kTick;
+    constexpr int kMaxTicks = 600; // Ten seconds at most at once.
+    ticks = std::min(ticks, kMaxTicks);
+    const float h = static_cast<float>(kTick / kSubsteps);
+    const float floor = world.bsp().models.empty() ? -32768.0f : world.bsp().models.front().mins[2] - 512.0f;
+    const auto movable = [&](EntityId id, const Body& b) {
+        const Entity* e = world.entity(id);
+        return !b.asleep && !b.frozen && e && !e->removed() && !e->hidden();
+    };
+    for (int tick = 0; tick < ticks; ++tick) {
+        // The bodies awake, stepped together a substep at a time, so those
+        // that touch move each other.
+        std::vector<EntityId> active;
+        for (const auto& [id, b] : bodies_) {
+            if (movable(id, b)) {
+                active.push_back(id);
+            }
+        }
+        if (carry_ && bodies_.count(carry_->body) && std::find(active.begin(), active.end(), carry_->body) == active.end()) {
+            active.push_back(carry_->body);
+        }
+        if (active.empty()) {
+            break;
+        }
+        for (int s = 0; s < kSubsteps; ++s) {
+            for (auto& [id, b] : bodies_) {
+                b.x_prev = b.x;
+                b.q_prev = b.q;
+            }
+            hold(world, h);
+            if (carry_ && std::find(active.begin(), active.end(), carry_->body) == active.end()) {
+                active.push_back(carry_->body);
+            }
+            for (const EntityId id : active) {
+                Body& b = bodies_.at(id);
+                b.v[2] -= kGravity * h;
+                b.x = vadd(b.x, scale(b.v, h));
+                b.q = turned(b.q, scale(b.w, h));
+            }
+            std::vector<EntityId> woken;
+            std::vector<Contact> contacts;
+            for (std::size_t k = 0; k < active.size(); ++k) {
+                collide(world, active[k], bodies_.at(active[k]), h, woken, contacts);
+                collide_others(world, active[k], bodies_.at(active[k]), woken, contacts);
+            }
+            for (const EntityId id : woken) {
+                if (std::find(active.begin(), active.end(), id) == active.end() && movable(id, bodies_.at(id))) {
+                    active.push_back(id);
+                }
+            }
+            for (const EntityId id : active) {
+                Body& b = bodies_.at(id);
+                b.v = scale(sub(b.x, b.x_prev), 1.0f / h);
+                b.w = scale(rotation_vector(mul(b.q, conj(b.q_prev))), 1.0f / h);
+                // Its .phy's damping, and the rolling resistance while it
+                // touches something.
+                const bool touching = std::any_of(b.touching.begin(), b.touching.end(),
+                                                  [](const Vec3& n) { return dot(n, n) > 0; });
+                b.v = scale(b.v, std::max(0.0f, 1.0f - b.damping * h));
+                b.w = scale(b.w, std::max(0.0f, 1.0f - (b.rot_damping + (touching ? kRollDrag : 0.0f)) * h));
+                // Nothing faster than 4,000 units/s.
+                if (const float sp = length(b.v); sp > 4000.0f) {
+                    b.v = scale(b.v, 4000.0f / sp);
+                }
+                place_entity(world, id, b); // Where the others' traces find it next substep.
+            }
+            bounce(contacts, h);
+        }
+        for (const EntityId id : active) {
+            Body& b = bodies_.at(id);
+            // Still: every corner within kStillReach of where it was when
+            // the body last stopped going anywhere; for half a second, it
+            // sleeps (a stack's jostling in place does not keep it awake).
+            // Fallen out of the world, it stops.
+            bool still = b.anchor.size() == b.points.size();
+            for (std::size_t i = 0; still && i < b.points.size(); ++i) {
+                still = length(sub(corner(b, i), b.anchor[i])) < kStillReach;
+            }
+            if (still) {
+                b.still += static_cast<float>(kTick);
+            } else {
+                b.still = 0;
+                b.anchor.resize(b.points.size());
+                for (std::size_t i = 0; i < b.points.size(); ++i) {
+                    b.anchor[i] = corner(b, i);
+                }
+            }
+            if ((b.still > 0.5f && !(carry_ && carry_->body == id)) || b.x[2] < floor) {
+                b.asleep = true;
+                b.v = b.w = {};
+                b.anchor.clear();
+            }
+        }
+        watch_carried(world);
+    }
+}
+
+void PhysicsProps::save_state(formats::KvNode& out) const {
+    for (const auto& [id, b] : bodies_) {
+        formats::KvNode& n = formats::add_block(out, std::to_string(id));
+        formats::add_value(n, "asleep", b.asleep ? "1" : "0");
+        formats::add_value(n, "frozen", b.frozen ? "1" : "0");
+        char text[160];
+        std::snprintf(text, sizeof text, "%g %g %g %g %g %g", b.v[0], b.v[1], b.v[2], b.w[0], b.w[1], b.w[2]);
+        formats::add_value(n, "velocity", text);
+    }
+}
+
+void PhysicsProps::load_state(const World& world, const formats::KvNode* in) {
+    for (auto& [id, b] : bodies_) {
+        sync(world, id);
+        b.buried.assign(b.points.size(), false);
+        b.still = 0;
+        const formats::KvNode* n = in ? formats::block_of(*in, std::to_string(id)) : nullptr;
+        if (!n) {
+            continue; // A save from before props moved: as the map has it.
+        }
+        b.asleep = formats::value_of(*n, "asleep") == "1";
+        b.frozen = formats::value_of(*n, "frozen") == "1";
+        std::sscanf(std::string(formats::value_of(*n, "velocity")).c_str(), "%f %f %f %f %f %f", &b.v[0], &b.v[1],
+                    &b.v[2], &b.w[0], &b.w[1], &b.w[2]);
+    }
+}
+
+} // namespace openbl::sim

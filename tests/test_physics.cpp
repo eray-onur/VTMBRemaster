@@ -1,0 +1,399 @@
+#include "openbl/formats/bsp.hpp"
+#include "openbl/formats/state_tree.hpp"
+#include "openbl/sim/character.hpp"
+#include "openbl/sim/physics.hpp"
+#include "openbl/sim/player.hpp"
+#include "openbl/sim/world.hpp"
+#include "openbl/vfs/game_filesystem.hpp"
+#include "test_support.hpp"
+
+#include <doctest/doctest.h>
+
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <map>
+#include <string>
+#include <vector>
+
+using namespace openbl;
+using namespace openbl::sim;
+
+namespace {
+
+float distance(const formats::Vec3& a, const formats::Vec3& b) {
+    return std::sqrt((a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]) + (a[2] - b[2]) * (a[2] - b[2]));
+}
+
+// The lowest of a body's corners, in the world.
+float lowest(const PhysicsProps::Body& b) {
+    float low = 1e9f;
+    for (std::size_t i = 0; i < b.points.size(); ++i) {
+        low = std::min(low, PhysicsProps::corner(b, i)[2]);
+    }
+    return low;
+}
+
+struct Tutorial {
+    vfs::GameFileSystem fs;
+    formats::BspFile bsp;
+    std::unique_ptr<World> world;
+    std::vector<EntityId> props;
+
+    explicit Tutorial(const std::filesystem::path& dir) : fs(dir) {
+        bsp = formats::parse_bsp(*fs.read("maps/sp_tutorial_1.bsp"));
+        world = std::make_unique<World>(bsp);
+        world->load_prop_collision(fs);
+        world->set_files(&fs);
+        world->start();
+        for (const EntityId id : world->find_by_class("prop_physics")) {
+            props.push_back(id);
+        }
+    }
+    EntityId barrel(std::string_view model) const {
+        for (const EntityId id : props) {
+            if (world->entity(id)->value("model").ends_with(model)) {
+                return id;
+            }
+        }
+        return kNoEntity;
+    }
+};
+
+} // namespace
+
+TEST_CASE("Physics: a prop's shape from its .phy") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const auto shape = PhysicsShape::load(fs, "models/scenery/trash/barrels/barrela.mdl");
+    REQUIRE(shape);
+    CHECK(shape->points.size() == PhysicsShape::kMaxPoints);
+    CHECK(shape->mass > 1.0f);
+    // An upright barrel: taller than it is wide, its mass centre inside.
+    CHECK(shape->extent[2] > shape->extent[0]);
+    for (std::size_t k = 0; k < 3; ++k) {
+        float lo = 1e9f, hi = -1e9f;
+        for (const auto& p : shape->points) {
+            lo = std::min(lo, p[k]);
+            hi = std::max(hi, p[k]);
+        }
+        CHECK(shape->mass_center[k] > lo);
+        CHECK(shape->mass_center[k] < hi);
+    }
+    CHECK_FALSE(PhysicsShape::load(fs, "models/does/not/exist.mdl"));
+}
+
+TEST_CASE("Physics integration: sp_tutorial_1's props rest, fall, tumble back and sleep") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    Tutorial t(*dir);
+    World& world = *t.world;
+    PhysicsProps& physics = world.physics();
+    REQUIRE(t.props.size() == 19);
+    std::size_t bodies = 0;
+    for (const EntityId id : t.props) {
+        bodies += physics.has(id);
+    }
+    CHECK(bodies == 19);
+
+    // As the map places them they lie at rest: asleep, or soon so, and
+    // hardly moved.
+    std::vector<formats::Vec3> placed;
+    for (const EntityId id : t.props) {
+        placed.push_back(world.entity(id)->position());
+    }
+    world.advance(3.0);
+    CHECK(physics.awake(world) == 0);
+    for (std::size_t i = 0; i < t.props.size(); ++i) {
+        CHECK(distance(world.entity(t.props[i])->position(), placed[i]) < 2.0f);
+    }
+
+    // A barrel thrown up comes down where it was and lies there, asleep;
+    // on its side or upright, its lowest corner on the floor.
+    const EntityId barrel = t.barrel("barrela.mdl");
+    REQUIRE(barrel != kNoEntity);
+    const PhysicsProps::Body& b = *physics.body(barrel);
+    const float floor = lowest(b);
+    const formats::Vec3 start = b.x;
+    physics.push(barrel, {b.x[0], b.x[1], b.x[2] + 10.0f}, {0, b.mass * 40.0f, b.mass * 300.0f});
+    CHECK(physics.awake(world) == 1);
+    world.advance(0.25);
+    CHECK(b.x[2] > start[2] + 20.0f); // Up in the air.
+    CHECK(world.entity(barrel)->motion().has_value());
+    world.advance(6.0);
+    CHECK(b.asleep);
+    CHECK(lowest(b) == doctest::Approx(floor).epsilon(0.02));
+    CHECK(distance(b.x, start) < 120.0f);
+    // The other barrels it may have struck sleep again too.
+    CHECK(physics.awake(world) == 0);
+
+    // Its motion disabled, a push does nothing; enabled again, it moves.
+    world.fire_input(barrel, "DisableMotion", "", kNoEntity, kNoEntity);
+    const formats::Vec3 held = b.x;
+    physics.push(barrel, b.x, {b.mass * 200.0f, 0, 0});
+    world.advance(0.5);
+    CHECK(distance(b.x, held) < 0.01f);
+    world.fire_input(barrel, "EnableMotion", "", kNoEntity, kNoEntity);
+    physics.push(barrel, b.x, {b.mass * 200.0f, 0, 0});
+    world.advance(0.2);
+    CHECK(distance(b.x, held) > 5.0f);
+    world.advance(5.0);
+    CHECK(b.asleep);
+
+    // Saved and loaded into a fresh world: where it lay, asleep.
+    formats::KvNode saved;
+    world.save_state(saved);
+    Tutorial again(*dir);
+    again.world->load_state(saved);
+    const PhysicsProps::Body& b2 = *again.world->physics().body(barrel);
+    CHECK(distance(b2.x, b.x) < 0.01f);
+    CHECK(distance(again.world->entity(barrel)->position(), world.entity(barrel)->position()) < 0.01f);
+    CHECK(b2.asleep);
+    again.world->advance(1.0);
+    CHECK(distance(b2.x, b.x) < 0.01f);
+}
+
+TEST_CASE("Physics integration: a prop starting asleep stays so until woken") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/sm_junkyard_1.bsp"));
+    World world(bsp);
+    world.load_prop_collision(fs);
+    world.set_files(&fs);
+    world.start();
+    PhysicsProps& physics = world.physics();
+    // The junked cars: asleep and motion disabled (spawnflags 11).
+    const EntityId car = world.find_by_name("first_car").at(0);
+    REQUIRE(physics.body(car));
+    CHECK(physics.body(car)->asleep);
+    CHECK(physics.body(car)->frozen);
+    // The barrels: asleep (1), woken by Wake.
+    const EntityId barrel = world.find_by_name("barrel").at(0);
+    REQUIRE(physics.body(barrel));
+    CHECK(physics.body(barrel)->asleep);
+    world.fire_input(barrel, "Wake", "", kNoEntity, kNoEntity);
+    CHECK_FALSE(physics.body(barrel)->asleep);
+    world.advance(3.0);
+    CHECK(physics.body(barrel)->asleep); // Resting where it stood.
+}
+
+TEST_CASE("Physics integration: every map's props come to rest as the map starts") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    std::size_t maps = 0, bodies = 0, moved = 0;
+    for (const std::string& path : fs.list_files()) {
+        if (!path.starts_with("maps/") || !path.ends_with(".bsp")) {
+            continue;
+        }
+        const auto data = fs.read(path);
+        formats::BspFile bsp;
+        try {
+            bsp = formats::parse_bsp(*data);
+        } catch (const std::exception&) {
+            continue;
+        }
+        World world(bsp);
+        world.load_prop_collision(fs);
+        world.set_files(&fs);
+        world.start();
+        std::vector<std::pair<EntityId, formats::Vec3>> placed;
+        for (const EntityId id : world.find_by_class("prop_physics")) {
+            if (world.physics().has(id)) {
+                placed.emplace_back(id, world.entity(id)->position());
+            }
+        }
+        if (placed.empty()) {
+            continue;
+        }
+        ++maps;
+        bodies += placed.size();
+        world.advance(8.0);
+        CHECK_MESSAGE(world.physics().awake(world) == 0, path);
+        for (const auto& [id, at] : placed) {
+            // Props the maps leave in the air fall, as the original wakes
+            // them too; none goes through a floor or off across the map.
+            const float d = distance(world.entity(id)->position(), at);
+            moved += d > 4.0f;
+            CHECK_MESSAGE(d < 400.0f, path << ": " << world.entity(id)->value("model") << " moved " << d);
+            const auto* b = world.physics().body(id);
+            const formats::Vec3 c = b->x;
+            const Trace inside = world.trace(c, c, {0, 0, 0}, {0, 0, 0}, contents::Solid | contents::SkipProps, id);
+            // (Some begin inside walls: Bradbury's breakable wall pieces, the
+            // morgue's trays in their drawers.)
+            CHECK_MESSAGE((d < 4.0f || b->began_buried || !inside.start_solid), path << ": " << world.entity(id)->value("model") << " ends inside something");
+        }
+    }
+    MESSAGE(bodies << " bodies in " << maps << " maps, " << moved << " moved more than 4 units as they settled");
+    CHECK(maps >= 60);
+    CHECK(moved * 5 < bodies); // Most lie as the maps place them.
+}
+
+TEST_CASE("Physics hand: rules.txt's Physics_Hand as vampire.dll reads it") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const Rules rules = Rules::load(fs);
+    const PhysicsHandRules& hand = rules.hand;
+    CHECK(hand.min_distance == 0);
+    CHECK(hand.initial_distance == 64);
+    CHECK(hand.hold_distance == 12);
+    CHECK(hand.damping == 500);
+    CHECK(hand.row(1).mass == 18);
+    CHECK(hand.row(2).mass == 45); // "45.36", read as a whole number.
+    CHECK(hand.row(5).mass == 294);
+    CHECK(hand.row(7).mass == 408);
+    CHECK(hand.row(1).vel == 1000);
+    CHECK(hand.row(1).force == doctest::Approx(17640.0f));
+    CHECK(hand.row(3).encumbrance == 70.0f);
+    CHECK(hand.row(0).mass == 18);   // Clamped to Strength 1...
+    CHECK(hand.row(10).mass == 680); // ...and 10, the file's last.
+    CHECK(hand.row(11).mass == 680);
+    // The weights in pounds where the acts begin.
+    CHECK(rules.table("Physics_Throw_Criminal_Value", 1) == doctest::Approx(10.0f));
+    CHECK(rules.table("Physics_Lift_Supernatural_Value", 1) == doctest::Approx(300.0f));
+}
+
+TEST_CASE("Physics hand integration: taking a trash bin, holding it up, letting go, throwing it, pushing it") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const Rules rules = Rules::load(fs);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/sp_tutorial_1.bsp"));
+    World world(bsp);
+    world.set_rules(&rules);
+    world.set_player_character(Character::from_template(rules, "Player_Brujah", 1));
+    world.load_prop_collision(fs);
+    world.set_files(&fs);
+    world.start();
+    Player& player = world.spawn_player();
+    PhysicsProps& physics = world.physics();
+    world.advance(3.0); // Everything settled.
+    // The trash bin in the street by the start (3 kg), and a crate (100 kg).
+    EntityId barrel = kNoEntity, crate = kNoEntity;
+    for (const EntityId id : world.find_by_class("prop_physics")) {
+        const std::string_view model = world.entity(id)->value("model");
+        barrel = barrel == kNoEntity && model.ends_with("trashgarage.mdl") ? id : barrel;
+        crate = model.ends_with("break_crate.mdl") ? id : crate;
+    }
+    REQUIRE(barrel != kNoEntity);
+    REQUIRE(crate != kNoEntity);
+    const PhysicsProps::Body& b = *physics.body(barrel);
+    CHECK(player.character()->current("Strength") == 1); // The template's (the wizard raises it).
+
+    // Standing 40 units off it on its floor, looking at it.
+    const formats::Vec3 at = b.x;
+    const float floor_z = lowest(b);
+    const auto stand_by = [&](const formats::Vec3& c) {
+        for (const float r : {40.0f, 50.0f}) {
+            for (int k = 0; k < 16; ++k) {
+                const float a = static_cast<float>(k) * 0.392699f;
+                const formats::Vec3 to{c[0] + r * std::cos(a), c[1] + r * std::sin(a), floor_z + 1.0f};
+                // Room to stand, on the barrel's floor, and a clear walk
+                // most of the way to it.
+                const formats::Vec3 up{to[0], to[1], to[2] + 18.0f};
+                const formats::Vec3 near{up[0] + (c[0] - up[0]) * 0.3f, up[1] + (c[1] - up[1]) * 0.3f, up[2]};
+                if (!world.trace(to, to, player.mins(), player.maxs(), contents::PlayerSolid, player.id()).start_solid &&
+                    world.trace(up, near, player.mins(), player.maxs(), contents::PlayerSolid, player.id()).fraction >= 1.0f &&
+                    player.teleport(world, to) && std::abs(player.feet()[2] - floor_z - 1.0f) < 4.0f) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    };
+    REQUIRE(stand_by(at));
+    UserCommand look;
+    const auto aim = [&](const formats::Vec3& p) {
+        const formats::Vec3 eye = player.eye();
+        const float dx = p[0] - eye[0], dy = p[1] - eye[1], dz = p[2] - eye[2];
+        look.yaw = std::atan2(dy, dx) * 57.29578f;
+        look.pitch = -std::atan2(dz, std::hypot(dx, dy)) * 57.29578f;
+    };
+    aim(at);
+    const auto run = [&](float seconds) {
+        for (float t = 0; t < seconds; t += 1.0f / 60.0f) {
+            player.move(world, look, 1.0f / 60.0f);
+            world.advance(1.0 / 60.0);
+        }
+    };
+    run(0.1f);
+    CHECK(physics.why_not_grab(world, barrel, player.eye()) == "");
+    CHECK(physics.why_not_grab(world, crate, player.eye()) != ""); // 100 kg, far away and heavy.
+    REQUIRE(physics.grab(world, barrel, at));
+    REQUIRE(physics.carried());
+    CHECK(physics.carried()->encumbrance == 1.0f); // 3 kg over Strength 1's 50.
+    CHECK(physics.carried()->throw_level == 0);    // 6.6 lb: under the throw table's 10.
+    CHECK(physics.carried()->lift_level == 0);     // Under 300 lb: lifting it is nothing.
+    // Looking up, the bin follows to where the eyes look.
+    look.pitch = -10;
+    run(1.0f);
+    REQUIRE(physics.carried());
+    const formats::Vec3 eye = player.eye();
+    const formats::Vec3 dir_v = player.view_direction();
+    const float d = physics.carried()->distance;
+    const formats::Vec3 want{eye[0] + dir_v[0] * d, eye[1] + dir_v[1] * d, eye[2] + dir_v[2] * d};
+    // Its grip within a couple of units of the point.
+    CHECK(distance(PhysicsProps::point(b, physics.carried()->grip), want) < 3.0f);
+    CHECK_FALSE(b.asleep);
+
+    // Thrown: along the view at 18 x 1000 x 0.01 / 3, plus the player's speed.
+    const formats::Vec3 forward = player.view_direction();
+    physics.throw_carried(world);
+    CHECK_FALSE(physics.carried());
+    const float speed = 18.0f * 1000.0f * 0.01f / b.mass;
+    for (std::size_t k = 0; k < 3; ++k) {
+        CHECK(b.v[k] == doctest::Approx(forward[k] * speed + player.velocity()[k]).epsilon(0.01));
+    }
+    CHECK(world.acts().criminal == 0); // Too light to count.
+    run(10.0f);
+    CHECK(b.asleep); // Down again (a round bin tumbles and rolls a while).
+
+    // Walked into, the other bin is shoved along the way the player goes.
+    EntityId other_bin = kNoEntity;
+    for (const EntityId id : world.find_by_class("prop_physics")) {
+        if (id != barrel && world.entity(id)->value("model").ends_with("trashgarage.mdl")) {
+            other_bin = id;
+            break;
+        }
+    }
+    REQUIRE(other_bin != kNoEntity);
+    const PhysicsProps::Body& bin = *physics.body(other_bin);
+    // Taken and walked away from: let go beyond the reach and the hold.
+    REQUIRE(stand_by(bin.x));
+    aim(bin.x);
+    run(0.1f);
+    REQUIRE(physics.grab(world, other_bin, bin.x));
+    const formats::Vec3 stood = player.feet();
+    REQUIRE(player.teleport(world, {stood[0] + (stood[0] - bin.x[0]) * 6.0f, stood[1] + (stood[1] - bin.x[1]) * 6.0f, stood[2] + 1.0f}));
+    run(0.1f);
+    CHECK_FALSE(physics.carried());
+    REQUIRE(player.teleport(world, stood));
+    run(3.0f);
+    REQUIRE(stand_by(bin.x));
+    aim(bin.x);
+    look.pitch = 0;
+    run(0.1f);
+    const formats::Vec3 before = bin.x;
+    const float yaw = look.yaw / 57.29578f;
+    look.forward = 1;
+    run(0.6f);
+    look.forward = 0;
+    const float along = (bin.x[0] - before[0]) * std::cos(yaw) + (bin.x[1] - before[1]) * std::sin(yaw);
+    MESSAGE("pushed " << along << " units");
+    CHECK(along > 3.0f);
+}

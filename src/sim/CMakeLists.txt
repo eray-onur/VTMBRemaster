@@ -18,6 +18,7 @@ add_library(openbl_sim
     npc.cpp
     patrol.cpp
     perception.cpp
+    physics.cpp
     player.cpp
     props.cpp
     reactions.cpp

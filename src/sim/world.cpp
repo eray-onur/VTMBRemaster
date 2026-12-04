@@ -232,6 +232,7 @@ void World::save_state(formats::KvNode& out) const {
         formats::add_number(ev, "caller", e.caller);
         queue.pop();
     }
+    physics_.save_state(formats::add_block(out, "physics"));
     formats::KvNode& entities = formats::add_block(out, "entities");
     for (const auto& e : entities_) {
         formats::KvNode state;
@@ -380,6 +381,8 @@ void World::load_state(const formats::KvNode& in) {
             }
         }
     }
+    // The bodies where their props now lie (after the props' own state).
+    physics_.load_state(*this, formats::block_of(in, "physics"));
     if (const formats::KvNode* npcs = formats::block_of(in, "npcs")) {
         for (const formats::KvNode& sheet : npcs->children) {
             if (Character* c = character(static_cast<EntityId>(std::strtol(sheet.key.c_str(), nullptr, 10)))) {
@@ -495,6 +498,7 @@ void World::advance(double seconds) {
         }
     }
     time_ = end;
+    push_player();
     follow_controller();
     if (camera_restore_ && time_ >= camera_restore_->start + camera_restore_->seconds) {
         camera_ = {}; // The camera is the player's again.
@@ -502,6 +506,7 @@ void World::advance(double seconds) {
         camera_cross_.reset();
         touch();
     }
+    physics_.advance(*this, seconds);
     perception_.advance(*this, seconds);
     acts_.expire(time_);
     reactions_.advance(*this, seconds);
@@ -1062,6 +1067,12 @@ Player& World::arrive(const LevelChange& change, Character character) {
 }
 
 EntityId World::use(EntityId activator, const formats::Vec3& eye, const formats::Vec3& direction) {
+    // Carrying something with the physics hand, use lets it go.
+    if (player_ && activator == player_->id() && physics_.carried()) {
+        const EntityId held = physics_.carried()->body;
+        physics_.drop(*this);
+        return held;
+    }
     const EntityId target = use_target(activator, eye, direction);
     Entity* e = entity(target);
     if (!e || !e->use(*this, activator)) {
@@ -1145,16 +1156,115 @@ void World::touch_volumes(bool fire) {
     }
 }
 
-namespace {
-Transform angle_pose(const formats::Vec3& origin, const formats::Vec3& angles);
-} // namespace
 
-Trace World::trace(const formats::Vec3& start, const formats::Vec3& end, const formats::Vec3& mins,
-                   const formats::Vec3& maxs, std::int32_t mask, EntityId ignore) const {
-    Trace best = collision_->trace(0, start, end, mins, maxs, mask);
+void World::push_player() {
+    // Source's pushers (SV_Push, SV_PushRotate; CPhysicsPushedEntities): a
+    // solid brush entity that moved carries the player standing on it, and
+    // shoves the player it moved into, by its own motion over the step, so
+    // the player keeps its place against it (a fan's blade sweeps the
+    // player along its face, off which they fall through the gap). A player
+    // already inside it before it moved is left (nothing to keep).
+    const auto same = [](const Transform& a, const Transform& b) {
+        for (std::size_t i = 0; i < 9; ++i) {
+            if (std::abs(a.rotation[i] - b.rotation[i]) > 1e-6f) {
+                return false;
+            }
+        }
+        for (std::size_t i = 0; i < 3; ++i) {
+            if (std::abs(a.translation[i] - b.translation[i]) > 1e-4f) {
+                return false;
+            }
+        }
+        return true;
+    };
+    const auto inverse = [](const Transform& t) {
+        Transform out;
+        for (int r = 0; r < 3; ++r) {
+            for (int c = 0; c < 3; ++c) {
+                out.rotation[r * 3 + c] = t.rotation[c * 3 + r];
+            }
+        }
+        const formats::Vec3 back = out.apply(t.translation);
+        out.translation = {-back[0], -back[1], -back[2]};
+        return out;
+    };
     for (const auto& [id, model] : solid_brushes_) {
         const Entity& e = *entities_[id];
-        if (id == ignore || e.removed() || e.hidden()) {
+        const Transform now = render_transform(id).value_or(Transform{});
+        const auto [it, fresh] = brush_poses_.try_emplace(id, now);
+        if (fresh) {
+            continue;
+        }
+        const Transform before = it->second;
+        it->second = now;
+        if (!player_ || player_->dead() || e.removed() || e.hidden() || same(before, now)) {
+            continue;
+        }
+        const formats::Vec3 feet = player_->feet();
+        const Transform origin = Transform::translate(e.origin());
+        const auto inside = [&](const Transform& motion) {
+            return collision_->trace_moved(model, motion.after(origin), feet, feet, player_->mins(), player_->maxs(),
+                                           contents::PlayerSolid)
+                .start_solid;
+        };
+        const bool riding = player_->ground_entity() == id;
+        if (!riding && (!inside(now) || inside(before))) {
+            continue;
+        }
+        // Swept there, past the brush itself: never into the world.
+        const formats::Vec3 to = now.after(inverse(before)).apply(feet);
+        const Trace t = trace(feet, to, player_->mins(), player_->maxs(), contents::PlayerSolid, player_->id(), id);
+        if (!t.start_solid) {
+            player_->shove(*this, t.end);
+        }
+        // Pinned (held back by the world, still inside it): the player slips
+        // through it, their own moves passing it until clear (OpenBL's: what
+        // the footage of the original shows at hw_warrens_4's fan, where a
+        // Source pusher would stall).
+        if (inside(now)) {
+            player_->pass_through(id);
+        }
+    }
+}
+
+Trace World::trace_prop(EntityId id, const formats::Vec3& start, const formats::Vec3& end) const {
+    const auto it = prop_groups_.find(id);
+    const Entity* e = entity(id);
+    if (it == prop_groups_.end() || !e || e->removed() || e->hidden()) {
+        Trace none;
+        none.end = end;
+        return none;
+    }
+    formats::Vec3 angles{};
+    std::sscanf(std::string(e->value("angles")).c_str(), "%f %f %f", &angles[0], &angles[1], &angles[2]);
+    Transform pose = angle_pose(e->origin(), angles);
+    if (const auto moved = render_transform(id)) {
+        pose = moved->after(pose);
+    }
+    Trace t = collision_->trace_group(it->second, pose, start, end, {0, 0, 0}, {0, 0, 0}, contents::Solid);
+    t.entity = static_cast<std::int32_t>(id);
+    return t;
+}
+
+EntityId World::family(EntityId id) const {
+    for (int depth = 0; depth < 16; ++depth) {
+        const Entity* e = entity(id);
+        if (!e || e->parent() == kNoEntity) {
+            break;
+        }
+        id = e->parent();
+    }
+    return id;
+}
+
+Trace World::trace(const formats::Vec3& start, const formats::Vec3& end, const formats::Vec3& mins,
+                   const formats::Vec3& maxs, std::int32_t mask, EntityId ignore, EntityId ignore2) const {
+    Trace best = collision_->trace(0, start, end, mins, maxs, mask);
+    const EntityId ignored_family = ignore2 != kNoEntity ? family(ignore2) : kNoEntity;
+    for (const auto& [id, model] : solid_brushes_) {
+        const Entity& e = *entities_[id];
+        if (id == ignore || id == ignore2 || e.removed() || e.hidden() ||
+            (ignored_family != kNoEntity && family(id) == ignored_family)) {
             continue;
         }
         // Its model space to the world: the map pose, then any motion.
@@ -1193,10 +1303,11 @@ Trace World::trace(const formats::Vec3& start, const formats::Vec3& end, const f
             }
         }
     }
-    if (mask & contents::Solid) {
+    if ((mask & contents::Solid) && !(mask & contents::SkipProps)) {
         for (const auto& [id, group] : solid_props_) {
             const Entity& e = *entities_[id];
-            if (id == ignore || e.removed() || e.hidden()) {
+            if (id == ignore || id == ignore2 || e.removed() || e.hidden() ||
+                (ignored_family != kNoEntity && family(id) == ignored_family)) {
                 continue;
             }
             // Skip props nowhere near the sweep: a sphere about the prop's
@@ -1316,21 +1427,6 @@ void World::trace_npcs(const formats::Vec3& start, const formats::Vec3& end, con
 
 namespace {
 
-// Source's angle matrix (yaw about Z, pitch about Y, roll about X) and an
-// origin, as a transform.
-Transform angle_pose(const formats::Vec3& origin, const formats::Vec3& angles) {
-    constexpr float kRad = 3.14159265f / 180.0f;
-    const float sp = std::sin(angles[0] * kRad), cp = std::cos(angles[0] * kRad);
-    const float sy = std::sin(angles[1] * kRad), cy = std::cos(angles[1] * kRad);
-    const float sr = std::sin(angles[2] * kRad), cr = std::cos(angles[2] * kRad);
-    Transform t;
-    t.rotation = {cp * cy, sr * sp * cy - cr * sy, cr * sp * cy + sr * sy,
-                  cp * sy, sr * sp * sy + cr * cy, cr * sp * sy - sr * cy,
-                  -sp,     sr * cp,                cr * cp};
-    t.translation = origin;
-    return t;
-}
-
 constexpr std::array<std::uint32_t, 3> kBoxTriangles[] = {{0, 1, 3}, {0, 3, 2}, {4, 6, 7}, {4, 7, 5},
                                                           {0, 4, 5}, {0, 5, 1}, {2, 3, 7}, {2, 7, 6},
                                                           {0, 2, 6}, {0, 6, 4}, {1, 5, 7}, {1, 7, 3}};
@@ -1414,6 +1510,7 @@ std::size_t World::load_prop_collision(const vfs::GameFileSystem& files) {
     }
     // Prop entities: in their own space, posed when traced.
     solid_props_.clear();
+    prop_groups_.clear();
     for (EntityId id = 0; id < entities_.size(); ++id) {
         const Entity& e = *entities_[id];
         const std::string_view cls = e.classname();
@@ -1435,9 +1532,33 @@ std::size_t World::load_prop_collision(const vfs::GameFileSystem& files) {
         });
         if (!collision_->group_empty(group)) {
             solid_props_.emplace_back(id, group);
+            prop_groups_[id] = group;
             ++solid;
         }
     }
+    // The physics props' bodies (docs/scripting/physics.md). Those a
+    // constraint holds (a lantern on its hook, shelves welded to their
+    // supports) stay as the map has them until constraints are built.
+    std::set<std::string, std::less<>> held;
+    for (const auto& e : entities_) {
+        if (e->classname().starts_with("phys_")) {
+            for (const char* key : {"attach1", "attach2"}) {
+                if (const std::string_view name = e->value(key); !name.empty()) {
+                    held.insert(lower(name));
+                }
+            }
+        }
+    }
+    physics_.clear();
+    for (const auto& [id, group] : solid_props_) {
+        const Entity& e = *entities_[id];
+        if (e.classname() == "prop_physics") {
+            if (const auto shape = PhysicsShape::load(files, e.value("model"))) {
+                physics_.add(*this, id, *shape, held.count(lower(e.targetname())) != 0);
+            }
+        }
+    }
+    physics_.pair_overlaps(*this);
     touch();
     return solid;
 }

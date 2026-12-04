@@ -133,6 +133,15 @@ public:
     }
     formats::Vec3 eye() const { return {feet_[0], feet_[1], feet_[2] + (crouched_ ? 28.0f : 64.0f)}; }
     bool on_ground() const { return on_ground_; }
+    // The brush entity it stands on (a lift, a fan's blade); kNoEntity for
+    // the world or none.
+    EntityId ground_entity() const { return ground_entity_; }
+    // A moving brush that pinned the player (World::push_player): their
+    // moves pass through it until they are clear of it.
+    void pass_through(EntityId brush) { pass_through_ = brush; }
+    // Moved by a pusher (World::push_player): to `feet`, keeping its speed.
+    void shove(World& world, const formats::Vec3& feet);
+    EntityId passing_through() const { return pass_through_; }
     // How deep in water (Source's water level): 0 dry, 1 the feet, 2 the
     // waist (swimming from here), 3 the eyes.
     int water_level() const { return water_level_; }
@@ -216,6 +225,8 @@ private:
     void hurt_events(World& world, int taken);
     // Footsteps, as vampire.dll's step sound update times and voices them.
     void step_sounds(World& world, const UserCommand& cmd, float dt);
+    // A physics prop the player walks into is shoved along (docs/scripting/physics.md).
+    void push_props(World& world, const UserCommand& cmd);
     // The paces of the body model ("model"), read again when it changes.
     void update_paces(World& world);
     std::string paces_model_;
@@ -232,6 +243,8 @@ private:
     float step_time_ = 0;          // Milliseconds to the next footstep.
     bool step_left_ = false;       // The foot that steps next.
     std::int32_t ground_texinfo_ = -1; // What the player stands on.
+    EntityId ground_entity_ = kNoEntity;
+    EntityId pass_through_ = kNoEntity;
     int water_level_ = 0;              // 0 dry, 1 the feet, 2 the waist, 3 the eyes.
     std::int32_t water_texinfo_ = -1;  // The water's surface material, for the steps.
     bool on_ladder_ = false;
