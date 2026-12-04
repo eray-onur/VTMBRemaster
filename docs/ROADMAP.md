@@ -123,7 +123,7 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [ ] Free-fly viewer on Linux (SDL3 and Vulkan, untried)
 - [x] Material proxies at runtime: Sine, LinearRamp, noise, arithmetic chains, AnimatedTexture (base and water normal frames), TextureScroll, TextureTransform, driving the base texture transform, `$color`/`$alpha` and `$selfillumtint` on the world and props; `--time` for fixed-clock renders
 - [x] Material proxies: characters, `UnlitTwoTexture` second layer with `$texture2transform` (TV scanlines), `--sequence` frame captures
-- [ ] Material proxies that need missing features: GlobalWetness (environment maps are done; needs rain), TextConsole (needs the terminal UI); confirm the ones the captures could not show (security-camera `Sine`, sprite fades, `GlobalWetness` in rain, ticker scroll speed)
+- [ ] Material proxies that need missing features: GlobalWetness (environment maps are done; needs rain); confirm the ones the captures could not show (security-camera `Sine`, sprite fades, `GlobalWetness` in rain, ticker scroll speed)
 - [x] Render-to-texture monitors (`func_monitor` + `point_camera`, aimed by `look_dest`): render targets in the RHI, one per visible monitor; checked against the hospital and haven TV captures
 - [x] `StartHidden` entities are not drawn (brush entities, props, NPCs); `--show NAME` overrides it for a brush entity
 - [ ] Monitors: confirm the camera `FOV` convention, picture brightness and render-target size; cameras parented to moving props
@@ -243,7 +243,9 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] Saves keep NPCs' sheets: the dead stay dead, with their bodies' loot
 - [ ] Bodies: guns' ammo looted, carrying bodies (no shipped `func_breakable` spawns anything: there are no breakable containers to build)
 - [ ] Containers: lids opening, breaking them, looting bodies
-- [ ] Computers and keypads drawn on their monitors; terminal state kept between uses and in saves
+- [x] Computers drawn on their monitors as the original draws them: the client's terminal (its commands, margins, word wrap and scrolling), each screen written as `CPropHacking` writes it, painted in the game's own terminal font and colour schemes (read from the user's `client.dll`), the screen saver while idle, the view going up to the screen ([scripting/computers.md](scripting/computers.md#the-screen))
+- [ ] Keypads drawn on their screens; terminal state kept between uses and in saves
+- [ ] `Refract` glass bending and tinting what is behind it (drawn clear, or as its reflection alone: [RENDERING.md](RENDERING.md#refract-glass))
 - [x] Targeted disciplines, the data: `disciplinetgt_000` to `_004.txt` read (thirty powers: range and spread, the filters and chance tables by the target's kind and stratum, the hit tables with their inheritance, the caster's and target's particles and sounds, projectiles) ([scripting/disciplines.md](scripting/disciplines.md#powers-aimed-at-others))
 - [x] Targeted disciplines, the sim's use: the aim along the view, the filters and the hit picked by the tables (kind, stratum, chance), the blood and recovery, the hit's damage, effect and duration, ended by time or a blow (`sim::DisciplineHits`)
 - [x] Targeted disciplines, the game's part: the right button casts at the character in view, the aim's highlight, the cast and hit particles and sounds, the victims' schedules as NPC states (trance and mesmerize, hysteria, purge with its act, the blood shot's knockback, afraid, berserk, the deaths) and the disoriented end ([scripting/disciplines.md](scripting/disciplines.md#powers-aimed-at-others))

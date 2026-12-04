@@ -17,10 +17,12 @@ enum : int {
     kAvailableCommands = 3,
     kNoCommands = 4,
     kInvalidCommand = 5,
+    kTypeList = 6,
     kTypeHelp = 7,
     kHelpFirst = 8,
     kHelpLast = 11,
     kPassword = 12,
+    kPasswordIsRequired = 13,
     kPasswordRequired = 14,
     kPasswordFailed = 15,
     kPasswordSucceeded = 16,
@@ -28,6 +30,7 @@ enum : int {
     kPressEnter = 18,
     kAcceptedMenu = 19,
     kHelpInformation = 20,
+    kEnterToGoBack = 21,
     kFrom = 22,
     kSubject = 23,
     kNext = 24,
@@ -36,6 +39,7 @@ enum : int {
     kMenuKey = 27,
     kQuitKey = 28,
     kEmailFor = 29,
+    kEmailMenu = 30,
     kYouHave = 31,
     kQuit = 33,
     kHelp = 34,
@@ -47,6 +51,7 @@ enum : int {
     kCurrentMenu = 41,
     kTypeMenuOrCommand = 42,
     kHomeMenu = 43,
+    kMenu = 44,
     kTotalEmails = 45,
     kForMore = 46,
     kToExit = 47,
@@ -67,6 +72,8 @@ std::string format(std::string pattern, const std::vector<std::string>& args) {
     return out;
 }
 
+constexpr std::size_t kEmailsPerPage = 10;
+
 std::string trim(std::string s) {
     while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back()))) {
         s.pop_back();
@@ -83,7 +90,10 @@ std::string trim(std::string s) {
 Terminal::Terminal(formats::TerminalDefinition definition, std::vector<std::string> strings, std::string user,
                    int columns, int rows, int difficulty, TerminalHooks hooks)
     : def_(std::move(definition)), strings_(std::move(strings)), user_(std::move(user)),
-      columns_(std::max(columns, 16)), rows_(std::max(rows, 8)), difficulty_(difficulty), hooks_(std::move(hooks)) {
+      // The client's screen holds 36 by 24 (three computers ask for more:
+      // OpenBL gives them what fits).
+      columns_(std::clamp(columns, 16, TerminalDisplay::kMaxColumns)),
+      rows_(std::clamp(rows, 8, TerminalDisplay::kMaxRows)), difficulty_(difficulty), hooks_(std::move(hooks)) {
     unlocked_.assign(def_.menus.size(), false);
     for (std::size_t i = 0; i < def_.menus.size(); ++i) {
         unlocked_[i] = def_.menus[i].password.empty();
@@ -95,7 +105,8 @@ Terminal::Terminal(formats::TerminalDefinition definition, std::vector<std::stri
 
 Terminal::Terminal(std::string title, std::string passcode, std::vector<std::string> strings, int columns, int rows,
                    int difficulty, TerminalHooks hooks)
-    : strings_(std::move(strings)), columns_(std::max(columns, 8)), rows_(std::max(rows, 3)), difficulty_(difficulty),
+    : strings_(std::move(strings)), columns_(std::clamp(columns, 8, TerminalDisplay::kMaxColumns)),
+      rows_(std::clamp(rows, 3, TerminalDisplay::kMaxRows)), difficulty_(difficulty),
       hooks_(std::move(hooks)) {
     keypad_ = true;
     mode_ = Mode::Password;
@@ -127,67 +138,69 @@ std::string Terminal::str(int n) const {
     return n >= 0 && n < static_cast<int>(strings_.size()) ? strings_[static_cast<std::size_t>(n)] : std::string();
 }
 
-std::vector<std::string> Terminal::wrap(std::string_view text) const {
-    std::vector<std::string> out;
-    std::size_t start = 0;
-    while (start <= text.size()) {
-        const std::size_t nl = std::min(text.find('\n', start), text.size());
-        std::string_view para = text.substr(start, nl - start);
-        std::string line;
-        std::size_t i = 0;
-        while (i < para.size()) {
-            std::size_t sp = para.find(' ', i);
-            if (sp == std::string_view::npos) {
-                sp = para.size();
-            }
-            std::string word(para.substr(i, sp - i));
-            while (static_cast<int>(word.size()) > columns_) { // A word longer than a row.
-                if (!line.empty()) {
-                    out.push_back(line);
-                    line.clear();
-                }
-                out.push_back(word.substr(0, static_cast<std::size_t>(columns_)));
-                word.erase(0, static_cast<std::size_t>(columns_));
-            }
-            const std::size_t need = line.empty() ? word.size() : line.size() + 1 + word.size();
-            if (static_cast<int>(need) > columns_) {
-                out.push_back(line);
-                line = word;
-            } else {
-                line = line.empty() ? word : line + " " + word;
-            }
-            i = sp + 1;
-        }
-        out.push_back(line);
-        if (nl >= text.size()) {
-            break;
-        }
-        start = nl + 1;
-    }
-    return out;
+std::string Terminal::bracketed(std::string_view name) const {
+    return std::string(1, def_.brackets[0]) + std::string(name) + std::string(1, def_.brackets[1]);
 }
 
-std::vector<std::string> Terminal::box(std::string_view title) const {
-    return box(std::vector<std::string>{std::string(title)});
+// A screen's head (0x1021b140): margins of a column each side, the screen
+// cleared, and a box of dashes about the title, or about the logon lines,
+// with an empty row over and under them.
+void Terminal::header(TerminalDisplay& d, std::string_view title) const {
+    header(d, std::vector<std::string>{std::string(title)});
 }
 
-std::vector<std::string> Terminal::box(const std::vector<std::string>& lines) const {
-    const std::size_t inner = static_cast<std::size_t>(columns_ - 2);
-    const std::string edge = "+" + std::string(inner, '-') + "+";
-    std::vector<std::string> out{edge};
+void Terminal::header(TerminalDisplay& d, const std::vector<std::string>& lines) const {
+    d.margins(1, 1);
+    d.clear();
+    std::size_t longest = 0;
     for (const std::string& l : lines) {
-        std::string t = l.substr(0, inner);
-        const std::size_t left = (inner - t.size()) / 2;
-        out.push_back("|" + std::string(left, ' ') + t + std::string(inner - left - t.size(), ' ') + "|");
+        longest = std::max(longest, l.size());
     }
-    out.push_back(edge);
-    return out;
+    // The text starts as many columns in as centre the longest line.
+    const int room = columns_ - static_cast<int>(longest) - 2;
+    const std::size_t pad = lines.size() == 1 ? static_cast<std::size_t>(std::max(room / 2, 0))
+                                              : static_cast<std::size_t>(room > 2 ? room / 2 : 1);
+    const std::size_t width = static_cast<std::size_t>(std::max(columns_ - 2, 2));
+    const auto border = [&]() {
+        std::string row(width, '-');
+        row.front() = row.back() = '+';
+        d.print(row);
+        d.print("\n");
+    };
+    const auto boxed = [&](std::string_view text) {
+        // 0x1021b330: the text over the row at its place, 40 characters of
+        // it at most, the bar at the right going under a long one.
+        std::string row(width, ' ');
+        row.front() = row.back() = '|';
+        const std::size_t n = std::min(text.size(), pad < 40 ? 40 - pad : 0);
+        if (pad + n > row.size()) {
+            row.resize(pad + n, ' ');
+        }
+        row.replace(pad, n, text.substr(0, n));
+        d.print(row);
+        d.print("\n");
+    };
+    border();
+    boxed("");
+    for (const std::string& l : lines) {
+        boxed(l);
+    }
+    boxed("");
+    border();
 }
 
-std::string Terminal::prompt() const {
+// The foot of a screen that takes a menu or a command (0x1021b410): the
+// player's name (seven letters of it) at the menu, between the terminal's
+// brackets.
+void Terminal::prompt(TerminalDisplay& d) const {
+    d.cursor(0, rows_ - 2);
+    d.print(str(kTypeMenuOrCommand));
+    d.cursor(0, rows_ - 1);
     const std::string where = mode_ == Mode::Menu && menu_ >= 0 ? def_.menus[static_cast<std::size_t>(menu_)].name
                                                                 : str(kHome);
-    return std::string(1, def_.brackets[0]) + user_ + "@" + where + std::string(1, def_.brackets[1]) + " " + input_;
+    d.print(bracketed(user_.substr(0, 7) + "@" + where) + " ");
+    d.print(input_);
+    d.input();
 }
 
 std::vector<std::size_t> Terminal::emails() const {
@@ -205,141 +218,204 @@ bool Terminal::function_shown(const formats::TerminalFunction& f) const {
     return f.dependency.empty() || !hooks_.test || hooks_.test(f.dependency);
 }
 
-std::vector<std::string> Terminal::screen() const {
-    if (keypad_) {
-        // The title at the top (0x1021df90), the foot as the code stands.
-        std::vector<std::string> lines = wrap(title_);
-        // (A hack's messages under the title: OpenBL's; the original's keypad shows none.)
-        lines.insert(lines.end(), message_.begin(), message_.end());
-        lines.resize(static_cast<std::size_t>(rows_));
-        const std::size_t last = static_cast<std::size_t>(rows_ - 1);
-        if (solved_) {
-            lines[last] = str(kPasswordSucceeded);
-        } else {
-            if (failed_ && rows_ >= 2) {
-                lines[last - 1] = str(kPasswordFailed);
-            }
-            lines[last] = str(kPassword) + input_;
-        }
-        for (std::string& line : lines) {
-            if (static_cast<int>(line.size()) > columns_) {
-                line.resize(static_cast<std::size_t>(columns_));
-            }
-        }
-        return lines;
+TerminalDisplay Terminal::screen_saver(std::string_view text, int columns, int rows, float u, float v, bool inverse) {
+    TerminalDisplay d(columns, rows);
+    d.margins(0, 0);
+    d.clear();
+    // A column from 1 to what leaves the text room, a row from 1 down.
+    const int widest = std::max(d.columns() - static_cast<int>(text.size()), 0);
+    const auto pick = [](float t, int lo, int hi) {
+        return hi <= lo ? lo : std::clamp(lo + static_cast<int>(t * static_cast<float>(hi - lo + 1)), lo, hi);
+    };
+    d.cursor(pick(u, 1, widest), pick(v, 1, d.rows() - 1));
+    if (inverse) {
+        d.inverse();
     }
-    std::vector<std::string> body, foot;
-    const auto add = [&](std::vector<std::string>& to, const std::vector<std::string>& lines) {
-        to.insert(to.end(), lines.begin(), lines.end());
+    d.print(text);
+    d.normal();
+    return d;
+}
+
+TerminalDisplay Terminal::display() const {
+    TerminalDisplay d(columns_, rows_);
+    const auto press_enter = [&]() {
+        d.cursor(0, rows_ - 1);
+        d.print(str(kPressEnter));
     };
-    const auto home_menus = [&]() {
-        std::vector<std::string> lines{str(kAvailableMenus) + ":"};
-        if (!def_.emails.empty()) {
-            lines.push_back("   " + str(kEmail));
+    if (keypad_) {
+        // 0x1021df90: the title at the top, the foot as the code stands.
+        d.margins(0, 0);
+        d.clear();
+        d.print(title_);
+        if (!message_.empty()) {
+            // (A hack's news under the title: OpenBL's; the original's keypad shows none.)
+            d.print("\n");
+            d.print(message_);
         }
-        for (const formats::TerminalMenu& m : def_.menus) {
-            lines.push_back("   " + m.name);
+        if (solved_) {
+            d.cursor(0, rows_ - 1);
+            d.print(str(kPasswordSucceeded));
+            return d;
         }
-        return lines;
-    };
+        if (failed_) {
+            d.cursor(0, rows_ - 2);
+            d.print(str(kPasswordFailed));
+        }
+        d.cursor(0, rows_ - 1);
+        d.print(str(kPassword) + input_);
+        d.input();
+        return d;
+    }
     switch (mode_) {
     case Mode::Home:
-    case Mode::Help: {
-        if (mode_ == Mode::Help) {
-            add(body, box(str(kHelpInformation)));
-            for (int i = kHelpFirst; i <= kHelpLast; ++i) {
-                add(body, wrap(str(i)));
-                body.emplace_back();
-            }
-        } else {
-            add(body, box(def_.logon));
-            if (!def_.emails.empty()) {
-                const auto shown = emails();
-                const auto unread = std::count_if(shown.begin(), shown.end(), [&](std::size_t i) { return !read_[i]; });
-                add(body, wrap(format(str(kYouHave), {std::to_string(shown.size()), std::to_string(unread)})));
-            }
-            body.push_back(str(kHomeMenu));
-            body.emplace_back();
-            add(body, home_menus());
-            body.emplace_back();
-            body.push_back(str(kAvailableCommands) + ":");
-            body.push_back("   " + str(kHelp));
-            body.push_back("   " + str(kQuit));
-        }
-        add(body, message_);
-        foot = {str(kTypeMenuOrCommand), prompt()};
-        break;
-    }
     case Mode::Menu: {
-        const formats::TerminalMenu& m = def_.menus[static_cast<std::size_t>(menu_)];
-        add(body, box(m.description.empty() ? m.name : m.description));
-        body.push_back(str(kCurrentMenu) + ": " + m.name);
-        body.emplace_back();
-        body.push_back(str(kAvailableCommands) + ":");
-        bool any = false;
-        for (const formats::TerminalFunction& f : m.functions) {
-            if (function_shown(f)) {
-                std::string line = "   " + f.name;
-                if (!f.description.empty()) {
-                    line += "  " + f.description;
-                }
-                body.push_back(line.substr(0, static_cast<std::size_t>(columns_)));
-                any = true;
+        // 0x1021aca0: the logon lines boxed (in a menu, its description),
+        // the email there is, where this is, the menus to go to and the
+        // commands to give.
+        const bool home = mode_ == Mode::Home || menu_ < 0;
+        if (home) {
+            header(d, def_.logon);
+        } else {
+            header(d, def_.menus[static_cast<std::size_t>(menu_)].description);
+        }
+        if (!def_.emails.empty()) {
+            const auto shown = emails();
+            const auto unread = std::count_if(shown.begin(), shown.end(), [&](std::size_t i) { return !read_[i]; });
+            d.print(format(str(kYouHave), {std::to_string(shown.size()), std::to_string(unread)}));
+            d.print("\n\n");
+        }
+        if (home) {
+            d.print(str(kHomeMenu) + "\n\n");
+        } else {
+            std::string name = def_.menus[static_cast<std::size_t>(menu_)].name.substr(0, 15);
+            if (!name.empty()) {
+                name[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(name[0])));
+            }
+            d.print(name + " " + str(kMenu) + "\n\n");
+        }
+        d.print(str(kAvailableMenus) + ":\n");
+        if (!def_.emails.empty()) {
+            d.print("   " + str(kEmailMenu) + "\n");
+        }
+        if (!home) {
+            d.print("   " + str(kHome) + "\n");
+        }
+        for (std::size_t i = 0; i < def_.menus.size(); ++i) {
+            if (home || static_cast<int>(i) != menu_) {
+                d.print("   " + def_.menus[i].name + "\n");
             }
         }
-        if (!any) {
-            body.push_back("   " + str(kNoCommands));
+        d.print("\n" + str(kAvailableCommands) + ":\n");
+        if (home) {
+            d.print("   " + str(kHelp) + "\n");
+            d.print("   " + str(kQuit) + "\n");
+        } else {
+            int listed = 0;
+            for (const formats::TerminalFunction& f : def_.menus[static_cast<std::size_t>(menu_)].functions) {
+                if (listed < 20 && function_shown(f)) {
+                    d.print("   " + f.name + "\n");
+                    ++listed;
+                }
+            }
         }
-        body.push_back("   " + str(kHome));
-        add(body, message_);
-        foot = {str(kTypeMenuOrCommand), prompt()};
+        prompt(d);
         break;
     }
+    case Mode::Help:
+        // 0x1021b030.
+        header(d, str(kHelpInformation));
+        for (int i = kHelpFirst; i <= kHelpLast; ++i) {
+            if (!str(i).empty()) {
+                d.print("\n" + str(i) + "\n");
+            }
+        }
+        prompt(d);
+        break;
     case Mode::Password:
-        add(body, box(str(kPasswordRequired)));
-        add(body, message_);
-        foot = {str(kPassword) + " " + input_};
+        // 0x1021b5e0: for a menu, which one it is for.
+        header(d, str(password_failed_ ? kPasswordFailed : kPasswordRequired));
+        if (menu_ >= 0) {
+            d.print("\n" + str(kPasswordIsRequired) + " " +
+                    bracketed(def_.menus[static_cast<std::size_t>(menu_)].name) + "\n\n");
+        }
+        if (password_failed_) {
+            d.print(str(kEnterToGoBack));
+        }
+        if (!message_.empty()) {
+            // (A hack's news: where OpenBL tells of it.)
+            d.print("\n");
+            d.print(message_);
+        }
+        d.cursor(0, rows_ - 1);
+        d.print(str(kPassword) + input_);
+        d.input();
         break;
     case Mode::EmailList: {
-        add(body, box(str(kEmailFor) + " " + def_.email_username));
+        // 0x1021c040: ten to a page, the unread ones' numbers in inverse.
+        header(d, str(kEmailFor) + " " + def_.email_username);
         const auto shown = emails();
-        const std::size_t per = static_cast<std::size_t>(std::max(1, rows_ - 3 - 3));
-        const std::size_t first = page_ * per;
-        for (std::size_t k = first; k < std::min(shown.size(), first + per); ++k) {
-            body.push_back(("[" + std::to_string(k + 1) + "]" + def_.emails[shown[k]].subject)
-                               .substr(0, static_cast<std::size_t>(columns_)));
+        const std::size_t first = page_ * kEmailsPerPage;
+        const std::size_t last = std::min(shown.size(), first + kEmailsPerPage);
+        for (std::size_t k = first; k < last; ++k) {
+            if (!read_[shown[k]]) {
+                d.inverse();
+            }
+            d.print("[" + std::to_string(k + 1) + "]");
+            d.normal();
+            d.print(def_.emails[shown[k]].subject + "\n");
         }
-        add(body, message_);
-        foot = {format(str(kTotalEmails), {std::to_string(shown.size()), shown.empty() ? "0" : std::to_string(first + 1),
-                                            std::to_string(std::min(shown.size(), first + per))}),
-                format(str(kForMore), {str(kNext), str(kPrev)}), format(str(kToExit), {str(kQuitKey)}) + input_};
+        d.cursor(0, rows_ - 3);
+        d.print(format(str(kTotalEmails), {std::to_string(shown.size()), std::to_string(first + 1),
+                                           std::to_string(std::max(last, first))}));
+        d.cursor(0, rows_ - 2);
+        d.print(format(str(kForMore), {str(kNext), str(kPrev)}));
+        d.cursor(0, rows_ - 1);
+        d.print(format(str(kToExit), {str(kQuitKey)}) + input_);
+        d.input();
         break;
     }
     case Mode::Email: {
+        // 0x1021c260. (Its foot is a word too long for its row, so the
+        // last word goes to the last row and the screen up a row.)
         const formats::TerminalEmail& e = def_.emails[email_];
-        body.push_back("<" + str(kSubject) + "> " + e.subject);
-        body.push_back("<" + str(kFrom) + "> " + e.sender);
-        body.emplace_back();
-        add(body, wrap(e.body));
-        foot = {str(kNext) + ", " + str(kPrev) + ", " + str(kDelete) + ", " + str(kMenuKey) + ",",
-                str(kQuitKey) + ": " + input_};
+        d.margins(1, 1);
+        d.clear();
+        d.print("\n\n(" + str(kSubject) + ") " + e.subject + "\n");
+        d.print("(" + str(kFrom) + ") " + e.sender + "\n\n\n");
+        d.print(e.body);
+        d.cursor(0, rows_ - 2);
+        d.print(str(kNext) + ", " + str(kPrev) + ", " + str(kDelete) + ", " + str(kMenuKey) + ", " + str(kQuitKey) +
+                ": " + input_);
+        d.input();
         break;
     }
     case Mode::Text:
-        add(body, text_);
-        foot = {str(kPressEnter)};
+        // 0x1021c6d0: a command's answer under its menu's head.
+        header(d, text_title_);
+        d.print("\n");
+        d.print(text_);
+        press_enter();
+        break;
+    case Mode::Invalid:
+        // 0x1021c3c0.
+        header(d, text_.empty() ? str(kInvalidCommand) : str(kInvalidCommand) + ": " + text_);
+        d.print("\n" + str(kTypeList) + "\n");
+        d.print(str(kTypeHelp) + "\n");
+        press_enter();
+        break;
+    case Mode::Granted:
+        // 0x1021c890.
+        header(d, str(kPasswordSucceeded));
+        if (menu_ >= 0) {
+            d.print("\n" + format(str(kAcceptedMenu), {text_}) + " " +
+                    bracketed(def_.menus[static_cast<std::size_t>(menu_)].name));
+        } else {
+            d.print(format(str(kAcceptedEmail), {text_}));
+        }
+        press_enter();
         break;
     }
-    // The body from the top, the foot at the bottom.
-    const std::size_t room = static_cast<std::size_t>(rows_) - std::min(foot.size(), static_cast<std::size_t>(rows_));
-    body.resize(room);
-    add(body, foot);
-    for (std::string& line : body) {
-        if (static_cast<int>(line.size()) > columns_) {
-            line.resize(static_cast<std::size_t>(columns_));
-        }
-    }
-    return body;
+    return d;
 }
 
 void Terminal::type(std::string_view text) {
@@ -349,6 +425,7 @@ void Terminal::type(std::string_view text) {
     for (const char ch : text) {
         if (ch >= 32 && ch < 127 && static_cast<int>(input_.size()) < columns_ - 4) {
             input_ += ch;
+            sounds_.push_back(TerminalSound::Typing);
         }
     }
 }
@@ -377,10 +454,10 @@ void Terminal::ctrl_c() {
     }
     const int skill = hooks_.hacking ? hooks_.hacking() : 0;
     if (skill < difficulty) {
-        message_ = wrap(str(kSkillTooLow) + std::to_string(difficulty));
+        message_ = str(kSkillTooLow) + std::to_string(difficulty);
         return;
     }
-    message_ = wrap(str(kMakingAttempt) + std::to_string(skill));
+    message_ = str(kMakingAttempt) + std::to_string(skill);
     hack_until_ = clock_ + (hooks_.hack_seconds ? hooks_.hack_seconds(skill) : 0.0);
 }
 
@@ -397,17 +474,18 @@ void Terminal::advance(double seconds) {
 }
 
 void Terminal::granted(const std::string& password) {
+    // The password shown, and on Enter the menu or the email it guarded.
     input_.clear();
+    message_.clear();
+    password_failed_ = false;
     if (menu_ >= 0) {
         unlocked_[static_cast<std::size_t>(menu_)] = true;
-        const std::string name = def_.menus[static_cast<std::size_t>(menu_)].name;
-        open_menu(menu_);
-        message_ = wrap(format(str(kAcceptedMenu), {password}) + name);
     } else {
         email_unlocked_ = true;
-        open_menu(-1);
-        message_ = wrap(format(str(kAcceptedEmail), {password}));
     }
+    text_ = password;
+    mode_ = Mode::Granted;
+    sounds_.push_back(TerminalSound::Accept);
 }
 
 void Terminal::open_menu(int menu) {
@@ -417,6 +495,8 @@ void Terminal::open_menu(int menu) {
     const bool open = menu < 0 ? email_unlocked_ : unlocked_[static_cast<std::size_t>(menu)];
     if (!open) {
         mode_ = Mode::Password;
+        password_failed_ = false;
+        sounds_.push_back(TerminalSound::Error); // The password screen's (0x1021b5e0).
         return;
     }
     if (menu < 0) {
@@ -425,6 +505,7 @@ void Terminal::open_menu(int menu) {
     } else {
         mode_ = Mode::Menu;
     }
+    sounds_.push_back(TerminalSound::Accept);
 }
 
 void Terminal::read_email(std::size_t index) {
@@ -452,16 +533,30 @@ void Terminal::enter() {
     }
     switch (mode_) {
     case Mode::Text:
+    case Mode::Invalid:
         mode_ = after_text_;
+        if (mode_ != Mode::Menu) {
+            menu_ = -1;
+        }
         message_.clear();
+        return;
+    case Mode::Granted:
+        open_menu(menu_);
         return;
     case Mode::Password: {
         const std::string& password = menu_ >= 0 ? def_.menus[static_cast<std::size_t>(menu_)].password
                                                  : def_.email_password;
+        message_.clear();
         if (formats::iequals(line, password)) {
-            granted(line);
+            granted(password);
+        } else if (password_failed_ && line.empty()) {
+            // "Press 'ENTER' to go back".
+            password_failed_ = false;
+            mode_ = Mode::Home;
+            menu_ = -1;
         } else {
-            message_ = wrap(str(kPasswordFailed));
+            password_failed_ = true;
+            sounds_.push_back(TerminalSound::Error);
         }
         return;
     }
@@ -472,16 +567,13 @@ void Terminal::enter() {
             menu_ = -1;
             message_.clear();
         } else if (formats::iequals(line, "n")) {
-            const std::size_t per = static_cast<std::size_t>(std::max(1, rows_ - 6));
-            if ((page_ + 1) * per < shown.size()) {
+            if ((page_ + 1) * kEmailsPerPage < shown.size()) {
                 ++page_;
             }
         } else if (formats::iequals(line, "p")) {
             page_ = page_ > 0 ? page_ - 1 : 0;
         } else if (const int n = std::atoi(line.c_str()); n >= 1 && n <= static_cast<int>(shown.size())) {
             read_email(shown[static_cast<std::size_t>(n - 1)]);
-        } else if (!line.empty()) {
-            message_ = wrap(str(kInvalidCommand));
         }
         return;
     }
@@ -535,23 +627,13 @@ void Terminal::command(const std::string& line) {
     if (formats::iequals(line, str(kHome))) {
         mode_ = Mode::Home;
         menu_ = -1;
+        sounds_.push_back(TerminalSound::Accept);
         return;
     }
     if (formats::iequals(line, str(kList))) {
-        message_.push_back(str(kAvailableMenus) + ":");
-        if (!def_.emails.empty()) {
-            message_.push_back("   " + str(kEmail));
-        }
-        for (const formats::TerminalMenu& m : def_.menus) {
-            message_.push_back("   " + m.name);
-        }
-        if (mode_ == Mode::Menu) {
-            message_.push_back(str(kAvailableCommands) + ":");
-            for (const formats::TerminalFunction& f : def_.menus[static_cast<std::size_t>(menu_)].functions) {
-                if (function_shown(f)) {
-                    message_.push_back("   " + f.name);
-                }
-            }
+        // The menus and the commands here: the screen it came from.
+        if (mode_ == Mode::Help) {
+            mode_ = menu_ >= 0 ? Mode::Menu : Mode::Home;
         }
         return;
     }
@@ -575,18 +657,19 @@ void Terminal::command(const std::string& line) {
                 if (!f.runscript.empty() && hooks_.run) {
                     hooks_.run(f.runscript);
                 }
-                text_ = box(f.description.empty() ? f.name : f.description);
-                const auto body = wrap(f.runtext);
-                text_.insert(text_.end(), body.begin(), body.end());
+                text_title_ = def_.menus[static_cast<std::size_t>(menu_)].description;
+                text_ = f.runtext;
                 after_text_ = Mode::Menu;
                 mode_ = Mode::Text;
                 return;
             }
         }
     }
-    message_ = wrap(str(kInvalidCommand));
-    const auto help = wrap(str(kTypeHelp));
-    message_.insert(message_.end(), help.begin(), help.end());
+    // No such menu or command: said so, until Enter.
+    after_text_ = mode_ == Mode::Menu ? Mode::Menu : Mode::Home;
+    text_ = line;
+    mode_ = Mode::Invalid;
+    sounds_.push_back(TerminalSound::Error);
 }
 
 } // namespace openbl::game

@@ -19,6 +19,7 @@
 #include <array>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -89,6 +90,18 @@ public:
     // docs/UI.md#use-icons): the entity's model drawn again over itself,
     // unlit, with `material`'s texture at `alpha`, added or blended. -1: none.
     void set_highlight(std::int32_t entity, const std::string& material, float alpha, bool additive);
+
+    // A computer's screen (docs/scripting/computers.md#the-screen): the
+    // picture on the meshes of the entity's model whose material has the
+    // TextConsole proxy, `size` texels square, RGBA. Kept until set again.
+    void set_screen(std::int32_t entity, std::span<const std::uint8_t> rgba, std::uint32_t size);
+    // Where that screen is in the world: its middle, the way it faces
+    // (towards `viewer`'s side of it), its up, and how wide and high it is.
+    struct ScreenRect {
+        std::array<float, 3> centre{}, normal{}, up{};
+        float width = 0, height = 0;
+    };
+    std::optional<ScreenRect> screen_rect(std::int32_t entity, const std::array<float, 3>& viewer) const;
 
     // Props that are fading are left out here and drawn whole as translucent items.
     void draw_opaque(rhi::CommandList& cmd, const std::array<float, 16>& view_projection,
@@ -208,6 +221,11 @@ private:
     std::int32_t highlight_entity_ = -1;
     float highlight_alpha_ = 0;
     bool highlight_additive_ = true;
+    struct Screen {
+        std::unique_ptr<rhi::Texture> texture;
+        std::unique_ptr<rhi::BindGroup> group;
+    };
+    std::unordered_map<std::int32_t, Screen> screens_;
     const RenderMaterial* highlight_material_ = nullptr;
     std::unique_ptr<rhi::BindGroup> highlight_group_;
     std::string highlight_name_;

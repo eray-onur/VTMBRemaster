@@ -1,11 +1,11 @@
 #pragma once
 
-// A computer's terminal on screen (docs/scripting/computers.md): its rows
-// of text in green on a dark panel, each character in its column
-// as on the original's screen; "Press CTRL-C to use the Hacking feat" under
-// it while a password is asked. The original draws the terminal on the
-// computer's monitor in the world, the camera moving to it; OpenBL shows it
-// over the view instead.
+// A terminal drawn over the view (docs/scripting/computers.md): its rows of
+// text in green on a dark panel, each character in its column; "Press
+// CTRL-C to use the Hacking feat" under it while a password is asked. A
+// computer's terminal is on its monitor in the world, as in the original
+// (game::paint_terminal), and only the hint is drawn here; a keypad's is
+// still drawn so.
 
 #include "openbl/game/terminal.hpp"
 #include "openbl/render/ui_renderer.hpp"
@@ -20,7 +20,8 @@ public:
     explicit TerminalScreen(render::UiRenderer& ui) : ui_(ui) {}
 
     // `hint`: the HUD's line for hacking (Hacking_Strings 0), when asked.
-    void draw(const game::Terminal& terminal, const std::string& hint, double now);
+    // `hint_only`: the terminal itself is on its monitor in the world.
+    void draw(const game::Terminal& terminal, const std::string& hint, double now, bool hint_only = false);
 
 private:
     render::UiRenderer& ui_;

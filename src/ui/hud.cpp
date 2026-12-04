@@ -852,14 +852,16 @@ void Hud::draw_boss_bars(double now) {
     }
 }
 
-void Hud::draw(const sim::World* world, sim::EntityId use_target, double now) {
+void Hud::draw(const sim::World* world, sim::EntityId use_target, double now, bool crosshair) {
     draw_frenzy(now);
     if (world) {
         draw_bars(*world, now);
         draw_use_icon(*world, use_target, now);
         draw_lockpick(*world);
         draw_sneak(*world, now);
-        draw_crosshair(*world, use_target, now);
+        if (crosshair) {
+            draw_crosshair(*world, use_target, now);
+        }
         draw_readied_gun(*world);
         draw_item_menu(*world);
         if (menu_.empty()) {

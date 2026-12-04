@@ -5,16 +5,18 @@
 // <char>", "hackcmd break" for CTRL-C) and shows as rows of text. The home
 // menu with the logon lines and the menus and commands to type; email,
 // behind its password; menus, behind theirs; and hacking a password with the
-// Hacking feat. The screens follow footage of the original
-// (docs/gameplay_footages/computer_and_other_items.mp4), their words
-// strings.txt's Hacking_Strings.
+// Hacking feat. Each screen is written as vampire.dll's CPropHacking writes
+// it to the client's terminal (game::TerminalDisplay: the commands, the
+// margins, the word wrap), its words strings.txt's Hacking_Strings.
 
 #include "openbl/formats/terminal.hpp"
+#include "openbl/game/terminal_display.hpp"
 
 #include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace openbl::game {
@@ -28,6 +30,13 @@ struct TerminalHooks {
     std::function<double(int)> hack_seconds;     // How long a hack at that skill takes.
     std::function<void()> correct, incorrect;   // A keypad's code given: right, wrong.
 };
+
+// A terminal's sounds (vampire.dll 0x10217690: one file each under
+// sound/usable/computers/<the entity's soundgroup>/): "access" as the player
+// sits down to it (the game's to play), "typing" at each key, "error" at a
+// password asked or failed and at a command it does not know, "accept" at a
+// password taken and a menu entered.
+enum class TerminalSound { Typing, Error, Accept };
 
 class Terminal {
 public:
@@ -49,8 +58,14 @@ public:
 
     int columns() const { return columns_; }
     int rows() const { return rows_; }
-    // The screen now: `rows` lines of at most `columns` characters.
-    std::vector<std::string> screen() const;
+    // The screen now, as the client's terminal holds it.
+    TerminalDisplay display() const;
+    // Its rows as text: `rows` lines of at most `columns` characters.
+    std::vector<std::string> screen() const { return display().lines(); }
+    // Its idle screen (0x1021a740): the terminal's "screen saver" text
+    // somewhere on an empty screen, `u` and `v` (0 to 1) saying where, in
+    // inverse video or not.
+    static TerminalDisplay screen_saver(std::string_view text, int columns, int rows, float u, float v, bool inverse);
     // Whether the HUD shows "Press CTRL-C to use the Hacking feat" (a password asked).
     bool asks_password() const { return mode_ == Mode::Password && !solved_; }
     // A hack under way.
@@ -67,14 +82,18 @@ public:
     void escape();
     // Time passing (a hack's).
     void advance(double seconds);
+    // The sounds since last asked, in order.
+    std::vector<TerminalSound> take_sounds() { return std::exchange(sounds_, {}); }
 
 private:
-    enum class Mode { Home, Menu, Help, Password, EmailList, Email, Text };
+    // Text: a command's answer; Invalid: no such command; Granted: a
+    // password taken. Each waits for Enter.
+    enum class Mode { Home, Menu, Help, Password, EmailList, Email, Text, Invalid, Granted };
     std::string str(int n) const;
-    std::vector<std::string> wrap(std::string_view text) const;
-    std::vector<std::string> box(std::string_view title) const;
-    std::vector<std::string> box(const std::vector<std::string>& lines) const;
-    std::string prompt() const;
+    void header(TerminalDisplay& d, std::string_view title) const;
+    void header(TerminalDisplay& d, const std::vector<std::string>& lines) const;
+    void prompt(TerminalDisplay& d) const;
+    std::string bracketed(std::string_view name) const;
     std::vector<std::size_t> emails() const; // Shown: holding, not deleted.
     bool function_shown(const formats::TerminalFunction& f) const;
     void command(const std::string& line);
@@ -94,9 +113,12 @@ private:
     std::vector<bool> read_, deleted_;
     std::size_t email_ = 0, page_ = 0;
     std::string input_;
-    std::vector<std::string> message_; // Lines shown above the prompt (a command's answer).
-    std::vector<std::string> text_;    // Mode::Text's body.
+    std::string message_;  // A hack's news, under a password screen's words (OpenBL's).
+    std::string text_;     // Mode::Text's words, Mode::Invalid's command, Mode::Granted's password.
+    std::string text_title_;
     Mode after_text_ = Mode::Home;
+    bool password_failed_ = false;
+    std::vector<TerminalSound> sounds_;
     double hack_until_ = -1, clock_ = 0;
     bool closed_ = false;
     // Keypads.

@@ -36,7 +36,8 @@ public:
 
     // Draws the HUD for the player of `world` (none if null) at time `now`.
     // `use_target`: what the player is looking at within use reach.
-    void draw(const sim::World* world, sim::EntityId use_target, double now);
+    // `crosshair`: false at a computer, whose screen has the view.
+    void draw(const sim::World* world, sim::EntityId use_target, double now, bool crosshair = true);
     // The centred notice ("Quest Log Updated"), which shows whether or not
     // a conversation has faded the rest away.
     void draw_notices(double now);

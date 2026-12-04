@@ -547,6 +547,15 @@ public:
     virtual bool map_changed() const { return false; }
     // The view drawn while walking (the eyes, or the third-person camera).
     virtual std::optional<game::CameraView> player_view() const { return std::nullopt; }
+    // A computer's screen (docs/scripting/computers.md#the-screen): its
+    // picture, RGBA and square, and where the screen is in the world (seen
+    // from `viewer`'s side).
+    virtual void set_screen(sim::EntityId, std::span<const std::uint8_t>, std::uint32_t) {}
+    virtual std::optional<render::PropRenderer::ScreenRect> screen_rect(sim::EntityId, const glm::vec3&) const {
+        return std::nullopt;
+    }
+    // At a computer's screen: nothing glows as usable meanwhile.
+    virtual void set_at_computer(bool) {}
     // First or third person; kept over level changes.
     virtual bool third_person() const { return false; }
     virtual void set_third_person(bool) {}
@@ -876,6 +885,15 @@ public:
     }
 
     bool walking() const override { return walking_; }
+    void set_screen(sim::EntityId id, std::span<const std::uint8_t> rgba, std::uint32_t size) override {
+        if (props_) {
+            props_->set_screen(static_cast<std::int32_t>(id), rgba, size);
+        }
+    }
+    std::optional<render::PropRenderer::ScreenRect> screen_rect(sim::EntityId id, const glm::vec3& viewer) const override {
+        return props_ ? props_->screen_rect(static_cast<std::int32_t>(id), {viewer.x, viewer.y, viewer.z}) : std::nullopt;
+    }
+    void set_at_computer(bool at) override { at_computer_ = at; }
     bool map_changed() const override { return map_changed_; }
     std::optional<game::CameraView> player_view() const override {
         if (!walking_ || !player_view_) {
@@ -1670,9 +1688,10 @@ public:
             const sim::Player* p = simulation_->player();
             const glm::vec3 f = camera.forward();
             const sim::EntityId target =
-                p ? simulation_->use_target(p->id(), {camera.position.x, camera.position.y, camera.position.z},
-                                            {f.x, f.y, f.z})
-                  : sim::kNoEntity;
+                p && !at_computer_
+                    ? simulation_->use_target(p->id(), {camera.position.x, camera.position.y, camera.position.z},
+                                              {f.x, f.y, f.z})
+                    : sim::kNoEntity;
             auto icon = p ? simulation_->use_icon(target) : std::nullopt;
             sim::EntityId glowing = target;
             // A door aimed at: its knob nearest the aim glows, as a knob would.
@@ -2335,6 +2354,7 @@ private:
     std::unique_ptr<render::MaterialSystem> materials_;
     std::unique_ptr<render::WorldRenderer> world_;
     std::unique_ptr<render::PropRenderer> props_;
+    bool at_computer_ = false; // The player is at a computer's screen.
     std::unique_ptr<render::SkyRenderer> sky_;
     std::unique_ptr<render::CharacterRenderer> characters_;
     std::unique_ptr<render::ParticleRenderer> particles_;
@@ -4750,6 +4770,40 @@ int run(const Options& options) {
         sim::EntityId terminal_entity = sim::kNoEntity;
         bool computer_used = false; // --computer done.
         bool terminal_keypad = false;
+        // The computers' screens, painted in the game's own terminal font
+        // (client.dll's) onto their monitors; the view goes up to the one in
+        // use. Idle, a computer shows its screen saver, moved about.
+        std::optional<game::TerminalFont> terminal_font;
+        if (const auto dll = gfs->read("cl_dlls/client.dll")) {
+            terminal_font = game::TerminalFont::find(
+                std::span(reinterpret_cast<const std::uint8_t*>(dll->data()), dll->size()));
+        }
+        std::cout << "terminal font: " << (terminal_font ? "client.dll's" : "not found (terminals drawn over the view)")
+                  << std::endl;
+        struct ComputerScreen {
+            std::string saver;         // Its terminal's "screen saver".
+            int columns = 36, rows = 24, scheme = 0;
+            float delay = 2.0f, start = 0.0f; // ss_delay, ss_start.
+            double next = 0;           // When the saver moves next.
+            bool painted = false;
+        };
+        std::map<sim::EntityId, ComputerScreen> computer_screens;
+        std::string computer_screens_map;
+        const Scene* computer_screens_scene = nullptr;
+        double terminal_clock = 0;
+        // A computer's sounds all play on one channel of it (0x101f5950:
+        // the entity's voice channel), so a new one cuts the last short:
+        // the seven seconds of typing start over at each key instead of
+        // piling up, and stop at the beep of a command taken or refused.
+        sim::SoundId terminal_sound = 0;
+        std::string terminal_shown;    // What is painted for the terminal in use.
+        float terminal_blend = 0.0f;   // The view on its way to the screen (0 to 1).
+        std::optional<render::PropRenderer::ScreenRect> terminal_rect;
+        bool terminal_view = false;
+        std::mt19937 saver_rng(std::random_device{}());
+        constexpr float kTerminalViewTime = 0.5f; // The move to the screen and back (footage).
+        // The screen fills this much of the view's height (footage: 355 of 720 rows).
+        constexpr float kTerminalViewFill = 0.493f;
         std::unique_ptr<ui::LoadingScreen> loading_screen;
         std::vector<game::LoadingTip> loading_tips;
         std::mt19937 tip_rng(std::random_device{}());
@@ -5626,6 +5680,15 @@ int run(const Options& options) {
                     terminal_keypad = keypad;
                     terminal_entity = id;
                     std::cout << "computer: " << file << std::endl;
+                    // Sitting down to it: its sound group's "access".
+                    if (computer && !computer->value("soundgroup").empty()) {
+                        const std::string path =
+                            "usable/computers/" + std::string(computer->value("soundgroup")) + "/access.wav";
+                        if (world.sound_file(path)) { // (Ten keypads name a group that has no sounds.)
+                            world.stop_sound(terminal_sound);
+                            terminal_sound = world.play_sound(id, path);
+                        }
+                    }
                 }
                 if (terminal) {
                     // A keypad's key (CPropKeypad: pad_keystroke_1.wav).
@@ -5643,13 +5706,105 @@ int run(const Options& options) {
                         terminal->ctrl_c();
                     }
                     terminal->advance(std::min(dt, 0.1f));
+                    // Its sounds (sound/usable/computers/<soundgroup>/), one
+                    // at a time: the frame's last has the channel.
+                    if (const sim::Entity* e = world.entity(terminal_entity); e && !e->value("soundgroup").empty()) {
+                        const std::vector<game::TerminalSound> sounds = terminal->take_sounds();
+                        if (!sounds.empty()) {
+                            static constexpr const char* kFiles[] = {"typing", "error", "accept"};
+                            const std::string path = "usable/computers/" + std::string(e->value("soundgroup")) + "/" +
+                                                     kFiles[static_cast<std::size_t>(sounds.back())] + ".wav";
+                            if (world.sound_file(path)) {
+                                world.stop_sound(terminal_sound);
+                                terminal_sound = world.play_sound(terminal_entity, path);
+                            }
+                        }
+                    }
                     if (terminal->closed()) {
+                        // (OpenBL: the typing does not go on after the player has left.)
+                        world.stop_sound(terminal_sound);
+                        terminal_sound = 0;
                         if (sim::Entity* e = world.entity(terminal_entity)) {
                             const sim::Player* pl = world.player();
                             e->fire_output(world, "OnUseEnd", pl ? pl->id() : sim::kNoEntity);
                         }
                         terminal.reset();
                         terminal_entity = sim::kNoEntity;
+                    }
+                }
+                if (scene) {
+                    scene->set_at_computer(terminal && !terminal_keypad && terminal_font.has_value());
+                }
+                // The computers' screens.
+                terminal_clock += std::min(dt, 0.1f);
+                if (terminal_font && scene) {
+                    if (computer_screens_map != session->map() || computer_screens_scene != scene.get()) {
+                        // A new map: its computers, each with its terminal's saver.
+                        computer_screens_map = session->map();
+                        computer_screens_scene = scene.get();
+                        computer_screens.clear();
+                        for (sim::EntityId id = 0; id < world.entity_count(); ++id) {
+                            const sim::Entity* e = world.entity(id);
+                            if (!e || e->classname() != "prop_hacking") {
+                                continue;
+                            }
+                            ComputerScreen screen;
+                            if (const auto data = gfs->read(formats::normalize_game_path(e->value("hack_file")))) {
+                                screen.saver = formats::parse_terminal(
+                                                   formats::parse_keyvalues(
+                                                       std::string_view(reinterpret_cast<const char*>(data->data()),
+                                                                        data->size()),
+                                                       formats::KvOptions{.escaped_quotes = true}))
+                                                   .screen_saver;
+                            }
+                            screen.columns = static_cast<int>(e->number("textcolumns", 36));
+                            screen.rows = static_cast<int>(e->number("textrows", 24));
+                            screen.scheme = static_cast<int>(e->number("colorscheme"));
+                            screen.delay = std::max(e->number("ss_delay", 2.0f), 0.1f);
+                            screen.start = std::max(e->number("ss_start"), 0.0f);
+                            computer_screens.emplace(id, std::move(screen));
+                        }
+                        terminal_shown.clear();
+                    }
+                    for (auto& [id, screen] : computer_screens) {
+                        if (terminal && !terminal_keypad && id == terminal_entity) {
+                            // In use: its terminal, the cursor blinking.
+                            const game::TerminalDisplay display = terminal->display();
+                            const bool cursor = std::fmod(terminal_clock, 2.0 * game::kTerminalBlink) < game::kTerminalBlink;
+                            std::string key(1, cursor ? '1' : '0');
+                            key += std::to_string(display.cursor_x()) + "," + std::to_string(display.cursor_y()) +
+                                   (display.cursor_shown() ? "+" : "-");
+                            for (int y = 0; y < display.rows(); ++y) {
+                                for (int x = 0; x < display.columns(); ++x) {
+                                    const std::uint16_t c = display.cell(x, y);
+                                    key += static_cast<char>(c & 0xFF);
+                                    key += static_cast<char>(c >> 8);
+                                }
+                            }
+                            if (key != terminal_shown) {
+                                terminal_shown = std::move(key);
+                                scene->set_screen(id, game::paint_terminal(display, *terminal_font, screen.scheme, cursor),
+                                                  game::kTerminalTexture);
+                            }
+                            // Left, its last screen stays until the saver starts.
+                            screen.next = terminal_clock + screen.start;
+                            screen.painted = true;
+                        } else if (!screen.painted || terminal_clock >= screen.next) {
+                            // Idle: the saver's text somewhere else (0x1021a740).
+                            std::uniform_real_distribution<float> unit(0.0f, 0.9999f);
+                            const float u = unit(saver_rng), v = unit(saver_rng);
+                            const bool inverse = unit(saver_rng) < 0.5f;
+                            scene->set_screen(id,
+                                              game::paint_terminal(game::Terminal::screen_saver(screen.saver, screen.columns,
+                                                                                               screen.rows, u, v, inverse),
+                                                                   *terminal_font, screen.scheme, false),
+                                              game::kTerminalTexture);
+                            screen.next = terminal_clock + screen.delay;
+                            screen.painted = true;
+                            if (id == terminal_entity) {
+                                terminal_shown.clear();
+                            }
+                        }
                     }
                 }
             }
@@ -6204,6 +6359,46 @@ int run(const Options& options) {
                 }
                 track_fov.reset();
             }
+            // A computer in use: the view goes up to its screen, square on,
+            // over half a second, and back as the player leaves it (footage
+            // of the original; the screen fills about half the view's height).
+            {
+                const bool at_screen = terminal && !terminal_keypad && terminal_font && scene && session;
+                if (at_screen && !terminal_rect) {
+                    terminal_rect = scene->screen_rect(terminal_entity, camera.position);
+                }
+                if (terminal_rect) {
+                    terminal_blend = std::clamp(terminal_blend + (at_screen ? dt : -dt) / kTerminalViewTime, 0.0f, 1.0f);
+                    if (terminal_blend > 0.0f) {
+                        const render::PropRenderer::ScreenRect& r = *terminal_rect;
+                        const glm::vec3 centre(r.centre[0], r.centre[1], r.centre[2]);
+                        const glm::vec3 normal(r.normal[0], r.normal[1], r.normal[2]);
+                        const float distance =
+                            r.height * 0.5f / (kTerminalViewFill * std::tan(glm::radians(camera.fov) * 0.5f));
+                        const float w = terminal_blend * terminal_blend * (3.0f - 2.0f * terminal_blend);
+                        const glm::vec3 eye = camera.position, ahead = camera.forward();
+                        const glm::vec3 from = glm::mix(eye, centre + normal * distance, w);
+                        const glm::vec3 d = glm::mix(eye + ahead * distance, centre, w) - from;
+                        viewer::Camera::Eye view{from, camera.pitch, camera.yaw};
+                        if (glm::dot(d, d) > 1e-6f) {
+                            view.pitch = glm::degrees(std::atan2(d.z, std::hypot(d.x, d.y)));
+                            if (std::hypot(d.x, d.y) > 1e-4f) {
+                                view.yaw = glm::degrees(std::atan2(d.y, d.x));
+                            }
+                        }
+                        camera.render_from = view;
+                        terminal_view = true;
+                    } else {
+                        terminal_rect.reset();
+                    }
+                }
+                if (terminal_view && terminal_blend <= 0.0f) {
+                    terminal_view = false;
+                    if (!scene || !scene->walking()) {
+                        camera.render_from.reset(); // Walking places the view itself.
+                    }
+                }
+            }
             // Quick save and load (the original's F9 "save quick", F12 "load
             // quick"), as OpenBL's own saves in the user folder.
             if (session && !creating && !menu_open && !session->dialogue() &&
@@ -6455,7 +6650,9 @@ int run(const Options& options) {
                         hud->set_bosses(std::move(bars), time);
                     }
                     hud->set_frenzy(scene->frenzying());
-                    hud->draw(&world, conversation ? sim::kNoEntity : target, time);
+                    // At a computer the view is its screen's: nothing to aim at or use.
+                    const bool at_computer = terminal && !terminal_keypad && terminal_font.has_value();
+                    hud->draw(&world, conversation || at_computer ? sim::kNoEntity : target, time, !at_computer);
                     ui_renderer->set_opacity(1.0f);
                     hud->draw_notices(time);
                 }
@@ -6475,7 +6672,10 @@ int run(const Options& options) {
                             }
                         }
                     }
-                    terminal_screen->draw(*terminal, hint, time);
+                    // On its monitor, the terminal needs only the hint; a
+                    // keypad's (and a computer's, without the game's font)
+                    // is drawn over the view.
+                    terminal_screen->draw(*terminal, hint, time, !terminal_keypad && terminal_font.has_value());
                 }
                 if (loading_screen) {
                     loading_screen->draw();

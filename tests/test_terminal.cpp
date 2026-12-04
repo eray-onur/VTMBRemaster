@@ -7,6 +7,8 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <array>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -139,6 +141,53 @@ TEST_CASE("Terminals: a terminal file's logon, emails, menus and commands") {
     CHECK(def.menus[0].functions[0].trigger == 2);
 }
 
+TEST_CASE("Terminals: the client's screen: margins, word wrap, the last row") {
+    game::TerminalDisplay d(36, 24);
+    d.margins(1, 1);
+    d.clear();
+    // A word that would pass the right margin starts the next row: 34
+    // characters to a row of 36 with a column kept free each side.
+    d.print("You have 5 email messages, 5 unread\n");
+    d.print("nation is now on a limited edition DVD.");
+    auto rows = d.lines();
+    CHECK(rows[0] == " You have 5 email messages, 5");
+    CHECK(rows[1] == " unread");
+    CHECK(rows[2] == " nation is now on a limited edition");
+    CHECK(rows[3] == " DVD.");
+    // The cursor counts from the left margin.
+    d.cursor(0, 22);
+    CHECK(d.cursor_x() == 1);
+    // A newline onto the last row moves everything up a row instead: the
+    // row over the cursor is then empty.
+    d.print("[n]ext, [p]rev, [d]elete, [m]enu, [q]uit: ");
+    rows = d.lines();
+    CHECK(rows[0] == " unread");
+    CHECK(rows[21] == " [n]ext, [p]rev, [d]elete, [m]enu,");
+    CHECK(rows[22].empty());
+    CHECK(rows[23] == " [q]uit:");
+    CHECK(d.cursor_y() == 23);
+    CHECK(d.cursor_x() == 9);
+    CHECK_FALSE(d.cursor_shown());
+    d.input();
+    CHECK(d.cursor_shown());
+    // Inverse video: the character's high bit clear.
+    d.cursor(0, 5);
+    d.inverse();
+    d.print("[1]");
+    d.normal();
+    d.print("x");
+    CHECK(d.inverted(1, 5));
+    CHECK_FALSE(d.inverted(4, 5));
+    CHECK(d.cell(1, 5) == '[');
+    CHECK(d.cell(4, 5) == ('x' | 0x80));
+    CHECK(d.cell(20, 5) == game::TerminalDisplay::kBlank);
+    // Margins that leave no room are pulled in.
+    game::TerminalDisplay narrow(20, 6);
+    narrow.margins(12, 12);
+    narrow.clear();
+    CHECK(narrow.cursor_x() == 8);
+}
+
 TEST_CASE("Terminals: the home menu, email behind its password, reading, and quitting") {
     std::vector<std::string> ran;
     game::TerminalHooks hooks;
@@ -146,51 +195,111 @@ TEST_CASE("Terminals: the home menu, email behind its password, reading, and qui
     hooks.run = [&](std::string_view s) { ran.emplace_back(s); };
     game::Terminal t(formats::parse_terminal(formats::parse_keyvalues(kTerminal)), hacking_strings(), "Bailey", 36, 24, 0,
                      hooks);
-    // Home: the logon in its box, the email count (the one not yet holding
-    // left out), the menus and commands, the prompt.
+    // Home, row for row as footage of the original has it: the logon in
+    // its box (an empty row over and under, the lines from one column),
+    // the email count (the one not yet holding left out) wrapped at the
+    // margin, the menus and commands, the prompt.
     auto screen = t.screen();
     REQUIRE(screen.size() == 24);
-    CHECK(screen[0] == "+" + std::string(34, '-') + "+");
-    CHECK(shows(t, "LaCroix Foundation"));
-    CHECK(shows(t, "You have 2 email messages, 2"));
-    CHECK(shows(t, "Home Menu"));
-    CHECK(shows(t, "   email"));
-    CHECK(shows(t, "   Reports"));
-    CHECK(screen[22] == "Type Menu or Command");
+    CHECK(screen[0] == " +" + std::string(32, '-') + "+");
+    CHECK(screen[1] == " |" + std::string(32, ' ') + "|");
+    CHECK(screen[2] == " |       LaCroix Foundation       |");
+    CHECK(screen[3] == " |       Secure Intranet          |");
+    CHECK(screen[4] == screen[1]);
+    CHECK(screen[5] == screen[0]);
+    CHECK(screen[6] == " You have 2 email messages, 2");
+    CHECK(screen[7] == " unread");
+    CHECK(screen[8].empty());
+    CHECK(screen[9] == " Home Menu");
+    CHECK(screen[10].empty());
+    CHECK(screen[11] == " Available Menus:");
+    CHECK(screen[12] == "    email");
+    CHECK(screen[13] == "    Reports");
+    CHECK(screen[14].empty());
+    CHECK(screen[15] == " Available Commands:");
+    CHECK(screen[16] == "    help");
+    CHECK(screen[17] == "    quit");
+    CHECK(screen[22] == " Type Menu or Command");
+    CHECK(screen[23] == " {Bailey@home}");
     t.type("e");
-    CHECK(t.screen()[23] == "{Bailey@home} e");
+    CHECK(t.screen()[23] == " {Bailey@home} e");
+    CHECK(t.display().cursor_shown());
+    CHECK(t.display().cursor_x() == 16);
     t.backspace();
 
     // Email asks its password: wrong, then right (any case).
     line(t, "email");
     CHECK(t.asks_password());
-    CHECK(shows(t, "Password Required"));
-    line(t, "moonset");
-    CHECK(shows(t, "PASSWORD FAILED"));
+    CHECK(t.screen()[2] == " |       Password Required        |");
+    CHECK(t.screen()[23] == " Password:");
+    t.type("moon");
+    CHECK(t.screen()[23] == " Password:moon");
+    line(t, "set");
+    CHECK(t.asks_password());
+    CHECK(t.screen()[2] == " |        PASSWORD FAILED         |");
+    CHECK(shows(t, " Press 'ENTER' to go back"));
     line(t, "Sunrise");
     CHECK_FALSE(t.asks_password());
-    CHECK(shows(t, "Email for  suckhead"));
-    CHECK(shows(t, "[1]A reminder"));
-    CHECK(shows(t, "[2]Spam"));
-    CHECK(shows(t, "2 total emails, choose 1...2"));
+    CHECK(t.screen()[2] == " |       Password Succeeded       |");
+    CHECK(t.screen()[5] == " Password accepted: <sunrise>.");
+    CHECK(t.screen()[6] == " Entering email.");
+    CHECK(t.screen()[23] == " [Press 'ENTER' to continue]");
+    t.enter();
+    // The list: the unread ones' numbers in inverse video.
+    CHECK(t.screen()[2] == " |      Email for  suckhead       |");
+    CHECK(t.screen()[5] == " [1]A reminder");
+    CHECK(t.screen()[6] == " [2]Spam");
+    CHECK(t.display().inverted(1, 5));
+    CHECK_FALSE(t.display().inverted(4, 5));
+    CHECK(t.screen()[21] == " 2 total emails, choose 1...2");
+    CHECK(t.screen()[22] == " [n]ext or [p]rev for more emails");
+    CHECK(t.screen()[23] == " [q]uit to exit:");
 
-    // Reading runs its script, once.
+    // Reading runs its script, once. The foot's last word does not fit its
+    // row: it goes to the last, and everything up a row.
     line(t, "1");
-    CHECK(shows(t, "<Subject:> A reminder"));
-    CHECK(shows(t, "<From:> LaCroix"));
+    screen = t.screen();
+    CHECK(screen[0].empty());
+    CHECK(screen[1] == " (Subject:) A reminder");
+    CHECK(screen[2] == " (From:) LaCroix");
+    CHECK(screen[3].empty());
+    CHECK(screen[4].empty());
+    CHECK(screen[5] == " Mercurio will contact you when you");
+    CHECK(screen[6] == " arrive in Santa Monica.");
+    CHECK(screen[21] == " [n]ext, [p]rev, [d]elete, [m]enu,");
+    CHECK(screen[22].empty());
+    CHECK(screen[23] == " [q]uit:");
     CHECK(ran == std::vector<std::string>{"G.Read_Email = 1"});
-    line(t, "n");
-    CHECK(shows(t, "<Subject:> Spam"));
+    line(t, "m");
+    CHECK_FALSE(t.display().inverted(1, 5)); // Read now.
+    CHECK(t.display().inverted(1, 6));
+    line(t, "2");
+    CHECK(shows(t, " (Subject:) Spam"));
     line(t, "m"); // The spam deletes itself once read.
-    CHECK(shows(t, "1 total emails, choose 1...1"));
+    CHECK(shows(t, " 1 total emails, choose 1...1"));
     line(t, "q");
-    CHECK(shows(t, "You have 1 email messages, 0"));
+    CHECK(shows(t, " You have 1 email messages, 0"));
     CHECK(ran.size() == 1);
 
+    // No such command: said so until Enter.
     line(t, "frobnicate");
-    CHECK(shows(t, "Invalid command"));
+    CHECK(t.screen()[2] == " |  Invalid command: frobnicate   |");
+    CHECK(t.screen()[6] == " Type 'list' to get the available");
+    CHECK(t.screen()[7] == " commands");
+    CHECK(t.screen()[8] == " Type 'help' for assistance");
+    CHECK(t.screen()[23] == " [Press 'ENTER' to continue]");
+    t.enter();
+    CHECK(shows(t, " Home Menu"));
     line(t, "help");
-    CHECK(shows(t, "Help Information"));
+    screen = t.screen();
+    CHECK(screen[2] == " |        Help Information        |");
+    CHECK(screen[4] == screen[0]);
+    CHECK(screen[5].empty());
+    CHECK(screen[6] == " Type 'list' to get the available");
+    CHECK(screen[7] == " menus and commands.");
+    CHECK(screen[8].empty());
+    CHECK(screen[9] == " Menu names are listed in brackets.");
+    CHECK(screen[22] == " Type Menu or Command");
     CHECK_FALSE(t.closed());
     line(t, "quit");
     CHECK(t.closed());
@@ -207,36 +316,140 @@ TEST_CASE("Terminals: hacking a menu's password with the Hacking feat; a command
                      hooks);
     line(t, "reports");
     REQUIRE(t.asks_password());
+    // A menu's password screen says which menu it is for.
+    CHECK(t.screen()[6] == " A password is required to enter");
+    CHECK(t.screen()[7] == " subdirectory {Reports}");
     // Hacking 3 against its difficulty 4: not even an attempt.
     t.ctrl_c();
-    CHECK(shows(t, "Skill too low to make hack attempt")); // Wrapped at 36 columns.
-    CHECK(shows(t, "at difficulty: 4"));
+    CHECK(shows(t, " Skill too low to make hack attempt")); // Wrapped at the margin.
+    CHECK(shows(t, " at difficulty: 4"));
     CHECK_FALSE(t.hacking());
     // Hacking 4: the attempt takes (5 - 4 / 4) = 4 seconds, then it is in.
     skill = 4;
     t.ctrl_c();
     CHECK(t.hacking());
-    CHECK(shows(t, "Making hack attempt at skill: 4"));
+    CHECK(shows(t, " Making hack attempt at skill: 4"));
     t.advance(3.9);
     CHECK(t.asks_password());
     t.advance(0.2);
     CHECK_FALSE(t.asks_password());
-    CHECK(shows(t, "Password accepted: <griff>."));
-    CHECK(shows(t, "menu Reports"));
-    CHECK(shows(t, "Current Menu: Reports"));
-    CHECK(t.screen()[23].starts_with("{Bailey@Reports}"));
-    // A command: its trigger, its text, Enter back.
+    CHECK(t.screen()[2] == " |       Password Succeeded       |");
+    CHECK(t.screen()[6] == " Password accepted: <griff>.");
+    CHECK(t.screen()[7] == " Entering menu  {Reports}");
+    t.enter();
+    // The menu: its description boxed, its name, where else to go, and its
+    // commands.
+    auto screen = t.screen();
+    CHECK(screen[2] == " |      Cainite Observation       |");
+    CHECK(screen[5] == " You have 3 email messages, 3");
+    CHECK(screen[8] == " Reports Menu");
+    CHECK(screen[10] == " Available Menus:");
+    CHECK(screen[11] == "    email");
+    CHECK(screen[12] == "    home");
+    CHECK(screen[14] == " Available Commands:");
+    CHECK(screen[15] == "    open");
+    CHECK(screen[16].empty());
+    CHECK(screen[23] == " {Bailey@Reports}");
+    // A command: its trigger, its text under the menu's head, Enter back.
     line(t, "open");
     CHECK(triggers == std::vector<int>{2});
-    CHECK(shows(t, "The door is open."));
-    CHECK(shows(t, "[Press 'ENTER' to continue]"));
+    CHECK(t.screen()[2] == " |      Cainite Observation       |");
+    CHECK(t.screen()[6] == " The door is open.");
+    CHECK(t.screen()[23] == " [Press 'ENTER' to continue]");
     t.enter();
-    CHECK(shows(t, "Current Menu: Reports"));
+    CHECK(shows(t, " Reports Menu"));
     line(t, "home");
-    CHECK(shows(t, "Home Menu"));
+    CHECK(shows(t, " Home Menu"));
     // Unlocked, it asks no more.
     line(t, "Reports");
     CHECK_FALSE(t.asks_password());
+    CHECK(shows(t, " Reports Menu"));
+}
+
+TEST_CASE("Terminals: the sounds of typing, of passwords and of menus") {
+    using Sound = game::TerminalSound;
+    game::Terminal t(formats::parse_terminal(formats::parse_keyvalues(kTerminal)), hacking_strings(), "Bailey", 36, 24, 0,
+                     {});
+    CHECK(t.take_sounds().empty());
+    t.type("em");
+    CHECK(t.take_sounds() == std::vector<Sound>{Sound::Typing, Sound::Typing});
+    CHECK(t.take_sounds().empty());
+    line(t, "ail"); // The password screen comes with the error sound.
+    CHECK(t.take_sounds() == std::vector<Sound>{Sound::Typing, Sound::Typing, Sound::Typing, Sound::Error});
+    t.enter(); // A wrong password (none).
+    CHECK(t.take_sounds() == std::vector<Sound>{Sound::Error});
+    line(t, "sunrise");
+    CHECK(t.take_sounds().back() == Sound::Accept);
+    t.enter(); // On to the email.
+    CHECK(t.take_sounds() == std::vector<Sound>{Sound::Accept});
+    line(t, "q");
+    t.take_sounds();
+    line(t, "x"); // No such command.
+    CHECK(t.take_sounds() == std::vector<Sound>{Sound::Typing, Sound::Error});
+}
+
+TEST_CASE("Terminals: the screen saver, and the picture of a screen") {
+    // The idle screen: the text somewhere on an empty screen, a row and a
+    // column from the corner at least.
+    const auto saver = game::Terminal::screen_saver("Brothers Downtown Garage", 36, 24, 0.0f, 0.99f, true);
+    CHECK(saver.lines()[23] == " Brothers Downtown Garage");
+    CHECK(saver.inverted(1, 23));
+    const auto low = game::Terminal::screen_saver("Brothers Downtown Garage", 36, 24, 0.99f, 0.0f, false);
+    CHECK(low.lines()[1] == std::string(12, ' ') + "Brothers Downtown Garage");
+
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping the font");
+        return;
+    }
+    // The font is the game's own, in its client.dll.
+    vfs::GameFileSystem fs(*dir);
+    const auto dll = fs.read("cl_dlls/client.dll");
+    REQUIRE(dll);
+    const auto font = game::TerminalFont::find(
+        std::span(reinterpret_cast<const std::uint8_t*>(dll->data()), dll->size()));
+    REQUIRE(font);
+    CHECK(font->glyph('A' | 0x80) == 38);
+    CHECK(font->glyph(game::TerminalDisplay::kBlank) == 5);
+    CHECK(font->glyphs[38 * 8 + 4] == 0x7C); // The bar of the A.
+    CHECK(font->glyphs[0x44 * 8 + 7] == 0xFE); // The cursor: '_'.
+    CHECK(font->schemes[3].dot == 0x20A730);
+    CHECK(font->schemes[3].halo == 0x003F00);
+    CHECK(font->schemes[3].glow == 0x001800);
+    CHECK(font->schemes[0].dot_odd == 0xE080E0);
+
+    // An 'A' at the top left of a 36 by 24 screen in green: the text starts
+    // 4 texels in and 64 down; a dot is two texels wide with a halo each
+    // side, the row under it a quarter as bright, and each row of text
+    // glows a little.
+    game::TerminalDisplay d(36, 24);
+    d.margins(0, 0);
+    d.clear();
+    d.print("A");
+    d.input();
+    const auto pixels = game::paint_terminal(d, *font, 3, true);
+    REQUIRE(pixels.size() == 512u * 512u * 4u);
+    const auto rgb = [&](int x, int y) {
+        const std::size_t i = (static_cast<std::size_t>(y) * 512 + static_cast<std::size_t>(x)) * 4;
+        return std::array<int, 3>{pixels[i], pixels[i + 1], pixels[i + 2]};
+    };
+    // Its top row is one dot, the fourth of seven: texels 10 and 11.
+    CHECK(rgb(10, 64) == std::array<int, 3>{0x20, 0xA7 + 0x18, 0x30});
+    CHECK(rgb(11, 64) == std::array<int, 3>{0x20, 0xA7 + 0x18, 0x30});
+    CHECK(rgb(9, 64) == std::array<int, 3>{0, 0x3F + 0x18, 0});
+    CHECK(rgb(12, 64) == std::array<int, 3>{0, 0x3F + 0x18, 0});
+    CHECK(rgb(6, 64) == std::array<int, 3>{0, 0x18, 0});
+    // Between that row and the next (dots three and five): a quarter of each.
+    CHECK(rgb(10, 65) == std::array<int, 3>{0x08, 0x29 + 0x0F, 0x0C});
+    CHECK(rgb(300, 65) == std::array<int, 3>{0, 0, 0});
+    CHECK(rgb(300, 64) == std::array<int, 3>{0, 0x18, 0});
+    // Nothing outside the text's block.
+    CHECK(rgb(10, 40) == std::array<int, 3>{0, 0, 0});
+    CHECK(rgb(2, 100) == std::array<int, 3>{0, 0, 0});
+    // The cursor after it: an underline on the cell's last row of dots.
+    CHECK(rgb(4 + 14 + 2, 64 + 14)[1] > 0xA0);
+    const auto dark = game::paint_terminal(d, *font, 3, false);
+    CHECK(dark[(static_cast<std::size_t>(64 + 14) * 512 + 20) * 4 + 1] < 0x40);
 }
 
 TEST_CASE("Terminals integration: every shipped terminal file reads") {

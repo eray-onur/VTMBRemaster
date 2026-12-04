@@ -5,9 +5,22 @@
 
 namespace openbl::ui {
 
-void TerminalScreen::draw(const game::Terminal& terminal, const std::string& hint, double now) {
+void TerminalScreen::draw(const game::Terminal& terminal, const std::string& hint, double now, bool hint_only) {
     const float w = ui_.width(), h = ui_.height();
     const float s = h / 720.0f;
+    const auto draw_hint = [&]() {
+        if (hint.empty()) {
+            return;
+        }
+        if (const render::UiFont* hud = ui_.face("Tahoma", static_cast<int>(std::lround(16 * s)))) {
+            const float hw = ui_.text_width(*hud, hint);
+            ui_.text(*hud, std::round((w - hw) * 0.5f), std::round(h - 40 * s), hint, render::UiColor{1, 1, 1, 0.85f});
+        }
+    };
+    if (hint_only) {
+        draw_hint();
+        return;
+    }
     // The cells as a computer's 36 by 24 on a 4:3 screen three quarters of
     // the window's height (as the monitor fills the view in the footage);
     // the panel as big as the terminal's rows and columns (a keypad's 20 by
@@ -62,12 +75,7 @@ void TerminalScreen::draw(const game::Terminal& terminal, const std::string& hin
         ui_.fill({cx, y0 + cell_h * static_cast<float>(r + 1) + cell_h * 0.8f, cell_w * 0.8f, std::max(1.0f, 2 * s)},
                  green);
     }
-    if (!hint.empty()) {
-        if (const render::UiFont* hud = ui_.face("Tahoma", static_cast<int>(std::lround(16 * s)))) {
-            const float hw = ui_.text_width(*hud, hint);
-            ui_.text(*hud, std::round((w - hw) * 0.5f), std::round(h - 40 * s), hint, render::UiColor{1, 1, 1, 0.85f});
-        }
-    }
+    draw_hint();
 }
 
 } // namespace openbl::ui

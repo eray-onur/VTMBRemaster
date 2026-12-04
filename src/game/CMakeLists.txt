@@ -32,6 +32,7 @@ add_library(openbl_game
     session.cpp
     sound_player.cpp
     terminal.cpp
+    terminal_display.cpp
     travel.cpp)
 add_library(openbl::game ALIAS openbl_game)
 

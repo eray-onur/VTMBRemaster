@@ -656,6 +656,12 @@ void PropRenderer::draw_instance(rhi::CommandList& cmd, const std::array<float, 
                 group = g.get();
             }
         }
+        if (m.text_console) {
+            // A terminal's screen: its own picture, if it has one yet.
+            if (const auto screen = screens_.find(inst.entity); screen != screens_.end()) {
+                group = screen->second.group.get();
+            }
+        }
         cmd.set_bind_group(*group);
         cmd.push_constants(&pc, sizeof(pc));
         cmd.draw_indexed(mesh.index_count, mesh.first_index);
@@ -809,6 +815,86 @@ void PropRenderer::set_highlight(std::int32_t entity, const std::string& materia
     const rhi::Texture* textures[] = {highlight_material_->base, highlight_material_->base2, materials_.black_cube(),
                                       materials_.white(), materials_.white(), materials_.white()};
     highlight_group_ = device_.create_bind_group(*pipelines_[0][0], *sampler_, textures);
+}
+
+void PropRenderer::set_screen(std::int32_t entity, std::span<const std::uint8_t> rgba, std::uint32_t size) {
+    if (entity < 0 || size == 0 || rgba.size() < static_cast<std::size_t>(size) * size * 4) {
+        return;
+    }
+    Screen screen;
+    const std::span<const std::byte> mip = std::as_bytes(rgba.first(static_cast<std::size_t>(size) * size * 4));
+    screen.texture = device_.create_texture({size, size, 1, rhi::Format::RGBA8_UNorm}, std::span(&mip, 1));
+    const rhi::Texture* textures[] = {screen.texture.get(), screen.texture.get(), materials_.black_cube(),
+                                      materials_.white(),   materials_.white(),   materials_.white()};
+    screen.group = device_.create_bind_group(*pipelines_[0][0], *sampler_, textures);
+    screens_[entity] = std::move(screen);
+}
+
+std::optional<PropRenderer::ScreenRect> PropRenderer::screen_rect(std::int32_t entity,
+                                                                  const std::array<float, 3>& viewer) const {
+    for (const Instance& inst : instances_) {
+        if (inst.entity != entity || !inst.model || inst.skin >= inst.model->skins.size()) {
+            continue;
+        }
+        const Model& model = *inst.model;
+        const glm::mat4 world = glm::make_mat4(inst.transform.data());
+        std::vector<glm::vec3> points;
+        glm::vec3 normal(0.0f);
+        for (const Mesh& mesh : model.skins[inst.skin]) {
+            if (!mesh.material->text_console) {
+                continue;
+            }
+            for (std::uint32_t i = mesh.first_index; i + 2 < mesh.first_index + mesh.index_count; i += 3) {
+                glm::vec3 p[3];
+                for (int k = 0; k < 3; ++k) {
+                    const formats::Vec3& v = model.positions[model.triangle_indices[i + static_cast<std::uint32_t>(k)]];
+                    p[k] = glm::vec3(world * glm::vec4(v[0], v[1], v[2], 1.0f));
+                    points.push_back(p[k]);
+                }
+                // The faces' own normals, each turned the way of the first.
+                const glm::vec3 n = glm::cross(p[1] - p[0], p[2] - p[0]);
+                normal += glm::dot(n, normal) < 0.0f ? -n : n;
+            }
+        }
+        if (points.empty() || glm::length(normal) < 1e-6f) {
+            continue;
+        }
+        normal = glm::normalize(normal);
+        glm::vec3 lo(points[0]), hi(points[0]);
+        for (const glm::vec3& q : points) {
+            lo = glm::min(lo, q);
+            hi = glm::max(hi, q);
+        }
+        const glm::vec3 centre = (lo + hi) * 0.5f;
+        if (glm::dot(normal, glm::vec3(viewer[0], viewer[1], viewer[2]) - centre) < 0.0f) {
+            normal = -normal;
+        }
+        // Up: the world's, laid in the screen's plane (a screen lying flat:
+        // the model's forward).
+        glm::vec3 up = glm::vec3(0, 0, 1) - normal * normal.z;
+        if (glm::length(up) < 0.05f) {
+            const glm::vec3 forward = glm::vec3(world * glm::vec4(1, 0, 0, 0));
+            up = forward - normal * glm::dot(forward, normal);
+        }
+        up = glm::normalize(up);
+        const glm::vec3 right = glm::cross(up, normal);
+        float w0 = 0, w1 = 0, h0 = 0, h1 = 0;
+        for (const glm::vec3& q : points) {
+            const glm::vec3 d = q - centre;
+            w0 = std::min(w0, glm::dot(d, right));
+            w1 = std::max(w1, glm::dot(d, right));
+            h0 = std::min(h0, glm::dot(d, up));
+            h1 = std::max(h1, glm::dot(d, up));
+        }
+        ScreenRect rect;
+        rect.centre = {centre.x, centre.y, centre.z};
+        rect.normal = {normal.x, normal.y, normal.z};
+        rect.up = {up.x, up.y, up.z};
+        rect.width = w1 - w0;
+        rect.height = h1 - h0;
+        return rect;
+    }
+    return std::nullopt;
 }
 
 void PropRenderer::update_lighting(const std::array<float, LightStyles::kCount>& styles) {
