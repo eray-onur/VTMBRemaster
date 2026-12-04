@@ -122,6 +122,7 @@ public:
         });
         const auto light = lump_data(bsp_lump::Lighting);
         bsp.lighting.assign(light.begin(), light.end());
+        bsp.repaired_luxels = repair_marked_luxels(bsp);
         parse_displacements(bsp);
         parse_game_lump(bsp);
         for_each(bsp_lump::WorldLights, 88, [&](detail::BinaryReader& r) {
@@ -794,6 +795,109 @@ std::array<float, 3> decode_rgbe(const std::byte* luxel) {
     const float scale = std::ldexp(1.0f, static_cast<std::int8_t>(luxel[3])) / 255.0f;
     return {static_cast<float>(luxel[0]) * scale, static_cast<float>(luxel[1]) * scale,
             static_cast<float>(luxel[2]) * scale};
+}
+
+bool marked_luxel(const std::byte* luxel) {
+    const auto r = std::to_integer<unsigned>(luxel[0]), g = std::to_integer<unsigned>(luxel[1]),
+               b = std::to_integer<unsigned>(luxel[2]);
+    const int exponent = static_cast<std::int8_t>(luxel[3]);
+    // 159/0/0 at exponent 4 is 2544, at 5 5088; nothing lit is so red or so bright.
+    return exponent >= 3 && r >= 100 && g <= 2 && b <= 2;
+}
+
+std::size_t repair_marked_luxels(BspFile& bsp) {
+    std::size_t repaired = 0;
+    std::vector<std::array<float, 3>> light;
+    std::vector<std::uint8_t> bad, next;
+    for (const BspFace& face : bsp.faces) {
+        if (face.light_offset < 0 || face.style_count() == 0 || face.lightmap_size[0] < 0 || face.lightmap_size[1] < 0 ||
+            face.texinfo >= bsp.texinfos.size()) {
+            continue;
+        }
+        const std::size_t w = static_cast<std::size_t>(face.lightmap_size[0]) + 1;
+        const std::size_t h = static_cast<std::size_t>(face.lightmap_size[1]) + 1;
+        const bool bump = (bsp.texinfos[face.texinfo].flags & surf_flags::BumpLight) != 0;
+        const std::size_t blocks = face.style_count() * (bump ? 4 : 1);
+        for (std::size_t k = 0; k < blocks; ++k) {
+            const std::size_t at = static_cast<std::size_t>(face.light_offset) + k * w * h * 4;
+            if (at + w * h * 4 > bsp.lighting.size()) {
+                break;
+            }
+            std::byte* block = bsp.lighting.data() + at;
+            bad.assign(w * h, 0);
+            std::size_t left = 0;
+            for (std::size_t i = 0; i < w * h; ++i) {
+                bad[i] = marked_luxel(block + i * 4) ? 1 : 0;
+                left += bad[i];
+            }
+            if (left == 0) {
+                continue;
+            }
+            repaired += left;
+            light.resize(w * h);
+            for (std::size_t i = 0; i < w * h; ++i) {
+                light[i] = bad[i] ? std::array<float, 3>{} : decode_rgbe(block + i * 4);
+            }
+            // A ring at a time, from the lit luxels inwards.
+            while (left > 0) {
+                next = bad;
+                std::size_t filled = 0;
+                for (std::size_t y = 0; y < h; ++y) {
+                    for (std::size_t x = 0; x < w; ++x) {
+                        if (!bad[y * w + x]) {
+                            continue;
+                        }
+                        std::array<float, 3> sum{};
+                        int n = 0;
+                        for (int dy = -1; dy <= 1; ++dy) {
+                            for (int dx = -1; dx <= 1; ++dx) {
+                                const std::ptrdiff_t nx = static_cast<std::ptrdiff_t>(x) + dx;
+                                const std::ptrdiff_t ny = static_cast<std::ptrdiff_t>(y) + dy;
+                                if (nx < 0 || ny < 0 || nx >= static_cast<std::ptrdiff_t>(w) ||
+                                    ny >= static_cast<std::ptrdiff_t>(h) ||
+                                    bad[static_cast<std::size_t>(ny) * w + static_cast<std::size_t>(nx)]) {
+                                    continue;
+                                }
+                                const auto& c = light[static_cast<std::size_t>(ny) * w + static_cast<std::size_t>(nx)];
+                                sum = {sum[0] + c[0], sum[1] + c[1], sum[2] + c[2]};
+                                ++n;
+                            }
+                        }
+                        if (n > 0) {
+                            light[y * w + x] = {sum[0] / static_cast<float>(n), sum[1] / static_cast<float>(n),
+                                                sum[2] / static_cast<float>(n)};
+                            next[y * w + x] = 0;
+                            ++filled;
+                        }
+                    }
+                }
+                if (filled == 0) {
+                    break; // No lit luxel in the block: what is left is black.
+                }
+                bad = next;
+                left -= filled;
+            }
+            // Back into the lump, as the exponent and mantissas that hold them.
+            for (std::size_t i = 0; i < w * h; ++i) {
+                if (!marked_luxel(block + i * 4)) {
+                    continue;
+                }
+                const std::array<float, 3> c = bad[i] ? std::array<float, 3>{} : light[i];
+                const float top = std::max({c[0], c[1], c[2]}) * 255.0f;
+                int exponent = 0;
+                if (top > 0.0f) {
+                    exponent = std::clamp(static_cast<int>(std::ceil(std::log2(top / 255.0f))), -127, 127);
+                }
+                const float scale = 255.0f / std::ldexp(1.0f, exponent);
+                for (std::size_t ch = 0; ch < 3; ++ch) {
+                    block[i * 4 + ch] = static_cast<std::byte>(
+                        static_cast<std::uint8_t>(std::clamp(std::lround(c[ch] * scale), 0L, 255L)));
+                }
+                block[i * 4 + 3] = static_cast<std::byte>(static_cast<std::int8_t>(top > 0.0f ? exponent : 0));
+            }
+        }
+    }
+    return repaired;
 }
 
 std::size_t BspFace::style_count() const {

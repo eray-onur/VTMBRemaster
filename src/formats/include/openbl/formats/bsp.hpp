@@ -332,6 +332,9 @@ struct BspFile {
     std::vector<BspFace> faces;
     std::vector<BspModel> models;
     std::vector<std::byte> lighting; // ColorRGBExp32 luxels.
+    // Luxels the map's compiler marked instead of lighting, given their
+    // neighbours' light as the map was read (repair_marked_luxels).
+    std::size_t repaired_luxels = 0;
     std::vector<BspDispInfo> dispinfos;
     std::vector<BspDispVert> dispverts;
     std::vector<BspWorldLight> world_lights;
@@ -426,6 +429,16 @@ std::vector<BspDecalPiece> project_decal(const BspFile& bsp, const Vec3& origin,
 
 // Decodes one ColorRGBExp32 luxel (r, g, b, signed exponent) to linear RGB.
 std::array<float, 3> decode_rgbe(const std::byte* luxel);
+// A luxel the compiler marked: pure red, ten or twenty times full
+// brightness (255 x 10 or x 20 in the lump's units, a little light added to
+// some), where it had no place to take a sample: a face's corner inside
+// another brush, mostly. See docs/RENDERING.md#marked-luxels.
+bool marked_luxel(const std::byte* luxel);
+// Gives every marked luxel of every face's lightmaps the mean of the
+// luxels next to it that are not marked (spreading inwards where a patch
+// of them is wider than one; black where a lightmap has no other luxel).
+// Returns how many it changed. parse_bsp does this.
+std::size_t repair_marked_luxels(BspFile& bsp);
 BspFaceMesh build_face_mesh(const BspFile& bsp, std::size_t face_index);
 
 } // namespace openbl::formats

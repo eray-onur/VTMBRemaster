@@ -32,6 +32,7 @@ struct WorldStats {
     std::size_t skipped_faces = 0; // Tool, sky and not-yet-supported surfaces.
     std::size_t hidden_entities = 0; // Brush entities with StartHidden (not drawn until shown).
     std::size_t monitors = 0;        // func_monitor screens drawing a camera view.
+    std::size_t dark_faces = 0;      // Drawn faces that take light and have no lightmap: black.
     std::size_t skybox_faces = 0;    // Faces in the 3D skybox's area.
     std::size_t water_planes = 0;    // Heights of water surfaces.
     std::size_t decals = 0;        // infodecals placed on brush faces.
@@ -239,7 +240,8 @@ private:
     std::vector<float> water_data_; // Water shader data: camera and time, world fog.
     std::array<std::unique_ptr<rhi::Pipeline>, 2> decal_pipelines_; // [alpha, modulate]
     std::unique_ptr<rhi::Sampler> decal_sampler_;                    // Clamped, so edges do not wrap.
-    std::array<float, 2> white_luxel_{}; // Lightmap coordinates used by faces without lightmaps.
+    std::array<float, 2> white_luxel_{}; // Lightmap coordinates used by faces that take no light (SURF_NOLIGHT).
+    std::array<float, 2> black_luxel_{}; // And by faces that take light and were given none.
     LightStyles styles_;
     // Shader data: style brightness (16 float4), then the material params table.
     std::vector<float> shader_data_;

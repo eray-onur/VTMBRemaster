@@ -458,8 +458,17 @@ WorldRenderer::WorldRenderer(rhi::Device& device, MaterialSystem& materials, con
             out.lightmap_uv[0] = (lightmap_offsets[f][0] + s + 0.5f) * inv_w;
             out.lightmap_uv[1] = (lightmap_offsets[f][1] + t + 0.5f) * inv_h;
         } else {
-            out.lightmap_uv[0] = white_luxel_[0] * inv_w;
-            out.lightmap_uv[1] = white_luxel_[1] * inv_h;
+            // No lightmap. A face that takes no light (SURF_NOLIGHT: water,
+            // unlit materials) is drawn at full brightness. One that takes
+            // light and was given no samples by the map's compiler (slivers
+            // at window sills and wall feet, mostly) is black, as the
+            // original's lightmap of it is cleared and nothing added
+            // (docs/RENDERING.md#faces-without-a-lightmap).
+            const bool takes_light = (bsp.texinfos[face.texinfo].flags & formats::surf_flags::NoLight) == 0 &&
+                                     !bsp.lighting.empty();
+            const std::array<float, 2>& luxel_at = takes_light ? black_luxel_ : white_luxel_;
+            out.lightmap_uv[0] = luxel_at[0] * inv_w;
+            out.lightmap_uv[1] = luxel_at[1] * inv_h;
         }
         for (std::size_t k = 0; k < 4; ++k) {
             out.styles[k] = 255;
@@ -505,6 +514,10 @@ WorldRenderer::WorldRenderer(rhi::Device& device, MaterialSystem& materials, con
         std::vector<Prepared> prepared;
         const bool opaque = !mat.water && !mat.translucent;
         for (const FaceRef& ref : faces) {
+            if (!mat.water && !mat.unlit && !face_has_lightmap(bsp, bsp.faces[ref.face]) && !bsp.lighting.empty() &&
+                (bsp.texinfos[bsp.faces[ref.face].texinfo].flags & formats::surf_flags::NoLight) == 0) {
+                ++stats_.dark_faces;
+            }
             Prepared p{&ref, formats::build_face_mesh(bsp, ref.face), {}, {1e30f, 1e30f, 1e30f}, {-1e30f, -1e30f, -1e30f}};
             for (const auto& v : p.mesh.positions) {
                 for (int k = 0; k < 3; ++k) {
@@ -890,8 +903,9 @@ void WorldRenderer::build_lightmap_atlas(const BspFile& bsp, std::vector<std::ar
     std::sort(rects.begin(), rects.end(), [](const Rect& a, const Rect& b) { return a.h > b.h; });
 
     const std::uint32_t width = area > 1500u * 1500u ? 4096 : 2048;
-    // Shelf packing with a 1-luxel gap; a 2x2 white block for unlit faces comes first.
-    std::uint32_t x = 3, y = 0, shelf = 2;
+    // Shelf packing with a 1-luxel gap; a 2x2 white block for faces that
+    // take no light comes first, then a 2x2 black one for those given none.
+    std::uint32_t x = 6, y = 0, shelf = 2;
     std::vector<std::array<std::uint32_t, 2>> placed(rects.size());
     for (std::size_t i = 0; i < rects.size(); ++i) {
         if (x + rects[i].w > width) {
@@ -916,6 +930,12 @@ void WorldRenderer::build_lightmap_atlas(const BspFile& bsp, std::vector<std::ar
         }
     }
     white_luxel_ = {1.0f, 1.0f};
+    for (std::uint32_t py = 0; py < 2; ++py) {
+        for (std::uint32_t px = 3; px < 5; ++px) {
+            pixels[(std::size_t{py} * width + px) * 4 + 3] = one; // Black, opaque.
+        }
+    }
+    black_luxel_ = {4.0f, 1.0f};
 
     for (std::size_t i = 0; i < rects.size(); ++i) {
         const BspFace& face = bsp.faces[rects[i].face];

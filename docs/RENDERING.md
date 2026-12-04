@@ -37,6 +37,23 @@ The original works in **gamma space**: colours from textures are used as stored,
   **Wet streets:** street materials drive `$envmaptint` with `GlobalWetness`, so they only shine in rain. The road outside the pawn shop on `sm_hub_1` is not one of them. Measured against the original (camera −1839.87 −2179.87 −40, pitch 9.22, yaw 325.05), its mean colour is 74 65 45 near and 94 82 57 further away. OpenBL gives 69 60 37 and 93 81 55 with environment maps, and 49 38 17 and 80 67 39 without.
 - **Translucent lightmapped surfaces**: base × lightmap × 2, with alpha from the base texture.
 
+### Marked luxels
+
+The maps' lightmaps hold luxels that are no light at all: pure red, ten or twenty times full brightness (255 × 10 or × 20 in the lump's units: `159 0 0` at exponent 4 or 5, a few with a little light added). `sp_tutorial_1` has about 4,600 of them in 491 faces. They sit where the compiler had no place to take a sample, mostly a face's corner that runs into another brush: the end of a window sill, the foot of a pilaster.
+
+- **What they looked like.** Drawn as light, each is a patch of saturated red a luxel wide, fading into the face: red corners under every window of the tutorial's alley.
+- **The original shows none.** Footage of the same building (`1_Prologue part 1.mp4`, 336 s) has the sills dark like the wall about them. How its engine comes to that was not found: `engine.dll` holds no such constant, and the lightmap builder was not read to the end.
+- **What OpenBL does** (`formats::repair_marked_luxels`, as a map is read): a marked luxel takes the mean of the luxels next to it that are not marked, a ring at a time where a patch is wider; a lightmap of nothing else is black. So do the lights sampled from lightmaps (props', characters'). `BspFile::repaired_luxels` counts them.
+
+### Faces without a lightmap
+
+Some faces have no lightmap in the file (no offset into the lighting, or no light style):
+
+- **Faces that take no light** (`SURF_NOLIGHT`: water, unlit materials) are drawn at full brightness.
+- **Faces that take light and were given none** are black. These are slivers the map's compiler left without samples, a few to a few hundred a map, mostly where a window sill or a wall's foot meets another brush. `engine.dll`'s lightmap builder (`0x2006f980`) fills a surface's lightmap with 0 before it adds the surface's samples (with 1 under a flag, read as the map having no lighting), so a surface with none stays dark. OpenBL drew them at full brightness before: small bright patches of the wall's own texture in a dark street. The viewer's map line counts them ("faces given no light").
+
+A map with no lighting at all is drawn at full brightness throughout.
+
 ## Two-texture blends (`WorldVertexTransition`)
 
 The blend factor is not a vertex attribute. It is stored in the **lightmap texture's alpha**, and the shader uses one minus it: the second base texture shows where that alpha is 0. The result is then lit like other world surfaces. OpenBL keeps the displacement alpha per vertex. That gives the same blend if the engine writes 1 − alpha/255 into the lightmap alpha, which is unverified.

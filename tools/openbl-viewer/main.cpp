@@ -748,7 +748,7 @@ public:
                   << s.missing_materials << " missing materials, " << materials_->missing_textures()
                   << " missing textures, " << s.skipped_faces << " faces skipped, " << s.hidden_entities
                   << " hidden brush entities, " << s.monitors << " monitors, " << s.skybox_faces << " skybox faces, "
-                  << s.water_planes << " water planes\n";
+                  << s.water_planes << " water planes, " << s.dark_faces << " faces given no light\n";
         std::cout << "materials: " << materials_->proxy_materials() << " with proxies ("
                   << materials_->animated_materials() << " animated textures), " << materials_->params().size() - 1
                   << " with non-default colour or transform\n";

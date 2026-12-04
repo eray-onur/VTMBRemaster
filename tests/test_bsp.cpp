@@ -394,6 +394,89 @@ TEST_CASE("BSP lightmap coordinates and RGBE") {
     CHECK(rgb[2] == 0.0f);
 }
 
+TEST_CASE("BSP: luxels the compiler marked take their neighbours' light") {
+    // A face with a lightmap of 3 by 2 luxels: lit ones, and the marker
+    // (pure red, 255 x 10: 159/0/0 at exponent 4) in a corner and beside it.
+    BspFile bsp;
+    bsp.texinfos.emplace_back();
+    BspFace face;
+    face.styles.fill(255);
+    face.styles[0] = 0;
+    face.light_offset = 4; // Past a first luxel that is no face's.
+    face.lightmap_size = {2, 1};
+    bsp.faces.push_back(face);
+    const auto luxel = [&](int r, int g, int b, int e) {
+        for (const int v : {r, g, b, e}) {
+            bsp.lighting.push_back(static_cast<std::byte>(static_cast<std::uint8_t>(v)));
+        }
+    };
+    luxel(159, 0, 0, 4);     // Not in the face: left as it is.
+    luxel(100, 100, 100, 0); // Row 0.
+    luxel(200, 100, 50, 0);
+    luxel(159, 0, 0, 5);     // Marked, next to no lit luxel but the one beside it and below.
+    luxel(50, 100, 150, 0);  // Row 1.
+    luxel(160, 1, 0, 4);     // Marked, with a little light added.
+    luxel(159, 0, 0, 4);     // Marked.
+    CHECK(marked_luxel(bsp.lighting.data() + 0));
+    CHECK_FALSE(marked_luxel(bsp.lighting.data() + 4));
+    CHECK(marked_luxel(bsp.lighting.data() + 5 * 4));
+    // A red light is not a marker: not that bright, and not that pure.
+    const std::byte red_light[4] = {std::byte{190}, std::byte{80}, std::byte{80}, std::byte{0}};
+    const std::byte bright[4] = {std::byte{30}, std::byte{120}, std::byte{147}, std::byte{1}};
+    CHECK_FALSE(marked_luxel(red_light));
+    CHECK_FALSE(marked_luxel(bright));
+
+    CHECK(repair_marked_luxels(bsp) == 3);
+    CHECK(marked_luxel(bsp.lighting.data() + 0)); // Outside every face.
+    for (std::size_t i = 1; i <= 6; ++i) {
+        CHECK_FALSE(marked_luxel(bsp.lighting.data() + i * 4));
+    }
+    const auto at = [&](std::size_t i) { return decode_rgbe(bsp.lighting.data() + i * 4); };
+    // (1, 1): the mean of (0, 0), (1, 0) and (0, 1), its lit neighbours.
+    CHECK(at(5)[0] == doctest::Approx((100 + 200 + 50) / 3.0 / 255.0).epsilon(0.02));
+    CHECK(at(5)[2] == doctest::Approx((100 + 50 + 150) / 3.0 / 255.0).epsilon(0.02));
+    // (2, 0) and (2, 1): of (1, 0) alone, the only lit luxel beside them.
+    CHECK(at(3)[0] == doctest::Approx(200 / 255.0).epsilon(0.02));
+    CHECK(at(6)[1] == doctest::Approx(100 / 255.0).epsilon(0.02));
+    CHECK(repair_marked_luxels(bsp) == 0);
+
+    // A lightmap of nothing but markers is black.
+    BspFile dark;
+    dark.texinfos.emplace_back();
+    face.light_offset = 0;
+    face.lightmap_size = {0, 0};
+    dark.faces.push_back(face);
+    dark.lighting = {std::byte{159}, std::byte{0}, std::byte{0}, std::byte{4}};
+    CHECK(repair_marked_luxels(dark) == 1);
+    CHECK(decode_rgbe(dark.lighting.data()) == std::array<float, 3>{0, 0, 0});
+}
+
+TEST_CASE("BSP integration: the tutorial map's marked luxels") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const auto bsp = parse_bsp(*fs.read("maps/sp_tutorial_1.bsp"));
+    MESSAGE(bsp.repaired_luxels << " marked luxels");
+    CHECK(bsp.repaired_luxels > 4000);
+    CHECK(bsp.repaired_luxels < 6000);
+    // None is left in any face's lightmap.
+    std::size_t left = 0;
+    for (const BspFace& face : bsp.faces) {
+        if (face.light_offset < 0 || face.style_count() == 0) {
+            continue;
+        }
+        const std::size_t luxels = static_cast<std::size_t>(face.lightmap_size[0] + 1) *
+                                   static_cast<std::size_t>(face.lightmap_size[1] + 1) * face.style_count();
+        for (std::size_t i = 0; i < luxels; ++i) {
+            left += marked_luxel(bsp.lighting.data() + static_cast<std::size_t>(face.light_offset) + i * 4);
+        }
+    }
+    CHECK(left == 0);
+}
+
 TEST_CASE("BSP rejects malformed files") {
     auto data = build_bsp();
     SUBCASE("signature") {
