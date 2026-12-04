@@ -845,3 +845,91 @@ TEST_CASE("Physics integration: sp_tutorial_1's point_explosion sets off its par
     CHECK_FALSE(world.entity(boom.front())->removed()); // Spawnflag 0: it may go off again.
     CHECK_FALSE(world.explode("no_such_params", {0, 0, 0}, kNoEntity));
 }
+
+TEST_CASE("Physics integration: constraints hold hooks, pans and shutters, and break") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const auto start = [&](const char* map, formats::BspFile& bsp) {
+        bsp = formats::parse_bsp(*fs.read(map));
+        auto world = std::make_unique<World>(bsp);
+        world->load_prop_collision(fs);
+        world->set_files(&fs);
+        world->start();
+        return world;
+    };
+    {
+        // la_plaguebearer_sewer_1's hooks hang 220 units under their ball
+        // sockets: struck, they swing about the point and stay that far from it.
+        formats::BspFile bsp;
+        auto world = start("maps/la_plaguebearer_sewer_1.bsp", bsp);
+        PhysicsProps& physics = world->physics();
+        const EntityId hook = world->find_by_name("hook1").front();
+        const formats::Vec3 pivot{-160, 2687, 93};
+        const float reach = distance(physics.body(hook)->x, pivot);
+        world->advance(3.0);
+        CHECK(distance(physics.body(hook)->x, pivot) == doctest::Approx(reach).epsilon(0.02));
+        const PhysicsProps::Body& b = *physics.body(hook);
+        physics.push(hook, b.x, {b.mass * 200.0f, 0, 0});
+        world->advance(0.5);
+        CHECK(distance(b.x, pivot) == doctest::Approx(reach).epsilon(0.02));
+        CHECK(std::abs(b.x[0] - (-160.5f)) > 10.0f); // Swung out.
+        world->advance(10.0);
+        CHECK(b.asleep); // Its swing died away.
+    }
+    {
+        // la_empire_1's pans hang on the kitchen's rail (a prop_dynamic: as the
+        // world) by ball sockets of 50 lb: a hard blow tears one off, firing
+        // OnBreak; Break tears another.
+        formats::BspFile bsp;
+        auto world = start("maps/la_empire_1.bsp", bsp);
+        PhysicsProps& physics = world->physics();
+        world->advance(2.0);
+        EntityId socket = kNoEntity, socket2 = kNoEntity;
+        for (const EntityId id : world->find_by_class("phys_ballsocket")) {
+            const std::string_view on = world->entity(id)->value("attach2");
+            socket = on == "Pan3" ? id : socket;
+            socket2 = on == "Pan4" ? id : socket2;
+        }
+        REQUIRE(socket != kNoEntity);
+        REQUIRE(socket2 != kNoEntity);
+        CHECK(physics.has_constraint(socket));
+        const EntityId pan = world->find_by_name("Pan3").front();
+        const PhysicsProps::Body& b = *physics.body(pan);
+        const formats::Vec3 hung = b.x;
+        world->advance(2.0);
+        CHECK(distance(b.x, hung) < 2.0f); // Held where it hangs.
+        physics.push(pan, b.x, {0, b.mass * 3000.0f, 0});
+        world->advance(0.1);
+        CHECK_FALSE(physics.has_constraint(socket));
+        world->advance(2.0);
+        CHECK(hung[2] - b.x[2] > 20.0f); // Fallen.
+        REQUIRE(world->fire_input(socket2, "Break", "", kNoEntity, kNoEntity));
+        CHECK_FALSE(physics.has_constraint(socket2));
+    }
+    {
+        // sp_soc_1's shutters on their hinges (axis straight up through the
+        // hinge's point): pushed, a shutter turns about it; the point stays.
+        formats::BspFile bsp;
+        auto world = start("maps/sp_soc_1.bsp", bsp);
+        PhysicsProps& physics = world->physics();
+        world->advance(2.0);
+        const EntityId shutter = world->find_by_name("shutter4").front();
+        REQUIRE(physics.has(shutter));
+        const PhysicsProps::Body& b = *physics.body(shutter);
+        const formats::Vec3 axis_point{-225, 316.139f, 128};
+        const float r = std::hypot(b.x[0] - axis_point[0], b.x[1] - axis_point[1]);
+        const float z = b.x[2];
+        const float yaw = std::atan2(b.x[1] - axis_point[1], b.x[0] - axis_point[0]);
+        const formats::Vec3 side{-(b.x[1] - axis_point[1]) / r, (b.x[0] - axis_point[0]) / r, 0};
+        physics.push(shutter, b.x, {side[0] * b.mass * 150.0f, side[1] * b.mass * 150.0f, 0});
+        world->advance(0.5);
+        const float turned = std::atan2(b.x[1] - axis_point[1], b.x[0] - axis_point[0]) - yaw;
+        MESSAGE("the shutter turned " << turned * 57.3f << " degrees");
+        CHECK(std::abs(turned) > 0.1f);
+        CHECK(std::hypot(b.x[0] - axis_point[0], b.x[1] - axis_point[1]) == doctest::Approx(r).epsilon(0.05));
+        CHECK(b.x[2] == doctest::Approx(z).epsilon(0.02));
+    }
+}

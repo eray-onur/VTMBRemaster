@@ -201,7 +201,44 @@ public:
     void save_state(formats::KvNode& out) const;
     void load_state(const World& world, const formats::KvNode* in);
 
+    // Constraints (docs/scripting/physics.md#constraints): phys_ballsocket
+    // holds a point of `a` to `b` (or to the world), phys_constraint welds
+    // them, phys_hinge lets `a` turn about an axis through the point.
+    enum class ConstraintKind { BallSocket, Fixed, Hinge };
+    struct ConstraintSpec {
+        ConstraintKind kind = ConstraintKind::BallSocket;
+        EntityId entity = 0;           // The phys_* entity.
+        EntityId a = 0;                // A body.
+        EntityId b = 0xffffffffu;      // A body, or kWorld.
+        formats::Vec3 origin{};        // The point held, in the world.
+        formats::Vec3 axis{0, 0, 1};   // A hinge's axis, in the world (unit).
+        float force_limit = 0;         // kg·units/s² it holds before it breaks; 0: never.
+        float torque_limit = 0;        // The same for turning (kg·units²/s²).
+        bool active = true;            // Inactive: made, but holding nothing until turned on.
+        bool no_collide = false;       // The two pass through each other while it holds.
+    };
+    static constexpr EntityId kWorld = 0xffffffffu;
+    // False if `a` has no body. Where the bodies are now is how it holds them.
+    bool add_constraint(const ConstraintSpec& spec);
+    // Gone (broken, killed): the bodies free, colliding again.
+    void remove_constraint(EntityId entity);
+    void set_constraint_active(EntityId entity, bool active);
+    bool has_constraint(EntityId entity) const;
+    // The constraints that broke since last asked (too much force).
+    std::vector<EntityId> take_broken() { return std::exchange(broken_, {}); }
+
 private:
+    struct Constraint {
+        ConstraintSpec spec;
+        Vec3 local_a{}, local_b{}; // The point in each body's frame (b's: the world point for the world).
+        Quat rel{0, 0, 0, 1};      // Fixed: b's turn in a's frame.
+        Vec3 axis_a{}, axis_b{};   // A hinge's axis in each frame (b's: the world's for the world).
+        bool added_apart = false;  // It made the pair pass through each other.
+        float force = 0, torque = 0; // Corrections this tick, for breaking.
+    };
+    void solve_constraints(float h);
+    bool held_by_constraint(EntityId body) const;
+    void check_constraints();
     // A contact found in a substep, for the bounce after it.
     struct Contact {
         EntityId body = 0, other = 0; // `other`: kNoBody for the world.
@@ -244,6 +281,8 @@ private:
     std::set<EntityId> debris_; // The bodies that are debris, for World::trace.
     // Bodies that touched each other this tick (the lower id first), for impact damage.
     std::set<std::pair<EntityId, EntityId>> touched_;
+    std::vector<Constraint> constraints_;
+    std::vector<EntityId> broken_;
     // Impact damage after a tick: each pair that touched, the one struck
     // hurt by the other if that causes it (docs/scripting/physics.md#impact-damage).
     void impact_damage(World& world, const std::map<EntityId, std::pair<Vec3, Vec3>>& before);

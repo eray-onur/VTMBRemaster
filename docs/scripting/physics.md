@@ -29,7 +29,7 @@ Every other prop is awake from the first tick and falls or settles during the ma
 
 **Inputs** the maps send: `Wake`, `Sleep`, `EnableMotion`, `DisableMotion`, `Break` (2), `SetDebris` (1), `FadeOutKill` (and the common ones: `ScriptUnhide` on 139 props, `Kill`); the breakable prop's `SetHealth`, `AddHealth` and `RemoveHealth` too ([Breaking](#breaking)).
 
-**Constraints.** 190 constraint entities hold props (`phys_ballsocket` 82: the lanterns of `ch_dragon_1` on their hooks; `phys_constraint` 77: the fish market's shelves welded to their supports; `phys_hinge` 31). They are not built; a prop named as `attach1` or `attach2` of any `phys_*` entity is held as the map places it until they are (`Body::held`).
+**Constraints.** 190 constraint entities hold props ([Constraints](#constraints)): `phys_ballsocket` 82 (the lanterns of `ch_dragon_1` and `ch_lotus_1` on their hooks), `phys_constraint` 77 (the fish market's shelves welded to their supports), `phys_hinge` 31 (`sp_soc_1`'s shutters). A prop named by a `phys_*` entity that is not built is held as the map places it (`Body::held`); none of the maps' is now.
 
 ## OpenBL's solver
 
@@ -212,13 +212,34 @@ So nothing breaks by falling or being thrown against a wall: only those few stri
 
 It is a crush's damage (`DMG_CRUSH`) from the striker, so it pushes as well. Code: `PhysicsProps::impact_damage`, `Entity::causes_impact_damage`, `receives_impact_damage`. Test: a junked car dropped on a junkyard crate crushes it. *Not built:* strikes on characters (the traps falling on the player and NPCs) wait for NPCs and the player to stand in props' way.
 
+## Constraints
+
+`phys_ballsocket`, `phys_constraint` and `phys_hinge` are Source's `CPhysConstraint` (datadesc built at `0x1002a500`). Code: `sim::PhysConstraint` (`src/sim/props.cpp`), `PhysicsProps::add_constraint`, `solve_constraints`. Tests: `tests/test_physics.cpp`, "constraints hold hooks, pans and shutters".
+
+**From the original.**
+- Each holds the bodies `attach1` and `attach2` name (the world for an empty name) at its origin, once the map runs (ActivateConstraint, `0x1002b4c0`).
+- `phys_ballsocket` holds a point, `phys_constraint` welds the two, and `phys_hinge` lets them turn only about the line from its origin to `hingeaxis` (a second point).
+- **Spawnflag 1:** the two pass through each other while it holds (`PhysDisableEntityCollisions`), and collide again once it breaks or is turned off.
+- **Inputs:** `Break`, `TurnOn`, `TurnOff`; broken, it fires `OnBreak` and plays `breaksound`.
+- `forcelimit` and `torquelimit` are pounds (`lbs2kg`); 0 never breaks.
+
+*Source's meanings, not read in Bloodlines:* spawnflag 4 makes it inactive, holding nothing until `TurnOn`; spawnflag 8 makes nothing until `TurnOn`.
+
+**OpenBL's** (Ipion's constraint solver is not read; [OpenBL's solver](#openbls-solver)):
+- **Solving:** each substep, before the collisions (what a body strikes has the last word), each constraint brings its two sides together, moved by their masses and turns, half the way each pass over eight passes, the last pass whole. A hook on a 220-unit chain overshot under whole steps.
+- **Breaking:** a constraint breaks when a tick's correction, as a force, exceeds its limit taken as a weight: the pounds as kilograms × 800 (`sv_gravity`). So a 50 lb ball socket holds a pan against a hard knock but not a blow of 3,000 units/s.
+- **Names:** a name for something without a body (a `prop_dynamic` rail, a light) holds to it as to the world.
+- **Drag:** a body a constraint holds loses 6 of its speed and spin a second, standing in for Ipion's air drag (`air_density`, not read). Without it a hanging pan swung for ever.
+
+Not built: `hingefriction` (3 hinges set it), `phys_thruster` (3), `phys_animlink` (1), `phys_constraintsystem`.
+
 ## Not built
 
 - NPCs against props.
 - The momentum throw (`PhysicsMomentumThrow`, `0x1014d140`: what is carried flung by the player's own movement).
 - Impact damage on characters (above).
 - NPCs' blows and shots at props; the original's first-frame rule (damage in the frame a prop was made only fires its events).
-- `prop_ragdoll` (38), the constraints.
+- `prop_ragdoll` (38).
 - `func_breakable` (135): brushes that break.
 - Impact and scrape sounds.
 - Ipion's own drag (an air density and each object's drag coefficient) and its contact solver.

@@ -528,6 +528,12 @@ void World::advance(double seconds) {
         }
     }
     time_ = end;
+    // Constraints that broke (docs/scripting/physics.md#constraints).
+    for (const EntityId id : physics_.take_broken()) {
+        if (Entity* e = entity(id); e && !e->removed()) {
+            e->input(*this, "ConstraintBroken", "", kNoEntity, kNoEntity);
+        }
+    }
     push_player();
     follow_controller();
     if (camera_restore_ && time_ >= camera_restore_->start + camera_restore_->seconds) {
@@ -1593,11 +1599,14 @@ std::size_t World::load_prop_collision(const vfs::GameFileSystem& files) {
         }
     }
     // The physics props' bodies (docs/scripting/physics.md). Those a
-    // constraint holds (a lantern on its hook, shelves welded to their
-    // supports) stay as the map has them until constraints are built.
+    // constraint not built holds stay as the map has them (none of the
+    // maps' now: the ball sockets, welds and hinges hold theirs,
+    // docs/scripting/physics.md#constraints).
     std::set<std::string, std::less<>> held;
     for (const auto& e : entities_) {
-        if (e->classname().starts_with("phys_")) {
+        const std::string& cls = e->classname();
+        if (cls.starts_with("phys_") && cls != "phys_ballsocket" && cls != "phys_constraint" && cls != "phys_hinge" &&
+            cls != "phys_thruster" && cls != "phys_convert") {
             for (const char* key : {"attach1", "attach2"}) {
                 if (const std::string_view name = e->value(key); !name.empty()) {
                     held.insert(lower(name));

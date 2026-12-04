@@ -122,6 +122,8 @@ constexpr float kEaseOut = 60.0f;
 // function, vampire.dll 0x10158550, and Ipion's own drag was not read), so
 // a barrel set rolling comes to a stop.
 constexpr float kRollDrag = 1.5f;
+// The speed and spin a constrained body loses each second (OpenBL's).
+constexpr float kConstraintDrag = 6.0f;
 // Below this closing speed nothing bounces (twice what gravity adds in a
 // substep: resting contacts stay at rest).
 constexpr float kBounceSpeed = 2.0f * PhysicsProps::kGravity * static_cast<float>(PhysicsProps::kTick) /
@@ -494,9 +496,206 @@ void PhysicsProps::set_frozen(EntityId id, bool frozen) {
     }
 }
 
+bool PhysicsProps::add_constraint(const ConstraintSpec& spec) {
+    const auto a = bodies_.find(spec.a);
+    if (a == bodies_.end() || spec.a == spec.b) {
+        return false;
+    }
+    remove_constraint(spec.entity);
+    Constraint c;
+    c.spec = spec;
+    const Vec3 origin{spec.origin[0], spec.origin[1], spec.origin[2]};
+    const Vec3 axis{spec.axis[0], spec.axis[1], spec.axis[2]};
+    const Body& ba = a->second;
+    c.local_a = rotate(conj(ba.q), sub(origin, ba.x));
+    c.axis_a = rotate(conj(ba.q), axis);
+    if (const auto b = bodies_.find(spec.b); b != bodies_.end()) {
+        const Body& bb = b->second;
+        c.local_b = rotate(conj(bb.q), sub(origin, bb.x));
+        c.axis_b = rotate(conj(bb.q), axis);
+        c.rel = mul(conj(ba.q), bb.q);
+    } else {
+        c.spec.b = kWorld;
+        c.local_b = origin;
+        c.axis_b = axis;
+        c.rel = conj(ba.q);
+    }
+    if (spec.no_collide && c.spec.b != kWorld) {
+        const auto pair = std::pair{std::min(spec.a, spec.b), std::max(spec.a, spec.b)};
+        c.added_apart = overlapping_.insert(pair).second;
+    }
+    // A constrained body is held by the constraint now, not as placed.
+    bodies_.at(spec.a).held = false;
+    if (c.spec.b != kWorld) {
+        bodies_.at(c.spec.b).held = false;
+    }
+    constraints_.push_back(c);
+    return true;
+}
+
+void PhysicsProps::remove_constraint(EntityId entity) {
+    for (auto it = constraints_.begin(); it != constraints_.end();) {
+        if (it->spec.entity != entity) {
+            ++it;
+            continue;
+        }
+        if (it->added_apart) {
+            overlapping_.erase({std::min(it->spec.a, it->spec.b), std::max(it->spec.a, it->spec.b)});
+        }
+        wake(it->spec.a);
+        if (it->spec.b != kWorld) {
+            wake(it->spec.b);
+        }
+        it = constraints_.erase(it);
+    }
+}
+
+void PhysicsProps::set_constraint_active(EntityId entity, bool active) {
+    for (Constraint& c : constraints_) {
+        if (c.spec.entity == entity && c.spec.active != active) {
+            c.spec.active = active;
+            wake(c.spec.a);
+            if (c.spec.b != kWorld) {
+                wake(c.spec.b);
+            }
+        }
+    }
+}
+
+bool PhysicsProps::held_by_constraint(EntityId body) const {
+    return std::any_of(constraints_.begin(), constraints_.end(), [&](const Constraint& c) {
+        return c.spec.active && (c.spec.a == body || c.spec.b == body);
+    });
+}
+
+bool PhysicsProps::has_constraint(EntityId entity) const {
+    return std::any_of(constraints_.begin(), constraints_.end(), [&](const Constraint& c) { return c.spec.entity == entity; });
+}
+
+void PhysicsProps::solve_constraints(float h) {
+    // OpenBL's (Ipion's constraint solver not read): each substep, as a
+    // position-based constraint, the two moved by their masses and turns,
+    // half the way each pass, eight passes (a point held far from the mass
+    // centre, a hook on a long chain, overshoots under whole steps).
+    constexpr int kIterations = 8;
+    for (int pass = 0; pass < kIterations; ++pass) {
+    const float relax = pass + 1 < kIterations ? 0.5f : 1.0f; // The last pass whole.
+    for (Constraint& c : constraints_) {
+        if (!c.spec.active) {
+            continue;
+        }
+        Body* a = &bodies_.at(c.spec.a);
+        Body* b = c.spec.b != kWorld ? &bodies_.at(c.spec.b) : nullptr;
+        const bool a_moves = !a->frozen && !a->asleep;
+        const bool b_moves = b && !b->frozen && !b->asleep;
+        if (!a_moves && !b_moves) {
+            continue;
+        }
+        // The point: where each side holds it brought together.
+        const Vec3 pa = vadd(a->x, rotate(a->q, c.local_a));
+        const Vec3 pb = b ? vadd(b->x, rotate(b->q, c.local_b)) : c.local_b;
+        const Vec3 d = sub(pb, pa);
+        if (const float len = length(d); len > 1e-5f) {
+            const Vec3 n = scale(d, 1.0f / len);
+            const Vec3 ra = sub(pa, a->x);
+            float w = 0;
+            if (a_moves) {
+                const Vec3 an = cross(ra, n);
+                w += 1.0f / a->mass + dot(an, inv_inertia_world(*a, an));
+            }
+            Vec3 rb{};
+            if (b_moves) {
+                rb = sub(pb, b->x);
+                const Vec3 bn = cross(rb, n);
+                w += 1.0f / b->mass + dot(bn, inv_inertia_world(*b, bn));
+            }
+            // Half of it each pass (the turn a long lever gives overshoots).
+            const float lambda = relax * len / w;
+            if (a_moves) {
+                a->x = vadd(a->x, scale(n, lambda / a->mass));
+                a->q = turned(a->q, inv_inertia_world(*a, cross(ra, scale(n, lambda))));
+            }
+            if (b_moves) {
+                b->x = sub(b->x, scale(n, lambda / b->mass));
+                b->q = turned(b->q, inv_inertia_world(*b, cross(rb, scale(n, -lambda))));
+            }
+            c.force += lambda;
+        }
+        // The turn: welded, b keeps its turn in a's frame; hinged, the two
+        // axes kept one.
+        Vec3 r{};
+        if (c.spec.kind == ConstraintKind::Fixed) {
+            if (b) {
+                // To turn b by (and a the other way).
+                r = rotation_vector(mul(mul(a->q, c.rel), conj(b->q)));
+            } else {
+                // a's turn kept as it was (its conjugate stored): a turns by -r.
+                r = scale(rotation_vector(mul(conj(c.rel), conj(a->q))), -1.0f);
+            }
+        } else if (c.spec.kind == ConstraintKind::Hinge) {
+            const Vec3 aa = rotate(a->q, c.axis_a);
+            const Vec3 ab = b ? rotate(b->q, c.axis_b) : c.axis_b;
+            r = cross(ab, aa); // Turning b by +r (a by -r) brings them together.
+        }
+        if (const float angle = length(r); angle > 1e-6f) {
+            const Vec3 n = scale(r, 1.0f / angle);
+            float w = 0;
+            if (a_moves) {
+                w += dot(n, inv_inertia_world(*a, n));
+            }
+            if (b_moves) {
+                w += dot(n, inv_inertia_world(*b, n));
+            }
+            if (w > 0) {
+                const float lambda = relax * angle / w;
+                if (a_moves) {
+                    a->q = turned(a->q, inv_inertia_world(*a, scale(n, -lambda)));
+                }
+                if (b_moves) {
+                    b->q = turned(b->q, inv_inertia_world(*b, scale(n, lambda)));
+                }
+                c.torque += lambda;
+            }
+        }
+    }
+    }
+    (void)h;
+}
+
+void PhysicsProps::check_constraints() {
+    // OpenBL's: the correction a tick asked for, as a force (kg·units/s²),
+    // against the limit; the original's limits are pounds (lbs2kg), taken as
+    // the weight the constraint holds (times sv_gravity).
+    const float h = static_cast<float>(kTick / kSubsteps);
+    for (auto it = constraints_.begin(); it != constraints_.end();) {
+        Constraint& c = *it;
+        const float force = c.force / (h * h * kSubsteps), torque = c.torque / (h * h * kSubsteps);
+        c.force = c.torque = 0;
+        if ((c.spec.force_limit > 0 && force > c.spec.force_limit) ||
+            (c.spec.torque_limit > 0 && torque > c.spec.torque_limit)) {
+            const EntityId entity = c.spec.entity;
+            broken_.push_back(entity);
+            remove_constraint(entity);
+            it = constraints_.begin(); // (remove_constraint erased it.)
+            continue;
+        }
+        ++it;
+    }
+}
+
 void PhysicsProps::remove(EntityId id) {
     if (carry_ && carry_->body == id) {
         carry_.reset();
+    }
+    // Its constraints go with it.
+    std::vector<EntityId> held;
+    for (const Constraint& c : constraints_) {
+        if (c.spec.a == id || c.spec.b == id) {
+            held.push_back(c.spec.entity);
+        }
+    }
+    for (const EntityId e : held) {
+        remove_constraint(e);
     }
     bodies_.erase(id);
     debris_.erase(id);
@@ -1154,6 +1353,21 @@ void PhysicsProps::advance(World& world, double seconds) {
         if (active.empty()) {
             break;
         }
+        // A body held to another moves it: both are stepped.
+        for (const Constraint& c : constraints_) {
+            if (!c.spec.active || c.spec.b == kWorld) {
+                continue;
+            }
+            const bool a_in = std::find(active.begin(), active.end(), c.spec.a) != active.end();
+            const bool b_in = std::find(active.begin(), active.end(), c.spec.b) != active.end();
+            if (a_in != b_in) {
+                const EntityId other = a_in ? c.spec.b : c.spec.a;
+                wake(other);
+                if (movable(other, bodies_.at(other))) {
+                    active.push_back(other);
+                }
+            }
+        }
         // Each moving body's velocity as the tick begins, for impact damage.
         std::map<EntityId, std::pair<Vec3, Vec3>> before;
         for (const EntityId id : active) {
@@ -1176,6 +1390,10 @@ void PhysicsProps::advance(World& world, double seconds) {
                 b.x = vadd(b.x, scale(b.v, h));
                 b.q = turned(b.q, scale(b.w, h));
             }
+            // The constraints first, the collisions after them: what a body
+            // strikes has the last word (a shutter swung into its wall stops
+            // there rather than being pulled back into it each substep).
+            solve_constraints(h);
             std::vector<EntityId> woken;
             std::vector<Contact> contacts;
             for (std::size_t k = 0; k < active.size(); ++k) {
@@ -1195,8 +1413,12 @@ void PhysicsProps::advance(World& world, double seconds) {
                 // touches something.
                 const bool touching = std::any_of(b.touching.begin(), b.touching.end(),
                                                   [](const Vec3& n) { return dot(n, n) > 0; });
-                b.v = scale(b.v, std::max(0.0f, 1.0f - b.damping * h));
-                b.w = scale(b.w, std::max(0.0f, 1.0f - (b.rot_damping + (touching ? kRollDrag : 0.0f)) * h));
+                // Held by a constraint, a body's swing dies away: OpenBL's
+                // stand-in for Ipion's air drag (air_density, not read),
+                // without which a hanging lantern swings for ever.
+                const float drag = held_by_constraint(id) ? kConstraintDrag : 0.0f;
+                b.v = scale(b.v, std::max(0.0f, 1.0f - (b.damping + drag) * h));
+                b.w = scale(b.w, std::max(0.0f, 1.0f - (b.rot_damping + drag + (touching ? kRollDrag : 0.0f)) * h));
                 // Nothing faster than 4,000 units/s.
                 if (const float sp = length(b.v); sp > 4000.0f) {
                     b.v = scale(b.v, 4000.0f / sp);
@@ -1231,6 +1453,7 @@ void PhysicsProps::advance(World& world, double seconds) {
             }
         }
         watch_carried(world);
+        check_constraints();
         impact_damage(world, before);
     }
 }

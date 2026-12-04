@@ -712,6 +712,114 @@ public:
     }
 };
 
+// phys_ballsocket, phys_constraint and phys_hinge (CPhysConstraint, datadesc
+// built at 0x1002a500; docs/scripting/physics.md#constraints): they hold the
+// bodies "attach1" and "attach2" name (the world for none) at their origin
+// once the map runs (ActivateConstraint, 0x1002b4c0). Spawnflag 1: the two
+// pass through each other while it holds; 4: made inactive, holding nothing
+// until TurnOn; 8: not made until TurnOn (Source's meanings for 4 and 8).
+// "forcelimit" and "torquelimit" are pounds (lbs2kg); broken it fires
+// OnBreak and plays "breaksound". Inputs: Break, TurnOn, TurnOff.
+class PhysConstraint final : public Entity {
+public:
+    using Entity::Entity;
+
+    void activate(World& world) override {
+        Entity::activate(world);
+        if (!(spawnflags() & 8)) {
+            make(world, !(spawnflags() & 4));
+        }
+    }
+    bool input(World& world, std::string_view name, std::string_view parameter, EntityId activator,
+               EntityId caller) override {
+        PhysicsProps& physics = world.physics();
+        if (iequals(name, "Break") || iequals(name, "ConstraintBroken")) {
+            if (!broken_) {
+                broken_ = true;
+                physics.remove_constraint(id());
+                if (const std::string_view sound = value("breaksound"); !sound.empty()) {
+                    world.play_sound(id(), std::string(sound));
+                }
+                fire_output(world, "OnBreak", activator);
+            }
+        } else if (iequals(name, "TurnOn")) {
+            if (!broken_ && !physics.has_constraint(id())) {
+                make(world, true);
+            } else {
+                physics.set_constraint_active(id(), true);
+            }
+        } else if (iequals(name, "TurnOff")) {
+            physics.set_constraint_active(id(), false);
+        } else {
+            return Entity::input(world, name, parameter, activator, caller);
+        }
+        return true;
+    }
+    void save_state(formats::KvNode& out) const override {
+        Entity::save_state(out);
+        if (broken_) {
+            formats::add_value(out, "broken", "1");
+        }
+    }
+    void load_state(World& world, const formats::KvNode& in) override {
+        Entity::load_state(world, in);
+        broken_ = formats::value_of(in, "broken") == "1";
+        if (broken_) {
+            world.physics().remove_constraint(id());
+        }
+    }
+
+private:
+    void make(World& world, bool active) {
+        PhysicsProps& physics = world.physics();
+        // The first entity of each name with a body; a name for something
+        // without one (a light, a torch) holds to it as to the world.
+        const auto body_named = [&](std::string_view name) {
+            if (name.empty()) {
+                return PhysicsProps::kWorld;
+            }
+            for (const EntityId e : world.find_by_name(name)) {
+                if (physics.has(e) && !world.entity(e)->removed()) {
+                    return e;
+                }
+            }
+            return PhysicsProps::kWorld;
+        };
+        EntityId a = body_named(value("attach1")), b = body_named(value("attach2"));
+        if (a == PhysicsProps::kWorld) {
+            std::swap(a, b);
+        }
+        if (a == PhysicsProps::kWorld) {
+            return; // Nothing to hold.
+        }
+        PhysicsProps::ConstraintSpec spec;
+        spec.entity = id();
+        spec.kind = classname() == "phys_hinge"      ? PhysicsProps::ConstraintKind::Hinge
+                    : classname() == "phys_constraint" ? PhysicsProps::ConstraintKind::Fixed
+                                                       : PhysicsProps::ConstraintKind::BallSocket;
+        spec.a = a;
+        spec.b = b;
+        spec.origin = origin();
+        if (spec.kind == PhysicsProps::ConstraintKind::Hinge) {
+            // "hingeaxis": a second point on the axis.
+            formats::Vec3 to{};
+            std::sscanf(std::string(value("hingeaxis")).c_str(), "%f %f %f", &to[0], &to[1], &to[2]);
+            formats::Vec3 d{to[0] - spec.origin[0], to[1] - spec.origin[1], to[2] - spec.origin[2]};
+            const float len = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+            spec.axis = len > 1e-3f ? formats::Vec3{d[0] / len, d[1] / len, d[2] / len} : formats::Vec3{0, 0, 1};
+        }
+        // Pounds as kilograms, held against sv_gravity (OpenBL's reading).
+        constexpr float kPound = 0.45359237f, kGravity = PhysicsProps::kGravity;
+        spec.force_limit = number("forcelimit") * kPound * kGravity;
+        spec.torque_limit = number("torquelimit") * kPound * kGravity;
+        spec.active = active;
+        spec.no_collide = (spawnflags() & 1) != 0;
+        physics.add_constraint(spec);
+    }
+
+    bool broken_ = false;
+};
+
 // point_explosion (CPointExplosion, 0x10104650): Explode sets off the
 // params_explosion "explosion_params" names where it stands (World::explode);
 // with spawnflag 1 it is then removed.
@@ -820,6 +928,9 @@ void add_prop_classes(EntityClasses& classes) {
     classes["func_physbox"] = make<PhysBox>();
     classes["phys_convert"] = make<PhysConvert>();
     classes["point_explosion"] = make<PointExplosion>();
+    classes["phys_ballsocket"] = make<PhysConstraint>();
+    classes["phys_constraint"] = make<PhysConstraint>();
+    classes["phys_hinge"] = make<PhysConstraint>();
 }
 
 } // namespace openbl::sim
