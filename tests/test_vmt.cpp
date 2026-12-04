@@ -53,6 +53,30 @@ TEST_CASE("VMT without a shader block") {
     CHECK_THROWS_AS(parse_vmt("\"VertexLitGeneric\"\n}\n\"$basetexture\" \"x\"\n}"), FormatError);
 }
 
+TEST_CASE("VMT: a backslash line that costs the material its texture is read as a comment") {
+    // metal/fireescape1a (Chinatown's fire escapes), as shipped: read
+    // strictly, the backslashes are a key and every pair after them is off
+    // by one, so it names no $basetexture.
+    const auto escape = parse_vmt("\"LightmappedGeneric\"\r\n{\r\n\t\\\\\"$translucent\" 1\r\n\t\"$alphatest\" 1\r\n"
+                                  "\t\"$basetexture\" \"metal/FireEscape1a_CLR\"\r\n\t\"%compilePassBullets\" 1\r\n}\r\n");
+    CHECK(escape.param("$basetexture") == "metal/FireEscape1a_CLR");
+    CHECK(escape.param("$alphatest") == "1");
+    CHECK_FALSE(escape.param("$translucent"));
+    CHECK(escape.diagnostics.size() == 1);
+    // One that keeps its texture is left as the strict reading has it (the
+    // pairs after the line off by one: no $selfillum, no $surfaceprop).
+    const auto lamp = parse_vmt("\"VertexLitGeneric\"\n{\n\t\"$basetexture\" \"models/lamp\"\n\t\\\\\"$selfillum\" 1\n"
+                                "\t\"$surfaceprop\" \"metal\"\n}\n");
+    CHECK(lamp.param("$basetexture") == "models/lamp");
+    CHECK(lamp.param("\\\\") == "$selfillum");
+    CHECK_FALSE(lamp.param("$selfillum"));
+    CHECK_FALSE(lamp.param("$surfaceprop"));
+    // And one with no texture either way stays without.
+    const auto glass = parse_vmt("\"Refract\"\n{\n\t\\\\\"$model\" 1\n\t\"$dudvmap\" \"x\"\n}\n");
+    CHECK_FALSE(glass.param("$basetexture"));
+    CHECK(glass.param("\\\\") == "$model");
+}
+
 TEST_CASE("VMT keeps diagnostics from recovered errors") {
     const auto mat = parse_vmt("\"UnlitGeneric\" { \"$basetexture\" \"a\"");
     CHECK(mat.param("$basetexture") == "a");

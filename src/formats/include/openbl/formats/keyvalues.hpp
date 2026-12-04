@@ -34,6 +34,9 @@ struct KvOptions {
     // Treat \" inside quoted strings as a literal quote. vdata tables use it;
     // materials must not, as their paths contain backslashes.
     bool escaped_quotes = false;
+    // Two backslashes where a token would start comment the line out, as
+    // the "//" they were typed for (materials: parse_vmt).
+    bool backslash_comments = false;
 };
 
 // Never throws on malformed input: problems are recovered from and reported

@@ -116,7 +116,8 @@ private:
             if (is_space(text_[pos_])) {
                 line_ += text_[pos_] == '\n';
                 ++pos_;
-            } else if (text_.substr(pos_, 2) == "//") {
+            } else if (text_.substr(pos_, 2) == "//" ||
+                       (options_.backslash_comments && text_.substr(pos_, 2) == "\\\\")) {
                 while (pos_ < text_.size() && text_[pos_] != '\n') {
                     ++pos_;
                 }

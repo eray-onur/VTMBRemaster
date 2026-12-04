@@ -44,6 +44,10 @@ struct RenderMaterial {
     bool modulate = false;    // DecalModulate: multiplies what is behind it by 2 x the texture.
     bool missing = false;    // The .vmt could not be found or parsed.
     bool camera_feed = false; // $basetexture is the camera render target (func_monitor screens).
+    // A computer's screen (the TextConsole proxy): its picture is its
+    // terminal's, painted as it changes (PropRenderer::set_screen); the
+    // texture the material names is a placeholder, and not shown.
+    bool text_console = false;
     // Cable shader: the range its lighting is clamped to, as encoded values
     // ($minlight, $maxlight; docs/RENDERING.md#ropes-and-cables).
     float min_light = 0.0f;
@@ -155,6 +159,7 @@ public:
     // A black cube map and a white texture, for materials without an
     // environment map or mask.
     const rhi::Texture* black_cube() const { return black_cube_.get(); }
+    const rhi::Texture* black() const { return black_.get(); }
     const rhi::Texture* white() const { return white_.get(); }
 
     // Runs the material proxies of every loaded material and refreshes their
@@ -187,6 +192,7 @@ private:
     std::unique_ptr<rhi::Texture> flat_normal_;
     std::unique_ptr<rhi::Texture> black_cube_;
     std::unique_ptr<rhi::Texture> white_;
+    std::unique_ptr<rhi::Texture> black_;
     std::string default_envmap_;
     std::string map_dir_; // materials/maps/<map>/
     std::vector<formats::BspCubemap> cubemaps_;

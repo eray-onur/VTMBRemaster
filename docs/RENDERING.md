@@ -231,6 +231,17 @@ The original draws translucent things in BSP order, back to front from the eye, 
 
 OpenBL follows this with one queue per view (`render/translucent.hpp`, `formats/draw_order.hpp`): each renderer lists its translucent items with their BSP slot and distance, and the queue draws them in order. Water comes first. A particle effect is one item, placed by the bounds of its current particles. Sprite bounds are half the picture's larger side around the origin; props use their model bounds, characters a 32 × 32 × 72 box. With the skyline light cones of `sm_hub_1`, placing sprites by their origin alone put the skybox's translucent building facades over them (0.60 of the original's cone light); with their bounds the cones measure 0.87 as before.
 
+## No base texture
+
+A material that names no `$basetexture` at all (`shadertest/lightmap`) is drawn lit and otherwise plain, as Source draws it. The purple checkerboard is for a texture that is named and missing.
+
+## Refract glass
+
+Five scenery materials use the `Refract` shader: glass that bends what is behind it by a dudv map (`$refractamount`), tints it (`$refracttint`) and adds a reflection (`$envmap`, `$envmaptint`). None has a base texture. OpenBL does not bend or tint yet:
+
+- **The rain on Santa Monica's windows** (`santamonica/rain_refract_dudv`: amount 0.01, no reflection) is clear glass, and not drawn.
+- **The others** (the fish market's ice, the Malkavian mansion's life tube, the Ventrue tower's plastic wall) are drawn as their reflection alone, added to what is behind them.
+
 ## Decal materials on brush faces
 
 A material with `$decal 1` is drawn over the surface it lies on: Source offsets its depth wherever it is used. Maps rely on it with brush faces laid in the very plane of the ground: the fallen leaves of `ch_temple_1`'s garden are `decals/details/leaves` on `func_illusionary` slabs a unit thick, one of them with its top exactly at the ground's height. Drawn as any translucent face, such a face and the ground fight for each pixel, and the whole face comes and goes with the view. OpenBL lifts a brush face of a `$decal` material 0.1 units off its plane as the map loads (`kDecalFaceLift`, as the infodecals' pieces are lifted), which holds to about 1,500 units from the eye with the 2-unit near plane.

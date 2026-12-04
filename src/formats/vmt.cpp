@@ -89,6 +89,27 @@ Material parse_vmt(std::string_view text) {
     if (doc.roots.empty() || !doc.roots.front().is_block) {
         throw FormatError("material has no shader block");
     }
+    // A line "commented out" with two backslashes is no comment: the
+    // backslashes are a token, and with an odd number of tokens on the line
+    // every pair after it is off by one. Five materials lose their
+    // $basetexture so (metal/fireescape1a: Chinatown's fire escapes), and
+    // would be drawn with no texture at all. Those, and only those, are read
+    // again with such lines as the comments they were meant to be
+    // (docs/formats/materials.md).
+    const auto has_base = [](const KvDocument& d) {
+        return d.roots.front().find("$basetexture") != nullptr;
+    };
+    bool reread = false;
+    if (!has_base(doc) && text.find("\\\\") != std::string_view::npos) {
+        KvDocument lenient = parse_keyvalues(text, KvOptions{.backslash_comments = true});
+        if (!lenient.roots.empty() && lenient.roots.front().is_block && has_base(lenient)) {
+            doc = std::move(lenient);
+            reread = true;
+        }
+    }
+    if (reread) {
+        doc.diagnostics.push_back({doc.roots.front().line, "read with \\\\ lines as comments: it had no $basetexture otherwise"});
+    }
     if (doc.roots.size() > 1) {
         doc.diagnostics.push_back({doc.roots[1].line, "content after the shader block is ignored"});
     }

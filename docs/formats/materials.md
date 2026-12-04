@@ -64,12 +64,14 @@ The parser never fails on bad syntax. It recovers, and records a diagnostic with
 |---|---|---|
 | Block never closed (missing final `}`) | 27 | Closed at end of file |
 | Extra `}` after the material | 15 | Ignored |
-| `\\` typed instead of `//` to comment out a line | 125 lines | **Not a comment.** `\\` becomes a key, and the pairing of the following tokens shifts by one. Example: `lightsuperoff.vmt` ends up with a parameter named `\\` whose value is `$selfillum`, so `$selfillum` is never set. |
+| `\\` typed instead of `//` to comment out a line | 125 lines in 100 materials | **Not a comment.** `\\` becomes a key, and the pairing of the following tokens shifts by one. Example: `lightsuperoff.vmt` ends up with a parameter named `\\` whose value is `$selfillum`, so `$selfillum` is never set. **Except** where that costs the material its `$basetexture` (below) |
 | Windows smart quotes `“ ”` instead of `"` | 5 | Treated as ordinary characters, so `“metal”` is the literal value, quotes included |
 | Block opened with `}` instead of `{` | 1 | `materials/models/gibs/glass-gib.vmt` has no shader block and does not load |
 
 The handling of the `\\` lines and the smart quotes follows from the syntax rules above. It probably matches the original engine, so those parameters really were lost in the original game.
 
 To do: confirm in the original game, for example check whether `lightsuperoff` glows.
+
+**OpenBL's own: five materials read again.** In five materials the `\\` line comes before `$basetexture` and has an odd number of tokens, so the strict reading leaves them with no texture at all: `metal/fireescape1a` (Chinatown's fire escapes) and its model copy `gio_stairs/fireescape1a_clr`, `decals/signs/targetsilhouettea`, `hud/inventory_images/weapons_melee/fists`, and the Malkavian mansion's `sconcebulb`. `parse_vmt` reads those again with `\\` lines as comments, which gives them the texture and the parameters their authors meant (a diagnostic says so). The Unofficial Patch ships `fireescape1a.vmt` rewritten with `//`, which suggests the original did draw it wrong. The other 95 materials keep the strict reading.
 
 **Missing textures**: 115 of 10,913 `$basetexture` references point to textures that do not exist. Most are typos or files that were moved (`sprites/richo1` for `sprites/rico1`, and `doppleganger` paths). Two are `_rt_` render-target names, which the engine creates at runtime instead of loading from disk.

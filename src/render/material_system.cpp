@@ -71,6 +71,9 @@ MaterialSystem::MaterialSystem(rhi::Device& device, const AssetSource& assets)
     const std::uint8_t white[4] = {255, 255, 255, 255};
     const std::span<const std::byte> white_mip = std::as_bytes(std::span(white));
     white_ = device.create_texture({1, 1, 1, rhi::Format::RGBA8_UNorm}, std::span(&white_mip, 1));
+    const std::uint8_t dark[4] = {0, 0, 0, 255};
+    const std::span<const std::byte> dark_mip = std::as_bytes(std::span(dark));
+    black_ = device.create_texture({1, 1, 1, rhi::Format::RGBA8_UNorm}, std::span(&dark_mip, 1));
     const std::array<std::uint8_t, 24> black{0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255,
                                              0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255};
     const std::span<const std::byte> cube_mip = std::as_bytes(std::span(black));
@@ -579,6 +582,29 @@ RenderMaterial MaterialSystem::load(const std::string& name, std::optional<forma
                              "%compilenpcclip", "%compileinvisible", "%compilehint", "%compileskip",
                              "%compileareaportal", "%compileorigin", "%compilefog"}) {
         out.skip = out.skip || flag(*mat, tool);
+    }
+    for (const formats::KvNode& proxy : mat->proxies) {
+        out.text_console = out.text_console || formats::iequals(proxy.key, "TextConsole");
+    }
+    if (out.text_console || name == "models/scenery/furniture/alarmkeypad/screen") {
+        // A terminal's screen: dark until its text is painted on it (the
+        // texture it names is eight magenta texels square). A keypad's is
+        // the same placeholder, with no proxy: left dark.
+        out.base = out.base2 = black_.get();
+    }
+    if (out.shader == "refract") {
+        // Refract (docs/RENDERING.md#refract-glass): glass that bends what
+        // is behind it by a dudv map and adds its reflection. OpenBL draws
+        // the reflection alone, added to what is behind (which is left
+        // unbent and untinted); one with no reflection (the rain on Santa
+        // Monica's windows) is clear, and not drawn.
+        out.base = out.base2 = black_.get();
+        out.translucent = out.additive = true;
+        out.skip = out.skip || !out.envmap;
+    } else if (out.base == checker_.get() && !mat->param("$basetexture")) {
+        // No $basetexture named at all: lit, and otherwise plain. (The
+        // checkerboard is for a texture that is named and not there.)
+        out.base = out.base2 = white_.get();
     }
     return out;
 }
