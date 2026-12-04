@@ -21,6 +21,7 @@
 
 #include <functional>
 #include <map>
+#include <array>
 #include <optional>
 #include <random>
 #include <string>
@@ -37,6 +38,9 @@ struct NpcBlow {
     const MeleeAttack* attack = nullptr;
     const MeleeHitWindow* hit = nullptr;
     std::optional<sim::DiceDamage> blast;
+    // A shot's line through the player's box (from the muzzle on past them,
+    // or a bullet's last stretch): the player's hitboxes it meets decide it.
+    std::optional<std::array<formats::Vec3, 2>> shot;
 };
 
 // The weapon class NPC models name a gun's activities by
@@ -290,6 +294,10 @@ private:
         float range = 0;       // Range, in units (OpenBL: 40 a unit of Range).
         float attack_rate = 0; // Attack_Rate.
         float npc_rate_min = 1, npc_rate_max = 2.5f, npc_rate_range = 120; // NPC_Attack_Rate_Min/Max/Base_Range.
+        // Its magazine (the gun's Magazine Size; 0: none): fired empty, it
+        // reloads once its last shot has played, and is full after.
+        int magazine = 0, magazine_size = 0;
+        bool reload_due = false, reloading = false;
         bool fires_projectile = false;
         float projectile_velocity = 1000;
         std::string projectile_particles;

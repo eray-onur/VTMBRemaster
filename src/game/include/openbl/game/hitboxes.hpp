@@ -32,5 +32,9 @@ std::optional<HitboxHit> trace_hitboxes(const formats::MdlFile& mdl, const std::
 // stomach, arms and legs times theirs (1 each), gear (10) a hundredth; the
 // rest as it is.
 float npc_hit_group_scale(std::int32_t group);
+// The same on the player (vampire.dll's player TraceAttack, 0x10162c60):
+// the head times sk_player_head (2), the chest, stomach, arms and legs
+// times theirs (1 each); no gear case.
+float player_hit_group_scale(std::int32_t group);
 
 } // namespace openbl::game

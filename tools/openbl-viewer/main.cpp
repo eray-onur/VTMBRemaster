@@ -4556,14 +4556,32 @@ private:
             return;
         }
         if (!blow.attack) {
-            // A shot: no dodging nor blocking it; the attack against soak.
+            // A shot: no dodging nor blocking it; the attack against soak,
+            // scaled by the group of the player's hitboxes it meets (the
+            // player's TraceAttack, 0x10162c60: the head doubled); through
+            // the box but none of them, it misses (docs/scripting/damage.md#hit-groups).
+            std::int32_t group = 0;
+            if (blow.shot && characters_ && !body_model_.empty()) {
+                const auto bones = characters_->bone_pose(render::CharacterRenderer::kPlayerBody);
+                const formats::MdlFile* mdl = hitbox_model(body_model_);
+                if (bones && mdl && !mdl->hitbox_sets.empty()) {
+                    const auto hit = game::trace_hitboxes(*mdl, *bones, (*blow.shot)[0], (*blow.shot)[1]);
+                    if (!hit) {
+                        std::cout << (e->targetname().empty() ? e->classname() : e->targetname())
+                                  << "'s shot passes you by\n";
+                        return;
+                    }
+                    group = hit->group;
+                }
+            }
             roll.defense = 0;
-            const float points = sim::melee_damage(*me, roll, weapon->damage);
+            const float points = sim::melee_damage(*me, roll, weapon->damage, game::player_hit_group_scale(group));
             const int taken = player.hurt(*simulation_, points, weapon->damage.bits);
             impact(player.id(), e->value("additionalequipment"), static_cast<float>(taken), player.dead());
-            std::cout << (e->targetname().empty() ? e->classname() : e->targetname()) << " shoots you: attack "
-                      << roll.attack << " - soak " << roll.soak << " = " << roll.margin() << ", " << taken
-                      << " damage, " << sim::hit_points(*me) << " left\n";
+            std::cout << (e->targetname().empty() ? e->classname() : e->targetname())
+                      << (group == 1 ? " shoots you in the head: attack " : " shoots you: attack ") << roll.attack
+                      << " - soak " << roll.soak << " = " << roll.margin() << ", " << taken << " damage, "
+                      << sim::hit_points(*me) << " left\n";
             return;
         }
         const sim::DefenderReaction reaction = sim::defender_reaction(me->rules().health, roll.margin());

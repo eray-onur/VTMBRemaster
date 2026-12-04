@@ -773,6 +773,9 @@ TEST_CASE("Melee integration: shots meet the hitboxes, the head's damage doubled
     CHECK(game::npc_hit_group_scale(2) == 1.0f);
     CHECK(game::npc_hit_group_scale(7) == 1.0f);
     CHECK(game::npc_hit_group_scale(10) == doctest::Approx(0.01f));
+    CHECK(game::player_hit_group_scale(1) == 2.0f);
+    CHECK(game::player_hit_group_scale(2) == 1.0f);
+    CHECK(game::player_hit_group_scale(10) == 1.0f);
     // The hits doubled before the soak is taken: a margin of 2 (an attack
     // of 3, 1 soaked) less the soak again is 1; in the head, 4 less 1.
     const sim::Rules rules = sim::Rules::load(fs);
@@ -828,24 +831,32 @@ TEST_CASE("Melee integration: an NPC with a gun shoots the player from where he 
     REQUIRE(placed);
     player.move(world, {}, 1.0f / 60.0f);
     combat.provoke(world, gun);
-    int shots = 0;
+    int shots = 0, reloads = 0;
     float nearest = 1e9f;
-    for (int i = 1; i <= 60 * 15; ++i) {
+    for (int i = 1; i <= 60 * 30; ++i) {
         const float t = i / 60.0f;
         world.advance(1.0 / 60.0); // His senses run with the world.
         for (const game::NpcBlow& b : combat.update(world, actions, player, t, rng)) {
-            shots += b.attack == nullptr ? 1 : 0;
+            if (i <= 60 * 15) {
+                shots += b.attack == nullptr ? 1 : 0;
+                CHECK(b.shot.has_value()); // Its line, for the player's hitboxes.
+            }
+        }
+        for (const std::string& line : combat.take_log()) {
+            reloads += line.find("reloads") != std::string::npos ? 1 : 0;
         }
         actions.update(world, t);
         const formats::Vec3 p = world.entity(gun)->position();
         nearest = std::min(nearest, std::hypot(p[0] - player.feet()[0], p[1] - player.feet()[1]));
     }
     // He stays where he stands and hits now and then (a pause of 1 to 2.5 s
-    // at 120 units, longer further off; some shots miss).
-    MESSAGE(shots << " shots hit in 15 s");
+    // at 120 units, longer further off; some shots miss); his six rounds
+    // spent, he reloads (ACT_RELOAD_SMITH).
+    MESSAGE(shots << " shots hit in 15 s, " << reloads << " reloads in 30 s");
     CHECK(nearest > 150.0f);
     CHECK(shots >= 2);
     CHECK(shots <= 12);
+    CHECK(reloads >= 1);
 }
 
 TEST_CASE("Melee integration: a Chang brother throws energy balls at the player from afar") {

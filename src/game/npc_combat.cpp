@@ -145,6 +145,8 @@ NpcCombat::Fighter* NpcCombat::fighter(sim::World& world, sim::EntityId id) {
         f.fires_projectile = item->second.fires_projectile;
         f.projectile_velocity = item->second.projectile_velocity;
         f.projectile_particles = item->second.projectile_particles;
+        f.magazine_size = std::max(item->second.magazine, 0);
+        f.magazine = f.magazine_size;
         return &fighters_.emplace(id, std::move(f)).first->second;
     }
     if (item == rules->item_defs.end() || !sim::melee_item(item->second) || item->second.anim_prefix.empty()) {
@@ -423,7 +425,7 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
                                             sim::contents::Solid | sim::contents::Moveable, b.attacker);
         const auto t = segment_box(b.position, b.direction, step, box_lo, box_hi);
         if (t && *t <= wall.fraction * step) {
-            blows.push_back({b.attacker, nullptr, nullptr});
+            blows.push_back({b.attacker, nullptr, nullptr, std::nullopt, std::array<formats::Vec3, 2>{b.position, to}});
             it = bullets_.erase(it);
             continue;
         }
@@ -770,6 +772,29 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
             brawl_act(world, actions, player, id, f, *e, time, dt);
             continue;
         }
+        // A gunman fired empty reloads where he stands (Source's
+        // COND_NO_PRIMARY_AMMO, SCHED_RELOAD and TASK_RELOAD, which the
+        // Troika schedules keep): once his last shot has played, his
+        // weapon's reload (ACT_RELOAD_<class>: the .38's 3.2 s) with the
+        // magazine's reload_npc sound; full when it is over.
+        if (f.ranged && (f.reload_due || f.reloading)) {
+            if (actions.reacting(id)) {
+                continue;
+            }
+            if (f.reloading) {
+                f.reloading = false;
+                f.magazine = f.magazine_size;
+            } else {
+                f.reload_due = false;
+                if (actions.play(world, id, {"ACT_RELOAD_" + f.suffix, "ACT_RELOAD"}, time, std::nullopt, false)) {
+                    sim::play_item_sound(world, e->value("additionalequipment"), "reload_npc", id);
+                    f.reloading = true;
+                    log_.push_back(name_of(*e) + " reloads");
+                    continue;
+                }
+                f.magazine = f.magazine_size; // (No reload of its own: full at once.)
+            }
+        }
         if (distance > reach + 8.0f) {
             // Running at the player, up to reach.
             std::string move = "ACT_RUN_" + f.suffix;
@@ -836,6 +861,9 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
             }
             actions.play(world, id, {"ACT_RANGE_ATTACK_" + f.suffix}, time, std::nullopt, false);
             sim::play_item_sound(world, e->value("additionalequipment"), "attack_npc", id);
+            if (f.magazine_size > 0 && --f.magazine <= 0) {
+                f.reload_due = true;
+            }
             const float pause = std::uniform_real_distribution<float>(f.npc_rate_min, f.npc_rate_max)(rng);
             f.next_attack = time + std::max(f.attack_rate, f.attack_rate + (pause - f.attack_rate) * distance / f.npc_rate_range);
             // The shot: at the player's chest, off by up to half the spread.
@@ -862,7 +890,8 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
                                     std::max(f.range, len * 2 + 64), f.projectile_particles});
                 continue;
             }
-            // Against the player's box, unless the world is in the way first.
+            // Against the player's box, unless the world is in the way first
+            // (the player's hitboxes then decide it: NpcBlow::shot).
             const auto t0 = segment_box(muzzle, dir, len * 2 + 64, box_lo, box_hi);
             if (!t0) {
                 continue; // Missed.
@@ -871,7 +900,11 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
             const sim::Trace wall = world.trace(muzzle, hit, {0, 0, 0}, {0, 0, 0},
                                                 sim::contents::Solid | sim::contents::Moveable, id);
             if (wall.fraction >= 1.0f) {
-                blows.push_back({id, nullptr, nullptr});
+                const float far = len * 2 + 64;
+                blows.push_back({id, nullptr, nullptr, std::nullopt,
+                                 std::array<formats::Vec3, 2>{
+                                     muzzle, formats::Vec3{muzzle[0] + dir[0] * far, muzzle[1] + dir[1] * far,
+                                                           muzzle[2] + dir[2] * far}}});
             }
             continue;
         }

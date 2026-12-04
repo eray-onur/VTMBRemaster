@@ -70,4 +70,8 @@ float npc_hit_group_scale(std::int32_t group) {
     }
 }
 
+float player_hit_group_scale(std::int32_t group) {
+    return group == 1 ? 2.0f : 1.0f; // sk_player_head; the rest 1.
+}
+
 } // namespace openbl::game
