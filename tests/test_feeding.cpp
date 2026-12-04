@@ -348,11 +348,21 @@ TEST_CASE("Feeding integration: rats in the cone, one pulse each; the Nosferatu'
     CHECK(me.current("BloodPool") == 4);
     CHECK(sim::dead(*w.character(second)));
     me.remove_effect("Clan (Nosferatu)");
-    // A Ventrue: refused.
+    // Fx_Cannot_Rat_Feed (the Ventrue's clan effect): the rat is taken, its
+    // pulse gives nothing, and as the feed ends that is said.
     me.add_effect("Clan (Ventrue)");
     const sim::EntityId third = make_rat(w, player, 180.0f, 50.0f);
-    CHECK(sim::attempt_feed(w, player, third, false, rng) == sim::FeedAttempt::CannotRatFeed);
+    me.set("BloodPool", 1);
+    w.take_infobars();
+    REQUIRE(sim::attempt_feed(w, player, third, false, rng) == sim::FeedAttempt::Fed);
+    w.advance(0.7);
+    CHECK(me.current("BloodPool") == 1);
+    CHECK(sim::dead(*w.character(third)));
     CHECK(player.feeding() == sim::kNoEntity);
+    const auto bars = w.take_infobars();
+    CHECK(std::any_of(bars.begin(), bars.end(),
+                      [](const sim::World::InfobarMessage& m) { return formats::iequals(m.type, "Feed_Failed_Cannot_Rat_Feed"); }));
+    CHECK_FALSE(player.vomiting());
     me.remove_effect("Clan (Ventrue)");
     // The embrace on a rat: the grab, the loop, the release, no bite.
     const sim::EntityId fourth = make_rat(w, player, 180.0f, 50.0f);
@@ -386,6 +396,82 @@ TEST_CASE("Feeding integration: rats in the cone, one pulse each; the Nosferatu'
     CHECK(phases[1].ends_with("_loop"));
     CHECK(phases[2].ends_with("_release"));
     CHECK_FALSE(feed.active());
+}
+
+TEST_CASE("Feeding integration: bad blood is drunk, then vomited; a Ventrue drinks a commoner") {
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem gfs(*game);
+    game::Session session(gfs, {});
+    session.start("sm_hub_1");
+    sim::World& w = session.world();
+    sim::Player& player = *w.player();
+    sim::Character& me = *player.character();
+    player.set_value("model", game::player_body_model(*w.rules(), me)); // Its vomit_ sequences.
+    std::mt19937 rng(5);
+    const formats::Vec3 at = w.entity(w.find("pedestrian_male").front())->position();
+    int made = 0;
+    const auto victim = [&](const char* stattemplate) {
+        char origin[96];
+        std::snprintf(origin, sizeof origin, "%g %g %g", at[0], at[1] + 80.0f * static_cast<float>(++made), at[2]);
+        const sim::EntityId id = w.create({{"classname", "npc_VPedestrian"},
+                                           {"origin", origin},
+                                           {"angles", "0 0 0"},
+                                           {"model", "models/character/npc/common/citizen/male/male_citizen_1.mdl"},
+                                           {"stattemplate", stattemplate}});
+        w.spawn(id);
+        return id;
+    };
+
+    // A zombie (Has_Badblood): not refused; three pulses drunk, then let go.
+    const sim::EntityId zombie = victim("Zombie");
+    REQUIRE(w.character(zombie));
+    me.set("BloodPool", 5);
+    w.take_infobars();
+    REQUIRE(sim::attempt_feed(w, player, zombie, false, rng) == sim::FeedAttempt::Fed);
+    for (int i = 0; i < 200 && me.current("BloodPool") < 8 && player.feeding() != sim::kNoEntity; ++i) {
+        w.advance(0.05);
+    }
+    REQUIRE(me.current("BloodPool") == 8);
+    player.stop_feeding(w);
+    // As it ends: Feed_Failed_BadBlood, and the three points vomited, two a
+    // loop of vomit_idle after vomit_into, one loop more, then vomit_getout.
+    const auto bars = w.take_infobars();
+    CHECK(std::any_of(bars.begin(), bars.end(),
+                      [](const sim::World::InfobarMessage& m) { return formats::iequals(m.type, "Feed_Failed_BadBlood"); }));
+    REQUIRE(player.vomiting());
+    CHECK(player.vomiting()->phase == sim::Player::Vomit::Phase::Into);
+    CHECK(me.current("BloodPool") == 8);
+    // The ventrue_male_armor_0 / brujah sequences: vomit_into 65/30 s, vomit_idle 85/30 s.
+    w.advance(65.0 / 30.0 + 85.0 / 30.0 + 0.05);
+    CHECK(me.current("BloodPool") == 6);
+    CHECK(player.vomiting()->phase == sim::Player::Vomit::Phase::Idle);
+    CHECK(sim::attempt_feed(w, player, victim("CivilianGeneric"), false, rng) == sim::FeedAttempt::NotFeedable);
+    w.advance(85.0 / 30.0);
+    CHECK(me.current("BloodPool") == 5);
+    for (int i = 0; i < 200 && player.vomiting(); ++i) {
+        w.advance(0.1);
+    }
+    CHECK_FALSE(player.vomiting());
+    CHECK(me.current("BloodPool") == 5);
+
+    // A Ventrue (Is_Blueblood): a commoner is drunk, nothing said or vomited.
+    me.set("Clan", 8);
+    REQUIRE(formats::vdata_field(sim::template_of(w, player.id()).general, "Is_BlueBlood") == "1");
+    const sim::EntityId citizen = victim("CivilianGeneric");
+    me.set("BloodPool", 5);
+    w.take_infobars();
+    REQUIRE(sim::attempt_feed(w, player, citizen, false, rng) == sim::FeedAttempt::Fed);
+    for (int i = 0; i < 200 && me.current("BloodPool") < 7; ++i) {
+        w.advance(0.05);
+    }
+    player.stop_feeding(w);
+    CHECK(me.current("BloodPool") == 7);
+    CHECK(w.take_infobars().empty());
+    CHECK_FALSE(player.vomiting());
 }
 
 TEST_CASE("Feeding integration: a victim with its back to a wall throws the player off") {

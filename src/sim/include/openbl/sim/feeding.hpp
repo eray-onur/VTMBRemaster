@@ -54,13 +54,10 @@ int feed_bonus(const Character& me, const Character& them, const formats::CharTe
 bool thrown_back(const World& world, EntityId victim, EntityId player);
 
 enum class FeedAttempt {
-    Fed,           // Feeding began.
-    NoVictim,      // Nothing to feed on.
-    NotFeedable,   // Not a victim (dead, drained, "NoBiting", already feeding).
-    CannotRatFeed, // A Ventrue (Fx_Cannot_Rat_Feed) on a rat (Feed_Failed_Cannot_Rat_Feed).
-    NotBlueblood,  // A Ventrue, and the victim no blue blood (Feed_Failed_Not_Blueblood).
-    BadBlood,      // The victim's blood is bad (Feed_Failed_BadBlood).
-    Resisted,      // It fought the player off (Feed_Attempt_Failed).
+    Fed,         // Feeding began.
+    NoVictim,    // Nothing to feed on.
+    NotFeedable, // Not a victim (dead, drained, "NoBiting"), or the player feeding or vomiting already.
+    Resisted,    // It fought the player off (Feed_Attempt_Failed).
 };
 
 // The player tries to feed on `victim` (`fighting`: the victim fights the
@@ -68,7 +65,9 @@ enum class FeedAttempt {
 // fighting, the victim rolls its Hacking feat (the original's NPC feed
 // resistance) at difficulty 6 and holds the player off if its successes
 // reach the player's Close_Combat_Brawl. Fed: the player feeds until
-// Player::stop_feeding or the victim is drained.
+// Player::stop_feeding or the victim is drained. Neither a Ventrue nor bad
+// blood refuses it: what they cost comes as the feed ends
+// (docs/scripting/feeding.md#after-the-feed; Player::stop_feeding).
 FeedAttempt attempt_feed(World& world, Player& player, EntityId victim, bool fighting, std::mt19937& rng);
 
 } // namespace openbl::sim

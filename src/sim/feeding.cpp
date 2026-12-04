@@ -149,27 +149,12 @@ FeedAttempt attempt_feed(World& world, Player& player, EntityId victim, bool fig
     // CanBeFedUponBy, CanBeFedUpon: alive, with blood, not "NoBiting", and
     // the player not feeding already.
     if (dead(*them) || them->current("BloodPool") <= 0 || general_flag(theirs, "NoBiting") ||
-        player.feeding() != kNoEntity) {
+        player.feeding() != kNoEntity || player.vomiting()) {
         return FeedAttempt::NotFeedable;
     }
     // A full pool refuses nothing: the original's AttemptFeed (0x10168a24)
     // reads the blood and its maximum and lets them be; Feed_Failed_Sated is
     // never shown. Its pulses then give no more blood (IncBloodPool's cap).
-    // Fx_Cannot_Rat_Feed (the Ventrue): the original takes hold of the rat
-    // and its pulses give nothing (Feed, 0x1033a5f1); OpenBL refuses with
-    // the message the data keeps for it (no sound shipped).
-    if (rat_victim(world, victim) && me->fx("Fx_Cannot_Rat_Feed") > 0) {
-        world.infobar("Feed_Failed_Cannot_Rat_Feed", 53);
-        return FeedAttempt::CannotRatFeed;
-    }
-    if (general_flag(template_of(world, player.id()), "Is_BlueBlood") && !general_flag(theirs, "Is_BlueBlood")) {
-        player.infobar(world, "feed_failed_not_blueblood");
-        return FeedAttempt::NotBlueblood;
-    }
-    if (general_flag(theirs, "Has_Badblood")) {
-        player.infobar(world, "feed_failed_badblood");
-        return FeedAttempt::BadBlood;
-    }
     // ResistsFeeding: only when fighting the player, unless "FastFood" or
     // Fx_No_Resist_Feeding.
     const bool resists = fighting && !general_flag(theirs, "FastFood") && them->fx("Fx_No_Resist_Feeding") == 0;
@@ -201,6 +186,9 @@ void Player::begin_feeding(World& world, EntityId victim, int bonus) {
     f.victim = victim;
     f.bonus = bonus;
     f.rat = rat_victim(world, victim);
+    // Fx_Cannot_Rat_Feed (the Ventrue): the rat is taken, and its pulses give
+    // nothing (Feed, 0x1033a5f1), counted all the same.
+    f.cannot_rat = f.rat && character() && character()->fx("Fx_Cannot_Rat_Feed") > 0;
     // Feed: a rat gives the Nosferatu (FX_Increased_Rat_Feed) three points a
     // pulse, and a penalty is forgotten on one.
     if (f.rat && character() && character()->fx("FX_Increased_Rat_Feed") > 0) {
@@ -248,10 +236,88 @@ void Player::stop_feeding(World& world) {
     if (const Character* them = world.character(feeding_->victim); them && !sim::dead(*them)) {
         play_character_sound(world, feeding_->victim, "fed_upon_end");
     }
+    const Feeding f = *feeding_;
     feeding_.reset();
+    // FeedEnd (0x10169660): a Ventrue (the player's template Is_Blueblood,
+    // FeedsOnBlueBloodsOnly) who drank a commoner: of a Tramp, sick one time
+    // in two; of anyone else, nothing (nor the checks below). Then bad
+    // blood; then a rat under Fx_Cannot_Rat_Feed. Vomiting asks for blood
+    // drunk.
+    const formats::CharTemplate theirs = template_of(world, f.victim);
+    if (general_flag(template_of(world, id()), "Is_BlueBlood") && !general_flag(theirs, "Is_BlueBlood")) {
+        if (general_flag(theirs, "Tramp") && std::uniform_int_distribution<int>(0, 100)(world.sound_rng()) < 50) {
+            infobar(world, "feed_failed_was_lowborn");
+            if (f.drunk > 0) {
+                start_vomit(world, f.drunk);
+            }
+        }
+        return;
+    }
+    if (general_flag(theirs, "Has_Badblood")) {
+        infobar(world, "feed_failed_badblood");
+        if (f.drunk > 0) {
+            start_vomit(world, f.drunk);
+        }
+        return;
+    }
+    if (f.cannot_rat) {
+        world.infobar("Feed_Failed_Cannot_Rat_Feed", 53);
+    }
+}
+
+void Player::start_vomit(World& world, int blood) {
+    const std::string model(value("model"));
+    const auto into = world.sequence_seconds(model, "vomit_into");
+    if (!into || !world.sequence_seconds(model, "vomit_idle")) {
+        if (Character* me = character()) {
+            me->add("BloodPool", -blood); // No sequences to throw it up by: at once.
+        }
+        return;
+    }
+    Vomit v;
+    v.left = blood;
+    v.until = world.time() + *into;
+    vomit_ = v;
+    world.touch();
 }
 
 void Player::feed_tick(World& world) {
+    // Vomiting: its sequences in turn, the idle's loops losing the blood.
+    while (vomit_ && world.time() >= vomit_->until) {
+        Vomit& v = *vomit_;
+        const std::string model(value("model"));
+        const auto seconds = [&](const char* label) {
+            return static_cast<double>(std::max(world.sequence_seconds(model, label).value_or(0.0f), 0.1f));
+        };
+        if (v.phase == Vomit::Phase::Into) {
+            v.phase = Vomit::Phase::Idle;
+            ++v.loops;
+            v.until += seconds("vomit_idle");
+        } else if (v.phase == Vomit::Phase::Idle && v.done) {
+            v.phase = Vomit::Phase::Getout;
+            v.until += seconds("vomit_getout");
+        } else if (v.phase == Vomit::Phase::Idle) {
+            // A loop's end: two points lost (at least one while any are
+            // left); none left, done, unless Thaumaturgy_Purge holds.
+            const int lost = std::min(v.left, 2);
+            if (Character* me = character(); me && lost > 0) {
+                me->add("BloodPool", -lost);
+            }
+            v.left -= lost;
+            if (v.left <= 0) {
+                const Character* me = character();
+                const bool purging = me && std::any_of(me->effects().begin(), me->effects().end(), [](const std::string& e) {
+                                         return formats::iequals(e, "Thaumaturgy_Purge");
+                                     });
+                v.done = !purging;
+            }
+            ++v.loops;
+            v.until += seconds("vomit_idle");
+        } else {
+            vomit_.reset();
+        }
+        world.touch();
+    }
     if (!feeding_) {
         return;
     }
@@ -276,8 +342,18 @@ void Player::feed_tick(World& world) {
             ++feeding_->bonus;
             --points;
         }
+        // (A rat under Fx_Cannot_Rat_Feed gives nothing, its pulses counted;
+        // else each point the pool takes counts, IncBloodPool's cap leaving
+        // a full one's uncounted.)
+        if (feeding_->cannot_rat) {
+            feeding_->drunk += points;
+            points = 0;
+        }
         for (int i = 0; i < points; ++i) {
-            me->add("BloodPool", 1);
+            const int had = me->current("BloodPool");
+            if (me->add("BloodPool", 1) > had) {
+                ++feeding_->drunk;
+            }
             heal(*me, me->rules().health.blood_to_health);
         }
         // DecBloodPool: the victim loses it, its health falling with its

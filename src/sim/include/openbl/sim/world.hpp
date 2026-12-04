@@ -795,8 +795,18 @@ private:
         float seconds = 0;
         bool loops = false;
     };
-    // By model path, then lowercase label; an unreadable model has none.
+    // By model path, then lowercase label: its own sequences and its
+    // includes' (depth first, the first of a label kept, as the renderer
+    // finds them); an unreadable model has none.
     mutable std::map<std::string, std::map<std::string, ModelSequence, std::less<>>, std::less<>> model_sequences_;
+    // Each file's own sequences in order, and the models it includes (read
+    // once, the includes shared by many models).
+    struct ModelFile {
+        std::vector<std::pair<std::string, ModelSequence>> sequences;
+        std::vector<std::string> includes;
+    };
+    mutable std::map<std::string, std::shared_ptr<const ModelFile>, std::less<>> model_files_;
+    std::shared_ptr<const ModelFile> model_file(const std::string& path) const;
     const ModelSequence* model_sequence(std::string_view model, std::string_view label) const;
     // Sounds.
     void update_sounds(double dt);

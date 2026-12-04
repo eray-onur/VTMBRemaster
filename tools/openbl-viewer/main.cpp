@@ -1367,6 +1367,23 @@ public:
                 cmd.yaw = feed_animation_.yaw();
             }
         }
+        // Vomiting a feed's blood (docs/scripting/feeding.md#after-the-feed):
+        // the player stands still, seen from behind while it lasts (OpenBL's:
+        // the original's camera then was not read).
+        if (player.vomiting()) {
+            cmd.forward = 0;
+            cmd.side = 0;
+            cmd.jump = false;
+            cmd.crouch = false;
+            if (!vomit_view_held_) {
+                vomit_in_third_person_ = camera_mode_.third_person();
+                vomit_view_held_ = true;
+                camera_mode_.set_third_person(true);
+            }
+        } else if (vomit_view_held_ && player.feeding() == sim::kNoEntity && !feed_animation_.active()) {
+            vomit_view_held_ = false;
+            camera_mode_.set_third_person(vomit_in_third_person_);
+        }
         // A stealth kill: the player stands over the victim, facing it.
         if (stealth_kill_.active()) {
             cmd.forward = 0;
@@ -1597,6 +1614,14 @@ public:
         } else if (fed) {
             animation.sequence = fed->sequence;
             animation.restart = fed->restart;
+            animation.move_yaw = 0;
+            animation.speed = 0;
+        } else if (const auto& vomit = player.vomiting()) {
+            using Phase = sim::Player::Vomit::Phase;
+            animation.sequence = vomit->phase == Phase::Into   ? "vomit_into"
+                                 : vomit->phase == Phase::Idle ? "vomit_idle"
+                                                               : "vomit_getout";
+            animation.restart = vomit->loops;
             animation.move_yaw = 0;
             animation.speed = 0;
         } else if (knockdown_) {
@@ -4471,6 +4496,7 @@ private:
     game::StealthKillAnimation stealth_kill_{npc_actions_};
     sim::EntityId stealth_target_ = sim::kNoEntity;
     bool stealth_view_held_ = false, stealth_in_third_person_ = false;
+    bool vomit_view_held_ = false, vomit_in_third_person_ = false; // The view held while vomiting, and as it was.
     std::string stealth_shot_; // The camera shot this kill plays (one of stealth_kill.txt's at random).
     bool fed_in_third_person_ = false;
     float feed_started_ = 0, feed_yaw_ = 0; // When the embrace began, and the view's yaw then.

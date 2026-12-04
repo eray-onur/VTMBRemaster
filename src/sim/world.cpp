@@ -2199,28 +2199,63 @@ bool World::convert_to_physics(EntityId id, bool debris, bool restoring) {
     return true;
 }
 
+std::shared_ptr<const World::ModelFile> World::model_file(const std::string& path) const {
+    if (const auto it = model_files_.find(path); it != model_files_.end()) {
+        return it->second;
+    }
+    std::shared_ptr<ModelFile> file;
+    const auto data = files_ && path.ends_with(".mdl") ? files_->read(path) : std::nullopt;
+    if (data) {
+        try {
+            const formats::MdlFile mdl = formats::parse_mdl(*data);
+            file = std::make_shared<ModelFile>();
+            for (const formats::MdlSequence& s : mdl.sequences) {
+                ModelSequence out;
+                if (s.animation >= 0 && static_cast<std::size_t>(s.animation) < mdl.animations.size()) {
+                    const auto& a = mdl.animations[static_cast<std::size_t>(s.animation)];
+                    out.seconds = a.frame_count > 1 && a.fps > 0 ? static_cast<float>(a.frame_count - 1) / a.fps : 0.0f;
+                }
+                out.loops = (s.flags & 1) != 0; // STUDIO_LOOPING.
+                file->sequences.emplace_back(lower(s.label), out);
+            }
+            for (const std::string& include : mdl.include_models) {
+                file->includes.push_back(formats::normalize_game_path(include));
+            }
+        } catch (const std::exception&) {
+            file.reset();
+        }
+    }
+    model_files_.emplace(path, file);
+    return file;
+}
+
 const World::ModelSequence* World::model_sequence(std::string_view model, std::string_view label) const {
     const std::string path = formats::normalize_game_path(model);
     auto it = model_sequences_.find(path);
     if (it == model_sequences_.end()) {
         it = model_sequences_.emplace(path, std::map<std::string, ModelSequence, std::less<>>{}).first;
-        const auto data = files_ && path.ends_with(".mdl") ? files_->read(path) : std::nullopt;
-        if (data) {
-            try {
-                const formats::MdlFile mdl = formats::parse_mdl(*data);
-                for (const formats::MdlSequence& s : mdl.sequences) {
-                    ModelSequence out;
-                    if (s.animation >= 0 && static_cast<std::size_t>(s.animation) < mdl.animations.size()) {
-                        const auto& a = mdl.animations[static_cast<std::size_t>(s.animation)];
-                        out.seconds = a.frame_count > 1 && a.fps > 0 ? static_cast<float>(a.frame_count - 1) / a.fps : 0.0f;
-                    }
-                    out.loops = (s.flags & 1) != 0; // STUDIO_LOOPING.
-                    if (&s == &mdl.sequences.front()) {
-                        it->second.emplace("#0", out);
-                    }
-                    it->second.emplace(lower(s.label), out); // The first of a label.
+        // Depth first through the includes, the first of a label kept; "#0"
+        // the model's first sequence.
+        std::vector<std::string> stack{path}, seen;
+        while (!stack.empty() && seen.size() < 64) {
+            const std::string at = stack.back();
+            stack.pop_back();
+            if (std::find(seen.begin(), seen.end(), at) != seen.end()) {
+                continue;
+            }
+            seen.push_back(at);
+            const auto file = model_file(at);
+            if (!file) {
+                continue;
+            }
+            for (const auto& [name, sequence] : file->sequences) {
+                if (it->second.empty()) {
+                    it->second.emplace("#0", sequence);
                 }
-            } catch (const std::exception&) {
+                it->second.emplace(name, sequence);
+            }
+            for (auto inc = file->includes.rbegin(); inc != file->includes.rend(); ++inc) {
+                stack.push_back(*inc);
             }
         }
     }

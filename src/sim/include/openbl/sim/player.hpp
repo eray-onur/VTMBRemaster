@@ -203,10 +203,33 @@ public:
     // FeedBegin (attempt_feed calls it): the pulses' clock, the sounds;
     // `bonus` points of blood more with the first pulse.
     void begin_feeding(World& world, EntityId victim, int bonus = 0);
-    // Let go (the feed key released), or the victim gone: the sounds' ends.
+    // Let go (the feed key released), or the victim gone: the sounds' ends,
+    // and what the blood drunk costs (FeedEnd, 0x10169660;
+    // docs/scripting/feeding.md#after-the-feed): a Ventrue who drank a
+    // commoner's blood (no Is_Blueblood) of a Tramp is sick of it one time
+    // in two (RandomInt(0, 100) < 50: Feed_Failed_Was_Lowborn), and bad blood
+    // (Has_Badblood) sickens anyone else (Feed_Failed_BadBlood): the player
+    // vomits the feed's blood. A rat drunk under Fx_Cannot_Rat_Feed says so
+    // (Feed_Failed_Cannot_Rat_Feed).
     void stop_feeding(World& world);
-    // The pulses due (the world calls it each tick).
+    // The pulses due, and the vomiting's progress (the world calls it each
+    // tick).
     void feed_tick(World& world);
+    // Vomiting the blood a feed gave (the original's SetAnimation(12), its
+    // activities by 0x10164040): ACT_VOMIT_INTO (vomit_into), then
+    // ACT_VOMIT_IDLE (vomit_idle) looping, each loop losing two points (one,
+    // the last), until none are left and one loop more (unless the trait
+    // effect Thaumaturgy_Purge holds), then ACT_VOMIT_GETOUT (vomit_getout).
+    // The sequences' lengths are the body model's ("model"); a model without
+    // them (the Gangrel's, the Nosferatu's) loses the blood at once.
+    struct Vomit {
+        enum class Phase { Into, Idle, Getout } phase = Phase::Into;
+        int left = 0;            // Points still to lose.
+        bool done = false;       // All lost: the next loop is the last.
+        double until = 0;        // When the phase's sequence ends.
+        std::uint32_t loops = 0; // Idle loops begun (the body restarts its sequence with each).
+    };
+    const std::optional<Vomit>& vomiting() const { return vomit_; }
     // An infobar message by type (World::infobar: its sound and the HUD's
     // message; `detail` a Data type's number).
     void infobar(World& world, std::string_view name, std::string_view detail = {});
@@ -261,10 +284,14 @@ private:
         int bonus = 0;       // Points more with the next pulse; below 0, points the pulses skip.
         int per_pulse = 1;   // Points a pulse gives (3 from a rat with FX_Increased_Rat_Feed).
         bool rat = false;    // A rat: the Feed_On_Animal_ sounds.
+        bool cannot_rat = false; // A rat under Fx_Cannot_Rat_Feed: its pulses give nothing.
+        int drunk = 0;       // The points gained (m_iFedBlood, +0x14a0): what vomiting costs.
         int victim_full = 1; // The victim's blood when full.
         SoundId heartbeat = 0, loop = 0, victim_loop = 0;
     };
     std::optional<Feeding> feeding_;
+    std::optional<Vomit> vomit_;
+    void start_vomit(World& world, int blood);
     std::optional<float> view_yaw_;
     float view_pitch_ = 0; // Degrees, down positive.
     std::optional<Character> character_;
