@@ -41,24 +41,6 @@ int whole(std::mt19937& rng, int lo, int hi) {
     return std::uniform_int_distribution<int>(lo, hi)(rng);
 }
 
-// A weapon's activity as its class and the ones it falls back on name it
-// (the weapon classes' activity tables: the blade's, then the katana's,
-// then the shared one-handed ones), plainest last.
-std::vector<std::string> activity_chain(std::string_view activity, std::string_view suffix) {
-    std::vector<std::string> out;
-    const std::string base(activity);
-    out.push_back(base + "_" + std::string(suffix));
-    if (suffix == "CHANG_BLADE") {
-        out.push_back(base + "_KATANA");
-    } else if (suffix == "CHANG_CLAW") {
-        out.push_back(base + "_CLAWS");
-    }
-    const bool two = suffix == "SLEDGEHAMMER" || suffix == "BUSHHOOK";
-    out.push_back(base + (two ? "_MELEESHARED_TWOHAND" : "_MELEESHARED_ONEHAND"));
-    out.push_back(base);
-    return out;
-}
-
 // The first of `names` its model has, looped; empty: none.
 std::string loop_first(sim::World& world, NpcActions& actions, sim::EntityId id, float time,
                        const std::vector<std::string>& names) {
@@ -94,6 +76,21 @@ float circle_angle(float distance, float wanted, std::mt19937& rng) {
 }
 
 } // namespace
+
+std::vector<std::string> activity_chain(std::string_view activity, std::string_view suffix) {
+    std::vector<std::string> out;
+    const std::string base(activity);
+    out.push_back(base + "_" + std::string(suffix));
+    if (suffix == "CHANG_BLADE") {
+        out.push_back(base + "_KATANA");
+    } else if (suffix == "CHANG_CLAW") {
+        out.push_back(base + "_CLAWS");
+    }
+    const bool two = suffix == "SLEDGEHAMMER" || suffix == "BUSHHOOK";
+    out.push_back(base + (two ? "_MELEESHARED_TWOHAND" : "_MELEESHARED_ONEHAND"));
+    out.push_back(base);
+    return out;
+}
 
 void NpcCombat::brawl_leave(sim::EntityId id, Fighter& f) {
     places_.remove(id);

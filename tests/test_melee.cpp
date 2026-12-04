@@ -371,6 +371,125 @@ TEST_CASE("Melee integration: an NPC with fists fights the player on sight") {
     CHECK(blows >= 2);
 }
 
+TEST_CASE("Melee integration: an NPC whose way is blocked kicks a kickable prop at the player") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/sm_hub_1.bsp"));
+    sim::World world(bsp);
+    world.set_rules(&rules);
+    world.load_prop_collision(fs);
+    world.set_player_character(sim::Character::from_template(rules, "Player_Brujah", 1));
+    world.start();
+    sim::Player& player = world.spawn_player();
+    world.advance(0.1);
+    // A thug with his fists who hates the player, in the street.
+    const formats::Vec3 street = world.entity(world.find("pedestrian_male").front())->position();
+    char spot[96];
+    std::snprintf(spot, sizeof spot, "%g %g %g", street[0], street[1] + 200.0f, street[2]);
+    const sim::EntityId thug = world.create({{"classname", "npc_VHumanCombatant"},
+                                             {"targetname", "kicker"},
+                                             {"origin", spot},
+                                             {"angles", "0 0 0"},
+                                             {"model", "models/character/npc/common/gangmember_male_2/gangmember_male_2.mdl"},
+                                             {"stattemplate", "NPCGeneric"},
+                                             {"player_reaction", "D_HT 0"},
+                                             {"additionalequipment", "item_w_fists"},
+                                             {"allow_kick_hint_use", "1"}});
+    world.spawn(thug);
+    world.advance(0.1);
+    const formats::Vec3 at = world.entity(thug)->position();
+    // A clear run ahead of him: the player 500 units off, a kickable barrel
+    // 250 units off in the way, and above and beside the way (25 to the
+    // side, 55 to 105 up) a barrel hung in the air 230 off, in the way of
+    // his way to the player (a box twice his width at his eyes) but not of
+    // his sight of them nor of the barrel's line. (Nearer, the barrel's
+    // middle 26 units up turns the two ways more than 10 degrees apart: the
+    // original compares them normalized with their rises.)
+    const std::string barrel = "models/scenery/trash/barrels/barreld.mdl";
+    float yaw = -1;
+    for (int k = 0; k < 16; ++k) {
+        const float y = 22.5f * static_cast<float>(k);
+        const float r = y / 57.29578f;
+        const formats::Vec3 to{at[0] + 520.0f * std::cos(r), at[1] + 520.0f * std::sin(r), at[2] + 1};
+        const sim::Trace clear = world.trace({at[0], at[1], at[2] + 1}, to, sim::kNpcHullMins, sim::kNpcHullMaxs,
+                                             sim::contents::Solid, thug);
+        if (clear.fraction == 1.0f && !clear.start_solid &&
+            player.teleport(world, {at[0] + 500.0f * std::cos(r), at[1] + 500.0f * std::sin(r), at[2]})) {
+            yaw = y;
+            break;
+        }
+    }
+    REQUIRE(yaw >= 0);
+    world.entity(thug)->face(world, yaw);
+    const float r = yaw / 57.29578f, c = std::cos(r), s = std::sin(r);
+    const auto place = [&](const char* cls, float along, float aside, float up, const char* kickable) {
+        char origin[96];
+        std::snprintf(origin, sizeof origin, "%g %g %g", at[0] + along * c - aside * s, at[1] + along * s + aside * c,
+                      at[2] + up);
+        const sim::EntityId id = world.create(
+            {{"classname", cls}, {"model", barrel}, {"origin", origin}, {"solid", "6"}, {"npc_kickable", kickable}});
+        world.spawn(id);
+        world.add_prop_collision(id);
+        return id;
+    };
+    const sim::EntityId kicked = place("prop_physics", 250, 0, 26, "1");
+    REQUIRE(world.physics().body(kicked));
+    // In the way and kickable: the one he would kick; not one 40 degrees aside,
+    // nor one not kickable.
+    CHECK(game::kick_prop_for(world, thug, at, player) == kicked);
+    world.fire_input(kicked, "Kill", {}, sim::kNoEntity, sim::kNoEntity);
+    world.advance(0.01);
+    const sim::EntityId aside = place("prop_physics", 250.0f * std::cos(0.7f), 250.0f * std::sin(0.7f), 26, "1");
+    const sim::EntityId dull = place("prop_physics", 250, 0, 26, "0");
+    CHECK(game::kick_prop_for(world, thug, at, player) == sim::kNoEntity);
+    world.fire_input(aside, "Kill", {}, sim::kNoEntity, sim::kNoEntity);
+    world.fire_input(dull, "Kill", {}, sim::kNoEntity, sim::kNoEntity);
+    world.advance(0.01);
+    const sim::EntityId target = place("prop_physics", 250, 0, 26, "1");
+    place("prop_dynamic", 230, 25, 80, "0"); // The hung barrel.
+    REQUIRE(game::kick_prop_for(world, thug, at, player) == target);
+
+    game::NpcCombat combat(fs);
+    game::NpcActions actions(fs);
+    std::mt19937 rng(5);
+    REQUIRE(combat.armed(world, thug));
+    combat.provoke(world, thug);
+    player.move(world, {}, 1.0f / 60.0f);
+    bool kicked_it = false;
+    formats::Vec3 v{};
+    for (int i = 1; i <= 60 * 10 && !kicked_it; ++i) {
+        const float t = i / 60.0f;
+        world.advance(1.0 / 60.0);
+        combat.update(world, actions, player, t, rng);
+        for (const std::string& line : combat.take_log()) {
+            if (line.find("kicks a prop") != std::string::npos) {
+                kicked_it = true;
+                const auto* b = world.physics().body(target);
+                REQUIRE(b);
+                v = {b->v[0], b->v[1], b->v[2]};
+            }
+        }
+        actions.update(world, t);
+    }
+    // He went behind it and kicked it: at the player, as fast as its mass
+    // times 100 (at most 1000), and 150 up besides.
+    REQUIRE(kicked_it);
+    const auto* b = world.physics().body(target);
+    REQUIRE(b);
+    const float speed = std::min(b->mass * 100.0f, 1000.0f);
+    const formats::Vec3 to{player.feet()[0] - b->x[0], player.feet()[1] - b->x[1], 0};
+    const float flat = std::hypot(v[0], v[1]);
+    MESSAGE("kicked at " << flat << " across, " << v[2] << " up; the barrel's mass " << b->mass);
+    CHECK((v[0] * to[0] + v[1] * to[1]) / (flat * std::hypot(to[0], to[1])) > std::cos(20.5f / 57.29578f));
+    CHECK(std::hypot(flat, v[2] - 150.0f) == doctest::Approx(speed).epsilon(0.01));
+    CHECK(v[2] > 150.0f - speed * 0.2f);
+}
+
 TEST_CASE("Melee integration: an NPC that loses sight of the player hunts where they were, then gives up") {
     const auto dir = test::game_dir();
     if (!dir) {

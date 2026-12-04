@@ -14,6 +14,7 @@
 #include "openbl/game/melee_places.hpp"
 #include "openbl/game/nav.hpp"
 #include "openbl/game/npc_actions.hpp"
+#include "openbl/game/npc_walk.hpp"
 #include "openbl/sim/damage.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/world.hpp"
@@ -29,6 +30,25 @@
 #include <vector>
 
 namespace openbl::game {
+
+// A weapon's activity as its class and the ones it falls back on name it
+// (the weapon classes' activity tables: the Chang blade's on the katana's,
+// then the shared one- or two-handed ones), plainest last (npc_brawl.cpp).
+std::vector<std::string> activity_chain(std::string_view activity, std::string_view suffix);
+
+// The kickable prop (npc_kickable) an NPC at `at` would kick at the player
+// (CAI_BaseNPCTroika, 0x102b6650 and 0x102b62e0; docs/scripting/melee.md#kicking-props):
+// the nearest across the ground of the physics props within 512 units across
+// and 64 up or down of it, in the way to the player (the ways from the NPC
+// to the prop and from the prop to the player, in the ground plane, within
+// 10 degrees of each other) with a clear line from 8 units over its origin
+// to the player's eyes. kNoEntity if none.
+sim::EntityId kick_prop_for(const sim::World& world, sim::EntityId npc, const formats::Vec3& at, const sim::Player& player);
+// The kick (KickObject, 0x102b6890): the prop flies at the player's feet
+// raised 16 units, the way turned to within 20 degrees of the kicker's
+// facing, at its mass times 100 (at most 1000) units a second plus 150 up,
+// no longer turning.
+void kick_prop(sim::World& world, const sim::Entity& kicker, sim::EntityId prop, const formats::Vec3& target);
 
 // A blow an NPC lands on the player: a melee attack's strike, or (both
 // null) a shot that hits, or (both null, `blast` set) an energy ball's
@@ -324,6 +344,13 @@ private:
         std::optional<formats::Vec3> passed;  // The way's last node passed (none: its first is ahead).
         NavGraph::Avoid avoid;                // What it found it could not walk, for a while.
         float avoid_until = 0;
+        // Kicking a prop at the player (docs/scripting/melee.md#kicking-props):
+        // the prop it goes for (kNoEntity: none), the spot behind it, its
+        // way there, when it gives that up, and when it looks again.
+        sim::EntityId kick_prop = sim::kNoEntity;
+        formats::Vec3 kick_spot{};
+        NpcWalk kick_walk;
+        float kick_until = 0, next_kick_look = 0;
     };
     Fighter* fighter(sim::World& world, sim::EntityId id);
     // The melee (npc_brawl.cpp). brawl_think: its conditions, the end of
@@ -335,6 +362,11 @@ private:
     void brawl_act(sim::World& world, NpcActions& actions, const sim::Player& player, sim::EntityId id, Fighter& f,
                    sim::Entity& e, float time, float dt);
     void brawl_leave(sim::EntityId id, Fighter& f);
+    // Kicking a prop at the player: looking for one in the way (every 2 s,
+    // when `may_look`), running behind it, kicking it. True while the
+    // frame is the kick's.
+    bool kick_think(sim::World& world, NpcActions& actions, const sim::Player& player, sim::EntityId id, Fighter& f,
+                    sim::Entity& e, float time, float dt, bool may_look);
     const MeleeAttack* pick_attack(sim::World& world, sim::EntityId id, const Fighter& f, const sim::Entity& e,
                                    const formats::Vec3& target, std::mt19937& rng) const;
     // Another fighter between `e` and `target`, within `length` of `e`.

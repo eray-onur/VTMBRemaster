@@ -407,6 +407,139 @@ void npc_step(sim::World& world, sim::Entity& e, float dx, float dy) {
     e.place(world, {to[0], to[1], to[2] - 1.0f}, e.yaw());
 }
 
+namespace {
+
+// Whether an NPC's way to the player is clear (0x102a11d0, before it runs
+// up in a melee): a box twice its hull across and 12 units tall, from its
+// eyes to the player's, meets nothing on the way but them.
+bool way_clear(sim::World& world, sim::EntityId id, const formats::Vec3& at, const sim::Player& player) {
+    const formats::Vec3 eye{at[0], at[1], at[2] + 64.0f};
+    const formats::Vec3 lo{sim::kNpcHullMins[0] * 2.0f, sim::kNpcHullMins[1] * 2.0f, -6.0f};
+    const formats::Vec3 hi{sim::kNpcHullMaxs[0] * 2.0f, sim::kNpcHullMaxs[1] * 2.0f, 6.0f};
+    const sim::Trace t = world.trace(eye, player.eye(), lo, hi, kMask, id);
+    return t.fraction >= 1.0f || t.entity == static_cast<std::int32_t>(player.id());
+}
+
+constexpr float kKickLook = 2.0f;     // Seconds between its looks for a prop to kick (RandomFloat(2, 2)).
+constexpr float kKickBehind = 64.0f;  // Its spot behind the prop, from the player (TASK_GET_PATH_TO_KICK_PROP).
+constexpr float kKickReach = 4.0f;    // Within this of the spot it kicks (OpenBL's: the task's tolerance is 0).
+constexpr float kKickGiveUp = 6.0f;   // OpenBL's: seconds it tries to get behind it.
+
+} // namespace
+
+sim::EntityId kick_prop_for(const sim::World& world, sim::EntityId npc, const formats::Vec3& at, const sim::Player& player) {
+    sim::EntityId best = sim::kNoEntity;
+    float nearest = 3.4e38f;
+    const formats::Vec3 target = player.feet();
+    for (sim::EntityId id = 0; id < world.entity_count(); ++id) {
+        const sim::Entity* e = world.entity(id);
+        if (!e || e->hidden() || e->removed() || e->number("npc_kickable") == 0.0f || !world.physics().body(id)) {
+            continue;
+        }
+        const formats::Vec3 p = e->position();
+        if (std::abs(p[0] - at[0]) > 512.0f || std::abs(p[1] - at[1]) > 512.0f || std::abs(p[2] - at[2]) > 64.0f) {
+            continue;
+        }
+        const float d = (p[0] - at[0]) * (p[0] - at[0]) + (p[1] - at[1]) * (p[1] - at[1]);
+        if (d >= nearest) {
+            continue;
+        }
+        // In the way: the two ways (normalized in three dimensions, compared
+        // in the ground plane) within 10 degrees.
+        formats::Vec3 a{p[0] - at[0], p[1] - at[1], p[2] - at[2]}, b{target[0] - p[0], target[1] - p[1], target[2] - p[2]};
+        const float la = std::max(std::sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]), 1e-3f);
+        const float lb = std::max(std::sqrt(b[0] * b[0] + b[1] * b[1] + b[2] * b[2]), 1e-3f);
+        if ((a[0] * b[0] + a[1] * b[1]) / (la * lb) <= 0.98480775f) {
+            continue;
+        }
+        // A clear line from just over it to the player's eyes (the line
+        // starts inside the prop, which a Source ray does not meet).
+        const formats::Vec3 from{p[0], p[1], p[2] + 8.0f};
+        const sim::Trace t = world.trace(from, player.eye(), {0, 0, 0}, {0, 0, 0},
+                                         sim::contents::Solid | sim::contents::Window | sim::contents::Grate |
+                                             sim::contents::Moveable,
+                                         id, npc);
+        if (t.start_solid || (t.fraction < 1.0f && t.entity != static_cast<std::int32_t>(player.id()))) {
+            continue;
+        }
+        nearest = d;
+        best = id;
+    }
+    return best;
+}
+
+void kick_prop(sim::World& world, const sim::Entity& kicker, sim::EntityId prop, const formats::Vec3& target) {
+    const sim::PhysicsProps::Body* b = world.physics().body(prop);
+    if (!b) {
+        return;
+    }
+    // At the player's feet raised 16, from the prop's middle (its
+    // WorldSpaceCenter: its mass centre here).
+    formats::Vec3 dir{target[0] - b->x[0], target[1] - b->x[1], target[2] + 16.0f - b->x[2]};
+    // Within 20 degrees of the kicker's facing (UTIL_AngleDiff): beyond, the
+    // way along the nearer edge, its rise kept.
+    const float off = std::remainder(std::atan2(dir[1], dir[0]) * kDegrees - kicker.yaw(), 360.0f);
+    if (std::abs(off) >= 20.0f) {
+        const float yaw = (kicker.yaw() + (off > 0 ? 20.0f : -20.0f)) / kDegrees;
+        dir[0] = std::cos(yaw);
+        dir[1] = std::sin(yaw);
+    }
+    const float len = std::max(std::sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]), 1e-3f);
+    const float speed = std::min(b->mass * 100.0f, 1000.0f);
+    world.physics().set_velocity(prop, {dir[0] / len * speed, dir[1] / len * speed, dir[2] / len * speed + 150.0f},
+                                 {0, 0, 0});
+    world.physics().note_pushed(world, prop, kicker.id()); // It does not hurt its kicker.
+}
+
+bool NpcCombat::kick_think(sim::World& world, NpcActions& actions, const sim::Player& player, sim::EntityId id,
+                           Fighter& f, sim::Entity& e, float time, float dt, bool may_look) {
+    // The prop it went for, gone (COND_KICK_PROP_INVALID), or too long a way.
+    if (f.kick_prop != sim::kNoEntity) {
+        const sim::Entity* p = world.entity(f.kick_prop);
+        if (!p || p->hidden() || p->removed() || !world.physics().body(f.kick_prop) || time >= f.kick_until) {
+            f.kick_prop = sim::kNoEntity;
+        }
+    }
+    const formats::Vec3 at = e.position();
+    if (f.kick_prop == sim::kNoEntity) {
+        // Every 2 s (0x102b7690): one that may (allow_kick_hint_use, off
+        // unless the map says so; not dodging, nor at a hint).
+        if (!may_look || time < f.next_kick_look || e.value("allow_kick_hint_use") != "1") {
+            return false;
+        }
+        f.next_kick_look = time + kKickLook;
+        f.kick_prop = kick_prop_for(world, id, at, player);
+        if (f.kick_prop == sim::kNoEntity) {
+            return false;
+        }
+        // Its spot: behind the prop from the player.
+        const formats::Vec3 p = world.entity(f.kick_prop)->position(), target = player.feet();
+        formats::Vec3 back{p[0] - target[0], p[1] - target[1], p[2] - target[2]};
+        const float len = std::max(std::sqrt(back[0] * back[0] + back[1] * back[1] + back[2] * back[2]), 1e-3f);
+        f.kick_spot = {p[0] + back[0] / len * kKickBehind, p[1] + back[1] / len * kKickBehind, at[2]};
+        f.kick_walk = {};
+        f.kick_until = time + kKickGiveUp;
+        brawl_leave(id, f);
+        log_.push_back(name_of(e) + " goes to kick a prop at the player");
+    }
+    // Running there (its relaxed run: FORCE_RELAXED_ANIMS).
+    const auto there = npc_walk_to(world, actions, graph_ ? &*graph_ : nullptr, e, f.kick_walk, f.kick_spot, "ACT_RUN",
+                                   kKickReach, time, dt);
+    if (!there) {
+        f.kick_prop = sim::kNoEntity; // No way there.
+        return false;
+    }
+    if (!*there) {
+        return true;
+    }
+    // The kick (TASK_KICK_PROP): ACT_KICK, and the prop flies at once.
+    actions.play(world, id, activity_chain("ACT_KICK", f.suffix), time, std::nullopt, false);
+    kick_prop(world, e, f.kick_prop, player.feet());
+    log_.push_back(name_of(e) + " kicks a prop at the player");
+    f.kick_prop = sim::kNoEntity;
+    return true;
+}
+
 std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, const sim::Player& player, float time,
                                        std::mt19937& rng) {
     std::vector<NpcBlow> blows;
@@ -673,6 +806,18 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
         // something else itself.
         // (A friend passing before its eyes does not end it: for as long
         // as it knows where the player is.)
+        // A prop kicked at the player (SCHED_TROIKA_KICK_PROP_AT_ENEMY): one
+        // that cannot get at them, a gunman without a clear shot or a
+        // fighter out of reach whose way to them is blocked, looks for one
+        // in the way.
+        const bool kick_may_look = f.kick_prop == sim::kNoEntity && time >= f.next_kick_look && sees && !throwing &&
+                                   !may_throw && !(f.ranged && (f.reload_due || f.reloading)) &&
+                                   e->value("allow_kick_hint_use") == "1" &&
+                                   (f.ranged ? !shooting
+                                             : distance > kReach + 8.0f && !way_clear(world, id, at, player));
+        if (kick_think(world, actions, player, id, f, *e, time, dt, kick_may_look)) {
+            continue;
+        }
         const bool knows = sees || (f.lost_at >= 0 && time - f.lost_at < kFreeKnowledge);
         const bool brawls = knows && !f.ranged && !throwing && !may_throw;
         std::optional<float> run_to;

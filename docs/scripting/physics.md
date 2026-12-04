@@ -247,7 +247,9 @@ The player and NPCs stand in a prop's way (`contents::Monster` in the bodies' tr
 
 **NPCs shove light props aside** (*OpenBL's*, as the player pushes: [Pushing](#pushing)). An NPC's own sweeps pass through props under 85 kg. Each tick, a prop whose box its hull overlaps is set moving away from it, at least at the NPC's speed (60 units/s at least). Heavier props stand in its way. Code: `PhysicsProps::shove_by_npcs`. Test: Jack walking through a trash bin shoves it 60 units.
 
-*Not built:* the original's NPCs pushing props by their physics shadows; `npc_kickable` (an NPC tactic: kicking a prop at its enemy, from `info_node_kick_at` and `info_node_kick_over`).
+**NPCs kick props** marked `npc_kickable` at the player when they cannot get at them ([melee.md](melee.md#kicking-props)).
+
+*Not built:* the original's NPCs pushing props by their physics shadows; the kick hints (`info_node_kick_at`, `info_node_kick_over`).
 
 ## env_physimpact
 
