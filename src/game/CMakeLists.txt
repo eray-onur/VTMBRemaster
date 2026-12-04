@@ -12,6 +12,7 @@ add_library(openbl_game
     melee.cpp
     nav.cpp
     ragdoll.cpp
+    hitboxes.cpp
     npc_actions.cpp
     npc_bodies.cpp
     npc_patrols.cpp

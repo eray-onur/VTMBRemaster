@@ -28,6 +28,10 @@ Weapons and falls make a `CVDmg_t`: a kind (0 bashing, 1 lethal, 2 aggravated), 
 
 **The soak feat** is chosen by number: from `Soak_vs_Bashing_Kindred` for vampires (or `Soak_vs_Bashing` for mortals), +1 for lethal, +3 for aggravated, and +1 more with `DMG_FALL`. That gives Bashing (Armor_Rating + Stamina + Soak_Pool), Lethal (Armor_Rating + Soak_Pool), Lethal Falling (Armor_Rating / 2 + Soak_Pool + Stamina) and Aggravated (Soak_Pool). A feat's value is the sum of its bases' current values, a base like `Armor_Rating / 2` divided.
 
+## Hit groups
+
+A shot is traced against the NPC's hitboxes (its model's first hitbox set, each a box in a bone's space with a group: 0 generic, 1 head, 2 chest, 3 stomach, 4/5 arms, 6/7 legs, 10 gear), as Source's `MASK_SHOT` traces are. The NPC's TraceAttack (`vampire.dll` `0x10266780`) keeps the group and scales the attack's damage by it before it is taken (so before the soak): the head times `sk_npc_head` (2), the chest, stomach, arms and legs times `sk_npc_chest`, `_stomach`, `_arm` and `_leg` (1 each), gear a hundredth; groups 8 and 9 as they are. No shipped `.cfg` changes them. `sk_player_head` and the rest exist for the player (not built: NPCs' shots at the player take the player's box). Code: `game::trace_hitboxes`, `game::npc_hit_group_scale`; the hits scaled in `sim::melee_damage`. *OpenBL's:* the hitboxes are posed as the renderer draws the NPC (`CharacterRenderer::bone_pose`); a shot through the NPC's box that meets none of them goes on past it; an NPC not yet posed is struck by its box, unscaled. Tests: `tests/test_melee.cpp`, "shots meet the hitboxes, the head's damage doubled".
+
 **The dice** are d10s. Each die is a number 0–99 mapped to a face through `dicerolls.txt`'s weighting tables; "Normal", which the feats name, is uniform. A face of 9 (a 10) succeeds and rolls another die; a face at or above difficulty − 1 succeeds; a face of 0 (a 1) counts against. At most 250 dice are rolled. A roll's successes are successes less ones, not below 0, and a botch is no success with a 1.
 
 ## Falls

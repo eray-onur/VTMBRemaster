@@ -25,6 +25,12 @@ public:
     // ragdoll's (fewer than two solids naming bones of the model).
     static std::optional<Ragdoll> make(const formats::MdlFile& mdl, const formats::PhyFile& phy,
                                        const std::vector<formats::MdlMatrix>& pose, const formats::Vec3& velocity);
+    // A map's prop_ragdoll as CRagdollProp's Spawn (vampire.dll 0x10154e40)
+    // poses it before its physics takes it: every bone of `mdl` as its first
+    // sequence has them at its first frame (SetupBones), placed by the
+    // entity's origin and angles (the bind pose if it has no sequence).
+    static std::vector<formats::MdlMatrix> placed_pose(const formats::MdlFile& mdl, const formats::Vec3& origin,
+                                                       const formats::Vec3& angles);
 
     // Moves it on by `dt` seconds (gravity 800 units/s²), against the
     // world's brushes and props (`ignore`: the dead character itself).
@@ -36,6 +42,10 @@ public:
     formats::Vec3 centre() const;
     // Lying still (it is no longer stepped).
     bool asleep() const { return asleep_; }
+    // Struck (a shot through it: client.dll's CRagdollBulletEnumerator gives
+    // the ragdoll's root body the impulse at the point struck, kg·units/s):
+    // woken, moving and turning by it.
+    void push(const formats::Vec3& at, const formats::Vec3& impulse);
 
 private:
     using Vec3 = std::array<float, 3>;
@@ -57,6 +67,7 @@ private:
         Vec3 anchor{};        // The child bone's origin in the parent's mass-centre frame.
         Quat rest{0, 0, 0, 1}; // The child's rotation relative to the parent in the bind pose.
         std::array<std::array<float, 2>, 3> limits{}; // Radians, about the child's x, y, z.
+        std::array<float, 3> friction{};              // Torque (kg·units²/s²) about each.
     };
     void solve_joint(const Joint& j);
     void collide(const sim::World& world, Body& b, sim::EntityId ignore);
@@ -68,7 +79,8 @@ private:
     std::vector<formats::MdlMatrix> local_;   // Per bone without a body: relative to its parent as posed (or the root body's bone).
     std::vector<bool> above_;                 // Per bone: without a body, nor one above it.
     std::size_t root_ = 0;
-    float still_ = 0; // Seconds it has hardly moved.
+    float still_ = 0; // Seconds every body has stayed within reach of its anchor.
+    std::vector<Vec3> anchors_; // Where each body was when it last went anywhere.
     bool asleep_ = false;
 };
 

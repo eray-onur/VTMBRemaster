@@ -134,8 +134,9 @@ PropRenderer::PropRenderer(rhi::Device& device, MaterialSystem& materials, const
             !formats::normalize_game_path(model->second).ends_with(".mdl")) {
             continue;
         }
-        // Ornaments are worn: drawn on whoever has them (CharacterRenderer::set_ornament).
-        if (cls->second == "prop_dynamic_ornament") {
+        // Ornaments are worn: drawn on whoever has them (CharacterRenderer::set_ornament);
+        // the maps' ragdolls lie as their ragdolls do (CharacterRenderer::set_ragdoll).
+        if (cls->second == "prop_dynamic_ornament" || cls->second == "prop_ragdoll") {
             continue;
         }
         // StartHidden: invisible until a script shows it.

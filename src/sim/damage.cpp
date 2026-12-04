@@ -287,14 +287,14 @@ bool avoids(DefenderReaction reaction) {
     return reaction != DefenderReaction::Hit;
 }
 
-float melee_damage(const Character& defender, const MeleeRoll& roll, const DiceDamage& damage) {
-    const int hits = std::max(1, roll.margin());
-    int soak = defender.current("Automatic_Soak_Successes");
+float melee_damage(const Character& defender, const MeleeRoll& roll, const DiceDamage& damage, float scale) {
+    const float hits = static_cast<float>(std::max(1, roll.margin())) * scale;
+    float soak = static_cast<float>(defender.current("Automatic_Soak_Successes"));
     if (!(damage.bits & damage_bits::Aggravated)) {
-        soak += roll.soak;
+        soak += static_cast<float>(roll.soak);
     }
     soak = std::min(soak, hits);
-    return static_cast<float>(hits - soak) * damage_filter(defender, damage.kind, damage.bits);
+    return (hits - soak) * damage_filter(defender, damage.kind, damage.bits);
 }
 
 int fall_dice(const HealthRules& rules, float speed, float gravity) {

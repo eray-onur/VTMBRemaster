@@ -2,6 +2,7 @@
 #include "openbl/game/melee.hpp"
 #include "openbl/game/npc_actions.hpp"
 #include "openbl/game/npc_combat.hpp"
+#include "openbl/game/hitboxes.hpp"
 #include "openbl/game/ragdoll.hpp"
 #include "openbl/formats/path.hpp"
 #include "openbl/sim/world.hpp"
@@ -669,6 +670,122 @@ TEST_CASE("Melee integration: a dead thug falls limp as a ragdoll") {
     }
     CHECK(below == 0);
     CHECK(stretched == 0);
+}
+
+// A map's ragdoll (prop_ragdoll, CRagdollProp's Spawn, vampire.dll
+// 0x10154e40): posed by its first sequence's first frame where the map
+// places it, then its physics takes it: it falls limp onto the floor, in one
+// piece. It has no rigid body of its own in the world's traces.
+TEST_CASE("Melee integration: a map's ragdoll falls limp from where it is placed") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/hw_netcafe_1.bsp"));
+    sim::World world(bsp);
+    world.load_prop_collision(fs);
+    world.set_files(&fs);
+    world.start();
+    const sim::EntityId id = world.find_by_name("PrissyMcButterjizzles").at(0);
+    const sim::Entity& e = *world.entity(id);
+    REQUIRE(e.classname() == "prop_ragdoll");
+    const formats::Vec3 o = e.origin();
+    CHECK(world.trace_prop(id, {o[0], o[1], o[2] + 100}, {o[0], o[1], o[2] - 100}).fraction == 1.0f);
+    const std::string model = formats::normalize_game_path(std::string(e.value("model")));
+    std::string phy_path = model;
+    phy_path.replace(phy_path.size() - 4, 4, ".phy");
+    const auto mdl = formats::parse_mdl(*fs.read(model));
+    const auto phy = formats::parse_phy(*fs.read(phy_path));
+    formats::Vec3 angles{};
+    std::sscanf(std::string(e.value("angles")).c_str(), "%f %f %f", &angles[0], &angles[1], &angles[2]);
+    auto ragdoll = game::Ragdoll::make(mdl, phy, game::Ragdoll::placed_pose(mdl, o, angles), {0, 0, 0});
+    REQUIRE(ragdoll);
+    const float start = ragdoll->centre()[2];
+    for (int i = 0; i < 60 * 8 && !ragdoll->asleep(); ++i) {
+        ragdoll->step(world, 1.0f / 60.0f, id);
+    }
+    CHECK(ragdoll->asleep());
+    const formats::Vec3 c = ragdoll->centre();
+    MESSAGE("the pelvis from " << start << " to " << c[2]);
+    CHECK(c[2] <= start + 1.0f);
+    // On the floor: close below its pelvis.
+    CHECK(world.trace(c, {c[0], c[1], c[2] - 48.0f}, {0, 0, 0}, {0, 0, 0}, sim::contents::Solid).fraction < 1.0f);
+    const auto lying = ragdoll->pose();
+    const auto bind = formats::mdl_world_transforms(mdl.bones, formats::mdl_bind_pose(mdl.bones));
+    int stretched = 0;
+    for (std::size_t b = 0; b < lying.size(); ++b) {
+        if (const std::int32_t p = mdl.bones[b].parent; p >= 0) {
+            const auto length = [&](const std::vector<formats::MdlMatrix>& m) {
+                const auto& a = m[b];
+                const auto& q = m[static_cast<std::size_t>(p)];
+                return std::hypot(a[0][3] - q[0][3], a[1][3] - q[1][3], a[2][3] - q[2][3]);
+            };
+            stretched += length(lying) > length(bind) + 2.0f ? 1 : 0;
+        }
+    }
+    CHECK(stretched == 0);
+    // Shot (CRagdollBulletEnumerator's 4000 along the line, on its root body
+    // where it is struck): woken, and moved the way it was pushed.
+    ragdoll->push(c, {4000.0f, 0.0f, 0.0f});
+    CHECK_FALSE(ragdoll->asleep());
+    for (int i = 0; i < 15; ++i) {
+        ragdoll->step(world, 1.0f / 60.0f, id);
+    }
+    CHECK(ragdoll->centre()[0] > c[0] + 4.0f);
+}
+
+// Hitboxes (docs/scripting/damage.md#hit-groups): a shot's line through
+// the gang member's head meets his head's hitbox (group 1), one above him
+// nothing; the head doubles a shot's hits before the soak (vampire.dll's
+// TraceAttack, 0x10266780: sk_npc_head 2), gear makes them a hundredth.
+TEST_CASE("Melee integration: shots meet the hitboxes, the head's damage doubled") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const auto mdl = formats::parse_mdl(*fs.read("models/character/npc/common/gangmember_male_2/gangmember_male_2.mdl"));
+    REQUIRE_FALSE(mdl.hitbox_sets.empty());
+    const auto bones = formats::mdl_world_transforms(mdl.bones, formats::mdl_bind_pose(mdl.bones));
+    const formats::MdlHitbox* head = nullptr;
+    for (const auto& box : mdl.hitbox_sets.front().hitboxes) {
+        head = box.group == 1 ? &box : head;
+    }
+    REQUIRE(head != nullptr);
+    const auto& m = bones[static_cast<std::size_t>(head->bone)];
+    formats::Vec3 c{};
+    for (std::size_t r = 0; r < 3; ++r) {
+        c[r] = m[r][3];
+        for (std::size_t k = 0; k < 3; ++k) {
+            c[r] += m[r][k] * (head->min[k] + head->max[k]) * 0.5f;
+        }
+    }
+    const auto hit = game::trace_hitboxes(mdl, bones, {c[0] - 100, c[1], c[2]}, {c[0] + 100, c[1], c[2]});
+    REQUIRE(hit);
+    CHECK(hit->group == 1);
+    CHECK(hit->fraction > 0.3f);
+    CHECK(hit->fraction < 0.5f);
+    CHECK_FALSE(game::trace_hitboxes(mdl, bones, {c[0] - 100, c[1], c[2] + 60}, {c[0] + 100, c[1], c[2] + 60}));
+    CHECK(game::npc_hit_group_scale(1) == 2.0f);
+    CHECK(game::npc_hit_group_scale(2) == 1.0f);
+    CHECK(game::npc_hit_group_scale(7) == 1.0f);
+    CHECK(game::npc_hit_group_scale(10) == doctest::Approx(0.01f));
+    // The hits doubled before the soak is taken: a margin of 2 (an attack
+    // of 3, 1 soaked) less the soak again is 1; in the head, 4 less 1.
+    const sim::Rules rules = sim::Rules::load(fs);
+    const sim::Character thug = sim::Character::from_template(rules, "Player_Brujah", 1);
+    sim::MeleeRoll roll;
+    roll.attack = 3;
+    roll.soak = 1;
+    const sim::DiceDamage shot{sim::DamageKind::Lethal, 2, 0};
+    const float body = sim::melee_damage(thug, roll, shot);
+    const float headshot = sim::melee_damage(thug, roll, shot, 2.0f);
+    MESSAGE("body " << body << ", head " << headshot);
+    CHECK(body == doctest::Approx(1.0f * sim::damage_filter(thug, shot.kind, shot.bits)));
+    CHECK(headshot == doctest::Approx(3.0f * sim::damage_filter(thug, shot.kind, shot.bits)));
 }
 
 TEST_CASE("Melee integration: an NPC with a gun shoots the player from where he sees them") {

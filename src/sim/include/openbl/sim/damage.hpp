@@ -138,8 +138,11 @@ bool avoids(DefenderReaction reaction);
 // The damage a blow that lands does: its margin as the hits (at least 1),
 // less the defender's Automatic_Soak_Successes and, unless aggravated, the
 // soak rolled (at most the hits; the soak counts against both the margin and
-// the damage, as in the original); times the defender's damage filter.
-float melee_damage(const Character& defender, const MeleeRoll& roll, const DiceDamage& damage);
+// the damage, as in the original); times the defender's damage filter. The
+// hits are first scaled by `scale` (a shot's hit group: the head's doubled,
+// game::npc_hit_group_scale), before the soak, as the original's TraceAttack
+// scales the damage before it is taken.
+float melee_damage(const Character& defender, const MeleeRoll& roll, const DiceDamage& damage, float scale = 1.0f);
 
 // Landing at `speed` (units per second down) under `gravity`: how far that
 // fall was, past the safe distance, in dice (the game rules'

@@ -844,7 +844,10 @@ std::optional<ModelLibrary::SequenceRef> CharacterRenderer::pick_idle(Instance& 
 void CharacterRenderer::add_character(std::int32_t entity, const formats::BspEntity& e) {
     auto cls = e.find("classname");
     auto model_key = e.find("model");
-    if (cls == e.end() || model_key == e.end() || !cls->second.starts_with("npc_") ||
+    // NPCs, and the maps' ragdolls (prop_ragdoll: posed by their ragdoll,
+    // set_ragdoll, once it is made).
+    const bool ragdoll_prop = cls != e.end() && cls->second == "prop_ragdoll";
+    if (cls == e.end() || model_key == e.end() || (!cls->second.starts_with("npc_") && !ragdoll_prop) ||
         cls->second.starts_with("npc_maker")) {
         return;
     }
@@ -873,6 +876,10 @@ void CharacterRenderer::add_character(std::int32_t entity, const formats::BspEnt
     const auto angles = parse_vec3(e, "angles");
     glm::mat4 m = glm::translate(glm::mat4(1.0f), glm::vec3(origin[0], origin[1], origin[2]));
     m = glm::rotate(m, glm::radians(angles[1]), glm::vec3(0, 0, 1));
+    if (ragdoll_prop) { // (All three of its angles: a body lies as the map turns it.)
+        m = glm::rotate(m, glm::radians(angles[0]), glm::vec3(0, 1, 0));
+        m = glm::rotate(m, glm::radians(angles[2]), glm::vec3(1, 0, 0));
+    }
     std::memcpy(inst.transform.data(), glm::value_ptr(m), sizeof(inst.transform));
     inst.map_transform = inst.transform;
     light_instance(inst, origin, angles[1]);
@@ -888,12 +895,14 @@ void CharacterRenderer::add_character(std::int32_t entity, const formats::BspEnt
     }
     inst.path = path;
     std::optional<ModelLibrary::SequenceRef> found;
-    if (!options_.sequence.empty()) {
+    if (ragdoll_prop) {
+        // No idle: its ragdoll poses it.
+    } else if (!options_.sequence.empty()) {
         found = library_.find_sequence(path, [&](const formats::MdlSequence& s) {
             return formats::iequals(s.label, options_.sequence) || formats::iequals(s.activity_name, options_.sequence);
         });
     }
-    if (!found) {
+    if (!found && !ragdoll_prop) {
         found = pick_idle(inst);
         inst.idling = found.has_value();
     }
@@ -906,7 +915,7 @@ void CharacterRenderer::add_character(std::int32_t entity, const formats::BspEnt
         }
         // Start part-way through so crowds do not move in lockstep.
         inst.player->play(found->file, found->sequence, 0.0f, static_cast<float>(seed_ % 1000) / 1000.0f);
-    } else {
+    } else if (!ragdoll_prop) {
         ++stats_.without_sequence;
     }
     inst.skinning = formats::mdl_skinning_matrices(

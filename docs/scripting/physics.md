@@ -287,6 +287,5 @@ A prop that strikes something plays its material's impact sound (`CBaseEntity::V
 
 - Impact damage on characters (above).
 - NPCs' blows and shots at props; the original's first-frame rule (damage in the frame a prop was made only fires its events).
-- `prop_ragdoll` (38).
 - `func_breakable` (135): brushes that break.
 - Ipion's own drag (an air density and each object's drag coefficient) and its contact solver.

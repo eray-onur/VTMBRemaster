@@ -53,6 +53,7 @@
 #include "openbl/game/npc_combat.hpp"
 #include "openbl/game/discipline_victims.hpp"
 #include "openbl/game/npc_reactions.hpp"
+#include "openbl/game/hitboxes.hpp"
 #include "openbl/game/ragdoll.hpp"
 #include "openbl/formats/error.hpp"
 #include "openbl/game/player_body.hpp"
@@ -823,6 +824,14 @@ public:
         dying_.clear();
         ragdolls_.clear();
         items_drawn_ = 0;
+        // The maps' ragdolls (prop_ragdoll), falling limp from where the map
+        // places them as it starts, seen or not (hidden ones lie where they
+        // fell when shown).
+        for (sim::EntityId id = 0; id < simulation_->entity_count(); ++id) {
+            if (const sim::Entity* e = simulation_->entity(id); e && !e->removed() && e->classname() == "prop_ragdoll") {
+                start_prop_ragdoll(id);
+            }
+        }
         // A loaded game: the dead lie where they fell (their ragdolls, once
         // posed), their dropped weapons out of their hands.
         for (sim::EntityId id = 0; id < simulation_->entity_count(); ++id) {
@@ -2613,6 +2622,35 @@ private:
             }
         }
     }
+    // A map's prop_ragdoll: its ragdoll from its placed pose, at rest
+    // (CRagdollProp's Spawn).
+    void start_prop_ragdoll(sim::EntityId id) {
+        const sim::Entity* e = simulation_->entity(id);
+        if (!e || !characters_) {
+            return;
+        }
+        const std::string model = formats::normalize_game_path(std::string(e->value("model")));
+        std::string phy = model;
+        if (phy.size() > 4) {
+            phy.replace(phy.size() - 4, 4, ".phy");
+        }
+        const auto mdl_data = gfs_.read(model);
+        const auto phy_data = gfs_.read(phy);
+        if (!mdl_data || !phy_data) {
+            return;
+        }
+        try {
+            const formats::MdlFile mdl = formats::parse_mdl(*mdl_data);
+            formats::Vec3 angles{};
+            std::sscanf(std::string(e->value("angles")).c_str(), "%f %f %f", &angles[0], &angles[1], &angles[2]);
+            if (auto r = game::Ragdoll::make(mdl, formats::parse_phy(*phy_data),
+                                             game::Ragdoll::placed_pose(mdl, e->origin(), angles), {0, 0, 0})) {
+                characters_->set_ragdoll(static_cast<std::int32_t>(id), r->pose());
+                ragdolls_.insert_or_assign(id, std::move(*r));
+            }
+        } catch (const formats::FormatError&) {
+        }
+    }
     // Ragdolls (docs/scripting/melee.md#ragdolls): the dead, once the
     // renderer has their pose, fall limp.
     void update_ragdolls(float time) {
@@ -3353,6 +3391,7 @@ private:
     }
     std::map<sim::EntityId, formats::Vec3> dying_; // Killed, and how fast thrown.
     std::map<sim::EntityId, game::Ragdoll> ragdolls_;
+    std::map<std::string, std::shared_ptr<formats::MdlFile>> hitbox_models_;
     std::optional<float> ragdoll_clock_;
     // The player's melee weapon (docs/scripting/melee.md#the-players-weapons):
     // its attacks for the body (by its anim_prefix in capitals, or that
@@ -3699,9 +3738,75 @@ private:
         }
         std::cout << "reloaded: " << rounds << "/" << carried << "\n";
     }
+    // A model's hitboxes, read once a model.
+    const formats::MdlFile* hitbox_model(const std::string& model) {
+        const std::string path = formats::normalize_game_path(model);
+        auto it = hitbox_models_.find(path);
+        if (it == hitbox_models_.end()) {
+            std::shared_ptr<formats::MdlFile> mdl;
+            if (const auto data = gfs_.read(path)) {
+                try {
+                    mdl = std::make_shared<formats::MdlFile>(formats::parse_mdl(*data));
+                } catch (const formats::FormatError&) {
+                }
+            }
+            it = hitbox_models_.emplace(path, std::move(mdl)).first;
+        }
+        return it->second.get();
+    }
+    // Where a line from `start` to `end` leaves the box of an NPC standing
+    // at `at` (its fraction along the line; 1 if it does not).
+    static float leaves_npc_box(const formats::Vec3& start, const formats::Vec3& end, const formats::Vec3& at) {
+        float enter = 0.0f, leave = 1.0f;
+        for (int k = 0; k < 3; ++k) {
+            const float d = end[k] - start[k];
+            const float lo = at[k] + sim::kNpcHullMins[k], hi = at[k] + sim::kNpcHullMaxs[k];
+            if (std::abs(d) < 1e-9f) {
+                if (start[k] < lo || start[k] > hi) {
+                    return 1.0f;
+                }
+                continue;
+            }
+            float t0 = (lo - start[k]) / d, t1 = (hi - start[k]) / d;
+            if (t0 > t1) {
+                std::swap(t0, t1);
+            }
+            enter = std::max(enter, t0);
+            leave = std::min(leave, t1);
+        }
+        return enter <= leave ? leave : 1.0f;
+    }
+    // A shot through a ragdoll (a dead NPC's, a map's) pushes it: client.dll's
+    // CRagdollBulletEnumerator (0x100390a0) stops at the first ragdoll the
+    // shot's line meets (its hitboxes as it lies, here) and gives its root
+    // body an impulse of 4000 along the line where it meets it (0x1003904b).
+    // The shot goes on (the ragdolls are the client's).
+    void push_ragdoll(const sim::Player& player, const formats::Vec3& from, const formats::Vec3& to) {
+        float best = 2.0f;
+        game::Ragdoll* struck = nullptr;
+        for (auto& [id, ragdoll] : ragdolls_) {
+            const sim::Entity* e = id == player.id() ? nullptr : simulation_->entity(id);
+            const formats::MdlFile* mdl = e && !e->hidden() ? hitbox_model(std::string(e->value("model"))) : nullptr;
+            if (!mdl) {
+                continue;
+            }
+            if (const auto hit = game::trace_hitboxes(*mdl, ragdoll.pose(), from, to); hit && hit->fraction < best) {
+                best = hit->fraction;
+                struck = &ragdoll;
+            }
+        }
+        if (!struck) {
+            return;
+        }
+        formats::Vec3 dir{to[0] - from[0], to[1] - from[1], to[2] - from[2]};
+        const float len = std::max(std::hypot(dir[0], dir[1], dir[2]), 1e-3f);
+        const formats::Vec3 at{from[0] + dir[0] * best, from[1] + dir[1] * best, from[2] + dir[2] * best};
+        struck->push(at, {dir[0] / len * 4000.0f, dir[1] / len * 4000.0f, dir[2] / len * 4000.0f});
+        std::cout << "(a ragdoll pushed) ";
+    }
     // A shot along `aim` from the eyes, off by up to half the gun's
     // SpreadAngle; what it meets first, an NPC is hit: the attack value
-    // (Ranged_Combat) against soak, no defence.
+    // (Ranged_Combat) against soak, no defence, scaled by the hit group.
     void fire(sim::Player& player, formats::Vec3 aim) {
         if (fight_clock_ < next_shot_) {
             return;
@@ -3734,13 +3839,45 @@ private:
         }
         const formats::Vec3 eye = player.eye();
         const formats::Vec3 end{eye[0] + aim[0] * 8192, eye[1] + aim[1] * 8192, eye[2] + aim[2] * 8192};
-        const sim::Trace t = simulation_->trace(eye, end, {0, 0, 0}, {0, 0, 0},
-                                                sim::contents::Solid | sim::contents::Moveable | sim::contents::Window |
-                                                    sim::contents::Monster | sim::contents::Debris,
-                                                player.id());
-        const auto id = static_cast<sim::EntityId>(t.entity);
-        const sim::Entity* e = t.entity >= 0 ? simulation_->entity(id) : nullptr;
-        sim::Character* victim = e && sim::npc_character_class(e->classname()) ? simulation_->character(id) : nullptr;
+        // An NPC's box is met first, then its hitboxes, posed as it is drawn
+        // (the original traces them, MASK_SHOT): through the box between its
+        // limbs, the shot goes on past it; the group struck scales the
+        // damage (docs/scripting/damage.md#hit-groups).
+        formats::Vec3 from = eye;
+        sim::Trace t;
+        sim::EntityId id = sim::kNoEntity;
+        const sim::Entity* e = nullptr;
+        sim::Character* victim = nullptr;
+        std::int32_t group = 0;
+        for (int pass = 0; pass < 4; ++pass) {
+            t = simulation_->trace(from, end, {0, 0, 0}, {0, 0, 0},
+                                   sim::contents::Solid | sim::contents::Moveable | sim::contents::Window |
+                                       sim::contents::Monster | sim::contents::Debris,
+                                   player.id());
+            id = static_cast<sim::EntityId>(t.entity);
+            e = t.entity >= 0 ? simulation_->entity(id) : nullptr;
+            victim = e && sim::npc_character_class(e->classname()) ? simulation_->character(id) : nullptr;
+            if (!victim || sim::dead(*victim)) {
+                break;
+            }
+            const auto bones = characters_ ? characters_->bone_pose(static_cast<std::int32_t>(id)) : std::nullopt;
+            const formats::MdlFile* mdl = hitbox_model(std::string(e->value("model")));
+            if (!bones || !mdl || mdl->hitbox_sets.empty()) {
+                break; // (Not posed yet: its box.)
+            }
+            if (const auto hit = game::trace_hitboxes(*mdl, *bones, from, end)) {
+                group = hit->group;
+                break;
+            }
+            const float out = leaves_npc_box(from, end, e->position());
+            for (int k = 0; k < 3; ++k) {
+                from[k] = from[k] + (end[k] - from[k]) * out + aim[k] * 0.5f;
+            }
+            victim = nullptr;
+            e = nullptr;
+            t = {};
+        }
+        push_ragdoll(player, eye, t.fraction < 1.0f ? t.end : end);
         const sim::Character* me = player.character();
         std::cout << "shot (" << rounds << " left)";
         if (victim && !sim::dead(*victim)) {
@@ -3762,7 +3899,12 @@ private:
         npc_combat_.provoke(*simulation_, id);
         sim::MeleeRoll roll = sim::roll_melee(*me, *victim, gun_weapon_, melee_rng_);
         roll.defense = 0;
-        const float points = sim::melee_damage(*victim, roll, gun_weapon_.damage);
+        const float points = sim::melee_damage(*victim, roll, gun_weapon_.damage, game::npc_hit_group_scale(group));
+        static const char* const kGroups[] = {"", " in the head", " in the chest", " in the stomach", " in the left arm",
+                                              " in the right arm", " in the left leg", " in the right leg"};
+        if (group > 0 && group < 8) {
+            std::cout << kGroups[group];
+        }
         const bool killed = simulation_->hurt_npc(id, points, gun_weapon_.damage.bits, player.id());
         criminal_attack(readied_gun_);
         if (!killed && !npc_combat_.armed(*simulation_, id)) {

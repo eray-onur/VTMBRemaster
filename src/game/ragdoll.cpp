@@ -1,5 +1,9 @@
 #include "openbl/game/ragdoll.hpp"
 
+#include "openbl/anim/animation.hpp"
+#include "openbl/formats/error.hpp"
+#include "openbl/sim/transform.hpp"
+
 #include "openbl/formats/keyvalues.hpp"
 #include "openbl/sim/collision.hpp"
 
@@ -15,6 +19,13 @@ using Quat = std::array<float, 4>;
 constexpr float kGravity = 800.0f;
 constexpr int kSubsteps = 8;
 constexpr float kRadians = 0.017453292f;
+constexpr float kInchesPerMetre = 39.37f;
+// Every body within this of where it was when the ragdoll last went anywhere,
+// for kSleepTime: asleep (OpenBL's: under 10 units a second, over a second, as
+// the props' bodies are judged by where they stay rather than by one step's
+// speed; docs/scripting/physics.md#openbls-solver).
+constexpr float kStillReach = 10.0f;
+constexpr float kSleepTime = 1.0f;
 
 Vec3 add(const Vec3& a, const Vec3& b) { return {a[0] + b[0], a[1] + b[1], a[2] + b[2]}; }
 Vec3 sub(const Vec3& a, const Vec3& b) { return {a[0] - b[0], a[1] - b[1], a[2] - b[2]}; }
@@ -110,6 +121,37 @@ formats::MdlMatrix invert(const formats::MdlMatrix& m) {
 }
 
 } // namespace
+
+std::vector<formats::MdlMatrix> Ragdoll::placed_pose(const formats::MdlFile& mdl, const formats::Vec3& origin,
+                                                     const formats::Vec3& angles) {
+    std::vector<formats::MdlBonePose> local;
+    if (!mdl.sequences.empty()) {
+        try {
+            local = anim::sample_sequence(mdl, 0, 0.0f, {});
+        } catch (const formats::FormatError&) {
+            local.clear();
+        }
+    }
+    if (local.size() != mdl.bones.size()) {
+        local = formats::mdl_bind_pose(mdl.bones);
+    }
+    std::vector<formats::MdlMatrix> world = formats::mdl_world_transforms(mdl.bones, local);
+    const sim::Transform place = sim::angle_pose(origin, angles);
+    for (formats::MdlMatrix& m : world) {
+        formats::MdlMatrix out{};
+        for (std::size_t r = 0; r < 3; ++r) {
+            for (std::size_t c = 0; c < 4; ++c) {
+                float v = c == 3 ? place.translation[r] : 0.0f;
+                for (std::size_t k = 0; k < 3; ++k) {
+                    v += place.rotation[r * 3 + k] * m[k][c];
+                }
+                out[r][c] = v;
+            }
+        }
+        m = out;
+    }
+    return world;
+}
 
 std::optional<Ragdoll> Ragdoll::make(const formats::MdlFile& mdl, const formats::PhyFile& phy,
                                      const std::vector<formats::MdlMatrix>& pose, const formats::Vec3& velocity) {
@@ -241,6 +283,10 @@ std::optional<Ragdoll> Ragdoll::make(const formats::MdlFile& mdl, const formats:
         j.rest = normalize(mul(conj(pq), cq));
         for (std::size_t k = 0; k < 3; ++k) {
             j.limits[k] = {c.limits[k].min * kRadians, c.limits[k].max * kRadians};
+            // The .phy's x/y/zfriction, which vphysics.dll parses into the
+            // joint's torque about that axis, its speed 0 (0x26023d79): as
+            // newton metres, in kilograms and square inches.
+            j.friction[k] = std::max(c.limits[k].friction, 0.0f) * kInchesPerMetre * kInchesPerMetre;
         }
         is_child[j.child] = true;
         r.joints_.push_back(j);
@@ -351,10 +397,6 @@ void Ragdoll::step(const sim::World& world, float dt, sim::EntityId ignore) {
     }
     dt = std::min(dt, 1.0f / 20.0f);
     const float h = dt / kSubsteps;
-    std::vector<Vec3> start(bodies_.size());
-    for (std::size_t i = 0; i < bodies_.size(); ++i) {
-        start[i] = bodies_[i].x;
-    }
     for (int s = 0; s < kSubsteps; ++s) {
         for (Body& b : bodies_) {
             b.x_prev = b.x;
@@ -378,15 +420,61 @@ void Ragdoll::step(const sim::World& world, float dt, sim::EntityId ignore) {
             b.v = scale(b.v, std::max(0.0f, 1.0f - b.damping * h));
             b.w = scale(b.w, std::max(0.0f, 1.0f - b.rot_damping * h));
         }
+        // The joints' friction: the child's turning against its parent,
+        // about each of the child's axes, slowed by at most the joint's
+        // torque (OpenBL's: how Ipion applies the torque was not read).
+        for (const Joint& j : joints_) {
+            Body& p = bodies_[j.parent];
+            Body& c = bodies_[j.child];
+            const float k = c.inv_inertia + p.inv_inertia;
+            if (k <= 0) {
+                continue;
+            }
+            for (std::size_t a = 0; a < 3; ++a) {
+                if (j.friction[a] <= 0) {
+                    continue;
+                }
+                Vec3 unit{};
+                unit[a] = 1.0f;
+                const Vec3 axis = rotate(c.q, unit);
+                const float limit = j.friction[a] * h;
+                const float impulse = std::clamp(dot(sub(c.w, p.w), axis) / k, -limit, limit);
+                c.w = sub(c.w, scale(axis, impulse * c.inv_inertia));
+                p.w = add(p.w, scale(axis, impulse * p.inv_inertia));
+            }
+        }
     }
-    // How far its fastest body went this step (not the substeps' jitter).
-    float fastest = 0;
-    for (std::size_t i = 0; i < bodies_.size(); ++i) {
-        fastest = std::max(fastest, length(sub(bodies_[i].x, start[i])) / dt);
+    // Still: every body within kStillReach of where it was when it last went
+    // anywhere, for kSleepTime: asleep (a light hand or foot rocking on the
+    // floor between its joint and the floor does not keep it awake, nor the
+    // creep that comes of it; a fall or a slide does).
+    bool still = anchors_.size() == bodies_.size();
+    for (std::size_t i = 0; still && i < bodies_.size(); ++i) {
+        still = length(sub(bodies_[i].x, anchors_[i])) < kStillReach;
     }
-    // Hardly moving for a second: asleep.
-    still_ = fastest < 10.0f ? still_ + dt : 0.0f;
-    asleep_ = still_ > 1.0f;
+    if (still) {
+        still_ += dt;
+    } else {
+        still_ = 0;
+        anchors_.resize(bodies_.size());
+        for (std::size_t i = 0; i < bodies_.size(); ++i) {
+            anchors_[i] = bodies_[i].x;
+        }
+    }
+    asleep_ = still_ > kSleepTime;
+}
+
+void Ragdoll::push(const formats::Vec3& at, const formats::Vec3& impulse) {
+    if (bodies_.empty()) {
+        return;
+    }
+    Body& b = bodies_[root_];
+    const Vec3 j{impulse[0], impulse[1], impulse[2]};
+    b.v = add(b.v, scale(j, b.inv_mass));
+    b.w = add(b.w, scale(cross(sub(Vec3{at[0], at[1], at[2]}, b.x), j), b.inv_inertia));
+    asleep_ = false;
+    still_ = 0;
+    anchors_.clear();
 }
 
 std::vector<formats::MdlMatrix> Ragdoll::pose() const {
