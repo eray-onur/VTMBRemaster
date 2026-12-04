@@ -617,78 +617,6 @@ void Hud::draw_item_menu(const sim::World& world) {
     }
 }
 
-// The discipline bucket (CHudWeaponSelection's bucket 0, its paint at
-// 0x101a82b9; docs/UI.md#the-hud): the clan's emblem (Category_0_<Clan>,
-// hud/catagory_icons/d_<clan>; Category_0, the character icon, without a
-// clan) at (100, 0) 100 square; a tile per discipline the character has, 100
-// by 64 and 64 apart from y 100, on hud/ItemFrame (ItemFrame_Active while the
-// discipline is active), its art discipline_sel_N (hud/disciplines/<name>_sel)
-// for the one selected under hud/SelectionFrame (135 square from 30 above),
-// discipline_N (<name>_base) for the rest (the sprites' 100 by 64 of their
-// textures), and an F1 to F7 label at the tile's bottom right as the guns'
-// rounds are placed.
-void Hud::draw_discipline_menu() {
-    if (discipline_menu_.empty()) {
-        return;
-    }
-    const float s = ui_.height() / 768.0f;
-    const auto at = [&](float x, float y, float w, float h) {
-        return UiRect{std::round(x * s), std::round(y * s), std::round(w * s), std::round(h * s)};
-    };
-    // The sprites' files (scripts/640_hud.txt's discipline_N) by the stat.
-    static constexpr struct {
-        const char* stat;
-        const char* base;
-        const char* sel;
-    } kArt[] = {
-        {"Animalism", "animalism", "animalism"},
-        {"Auspex", "auspex", "auspex"},
-        {"Blood_Healing", "bloodheal", "bloodheal"},
-        {"Celerity", "celerity", "celerity"},
-        {"Corpus_Vampirus", "blood_strength", "bloodstregth"},
-        {"Dementation", "dementation", "dementation"},
-        {"Dominate", "dominate", "dominate"},
-        {"Fortitude", "fortitude", "fortitude"},
-        {"Obfuscate", "obfuscate", "obfuscate"},
-        {"Potence", "potence", "potence"},
-        {"Presence", "presence", "presence"},
-        {"Protean", "protean", "protean"},
-        {"Thaumaturgy", "thaumaturgy", "thaumaturgy"},
-    };
-    ui_.image("hud/catagory_icons/" + discipline_icon_, at(100, 0, 100, 100));
-    const render::UiFont* font = ui_.font("HudFont");
-    float y = 100;
-    for (std::size_t i = 0; i < discipline_menu_.size(); ++i, y += 64) {
-        const DisciplineEntry& d = discipline_menu_[i];
-        const bool on = i == discipline_selected_;
-        ui_.image(d.active ? "hud/itemframe_active" : "hud/itemframe", at(100, y, 100, 64), {}, {0, 0, 100.0f / 128, 1});
-        std::string file;
-        for (const auto& a : kArt) {
-            if (formats::iequals(a.stat, d.name)) {
-                file = on ? a.sel : a.base;
-            }
-        }
-        if (file.empty()) {
-            file = d.name; // The Numina and any other: their stat's name.
-            std::transform(file.begin(), file.end(), file.begin(),
-                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-            file.erase(std::remove(file.begin(), file.end(), '_'), file.end());
-        }
-        const std::string art = "hud/disciplines/" + file + (on ? "_sel" : "_base");
-        const auto size = ui_.image_size(art);
-        const float tw = size ? size->first : 128, th = size ? size->second : 64;
-        ui_.image(art, at(100, y, 100, 64), {}, {0, 0, std::min(1.0f, 100.0f / tw), std::min(1.0f, 64.0f / th)});
-        if (on) {
-            ui_.image("hud/selectionframe", at(100, y - 30, 135, 135));
-        }
-        if (font && i < 7) {
-            const std::string label = "F" + std::to_string(i + 1);
-            ui_.text(*font, std::round(195 * s - ui_.text_width(*font, label)), std::round((y + 47) * s + font->ascent()),
-                     label, {1, 1, 1, 1});
-        }
-    }
-}
-
 void Hud::draw_readied_gun(const sim::World& world) {
     const sim::Rules* rules = world.rules();
     // The readied gun, else what the hands hold (footage of the original
@@ -865,9 +793,6 @@ void Hud::draw(const sim::World* world, sim::EntityId use_target, double now, bo
         }
         draw_readied_gun(*world);
         draw_item_menu(*world);
-        if (menu_.empty()) {
-            draw_discipline_menu(); // One bucket at a time: a weapon menu open has the place.
-        }
     }
     draw_boss_bars(now);
     draw_messages(world, now);

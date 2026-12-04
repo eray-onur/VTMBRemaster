@@ -567,11 +567,6 @@ public:
     }
     // The gun readied (empty: none), the rounds in its magazine and its size.
     virtual std::tuple<std::string, int, int> readied_gun() const { return {}; }
-    // The discipline bucket while the wheel turns: the disciplines (name,
-    // active), the selected one, the clan's emblem; empty: not shown.
-    virtual std::tuple<std::vector<std::pair<std::string, bool>>, std::size_t, std::string> discipline_menu() const {
-        return {};
-    }
     // The melee weapon in hand (item_w_fists bare-handed); empty: not walking.
     virtual std::string wielded() const { return {}; }
     // The bosses whose health the HUD shows (docs/UI.md#boss-health-bars).
@@ -1142,14 +1137,22 @@ public:
                         menu_pick_ = formats::iequals(item_menu_[i], current) ? i : menu_pick_;
                     }
                     menu_kind_ = item_menu_.empty() ? 0 : asked;
+                    if (menu_kind_ != 0) {
+                        // The panel opens (slot2, slot3, slot5: CHudWeaponSelection,
+                        // 0x100a7ed0) with player/UI/SelectionFrame.wav, a file
+                        // the shipped game lacks (a mod's would play).
+                        simulation_->play_sound(player.id(), "player/ui/selectionframe.wav");
+                    }
                     std::cout << (asked == 1 ? "melee" : asked == 2 ? "ranged" : "armour") << " menu: "
                               << item_menu_.size() << " items\n";
                 }
             } else if (!item_menu_.empty()) {
                 menu_wheel = input.wheel() != 0;
                 if (menu_wheel) {
-                    // Down: the next; up: the one before.
+                    // Down: the next; up: the one before; the selection's
+                    // sound at half volume (0x100a8040, 0x100a8420).
                     menu_pick_ = (menu_pick_ + (input.wheel() > 0 ? item_menu_.size() - 1 : 1)) % item_menu_.size();
+                    simulation_->play_sound(player.id(), "player/ui/selectionframe.wav", 0.5f);
                 }
                 if (input.pressed(platform::MouseButton::Left)) {
                     menu_click = true;
@@ -1653,11 +1656,12 @@ public:
         // attacking.
         if (sim::Character* c = player.character()) {
             if (input.wheel() != 0 && !menu_wheel) {
-                // Down: the next; up: the previous. The bucket shows for
-                // hud_drawhistory_time (5 s) from the turn.
+                // Down: the next; up: the previous. No panel opens: with none
+                // open, client.dll's invnext and invprev (0x100aa720) only
+                // send VLastDiscipline_Next or _Prev; the selected one shows
+                // in the blood ring.
                 const std::string picked = sim::select_next_discipline(*c, input.wheel() > 0);
                 std::cout << "discipline: " << (picked.empty() ? "none" : picked) << "\n";
-                discipline_menu_until_ = last_scene_time_.value_or(0.0f) + 5.0f;
             }
             if (input.pressed(platform::MouseButton::Right) && !beast) {
                 const auto shown = c->shown_discipline();
@@ -3997,7 +4001,6 @@ public:
 
 private:
     std::string wielded_ = "item_w_fists";
-    float discipline_menu_until_ = 0;    // The discipline bucket shows until this scene time.
     bool was_on_ladder_ = false;         // For the console's ladder lines.
     std::vector<std::string> item_menu_; // The weapon menu open: what it offers (empty: closed).
     int menu_kind_ = 0;                  // Which: 1 melee (F1), 2 ranged (F2), 3 armour (F3).
@@ -4005,29 +4008,6 @@ private:
     std::size_t menu_pick_ = 0;          // Its highlighted one.
 
 public:
-    std::tuple<std::vector<std::pair<std::string, bool>>, std::size_t, std::string> discipline_menu() const override {
-        const sim::Player* p = simulation_ ? simulation_->player() : nullptr;
-        const sim::Character* c = p ? p->character() : nullptr;
-        if (!c || !walking_ || last_scene_time_.value_or(0.0f) >= discipline_menu_until_) {
-            return {};
-        }
-        std::vector<std::pair<std::string, bool>> entries;
-        std::size_t selected = 0;
-        const auto shown = c->shown_discipline();
-        for (const std::string& name : sim::usable_disciplines(*c)) {
-            if (shown && formats::iequals(name, shown->discipline)) {
-                selected = entries.size();
-            }
-            entries.emplace_back(name, c->current("Active_" + name) > 0);
-        }
-        std::string icon = "character";
-        if (const std::string_view clan = sim::clan_name(c->current("Clan")); !clan.empty() && clan != "None") {
-            icon = "d_" + std::string(clan);
-            std::transform(icon.begin(), icon.end(), icon.begin(),
-                           [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
-        }
-        return {std::move(entries), selected, std::move(icon)};
-    }
     std::tuple<std::vector<std::string>, std::size_t, std::string, std::string> item_menu() const override {
         // In use: the weapon in hand (the gun readied, else the melee weapon
         // when readied), or the armour worn.
@@ -6901,14 +6881,6 @@ int run(const Options& options) {
                     ui_renderer->set_opacity(hud_opacity);
                     const auto [menu_items, menu_pick, menu_icon, menu_active] = scene->item_menu();
                     hud->set_item_menu(menu_items, menu_pick, menu_icon, menu_active);
-                    {
-                        const auto [names, selected, emblem] = scene->discipline_menu();
-                        std::vector<ui::Hud::DisciplineEntry> entries;
-                        for (const auto& [name, active] : names) {
-                            entries.push_back({name, active});
-                        }
-                        hud->set_discipline_menu(std::move(entries), selected, emblem);
-                    }
                     hud->set_magazines(scene->magazines());
                     const auto [gun, gun_rounds, gun_size] = scene->readied_gun();
                     const sim::Player* holder = world.player();
