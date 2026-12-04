@@ -33,10 +33,12 @@ struct TerminalHooks {
 
 // A terminal's sounds (vampire.dll 0x10217690: one file each under
 // sound/usable/computers/<the entity's soundgroup>/): "access" as the player
-// sits down to it (the game's to play), "typing" at each key, "error" at a
-// password asked or failed and at a command it does not know, "accept" at a
-// password taken and a menu entered.
-enum class TerminalSound { Typing, Error, Accept };
+// sits down to it (the game's to play); "typing", seven seconds of keys
+// clattering, while the Hacking feat works at a password (0x10217b30), cut
+// short as it is done (Quiet: 0x10217d60); "error" at a password asked or
+// failed and at a command it does not know; "accept" at a password taken and
+// a menu entered. The player's own keys make no sound at a computer.
+enum class TerminalSound { Typing, Error, Accept, Quiet };
 
 class Terminal {
 public:
@@ -119,6 +121,7 @@ private:
     Mode after_text_ = Mode::Home;
     bool password_failed_ = false;
     std::vector<TerminalSound> sounds_;
+    std::string hack_text_; // What a hack types meanwhile: letters at random, as many as the password's.
     double hack_until_ = -1, clock_ = 0;
     bool closed_ = false;
     // Keypads.

@@ -18,7 +18,7 @@ Each screen is written as `vampire.dll`'s `CPropHacking` writes it, command by c
 - **A menu** is the same screen: its `description` boxed, "<Name> Menu", the menus to go to (`email`, `home`, the others), and its commands, twenty at most. The prompt names the menu.
 - **Commands anywhere:** a menu's name enters it; `email`; `help` (`0x1021b030`: "Help Information" boxed and its four lines, an empty row before each); `list` (the screen it is on, again); `home`; `quit` (leaves the computer, as Escape does). Anything else (`0x1021c3c0`): "Invalid command: <what was typed>" boxed, "Type 'list' to get the available commands", "Type 'help' for assistance", and "[Press 'ENTER' to continue]" on the last row.
 - **A password asked** (`0x1021b5e0`; email with an `email_password`, a menu with a `password`): "Password Required" boxed; for a menu, "A password is required to enter subdirectory {name}"; "Password:" on the last row, what is typed straight after it; on the HUD "Press CTRL-C to use the Hacking feat". Wrong, the box reads "PASSWORD FAILED" and "Press 'ENTER' to go back" is added. Right (in any case; `0x1021c890`): "Password Succeeded" boxed, "Password accepted: <password>. Entering menu  {name}" (or "... Entering email."), and Enter goes on. Given once, it is not asked again.
-- **Hacking (CTRL-C):** the menu's `difficulty`, else the terminal's, else the computer's. Hacking (the feat: Wits + Computer) below it: "Skill too low to make hack attempt at difficulty: N". Else "Making hack attempt at skill: N", and (5 − Hacking / 4) / Celerity's rate seconds later the password is accepted, as long as picking a lock takes (`CBaseVampireSkillEntity`, [locks.md](locks.md)).
+- **Hacking (CTRL-C):** the menu's `difficulty`, else the terminal's, else the computer's. Hacking (the feat: Wits + Computer) below it: "Skill too low to make hack attempt at difficulty: N". Else "Making hack attempt at skill: N", a letter at random is typed for each of the password's (figures on a keypad) to the sound of typing, and (5 − Hacking / 4) / Celerity's rate seconds later the password is accepted, as long as picking a lock takes (`CBaseVampireSkillEntity`, [locks.md](locks.md)).
 - **The emails** (`0x1021c040`): "Email for  <username>" boxed; the emails whose dependency holds, ten to a page, `[1]subject`, an unread one's number in inverse video; on the last three rows "N total emails, choose 1...N", "[n]ext or [p]rev for more emails", "[q]uit to exit:".
 - **An email** (`0x1021c260`; no head): two empty rows, "(Subject:) ...", "(From:) ...", two empty rows, its body. The foot, "[n]ext, [p]rev, [d]elete, [m]enu, [q]uit: ", is written on the last row but one, where its last word does not fit: it goes to the last row, and (below) the screen moves up a row, leaving an empty row over "[q]uit:". `m` goes back to the list, `q` home.
 - **A command run** (`0x1021c6d0`): its menu's description boxed, its `runtext`, "[Press 'ENTER' to continue]".
@@ -56,11 +56,11 @@ The original's terminal is a grid of characters in `client.dll` (`C_BaseTerminal
 **Sounds** (`0x10217690`) are four files under `sound/usable/computers/<soundgroup>/` (the entity's `soundgroup`: `old_computer` for 47 of the 53 computers, `tech_computer` for 2, `keypad` for four keypads; `fancy_computer` ships and nothing names it), heard from the computer:
 
 - `access`: the player sits down to it.
-- `typing`: each key.
+- `typing`: 7.4 seconds of keys clattering, while the Hacking feat works at a password (`0x10217b30`); stopped as the attempt is done (`0x10217d60`). The player's own keys make no sound at a computer (only a keypad has a key sound, `pad_keystroke_1.wav`).
 - `error`: a password asked or failed, a command it does not know.
 - `accept`: a password taken, a menu entered, `home`.
 
-They all play on one channel of the computer (`0x101f5950`), so a new one cuts the last short. `typing` is 7.4 seconds of keys clattering: each key starts it over, and it runs on after the last key until it ends or a beep (`error`, `accept`) takes its place. OpenBL also stops it when the player leaves the computer. Whether the original's is heard so was not confirmed: the footage's sound has the `access`, `error` and `accept` beeps where the code says, and no clear trace of `typing`.
+They all play on one channel of the computer (`0x101f5950`), so a new one cuts the last short. The footage's sound has the `access`, `error` and `accept` beeps where the code says (and no `typing`: nothing is hacked in it). OpenBL also stops them when the player leaves the computer.
 
 Fourteen entities name `elevator_button`, a group with no files: silent.
 
@@ -69,7 +69,7 @@ Fourteen entities name `elevator_button`, a group with no files: silent.
 **What OpenBL does its own way:**
 
 - Typed characters and rubbing out redraw the row; the original writes and erases cell by cell.
-- A hack's two messages are printed on the password screen; where the original shows them was not read. The original also prints random characters as the password while it hacks; OpenBL does not.
+- A hack's two messages are printed on the password screen; where the original shows them was not read.
 - A menu's `dependency` is not read, nor `global_email` (shared email).
 - What was read, deleted and unlocked is kept while the terminal is open, not between uses nor in saves.
 - Without the game's `client.dll` there is no font, and the terminal is drawn over the view in Tahoma as before.

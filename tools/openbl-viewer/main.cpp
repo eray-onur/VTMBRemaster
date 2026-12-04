@@ -4792,9 +4792,7 @@ int run(const Options& options) {
         const Scene* computer_screens_scene = nullptr;
         double terminal_clock = 0;
         // A computer's sounds all play on one channel of it (0x101f5950:
-        // the entity's voice channel), so a new one cuts the last short:
-        // the seven seconds of typing start over at each key instead of
-        // piling up, and stop at the beep of a command taken or refused.
+        // the entity's voice channel), so a new one cuts the last short.
         sim::SoundId terminal_sound = 0;
         std::string terminal_shown;    // What is painted for the terminal in use.
         float terminal_blend = 0.0f;   // The view on its way to the screen (0 to 1).
@@ -5710,18 +5708,19 @@ int run(const Options& options) {
                     // at a time: the frame's last has the channel.
                     if (const sim::Entity* e = world.entity(terminal_entity); e && !e->value("soundgroup").empty()) {
                         const std::vector<game::TerminalSound> sounds = terminal->take_sounds();
-                        if (!sounds.empty()) {
+                        if (!sounds.empty() && sounds.back() == game::TerminalSound::Quiet) {
+                            world.stop_sound(terminal_sound); // A hack done: its typing stops.
+                            terminal_sound = 0;
+                        } else if (!sounds.empty()) {
                             static constexpr const char* kFiles[] = {"typing", "error", "accept"};
                             const std::string path = "usable/computers/" + std::string(e->value("soundgroup")) + "/" +
                                                      kFiles[static_cast<std::size_t>(sounds.back())] + ".wav";
-                            if (world.sound_file(path)) {
-                                world.stop_sound(terminal_sound);
-                                terminal_sound = world.play_sound(terminal_entity, path);
-                            }
+                            world.stop_sound(terminal_sound);
+                            terminal_sound = world.sound_file(path) ? world.play_sound(terminal_entity, path) : 0;
                         }
                     }
                     if (terminal->closed()) {
-                        // (OpenBL: the typing does not go on after the player has left.)
+                        // (OpenBL: nothing of it plays on after the player has left.)
                         world.stop_sound(terminal_sound);
                         terminal_sound = 0;
                         if (sim::Entity* e = world.entity(terminal_entity)) {

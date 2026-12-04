@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <span>
 #include <string>
 #include <vector>
@@ -371,11 +372,10 @@ TEST_CASE("Terminals: the sounds of typing, of passwords and of menus") {
     game::Terminal t(formats::parse_terminal(formats::parse_keyvalues(kTerminal)), hacking_strings(), "Bailey", 36, 24, 0,
                      {});
     CHECK(t.take_sounds().empty());
-    t.type("em");
-    CHECK(t.take_sounds() == std::vector<Sound>{Sound::Typing, Sound::Typing});
+    t.type("em"); // The player's keys make no sound.
     CHECK(t.take_sounds().empty());
     line(t, "ail"); // The password screen comes with the error sound.
-    CHECK(t.take_sounds() == std::vector<Sound>{Sound::Typing, Sound::Typing, Sound::Typing, Sound::Error});
+    CHECK(t.take_sounds() == std::vector<Sound>{Sound::Error});
     t.enter(); // A wrong password (none).
     CHECK(t.take_sounds() == std::vector<Sound>{Sound::Error});
     line(t, "sunrise");
@@ -385,7 +385,33 @@ TEST_CASE("Terminals: the sounds of typing, of passwords and of menus") {
     line(t, "q");
     t.take_sounds();
     line(t, "x"); // No such command.
-    CHECK(t.take_sounds() == std::vector<Sound>{Sound::Typing, Sound::Error});
+    CHECK(t.take_sounds() == std::vector<Sound>{Sound::Error});
+    t.enter();
+    t.take_sounds();
+
+    // The typing is the Hacking feat's: it starts with the attempt, which
+    // types a letter at random for each of the password's, and stops as
+    // the attempt is done.
+    game::TerminalHooks hooks;
+    hooks.hacking = []() { return 9; };
+    hooks.hack_seconds = [](int) { return 2.0; };
+    game::Terminal h(formats::parse_terminal(formats::parse_keyvalues(kTerminal)), hacking_strings(), "Bailey", 36, 24, 0,
+                     hooks);
+    line(h, "reports");
+    h.take_sounds();
+    h.ctrl_c();
+    CHECK(h.take_sounds() == std::vector<Sound>{Sound::Typing});
+    const std::string typed = h.screen()[23];
+    REQUIRE(typed.size() == std::string(" Password:").size() + 5); // "griff".
+    CHECK(typed.starts_with(" Password:"));
+    for (const char c : typed.substr(10)) {
+        CHECK(std::isalpha(static_cast<unsigned char>(c)));
+    }
+    h.advance(1.0);
+    CHECK(h.take_sounds().empty());
+    CHECK(h.screen()[23] == typed);
+    h.advance(1.5);
+    CHECK(h.take_sounds() == std::vector<Sound>{Sound::Quiet, Sound::Accept});
 }
 
 TEST_CASE("Terminals: the screen saver, and the picture of a screen") {

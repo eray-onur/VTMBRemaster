@@ -262,7 +262,7 @@ TerminalDisplay Terminal::display() const {
             d.print(str(kPasswordFailed));
         }
         d.cursor(0, rows_ - 1);
-        d.print(str(kPassword) + input_);
+        d.print(str(kPassword) + (hacking() ? hack_text_ : input_));
         d.input();
         return d;
     }
@@ -347,7 +347,7 @@ TerminalDisplay Terminal::display() const {
             d.print(message_);
         }
         d.cursor(0, rows_ - 1);
-        d.print(str(kPassword) + input_);
+        d.print(str(kPassword) + (hacking() ? hack_text_ : input_));
         d.input();
         break;
     case Mode::EmailList: {
@@ -425,7 +425,6 @@ void Terminal::type(std::string_view text) {
     for (const char ch : text) {
         if (ch >= 32 && ch < 127 && static_cast<int>(input_.size()) < columns_ - 4) {
             input_ += ch;
-            sounds_.push_back(TerminalSound::Typing);
         }
     }
 }
@@ -459,10 +458,31 @@ void Terminal::ctrl_c() {
     }
     message_ = str(kMakingAttempt) + std::to_string(skill);
     hack_until_ = clock_ + (hooks_.hack_seconds ? hooks_.hack_seconds(skill) : 0.0);
+    // 0x10217b30: a character at random for each of the password's (a
+    // keypad's: figures; a computer's: letters of either case) is typed in
+    // its place, to the sound of typing.
+    const std::string& password = keypad_ ? passcode_
+                                  : menu_ >= 0 ? def_.menus[static_cast<std::size_t>(menu_)].password
+                                               : def_.email_password;
+    input_.clear();
+    hack_text_.clear();
+    std::uint32_t roll = static_cast<std::uint32_t>(clock_ * 1000.0) * 2654435761u + 12345u;
+    for (std::size_t i = 0; i < password.size(); ++i) {
+        roll = roll * 1664525u + 1013904223u;
+        const std::uint32_t r = roll >> 8;
+        hack_text_ += keypad_ ? static_cast<char>('0' + r % 10)
+                              : static_cast<char>(((r >> 8) & 1 ? 'A' : 'a') + r % 26);
+    }
+    sounds_.push_back(TerminalSound::Typing);
 }
 
 void Terminal::advance(double seconds) {
     clock_ += std::max(seconds, 0.0);
+    if (hacking() && clock_ >= hack_until_) {
+        // Done: the typing stops, and the password stands where it typed.
+        sounds_.push_back(TerminalSound::Quiet);
+        hack_text_.clear();
+    }
     if (hacking() && clock_ >= hack_until_ && keypad_) {
         hack_until_ = -1;
         input_.clear();
