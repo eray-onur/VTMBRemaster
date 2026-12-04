@@ -192,6 +192,9 @@ void NpcCombat::reset(std::optional<NavGraph> graph) {
     balls_.clear();
     bursts_.clear();
     last_.reset();
+    hints_.reset();
+    hint_floors_.clear();
+    hint_free_at_.clear();
     graph_ = std::move(graph);
 }
 
@@ -671,7 +674,8 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
         sim::Entity* e = world.entity(id);
         const sim::Character* c = world.character(id);
         if (!e || e->hidden() || e->removed() || !c || sim::dead(*c)) {
-            brawl_leave(id, f); // The dead give up their place.
+            brawl_leave(id, f); // The dead give up their place,
+            f.cover = {};       // and their hint.
             continue;
         }
         if (!f.hostile || (busy_ && busy_(id))) {
@@ -738,6 +742,7 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
                 }
             }
             if (time - f.lost_at >= kDiscard) {
+                f.cover = {};
                 log_.push_back(name_of(*e) + " gives up the hunt");
                 f.next_look = time;
                 f.hunt = Fighter::Hunt::None;
@@ -810,7 +815,8 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
         // that cannot get at them, a gunman without a clear shot or a
         // fighter out of reach whose way to them is blocked, looks for one
         // in the way.
-        const bool kick_may_look = f.kick_prop == sim::kNoEntity && time >= f.next_kick_look && sees && !throwing &&
+        const bool kick_may_look = f.kick_prop == sim::kNoEntity && f.cover.hint == sim::kNoEntity &&
+                                   time >= f.next_kick_look && sees && !throwing &&
                                    !may_throw && !(f.ranged && (f.reload_due || f.reloading)) &&
                                    e->value("allow_kick_hint_use") == "1" &&
                                    (f.ranged ? !shooting
@@ -819,6 +825,10 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
             continue;
         }
         const bool knows = sees || (f.lost_at >= 0 && time - f.lost_at < kFreeKnowledge);
+        // A gunman takes cover (npc_cover.cpp).
+        if (f.ranged && cover_think(world, actions, player, id, f, *e, sees, knows, shooting, aim, time, dt, rng, blows)) {
+            continue;
+        }
         const bool brawls = knows && !f.ranged && !throwing && !may_throw;
         std::optional<float> run_to;
         if (brawls) {
@@ -1004,57 +1014,64 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
             if (!shooting || time < f.next_attack || std::abs(off) > 10.0f) {
                 continue;
             }
-            actions.play(world, id, {"ACT_RANGE_ATTACK_" + f.suffix}, time, std::nullopt, false);
-            sim::play_item_sound(world, e->value("additionalequipment"), "attack_npc", id);
-            if (f.magazine_size > 0 && --f.magazine <= 0) {
-                f.reload_due = true;
-            }
-            const float pause = std::uniform_real_distribution<float>(f.npc_rate_min, f.npc_rate_max)(rng);
-            f.next_attack = time + std::max(f.attack_rate, f.attack_rate + (pause - f.attack_rate) * distance / f.npc_rate_range);
-            // The shot: at the player's chest, off by up to half the spread.
-            const formats::Vec3 muzzle{at[0], at[1], at[2] + 56.0f};
-            const formats::Vec3 chest{target[0], target[1], target[2] + 40.0f};
-            formats::Vec3 dir{chest[0] - muzzle[0], chest[1] - muzzle[1], chest[2] - muzzle[2]};
-            const float len = std::max(std::sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]), 1e-3f);
-            dir = {dir[0] / len, dir[1] / len, dir[2] / len};
-            const float cone = f.spread * 0.5f / kDegrees * std::sqrt(std::uniform_real_distribution<float>(0, 1)(rng));
-            const float around = std::uniform_real_distribution<float>(0, 6.2831853f)(rng);
-            formats::Vec3 side{-dir[1], dir[0], 0};
-            const float sl = std::max(std::hypot(side[0], side[1]), 1e-3f);
-            side = {side[0] / sl, side[1] / sl, 0};
-            const formats::Vec3 up{dir[1] * side[2] - dir[2] * side[1], dir[2] * side[0] - dir[0] * side[2],
-                                   dir[0] * side[1] - dir[1] * side[0]};
-            const float cc = std::cos(cone), sc = std::sin(cone);
-            for (int k = 0; k < 3; ++k) {
-                dir[k] = cc * dir[k] + sc * (std::cos(around) * side[k] + std::sin(around) * up[k]);
-            }
-            // A projectile: it flies, and hits what it meets on the way.
-            if (f.fires_projectile || slow_bullets_ > 0) {
-                const float divisor = f.fires_projectile ? 1.0f : slow_bullets_;
-                bullets_.push_back({++bullet_number_, id, muzzle, dir, f.projectile_velocity / divisor,
-                                    std::max(f.range, len * 2 + 64), f.projectile_particles});
-                continue;
-            }
-            // Against the player's box, unless the world is in the way first
-            // (the player's hitboxes then decide it: NpcBlow::shot).
-            const auto t0 = segment_box(muzzle, dir, len * 2 + 64, box_lo, box_hi);
-            if (!t0) {
-                continue; // Missed.
-            }
-            const formats::Vec3 hit{muzzle[0] + dir[0] * *t0, muzzle[1] + dir[1] * *t0, muzzle[2] + dir[2] * *t0};
-            const sim::Trace wall = world.trace(muzzle, hit, {0, 0, 0}, {0, 0, 0},
-                                                sim::contents::Solid | sim::contents::Moveable, id);
-            if (wall.fraction >= 1.0f) {
-                const float far = len * 2 + 64;
-                blows.push_back({id, nullptr, nullptr, std::nullopt,
-                                 std::array<formats::Vec3, 2>{
-                                     muzzle, formats::Vec3{muzzle[0] + dir[0] * far, muzzle[1] + dir[1] * far,
-                                                           muzzle[2] + dir[2] * far}}});
-            }
+            shoot(world, actions, player, id, f, *e, {"ACT_RANGE_ATTACK_" + f.suffix}, time, rng, blows);
             continue;
         }
     }
     return blows;
+}
+
+void NpcCombat::shoot(sim::World& world, NpcActions& actions, const sim::Player& player, sim::EntityId id, Fighter& f,
+                      sim::Entity& e, const std::vector<std::string>& activities, float time, std::mt19937& rng,
+                      std::vector<NpcBlow>& blows) {
+    const formats::Vec3 at = e.position(), target = player.feet();
+    const formats::Vec3 box_lo{target[0] - 16, target[1] - 16, target[2]};
+    const formats::Vec3 box_hi{target[0] + 16, target[1] + 16, target[2] + 72};
+    const float distance = std::hypot(target[0] - at[0], target[1] - at[1]);
+    actions.play(world, id, activities, time, std::nullopt, false);
+    sim::play_item_sound(world, e.value("additionalequipment"), "attack_npc", id);
+    if (f.magazine_size > 0 && --f.magazine <= 0) {
+        f.reload_due = true;
+    }
+    const float pause = std::uniform_real_distribution<float>(f.npc_rate_min, f.npc_rate_max)(rng);
+    f.next_attack = time + std::max(f.attack_rate, f.attack_rate + (pause - f.attack_rate) * distance / f.npc_rate_range);
+    // The shot: at the player's chest, off by up to half the spread.
+    const formats::Vec3 muzzle{at[0], at[1], at[2] + 56.0f};
+    const formats::Vec3 chest{target[0], target[1], target[2] + 40.0f};
+    formats::Vec3 dir{chest[0] - muzzle[0], chest[1] - muzzle[1], chest[2] - muzzle[2]};
+    const float len = std::max(std::sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]), 1e-3f);
+    dir = {dir[0] / len, dir[1] / len, dir[2] / len};
+    const float cone = f.spread * 0.5f / kDegrees * std::sqrt(std::uniform_real_distribution<float>(0, 1)(rng));
+    const float around = std::uniform_real_distribution<float>(0, 6.2831853f)(rng);
+    formats::Vec3 side{-dir[1], dir[0], 0};
+    const float sl = std::max(std::hypot(side[0], side[1]), 1e-3f);
+    side = {side[0] / sl, side[1] / sl, 0};
+    const formats::Vec3 up{dir[1] * side[2] - dir[2] * side[1], dir[2] * side[0] - dir[0] * side[2],
+                           dir[0] * side[1] - dir[1] * side[0]};
+    const float cc = std::cos(cone), sc = std::sin(cone);
+    for (int k = 0; k < 3; ++k) {
+        dir[k] = cc * dir[k] + sc * (std::cos(around) * side[k] + std::sin(around) * up[k]);
+    }
+    // A projectile: it flies, and hits what it meets on the way.
+    if (f.fires_projectile || slow_bullets_ > 0) {
+        const float divisor = f.fires_projectile ? 1.0f : slow_bullets_;
+        bullets_.push_back({++bullet_number_, id, muzzle, dir, f.projectile_velocity / divisor,
+                            std::max(f.range, len * 2 + 64), f.projectile_particles});
+        return;
+    }
+    // Against the player's box, unless the world is in the way first (the
+    // player's hitboxes then decide it: NpcBlow::shot).
+    const auto t0 = segment_box(muzzle, dir, len * 2 + 64, box_lo, box_hi);
+    if (!t0) {
+        return; // Missed.
+    }
+    const formats::Vec3 hit{muzzle[0] + dir[0] * *t0, muzzle[1] + dir[1] * *t0, muzzle[2] + dir[2] * *t0};
+    const sim::Trace wall = world.trace(muzzle, hit, {0, 0, 0}, {0, 0, 0}, sim::contents::Solid | sim::contents::Moveable, id);
+    if (wall.fraction >= 1.0f) {
+        const float far = len * 2 + 64;
+        const formats::Vec3 end{muzzle[0] + dir[0] * far, muzzle[1] + dir[1] * far, muzzle[2] + dir[2] * far};
+        blows.push_back({id, nullptr, nullptr, std::nullopt, std::array<formats::Vec3, 2>{muzzle, end}});
+    }
 }
 
 } // namespace openbl::game

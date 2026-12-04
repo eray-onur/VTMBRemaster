@@ -15,6 +15,7 @@
 #include "openbl/game/nav.hpp"
 #include "openbl/game/npc_actions.hpp"
 #include "openbl/game/npc_walk.hpp"
+#include "openbl/sim/cover_hint.hpp"
 #include "openbl/sim/damage.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/world.hpp"
@@ -67,6 +68,38 @@ struct NpcBlow {
 // (ACT_RANGE_ATTACK_SMITH for the .38): by the item, else its anim_prefix
 // in capitals. OpenBL's table, from the activities the models have.
 std::string gun_class(std::string_view item, std::string_view anim_prefix);
+
+// The weapon class a gun's activity falls back on when the model lacks the
+// gun's own: the pistols' PISTOL, the long guns' TWOHANDED (the guns'
+// second activity tables in vampire.dll: the .38's, Glock's, Anaconda's and
+// Desert Eagle's PISTOL; the Ithaca's, Remingtons', Steyr's, super
+// shotgun's and crossbows' TWOHANDED). Empty for the others.
+std::string_view gun_family(std::string_view gun_class);
+// A gun's activity as the NPC models may have it: the gun's class's, its
+// family's, then the plain one (ACT_CROUCH_SMITH, _PISTOL, ACT_CROUCH).
+std::vector<std::string> gun_activity(std::string_view activity, std::string_view gun_class);
+
+// Taking cover (docs/scripting/melee.md#taking-cover): whether `hint` is
+// cover for NPC `npc` (of hint groups `groups`, its feet at `at`, its gun
+// reaching `range`) from an enemy with feet at `enemy` and eyes at
+// `enemy_eye`, as vampire.dll's FValidateHintType (0x10295c20) and cover
+// test (0x10296c40) have it. The hint enabled and of one of the NPC's
+// groups, within 64 units up or down of it; the enemy dist_min to dist_max
+// (and the gun's range) from the hint across the ground, within its cone
+// (a corner's not too near its facing); a hint the NPC does not hold yet
+// on its side of the enemy (the ways from the enemy to the NPC and to the
+// hint at least 0.2 alike); and, with `line`, a clear line from `floor`
+// (the hint on the floor) at the NPC's full height to the enemy's eyes
+// (the search's m_bForceCoverLOSCheck, 0x102968f0). `current`: the hint
+// it holds; `entrenched` (stay_entrenched): that one is good whatever the
+// enemy does.
+bool cover_hint_valid(const sim::World& world, sim::EntityId npc, std::uint32_t groups, const formats::Vec3& at,
+                      float range, const sim::CoverHint& hint, const formats::Vec3& floor, const formats::Vec3& enemy,
+                      const formats::Vec3& enemy_eye, bool current, bool entrenched, bool line);
+// Where an NPC stands at a hint (TASK_SNAP_TO_HINT, 0x102b6120): on its
+// floor; at a corner 1.4 times the hull's half width off it, 45 degrees
+// right of its facing when it leans out to the left, left when right.
+formats::Vec3 cover_stand(const sim::CoverHint& hint, const formats::Vec3& floor, bool lean_left);
 
 // Moves an NPC's body by (dx, dy) over the ground as a walking one goes:
 // stepping aside from someone in the way, up steps, sliding along walls,
@@ -156,6 +189,25 @@ public:
     static std::string weapon_suffix(const sim::Rules& rules, std::string_view item);
     // Whether it fights with a gun (docs/scripting/melee.md#npcs-with-guns).
     bool shoots(sim::EntityId id) const;
+    // A gunman's cover (docs/scripting/melee.md#taking-cover): the hint it
+    // holds (kNoEntity: none), whether it has got there, and whether it is
+    // out of it now (aiming or firing) rather than hidden.
+    sim::EntityId cover_hint(sim::EntityId id) const;
+    bool in_cover(sim::EntityId id) const;
+    bool out_of_cover(sim::EntityId id) const;
+    // Whether the player holds a gun: the original asks it of the enemy's
+    // weapon. Against one who does not, a gunman in cover stays out of it
+    // and keeps firing (SCHED_TROIKA_TAKE_COVER_HINT_VS_MELEE).
+    void set_player_gun(bool gun) { player_gun_ = gun; }
+    // The cover's figures (vampire.dll's) and OpenBL's own.
+    static constexpr float kCoverSearch = 1024.0f; // The hints looked at are within this (0x101a6c20).
+    static constexpr float kCoverHeight = 64.0f;   // Up or down of the NPC (0x10296c40).
+    static constexpr float kCoverSide = 0.2f;      // "Projection (%.2f) < 0.2".
+    static constexpr int kMaxPeeks = 4;            // m_iPeekOutCount: peeks before it gives the hint up.
+    static constexpr float kCoverLock = 60.0f;     // A hint given up waits this long (ClearHintNode(60)).
+    static constexpr float kCoverLook = 0.5f;      // OpenBL's: seconds between looks for a hint.
+    static constexpr float kCoverReach = 8.0f;     // OpenBL's: it snaps there from within this.
+    static constexpr float kCoverGiveUp = 10.0f;   // OpenBL's: seconds it tries to get there.
 
     // The Chang brothers' energy balls (docs/scripting/melee.md#npcs-throwing):
     // each leaves the hand up at 45 degrees at 800 units a second, is
@@ -344,6 +396,35 @@ private:
         std::optional<formats::Vec3> passed;  // The way's last node passed (none: its first is ahead).
         NavGraph::Avoid avoid;                // What it found it could not walk, for a while.
         float avoid_until = 0;
+        // Taking cover (docs/scripting/melee.md#taking-cover): its hint
+        // (kNoEntity: none) and what it does there, a step of the original's
+        // cover schedules at a time.
+        struct Cover {
+            sim::EntityId hint = sim::kNoEntity;
+            formats::Vec3 spot{};   // Where it stands there.
+            NpcWalk walk;           // Its way there,
+            float give_up = 0;      // and when it gives that up.
+            bool arrived = false;   // AT_COVER_HINT.
+            bool lean_left = false; // m_bLeaningLeft: at a corner it leans out to the left.
+            int peeks = 0;          // m_iPeekOutCount.
+            // Its schedule: the attack (..._HINT_ATTACK), a peek (_PEEK_OUT),
+            // waiting out of cover (_PEEK_OUT_WAIT), firing or going back in
+            // after that (_PEEK_OUT_FIRE, _PEEK_OUT_RETURN), out against a
+            // fighter without a gun (_HINT_VS_MELEE, _VS_MELEE_ATK).
+            enum class Plan { Attack, Peek, Wait, Fire, Return, Melee } plan = Plan::Attack;
+            // The step of it: choosing the next, aiming out of cover (AIM,
+            // after OUTOF), the shot, the way back in (INTO), hidden (IDLE),
+            // out after a shot (the vs-melee wait), a reload.
+            enum class Step { Choose, Aim, Fire, In, Hide, Linger, Reload } step = Step::Choose;
+            float until = -1;       // A timed step's end (-1: not begun).
+            float hide_for = 0;     // The hidden step's random wait.
+            bool melee_mode = false; // COVER_VS_MELEE_MODE: out against a fighter without a gun.
+            bool after_wait = false; // Its last schedule was the wait out of cover.
+            float next_check = 0;   // COND_HINT_INVALID, ten times a second.
+        };
+        Cover cover;
+        float seek_cover_at = -1; // m_flCanSeekCoverTimer (-1: none set).
+        float next_cover_look = 0;
         // Kicking a prop at the player (docs/scripting/melee.md#kicking-props):
         // the prop it goes for (kNoEntity: none), the spot behind it, its
         // way there, when it gives that up, and when it looks again.
@@ -367,6 +448,25 @@ private:
     // frame is the kick's.
     bool kick_think(sim::World& world, NpcActions& actions, const sim::Player& player, sim::EntityId id, Fighter& f,
                     sim::Entity& e, float time, float dt, bool may_look);
+    // Taking cover (npc_cover.cpp): looking for a hint (when it may),
+    // getting there and fighting from it. True while the frame is the
+    // cover's. `sees`: the player; `knows`: where they are; `can_shoot`: a
+    // clear shot at them; `aim`: where it believes them to be.
+    bool cover_think(sim::World& world, NpcActions& actions, const sim::Player& player, sim::EntityId id, Fighter& f,
+                     sim::Entity& e, bool sees, bool knows, bool can_shoot, const formats::Vec3& aim, float time,
+                     float dt, std::mt19937& rng, std::vector<NpcBlow>& blows);
+    // The hint it would take now; kNoEntity if none.
+    sim::EntityId find_cover(sim::World& world, sim::EntityId id, const Fighter& f, const sim::Entity& e,
+                             const formats::Vec3& enemy, float time);
+    // It gives its hint up, which no one takes for `lock` seconds.
+    void leave_cover(sim::World& world, sim::EntityId id, Fighter& f, float lock, float time);
+    // The hint's place on the floor (worked out once).
+    const formats::Vec3& hint_floor(const sim::World& world, sim::EntityId id, const sim::CoverHint& hint);
+    // A shot at the player: `activities` played, the gun's sound, the
+    // magazine, the pause to the next, and the bullet's way.
+    void shoot(sim::World& world, NpcActions& actions, const sim::Player& player, sim::EntityId id, Fighter& f,
+               sim::Entity& e, const std::vector<std::string>& activities, float time, std::mt19937& rng,
+               std::vector<NpcBlow>& blows);
     const MeleeAttack* pick_attack(sim::World& world, sim::EntityId id, const Fighter& f, const sim::Entity& e,
                                    const formats::Vec3& target, std::mt19937& rng) const;
     // Another fighter between `e` and `target`, within `length` of `e`.
@@ -393,6 +493,10 @@ private:
     float slow_bullets_ = 0;
     bool throws_elsewhere_ = false;
     std::map<sim::EntityId, bool> unarmed_; // Looked at, and cannot fight.
+    std::optional<std::vector<sim::EntityId>> hints_;     // The map's cover hints, found once.
+    std::map<sim::EntityId, formats::Vec3> hint_floors_; // Their places on the floor.
+    std::map<sim::EntityId, float> hint_free_at_;        // Hints given up: no one takes them before then.
+    bool player_gun_ = false;
     std::optional<float> last_;
     std::optional<NavGraph> graph_;
     std::vector<std::string> log_;

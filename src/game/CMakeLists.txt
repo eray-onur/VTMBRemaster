@@ -23,6 +23,7 @@ add_library(openbl_game
     discipline_victims.cpp
     npc_brawl.cpp
     npc_combat.cpp
+    npc_cover.cpp
     npc_reactions.cpp
     options.cpp
     player_body.cpp

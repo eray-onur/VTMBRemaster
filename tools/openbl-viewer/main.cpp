@@ -4279,6 +4279,7 @@ private:
             const int level =
                 player->character() ? std::clamp(player->character()->current("Active_Celerity"), 0, 5) : 0;
             npc_combat_.set_slow_bullets(kSlowBullets[level]);
+            npc_combat_.set_player_gun(gun_ready_ && !readied_gun_.empty());
             for (const game::NpcBlow& blow : npc_combat_.update(*simulation_, npc_actions_, *player, time, melee_rng_)) {
                 resolve_npc_blow(*player, blow);
             }

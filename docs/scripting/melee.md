@@ -184,7 +184,44 @@ NPCs holding a gun (`additionalequipment` of `item_type` `weapon_firearm`) fight
 
 **Reloading.** A gunman's gun holds its `Magazine` block's `Size` (the .38 six); fired empty, once his last shot has played he reloads where he stands: his weapon's reload (`ACT_RELOAD_<class>`: `smith_reload`, 3.2 s, for the .38) with the magazine's `reload_npc` sound, and is full when it is over (Source's `COND_NO_PRIMARY_AMMO`, `SCHED_RELOAD` and `TASK_RELOAD`, which the Troika schedules keep). A model with no reload of his own is full again at once. *OpenBL's:* the magazine refills as the reload ends (the original's on its animation event, not read); a blow that cuts it short refills it all the same.
 
-Not yet: NPCs taking cover (the models have `ACT_CORNER_COVER_IDLE_<class>` and leans; the schedules and the hint nodes they use are not read). The guns define no tracers. The characters' models have no flinch sequences for the original's flinch layers (`m_Flinch`), so being shot shows on the player as its damage effects alone.
+The guns define no tracers. The characters' models have no flinch sequences for the original's flinch layers (`m_Flinch`), so being shot shows on the player as its damage effects alone.
+
+## Taking cover
+
+A gunman takes cover at the maps' cover hints and fights from there (code: `sim::CoverHint` in `src/sim/cover_hint.cpp`, `NpcCombat::cover_think` and `game::cover_hint_valid` in `src/game/npc_cover.cpp`; tests: "Cover hints: their defaults, the test a hint must pass, where an NPC stands at one" and "a gunman takes cover at a hint and fights from it" in `tests/test_melee.cpp`, the tutorial's thug with the .38).
+
+**The hints.** `info_node_cover_med` (429 in the maps), `info_node_cover_low` (267) and `info_node_cover_corner` (1,434) each make a `CAI_Hint` of themselves (`0x102d7d30`; the class decides the kind, as the original corrects a wrong `hinttype`). `CAI_Hint::Spawn` (`0x102d0b60`) fills in a field the map leaves at 0. A med or low hint's `target_angle_range` defaults to 60 and is halved: the enemy must be within 30 degrees of its facing (`angles`). A corner's defaults to 17 and has 43 added: the enemy must be within 60 degrees of its facing but further than about 43 off it (a dot under 0.731). `target_dist_min` defaults to 256, `target_dist_max` to any distance, `hint_rating` to 3, which picks a row of `rules_tables.txt`'s `NPC_Cover_Distance_Scalar` (8 last resort to 1 superb; 3 is 2.5). `group_id` 1 to 32 is one bit, anything else every group; an NPC uses the hints of its `hint_groups` ("1 2 3": bit n-1 for each, `0x102989e0`; 1,716 of the maps' NPCs list all 32). `StartHintDisabled`, then `EnableHint` and `DisableHint`, switch one off and on (36 start off; saved).
+
+**When it looks.** A gunman may seek cover (`0x102953e0`) while the player is out of its sight, or once `m_flCanSeekCoverTimer` has run out: seeing the player with none set, it is set 1 to 3 s on (`0x102ad340`), so it fires from where it stands a moment first. Its hint search (`CAI_BaseNPCTroika::FindHintNode`, `0x102b7110`, through `0x102d2980`) looks at the hints within 1024 units of it that no other NPC holds and none gave up in the last minute, and takes one that passes the cover test with its line of sight forced (`m_bForceCoverLOSCheck`):
+
+- the hint enabled and of one of its groups (`FValidateHintType`, `0x10295c20`);
+- within 64 units up or down of the NPC;
+- the enemy `target_dist_min` to `target_dist_max` from the hint across the ground, and within the gun's reach (`m_fMaxRange1`; OpenBL: the gun's `Range` as above), unless `stay_entrenched`;
+- a hint on the NPC's side of the enemy: the ways from the enemy to the NPC and to the hint, each normalized with its rise, at least 0.2 alike in the ground plane;
+- the enemy within its cone (above);
+- a clear line from the hint at the top of the NPC's hull (72 units) to the enemy's eyes (`0x102968f0`).
+
+The original works each hint's distance times its rating's scalar out but takes the first that passes, going round the hints from the last one any NPC took. *OpenBL's:* the one with the least of that score. At a corner it leans out on the side the enemy is: left when they are to the left of the hint's facing (`m_bLeaningLeft`). It looks every half second (*OpenBL's*; the original at each schedule choice). Not yet: the hints NPCs shoot at (`info_node_shoot_at`, `SCHED_TROIKA_TAKE_COVER_HINT_SHOOT_AT_HINT`), and `percent_occluded_cover`, which offers the node graph's cover from an enemy out of sight (`SCHED_TROIKA_COVER_FROM_OCCLUDED_ENEMY`) rather than a hint.
+
+**Getting there** (`SCHED_TROIKA_TAKE_COVER_HINT`). It runs to the hint (`FORCE_RELAXED_ANIMS`: `ACT_RUN`) and is snapped onto its spot (`TASK_SNAP_TO_HINT`, `0x102b6120`): the hint on the floor, or at a corner 1.4 hull half widths (18.2 units) off it, 45 degrees right of its facing when it leans left, left when right. It turns to face the enemy (`TASK_FACE_ENEMY`; it keeps facing them while there) and hides. *OpenBL's:* it runs to within 8 units of the hint and is snapped from there (a way that ends further than 32 units short gives the hint up), gives up a hint it finds no way to or cannot reach in 10 s (no one takes it for 10 s), and runs facing its way (the original moves facing the enemy, `MOVE_FACE_ENEMY`, and may dive, `TASK_ATTEMPT_DIVE`, not read).
+
+**There** (the hint schedule choice, `0x102b7690`). Each time the last schedule ends:
+
+- Its gun empty: it reloads in cover (`SCHED_TROIKA_HIDE_AND_FAKE_RELOAD_COVER`): `ACT_RELOAD_FAST` as the hint has it, which is the hidden idle at a med or low one; full when it is over.
+- A clear shot at the enemy (`0x102b5de0`; OpenBL's: it sees them within the gun's reach, in a clear line from 56 units up to their eyes): two peeks fewer counted. Against an enemy without a gun (the original asks whether the enemy's weapon is ranged; OpenBL whether the player holds a gun ready) it comes out, aims and stays out, firing (`SCHED_TROIKA_TAKE_COVER_HINT_VS_MELEE`, then `_VS_MELEE_ATK`: up to half a second, the shot, the gun's pause and up to 2 s more). Against one with a gun it comes out, aims up to half a second, fires, goes back in and stays hidden for the gun's pause and up to 2 s more (`_HINT_ATTACK`). After waiting out of cover it fires from there (`_PEEK_OUT_FIRE`) or, three times in ten, goes back in for up to 1 s and up to 4 s more (`_PEEK_OUT_RETURN`).
+- No shot: it peeks (`_PEEK_OUT`: out, aim up to half a second, back in, hidden up to 1 s and up to 4 s more), four times at most and only while the enemy is not out of its sight (`m_iPeekOutCount`). Then it gives the hint up, and no one takes that hint for a minute (`ClearHintNode(60)`); the fight goes on in the open, and it may look for another hint. An NPC with `stay_entrenched` 1 instead comes out and waits there until it sees the enemy (`_PEEK_OUT_WAIT`).
+
+A hint that no longer passes the test (`COND_HINT_INVALID`, looked at ten times a second, the line of sight not asked) is given up at once. The hint it holds keeps passing however it got there (the side test is not made), and whatever the enemy does if it is entrenched. The dead and those that give up the hunt give their hint up.
+
+**Its moves** (`TASK_PLAY_COVER_INTO`, `_IDLE`, `_OUTOF`, `_AIM` and the reload's, `0x102a13d0` to `0x102a1510`):
+
+| Hint | Hidden | Coming out | Aiming | Back in | Reload |
+|---|---|---|---|---|---|
+| med | `ACT_MIDCRUNCH_IDLE` | `ACT_MIDCRUNCH_OUTOF` | `ACT_MIDCROUCH` | `ACT_MIDCRUNCH_INTO` | `ACT_MIDCRUNCH_IDLE` |
+| low | `ACT_CRUNCH_IDLE` | `ACT_CRUNCH_OUTOF` | `ACT_CROUCH` | `ACT_CRUNCH_INTO` | `ACT_CRUNCH_IDLE` |
+| corner | `ACT_CORNER_COVER_IDLE` | `ACT_LEAN_LEFT_INTO` / `_RIGHT_` | `ACT_LEAN_LEFT_IDLE` / `_RIGHT_` | `ACT_LEAN_LEFT_OUTOF` / `_RIGHT_` | `ACT_RELOAD_FAST` |
+
+Each is the gun's (`_SMITH`), else its family's, else plain. The guns' second activity tables give the family: `PISTOL` for the .38, Glock, Anaconda and Desert Eagle, `TWOHANDED` for the Ithaca, Remingtons, Steyr, super shotgun and crossbows (`game::gun_family`). The models have the corners' moves for `SMITH`, `ANACONDA`, `DESERTEAGLE`, `STEYR`, `SUBMACHINEGUN` and `TWOHANDED`, the med and low ones for `PISTOL`, `CROSSBOW`, `STEYR`, `SUBMACHINEGUN` and `TWOHANDED`; one it lacks falls back on the standing idle. The shot from cover plays `ACT_RANGE_ATTACK_MIDCROUCHED`, `_CROUCHED` or `_LEANING_LEFT`/`_RIGHT` by the hint (by their names: `TASK_RANGE_ATTACK1`'s translation was not traced), and goes as any of its shots do, from where it stands.
 
 ## Kicking props
 

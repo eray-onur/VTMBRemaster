@@ -16,6 +16,7 @@ const EntityClasses& entity_classes() {
         add_prop_classes(c);
         add_camera_classes(c);
         add_place_classes(c);
+        add_cover_classes(c);
         return c;
     }();
     return classes;

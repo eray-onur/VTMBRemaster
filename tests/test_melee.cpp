@@ -5,6 +5,7 @@
 #include "openbl/game/hitboxes.hpp"
 #include "openbl/game/ragdoll.hpp"
 #include "openbl/formats/path.hpp"
+#include "openbl/sim/cover_hint.hpp"
 #include "openbl/sim/world.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
 #include "test_support.hpp"
@@ -976,6 +977,233 @@ TEST_CASE("Melee integration: an NPC with a gun shoots the player from where he 
     CHECK(shots >= 2);
     CHECK(shots <= 12);
     CHECK(reloads >= 1);
+}
+
+TEST_CASE("Cover hints: their defaults, the test a hint must pass, where an NPC stands at one") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/sp_tutorial_1.bsp"));
+    sim::World world(bsp);
+    world.set_rules(&rules);
+    world.start();
+    // The tutorial's: 8 corners and 4 low ones, all of group 1, 60 degrees,
+    // 256 to 32000 units, rated 3.
+    int corners = 0, lows = 0;
+    for (sim::EntityId id = 0; id < world.entity_count(); ++id) {
+        if (const auto* h = dynamic_cast<const sim::CoverHint*>(world.entity(id))) {
+            corners += h->kind() == sim::CoverHint::Kind::Corner ? 1 : 0;
+            lows += h->kind() == sim::CoverHint::Kind::Low ? 1 : 0;
+            CHECK(h->group() == 1u);
+            CHECK(h->rating() == 3);
+            CHECK(h->dist_min() == doctest::Approx(256));
+            CHECK(h->dist_max() == doctest::Approx(32000));
+            // A corner's 60 plus 43 degrees; a low one's half of 60.
+            CHECK(h->facing_dot() ==
+                  doctest::Approx(std::cos((h->kind() == sim::CoverHint::Kind::Corner ? 103.0 : 30.0) / 57.29578))
+                      .epsilon(1e-4));
+            CHECK_FALSE(h->disabled());
+        }
+    }
+    CHECK(corners == 8);
+    CHECK(lows == 4);
+    // A hint the map leaves at 0 takes CAI_Hint::Spawn's defaults: a corner
+    // 17 + 43 degrees, a med one 60 / 2; 256 units at least, any distance
+    // at most; rated 3; every group.
+    const auto make = [&](const char* cls, const char* angles, bool disabled) {
+        return world.create({{"classname", cls}, {"origin", "0 0 0"}, {"angles", angles},
+                             {"target_angle_range", "0"}, {"target_dist_min", "0"}, {"target_dist_max", "0"},
+                             {"hint_rating", "0"}, {"group_id", "0"}, {"StartHintDisabled", disabled ? "1" : "0"}});
+    };
+    const sim::EntityId med_id = make("info_node_cover_med", "0 0 0", true);
+    const sim::EntityId corner_id = make("info_node_cover_corner", "0 0 0", false);
+    const auto& med = *dynamic_cast<const sim::CoverHint*>(world.entity(med_id));
+    const auto& corner = *dynamic_cast<const sim::CoverHint*>(world.entity(corner_id));
+    CHECK(med.kind() == sim::CoverHint::Kind::Med);
+    CHECK(med.facing_dot() == doctest::Approx(std::cos(30.0 / 57.29578)).epsilon(1e-4));
+    CHECK(corner.facing_dot() == doctest::Approx(0.5).epsilon(1e-4));
+    CHECK(med.dist_min() == doctest::Approx(256));
+    CHECK(med.dist_max() > 1e30f);
+    CHECK(med.rating() == 3);
+    CHECK(med.group() == 0xffffffffu);
+    CHECK(med.disabled());
+    world.fire_input(med_id, "EnableHint", {}, sim::kNoEntity, sim::kNoEntity);
+    CHECK_FALSE(med.disabled());
+
+    // The test (no line of sight asked): the hints at the origin facing +x,
+    // the NPC just behind, its .38 reaching 1400 units.
+    const formats::Vec3 o{0, 0, 0}, npc{-50, 0, 0};
+    const auto valid = [&](const sim::CoverHint& h, formats::Vec3 at, formats::Vec3 enemy, float range = 1400.0f,
+                           std::uint32_t groups = 0xffffffffu, bool current = false, bool entrenched = false) {
+        return game::cover_hint_valid(world, sim::kNoEntity, groups, at, range, h, o, enemy,
+                                      {enemy[0], enemy[1], enemy[2] + 64}, current, entrenched, false);
+    };
+    const float c45 = 400.0f * std::cos(0.7853982f);
+    // Straight ahead 400 units: a med hint's; a corner's enemy is too near its facing.
+    CHECK(valid(med, npc, {400, 0, 0}));
+    CHECK_FALSE(valid(corner, npc, {400, 0, 0}));
+    // 45 degrees off: past the med hint's 30, within the corner's 43 to 60.
+    CHECK_FALSE(valid(med, npc, {c45, c45, 0}));
+    CHECK(valid(corner, npc, {c45, c45, 0}));
+    CHECK(valid(corner, npc, {c45, -c45, 0}));
+    // Nearer than 256; out of the gun's reach (which an entrenched NPC minds not).
+    CHECK_FALSE(valid(med, npc, {200, 0, 0}));
+    CHECK_FALSE(valid(med, npc, {400, 0, 0}, 300.0f));
+    CHECK(valid(med, npc, {400, 0, 0}, 300.0f, 0xffffffffu, false, true));
+    // The NPC on the far side of the enemy: not a hint to run to, but the
+    // one it holds stays good.
+    CHECK_FALSE(valid(med, {800, 0, 0}, {400, 0, 0}));
+    CHECK(valid(med, {800, 0, 0}, {400, 0, 0}, 1400.0f, 0xffffffffu, true));
+    // 64 units up or down at most.
+    CHECK(valid(med, {-50, 0, 60}, {400, 0, 0}));
+    CHECK_FALSE(valid(med, {-50, 0, 70}, {400, 0, 0}));
+    // A group in common: the tutorial's are of group 1.
+    for (sim::EntityId id = 0; id < world.entity_count(); ++id) {
+        if (const auto* h = dynamic_cast<const sim::CoverHint*>(world.entity(id)); h && id != med_id && id != corner_id) {
+            const formats::Vec3 p = h->position();
+            const float yaw = h->yaw() / 57.29578f;
+            const formats::Vec3 ahead{p[0] + 400 * std::cos(yaw), p[1] + 400 * std::sin(yaw), p[2]};
+            const formats::Vec3 behind{p[0] - 30 * std::cos(yaw), p[1] - 30 * std::sin(yaw), p[2]};
+            if (h->kind() == sim::CoverHint::Kind::Low) {
+                CHECK(game::cover_hint_valid(world, sim::kNoEntity, 1, behind, 1400, *h, p, ahead,
+                                             {ahead[0], ahead[1], ahead[2] + 64}, false, false, false));
+                CHECK_FALSE(game::cover_hint_valid(world, sim::kNoEntity, 2, behind, 1400, *h, p, ahead,
+                                                   {ahead[0], ahead[1], ahead[2] + 64}, false, false, false));
+            }
+        }
+    }
+    // A disabled hint is no cover.
+    world.fire_input(med_id, "DisableHint", {}, sim::kNoEntity, sim::kNoEntity);
+    CHECK_FALSE(valid(med, npc, {400, 0, 0}));
+
+    // Where it stands: on a med or low hint; at a corner 1.4 hull half
+    // widths (18.2 units) off, 45 degrees right of its facing when it leans
+    // out to the left.
+    const formats::Vec3 left = game::cover_stand(corner, o, true), right = game::cover_stand(corner, o, false);
+    CHECK(left[0] == doctest::Approx(12.869).epsilon(1e-3));
+    CHECK(left[1] == doctest::Approx(-12.869).epsilon(1e-3));
+    CHECK(right[1] == doctest::Approx(12.869).epsilon(1e-3));
+    CHECK(game::cover_stand(med, o, true)[0] == doctest::Approx(0));
+    // A gun's activities fall back on its family's (the guns' second tables).
+    CHECK(game::gun_activity("ACT_CROUCH", "SMITH") ==
+          std::vector<std::string>{"ACT_CROUCH_SMITH", "ACT_CROUCH_PISTOL", "ACT_CROUCH"});
+    CHECK(game::gun_family("M37") == "TWOHANDED");
+    CHECK(game::gun_family("SUBMACHINEGUN").empty());
+}
+
+TEST_CASE("Melee integration: a gunman takes cover at a hint and fights from it") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/sp_tutorial_1.bsp"));
+    for (const bool gun : {false, true}) {
+        CAPTURE(gun);
+        sim::World world(bsp);
+        world.set_rules(&rules);
+        world.set_player_character(sim::Character::from_template(rules, "Player_Brujah", 1));
+        world.start();
+        sim::Player& player = world.spawn_player();
+        world.advance(0.1);
+        const sim::EntityId thug = world.find_by_name("thug_3").at(0);
+        world.fire_input(thug, "ScriptUnhide", {}, sim::kNoEntity, sim::kNoEntity);
+        const formats::Vec3 at = world.entity(thug)->position();
+        // The player where he sees them and a hint near him is cover from
+        // them: 300 to 600 units off, in a clear line.
+        std::vector<std::pair<sim::EntityId, formats::Vec3>> hints;
+        for (sim::EntityId id = 0; id < world.entity_count(); ++id) {
+            if (const auto* h = dynamic_cast<const sim::CoverHint*>(world.entity(id))) {
+                hints.emplace_back(id, h->position());
+            }
+        }
+        bool placed = false;
+        for (float r = 300.0f; r <= 600.0f && !placed; r += 50.0f) {
+            for (float yaw = 0.0f; yaw < 360.0f && !placed; yaw += 15.0f) {
+                const float a = yaw / 57.29578f;
+                const formats::Vec3 to{at[0] + r * std::cos(a), at[1] + r * std::sin(a), at[2]};
+                const sim::Trace clear = world.trace({at[0], at[1], at[2] + 56}, {to[0], to[1], to[2] + 56}, {-16, -16, -16},
+                                                     {16, 16, 16}, sim::contents::Solid, thug);
+                if (clear.fraction < 1.0f) {
+                    continue;
+                }
+                bool cover = false;
+                for (const auto& [id, p] : hints) {
+                    const auto* h = dynamic_cast<const sim::CoverHint*>(world.entity(id));
+                    cover = cover || (std::hypot(p[0] - at[0], p[1] - at[1]) < 1000.0f &&
+                                      game::cover_hint_valid(world, thug, 0xffffffffu, at, 1400.0f, *h, p, to,
+                                                             {to[0], to[1], to[2] + 64}, false, false, true));
+                }
+                placed = cover && player.teleport(world, to);
+            }
+        }
+        REQUIRE(placed);
+        player.move(world, {}, 1.0f / 60.0f);
+        game::NpcCombat combat(fs);
+        combat.reset(game::NavGraph::load(fs, "sp_tutorial_1"));
+        game::NpcActions actions(fs);
+        combat.set_player_gun(gun);
+        std::mt19937 rng(5);
+        REQUIRE(combat.armed(world, thug));
+        combat.provoke(world, thug);
+        std::map<std::string, int> said;
+        int hits = 0, out = 0, hidden = 0;
+        float took_at = -1, in_at = -1;
+        for (int i = 1; i <= 60 * 30; ++i) {
+            const float t = i / 60.0f;
+            world.advance(1.0 / 60.0);
+            hits += static_cast<int>(combat.update(world, actions, player, t, rng).size());
+            for (const std::string& line : combat.take_log()) {
+                for (const char* what : {"takes cover", "is in cover", "fires from cover", "peeks out", "leaves its cover",
+                                         "reloads in cover", "reloads"}) {
+                    if (line.find(what) != std::string::npos) {
+                        ++said[what];
+                        if (std::string_view(what) == "takes cover" && took_at < 0) {
+                            took_at = t;
+                        }
+                        if (std::string_view(what) == "is in cover" && in_at < 0) {
+                            in_at = t;
+                        }
+                        break;
+                    }
+                }
+            }
+            actions.update(world, t);
+            if (combat.in_cover(thug)) {
+                (combat.out_of_cover(thug) ? out : hidden) += 1;
+            }
+        }
+        for (const auto& [what, n] : said) {
+            MESSAGE(what << ": " << n);
+        }
+        MESSAGE("took cover at " << took_at << " s, in it at " << in_at << " s; frames out " << out << ", hidden "
+                                 << hidden << "; " << hits << " shots hit");
+        // He fires in the open a while (1 to 3 s after he sees the player,
+        // m_flCanSeekCoverTimer), runs to a hint and fights from it.
+        CHECK(said["takes cover"] >= 1);
+        CHECK(said["is in cover"] >= 1);
+        CHECK(took_at >= 1.0f);
+        CHECK(said["fires from cover"] >= 2);
+        CHECK(out > 0);
+        if (gun) {
+            // Against a player with a gun he ducks back in between shots.
+            CHECK(hidden > 0);
+        }
+        // Standing on the hint's spot.
+        const sim::EntityId h = combat.cover_hint(thug);
+        if (h != sim::kNoEntity && combat.in_cover(thug)) {
+            const auto* hint = dynamic_cast<const sim::CoverHint*>(world.entity(h));
+            REQUIRE(hint);
+            const formats::Vec3 p = world.entity(thug)->position(), q = hint->position();
+            CHECK(std::hypot(p[0] - q[0], p[1] - q[1]) < 24.0f);
+        }
+    }
 }
 
 TEST_CASE("Melee integration: a Chang brother throws energy balls at the player from afar") {

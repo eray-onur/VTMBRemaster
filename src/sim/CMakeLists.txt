@@ -5,6 +5,7 @@ add_library(openbl_sim
     character.cpp
     classes.cpp
     collision.cpp
+    cover_hint.cpp
     creation.cpp
     damage.cpp
     discipline_targets.cpp

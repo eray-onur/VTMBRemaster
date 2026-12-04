@@ -178,7 +178,7 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] Melee, sixth part: NPCs in a melee as the original's schedules have it: two places, the rest waiting their turn; attacks picked by the distance they are made from, carrying the attacker; combat moves round the player, steps back, runs up ([scripting/melee.md](scripting/melee.md#npcs-in-a-melee))
 - [x] Ragdolls: the maps' `prop_ragdoll`s fall limp from their placed pose, the joints' friction, shots push ragdolls, settling by where they stay; shots meet the NPCs' hitboxes, the head's damage doubled ([scripting/melee.md](scripting/melee.md#ragdolls), [scripting/damage.md](scripting/damage.md#hit-groups))
 - [x] NPCs with guns: magazines and reloading (`ACT_RELOAD_<class>`, `reload_npc`), their shots against the player's hitboxes, the head doubled ([scripting/melee.md](scripting/melee.md#npcs-with-guns))
-- [ ] NPCs with guns taking cover (the cover schedules and hint nodes)
+- [x] NPCs with guns taking cover: the cover hints (`info_node_cover_med`, `_low`, `_corner`), the hint search and cover test, running there, and the attack, peek, wait and reload schedules with each kind's moves ([scripting/melee.md](scripting/melee.md#taking-cover))
 - [ ] Melee: NPCs' idles for holding weapons; blows against hitboxes (the original's test not read); explosions pushing ragdolls; the ragdolls' fade
 - [ ] Third person: the camera's spring (`cdamp_*`), the seduction and death cameras, where the crosshair goes, the player's shadow, the armour's body, melee holstering on Z, how `vampire.dll` picks the player's activities
 - [x] Static props solid: their `.phy` hulls (or model boxes) in the world's traces ([formats/physics.md](formats/physics.md#static-props))
