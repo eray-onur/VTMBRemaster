@@ -222,13 +222,19 @@ MeleeWeapon MeleeWeapon::from_activation(const formats::VdataFields& activation)
     if (words.size() > 2) {
         w.feat = words[2];
     }
-    for (std::size_t i = 3; i < words.size(); ++i) {
-        if (formats::iequals(words[i], "DMG_BURN")) {
-            w.damage.bits |= damage_bits::Burn;
-        } else if (formats::iequals(words[i], "DMG_FALL")) {
-            w.damage.bits |= damage_bits::Fall;
-        } else if (formats::iequals(words[i], "DMG_BLAST")) {
-            w.damage.bits |= damage_bits::Blast;
+    // CVDmg_t::StrToDMGFlags (0x101fab10): each name looked for anywhere in
+    // the string (strstr).
+    static constexpr std::pair<std::string_view, int> kNames[] = {
+        {"DMG_CLUB", damage_bits::Club},           {"DMG_SLASH", damage_bits::Slash},
+        {"DMG_BULLET", damage_bits::Bullet},       {"DMG_BUCKSHOT", damage_bits::Buckshot},
+        {"DMG_BLAST", damage_bits::Blast},         {"DMG_CLAWBITE", damage_bits::ClawBite},
+        {"DMG_BURN", damage_bits::Burn},           {"DMG_FAITH", damage_bits::Faith},
+        {"DMG_SUNLIGHT", damage_bits::Sunlight},   {"DMG_SUPERCLAWBITE", damage_bits::SuperClawBite},
+        {"DMG_FALL", damage_bits::Fall}, // (OpenBL's: falls are dice damage too.)
+    };
+    for (const auto& [name, bit] : kNames) {
+        if (dmg.find(name) != std::string_view::npos) {
+            w.damage.bits |= bit;
         }
     }
     return w;

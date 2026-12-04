@@ -19,11 +19,20 @@
 
 namespace openbl::sim {
 
-// Source's damage bits the original reads.
+// Source's damage bits the original reads, and Bloodlines' own (the names a
+// weapon's "Dmg" gives: CVDmg_t::StrToDMGFlags, vampire.dll 0x101fab10).
 namespace damage_bits {
+constexpr int Bullet = 2;
+constexpr int Slash = 4;
 constexpr int Burn = 8;
 constexpr int Fall = 32;
 constexpr int Blast = 64;
+constexpr int Club = 0x80;
+constexpr int Buckshot = 0x4000000;
+constexpr int SuperClawBite = 0x8000000;
+constexpr int ClawBite = 0x10000000;
+constexpr int Sunlight = 0x40000000;
+constexpr int Faith = static_cast<int>(0x80000000u);
 // DMG_BURN and three of Bloodlines' own: aggravated damage.
 constexpr int Aggravated = static_cast<int>(0xC8000008u);
 } // namespace damage_bits
@@ -90,7 +99,8 @@ struct MeleeWeapon {
     std::string feat;          // The Dmg's feat, whose value is the attacker's skill.
     DiceDamage damage;         // The Dmg's kind and bits; its dice are left to the blow.
     // From an activation's fields ("Dmg" "2 Bashing Close_Combat_Brawl
-    // DMG_FIST"). Damage names other than DMG_BURN and DMG_FALL give no bits.
+    // DMG_FIST"): its bits as StrToDMGFlags finds the names anywhere in it
+    // (DMG_FIST gives none), and DMG_FALL's.
     static MeleeWeapon from_activation(const formats::VdataFields& activation);
 };
 

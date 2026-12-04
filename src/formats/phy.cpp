@@ -101,7 +101,7 @@ void read_phy_text(PhyFile& phy) {
         } else if (iequals(block.key, "break")) {
             PhyBreak b;
             b.model = text_value(block, "model");
-            b.health = float_value(block, "health", 0.0f);
+            b.health = float_value(block, "health", 1.0f); // vampire.dll's default (0x10192103).
             b.fade_time = float_value(block, "fadetime", 0.0f);
             b.offset = vector_value(block, "offset");
             phy.breaks.push_back(std::move(b));

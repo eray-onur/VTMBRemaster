@@ -131,7 +131,8 @@ float number(const formats::SurfaceProperty& s, std::string_view key, float fall
     return v.empty() ? fallback : std::strtof(v.front().c_str(), nullptr);
 }
 // What NPCs and props rest on: the world, brush entities, props (not NPCs).
-constexpr std::int32_t kMask = contents::Solid | contents::Window | contents::Grate | contents::Moveable;
+constexpr std::int32_t kMask =
+    contents::Solid | contents::Window | contents::Grate | contents::Moveable | contents::Debris;
 
 // The entity's pose now: its map pose, then its motion.
 Transform pose_of(const World& world, EntityId id, const Transform& map_pose) {
@@ -251,6 +252,7 @@ std::optional<PhysicsShape> PhysicsShape::load(const vfs::GameFileSystem& files,
         }
     }
     out.extent = {hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]};
+    out.breaks = phy.breaks;
     // The corners that stand out most: the farthest from the middle first,
     // then each time the one farthest from those taken.
     const formats::Vec3 mid{(lo[0] + hi[0]) * 0.5f, (lo[1] + hi[1]) * 0.5f, (lo[2] + hi[2]) * 0.5f};
@@ -324,6 +326,9 @@ void PhysicsProps::add(World& world, EntityId id, const PhysicsShape& shape, boo
     const int flags = e->spawnflags();
     b.held = held;
     b.frozen = (flags & 8) != 0 || held;
+    // Spawnflag 4: debris (CPhysicsProp's Spawn, 0x10191450, sets its
+    // collision group to COLLISION_GROUP_DEBRIS).
+    b.debris = (flags & 4) != 0;
     // Corners on (or a hair in) what they rest on are traced from a little
     // inside the body, which is outside that; those deep in something are
     // left be until they come out.
@@ -338,6 +343,11 @@ void PhysicsProps::add(World& world, EntityId id, const PhysicsShape& shape, boo
     // VPhysicsInitNormal, 0x100a5ea0, wakes the body unless the prop asks
     // to start asleep): it falls or settles from the first tick.
     b.asleep = (flags & 1) != 0;
+    if (b.debris) {
+        debris_.insert(id);
+    } else {
+        debris_.erase(id);
+    }
     bodies_[id] = std::move(b);
 }
 
@@ -401,6 +411,55 @@ void PhysicsProps::set_frozen(EntityId id, bool frozen) {
     }
 }
 
+void PhysicsProps::remove(EntityId id) {
+    if (carry_ && carry_->body == id) {
+        carry_.reset();
+    }
+    bodies_.erase(id);
+    debris_.erase(id);
+    for (auto it = overlapping_.begin(); it != overlapping_.end();) {
+        it = it->first == id || it->second == id ? overlapping_.erase(it) : std::next(it);
+    }
+}
+
+void PhysicsProps::set_debris(EntityId id, bool debris) {
+    const auto it = bodies_.find(id);
+    if (it == bodies_.end()) {
+        return;
+    }
+    it->second.debris = debris;
+    if (debris) {
+        debris_.insert(id);
+    } else {
+        debris_.erase(id);
+    }
+}
+
+formats::Vec3 PhysicsProps::velocity_at(EntityId id, const formats::Vec3& at) const {
+    const auto it = bodies_.find(id);
+    if (it == bodies_.end()) {
+        return {};
+    }
+    const Body& b = it->second;
+    return vadd(b.v, cross(b.w, sub(at, b.x)));
+}
+
+void PhysicsProps::set_velocity(EntityId id, const Vec3& v, const Vec3& w) {
+    const auto it = bodies_.find(id);
+    if (it == bodies_.end() || it->second.frozen) {
+        return;
+    }
+    wake(id);
+    it->second.v = v;
+    it->second.w = w;
+}
+
+std::int32_t PhysicsProps::mask_of(const Body& b) {
+    // Source's CGameRules::ShouldCollide: debris collides with the world
+    // and with what is not in a group of its own (props), not with debris.
+    return b.debris ? kMask & ~contents::Debris : kMask;
+}
+
 void PhysicsProps::push(EntityId id, const formats::Vec3& at, const formats::Vec3& impulse) {
     const auto it = bodies_.find(id);
     if (it == bodies_.end() || it->second.frozen) {
@@ -436,7 +495,7 @@ std::optional<formats::Vec3> PhysicsProps::free_point(const World& world, Entity
     // body's own inside is clear of what it touches.
     for (const float f : {0.0f, 0.03f, 0.1f, 0.25f, 0.5f}) {
         const Vec3 at = vadd(p, scale(sub(b.x, p), f));
-        if (!world.trace(at, at, {0, 0, 0}, {0, 0, 0}, kMask, id).start_solid) {
+        if (!world.trace(at, at, {0, 0, 0}, {0, 0, 0}, mask_of(b), id).start_solid) {
             return at;
         }
     }
@@ -475,6 +534,7 @@ std::pair<float, float> PhysicsProps::surface_of(const World& world, const Trace
 
 void PhysicsProps::collide(World& world, EntityId id, Body& b, float h, std::vector<EntityId>& woken,
                            std::vector<Contact>& contacts) {
+    const std::int32_t mask = mask_of(b);
     for (std::size_t i = 0; i < b.points.size(); ++i) {
         const Vec3 r = rotate(b.q, b.points[i]);
         const Vec3 p = vadd(b.x, r);
@@ -487,9 +547,9 @@ void PhysicsProps::collide(World& world, EntityId id, Body& b, float h, std::vec
             if (const auto free = free_point(world, id, b, p)) {
                 b.buried[i] = false;
                 b.outside[i] = *free;
-                t = world.trace(b.outside[i], p, {0, 0, 0}, {0, 0, 0}, kMask, id);
+                t = world.trace(b.outside[i], p, {0, 0, 0}, {0, 0, 0}, mask, id);
             } else {
-                t = world.trace(before, p, {0, 0, 0}, {0, 0, 0}, kMask | contents::SkipProps, id);
+                t = world.trace(before, p, {0, 0, 0}, {0, 0, 0}, mask | contents::SkipProps, id);
                 if (t.start_solid) {
                     continue;
                 }
@@ -497,7 +557,7 @@ void PhysicsProps::collide(World& world, EntityId id, Body& b, float h, std::vec
         } else {
             // From where the corner was last outside everything, so a corner
             // pushed a hair into a floor is caught there, not let fall through.
-            t = world.trace(b.outside[i], p, {0, 0, 0}, {0, 0, 0}, kMask, id);
+            t = world.trace(b.outside[i], p, {0, 0, 0}, {0, 0, 0}, mask, id);
         }
         if (t.start_solid && !b.buried[i]) {
             // Something moved into its last place (another prop, a door):
@@ -507,7 +567,7 @@ void PhysicsProps::collide(World& world, EntityId id, Body& b, float h, std::vec
                 continue;
             }
             b.outside[i] = *free;
-            t = world.trace(*free, p, {0, 0, 0}, {0, 0, 0}, kMask, id);
+            t = world.trace(*free, p, {0, 0, 0}, {0, 0, 0}, mask, id);
             if (t.start_solid) {
                 continue;
             }
@@ -516,7 +576,7 @@ void PhysicsProps::collide(World& world, EntityId id, Body& b, float h, std::vec
             // Placed overlapping it: they pass through each other, and the
             // corner goes on to what lies beyond.
             t = world.trace(b.buried[i] ? before : b.outside[i], p, {0, 0, 0}, {0, 0, 0},
-                            b.buried[i] ? kMask | contents::SkipProps : kMask, id, static_cast<EntityId>(t.entity));
+                            b.buried[i] ? mask | contents::SkipProps : mask, id, static_cast<EntityId>(t.entity));
         }
         if (t.fraction >= 1.0f) {
             b.outside[i] = p;
@@ -526,7 +586,7 @@ void PhysicsProps::collide(World& world, EntityId id, Body& b, float h, std::vec
             // the load gravity puts on it (no push out: nothing to bounce).
             const Vec3 last = b.touching[i];
             if (dot(last, last) > 0) {
-                const Trace near = world.trace(p, vadd(p, scale(last, -kSkin)), {0, 0, 0}, {0, 0, 0}, kMask, id);
+                const Trace near = world.trace(p, vadd(p, scale(last, -kSkin)), {0, 0, 0}, {0, 0, 0}, mask, id);
                 if (near.start_solid || near.fraction >= 1.0f) {
                     b.touching[i] = {};
                     continue;
@@ -825,6 +885,9 @@ void PhysicsProps::watch_carried(World& world) {
 void PhysicsProps::collide_others(World& world, EntityId id, Body& b, std::vector<EntityId>& woken,
                                   std::vector<Contact>& contacts) {
     for (auto& [other_id, o] : bodies_) {
+        if (b.debris && o.debris) {
+            continue; // Debris passes through debris.
+        }
         // A body awake pushes its own corners out of this one (collide):
         // solved here as well, each contact would be solved twice and
         // overshoot, and the two would jostle each other for ever.
@@ -1052,6 +1115,9 @@ void PhysicsProps::save_state(formats::KvNode& out) const {
         formats::KvNode& n = formats::add_block(out, std::to_string(id));
         formats::add_value(n, "asleep", b.asleep ? "1" : "0");
         formats::add_value(n, "frozen", b.frozen ? "1" : "0");
+        if (b.debris) {
+            formats::add_value(n, "debris", "1");
+        }
         char text[160];
         std::snprintf(text, sizeof text, "%g %g %g %g %g %g", b.v[0], b.v[1], b.v[2], b.w[0], b.w[1], b.w[2]);
         formats::add_value(n, "velocity", text);
@@ -1069,6 +1135,12 @@ void PhysicsProps::load_state(const World& world, const formats::KvNode* in) {
         }
         b.asleep = formats::value_of(*n, "asleep") == "1";
         b.frozen = formats::value_of(*n, "frozen") == "1";
+        b.debris = formats::value_of(*n, "debris") == "1";
+        if (b.debris) {
+            debris_.insert(id);
+        } else {
+            debris_.erase(id);
+        }
         std::sscanf(std::string(formats::value_of(*n, "velocity")).c_str(), "%f %f %f %f %f %f", &b.v[0], &b.v[1],
                     &b.v[2], &b.w[0], &b.w[1], &b.w[2]);
     }

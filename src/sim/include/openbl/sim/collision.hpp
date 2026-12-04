@@ -34,6 +34,10 @@ constexpr std::int32_t PlayerSolid = Solid | Window | Grate | Moveable | PlayerC
 // Not contents: a mask with it leaves out the props, static and entities,
 // for the map's brushes alone (a physics prop's corner begun inside one).
 constexpr std::int32_t SkipProps = 0x40000000;
+// Debris props (Source's COLLISION_GROUP_DEBRIS: spawnflag 4, a broken
+// prop's gibs): a mask without it passes through them, as the player, NPCs
+// and other debris do; no map brush has it.
+constexpr std::int32_t Debris = 0x4000000;
 // Every brush, whatever its contents (trigger volumes).
 constexpr std::int32_t Any = -1;
 } // namespace contents

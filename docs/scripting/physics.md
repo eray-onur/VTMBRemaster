@@ -1,6 +1,6 @@
 # Props that move
 
-`prop_physics` entities as rigid bodies: they fall, tumble, stack and come to rest against the map, the static props and each other, and sleep while they lie still. 1,353 stand in 65 of the Steam maps (crates, barrels, chairs, bottles, boxes). Code: `sim::PhysicsProps` (`World::physics()`), made by `World::load_prop_collision`, stepped in `World::advance`; the entity's inputs in `sim::PhysicsProp` (`src/sim/props.cpp`). Tests: `tests/test_physics.cpp`.
+`prop_physics` entities as rigid bodies: they fall, tumble, stack and come to rest against the map, the static props and each other, and sleep while they lie still; blows, shots and blasts push them, and those with health break into their gibs. 1,353 stand in 65 of the Steam maps (crates, barrels, chairs, bottles, boxes). Code: `sim::PhysicsProps` (`World::physics()`), made by `World::load_prop_collision`, stepped in `World::advance`; the entity's inputs in `sim::PhysicsProp` (`src/sim/props.cpp`). Tests: `tests/test_physics.cpp`.
 
 The original's physics is **Ipion** (IVP), in `Bin/vphysics.dll`, under Source's `IPhysics` interfaces. Ipion's own solver (how contacts, friction and stacks are solved, and when a body counts as at rest) is compiled in without names or strings and was not read. So the split is: everything the game and its data decide is the original's; the solver is OpenBL's (position-based dynamics, as the ragdolls': [melee.md](melee.md#ragdolls)), and documented as such below.
 
@@ -12,7 +12,7 @@ The original's physics is **Ipion** (IVP), in `Bin/vphysics.dll`, under Source's
 |---|---|---|
 | 1 | 645 | Starts asleep: still until something wakes it |
 | 2 | 39 | Takes no physics damage (not built) |
-| 4 | 382 | Debris: does not collide with the player or NPCs (not built: the player and NPCs do not touch props yet) |
+| 4 | 382 | Debris (see [below](#debris)) |
 | 8 | 53 | Motion disabled: never moves until `EnableMotion` |
 
 Every other prop is awake from the first tick and falls or settles during the map's first moments, as in the original. Props the mappers left in the air fall: the theatre chairs heaped over the stalls of `hw_chinese_1`, a speaker there, the gurneys stacked three high in `la_hospital_1`. In all, 132 of the 1,351 bodies move more than 4 units as their maps start.
@@ -27,7 +27,7 @@ Every other prop is awake from the first tick and falls or settles during the ma
 
 **`phys_rolling_drag`** (default 1) is read in the collision handler (`0x10030312`) and calls a function that is empty in this build (`0x10158550`): it does nothing in Bloodlines.
 
-**Inputs** the maps send: `Wake`, `Sleep`, `EnableMotion`, `DisableMotion` (and the common ones: `ScriptUnhide` on 139 props, `FadeOutKill`, `Kill`). Not built: `Break` (2), `SetDebris` (1).
+**Inputs** the maps send: `Wake`, `Sleep`, `EnableMotion`, `DisableMotion`, `Break` (2), `SetDebris` (1), `FadeOutKill` (and the common ones: `ScriptUnhide` on 139 props, `Kill`); the breakable prop's `SetHealth`, `AddHealth` and `RemoveHealth` too ([Breaking](#breaking)).
 
 **Constraints.** 190 constraint entities hold props (`phys_ballsocket` 82: the lanterns of `ch_dragon_1` on their hooks; `phys_constraint` 77: the fish market's shelves welded to their supports; `phys_hinge` 31). They are not built; a prop named as `attach1` or `attach2` of any `phys_*` entity is held as the map places it until they are (`Body::held`).
 
@@ -102,11 +102,67 @@ So lifting is supernatural from 136 kg (300 lb: Strength 4 lifts up to 181), dra
 
 Walking into a physics prop shoves it the way the player goes, at their speed (at least their walk), less for one heavier than 85 kg (by 85 over its mass). *OpenBL's:* the original's player pushes with Ipion's shadow object, not read. Tested: the street's other trash bin walked into moves 39 units in 0.6 s.
 
+## Damage
+
+Damage reaches what is not a character through `CBaseEntity::OnTakeDamage` (`vampire.dll` `0x100a0e40`) and what `CBreakableProp` adds (`0x1018f400`), which `prop_physics` is (`CPhysicsProp` over `CBreakableProp`). Code: `Entity::take_damage` (`Entity::Damage`), `World::damage`, `sim::PhysicsProp` (`src/sim/props.cpp`). Tests: `tests/test_physics.cpp`, "blows push props", "bottles", "hw_ash_sewer_1's wall".
+
+**The push** (`CBaseEntity::VPhysicsTakeDamage`, `0x100a1580`). An impulse of the damage × 100 × `phys_pushscale` (1). A line (`CONTENTS_SOLID`) runs from the inflictor's middle to the prop's:
+
+- meeting the prop first: the push is against the surface it met, at the point it met it;
+- meeting something else first: no push (unless the damage has bit `0x2000000`, which no weapon names; then a blast's push is multiplied by 100 again);
+- meeting nothing (it starts inside the prop, or the prop is hidden): at the prop's middle, straight away from the inflictor, unless the damage is a bullet's or buckshot's.
+
+Every prop takes the push: one without `health` takes damage's events only (`m_takedamage` 1, `DAMAGE_EVENTS_ONLY`, from its Spawn at `0x1018f340`). A frozen prop is not moved. *OpenBL's:* the prop's middle is its mass centre (the original's `WorldSpaceCenter`, its box's middle), and debris is in the line's way.
+
+**Health.** A prop with `health` above 0 (178 in the maps: barrels 30 or 40, the crates 4 or 10, the fish market's shelf supports 5, the tutorial's bottles 100) loses the damage, as whole points cut short (`_ftol` of health less damage). Every hit fires **`OnHealthChanged`** with the health left as its parameter (and with 0 for a prop without health). At 0 or less it takes no more damage and breaks 0.001 s later (`Event_Killed`, `0x1018f580`, sets `CBreakablePropBreakThink`), `!activator` the attacker.
+
+**What deals it.**
+
+| Source | Points | Bits | From |
+|---|---|---|---|
+| A melee blow (the player's) | the weapon's `Dmg` dice (the fists, knives and bats 2, the katana 3) | the weapon's | the player's middle |
+| A shot (the player's) | the gun's `Dmg` dice (the .38 2, the Remington 3) | the gun's (`DMG_BULLET`, `DMG_BUCKSHOT`) | the player's middle |
+| `env_physexplosion` | magnitude − 0.4 × distance | `DMG_BLAST` | the explosion |
+
+The original's melee hit (`0x102579f0`) hands a blow at anything that is not a character a `CVDmg_t` with no dice rolled: `CVDmg_t::GetDmg` (`0x101faa70`) then gives the damage's dice count. The blows that land are those of the swing's spheres whose box meets the prop's (`MeleeSwingStep`, `0x10343040`, gathers `UTIL_EntitiesInBox`), each prop once an attack. *Read for melee only:* the shot's damage to a prop is taken the same way (its path was not traced). Since the damage is a `CVDmg_t`, `CBreakableProp`'s own scaling of the damage it is given (× 2 for `DMG_CLUB`, × 5 for bit `0x2000000`, × 0.1 for `0x20000`) changes nothing: `OnTakeDamage` reads `GetDmg` instead. So a crate of 4 breaks in two blows of the fists, a barrel of 40 takes twenty shots, and each of the tutorial's bottles takes fifty: their `OnHealthChanged` hides the shooting lesson's popup at the first.
+
+**Damage names** (`CVDmg_t::StrToDMGFlags`, `0x101fab10`): each name is looked for anywhere in the weapon's `Dmg` (`strstr`). `DMG_CLUB` `0x80`, `DMG_SLASH` 4, `DMG_BULLET` 2, `DMG_BUCKSHOT` `0x4000000`, `DMG_BLAST` `0x40`, `DMG_CLAWBITE` `0x10000000`, `DMG_BURN` 8, `DMG_FAITH` `0x80000000`, `DMG_SUNLIGHT` `0x40000000`, `DMG_SUPERCLAWBITE` `0x8000000`; anything else (`DMG_FIST`) gives none (`sim::MeleeWeapon::from_activation`; OpenBL's own `DMG_FALL` 32 besides).
+
+## Breaking
+
+`Break` (`0x1018fb90`): **`OnBreak`** fires (`!activator` the breaker), its gibs are made, and the prop is removed. The `Break` input breaks it at once; `SetHealth`, `AddHealth` and `RemoveHealth` set its health, fire `OnHealthChanged`, and at 0 or less break it at once.
+
+**Gibs** (`PropBreakableCreateAll`, `0x10192130`): each `break` block of the model's `.phy` (`model`, under `models/`; `health`, 1 unless given; `fadetime`; `offset`) is a new `prop_physics` of that model:
+
+- at its offset in the broken prop's frame, turned as the prop was;
+- with the block's health, and the prop's `physdamagescale`;
+- moving as the prop's body moved at that point (its velocity there, as Ipion's `GetVelocityAtPoint`), turning as it turned;
+- its collision by the prop's **`collideable_gibs`** (`m_CollideableGibs`, 2 unless given; another value is "Invalid collision type" and is 2): 0 debris, 1 solid with spawnflag 2, 2 debris if it fades, else solid;
+- one with a `fadetime` fades out after it (as `FadeOutKill`).
+
+The tutorial's crates break into seven boards and four splinters, fading after 4 to 13 seconds; the barrels into four pieces. A gib with health 1 breaks at the next blow, into nothing (its own model lists no gibs). *Not read:* a gib model's `placementOrigin` attachment, which the original subtracts from its offset (none of the gibs checked has one), and the block's `bodyindex`.
+
+**`FadeOutKill`** (`0x1018f9f0`, the gibs' fade): the prop is drawn whole until the delay given, then fades out over one to two seconds (`RandomFloat(1, 2)`; OpenBL draws it at that alpha, `Entity::alpha`), debris while fading (the fade's think sets that collision group on a prop without one), and is removed.
+
+**`explosion_params`** (4 props: the junkyard's barrel, the warehouse's gas cans): the prop finds the entity it names, a `params_explosion`, and sets it off where it broke. *Not built:* `params_explosion` (its damage to players, NPCs and breakables, light, shake, particles and sound).
+
+## Debris
+
+Spawnflag 4 makes a prop debris (`CPhysicsProp`'s Spawn, `0x10191450`, sets `COLLISION_GROUP_DEBRIS`), as do `SetDebris 1` and a fade; fading gibs are debris. By Source's `CGameRules::ShouldCollide` (Bloodlines' own was not read), debris collides with the world and with what has no group of its own (props), not with the player, NPCs or other debris. So the player walks through it and does not push it; a debris bottle stands on a crate, and two debris bottles pass through each other. Blows, shots and blasts still meet it. Code: `Body::debris`, `contents::Debris` (a trace without it passes through debris; `World::trace`).
+
+## env_physexplosion
+
+60 in the maps (`hw_ash_sewer_1`'s wall blown in, the junkyard's barrels and crates, Bradbury's doors). `Explode` (`CPhysExplosion`, `0x1004ec60`) damages each physics object it reaches that is not a character, from the explosion's place: `magnitude` less 0.4 for each unit to the nearest point of its box, not below 0; `DMG_BLAST`. Those it reaches: the entities `targetentityname` names (`0x1004ebb0`), else those within `radius` of it (the magnitude × 2.5 when the radius is 0); and of either, those within `radius` (at any distance when it is 0). Hidden ones too: their push, the line meeting nothing, comes at their middle. Breakable props lose the damage like any other. Code: `sim::PhysExplosion` (`src/sim/props.cpp`). Many target `func_physbox`es or doors, which are not built.
+
+In `hw_ash_sewer_1` the wall's 22 pieces lie in each other, hidden; the relay shows them and the two blasts push them out. A piece whose line from a blast meets another piece first is not pushed and hangs where it was: 20 of the 22 fly (the farthest some 200 units in 0.7 s).
+
 ## Not built
 
-- NPCs against props, and the debris flag (props that do not collide with the player or NPCs).
+- NPCs against props.
 - The momentum throw (`PhysicsMomentumThrow`, `0x1014d140`: what is carried flung by the player's own movement).
-- Blows, bullets and explosions pushing them (`env_physexplosion`, 60 in the maps); damage and breaking (`health`, `OnBreak`, the `.phy` break blocks' gibs).
+- Impact damage: props hurt by striking things and striking others (`physdamagescale`, spawnflag 2, `SetCausesImpactDamage`, `CBaseCombatCharacter::ReceivesImpactDamage`), so a thrown crate does not break.
+- NPCs' blows and shots at props; the original's first-frame rule (damage in the frame a prop was made only fires its events).
+- `params_explosion`.
 - `func_physbox` (181), `phys_convert` (54), `prop_ragdoll` (38), the constraints.
 - Impact and scrape sounds.
 - Ipion's own drag (an air density and each object's drag coefficient) and its contact solver.

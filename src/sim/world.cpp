@@ -668,6 +668,7 @@ void World::remove(EntityId id) {
     if (Entity* e = entity(id); e && !e->removed_) {
         e->removed_ = true;
         e->next_think_.reset();
+        physics_.remove(id); // Its body goes with it (a prop broken, a gib faded out).
         touch();
     }
 }
@@ -1304,10 +1305,11 @@ Trace World::trace(const formats::Vec3& start, const formats::Vec3& end, const f
         }
     }
     if ((mask & contents::Solid) && !(mask & contents::SkipProps)) {
+        const bool debris = physics_.any_debris() && !(mask & contents::Debris);
         for (const auto& [id, group] : solid_props_) {
             const Entity& e = *entities_[id];
             if (id == ignore || id == ignore2 || e.removed() || e.hidden() ||
-                (ignored_family != kNoEntity && family(id) == ignored_family)) {
+                (ignored_family != kNoEntity && family(id) == ignored_family) || (debris && physics_.debris(id))) {
                 continue;
             }
             // Skip props nowhere near the sweep: a sphere about the prop's
@@ -1431,68 +1433,78 @@ constexpr std::array<std::uint32_t, 3> kBoxTriangles[] = {{0, 1, 3}, {0, 3, 2}, 
                                                           {0, 4, 5}, {0, 5, 1}, {2, 3, 7}, {2, 7, 6},
                                                           {0, 2, 6}, {0, 6, 4}, {1, 5, 7}, {1, 7, 3}};
 
+// A model's collision shape: its .phy's pieces (VPhysics), else its box.
+struct PropShape {
+    bool loaded = false;
+    std::vector<formats::PhyConvex> pieces; // Model space.
+    std::optional<std::pair<formats::Vec3, formats::Vec3>> box;
+};
+
+PropShape read_prop_shape(const vfs::GameFileSystem& files, const std::string& path, bool vphysics) {
+    PropShape shape;
+    shape.loaded = true;
+    try {
+        if (vphysics) {
+            std::string phy = path;
+            if (phy.size() > 4) {
+                phy.replace(phy.size() - 4, 4, ".phy");
+            }
+            if (const auto data = files.read(phy)) {
+                for (auto& s : formats::parse_phy(*data).solids) {
+                    for (auto& piece : s.pieces) {
+                        shape.pieces.push_back(std::move(piece));
+                    }
+                }
+            }
+        }
+        if (shape.pieces.empty()) {
+            if (const auto data = files.read(path)) {
+                const formats::MdlFile mdl = formats::parse_mdl(*data);
+                if (mdl.hull_max[0] > mdl.hull_min[0]) {
+                    shape.box = std::pair{formats::Vec3{mdl.hull_min[0], mdl.hull_min[1], mdl.hull_min[2]},
+                                          formats::Vec3{mdl.hull_max[0], mdl.hull_max[1], mdl.hull_max[2]}};
+                }
+            }
+        }
+    } catch (const formats::FormatError&) {
+    }
+    return shape;
+}
+
+// A shape's pieces placed by `pose`, each handed to `add`.
+template <class Add>
+void emit_prop_shape(const PropShape& shape, const Transform& pose, Add&& add) {
+    std::vector<formats::Vec3> points;
+    for (const formats::PhyConvex& piece : shape.pieces) {
+        points.clear();
+        for (const auto& v : piece.vertices) {
+            points.push_back(pose.apply(v));
+        }
+        add(points, std::span<const std::array<std::uint32_t, 3>>(piece.triangles));
+    }
+    if (shape.pieces.empty() && shape.box) {
+        // The model's box: its eight corners, as twelve triangles.
+        const auto& [lo, hi] = *shape.box;
+        for (int c = 0; c < 8; ++c) {
+            points.push_back(pose.apply({c & 1 ? hi[0] : lo[0], c & 2 ? hi[1] : lo[1], c & 4 ? hi[2] : lo[2]}));
+        }
+        add(points, std::span<const std::array<std::uint32_t, 3>>(kBoxTriangles));
+    }
+}
+
 } // namespace
 
 std::size_t World::load_prop_collision(const vfs::GameFileSystem& files) {
-    struct Shape {
-        bool loaded = false;
-        std::vector<formats::PhyConvex> pieces; // Model space.
-        std::optional<std::pair<formats::Vec3, formats::Vec3>> box;
-    };
-    // A model's shape: its .phy's pieces (VPhysics), else its box.
+    using Shape = PropShape;
     std::map<std::string, Shape> shapes;
     auto shape_of = [&](const std::string& path, bool vphysics) -> const Shape& {
         Shape& shape = shapes[path + (vphysics ? "#6" : "#2")];
-        if (shape.loaded) {
-            return shape;
-        }
-        shape.loaded = true;
-        try {
-            if (vphysics) {
-                std::string phy = path;
-                if (phy.size() > 4) {
-                    phy.replace(phy.size() - 4, 4, ".phy");
-                }
-                if (const auto data = files.read(phy)) {
-                    for (auto& s : formats::parse_phy(*data).solids) {
-                        for (auto& piece : s.pieces) {
-                            shape.pieces.push_back(std::move(piece));
-                        }
-                    }
-                }
-            }
-            if (shape.pieces.empty()) {
-                if (const auto data = files.read(path)) {
-                    const formats::MdlFile mdl = formats::parse_mdl(*data);
-                    if (mdl.hull_max[0] > mdl.hull_min[0]) {
-                        shape.box = std::pair{formats::Vec3{mdl.hull_min[0], mdl.hull_min[1], mdl.hull_min[2]},
-                                              formats::Vec3{mdl.hull_max[0], mdl.hull_max[1], mdl.hull_max[2]}};
-                    }
-                }
-            }
-        } catch (const formats::FormatError&) {
+        if (!shape.loaded) {
+            shape = read_prop_shape(files, path, vphysics);
         }
         return shape;
     };
-    // Its pieces placed by `pose`, each handed to `add`.
-    auto emit = [](const Shape& shape, const Transform& pose, auto&& add) {
-        std::vector<formats::Vec3> points;
-        for (const formats::PhyConvex& piece : shape.pieces) {
-            points.clear();
-            for (const auto& v : piece.vertices) {
-                points.push_back(pose.apply(v));
-            }
-            add(points, std::span<const std::array<std::uint32_t, 3>>(piece.triangles));
-        }
-        if (shape.pieces.empty() && shape.box) {
-            // The model's box: its eight corners, as twelve triangles.
-            const auto& [lo, hi] = *shape.box;
-            for (int c = 0; c < 8; ++c) {
-                points.push_back(pose.apply({c & 1 ? hi[0] : lo[0], c & 2 ? hi[1] : lo[1], c & 4 ? hi[2] : lo[2]}));
-            }
-            add(points, std::span<const std::array<std::uint32_t, 3>>(kBoxTriangles));
-        }
-    };
+    auto emit = [](const Shape& shape, const Transform& pose, auto&& add) { emit_prop_shape(shape, pose, add); };
     std::size_t solid = 0;
     for (const formats::BspStaticProp& prop : bsp_.static_props) {
         if (prop.solid == 0 || prop.model >= bsp_.static_prop_models.size()) {
@@ -1561,6 +1573,39 @@ std::size_t World::load_prop_collision(const vfs::GameFileSystem& files) {
     physics_.pair_overlaps(*this);
     touch();
     return solid;
+}
+
+bool World::add_prop_collision(EntityId id) {
+    const Entity* e = entity(id);
+    if (!e || !files_ || prop_groups_.count(id)) {
+        return false;
+    }
+    const std::string model = formats::normalize_game_path(e->value("model"));
+    const PropShape shape = read_prop_shape(*files_, model, e->value("solid") != "2");
+    if (shape.pieces.empty() && !shape.box) {
+        return false;
+    }
+    const std::size_t group = collision_->add_group();
+    emit_prop_shape(shape, Transform{}, [&](const auto& points, const auto& triangles) {
+        collision_->add_group_hull(group, points, triangles);
+    });
+    if (collision_->group_empty(group)) {
+        return false;
+    }
+    solid_props_.emplace_back(id, group);
+    prop_groups_[id] = group;
+    if (e->classname() == "prop_physics") {
+        if (const auto body = PhysicsShape::load(*files_, e->value("model"))) {
+            physics_.add(*this, id, *body);
+        }
+    }
+    touch();
+    return true;
+}
+
+bool World::damage(EntityId id, const Entity::Damage& damage) {
+    Entity* e = entity(id);
+    return e && !e->removed() && e->take_damage(*this, damage);
 }
 
 const World::ModelSequence* World::model_sequence(std::string_view model, std::string_view label) const {

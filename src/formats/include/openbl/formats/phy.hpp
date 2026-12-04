@@ -60,10 +60,13 @@ struct PhyEditParams {
     std::vector<std::pair<std::string, std::string>> joint_merges; // Bone pairs merged into one solid.
 };
 
-// A "break" block: a gib model spawned when the prop breaks.
+// A "break" block: a gib model spawned when the prop breaks (its path
+// under models/, without ".mdl"), with the health it has (1 unless given),
+// the seconds before it fades out (0: it stays) and where it is in the
+// broken prop's frame.
 struct PhyBreak {
     std::string model;
-    float health = 0.0f, fade_time = 0.0f;
+    float health = 1.0f, fade_time = 0.0f;
     std::array<float, 3> offset{};
 };
 

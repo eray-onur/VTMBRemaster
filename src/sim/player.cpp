@@ -707,7 +707,7 @@ int Player::hurt(World& world, float amount, int bits, EntityId attacker) {
     if (amount > 0) {
         world.note_damage({id(), amount, bits, attacker});
     }
-    const int taken = take_damage(*c, amount, bits, unkillable);
+    const int taken = sim::take_damage(*c, amount, bits, unkillable);
     hurt_events(world, taken);
     world.frenzy().on_damage(world, taken, bits);
     return taken;
@@ -724,7 +724,7 @@ int Player::hurt(World& world, const DiceDamage& damage, EntityId attacker) {
     if (points > 0) {
         world.note_damage({id(), static_cast<float>(points), damage.bits, attacker});
     }
-    const int taken = points > 0 ? take_damage(*c, static_cast<float>(points), damage.bits, unkillable) : 0;
+    const int taken = points > 0 ? sim::take_damage(*c, static_cast<float>(points), damage.bits, unkillable) : 0;
     hurt_events(world, taken);
     world.frenzy().on_damage(world, taken, damage.bits);
     return taken;

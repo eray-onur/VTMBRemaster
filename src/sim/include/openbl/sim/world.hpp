@@ -402,6 +402,13 @@ public:
     // (hidden and removed ones let traces through). Returns how many props
     // were made solid, static and entities.
     std::size_t load_prop_collision(const vfs::GameFileSystem& files);
+    // A prop entity made while the map runs (a broken prop's gibs) made
+    // solid the same way, with a body if it is a prop_physics. False
+    // without files, or if its model has no hull.
+    bool add_prop_collision(EntityId id);
+    // Damage done to an entity that is not a character (Entity::take_damage):
+    // false if it takes none.
+    bool damage(EntityId id, const Entity::Damage& damage);
 
     // The player, created at the first info_player_start (a unit above it,
     // lifted out of anything solid) the first time it is asked for. With

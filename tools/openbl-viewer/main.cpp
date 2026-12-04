@@ -1418,6 +1418,33 @@ public:
                     resolve_blow(player, e->id(), strike);
                 }
             }
+            // And the physics props: those whose box meets the box about the
+            // sphere (MeleeSwingStep gathers what is in it, UTIL_EntitiesInBox),
+            // each once an attack. A blow at what is not a character skips
+            // the dice: its points are the weapon's dice (docs/scripting/physics.md#damage).
+            for (std::size_t i = 0; i < simulation_->entity_count(); ++i) {
+                const auto id = static_cast<sim::EntityId>(i);
+                const sim::Entity* e = simulation_->entity(id);
+                const sim::PhysicsProps::Body* b = simulation_->physics().body(id);
+                if (!e || !b || e->hidden() || e->removed() ||
+                    std::find(struck_.begin(), struck_.end(), id) != struck_.end()) {
+                    continue;
+                }
+                bool meets = true;
+                for (int k = 0; k < 3 && meets; ++k) {
+                    float lo = 1e30f, hi = -1e30f;
+                    for (std::size_t c = 0; c < b->points.size(); ++c) {
+                        const float v = sim::PhysicsProps::corner(*b, c)[static_cast<std::size_t>(k)];
+                        lo = std::min(lo, v);
+                        hi = std::max(hi, v);
+                    }
+                    meets = strike.at[k] + strike.radius >= lo && strike.at[k] - strike.radius <= hi;
+                }
+                if (meets) {
+                    struck_.push_back(id);
+                    strike_prop(player, id, melee_weapon_);
+                }
+            }
         }
         // Console commands the scripts ran (`ccmd`): nothing carries them out yet.
         for (const std::string& line : session_.scripts().take_console_commands()) {
@@ -1765,7 +1792,8 @@ public:
                     arm_npc(static_cast<sim::EntityId>(items_drawn_));
                     continue;
                 }
-                if (!e || !e->classname().starts_with("item_")) {
+                // Items dropped, and the gibs of broken props.
+                if (!e || !(e->classname().starts_with("item_") || e->classname() == "prop_physics")) {
                     continue;
                 }
                 std::string model(e->value("model"));
@@ -1787,6 +1815,7 @@ public:
                 const sim::Entity* e = simulation_->entity(static_cast<sim::EntityId>(i));
                 states[i].hidden = e->hidden() || e->removed();
                 states[i].skin = e->skin();
+                states[i].alpha = e->alpha(simulation_->time());
                 if (e->animation() && !e->removed()) {
                     animated_props_.push_back(static_cast<sim::EntityId>(i));
                 }
@@ -2405,6 +2434,21 @@ private:
                                killed ? sim::ImpactOutcome::Crit
                                       : points <= 0 ? sim::ImpactOutcome::Soak : sim::ImpactOutcome::Norm,
                                victim, {at[0], at[1], at[2] + 40.0f});
+    }
+    // A blow or a shot at something that is not a character (a physics
+    // prop): the weapon's dice as the points, with its damage bits, from the
+    // player's middle (docs/scripting/physics.md#damage). False if it takes none.
+    bool strike_prop(const sim::Player& player, sim::EntityId id, const sim::MeleeWeapon& weapon) {
+        const formats::Vec3 f = player.feet(), lo = player.mins(), hi = player.maxs();
+        const formats::Vec3 middle{f[0] + (lo[0] + hi[0]) * 0.5f, f[1] + (lo[1] + hi[1]) * 0.5f,
+                                   f[2] + (lo[2] + hi[2]) * 0.5f};
+        const float points = static_cast<float>(weapon.damage.dice);
+        if (!simulation_->damage(id, {points, weapon.damage.bits, middle, player.id()})) {
+            return false;
+        }
+        simulation_->note_combat();
+        std::cout << "struck " << simulation_->entity(id)->classname() << " for " << points << "\n";
+        return true;
     }
     void resolve_blow(sim::Player& player, sim::EntityId id, const game::MeleeStrike& strike) {
         simulation_->note_combat();
@@ -3635,7 +3679,7 @@ private:
         const formats::Vec3 end{eye[0] + aim[0] * 8192, eye[1] + aim[1] * 8192, eye[2] + aim[2] * 8192};
         const sim::Trace t = simulation_->trace(eye, end, {0, 0, 0}, {0, 0, 0},
                                                 sim::contents::Solid | sim::contents::Moveable | sim::contents::Window |
-                                                    sim::contents::Monster,
+                                                    sim::contents::Monster | sim::contents::Debris,
                                                 player.id());
         const auto id = static_cast<sim::EntityId>(t.entity);
         const sim::Entity* e = t.entity >= 0 ? simulation_->entity(id) : nullptr;
@@ -3650,6 +3694,10 @@ private:
                 // The surface struck: its bullet impact.
                 sim::play_impact_sound(*simulation_, simulation_->surface(t.texinfo), "bullet", sim::ImpactOutcome::Norm,
                                        sim::kNoEntity, t.end);
+                if (e && strike_prop(player, id, gun_weapon_)) {
+                    std::cout << ": hits " << e->classname() << "\n";
+                    return;
+                }
             }
             std::cout << (t.fraction < 1.0f ? ": hits the world\n" : ": misses\n");
             return;

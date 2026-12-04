@@ -155,6 +155,18 @@ public:
     // Where that radius is measured from: the origin, or a talker's chest
     // (characters stand on their origin).
     virtual formats::Vec3 use_point() const;
+    // Damage to something that is not a character (CBaseEntity::OnTakeDamage
+    // and what the class adds; docs/scripting/physics.md#damage): physics
+    // props are pushed by it, lose health and break. False if it takes none.
+    struct Damage {
+        float points = 0;         // As the original's CVDmg_t::GetDmg gives it, or a blast's.
+        int bits = 0;             // Source damage bits (damage_bits).
+        formats::Vec3 from{};     // The inflictor's middle: the push comes from there.
+        EntityId attacker = kNoEntity;
+    };
+    virtual bool take_damage(World&, const Damage&) { return false; }
+    // How opaque it is drawn (a gib fading out): 1 solid, 0 gone.
+    virtual float alpha(double /*time*/) const { return 1.0f; }
     // Characters' sheets (stats, money, quests, inventory); null for the rest.
     virtual Character* character() { return nullptr; }
     const Character* character() const { return const_cast<Entity*>(this)->character(); }

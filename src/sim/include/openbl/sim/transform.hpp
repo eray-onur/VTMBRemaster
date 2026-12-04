@@ -69,4 +69,11 @@ inline Transform angle_pose(const formats::Vec3& origin, const formats::Vec3& an
     return t;
 }
 
+// The other way: the angles (pitch, yaw, roll, degrees) of a rotation.
+inline formats::Vec3 rotation_angles(const std::array<float, 9>& r) {
+    constexpr float kDeg = 180.0f / 3.14159265f;
+    const float sp = std::fmax(-1.0f, std::fmin(1.0f, -r[6]));
+    return {std::asin(sp) * kDeg, std::atan2(r[3], r[0]) * kDeg, std::atan2(r[7], r[8]) * kDeg};
+}
+
 } // namespace openbl::sim

@@ -1,6 +1,7 @@
 #include "openbl/formats/bsp.hpp"
 #include "openbl/formats/state_tree.hpp"
 #include "openbl/sim/character.hpp"
+#include "openbl/sim/damage.hpp"
 #include "openbl/sim/physics.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/world.hpp"
@@ -396,4 +397,246 @@ TEST_CASE("Physics hand integration: taking a trash bin, holding it up, letting 
     const float along = (bin.x[0] - before[0]) * std::cos(yaw) + (bin.x[1] - before[1]) * std::sin(yaw);
     MESSAGE("pushed " << along << " units");
     CHECK(along > 3.0f);
+}
+
+// A point `far` from body `id`'s middle, level with it, from which a line
+// to the middle meets the body first (nothing else in the way).
+static std::optional<formats::Vec3> clear_side(const World& world, EntityId id, float far) {
+    const formats::Vec3 c = world.physics().body(id)->x;
+    for (int k = 0; k < 16; ++k) {
+        const float a = static_cast<float>(k) * 0.392699f;
+        const formats::Vec3 from{c[0] + far * std::cos(a), c[1] + far * std::sin(a), c[2]};
+        const Trace t = world.trace(from, c, {0, 0, 0}, {0, 0, 0}, contents::Solid | contents::Debris);
+        if (!t.start_solid && t.fraction < 1.0f && t.entity == static_cast<std::int32_t>(id)) {
+            return from;
+        }
+    }
+    return std::nullopt;
+}
+
+TEST_CASE("Physics: damage names as the original reads them") {
+    formats::VdataFields fields;
+    fields.emplace_back("Dmg", "2 Aggravated Close_Combat_Brawl DMG_SUPERCLAWBITE");
+    MeleeWeapon w = MeleeWeapon::from_activation(fields);
+    CHECK(w.damage.dice == 2);
+    CHECK(w.damage.bits == damage_bits::SuperClawBite);
+    fields.clear();
+    fields.emplace_back("Dmg", "1 Lethal Close_Combat_Melee DMG_CLUB DMG_SLASH");
+    CHECK(MeleeWeapon::from_activation(fields).damage.bits == (damage_bits::Club | damage_bits::Slash));
+    fields.clear();
+    fields.emplace_back("Dmg", "2 Lethal Ranged_Combat DMG_BUCKSHOT");
+    CHECK(MeleeWeapon::from_activation(fields).damage.bits == damage_bits::Buckshot);
+    fields.clear();
+    fields.emplace_back("Dmg", "2 Bashing Close_Combat_Brawl DMG_FIST");
+    CHECK(MeleeWeapon::from_activation(fields).damage.bits == 0);
+}
+
+TEST_CASE("Physics integration: blows push props, break the crates and spill their gibs") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    Tutorial t(*dir);
+    World& world = *t.world;
+    PhysicsProps& physics = world.physics();
+    world.advance(3.0);
+    std::vector<std::pair<EntityId, std::string>> fired;
+    world.set_trace([&](const TraceEntry& e) {
+        if (!e.script) {
+            fired.emplace_back(e.caller, std::string(e.input));
+        }
+    });
+
+    // The crate that hides breakable_cover_7 when it breaks (health 10).
+    EntityId crate = kNoEntity;
+    for (const EntityId id : t.props) {
+        const Entity& e = *world.entity(id);
+        if (e.value("model").ends_with("break_crate.mdl") && e.output_connections("OnBreak") > 0 &&
+            crate == kNoEntity) {
+            crate = id;
+        }
+    }
+    REQUIRE(crate != kNoEntity);
+    const PhysicsProps::Body& b = *physics.body(crate);
+    const float mass = b.mass;
+    // A blow of 3 from 60 units off level with it: pushed away at 300 / mass
+    // (damage x 100), the push against the face the line met.
+    const auto side = clear_side(world, crate, 60.0f);
+    REQUIRE(side);
+    const formats::Vec3 from = *side;
+    REQUIRE(world.damage(crate, {3.0f, damage_bits::Club, from, kNoEntity}));
+    const float away = (b.v[0] * (b.x[0] - from[0]) + b.v[1] * (b.x[1] - from[1])) / 60.0f;
+    CHECK(away > 0.5f * 300.0f / mass);
+    CHECK(std::hypot(b.v[0], b.v[1]) == doctest::Approx(300.0f / mass).epsilon(0.05));
+    world.advance(0.1);
+    // OnHealthChanged with what is left: 10 - 3.
+    CHECK(world.entity(crate)->output_connections("OnHealthChanged") == 0); // (The map gives it none.)
+    CHECK_FALSE(world.entity(crate)->removed());
+    world.damage(crate, {3.0f, 0, from, kNoEntity}); // 4 left.
+    world.damage(crate, {2.9f, 0, from, kNoEntity}); // 4 - 2.9 cut short: 1.
+    CHECK_FALSE(world.entity(crate)->removed());
+    const std::size_t before = world.entity_count();
+    world.damage(crate, {1.0f, 0, from, kNoEntity}); // 0: it breaks a moment later.
+    CHECK_FALSE(world.entity(crate)->removed());
+    CHECK_FALSE(world.damage(crate, {1.0f, 0, from, kNoEntity})); // No more damage meanwhile.
+    world.advance(0.01);
+    CHECK(world.entity(crate)->removed());
+    CHECK_FALSE(physics.has(crate));
+    // OnBreak: breakable_cover_7 hidden.
+    world.advance(0.01);
+    bool hid = false;
+    for (const auto& [caller, input] : fired) {
+        hid = hid || (caller == crate && input == "ScriptHide");
+    }
+    CHECK(hid);
+    // Its gibs: the .phy's seven crate pieces and four splinters, debris
+    // (they fade: collideable_gibs 2), each a prop_physics with a body.
+    std::vector<EntityId> gibs;
+    for (EntityId id = static_cast<EntityId>(before); id < world.entity_count(); ++id) {
+        if (world.entity(id)->classname() == "prop_physics") {
+            gibs.push_back(id);
+        }
+    }
+    CHECK(gibs.size() == 11);
+    for (const EntityId g : gibs) {
+        CHECK(physics.has(g));
+        CHECK(physics.debris(g));
+        CHECK(world.entity(g)->value("health") == "1"); // The .phy gives none: 1.
+    }
+    // Debris: the player's traces pass through a gib, a mask with Debris meets it.
+    REQUIRE(!gibs.empty());
+    world.advance(2.0);
+    const PhysicsProps::Body& gb = *physics.body(gibs.front());
+    const formats::Vec3 above{gb.x[0], gb.x[1], gb.x[2] + 40.0f}, below{gb.x[0], gb.x[1], gb.x[2] - 0.5f};
+    const Trace through = world.trace(above, below, {0, 0, 0}, {0, 0, 0}, contents::PlayerSolid);
+    CHECK((through.entity != static_cast<std::int32_t>(gibs.front()) || through.fraction >= 1.0f));
+    const Trace meets = world.trace(above, below, {0, 0, 0}, {0, 0, 0}, contents::Solid | contents::Debris);
+    CHECK(meets.entity == static_cast<std::int32_t>(gibs.front()));
+    // Faded and gone by their fadetime (13 s at most) and two seconds more.
+    for (const EntityId g : gibs) {
+        CHECK(world.entity(g)->alpha(world.time()) == 1.0f);
+    }
+    world.advance(14.0);
+    for (const EntityId g : gibs) {
+        CHECK(world.entity(g)->removed());
+        CHECK_FALSE(physics.has(g));
+    }
+}
+
+TEST_CASE("Physics integration: the tutorial's bottles tell of a shot, the inputs break props") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    Tutorial t(*dir);
+    World& world = *t.world;
+    PhysicsProps& physics = world.physics();
+    world.advance(3.0);
+    const EntityId bottle = t.barrel("bottle.mdl");
+    REQUIRE(bottle != kNoEntity);
+    std::vector<std::string> parameters;
+    world.set_trace([&](const TraceEntry& e) {
+        if (e.caller == bottle && e.input == "ScriptHide") {
+            parameters.emplace_back(e.parameter);
+        }
+    });
+    const auto popup = world.find_by_name("trig_popup_shoot");
+    REQUIRE_FALSE(popup.empty());
+    // A shot (2 dice, a bullet) from where the player shoots: pushed by the
+    // line meeting it, 2 of its 100 gone, OnHealthChanged hides the popup.
+    const PhysicsProps::Body& b = *physics.body(bottle);
+    const auto side = clear_side(world, bottle, 30.0f);
+    REQUIRE(side);
+    REQUIRE(world.damage(bottle, {2.0f, damage_bits::Bullet, *side, kNoEntity}));
+    CHECK(std::hypot(b.v[0], b.v[1]) > 50.0f);
+    world.advance(0.1);
+    CHECK(world.entity(popup.front())->hidden());
+    CHECK_FALSE(world.entity(bottle)->removed());
+
+    // RemoveHealth past nothing breaks it at once: a bottle's .phy lists no
+    // gibs, so it is simply gone.
+    const std::size_t before = world.entity_count();
+    REQUIRE(world.fire_input(bottle, "RemoveHealth", "200", kNoEntity, kNoEntity));
+    CHECK(world.entity(bottle)->removed());
+    CHECK(world.entity_count() == before);
+    // Break on a crate: its gibs at once.
+    EntityId crate = kNoEntity;
+    for (const EntityId id : t.props) {
+        if (world.entity(id)->value("model").ends_with("break_crate.mdl")) {
+            crate = id;
+        }
+    }
+    REQUIRE(crate != kNoEntity);
+    REQUIRE(world.fire_input(crate, "Break", "", kNoEntity, kNoEntity));
+    CHECK(world.entity(crate)->removed());
+    CHECK(world.entity_count() == before + 11);
+    // Saved and loaded: the gibs again, as debris, fading as they were.
+    formats::KvNode saved;
+    world.advance(9.0); // Some faded out already (fadetime 6 to 8 and one to two seconds).
+    world.save_state(saved);
+    std::size_t gone = 0;
+    for (EntityId id = static_cast<EntityId>(before); id < world.entity_count(); ++id) {
+        gone += world.entity(id)->removed();
+    }
+    CHECK(gone > 0);
+    CHECK(gone < 11);
+    Tutorial again(*dir);
+    again.world->load_state(saved);
+    std::size_t gone_again = 0;
+    for (EntityId id = static_cast<EntityId>(before); id < again.world->entity_count(); ++id) {
+        const Entity& e = *again.world->entity(id);
+        gone_again += e.removed();
+        if (!e.removed()) {
+            CHECK(again.world->physics().debris(id));
+        }
+    }
+    CHECK(gone_again == gone);
+    again.world->advance(10.0);
+    for (EntityId id = static_cast<EntityId>(before); id < again.world->entity_count(); ++id) {
+        CHECK(again.world->entity(id)->removed());
+    }
+}
+
+TEST_CASE("Physics integration: hw_ash_sewer_1's wall blown in by its env_physexplosions") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/hw_ash_sewer_1.bsp"));
+    World world(bsp);
+    world.load_prop_collision(fs);
+    world.set_files(&fs);
+    world.start();
+    world.advance(1.0);
+    PhysicsProps& physics = world.physics();
+    const std::vector<EntityId> parts = world.find_by_name("broken_wall_parts");
+    REQUIRE(parts.size() == 22);
+    std::vector<formats::Vec3> placed;
+    for (const EntityId id : parts) {
+        REQUIRE(physics.has(id));
+        CHECK(physics.body(id)->asleep); // Spawnflag 1, and hidden.
+        placed.push_back(world.entity(id)->position());
+    }
+    // The relay the player's look sets off: the parts shown, the blasts
+    // (radius 200, magnitude 100; then radius 512, magnitude 300) push them
+    // out of the wall; half a second on they are debris.
+    REQUIRE(world.fire_input(world.find_by_name("broken_wall_relay").front(), "Trigger", "", kNoEntity, kNoEntity));
+    world.advance(0.3);
+    std::size_t moving = 0;
+    for (const EntityId id : parts) {
+        moving += !physics.body(id)->asleep;
+    }
+    // (A part whose line from the blast meets another part first is not
+    // pushed, as in the original: it hangs where it was, asleep.)
+    MESSAGE(moving << " of the parts moving");
+    CHECK(moving + 4 >= parts.size());
+    world.advance(0.4);
+    float farthest = 0;
+    for (std::size_t i = 0; i < parts.size(); ++i) {
+        farthest = std::max(farthest, distance(world.entity(parts[i])->position(), placed[i]));
+        CHECK(physics.debris(parts[i]));
+    }
+    MESSAGE("the farthest part flew " << farthest << " units in 0.7 s");
+    CHECK(farthest > 20.0f);
 }

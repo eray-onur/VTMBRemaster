@@ -3,13 +3,17 @@
 // (vtable 0x104862fc), CPropButton (0x10489724) and CDynamicProp.
 
 #include "classes.hpp"
+#include "openbl/sim/damage.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/sound.hpp"
+#include "openbl/vfs/game_filesystem.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <optional>
+#include <random>
 #include <string>
 #include <utility>
 
@@ -365,16 +369,131 @@ private:
     EntityId owner_ = kNoEntity;
 };
 
+// Damage as a push (CBaseEntity::VPhysicsTakeDamage, 0x100a1580): the
+// points times 100, times phys_pushscale (1).
+constexpr float kDamageForce = 100.0f;
+constexpr float kPushScale = 1.0f;
+
 // A prop that moves (docs/scripting/physics.md): its body is the world's
 // (World::physics, made with its collision); these are the inputs the maps
-// send it.
+// send it. It is also a breakable prop (CBreakableProp, datadesc
+// 0x1058d20c): damage pushes it, and one with "health" loses it and breaks
+// into the gibs its model's .phy lists (docs/scripting/physics.md#breaking).
 class PhysicsProp final : public Entity {
 public:
     using Entity::Entity;
 
+    void spawn(World& world) override {
+        Entity::spawn(world);
+        // CBreakableProp's Spawn (0x1018f340): with health it takes damage,
+        // without only its events (pushed, OnHealthChanged).
+        health_ = static_cast<int>(number("health"));
+        takes_ = health_ > 0 ? Takes::Yes : Takes::EventsOnly;
+        // Made while the map runs (a gib): solid, with a body. The map's own
+        // get theirs from World::load_prop_collision.
+        if (id() >= world.bsp().entities.size()) {
+            world.add_prop_collision(id());
+        }
+    }
+
+    // CBreakableProp::OnTakeDamage (0x1018f400), through CBaseEntity's
+    // (0x100a0e40): the push, the health lost (whole points, cut short),
+    // OnHealthChanged with what is left; at 0 it breaks a moment later.
+    bool take_damage(World& world, const Damage& d) override {
+        if (takes_ == Takes::No || removed()) {
+            return false;
+        }
+        push(world, d);
+        if (takes_ == Takes::Yes) {
+            health_ = static_cast<int>(static_cast<float>(health_) - d.points);
+            if (health_ <= 0) {
+                killed(world, d.attacker);
+            }
+        }
+        fire_output(world, "OnHealthChanged", d.attacker, std::to_string(health_));
+        return true;
+    }
+
+    float alpha(double time) const override {
+        if (!fade_ || time < fade_->start) {
+            return 1.0f;
+        }
+        return std::clamp(1.0f - static_cast<float>((time - fade_->start) / fade_->seconds), 0.0f, 1.0f);
+    }
+
+    void think(World& world) override {
+        if (breaking_) {
+            breaking_ = false;
+            break_apart(world, breaker_);
+        } else if (fade_ && world.time() >= fade_->start + fade_->seconds) {
+            world.remove(id()); // Faded out (CBreakablePropFadeOut, 0x1018fa70).
+        } else if (fade_ && world.time() >= fade_->start) {
+            // Fading, it is debris (the fade's think sets the collision
+            // group of one that has none).
+            world.physics().set_debris(id(), true);
+            set_next_think(fade_->start + fade_->seconds);
+        } else if (fade_) {
+            set_next_think(fade_->start);
+        }
+    }
+
+    void save_state(formats::KvNode& out) const override {
+        Entity::save_state(out);
+        formats::add_number(out, "health", health_);
+        formats::add_number(out, "takes_damage", static_cast<int>(takes_));
+        if (breaking_) {
+            formats::add_number(out, "breaker", breaker_);
+        }
+        if (fade_) {
+            formats::add_number(out, "fade_start", fade_->start);
+            formats::add_number(out, "fade_seconds", fade_->seconds);
+        }
+    }
+    void load_state(World& world, const formats::KvNode& in) override {
+        Entity::load_state(world, in);
+        if (in.find("health")) {
+            health_ = static_cast<int>(formats::number_of(in, "health"));
+            takes_ = static_cast<Takes>(static_cast<int>(formats::number_of(in, "takes_damage", 1)));
+        }
+        breaking_ = in.find("breaker") != nullptr;
+        breaker_ = breaking_ ? static_cast<EntityId>(formats::number_of(in, "breaker")) : kNoEntity;
+        fade_.reset();
+        if (in.find("fade_start")) {
+            fade_ = Fade{formats::number_of(in, "fade_start"), formats::number_of(in, "fade_seconds", 1.0)};
+        }
+    }
+
     bool input(World& world, std::string_view name, std::string_view parameter, EntityId activator,
                EntityId caller) override {
         PhysicsProps& physics = world.physics();
+        // CBreakableProp's inputs (0x1058d340-0x1058d41c): Break at once;
+        // SetHealth, AddHealth and RemoveHealth fire OnHealthChanged and
+        // break it at 0 or less; FadeOutKill fades it out after the delay
+        // given, over one to two seconds, and removes it.
+        if (iequals(name, "Break")) {
+            takes_ = Takes::No;
+            breaking_ = false;
+            break_apart(world, activator);
+            return true;
+        }
+        if (iequals(name, "SetHealth") || iequals(name, "AddHealth") || iequals(name, "RemoveHealth")) {
+            const int n = std::atoi(std::string(parameter).c_str());
+            health_ = iequals(name, "SetHealth") ? n : iequals(name, "AddHealth") ? health_ + n : health_ - n;
+            fire_output(world, "OnHealthChanged", activator, std::to_string(health_));
+            if (health_ <= 0 && takes_ != Takes::No) {
+                takes_ = Takes::No;
+                break_apart(world, activator);
+            }
+            return true;
+        }
+        if (iequals(name, "FadeOutKill")) {
+            fade_out(world, static_cast<float>(std::atof(std::string(parameter).c_str())));
+            return true;
+        }
+        if (iequals(name, "SetDebris")) {
+            physics.set_debris(id(), std::atoi(std::string(parameter).c_str()) != 0);
+            return true;
+        }
         if (iequals(name, "Wake")) {
             physics.wake(id());
         } else if (iequals(name, "Sleep")) {
@@ -405,6 +524,224 @@ public:
         const formats::Vec3 at = t.fraction < 1.0f ? t.end : world.physics().body(id())->x;
         return world.physics().grab(world, id(), at);
     }
+
+    int health() const { return health_; }
+
+private:
+    enum class Takes { No = 0, EventsOnly = 1, Yes = 2 }; // m_takedamage.
+    struct Fade {
+        double start = 0;  // When it begins to fade.
+        double seconds = 1; // Over how long.
+    };
+
+    // VPhysicsTakeDamage (0x100a1580): from the inflictor's middle towards
+    // the body's, a line (CONTENTS_SOLID); meeting the prop first, the push
+    // is against the surface it met, where it met it; meeting something
+    // else first, none; meeting nothing (starting inside it), at its middle
+    // straight away from the inflictor, unless it is a bullet or buckshot.
+    void push(World& world, const Damage& d) {
+        PhysicsProps& physics = world.physics();
+        const PhysicsProps::Body* b = physics.body(id());
+        if (!b || b->frozen || d.points <= 0) {
+            return;
+        }
+        const float force = d.points * kDamageForce * kPushScale;
+        const formats::Vec3 centre = b->x;
+        // (Debris in the mask: blows and blasts move gibs too.)
+        const Trace t = world.trace(d.from, centre, {0, 0, 0}, {0, 0, 0}, contents::Solid | contents::Debris,
+                                    d.attacker);
+        if (t.fraction < 1.0f && !t.start_solid) {
+            if (t.entity != static_cast<std::int32_t>(id())) {
+                return;
+            }
+            physics.push(id(), t.end, {-t.normal[0] * force, -t.normal[1] * force, -t.normal[2] * force});
+            return;
+        }
+        if (d.bits & (damage_bits::Bullet | damage_bits::Buckshot)) {
+            return;
+        }
+        formats::Vec3 dir{centre[0] - d.from[0], centre[1] - d.from[1], centre[2] - d.from[2]};
+        const float len = std::sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
+        if (len < 1e-3f) {
+            return;
+        }
+        physics.push(id(), centre, {dir[0] / len * force, dir[1] / len * force, dir[2] / len * force});
+    }
+
+    // Event_Killed (0x1018f580): it takes no more damage, and breaks at its
+    // next think, 0.001 s on (CBreakablePropBreakThink).
+    void killed(World& world, EntityId breaker) {
+        takes_ = Takes::No;
+        breaker_ = breaker;
+        breaking_ = true;
+        set_next_think(world.time() + 0.001);
+    }
+
+    // Break (0x1018fb90): OnBreak, its gibs, and it is gone.
+    void break_apart(World& world, EntityId breaker) {
+        fire_output(world, "OnBreak", breaker);
+        spawn_gibs(world);
+        if (!value("explosion_params").empty()) {
+            world.note_unbuilt("params_explosion"); // Its explosion (a params_explosion entity named here).
+        }
+        world.remove(id());
+    }
+
+    // PropBreakableCreateAll (0x10192130): each "break" block of the model's
+    // .phy a prop_physics of its model, at its offset in this prop's frame,
+    // turned as this prop is, with the health it gives; moving as this
+    // prop's body moved at that point, turning as it turned. Its collision
+    // by "collideable_gibs" (m_CollideableGibs, 2 unless given): 0 debris,
+    // 1 solid (and spawnflag 2), 2 debris if it fades, else solid. One with
+    // a fadetime fades out after it (as FadeOutKill).
+    void spawn_gibs(World& world) {
+        const vfs::GameFileSystem* files = world.files();
+        if (!files) {
+            return;
+        }
+        const auto shape = PhysicsShape::load(*files, value("model"));
+        if (!shape || shape->breaks.empty()) {
+            return;
+        }
+        formats::Vec3 angles{};
+        std::sscanf(std::string(value("angles")).c_str(), "%f %f %f", &angles[0], &angles[1], &angles[2]);
+        Transform pose = angle_pose(origin(), angles);
+        if (const auto moved = world.render_transform(id())) {
+            pose = moved->after(pose);
+        }
+        const formats::Vec3 turned = rotation_angles(pose.rotation);
+        int collideable = value("collideable_gibs").empty() ? 2 : static_cast<int>(number("collideable_gibs"));
+        if (collideable < 0 || collideable > 2) {
+            collideable = 2; // "Invalid collision type %d set on : %s"
+        }
+        PhysicsProps& physics = world.physics();
+        const PhysicsProps::Body* body = physics.body(id());
+        const PhysicsProps::Vec3 spin = body ? body->w : PhysicsProps::Vec3{};
+        for (const formats::PhyBreak& brk : shape->breaks) {
+            std::string model = brk.model;
+            std::replace(model.begin(), model.end(), '\\', '/');
+            model = "models/" + model + ".mdl";
+            const formats::Vec3 at = pose.apply(brk.offset);
+            char origin_text[96], angles_text[96], health_text[32];
+            std::snprintf(origin_text, sizeof origin_text, "%g %g %g", at[0], at[1], at[2]);
+            std::snprintf(angles_text, sizeof angles_text, "%g %g %g", turned[0], turned[1], turned[2]);
+            std::snprintf(health_text, sizeof health_text, "%d", static_cast<int>(brk.health));
+            formats::BspEntityPairs pairs{{"classname", "prop_physics"},
+                                          {"model", model},
+                                          {"origin", origin_text},
+                                          {"angles", angles_text},
+                                          {"health", health_text},
+                                          {"physdamagescale", std::string(value("physdamagescale"))}};
+            // Debris as spawnflag 4 (with an AddFlag2(1) not read); collision
+            // type 1 as spawnflag 2.
+            const bool debris = collideable == 0 || (collideable == 2 && brk.fade_time > 0);
+            if (debris || collideable == 1) {
+                pairs.emplace_back("spawnflags", debris ? "4" : "2");
+            }
+            const EntityId gib = world.create(std::move(pairs));
+            world.spawn(gib);
+            if (!physics.has(gib)) {
+                world.remove(gib); // No hull to stand on.
+                continue;
+            }
+            const formats::Vec3 v = physics.velocity_at(id(), at);
+            physics.set_velocity(gib, {v[0], v[1], v[2]}, spin);
+            if (brk.fade_time > 0) {
+                world.fire_input(gib, "FadeOutKill", std::to_string(brk.fade_time), breaker_, id());
+            }
+        }
+    }
+
+    // 0x1018f9f0: drawn whole until `delay` from now, then fading out over
+    // one to two seconds (RandomFloat(1, 2)), then removed.
+    void fade_out(World& world, float delay) {
+        const double seconds = std::uniform_real_distribution<double>(1.0, 2.0)(world.sound_rng());
+        fade_ = Fade{world.time() + std::max(delay, 0.0f), seconds};
+        if (!breaking_) {
+            set_next_think(fade_->start);
+        }
+    }
+
+    int health_ = 0;
+    Takes takes_ = Takes::EventsOnly;
+    bool breaking_ = false;
+    EntityId breaker_ = kNoEntity;
+    std::optional<Fade> fade_;
+};
+
+// env_physexplosion (CPhysExplosion, datadesc 0x1053d174): Explode damages
+// and so pushes the physics objects that are not characters, by "magnitude"
+// less 0.4 for each unit from it to the nearest point of each, within
+// "radius" (0: any distance). Those it reaches: the entities
+// "targetentityname" names, else those within the radius (the magnitude
+// times 2.5 when it is 0) of it (0x1004ebb0, 0x1004ec60). The damage is a
+// blast's (DMG_BLAST), from the explosion's place: breakable props lose it.
+class PhysExplosion final : public Entity {
+public:
+    using Entity::Entity;
+
+    bool input(World& world, std::string_view name, std::string_view parameter, EntityId activator,
+               EntityId caller) override {
+        if (!iequals(name, "Explode")) {
+            return Entity::input(world, name, parameter, activator, caller);
+        }
+        explode(world);
+        return true;
+    }
+
+    void explode(World& world) {
+        const float magnitude = number("magnitude"), radius = number("radius");
+        const float reach = radius > 0 ? radius : magnitude * 2.5f;
+        const formats::Vec3 at = position();
+        const std::string_view target = value("targetentityname");
+        std::vector<EntityId> found;
+        if (!target.empty()) {
+            found = world.find_by_name(target);
+        } else {
+            for (EntityId i = 0; i < world.entity_count(); ++i) {
+                if (world.physics().has(i) && distance(world, i, at) <= reach) {
+                    found.push_back(i);
+                }
+            }
+        }
+        for (const EntityId i : found) {
+            // (Hidden ones too: the original's damage reaches them, and the
+            // push, its line meeting nothing, comes at their middle.)
+            const Entity* e = world.entity(i);
+            if (!e || e->removed() || !world.physics().has(i)) {
+                continue;
+            }
+            const float d = distance(world, i, at);
+            if (radius > 0 && d > radius) {
+                continue;
+            }
+            world.damage(i, {std::max(0.0f, magnitude - d * 0.4f), damage_bits::Blast, at, id()});
+        }
+    }
+
+private:
+    // From `at` to the nearest point of the body's box (CalcNearestPoint):
+    // its collision points' box, along the world's axes.
+    static float distance(const World& world, EntityId id, const formats::Vec3& at) {
+        const PhysicsProps::Body* b = world.physics().body(id);
+        if (!b) {
+            return 1e30f;
+        }
+        formats::Vec3 lo{1e30f, 1e30f, 1e30f}, hi{-1e30f, -1e30f, -1e30f};
+        for (std::size_t i = 0; i < b->points.size(); ++i) {
+            const formats::Vec3 c = PhysicsProps::corner(*b, i);
+            for (int k = 0; k < 3; ++k) {
+                lo[k] = std::min(lo[k], c[k]);
+                hi[k] = std::max(hi[k], c[k]);
+            }
+        }
+        float sum = 0;
+        for (int k = 0; k < 3; ++k) {
+            const float out = at[k] < lo[k] ? lo[k] - at[k] : at[k] > hi[k] ? at[k] - hi[k] : 0.0f;
+            sum += out * out;
+        }
+        return std::sqrt(sum);
+    }
 };
 
 } // namespace
@@ -416,6 +753,7 @@ void add_prop_classes(EntityClasses& classes) {
     classes["dynamic_prop"] = make<PropDynamic>();
     classes["prop_dynamic_ornament"] = make<OrnamentProp>();
     classes["prop_physics"] = make<PhysicsProp>();
+    classes["env_physexplosion"] = make<PhysExplosion>();
 }
 
 } // namespace openbl::sim

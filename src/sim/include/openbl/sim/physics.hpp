@@ -12,6 +12,7 @@
 
 #include "openbl/formats/bsp.hpp"
 #include "openbl/formats/keyvalues.hpp"
+#include "openbl/formats/phy.hpp"
 #include "openbl/sim/transform.hpp"
 
 #include <array>
@@ -44,6 +45,8 @@ struct PhysicsShape {
     float mass = 1;                    // Kilograms: the .phy's, or the entity's "override_mass".
     std::string surface_prop;          // Its material (surfaceproperties.txt), the .phy's first solid's.
     float damping = 0, rot_damping = 0; // The .phy's: of its speed and its turning, each second.
+    // What it breaks into (the .phy's "break" blocks: docs/scripting/physics.md#breaking).
+    std::vector<formats::PhyBreak> breaks;
     static constexpr std::size_t kMaxPoints = 32;
     // Nothing if the model has no .phy (or one with no hull).
     static std::optional<PhysicsShape> load(const vfs::GameFileSystem& files, std::string_view model);
@@ -107,9 +110,23 @@ public:
         // OpenBL does not build yet: kept as the map has it.
         bool held = false;
         bool began_buried = false; // Some corner began deep inside something (as the map places it).
+        // Debris (COLLISION_GROUP_DEBRIS: spawnflag 4, a broken prop's
+        // gibs, SetDebris): the player, NPCs and other debris pass through it.
+        bool debris = false;
     };
 
-    void clear() { bodies_.clear(); overlapping_.clear(); carry_.reset(); carry_time_ = 0; }
+    void clear() { bodies_.clear(); overlapping_.clear(); carry_.reset(); carry_time_ = 0; debris_.clear(); }
+    // The body of a prop removed (broken, faded out) goes with it.
+    void remove(EntityId id);
+    void set_debris(EntityId id, bool debris);
+    bool debris(EntityId id) const { return debris_.count(id) != 0; }
+    bool any_debris() const { return !debris_.empty(); }
+    // Its velocity at a point in the world (that of its mass centre, and
+    // what its turning adds there); zero for no body.
+    formats::Vec3 velocity_at(EntityId id, const formats::Vec3& at) const;
+    // Sets it moving (it wakes): `v` its mass centre's velocity, `w` its
+    // turning (radians a second, about the world's axes).
+    void set_velocity(EntityId id, const Vec3& v, const Vec3& w);
     // A body for prop `id`, where its entity is now. Asleep if its
     // spawnflag 1 says so, or if it rests on something already (as the
     // maps place them): woken by what happens to it.
@@ -204,11 +221,14 @@ private:
     // A point clear of everything at corner `p` or on its way into the body.
     static std::optional<formats::Vec3> free_point(const World& world, EntityId id, const Body& b,
                                                    const formats::Vec3& p);
+    // What a body's corners collide with: debris, all but other debris.
+    static std::int32_t mask_of(const Body& b);
 
     std::map<EntityId, Body> bodies_;
     std::set<std::pair<EntityId, EntityId>> overlapping_;
     std::optional<Carry> carry_;
     double carry_time_ = 0; // Time not yet stepped.
+    std::set<EntityId> debris_; // The bodies that are debris, for World::trace.
 };
 
 } // namespace openbl::sim

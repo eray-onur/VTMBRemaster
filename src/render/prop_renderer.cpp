@@ -724,6 +724,7 @@ void PropRenderer::set_entity_states(const std::vector<EntityState>& states) {
         }
         const EntityState& state = states[static_cast<std::size_t>(inst.entity)];
         inst.hidden = state.hidden;
+        inst.alpha = state.alpha; // (Entities have no distance fade.)
         // Carried by a door or turned: the motion after the map pose. (Its
         // lighting stays as sampled in the map pose.)
         inst.transform = state.transform ? multiply(transform_matrix(*state.transform), inst.map_transform)

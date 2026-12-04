@@ -16,6 +16,8 @@ struct EntityState {
     // How far it has moved from its pose in the map, in world space: three
     // rows of a 3x4 matrix (rotation | translation). Empty: not moved.
     std::optional<std::array<float, 12>> transform;
+    // How opaque it is drawn: 1 solid, below it fading (a gib going), 0 not at all.
+    float alpha = 1.0f;
     // NPCs: a sequence played instead of the idle (a knockback), by label;
     // a new number starts it over. `sequence_hold`: it stops at this cycle
     // and stays (a death).
