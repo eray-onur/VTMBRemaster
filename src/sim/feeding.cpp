@@ -174,6 +174,34 @@ FeedAttempt attempt_feed(World& world, Player& player, EntityId victim, bool fig
     return FeedAttempt::Fed;
 }
 
+bool can_drink_blood_pack(const Character& c) {
+    const formats::StatDef* pool = c.rules().stat("BloodPool");
+    const bool full = pool && c.current("BloodPool") >= pool->max;
+    return !full || c.current("Health") > 0;
+}
+
+bool drink_blood_pack(World& world, Character& c, std::string_view item) {
+    const auto def = c.rules().item_defs.find(item);
+    const auto had = c.items.find(std::string(item));
+    if (def == c.rules().item_defs.end() || !def->second.type.starts_with("bloodpack") || had == c.items.end() ||
+        had->second <= 0 || !can_drink_blood_pack(c)) {
+        return false;
+    }
+    const formats::StatDef* pool = c.rules().stat("BloodPool");
+    for (int i = 0; i < def->second.blood_points; ++i) {
+        c.add("BloodPool", 1);
+        heal(c, c.rules().health.blood_to_health);
+        if (pool && c.current("BloodPool") >= pool->max) {
+            break; // IsBloodPoolFull.
+        }
+    }
+    if (--had->second <= 0) {
+        c.items.erase(had);
+    }
+    world.touch();
+    return true;
+}
+
 // The player's side: FeedBegin, Feed's pulses, the release.
 
 void Player::begin_feeding(World& world, EntityId victim, int bonus) {

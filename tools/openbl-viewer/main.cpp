@@ -277,7 +277,7 @@ Options parse_args(int argc, char** argv) {
                                                              {"D", Key::D},         {"E", Key::E},       {"Z", Key::Z},
                                                              {"Space", Key::Space}, {"Ctrl", Key::Ctrl}, {"Shift", Key::Shift},
                                                              {"Tab", Key::Tab},     {"F1", Key::F1},       {"F2", Key::F2},     {"F3", Key::F3},
-                                                             {"R", Key::R},         {"F", Key::F},
+                                                             {"R", Key::R},         {"F", Key::F},       {"I", Key::I},
                                                              {"1", Key::Num1},      {"2", Key::Num2},    {"3", Key::Num3},
                                                              {"4", Key::Num4},      {"5", Key::Num5}};
                 const auto it = std::find_if(std::begin(names), std::end(names),
@@ -567,6 +567,8 @@ public:
     }
     // The gun readied (empty: none), the rounds in its magazine and its size.
     virtual std::tuple<std::string, int, int> readied_gun() const { return {}; }
+    // The inventory's own buttons (docs/UI.md#inventory): Equip, Use, Drop.
+    virtual void inventory_action(ui::Inventory::Request, const std::string&) {}
     // The melee weapon in hand (item_w_fists bare-handed); empty: not walking.
     virtual std::string wielded() const { return {}; }
     // The bosses whose health the HUD shows (docs/UI.md#boss-health-bars).
@@ -1156,29 +1158,7 @@ public:
                 }
                 if (input.pressed(platform::MouseButton::Left)) {
                     menu_click = true;
-                    const std::string& picked = item_menu_[menu_pick_];
-                    if (menu_kind_ == 1 && !fighter_.current() && wield(picked)) {
-                        sim::play_item_sound(*simulation_, picked, "deploy", player.id());
-                        gun_ready_ = false;
-                        fists_ = true;
-                        camera_mode_.wield(game::CameraClass::Melee);
-                        if (characters_) {
-                            characters_->set_player_weapon(wield_model_);
-                        }
-                        std::cout << "wielding " << wielded_ << "\n";
-                    } else if (menu_kind_ == 2 && ready_gun(picked)) {
-                        sim::play_item_sound(*simulation_, picked, "deploy", player.id());
-                        readied_gun_ = picked;
-                        fists_ = false;
-                        camera_mode_.wield(game::CameraClass::Ranged);
-                        if (characters_) {
-                            characters_->set_player_weapon(gun_model_);
-                        }
-                        std::cout << "readied " << picked << "\n";
-                    } else if (menu_kind_ == 3) {
-                        worn_ = picked; // Not worn yet.
-                        std::cout << "armour " << picked << " (wearing not yet)\n";
-                    }
+                    hold(menu_kind_, item_menu_[menu_pick_], player);
                     item_menu_.clear();
                     menu_kind_ = 0;
                 }
@@ -3736,6 +3716,103 @@ private:
             }
         }
     }
+    // Takes `picked` in hand as its menu's pick does (1 melee, F1: wielded;
+    // 2 a gun, F2: readied; 3 clothes, F3: remembered, wearing not yet).
+    void hold(int kind, const std::string& picked, sim::Player& player) {
+        if (kind == 1 && !fighter_.current() && wield(picked)) {
+            sim::play_item_sound(*simulation_, picked, "deploy", player.id());
+            gun_ready_ = false;
+            fists_ = true;
+            camera_mode_.wield(game::CameraClass::Melee);
+            if (characters_) {
+                characters_->set_player_weapon(wield_model_);
+            }
+            std::cout << "wielding " << wielded_ << "\n";
+        } else if (kind == 2 && ready_gun(picked)) {
+            sim::play_item_sound(*simulation_, picked, "deploy", player.id());
+            readied_gun_ = picked;
+            fists_ = false;
+            camera_mode_.wield(game::CameraClass::Ranged);
+            if (characters_) {
+                characters_->set_player_weapon(gun_model_);
+            }
+            std::cout << "readied " << picked << "\n";
+        } else if (kind == 3) {
+            worn_ = picked; // Not worn yet.
+            std::cout << "armour " << picked << " (wearing not yet)\n";
+        }
+    }
+
+public:
+    void inventory_action(ui::Inventory::Request request, const std::string& item) override {
+        sim::Player* player = simulation_ ? simulation_->player() : nullptr;
+        sim::Character* c = player ? player->character() : nullptr;
+        if (!player || !c || !simulation_->rules()) {
+            return;
+        }
+        const auto& defs = simulation_->rules()->item_defs;
+        const auto def = defs.find(item);
+        if (def == defs.end()) {
+            return;
+        }
+        if (request == ui::Inventory::Request::Use) {
+            if (sim::drink_blood_pack(*simulation_, *c, item)) {
+                std::cout << "drank " << item << ": blood " << c->current("BloodPool") << "\n";
+            }
+            return;
+        }
+        if (request == ui::Inventory::Request::Equip) {
+            const int kind = sim::melee_item(def->second)                    ? 1
+                             : def->second.type.starts_with("weapon_firearm") ? 2
+                             : def->second.type.starts_with("armor")          ? 3
+                                                                              : 0;
+            if (kind == 0) {
+                std::cout << item << ": nothing holds it yet\n";
+            }
+            hold(kind, item, *player);
+            return;
+        }
+        // Drop: out of the hands if it is the last one there, then on the
+        // floor a step ahead (OpenBL's place: the original's dropitem was not
+        // traced), a gun with the rounds in its magazine.
+        const auto had = c->items.find(item);
+        if (had == c->items.end() || had->second <= 0 || !def->second.droppable) {
+            return;
+        }
+        const bool last = had->second == 1;
+        if (last && gun_ready_ && formats::iequals(readied_gun_, item)) {
+            gun_ready_ = false;
+            readied_gun_.clear();
+            if (characters_) {
+                characters_->set_player_weapon({});
+            }
+        }
+        if (last && formats::iequals(wielded_, item)) {
+            wield("item_w_fists");
+            if (characters_) {
+                characters_->set_player_weapon(fists_ ? wield_model_ : std::string());
+            }
+        }
+        if (last && formats::iequals(worn_, item)) {
+            worn_.clear();
+        }
+        int rounds = -1;
+        if (sim::keeps_rounds(def->second)) {
+            const auto loaded = c->magazines.find(item);
+            rounds = loaded != c->magazines.end() ? loaded->second : def->second.magazine;
+        }
+        const float r = player->facing() * 0.017453292f;
+        const formats::Vec3 at = player->feet();
+        simulation_->lay_item(item, {at[0] + 24.0f * std::cos(r), at[1] + 24.0f * std::sin(r), at[2]}, player->facing(),
+                              rounds, player->id());
+        if (--had->second <= 0) {
+            c->items.erase(had);
+            c->magazines.erase(item);
+        }
+        std::cout << "dropped " << item << "\n";
+    }
+
+private:
     // The player's guns (docs/scripting/melee.md#the-players-guns): readied
     // from the F2 menu, fired with the left button, reloaded with R.
     bool ready_gun(const std::string& name) {
@@ -6173,6 +6250,9 @@ int run(const Options& options) {
                     if (inventory->click(*session->world().player()->character(), input.mouse_x() * sx,
                                          input.mouse_y() * sy)) {
                         inventory_open = false;
+                    }
+                    if (const auto request = inventory->take_request(); request && scene) {
+                        scene->inventory_action(request->first, request->second);
                     }
                 }
             }

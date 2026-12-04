@@ -1,5 +1,7 @@
 #include "openbl/ui/inventory.hpp"
 
+#include "openbl/sim/feeding.hpp"
+
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/world.hpp"
 
@@ -107,6 +109,17 @@ void Inventory::open_shop(const formats::Vendor& vendor, int stage, int vendor_s
     vendor_selected_ = 0;
 }
 
+std::pair<std::string, bool> Inventory::action(const sim::Character& character, const formats::ItemDef& item) {
+    // UIBarterActionStrs: Equip / Can't Equip (7, 8), Use / Can't Use (11, 12).
+    const std::string type = first_word(item.type);
+    if (type == "bloodpack") {
+        const bool on = sim::can_drink_blood_pack(character);
+        return {on ? "Use" : "Can't Use", on};
+    }
+    const bool equips = type.starts_with("weapon_") || type == "armor";
+    return {equips ? "Equip" : "Can't Equip", equips};
+}
+
 std::string Inventory::sprite(const sim::Character& character, const formats::ItemDef& item, bool selected) {
     std::string file = selected || item.sprite_unselected.empty() ? item.sprite : item.sprite_unselected;
     std::replace(file.begin(), file.end(), '\\', '/');
@@ -158,6 +171,20 @@ bool Inventory::click(sim::Character& character, float x, float y) {
                 const auto def = character.rules().item_defs.find(picked->first);
                 if (def != character.rules().item_defs.end() && def->second.droppable) {
                     box->give_item(*loot_world_, picked->first, me->id());
+                }
+            }
+        }
+    } else if ((in(kButtons[0]) || in(kButtons[1])) && !shop_ && !loot_world_) {
+        // The item's own action (Equip, Use) or Drop, when it can.
+        if (const auto picked = selection(character)) {
+            const auto def = character.rules().item_defs.find(picked->first);
+            if (def != character.rules().item_defs.end()) {
+                if (in(kButtons[1])) {
+                    if (def->second.droppable) {
+                        request_ = std::pair{Request::Drop, picked->first};
+                    }
+                } else if (const auto [label, on] = action(character, def->second); on) {
+                    request_ = std::pair{label == "Use" ? Request::Use : Request::Equip, picked->first};
                 }
             }
         }
@@ -345,7 +372,7 @@ void Inventory::draw(const sim::Character& character) {
     } else if (shop_) {
         first = {def.droppable ? "Sell" : "Can't Sell", def.droppable};
     } else {
-        first = {type.starts_with("weapon_") ? "Equip" : "Can't Equip", type.starts_with("weapon_")};
+        first = action(character, def);
     }
     const bool drops = !vendors && def.droppable;
     const std::pair<std::string, bool> labels[] = {first, {drops ? "Drop" : "Can't drop", drops}, {"Exit", true}};

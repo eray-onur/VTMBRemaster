@@ -474,6 +474,46 @@ TEST_CASE("Feeding integration: bad blood is drunk, then vomited; a Ventrue drin
     CHECK_FALSE(player.vomiting());
 }
 
+TEST_CASE("Blood packs: drunk for their points up to a full pool, healing; none while full and unhurt") {
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem gfs(*game);
+    game::Session session(gfs, {});
+    session.start("sm_hub_1");
+    sim::World& w = session.world();
+    sim::Character& me = *w.player()->character();
+    CHECK(me.rules().item_defs.at("item_g_bloodpack").blood_points == 3);
+    me.items["item_g_bloodpack"] = 2;
+    me.set("BloodPool", 10);
+    me.set("Health", 50); // Hurt.
+    // Three points, each healing BloodToHealthRatio (10).
+    REQUIRE(sim::drink_blood_pack(w, me, "item_g_bloodpack"));
+    CHECK(me.current("BloodPool") == 13);
+    CHECK(me.current("Health") == 20);
+    CHECK(me.items["item_g_bloodpack"] == 1);
+    // Two more fill the pool (15): the rest of the pack is lost with it.
+    REQUIRE(sim::drink_blood_pack(w, me, "item_g_bloodpack"));
+    CHECK(me.current("BloodPool") == 15);
+    CHECK(me.current("Health") == 0);
+    CHECK_FALSE(me.items.contains("item_g_bloodpack"));
+    // Full and unhurt: none can be drunk; hurt, one gives its healing.
+    me.items["item_g_bloodpack"] = 1;
+    CHECK_FALSE(sim::can_drink_blood_pack(me));
+    CHECK_FALSE(sim::drink_blood_pack(w, me, "item_g_bloodpack"));
+    CHECK(me.items["item_g_bloodpack"] == 1);
+    me.set("Health", 30);
+    CHECK(sim::can_drink_blood_pack(me));
+    REQUIRE(sim::drink_blood_pack(w, me, "item_g_bloodpack"));
+    CHECK(me.current("BloodPool") == 15);
+    CHECK(me.current("Health") == 20);
+    // Not a blood pack: nothing.
+    me.items["item_w_knife"] = 1;
+    CHECK_FALSE(sim::drink_blood_pack(w, me, "item_w_knife"));
+}
+
 TEST_CASE("Feeding integration: a victim with its back to a wall throws the player off") {
     auto game = test::game_dir();
     if (!game) {

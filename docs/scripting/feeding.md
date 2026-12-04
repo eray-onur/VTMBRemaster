@@ -39,6 +39,10 @@ As a feed ends (let go, or the victim drained: `FeedEnd`, `CBasePlayer`'s virtua
 
 **Vomiting** (`SetAnimation(12)`; the player's activities by `0x10164040`): `ACT_VOMIT_INTO` (`vomit_into`, 2.2 s), then `ACT_VOMIT_IDLE` (`vomit_idle`, 2.8 s) looping, each loop losing two points (one when one is left) until the feed's are gone, and one loop more, unless the trait effect `Thaumaturgy_Purge` holds; then `ACT_VOMIT_GETOUT` (`vomit_getout`, 2 s). The sequences' events throw `VomitBlood_Emitter`. The player's body models have them, but for the Gangrel's and the Nosferatu's, which then lose the blood at once (OpenBL's). Code: `Player::vomiting`, its progress in `Player::feed_tick`; the viewer plays the sequences on the body, the player standing still, seen from behind while it lasts (OpenBL's: the original's camera then was not read). Another feed waits until it is over.
 
+## Blood packs
+
+Blood packs (`item_type` `bloodpack`: `item_g_bloodpack`, `item_g_bluebloodpack`) are drunk from the inventory's `Use` ([UI.md](../UI.md#inventory)) as their `PrimaryAttack` drinks them (`CBloodPack`, `0x103fc060`; `CBlueBloodPack`, `0x103fc4e0`; code: `sim::drink_blood_pack`; test: "Blood packs" in `tests/test_feeding.cpp`): not while the pool is full (`IsBloodPoolFull`: `BloodPool` at its `Max`, 15) and the player unhurt (no `Health` damage); else the item's `bloodpoints_restored` points (3) one by one, each a point of blood (`IncBloodPool`) healing `BloodToHealthRatio` (10), stopping once the pool is full; the pack is used up whatever is left of it. A Ventrue drinking the plain pack has its points counted as a feed's are (`+0x14a0`), but what follows from that was not traced; OpenBL counts nothing for packs.
+
 ## Sounds
 
 `GrappleSoundCmd`: `Interface/heartbeat_loop.wav` loops while the player feeds, heard everywhere; the player's `Feed_On_Start`, `Feed_On_Loop` and `Feed_On_End` (`character/male` or `character/female`; `Feed_On_Animal_` for a rat) and the victim's `Fed_Upon_Start`, `Fed_Upon_Loop` and `Fed_Upon_End` from its voice folder ([AUDIO.md](../AUDIO.md#effects)).

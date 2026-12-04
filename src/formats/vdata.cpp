@@ -233,6 +233,7 @@ ItemDef parse_item_def(const KvDocument& doc) {
         d.type = text(root, "item_type");
         d.droppable = !root.find("is_droppable") || number(root, "is_droppable") != 0;
         d.stackable = number(root, "is_stackable") != 0;
+        d.blood_points = static_cast<int>(number(root, "bloodpoints_restored"));
         d.info_model = text(root, "infomodel");
         d.bucket = static_cast<int>(number(root, "bucket"));
         d.bucket_position = static_cast<int>(number(root, "bucket_position"));

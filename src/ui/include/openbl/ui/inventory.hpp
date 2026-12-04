@@ -21,6 +21,7 @@ class World;
 }
 
 #include <optional>
+#include <utility>
 #include <string>
 #include <vector>
 
@@ -51,6 +52,11 @@ public:
     // A click at (x, y): an arrow changes the category, a tile selects its
     // item, Buy and Sell trade. True if it was on Exit (the screen closes).
     bool click(sim::Character& character, float x, float y);
+    // What the inventory's own buttons ask of the game, once (the game holds
+    // the weapons in hand): Equip a weapon or the clothes, Use a blood pack
+    // (sim::drink_blood_pack), Drop an item on the floor.
+    enum class Request { Equip, Use, Drop };
+    std::optional<std::pair<Request, std::string>> take_request() { return std::exchange(request_, std::nullopt); }
 
     // The mouse is at (x, y): the arrow under it lights.
     void point(float x, float y) { mouse_ = {x, y}; }
@@ -70,6 +76,9 @@ public:
     static std::string sprite(const sim::Character& character, const formats::ItemDef& item, bool selected);
 
 private:
+    // The first button's action for one of the player's items, and whether
+    // it can be done now.
+    static std::pair<std::string, bool> action(const sim::Character& character, const formats::ItemDef& item);
     // A column of tiles from x down; returns their screen spans.
     std::vector<std::pair<float, float>> column(const sim::Character& character, const std::vector<std::string>& items,
                                                 float x, std::optional<std::size_t> selected);
@@ -94,6 +103,7 @@ private:
     std::size_t vendor_selected_ = 0;
     // The tiles as last drawn (screen), for clicks.
     std::vector<std::pair<float, float>> tiles_, vendor_tiles_; // Top, bottom.
+    std::optional<std::pair<Request, std::string>> request_;
 };
 
 } // namespace openbl::ui

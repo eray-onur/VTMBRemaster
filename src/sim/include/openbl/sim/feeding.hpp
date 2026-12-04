@@ -60,6 +60,16 @@ enum class FeedAttempt {
     Resisted,    // It fought the player off (Feed_Attempt_Failed).
 };
 
+// Blood packs (item_type "bloodpack": item_g_bloodpack, item_g_bluebloodpack;
+// docs/scripting/feeding.md#blood-packs), drunk as their PrimaryAttack drinks
+// them (CBloodPack 0x103fc060, CBlueBloodPack 0x103fc4e0): not while the pool
+// is full and the character unhurt (IsBloodPoolFull, no Health damage); else
+// their bloodpoints_restored points, each a point of blood (up to the pool's
+// Max) that heals VampFeedingHeal_Info's BloodToHealthRatio, until the pool
+// is full; the pack is used up. False (nothing done) if it cannot be drunk.
+bool can_drink_blood_pack(const Character& character);
+bool drink_blood_pack(World& world, Character& character, std::string_view item);
+
 // The player tries to feed on `victim` (`fighting`: the victim fights the
 // player, the only time an NPC resists). Out of a fight it always works;
 // fighting, the victim rolls its Hacking feat (the original's NPC feed

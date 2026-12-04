@@ -211,6 +211,7 @@ struct ItemDef {
     std::string type; // item_type: "weapon_melee", "weapon_firearm", "weapon_thrown", "armor", "generic", "hidden", ...
     bool droppable = true;
     bool stackable = false; // is_stackable: carried as a count (blood packs), not one by one.
+    int blood_points = 0;   // bloodpoints_restored: a blood pack's points of blood.
     int worth = 0;          // item_worth: barter prices start from it.
     int bucket = 0, bucket_position = 0; // Its weapon menu, and its place there.
     int magazine = 0; // Guns: the Magazine block's Size (rounds); 0: none.
