@@ -156,6 +156,21 @@ Spawnflag 4 makes a prop debris (`CPhysicsProp`'s Spawn, `0x10191450`, sets `COL
 
 In `hw_ash_sewer_1` the wall's 22 pieces lie in each other, hidden; the relay shows them and the two blasts push them out. A piece whose line from a blast meets another piece first is not pushed and hangs where it was: 20 of the 22 fly (the farthest some 200 units in 0.7 s).
 
+## func_physbox
+
+181 in the maps (42 in `sp_observatory_2`, 30 in `la_bradbury_2`, mostly the pieces of things that are blown apart). A brush entity that moves as a physics object: `CPhysBox`, over `CBreakable` (datadesc `0x1053cf74`). Code: `sim::PhysBox` (`src/sim/props.cpp`), its body made by `World::load_prop_collision` (`PhysicsShape::from_brush`). Tests: `tests/test_physics.cpp`, "la_bradbury_2's func_physboxes".
+
+- **Its shape and mass** are the map's own: the brush model's solids in the BSP's collision lump, whose text gives each solid's `"mass"` (the compiler's, from the brushes' volume and their material's density) and `"surfaceprop"`. Its VPhysicsInitNormal (`0x1004e500`) multiplies the mass by `massbias` when above 0, takes `override_mass` when above 0, and keeps it within 1 to 1,000,000 kg.
+- **Spawnflags** (its Spawn, `0x1004e260`; CreateVPhysics, `0x1004e430`): 1 starts it asleep (156 of the 181 have 17); 16 makes it debris (`SetCollisionGroup(1)`); 4 not solid (not built: no map sets it alone); without 32 it gets an `AddFlag2(2)` not read.
+- **Damage** (`0x1004e970`): the push alone ([Damage](#damage)) and `OnDamaged` when it has an attacker. `m_takedamage` is 1: it has no health to lose (the maps give none).
+- **`Wake`** wakes it; the physics hand takes hold of it as of a prop, firing `OnPhysGunPickup`.
+
+`la_bradbury_2`'s doors that blow open: a relay kills the whole door's brush, shows its ten physbox pieces and, 0.1 s on, sets off an `env_physexplosion` aimed at them; nine of the ten fly (the tenth's line from the blast meets another piece first).
+
+## phys_convert
+
+54 in the maps, most aimed at doors (32 `func_door_rotating`, 27 `func_brush`, 7 `prop_dynamic`): Bradbury's doors torn off, `hw_chinese_1`'s. `ConvertTarget` (`CPhysConvert`, `0x100502b0`) fires `OnConvert` and makes each entity `target` names a physics object where it stands, awake: the original swaps it for a `simple_physics_brush` (a brush model) or `simple_physics_prop` of the same model, name and pose (`0x1004ff40`), off its parent, debris if `makedebris`, and removes it. *OpenBL's:* the entity itself becomes the physics object (`World::convert_to_physics`): its body is a brush model's from the collision lump or a model's `.phy`, its class's own behaviour stops (only the inputs every entity has reach it: a door no longer opens), its parent no longer carries it, and damage pushes it. It keeps its classname. Saves keep what was converted and where it lies. Not built: `swapmodel` (no map sets it), `make_physhand_target` (an `AddFlag2(2)`).
+
 ## Not built
 
 - NPCs against props.
@@ -163,6 +178,7 @@ In `hw_ash_sewer_1` the wall's 22 pieces lie in each other, hidden; the relay sh
 - Impact damage: props hurt by striking things and striking others (`physdamagescale`, spawnflag 2, `SetCausesImpactDamage`, `CBaseCombatCharacter::ReceivesImpactDamage`), so a thrown crate does not break.
 - NPCs' blows and shots at props; the original's first-frame rule (damage in the frame a prop was made only fires its events).
 - `params_explosion`.
-- `func_physbox` (181), `phys_convert` (54), `prop_ragdoll` (38), the constraints.
+- `prop_ragdoll` (38), the constraints.
+- `func_breakable` (135): brushes that break.
 - Impact and scrape sounds.
 - Ipion's own drag (an air density and each object's drag coefficient) and its contact solver.

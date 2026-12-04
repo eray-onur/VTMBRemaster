@@ -406,9 +406,18 @@ public:
     // solid the same way, with a body if it is a prop_physics. False
     // without files, or if its model has no hull.
     bool add_prop_collision(EntityId id);
-    // Damage done to an entity that is not a character (Entity::take_damage):
-    // false if it takes none.
+    // Damage done to an entity that is not a character (Entity::take_damage;
+    // one phys_convert made physical is pushed by it): false if it takes none.
     bool damage(EntityId id, const Entity::Damage& damage);
+    // phys_convert's ConvertTarget (docs/scripting/physics.md#phys_convert):
+    // a brush entity (a door, a func_brush) or a model entity (a
+    // prop_dynamic) made a physics object where it stands, awake; debris if
+    // `debris`. Its class's own behaviour stops (only the inputs every
+    // entity has reach it), its parent no longer carries it. False if it is
+    // one already or has no collision. `restoring`: from a save, which holds
+    // its pose already.
+    bool convert_to_physics(EntityId id, bool debris, bool restoring = false);
+    bool converted(EntityId id) const { return converted_.count(id) != 0; }
 
     // The player, created at the first info_player_start (a unit above it,
     // lifted out of anything solid) the first time it is asked for. With
@@ -611,6 +620,10 @@ private:
     std::vector<std::pair<EntityId, std::size_t>> solid_brushes_;
     std::vector<std::pair<EntityId, std::size_t>> solid_props_; // Prop entities and their hull groups.
     std::map<EntityId, std::size_t> prop_groups_;                // The same, by entity.
+    // Brush entities with a body (func_physbox, a converted door), by their brush model.
+    std::map<EntityId, std::size_t> brush_bodies_;
+    // Those phys_convert made physical, and whether as debris.
+    std::map<EntityId, bool> converted_;
     // Pushers (docs/scripting/movement.md#moving-brushes): each solid brush
     // entity's motion when last looked at; push_player moves the player
     // with those that moved into them or carry them.

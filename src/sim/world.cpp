@@ -233,6 +233,20 @@ void World::save_state(formats::KvNode& out) const {
         queue.pop();
     }
     physics_.save_state(formats::add_block(out, "physics"));
+    if (!converted_.empty()) {
+        // Each with its debris flag and its pose (its class's own state,
+        // a door's, would put it back where the class had it).
+        formats::KvNode& c = formats::add_block(out, "converted");
+        for (const auto& [id, debris] : converted_) {
+            const Transform m = entities_[id]->motion().value_or(Transform{});
+            char text[320];
+            std::snprintf(text, sizeof text, "%d %g %g %g %g %g %g %g %g %g %g %g %g", debris ? 1 : 0,
+                          m.translation[0], m.translation[1], m.translation[2], m.rotation[0], m.rotation[1],
+                          m.rotation[2], m.rotation[3], m.rotation[4], m.rotation[5], m.rotation[6], m.rotation[7],
+                          m.rotation[8]);
+            formats::add_value(c, std::to_string(id), text);
+        }
+    }
     formats::KvNode& entities = formats::add_block(out, "entities");
     for (const auto& e : entities_) {
         formats::KvNode state;
@@ -381,7 +395,23 @@ void World::load_state(const formats::KvNode& in) {
             }
         }
     }
-    // The bodies where their props now lie (after the props' own state).
+    // What phys_convert made physical, made so again where it now is; then
+    // the bodies where their props now lie (after the props' own state).
+    if (const formats::KvNode* c = formats::block_of(in, "converted")) {
+        for (const formats::KvNode& n : c->children) {
+            const auto id = static_cast<EntityId>(std::strtol(n.key.c_str(), nullptr, 10));
+            int debris = 0;
+            Transform m;
+            const int read = std::sscanf(n.value.c_str(), "%d %f %f %f %f %f %f %f %f %f %f %f %f", &debris,
+                                         &m.translation[0], &m.translation[1], &m.translation[2], &m.rotation[0],
+                                         &m.rotation[1], &m.rotation[2], &m.rotation[3], &m.rotation[4],
+                                         &m.rotation[5], &m.rotation[6], &m.rotation[7], &m.rotation[8]);
+            if (Entity* e = entity(id); e && read == 13) {
+                e->set_motion(*this, m);
+            }
+            convert_to_physics(id, debris != 0, true);
+        }
+    }
     physics_.load_state(*this, formats::block_of(in, "physics"));
     if (const formats::KvNode* npcs = formats::block_of(in, "npcs")) {
         for (const formats::KvNode& sheet : npcs->children) {
@@ -651,8 +681,12 @@ bool World::fire_input(EntityId target, std::string_view input, std::string_view
         return false;
     }
     ++stats_.inputs;
-    const bool handled =
-        e->input(*this, input, parameter, activator, caller) || e->common_input(*this, input, parameter, activator);
+    // Made physical by phys_convert: a simple physics object now, with the
+    // inputs every entity has (its own class's are gone).
+    const bool handled = converted(target)
+                             ? e->common_input(*this, input, parameter, activator)
+                             : e->input(*this, input, parameter, activator, caller) ||
+                                   e->common_input(*this, input, parameter, activator);
     if (!handled) {
         ++stats_.unhandled;
         ++stats_.unhandled_inputs[lower(e->classname()) + "." + std::string(input)];
@@ -1231,6 +1265,16 @@ void World::push_player() {
 Trace World::trace_prop(EntityId id, const formats::Vec3& start, const formats::Vec3& end) const {
     const auto it = prop_groups_.find(id);
     const Entity* e = entity(id);
+    if (const auto brush = brush_bodies_.find(id); brush != brush_bodies_.end() && e && !e->removed() && !e->hidden()) {
+        // A brush body: its model as World::trace places it.
+        Transform pose = Transform::translate(e->origin());
+        if (const auto moved = render_transform(id)) {
+            pose = moved->after(pose);
+        }
+        Trace t = collision_->trace_moved(brush->second, pose, start, end, {0, 0, 0}, {0, 0, 0}, contents::Solid);
+        t.entity = static_cast<std::int32_t>(id);
+        return t;
+    }
     if (it == prop_groups_.end() || !e || e->removed() || e->hidden()) {
         Trace none;
         none.end = end;
@@ -1262,10 +1306,11 @@ Trace World::trace(const formats::Vec3& start, const formats::Vec3& end, const f
                    const formats::Vec3& maxs, std::int32_t mask, EntityId ignore, EntityId ignore2) const {
     Trace best = collision_->trace(0, start, end, mins, maxs, mask);
     const EntityId ignored_family = ignore2 != kNoEntity ? family(ignore2) : kNoEntity;
+    const bool debris = physics_.any_debris() && !(mask & contents::Debris);
     for (const auto& [id, model] : solid_brushes_) {
         const Entity& e = *entities_[id];
         if (id == ignore || id == ignore2 || e.removed() || e.hidden() ||
-            (ignored_family != kNoEntity && family(id) == ignored_family)) {
+            (ignored_family != kNoEntity && family(id) == ignored_family) || (debris && physics_.debris(id))) {
             continue;
         }
         // Its model space to the world: the map pose, then any motion.
@@ -1305,7 +1350,6 @@ Trace World::trace(const formats::Vec3& start, const formats::Vec3& end, const f
         }
     }
     if ((mask & contents::Solid) && !(mask & contents::SkipProps)) {
-        const bool debris = physics_.any_debris() && !(mask & contents::Debris);
         for (const auto& [id, group] : solid_props_) {
             const Entity& e = *entities_[id];
             if (id == ignore || id == ignore2 || e.removed() || e.hidden() ||
@@ -1562,12 +1606,28 @@ std::size_t World::load_prop_collision(const vfs::GameFileSystem& files) {
         }
     }
     physics_.clear();
+    brush_bodies_.clear();
+    converted_.clear();
     for (const auto& [id, group] : solid_props_) {
         const Entity& e = *entities_[id];
         if (e.classname() == "prop_physics") {
             if (const auto shape = PhysicsShape::load(files, e.value("model"))) {
                 physics_.add(*this, id, *shape, held.count(lower(e.targetname())) != 0);
             }
+        }
+    }
+    // func_physbox: brush entities with bodies, from the map's own
+    // collision for their brush models.
+    for (EntityId id = 0; id < entities_.size(); ++id) {
+        const Entity& e = *entities_[id];
+        const std::string_view model = e.value("model");
+        if (e.classname() != "func_physbox" || model.size() < 2 || model[0] != '*') {
+            continue;
+        }
+        const auto index = static_cast<std::size_t>(std::strtoul(std::string(model.substr(1)).c_str(), nullptr, 10));
+        if (const auto shape = PhysicsShape::from_brush(bsp_, index)) {
+            physics_.add(*this, id, *shape, held.count(lower(e.targetname())) != 0);
+            brush_bodies_[id] = index;
         }
     }
     physics_.pair_overlaps(*this);
@@ -1605,7 +1665,63 @@ bool World::add_prop_collision(EntityId id) {
 
 bool World::damage(EntityId id, const Entity::Damage& damage) {
     Entity* e = entity(id);
-    return e && !e->removed() && e->take_damage(*this, damage);
+    if (!e || e->removed()) {
+        return false;
+    }
+    if (converted(id)) {
+        // A simple physics object: CBaseEntity::OnTakeDamage's push alone.
+        physics_.push_by_damage(*this, id, damage.points, damage.bits, damage.from, damage.attacker);
+        return true;
+    }
+    return e->take_damage(*this, damage);
+}
+
+bool World::convert_to_physics(EntityId id, bool debris, bool restoring) {
+    Entity* e = entity(id);
+    if (!e || e->removed() || physics_.has(id) || !files_) {
+        return false;
+    }
+    const std::string_view model = e->value("model");
+    std::optional<PhysicsShape> shape;
+    std::size_t index = 0;
+    if (model.size() > 1 && model[0] == '*') {
+        index = static_cast<std::size_t>(std::strtoul(std::string(model.substr(1)).c_str(), nullptr, 10));
+        if (index == 0 || index >= bsp_.models.size()) {
+            return false;
+        }
+        shape = PhysicsShape::from_brush(bsp_, index);
+    } else {
+        shape = PhysicsShape::load(*files_, model);
+        if (shape && !prop_groups_.count(id)) {
+            add_prop_collision(id); // A prop that was not solid (it adds no body: not a prop_physics).
+        }
+    }
+    if (!shape) {
+        return false;
+    }
+    // Off its parent (the original unlinks it), where it is now.
+    const std::optional<Transform> now = render_transform(id);
+    e->parent_ = kNoEntity;
+    if (!restoring) {
+        e->set_motion(*this, now);
+    }
+    // Solid whatever it was (a func_brush never solid becomes so).
+    if (index != 0 && std::none_of(solid_brushes_.begin(), solid_brushes_.end(),
+                                   [&](const auto& b) { return b.first == id; })) {
+        solid_brushes_.emplace_back(id, index);
+    }
+    if (index != 0) {
+        brush_bodies_[id] = index;
+    }
+    physics_.add(*this, id, *shape);
+    physics_.set_debris(id, debris);
+    if (!restoring) {
+        physics_.wake(id);
+    }
+    converted_[id] = debris;
+    e->next_think_.reset(); // A door stops swinging.
+    touch();
+    return true;
 }
 
 const World::ModelSequence* World::model_sequence(std::string_view model, std::string_view label) const {

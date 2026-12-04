@@ -5,6 +5,7 @@
 #include "openbl/formats/phy.hpp"
 #include "openbl/formats/state_tree.hpp"
 #include "openbl/formats/vdata.hpp"
+#include "openbl/sim/damage.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/world.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
@@ -187,6 +188,36 @@ std::optional<PhysicsShape> PhysicsShape::load(const vfs::GameFileSystem& files,
     } catch (const formats::FormatError&) {
         return std::nullopt;
     }
+    return from_phy(phy);
+}
+
+std::optional<PhysicsShape> PhysicsShape::from_brush(const formats::BspFile& bsp, std::size_t model) {
+    for (const formats::BspCollisionModel& cm : bsp.collision) {
+        if (cm.model != static_cast<std::int32_t>(model)) {
+            continue;
+        }
+        formats::PhyFile phy;
+        phy.solids = cm.solids;
+        for (const formats::KvNode& block : cm.text.roots) {
+            if (!block.is_block || !formats::iequals(block.key, "solid")) {
+                continue;
+            }
+            formats::PhySolidInfo info;
+            const auto text = [&](std::string_view key) {
+                const formats::KvNode* n = block.find(key);
+                return n && !n->is_block ? n->value : std::string();
+            };
+            info.index = std::atoi(text("index").c_str());
+            info.mass = static_cast<float>(std::atof(text("mass").c_str()));
+            info.surface_prop = text("surfaceprop");
+            phy.solid_info.push_back(std::move(info));
+        }
+        return from_phy(phy);
+    }
+    return std::nullopt;
+}
+
+std::optional<PhysicsShape> PhysicsShape::from_phy(const formats::PhyFile& phy) {
     PhysicsShape out;
     // Candidates: the hull's corners, and the middles of its faces and
     // edges, so two boxes turned against each other, meeting edge to edge
@@ -291,16 +322,33 @@ void PhysicsProps::add(World& world, EntityId id, const PhysicsShape& shape, boo
         return;
     }
     Body b;
+    // A brush entity's model is placed by its origin alone (as World::trace
+    // places it); a model's by its angles too.
+    const bool brush = e->value("model").starts_with("*");
     formats::Vec3 angles{};
-    std::sscanf(std::string(e->value("angles")).c_str(), "%f %f %f", &angles[0], &angles[1], &angles[2]);
+    if (!brush) {
+        std::sscanf(std::string(e->value("angles")).c_str(), "%f %f %f", &angles[0], &angles[1], &angles[2]);
+    }
     b.map_pose = angle_pose(e->origin(), angles);
     b.com = shape.mass_center;
     b.mass = shape.mass;
-    if (const float m = e->number("override_mass"); m > 0) {
-        b.mass = m;
+    if (brush) {
+        // CPhysBox's VPhysicsInitNormal (0x1004e500): times "massbias",
+        // then "override_mass", within 1 to 1,000,000 kg.
+        if (const float bias = e->number("massbias"); bias > 0) {
+            b.mass *= bias;
+        }
+        if (const float m = e->number("override_mass"); m > 0) {
+            b.mass = m;
+        }
+        b.mass = std::clamp(b.mass, 1.0f, 1000000.0f);
+    } else {
+        if (const float m = e->number("override_mass"); m > 0) {
+            b.mass = m;
+        }
+        // As CPhysicsProp's CreateVPhysics clamps it (vampire.dll 0x10191602).
+        b.mass = std::clamp(b.mass, 0.5f, 1000000.0f);
     }
-    // As CPhysicsProp's CreateVPhysics clamps it (vampire.dll 0x10191602).
-    b.mass = std::clamp(b.mass, 0.5f, 1000000.0f);
     const formats::SurfaceProperty& material = world.surface_properties().find(shape.surface_prop);
     b.friction = number(material, "friction", 0.8f);
     b.elasticity = number(material, "elasticity", 0.25f);
@@ -325,10 +373,18 @@ void PhysicsProps::add(World& world, EntityId id, const PhysicsShape& shape, boo
     b.q_prev = b.q;
     const int flags = e->spawnflags();
     b.held = held;
-    b.frozen = (flags & 8) != 0 || held;
-    // Spawnflag 4: debris (CPhysicsProp's Spawn, 0x10191450, sets its
-    // collision group to COLLISION_GROUP_DEBRIS).
-    b.debris = (flags & 4) != 0;
+    if (e->classname() == "prop_physics") {
+        b.frozen = (flags & 8) != 0 || held;
+        // Spawnflag 4: debris (CPhysicsProp's Spawn, 0x10191450, sets its
+        // collision group to COLLISION_GROUP_DEBRIS).
+        b.debris = (flags & 4) != 0;
+    } else if (e->classname() == "func_physbox") {
+        // CPhysBox's Spawn (0x1004e260): spawnflag 16 debris.
+        b.frozen = held;
+        b.debris = (flags & 16) != 0;
+    } else {
+        b.frozen = held; // Made by phys_convert: as it says (World::convert_to_physics).
+    }
     // Corners on (or a hair in) what they rest on are traced from a little
     // inside the body, which is outside that; those deep in something are
     // left be until they come out.
@@ -341,8 +397,9 @@ void PhysicsProps::add(World& world, EntityId id, const PhysicsShape& shape, boo
     }
     // Made asleep (spawnflag 1), else woken (vampire.dll's
     // VPhysicsInitNormal, 0x100a5ea0, wakes the body unless the prop asks
-    // to start asleep): it falls or settles from the first tick.
-    b.asleep = (flags & 1) != 0;
+    // to start asleep; CPhysBox's CreateVPhysics, 0x1004e430, the same):
+    // it falls or settles from the first tick.
+    b.asleep = (flags & 1) != 0 && (e->classname() == "prop_physics" || e->classname() == "func_physbox");
     if (b.debris) {
         debris_.insert(id);
     } else {
@@ -458,6 +515,35 @@ std::int32_t PhysicsProps::mask_of(const Body& b) {
     // Source's CGameRules::ShouldCollide: debris collides with the world
     // and with what is not in a group of its own (props), not with debris.
     return b.debris ? kMask & ~contents::Debris : kMask;
+}
+
+void PhysicsProps::push_by_damage(World& world, EntityId id, float points, int bits, const formats::Vec3& from,
+                                  EntityId attacker) {
+    constexpr float kDamageForce = 100.0f, kPushScale = 1.0f; // phys_pushscale.
+    const auto it = bodies_.find(id);
+    if (it == bodies_.end() || it->second.frozen || points <= 0) {
+        return;
+    }
+    const float force = points * kDamageForce * kPushScale;
+    const Vec3 centre = it->second.x;
+    // (Debris in the mask: blows and blasts move gibs too.)
+    const Trace t = world.trace(from, centre, {0, 0, 0}, {0, 0, 0}, contents::Solid | contents::Debris, attacker);
+    if (t.fraction < 1.0f && !t.start_solid) {
+        if (t.entity != static_cast<std::int32_t>(id)) {
+            return; // Something else in the way.
+        }
+        push(id, t.end, {-t.normal[0] * force, -t.normal[1] * force, -t.normal[2] * force});
+        return;
+    }
+    if (bits & (damage_bits::Bullet | damage_bits::Buckshot)) {
+        return;
+    }
+    Vec3 dir = sub(centre, from);
+    const float len = length(dir);
+    if (len < 1e-3f) {
+        return;
+    }
+    push(id, centre, scale(dir, force / len));
 }
 
 void PhysicsProps::push(EntityId id, const formats::Vec3& at, const formats::Vec3& impulse) {

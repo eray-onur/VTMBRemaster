@@ -369,10 +369,19 @@ private:
     EntityId owner_ = kNoEntity;
 };
 
-// Damage as a push (CBaseEntity::VPhysicsTakeDamage, 0x100a1580): the
-// points times 100, times phys_pushscale (1).
-constexpr float kDamageForce = 100.0f;
-constexpr float kPushScale = 1.0f;
+// Takes hold of a body with the physics hand where the player's eyes meet
+// it (docs/scripting/physics.md#the-physics-hand).
+bool grab_with_hand(World& world, EntityId id, EntityId activator) {
+    const Player* player = world.player();
+    if (!player || activator != player->id() || !world.physics().has(id)) {
+        return false;
+    }
+    const formats::Vec3 eye = player->eye(), dir = player->view_direction();
+    const formats::Vec3 far{eye[0] + dir[0] * 128.0f, eye[1] + dir[1] * 128.0f, eye[2] + dir[2] * 128.0f};
+    const Trace t = world.trace_prop(id, eye, far);
+    const formats::Vec3 at = t.fraction < 1.0f ? t.end : world.physics().body(id)->x;
+    return world.physics().grab(world, id, at);
+}
 
 // A prop that moves (docs/scripting/physics.md): its body is the world's
 // (World::physics, made with its collision); these are the inputs the maps
@@ -513,17 +522,7 @@ public:
     // takes hold of it where the player's eyes meet it, if their Strength
     // lifts it. (Whether it can be is the HUD's to show: World::use_icon.)
     bool can_use() const override { return true; }
-    bool use(World& world, EntityId activator) override {
-        const Player* player = world.player();
-        if (!player || activator != player->id() || !world.physics().has(id())) {
-            return false;
-        }
-        const formats::Vec3 eye = player->eye(), dir = player->view_direction();
-        const formats::Vec3 far{eye[0] + dir[0] * 128.0f, eye[1] + dir[1] * 128.0f, eye[2] + dir[2] * 128.0f};
-        const Trace t = world.trace_prop(id(), eye, far);
-        const formats::Vec3 at = t.fraction < 1.0f ? t.end : world.physics().body(id())->x;
-        return world.physics().grab(world, id(), at);
-    }
+    bool use(World& world, EntityId activator) override { return grab_with_hand(world, id(), activator); }
 
     int health() const { return health_; }
 
@@ -534,38 +533,9 @@ private:
         double seconds = 1; // Over how long.
     };
 
-    // VPhysicsTakeDamage (0x100a1580): from the inflictor's middle towards
-    // the body's, a line (CONTENTS_SOLID); meeting the prop first, the push
-    // is against the surface it met, where it met it; meeting something
-    // else first, none; meeting nothing (starting inside it), at its middle
-    // straight away from the inflictor, unless it is a bullet or buckshot.
+    // VPhysicsTakeDamage (0x100a1580): PhysicsProps::push_by_damage.
     void push(World& world, const Damage& d) {
-        PhysicsProps& physics = world.physics();
-        const PhysicsProps::Body* b = physics.body(id());
-        if (!b || b->frozen || d.points <= 0) {
-            return;
-        }
-        const float force = d.points * kDamageForce * kPushScale;
-        const formats::Vec3 centre = b->x;
-        // (Debris in the mask: blows and blasts move gibs too.)
-        const Trace t = world.trace(d.from, centre, {0, 0, 0}, {0, 0, 0}, contents::Solid | contents::Debris,
-                                    d.attacker);
-        if (t.fraction < 1.0f && !t.start_solid) {
-            if (t.entity != static_cast<std::int32_t>(id())) {
-                return;
-            }
-            physics.push(id(), t.end, {-t.normal[0] * force, -t.normal[1] * force, -t.normal[2] * force});
-            return;
-        }
-        if (d.bits & (damage_bits::Bullet | damage_bits::Buckshot)) {
-            return;
-        }
-        formats::Vec3 dir{centre[0] - d.from[0], centre[1] - d.from[1], centre[2] - d.from[2]};
-        const float len = std::sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
-        if (len < 1e-3f) {
-            return;
-        }
-        physics.push(id(), centre, {dir[0] / len * force, dir[1] / len * force, dir[2] / len * force});
+        world.physics().push_by_damage(world, id(), d.points, d.bits, d.from, d.attacker);
     }
 
     // Event_Killed (0x1018f580): it takes no more damage, and breaks at its
@@ -669,6 +639,62 @@ private:
     std::optional<Fade> fade_;
 };
 
+// func_physbox (CPhysBox, over CBreakable; datadesc 0x1053cf74): a brush
+// that moves as a physics object (docs/scripting/physics.md#func_physbox).
+// Its body is made with the props' (World::load_prop_collision). Damage
+// only pushes it and fires OnDamaged (its OnTakeDamage, 0x1004e970; the
+// maps give none health); Wake wakes it; the physics hand takes it,
+// firing OnPhysGunPickup.
+class PhysBox final : public Entity {
+public:
+    using Entity::Entity;
+
+    bool take_damage(World& world, const Damage& d) override {
+        world.physics().push_by_damage(world, id(), d.points, d.bits, d.from, d.attacker);
+        if (d.attacker != kNoEntity) {
+            fire_output(world, "OnDamaged", d.attacker);
+        }
+        return true;
+    }
+    bool input(World& world, std::string_view name, std::string_view parameter, EntityId activator,
+               EntityId caller) override {
+        if (iequals(name, "Wake")) {
+            world.physics().wake(id());
+            return true;
+        }
+        return Entity::input(world, name, parameter, activator, caller);
+    }
+    bool can_use() const override { return true; }
+    bool use(World& world, EntityId activator) override {
+        if (!grab_with_hand(world, id(), activator)) {
+            return false;
+        }
+        fire_output(world, "OnPhysGunPickup", activator);
+        return true;
+    }
+};
+
+// phys_convert (CPhysConvert, datadesc 0x1053d364): ConvertTarget makes the
+// entities "target" names physics objects where they stand (InputConvertTarget,
+// 0x100502b0; World::convert_to_physics), debris if "makedebris", and fires
+// OnConvert. Not built: "swapmodel" (no map sets it).
+class PhysConvert final : public Entity {
+public:
+    using Entity::Entity;
+
+    bool input(World& world, std::string_view name, std::string_view parameter, EntityId activator,
+               EntityId caller) override {
+        if (!iequals(name, "ConvertTarget")) {
+            return Entity::input(world, name, parameter, activator, caller);
+        }
+        fire_output(world, "OnConvert", activator);
+        for (const EntityId t : world.find(value("target"))) {
+            world.convert_to_physics(t, number("makedebris") != 0);
+        }
+        return true;
+    }
+};
+
 // env_physexplosion (CPhysExplosion, datadesc 0x1053d174): Explode damages
 // and so pushes the physics objects that are not characters, by "magnitude"
 // less 0.4 for each unit from it to the nearest point of each, within
@@ -754,6 +780,8 @@ void add_prop_classes(EntityClasses& classes) {
     classes["prop_dynamic_ornament"] = make<OrnamentProp>();
     classes["prop_physics"] = make<PhysicsProp>();
     classes["env_physexplosion"] = make<PhysExplosion>();
+    classes["func_physbox"] = make<PhysBox>();
+    classes["phys_convert"] = make<PhysConvert>();
 }
 
 } // namespace openbl::sim

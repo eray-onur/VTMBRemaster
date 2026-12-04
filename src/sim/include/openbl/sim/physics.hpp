@@ -50,6 +50,12 @@ struct PhysicsShape {
     static constexpr std::size_t kMaxPoints = 32;
     // Nothing if the model has no .phy (or one with no hull).
     static std::optional<PhysicsShape> load(const vfs::GameFileSystem& files, std::string_view model);
+    // A brush model's (func_physbox, a brush phys_convert turns): from the
+    // map's own collision lump, its solids and their "mass" and
+    // "surfaceprop" (the compiler's, from the brushes' volume and material).
+    static std::optional<PhysicsShape> from_brush(const formats::BspFile& bsp, std::size_t model);
+    // From a .phy's solids and text.
+    static std::optional<PhysicsShape> from_phy(const formats::PhyFile& phy);
 };
 
 // rules.txt's Physics_Hand (docs/scripting/physics.md#the-physics-hand), as
@@ -149,6 +155,13 @@ public:
     void set_frozen(EntityId id, bool frozen);
     // An impulse (kilograms × units/s) at a point in the world: it wakes.
     void push(EntityId id, const formats::Vec3& at, const formats::Vec3& impulse);
+    // Damage's push (CBaseEntity::VPhysicsTakeDamage, vampire.dll
+    // 0x100a1580; docs/scripting/physics.md#damage): `points` x 100 x
+    // phys_pushscale, against the surface a line from `from` meets the body
+    // at, none if it meets something else first; meeting nothing, at the
+    // middle away from `from` unless the damage is a bullet's or buckshot's.
+    void push_by_damage(World& world, EntityId id, float points, int bits, const formats::Vec3& from,
+                        EntityId attacker);
     // Collision point `i` of a body, in the world.
     static formats::Vec3 corner(const Body& b, std::size_t i);
     // A point given in the body's frame (about its mass centre), in the world.

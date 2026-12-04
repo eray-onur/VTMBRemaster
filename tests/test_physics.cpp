@@ -209,9 +209,11 @@ TEST_CASE("Physics integration: every map's props come to rest as the map starts
         world.set_files(&fs);
         world.start();
         std::vector<std::pair<EntityId, formats::Vec3>> placed;
-        for (const EntityId id : world.find_by_class("prop_physics")) {
-            if (world.physics().has(id)) {
-                placed.emplace_back(id, world.entity(id)->position());
+        for (const char* cls : {"prop_physics", "func_physbox"}) {
+            for (const EntityId id : world.find_by_class(cls)) {
+                if (world.physics().has(id)) {
+                    placed.emplace_back(id, world.entity(id)->position());
+                }
             }
         }
         if (placed.empty()) {
@@ -639,4 +641,86 @@ TEST_CASE("Physics integration: hw_ash_sewer_1's wall blown in by its env_physex
     }
     MESSAGE("the farthest part flew " << farthest << " units in 0.7 s");
     CHECK(farthest > 20.0f);
+}
+
+TEST_CASE("Physics integration: la_bradbury_2's func_physboxes, its exploding door, and doors phys_convert drops") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/la_bradbury_2.bsp"));
+    World world(bsp);
+    world.load_prop_collision(fs);
+    world.set_files(&fs);
+    world.start();
+    PhysicsProps& physics = world.physics();
+    // Every func_physbox a body, its mass the map's own (the compiler's,
+    // from the brushes' volume and material).
+    const std::vector<EntityId> boxes = world.find_by_class("func_physbox");
+    REQUIRE(boxes.size() == 30);
+    for (const EntityId id : boxes) {
+        CHECK(physics.has(id));
+    }
+    const std::vector<EntityId> door = world.find_by_name("ExplodeDoor_2_Debries");
+    REQUIRE(door.size() == 10);
+    for (const EntityId id : door) {
+        REQUIRE(physics.has(id));
+        CHECK(physics.body(id)->asleep); // Spawnflag 1.
+        CHECK(physics.debris(id));       // Spawnflag 16.
+        CHECK(physics.body(id)->mass >= 1.0f);
+    }
+    world.advance(1.0);
+    // The relay the script triggers: the whole door's brush killed, its
+    // pieces shown and blown out (radius 128, magnitude 100).
+    std::vector<formats::Vec3> placed;
+    for (const EntityId id : door) {
+        placed.push_back(physics.body(id)->x);
+    }
+    REQUIRE(world.fire_input(world.find_by_name("ExplodeDoor_2_Relay").front(), "Trigger", "", kNoEntity, kNoEntity));
+    world.advance(0.6);
+    std::size_t moved = 0;
+    for (std::size_t i = 0; i < door.size(); ++i) {
+        moved += distance(physics.body(door[i])->x, placed[i]) > 4.0f;
+    }
+    MESSAGE(moved << " of the door's 10 pieces moved");
+    CHECK(moved >= 5);
+
+    // phys_convert: a door made a physics object, debris, falling where it
+    // stood; its own inputs gone (Open does nothing), it keeps its name.
+    const EntityId convert = world.find_by_name("f1_convert_1").front();
+    const EntityId f1 = world.find_by_name("f1_door_1").front();
+    REQUIRE_FALSE(physics.has(f1));
+    REQUIRE(world.fire_input(convert, "ConvertTarget", "", kNoEntity, kNoEntity));
+    REQUIRE(physics.has(f1));
+    CHECK(world.converted(f1));
+    CHECK(physics.debris(f1)); // makedebris 1.
+    CHECK_FALSE(physics.body(f1)->asleep);
+    const formats::Vec3 stood = physics.body(f1)->x;
+    world.advance(1.0);
+    CHECK(distance(physics.body(f1)->x, stood) < 8.0f); // Standing in its frame, it settles there.
+    world.fire_input(f1, "Open", "", kNoEntity, kNoEntity);
+    CHECK(world.entity(f1)->next_think() == std::nullopt);
+    // A blast from one side (10 points: an impulse of 1,000) knocks it over.
+    const auto side = clear_side(world, f1, 40.0f);
+    REQUIRE(side);
+    CHECK(world.damage(f1, {10.0f, damage_bits::Blast, *side, kNoEntity}));
+    CHECK_FALSE(physics.body(f1)->asleep);
+    world.advance(2.0);
+    CHECK(world.entity(f1)->motion().has_value());
+    MESSAGE("the door moved " << distance(physics.body(f1)->x, stood) << " units");
+
+    // Saved and loaded: converted again, where it lay.
+    world.advance(5.0);
+    formats::KvNode saved;
+    world.save_state(saved);
+    const formats::Vec3 lay = physics.body(f1)->x;
+    World again(bsp);
+    again.load_prop_collision(fs);
+    again.set_files(&fs);
+    again.start(false);
+    again.load_state(saved);
+    REQUIRE(again.physics().has(f1));
+    CHECK(again.converted(f1));
+    CHECK(distance(again.physics().body(f1)->x, lay) < 1.0f);
 }
