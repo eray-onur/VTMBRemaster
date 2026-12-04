@@ -207,11 +207,9 @@ formats::Vec3 current_origin(const sim::Entity& e) {
     return o;
 }
 
+// How it is turned in the world now (its map angles turned by its motion).
 formats::Vec3 angles_of(const sim::Entity& e) {
-    formats::Vec3 a{};
-    const std::string text(e.value("angles"));
-    std::sscanf(text.c_str(), "%f %f %f", &a[0], &a[1], &a[2]);
-    return a;
+    return g_host->world->world_angles(e.id());
 }
 
 PyObject* entity_GetName(PyObject* self, PyObject* args) {
@@ -305,6 +303,51 @@ PyObject* entity_GetModelName(PyObject* self, PyObject* args) {
     return e ? PyString_FromString(std::string(e->value("model")).c_str()) : nullptr;
 }
 
+// npc.SetModel(path) (vampire.dll 0x101977a0): its model, if the model
+// loads (the Embrace dresses the sire and the stakers by the player's clan,
+// theatre.py's courtroomSire).
+PyObject* entity_SetModel(PyObject* self, PyObject* args) {
+    char* path = nullptr;
+    if (!PyArg_ParseTuple(args, cs("s:SetModel"), &path)) {
+        return nullptr;
+    }
+    sim::Entity* e = live(self);
+    if (!e) {
+        return nullptr;
+    }
+    g_host->world->set_model(e->id(), path);
+    return none();
+}
+
+// SetOrigin((x, y, z)) and SetAngles((pitch, yaw, roll)) (0x101975e0,
+// 0x101976b0): where it is and how it is turned in the world (the placed
+// bomb's prop takes the bomb's place, ventrue.py's despawnBomb).
+PyObject* entity_SetOrigin(PyObject* self, PyObject* args) {
+    formats::Vec3 v{};
+    if (!PyArg_ParseTuple(args, cs("(fff):SetOrigin"), &v[0], &v[1], &v[2])) {
+        return nullptr;
+    }
+    sim::Entity* e = live(self);
+    if (!e) {
+        return nullptr;
+    }
+    g_host->world->set_origin(e->id(), v);
+    return none();
+}
+
+PyObject* entity_SetAngles(PyObject* self, PyObject* args) {
+    formats::Vec3 v{};
+    if (!PyArg_ParseTuple(args, cs("(fff):SetAngles"), &v[0], &v[1], &v[2])) {
+        return nullptr;
+    }
+    sim::Entity* e = live(self);
+    if (!e) {
+        return nullptr;
+    }
+    g_host->world->set_angles(e->id(), v);
+    return none();
+}
+
 PyObject* entity_IsAlive(PyObject* self, PyObject* args) {
     if (!PyArg_ParseTuple(args, cs(":IsAlive"))) {
         return nullptr;
@@ -391,6 +434,9 @@ PyMethodDef entity_methods[] = {
     {cs("GetAngleVectors"), entity_GetAngleVectors, METH_VARARGS,
      cs("GetAngleVectors() -> the unit vector it faces along")},
     {cs("GetModelName"), entity_GetModelName, METH_VARARGS, cs("GetModelName() -> its model's path")},
+    {cs("SetModel"), entity_SetModel, METH_VARARGS, cs("SetModel(path): its model, if the model loads")},
+    {cs("SetOrigin"), entity_SetOrigin, METH_VARARGS, cs("SetOrigin((x, y, z)): where it is")},
+    {cs("SetAngles"), entity_SetAngles, METH_VARARGS, cs("SetAngles((pitch, yaw, roll)): how it is turned")},
     {cs("IsAlive"), entity_IsAlive, METH_VARARGS, cs("IsAlive() -> 1 while the entity exists")},
     {cs("StartBarter"), entity_StartBarter, METH_VARARGS,
      cs("StartBarter(stage, vendor_state=0): the barter screen with this vendor")},

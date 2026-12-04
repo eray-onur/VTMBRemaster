@@ -191,6 +191,9 @@ public:
     void interrupt(sim::EntityId id);
     // It forgets its fight and the player (Brainwipe): as if never provoked.
     void forget(sim::EntityId id) { fighters_.erase(id); }
+    // Its model changed (a script's SetModel: the serial killer's beast
+    // form): its moves read from the new model, its fight kept.
+    void refit(sim::World& world, sim::EntityId id);
 
     // How close an NPC stands to attack with an attack that names no
     // distances: its centre this far from the player's.

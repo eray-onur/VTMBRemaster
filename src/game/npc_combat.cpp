@@ -168,6 +168,19 @@ NpcCombat::Fighter* NpcCombat::fighter(sim::World& world, sim::EntityId id) {
     return nullptr;
 }
 
+void NpcCombat::refit(sim::World& world, sim::EntityId id) {
+    unarmed_.erase(id); // (Its new model may have the moves its old one lacked.)
+    const auto it = fighters_.find(id);
+    const sim::Entity* e = world.entity(id);
+    if (it == fighters_.end() || !e || it->second.suffix.empty()) {
+        return;
+    }
+    MeleeMoves moves = MeleeMoves::load(files_, formats::normalize_game_path(e->value("model")), it->second.suffix);
+    if (!moves.ground().empty()) {
+        it->second.moves = std::move(moves);
+    }
+}
+
 void NpcCombat::reset(std::optional<NavGraph> graph) {
     places_.clear();
     no_attack_until_ = 0;

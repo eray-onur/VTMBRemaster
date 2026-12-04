@@ -805,6 +805,20 @@ public:
         // A scripted_sequence that does not override takes no NPC that
         // fights, flees, talks or is held (CanPlaySequence).
         simulation_->set_npc_busy([this](sim::EntityId id) { return taken_from_scripts(id); });
+        // Models the scripts or a loaded game changed from the map's (the
+        // Embrace's sire and stakers, dressed by the player's clan as the
+        // map starts), before the weapons are put in their hands.
+        for (sim::EntityId id = 0; id < bsp_.entities.size() && id < simulation_->entity_count(); ++id) {
+            const auto it = bsp_.entities[id].find("model");
+            const std::string_view now = simulation_->entity(id)->value("model");
+            if (it != bsp_.entities[id].end() && !now.empty() &&
+                formats::normalize_game_path(std::string(now)) != formats::normalize_game_path(it->second)) {
+                apply_model(id);
+            }
+        }
+        for (const sim::EntityId id : simulation_->take_model_changes()) {
+            apply_model(id);
+        }
         arm_npcs();
         dying_.clear();
         ragdolls_.clear();
@@ -1709,6 +1723,9 @@ public:
         }
         simulation_clock_ = time;
         if (!map_changed_) {
+            for (const sim::EntityId id : simulation_->take_model_changes()) {
+                apply_model(id);
+            }
             update_conversation(time);
             update_npcs(time);
         }
@@ -2542,6 +2559,23 @@ private:
     // NPCs' weapons in their hands (docs/scripting/melee.md#weapons-in-hand):
     // their "additionalequipment" item's wield model, a woman's for models
     // under a "female" folder.
+    // An entity's model changed in the simulation (a script's SetModel, a
+    // loaded game's): its character or prop drawn with the new one, an NPC's
+    // moves read from it.
+    void apply_model(sim::EntityId id) {
+        const sim::Entity* e = simulation_ ? simulation_->entity(id) : nullptr;
+        if (!e) {
+            return;
+        }
+        const std::string model(e->value("model"));
+        if (characters_) {
+            characters_->set_model(static_cast<std::int32_t>(id), model);
+        }
+        if (props_) {
+            props_->set_entity_model(static_cast<std::int32_t>(id), model);
+        }
+        npc_combat_.refit(*simulation_, id);
+    }
     void arm_npcs() {
         if (!characters_ || !simulation_ || !simulation_->rules()) {
             return;

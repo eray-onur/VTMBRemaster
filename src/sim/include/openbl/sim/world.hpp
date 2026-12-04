@@ -478,6 +478,21 @@ public:
     // its pose already.
     bool convert_to_physics(EntityId id, bool debris, bool restoring = false);
     bool converted(EntityId id) const { return converted_.count(id) != 0; }
+    // The scripts' SetModel, SetOrigin and SetAngles (docs/scripting/README.md#entities).
+    // Its model, if that model loads (vampire.dll 0x101977a0 precaches it
+    // and sets nothing when it does not); false if not.
+    bool set_model(EntityId id, std::string_view model);
+    // Where it is and how it is turned in the world (0x101975e0, 0x101976b0:
+    // CBaseEntity's SetAbsOrigin and SetAbsAngles), by its motion, under its
+    // parents' if they carry it; a physics body goes with it. The player is
+    // moved (its feet), or turned (its view).
+    bool set_origin(EntityId id, const formats::Vec3& origin);
+    bool set_angles(EntityId id, const formats::Vec3& angles);
+    // Its angles in the world now: its map angles turned by its motion (a
+    // brush entity's as the map has them: its "angles" do not turn its model).
+    formats::Vec3 world_angles(EntityId id) const;
+    // The entities whose models changed since last asked (the renderers').
+    std::vector<EntityId> take_model_changes() { return std::exchange(model_changes_, {}); }
 
     // The player, created at the first info_player_start (a unit above it,
     // lifted out of anything solid) the first time it is asked for. With
@@ -754,6 +769,11 @@ private:
     std::function<bool(EntityId)> npc_busy_;
     std::vector<Shake> shakes_;
     std::vector<ExplosionEffect> explosion_effects_;
+    std::vector<EntityId> model_changes_;
+    // How its map pose turns it (none for a brush entity's model).
+    static Transform map_turn(const Entity& e);
+    // After set_origin and set_angles: a body taken along, triggers told.
+    void moved_by_script(EntityId id);
     struct ModelSequence {
         float seconds = 0;
         bool loops = false;

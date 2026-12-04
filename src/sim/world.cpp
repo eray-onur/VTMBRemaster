@@ -1275,17 +1275,6 @@ void World::push_player(double seconds) {
         }
         return true;
     };
-    const auto inverse = [](const Transform& t) {
-        Transform out;
-        for (int r = 0; r < 3; ++r) {
-            for (int c = 0; c < 3; ++c) {
-                out.rotation[r * 3 + c] = t.rotation[c * 3 + r];
-            }
-        }
-        const formats::Vec3 back = out.apply(t.translation);
-        out.translation = {-back[0], -back[1], -back[2]};
-        return out;
-    };
     for (const auto& [id, model] : solid_brushes_) {
         const Entity& e = *entities_[id];
         const Transform now = render_transform(id).value_or(Transform{});
@@ -2218,6 +2207,115 @@ void World::set_light_style(std::size_t style, bool on) {
         style_on_[style] = on;
         touch();
     }
+}
+
+bool World::set_model(EntityId id, std::string_view model) {
+    Entity* e = entity(id);
+    if (!e || e->removed() || model.empty()) {
+        return false;
+    }
+    // Precached first (PrecacheModel): one that does not load sets nothing.
+    if (model.front() == '*') {
+        const auto index = std::strtoul(std::string(model.substr(1)).c_str(), nullptr, 10);
+        if (index == 0 || index >= bsp_.models.size()) {
+            return false;
+        }
+    } else if (files_ && !files_->exists(formats::normalize_game_path(std::string(model)))) {
+        return false;
+    }
+    e->set_value("model", std::string(model));
+    model_changes_.push_back(id);
+    touch();
+    return true;
+}
+
+Transform World::map_turn(const Entity& e) {
+    const std::string_view model = e.value("model");
+    if (!model.empty() && model.front() == '*') {
+        return {};
+    }
+    formats::Vec3 angles{};
+    std::sscanf(std::string(e.value("angles")).c_str(), "%f %f %f", &angles[0], &angles[1], &angles[2]);
+    return angle_pose({0, 0, 0}, angles);
+}
+
+void World::moved_by_script(EntityId id) {
+    // OpenBL's: the body is moved with it, and woken to settle where it is
+    // (the original's SetAbsOrigin leaves a VPhysics object where it was).
+    if (physics_.has(id)) {
+        physics_.sync(*this, id);
+        physics_.wake(id);
+    }
+    note_moved(id);
+}
+
+bool World::set_origin(EntityId id, const formats::Vec3& to) {
+    Entity* e = entity(id);
+    if (!e || e->removed()) {
+        return false;
+    }
+    if (auto* p = dynamic_cast<Player*>(e)) {
+        return p->teleport(*this, to);
+    }
+    // Its motion moved by what takes its origin there (in its parents'
+    // frame, if they carry it).
+    Transform own = e->motion().value_or(Transform{});
+    formats::Vec3 target = to;
+    if (e->parent() != kNoEntity) {
+        if (const auto carried = render_transform(e->parent())) {
+            target = inverse(*carried).apply(to);
+        }
+    }
+    const formats::Vec3 at = own.apply(e->origin());
+    for (int k = 0; k < 3; ++k) {
+        own.translation[k] += target[k] - at[k];
+    }
+    e->set_motion(*this, own);
+    moved_by_script(id);
+    return true;
+}
+
+bool World::set_angles(EntityId id, const formats::Vec3& angles) {
+    Entity* e = entity(id);
+    if (!e || e->removed()) {
+        return false;
+    }
+    if (auto* p = dynamic_cast<Player*>(e)) {
+        p->turn_view(angles[1]);
+        return true;
+    }
+    // The turn its motion must give it, from its map turn to `angles` in
+    // the world (under its parents' turn), its origin left where it is.
+    Transform parents;
+    if (e->parent() != kNoEntity) {
+        if (const auto carried = render_transform(e->parent())) {
+            parents = *carried;
+            parents.translation = {0, 0, 0};
+        }
+    }
+    const formats::Vec3 at = e->motion().value_or(Transform{}).apply(e->origin());
+    Transform own = inverse(parents).after(angle_pose({0, 0, 0}, angles)).after(inverse(map_turn(*e)));
+    const formats::Vec3 turned = own.apply(e->origin());
+    own.translation = {at[0] - turned[0], at[1] - turned[1], at[2] - turned[2]};
+    e->set_motion(*this, own);
+    moved_by_script(id);
+    return true;
+}
+
+formats::Vec3 World::world_angles(EntityId id) const {
+    const Entity* e = entity(id);
+    if (!e) {
+        return {};
+    }
+    formats::Vec3 angles{};
+    std::sscanf(std::string(e->value("angles")).c_str(), "%f %f %f", &angles[0], &angles[1], &angles[2]);
+    const std::string_view model = e->value("model");
+    const auto moved = render_transform(id);
+    if (!moved || (!model.empty() && model.front() == '*')) {
+        return angles;
+    }
+    const formats::Vec3 a = rotation_angles(moved->after(angle_pose({0, 0, 0}, angles)).rotation);
+    return {a[0] + 0.0f, a[1] + 0.0f, a[2] + 0.0f}; // (No -0: scripts print them.)
 }
 
 } // namespace openbl::sim

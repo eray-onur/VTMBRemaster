@@ -169,6 +169,7 @@ void CharacterRenderer::attach_weapon(std::optional<std::size_t> owner, const st
     const auto& theirs = instances_[*owner].model->mdl->bones;
     Instance inst;
     inst.model = model;
+    inst.path = formats::normalize_game_path(path);
     inst.owner = owner;
     inst.ornament = ornament;
     inst.owner_bone.assign(bones.size(), -1);
@@ -935,6 +936,81 @@ void CharacterRenderer::add_character(std::int32_t entity, const formats::BspEnt
     inst.hidden = hidden;
     instances_.push_back(std::move(inst));
     stats_.instances = instances_.size();
+}
+
+void CharacterRenderer::set_model(std::int32_t entity, const std::string& model_path) {
+    const std::string path = formats::normalize_game_path(model_path);
+    if (!path.ends_with(".mdl")) {
+        return;
+    }
+    for (std::size_t i = 0; i < instances_.size(); ++i) {
+        Instance& inst = instances_[i];
+        if (inst.entity != entity || inst.owner) {
+            continue;
+        }
+        if (inst.path == path) {
+            return;
+        }
+        const Model* model = load_model(path);
+        if (!model) {
+            return;
+        }
+        inst.model = model;
+        inst.path = path;
+        inst.skin = inst.skin < model->skins.size() ? inst.skin : 0;
+        inst.flex_deltas.clear();
+        inst.gaze_up.clear();
+        inst.blinks = inst.blinking = false;
+        inst.blink_start = -1.0f;
+        for (const auto& c : model->mdl->flex_controllers) {
+            inst.blinks = inst.blinks || (formats::iequals(c.name, "blink") && !model->flexes.empty());
+        }
+        apply_flex(inst, inst.face);
+        // Its pose from the new bones; the sequence the simulation asks for
+        // (or an idle) played again on them at the next update.
+        inst.player.reset();
+        inst.idle = pick_idle(inst);
+        if (!model->mdl->bones.empty()) {
+            inst.player.emplace(model->mdl->bones);
+            for (const auto& [name, value] : options_.pose_parameters) {
+                inst.player->set_pose_parameter(name, value);
+            }
+            inst.player->set_pose_parameter("move_yaw", inst.move_yaw);
+            if (inst.idle) {
+                inst.player->play(inst.idle->file, inst.idle->sequence, 0.0f);
+            }
+        }
+        inst.played_number = inst.wanted_number + 1;
+        inst.held = false;
+        inst.ragdoll.clear();
+        inst.skinning = formats::mdl_skinning_matrices(
+            model->mdl->bones, formats::mdl_world_transforms(model->mdl->bones, formats::mdl_bind_pose(model->mdl->bones)));
+        inst.posed = !inst.player;
+        inst.cloth_time.reset();
+        start_cloth(inst);
+        inst.envmapped = inst.has_translucent = false;
+        for (const Mesh& mesh : model->skins[inst.skin]) {
+            inst.envmapped = inst.envmapped || mesh.material->envmap;
+            inst.has_translucent = inst.has_translucent || mesh.material->translucent;
+        }
+        if (inst.envmapped && !inst.cubemap) {
+            inst.cubemap = materials_.nearest_cubemap({inst.placed[0], inst.placed[1], inst.placed[2] + kLightingHeight});
+        }
+        inst.event_file = nullptr;
+        inst.event_sequence = 0;
+        inst.event_cycle = 0;
+        // What it holds, fitted to the new bones.
+        std::vector<std::pair<std::string, bool>> held;
+        for (const Instance& w : instances_) {
+            if (w.owner && *w.owner == i) {
+                held.emplace_back(w.path, w.ornament);
+            }
+        }
+        for (const auto& [weapon, ornament] : held) {
+            attach_weapon(i, weapon, ornament);
+        }
+        return;
+    }
 }
 
 CharacterRenderer::~CharacterRenderer() = default;

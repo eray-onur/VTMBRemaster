@@ -76,4 +76,17 @@ inline formats::Vec3 rotation_angles(const std::array<float, 9>& r) {
     return {std::asin(sp) * kDeg, std::atan2(r[3], r[0]) * kDeg, std::atan2(r[7], r[8]) * kDeg};
 }
 
+// The motion that undoes `t` (rigid: its rotation transposed).
+inline Transform inverse(const Transform& t) {
+    Transform out;
+    for (int r = 0; r < 3; ++r) {
+        for (int c = 0; c < 3; ++c) {
+            out.rotation[r * 3 + c] = t.rotation[c * 3 + r];
+        }
+    }
+    const formats::Vec3 back = out.apply(t.translation);
+    out.translation = {-back[0], -back[1], -back[2]};
+    return out;
+}
+
 } // namespace openbl::sim

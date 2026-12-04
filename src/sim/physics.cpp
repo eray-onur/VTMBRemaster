@@ -85,17 +85,6 @@ std::array<float, 9> to_rotation(const Quat& q) {
             2 * (x * y + z * w),     1 - 2 * (x * x + z * z), 2 * (y * z - x * w),
             2 * (x * z - y * w),     2 * (y * z + x * w),     1 - 2 * (x * x + y * y)};
 }
-Transform inverse(const Transform& t) {
-    Transform out;
-    for (int r = 0; r < 3; ++r) {
-        for (int c = 0; c < 3; ++c) {
-            out.rotation[r * 3 + c] = t.rotation[c * 3 + r];
-        }
-    }
-    const formats::Vec3 back = out.apply(t.translation);
-    out.translation = {-back[0], -back[1], -back[2]};
-    return out;
-}
 
 // The world's inverse inertia applied to `v`: turned into the body, scaled, turned back.
 Vec3 inv_inertia_world(const PhysicsProps::Body& b, const Vec3& v) {

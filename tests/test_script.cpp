@@ -322,6 +322,47 @@ TEST_CASE("Python host: scripts find entities, call their inputs and read their 
     CHECK(host.eval("Find('crate')") == "None");
 }
 
+// SetModel, SetOrigin, SetAngles (vampire.dll 0x101977a0, 0x101975e0,
+// 0x101976b0): a model, if it loads, and the reported change; where it is
+// and how it is turned in the world, under its parent's motion.
+TEST_CASE("Python host: scripts remodel, move and turn entities") {
+    Files files;
+    files.files["python/vamputil.py"] = "import __main__\nFind = __main__.FindEntityByName\n";
+    std::string out;
+    PythonHost host(files.reader(), [&](std::string_view text) { out += text; });
+    const auto bsp = map_from(R"(
+{ "classname" "worldspawn" }
+{ "classname" "prop_dynamic" "targetname" "bomb_prop" "model" "models/box.mdl" "origin" "1 2 3" "angles" "0 90 0" }
+{ "classname" "npc_VPedestrian" "targetname" "sire" "model" "models/a.mdl" "origin" "10 0 0" "angles" "0 0 0" }
+)");
+    sim::World world(bsp, &host);
+    host.bind(&world);
+    world.start();
+    const sim::Entity& bomb = *world.entity(1);
+
+    // despawnBomb's: the prop where the bomb was, turned as it was.
+    CHECK(host.exec("b = Find('bomb_prop')\nb.SetOrigin((100, 200, 300))\nb.SetAngles((0, 45, 30))"));
+    CHECK(host.eval("'%.1f %.1f %.1f' % Find('bomb_prop').GetOrigin()") == "100.0 200.0 300.0");
+    CHECK(host.eval("'%.1f %.1f %.1f' % Find('bomb_prop').GetAngles()") == "0.0 45.0 30.0");
+    CHECK(bomb.position()[0] == doctest::Approx(100.0f));
+    CHECK(bomb.position()[2] == doctest::Approx(300.0f));
+    // Turning it leaves it where it is; moving it keeps its turn.
+    CHECK(host.exec("b.SetAngles((10, 0, 0))\nb.SetOrigin((5, 5, 5))"));
+    CHECK(host.eval("'%.1f %.1f %.1f' % Find('bomb_prop').GetOrigin()") == "5.0 5.0 5.0");
+    CHECK(host.eval("'%.1f %.1f %.1f' % Find('bomb_prop').GetAngles()") == "10.0 0.0 0.0");
+
+    // SetModel: the model (no files here to look in), reported once.
+    CHECK(host.exec("Find('sire').SetModel('models/b.mdl')"));
+    CHECK(world.entity(2)->value("model") == "models/b.mdl");
+    CHECK(host.eval("Find('sire').GetModelName()") == "models/b.mdl");
+    CHECK(world.take_model_changes() == std::vector<sim::EntityId>{2});
+    CHECK(world.take_model_changes().empty());
+
+    // Bad arguments raise, as the original's "bad args to SetOrigin()".
+    CHECK_FALSE(host.exec("Find('sire').SetOrigin(5)"));
+    CHECK_FALSE(host.exec("Find('sire').SetModel()"));
+}
+
 // logic_pythoncheck: Test evaluates its python_script (escaped quotes kept
 // by the entity lump's parser) and fires OnTrue or OnFalse; one that raises
 // fires neither.

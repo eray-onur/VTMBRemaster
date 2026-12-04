@@ -339,6 +339,50 @@ bool PropRenderer::add_entity_model(std::int32_t entity, const std::string& path
     return true;
 }
 
+bool PropRenderer::set_entity_model(std::int32_t entity, const std::string& path) {
+    const std::string normalized = formats::normalize_game_path(path);
+    bool changed = false;
+    for (Instance& inst : instances_) {
+        if (inst.entity != entity || inst.path == normalized) {
+            continue;
+        }
+        const Model* model = load_model(normalized, "#0");
+        if (!model) {
+            return false;
+        }
+        inst.model = model;
+        inst.path = normalized;
+        inst.pose = "#0";
+        inst.skin = inst.skin < model->skins.size() ? inst.skin : 0;
+        inst.envmapped = inst.has_translucent = false;
+        for (const Mesh& mesh : model->skins[inst.skin]) {
+            inst.envmapped = inst.envmapped || mesh.material->envmap;
+            inst.has_translucent = inst.has_translucent || mesh.material->translucent;
+        }
+        inst.decals.clear(); // (Placed on the old model's faces.)
+        fit_box(inst);
+        changed = true;
+    }
+    return changed;
+}
+
+void PropRenderer::fit_box(Instance& inst) const {
+    const glm::mat4 m = glm::make_mat4(inst.transform.data());
+    glm::vec3 lo(INFINITY), hi(-INFINITY);
+    for (int corner = 0; corner < 8; ++corner) {
+        glm::vec3 local = glm::make_vec3(inst.model->center.data());
+        for (int k = 0; k < 3; ++k) {
+            local[k] += ((corner >> k) & 1 ? 1.0f : -1.0f) * inst.model->half_extent[static_cast<std::size_t>(k)];
+        }
+        const glm::vec3 w(m * glm::vec4(local, 1.0f));
+        lo = glm::min(lo, w);
+        hi = glm::max(hi, w);
+    }
+    inst.leaves = formats::leaves_in_box(bsp_, {lo.x, lo.y, lo.z}, {hi.x, hi.y, hi.z});
+    inst.mins = {lo.x, lo.y, lo.z};
+    inst.maxs = {hi.x, hi.y, hi.z};
+}
+
 const PropRenderer::Model* PropRenderer::load_model(const std::string& path, const std::string& pose) {
     const std::string key = pose.empty() ? path : path + "|" + pose;
     if (auto it = models_.find(key); it != models_.end()) {
@@ -735,20 +779,7 @@ void PropRenderer::set_entity_states(const std::vector<EntityState>& states) {
             // where the map put them, it vanished whenever that place was
             // out of view or out of sight.
             inst.moved = state.transform;
-            const glm::mat4 m = glm::make_mat4(inst.transform.data());
-            glm::vec3 lo(INFINITY), hi(-INFINITY);
-            for (int corner = 0; corner < 8; ++corner) {
-                glm::vec3 local = glm::make_vec3(inst.model->center.data());
-                for (int k = 0; k < 3; ++k) {
-                    local[k] += ((corner >> k) & 1 ? 1.0f : -1.0f) * inst.model->half_extent[static_cast<std::size_t>(k)];
-                }
-                const glm::vec3 w(m * glm::vec4(local, 1.0f));
-                lo = glm::min(lo, w);
-                hi = glm::max(hi, w);
-            }
-            inst.leaves = formats::leaves_in_box(bsp_, {lo.x, lo.y, lo.z}, {hi.x, hi.y, hi.z});
-            inst.mins = {lo.x, lo.y, lo.z};
-            inst.maxs = {hi.x, hi.y, hi.z};
+            fit_box(inst);
         }
         if (state.skin >= 0 && static_cast<std::size_t>(state.skin) < inst.model->skins.size() &&
             static_cast<std::size_t>(state.skin) != inst.skin) {

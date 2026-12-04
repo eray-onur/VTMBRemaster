@@ -846,3 +846,32 @@ TEST_CASE("Level changes: refusing Jack's help leaves the tutorial for Santa Mon
     }
     CHECK(session.map() == "sm_pawnshop_1");
 }
+
+// The Embrace (sp_theatre, theatre.py's courtroomSire): the sire and the
+// two stakers are dressed by the player's clan and sex, SetModel by SetModel;
+// a model the game does not have changes nothing (PrecacheModel fails).
+TEST_CASE("Scripts: the Embrace dresses the sire and the stakers by the player's clan") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {"Brujah", false, [](std::string_view) {}, {}});
+    session.start("sp_theatre");
+    World& world = session.world();
+    world.spawn_player();
+    const auto model_of = [&](const char* name) {
+        return formats::normalize_game_path(std::string(world.entity(world.find_by_name(name).at(0))->value("model")));
+    };
+    CHECK(model_of("Sire2") == "models/character/npc/common/doppleganger/doppleganger_male.mdl");
+    (void)world.take_model_changes();
+    REQUIRE(session.scripts().exec("courtroomSire()"));
+    // A Brujah man: a Brujah woman sired him; a Malkavian and a Toreador stake him.
+    CHECK(model_of("Sire2") == "models/character/pc/female/brujah/armor3/brujah_female_armor_3.mdl");
+    CHECK(model_of("Vampire1_2") == "models/character/pc/male/malkavian/armor0/malkavian_male_armor_0.mdl");
+    CHECK(model_of("Vampire2_2") == "models/character/pc/male/toreador/armor0/toreador_male_armor_0.mdl");
+    CHECK(world.take_model_changes().size() == 3);
+    REQUIRE(session.scripts().exec("Find('Sire2').SetModel('models/no/such/model.mdl')"));
+    CHECK(model_of("Sire2") == "models/character/pc/female/brujah/armor3/brujah_female_armor_3.mdl");
+    CHECK(world.take_model_changes().empty());
+}

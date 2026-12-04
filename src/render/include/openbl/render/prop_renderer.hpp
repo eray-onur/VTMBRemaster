@@ -122,6 +122,10 @@ public:
     // the entity's state as map entities do. False if the model does not load.
     bool add_entity_model(std::int32_t entity, const std::string& path, const formats::Vec3& origin,
                           const formats::Vec3& angles);
+    // An entity's model swapped (a script's SetModel), posed by its first
+    // sequence, lit as it was; false if it has none drawn or the model does
+    // not load.
+    bool set_entity_model(std::int32_t entity, const std::string& path);
 
     const PropStats& stats() const { return stats_; }
 
@@ -190,6 +194,8 @@ private:
                       const std::optional<formats::Vec3>& lighting_origin, const formats::BspStaticProp* static_prop,
                       const std::string& pose);
     void place_decals(const formats::BspFile& bsp);
+    // The box it is culled by and the leaves it is seen from, where it is now.
+    void fit_box(Instance& inst) const;
     // Fills shader_data_ and instance_blocks_ for `settings`; returns the material params rows held.
     std::size_t build_shader_data(const PropDrawSettings& settings);
     struct Bound {

@@ -195,7 +195,8 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] The player's character: every stat from `stats.txt` with base and current values, built from a clan template (`--clan`, `--female`) as the original builds one (checked against a tutorial save), money, quests (state awards from the experience table, paid once), inventory, ammunition; the character inputs (`MoneyAdd`, `ChangeMasqueradeLevel`, `HumanityAdd`, `Bloodgain`, `AwardExperience`, …); in Python the stats as the original's keyvalue fields (`pc.clan`, `pc.base_animalism`) and `SetQuest`, `GetQuestState`, `HasItem`, `GiveItem`, `RemoveItem`, `IsMale`, `CurrentMoney`, `GetMasqueradeLevel`, `GiveAmmo`, `AmmoCount`. Statements that raise in the first 30 s of all maps: 26 → 4 ([scripting/characters.md](scripting/characters.md))
 - [ ] Characters: feats, the other character methods (`CalcFeat`, `SetDisposition`, `React`, …)
 - [x] Travel: the cab's and the sewers' maps (the destinations the story opens), the loading screen and its tips ([scripting/travel.md](scripting/travel.md))
-- [ ] Python: `SetOrigin`/`SetAngles`/`SetModel`, `npc` and `pc` for dialogue
+- [x] Python: `SetModel` (the Embrace's sire and stakers dressed by clan; the renderers swap the model), `SetOrigin`, `SetAngles` ([scripting/README.md](scripting/README.md#entities))
+- [ ] Python: `npc` and `pc` for dialogue
 - [x] UI drawing: screen-space images of the game's UI materials, fills, and text in its bitmap fonts, named as the UI scheme names them and sized for the screen as the original picks ([UI.md](UI.md))
 - [x] HUD: health and blood bars in their frames with their emblems, placed by overlaying footage of the original (within a pixel or two); the crosshair and the use cursor over usable things; script output and events as fading message lines
 - [x] HUD: the sneak gauge and its threat orb (`VStealth`; [UI.md](UI.md))
