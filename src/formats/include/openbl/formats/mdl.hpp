@@ -145,7 +145,7 @@ struct MdlPoseParameter {
 enum class MdlVertexFormat : std::int32_t {
     Float = 0,       // 44 bytes: bone weights, float position/normal/uv.
     Quantized16 = 1, // 12 bytes: 16-bit position over the model bounds, packed normal, 16-bit uv.
-    Quantized8 = 2,  // 8 bytes: 8-bit position around a center, normal index, 16-bit uv.
+    Quantized8 = 2,  // 8 bytes: 8-bit position across the model's box, normal index, 16-bit uv.
 };
 
 struct MdlVertex {
@@ -320,6 +320,10 @@ struct MdlModel {
     std::string name;
     std::vector<MdlEyeball> eyeballs;
     MdlVertexFormat vertex_format = MdlVertexFormat::Float;
+    // The quantized formats' origin and scale, as the file has them: the
+    // box's least corner, and a 16-bit step (Quantized16) or the box's size
+    // (Quantized8).
+    std::array<float, 3> quant_origin{}, quant_scale{};
     std::vector<MdlVertex> vertices;
     bool has_tangents = false; // The model stores a tangent per vertex (offset 0x98 non-zero).
     std::vector<MdlMesh> meshes;

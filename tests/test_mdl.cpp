@@ -106,14 +106,15 @@ std::vector<std::byte> build_mdl(MdlVertexFormat format) {
         }
         break;
     case MdlVertexFormat::Quantized8:
-        b.f32(model + 0xa8, 1.0f);  // center z
-        b.f32(model + 0xac, 4.0f);  // half extents
+        b.f32(model + 0xa0, -2.0f); // The box's least corner...
+        b.f32(model + 0xa8, 1.0f);
+        b.f32(model + 0xac, 8.0f);  // ...and its size.
         b.f32(model + 0xb0, 2.0f);
-        b.f32(model + 0xb4, 1.0f);
+        b.f32(model + 0xb4, 3.0f);
         for (std::size_t i = 0; i < 3; ++i) {
             const std::size_t v = verts + 8 * i;
-            b.u8(v, static_cast<std::uint8_t>(std::lround((px[i] / 4.0f + 1.0f) * 127.5f)));
-            b.u8(v + 1, static_cast<std::uint8_t>(std::lround((py[i] / 2.0f + 1.0f) * 127.5f)));
+            b.u8(v, static_cast<std::uint8_t>(std::lround((px[i] + 2.0f) / 8.0f * 255.0f)));
+            b.u8(v + 1, static_cast<std::uint8_t>(std::lround(py[i] / 2.0f * 255.0f)));
             b.u8(v + 2, 255);
             b.u8(v + 3, 7);
         }
@@ -427,6 +428,9 @@ TEST_CASE("MDL quantized vertices") {
     const auto q8 = parse_mdl(build_mdl(MdlVertexFormat::Quantized8));
     const auto& m8 = q8.body_parts[0].models[0];
     check_triangle(m8);
+    CHECK(m8.vertices[0].position[2] == doctest::Approx(4.0f)); // A byte of 255: the box's far side.
+    CHECK(m8.quant_origin == std::array<float, 3>{-2.0f, 0.0f, 1.0f});
+    CHECK(m8.quant_scale == std::array<float, 3>{8.0f, 2.0f, 3.0f});
     CHECK(m8.vertices[0].packed_normal == 7);
     // Index 7 = ring 1 (8 points), seventh point: azimuth 270 degrees.
     REQUIRE(m8.vertices[0].has_normal);
@@ -438,7 +442,6 @@ TEST_CASE("MDL quantized vertices") {
     for (const auto& n : mdl_normal_table(64)) {
         CHECK(std::abs(n[0] * n[0] + n[1] * n[1] + n[2] * n[2] - 1.0f) < 1e-5f);
     }
-    CHECK(m8.vertices[0].position[2] == doctest::Approx(2.0f));
 }
 
 TEST_CASE("MDL animations, sequences and include models") {
@@ -781,6 +784,19 @@ TEST_CASE("MDL integration: every model in the real install loads") {
             for (const auto& m : part.models) {
                 ++formats[m.vertex_format];
                 vertices += m.vertices.size();
+                // A quantized model's vertices fill its header's hull.
+                if (m.vertex_format != MdlVertexFormat::Float) {
+                    const float size = std::max({mdl.hull_max[0] - mdl.hull_min[0], mdl.hull_max[1] - mdl.hull_min[1],
+                                                 mdl.hull_max[2] - mdl.hull_min[2], 1e-3f});
+                    for (const auto& v : m.vertices) {
+                        bool outside = false;
+                        for (std::size_t k = 0; k < 3; ++k) {
+                            outside = outside || v.position[k] < mdl.hull_min[k] - size * 0.03f ||
+                                      v.position[k] > mdl.hull_max[k] + size * 0.03f;
+                        }
+                        outside_hull += outside;
+                    }
+                }
                 for (const auto& v : m.vertices) {
                     missing_normals += !v.has_normal;
                 }
@@ -842,6 +858,7 @@ TEST_CASE("MDL integration: every model in the real install loads") {
                    << " dx80 triangles (all LODs); formats float/q16/q8 = " << formats[MdlVertexFormat::Float] << "/"
                    << formats[MdlVertexFormat::Quantized16] << "/" << formats[MdlVertexFormat::Quantized8] << "; "
                    << outside_hull << " vertices outside the header hull");
+    CHECK(outside_hull == 0);
     MESSAGE(tangent_models << " body-part models with tangents, " << tangent_vertices << " vertices, " << degenerate_tangents
                            << " degenerate, " << bad_handedness << " with handedness other than +-1");
     CHECK(bad_handedness == 0);

@@ -917,9 +917,18 @@ int cmd_mdl(const std::vector<std::string_view>& args) {
         const auto& mdl = model.mdl;
         std::cout << "name:      " << mdl.name << "\n"
                   << "bones:     " << mdl.bones.size() << "\n"
+                  << "hull:      " << mdl.hull_min[0] << " " << mdl.hull_min[1] << " " << mdl.hull_min[2] << " .. "
+                  << mdl.hull_max[0] << " " << mdl.hull_max[1] << " " << mdl.hull_max[2] << "\n"
                   << "skins:     " << mdl.skin_families.size() << "\n"
                   << "lods:      " << model.vtx.lod_count << "\n"
                   << "textures:\n";
+        // A model of a few bones: each one's place and turn in its parent.
+        for (std::size_t i = 0; i < mdl.bones.size() && mdl.bones.size() <= 4; ++i) {
+            const auto& bone = mdl.bones[i];
+            std::cout << "  bone " << i << " '" << bone.name << "' at " << bone.position[0] << " " << bone.position[1] << " "
+                      << bone.position[2] << ", rotation (x y z w) " << bone.quaternion[0] << " " << bone.quaternion[1]
+                      << " " << bone.quaternion[2] << " " << bone.quaternion[3] << "\n";
+        }
         for (std::size_t t = 0; t < mdl.textures.size(); ++t) {
             const std::string mat = find_model_material(gfs, mdl, static_cast<std::int32_t>(t));
             std::cout << "  " << mdl.textures[t] << "  ->  " << (mat.empty() ? "(not found)" : mat) << "\n";

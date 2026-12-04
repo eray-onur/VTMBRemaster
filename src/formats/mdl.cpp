@@ -660,6 +660,8 @@ private:
         model.vertex_format = static_cast<MdlVertexFormat>(format);
         const auto origin = vec3(at + 0xa0);
         const auto scale = vec3(at + 0xac);
+        model.quant_origin = origin;
+        model.quant_scale = scale;
         // 0xc0 counts the eyeballs (records of 0x8c bytes at 0xc4). Every
         // model with eyes packs its flex vertices and every one without
         // stores them as floats, so it also tells the flex format apart.
@@ -834,7 +836,11 @@ private:
                 break;
             case MdlVertexFormat::Quantized8:
                 for (std::size_t k = 0; k < 3; ++k) {
-                    out.position[k] = origin[k] + scale[k] * (static_cast<float>(u8(v + k)) / 127.5f - 1.0f);
+                    // A byte across the model's box: the origin is its
+                    // least corner and the scale its size (every one of the
+                    // 354 such models then fills its header's hull; read as
+                    // a middle and half sizes, they came out twice as big).
+                    out.position[k] = origin[k] + scale[k] * (static_cast<float>(u8(v + k)) / 255.0f);
                 }
                 out.packed_normal = u8(v + 3);
                 if (const auto& table = mdl_normal_table(12); out.packed_normal < table.size()) {

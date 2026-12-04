@@ -194,7 +194,7 @@ The units were measured, not assumed:
 | 2, 8-bit | 354 | 8 | `u8 position[3]`, `u8 normal index`, `u16 uv[2]` |
 
 - **Format 1 positions**: `origin + value × scale`, so `origin` is the minimum corner and `scale` is extent ÷ 65535. UV is value ÷ 65535.
-- **Format 2 positions**: `origin + scale × (value ÷ 127.5 − 1)`, so `origin` is the center and `scale` the half-extent. This reproduces the bounding box exactly. UV is value ÷ 65535; this is unverified.
+- **Format 2 positions**: `origin + scale × value ÷ 255`: `origin` is the box's least corner and `scale` its size. Every one of the 354 models then fills its header's hull (351 fit no other way; `tests/test_mdl.cpp` checks every quantized vertex of the release against its hull). OpenBL first read `origin` as a middle and `scale` as half sizes, which drew these models twice as big from that corner: the 3D skybox's roofs hung over the streets they should crown (`sm_hub_1`'s parking garage), gibs and the hanging corpses' limbs were double size. UV is value ÷ 65535; this is unverified.
 - **Bone weights**: unused bone slots are 0, and bone indices fit the bone count. Byte 3 and bytes 10–11 are not understood yet. They are not a bone count.
 - Quantized formats only occur in models whose vertices all use bone 0.
 
