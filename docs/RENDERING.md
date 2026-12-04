@@ -296,6 +296,12 @@ Bloodlines replaces Source's single top-down shadow with its own settings: `cl_v
 
 Not done: "Simple" blob shadows and more than one shadow per character (neither seen working in the original), how the original picks the light exactly, shadows of moving characters (Phase 2), and props. `openbl-viewer --no-shadows` turns them off.
 
+## Brush entities that move
+
+A brush entity is drawn in batches of its own, which the simulation's state can hide and move, if it has a name (`targetname`) or a parent (`parentname`). The rest are merged into the world's batches. A parent is enough: a door's room number is a `func_illusionary` with no name, parented to the door, and it swings with it (it stayed in the doorway before).
+
+**Culling.** A batch is culled by where its faces are in the map (their boxes and clusters). One whose entity has been moved is culled by its box moved with it, against the frustum alone. Culled as in the map, an open door vanished whenever its doorway was out of view, leaving its knobs in the air.
+
 ## Visibility
 
 Each view draws only what it can see (`formats::ViewVisibility`). That takes three tests:
@@ -309,7 +315,7 @@ An eye in solid or outside the visibility data sees everything.
 **Area portals.** 518 portal entities over all maps: 237 `func_areaportal` and 281 `func_areaportalwindow`. 224 of the `func_areaportal`s have `StartOpen` 0, and nearly all of those name a door (`func_door_rotating`, `func_door`) or a `func_brush` as their target: the portal closes the area behind a closed door. OpenBL draws doors closed (entity I/O comes in Phase 2), so those portals start closed; the rest, with `StartOpen` 1 or no key (open, the FGD default per the Valve Developer Community), and every `func_areaportalwindow` is open. A `func_areaportalwindow` draws its `target` brush (a `func_brush`) itself, faded by the viewer's distance to the brush's bounds: at the `TranslucencyLimit` opacity (0 in every shipped map) up to `FadeStartDist`, rising linearly to opaque at `FadeDist`, as Source's `C_FuncAreaPortalWindow` does. OpenBL draws that brush in the translucent queue with that opacity (opaque materials fade by it alone). Drawn opaque, it hid the inside of `sm_pier_1`'s arcade behind a black doorway; with the fade the doorway matches a capture of the original (camera 4936.16 −813.63 −168.1, angles 4.70 / 89.48, about 220 units from the brush: opacity 0.24). Beyond `FadeDist` the portal could close for culling; it stays open. A portal's `portalnumber` is the key of its two area-portal records. `ViewVisibility::set_portal_open` changes one, for scripts later. Leaves in area 0 (solid, outside the map) are not affected.
 
 - **World**: each opaque material batch keeps its faces grouped by the clusters they lie in: those of the leaves listing the face, or, for brush entities and displacements, those of the leaves the face's bounds touch. Each group keeps its bounds. A view draws the groups with a cluster in its PVS and bounds in its frustum, and adjacent groups merge into one draw. Decals are grouped the same way, by the clusters of the faces they lie on. Translucent faces are culled as one item per batch, by the leaves their bounds touch and the bounds. Water is not culled.
-- **Props, characters, particle effects**: drawn if one of the leaves their box touches is in the PVS and the box is in the frustum. **Sprites**: their leaves only.
+- **Props, characters, particle effects**: drawn if one of the leaves their box touches is in the PVS and the box is in the frustum. **Sprites**: their leaves only. A prop the simulation moves (a knob on a door that swings) has its box and leaves found again where it now is; left where the map put them, a knob vanished whenever the closed door's place was out of view.
 - **Views**: the 3D skybox uses the sky camera's eye, and monitors their camera's. The water reflection uses the real eye's PVS, since the mirrored eye is often inside solid.
 - **Characters** outside the main camera's PVS are not animated. Their cloth settles again when they come back, as on the first frame.
 

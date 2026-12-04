@@ -198,6 +198,8 @@ private:
     };
 
     void build_lightmap_atlas(const formats::BspFile& bsp, std::vector<std::array<float, 2>>& face_offsets);
+    // The box of a batch whose brush entity the simulation has moved, where it is now; none if it has not.
+    std::optional<std::pair<formats::Vec3, formats::Vec3>> moved_box(const Batch& batch) const;
     void draw_batches(rhi::CommandList& cmd, const std::vector<Batch>& batches, const std::array<float, 16>& vp,
                       const WorldDrawSettings& settings);
     // Fills shader_data_ for `settings`; returns the material params rows it holds.

@@ -325,8 +325,14 @@ WorldRenderer::WorldRenderer(rhi::Device& device, MaterialSystem& materials, con
     for (const ModelInstance& inst : model_instances(bsp)) {
         int monitor = -1;
         const std::int64_t entity_index = inst.entity ? inst.entity - bsp.entities.data() : -1;
+        // A brush entity with a name can be hidden or moved, and one with a
+        // parent is carried by it (a door's room number, a func_illusionary
+        // with no name of its own): each has batches of its own.
         const std::int64_t own_batches =
-            inst.entity && !entity_value(*inst.entity, "targetname").empty() ? entity_index : -1;
+            inst.entity && (!entity_value(*inst.entity, "targetname").empty() ||
+                            !entity_value(*inst.entity, "parentname").empty())
+                ? entity_index
+                : -1;
         if (inst.entity && entity_value(*inst.entity, "StartHidden") == "1" &&
             std::find(shown.begin(), shown.end(), entity_value(*inst.entity, "targetname")) == shown.end()) {
             ++stats_.hidden_entities;
@@ -1086,6 +1092,16 @@ void WorldRenderer::draw_batch(rhi::CommandList& cmd, const Batch& batch, const 
         cmd.draw_indexed(batch.index_count, batch.first_index);
         return;
     }
+    // A brush entity the simulation has moved (a door swung open) is not
+    // where its runs' boxes and clusters were found: it is culled by its
+    // box moved with it, against the frustum alone. (Culled as in the map,
+    // an open door vanished whenever its doorway was out of view.)
+    if (const auto moved = moved_box(batch)) {
+        if (vis->box(moved->first, moved->second)) {
+            cmd.draw_indexed(batch.index_count, batch.first_index);
+        }
+        return;
+    }
     // The visible runs, adjacent ones merged into one draw.
     std::uint32_t first = 0, count = 0;
     for (const Batch::Run& run : batch.runs) {
@@ -1110,6 +1126,35 @@ void WorldRenderer::draw_batch(rhi::CommandList& cmd, const Batch& batch, const 
     if (count > 0) {
         cmd.draw_indexed(count, first);
     }
+}
+
+std::optional<std::pair<formats::Vec3, formats::Vec3>> WorldRenderer::moved_box(const Batch& batch) const {
+    if (batch.entity_index < 0 || !entity_transforms_[static_cast<std::size_t>(batch.entity_index)]) {
+        return std::nullopt;
+    }
+    const std::array<float, 12>& t = *entity_transforms_[static_cast<std::size_t>(batch.entity_index)];
+    // Its faces' box in the map: the batch's own, or its runs' together.
+    formats::Vec3 lo = batch.mins, hi = batch.maxs;
+    if (!batch.runs.empty()) {
+        lo = {1e30f, 1e30f, 1e30f};
+        hi = {-1e30f, -1e30f, -1e30f};
+        for (const Batch::Run& run : batch.runs) {
+            for (std::size_t k = 0; k < 3; ++k) {
+                lo[k] = std::min(lo[k], run.mins[k]);
+                hi[k] = std::max(hi[k], run.maxs[k]);
+            }
+        }
+    }
+    formats::Vec3 out_lo{1e30f, 1e30f, 1e30f}, out_hi{-1e30f, -1e30f, -1e30f};
+    for (int corner = 0; corner < 8; ++corner) {
+        const formats::Vec3 p{(corner & 1) ? hi[0] : lo[0], (corner & 2) ? hi[1] : lo[1], (corner & 4) ? hi[2] : lo[2]};
+        for (std::size_t k = 0; k < 3; ++k) {
+            const float v = t[k * 4] * p[0] + t[k * 4 + 1] * p[1] + t[k * 4 + 2] * p[2] + t[k * 4 + 3];
+            out_lo[k] = std::min(out_lo[k], v);
+            out_hi[k] = std::max(out_hi[k], v);
+        }
+    }
+    return std::pair{out_lo, out_hi};
 }
 
 void WorldRenderer::draw_batches(rhi::CommandList& cmd, const std::vector<Batch>& batches,
@@ -1161,7 +1206,11 @@ void WorldRenderer::collect_translucent(const formats::BspDrawOrder& order, cons
         if (b.skybox != settings.skybox || (b.monitor >= 0 && !settings.draw_monitors) || hidden(b)) {
             continue;
         }
-        if (settings.visibility && !settings.visibility->object(b.leaves, b.mins, b.maxs)) {
+        if (const auto moved = moved_box(b)) {
+            if (settings.visibility && !settings.visibility->box(moved->first, moved->second)) {
+                continue;
+            }
+        } else if (settings.visibility && !settings.visibility->object(b.leaves, b.mins, b.maxs)) {
             continue;
         }
         TranslucentItem item;

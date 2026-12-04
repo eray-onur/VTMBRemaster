@@ -658,3 +658,35 @@ TEST_CASE("NPC footsteps integration: a running NPC steps on its run's footstep 
     MESSAGE(w.entity(runner)->value("model") << ": " << steps.size() << " steps in 3 s");
     CHECK(steps.size() >= 4);
 }
+
+TEST_CASE("Sound integration: a turning door is heard from where it hangs") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/sm_pawnshop_1.bsp"));
+    sim::World w(bsp);
+    w.set_files(&fs);
+    w.start();
+    w.advance(0.1);
+    // The haven's door: its origin is its hinge, and its model's box is
+    // about that.
+    const auto doors = w.find_by_name("havenrm");
+    REQUIRE(doors.size() == 1);
+    REQUIRE(w.entity(doors[0])->use(w, sim::kNoEntity));
+    w.advance(0.05);
+    const sim::Sound* opening = nullptr;
+    for (const auto& [id, s] : w.sounds()) {
+        if (s.source == doors[0]) {
+            opening = &s;
+        }
+    }
+    REQUIRE(opening);
+    CHECK(formats::iequals(opening->path, "usable/openable/standard_door/open.wav"));
+    // Heard from the door's middle, 25 units along from the hinge (not from
+    // near the map's origin, three thousand units away).
+    const formats::Vec3 at = w.sound_position(*opening);
+    CHECK(std::hypot(at[0] + 2008.5f, at[1] + 2584.0f, at[2] - 199.0f) < 40.0f);
+}

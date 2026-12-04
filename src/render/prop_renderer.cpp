@@ -728,6 +728,27 @@ void PropRenderer::set_entity_states(const std::vector<EntityState>& states) {
         // lighting stays as sampled in the map pose.)
         inst.transform = state.transform ? multiply(transform_matrix(*state.transform), inst.map_transform)
                                          : inst.map_transform;
+        if (state.transform != inst.moved) {
+            // It has moved (a knob on a door that swings): the box it is
+            // culled by and the leaves it is seen from go with it. Left
+            // where the map put them, it vanished whenever that place was
+            // out of view or out of sight.
+            inst.moved = state.transform;
+            const glm::mat4 m = glm::make_mat4(inst.transform.data());
+            glm::vec3 lo(INFINITY), hi(-INFINITY);
+            for (int corner = 0; corner < 8; ++corner) {
+                glm::vec3 local = glm::make_vec3(inst.model->center.data());
+                for (int k = 0; k < 3; ++k) {
+                    local[k] += ((corner >> k) & 1 ? 1.0f : -1.0f) * inst.model->half_extent[static_cast<std::size_t>(k)];
+                }
+                const glm::vec3 w(m * glm::vec4(local, 1.0f));
+                lo = glm::min(lo, w);
+                hi = glm::max(hi, w);
+            }
+            inst.leaves = formats::leaves_in_box(bsp_, {lo.x, lo.y, lo.z}, {hi.x, hi.y, hi.z});
+            inst.mins = {lo.x, lo.y, lo.z};
+            inst.maxs = {hi.x, hi.y, hi.z};
+        }
         if (state.skin >= 0 && static_cast<std::size_t>(state.skin) < inst.model->skins.size() &&
             static_cast<std::size_t>(state.skin) != inst.skin) {
             inst.skin = static_cast<std::size_t>(state.skin);

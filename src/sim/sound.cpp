@@ -196,14 +196,18 @@ formats::Vec3 World::sound_position(const Sound& sound) const {
     if (!e) {
         return sound.origin;
     }
-    // A brush entity (a door, a train) is heard from its middle.
+    // A brush entity (a door, a train) is heard from its middle. Its
+    // model's box is about its origin: a door with an origin brush (every
+    // door that turns) has it at its hinge, and its middle is the box's
+    // from there. (Taken from the map's own origin instead, a door's sounds
+    // came from thousands of units off and were not heard.)
     formats::Vec3 at = e->origin();
     if (const std::string_view model = e->value("model"); model.starts_with("*")) {
         const auto index = static_cast<std::size_t>(std::atoi(std::string(model.substr(1)).c_str()));
         if (index < bsp_.models.size()) {
             const formats::BspModel& m = bsp_.models[index];
             for (int i = 0; i < 3; ++i) {
-                at[i] = (m.mins[i] + m.maxs[i]) * 0.5f;
+                at[i] += (m.mins[i] + m.maxs[i]) * 0.5f;
             }
         }
     }
