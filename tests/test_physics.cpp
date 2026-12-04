@@ -1031,3 +1031,62 @@ TEST_CASE("Physics integration: props against characters: stopped by them, crush
         CHECK(moved > 20.0f);
     }
 }
+
+TEST_CASE("Physics hand integration: letting go of something heavy swung fast is a throw (the momentum throw)") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const Rules rules = Rules::load(fs);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/sp_tutorial_1.bsp"));
+    World world(bsp);
+    world.set_rules(&rules);
+    world.set_player_character(Character::from_template(rules, "Player_Brujah", 1));
+    world.load_prop_collision(fs);
+    world.set_files(&fs);
+    world.start();
+    Player& player = world.spawn_player();
+    PhysicsProps& physics = world.physics();
+    world.advance(3.0);
+    // Something of 10 lb or more (the throw table's first level) Strength 1 lifts (18 kg).
+    EntityId prop = kNoEntity;
+    for (const EntityId id : world.find_by_class("prop_physics")) {
+        const PhysicsProps::Body* b = physics.body(id);
+        if (b && !b->frozen && b->mass * 2.2f >= 10.0f && b->mass <= 18.0f && !world.entity(id)->hidden()) {
+            prop = id;
+            break;
+        }
+    }
+    REQUIRE(prop != kNoEntity);
+    const auto take = [&] {
+        const formats::Vec3 c = physics.body(prop)->x;
+        for (int k = 0; k < 16; ++k) {
+            const float a = static_cast<float>(k) * 0.392699f;
+            const formats::Vec3 to{c[0] + 40.0f * std::cos(a), c[1] + 40.0f * std::sin(a), c[2] - 30.0f};
+            if (!player.teleport(world, to)) {
+                continue;
+            }
+            const formats::Vec3 eye = player.eye();
+            UserCommand look;
+            look.yaw = std::atan2(c[1] - eye[1], c[0] - eye[0]) * 57.29578f;
+            look.pitch = -std::atan2(c[2] - eye[2], std::hypot(c[0] - eye[0], c[1] - eye[1])) * 57.29578f;
+            player.move(world, look, 1.0f / 60.0f);
+            if (physics.grab(world, prop, c)) {
+                return true;
+            }
+        }
+        return false;
+    };
+    REQUIRE(take());
+    REQUIRE(physics.carried()->throw_level > 0);
+    // Let go as it hangs: nothing.
+    physics.drop(world);
+    CHECK(world.acts().criminal == 0);
+    world.advance(2.0);
+    // Swung (moving at 500 units/s, over 18 times 20) and let go: a crime.
+    REQUIRE(take());
+    physics.set_velocity(prop, {500.0f, 0, 0}, {0, 0, 0});
+    physics.drop(world);
+    CHECK(world.acts().criminal >= 1);
+}

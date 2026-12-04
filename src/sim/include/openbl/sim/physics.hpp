@@ -280,6 +280,8 @@ private:
     // The hand pulling the carried body towards the point in front of the
     // eyes, each substep; let go when it is held back too far.
     void hold(World& world, float h);
+    // Letting go of what is carried while it moves fast: the momentum throw.
+    void momentum_throw(World& world);
     void watch_carried(World& world);
     // A point clear of everything at corner `p` or on its way into the body.
     static std::optional<formats::Vec3> free_point(const World& world, EntityId id, const Body& b,

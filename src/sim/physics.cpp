@@ -1104,8 +1104,25 @@ bool PhysicsProps::grab(World& world, EntityId id, const formats::Vec3& at) {
     return true;
 }
 
+void PhysicsProps::momentum_throw(World& world) {
+    // The hand's letting go (0x1014d140, also on a throw before its push):
+    // what it held moving fast, its speed over 18 at least
+    // debug_physics_throw_velocity (20), is a throw all the same, a crime
+    // by its weight ("PhysicsMomentumThrow").
+    const auto it = carry_ ? bodies_.find(carry_->body) : bodies_.end();
+    if (it == bodies_.end() || carry_->throw_level <= 0) {
+        return;
+    }
+    if (length(it->second.v) / 18.0f >= kThrowSeen) {
+        const Entity* e = world.entity(carry_->body);
+        world.criminal_act(carry_->throw_level, -1,
+                           "PhysicsMomentumThrow " + std::string(e ? e->value("model") : std::string_view()));
+    }
+}
+
 void PhysicsProps::drop(World& world) {
     if (carry_) {
+        momentum_throw(world);
         wake(carry_->body); // Let fall where it is.
         carry_.reset();
         world.touch();
@@ -1123,6 +1140,7 @@ void PhysicsProps::throw_carried(World& world) {
         return;
     }
     Body& b = it->second;
+    momentum_throw(world); // (Let go, as it was moving, before the throw's push.)
     float speed = static_cast<float>(carry_->vel) * 0.01f / b.mass;
     speed = std::clamp(speed, 0.0f, b.mass < 10.0f ? 40.0f : 100.0f);
     const formats::Vec3 forward = player->view_direction();

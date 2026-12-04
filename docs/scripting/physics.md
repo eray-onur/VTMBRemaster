@@ -98,6 +98,8 @@ Every row has `vel` 1000 ("scalar applied to thrown objects"), `torque` 100 ("no
 
 So lifting is supernatural from 136 kg (300 lb: Strength 4 lifts up to 181), dragging from 442 kg (Strength 9 and 10), and a throw would be a crime only for something under half a kilogram (fast enough) yet over 4.5 kg (heavy enough): with these rows, no throw is a crime. The acts go to `World::supernatural_act` and `criminal_act` named `PhysicsLift`, `PhysicsDrag` and `PhysicsThrow` with the model ([reactions.md](reactions.md)).
 
+**The momentum throw.** Letting go of what is carried (use, the hand held back too far, and a throw before its push: `0x1014d140`) checks how fast it is moving. If its speed over 18 is at least `debug_physics_throw_velocity` (20, so 360 units/s), it is a throw all the same: a crime of its throw level by weight, named `PhysicsMomentumThrow`. So swinging something of 10 lb or more round fast with the view and letting go is a crime, as a throw itself never is. Code: `PhysicsProps::momentum_throw`. Test: "the momentum throw".
+
 ## Pushing
 
 Walking into a physics prop shoves it the way the player goes, at their speed (at least their walk), less for one heavier than 85 kg (by 85 over its mass). *OpenBL's:* the original's player pushes with Ipion's shadow object, not read. Tested: the street's other trash bin walked into moves 39 units in 0.6 s.
@@ -245,7 +247,6 @@ The player and NPCs stand in a prop's way (`contents::Monster` in the bodies' tr
 
 ## Not built
 
-- The momentum throw (`PhysicsMomentumThrow`, `0x1014d140`: what is carried flung by the player's own movement).
 - Impact damage on characters (above).
 - NPCs' blows and shots at props; the original's first-frame rule (damage in the frame a prop was made only fires its events).
 - `prop_ragdoll` (38).
