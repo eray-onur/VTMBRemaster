@@ -126,7 +126,7 @@ namespace {
 
 constexpr const char* kUsage =
     "usage: openbl-viewer [--game DIR] [--mod NAME]... [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH]\n"
-    "                     [--light-scale F] [--fullbright] [--no-fog] [--no-water] [--no-envmap] [--no-bump] [--no-sprites] [--no-ropes] [--no-detail-props] [--no-cull] [--no-area-portals] [--no-prop-fade] [--no-cloth] [--no-shadows] [--no-light-styles] [--no-props] [--no-characters] [--screenshot out.png [--frames N | --capture-at SECONDS] [--hold KEY[@SECONDS],...] [--click SECONDS,...] [--wheel SECONDS,...] [--turn DEG/S]] [--time T] [--sequence N [--fps F]] [--shots FILE --out DIR]\n"
+    "                     [--light-scale F] [--fullbright] [--no-fog] [--no-water] [--no-envmap] [--no-bump] [--no-sprites] [--no-ropes] [--no-detail-props] [--no-cull] [--no-area-portals] [--no-prop-fade] [--no-cloth] [--no-shadows] [--no-light-styles] [--no-props] [--no-characters] [--screenshot out.png [--frames N | --capture-at SECONDS] [--hold KEY[@SECONDS[-UNTIL]],...] [--click SECONDS,...] [--wheel SECONDS,...] [--turn DEG/S]] [--time T] [--sequence N [--fps F]] [--shots FILE --out DIR]\n"
     "                     [--validation] [--no-vsync] [--no-hud] [--dialogue-npc-lines] [--talk NAME [--pick N,...]] [--load SAVE] [--give ITEM]... [--hurt-npc NAME,AMOUNT[,SECONDS]]...";
 
 struct Options {
@@ -143,7 +143,12 @@ struct Options {
     bool walk = false; // Start walking at the player start instead of flying.
     bool third_person = false; // --third-person: start in the third-person view.
     // --hold W,Shift,Space@1.5,...: keys held down all along, or from a time on (screenshot runs).
-    std::vector<std::pair<platform::Key, float>> held;
+    // Keys held from a time (pressed then) until another (none: the end).
+    struct Held {
+        platform::Key key;
+        float from = 0, until = 1e30f;
+    };
+    std::vector<Held> held;
     std::vector<float> clicks; // --click 1.0,1.3,...: the left mouse button pressed at these times (screenshot runs).
     std::vector<float> uses;   // --use 1.0,...: the right mouse button (a discipline's use) pressed at these times.
     std::vector<float> wheel;  // --wheel 1.0,...: the mouse wheel turned down a notch at these times.
@@ -267,9 +272,12 @@ Options parse_args(int argc, char** argv) {
             while (at <= keys.size()) {
                 const std::size_t comma = std::min(keys.find(',', at), keys.size());
                 std::string name = keys.substr(at, comma - at);
-                float from = 0.0f;
+                float from = 0.0f, until = 1e30f;
                 if (const auto at_sign = name.find('@'); at_sign != std::string::npos) {
                     from = static_cast<float>(std::atof(name.c_str() + at_sign + 1));
+                    if (const auto dash = name.find('-', at_sign + 1); dash != std::string::npos) {
+                        until = static_cast<float>(std::atof(name.c_str() + dash + 1));
+                    }
                     name.resize(at_sign);
                 }
                 using platform::Key;
@@ -285,7 +293,7 @@ Options parse_args(int argc, char** argv) {
                 if (it == std::end(names)) {
                     throw std::runtime_error("--hold: unknown key " + name);
                 }
-                o.held.emplace_back(it->second, from);
+                o.held.push_back({it->second, from, until});
                 at = comma + 1;
             }
         } else if (a == "--clan") {
@@ -1279,7 +1287,9 @@ public:
         if (beast && !knockdown_) {
             frenzy_drive(player, camera, cmd, dt);
         }
-        const bool click = !beast && input.pressed(platform::MouseButton::Left) && !knockdown_ && !menu_click;
+        // (In the embrace a click lets the victim go, below, and does nothing else.)
+        const bool click = !beast && input.pressed(platform::MouseButton::Left) && !knockdown_ && !menu_click &&
+                           player.feeding() == sim::kNoEntity && !feed_animation_.active();
         if (click && simulation_->physics().carried()) {
             // The physics hand: attack throws what it holds (docs/scripting/physics.md#the-physics-hand).
             simulation_->physics().throw_carried(*simulation_);
@@ -1328,14 +1338,29 @@ public:
             cmd.yaw = attack_yaw_;
             cmd.driven = fighter_.root_velocity(player_clock_, attack_yaw_);
         }
-        // Feeding (+feed, F): held on someone in front, the player tries to
-        // feed (docs/scripting/feeding.md); let go, it ends. While the
-        // embrace lasts the player stands still, seen from behind.
-        if (!beast && input.pressed(Key::F) && player.feeding() == sim::kNoEntity && !feed_animation_.active() &&
-            !fighter_.current() && !knockdown_) {
-            begin_feed(player, sim::find_feed_victim(*simulation_, player, camera.pitch, camera.yaw), camera.yaw);
+        // Feeding (+feed, F; docs/scripting/feeding.md#the-feed-key): while F
+        // is down and the player is in no embrace, a feed is tried on whoever
+        // is in front (IN_FEED held, 0x101728f0); once fed, it goes on by
+        // itself until F, attack, jump or a movement key is pressed again, a
+        // second after it began at the earliest (0x10169960), or the victim
+        // is dry. A feed refused is not tried again before F is pressed anew
+        // (OpenBL's: the original's refused grab plays out instead). While
+        // the embrace lasts the player stands still, seen from behind.
+        if (!input.down(Key::F)) {
+            feed_refused_ = false;
         }
-        if (player.feeding() != sim::kNoEntity && !input.down(Key::F) && !beast) {
+        if (!beast && input.down(Key::F) && !feed_refused_ && player.feeding() == sim::kNoEntity &&
+            !feed_animation_.active() && !fighter_.current() && !knockdown_) {
+            const sim::EntityId victim = sim::find_feed_victim(*simulation_, player, camera.pitch, camera.yaw);
+            if (victim != sim::kNoEntity && !begin_feed(player, victim, camera.yaw)) {
+                feed_refused_ = true;
+            }
+        }
+        if (player.feeding() != sim::kNoEntity && !beast && fight_clock_ - feed_started_ >= 1.0f &&
+            (input.pressed(Key::F) || input.pressed(platform::MouseButton::Left) || input.pressed(Key::Enter) ||
+             input.pressed(Key::Space) || input.pressed(Key::W) || input.pressed(Key::S) || input.pressed(Key::A) ||
+             input.pressed(Key::D))) {
+            std::cout << "feed: let go after " << fight_clock_ - feed_started_ << " s\n";
             player.stop_feeding(*simulation_);
         }
         if (player.feeding() != sim::kNoEntity || feed_animation_.active()) {
@@ -4578,6 +4603,7 @@ private:
     std::string stealth_shot_; // The camera shot this kill plays (one of stealth_kill.txt's at random).
     bool fed_in_third_person_ = false;
     float feed_started_ = 0, feed_yaw_ = 0; // When the embrace began, and the view's yaw then.
+    bool feed_refused_ = false; // A feed tried while F is down was refused: not again before a new press.
     float feed_blend_ = 0;        // The feeding camera's share of the view (eased in and out).
     bool feed_view_held_ = false; // Third person forced for it; restored once it has eased out.
     std::optional<float> died_at_; // The player died then (the fight clock).
@@ -5591,11 +5617,14 @@ int run(const Options& options) {
             last = now;
             run_time += dt;
             platform::Input held_input = window.input();
-            for (const auto& [k, from] : options.held) {
-                if (run_time >= from && run_time - dt < from) {
-                    held_input.press(k);
-                } else if (run_time >= from) {
-                    held_input.hold(k);
+            for (const auto& h : options.held) {
+                if (run_time >= h.until) {
+                    continue;
+                }
+                if (run_time >= h.from && run_time - dt < h.from) {
+                    held_input.press(h.key);
+                } else if (run_time >= h.from) {
+                    held_input.hold(h.key);
                 }
             }
             for (const float t : options.wheel) {
