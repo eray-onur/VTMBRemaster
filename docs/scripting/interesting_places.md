@@ -2,7 +2,7 @@
 
 An NPC with `use_interesting` goes about the map's interesting places: it picks one of its groups, walks there, turns as the place faces, acts as the place's type has it for a while, and goes on to another. Doris works her register, the cook stands at his stove, Jack leans on a wall. 1,242 places in 58 maps; 730 NPCs with `use_interesting` 1.
 
-Code: `sim::InterestingPlace` (the entity), `game::PlaceTypes` (the type list), `game::NpcPlaces` (the going there); tests: `tests/test_places.cpp`. The viewer prints each step ("place: Doris goes to register_spot (operate_panel)").
+Code: `sim::InterestingPlace` (the entity), `sim::PlaceConversation` (a conversation at a set of places), `game::PlaceTypes` (the type list), `game::NpcPlaces` (the going there); tests: `tests/test_places.cpp`. The viewer prints each step ("place: Doris goes to register_spot (operate_panel)").
 
 Read from `vampire.dll`: the entity `CAI_InterestingPlace` (its spawn `0x102d9c20`, `0x102dad60`, `0x102da0d0`, `0x102da600`), the choice (`0x102db470`, `0x102db590`), the idle selection (`0x102af6eb`), the tasks `TASK_FIND_INTERESTING_PLACE`, `TASK_GET_PATH_TO_INTERESTING_PLACE`, `TASK_FACE_INTEREST` and `TASK_DO_INTEREST_ACTIVITY` (`0x102a1f23`, `0x102a1fc3`, `0x102a634a`, `0x102a644e`; its start `0x102a9f40` and run `0x102aa210`), the leaving (`0x102b53d0`), and the schedules' texts.
 
@@ -20,7 +20,7 @@ Read from `vampire.dll`: the entity `CAI_InterestingPlace` (its spawn `0x102d9c2
 | `match_orientation` | 1: the NPC turns to the place's `angles` before it acts |
 | `holster_weapon` | 1: it puts its weapon away there (not built) |
 
-- **Inputs:** `Enable`, `Disable`.
+- **Inputs:** `Enable`, `Disable`. Disabled, a place sends off whoever it has (`0x102daac0`): an NPC on its way gives it up, and looks again in 5 to 10 s; one at its activity is done there as if its time were up, by the way out if the type has one.
 - **Outputs:** `OnNPCArrived` and `OnNPCLeft`, the NPC the activator; `OnAnimEvent1` (four uses, the zombies at the cemetery gates; not built).
 - **Hidden or not:** 84 places have `StartHidden` 1, Doris's coffee and soda spots among them. Nothing in the place's code looks at it: enabled, they are gone to.
 
@@ -54,17 +54,52 @@ Read from `vampire.dll`: the entity `CAI_InterestingPlace` (its spawn `0x102d9c2
 | `Activities` | what it does there: `ACT_WALL_LEAN_IDLE` |
 | `Outof_Activities` (26) | the way out |
 | `Death_Activities` (10) | how one killed there dies (the booths: not built) |
-| `Talker_Activities`, `Listener_Activities` (4) | the conversation types' two parts (not built) |
+| `Talker_Activities`, `Listener_Activities` (4) | the two parts of a conversation ([below](#conversations)) |
 | `AcceptedClasses` (18) | the classes that go there; not looked at by the choice above |
 
 **The frequencies are out of a hundred** (`0x102dd470`): a number from 0 to 100 is taken off by each in turn, and the first to bring it under 0 is played. They need not add up: what they leave over is `ACT_IDLE`. `Doorknock` (`ACT_IDLE` 5, `ACT_DOORKNOCK` 1) knocks one time in a hundred.
 
 `ACT_IDLE` and `ACT_DISPOSITION` are the NPC's own standing about: OpenBL plays nothing of the place's then, and the NPC idles as it would anywhere.
 
+## Conversations
+
+`intersting_place_conversation` (`CAI_InterestingPlaceConverstation`; 47 in 17 maps) makes a conversation of the NPCs at a set of places: the gang members of the parking garage, the warehouse's thugs and card players, the Society's guards, the party guests at the Giovanni mansion. It is where the lines the player overhears come from.
+
+Read from `vampire.dll`: its wait and talk thinks (`0x102dc180`, `0x102dbfb0`), the count of its places (`0x102dc8f0`), the pick of a talker (`0x102dca60`), its start and end (`0x102dc420`, `0x102dc490`), its sounds (`0x102dc6a0`, `0x102dc520`), its places looked up (`0x102dbde0`), and the NPC's side in `TASK_DO_INTEREST_ACTIVITY`'s run (`0x102aa2e9`).
+
+| Key | |
+|---|---|
+| `interesting_places` | the name its places share. Only places of one slot (`max_npcs` 1) count |
+| `enabled` | 0: it does nothing until enabled |
+| `min_time`, `max_time` | how long one NPC talks before another does |
+| `turn_towards_talker` | 1: the listeners turn to whoever talks |
+| `player_dist` | the player this near ends it |
+| `sound_loop` | what plays while it runs: a murmur of voices |
+| `sound_once` | what `PlayOneOffSound` plays: the lines overheard (`Character/CONVERSATIONS/Parking Garage/Elevator1.wav`, 45 s) |
+| `audible_dist` | how far its sounds carry (a sound level by `sim::soundlevel_for_radius`) |
+| `sound_occluded` | 0 sets a flag (0x200) on its sounds: by the name, not muffled by walls. Not built (OpenBL muffles no sound by walls) |
+
+- **Inputs:** `Enable`, `Disable` (which ends it, and fires `OnConversationEnd` whether it ran or not), `PlayOneOffSound`.
+- **Outputs:** `OnConversationStart`, `OnNewTalker`, `OnConversationEnd`, `OnPlayerTooClose`, `OnOneOffSoundComplete`, `OnPlayerLeftRadius`.
+
+**How it runs.**
+
+1. **Waiting**, it looks every half second: with an NPC arrived at two or more of its places it starts. `OnConversationStart` fires and `sound_loop` plays from the entity (or `sound_once`, if `PlayOneOffSound` came first).
+2. **Talking**, it looks every tenth of a second.
+   - **The talker.** When the talker's time is up, every place listens and one of the occupied places other than the last talker's, at random, talks for `min_time` to `max_time`; `OnNewTalker` fires. The first is picked at once.
+   - **The parts.** The NPC at the talker's place plays from its type's `Talker_Activities` (`ACT_CONVERSE_NORMAL_TALK`), the others from `Listener_Activities` (`ACT_CONVERSE_NORMAL_LISTEN`); a type with neither (`Idle`, `cellphone`) plays its `Activities` in both. The talker is each listener's target: its eyes go to them, and with `turn_towards_talker` its body turns to them at three quarters of its turning speed. The talker does not turn, so the first to talk faces as it stood where its place sets no facing (the garage's).
+   - **The one-off.** `PlayOneOffSound` (a trigger the player crosses) stops the loop and plays `sound_once`. At its end `OnOneOffSoundComplete` fires and the loop plays again. The maps use the output to end things: the garage switches the places off, the Society's maps bring on the places the guards go to next.
+   - **Too few.** With fewer than two places occupied it ends (`OnConversationEnd`, no place has a part, the sounds stop) and waits again.
+3. **The player too close** (within `player_dist` of the entity, by their eyes): `OnPlayerTooClose` fires, it ends, and its places are disabled, so the NPCs leave them. Once the player is 120 units further away than that the places are enabled again (`OnPlayerLeftRadius`), the NPCs come back and it starts anew. Chinatown's four talkers by the dragon break up at 400 units; most others set a distance so small (0 to 20) that the player never gets that close.
+
+**Where OpenBL differs here.**
+
+- **The part's activity** is picked when the part changes hands, and after that as any activity is (below). The original compares a fresh pick from the list with what plays on every think, and picks again on any difference: no matter for a list of one (the 93 `conversation_normal` places), but the card games' listeners (two activities of 10 each, so `ACT_IDLE` 80 times in a hundred) would by that reading change ten times a second. Not checked against footage.
+- A conversation does not go on where it was after a load: it starts again from its wait, its loop anew, and a one-off that was playing is not taken up. Whether it and its places are enabled is saved.
+
 ## Where OpenBL differs
 
 - **Who.** The classes whose idle is `CAI_BaseNPCTroika`'s (humans, pedestrians, vampires, cops: `game::disposition_idle_class`). The rats', dogs' and zombies' own versions of the schedules (`SCHED_VSCURRYING_…`, `SCHED_VZOMBIE_…`) are not built: 86 rats and the cemetery's zombies stay where they are.
 - **The spot** is taken as the walk ends within 4 units of it; whether another NPC already stands on a spot of the same place is not looked at.
 - **A looping activity** is changed at its pick, not at its loop's end.
-- **Conversations** (`conversation_normal`, `conversation_wine`: the thugs talking in a ring, the party guests): the places take turns as talker and listener (`CAI_InterestingPlaceConverstation`); OpenBL's NPCs go there and play the type's plain `Activities`.
-- Not built: the weapon put away, deaths at a place, `OnAnimEvent1`, the stops at patrol points ([patrols.md](patrols.md)), and none of it is saved (an NPC picks anew after a load).
+- Not built: the weapon put away, deaths at a place, `OnAnimEvent1`, the stops at patrol points ([patrols.md](patrols.md)). Of all this only whether a place is enabled is saved: an NPC picks anew after a load.

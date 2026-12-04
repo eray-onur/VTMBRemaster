@@ -12,6 +12,7 @@
 #include "openbl/game/npc_actions.hpp"
 #include "openbl/game/npc_owner.hpp"
 #include "openbl/game/npc_walk.hpp"
+#include "openbl/sim/interesting_place.hpp"
 #include "openbl/sim/world.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
 
@@ -83,12 +84,17 @@ public:
     bool driving(sim::EntityId id) const;
     // Where it heads this moment, on its way.
     std::optional<formats::Vec3> waypoint(sim::EntityId id) const;
+    // Whom it listens to: the talker of its place's conversation, while it
+    // stays there and is not the talker itself (its m_hTargetEnt, which
+    // its eyes go to); kNoEntity: no one.
+    sim::EntityId listening_to(const sim::World& world, sim::EntityId id) const;
     std::vector<std::string> take_log() { return std::exchange(log_, {}); }
     const PlaceTypes& types() const { return types_; }
 
     static constexpr float kReach = 4.0f;       // Within this of its spot it is there.
     static constexpr float kRetryMin = 5.0f, kRetryRandom = 5.0f; // ..._WALK_TO_INTERESTING_PLACE_FAILED.
     static constexpr float kChangeMin = 2.0f, kChangeMax = 10.0f; // Between picks of its activity.
+    static constexpr float kListenerTurn = 0.75f; // Of its turning speed, towards the talker.
 
 private:
     struct Visitor {
@@ -101,6 +107,7 @@ private:
         float next_change = 0; // The activity is picked again.
         float act_until = 0;   // What it plays now is over (Into, Outof, a one-shot activity).
         std::string activity;  // What it plays in Stay; empty: its own idle.
+        sim::TalkMode mode = sim::TalkMode::None; // The part its activity was picked for.
         bool looping = false;
         bool acting = false;   // This system has its animation.
         bool paused = false;   // Talked to: it goes on after.

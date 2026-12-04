@@ -194,3 +194,183 @@ TEST_CASE("Interesting places integration: Jack leans on a wall, and leaves it f
     CHECK(place->visitors().empty());
     CHECK_FALSE(places.driving(jack[0]));
 }
+
+namespace {
+
+// A map run with its NPCs going about their places.
+struct PlacesRun {
+    PlacesRun(const vfs::GameFileSystem& fs, const sim::Rules& rules, const char* map)
+        : bsp(formats::parse_bsp(*fs.read(std::string("maps/") + map + ".bsp"))), world(bsp), places(fs),
+          actions(fs), graph(game::NavGraph::load(fs, map)) {
+        world.set_files(&fs);
+        world.set_rules(&rules);
+        world.set_player_character(sim::Character::from_template(rules, "Player_Brujah", 1));
+        world.start();
+        world.spawn_player();
+        world.advance(0.1);
+        places.reset(graph ? &*graph : nullptr);
+    }
+    void run(float seconds) {
+        for (int i = 0; i < static_cast<int>(seconds * 60); ++i) {
+            t += 1.0f / 60.0f;
+            world.advance(1.0 / 60.0);
+            places.update(world, actions, t, 1.0f / 60.0f, rng, {});
+            actions.update(world, t);
+        }
+        for (const std::string& line : places.take_log()) {
+            MESSAGE(line);
+        }
+    }
+    const sim::PlaceConversation* conversation(const char* name) {
+        for (const sim::EntityId id : world.find_by_name(name)) {
+            if (const auto* c = dynamic_cast<const sim::PlaceConversation*>(world.entity(id))) {
+                return c;
+            }
+        }
+        return nullptr;
+    }
+
+    formats::BspFile bsp;
+    sim::World world;
+    game::NpcPlaces places;
+    game::NpcActions actions;
+    std::optional<game::NavGraph> graph;
+    std::mt19937 rng{5};
+    float t = 0;
+};
+
+} // namespace
+
+TEST_CASE("Interesting places integration: the parking garage's gang members talk, and are overheard") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    PlacesRun m(fs, rules, "la_parkinggarage_1");
+    const sim::PlaceConversation* talk = m.conversation("conversation_1");
+    REQUIRE(talk);
+    CHECK(talk->enabled());
+    CHECK_FALSE(talk->talking());
+    m.run(12.0f);
+    // Its two places each hold a gang member: the conversation runs, one
+    // the talker and one the listener.
+    REQUIRE(talk->places().size() == 2);
+    CHECK(talk->talking());
+    const sim::EntityId talker = talk->talker(m.world);
+    REQUIRE(talker != sim::kNoEntity);
+    sim::EntityId listener = sim::kNoEntity;
+    int talkers = 0, listeners = 0;
+    for (const sim::EntityId p : talk->places()) {
+        const auto* place = dynamic_cast<const sim::InterestingPlace*>(m.world.entity(p));
+        REQUIRE(place);
+        CHECK(place->conversation() == talk->id());
+        REQUIRE(place->arrivals().size() == 1);
+        talkers += place->talk_mode() == sim::TalkMode::Talker;
+        listeners += place->talk_mode() == sim::TalkMode::Listener;
+        if (place->arrivals().front() != talker) {
+            listener = place->arrivals().front();
+        }
+    }
+    CHECK(talkers == 1);
+    CHECK(listeners == 1);
+    REQUIRE(listener != sim::kNoEntity);
+    CHECK(m.places.listening_to(m.world, listener) == talker);
+    CHECK(m.places.listening_to(m.world, talker) == sim::kNoEntity);
+    // Each plays its part, and the listener has turned to the talker.
+    REQUIRE(m.actions.playing(talker));
+    CHECK(m.actions.playing(talker)->activity == "ACT_CONVERSE_NORMAL_TALK");
+    REQUIRE(m.actions.playing(listener));
+    CHECK(m.actions.playing(listener)->activity == "ACT_CONVERSE_NORMAL_LISTEN");
+    const formats::Vec3 a = m.world.entity(listener)->position(), b = m.world.entity(talker)->position();
+    const float to_talker = std::atan2(b[1] - a[1], b[0] - a[0]) * 57.29578f;
+    CHECK(std::abs(std::remainder(m.world.entity(listener)->yaw() - to_talker, 360.0f)) < 5.0f);
+    // No loop here, and nothing plays until the player crosses the trigger.
+    CHECK(talk->sound() == 0);
+
+    // The part changes hands within its 5 to 10 s.
+    float waited = 0;
+    for (; waited < 11.0f && talk->talker(m.world) == talker; waited += 0.25f) {
+        m.run(0.25f);
+    }
+    CHECK(talk->talker(m.world) == listener);
+    CHECK(waited < 10.5f);
+    REQUIRE(m.actions.playing(talker));
+    CHECK(m.actions.playing(talker)->activity == "ACT_CONVERSE_NORMAL_LISTEN");
+    REQUIRE(m.actions.playing(listener));
+    CHECK(m.actions.playing(listener)->activity == "ACT_CONVERSE_NORMAL_TALK");
+
+    // The trigger's PlayOneOffSound: the lines the player overhears, from
+    // the conversation, and at their end its places are switched off (the
+    // map's OnOneOffSoundComplete): the two leave and it is over.
+    m.world.fire_input(talk->id(), "PlayOneOffSound", {}, sim::kNoEntity, sim::kNoEntity);
+    m.run(0.5f);
+    REQUIRE(talk->sound() != 0);
+    CHECK(talk->playing_once());
+    const sim::Sound& heard = m.world.sounds().at(talk->sound());
+    CHECK(heard.path == "Character/CONVERSATIONS/Parking Garage/Elevator1.wav");
+    CHECK(heard.source == talk->id());
+    CHECK(heard.soundlevel == sim::soundlevel_for_radius(2500.0f));
+    const auto file = m.world.sound_file(heard.path);
+    REQUIRE(file);
+    MESSAGE("Elevator1.wav: " << file->seconds << " s");
+    CHECK(file->seconds > 5.0f);
+    m.run(file->seconds + 1.0f);
+    CHECK_FALSE(talk->talking());
+    CHECK(talk->sound() == 0);
+    for (const sim::EntityId p : talk->places()) {
+        const auto* place = dynamic_cast<const sim::InterestingPlace*>(m.world.entity(p));
+        CHECK_FALSE(place->enabled());
+        CHECK(place->arrivals().empty());
+        CHECK(place->talk_mode() == sim::TalkMode::None);
+    }
+    CHECK(m.places.place(talker) == sim::kNoEntity);
+}
+
+TEST_CASE("Interesting places integration: the warehouse's thugs stop talking as the player comes close") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    PlacesRun m(fs, rules, "sm_warehouse_1");
+    const sim::PlaceConversation* talk = m.conversation("intp_conversation_1");
+    REQUIRE(talk);
+    m.run(15.0f);
+    REQUIRE(talk->talking());
+    // Its murmur loops from the conversation, heard 1,500 units away.
+    REQUIRE(talk->sound() != 0);
+    CHECK(m.world.sounds().at(talk->sound()).path == "Environmental/People/Conversation1.wav");
+    CHECK(m.world.sounds().at(talk->sound()).loop);
+    CHECK_FALSE(talk->playing_once());
+    const sim::EntityId thug = talk->talker(m.world);
+    REQUIRE(thug != sim::kNoEntity);
+
+    // The player within player_dist (176): over, its places off, the thugs
+    // done there.
+    const formats::Vec3 at = talk->position();
+    REQUIRE(m.world.player());
+    m.world.player()->teleport(m.world, {at[0] + 100.0f, at[1], at[2] - 38.0f});
+    m.run(1.0f);
+    CHECK_FALSE(talk->talking());
+    CHECK(talk->places_off());
+    CHECK(talk->sound() == 0);
+    CHECK(m.places.place(thug) == sim::kNoEntity);
+    for (const sim::EntityId p : talk->places()) {
+        CHECK_FALSE(dynamic_cast<const sim::InterestingPlace*>(m.world.entity(p))->enabled());
+    }
+    // Still within 176 + 120: off.
+    m.world.player()->teleport(m.world, {at[0] + 250.0f, at[1], at[2] - 38.0f});
+    m.run(1.0f);
+    CHECK(talk->places_off());
+    // Away: the places are back, the thugs return to them and talk again.
+    m.world.player()->teleport(m.world, {at[0] + 600.0f, at[1], at[2] - 38.0f});
+    m.run(1.0f);
+    CHECK_FALSE(talk->places_off());
+    m.run(25.0f);
+    CHECK(talk->talking());
+}

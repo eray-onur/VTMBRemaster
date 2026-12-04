@@ -3859,6 +3859,13 @@ private:
                 look.partner = conversation_.look_at ? conversation_.look_at : player_eye;
             } else if (npc_combat_.fighting(id)) {
                 look.enemy = player_eye;
+            } else if (const sim::EntityId talker = places_.listening_to(*simulation_, id); talker != sim::kNoEntity) {
+                // At a place of a conversation: the one talking there.
+                for (const game::LookCandidate& c : candidates) {
+                    if (c.id == talker) {
+                        look.partner = c.eye;
+                    }
+                }
             } else if (const auto next = scripted_.waypoint(id)   ? scripted_.waypoint(id)
                                          : patrols_.waypoint(id) ? patrols_.waypoint(id)
                                                                  : places_.waypoint(id)) {

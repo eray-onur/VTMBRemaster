@@ -7,6 +7,7 @@
 #include "openbl/sim/npc.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 
 namespace openbl::game {
@@ -123,6 +124,18 @@ std::optional<formats::Vec3> NpcPlaces::waypoint(sim::EntityId id) const {
     return it != visitors_.end() && it->second.stage == Stage::Walk ? it->second.walk.next : std::nullopt;
 }
 
+sim::EntityId NpcPlaces::listening_to(const sim::World& world, sim::EntityId id) const {
+    const auto it = visitors_.find(id);
+    if (it == visitors_.end() || it->second.paused || it->second.stage != Stage::Stay) {
+        return sim::kNoEntity;
+    }
+    const auto* place = dynamic_cast<const sim::InterestingPlace*>(world.entity(it->second.place));
+    const auto* talk =
+        place ? dynamic_cast<const sim::PlaceConversation*>(world.entity(place->conversation())) : nullptr;
+    const sim::EntityId talker = talk ? talk->talker(world) : sim::kNoEntity;
+    return talker != id ? talker : sim::kNoEntity;
+}
+
 void NpcPlaces::leave(sim::World& world, NpcActions& actions, sim::EntityId id, Visitor& v, bool stop) {
     if (auto* place = dynamic_cast<sim::InterestingPlace*>(world.entity(v.place))) {
         const bool was_there = place->arrived(id);
@@ -140,6 +153,7 @@ void NpcPlaces::leave(sim::World& world, NpcActions& actions, sim::EntityId id, 
     v.place = sim::kNoEntity;
     v.acting = false;
     v.activity.clear();
+    v.mode = sim::TalkMode::None;
     v.walk = {};
 }
 
@@ -257,6 +271,19 @@ void NpcPlaces::update(sim::World& world, NpcActions& actions, float time, float
             leave(world, actions, id, v, true);
             v.stage = Stage::None;
         }
+        if (place && !place->enabled()) {
+            // The place switched off (0x102daac0): one on its way gives it
+            // up and looks again after a while; one at its activity is
+            // done there, by the way out if the type has one.
+            if (v.stage == Stage::Walk || v.stage == Stage::Face || v.stage == Stage::Into) {
+                log_.push_back(name_of(*e) + " gives up " + name_of(*place) + " (switched off)");
+                leave(world, actions, id, v, true);
+                v.stage = Stage::None;
+                v.retry_at = time + kRetryMin + uniform(rng, 0.0f, kRetryRandom);
+            } else if (v.stage == Stage::Stay) {
+                v.stay_until = time;
+            }
+        }
         switch (v.stage) {
         case Stage::None: {
             // TASK_FIND_INTERESTING_PLACE; none to go to: it stands 5 to
@@ -328,13 +355,43 @@ void NpcPlaces::update(sim::World& world, NpcActions& actions, float time, float
                 v.stage = Stage::Wait;
                 break;
             }
+            // In a conversation (0x102aa2e9): the talker plays from the
+            // type's Talker_Activities and the rest from its
+            // Listener_Activities (a type with none: its Activities), at
+            // once as the part changes hands; the listeners look at the
+            // talker (the viewer's eyes, by listening_to) and, if the
+            // conversation says so, turn to them at three quarters of their
+            // turning speed.
+            const sim::TalkMode mode = place->talk_mode();
+            const PlaceType::Activities& list = mode == sim::TalkMode::Talker && !type->talker.empty() ? type->talker
+                                                : mode == sim::TalkMode::Listener && !type->listener.empty()
+                                                    ? type->listener
+                                                    : type->activities;
+            if (const auto* talk = dynamic_cast<const sim::PlaceConversation*>(world.entity(place->conversation()))) {
+                const sim::Entity* talker = world.entity(talk->talker(world));
+                if (talker && talker->id() != id && talk->turn_towards_talker()) {
+                    const formats::Vec3 to = talker->position(), at = e->position();
+                    if (std::hypot(to[0] - at[0], to[1] - at[1]) > 1.0f) {
+                        const float yaw = std::atan2(to[1] - at[1], to[0] - at[0]) * 57.29578f;
+                        npc_turn_to(world, *e, yaw, dt * kListenerTurn);
+                    }
+                }
+            }
             // Its activity: picked again as a sequence that does not loop
             // ends, and every 2 to 10 s while one loops (0x102aa210).
-            const bool over = !v.activity.empty() && !v.looping ? time >= v.act_until : time >= v.next_change;
+            const bool over = mode != v.mode || (!v.activity.empty() && !v.looping ? time >= v.act_until
+                                                                                   : time >= v.next_change);
             if (!over) {
                 break;
             }
-            const std::string activity = PlaceType::pick(type->activities, rng);
+            if (mode != v.mode) {
+                log_.push_back(name_of(*e) + (mode == sim::TalkMode::Talker     ? " talks at "
+                                              : mode == sim::TalkMode::Listener ? " listens at "
+                                                                                : " is done talking at ") +
+                               name_of(*place));
+            }
+            v.mode = mode;
+            const std::string activity = PlaceType::pick(list, rng);
             const auto info = own_idle(activity) ? std::nullopt : actions.sequence(world, id, activity);
             v.next_change = time + uniform(rng, kChangeMin, kChangeMax);
             if (!info) {
