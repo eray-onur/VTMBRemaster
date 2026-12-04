@@ -21,6 +21,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <numbers>
+#include <random>
 
 namespace openbl::sim {
 
@@ -251,6 +252,104 @@ const formats::SurfaceProperties& World::surface_properties() const {
         }
     }
     return *surface_properties_;
+}
+
+const GameSound* World::game_sound(std::string_view name) const {
+    const auto lower = [](std::string s) {
+        for (char& c : s) {
+            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        }
+        return s;
+    };
+    if (!game_sounds_) {
+        game_sounds_.emplace();
+        const auto read = [&](std::string_view path) -> std::optional<formats::KvDocument> {
+            const auto data = files_ ? files_->read(path) : std::nullopt;
+            if (!data) {
+                return std::nullopt;
+            }
+            return formats::parse_keyvalues(std::string(reinterpret_cast<const char*>(data->data()), data->size()));
+        };
+        // Two ends of a range ("0.6,0.4": between them), or one value.
+        const auto range = [](const std::string& v, float& lo, float& hi) {
+            const std::size_t comma = v.find(',');
+            const float a = static_cast<float>(std::atof(v.c_str()));
+            const float b = comma == std::string::npos ? a : static_cast<float>(std::atof(v.c_str() + comma + 1));
+            lo = std::min(a, b);
+            hi = std::max(a, b);
+        };
+        if (const auto manifest = read("scripts/game_sounds_manifest.txt")) {
+            for (const formats::KvNode& root : manifest->roots) {
+                for (const formats::KvNode& entry : root.children) {
+                    if (entry.is_block || !formats::iequals(entry.key, "precache_file")) {
+                        continue;
+                    }
+                    const auto script = read(entry.value);
+                    if (!script) {
+                        continue;
+                    }
+                    for (const formats::KvNode& sound : script->roots) {
+                        if (!sound.is_block) {
+                            continue;
+                        }
+                        GameSound g;
+                        for (const formats::KvNode& kv : sound.children) {
+                            if (formats::iequals(kv.key, "wave") && !kv.is_block) {
+                                g.waves.push_back(kv.value);
+                            } else if (formats::iequals(kv.key, "rndwave") && kv.is_block) {
+                                for (const formats::KvNode& w : kv.children) {
+                                    if (formats::iequals(w.key, "wave") && !w.is_block) {
+                                        g.waves.push_back(w.value);
+                                    }
+                                }
+                            } else if (formats::iequals(kv.key, "volume")) {
+                                if (!formats::iequals(kv.value, "VOL_NORM")) {
+                                    range(kv.value, g.volume_lo, g.volume_hi);
+                                }
+                            } else if (formats::iequals(kv.key, "pitch")) {
+                                float lo = 100, hi = 100;
+                                if (!kv.value.starts_with("PITCH_NORM")) {
+                                    range(kv.value, lo, hi);
+                                }
+                                g.pitch_lo = static_cast<int>(lo);
+                                g.pitch_hi = static_cast<int>(hi);
+                            } else if (formats::iequals(kv.key, "soundlevel")) {
+                                // SNDLVL_75dB, SNDLVL_NORM (75), or a number.
+                                std::string v = kv.value;
+                                if (formats::iequals(v, "SNDLVL_NORM")) {
+                                    g.soundlevel = 75;
+                                } else {
+                                    const std::size_t digit = v.find_first_of("0123456789");
+                                    g.soundlevel = digit == std::string::npos ? 75 : std::atoi(v.c_str() + digit);
+                                }
+                            }
+                        }
+                        game_sounds_->emplace(lower(sound.key), std::move(g));
+                    }
+                }
+            }
+        }
+    }
+    const auto it = game_sounds_->find(lower(std::string(name)));
+    return it == game_sounds_->end() ? nullptr : &it->second;
+}
+
+SoundId World::play_game_sound(EntityId source, std::string_view name, float volume) {
+    const GameSound* g = game_sound(name);
+    if (!g || g->waves.empty()) {
+        return 0;
+    }
+    Sound s;
+    s.path = pick_sound(g->waves);
+    s.source = source;
+    if (const Entity* e = entity(source)) {
+        s.origin = e->position();
+    }
+    std::uniform_real_distribution<float> v(g->volume_lo, g->volume_hi);
+    s.volume = std::clamp(v(sound_rng_) * volume, 0.0f, 1.0f);
+    s.pitch = static_cast<float>(std::uniform_int_distribution<int>(g->pitch_lo, g->pitch_hi)(sound_rng_)) / 100.0f;
+    s.soundlevel = g->soundlevel;
+    return start_sound(std::move(s));
 }
 
 const formats::SurfaceProperty& World::surface(std::int32_t texinfo) const {

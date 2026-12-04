@@ -30,6 +30,7 @@
 #include <queue>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -81,6 +82,14 @@ struct LevelChange {
     std::string map;
     std::string landmark;
     formats::Vec3 offset{};
+};
+
+// A model's collision shape for traces: its .phy's pieces (VPhysics), else
+// its box.
+struct PropShape {
+    bool loaded = false;
+    std::vector<formats::PhyConvex> pieces; // Model space.
+    std::optional<std::pair<formats::Vec3, formats::Vec3>> box;
 };
 
 class World {
@@ -208,7 +217,14 @@ public:
     // (the game's, outliving the world): scheme files and the lengths that
     // end one-shots. Without files schemes are empty and a one-shot is over
     // at once.
-    void set_files(const vfs::GameFileSystem* files) { files_ = files; }
+    void set_files(const vfs::GameFileSystem* files) {
+        files_ = files;
+        surface_properties_.reset(); // Read again from these files.
+        texinfo_surfaces_.clear();
+        game_sounds_.reset();
+        prop_shapes_.clear();
+        physics_shapes_.clear();
+    }
     const vfs::GameFileSystem* files() const { return files_; }
     SoundId start_sound(Sound sound);
     void set_sound_volume(SoundId id, float volume);
@@ -325,6 +341,12 @@ public:
     // or without files).
     const formats::SurfaceProperty& surface(std::int32_t texinfo) const;
     const formats::SurfaceProperties& surface_properties() const;
+    // A game sound by its name (case-insensitive); null if no sound script
+    // has it, or without files.
+    const GameSound* game_sound(std::string_view name) const;
+    // Plays one: one of its waves, at its volume times `volume`, its pitch
+    // and sound level, from `source`. 0 if there is no such sound.
+    SoundId play_game_sound(EntityId source, std::string_view name, float volume = 1.0f);
     // One of a surface's or scheme's sound files, picked at random (empty if
     // the list is).
     std::string pick_sound(const std::vector<std::string>& files);
@@ -407,6 +429,27 @@ public:
                 EntityId ignore = kNoEntity, EntityId ignore2 = kNoEntity) const;
     // The topmost parent of an entity (itself if it has none).
     EntityId family(EntityId id) const;
+    // Until unfocus_traces, trace looks only at the brush entities, props
+    // and characters whose bounds meet the box [lo, hi] (a body's points
+    // swept over a substep: thirty-two traces at the few things near them
+    // rather than at every one of the map). Traces must stay inside the box.
+    // Between begin_trace_focus and end_trace_focus, the entities' poses do
+    // not change (a physics substep's collisions): each is read once, at
+    // the beginning, rather than at each focus.
+    void focus_traces(const formats::Vec3& lo, const formats::Vec3& hi);
+    void unfocus_traces() {
+        focus_.active = false;
+        collision_->unfocus();
+    }
+    void begin_trace_focus();
+    void end_trace_focus() { focus_.table = false; }
+    // In the focus, what a box starting in it is not stopped by: a
+    // displacement (a surface, not a solid) or a character (a box overlapping
+    // one is let out of it). A box trace finding nothing does not show the
+    // focus empty then.
+    bool focus_has_surfaces() const;
+    // The collision shape of a model's body (its .phy), read once.
+    const PhysicsShape* physics_shape(std::string_view model);
     // A point swept against prop entity `id` alone, as it is posed now (as
     // trace finds the props); fraction 1 if it has no hull.
     Trace trace_prop(EntityId id, const formats::Vec3& start, const formats::Vec3& end) const;
@@ -575,6 +618,56 @@ private:
     // trace's NPC hulls, onto what it found among the brushes.
     void trace_npcs(const formats::Vec3& start, const formats::Vec3& end, const formats::Vec3& mins,
                     const formats::Vec3& maxs, EntityId ignore, Trace& best) const;
+    // The entities of the NPC classes that stand in the way, found once
+    // (entities are only ever added; their classes do not change).
+    mutable std::vector<EntityId> npc_solids_;
+    mutable std::size_t npc_solids_scanned_ = 0;
+    const std::vector<EntityId>& npc_solids() const;
+    struct TraceFocus {
+        bool active = false;
+        // The brush entities and props near, each posed once for the traces
+        // that follow, and the characters standing near.
+        struct Brush {
+            EntityId id = 0;
+            std::size_t model = 0;
+            Transform pose;         // Its model space to the world.
+            formats::Vec3 centre{}; // Its model's sphere ...
+            float radius = 0;       // ... about here, this big.
+            EntityId family = 0;
+            bool debris = false;
+        };
+        struct Prop {
+            EntityId id = 0;
+            std::size_t group = 0;
+            Transform pose;            // Its hull group's space to the world.
+            formats::Vec3 centre{};    // Its hull's sphere ...
+            float radius = 0;          // ... about here, this big.
+            EntityId family = 0;
+            bool debris = false, light = false; // Light: an NPC shoves it.
+        };
+        struct Npc {
+            EntityId id = 0;
+            formats::Vec3 at{};
+        };
+        std::vector<Brush> brushes;
+        std::vector<Prop> props;
+        std::vector<Npc> npcs;
+        bool player = false; // The player's box meets the focus.
+        // All of them, as begin_trace_focus found them.
+        bool table = false;
+        std::vector<Brush> all_brushes;
+        std::vector<Prop> all_props;
+        std::vector<Npc> all_npcs;
+    };
+    TraceFocus focus_;
+    void build_trace_focus();
+    // The props' shapes for traces (add_prop_collision) and their bodies'
+    // (physics_shape), each model's read once from files_.
+    std::map<std::string, PropShape> prop_shapes_;
+    std::map<std::string, std::optional<PhysicsShape>, std::less<>> physics_shapes_;
+    // A prop entity's pose in the map (its origin and angles), read once.
+    mutable std::unordered_map<EntityId, Transform> prop_map_poses_;
+    const Transform& prop_map_pose(EntityId id) const;
 
     const formats::BspFile& bsp_;
     std::vector<std::unique_ptr<Entity>> entities_;
@@ -630,6 +723,9 @@ private:
         std::vector<EntityId> inside;
     };
     std::vector<NpcTouchVolume> npc_triggers_;
+    // Those physics objects can touch (spawnflag 8), and the bodies in each.
+    std::vector<NpcTouchVolume> prop_triggers_;
+    void touch_props();
     std::vector<EntityId> moved_npcs_;
     bool retouch_npcs_ = true;
     void touch_npcs();
@@ -645,7 +741,7 @@ private:
     // entity's motion when last looked at; push_player moves the player
     // with those that moved into them or carry them.
     std::map<EntityId, Transform> brush_poses_;
-    void push_player();
+    void push_player(double seconds);
     std::priority_queue<Event, std::vector<Event>, Later> events_;
     std::uint64_t next_order_ = 0;
     double time_ = 0.0;
@@ -685,6 +781,7 @@ private:
     std::optional<double> last_combat_;
     std::vector<DamageEvent> damage_events_;
     mutable std::optional<formats::SurfaceProperties> surface_properties_;
+    mutable std::optional<std::map<std::string, GameSound, std::less<>>> game_sounds_; // By lowercase name.
     mutable std::map<std::int32_t, const formats::SurfaceProperty*> texinfo_surfaces_;
     mutable std::optional<formats::ZipArchive> pak_; // The map's pakfile, for its own materials.
     std::mt19937 sound_rng_{20031116}; // Bloodlines' release date.

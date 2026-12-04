@@ -26,6 +26,11 @@ bool Trigger::active_for_npcs() const {
     return enabled_ && !hidden() && !removed() && (spawnflags() & 2);
 }
 
+bool Trigger::active_for_props() const {
+    // Spawnflag 8: physics objects do (Source's SF_TRIGGER_ALLOW_PHYSICS).
+    return enabled_ && !hidden() && !removed() && (spawnflags() & 8);
+}
+
 bool Trigger::accepts(World& world, EntityId activator) const {
     const std::string_view filter = value("filtername");
     return filter.empty() || passes_filter(world, filter, activator);

@@ -13,7 +13,7 @@ The original's physics is **Ipion** (IVP), in `Bin/vphysics.dll`, under Source's
 | 1 | 645 | Starts asleep: still until something wakes it |
 | 2 | 39 | Causes impact damage ([below](#impact-damage)) |
 | 4 | 382 | Debris (see [below](#debris)) |
-| 8 | 53 | Motion disabled: never moves until `EnableMotion` |
+| 8 | 53 | Nothing to the player's world: CPhysicsProp's Spawn (`0x10191450`) only withholds an `AddFlag2(2)`, which only Source's unused gravity gun reads (`0x10411175`). (OpenBL first took it for Source's "motion disabled" and froze these props.) |
 
 Every other prop is awake from the first tick and falls or settles during the map's first moments, as in the original. Props the mappers left in the air fall: the theatre chairs heaped over the stalls of `hw_chinese_1`, a speaker there, the gurneys stacked three high in `la_hospital_1`. In all, 132 of the 1,351 bodies move more than 4 units as their maps start.
 
@@ -41,10 +41,12 @@ Each prop is one rigid body: its mass centre, turn, velocity and spin, an inerti
 
 - **Two bodies** share a push by their masses and turns, so a blow carries over (the one struck wakes, unless the push is under 0.1 units: a body settling on one asleep leaves it asleep). Each contact is solved once: a body awake pushes its own points out of others, and only the points of bodies asleep or frozen are pushed out of an awake one by it.
 - **Resting.** Traces stop a hair short of a surface, so a corner at rest touches it only now and then. Within 0.25 units of the surface it last touched, friction still holds it, against the load gravity puts on it.
-- **Overlaps the map makes.** A point that begins deep in something (a chair's leg in the hull of the table it is pushed under) keeps out of the map's brushes alone until it comes out. An overlap already there is eased out at no more than 60 units/s and adds no speed (pushed out at once, a prop set into another was flung). Two props placed deep in each other (a morgue tray in its bracket, two jars on one pedestal) do not collide with each other at all.
+- **Overlaps the map makes.** A point that begins deep in something (a chair's leg in the hull of the table it is pushed under) keeps out of the map's brushes alone until it comes out. An overlap already there is eased out at no more than 60 units/s and adds no speed (pushed out at once, a prop set into another was flung), except for a body a constraint holds ([Constraints](#constraints)). Two props placed deep in each other (a morgue tray in its bracket, two jars on one pedestal) do not collide with each other at all.
 - **Rolling resistance:** while it touches something, its spin is slowed by 1.5 a second, so a barrel set rolling stops.
 - **Sleep:** a body whose points have all stayed within 1.5 units of where they were for half a second sleeps; something that strikes it, `Wake`, or a push wakes it.
 - No faster than 4,000 units/s. A body fallen 512 units below the map's bounds stops.
+- **A frame at a time.** The game steps the physics as `PhysFrame` (`vampire.dll` `0x1002ea90`) steps the original's: a frame longer than a second steps none (its console says "Reset physics clock"), any other a tenth of a second at most (`PhysicsProps::set_frame_limited`, which the game turns on). Slow frames slow the physics down rather than owing more ticks each frame than the last. Tests step all they ask for.
+- **Cost** (OpenBL's). Each substep, the entities are read once (`World::begin_trace_focus`). Each body's traces then look only at what is near where its points went (`World::focus_traces`): the brush entities, props and characters, and the map's own brushes, displacement pieces and static props' hulls, gathered once for the body's 32 traces (`Collision::focus`). A body with nothing at all in that box is not traced point by point, unless a displacement or a character is near (a box test does not find itself in those). Elsewhere, the map's traces skip a leaf's brushes their box misses by each brush's bounds, find displacements by a grid, and trace a point against a triangle by where it crosses its plane; shapes are read once a model; a new body is placed against what is near it. With 57 bodies awake (`sm_junkyard_1`'s crates burst under the car) a tick takes 8 to 11 ms, and the frame they burst in 11 ms (it was 150 ms and more, and slow frames owed ever more ticks).
 
 **Saved games** keep each body's sleep, frozen state and velocities (`physics` in the world's state); where it lies is its entity's motion. A save from before props moved has them as their maps place them.
 
@@ -204,10 +206,10 @@ Things struck by a physics object are hurt by it only when the striker **causes*
 | characters | what they strike has flag `0x20000000` | always |
 | the world, anything else | no | no |
 
-So nothing breaks by falling or being thrown against a wall: only those few strikers hurt what they hit. The damage is Source's `CalculatePhysicsImpactDamage` with the NPC table (`CalculateDefaultPhysicsDamage`, `0x10152060`; the player's table at `0x1057d268`, the NPCs' at `0x1057d360`):
+So nothing breaks by falling or being thrown against a wall: only those few strikers hurt what they hit. A blow is a collision that begins (Ipion's collision events are new contacts; staying in touch is friction): two things resting or pushed together are not struck again each tick. And what a character is pushing does not hurt them: `TakeDamageFromCollision` skips the striker the struck pushed that frame (`0x100a84a6`), so walking into the junkyard's crates (which cause impact damage) hurts nobody. (Until this was put right, touching one killed the player.) The damage is Source's `CalculatePhysicsImpactDamage` with the NPC table (`CalculateDefaultPhysicsDamage`, `0x10152060`; the player's table at `0x1057d268`, the NPCs' at `0x1057d360`):
 
 - **Too slight, none:** the striker under 2 kg, or under 5 kg and slower than 36 units/s, or slower than 24 units/s and turning slower than 360°/s.
-- **Turning:** if it turns faster than 360°/s, its angular momentum (its inertia times its turning, degrees) × the scale, read in the angular table (10,000: 10; 22,500: 25; 40,000: 50; 62,500: 500).
+- **Turning:** if it turns faster than 360°/s, its angular momentum × the scale, read in the angular table (10,000: 10; 22,500: 25; 40,000: 50; 62,500: 500). The momentum is its inertia in kilogram square metres (Ipion's, as `GetInertia` gives it) times its turning in degrees a second.
 - **The blow:** the energy each lost in the collision (the drop in speed, squared, times the mass; the striker's × 4 from 500 kg), over the struck's mass, × the scale, read in the linear table (22,500: 5; 62,500: 10; 122,500: 50; 250,000: 100; 1,000,000: 500), added on.
 - A striker under 5 kg does at most 2.
 - **The scale** is the struck's `physdamagescale` (0.1 for 0: CBreakableProp's Spawn).
@@ -234,6 +236,8 @@ It is a crush's damage (`DMG_CRUSH`) from the striker, so it pushes as well. Cod
 - **Breaking:** a constraint breaks when a tick's correction, as a force, exceeds its limit taken as a weight: the pounds as kilograms × 800 (`sv_gravity`). So a 50 lb ball socket holds a pan against a hard knock but not a blow of 3,000 units/s.
 - **Names:** a name for something without a body (a `prop_dynamic` rail, a light) holds to it as to the world.
 - **Drag:** a body a constraint holds loses 6 of its speed and spin a second, standing in for Ipion's air drag (`air_density`, not read). Without it a hanging pan swung for ever.
+- **Tethers:** a body hanging from the world through two links or more is kept, after the passes, no further from the world's point than the rigid links above it reach (moving it alone; the force counts on each link). `la_dane_1`'s ten-ton cargo hangs from the crane by a 20 kg hook: the passes alone moved the hook nearly all the way each time, and the cargo sagged 220 units while the hook flailed.
+- **Overlaps:** a body a constraint holds is not eased out of what it overlaps ([OpenBL's solver](#openbls-solver)); it stays where the constraint holds it. `sp_soc_2`'s `shutter11` is hinged half a unit into its window frame: eased out each substep and pulled back by its hinge, it never came to rest.
 
 Not built: `hingefriction` (3 hinges set it), `phys_thruster` (3), `phys_animlink` (1), `phys_constraintsystem`.
 
@@ -245,11 +249,44 @@ The player and NPCs stand in a prop's way (`contents::Monster` in the bodies' tr
 
 *Not built:* the original's NPCs pushing props by their physics shadows; `npc_kickable` (an NPC tactic: kicking a prop at its enemy, from `info_node_kick_at` and `info_node_kick_over`).
 
+## env_physimpact
+
+97 in the maps (the junkyard's cars knocked at the player, `sp_soc_1`'s and `sp_soc_2`'s traps). `Impact` (`CPhysImpact`, `0x1004f030`) pushes the physics object a line from it meets. Code: `sim::PhysImpact`. Test: "sm_junkyard_1's first car".
+
+- **The line:** towards the middle of the entity `directionentityname` names (as long as to that entity's origin), else towards `target_position` (as far as it). Spawnflag 2 makes it far longer (56,756 units).
+- **The push:** where the line meets the object, against the surface it meets. Its size is `magnitude`, less by how far along the line it met it unless spawnflag 1 or 2, times the object's mass with spawnflag 4 (so a speed whatever the mass).
+- **Spawnflag 8** (with a direction entity): no line; that entity is pushed at its middle, back along the direction, as the code has it.
+
+In `sm_junkyard_1` the killers' scripted sequences knock three cars this way (spawnflag 5: no falloff, a speed of `magnitude`). The first flies into `car_hit_crates`, a trigger physics objects touch ([Triggers](#triggers-touched-by-props)), which blows the crates apart.
+
+The wind in `sp_soc_1` and `sp_soc_2`: `shuttertimer` (a `logic_timer`, at random every 1 to 3 s) fires `shutterimpact` and `shutterimpactb`, which bang the shutters on their hinges, so they never come to rest. Likewise `la_dane_1`'s timers (every 1 to 10 s) sway the cargo and hooks on the deck with env_physexplosions (`cargosway`, `hooksway`). Tested: "constraints hold hooks, pans and shutters" (the wind moves `shutter4`); "every map's props come to rest" leaves those pushes out.
+
+## Triggers touched by props
+
+A trigger with spawnflag 8 is touched by physics objects too (Source's `SF_TRIGGER_ALLOW_PHYSICS`; 21 in the maps): a body whose box enters its volume touches it (`OnStartTouch`, `OnEndTouch`), as the player and NPCs do, through the trigger's filter. Code: `World::touch_props`.
+
+## Moving brushes
+
+A solid brush entity that moves (a door, a rotating brush) carries the props it moves into, as Source's pushers push: each body one of whose points it now holds, and did not before, is moved as the brush moved and goes on at that speed (`PhysicsProps::push_by_brush`). The junkyard's `car_stack_tipper` is a door meant to tip the car stack so, once something opens it (not traced: no map output does). *OpenBL's:* Ipion pushes them by the brush's shadow, not read.
+
+## Impact sounds
+
+A prop that strikes something plays its material's impact sound (`CBaseEntity::VPhysicsCollision`, `0x100a6640`, then PhysCollisionSound, `0x10031d50`). Code: `PhysicsProps::impact_sounds`, `World::game_sound`. Test: "a prop that lands hard".
+
+- **Each prop its own:** each body in a collision plays its own material's `impact`: a game sound name (`Metal_Barrel.Impact`), from the sound scripts `scripts/game_sounds_manifest.txt` precaches (Bloodlines': `game_sounds_surfaceproperties.txt`).
+- **Volume:** (speed ÷ 320)² of full (`0x10449298`), times the game sound's own volume (a value, or between two). It is played at the game sound's pitch and sound level, one of its waves at random.
+- **Limits:** nothing under `physics_impact_sound_min` (0.1: 101 units/s), at most `physics_impact_sound_max` (1), not within 0.025 s of its last, nothing if either material's `gamematerial` is X.
+- **Noise:** NPCs hear it (`PHYSICS_LOUD`, once a second for each) as the doing of whoever let go of the prop in the last 10 seconds, which is the player's drop or throw (the physics attacker, `0x100a8240`).
+- *OpenBL's:* the speed is the contact's closing speed, the fastest of the tick's.
+
+**No scrape sounds.** The original's friction handler (`CBaseEntity::VPhysicsFriction`, `0x100a6800`, then PhysFrictionSound, `0x100324b0`) only tells NPCs (`PHYSICS_MEDIUM`, for what a character set sliding). It plays nothing, so the materials' `scrape` sounds are never heard in Bloodlines. Not built: that noise.
+
+**A fix that came with it:** the world now takes its files when the props' bodies are made (`World::load_prop_collision`). Until now the game gave them only afterwards, so every body had read the default material (friction 0.8, elasticity 0.25) rather than its own.
+
 ## Not built
 
 - Impact damage on characters (above).
 - NPCs' blows and shots at props; the original's first-frame rule (damage in the frame a prop was made only fires its events).
 - `prop_ragdoll` (38).
 - `func_breakable` (135): brushes that break.
-- Impact and scrape sounds.
 - Ipion's own drag (an air density and each object's drag coefficient) and its contact solver.

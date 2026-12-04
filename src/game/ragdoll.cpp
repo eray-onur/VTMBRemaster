@@ -140,13 +140,18 @@ std::optional<Ragdoll> Ragdoll::make(const formats::MdlFile& mdl, const formats:
         body.com = solid.mass_center;
         const float mass = std::max(info.mass, 1.0f);
         body.inv_mass = 1.0f / mass;
-        const float radius = std::max(solid.radius, 2.0f);
-        body.inv_inertia = 1.0f / (0.4f * mass * radius * radius);
-        // Collision points: the corners of its pieces' box in the bone's
-        // space, a little inside, and its middle.
+        // The solid's damping and material, as RagdollCreate gives them to
+        // Ipion (the gang member's: 0.05, 2 to 5, flesh).
+        body.damping = info.damping;
+        body.rot_damping = info.rotation_damping;
+        body.surface = info.surface_prop;
+        // Its turning: a box's inertia of the hull's size, the three axes'
+        // mean (OpenBL's; Ipion's from the hull itself).
         Vec3 lo{1e9f, 1e9f, 1e9f}, hi{-1e9f, -1e9f, -1e9f};
+        std::vector<Vec3> hull;
         for (const formats::PhyConvex& piece : solid.pieces) {
             for (const auto& p : piece.vertices) {
+                hull.push_back({p[0], p[1], p[2]});
                 for (int k = 0; k < 3; ++k) {
                     lo[k] = std::min(lo[k], p[k]);
                     hi[k] = std::max(hi[k], p[k]);
@@ -154,15 +159,42 @@ std::optional<Ragdoll> Ragdoll::make(const formats::MdlFile& mdl, const formats:
             }
         }
         if (lo[0] <= hi[0]) {
+            const float x = std::max(hi[0] - lo[0], 2.0f), y = std::max(hi[1] - lo[1], 2.0f),
+                        z = std::max(hi[2] - lo[2], 2.0f);
+            // Times the solid's "inertia" (the model's $inertia: 5 for the
+            // characters', which turn their limbs that much harder).
+            body.inv_inertia = 18.0f / (mass * (x * x + y * y + z * z) * std::max(info.inertia, 0.01f));
+            // Collision points: the hull's own corners, the twelve farthest
+            // apart, a tenth of the way in towards its middle (OpenBL's: on the
+            // hull itself, limbs snag on each other), and its middle.
             const Vec3 mid = scale(add(lo, hi), 0.5f);
-            for (int c = 0; c < 8; ++c) {
-                Vec3 p;
-                for (int k = 0; k < 3; ++k) {
-                    p[k] = mid[k] + ((c >> k) & 1 ? 0.8f : -0.8f) * (hi[k] - lo[k]) * 0.5f;
+            std::vector<float> nearest(hull.size(), 1e30f);
+            std::size_t pick = 0;
+            for (std::size_t i = 0; i < hull.size(); ++i) {
+                if (length(sub(hull[i], mid)) > length(sub(hull[pick], mid))) {
+                    pick = i;
                 }
-                body.points.push_back(sub(p, body.com));
+            }
+            for (int n = 0; n < 12 && !hull.empty(); ++n) {
+                body.points.push_back(sub(add(mid, scale(sub(hull[pick], mid), 0.9f)), body.com));
+                float best = -1;
+                std::size_t next = pick;
+                for (std::size_t i = 0; i < hull.size(); ++i) {
+                    nearest[i] = std::min(nearest[i], length(sub(hull[i], hull[pick])));
+                    if (nearest[i] > best) {
+                        best = nearest[i];
+                        next = i;
+                    }
+                }
+                if (best < 0.5f) {
+                    break;
+                }
+                pick = next;
             }
             body.points.push_back(sub(mid, body.com));
+        } else {
+            const float radius = std::max(solid.radius, 2.0f);
+            body.inv_inertia = 1.0f / (0.4f * mass * radius * radius);
         }
         const formats::MdlMatrix& m = pose[static_cast<std::size_t>(bone)];
         body.q = from_matrix(m);
@@ -271,7 +303,7 @@ void Ragdoll::solve_joint(const Joint& j) {
     }
 }
 
-void Ragdoll::collide(const sim::World& world, Body& b, sim::EntityId ignore, float h) {
+void Ragdoll::collide(const sim::World& world, Body& b, sim::EntityId ignore) {
     constexpr std::int32_t kMask = sim::contents::Solid | sim::contents::Window | sim::contents::Grate |
                                    sim::contents::Moveable;
     for (const Vec3& local : b.points) {
@@ -287,12 +319,20 @@ void Ragdoll::collide(const sim::World& world, Body& b, sim::EntityId ignore, fl
         if (depth <= 0) {
             continue;
         }
-        // Out along the surface's normal, and friction: most of its slide
-        // along the surface taken back.
+        // Out along the surface's normal, and friction: Coulomb's, the two
+        // materials' friction times the depth, against its slide (as the
+        // props', docs/scripting/physics.md#openbls-solver).
         Vec3 fix = scale(n, depth);
         const Vec3 moved = sub(p, before);
         const Vec3 slide = sub(moved, scale(n, dot(moved, n)));
-        fix = sub(fix, scale(slide, std::min(1.0f, 0.6f + 20.0f * h)));
+        const auto friction = [](const formats::SurfaceProperty& s) {
+            const auto& v = s.all("friction");
+            return v.empty() ? 0.8f : static_cast<float>(std::atof(v.front().c_str()));
+        };
+        const float mu = friction(world.surface_properties().find(b.surface)) * friction(world.surface(t.texinfo));
+        if (const float along = length(slide); along > 1e-6f) {
+            fix = sub(fix, scale(slide, std::min(1.0f, mu * depth / along)));
+        }
         const float d = length(fix);
         if (d < 1e-5f) {
             continue;
@@ -329,14 +369,14 @@ void Ragdoll::step(const sim::World& world, float dt, sim::EntityId ignore) {
             }
         }
         for (Body& b : bodies_) {
-            collide(world, b, ignore, h);
+            collide(world, b, ignore);
         }
         for (Body& b : bodies_) {
             b.v = scale(sub(b.x, b.x_prev), 1.0f / h);
             b.w = scale(rotation_vector(mul(b.q, conj(b.q_prev))), 1.0f / h);
-            // A little damping, more for spinning.
-            b.v = scale(b.v, 1.0f - 0.2f * h);
-            b.w = scale(b.w, 1.0f - 3.0f * h);
+            // The solid's own damping, of its speed and its turning.
+            b.v = scale(b.v, std::max(0.0f, 1.0f - b.damping * h));
+            b.w = scale(b.w, std::max(0.0f, 1.0f - b.rot_damping * h));
         }
     }
     // How far its fastest body went this step (not the substeps' jitter).

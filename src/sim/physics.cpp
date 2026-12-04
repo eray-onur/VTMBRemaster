@@ -151,6 +151,8 @@ const ImpactTable kNpcImpactTable{{{22500, 5}, {62500, 10}, {122500, 50}, {25000
                                   {{10000, 10}, {22500, 25}, {40000, 50}, {62500, 500}},
                                   576, 129600, 2, 5, 2, 1296, 500, 4};
 
+constexpr float kSquareMetresPerSquareInch = 0.0254f * 0.0254f;
+
 // ReadDamageTable: the damage of the last entry whose impulse it reaches.
 float read_damage_table(const std::vector<ImpactEntry>& table, float impulse) {
     float damage = 0;
@@ -315,6 +317,9 @@ std::optional<PhysicsShape> PhysicsShape::from_phy(const formats::PhyFile& phy) 
         }
     }
     out.extent = {hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]};
+    for (const auto& p : all) {
+        out.reach = std::max(out.reach, length(sub(p, out.mass_center)));
+    }
     out.breaks = phy.breaks;
     // The corners that stand out most: the farthest from the middle first,
     // then each time the one farthest from those taken.
@@ -382,6 +387,7 @@ void PhysicsProps::add(World& world, EntityId id, const PhysicsShape& shape, boo
         b.mass = std::clamp(b.mass, 0.5f, 1000000.0f);
     }
     const formats::SurfaceProperty& material = world.surface_properties().find(shape.surface_prop);
+    b.surface = shape.surface_prop;
     b.friction = number(material, "friction", 0.8f);
     b.elasticity = number(material, "elasticity", 0.25f);
     b.damping = shape.damping;
@@ -395,6 +401,7 @@ void PhysicsProps::add(World& world, EntityId id, const PhysicsShape& shape, boo
         b.points.push_back(sub(p, b.com));
         b.radius = std::max(b.radius, length(b.points.back()));
     }
+    b.reach = std::max(b.radius, shape.reach);
     b.buried.assign(b.points.size(), false);
     b.outside.assign(b.points.size(), {});
     b.touching.assign(b.points.size(), {});
@@ -406,7 +413,10 @@ void PhysicsProps::add(World& world, EntityId id, const PhysicsShape& shape, boo
     const int flags = e->spawnflags();
     b.held = held;
     if (e->classname() == "prop_physics") {
-        b.frozen = (flags & 8) != 0 || held;
+        // (Spawnflag 8 freezes nothing in Bloodlines: CPhysicsProp's Spawn,
+        // 0x10191450, only withholds an AddFlag2(2) that Source's unused
+        // gravity gun reads, 0x10411175.)
+        b.frozen = held;
         // Spawnflag 4: debris (CPhysicsProp's Spawn, 0x10191450, sets its
         // collision group to COLLISION_GROUP_DEBRIS).
         b.debris = (flags & 4) != 0;
@@ -419,7 +429,19 @@ void PhysicsProps::add(World& world, EntityId id, const PhysicsShape& shape, boo
     }
     // Corners on (or a hair in) what they rest on are traced from a little
     // inside the body, which is outside that; those deep in something are
-    // left be until they come out.
+    // left be until they come out. (Traced against what is near it alone.)
+    {
+        Vec3 lo = b.x, hi = b.x;
+        for (const Vec3& p : b.points) {
+            const Vec3 c = vadd(b.x, rotate(b.q, p));
+            for (int k = 0; k < 3; ++k) {
+                lo[k] = std::min(lo[k], c[k]);
+                hi[k] = std::max(hi[k], c[k]);
+            }
+        }
+        const float pad = kSkin + 2.0f;
+        world.focus_traces({lo[0] - pad, lo[1] - pad, lo[2] - pad}, {hi[0] + pad, hi[1] + pad, hi[2] + pad});
+    }
     for (std::size_t i = 0; i < b.points.size(); ++i) {
         const Vec3 p = vadd(b.x, rotate(b.q, b.points[i]));
         const auto free = free_point(world, id, b, p);
@@ -427,6 +449,7 @@ void PhysicsProps::add(World& world, EntityId id, const PhysicsShape& shape, boo
         b.outside[i] = free.value_or(p);
         b.began_buried = b.began_buried || !free;
     }
+    world.unfocus_traces();
     // Made asleep (spawnflag 1), else woken (vampire.dll's
     // VPhysicsInitNormal, 0x100a5ea0, wakes the body unless the prop asks
     // to start asleep; CPhysBox's CreateVPhysics, 0x1004e430, the same):
@@ -534,6 +557,7 @@ bool PhysicsProps::add_constraint(const ConstraintSpec& spec) {
         bodies_.at(c.spec.b).held = false;
     }
     constraints_.push_back(c);
+    tethers_dirty_ = true;
     return true;
 }
 
@@ -551,6 +575,7 @@ void PhysicsProps::remove_constraint(EntityId entity) {
             wake(it->spec.b);
         }
         it = constraints_.erase(it);
+        tethers_dirty_ = true;
     }
 }
 
@@ -558,6 +583,7 @@ void PhysicsProps::set_constraint_active(EntityId entity, bool active) {
     for (Constraint& c : constraints_) {
         if (c.spec.entity == entity && c.spec.active != active) {
             c.spec.active = active;
+            tethers_dirty_ = true;
             wake(c.spec.a);
             if (c.spec.b != kWorld) {
                 wake(c.spec.b);
@@ -664,6 +690,87 @@ void PhysicsProps::solve_constraints(float h) {
     }
     }
     (void)h;
+    if (tethers_dirty_) {
+        build_tethers();
+    }
+    solve_tethers();
+}
+
+void PhysicsProps::build_tethers() {
+    tethers_.clear();
+    tethers_dirty_ = false;
+    // Each body's way to the world, fewest links first: the point it hangs
+    // by, the world's point at the top, how far the rigid links between
+    // reach (each from the point it hangs by to the point it holds the next
+    // by), and those links.
+    struct Reach {
+        Vec3 local{}, anchor{};
+        float length = 0;
+        std::vector<std::size_t> links;
+    };
+    std::map<EntityId, Reach> reached;
+    std::vector<EntityId> queue;
+    for (std::size_t i = 0; i < constraints_.size(); ++i) {
+        const Constraint& c = constraints_[i];
+        if (c.spec.active && c.spec.b == kWorld && bodies_.count(c.spec.a) && !reached.count(c.spec.a)) {
+            reached[c.spec.a] = {c.local_a, c.local_b, 0.0f, {i}};
+            queue.push_back(c.spec.a);
+        }
+    }
+    for (std::size_t next = 0; next < queue.size(); ++next) {
+        const EntityId p = queue[next];
+        for (std::size_t i = 0; i < constraints_.size(); ++i) {
+            const Constraint& c = constraints_[i];
+            if (!c.spec.active || c.spec.b == kWorld || (c.spec.a != p && c.spec.b != p)) {
+                continue;
+            }
+            const EntityId other = c.spec.a == p ? c.spec.b : c.spec.a;
+            if (reached.count(other) || !bodies_.count(other)) {
+                continue;
+            }
+            const Reach& from = reached.at(p);
+            Reach r;
+            r.local = c.spec.a == p ? c.local_b : c.local_a;
+            r.anchor = from.anchor;
+            r.length = from.length + length(sub(c.spec.a == p ? c.local_a : c.local_b, from.local));
+            r.links = from.links;
+            r.links.push_back(i);
+            reached[other] = std::move(r);
+            queue.push_back(other);
+        }
+    }
+    for (const auto& [id, r] : reached) {
+        if (r.links.size() >= 2) { // (One link: the constraint itself holds it.)
+            tethers_.push_back({id, r.local, r.anchor, r.length, r.links});
+        }
+    }
+}
+
+void PhysicsProps::solve_tethers() {
+    for (const Tether& t : tethers_) {
+        const auto it = bodies_.find(t.body);
+        if (it == bodies_.end() || it->second.frozen || it->second.asleep) {
+            continue;
+        }
+        Body& b = it->second;
+        const Vec3 p = vadd(b.x, rotate(b.q, t.local));
+        const Vec3 d = sub(t.anchor, p);
+        const float len = length(d);
+        if (len <= t.length || len < 1e-5f) {
+            continue;
+        }
+        // Back to the length the links reach, at the point it hangs by: its
+        // weight, through them all.
+        const Vec3 n = scale(d, 1.0f / len);
+        const Vec3 r = sub(p, b.x);
+        const Vec3 rn = cross(r, n);
+        const float lambda = (len - t.length) / (1.0f / b.mass + dot(rn, inv_inertia_world(b, rn)));
+        b.x = vadd(b.x, scale(n, lambda / b.mass));
+        b.q = turned(b.q, inv_inertia_world(b, cross(r, scale(n, lambda))));
+        for (const std::size_t i : t.links) {
+            constraints_[i].force += lambda;
+        }
+    }
 }
 
 void PhysicsProps::check_constraints() {
@@ -728,6 +835,13 @@ formats::Vec3 PhysicsProps::velocity_at(EntityId id, const formats::Vec3& at) co
     }
     const Body& b = it->second;
     return vadd(b.v, cross(b.w, sub(at, b.x)));
+}
+
+void PhysicsProps::note_pushed(World& world, EntityId id, EntityId who) {
+    if (const auto it = bodies_.find(id); it != bodies_.end()) {
+        it->second.pushed_by = who;
+        it->second.pushed_at = world.time();
+    }
 }
 
 void PhysicsProps::set_velocity(EntityId id, const Vec3& v, const Vec3& w) {
@@ -850,8 +964,46 @@ std::pair<float, float> PhysicsProps::surface_of(const World& world, const Trace
 
 void PhysicsProps::collide(World& world, EntityId id, Body& b, float h, std::vector<EntityId>& woken,
                            std::vector<Contact>& contacts) {
+    // Only the brushes and props near where its corners went this substep.
+    {
+        Vec3 lo = b.x, hi = b.x;
+        for (std::size_t i = 0; i < b.points.size(); ++i) {
+            for (const Vec3& p : {corner(b, i), vadd(b.x_prev, rotate(b.q_prev, b.points[i])), b.outside[i]}) {
+                for (int k = 0; k < 3; ++k) {
+                    lo[k] = std::min(lo[k], p[k]);
+                    hi[k] = std::max(hi[k], p[k]);
+                }
+            }
+        }
+        const float pad = kSkin + 2.0f;
+        world.focus_traces({lo[0] - pad, lo[1] - pad, lo[2] - pad}, {hi[0] + pad, hi[1] + pad, hi[2] + pad});
+        // Nothing at all in the box its corners swept (a gib in the air):
+        // one test of the box instead of a trace for each corner. (Not with
+        // a displacement or a character near: the box test does not find
+        // itself in those.)
+        const bool buried = std::any_of(b.buried.begin(), b.buried.end(), [](bool x) { return x; });
+        if (!buried && !world.focus_has_surfaces()) {
+            const float m = kSkin + 0.5f;
+            const formats::Vec3 mid{(lo[0] + hi[0]) * 0.5f, (lo[1] + hi[1]) * 0.5f, (lo[2] + hi[2]) * 0.5f};
+            const formats::Vec3 half{(hi[0] - lo[0]) * 0.5f + m, (hi[1] - lo[1]) * 0.5f + m, (hi[2] - lo[2]) * 0.5f + m};
+            const std::int32_t box_mask = carry_ && carry_->body == id ? mask_of(b) & ~contents::Monster : mask_of(b);
+            if (!world.trace(mid, mid, {-half[0], -half[1], -half[2]}, half, box_mask, id).start_solid) {
+                world.unfocus_traces();
+                for (std::size_t i = 0; i < b.points.size(); ++i) {
+                    b.outside[i] = corner(b, i);
+                    b.touching[i] = {};
+                }
+                return;
+            }
+        }
+    }
+    struct Unfocus {
+        World& w;
+        ~Unfocus() { w.unfocus_traces(); }
+    } unfocus{world};
     // (What the player carries does not strike the player.)
     const std::int32_t mask = carry_ && carry_->body == id ? mask_of(b) & ~contents::Monster : mask_of(b);
+    const bool constrained = held_by_constraint(id);
     for (std::size_t i = 0; i < b.points.size(); ++i) {
         const Vec3 r = rotate(b.q, b.points[i]);
         const Vec3 p = vadd(b.x, r);
@@ -939,9 +1091,13 @@ void PhysicsProps::collide(World& world, EntityId id, Body& b, float h, std::vec
         // What this substep's motion put in is pushed out as a contact; what
         // was in already (a prop the map overlaps with another) is eased
         // out, no faster than kEaseOut and adding no speed, or the push
-        // would fling it.
+        // would fling it. Not a body a constraint holds: the constraint
+        // pulls it back each substep (a shutter hinged a hair into its frame,
+        // sp_soc_2's shutter11), and the two would chase each other for ever,
+        // the pull a speed the easing never takes back; it stays where the
+        // constraint holds it.
         const float depth = std::min(full, std::max(0.0f, -dot(moved, n)));
-        if (const float eased = std::min(full - depth, kEaseOut * h); eased > 0) {
+        if (const float eased = constrained ? 0.0f : std::min(full - depth, kEaseOut * h); eased > 0) {
             b.x = vadd(b.x, scale(n, eased));
             b.x_prev = vadd(b.x_prev, scale(n, eased));
         }
@@ -1123,6 +1279,11 @@ void PhysicsProps::momentum_throw(World& world) {
 void PhysicsProps::drop(World& world) {
     if (carry_) {
         momentum_throw(world);
+        if (const Player* p = world.player()) {
+            // The player is its physics attacker for 10 s (0x1014d214).
+            bodies_.at(carry_->body).attacker = p->id();
+            bodies_.at(carry_->body).attacker_until = world.time() + 10.0;
+        }
         wake(carry_->body); // Let fall where it is.
         carry_.reset();
         world.touch();
@@ -1141,6 +1302,8 @@ void PhysicsProps::throw_carried(World& world) {
     }
     Body& b = it->second;
     momentum_throw(world); // (Let go, as it was moving, before the throw's push.)
+    b.attacker = player->id();
+    b.attacker_until = world.time() + 10.0;
     float speed = static_cast<float>(carry_->vel) * 0.01f / b.mass;
     speed = std::clamp(speed, 0.0f, b.mass < 10.0f ? 40.0f : 100.0f);
     const formats::Vec3 forward = player->view_direction();
@@ -1225,15 +1388,26 @@ void PhysicsProps::watch_carried(World& world) {
 
 void PhysicsProps::collide_others(World& world, EntityId id, Body& b, std::vector<EntityId>& woken,
                                   std::vector<Contact>& contacts) {
+    // Its hull as the others' corners are traced against it (where the
+    // entity was last placed): their ways that pass nowhere near it are
+    // not traced.
+    Transform placed = b.map_pose;
+    if (const auto moved = world.render_transform(id)) {
+        placed = moved->after(placed);
+    }
+    const Vec3 middle = placed.apply(b.com);
+    const float near = b.reach + 1.0f;
     for (auto& [other_id, o] : bodies_) {
-        if (b.debris && o.debris) {
-            continue; // Debris passes through debris.
-        }
         // A body awake pushes its own corners out of this one (collide):
         // solved here as well, each contact would be solved twice and
-        // overshoot, and the two would jostle each other for ever.
-        if (other_id == id || (!o.asleep && !o.frozen) || apart(id, other_id) ||
-            length(sub(o.x, b.x)) > b.radius + o.radius + 1.0f) {
+        // overshoot, and the two would jostle each other for ever. Debris
+        // passes through debris.
+        if (other_id == id || (!o.asleep && !o.frozen) || (b.debris && o.debris)) {
+            continue;
+        }
+        const Vec3 gap = sub(o.x, b.x);
+        const float reach = b.reach + o.radius + 1.0f;
+        if (dot(gap, gap) > reach * reach || apart(id, other_id)) {
             continue;
         }
         const Entity* oe = world.entity(other_id);
@@ -1248,6 +1422,15 @@ void PhysicsProps::collide_others(World& world, EntityId id, Body& b, std::vecto
             const Vec3 from = vadd(b.x, rotate(b.q, local));
             if (length(sub(from, c)) < 1e-5f) {
                 continue;
+            }
+            {
+                const Vec3 d = sub(c, from), w = sub(middle, from);
+                const float dd = dot(d, d);
+                const float f = dd > 0 ? std::clamp(dot(w, d) / dd, 0.0f, 1.0f) : 0.0f;
+                const Vec3 off = sub(w, scale(d, f));
+                if (dot(off, off) > near * near) {
+                    continue;
+                }
             }
             const Trace t = world.trace_prop(id, from, c);
             if (t.start_solid || t.fraction >= 1.0f) {
@@ -1369,18 +1552,8 @@ void PhysicsProps::collide_characters(World& world, EntityId id, Body& b, std::v
             contacts.push_back(k);
         }
     };
-    if (Player* p = world.player(); p && !p->removed() && !p->dead()) {
-        hull(p->feet(), p->mins(), p->maxs(), p->id());
-    }
-    for (EntityId n = 0; n < world.entity_count(); ++n) {
-        const Entity* e = world.entity(n);
-        if (!e || e->removed() || e->hidden() || !npc_solid_class(e->classname())) {
-            continue;
-        }
-        if (const Character* c = world.character(n); c && dead(*c)) {
-            continue;
-        }
-        hull(e->position(), kNpcHullMins, kNpcHullMaxs, n);
+    for (const CharacterHull& c : characters_) {
+        hull(c.at, c.lo, c.hi, c.id);
     }
 }
 
@@ -1421,6 +1594,13 @@ void PhysicsProps::bounce(const std::vector<Contact>& contacts, float) {
 }
 
 void PhysicsProps::advance(World& world, double seconds) {
+    if (frame_limited_) {
+        if (seconds > 1.0 || seconds < 0.0) {
+            seconds = 0.0; // "Reset physics clock"
+        } else {
+            seconds = std::min(seconds, 0.1);
+        }
+    }
     carry_time_ += std::max(seconds, 0.0);
     int ticks = static_cast<int>(carry_time_ / kTick);
     carry_time_ -= ticks * kTick;
@@ -1447,6 +1627,21 @@ void PhysicsProps::advance(World& world, double seconds) {
         if (active.empty()) {
             break;
         }
+        // The characters standing in the bodies' way this tick.
+        characters_.clear();
+        if (Player* p = world.player(); p && !p->removed() && !p->dead()) {
+            characters_.push_back({p->id(), p->feet(), p->mins(), p->maxs()});
+        }
+        for (EntityId n = 0; n < world.entity_count(); ++n) {
+            const Entity* e = world.entity(n);
+            if (!e || e->removed() || e->hidden() || !npc_solid_class(e->classname())) {
+                continue;
+            }
+            if (const Character* c = world.character(n); c && dead(*c)) {
+                continue;
+            }
+            characters_.push_back({n, e->position(), kNpcHullMins, kNpcHullMaxs});
+        }
         // A body held to another moves it: both are stepped.
         for (const Constraint& c : constraints_) {
             if (!c.spec.active || c.spec.b == kWorld) {
@@ -1470,7 +1665,9 @@ void PhysicsProps::advance(World& world, double seconds) {
         }
         touched_.clear();
         touched_characters_.clear();
+        std::vector<Contact> all_contacts;
         for (int s = 0; s < kSubsteps; ++s) {
+            std::vector<Contact> tick_contacts;
             for (auto& [id, b] : bodies_) {
                 b.x_prev = b.x;
                 b.q_prev = b.q;
@@ -1490,12 +1687,16 @@ void PhysicsProps::advance(World& world, double seconds) {
             // there rather than being pulled back into it each substep).
             solve_constraints(h);
             std::vector<EntityId> woken;
-            std::vector<Contact> contacts;
+            std::vector<Contact>& contacts = tick_contacts;
+            // (The entities stay where they are until every body is
+            // stepped: each is read once for all the bodies' traces.)
+            world.begin_trace_focus();
             for (std::size_t k = 0; k < active.size(); ++k) {
                 collide(world, active[k], bodies_.at(active[k]), h, woken, contacts);
                 collide_others(world, active[k], bodies_.at(active[k]), woken, contacts);
                 collide_characters(world, active[k], bodies_.at(active[k]), contacts);
             }
+            world.end_trace_focus();
             for (const EntityId id : woken) {
                 if (std::find(active.begin(), active.end(), id) == active.end() && movable(id, bodies_.at(id))) {
                     active.push_back(id);
@@ -1522,6 +1723,7 @@ void PhysicsProps::advance(World& world, double seconds) {
                 place_entity(world, id, b); // Where the others' traces find it next substep.
             }
             bounce(contacts, h);
+            all_contacts.insert(all_contacts.end(), contacts.begin(), contacts.end());
         }
         for (const EntityId id : active) {
             Body& b = bodies_.at(id);
@@ -1551,6 +1753,7 @@ void PhysicsProps::advance(World& world, double seconds) {
         watch_carried(world);
         check_constraints();
         impact_damage(world, before);
+        impact_sounds(world, all_contacts);
     }
 }
 
@@ -1566,6 +1769,13 @@ void PhysicsProps::impact_damage(World& world, const std::map<EntityId, std::pai
         formats::Vec3 from;
     };
     std::vector<Hit> hits;
+    // Only the collisions that begin this tick.
+    const auto touched = touched_;
+    const auto touched_characters = touched_characters_;
+    std::erase_if(touched_, [&](const auto& p) { return touching_before_.count(p) != 0; });
+    std::erase_if(touched_characters_, [&](const auto& p) { return touching_characters_before_.count(p) != 0; });
+    touching_before_ = touched;
+    touching_characters_before_ = touched_characters;
     const auto pre = [&](EntityId id) {
         const auto it = before.find(id);
         return it != before.end() ? it->second : std::pair<Vec3, Vec3>{};
@@ -1604,7 +1814,9 @@ void PhysicsProps::impact_damage(World& world, const std::map<EntityId, std::pai
             }
             float damage = 0;
             if (other_ang_sqr > table.min_rot_speed_sqr) {
-                const Vec3 inertia{1.0f / other.inv_inertia[0], 1.0f / other.inv_inertia[1], 1.0f / other.inv_inertia[2]};
+                // (Ipion's inertia, as GetInertia gives it: kilogram square metres.)
+                const Vec3 inertia = scale(Vec3{1.0f / other.inv_inertia[0], 1.0f / other.inv_inertia[1], 1.0f / other.inv_inertia[2]},
+                                           kSquareMetresPerSquareInch);
                 const float momentum = std::abs(inertia[0] * local_w[0]) + std::abs(inertia[1] * local_w[1]) +
                                        std::abs(inertia[2] * local_w[2]);
                 damage = read_damage_table(table.angular, momentum * scale_e);
@@ -1647,6 +1859,10 @@ void PhysicsProps::impact_damage(World& world, const std::map<EntityId, std::pai
         }
         const ImpactTable& table = is_player ? kPlayerImpactTable : kNpcImpactTable;
         const Body& other = bb->second;
+        // Pushed by this character just now (walking into it): no harm to it.
+        if (other.pushed_by == victim && world.time() - other.pushed_at < 0.1) {
+            continue;
+        }
         const auto [other_v, other_w] = pre(by);
         const Vec3 local_w = scale(rotate(conj(other.q), other_w), 57.29578f);
         const float other_speed_sqr = dot(other_v, other_v), other_ang_sqr = dot(local_w, local_w);
@@ -1657,7 +1873,9 @@ void PhysicsProps::impact_damage(World& world, const std::map<EntityId, std::pai
         }
         float damage = 0;
         if (other_ang_sqr > table.min_rot_speed_sqr) {
-            const Vec3 inertia{1.0f / other.inv_inertia[0], 1.0f / other.inv_inertia[1], 1.0f / other.inv_inertia[2]};
+            // (Ipion's inertia, as GetInertia gives it: kilogram square metres.)
+                const Vec3 inertia = scale(Vec3{1.0f / other.inv_inertia[0], 1.0f / other.inv_inertia[1], 1.0f / other.inv_inertia[2]},
+                                           kSquareMetresPerSquareInch);
             damage = read_damage_table(table.angular, std::abs(inertia[0] * local_w[0]) + std::abs(inertia[1] * local_w[1]) +
                                                            std::abs(inertia[2] * local_w[2]));
         }
@@ -1679,6 +1897,112 @@ void PhysicsProps::impact_damage(World& world, const std::map<EntityId, std::pai
         } else {
             world.hurt_npc(victim, damage, 1, by);
         }
+    }
+}
+
+void PhysicsProps::impact_sounds(World& world, const std::vector<Contact>& contacts) {
+    // CBaseEntity::VPhysicsCollision (0x100a6640) -> PhysCollisionSound
+    // (0x10031d50): each body that struck something plays its own
+    // material's "impact" sound, at (speed / 320)² of full volume
+    // (0x10449298), nothing under physics_impact_sound_min (0.1: 101
+    // units/s), at most physics_impact_sound_max (1); not within 0.025 s of
+    // its last; nothing if either material's gamematerial is X. *OpenBL's:*
+    // the speed is the contact's closing speed, the fastest of the tick's.
+    std::map<EntityId, std::pair<float, const Contact*>> fastest;
+    for (const Contact& c : contacts) {
+        auto& f = fastest[c.body];
+        if (c.closing > f.first) {
+            f = {c.closing, &c};
+        }
+    }
+    const formats::SurfaceProperties& surfaces = world.surface_properties();
+    for (const auto& [id, f] : fastest) {
+        const auto it = bodies_.find(id);
+        if (it == bodies_.end()) {
+            continue;
+        }
+        Body& b = it->second;
+        const float volume = std::min(1.0f, f.first * f.first / (320.0f * 320.0f));
+        if (volume < 0.1f || world.time() - b.last_impact < 0.025) {
+            continue;
+        }
+        const formats::SurfaceProperty& mine = surfaces.find(b.surface);
+        char other_material = 'C';
+        if (f.second->other != kNoBody) {
+            if (const auto o = bodies_.find(f.second->other); o != bodies_.end()) {
+                other_material = surfaces.find(o->second.surface).game_material;
+            }
+        }
+        if (mine.game_material == 'X' || other_material == 'X') {
+            continue;
+        }
+        b.last_impact = world.time();
+        // Its "impact": a game sound ("Metal.Impact"), its own volume times
+        // this (as Source's impact sounds play it).
+        for (const std::string& name : mine.all("impact")) {
+            if (world.play_game_sound(id, name, volume) != 0) {
+                break;
+            }
+        }
+        // NPCs hear it as the doing of whoever let go of it lately
+        // (PHYSICS_LOUD, a fifth of a second; once a second for each).
+        if (b.attacker != kNoBody && world.time() < b.attacker_until) {
+            std::erase_if(noise_slots_, [&](const auto& s) { return s.second <= world.time(); });
+            const bool heard = std::any_of(noise_slots_.begin(), noise_slots_.end(),
+                                           [&](const auto& s) { return s.first == b.attacker; });
+            if (!heard && noise_slots_.size() < 8) {
+                noise_slots_.push_back({b.attacker, world.time() + 1.0});
+                world.make_noise(NoiseType::PhysicsLoud, {b.x[0], b.x[1], b.x[2]}, b.attacker);
+            }
+        }
+    }
+}
+
+void PhysicsProps::push_by_brush(World& world, EntityId brush, std::size_t model, const Transform& before,
+                                 const Transform& now, double seconds) {
+    const Entity* be = world.entity(brush);
+    if (!be || bodies_.empty() || model >= world.bsp().models.size()) {
+        return;
+    }
+    const float dt = static_cast<float>(std::max(seconds, 1e-4));
+    const Transform origin = Transform::translate(be->origin());
+    const Transform delta = now.after(inverse(before));
+    const auto& m = world.bsp().models[model];
+    const Vec3 lo{m.mins[0], m.mins[1], m.mins[2]}, hi{m.maxs[0], m.maxs[1], m.maxs[2]};
+    const formats::Vec3 centre = now.after(origin).apply({(lo[0] + hi[0]) * 0.5f, (lo[1] + hi[1]) * 0.5f, (lo[2] + hi[2]) * 0.5f});
+    const float reach = length(sub(hi, lo)) * 0.5f;
+    const auto inside = [&](const Transform& motion, const Body& b) {
+        for (std::size_t i = 0; i < b.points.size(); ++i) {
+            const formats::Vec3 c = corner(b, i);
+            if (world.collision().trace_moved(model, motion.after(origin), c, c, {0, 0, 0}, {0, 0, 0}, contents::Solid).start_solid) {
+                return true;
+            }
+        }
+        return false;
+    };
+    for (auto& [id, b] : bodies_) {
+        const Entity* e = world.entity(id);
+        if (b.frozen || !e || e->removed() || e->hidden() || length(sub(b.x, {centre[0], centre[1], centre[2]})) > reach + b.radius) {
+            continue;
+        }
+        if (!inside(now, b)) {
+            continue;
+        }
+        // Where it was against the brush before, carried as the brush moved.
+        const Vec3 x = delta.apply(b.x);
+        const Quat turn = from_rotation(delta.rotation);
+        const Vec3 moved = sub(x, b.x);
+        for (Vec3& o : b.outside) {
+            o = delta.apply(o);
+        }
+        b.x = x;
+        b.q = normalize(mul(turn, b.q));
+        b.x_prev = b.x;
+        b.q_prev = b.q;
+        b.v = scale(moved, 1.0f / dt);
+        b.w = scale(rotation_vector(turn), 1.0f / dt);
+        wake(id);
+        place_entity(world, id, b);
     }
 }
 
@@ -1733,6 +2057,8 @@ void PhysicsProps::shove_by_npcs(World& world, double seconds) {
             }
             wake(bid);
             b.v = vadd(b.v, scale(dir, want - have));
+            b.pushed_by = id;
+            b.pushed_at = world.time();
         }
     }
 }

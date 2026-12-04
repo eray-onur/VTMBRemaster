@@ -64,8 +64,188 @@ Collision::Collision(const formats::BspFile& bsp) : bsp_(bsp), brush_stamp_(bsp.
             d.triangles.push_back(t);
         }
         if (!d.triangles.empty()) {
+            for (const Triangle& t : d.triangles) {
+                Vec3 n = cross(sub(t.b, t.a), sub(t.c, t.a));
+                const float len = std::sqrt(dot(n, n));
+                n = len > 1e-6f ? Vec3{n[0] / len, n[1] / len, n[2] / len} : Vec3{};
+                d.planes.emplace_back(n, dot(n, t.a));
+            }
+            for (std::uint32_t first = 0; first < d.triangles.size(); first += kChunk) {
+                Displacement::Chunk c;
+                c.first = first;
+                c.count = std::min<std::uint32_t>(kChunk, static_cast<std::uint32_t>(d.triangles.size()) - first);
+                c.mins = {std::numeric_limits<float>::max(), std::numeric_limits<float>::max(),
+                          std::numeric_limits<float>::max()};
+                c.maxs = {-c.mins[0], -c.mins[1], -c.mins[2]};
+                for (std::uint32_t i = first; i < first + c.count; ++i) {
+                    for (const Vec3& p : {d.triangles[i].a, d.triangles[i].b, d.triangles[i].c}) {
+                        for (int k = 0; k < 3; ++k) {
+                            c.mins[k] = std::min(c.mins[k], p[k]);
+                            c.maxs[k] = std::max(c.maxs[k], p[k]);
+                        }
+                    }
+                }
+                d.chunks.push_back(c);
+            }
             displacements_.push_back(std::move(d));
         }
+    }
+    for (std::uint32_t di = 0; di < displacements_.size(); ++di) {
+        for (std::uint32_t ci = 0; ci < displacements_[di].chunks.size(); ++ci) {
+            const Displacement::Chunk& c = displacements_[di].chunks[ci];
+            const auto index = static_cast<std::uint32_t>(chunk_refs_.size());
+            chunk_refs_.push_back({di, ci});
+            for (std::int64_t x = cell_of(c.mins[0]); x <= cell_of(c.maxs[0]); ++x) {
+                for (std::int64_t y = cell_of(c.mins[1]); y <= cell_of(c.maxs[1]); ++y) {
+                    chunk_cells_[cell_key(x, y)].push_back(index);
+                }
+            }
+        }
+    }
+    chunk_stamp_.assign(chunk_refs_.size(), 0);
+    brush_boxes_.resize(bsp.brushes.size());
+    for (std::size_t i = 0; i < bsp.brushes.size(); ++i) {
+        const formats::BspBrush& b = bsp.brushes[i];
+        BrushBox& box = brush_boxes_[i];
+        box.contents = b.contents;
+        constexpr float kFar = 1e30f; // (No axial side that way: no bound.)
+        box.lo = {-kFar, -kFar, -kFar};
+        box.hi = {kFar, kFar, kFar};
+        for (std::int32_t k = 0; k < b.num_sides; ++k) {
+            const std::size_t side = static_cast<std::size_t>(b.first_side + k);
+            if (side >= bsp.brush_sides.size()) {
+                break;
+            }
+            // (Axial exactly: a side a hair off an axis bounds the brush
+            // further out than its distance, somewhere along it.)
+            const formats::BspPlane& p = bsp.planes[bsp.brush_sides[side].plane];
+            for (int a = 0; a < 3; ++a) {
+                if (p.normal[(a + 1) % 3] != 0.0f || p.normal[(a + 2) % 3] != 0.0f) {
+                    continue;
+                }
+                if (p.normal[a] == 1.0f) {
+                    box.hi[a] = std::min(box.hi[a], p.dist);
+                } else if (p.normal[a] == -1.0f) {
+                    box.lo[a] = std::max(box.lo[a], -p.dist);
+                }
+            }
+        }
+    }
+}
+
+std::int64_t Collision::cell_of(float v) {
+    return static_cast<std::int64_t>(std::floor(v / kCell));
+}
+
+void Collision::next_stamp() const {
+    if (++stamp_ == 0) { // Wrapped: forget every brush's, hull's and chunk's stamp.
+        std::fill(brush_stamp_.begin(), brush_stamp_.end(), 0);
+        std::fill(hull_stamp_.begin(), hull_stamp_.end(), 0);
+        std::fill(chunk_stamp_.begin(), chunk_stamp_.end(), 0);
+        stamp_ = 1;
+    }
+}
+
+void Collision::focus(const Vec3& lo, const Vec3& hi) const {
+    focus_.active = false;
+    focus_.brushes.clear();
+    focus_.chunks.clear();
+    focus_.hulls.clear();
+    if (hull_cells_built_ != hulls_.size()) {
+        build_hull_cells();
+    }
+    next_stamp();
+    if (!bsp_.models.empty() && !bsp_.nodes.empty()) {
+        gather_node(bsp_.models[0].head_node, lo, hi);
+    }
+    const auto meets = [&](const Vec3& mins, const Vec3& maxs) {
+        return maxs[0] >= lo[0] - 1.0f && mins[0] <= hi[0] + 1.0f && maxs[1] >= lo[1] - 1.0f &&
+               mins[1] <= hi[1] + 1.0f && maxs[2] >= lo[2] - 1.0f && mins[2] <= hi[2] + 1.0f;
+    };
+    const std::int64_t x0 = cell_of(lo[0] - 1.0f), x1 = cell_of(hi[0] + 1.0f), y0 = cell_of(lo[1] - 1.0f),
+                       y1 = cell_of(hi[1] + 1.0f);
+    if ((x1 - x0 + 1) * (y1 - y0 + 1) > 64) {
+        for (std::uint32_t i = 0; i < chunk_refs_.size(); ++i) {
+            const Displacement::Chunk& c = displacements_[chunk_refs_[i].displacement].chunks[chunk_refs_[i].chunk];
+            if (meets(c.mins, c.maxs)) {
+                focus_.chunks.push_back(i);
+            }
+        }
+        for (std::uint32_t i = 0; i < hulls_.size(); ++i) {
+            if (meets(hulls_[i].mins, hulls_[i].maxs)) {
+                focus_.hulls.push_back(i);
+            }
+        }
+    } else {
+        for (std::int64_t x = x0; x <= x1; ++x) {
+            for (std::int64_t y = y0; y <= y1; ++y) {
+                const std::int64_t key = cell_key(x, y);
+                if (const auto it = chunk_cells_.find(key); it != chunk_cells_.end()) {
+                    for (const std::uint32_t i : it->second) {
+                        if (chunk_stamp_[i] == stamp_) {
+                            continue;
+                        }
+                        chunk_stamp_[i] = stamp_;
+                        const Displacement::Chunk& c =
+                            displacements_[chunk_refs_[i].displacement].chunks[chunk_refs_[i].chunk];
+                        if (meets(c.mins, c.maxs)) {
+                            focus_.chunks.push_back(i);
+                        }
+                    }
+                }
+                if (const auto it = hull_cells_.find(key); it != hull_cells_.end()) {
+                    for (const std::uint32_t i : it->second) {
+                        if (hull_stamp_[i] == stamp_) {
+                            continue;
+                        }
+                        hull_stamp_[i] = stamp_;
+                        if (meets(hulls_[i].mins, hulls_[i].maxs)) {
+                            focus_.hulls.push_back(i);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    focus_.active = true;
+}
+
+// The brushes of the leaves the box [lo, hi] meets, each once, as trace_node
+// finds a sweep's (a box that stays put).
+void Collision::gather_node(std::int32_t node, const Vec3& lo, const Vec3& hi) const {
+    const Vec3 centre{(lo[0] + hi[0]) * 0.5f, (lo[1] + hi[1]) * 0.5f, (lo[2] + hi[2]) * 0.5f};
+    const Vec3 extents{(hi[0] - lo[0]) * 0.5f, (hi[1] - lo[1]) * 0.5f, (hi[2] - lo[2]) * 0.5f};
+    while (node >= 0) {
+        const formats::BspNode& n = bsp_.nodes[static_cast<std::size_t>(node)];
+        const formats::BspPlane& p = bsp_.planes[static_cast<std::size_t>(n.plane)];
+        const float d = dot(p.normal, centre) - p.dist;
+        const float offset = reach(p.normal, extents) + 1.0f;
+        if (d >= offset) {
+            node = n.children[0];
+        } else if (d < -offset) {
+            node = n.children[1];
+        } else {
+            gather_node(n.children[0], lo, hi);
+            node = n.children[1];
+        }
+    }
+    const formats::BspLeaf& leaf = bsp_.leafs[static_cast<std::size_t>(-(node + 1))];
+    for (std::uint32_t i = 0; i < leaf.num_leaf_brushes; ++i) {
+        const std::size_t lb = std::size_t{leaf.first_leaf_brush} + i;
+        if (lb >= bsp_.leaf_brushes.size()) {
+            break;
+        }
+        const std::size_t brush = bsp_.leaf_brushes[lb];
+        if (brush >= bsp_.brushes.size() || brush_stamp_[brush] == stamp_) {
+            continue;
+        }
+        brush_stamp_[brush] = stamp_;
+        const BrushBox& box = brush_boxes_[brush];
+        if (box.hi[0] < lo[0] - 1.0f || box.lo[0] > hi[0] + 1.0f || box.hi[1] < lo[1] - 1.0f ||
+            box.lo[1] > hi[1] + 1.0f || box.hi[2] < lo[2] - 1.0f || box.lo[2] > hi[2] + 1.0f) {
+            continue;
+        }
+        focus_.brushes.push_back(static_cast<std::uint32_t>(brush));
     }
 }
 
@@ -82,19 +262,72 @@ Trace Collision::trace(std::size_t model, const Vec3& start, const Vec3& end, co
         s.hi[k] = std::max(s.start[k], s.end[k]) + s.extents[k] + 1.0f;
     }
     s.mask = mask;
-    if (++stamp_ == 0) { // Wrapped: forget every brush's stamp.
-        std::fill(brush_stamp_.begin(), brush_stamp_.end(), 0);
-        stamp_ = 1;
+    const bool focused = model == 0 && focus_.active;
+    if (!focused) {
+        next_stamp();
     }
-    if (model < bsp_.models.size() && !bsp_.nodes.empty()) {
+    if (focused) {
+        for (const std::uint32_t brush : focus_.brushes) {
+            const BrushBox& box = brush_boxes_[brush];
+            if ((s.mask != contents::Any && !(box.contents & s.mask)) || box.hi[0] < s.lo[0] || box.lo[0] > s.hi[0] ||
+                box.hi[1] < s.lo[1] || box.lo[1] > s.hi[1] || box.hi[2] < s.lo[2] || box.lo[2] > s.hi[2]) {
+                continue;
+            }
+            trace_brush(s, brush);
+        }
+    } else if (model < bsp_.models.size() && !bsp_.nodes.empty()) {
         trace_node(s, bsp_.models[model].head_node);
     }
-    if (model == 0 && (mask & contents::Solid)) {
+    if (focused && (mask & contents::Solid)) {
+        for (const std::uint32_t i : focus_.chunks) {
+            const Displacement& d = displacements_[chunk_refs_[i].displacement];
+            trace_chunk(s, d, d.chunks[chunk_refs_[i].chunk]);
+        }
+        if (!(mask & contents::SkipProps)) {
+            for (const std::uint32_t i : focus_.hulls) {
+                const Hull& h = hulls_[i];
+                if (h.maxs[0] >= s.lo[0] && h.mins[0] <= s.hi[0] && h.maxs[1] >= s.lo[1] && h.mins[1] <= s.hi[1] &&
+                    h.maxs[2] >= s.lo[2] && h.mins[2] <= s.hi[2]) {
+                    trace_hull(s, h);
+                }
+            }
+        }
+    } else if (model == 0 && (mask & contents::Solid)) {
         trace_displacements(s);
-        for (const Hull& h : (mask & contents::SkipProps) ? std::span<const Hull>{} : std::span<const Hull>(hulls_)) {
-            if (h.maxs[0] >= s.lo[0] && h.mins[0] <= s.hi[0] && h.maxs[1] >= s.lo[1] && h.mins[1] <= s.hi[1] &&
-                h.maxs[2] >= s.lo[2] && h.mins[2] <= s.hi[2]) {
-                trace_hull(s, h);
+        if (!(mask & contents::SkipProps) && !hulls_.empty()) {
+            if (hull_cells_built_ != hulls_.size()) {
+                build_hull_cells();
+            }
+            const std::int64_t x0 = cell_of(s.lo[0]), x1 = cell_of(s.hi[0]), y0 = cell_of(s.lo[1]),
+                               y1 = cell_of(s.hi[1]);
+            if ((x1 - x0 + 1) * (y1 - y0 + 1) > 64) {
+                // A long sweep: every hull.
+                for (const Hull& h : hulls_) {
+                    if (h.maxs[0] >= s.lo[0] && h.mins[0] <= s.hi[0] && h.maxs[1] >= s.lo[1] && h.mins[1] <= s.hi[1] &&
+                        h.maxs[2] >= s.lo[2] && h.mins[2] <= s.hi[2]) {
+                        trace_hull(s, h);
+                    }
+                }
+            } else {
+                for (std::int64_t x = x0; x <= x1; ++x) {
+                    for (std::int64_t y = y0; y <= y1; ++y) {
+                        const auto it = hull_cells_.find(cell_key(x, y));
+                        if (it == hull_cells_.end()) {
+                            continue;
+                        }
+                        for (const std::uint32_t i : it->second) {
+                            if (hull_stamp_[i] == stamp_) {
+                                continue;
+                            }
+                            hull_stamp_[i] = stamp_;
+                            const Hull& h = hulls_[i];
+                            if (h.maxs[0] >= s.lo[0] && h.mins[0] <= s.hi[0] && h.maxs[1] >= s.lo[1] &&
+                                h.mins[1] <= s.hi[1] && h.maxs[2] >= s.lo[2] && h.mins[2] <= s.hi[2]) {
+                                trace_hull(s, h);
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -160,9 +393,12 @@ void Collision::trace_node(Sweep& s, std::int32_t node) const {
             continue;
         }
         brush_stamp_[brush] = stamp_;
-        if (s.mask == contents::Any || (bsp_.brushes[brush].contents & s.mask)) {
-            trace_brush(s, brush);
+        const BrushBox& box = brush_boxes_[brush];
+        if ((s.mask != contents::Any && !(box.contents & s.mask)) || box.hi[0] < s.lo[0] || box.lo[0] > s.hi[0] ||
+            box.hi[1] < s.lo[1] || box.lo[1] > s.hi[1] || box.hi[2] < s.lo[2] || box.lo[2] > s.hi[2]) {
+            continue;
         }
+        trace_brush(s, brush);
     }
 }
 
@@ -220,6 +456,20 @@ void Collision::trace_brush(Sweep& s, std::size_t brush) const {
     }
 }
 
+void Collision::build_hull_cells() const {
+    hull_cells_.clear();
+    hull_stamp_.assign(hulls_.size(), 0);
+    for (std::uint32_t i = 0; i < hulls_.size(); ++i) {
+        const Hull& h = hulls_[i];
+        for (std::int64_t x = cell_of(h.mins[0]); x <= cell_of(h.maxs[0]); ++x) {
+            for (std::int64_t y = cell_of(h.mins[1]); y <= cell_of(h.maxs[1]); ++y) {
+                hull_cells_[cell_key(x, y)].push_back(i);
+            }
+        }
+    }
+    hull_cells_built_ = hulls_.size();
+}
+
 void Collision::add_hull(std::span<const Vec3> points, std::span<const std::array<std::uint32_t, 3>> triangles) {
     if (auto h = make_hull(points, triangles)) {
         hulls_.push_back(std::move(*h));
@@ -228,6 +478,8 @@ void Collision::add_hull(std::span<const Vec3> points, std::span<const std::arra
 
 std::size_t Collision::add_group() {
     groups_.emplace_back();
+    group_bounds_.emplace_back();
+    group_reach_.push_back(0);
     return groups_.size() - 1;
 }
 
@@ -235,19 +487,18 @@ void Collision::add_group_hull(std::size_t group, std::span<const Vec3> points,
                                std::span<const std::array<std::uint32_t, 3>> triangles) {
     if (auto h = make_hull(points, triangles)) {
         groups_[group].push_back(std::move(*h));
-    }
-}
-
-std::pair<Vec3, Vec3> Collision::group_bounds(std::size_t group) const {
-    Vec3 lo{}, hi{};
-    for (std::size_t i = 0; i < groups_[group].size(); ++i) {
-        const Hull& h = groups_[group][i];
+        auto& [lo, hi] = group_bounds_[group];
+        const Hull& added = groups_[group].back();
+        const bool first = groups_[group].size() == 1;
+        float offset = 0, radius = 0;
         for (int k = 0; k < 3; ++k) {
-            lo[k] = i == 0 ? h.mins[k] : std::min(lo[k], h.mins[k]);
-            hi[k] = i == 0 ? h.maxs[k] : std::max(hi[k], h.maxs[k]);
+            lo[k] = first ? added.mins[k] : std::min(lo[k], added.mins[k]);
+            hi[k] = first ? added.maxs[k] : std::max(hi[k], added.maxs[k]);
+            offset += (lo[k] + hi[k]) * (lo[k] + hi[k]) * 0.25f;
+            radius += (hi[k] - lo[k]) * (hi[k] - lo[k]) * 0.25f;
         }
+        group_reach_[group] = std::sqrt(offset) + std::sqrt(radius);
     }
-    return {lo, hi};
 }
 
 Trace Collision::trace_group(std::size_t group, const Transform& transform, const Vec3& start, const Vec3& end,
@@ -393,13 +644,75 @@ void Collision::trace_hull(Sweep& s, const Hull& hull) const {
 // triangle's normal, the box's axes, and the triangle's edges crossed with
 // them), each giving the times the box overlaps the triangle along it.
 void Collision::trace_displacements(Sweep& s) const {
-    const float length = std::sqrt(dot(s.delta, s.delta));
-    for (const Displacement& d : displacements_) {
-        if (d.maxs[0] < s.lo[0] || d.mins[0] > s.hi[0] || d.maxs[1] < s.lo[1] || d.mins[1] > s.hi[1] ||
-            d.maxs[2] < s.lo[2] || d.mins[2] > s.hi[2]) {
-            continue;
+    const std::int64_t x0 = cell_of(s.lo[0]), x1 = cell_of(s.hi[0]), y0 = cell_of(s.lo[1]), y1 = cell_of(s.hi[1]);
+    if ((x1 - x0 + 1) * (y1 - y0 + 1) > 64) {
+        // A long sweep: every displacement's chunks.
+        for (const Displacement& d : displacements_) {
+            if (d.maxs[0] < s.lo[0] || d.mins[0] > s.hi[0] || d.maxs[1] < s.lo[1] || d.mins[1] > s.hi[1] ||
+                d.maxs[2] < s.lo[2] || d.mins[2] > s.hi[2]) {
+                continue;
+            }
+            for (const Displacement::Chunk& c : d.chunks) {
+                trace_chunk(s, d, c);
+            }
         }
-        for (const Triangle& t : d.triangles) {
+        return;
+    }
+    for (std::int64_t x = x0; x <= x1; ++x) {
+        for (std::int64_t y = y0; y <= y1; ++y) {
+            const auto it = chunk_cells_.find(cell_key(x, y));
+            if (it == chunk_cells_.end()) {
+                continue;
+            }
+            for (const std::uint32_t i : it->second) {
+                if (chunk_stamp_[i] == stamp_) {
+                    continue;
+                }
+                chunk_stamp_[i] = stamp_;
+                const Displacement& d = displacements_[chunk_refs_[i].displacement];
+                trace_chunk(s, d, d.chunks[chunk_refs_[i].chunk]);
+            }
+        }
+    }
+}
+
+void Collision::trace_chunk(Sweep& s, const Displacement& d, const Displacement::Chunk& c) const {
+    if (c.maxs[0] < s.lo[0] || c.mins[0] > s.hi[0] || c.maxs[1] < s.lo[1] || c.mins[1] > s.hi[1] ||
+        c.maxs[2] < s.lo[2] || c.mins[2] > s.hi[2]) {
+        return;
+    }
+    const bool point = s.extents[0] == 0 && s.extents[1] == 0 && s.extents[2] == 0;
+    for (std::uint32_t ti = c.first; ti < c.first + c.count; ++ti) {
+            const Triangle& t = d.triangles[ti];
+            if (point) {
+                // A point's sweep: where it crosses the triangle's plane, if
+                // that is inside the triangle (what the axes below come to
+                // for a box with no size, at a tenth of the work).
+                const auto& [n, dist] = d.planes[ti];
+                const float d1 = dot(n, s.start) - dist, d2 = dot(n, s.end) - dist;
+                if (d1 == d2 || (d1 > 0 && d2 > 0) || (d1 < 0 && d2 < 0)) {
+                    continue;
+                }
+                const float f = d1 / (d1 - d2);
+                if (f < 0 || f > 1 || f >= s.result.fraction) {
+                    continue;
+                }
+                const Vec3 p{s.start[0] + s.delta[0] * f, s.start[1] + s.delta[1] * f, s.start[2] + s.delta[2] * f};
+                if (dot(cross(sub(t.b, t.a), sub(p, t.a)), n) < 0 || dot(cross(sub(t.c, t.b), sub(p, t.b)), n) < 0 ||
+                    dot(cross(sub(t.a, t.c), sub(p, t.c)), n) < 0) {
+                    continue;
+                }
+                const float v = d2 - d1; // Its way along the normal.
+                const Vec3 normal = v > 0 ? Vec3{-n[0], -n[1], -n[2]} : n;
+                const float approach = std::abs(v);
+                const float back_off = approach > 1e-6f ? kClipEpsilon / approach
+                                                        : kClipEpsilon / std::max(std::sqrt(dot(s.delta, s.delta)), 1e-6f);
+                s.result.fraction = std::max(f - back_off, 0.0f);
+                s.result.normal = normal;
+                s.result.contents = contents::Solid;
+                s.result.texinfo = d.texinfo;
+                continue;
+            }
             bool outside = false;
             for (int k = 0; k < 3 && !outside; ++k) {
                 const float tmin = std::min({t.a[k], t.b[k], t.c[k]}), tmax = std::max({t.a[k], t.b[k], t.c[k]});
@@ -455,12 +768,12 @@ void Collision::trace_displacements(Sweep& s) const {
                 continue;
             }
             const float approach = -dot(normal, s.delta);
-            const float back_off = approach > 1e-6f ? kClipEpsilon / approach : kClipEpsilon / std::max(length, 1e-6f);
+            const float back_off = approach > 1e-6f ? kClipEpsilon / approach
+                                                    : kClipEpsilon / std::max(std::sqrt(dot(s.delta, s.delta)), 1e-6f);
             s.result.fraction = std::max(enter - back_off, 0.0f);
             s.result.normal = normal;
             s.result.contents = contents::Solid;
             s.result.texinfo = d.texinfo;
-        }
     }
 }
 

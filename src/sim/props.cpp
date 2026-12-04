@@ -583,7 +583,7 @@ private:
         if (!files) {
             return;
         }
-        const auto shape = PhysicsShape::load(*files, value("model"));
+        const PhysicsShape* shape = world.physics_shape(value("model"));
         if (!shape || shape->breaks.empty()) {
             return;
         }
@@ -820,6 +820,101 @@ private:
     bool broken_ = false;
 };
 
+// env_physimpact (CPhysImpact, datadesc 0x1053d298; InputImpact,
+// 0x1004f030; docs/scripting/physics.md#env_physimpact): Impact pushes the
+// physics object a line from it meets, along "directionentityname" (to its
+// middle; the line as long as to its origin) or towards "target_position"
+// (as far as that), against the surface it meets at the point it meets
+// it: "magnitude" (less as far along the line as it met it, unless
+// spawnflag 1), times the object's mass with spawnflag 4. Spawnflag 2: the
+// line goes on far (56,756 units), no falloff; spawnflag 8 (with a
+// direction entity): no line, that entity pushed at its middle, back
+// along the direction, as the code has it.
+class PhysImpact final : public Entity {
+public:
+    using Entity::Entity;
+
+    bool input(World& world, std::string_view name, std::string_view parameter, EntityId activator,
+               EntityId caller) override {
+        if (!iequals(name, "Impact")) {
+            return Entity::input(world, name, parameter, activator, caller);
+        }
+        impact(world);
+        return true;
+    }
+
+private:
+    void impact(World& world) {
+        PhysicsProps& physics = world.physics();
+        const formats::Vec3 at = position();
+        const int flags = spawnflags();
+        const auto middle = [&](EntityId id) {
+            if (const PhysicsProps::Body* b = physics.body(id)) {
+                return formats::Vec3{b->x[0], b->x[1], b->x[2]};
+            }
+            return world.entity(id)->position();
+        };
+        formats::Vec3 dir{}, to{};
+        float distance = 0;
+        bool direct = false;
+        EntityId towards = kNoEntity;
+        if (const std::string_view name = value("directionentityname"); !name.empty()) {
+            const auto found = world.find_by_name(name);
+            if (found.empty()) {
+                return;
+            }
+            towards = found.front();
+            to = middle(towards);
+            const formats::Vec3 o = world.entity(towards)->position();
+            distance = std::sqrt((o[0] - at[0]) * (o[0] - at[0]) + (o[1] - at[1]) * (o[1] - at[1]) + (o[2] - at[2]) * (o[2] - at[2]));
+            direct = (flags & 8) != 0;
+        } else {
+            std::sscanf(std::string(value("target_position")).c_str(), "%f %f %f", &to[0], &to[1], &to[2]);
+            distance = std::sqrt((to[0] - at[0]) * (to[0] - at[0]) + (to[1] - at[1]) * (to[1] - at[1]) + (to[2] - at[2]) * (to[2] - at[2]));
+        }
+        dir = {to[0] - at[0], to[1] - at[1], to[2] - at[2]};
+        const float len = std::sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
+        if (len < 1e-4f) {
+            return;
+        }
+        dir = {dir[0] / len, dir[1] / len, dir[2] / len};
+        if (flags & 2) {
+            distance = 56755.84f;
+        }
+        EntityId hit = towards;
+        formats::Vec3 point = to, push = dir;
+        float along = 0;
+        if (!direct) {
+            const formats::Vec3 end{at[0] + dir[0] * distance, at[1] + dir[1] * distance, at[2] + dir[2] * distance};
+            const Trace t = world.trace(at, end, {0, 0, 0}, {0, 0, 0},
+                                        contents::Solid | contents::Window | contents::Grate | contents::Moveable |
+                                            contents::Monster | contents::Debris,
+                                        id());
+            if (t.fraction >= 1.0f || t.entity < 0) {
+                return;
+            }
+            hit = static_cast<EntityId>(t.entity);
+            point = t.end;
+            push = {-t.normal[0], -t.normal[1], -t.normal[2]};
+            along = t.fraction;
+        } else {
+            push = {-dir[0], -dir[1], -dir[2]};
+        }
+        const PhysicsProps::Body* b = physics.body(hit);
+        if (!b) {
+            return;
+        }
+        float damage = number("magnitude");
+        if (!(flags & 1) && !(flags & 2) && !direct) {
+            damage *= 1.0f - along;
+        }
+        if (flags & 4) {
+            damage *= b->mass;
+        }
+        physics.push(hit, point, {push[0] * damage, push[1] * damage, push[2] * damage});
+    }
+};
+
 // point_explosion (CPointExplosion, 0x10104650): Explode sets off the
 // params_explosion "explosion_params" names where it stands (World::explode);
 // with spawnflag 1 it is then removed.
@@ -928,6 +1023,7 @@ void add_prop_classes(EntityClasses& classes) {
     classes["func_physbox"] = make<PhysBox>();
     classes["phys_convert"] = make<PhysConvert>();
     classes["point_explosion"] = make<PointExplosion>();
+    classes["env_physimpact"] = make<PhysImpact>();
     classes["phys_ballsocket"] = make<PhysConstraint>();
     classes["phys_constraint"] = make<PhysConstraint>();
     classes["phys_hinge"] = make<PhysConstraint>();

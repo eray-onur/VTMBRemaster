@@ -10,9 +10,11 @@
 
 #include <doctest/doctest.h>
 
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <iostream>
 #include <map>
 #include <string>
 #include <vector>
@@ -21,6 +23,10 @@ using namespace openbl;
 using namespace openbl::sim;
 
 namespace {
+
+float length_of(const std::array<float, 3>& v) {
+    return std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+}
 
 float distance(const formats::Vec3& a, const formats::Vec3& b) {
     return std::sqrt((a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]) + (a[2] - b[2]) * (a[2] - b[2]));
@@ -171,11 +177,12 @@ TEST_CASE("Physics integration: a prop starting asleep stays so until woken") {
     world.set_files(&fs);
     world.start();
     PhysicsProps& physics = world.physics();
-    // The junked cars: asleep and motion disabled (spawnflags 11).
+    // The junked cars: asleep (spawnflags 11: 1), their spawnflag 8
+    // freezing nothing in Bloodlines (docs/scripting/physics.md).
     const EntityId car = world.find_by_name("first_car").at(0);
     REQUIRE(physics.body(car));
     CHECK(physics.body(car)->asleep);
-    CHECK(physics.body(car)->frozen);
+    CHECK_FALSE(physics.body(car)->frozen);
     // The barrels: asleep (1), woken by Wake.
     const EntityId barrel = world.find_by_name("barrel").at(0);
     REQUIRE(physics.body(barrel));
@@ -208,6 +215,14 @@ TEST_CASE("Physics integration: every map's props come to rest as the map starts
         world.load_prop_collision(fs);
         world.set_files(&fs);
         world.start();
+        // (Not the pushes some maps keep up: la_dane_1's timers sway its
+        // cargo and hooks with env_physexplosions, sp_soc's bang the shutters
+        // in the wind with env_physimpacts, every few seconds.)
+        for (const char* cls : {"env_physimpact", "env_physexplosion"}) {
+            for (const EntityId id : world.find_by_class(cls)) {
+                world.remove(id);
+            }
+        }
         std::vector<std::pair<EntityId, formats::Vec3>> placed;
         for (const char* cls : {"prop_physics", "func_physbox"}) {
             for (const EntityId id : world.find_by_class(cls)) {
@@ -911,14 +926,24 @@ TEST_CASE("Physics integration: constraints hold hooks, pans and shutters, and b
     }
     {
         // sp_soc_1's shutters on their hinges (axis straight up through the
-        // hinge's point): pushed, a shutter turns about it; the point stays.
+        // hinge's point): the wind bangs them (shuttertimer fires the
+        // env_physimpacts every 1 to 3 s), and pushed, a shutter turns about
+        // its hinge; the point stays.
         formats::BspFile bsp;
         auto world = start("maps/sp_soc_1.bsp", bsp);
         PhysicsProps& physics = world->physics();
-        world->advance(2.0);
         const EntityId shutter = world->find_by_name("shutter4").front();
         REQUIRE(physics.has(shutter));
         const PhysicsProps::Body& b = *physics.body(shutter);
+        const formats::Vec3 closed = b.x;
+        bool banged = false;
+        for (int i = 0; i < 40 && !banged; ++i) {
+            world->advance(0.1);
+            banged = distance(b.x, closed) > 2.0f;
+        }
+        CHECK(banged);
+        REQUIRE(world->fire_input(world->find_by_name("shuttertimer").front(), "Disable", "", kNoEntity, kNoEntity));
+        world->advance(3.0);
         const formats::Vec3 axis_point{-225, 316.139f, 128};
         const float r = std::hypot(b.x[0] - axis_point[0], b.x[1] - axis_point[1]);
         const float z = b.x[2];
@@ -1089,4 +1114,129 @@ TEST_CASE("Physics hand integration: letting go of something heavy swung fast is
     physics.set_velocity(prop, {500.0f, 0, 0}, {0, 0, 0});
     physics.drop(world);
     CHECK(world.acts().criminal >= 1);
+}
+
+TEST_CASE("Physics integration: a prop that lands hard plays its material's impact sound") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    Tutorial t(*dir);
+    World& world = *t.world;
+    PhysicsProps& physics = world.physics();
+    world.advance(3.0);
+    const EntityId barrel = t.barrel("barrela.mdl");
+    REQUIRE(barrel != kNoEntity);
+    // Its material's "impact" names a game sound ("Metal.Impact"): its waves.
+    const formats::SurfaceProperty& material = world.surface_properties().find(physics.body(barrel)->surface);
+    REQUIRE_FALSE(material.all("impact").empty());
+    const GameSound* game = world.game_sound(material.all("impact").front());
+    REQUIRE(game);
+    REQUIRE_FALSE(game->waves.empty());
+    const std::vector<std::string>& impacts = game->waves;
+    // At rest, nothing from it.
+    const auto from_barrel = [&] {
+        return std::count_if(world.sounds().begin(), world.sounds().end(),
+                             [&](const auto& s) { return s.second.source == barrel; });
+    };
+    world.advance(1.0);
+    CHECK(from_barrel() == 0);
+    // Thrown up, it lands: one of its material's impact files, from it.
+    const PhysicsProps::Body& b = *physics.body(barrel);
+    physics.push(barrel, b.x, {0, 0, b.mass * 400.0f});
+    bool heard = false;
+    for (int i = 0; i < 120 && !heard; ++i) {
+        world.advance(1.0 / 60.0);
+        for (const auto& [id, sound] : world.sounds()) {
+            heard = heard || (sound.source == barrel &&
+                              std::find(impacts.begin(), impacts.end(), sound.path) != impacts.end());
+        }
+    }
+    CHECK(heard);
+}
+
+TEST_CASE("Physics integration: sm_junkyard_1's first car, knocked onto the crates, and crates harmless to walk into") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const Rules rules = Rules::load(fs);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/sm_junkyard_1.bsp"));
+    World world(bsp);
+    world.set_rules(&rules);
+    world.set_player_character(Character::from_template(rules, "Player_Brujah", 1));
+    world.set_files(&fs);
+    world.load_prop_collision(fs);
+    world.start();
+    Player& player = world.spawn_player();
+    PhysicsProps& physics = world.physics();
+    world.advance(2.0);
+    const std::vector<EntityId> crates = world.find_by_name("crate");
+    REQUIRE(crates.size() == 11);
+    // The crates cause impact damage (spawnflag 2), but walking into one
+    // and pushing it along hurts nobody: no blow begins, and what the player
+    // pushes does not hurt them.
+    const EntityId crate = crates.front();
+    CHECK(world.entity(crate)->causes_impact_damage());
+    const formats::Vec3 c = physics.body(crate)->x;
+    bool placed = false;
+    UserCommand walk;
+    for (int k = 0; k < 16 && !placed; ++k) {
+        const float a = static_cast<float>(k) * 0.392699f;
+        const formats::Vec3 to{c[0] + 70.0f * std::cos(a), c[1] + 70.0f * std::sin(a), c[2] - 20.0f};
+        if (player.teleport(world, to) && std::abs(player.feet()[2] - to[2]) < 30.0f) {
+            walk.yaw = std::atan2(c[1] - to[1], c[0] - to[0]) * 57.29578f;
+            placed = true;
+        }
+    }
+    REQUIRE(placed);
+    const int before = player.character()->current("Health");
+    walk.forward = 1;
+    for (int i = 0; i < 180; ++i) {
+        player.move(world, walk, 1.0f / 60.0f);
+        world.advance(1.0 / 60.0);
+    }
+    CHECK(player.character()->current("Health") == before);
+    walk.forward = 0;
+
+    // The first killer's scripted sequence knocks the first car (asleep,
+    // its spawnflag 8 freezing nothing) at the crates: env_physimpact, 300
+    // units a second whatever its mass. It flies into car_hit_crates (a
+    // trigger physics objects touch, filtered to it), which blows the crates
+    // apart.
+    const EntityId car = world.find_by_name("first_car").front();
+    REQUIRE(physics.has(car));
+    CHECK_FALSE(physics.body(car)->frozen);
+    std::vector<formats::Vec3> lay;
+    for (const EntityId id : crates) { // (One pushed into another may have broken: health 1.)
+        lay.push_back(physics.has(id) ? formats::Vec3{physics.body(id)->x[0], physics.body(id)->x[1], physics.body(id)->x[2]}
+                                      : formats::Vec3{});
+    }
+    const formats::Vec3 car_at = physics.body(car)->x;
+    bool exploded = false;
+    world.set_trace([&](const TraceEntry& e) {
+        exploded = exploded || (e.input == "Explode" && e.target == "crate_explosion");
+    });
+    REQUIRE(world.fire_input(world.find_by_name("first_car_impact").front(), "Impact", "", kNoEntity, kNoEntity));
+    CHECK(length_of(physics.body(car)->v) > 250.0f);
+    // (How long the slowest frame takes: OpenBL's measure of the cost, not
+    // checked.)
+    double slowest = 0;
+    for (int i = 0; i < 180; ++i) {
+        const auto t0 = std::chrono::steady_clock::now();
+        world.advance(1.0 / 60.0);
+        slowest = std::max(slowest, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+    }
+    MESSAGE("the slowest frame took " << slowest << " ms");
+    MESSAGE("the car moved " << distance(physics.body(car)->x, car_at) << " units");
+    CHECK(distance(physics.body(car)->x, car_at) > 50.0f);
+    CHECK(exploded);
+    std::size_t blown = 0;
+    for (std::size_t i = 0; i < crates.size(); ++i) {
+        blown += physics.has(crates[i]) ? distance(physics.body(crates[i])->x, lay[i]) > 10.0f
+                                        : world.entity(crates[i])->removed();
+    }
+    MESSAGE(blown << " of the 11 crates moved");
+    CHECK(blown >= 3);
 }

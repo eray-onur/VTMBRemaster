@@ -679,6 +679,7 @@ void Player::push_props(World& world, const UserCommand& cmd) {
     // At the height of the player's middle, where the hull meets it.
     const Vec3 at{t.end[0] + dir[0] * 16.0f, t.end[1] + dir[1] * 16.0f, feet_[2] + 36.0f};
     physics.push(static_cast<EntityId>(t.entity), at, {dir[0] * change * b.mass, dir[1] * change * b.mass, 0});
+    physics.note_pushed(world, static_cast<EntityId>(t.entity), id());
 }
 
 void Player::land(World& world, float speed) {

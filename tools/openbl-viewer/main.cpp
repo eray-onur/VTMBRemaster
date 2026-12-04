@@ -4967,6 +4967,8 @@ int run(const Options& options) {
             // Script output (print statements): the console alone, as the
             // original's goes to its console and not onto the screen.
             session_options.output = [](std::string_view text) { std::fwrite(text.data(), 1, text.size(), stdout); };
+            // The physics stepped a frame at a time, as the original's.
+            session_options.on_new_world = [](sim::World& w) { w.physics().set_frame_limited(true); };
             session = std::make_unique<game::Session>(*gfs, session_options);
         };
         auto begin_map = [&](bool from_save) {
@@ -5036,6 +5038,7 @@ int run(const Options& options) {
             scene = std::make_unique<EmptyScene>();
             game::SessionOptions session_options{options.clan, options.female, {}, {}};
             session_options.output = [](std::string_view text) { std::fwrite(text.data(), 1, text.size(), stdout); };
+            session_options.on_new_world = [](sim::World& w) { w.physics().set_frame_limited(true); };
             creation_session = std::make_unique<game::Session>(*gfs, session_options);
             creation.reset();
             sheet->creation = nullptr;

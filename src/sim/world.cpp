@@ -146,6 +146,9 @@ void World::start(bool new_game) {
                 triggers_.push_back({trigger, index});
                 // Spawnflag 2: NPCs touch it. (On a trigger_changelevel the
                 // flag means something else: not touched at all.)
+                if ((trigger->spawnflags() & 8) && !trigger->changes_level()) {
+                    prop_triggers_.push_back({trigger, index, {}});
+                }
                 if ((trigger->spawnflags() & 2) && !trigger->changes_level()) {
                     npc_triggers_.push_back({trigger, index, {}});
                 }
@@ -499,6 +502,58 @@ void World::touch_npcs() {
     }
 }
 
+void World::touch_props() {
+    // Each body in a trigger physics objects touch (its box against the
+    // volume), as NPCs touch theirs: start_touch coming in, end_touch going.
+    for (NpcTouchVolume& v : prop_triggers_) {
+        Trigger& t = *v.trigger;
+        const bool active = t.active_for_props();
+        Transform pose = Transform::translate(t.origin());
+        if (const auto carried = render_transform(t.id())) {
+            pose = carried->after(pose);
+        }
+        const auto in = [&](EntityId id) {
+            const PhysicsProps::Body* b = physics_.body(id);
+            const Entity* e = entity(id);
+            if (!active || !b || !e || e->removed() || e->hidden() || !t.accepts(*this, id)) {
+                return false;
+            }
+            formats::Vec3 lo{1e30f, 1e30f, 1e30f}, hi{-1e30f, -1e30f, -1e30f};
+            for (std::size_t i = 0; i < b->points.size(); ++i) {
+                const formats::Vec3 c = PhysicsProps::corner(*b, i);
+                for (int k = 0; k < 3; ++k) {
+                    lo[k] = std::min(lo[k], c[k]);
+                    hi[k] = std::max(hi[k], c[k]);
+                }
+            }
+            const formats::Vec3 mid{(lo[0] + hi[0]) * 0.5f, (lo[1] + hi[1]) * 0.5f, (lo[2] + hi[2]) * 0.5f};
+            const formats::Vec3 half{(hi[0] - lo[0]) * 0.5f, (hi[1] - lo[1]) * 0.5f, (hi[2] - lo[2]) * 0.5f};
+            return collision_->trace_moved(v.model, pose, mid, mid, {-half[0], -half[1], -half[2]}, half, contents::Any)
+                .start_solid;
+        };
+        const std::vector<EntityId> were = v.inside;
+        for (const EntityId id : were) {
+            if (in(id)) {
+                t.touching(*this, id);
+            } else {
+                v.inside.erase(std::remove(v.inside.begin(), v.inside.end(), id), v.inside.end());
+                t.end_touch(*this, id);
+            }
+        }
+        if (!active) {
+            continue;
+        }
+        for (EntityId id = 0; id < entities_.size(); ++id) {
+            const PhysicsProps::Body* b = physics_.body(id);
+            if (!b || b->asleep || std::find(were.begin(), were.end(), id) != were.end() || !in(id)) {
+                continue;
+            }
+            v.inside.push_back(id);
+            t.start_touch(*this, id);
+        }
+    }
+}
+
 void World::advance(double seconds) {
     follow_controller();
     touch_npcs();
@@ -528,13 +583,14 @@ void World::advance(double seconds) {
         }
     }
     time_ = end;
+    touch_props();
     // Constraints that broke (docs/scripting/physics.md#constraints).
     for (const EntityId id : physics_.take_broken()) {
         if (Entity* e = entity(id); e && !e->removed()) {
             e->input(*this, "ConstraintBroken", "", kNoEntity, kNoEntity);
         }
     }
-    push_player();
+    push_player(seconds);
     follow_controller();
     if (camera_restore_ && time_ >= camera_restore_->start + camera_restore_->seconds) {
         camera_ = {}; // The camera is the player's again.
@@ -1199,7 +1255,7 @@ void World::touch_volumes(bool fire) {
 }
 
 
-void World::push_player() {
+void World::push_player(double seconds) {
     // Source's pushers (SV_Push, SV_PushRotate; CPhysicsPushedEntities): a
     // solid brush entity that moved carries the player standing on it, and
     // shoves the player it moved into, by its own motion over the step, so
@@ -1239,6 +1295,11 @@ void World::push_player() {
         }
         const Transform before = it->second;
         it->second = now;
+        if (!e.removed() && !e.hidden() && !same(before, now) && !physics_.has(id)) {
+            // It pushes the props it moves into too (a door swung into a
+            // stack of cars).
+            physics_.push_by_brush(*this, id, model, before, now, seconds);
+        }
         if (!player_ || player_->dead() || e.removed() || e.hidden() || same(before, now)) {
             continue;
         }
@@ -1269,6 +1330,17 @@ void World::push_player() {
     }
 }
 
+const Transform& World::prop_map_pose(EntityId id) const {
+    const auto it = prop_map_poses_.find(id);
+    if (it != prop_map_poses_.end()) {
+        return it->second;
+    }
+    const Entity& e = *entities_[id];
+    formats::Vec3 angles{};
+    std::sscanf(std::string(e.value("angles")).c_str(), "%f %f %f", &angles[0], &angles[1], &angles[2]);
+    return prop_map_poses_.emplace(id, angle_pose(e.origin(), angles)).first->second;
+}
+
 Trace World::trace_prop(EntityId id, const formats::Vec3& start, const formats::Vec3& end) const {
     const auto it = prop_groups_.find(id);
     const Entity* e = entity(id);
@@ -1287,9 +1359,7 @@ Trace World::trace_prop(EntityId id, const formats::Vec3& start, const formats::
         none.end = end;
         return none;
     }
-    formats::Vec3 angles{};
-    std::sscanf(std::string(e->value("angles")).c_str(), "%f %f %f", &angles[0], &angles[1], &angles[2]);
-    Transform pose = angle_pose(e->origin(), angles);
+    Transform pose = prop_map_pose(id);
     if (const auto moved = render_transform(id)) {
         pose = moved->after(pose);
     }
@@ -1309,42 +1379,165 @@ EntityId World::family(EntityId id) const {
     return id;
 }
 
+const std::vector<EntityId>& World::npc_solids() const {
+    for (; npc_solids_scanned_ < entities_.size(); ++npc_solids_scanned_) {
+        if (npc_solid_class(entities_[npc_solids_scanned_]->classname())) {
+            npc_solids_.push_back(static_cast<EntityId>(npc_solids_scanned_));
+        }
+    }
+    return npc_solids_;
+}
+
+void World::begin_trace_focus() {
+    build_trace_focus();
+}
+
+bool World::focus_has_surfaces() const {
+    if (!focus_.active) {
+        return true;
+    }
+    if (!focus_.npcs.empty() || collision_->focus_has_displacements()) {
+        return true;
+    }
+    return player_ && !player_->removed() && focus_.player;
+}
+
+void World::build_trace_focus() {
+    focus_.all_brushes.clear();
+    focus_.all_props.clear();
+    focus_.all_npcs.clear();
+    for (const auto& [id, model] : solid_brushes_) {
+        const Entity& e = *entities_[id];
+        if (e.removed() || e.hidden()) {
+            continue;
+        }
+        TraceFocus::Brush b;
+        b.id = id;
+        b.model = model;
+        b.pose = Transform::translate(e.origin());
+        if (const auto moved = render_transform(id)) {
+            b.pose = moved->after(b.pose);
+        }
+        const auto& m = bsp_.models[model];
+        b.centre = b.pose.apply({(m.mins[0] + m.maxs[0]) * 0.5f, (m.mins[1] + m.maxs[1]) * 0.5f,
+                                 (m.mins[2] + m.maxs[2]) * 0.5f});
+        for (int k = 0; k < 3; ++k) {
+            b.radius += (m.maxs[k] - m.mins[k]) * (m.maxs[k] - m.mins[k]) * 0.25f;
+        }
+        b.radius = std::sqrt(b.radius);
+        focus_.all_brushes.push_back(b);
+    }
+    for (const auto& [id, group] : solid_props_) {
+        const Entity& e = *entities_[id];
+        if (e.removed() || e.hidden()) {
+            continue;
+        }
+        TraceFocus::Prop p;
+        p.id = id;
+        p.group = group;
+        const std::optional<Transform> moved = render_transform(id);
+        p.pose = prop_map_pose(id);
+        if (moved) {
+            p.pose = moved->after(p.pose);
+        }
+        // The sphere about its hulls' bounds.
+        const auto [glo, ghi] = collision_->group_bounds(group);
+        float radius = 0;
+        for (int k = 0; k < 3; ++k) {
+            radius += (ghi[k] - glo[k]) * (ghi[k] - glo[k]) * 0.25f;
+        }
+        p.centre = p.pose.apply({(glo[0] + ghi[0]) * 0.5f, (glo[1] + ghi[1]) * 0.5f, (glo[2] + ghi[2]) * 0.5f});
+        p.radius = std::sqrt(radius) + 1.0f;
+        focus_.all_props.push_back(p);
+    }
+    for (const EntityId id : npc_solids()) {
+        const Entity& e = *entities_[id];
+        if (e.removed() || e.hidden()) {
+            continue;
+        }
+        if (const auto c = npc_characters_.find(id); c != npc_characters_.end() && dead(c->second)) {
+            continue;
+        }
+        focus_.all_npcs.push_back({id, e.position()});
+    }
+    focus_.table = true;
+}
+
+void World::focus_traces(const formats::Vec3& lo, const formats::Vec3& hi) {
+    focus_.active = false;
+    if (!focus_.table) {
+        build_trace_focus(); // (Read now, for this focus alone.)
+        focus_.table = false;
+    }
+    focus_.brushes.clear();
+    focus_.props.clear();
+    focus_.npcs.clear();
+    const auto meets = [&](const formats::Vec3& centre, float radius) {
+        for (int k = 0; k < 3; ++k) {
+            if (centre[k] + radius < lo[k] || centre[k] - radius > hi[k]) {
+                return false;
+            }
+        }
+        return true;
+    };
+    // (Their families, and what physics makes of them, for the near alone.)
+    for (const TraceFocus::Brush& b : focus_.all_brushes) {
+        if (meets(b.centre, b.radius + 1.0f)) {
+            focus_.brushes.push_back(b);
+            focus_.brushes.back().family = family(b.id);
+            focus_.brushes.back().debris = physics_.debris(b.id);
+        }
+    }
+    for (const TraceFocus::Prop& p : focus_.all_props) {
+        if (meets(p.centre, p.radius)) {
+            focus_.props.push_back(p);
+            TraceFocus::Prop& near = focus_.props.back();
+            near.family = family(p.id);
+            near.debris = physics_.debris(p.id);
+            const PhysicsProps::Body* b = physics_.body(p.id);
+            near.light = b && !b->frozen && b->mass < PhysicsProps::kShoveMass;
+        }
+    }
+    for (const TraceFocus::Npc& n : focus_.all_npcs) {
+        if (n.at[0] + kNpcHullMaxs[0] >= lo[0] && n.at[0] + kNpcHullMins[0] <= hi[0] &&
+            n.at[1] + kNpcHullMaxs[1] >= lo[1] && n.at[1] + kNpcHullMins[1] <= hi[1] &&
+            n.at[2] + kNpcHullMaxs[2] >= lo[2] && n.at[2] + kNpcHullMins[2] <= hi[2]) {
+            focus_.npcs.push_back(n);
+        }
+    }
+    focus_.player = false;
+    if (player_ && !player_->removed()) {
+        const formats::Vec3 at = player_->feet(), mins = player_->mins(), maxs = player_->maxs();
+        focus_.player = at[0] + maxs[0] >= lo[0] && at[0] + mins[0] <= hi[0] && at[1] + maxs[1] >= lo[1] &&
+                        at[1] + mins[1] <= hi[1] && at[2] + maxs[2] >= lo[2] && at[2] + mins[2] <= hi[2];
+    }
+    collision_->focus(lo, hi);
+    focus_.active = true;
+}
+
 Trace World::trace(const formats::Vec3& start, const formats::Vec3& end, const formats::Vec3& mins,
                    const formats::Vec3& maxs, std::int32_t mask, EntityId ignore, EntityId ignore2) const {
     Trace best = collision_->trace(0, start, end, mins, maxs, mask);
     const EntityId ignored_family = ignore2 != kNoEntity ? family(ignore2) : kNoEntity;
     const bool debris = physics_.any_debris() && !(mask & contents::Debris);
-    for (const auto& [id, model] : solid_brushes_) {
-        const Entity& e = *entities_[id];
-        if (id == ignore || id == ignore2 || e.removed() || e.hidden() ||
-            (ignored_family != kNoEntity && family(id) == ignored_family) || (debris && physics_.debris(id))) {
-            continue;
-        }
-        // Its model space to the world: the map pose, then any motion.
-        Transform pose = Transform::translate(e.origin());
-        if (const auto moved = render_transform(id)) {
-            pose = moved->after(pose);
-        }
-        // Skip models nowhere near the sweep (a sphere around the model's bounds).
-        const auto& m = bsp_.models[model];
-        const formats::Vec3 centre = pose.apply({(m.mins[0] + m.maxs[0]) * 0.5f, (m.mins[1] + m.maxs[1]) * 0.5f,
-                                                 (m.mins[2] + m.maxs[2]) * 0.5f});
-        float radius = 0, sweep = 0;
-        for (int k = 0; k < 3; ++k) {
-            radius += (m.maxs[k] - m.mins[k]) * (m.maxs[k] - m.mins[k]) * 0.25f;
-            sweep += (maxs[k] - mins[k]) * (maxs[k] - mins[k]) * 0.25f;
-        }
-        radius = std::sqrt(radius) + std::sqrt(sweep);
-        auto distance_to_segment = [&] {
-            formats::Vec3 d{end[0] - start[0], end[1] - start[1], end[2] - start[2]};
-            formats::Vec3 w{centre[0] - start[0], centre[1] - start[1], centre[2] - start[2]};
-            const float dd = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
-            const float t = dd > 0 ? std::clamp((w[0] * d[0] + w[1] * d[1] + w[2] * d[2]) / dd, 0.0f, 1.0f) : 0.0f;
-            const float x = w[0] - d[0] * t, y = w[1] - d[1] * t, z = w[2] - d[2] * t;
-            return std::sqrt(x * x + y * y + z * z);
-        };
-        if (distance_to_segment() > radius) {
-            continue;
+    float sweep = 0;
+    for (int k = 0; k < 3; ++k) {
+        sweep += (maxs[k] - mins[k]) * (maxs[k] - mins[k]) * 0.25f;
+    }
+    sweep = std::sqrt(sweep);
+    // A brush entity's model, posed (its model space to the world: the map
+    // pose, then any motion); skipped nowhere near the sweep (a sphere
+    // around the model's bounds).
+    const auto brush = [&](EntityId id, std::size_t model, const Transform& pose, const formats::Vec3& centre,
+                           float radius) {
+        const formats::Vec3 d{end[0] - start[0], end[1] - start[1], end[2] - start[2]};
+        const formats::Vec3 w{centre[0] - start[0], centre[1] - start[1], centre[2] - start[2]};
+        const float dd = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+        const float f = dd > 0 ? std::clamp((w[0] * d[0] + w[1] * d[1] + w[2] * d[2]) / dd, 0.0f, 1.0f) : 0.0f;
+        const float x = w[0] - d[0] * f, y = w[1] - d[1] * f, z = w[2] - d[2] * f;
+        const float r = radius + sweep;
+        if (x * x + y * y + z * z > r * r) {
+            return;
         }
         Trace t = collision_->trace_moved(model, pose, start, end, mins, maxs, mask);
         if (t.all_solid || t.start_solid || t.fraction < best.fraction) {
@@ -1355,6 +1548,34 @@ Trace World::trace(const formats::Vec3& start, const formats::Vec3& end, const f
                 best.start_solid = start_solid;
             }
         }
+    };
+    if (focus_.active) {
+        for (const TraceFocus::Brush& b : focus_.brushes) {
+            if (b.id != ignore && b.id != ignore2 && (ignored_family == kNoEntity || b.family != ignored_family) &&
+                !(debris && b.debris)) {
+                brush(b.id, b.model, b.pose, b.centre, b.radius);
+            }
+        }
+    } else {
+        for (const auto& [id, model] : solid_brushes_) {
+            const Entity& e = *entities_[id];
+            if (id == ignore || id == ignore2 || e.removed() || e.hidden() ||
+                (ignored_family != kNoEntity && family(id) == ignored_family) || (debris && physics_.debris(id))) {
+                continue;
+            }
+            Transform pose = Transform::translate(e.origin());
+            if (const auto moved = render_transform(id)) {
+                pose = moved->after(pose);
+            }
+            const auto& m = bsp_.models[model];
+            const formats::Vec3 centre = pose.apply({(m.mins[0] + m.maxs[0]) * 0.5f, (m.mins[1] + m.maxs[1]) * 0.5f,
+                                                     (m.mins[2] + m.maxs[2]) * 0.5f});
+            float radius = 0;
+            for (int k = 0; k < 3; ++k) {
+                radius += (m.maxs[k] - m.mins[k]) * (m.maxs[k] - m.mins[k]) * 0.25f;
+            }
+            brush(id, model, pose, centre, std::sqrt(radius));
+        }
     }
     // An NPC's own sweeps pass through the light props it shoves aside
     // (PhysicsProps::shove_by_npcs; OpenBL's).
@@ -1364,12 +1585,36 @@ Trace World::trace(const formats::Vec3& start, const formats::Vec3& end, const f
         const PhysicsProps::Body* b = physics_.body(id);
         return b && !b->frozen && b->mass < PhysicsProps::kShoveMass;
     };
-    if ((mask & contents::Solid) && !(mask & contents::SkipProps)) {
+    if ((mask & contents::Solid) && !(mask & contents::SkipProps) && focus_.active) {
+        // Focused (a body's corners): the props near, posed already.
+        const formats::Vec3 d{end[0] - start[0], end[1] - start[1], end[2] - start[2]};
+        const float dd = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+        for (const TraceFocus::Prop& p : focus_.props) {
+            if (p.id == ignore || p.id == ignore2 || (ignored_family != kNoEntity && p.family == ignored_family) ||
+                (debris && p.debris) || (npc_mover && p.light)) {
+                continue;
+            }
+            const formats::Vec3 w{p.centre[0] - start[0], p.centre[1] - start[1], p.centre[2] - start[2]};
+            const float f = dd > 0 ? std::clamp((w[0] * d[0] + w[1] * d[1] + w[2] * d[2]) / dd, 0.0f, 1.0f) : 0.0f;
+            const float x = w[0] - d[0] * f, y = w[1] - d[1] * f, z = w[2] - d[2] * f;
+            const float r = p.radius + sweep;
+            if (x * x + y * y + z * z > r * r) {
+                continue;
+            }
+            Trace t = collision_->trace_group(p.group, p.pose, start, end, mins, maxs, mask);
+            if (t.fraction < best.fraction || (t.start_solid && !best.start_solid)) {
+                t.entity = static_cast<std::int32_t>(p.id);
+                const bool start_solid = best.start_solid || t.start_solid;
+                best = t;
+                best.start_solid = start_solid;
+            }
+        }
+    } else if ((mask & contents::Solid) && !(mask & contents::SkipProps)) {
+        const formats::Vec3 d{end[0] - start[0], end[1] - start[1], end[2] - start[2]};
+        const float dd = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
         for (const auto& [id, group] : solid_props_) {
             const Entity& e = *entities_[id];
-            if (id == ignore || id == ignore2 || e.removed() || e.hidden() ||
-                (ignored_family != kNoEntity && family(id) == ignored_family) || (debris && physics_.debris(id)) ||
-                (npc_mover && shoved(id))) {
+            if (id == ignore || id == ignore2 || e.removed() || e.hidden()) {
                 continue;
             }
             // Skip props nowhere near the sweep: a sphere about the prop's
@@ -1377,30 +1622,19 @@ Trace World::trace(const formats::Vec3& start, const formats::Vec3& end, const f
             // read only for the props near it (a ragdoll traces a thousand
             // times a frame).
             const std::optional<Transform> moved = render_transform(id);
-            Transform pose = Transform::translate(e.origin());
-            if (moved) {
-                pose = moved->after(pose);
-            }
-            const auto [lo, hi] = collision_->group_bounds(group);
-            const formats::Vec3 centre = pose.apply({0, 0, 0});
-            float offset = 0, radius = 0, sweep = 0;
-            for (int k = 0; k < 3; ++k) {
-                offset += (lo[k] + hi[k]) * (lo[k] + hi[k]) * 0.25f;
-                radius += (hi[k] - lo[k]) * (hi[k] - lo[k]) * 0.25f;
-                sweep += (maxs[k] - mins[k]) * (maxs[k] - mins[k]) * 0.25f;
-            }
-            radius = std::sqrt(offset) + std::sqrt(radius) + std::sqrt(sweep) + 1.0f;
-            const formats::Vec3 d{end[0] - start[0], end[1] - start[1], end[2] - start[2]};
+            const formats::Vec3 centre = moved ? moved->apply(e.origin()) : e.origin();
+            const float radius = collision_->group_reach(group) + sweep + 1.0f;
             const formats::Vec3 w{centre[0] - start[0], centre[1] - start[1], centre[2] - start[2]};
-            const float dd = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
             const float f = dd > 0 ? std::clamp((w[0] * d[0] + w[1] * d[1] + w[2] * d[2]) / dd, 0.0f, 1.0f) : 0.0f;
             const float x = w[0] - d[0] * f, y = w[1] - d[1] * f, z = w[2] - d[2] * f;
             if (x * x + y * y + z * z > radius * radius) {
                 continue;
             }
-            formats::Vec3 angles{};
-            std::sscanf(std::string(e.value("angles")).c_str(), "%f %f %f", &angles[0], &angles[1], &angles[2]);
-            pose = angle_pose(e.origin(), angles);
+            if ((ignored_family != kNoEntity && family(id) == ignored_family) || (debris && physics_.debris(id)) ||
+                (npc_mover && shoved(id))) {
+                continue;
+            }
+            Transform pose = prop_map_pose(id);
             if (moved) {
                 pose = moved->after(pose);
             }
@@ -1470,15 +1704,23 @@ void sweep_box(const formats::Vec3& start, const formats::Vec3& end, const forma
 
 void World::trace_npcs(const formats::Vec3& start, const formats::Vec3& end, const formats::Vec3& mins,
                        const formats::Vec3& maxs, EntityId ignore, Trace& best) const {
-    for (EntityId id = 0; id < entities_.size(); ++id) {
-        const Entity& e = *entities_[id];
-        if (id == ignore || e.removed() || e.hidden() || !npc_solid_class(e.classname())) {
-            continue;
+    if (focus_.active) {
+        for (const TraceFocus::Npc& n : focus_.npcs) {
+            if (n.id != ignore) {
+                sweep_box(start, end, mins, maxs, n.at, kNpcHullMins, kNpcHullMaxs, n.id, best);
+            }
         }
-        if (const auto c = npc_characters_.find(id); c != npc_characters_.end() && dead(c->second)) {
-            continue;
+    } else {
+        for (const EntityId id : npc_solids()) {
+            const Entity& e = *entities_[id];
+            if (id == ignore || e.removed() || e.hidden()) {
+                continue;
+            }
+            if (const auto c = npc_characters_.find(id); c != npc_characters_.end() && dead(c->second)) {
+                continue;
+            }
+            sweep_box(start, end, mins, maxs, e.position(), kNpcHullMins, kNpcHullMaxs, id, best);
         }
-        sweep_box(start, end, mins, maxs, e.position(), kNpcHullMins, kNpcHullMaxs, id, best);
     }
     // The player stands in NPCs' way too (their sweeps: the player's own
     // ignore it).
@@ -1492,13 +1734,6 @@ namespace {
 constexpr std::array<std::uint32_t, 3> kBoxTriangles[] = {{0, 1, 3}, {0, 3, 2}, {4, 6, 7}, {4, 7, 5},
                                                           {0, 4, 5}, {0, 5, 1}, {2, 3, 7}, {2, 7, 6},
                                                           {0, 2, 6}, {0, 6, 4}, {1, 5, 7}, {1, 7, 3}};
-
-// A model's collision shape: its .phy's pieces (VPhysics), else its box.
-struct PropShape {
-    bool loaded = false;
-    std::vector<formats::PhyConvex> pieces; // Model space.
-    std::optional<std::pair<formats::Vec3, formats::Vec3>> box;
-};
 
 PropShape read_prop_shape(const vfs::GameFileSystem& files, const std::string& path, bool vphysics) {
     PropShape shape;
@@ -1555,6 +1790,11 @@ void emit_prop_shape(const PropShape& shape, const Transform& pose, Add&& add) {
 } // namespace
 
 std::size_t World::load_prop_collision(const vfs::GameFileSystem& files) {
+    // The bodies read their materials from the files (surfaceproperties.txt):
+    // given none yet, these are the world's.
+    if (!files_) {
+        set_files(&files);
+    }
     using Shape = PropShape;
     std::map<std::string, Shape> shapes;
     auto shape_of = [&](const std::string& path, bool vphysics) -> const Shape& {
@@ -1627,6 +1867,7 @@ std::size_t World::load_prop_collision(const vfs::GameFileSystem& files) {
     physics_.clear();
     brush_bodies_.clear();
     converted_.clear();
+    begin_trace_focus(); // (Nothing moves while the bodies are made.)
     for (const auto& [id, group] : solid_props_) {
         const Entity& e = *entities_[id];
         if (e.classname() == "prop_physics") {
@@ -1649,6 +1890,7 @@ std::size_t World::load_prop_collision(const vfs::GameFileSystem& files) {
             brush_bodies_[id] = index;
         }
     }
+    end_trace_focus();
     physics_.pair_overlaps(*this);
     touch();
     return solid;
@@ -1660,7 +1902,11 @@ bool World::add_prop_collision(EntityId id) {
         return false;
     }
     const std::string model = formats::normalize_game_path(e->value("model"));
-    const PropShape shape = read_prop_shape(*files_, model, e->value("solid") != "2");
+    const bool vphysics = e->value("solid") != "2";
+    PropShape& shape = prop_shapes_[model + (vphysics ? "#6" : "#2")];
+    if (!shape.loaded) {
+        shape = read_prop_shape(*files_, model, vphysics);
+    }
     if (shape.pieces.empty() && !shape.box) {
         return false;
     }
@@ -1674,12 +1920,23 @@ bool World::add_prop_collision(EntityId id) {
     solid_props_.emplace_back(id, group);
     prop_groups_[id] = group;
     if (e->classname() == "prop_physics") {
-        if (const auto body = PhysicsShape::load(*files_, e->value("model"))) {
+        if (const PhysicsShape* body = physics_shape(e->value("model"))) {
             physics_.add(*this, id, *body);
         }
     }
     touch();
     return true;
+}
+
+const PhysicsShape* World::physics_shape(std::string_view model) {
+    if (!files_) {
+        return nullptr;
+    }
+    auto it = physics_shapes_.find(model);
+    if (it == physics_shapes_.end()) {
+        it = physics_shapes_.emplace(std::string(model), PhysicsShape::load(*files_, model)).first;
+    }
+    return it->second ? &*it->second : nullptr;
 }
 
 bool World::damage(EntityId id, const Entity::Damage& damage) {
@@ -1840,7 +2097,9 @@ bool World::convert_to_physics(EntityId id, bool debris, bool restoring) {
         }
         shape = PhysicsShape::from_brush(bsp_, index);
     } else {
-        shape = PhysicsShape::load(*files_, model);
+        if (const PhysicsShape* loaded = physics_shape(model)) {
+            shape = *loaded;
+        }
         if (shape && !prop_groups_.count(id)) {
             add_prop_collision(id); // A prop that was not solid (it adds no body: not a prop_physics).
         }

@@ -42,6 +42,7 @@ struct PhysicsShape {
     std::vector<formats::Vec3> points;
     formats::Vec3 mass_center{};       // Model space.
     formats::Vec3 extent{};            // The points' box, its size along the model's axes.
+    float reach = 0;                   // How far its hull reaches from its mass centre.
     float mass = 1;                    // Kilograms: the .phy's, or the entity's "override_mass".
     std::string surface_prop;          // Its material (surfaceproperties.txt), the .phy's first solid's.
     float damping = 0, rot_damping = 0; // The .phy's: of its speed and its turning, each second.
@@ -93,12 +94,19 @@ public:
     static constexpr float kShoveMass = 85.0f;
     static constexpr double kTick = 1.0 / 60.0; // A step of the simulation.
     static constexpr int kSubsteps = 4;
+    // Stepped a frame at a time (the game's), as PhysFrame (vampire.dll
+    // 0x1002ea90) steps the original's: a frame over a second steps none
+    // ("Reset physics clock"), any other a tenth of a second at most, so
+    // slow frames slow the physics rather than each owing more steps than
+    // the last. Off, advance steps all it is given (the tests' long spans).
+    void set_frame_limited(bool on) { frame_limited_ = on; }
 
     struct Body {
         Vec3 x{}, v{}, w{}; // Mass centre in the world; velocity; angular velocity (world, radians/s).
         Quat q{0, 0, 0, 1}; // The model's turn in the world.
         Vec3 com{};         // Mass centre, model space.
         float radius = 0;   // The farthest corner from the mass centre.
+        float reach = 0;    // How far its hull reaches from it (radius or more).
         float mass = 1;
         Vec3 inv_inertia{}; // About the mass centre, along the model's axes.
         // Its material's (surfaceproperties.txt): friction and elasticity.
@@ -114,7 +122,7 @@ public:
         float still = 0;    // Seconds it has hardly moved.
         std::vector<Vec3> anchor; // Its corners when it last stopped going anywhere.
         bool asleep = false;
-        bool frozen = false; // Motion disabled (spawnflag 8, DisableMotion).
+        bool frozen = false; // Motion disabled (DisableMotion).
         // Held by a constraint (phys_ballsocket, phys_constraint, ...), which
         // OpenBL does not build yet: kept as the map has it.
         bool held = false;
@@ -122,9 +130,26 @@ public:
         // Debris (COLLISION_GROUP_DEBRIS: spawnflag 4, a broken prop's
         // gibs, SetDebris): the player, NPCs and other debris pass through it.
         bool debris = false;
+        std::string surface;     // Its material (surfaceproperties.txt), for its impact sound.
+        double last_impact = -1; // When it last struck something (its impact sound).
+        // Who last let go of it, and until when that counts (the physics
+        // attacker: what it strikes is heard as that one's doing).
+        EntityId attacker = 0xffffffffu;
+        double attacker_until = -1;
+        // Who pushed it lately (the player walking into it, an NPC shoving
+        // it), and when: what is pushed does not hurt its pusher.
+        EntityId pushed_by = 0xffffffffu;
+        double pushed_at = -1;
     };
 
-    void clear() { bodies_.clear(); overlapping_.clear(); carry_.reset(); carry_time_ = 0; debris_.clear(); }
+    void clear() {
+        bodies_.clear();
+        overlapping_.clear();
+        carry_.reset();
+        carry_time_ = 0;
+        debris_.clear();
+        tethers_dirty_ = true;
+    }
     // The body of a prop removed (broken, faded out) goes with it.
     void remove(EntityId id);
     void set_debris(EntityId id, bool debris);
@@ -136,6 +161,9 @@ public:
     // Sets it moving (it wakes): `v` its mass centre's velocity, `w` its
     // turning (radians a second, about the world's axes).
     void set_velocity(EntityId id, const Vec3& v, const Vec3& w);
+    // `who` (the player, an NPC) pushes it now: it does not hurt them by
+    // striking them while they do (TakeDamageFromCollision, 0x100a84a6).
+    void note_pushed(World& world, EntityId id, EntityId who);
     // A body for prop `id`, where its entity is now. Asleep if its
     // spawnflag 1 says so, or if it rests on something already (as the
     // maps place them): woken by what happens to it.
@@ -152,6 +180,12 @@ public:
     // box an NPC's hull overlaps is set moving away from it, at least at the
     // NPC's speed over `seconds`.
     void shove_by_npcs(World& world, double seconds);
+    // A solid brush entity that moved from `before` to `now` (its motion)
+    // carries the bodies it moved into, as Source's pushers push
+    // (docs/scripting/physics.md#moving-brushes): each such body moved as
+    // the brush moved, moving at that speed after.
+    void push_by_brush(World& world, EntityId brush, std::size_t model, const Transform& before, const Transform& now,
+                       double seconds);
 
     bool has(EntityId id) const { return bodies_.count(id) != 0; }
     const Body* body(EntityId id) const;
@@ -247,6 +281,23 @@ private:
     void solve_constraints(float h);
     bool held_by_constraint(EntityId body) const;
     void check_constraints();
+    // Tethers (OpenBL's): a body hanging from the world through two links or
+    // more is kept no further from the world's point than the links above
+    // it reach. Solved after the constraints and moving that body alone, they
+    // hold a heavy load on a light link (la_dane_1's ten-ton cargo on its
+    // hook under the crane), which the passes alone let sag: each moves the
+    // light link nearly all the way.
+    struct Tether {
+        EntityId body = 0;
+        Vec3 local{};                   // The point it hangs by, in its frame.
+        Vec3 anchor{};                  // The world's point the links hang from.
+        float length = 0;               // How far the links between reach.
+        std::vector<std::size_t> links; // Those constraints (the force they bear).
+    };
+    std::vector<Tether> tethers_;
+    bool tethers_dirty_ = true;
+    void build_tethers();
+    void solve_tethers();
     // A contact found in a substep, for the bounce after it.
     struct Contact {
         EntityId body = 0, other = 0; // `other`: kNoBody for the world.
@@ -292,17 +343,33 @@ private:
     std::map<EntityId, Body> bodies_;
     std::set<std::pair<EntityId, EntityId>> overlapping_;
     std::optional<Carry> carry_;
+    bool frame_limited_ = false;
     double carry_time_ = 0; // Time not yet stepped.
     std::set<EntityId> debris_; // The bodies that are debris, for World::trace.
     // Bodies that touched each other this tick (the lower id first), for impact damage.
     std::set<std::pair<EntityId, EntityId>> touched_;
     std::set<std::pair<EntityId, EntityId>> touched_characters_; // Body, character.
+    // Those touching at the end of the last tick: impact damage is for a
+    // collision that begins, not for staying in touch (Ipion's collision
+    // events are new contacts; staying is friction).
+    std::set<std::pair<EntityId, EntityId>> touching_before_, touching_characters_before_;
     std::map<EntityId, formats::Vec3> npc_places_; // Where each NPC was, for its speed.
+    // The player and the NPCs standing (alive, shown) as a tick begins:
+    // their hulls, for collide_characters.
+    struct CharacterHull {
+        EntityId id = 0;
+        formats::Vec3 at{}, lo{}, hi{};
+    };
+    std::vector<CharacterHull> characters_;
     std::vector<Constraint> constraints_;
     std::vector<EntityId> broken_;
     // Impact damage after a tick: each pair that touched, the one struck
     // hurt by the other if that causes it (docs/scripting/physics.md#impact-damage).
     void impact_damage(World& world, const std::map<EntityId, std::pair<Vec3, Vec3>>& before);
+    // Impact sounds after a tick (docs/scripting/physics.md#impact-sounds):
+    // each body that struck something hard enough plays its material's.
+    void impact_sounds(World& world, const std::vector<Contact>& contacts);
+    std::vector<std::pair<EntityId, double>> noise_slots_; // Who made a physics noise, until when.
 };
 
 } // namespace openbl::sim

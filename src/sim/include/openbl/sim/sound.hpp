@@ -39,6 +39,16 @@ struct Sound {
     std::optional<double> end; // When a sound played once is over (from its file's length).
 };
 
+// A game sound (Source's sound scripts: the files scripts/game_sounds_manifest.txt
+// precaches, scripts/game_sounds_surfaceproperties.txt in Bloodlines): a
+// name ("Metal.Impact") for some wave files and how they play.
+struct GameSound {
+    std::vector<std::string> waves;  // "wave", and each of "rndwave"'s; one at random.
+    float volume_lo = 1, volume_hi = 1; // "volume": a value, or two ends to pick between.
+    int pitch_lo = 100, pitch_hi = 100; // "pitch": percent, the same.
+    int soundlevel = 75;                // "soundlevel": dB, or SNDLVL_*.
+};
+
 // A sound level (dB) that falls to nothing `radius` units away: 20 log10(r /
 // 36) + 40, truncated, as vampire.dll turns ambient_generic's "radius" and a
 // scheme's AudibleRadius into one; 0 (heard everywhere) for r <= 0.

@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -86,17 +87,32 @@ public:
     void add_group_hull(std::size_t group, std::span<const formats::Vec3> points,
                         std::span<const std::array<std::uint32_t, 3>> triangles);
     bool group_empty(std::size_t group) const { return groups_[group].empty(); }
-    // The group's bounds in its own space.
-    std::pair<formats::Vec3, formats::Vec3> group_bounds(std::size_t group) const;
+    // The group's bounds in its own space, and how far from its origin it
+    // reaches however it is turned.
+    std::pair<formats::Vec3, formats::Vec3> group_bounds(std::size_t group) const { return group_bounds_[group]; }
+    float group_reach(std::size_t group) const { return group_reach_[group]; }
     Trace trace_group(std::size_t group, const Transform& transform, const formats::Vec3& start,
                       const formats::Vec3& end, const formats::Vec3& mins, const formats::Vec3& maxs,
                       std::int32_t mask) const;
+
+    // Until unfocus, traces of model 0 test only the world's brushes,
+    // displacement chunks and static hulls that meet the box [lo, hi],
+    // found once here (World::focus_traces): they must stay inside it.
+    void focus(const formats::Vec3& lo, const formats::Vec3& hi) const;
+    void unfocus() const { focus_.active = false; }
+    // Displacements in the focus: surfaces a box test does not find
+    // something starting in (a box overlapping one is let out of it).
+    bool focus_has_displacements() const { return focus_.active && !focus_.chunks.empty(); }
 
 private:
     struct Sweep;
     void trace_node(Sweep& s, std::int32_t node) const;
     void trace_brush(Sweep& s, std::size_t brush) const;
     void trace_displacements(Sweep& s) const;
+    // The column of the grid (kCell units, x and y) a coordinate is in, and
+    // a column's key.
+    static std::int64_t cell_of(float v);
+    static std::int64_t cell_key(std::int64_t x, std::int64_t y) { return (x << 32) ^ (y & 0xffffffff); }
 
     struct Triangle {
         formats::Vec3 a, b, c;
@@ -104,15 +120,53 @@ private:
     struct Displacement {
         formats::Vec3 mins, maxs;
         std::vector<Triangle> triangles;
+        // Each triangle's plane: its unit normal (by the winding a, b, c)
+        // and distance; none (a zero normal) for a sliver.
+        std::vector<std::pair<formats::Vec3, float>> planes;
         std::int32_t texinfo = -1; // Its face's.
+        // Runs of kChunk triangles (neighbours on the grid) and their boxes:
+        // a trace tests the few runs its box meets, not all 512 triangles.
+        struct Chunk {
+            formats::Vec3 mins, maxs;
+            std::uint32_t first = 0, count = 0;
+        };
+        std::vector<Chunk> chunks;
     };
+    static constexpr std::uint32_t kChunk = 8;
+    void trace_chunk(Sweep& s, const Displacement& d, const Displacement::Chunk& c) const;
+    // The displacements' chunks by the grid's columns, as the hulls are: a
+    // trace tests the chunks of the columns its box meets.
+    struct ChunkRef {
+        std::uint32_t displacement = 0, chunk = 0;
+    };
+    std::vector<ChunkRef> chunk_refs_;
+    std::unordered_map<std::int64_t, std::vector<std::uint32_t>> chunk_cells_;
+    mutable std::vector<std::uint32_t> chunk_stamp_; // Each chunk once per trace.
+    // Each brush's bounds (by its axial sides, which every compiled brush
+    // has) and contents, side by side: a trace skips the brushes of its
+    // leaves that its box does not meet without reading their sides.
+    struct BrushBox {
+        formats::Vec3 lo, hi;
+        std::int32_t contents = 0;
+    };
+    std::vector<BrushBox> brush_boxes_;
     struct Hull {
         std::vector<std::pair<formats::Vec3, float>> planes; // Outward normal, distance.
         formats::Vec3 mins, maxs;
     };
     void trace_hull(Sweep& s, const Hull& hull) const;
     std::vector<Hull> hulls_;
+    // The static props' hulls by a grid of kCell-unit columns (x, y): a
+    // trace tests those of the columns its box meets. Built once, on the
+    // first trace after hulls were added.
+    static constexpr float kCell = 256.0f;
+    mutable std::unordered_map<std::int64_t, std::vector<std::uint32_t>> hull_cells_;
+    mutable std::size_t hull_cells_built_ = 0; // How many hulls the grid holds.
+    mutable std::vector<std::uint32_t> hull_stamp_; // Each hull once per trace.
+    void build_hull_cells() const;
     std::vector<std::vector<Hull>> groups_;
+    std::vector<std::pair<formats::Vec3, formats::Vec3>> group_bounds_;
+    std::vector<float> group_reach_;
     static std::optional<Hull> make_hull(std::span<const formats::Vec3> points,
                                          std::span<const std::array<std::uint32_t, 3>> triangles);
 
@@ -120,6 +174,13 @@ private:
     std::vector<Displacement> displacements_;
     mutable std::vector<std::uint32_t> brush_stamp_; // Each brush once per trace.
     mutable std::uint32_t stamp_ = 0;
+    void next_stamp() const;
+    struct Focus {
+        bool active = false;
+        std::vector<std::uint32_t> brushes, chunks, hulls;
+    };
+    mutable Focus focus_;
+    void gather_node(std::int32_t node, const formats::Vec3& lo, const formats::Vec3& hi) const;
 };
 
 } // namespace openbl::sim

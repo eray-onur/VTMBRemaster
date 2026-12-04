@@ -3,7 +3,9 @@
 // Ragdolls (docs/scripting/melee.md#ragdolls): a dead character's body falling
 // limp, one rigid body per solid of its model's .phy (each a bone), held
 // together at the joints and within the joints' limits, colliding with the
-// world. Position-based dynamics; OpenBL's, not the original's Ipion.
+// world. Each solid's mass, damping, turn damping, material and shape are
+// the .phy's, as the original's RagdollCreate takes them; the solving is
+// position-based dynamics, OpenBL's, not the original's Ipion.
 
 #include "openbl/formats/mdl.hpp"
 #include "openbl/formats/phy.hpp"
@@ -11,6 +13,7 @@
 
 #include <array>
 #include <optional>
+#include <string>
 #include <vector>
 
 namespace openbl::game {
@@ -43,6 +46,8 @@ private:
         Quat q{0, 0, 0, 1};  // The bone's rotation in the world.
         Vec3 com{};          // Mass centre in the bone's space.
         float inv_mass = 1, inv_inertia = 1;
+        float damping = 0, rot_damping = 0; // The solid's: of its speed and its turning, each second.
+        std::string surface;               // Its material (surfaceproperties.txt).
         std::vector<Vec3> points; // Collision points, relative to the mass centre, in the bone's space.
         Vec3 x_prev{};
         Quat q_prev{0, 0, 0, 1};
@@ -54,7 +59,7 @@ private:
         std::array<std::array<float, 2>, 3> limits{}; // Radians, about the child's x, y, z.
     };
     void solve_joint(const Joint& j);
-    void collide(const sim::World& world, Body& b, sim::EntityId ignore, float h);
+    void collide(const sim::World& world, Body& b, sim::EntityId ignore);
 
     std::vector<Body> bodies_;
     std::vector<Joint> joints_;
