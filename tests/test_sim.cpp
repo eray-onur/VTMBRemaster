@@ -1,6 +1,7 @@
 #include "openbl/formats/bsp.hpp"
 #include "openbl/formats/entity_io.hpp"
 #include "openbl/sim/filters.hpp"
+#include "openbl/sim/npc.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/triggers.hpp"
 #include "openbl/sim/world.hpp"
@@ -13,6 +14,7 @@
 #include <cmath>
 #include <cstdio>
 #include <iostream>
+#include <map>
 #include <random>
 #include <set>
 
@@ -1370,4 +1372,146 @@ TEST_CASE("Filters integration: the theatre's camera mount takes only a player w
     world.entity(button)->use(world, player.id());
     world.advance(0.5);
     CHECK(world.find("camera_placed_relay").empty());
+}
+
+TEST_CASE("NPCs: stood on the floor as the map starts") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    {
+        // Santa Monica: the map has its people some units over the street
+        // (9 for most; they floated). Each stands on what is under it now.
+        const auto bsp = formats::parse_bsp(*fs.read("maps/sm_hub_1.bsp"));
+        World world(bsp);
+        world.load_prop_collision(fs);
+        world.start();
+        std::size_t npcs = 0, came_down = 0;
+        float furthest = 0;
+        for (EntityId id = 0; id < static_cast<EntityId>(world.entity_count()); ++id) {
+            const Entity* e = world.entity(id);
+            if (!npc_character_class(e->classname())) {
+                continue;
+            }
+            ++npcs;
+            const float drop = e->origin()[2] - e->position()[2];
+            CHECK(drop >= 0.0f);
+            came_down += drop > 0.5f;
+            furthest = std::max(furthest, drop);
+            // Nothing further under it than a trace's hair, unless it is in
+            // something (and was left there).
+            const auto floor = Npc::floor_under(world, *e, 64.0f, false);
+            CHECK((!floor || e->position()[2] - *floor < 0.1f));
+            // Only its height changed.
+            CHECK(e->position()[0] == doctest::Approx(e->origin()[0]).epsilon(1e-4));
+            CHECK(e->position()[1] == doctest::Approx(e->origin()[1]).epsilon(1e-4));
+        }
+        CHECK(npcs == 35);
+        CHECK(came_down >= 25);
+        CHECK(furthest == doctest::Approx(39.97f).epsilon(0.01)); // "Intercom", the furthest in the game but two.
+        const Entity* woman = world.entity(named(world, "prostitute_3"));
+        CHECK(woman->origin()[2] - woman->position()[2] == doctest::Approx(7.9f).epsilon(0.02));
+
+        // A saved game has them where they stood, and one from before this
+        // (no "settled") brings those that never moved down as it is loaded.
+        formats::KvNode saved;
+        woman->save_state(saved);
+        CHECK(formats::value_of(saved, "settled") == "1");
+        formats::KvNode old;
+        const float stood = woman->position()[2];
+        world.entity(named(world, "prostitute_3"))->load_state(world, old);
+        CHECK(woman->position()[2] == doctest::Approx(stood));
+    }
+    {
+        // Mercurio on his sofa is in it, and stays as the map has him.
+        const auto bsp = formats::parse_bsp(*fs.read("maps/sm_apartment_1.bsp"));
+        World world(bsp);
+        world.load_prop_collision(fs);
+        world.start();
+        const Entity* mercurio = world.entity(named(world, "Mercurio"));
+        CHECK(mercurio->position()[2] == mercurio->origin()[2]);
+    }
+}
+
+TEST_CASE("Player: walks, runs and creeps at its body's paces, as vampire.dll reads them") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    // The keys' ways, as client.dll's table has them: the move blend's columns.
+    CHECK(PlayerPaces::column(1, 0) == 4);
+    CHECK(PlayerPaces::column(-1, 0) == 0);
+    CHECK(PlayerPaces::column(0, -1) == 2);
+    CHECK(PlayerPaces::column(0, 1) == 6);
+    CHECK(PlayerPaces::column(1, -1) == 3);
+    CHECK(PlayerPaces::column(1, 1) == 5);
+    CHECK(PlayerPaces::column(-1, -1) == 1);
+    CHECK(PlayerPaces::column(-1, 1) == 7);
+    CHECK(PlayerPaces::column(0, 0) == -1);
+
+    const vfs::GameFileSystem fs(*dir);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/sm_hub_1.bsp"));
+    World world(bsp);
+    world.set_files(&fs);
+    world.start();
+    Player& player = world.spawn_player();
+    // No body model: OpenBL's own speeds.
+    const auto speed_after = [&](UserCommand cmd, float seconds) {
+        for (float t = 0; t < seconds; t += 1.0f / 60.0f) {
+            player.move(world, cmd, 1.0f / 60.0f);
+        }
+        return std::hypot(player.velocity()[0], player.velocity()[1]);
+    };
+    REQUIRE(player.teleport(world, {300, -2300, -100}));
+    UserCommand walk;
+    walk.forward = 1;
+    walk.walk = true;
+    walk.yaw = 270; // Along the street by the pier's gate: 400 units clear each way but north.
+    CHECK(speed_after(walk, 1.0f) == doctest::Approx(90.0f).epsilon(0.01));
+    CHECK_FALSE(player.settings.paces);
+
+    // The male Brujah's body: its walk is move_and_ranged's, its run its own.
+    player.set_value("model", "models/character/pc/male/brujah/armor0/brujah_male_armor_0.mdl");
+    REQUIRE(player.teleport(world, {300, -2300, -100}));
+    CHECK(speed_after(walk, 1.5f) == doctest::Approx(53.81f).epsilon(0.01));
+    REQUIRE(player.settings.paces);
+    const PlayerPaces& paces = *player.settings.paces;
+    CHECK(paces.walk.forward[4] == doctest::Approx(53.81f).epsilon(0.001));
+    CHECK(paces.walk.forward[0] == doctest::Approx(-34.89f).epsilon(0.001)); // Backward.
+    CHECK(paces.walk.side[6] == doctest::Approx(23.89f).epsilon(0.001));     // Right.
+    CHECK(paces.walk.side[2] == doctest::Approx(-38.23f).epsilon(0.001));    // Left.
+    CHECK(paces.run.forward[4] == doctest::Approx(188.46f).epsilon(0.001));
+    CHECK(paces.run.forward[0] == doctest::Approx(-205.53f).epsilon(0.001));
+    CHECK(paces.sneak.forward[4] == doctest::Approx(28.41f * 2.3f).epsilon(0.001));
+    CHECK(paces.max == doctest::Approx(207.99f).epsilon(0.001));
+    CHECK(player.settings.walk_speed == paces.walk.forward[4]);
+    CHECK(player.settings.run_speed == paces.run.forward[4]);
+
+    UserCommand run = walk;
+    run.walk = false;
+    REQUIRE(player.teleport(world, {300, -2300, -100}));
+    speed_after({}, 1.0f);
+    CHECK(speed_after(run, 1.5f) == doctest::Approx(188.46f).epsilon(0.01));
+    // Backing off at a run is the back run's 205.
+    UserCommand back = run;
+    back.forward = -1;
+    back.yaw = 90;
+    REQUIRE(player.teleport(world, {300, -2300, -100}));
+    speed_after({}, 1.0f);
+    CHECK(speed_after(back, 1.5f) == doctest::Approx(205.53f).epsilon(0.01));
+    // Strafing right at a walk.
+    UserCommand right = walk;
+    right.forward = 0;
+    right.side = 1;
+    right.yaw = 0; // Right is down the street.
+    REQUIRE(player.teleport(world, {300, -2300, -100}));
+    speed_after({}, 1.0f);
+    CHECK(speed_after(right, 1.5f) == doctest::Approx(23.89f).epsilon(0.01));
+    // Crouched.
+    UserCommand creep = walk;
+    creep.crouch = true;
+    REQUIRE(player.teleport(world, {300, -2300, -100}));
+    speed_after({}, 1.0f);
+    CHECK(speed_after(creep, 2.0f) == doctest::Approx(28.41f * 2.3f).epsilon(0.01));
 }

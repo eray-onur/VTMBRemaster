@@ -8,7 +8,10 @@ A sequence plays one animation, or a **blend grid** of up to 16 × 16 animations
 
 - **Grid position.** Each axis maps its pose parameter's value from the sequence's blend start to end onto the grid's cells, and the pose blends bilinearly between the (up to) four surrounding animations. Values outside the range are clamped; looping parameters (`wrap` 360, e.g. `move_yaw`) wrap into the range first.
 - **Broken cells** (grid entries that reference a missing animation) drop out, and the other weights are renormalised.
-- **Cycle.** Cycle 0 to 1 covers frames 0 to N − 1 of each animation, interpolating between neighbouring frames. A sequence lasts (N − 1) / fps of its first animation. Looping sequences wrap; others hold their last frame.
+- **Cycle.** Cycle 0 to 1 covers frames 0 to N − 1 of each animation, interpolating between neighbouring frames. Looping sequences wrap; others hold their last frame.
+- **How long a pass takes** (Source's `Studio_CPS`): each blended animation's cycles a second, fps / (N − 1), weighed as the blend weighs it. The cells of a move blend differ in length: the shared male `walk` is 46 frames backward (1.5 s) and 37 forward (1.2 s), the female walk forward 37 frames at 34 fps (1.06 s). `anim::sequence_duration(file, seq, params)`. The ground speed at that pose is the blended root motion over a pass, by that time (`Studio_SeqMovement`; `anim::sequence_ground_speed(file, seq, params)`). The animation player re-times a track's cycle whenever its pose turns it to another way (`AnimationPlayer::retime`), from that moment on, so the cycle does not jump.
+
+  Before this a pass always took its first animation's time, the backward walk's or run's in every move blend: an NPC walking forward at the forward walk's own 53.8 units/s played its legs at 0.8 of their pace (the female walk at 0.7), and its feet slid.
 - **Blending poses.** Positions interpolate linearly; rotations use a normalised lerp along the shorter arc.
 
 Checked on Andrei's `run` (9 cells across `move_yaw` −180…180): both ends give the same pose (`run_180`), and values between cells give poses between them.

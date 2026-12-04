@@ -65,6 +65,15 @@ float sequence_duration(const formats::MdlFile& file, const formats::MdlSequence
 // How fast its first animation's root motion travels over the ground (units
 // per second, Source's GetSequenceGroundSpeed); 0 without root motion.
 float sequence_ground_speed(const formats::MdlFile& file, const formats::MdlSequence& sequence);
+// The same at a pose of its blend (`params` as blend_sample takes them):
+// seconds a pass takes, from the cycles a second of the animations blended
+// weighed as the blend weighs them (Source's Studio_CPS), and the speed of
+// their root motion blended likewise (Studio_SeqMovement over a cycle). A
+// move blend's columns differ in length (the player's backward walk is 46
+// frames, its forward walk 37), so this is not the first animation's.
+float sequence_duration(const formats::MdlFile& file, const formats::MdlSequence& sequence, std::span<const float> params);
+float sequence_ground_speed(const formats::MdlFile& file, const formats::MdlSequence& sequence,
+                            std::span<const float> params);
 
 // Picks one of several sequences by weight, as Source's
 // SelectWeightedSequence picks among an activity's sequences: each in turn
@@ -99,6 +108,9 @@ public:
     void set_pose_parameter(std::string_view name, float value);
     // The current sequence plays `rate` times as fast from `time` on (1: as authored).
     void set_rate(float time, float rate);
+    // The current sequence's ground speed at the pose parameters set now
+    // (sequence_ground_speed with params); 0 if none plays.
+    float ground_speed() const;
 
     bool playing() const { return !tracks_.empty(); }
     // Cycle (0-1) of the current sequence at `time`; finished non-looping sequences stay at 1.
@@ -139,7 +151,11 @@ private:
         float fade_in = 0;      // Seconds to reach full weight.
         float cycle_start = 0;  // Seconds; from here the cycle advances at `rate`.
         float rate = 1;
+        // Seconds a pass takes at the blend's pose as last seen; a change of
+        // pose (pose()) re-times the cycle from then on.
+        float duration = 0;
     };
+    void retime(Track& track, float time) const;
     float track_cycle(const Track& track, float time) const;
     const std::vector<int>& bone_map(const formats::MdlFile& file);
 

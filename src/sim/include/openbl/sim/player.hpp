@@ -5,10 +5,10 @@
 // towards the wished direction, gravity, sliding along walls, stepping up
 // stairs and staying on the ground going down them, jumping and crouching).
 //
-// The numbers are Source's defaults (sv_gravity 800, sv_friction 4,
-// sv_accelerate 10, sv_stepsize 18); the jump is rules.txt's; the run and
-// walk speeds are provisional until measured against the original
-// (docs/ROADMAP.md).
+// The numbers are vampire.dll's (sv_gravity 800, sv_friction 4,
+// sv_accelerate 10, sv_stopspeed 16, sv_stepsize 18); the jump is rules.txt's; the walk,
+// run and crouch speeds are the body's own animations', as vampire.dll
+// reads them (PlayerPaces; docs/scripting/movement.md#speeds).
 
 #include "openbl/sim/character.hpp"
 #include "openbl/sim/damage.hpp"
@@ -19,6 +19,8 @@
 #include <map>
 #include <optional>
 #include <random>
+#include <string>
+#include <string_view>
 
 namespace openbl::sim {
 
@@ -36,21 +38,48 @@ struct UserCommand {
     std::optional<std::array<float, 2>> driven;
 };
 
+// The player's speeds the way vampire.dll has them (docs/scripting/movement.md#speeds;
+// CVampirePlayer's tables, filled by 0x10350620, read by client.dll's
+// CreateMove, 0x10102a50): for each of the eight ways the keys move, the
+// velocity of the body's animation for that way. A pace's entries are its
+// move blend's columns 0 to 7 (move_yaw -180 to 135: back, back-left, left,
+// forward-left, forward, forward-right, right, back-right); `forward` is the
+// velocity along the facing, `side` to its right.
+struct Pace {
+    std::array<float, 8> forward{}, side{};
+};
+struct PlayerPaces {
+    Pace walk;  // ACT_WALK, times sv_walkscale (1).
+    Pace run;   // ACT_RUN, times sv_runscale (1).
+    Pace sneak; // ACT_SNEAK, crouched, times sv_sneakscale (2.3).
+    float max = 0; // The fastest of them all: no wish is faster.
+    // The column the keys pick: forward and side as the controls give them
+    // (signs; right positive); -1 for none.
+    static int column(float forward, float side);
+};
+
 struct MoveSettings {
     float gravity = 800; // sv_gravity, which fall damage reckons with.
     // The player falls at this much of it: measured in the original (600
     // units/s² as cl_showpos reads), rules.txt's JumpGravityMultiplier.
     float gravity_scale = 0.75f;
     float friction = 4;
-    float stop_speed = 100;
+    // sv_stopspeed: Bloodlines' 16 (vampire.dll 0x1042c8a0), not Source's 100,
+    // under which the slow paces (a 24 units/s strafe) could not be reached.
+    float stop_speed = 16;
     float accelerate = 10;
     float air_accelerate = 10;
     float air_speed_cap = 30; // How much the air control may add (Source's 30).
     float step_size = 18;
+    // Without paces (a body model with no move blends, or none): one speed
+    // each way, OpenBL's provisional ones. With paces these become their
+    // forward speeds, for what asks for one number (the body's walk and
+    // run, swimming).
     float run_speed = 190;
     float walk_speed = 90;
     float crouch_speed = 70;
-    float back_scale = 0.6f; // sv_backspeed.
+    float back_scale = 0.6f; // sv_backspeed; not with paces, whose backward speeds are their own.
+    std::optional<PlayerPaces> paces;
     // rules.txt's Jumping: BaseJumpVelocity, and JumpHoldTime, how long
     // holding the button keeps the jump rising at that speed (vampire.dll's
     // CheckJumpButton, 0x101226b0). Tapped: 0.62 s in the air, 28 units
@@ -66,6 +95,11 @@ struct MoveSettings {
     float swim_scale = 0.8f;
     float sink_speed = 60;
 };
+
+// The paces of a body model (and the models it includes): its ACT_WALK,
+// ACT_RUN and ACT_SNEAK sequences with move blends of nine columns. Nothing
+// if it has none of them so.
+std::optional<PlayerPaces> read_paces(const World& world, std::string_view model);
 
 class Player final : public Entity {
 public:
@@ -182,6 +216,9 @@ private:
     void hurt_events(World& world, int taken);
     // Footsteps, as vampire.dll's step sound update times and voices them.
     void step_sounds(World& world, const UserCommand& cmd, float dt);
+    // The paces of the body model ("model"), read again when it changes.
+    void update_paces(World& world);
+    std::string paces_model_;
 
     formats::Vec3 feet_;
     formats::Vec3 velocity_{};

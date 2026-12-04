@@ -30,7 +30,7 @@ Checked against footage of the original (`chang_brothers_fight.mp4`, the whole o
 `PlayAsCameraPosition` and `PlayAsCameraTarget` give the player's camera a track in that role and start it. The camera is at the position track's place with its field of view and roll, and looks at the target track's place.
 
 - **Only a target track:** the camera stays at the player's eyes and looks at it.
-- **Only a position track** (three maps): OpenBL looks as the player looks. The original leaves the last target in place, and those maps pair the track with an NPC as the target (`SetHeadAsCameraTarget`, `SetBodyAsCameraTarget`), which is not built.
+- **Only a position track:** OpenBL looks as the player looks. The original leaves the last target in place. The maps that play a position track alone give it an NPC to look at ([below](#an-npc-as-the-target)).
 
 Playing a track does nothing else: the player is not frozen by it. Maps freeze the player themselves, with the controller NPC ([scripted_sequences.md](scripted_sequences.md#the-players-puppet)).
 
@@ -39,6 +39,25 @@ Playing a track does nothing else: the player is not frozen by it. Maps freeze t
 - **It has it over a conversation's camera too.** A conversation begun under a track runs with its own camera unseen: the dialogue box comes up when that camera has reached the speaker (2.4 s into the Chang brothers'), over the track's picture. When the track gives the view back, the picture cuts to the conversation's camera.
 - **The HUD is gone at once and whole,** and back at once when the track ends. Only then does a conversation fade it out.
 - **The message lines at the top left still show.** The centred notices ("Experience Rewarded: 2") wait until the HUD is back.
+
+## An NPC as the target
+
+An NPC can take the target's role instead of a track. Four inputs of every NPC (`CBaseCombatCharacter`, all through `SetAsCameraTarget`, `0x103322e0`), 12 connections in 8 maps:
+
+| Input | Looks at | Parameter |
+|---|---|---|
+| `SetBodyAsCameraTarget` | The middle of the NPC's box | none |
+| `SetHeadAsCameraTarget` | Its head | none |
+| `FadeBodyAsCameraTarget` | The middle of its box | Seconds to cross to it |
+| `FadeHeadAsCameraTarget` | Its head | Seconds to cross to it |
+
+The NPC is handed to the player's camera by the function a target track is handed to it by (`0x1017d460`), so it replaces a target track and is replaced by one, and `RestoreCameraToPlayerControl` on the position track gives everything back. The camera follows the NPC as it moves (`GetCameraTargetPosition`, `0x103320b0`).
+
+With no track or NPC on the camera yet, the view comes from the player's over the seconds given. From another target, the look point crosses from the old one to the new over them.
+
+`World::look_camera_at`; the NPC's inputs are in `sim::Npc::input`. The body is 36 units above the feet (half the 72 of the hull), the head 64.
+
+**Mercurio's way home** (`sm_hub_1`, the trigger in the alley by the pawnshop). 0.3 s after the trigger `mercurio_camera_start` plays as the position, up the alley, and `!playercontroller` is told `SetBodyAsCameraTarget`: the camera watches the player's own body walk up the alley towards it. After the track's 10 s pause (or when the puppet reaches its mark, if sooner) `mercurio_target` takes the target and `mercurio_camera_start_2` the position: the cut to Mercurio at his door. His sequence ends 16.3 s after the trigger and the camera is given back. Before this was built the first shot looked wherever the player happened to look.
 
 ## Along the chain
 
@@ -86,11 +105,12 @@ While blending in or out the view is between the eyes' and the tracks', by a wei
 ## Where OpenBL differs
 
 - **The player's body is not drawn within 16 units of the view,** and fades in over the next 16. The balcony's mark puts the camera inside the player's head, and the footage shows nothing of the body there; how the original keeps it out of the picture was not read.
-- **A new track in a role cuts in.** The original fades from the old track to the new over the new one's `FromPlayerTime`. Only two tracks have one.
+- **A new track in a role cuts in.** The original fades from the old track to the new over the new one's `FromPlayerTime`. Only two tracks have one. (An NPC given with a `Fade...` input is crossed to, as above.)
+- **An NPC's head is its eyes' height standing,** 64 units over its feet. The original takes the place of the head's bone, so it follows a head that an animation lowers (a body falling). One map uses the head on NPCs that fall (`hw_asphole_1`).
+- **The crossing between targets is eased as the view's blend is** (`w²(3 − 2w)`). The original's curve for it is in `client.dll` and was not read.
 - **A target track that is not held at its end** stays as it is. Only a position track's end gives the camera back.
 - **On a cut the original moves the other track 0.1 s ahead,** so both cut in the same frame. OpenBL does not.
 
 ## Not built
 
-- NPCs as the camera's target (`SetHeadAsCameraTarget`, `SetBodyAsCameraTarget`; 11 connections).
 - The player input `RemoveCamera`, which restores over 1 s.

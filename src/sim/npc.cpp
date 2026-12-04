@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <string>
+#include <tuple>
 
 namespace openbl::sim {
 namespace {
@@ -25,6 +26,54 @@ bool carriable(const Rules& rules, std::string_view item) {
 }
 
 } // namespace
+
+std::optional<float> Npc::floor_under(const World& world, const Entity& e, float reach, bool step_out) {
+    // Source's "pizza box": the hull's width, no height (CAI_MoveProbe's
+    // FloorPoint). Those without an upright hull (rats, the prone) a small one.
+    const float half = npc_solid_class(e.classname()) ? kNpcHullMaxs[0] : 4.0f;
+    const formats::Vec3 mins{-half, -half, 0.0f}, maxs{half, half, 0.0f};
+    // What NPCs stand on, not each other.
+    constexpr std::int32_t mask =
+        contents::Solid | contents::Window | contents::Grate | contents::Moveable | contents::MonsterClip;
+    const formats::Vec3 p = e.position();
+    const formats::Vec3 down{p[0], p[1], p[2] - reach};
+    Trace t = world.trace(p, down, mins, maxs, mask, e.id());
+    if (t.start_solid && step_out) {
+        // In the floor by a hair, or a step: from a step's height up.
+        constexpr float kStep = 18.0f;
+        t = world.trace({p[0], p[1], p[2] + kStep}, down, mins, maxs, mask, e.id());
+    }
+    if (t.start_solid || t.all_solid || t.fraction >= 1.0f) {
+        return std::nullopt;
+    }
+    return t.end[2];
+}
+
+void Npc::activate(World& world) {
+    Entity::activate(world);
+    settle(world);
+}
+
+void Npc::settle(World& world) {
+    // The original (vampire.dll 0x10273ae0, CAI_BaseNPC's start) looks for
+    // the floor up to 256 units under an NPC and puts it there, unless its
+    // spawnflag 4 is set; then it is let go and falls. 1,446 of the maps'
+    // 1,479 npc_V* entities have the flag, so they fall, by however much it is: here
+    // they are on the floor from the start, without the fall. One that
+    // starts in something solid does not fall (the seated and the lying,
+    // in their chairs and beds) and stays where the map has it; one without
+    // the flag is looked for a floor from a step higher, as the original does.
+    static constexpr std::string_view kNot[] = {"npc_VManBat"}; // It flies.
+    if (!npc_character_class(classname()) || parent() != kNoEntity ||
+        std::any_of(std::begin(kNot), std::end(kNot), [&](std::string_view n) { return classname() == n; })) {
+        return;
+    }
+    const bool falls = (spawnflags() & 4) != 0;
+    const formats::Vec3 p = position();
+    if (const auto floor = floor_under(world, *this, falls ? 4096.0f : 256.0f, !falls); floor && *floor != p[2]) {
+        place(world, {p[0], p[1], *floor}, yaw());
+    }
+}
 
 void Npc::fill_loot(World& world, bool dropped) {
     const Rules* rules = world.rules();
@@ -88,6 +137,18 @@ bool Npc::input(World& world, std::string_view name, std::string_view parameter,
         world.touch();
         return true;
     }
+    // The cutscene camera looks at it (docs/scripting/camera_tracks.md#an-npc-as-the-target;
+    // CBaseCombatCharacter::SetAsCameraTarget, 0x103322e0): at the middle of
+    // its body or at its head, at once or over the parameter's seconds.
+    for (const auto& [input, head, fades] : {std::tuple{"SetBodyAsCameraTarget", false, false},
+                                             std::tuple{"SetHeadAsCameraTarget", true, false},
+                                             std::tuple{"FadeBodyAsCameraTarget", false, true},
+                                             std::tuple{"FadeHeadAsCameraTarget", true, true}}) {
+        if (formats::iequals(name, input)) {
+            world.look_camera_at(id(), head, fades ? std::strtof(std::string(parameter).c_str(), nullptr) : 0.0f);
+            return true;
+        }
+    }
     const bool setup = formats::iequals(name, "SetupPatrolType"), follow = formats::iequals(name, "FollowPatrolPath");
     if (!setup && !follow && !formats::iequals(name, "ClearPatrolPath")) {
         return false;
@@ -144,6 +205,7 @@ void Npc::advance_patrol() {
 
 void Npc::save_state(formats::KvNode& out) const {
     Entity::save_state(out);
+    formats::add_value(out, "settled", "1");
     if (patrol_) {
         formats::KvNode& p = formats::add_block(out, "patrol");
         formats::add_value(p, "type", std::to_string(patrol_->type));
@@ -171,6 +233,11 @@ void Npc::save_state(formats::KvNode& out) const {
 
 void Npc::load_state(World& world, const formats::KvNode& in) {
     Entity::load_state(world, in);
+    // A save from before NPCs were stood on the floor has those that never
+    // moved up where the map has them.
+    if (formats::value_of(in, "settled").empty() && position() == origin()) {
+        settle(world);
+    }
     patrol_.reset();
     if (const formats::KvNode* p = formats::block_of(in, "patrol")) {
         PatrolPath path;

@@ -4,7 +4,41 @@ How the player moves (`sim::Player::move`, one `UserCommand` a frame: forward an
 
 ## On the ground and in the air
 
-The speeds are provisional (190 running, 90 walking, 70 crouched; `MoveSettings`): not yet measured against the original. Friction, acceleration and the air's small control are Source's (`sv_friction` 4, `sv_stopspeed` 100, `sv_accelerate` 10, `sv_airaccelerate` 10 and the 30-unit air cap), stepping 18 units. The jump is `rules.txt`'s Jumping: `BaseJumpVelocity` 185 for as long as the button is held up to `JumpHoldTime` 0.2 s (`CheckJumpButton`, `0x101226b0`), the fall at three quarters of `sv_gravity` 800 (`JumpGravityMultiplier`). The Jumping feat's tables are not applied yet.
+The speeds are the body's own animations' ([below](#speeds)). Friction and acceleration are `vampire.dll`'s: `sv_friction` 4, `sv_accelerate` 10, and `sv_stopspeed` **16**, not Source's 100 (`0x1042c8a0`). Under 100 no pace slower than 40 units a second could be reached: friction took more than acceleration gave. The air's small control is Source's (`sv_airaccelerate` 10 and the 30-unit air cap), stepping 18 units. The jump is `rules.txt`'s Jumping: `BaseJumpVelocity` 185 for as long as the button is held up to `JumpHoldTime` 0.2 s (`CheckJumpButton`, `0x101226b0`), the fall at three quarters of `sv_gravity` 800 (`JumpGravityMultiplier`). The Jumping feat's tables are not applied yet.
+
+## Speeds
+
+The player walks, runs and creeps at its body's own pace, the way `vampire.dll` reads them. `CVampirePlayer` keeps three tables of eight entries each, a forward and a side speed for each of the eight ways the keys move. They are filled from the body model (`0x10350620`):
+
+| Table | Activity | Scale (cvar, default) | Offsets |
+|---|---|---|---|
+| Walk | `ACT_WALK` | `sv_walkscale` 1.0 | `m_flWalkForwardSpeeds`, `m_flWalkSideSpeeds` |
+| Run | `ACT_RUN` | `sv_runscale` 1.0, times the player's speed multiplier | `m_flRunForwardSpeeds`, `m_flRunSideSpeeds` |
+| Sneak | `ACT_SNEAK` | `sv_sneakscale` 2.3, times the multiplier | `m_flSneakForwardSpeeds`, `m_flSneakSideSpeeds` |
+
+The activity's sequence must be a move blend of nine columns (`move_yaw` −180 to 180, the last the first again). Entry *k* is column *k*: back, back-left, left, forward-left, forward, forward-right, right, back-right. Its speeds are that animation's root motion over its pass, times its fps over its frames less one: the forward speed along the facing, the side speed to its right. The largest of them all is the most any wish may be (`maxspeed`).
+
+`client.dll`'s `CreateMove` (`0x10102a50`) turns the held keys into a column (its table at `0x102352c0`; `sim::PlayerPaces::column`). It sets the command's forward and side move to that column's speeds: the walk table while the walk key is held, the run table otherwise, the sneak table while crouched. So the player moves exactly as fast as the animation for that way steps.
+
+| Male Brujah (armor 0) | Forward | Back | Left | Right | Forward-left |
+|---|---|---|---|---|---|
+| Walk (`move_and_ranged`) | 53.8 | 34.9 | 38.2 | 23.9 | 25.1 + 23.9 |
+| Run (its own `runbrujah_pcidles`) | 188.5 | 205.5 | 208.0 | 208.0 | 147.6 + 142.0 |
+| Sneak, × 2.3 | 65.3 | 63.1 | 69.9 | 68.5 | 52.9 + 38.7 |
+
+The female walk is 39.9 forward and the female run 193.4 forward (but 126.6 back, its back run being slower).
+
+**OpenBL** (`sim::read_paces`, `Player::update_paces`): the tables are read from the player's `model` (the body the viewer gives it) whenever it changes, and the ground move takes the column's speeds, scaled by how far a stick is pushed. `MoveSettings::walk_speed`, `run_speed` and `crouch_speed` become the forward speeds, for the body's walk and run choice and for swimming. Without a body model that has the three blends (the tests' bare player), the old single speeds remain (90 walking, 190 running, 70 crouched, 0.6 backing).
+
+The body's legs play at the body's speed over the ground speed of the way they step at that moment ([ANIMATION.md](../ANIMATION.md#sampling-a-sequence)). Walking forward at a walk that is 53.8 over 53.8: as authored. Before, the walk was 90 against the backward walk's 34.9, the first column, so it played 2.6 times too fast.
+
+Not built:
+
+- The weapons' own activities. A wielded weapon turns `ACT_WALK` into its own (`ACT_WALK_KATANA`…) before the tables are read, and the speeds are those animations'. OpenBL reads the unarmed ones.
+- The player's speed multiplier on the run and sneak tables (the field at `+0x1488`; OpenBL's Celerity is its own).
+- The flag that makes the run table the walk's (`+0x2544`).
+
+Tested: `tests/test_sim.cpp`, "Player: walks, runs and creeps at its body's paces"; `tests/test_animation.cpp`, "a move blend's pace is the way it steps".
 
 ## Water
 
@@ -19,3 +53,21 @@ Fourteen shipped maps have water (`materials/water/...`: the Santa Monica, Holly
 Ladders are brushes of `CONTENTS_LADDER` (`0x20000000`; `sim::contents::Ladder`), solid besides as grates (`0x38000008`) or windows (`0x30000002`): 40 shipped maps have them, from `sp_tutorial_1`'s three and `sm_hub_1`'s seven to `la_parkinggarage_1`'s 82 (the ladder models and `TOOLS/TOOLSINVISIBLELADDER` over them). There is no ladder entity (`func_ladder`, `func_useableladder`); the `func_brush`es with `climbable` 1 (33, hidden until scripts show them: `grate1_climb`, `Invis_Step`, `vent_ladder`) are ladder brushes a script turns on.
 
 **Climbing** (`vampire.dll`'s `CGameMovement::LadderMove`, `0x10123500`, Source's; `Player::ladder_move`, `on_ladder()`): each move the player's hull is traced two units the way the controls push along the view (or, once on a ladder, the way into its face); a ladder brush hit takes the controls, its face's normal kept. Forward and back are 200 units a second (`ClimbSpeed`), left and right the same along the ladder; the controls' velocity along the view is split at the face: the part into the face is turned up the face (`perp` = up × normal, the climb direction = normal × perp), the rest is kept, so looking level and pushing forward climbs, looking down and pushing forward descends, and the side keys slide along it; on the floor and pushing away, 200 more away from the face lets go. No key: the climber hangs. Jump leaps off at 270 along the face's normal. Gravity does not apply on a ladder. The climber steps onto the top as the trace stops finding the ladder and the floor takes over. The body plays `ladder_up` or `ladder_down` by the way it moves, holding the cycle when hanging (`BodyAnimator`). Not built: the ladder's footsteps, the crouch's slower climb if any.
+
+## NPCs start on the floor
+
+The maps do not place NPCs on the floor. Of the 1,383 characters the shipped maps have, nearly 1,100 stand half a unit or more above it: 420 by 6 to 12 units (Santa Monica's street people are 9 up, at -103 over a street at -112), 109 by 12 to 24, and 15 by more, up to 41 (the surfers' bodies on the beach of `sm_pier_1`). Drawn where the map has them, they floated over their shadows until they first walked.
+
+**The original** (`vampire.dll` `0x10273ae0`, Source's `CAI_BaseNPC::StartNPC`): an NPC that walks (not move type fly, no flying capability) and has not spawnflag 4 is given the floor under it: `CAI_MoveProbe::FloorPoint`, a flat box of the hull's width swept 256 units down (mask `0x202400b`), from a step higher if it starts in something; found nothing, the console has "NPC %s stuck in wall--level design error". One with spawnflag 4 ("fall to ground") is taken off the ground instead and falls as anything does. 1,446 of the maps' 1,479 `npc_V*` entities (the cameras among them) have that flag, so nearly all of them simply fall the few units as the map starts.
+
+**OpenBL** (`sim::Npc::activate`, `Npc::floor_under`): as an NPC starts (the map's, or one a maker spawns) the same flat box is swept down from its feet, through what NPCs stand on (the world, brush entities, props; not each other), and the NPC is put where it stops:
+
+- With spawnflag 4, as far as there is a floor (4,096 units), and **not if it starts in something solid**: such an NPC does not fall in the original either. Those are the seated and the lying, in their furniture (Mercurio on his sofa, Heather on her gurney, the patrons of Vesuvius, the theatre's audience), and they stay as the map has them.
+- Without it (33 NPCs), 256 units, from a step (18 units) higher if it starts in something.
+- Not the classes that are no characters (cameras, payphones, newscasters), nor `npc_VManBat`, nor one with a parent.
+
+**Where OpenBL differs**: there is no fall. An NPC is on the floor from the first frame, where the original's comes down over the first moments of the map (under the loading fade). The box is the human hull's width (26 units; 8 for rats and the prone), not each model's own.
+
+A saved game keeps where each NPC stands (`settled` in its state); loading one saved before this change brings down the NPCs that had not moved.
+
+Tested (`tests/test_sim.cpp`, "NPCs: stood on the floor as the map starts"): Santa Monica's 35 NPCs, each with nothing under it afterwards, and Mercurio left on his sofa.

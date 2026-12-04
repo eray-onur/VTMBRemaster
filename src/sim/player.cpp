@@ -1,13 +1,18 @@
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/disciplines.hpp"
 
+#include "openbl/formats/mdl.hpp"
+#include "openbl/formats/path.hpp"
 #include "openbl/sim/world.hpp"
+#include "openbl/vfs/game_filesystem.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <memory>
 #include <string>
+#include <vector>
 
 namespace openbl::sim {
 
@@ -341,6 +346,114 @@ void Player::follow(World& world, const Vec3& feet, float yaw) {
     categorize(world);
 }
 
+int PlayerPaces::column(float forward, float side) {
+    // client.dll's table (0x102352c0), by forward/neutral/back and left/none/right.
+    static constexpr int kColumns[3][3] = {{3, 4, 5}, {2, -1, 6}, {1, 0, 7}};
+    constexpr float kHeld = 0.1f;
+    const int fb = forward > kHeld ? 0 : forward < -kHeld ? 2 : 1;
+    const int lr = side < -kHeld ? 0 : side > kHeld ? 2 : 1;
+    return kColumns[fb][lr];
+}
+
+namespace {
+
+// The first sequence of `activity` in a model or the models it includes
+// (depth first, as the renderer and NPC actions find them).
+const formats::MdlSequence* find_activity(const World& world, const std::string& path, std::string_view activity,
+                                          std::vector<std::shared_ptr<formats::MdlFile>>& keep, int depth,
+                                          const formats::MdlFile*& in) {
+    const vfs::GameFileSystem* files = world.files();
+    const auto data = files && depth < 8 ? files->read(path) : std::nullopt;
+    if (!data) {
+        return nullptr;
+    }
+    std::shared_ptr<formats::MdlFile> mdl;
+    try {
+        mdl = std::make_shared<formats::MdlFile>(formats::parse_mdl(*data));
+    } catch (const std::exception&) {
+        return nullptr;
+    }
+    keep.push_back(mdl);
+    for (const formats::MdlSequence& s : mdl->sequences) {
+        if (formats::iequals(s.activity_name, activity)) {
+            in = mdl.get();
+            return &s;
+        }
+    }
+    for (const std::string& include : mdl->include_models) {
+        if (const auto* s = find_activity(world, formats::normalize_game_path(include), activity, keep, depth + 1, in)) {
+            return s;
+        }
+    }
+    return nullptr;
+}
+
+// A pace from a nine-column move blend: each column's root motion over its
+// pass, by its seconds (0x10350620: the movement over the cycle, times the
+// fps over the frames less one), times `scale`.
+std::optional<Pace> read_pace(const World& world, const std::string& model, std::string_view activity, float scale) {
+    std::vector<std::shared_ptr<formats::MdlFile>> keep;
+    const formats::MdlFile* file = nullptr;
+    const formats::MdlSequence* seq = find_activity(world, model, activity, keep, 0, file);
+    if (!seq || seq->grid[0] != 9 || seq->blend_animations.empty()) {
+        return std::nullopt;
+    }
+    Pace pace;
+    for (int c = 0; c < 8; ++c) {
+        const std::int32_t a = seq->blend(c, 0);
+        if (a < 0 || static_cast<std::size_t>(a) >= file->animations.size()) {
+            return std::nullopt;
+        }
+        const auto& anim = file->animations[static_cast<std::size_t>(a)];
+        if (anim.movements.empty() || anim.frame_count < 2 || anim.fps <= 0) {
+            continue;
+        }
+        const auto& d = anim.movements.back().displacement;
+        const float per_second = anim.fps / static_cast<float>(anim.frame_count - 1) * scale;
+        pace.forward[static_cast<std::size_t>(c)] = d[0] * per_second;
+        pace.side[static_cast<std::size_t>(c)] = -d[1] * per_second; // The models' y is to the left.
+    }
+    return pace;
+}
+
+} // namespace
+
+std::optional<PlayerPaces> read_paces(const World& world, std::string_view model) {
+    const std::string path = formats::normalize_game_path(model);
+    if (path.empty()) {
+        return std::nullopt;
+    }
+    // sv_walkscale 1, sv_runscale 1, sv_sneakscale 2.3 (0x103508b0).
+    const auto walk = read_pace(world, path, "ACT_WALK", 1.0f);
+    const auto run = read_pace(world, path, "ACT_RUN", 1.0f);
+    const auto sneak = read_pace(world, path, "ACT_SNEAK", 2.3f);
+    if (!walk || !run || !sneak) {
+        return std::nullopt;
+    }
+    PlayerPaces out{*walk, *run, *sneak, 0.0f};
+    for (const Pace* p : {&out.walk, &out.run, &out.sneak}) {
+        for (std::size_t c = 0; c < 8; ++c) {
+            out.max = std::max(out.max, std::hypot(p->forward[c], p->side[c]));
+        }
+    }
+    return out;
+}
+
+void Player::update_paces(World& world) {
+    const std::string model(value("model"));
+    if (model == paces_model_) {
+        return;
+    }
+    paces_model_ = model;
+    settings.paces = read_paces(world, model);
+    if (settings.paces) {
+        constexpr std::size_t kForward = 4;
+        settings.walk_speed = settings.paces->walk.forward[kForward];
+        settings.run_speed = settings.paces->run.forward[kForward];
+        settings.crouch_speed = settings.paces->sneak.forward[kForward];
+    }
+}
+
 void Player::move(World& world, const UserCommand& given, float dt) {
     // A controller NPC stands in for the player: its commands are dropped
     // whole (0x10351090), and it is where the NPC is (World::follow_controller).
@@ -355,6 +468,7 @@ void Player::move(World& world, const UserCommand& given, float dt) {
     dt = std::min(dt, 0.1f);
     facing_ = cmd.yaw;
     view_pitch_ = cmd.pitch;
+    update_paces(world);
     const MoveSettings& s = settings;
 
     // Crouching: the hull shrinks from the top; standing needs room for it.
@@ -410,15 +524,34 @@ void Player::move(World& world, const UserCommand& given, float dt) {
     const float yaw = cmd.yaw * 3.14159265f / 180.0f;
     const Vec3 forward{std::cos(yaw), std::sin(yaw), 0};
     const Vec3 right{std::sin(yaw), -std::cos(yaw), 0};
-    const float f = cmd.forward < 0 ? cmd.forward * s.back_scale : cmd.forward;
-    Vec3 wish{forward[0] * f + right[0] * cmd.side, forward[1] * f + right[1] * cmd.side, 0};
-    const float amount = std::min(std::sqrt(dot(wish, wish)), 1.0f);
-    if (amount > 0) {
-        const float len = std::sqrt(dot(wish, wish));
-        wish = {wish[0] / len, wish[1] / len, 0};
+    Vec3 wish{};
+    float amount = 0, wish_speed = 0;
+    if (const int column = s.paces ? PlayerPaces::column(cmd.forward, cmd.side) : -1; s.paces && column >= 0) {
+        // The way the keys move takes its animation's velocity (the
+        // command's forwardmove and sidemove in the original), as far as the
+        // controls are pushed; no faster than the fastest pace (maxspeed).
+        const Pace& pace = crouched_ ? s.paces->sneak : cmd.walk ? s.paces->walk : s.paces->run;
+        amount = std::min(std::hypot(cmd.forward, cmd.side), 1.0f);
+        const float fm = pace.forward[static_cast<std::size_t>(column)] * amount;
+        const float sm = pace.side[static_cast<std::size_t>(column)] * amount;
+        wish = {forward[0] * fm + right[0] * sm, forward[1] * fm + right[1] * sm, 0};
+        wish_speed = std::min(std::sqrt(dot(wish, wish)), s.paces->max);
+        if (const float len = std::sqrt(dot(wish, wish)); len > 0) {
+            wish = {wish[0] / len, wish[1] / len, 0};
+        } else {
+            amount = 0;
+        }
+    } else if (!s.paces) {
+        const float f = cmd.forward < 0 ? cmd.forward * s.back_scale : cmd.forward;
+        wish = {forward[0] * f + right[0] * cmd.side, forward[1] * f + right[1] * cmd.side, 0};
+        amount = std::min(std::sqrt(dot(wish, wish)), 1.0f);
+        if (amount > 0) {
+            const float len = std::sqrt(dot(wish, wish));
+            wish = {wish[0] / len, wish[1] / len, 0};
+        }
+        const float max_speed = crouched_ ? s.crouch_speed : cmd.walk ? s.walk_speed : s.run_speed;
+        wish_speed = max_speed * amount;
     }
-    const float max_speed = crouched_ ? s.crouch_speed : cmd.walk ? s.walk_speed : s.run_speed;
-    float wish_speed = max_speed * amount;
 
     // Accelerate towards it (in the air only a little).
     const float accel = cmd.driven ? 0.0f : on_ground_ ? s.accelerate : s.air_accelerate;

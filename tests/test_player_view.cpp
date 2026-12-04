@@ -321,7 +321,8 @@ TEST_CASE("Player body integration: the clan's model, its sequences' speeds and 
           "models/character/pc/female/malkavian/armor0/malkavian_female_armor_0.mdl");
     CHECK(game::player_body_model(rules, male, 4) == "models/character/pc/male/brujah/armor3/brujah_male_armor_3.mdl");
 
-    // The walk covers 52 units in its 1.5 s; the shared run 123 in 1 s.
+    // The walk's first column (the backward walk) covers 52 units in its
+    // 1.5 s; the shared run's 123 in 1 s. Forward, the walk is 53.8 units/s.
     const auto data = fs.read("models/character/shared/male/move_and_ranged.mdl");
     REQUIRE(data);
     const auto file = std::make_shared<formats::MdlFile>(formats::parse_mdl(*data));
@@ -338,11 +339,13 @@ TEST_CASE("Player body integration: the clan's model, its sequences' speeds and 
     CHECK(anim::sequence_ground_speed(*file, file->sequences[walk]) == doctest::Approx(34.89f).epsilon(1e-3));
     CHECK(anim::sequence_ground_speed(*file, file->sequences[run]) == doctest::Approx(123.32f).epsilon(1e-3));
     CHECK(anim::sequence_ground_speed(*file, file->sequences[find("crouch")]) == 0.0f);
+    const std::vector<float> forward(file->pose_parameters.size(), 0.0f);
+    CHECK(anim::sequence_ground_speed(*file, file->sequences[walk], forward) == doctest::Approx(53.81f).epsilon(1e-3));
 
     // Changing the rate keeps the cycle where it was.
     anim::AnimationPlayer player(file->bones);
     player.play(file, walk, 0.0f);
-    const float duration = anim::sequence_duration(*file, file->sequences[walk]);
+    const float duration = anim::sequence_duration(*file, file->sequences[walk], forward); // 1.2 s forward.
     CHECK(player.cycle(0.3f) == doctest::Approx(0.3f / duration));
     player.set_rate(0.3f, 2.0f);
     CHECK(player.cycle(0.3f) == doctest::Approx(0.3f / duration));

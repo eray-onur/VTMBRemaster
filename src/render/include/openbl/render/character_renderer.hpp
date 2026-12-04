@@ -457,7 +457,6 @@ private:
         std::string model;
         std::string sequence;
         std::uint32_t restart = 0;
-        float ground_speed = 0.0f; // Of the sequence.
         bool moving = false;       // The sequence loops with root motion (walk, run, sneak).
         formats::Vec3 lit_at{};    // Where its lighting was sampled, and facing which way.
         float lit_yaw = 0.0f;

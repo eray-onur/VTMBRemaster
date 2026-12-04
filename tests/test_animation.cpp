@@ -145,9 +145,12 @@ TEST_CASE("Animation integration: Andrei's run blends across move_yaw and fades 
     const auto idle_pose = anim::sample_sequence(*file, idle, std::fmod(1.0f / anim::sequence_duration(*file, file->sequences[idle]), 1.0f), zero);
     CHECK(pose_distance(player.pose(1.0f), idle_pose) < 1e-4f);
     const float later = 1.0f + fade;
-    const auto run_pose = anim::sample_sequence(*file, run, std::fmod(fade / anim::sequence_duration(*file, file->sequences[run]), 1.0f), zero);
+    // At move_yaw 0 the run paces by its forward column (run_0), not the
+    // first (run_180).
+    const float pass = anim::sequence_duration(*file, file->sequences[run], zero);
+    const auto run_pose = anim::sample_sequence(*file, run, std::fmod(fade / pass, 1.0f), zero);
     CHECK(pose_distance(player.pose(later), run_pose) < 1e-4f);
-    CHECK(player.cycle(later) == doctest::Approx(std::fmod(fade / anim::sequence_duration(*file, file->sequences[run]), 1.0f)));
+    CHECK(player.cycle(later) == doctest::Approx(std::fmod(fade / pass, 1.0f)));
 }
 
 // Source's CAnimationLayer weight: up over the first fifth, down over the
@@ -341,4 +344,50 @@ TEST_CASE("Flex integration: every model's rules evaluate to finite weights") {
     MESSAGE(models << " character models with flex rules, " << weights << " flex weights");
     CHECK(models > 100);
     CHECK(non_finite == 0);
+}
+
+TEST_CASE("Animation integration: a move blend's pace is the way it steps, not its first column's") {
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem gfs(*game);
+    const auto data = gfs.read("models/character/shared/male/move_and_ranged.mdl");
+    REQUIRE(data);
+    const auto file = std::make_shared<MdlFile>(parse_mdl(*data));
+    std::size_t walk = 0;
+    while (walk < file->sequences.size() && !iequals(file->sequences[walk].label, "walk")) {
+        ++walk;
+    }
+    REQUIRE(walk < file->sequences.size());
+    const MdlSequence& seq = file->sequences[walk];
+    REQUIRE(seq.grid[0] == 9);
+    std::size_t move_yaw = 0;
+    while (file->pose_parameters[move_yaw].name != "move_yaw") {
+        ++move_yaw;
+    }
+    std::vector<float> params(file->pose_parameters.size(), 0.0f);
+    // The first column is the backward walk: 46 frames at 30, 34.9 units/s.
+    CHECK(anim::sequence_duration(*file, seq) == doctest::Approx(1.5f));
+    CHECK(anim::sequence_ground_speed(*file, seq) == doctest::Approx(34.89f).epsilon(0.001));
+    // Forward (move_yaw 0) is its own: 37 frames, 1.2 s a pass, 53.8 units/s.
+    CHECK(anim::sequence_duration(*file, seq, params) == doctest::Approx(1.2f));
+    CHECK(anim::sequence_ground_speed(*file, seq, params) == doctest::Approx(53.81f).epsilon(0.001));
+    params[move_yaw] = -180;
+    CHECK(anim::sequence_duration(*file, seq, params) == doctest::Approx(1.5f));
+    // Between two ways, the cycles a second weighed half and half.
+    params[move_yaw] = 22.5f;
+    CHECK(anim::sequence_duration(*file, seq, params) == doctest::Approx(1.0f / (0.5f / 1.2f + 0.5f / (32.0f / 30.0f))));
+
+    // The player walks forward at the forward walk's pace, and turned to
+    // walk backward goes on at the backward one's from then.
+    anim::AnimationPlayer player(file->bones);
+    player.play(file, walk, 0.0f);
+    CHECK(player.ground_speed() == doctest::Approx(53.81f).epsilon(0.001));
+    player.pose(0.0f);
+    CHECK(player.cycle(0.6f) == doctest::Approx(0.5f));
+    player.set_pose_parameter("move_yaw", -180);
+    player.pose(0.6f);
+    CHECK(player.cycle(0.6f + 0.375f) == doctest::Approx(0.75f));
 }

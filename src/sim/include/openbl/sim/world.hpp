@@ -169,6 +169,11 @@ public:
     // A track takes a role (PlayAsCameraPosition, PlayAsCameraTarget) and
     // starts; coming from the player's view, over its "FromPlayerTime".
     void play_camera(EntityId track, bool as_target);
+    // An NPC takes the target's role instead of a track (its inputs
+    // SetBodyAsCameraTarget, SetHeadAsCameraTarget and the two Fade...): the
+    // camera looks at the middle of its hull, or at its head, coming from
+    // what it looked at before over `fade` seconds (0: at once).
+    void look_camera_at(EntityId npc, bool head, float fade);
     // The camera back to the player (RestoreCameraToPlayerControl): at once,
     // or over the longest of `seconds` and the tracks' "ToPlayerTime".
     void restore_camera(float seconds);
@@ -541,11 +546,22 @@ private:
     std::optional<BarterRequest> barter_request_;
     std::optional<MapScreenRequest> map_screen_request_;
     struct CameraRole {
-        EntityId track = kNoEntity;
+        EntityId track = kNoEntity; // A camera_track; the target's may be an NPC.
         double since = 0; // When it took the role.
         float fade = 0;   // Seconds from the player's view to it.
+        bool head = false; // An NPC as the target: its head, not its middle.
     };
     std::array<CameraRole, 2> camera_; // The position's track, the target's.
+    // The look crossing from the target before to the one now.
+    struct CameraCross {
+        EntityId from = kNoEntity;
+        bool head = false;
+        formats::Vec3 held{}; // Where the old target was, should it be gone.
+        double start = 0;
+        float seconds = 0;
+    };
+    std::optional<CameraCross> camera_cross_;
+    std::optional<formats::Vec3> camera_target_point(EntityId id, bool head) const;
     struct CameraRestore {
         double start = 0;
         float seconds = 0;

@@ -122,6 +122,40 @@ float sequence_duration(const MdlFile& file, const MdlSequence& seq) {
     return a.frame_count > 1 && a.fps > 0 ? static_cast<float>(a.frame_count - 1) / a.fps : 0.0f;
 }
 
+float sequence_duration(const MdlFile& file, const MdlSequence& seq, std::span<const float> params) {
+    const BlendSample sample = blend_sample(file, seq, params);
+    float cps = 0;
+    for (std::size_t k = 0; k < sample.animations.size(); ++k) {
+        const std::int32_t a = sample.animations[k];
+        if (a < 0 || static_cast<std::size_t>(a) >= file.animations.size() || sample.weights[k] <= 0) {
+            continue;
+        }
+        const auto& anim = file.animations[static_cast<std::size_t>(a)];
+        if (anim.frame_count > 1 && anim.fps > 0) {
+            cps += sample.weights[k] * anim.fps / static_cast<float>(anim.frame_count - 1);
+        }
+    }
+    return cps > 0 ? 1.0f / cps : sequence_duration(file, seq);
+}
+
+float sequence_ground_speed(const MdlFile& file, const MdlSequence& seq, std::span<const float> params) {
+    const BlendSample sample = blend_sample(file, seq, params);
+    float x = 0, y = 0;
+    for (std::size_t k = 0; k < sample.animations.size(); ++k) {
+        const std::int32_t a = sample.animations[k];
+        if (a < 0 || static_cast<std::size_t>(a) >= file.animations.size() || sample.weights[k] <= 0) {
+            continue;
+        }
+        const auto& moves = file.animations[static_cast<std::size_t>(a)].movements;
+        if (!moves.empty()) {
+            x += sample.weights[k] * moves.back().displacement[0];
+            y += sample.weights[k] * moves.back().displacement[1];
+        }
+    }
+    const float duration = sequence_duration(file, seq, params);
+    return duration > 0 ? std::sqrt(x * x + y * y) / duration : 0.0f;
+}
+
 float sequence_ground_speed(const MdlFile& file, const MdlSequence& seq) {
     const float duration = sequence_duration(file, seq);
     if (duration <= 0) {
@@ -225,7 +259,28 @@ void AnimationPlayer::play(std::shared_ptr<const MdlFile> file, std::size_t sequ
         return;
     }
     const float fade = tracks_.empty() ? 0.0f : std::max(file->sequences[sequence].fade_in, 0.0f);
-    tracks_.push_back({std::move(file), sequence, time, cycle_offset, fade, time, 1.0f});
+    const float duration = sequence_duration(*file, file->sequences[sequence], pose_values(*file));
+    tracks_.push_back({std::move(file), sequence, time, cycle_offset, fade, time, 1.0f, duration});
+}
+
+void AnimationPlayer::retime(Track& t, float time) const {
+    const float duration = sequence_duration(*t.file, t.file->sequences[t.sequence], pose_values(*t.file));
+    if (duration == t.duration || duration <= 0) {
+        return;
+    }
+    if (t.duration > 0) {
+        t.cycle_offset += (time - t.cycle_start) * t.rate / t.duration;
+        t.cycle_start = time;
+    }
+    t.duration = duration;
+}
+
+float AnimationPlayer::ground_speed() const {
+    if (tracks_.empty()) {
+        return 0.0f;
+    }
+    const Track& t = tracks_.back();
+    return sequence_ground_speed(*t.file, t.file->sequences[t.sequence], pose_values(*t.file));
 }
 
 void AnimationPlayer::set_pose_parameter(std::string_view name, float value) {
@@ -237,9 +292,9 @@ void AnimationPlayer::set_rate(float time, float rate) {
         return;
     }
     Track& t = tracks_.back();
-    const float duration = sequence_duration(*t.file, t.file->sequences[t.sequence]);
-    if (duration > 0) {
-        t.cycle_offset += (time - t.cycle_start) * t.rate / duration;
+    retime(t, time);
+    if (t.duration > 0) {
+        t.cycle_offset += (time - t.cycle_start) * t.rate / t.duration;
     }
     t.cycle_start = time;
     t.rate = rate;
@@ -247,7 +302,7 @@ void AnimationPlayer::set_rate(float time, float rate) {
 
 float AnimationPlayer::track_cycle(const Track& track, float time) const {
     const MdlSequence& seq = track.file->sequences[track.sequence];
-    const float duration = sequence_duration(*track.file, seq);
+    const float duration = track.duration > 0 ? track.duration : sequence_duration(*track.file, seq);
     if (duration <= 0) {
         return 0;
     }
@@ -342,7 +397,8 @@ std::vector<MdlBonePose> AnimationPlayer::pose(float time) {
     }
     std::vector<MdlBonePose> out = formats::mdl_bind_pose(bones_);
     bool first = true;
-    for (const Track& track : tracks_) {
+    for (Track& track : tracks_) {
+        retime(track, time); // A move blend turned to another way: that way's pace.
         const MdlFile& file = *track.file;
         const auto sampled = sample_sequence(file, track.sequence, track_cycle(track, time), pose_values(file));
         const float weight = first || track.fade_in <= 0 ? 1.0f : std::clamp((time - track.start) / track.fade_in, 0.0f, 1.0f);

@@ -467,6 +467,11 @@ TEST_CASE("Footsteps integration: the player's steps on the street, as the origi
             cmd.yaw = yaw;
         }
     }
+    // (That way lies the trigger of Mercurio's scene, 240 units on, which
+    // takes the player from the player: off, for the walk.)
+    for (const sim::EntityId scene : w->find_by_name("mercurio_apartment_trigger")) {
+        w->fire_input(scene, "Disable", {}, sim::kNoEntity, sim::kNoEntity);
+    }
     std::vector<std::string> steps;
     std::set<sim::SoundId> seen;
     for (int i = 0; i < 80; ++i) {

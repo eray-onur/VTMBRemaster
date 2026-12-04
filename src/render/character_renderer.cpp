@@ -1125,7 +1125,6 @@ void CharacterRenderer::set_player_body(const std::optional<PlayerBody>& body, f
             // Walking into running (and back) keeps the step it was on.
             const float cycle = moving && state.moving ? inst.player->cycle(time) : 0.0f;
             inst.player->play(found->file, found->sequence, time, cycle);
-            state.ground_speed = anim::sequence_ground_speed(*found->file, seq);
             state.moving = moving;
         }
         state.sequence = body->sequence;
@@ -1133,9 +1132,12 @@ void CharacterRenderer::set_player_body(const std::optional<PlayerBody>& body, f
     }
     inst.player->set_pose_parameter("move_yaw", body->move_yaw);
     // Moving sequences keep their feet on the ground: they play as fast as
-    // the body moves over their own ground speed.
-    inst.player->set_rate(time, state.moving && state.ground_speed > 0.0f && body->speed > 0.0f
-                                    ? std::clamp(body->speed / state.ground_speed, 0.25f, 4.0f)
+    // the body moves over their own ground speed, the speed of the way the
+    // blend steps now (the forward walk's, not the backward one that comes
+    // first in the blend: that made the walk play 2.6 times too fast).
+    const float ground = state.moving ? inst.player->ground_speed() : 0.0f;
+    inst.player->set_rate(time, state.moving && ground > 0.0f && body->speed > 0.0f
+                                    ? std::clamp(body->speed / ground, 0.25f, 4.0f)
                                     : body->rate);
 }
 

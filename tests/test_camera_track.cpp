@@ -470,3 +470,93 @@ TEST_CASE("Scenes integration: the Chang brothers' chamber, from the doorway to 
     CHECK(black > 0.9f);
     CHECK(session.map() == "sp_giovanni_1");
 }
+
+TEST_CASE("Camera tracks: an NPC as the target, its body or its head, crossed to over a fade") {
+    Stage s(R"MAP(
+{ "classname" "worldspawn" }
+{ "classname" "info_player_start" "origin" "0 0 0" }
+{ "classname" "camera_track" "targetname" "cam" "TimeControl" "1" "MoveTime" "0" "Corner" "1" "Pause" "10"
+  "FocalLength" "28.2" "HoldAtEnd" "1" "origin" "0 0 100" }
+{ "classname" "camera_track" "targetname" "look" "TimeControl" "1" "MoveTime" "0" "Corner" "1" "Pause" "10"
+  "FocalLength" "28.2" "HoldAtEnd" "1" "origin" "500 500 500" }
+{ "classname" "npc_VPedestrian" "targetname" "walker" "origin" "200 0 8" }
+{ "classname" "npc_VPedestrian" "targetname" "other" "origin" "0 300 8" }
+)MAP");
+    sim::World& world = *s.world;
+    // A position track alone: the camera looks as the player looks.
+    s.send("cam", "PlayAsCameraPosition");
+    REQUIRE(world.camera_override());
+    CHECK_FALSE(world.camera_override()->target);
+    // Its body: the middle of its hull, 36 units up, wherever it goes.
+    s.send("walker", "SetBodyAsCameraTarget");
+    auto view = world.camera_override();
+    REQUIRE(view->target);
+    CHECK(*view->target == formats::Vec3{200, 0, 44});
+    CHECK((*view->position)[2] == 100);
+    world.entity(s.id("walker"))->place(world, {260, 40, 8}, 0);
+    CHECK(*world.camera_override()->target == formats::Vec3{260, 40, 44});
+    // Its head, at once.
+    s.send("walker", "SetHeadAsCameraTarget");
+    CHECK(*world.camera_override()->target == formats::Vec3{260, 40, 72});
+    // Another's head over two seconds: half way in time, half way between.
+    s.send("other", "FadeHeadAsCameraTarget", "2");
+    CHECK(*world.camera_override()->target == formats::Vec3{260, 40, 72});
+    s.to(world.time() + 1.0);
+    view = world.camera_override();
+    CHECK((*view->target)[0] == doctest::Approx(130));
+    CHECK((*view->target)[1] == doctest::Approx(170));
+    s.to(world.time() + 1.0);
+    CHECK(*world.camera_override()->target == formats::Vec3{0, 300, 72});
+    // Saved and loaded, it is its head still.
+    formats::KvNode saved;
+    world.save_state(saved);
+    world.load_state(saved);
+    CHECK(*world.camera_override()->target == formats::Vec3{0, 300, 72});
+    // A target track takes the role from it; the restore gives all back.
+    s.send("look", "PlayAsCameraTarget");
+    CHECK(*world.camera_override()->target == formats::Vec3{500, 500, 500});
+    s.send("other", "SetBodyAsCameraTarget");
+    s.send("cam", "RestoreCameraToPlayerControl");
+    CHECK_FALSE(world.camera_override());
+
+    // From the player's view, alone: the view comes to it over the fade.
+    s.send("walker", "FadeBodyAsCameraTarget", "1");
+    view = world.camera_override();
+    REQUIRE(view);
+    CHECK_FALSE(view->position);
+    CHECK(view->weight == 0.0f);
+    s.to(world.time() + 0.5);
+    CHECK(world.camera_override()->weight == doctest::Approx(0.5f));
+}
+
+TEST_CASE("Scenes integration: Mercurio's way home, the camera on the player's body") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {"Brujah", false, [](std::string_view) {}, {}});
+    session.start("sm_hub_1");
+    session.advance(0.1);
+    sim::World& world = session.world();
+    sim::Player& player = *world.player();
+    for (const sim::EntityId relay : world.find_by_name("mercurio_apartment_relay")) {
+        world.fire_input(relay, "Trigger", {}, player.id(), player.id());
+    }
+    session.advance(0.2);
+    CHECK_FALSE(world.camera_override()); // 0.3 s after the trigger, both.
+    session.advance(0.2);
+    REQUIRE(world.player_controller() != sim::kNoEntity);
+    // The shot: from up the street (mercurio_camera_start), at the middle
+    // of the player's body as their puppet walks to its mark.
+    auto view = world.camera_override();
+    REQUIRE(view);
+    REQUIRE(view->position);
+    REQUIRE(view->target);
+    CHECK(*view->position == formats::Vec3{-1676, -2212, 16});
+    const formats::Vec3 feet = world.entity(world.player_controller())->position();
+    CHECK((*view->target)[0] == doctest::Approx(feet[0]));
+    CHECK((*view->target)[1] == doctest::Approx(feet[1]));
+    CHECK((*view->target)[2] == doctest::Approx(feet[2] + 36.0f));
+    CHECK(world.camera_plays(world.find_by_name("mercurio_camera_start").front(), false));
+}

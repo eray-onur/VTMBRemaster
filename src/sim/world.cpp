@@ -265,6 +265,9 @@ void World::save_state(formats::KvNode& out) const {
                 formats::add_number(r, "track", camera_[role].track);
                 formats::add_number(r, "since", camera_[role].since);
                 formats::add_number(r, "fade", camera_[role].fade);
+                if (camera_[role].head) {
+                    formats::add_value(r, "head", "1");
+                }
             }
         }
         if (camera_restore_) {
@@ -326,12 +329,13 @@ void World::load_state(const formats::KvNode& in) {
     controller_ = in.find("controller") ? static_cast<EntityId>(formats::number_of(in, "controller")) : kNoEntity;
     camera_ = {};
     camera_restore_.reset();
+    camera_cross_.reset();
     if (const formats::KvNode* camera = formats::block_of(in, "camera")) {
         static constexpr const char* kRoles[] = {"position", "target"};
         for (std::size_t role = 0; role < camera_.size(); ++role) {
             if (const formats::KvNode* r = formats::block_of(*camera, kRoles[role])) {
                 camera_[role] = {static_cast<EntityId>(formats::number_of(*r, "track")), formats::number_of(*r, "since"),
-                                 static_cast<float>(formats::number_of(*r, "fade"))};
+                                 static_cast<float>(formats::number_of(*r, "fade")), formats::value_of(*r, "head") == "1"};
             }
         }
         if (const formats::KvNode* r = formats::block_of(*camera, "restore")) {
@@ -495,6 +499,7 @@ void World::advance(double seconds) {
     if (camera_restore_ && time_ >= camera_restore_->start + camera_restore_->seconds) {
         camera_ = {}; // The camera is the player's again.
         camera_restore_.reset();
+        camera_cross_.reset();
         touch();
     }
     perception_.advance(*this, seconds);
@@ -745,13 +750,59 @@ std::optional<World::CameraOverride> World::camera_override() const {
             out.roll = at->roll;
         }
     }
-    if (const auto* track = dynamic_cast<const CameraKey*>(entity(camera_[1].track))) {
-        if (const auto at = track->sample(*this, true, time_)) {
-            out.target = at->position;
+    out.target = camera_target_point(camera_[1].track, camera_[1].head);
+    if (camera_cross_ && out.target) {
+        // From the target before, as the view's own blend goes (w²(3 - 2w)).
+        const float f = static_cast<float>((time_ - camera_cross_->start) / camera_cross_->seconds);
+        if (f < 1.0f) {
+            const float w = std::max(f, 0.0f) * std::max(f, 0.0f) * (3.0f - 2.0f * std::max(f, 0.0f));
+            const formats::Vec3 from = camera_target_point(camera_cross_->from, camera_cross_->head).value_or(camera_cross_->held);
+            for (std::size_t i = 0; i < 3; ++i) {
+                (*out.target)[i] = from[i] + ((*out.target)[i] - from[i]) * w;
+            }
         }
     }
     out.weight = camera_weight();
     return out;
+}
+
+std::optional<formats::Vec3> World::camera_target_point(EntityId id, bool head) const {
+    const Entity* e = entity(id);
+    if (!e || e->removed()) {
+        return std::nullopt;
+    }
+    if (const auto* track = dynamic_cast<const CameraKey*>(e)) {
+        const auto at = track->sample(*this, true, time_);
+        return at ? std::optional(at->position) : std::nullopt;
+    }
+    // An NPC (CBaseCombatCharacter::GetCameraTargetPosition, 0x103320b0):
+    // the middle of its box, or its head (there the head's bone; here its
+    // eyes' height standing).
+    const bool upright = npc_solid_class(e->classname()) || id == controller_;
+    const float height = !upright ? 8.0f : head ? 64.0f : kNpcHullMaxs[2] * 0.5f;
+    const formats::Vec3 p = e->position();
+    return formats::Vec3{p[0], p[1], p[2] + height};
+}
+
+void World::look_camera_at(EntityId npc, bool head, float fade) {
+    const Entity* e = entity(npc);
+    if (!e || e->removed()) {
+        return;
+    }
+    // As a track takes the role (the player's side is the same function,
+    // 0x1017d460): from the player's view over the fade; from another
+    // target the look crosses to it over the fade.
+    const bool from_player = camera_[0].track == kNoEntity && camera_[1].track == kNoEntity;
+    fade = std::max(fade, 0.0f);
+    camera_cross_.reset();
+    if (!from_player && fade > 0) {
+        if (const auto was = camera_target_point(camera_[1].track, camera_[1].head)) {
+            camera_cross_ = CameraCross{camera_[1].track, camera_[1].head, *was, time_, fade};
+        }
+    }
+    camera_restore_.reset();
+    camera_[1] = {npc, time_, from_player ? fade : 0.0f, head};
+    touch();
 }
 
 void World::play_camera(EntityId track, bool as_target) {
@@ -763,6 +814,9 @@ void World::play_camera(EntityId track, bool as_target) {
     // from another track it cuts (the original fades between the two).
     const bool from_player = camera_[0].track == kNoEntity && camera_[1].track == kNoEntity;
     camera_restore_.reset();
+    if (as_target) {
+        camera_cross_.reset();
+    }
     camera_[as_target ? 1 : 0] = {track, time_, from_player ? std::max(key->number("FromPlayerTime"), 0.0f) : 0.0f};
     key->play(*this, as_target);
     touch();
@@ -777,6 +831,7 @@ void World::restore_camera(float seconds) {
     if (seconds <= 0) {
         camera_ = {};
         camera_restore_.reset();
+        camera_cross_.reset();
     } else if (camera_[0].track != kNoEntity || camera_[1].track != kNoEntity) {
         camera_restore_ = CameraRestore{time_, seconds, camera_weight()};
     }

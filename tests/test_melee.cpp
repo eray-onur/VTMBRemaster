@@ -783,6 +783,7 @@ TEST_CASE("Melee integration: a Chang brother throws energy balls at the player 
         world.entity(blade)->face(world, std::atan2(to[1] - at[1], to[0] - at[0]) * 57.29578f);
     }
     int bursts_on_me = 0;
+    sim::EntityId first_thrower = sim::kNoEntity;
     bool launched = false, charged = false;
     float top_speed = 0, least_speed = 1e9f;
     std::size_t bursts = 0;
@@ -805,7 +806,11 @@ TEST_CASE("Melee integration: a Chang brother throws energy balls at the player 
         charged = charged || combat.charging(blade);
         for (const auto& ball : combat.balls()) {
             launched = true;
-            CHECK(ball.attacker == blade);
+            // Either brother's: the claw's, on the floor as he is now, sees
+            // the player too and throws (up where the map has him he never
+            // caught sight of them, and the blade's fought alone).
+            CHECK((ball.attacker == blade || ball.attacker == world.find_by_name("Chang").at(0)));
+            first_thrower = first_thrower == sim::kNoEntity ? ball.attacker : first_thrower;
             if (!ball.touched) {
                 const auto& v = ball.velocity;
                 const float speed = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
@@ -820,6 +825,7 @@ TEST_CASE("Melee integration: a Chang brother throws energy balls at the player 
     }
     CHECK(charged);
     CHECK(launched);
+    CHECK(first_thrower == blade); // Facing the player from the start, he is first.
     // Held between 800 and 1400 units a second.
     CHECK(top_speed <= game::NpcCombat::kBallMaxSpeed + 1.0f);
     CHECK(least_speed >= game::NpcCombat::kBallSpeed - 1.0f);

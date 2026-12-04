@@ -74,10 +74,20 @@ public:
     // A number new each time a script takes it or lets it go.
     std::uint32_t script_epoch() const { return script_epoch_; }
 
+    // Stood on the floor under it as it starts (the maps place nearly all
+    // of them some units up: docs/scripting/movement.md#npcs-start-on-the-floor).
+    void activate(World& world) override;
+    // That step: the floor under `e` within `reach` units, as a flat box of
+    // its hull's width meets it; nothing if there is none, or it stands in
+    // something solid (`step_out`: then looked for from a step higher).
+    static std::optional<float> floor_under(const World& world, const Entity& e, float reach, bool step_out);
+
     void save_state(formats::KvNode& out) const override;
     void load_state(World& world, const formats::KvNode& in) override;
 
 private:
+    void settle(World& world);
+
     EntityId script_ = kNoEntity;
     ScriptState script_state_ = ScriptState::None;
     std::uint32_t script_epoch_ = 0;
