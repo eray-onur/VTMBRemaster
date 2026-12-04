@@ -88,11 +88,13 @@ constexpr float kNameBaseline = 42.4f, kNameStep = 15.2f, kNameWidth = 90;
 constexpr const char* kAreaIcons[] = {"hud/area_icons/area_icon_combat", "hud/area_icons/area_icon_safearea",
                                       "hud/area_icons/area_icon_elysium"};
 
-// A discipline's orb: hud/disciplines/<name>_hud.
+// A discipline's orb: hud/disciplines/<name>_hud, the art of the HUD
+// script's discipline_N sprite (scripts/640_hud.txt): Blood Buff's
+// (discipline_4, Corpus Vampirus) is blood_strength, the fist and blood.
 std::string orb_material(std::string_view discipline) {
     static constexpr std::pair<std::string_view, std::string_view> art[] = {
-        {"Blood_Healing", "bloodheal"}, {"Shield_of_Faith", "shieldoffaith"}, {"Divine_Vision", "holysight"},
-        {"Holy_Light", "divinelight"},  {"Mind_Shield", "mindshield"},
+        {"Blood_Healing", "bloodheal"}, {"Corpus_Vampirus", "blood_strength"}, {"Shield_of_Faith", "shieldoffaith"},
+        {"Divine_Vision", "holysight"}, {"Holy_Light", "divinelight"},          {"Mind_Shield", "mindshield"},
     };
     std::string base(discipline);
     for (const auto& [name, file] : art) {
