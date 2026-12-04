@@ -210,7 +210,9 @@ So nothing breaks by falling or being thrown against a wall: only those few stri
 - A striker under 5 kg does at most 2.
 - **The scale** is the struck's `physdamagescale` (0.1 for 0: CBreakableProp's Spawn).
 
-It is a crush's damage (`DMG_CRUSH`) from the striker, so it pushes as well. Code: `PhysicsProps::impact_damage`, `Entity::causes_impact_damage`, `receives_impact_damage`. Test: a junked car dropped on a junkyard crate crushes it. *Not built:* strikes on characters (the traps falling on the player and NPCs) wait for NPCs and the player to stand in props' way.
+It is a crush's damage (`DMG_CRUSH`) from the striker, so it pushes as well. Code: `PhysicsProps::impact_damage`, `Entity::causes_impact_damage`, `receives_impact_damage`. Test: a junked car dropped on a junkyard crate crushes it.
+
+**Characters** struck by such a striker always take it ([Characters](#characters)): the player by the player's table (at 22,500: none, 62,500: 10, 202,500: 20, 302,500: 50, 490,000: 100, 1,000,000: 500; at most 1 from a striker under 5 kg; no extra for heavy strikers), NPCs by the NPC table. The damage is then a part of the character's most health: × `m_iMaxHealth` ÷ 100 (`0x100a85e3`; OpenBL: `Max_Health`). It is plain damage (whole points, unsoaked). *OpenBL's:* the character's own mass in the formula is 85 kg, its velocity the player's (an NPC's, none), its scale 1. Test: a junked car dropped on the player takes half their health.
 
 ## Constraints
 
@@ -233,9 +235,16 @@ It is a crush's damage (`DMG_CRUSH`) from the striker, so it pushes as well. Cod
 
 Not built: `hingefriction` (3 hinges set it), `phys_thruster` (3), `phys_animlink` (1), `phys_constraintsystem`.
 
+## Characters
+
+The player and NPCs stand in a prop's way (`contents::Monster` in the bodies' traces; their hulls as `World::trace` sweeps them, the player's and Source's human hull): a prop lands on them, rolls against their legs and stops. For a prop bigger than they are, whose corners pass on either side of them, the points of their hulls (corners, the middles of faces) are kept out of it too (`PhysicsProps::collide_characters`). They do not move for it. Debris passes through them (Source's collision rules), and what the player carries does not strike the player.
+
+**NPCs shove light props aside** (*OpenBL's*, as the player pushes: [Pushing](#pushing)). An NPC's own sweeps pass through props under 85 kg. Each tick, a prop whose box its hull overlaps is set moving away from it, at least at the NPC's speed (60 units/s at least). Heavier props stand in its way. Code: `PhysicsProps::shove_by_npcs`. Test: Jack walking through a trash bin shoves it 60 units.
+
+*Not built:* the original's NPCs pushing props by their physics shadows; `npc_kickable` (an NPC tactic: kicking a prop at its enemy, from `info_node_kick_at` and `info_node_kick_over`).
+
 ## Not built
 
-- NPCs against props.
 - The momentum throw (`PhysicsMomentumThrow`, `0x1014d140`: what is carried flung by the player's own movement).
 - Impact damage on characters (above).
 - NPCs' blows and shots at props; the original's first-frame rule (damage in the frame a prop was made only fires its events).

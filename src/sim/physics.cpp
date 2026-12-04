@@ -144,6 +144,9 @@ struct ImpactTable {
     float min_speed_sqr, min_rot_speed_sqr, min_mass, small_mass_max, small_mass_cap, small_mass_min_speed_sqr,
         large_mass_min, large_mass_scale;
 };
+const ImpactTable kPlayerImpactTable{{{22500, 0}, {62500, 10}, {202500, 20}, {302500, 50}, {490000, 100}, {1000000, 500}},
+                                     {{10000, 10}, {22500, 20}, {40000, 50}, {90000, 500}},
+                                     576, 129600, 2, 5, 1, 1296, 0, 1};
 const ImpactTable kNpcImpactTable{{{22500, 5}, {62500, 10}, {122500, 50}, {250000, 100}, {1000000, 500}},
                                   {{10000, 10}, {22500, 25}, {40000, 50}, {62500, 500}},
                                   576, 129600, 2, 5, 2, 1296, 500, 4};
@@ -160,8 +163,9 @@ float read_damage_table(const std::vector<ImpactEntry>& table, float impulse) {
     return damage;
 }
 
-constexpr std::int32_t kMask =
-    contents::Solid | contents::Window | contents::Grate | contents::Moveable | contents::Debris;
+// The player and NPCs (contents::Monster) stand in a body's way too.
+constexpr std::int32_t kMask = contents::Solid | contents::Window | contents::Grate | contents::Moveable |
+                               contents::Debris | contents::Monster;
 
 // The entity's pose now: its map pose, then its motion.
 Transform pose_of(const World& world, EntityId id, const Transform& map_pose) {
@@ -738,8 +742,9 @@ void PhysicsProps::set_velocity(EntityId id, const Vec3& v, const Vec3& w) {
 
 std::int32_t PhysicsProps::mask_of(const Body& b) {
     // Source's CGameRules::ShouldCollide: debris collides with the world
-    // and with what is not in a group of its own (props), not with debris.
-    return b.debris ? kMask & ~contents::Debris : kMask;
+    // and with what is not in a group of its own (props), not with debris,
+    // the player or NPCs.
+    return b.debris ? kMask & ~(contents::Debris | contents::Monster) : kMask;
 }
 
 void PhysicsProps::push_by_damage(World& world, EntityId id, float points, int bits, const formats::Vec3& from,
@@ -845,7 +850,8 @@ std::pair<float, float> PhysicsProps::surface_of(const World& world, const Trace
 
 void PhysicsProps::collide(World& world, EntityId id, Body& b, float h, std::vector<EntityId>& woken,
                            std::vector<Contact>& contacts) {
-    const std::int32_t mask = mask_of(b);
+    // (What the player carries does not strike the player.)
+    const std::int32_t mask = carry_ && carry_->body == id ? mask_of(b) & ~contents::Monster : mask_of(b);
     for (std::size_t i = 0; i < b.points.size(); ++i) {
         const Vec3 r = rotate(b.q, b.points[i]);
         const Vec3 p = vadd(b.x, r);
@@ -965,6 +971,8 @@ void PhysicsProps::collide(World& world, EntityId id, Body& b, float h, std::vec
             if (t.entity >= 0 && bodies_.count(static_cast<EntityId>(t.entity))) {
                 const auto o = static_cast<EntityId>(t.entity);
                 touched_.insert({std::min(id, o), std::max(id, o)});
+            } else if (t.entity >= 0 && (t.contents & contents::Monster)) {
+                touched_characters_.insert({id, static_cast<EntityId>(t.entity)});
             }
             c.at = t.end;
             c.n = n;
@@ -1290,6 +1298,74 @@ void PhysicsProps::collide_others(World& world, EntityId id, Body& b, std::vecto
     }
 }
 
+void PhysicsProps::collide_characters(World& world, EntityId id, Body& b, std::vector<Contact>& contacts) {
+    if (b.debris || (carry_ && carry_->body == id)) {
+        return;
+    }
+    const auto hull = [&](const formats::Vec3& at, const formats::Vec3& lo, const formats::Vec3& hi, EntityId who) {
+        const Vec3 mid{at[0] + (lo[0] + hi[0]) * 0.5f, at[1] + (lo[1] + hi[1]) * 0.5f, at[2] + (lo[2] + hi[2]) * 0.5f};
+        if (length(sub(mid, b.x)) > b.radius + length(sub(Vec3{hi[0], hi[1], hi[2]}, Vec3{lo[0], lo[1], lo[2]})) * 0.5f + 1.0f) {
+            return;
+        }
+        // Its box's corners, the middles of its faces and of its upright edges.
+        std::vector<Vec3> samples;
+        for (int c = 0; c < 8; ++c) {
+            samples.push_back({at[0] + (c & 1 ? hi[0] : lo[0]), at[1] + (c & 2 ? hi[1] : lo[1]), at[2] + (c & 4 ? hi[2] : lo[2])});
+        }
+        for (int k = 0; k < 3; ++k) {
+            for (const float side : {lo[k], hi[k]}) {
+                Vec3 p = mid;
+                p[k] = at[k] + side;
+                samples.push_back(p);
+            }
+        }
+        for (const Vec3& c : samples) {
+            const Vec3 local = rotate(conj(b.q_prev), sub(c, b.x_prev));
+            const Vec3 from = vadd(b.x, rotate(b.q, local));
+            if (length(sub(from, c)) < 1e-5f) {
+                continue;
+            }
+            const Trace t = world.trace_prop(id, from, c);
+            if (t.start_solid || t.fraction >= 1.0f) {
+                continue;
+            }
+            const Vec3 n = t.normal; // Out of the body.
+            const float depth = dot(sub(t.end, c), n);
+            if (depth <= 0) {
+                continue;
+            }
+            const Vec3 r = sub(c, b.x);
+            const Vec3 dir = scale(n, -1.0f); // The body moves off the point.
+            const Vec3 a = cross(r, dir);
+            const float lambda = depth / (1.0f / b.mass + dot(a, inv_inertia_world(b, a)));
+            b.x = vadd(b.x, scale(dir, lambda / b.mass));
+            b.q = turned(b.q, inv_inertia_world(b, cross(r, scale(dir, lambda))));
+            touched_characters_.insert({id, who});
+            Contact k;
+            k.body = id;
+            k.other = kNoBody;
+            k.at = c;
+            k.n = dir;
+            k.closing = -dot(sub(c, from), n) / (static_cast<float>(kTick) / kSubsteps);
+            k.elasticity = b.elasticity * 0.25f;
+            contacts.push_back(k);
+        }
+    };
+    if (Player* p = world.player(); p && !p->removed() && !p->dead()) {
+        hull(p->feet(), p->mins(), p->maxs(), p->id());
+    }
+    for (EntityId n = 0; n < world.entity_count(); ++n) {
+        const Entity* e = world.entity(n);
+        if (!e || e->removed() || e->hidden() || !npc_solid_class(e->classname())) {
+            continue;
+        }
+        if (const Character* c = world.character(n); c && dead(*c)) {
+            continue;
+        }
+        hull(e->position(), kNpcHullMins, kNpcHullMaxs, n);
+    }
+}
+
 void PhysicsProps::bounce(const std::vector<Contact>& contacts, float) {
     for (const Contact& c : contacts) {
         if (c.closing < kBounceSpeed || c.elasticity <= 0) {
@@ -1375,6 +1451,7 @@ void PhysicsProps::advance(World& world, double seconds) {
             before[id] = {b.v, b.w};
         }
         touched_.clear();
+        touched_characters_.clear();
         for (int s = 0; s < kSubsteps; ++s) {
             for (auto& [id, b] : bodies_) {
                 b.x_prev = b.x;
@@ -1399,6 +1476,7 @@ void PhysicsProps::advance(World& world, double seconds) {
             for (std::size_t k = 0; k < active.size(); ++k) {
                 collide(world, active[k], bodies_.at(active[k]), h, woken, contacts);
                 collide_others(world, active[k], bodies_.at(active[k]), woken, contacts);
+                collide_characters(world, active[k], bodies_.at(active[k]), contacts);
             }
             for (const EntityId id : woken) {
                 if (std::find(active.begin(), active.end(), id) == active.end() && movable(id, bodies_.at(id))) {
@@ -1534,6 +1612,110 @@ void PhysicsProps::impact_damage(World& world, const std::map<EntityId, std::pai
     }
     for (const Hit& h : hits) {
         world.damage(h.victim, {h.damage, 1 /* DMG_CRUSH */, h.from, h.by});
+    }
+    // Characters struck (ReceivesImpactDamage: always): the player's table
+    // for the player, the NPCs' for NPCs, the damage a part of the
+    // character's most health (times m_iMaxHealth over 100, 0x100a85e3).
+    // *OpenBL's:* a character's own mass is the push mass (85 kg), its
+    // velocity the player's (an NPC's, none), its scale 1.
+    for (const auto& [by, victim] : touched_characters_) {
+        const Entity* be = world.entity(by);
+        const auto bb = bodies_.find(by);
+        Player* player = world.player();
+        const bool is_player = player && player->id() == victim;
+        Character* sheet = is_player ? player->character() : world.character(victim);
+        if (!be || bb == bodies_.end() || !be->causes_impact_damage() || !sheet || dead(*sheet)) {
+            continue;
+        }
+        const ImpactTable& table = is_player ? kPlayerImpactTable : kNpcImpactTable;
+        const Body& other = bb->second;
+        const auto [other_v, other_w] = pre(by);
+        const Vec3 local_w = scale(rotate(conj(other.q), other_w), 57.29578f);
+        const float other_speed_sqr = dot(other_v, other_v), other_ang_sqr = dot(local_w, local_w);
+        if (other.mass < table.min_mass ||
+            (other.mass < table.small_mass_max && other_speed_sqr < table.small_mass_min_speed_sqr) ||
+            (other_speed_sqr < table.min_speed_sqr && other_ang_sqr < table.min_rot_speed_sqr)) {
+            continue;
+        }
+        float damage = 0;
+        if (other_ang_sqr > table.min_rot_speed_sqr) {
+            const Vec3 inertia{1.0f / other.inv_inertia[0], 1.0f / other.inv_inertia[1], 1.0f / other.inv_inertia[2]};
+            damage = read_damage_table(table.angular, std::abs(inertia[0] * local_w[0]) + std::abs(inertia[1] * local_w[1]) +
+                                                           std::abs(inertia[2] * local_w[2]));
+        }
+        const float other_dv = length(other_v) - length(other.v);
+        float energy = other_dv * other_dv * other.mass;
+        if (other.mass >= table.large_mass_min) {
+            energy *= table.large_mass_scale;
+        }
+        damage += read_damage_table(table.linear, energy / kShoveMass);
+        if (other.mass < table.small_mass_max && table.small_mass_cap > 0) {
+            damage = std::clamp(damage, 0.0f, table.small_mass_cap);
+        }
+        damage *= static_cast<float>(sheet->current("Max_Health")) * 0.01f;
+        if (damage <= 0) {
+            continue;
+        }
+        if (is_player) {
+            player->hurt(world, damage, 1 /* DMG_CRUSH */, by);
+        } else {
+            world.hurt_npc(victim, damage, 1, by);
+        }
+    }
+}
+
+void PhysicsProps::shove_by_npcs(World& world, double seconds) {
+    const float dt = static_cast<float>(std::max(seconds, 1e-4));
+    for (EntityId id = 0; id < world.entity_count(); ++id) {
+        const Entity* e = world.entity(id);
+        if (!e || e->removed() || e->hidden() || !npc_solid_class(e->classname())) {
+            continue;
+        }
+        const Character* c = world.character(id);
+        if (c && dead(*c)) {
+            continue;
+        }
+        const formats::Vec3 at = e->position();
+        const auto [it, fresh] = npc_places_.try_emplace(id, at);
+        const formats::Vec3 was = it->second;
+        it->second = at;
+        const float speed = fresh ? 0.0f : std::hypot(at[0] - was[0], at[1] - was[1]) / dt;
+        for (auto& [bid, b] : bodies_) {
+            if (b.debris || b.frozen || b.mass >= kShoveMass || length(sub(b.x, {at[0], at[1], at[2] + 36.0f})) > b.radius + 48.0f) {
+                continue;
+            }
+            const Entity* be = world.entity(bid);
+            if (!be || be->removed() || be->hidden()) {
+                continue;
+            }
+            // Its box against the NPC's hull, a unit grown.
+            bool overlaps = true;
+            for (int k = 0; k < 3 && overlaps; ++k) {
+                float lo = 1e30f, hi = -1e30f;
+                for (std::size_t i = 0; i < b.points.size(); ++i) {
+                    const float v = corner(b, i)[static_cast<std::size_t>(k)];
+                    lo = std::min(lo, v);
+                    hi = std::max(hi, v);
+                }
+                overlaps = hi >= at[k] + kNpcHullMins[k] - 1.0f && lo <= at[k] + kNpcHullMaxs[k] + 1.0f;
+            }
+            if (!overlaps) {
+                continue;
+            }
+            Vec3 dir{b.x[0] - at[0], b.x[1] - at[1], 0};
+            const float l = std::hypot(dir[0], dir[1]);
+            if (l < 1e-3f) {
+                continue;
+            }
+            dir = scale(dir, 1.0f / l);
+            const float want = std::max(speed, 60.0f);
+            const float have = dot(b.v, dir);
+            if (have >= want) {
+                continue;
+            }
+            wake(bid);
+            b.v = vadd(b.v, scale(dir, want - have));
+        }
     }
 }
 

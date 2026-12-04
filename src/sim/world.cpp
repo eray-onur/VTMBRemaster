@@ -542,6 +542,7 @@ void World::advance(double seconds) {
         camera_cross_.reset();
         touch();
     }
+    physics_.shove_by_npcs(*this, seconds);
     physics_.advance(*this, seconds);
     perception_.advance(*this, seconds);
     acts_.expire(time_);
@@ -1355,11 +1356,20 @@ Trace World::trace(const formats::Vec3& start, const formats::Vec3& end, const f
             }
         }
     }
+    // An NPC's own sweeps pass through the light props it shoves aside
+    // (PhysicsProps::shove_by_npcs; OpenBL's).
+    const bool npc_mover = ignore != kNoEntity && ignore < entities_.size() &&
+                           npc_solid_class(entities_[ignore]->classname());
+    const auto shoved = [&](EntityId id) {
+        const PhysicsProps::Body* b = physics_.body(id);
+        return b && !b->frozen && b->mass < PhysicsProps::kShoveMass;
+    };
     if ((mask & contents::Solid) && !(mask & contents::SkipProps)) {
         for (const auto& [id, group] : solid_props_) {
             const Entity& e = *entities_[id];
             if (id == ignore || id == ignore2 || e.removed() || e.hidden() ||
-                (ignored_family != kNoEntity && family(id) == ignored_family) || (debris && physics_.debris(id))) {
+                (ignored_family != kNoEntity && family(id) == ignored_family) || (debris && physics_.debris(id)) ||
+                (npc_mover && shoved(id))) {
                 continue;
             }
             // Skip props nowhere near the sweep: a sphere about the prop's

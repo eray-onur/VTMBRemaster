@@ -88,6 +88,9 @@ public:
     using Quat = std::array<float, 4>; // x, y, z, w.
 
     static constexpr float kGravity = 800.0f;   // sv_gravity, which vphysics takes.
+    // What a character's push moves (the player walking into a prop, an NPC
+    // through one; OpenBL's): props up to this many kilograms give way.
+    static constexpr float kShoveMass = 85.0f;
     static constexpr double kTick = 1.0 / 60.0; // A step of the simulation.
     static constexpr int kSubsteps = 4;
 
@@ -144,6 +147,11 @@ public:
     bool apart(EntityId a, EntityId b) const { return overlapping_.count({std::min(a, b), std::max(a, b)}) != 0; }
     // Steps every body awake by the fixed ticks `seconds` brings.
     void advance(World& world, double seconds);
+    // NPCs shove the light props in their way (OpenBL's;
+    // docs/scripting/physics.md#characters): each body under kShoveMass whose
+    // box an NPC's hull overlaps is set moving away from it, at least at the
+    // NPC's speed over `seconds`.
+    void shove_by_npcs(World& world, double seconds);
 
     bool has(EntityId id) const { return bodies_.count(id) != 0; }
     const Body* body(EntityId id) const;
@@ -264,6 +272,11 @@ private:
     void collide_others(World& world, EntityId id, Body& b, std::vector<EntityId>& woken,
                         std::vector<Contact>& contacts);
     void place_entity(World& world, EntityId id, const Body& b) const;
+    // The other way round for characters: the points of the player's and
+    // NPCs' hulls a body's moving put inside it (a car come down on the
+    // player, whose box fits between its corners), the body pushed back off
+    // them; the characters do not move.
+    void collide_characters(World& world, EntityId id, Body& b, std::vector<Contact>& contacts);
     // The hand pulling the carried body towards the point in front of the
     // eyes, each substep; let go when it is held back too far.
     void hold(World& world, float h);
@@ -281,6 +294,8 @@ private:
     std::set<EntityId> debris_; // The bodies that are debris, for World::trace.
     // Bodies that touched each other this tick (the lower id first), for impact damage.
     std::set<std::pair<EntityId, EntityId>> touched_;
+    std::set<std::pair<EntityId, EntityId>> touched_characters_; // Body, character.
+    std::map<EntityId, formats::Vec3> npc_places_; // Where each NPC was, for its speed.
     std::vector<Constraint> constraints_;
     std::vector<EntityId> broken_;
     // Impact damage after a tick: each pair that touched, the one struck

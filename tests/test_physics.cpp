@@ -933,3 +933,101 @@ TEST_CASE("Physics integration: constraints hold hooks, pans and shutters, and b
         CHECK(b.x[2] == doctest::Approx(z).epsilon(0.02));
     }
 }
+
+TEST_CASE("Physics integration: props against characters: stopped by them, crushing them, shoved by NPCs") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const Rules rules = Rules::load(fs);
+    {
+        // sm_junkyard_1: a junked car (it causes impact damage) dropped on
+        // the player lands on them rather than through them, and hurts them:
+        // the player's table's damage, as a part of their most health.
+        const auto bsp = formats::parse_bsp(*fs.read("maps/sm_junkyard_1.bsp"));
+        World world(bsp);
+        world.set_rules(&rules);
+        world.set_player_character(Character::from_template(rules, "Player_Brujah", 1));
+        world.load_prop_collision(fs);
+        world.set_files(&fs);
+        world.start();
+        Player& player = world.spawn_player();
+        world.advance(2.0);
+        PhysicsProps& physics = world.physics();
+        EntityId car = kNoEntity;
+        for (const EntityId id : world.find_by_class("prop_physics")) {
+            if (world.entity(id)->value("model").ends_with("JunkedCar01.mdl")) {
+                car = id;
+                break;
+            }
+        }
+        REQUIRE(car != kNoEntity);
+        world.fire_input(car, "EnableMotion", "", kNoEntity, kNoEntity);
+        // The player somewhere with open sky over them (room for the car to fall).
+        const formats::Vec3 start = player.feet();
+        bool open = false;
+        for (int r = 0; r < 12 && !open; ++r) {
+            for (int k = 0; k < 8 && !open; ++k) {
+                const float a = static_cast<float>(k) * 0.785398f, d = 64.0f * static_cast<float>(r);
+                const formats::Vec3 to{start[0] + d * std::cos(a), start[1] + d * std::sin(a), start[2]};
+                const formats::Vec3 up{to[0], to[1], to[2] + 100.0f}, high{to[0], to[1], to[2] + 400.0f};
+                open = world.trace(up, high, {-130, -130, -40}, {130, 130, 40}, contents::Solid).fraction >= 1.0f &&
+                       player.teleport(world, to) && std::abs(player.feet()[2] - to[2]) < 40.0f;
+            }
+        }
+        REQUIRE(open);
+        world.advance(0.2);
+        const formats::Vec3 feet = player.feet();
+        world.entity(car)->place(world, {feet[0], feet[1], feet[2] + 200.0f}, 0.0f);
+        physics.sync(world, car);
+        physics.set_velocity(car, {0, 0, -300.0f}, {0, 0, 0});
+        const int before = player.character()->current("Health");
+        const PhysicsProps::Body& b = *physics.body(car);
+        float low = 1e9f; // The car's lowest when it struck.
+        for (int i = 0; i < 60 && low > 1e8f; ++i) {
+            world.advance(1.0 / 60.0);
+            if (player.character()->current("Health") > before) {
+                for (std::size_t k = 0; k < b.points.size(); ++k) {
+                    low = std::min(low, PhysicsProps::corner(b, k)[2]);
+                }
+            }
+        }
+        MESSAGE("the car took " << player.character()->current("Health") - before << " of the player's "
+                                << player.character()->current("Max_Health") << " health");
+        CHECK(player.character()->current("Health") > before);
+        CHECK(low > feet[2] + 40.0f); // It came down on them, not through them.
+    }
+    {
+        // sp_tutorial_1: Jack walking into a trash bin shoves it along.
+        Tutorial t(*dir);
+        World& world = *t.world;
+        world.set_rules(&rules);
+        world.advance(3.0);
+        PhysicsProps& physics = world.physics();
+        const EntityId bin = t.barrel("trashgarage.mdl");
+        REQUIRE(bin != kNoEntity);
+        EntityId jack = kNoEntity;
+        for (EntityId id = 0; id < world.entity_count(); ++id) {
+            if (npc_solid_class(world.entity(id)->classname()) && !world.entity(id)->hidden()) {
+                jack = id;
+                break;
+            }
+        }
+        REQUIRE(jack != kNoEntity);
+        const formats::Vec3 at = physics.body(bin)->x;
+        const float floor_z = lowest(*physics.body(bin));
+        // He walks at 100 units a second straight through where it stands.
+        formats::Vec3 from{at[0] - 60.0f, at[1], floor_z + 1.0f};
+        world.entity(jack)->place(world, from, 0.0f);
+        world.advance(1.0 / 60.0);
+        for (int i = 0; i < 60; ++i) {
+            from[0] += 100.0f / 60.0f;
+            world.entity(jack)->place(world, from, 0.0f);
+            world.advance(1.0 / 60.0);
+        }
+        const float moved = physics.body(bin)->x[0] - at[0];
+        MESSAGE("the bin was shoved " << moved << " units");
+        CHECK(moved > 20.0f);
+    }
+}
