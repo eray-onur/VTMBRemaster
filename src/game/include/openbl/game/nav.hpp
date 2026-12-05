@@ -42,6 +42,11 @@ public:
     // on a floor all the way that ends on the floor `to` stands on.
     static bool clear(const sim::World& world, sim::EntityId id, const formats::Vec3& from, const formats::Vec3& to);
 
+    // The node nearest `at` that NPC `id` can walk to straight; nullopt if none.
+    std::optional<formats::Vec3> nearest_node(const sim::World& world, sim::EntityId id, const formats::Vec3& at) const {
+        const auto n = nearest(world, id, at);
+        return n ? std::optional(nodes_[*n]) : std::nullopt;
+    }
     std::size_t size() const { return nodes_.size(); }
     const std::vector<formats::Vec3>& nodes() const { return nodes_; }
 

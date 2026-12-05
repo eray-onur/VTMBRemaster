@@ -86,6 +86,7 @@ public:
     static constexpr float kLungeReach = 40.0f;  // OpenBL's: where its lunge's path ends.
     static constexpr float kLungeGiveUp = 6.0f;  // OpenBL's: a lunge that gets nowhere ends (the original's never does).
     static constexpr float kTurnRate = 360.0f;   // Degrees a second (the walkers').
+    static constexpr int kGroanChance = 10;      // One check in this many groans (m_iFloatSoundFrequency 9).
 
 private:
     struct Zombie {
@@ -95,6 +96,7 @@ private:
         bool dead_seen = false;
         float until = 0;       // When what it does ends by itself.
         float grab_ready = 0;  // m_flGrappleReadyTimer.
+        float next_groan = 0;  // m_flNextFloatSoundTime.
         float next_think = 0;
         int cower = 1;         // ACT_COWER, 2 or 3: rolled once.
         std::uint32_t hits = 0; // sim::Npc::hits as last looked at.

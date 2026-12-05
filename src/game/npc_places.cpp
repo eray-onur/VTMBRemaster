@@ -117,7 +117,8 @@ bool NpcPlaces::driving(sim::EntityId id) const {
         return false;
     }
     const Visitor& v = it->second;
-    return v.stage == Stage::Walk || v.stage == Stage::Face || v.stage == Stage::Into || v.stage == Stage::Outof ||
+    return (v.stage == Stage::None && v.acting && v.wander) || v.stage == Stage::Walk || v.stage == Stage::Face ||
+           v.stage == Stage::Into || v.stage == Stage::Outof ||
            (v.stage == Stage::Stay && v.acting);
 }
 
@@ -311,10 +312,30 @@ void NpcPlaces::update(sim::World& world, NpcActions& actions, float time, float
             const sim::EntityId found = find_place(world, *e, v, rng);
             auto* to = dynamic_cast<sim::InterestingPlace*>(world.entity(found));
             const auto spot = to ? to->reserve(id, uniform(rng, 0.0f, 1.0f), uniform(rng, 0.0f, 1.0f)) : std::nullopt;
+            if (!spot && zombie) {
+                // A zombie's setup fails to SCHED_VZOMBIE_WANDER instead
+                // (TASK_VZOMBIE_WANDER_GET_PATH, 0x103dfd80): towards the
+                // node nearest it, a cycle of its walk at a time, until it
+                // is there; then it looks for a place again.
+                if (!v.wander && graph_) {
+                    v.wander = graph_->nearest_node(world, id, e->position());
+                }
+                if (v.wander) {
+                    const auto there = npc_walk_to(world, actions, graph_, *e, v.walk, *v.wander, "ACT_WALK", kReach, time, dt);
+                    if (!there || *there) {
+                        actions.stop(world, id);
+                        v.walk = {};
+                        v.retry_at = time + kRetryMin + uniform(rng, 0.0f, kRetryRandom);
+                    }
+                    v.acting = there && !*there;
+                    break;
+                }
+            }
             if (!spot) {
                 v.retry_at = time + kRetryMin + uniform(rng, 0.0f, kRetryRandom);
                 break;
             }
+            v.wander.reset();
             v.place = found;
             v.spot = *spot;
             v.walk = {};

@@ -112,6 +112,8 @@ The `ZombieAIType` key (a number), a maker's `Flag_ZombieAIType`, or the `SetZom
 
 **Every hit makes it flinch** (`OnTakeDamage`, `0x103e06d0`): `ACT_BIG_FLINCH`, whatever it was doing, even when the blow did no damage. It is not knocked back, and it neither dodges nor blocks.
 
+**It groans** (`0x103e0fa0`, `0x103e1080`): while it is within 250 units of the player (`rules_tables.txt`'s `Float_Sound_Info`, the zombies' distance) and not in a grapple, one check in ten plays its voice's `float` (`float_1` to `float_12`), then none for `FloatSoundMinDelay` (5 s). The checks are its AI's, ten a second (OpenBL's reading of how often the original asks). Its `floatfreq` key is overwritten (with one in ten) each time.
+
 ### The lunge and the grab
 
 Ten times a second (`RunAI`, `0x103df850`), a zombie of type 0 or 1 that sees its enemy 98 to 160 units away, is not mid-attack, and has waited out its timer, lunges 2 times in 100. Its next lunge is 20 seconds later at the soonest, whether or not this one lands. All figures are `rules.txt`'s `Zombie_Grapple_Info`.
@@ -145,6 +147,7 @@ No other NPC grabs the player: every other grapple in `vampire.dll` has the play
 The Hollywood cemetery's gate zombies come from eight makers with type 2 and `use_interesting` 1. They go to the two `zombie_bang_gate` places, and each bang of the gate takes a point of its health.
 
 - **The places** are [interesting places](interesting_places.md). The zombie has its own copies of the schedules (`SCHED_VZOMBIE_WALK_TO_INTERESTING_PLACE`…), which seeing the player does not interrupt and which do not wait for the player to be able to see it before it sets off again.
+- **No place to go:** where a human stands and looks again, a zombie wanders (`SCHED_VZOMBIE_WANDER`, `TASK_VZOMBIE_WANDER_GET_PATH`): it walks towards the node nearest it, a cycle of its walk at a time, until it is there, then looks for a place again.
 - **The type** `zombie_bang_gate` plays `ACT_IDLE` 1 time in 100 and `ACT_MELEE_ATTACK_HEAVY` (`BangGate`) 5 in 100; the rest of the hundred is its idle too.
 - **The bang:** `BangGate` carries animation event 1003 with option 1, and the place fires `OnAnimEvent1`. The map takes a point of health off the gate with it (`gate_north,RemoveHealth,1`) and counts it for the quest. *Inferred:* the code that fires the output was not found; 1003 is Source's "fire the script's event of this number", and the event and the output are the only ones of their kind here.
 
@@ -162,9 +165,7 @@ The Hollywood cemetery's gate zombies come from eight makers with type 2 and `us
 
 ## Not built
 
-- `SCHED_VZOMBIE_WANDER`: with no place to go to, the original shuffles to the nearest node. OpenBL's zombie stands.
-- The idle groans (`float_1` to `float_12`: within 250 units of the player, one check in ten).
-- `OnAttackedVictim`: what fires it was not found.
+- `OnAttackedVictim`: what fires it was not found. No map connects it.
 - The corpse fade of a maker's `Flag_Fade` children.
 - Deaths at an interesting place, and the other gaps [interesting_places.md](interesting_places.md) lists.
 

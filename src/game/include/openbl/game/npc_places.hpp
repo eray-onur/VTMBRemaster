@@ -111,6 +111,7 @@ private:
         bool looping = false;
         bool acting = false;   // This system has its animation.
         bool paused = false;   // Talked to: it goes on after.
+        std::optional<formats::Vec3> wander; // A zombie with no place to go: the node it shuffles to.
     };
     void leave(sim::World& world, NpcActions& actions, sim::EntityId id, Visitor& v, bool stop);
     sim::EntityId find_place(sim::World& world, const sim::Entity& npc, const Visitor& v, std::mt19937& rng) const;

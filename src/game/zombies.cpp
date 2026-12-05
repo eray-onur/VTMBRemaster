@@ -4,6 +4,7 @@
 #include "openbl/sim/character.hpp"
 #include "openbl/sim/damage.hpp"
 #include "openbl/sim/npc.hpp"
+#include "openbl/sim/sound.hpp"
 #include "openbl/sim/zombie.hpp"
 
 #include <algorithm>
@@ -285,6 +286,16 @@ std::vector<NpcBlow> Zombies::update(sim::World& world, NpcActions& actions, con
                 say(*e, "is too far from the player and dies");
                 world.hurt_npc(id, static_cast<float>(sim::hit_points(*c)) + 1.0f, 0, sim::kNoEntity);
                 continue;
+            }
+            // Its groans (0x103e0fa0, 0x103e1080): within Float_Sound_Info's
+            // zombie distance (250) of the player, not in a grapple, its last
+            // groan's delay (FloatSoundMinDelay, 5 s) over, one check in ten:
+            // its voice's "float" (float_1 to float_12).
+            if (rules && z.crawled && z.doing != Doing::Crawl && player.grabbed_by() != id &&
+                player_distance <= rules->table("Float_Sound_Info", 3, 250.0f) && time >= z.next_groan &&
+                std::uniform_int_distribution<int>(0, kGroanChance - 1)(rng) == 0) {
+                sim::play_character_sound(world, id, "float");
+                z.next_groan = time + static_cast<float>(static_cast<int>(rules->table("Float_Sound_Info", 1, 5.0f)));
             }
             // One that hates the player and sees them takes them for its
             // enemy (the entity's own relationship; AttackPlayer needs none).

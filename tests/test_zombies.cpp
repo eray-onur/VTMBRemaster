@@ -11,6 +11,7 @@
 #include "openbl/sim/frenzy.hpp"
 #include "openbl/sim/npc.hpp"
 #include "openbl/sim/player.hpp"
+#include "openbl/sim/sound.hpp"
 #include "openbl/sim/world.hpp"
 #include "openbl/sim/zombie.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
@@ -22,6 +23,7 @@
 #include <cmath>
 #include <functional>
 #include <random>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -667,14 +669,22 @@ TEST_CASE("Zombies: a gate zombie goes to its place and bangs the gate; struck, 
     const auto bangs = [&] {
         return std::count_if(scripts.calls.begin(), scripts.calls.end(), [](const auto& c) { return c.statement == "bang()"; });
     };
+    std::set<SoundId> groans;
     const auto step = [&](float seconds, const std::function<bool()>& until = {}) {
         for (const float end = t + seconds; t < end; t += 0.05f) {
-            player.teleport(world, {0, 0, 0}); // (No floor in this map.)
+            // (No floor in this map: the player kept at the zombie's height.)
+            player.teleport(world, {0, 0, world.entity(banger)->position()[2]});
             zombies.update(world, actions, nullptr, player, t, 0.05f, rng, {});
             places.update(world, actions, t, 0.05f, rng, [&](EntityId id) {
                 return zombies.driving(id) ? game::NpcOwner::Fighting : game::NpcOwner::Idle;
             });
             actions.update(world, t);
+            for (const auto& [sid, sound] : world.sounds()) {
+                if (sound.source == banger && sound.path.find("/zombie_") != std::string::npos &&
+                    sound.path.find("/float_") != std::string::npos) {
+                    groans.insert(sid);
+                }
+            }
             world.advance(0.05);
             if (until && until()) {
                 return;
@@ -694,6 +704,12 @@ TEST_CASE("Zombies: a gate zombie goes to its place and bangs the gate; struck, 
     CHECK(bangs() > 0);
     REQUIRE(actions.playing(banger));
     CHECK(actions.playing(banger)->sequence == "BangGate");
+    // Within 250 units of the player it groans now and then: a groan five
+    // seconds at the soonest after the last.
+    groans.clear();
+    step(60.0f);
+    CHECK(groans.size() >= 2);
+    CHECK(groans.size() <= 13);
     // Struck by the player it leaves the gate for them.
     world.hurt_npc(banger, 1.0f, 0, player.id());
     step(0.1f);
