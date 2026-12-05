@@ -18,9 +18,11 @@ class World;
 bool zombie_class(std::string_view classname);
 
 // rules.txt's Zombie_Grapple_Info, with the code's own defaults (read at
-// 0x101e6e64). LungeTimeMin and LungeTimeMax are in the file and never read.
+// 0x101e6e64). The original never reads LungeTimeMin and LungeTimeMax (its
+// lunge's timeout takes the distances for seconds); OpenBL uses them.
 struct ZombieGrabRules {
     float lunge_min = 98.0f, lunge_max = 160.0f; // How far the player must be for a lunge to begin.
+    float lunge_time_min = 3.6f, lunge_time_max = 3.6f; // How long a lunge may last (seconds).
     float reach = 64.0f;                         // GrappleDistanceMax: over the ground, as the lunge ends.
     int percent = 2;                             // The chance of a lunge, each time the zombie's AI runs.
     float damage_first = 1.3f, damage_step = 0.2f; // When the held player is first hurt, and how often after.

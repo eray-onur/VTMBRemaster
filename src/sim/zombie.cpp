@@ -104,6 +104,8 @@ ZombieGrabRules ZombieGrabRules::from_rules_txt(const formats::KvDocument& doc) 
     };
     number("LungeDistanceMin", r.lunge_min);
     number("LungeDistanceMax", r.lunge_max);
+    number("LungeTimeMin", r.lunge_time_min);
+    number("LungeTimeMax", r.lunge_time_max);
     number("GrappleDistanceMax", r.reach);
     integer("Percent", r.percent);
     number("DamageTimeInitial", r.damage_first);

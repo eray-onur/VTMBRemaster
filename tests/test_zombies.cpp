@@ -434,6 +434,8 @@ TEST_CASE("Zombies integration: the lunge, the grab, the hold broken by the keys
     const ZombieGrabRules& rules = w.rules()->zombie_grab;
     CHECK(rules.lunge_min == doctest::Approx(98.0f));
     CHECK(rules.lunge_max == doctest::Approx(160.0f));
+    CHECK(rules.lunge_time_min == doctest::Approx(3.6f));
+    CHECK(rules.lunge_time_max == doctest::Approx(3.6f));
     CHECK(rules.reach == doctest::Approx(64.0f));
     CHECK(rules.percent == 2);
     CHECK(rules.break_time == doctest::Approx(9.0f));

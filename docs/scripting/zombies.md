@@ -120,7 +120,7 @@ The `ZombieAIType` key (a number), a maker's `Flag_ZombieAIType`, or the `SetZom
 
 Ten times a second (`RunAI`, `0x103df850`), a zombie of type 0 or 1 that sees its enemy 98 to 160 units away, is not mid-attack, and has waited out its timer, lunges 2 times in 100. Its next lunge is 20 seconds later at the soonest, whether or not this one lands. All figures are `rules.txt`'s `Zombie_Grapple_Info`.
 
-- **The lunge** (`SCHED_VZOMBIE_FEED_LUNGE`): it runs at the player with `ACT_ZOMBIE_FEED_LUNGE`, 54 units a second, until its path ends against them. Its timeout is the lunge's *distances* read as seconds, 98 to 160 (`TASK_VZOMBIE_FEED_LUNGE_PATH`: the original reads the distances where `LungeTimeMin` and `Max` were meant, and those are never read); OpenBL keeps the original's figure.
+- **The lunge** (`SCHED_VZOMBIE_FEED_LUNGE`): it runs at the player with `ACT_ZOMBIE_FEED_LUNGE`, 54 units a second, until its path ends against them, or for at most `LungeTimeMin` to `LungeTimeMax` (3.6 s).
 - **The grab** (`TASK_VZOMBIE_ATTEMPT_FEED`): it has the player grab *it*. `CBasePlayer::BeFedOnByZombie` (`0x10168700`) starts the player's own grapple, type 8, with the zombie as its partner. It is refused when the player is in any grapple already, is crouched with no room to stand, or is more than 64 units away over the ground.
 - **The embrace** is the feed's ([feeding.md](feeding.md#the-embrace)) with `ACT_ZOMBIE_FEEDING_…` activities: the grab, the bite, then the feed loop while the player is held, then a release. The activities' numbers run the other way round for the first three, so there the player plays the `VICTIM` side and the zombie the `ATTACKER`'s. In the releases the player plays the `ATTACKER` side and the zombie the `VICTIM`'s, whose motion carries it off. A zombie with its back to a wall cannot be shoved off, so the player is thrown back instead.
 - **Held** (`0x10169960`): the hold lasts 9 seconds. Each frame with a new press of attack, jump, a movement key or feed takes 0.3 seconds off it. From 1.3 seconds in, the player takes 1 point of claw damage every 0.2 seconds, not soaked. With no key pressed that is 39 points.
@@ -155,6 +155,7 @@ The Hollywood cemetery's gate zombies come from eight makers with type 2 and `us
 
 ## Where OpenBL differs
 
+- **The lunge's timeout is 3.6 s,** `rules.txt`'s `LungeTimeMin` and `LungeTimeMax`. The original's `TASK_VZOMBIE_FEED_LUNGE_PATH` (`0x103e00ac`, `0x103e00ba`) reads the lunge's *distances* there instead, giving 98 to 160 seconds, and never reads the times. It shows only when the zombie cannot reach the player: the original's keeps lunge-running after them for minutes, OpenBL's gives up after 3.6 s.
 - **A zombie a scripted sequence takes before it has crawled out** is out at once. The original finishes the crawl first.
 - **Its paths' ends:** the original's end within 24 units of the player (10 for the lunge) or where the player blocks the way; OpenBL's walker stops where the two hulls meet (33 across, centre to centre), which is where the original's are blocked.
 - **A provoked zombie stays hostile.** The original's NPC state falls back to idle in time.

@@ -365,10 +365,12 @@ std::vector<NpcBlow> Zombies::update(sim::World& world, NpcActions& actions, con
                 grab.percent > std::uniform_int_distribution<int>(0, 99)(rng)) {
                 z.grab_ready = time + grab.delay_between;
                 z.doing = Doing::Lunge;
-                // TASK_VZOMBIE_FEED_LUNGE_PATH's timeout: the lunge's
-                // distances taken for seconds (98 to 160), as the original
-                // reads them; its path's end comes first.
-                z.until = time + std::uniform_real_distribution<float>(grab.lunge_min, grab.lunge_max)(rng);
+                // TASK_VZOMBIE_FEED_LUNGE_PATH's timeout: LungeTimeMin to
+                // LungeTimeMax (3.6 s), as rules.txt means it. (The original
+                // reads the lunge's distances there, 98 to 160 seconds: a
+                // bug OpenBL leaves out.) Its path's end may come first.
+                z.until = time + std::uniform_real_distribution<float>(grab.lunge_time_min,
+                                                                       std::max(grab.lunge_time_min, grab.lunge_time_max))(rng);
                 z.walk = {};
                 say(*e, "lunges to grab the player");
             }
