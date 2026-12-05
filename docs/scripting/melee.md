@@ -257,7 +257,22 @@ An NPC that cannot get at the player kicks a prop at them (code: `NpcCombat::kic
 
 **The kick** (`SCHED_TROIKA_KICK_PROP_AT_ENEMY`). It runs (`FORCE_RELAXED_ANIMS`: `ACT_RUN`) to 64 units behind the prop from the player (`TASK_GET_PATH_TO_KICK_PROP`); the snap task does nothing. There it plays `ACT_KICK` (`TASK_KICK_PROP`: activity 3204, by its weapon's class, `ACT_KICK_<class>`, then the shared `ACT_KICK_MELEESHARED_ONEHAND` or `_TWOHAND`, `kick_short`/`kick_long`), and the prop flies at once (`KickObject`, `0x102b6890`). It goes at the player's feet raised 16 units, from the prop's middle (its mass centre in OpenBL). The way is turned to within 20 degrees of the kicker's facing (beyond, along the nearer edge, its rise kept). It flies at its mass times 100 units a second, at most 1000 (a barrel of 7 kg: 700), plus 150 up, and no longer turns. It does not hurt its kicker. Then the NPC looks again 2 s on. A prop gone ends it (`COND_KICK_PROP_INVALID`). *OpenBL's:* it kicks within 4 units of its spot (the task's tolerance is 0), and gives up after 6 s of trying to get there.
 
-Not yet: the kick hints (`info_node_kick_over`, one in `sm_beachhouse_1`; `info_node_kick_at`, none; `SCHED_TROIKA_HINT_KICK_OVER`, `_AT_ENEMY`), which use the node graph's hints.
+### Kick hints
+
+A gunman with `allow_kick_hint_use` (the `AllowKickHintUse` input sets it) may kick something over at a kick hint, `info_node_kick_over`, as it might take cover (code: `sim::CoverHint` and its kind `KickOver`, `game::kick_hint_valid`, `NpcCombat::cover_think`; test: "Melee integration: a gunman kicks the beach house's table over at its kick hint" in `tests/test_melee.cpp`). There is one in the maps: `kick_spot` in `sm_beachhouse_1`, by the table, whose `OnNPCKicked` turns the table over (`table`, a [`prop_mover`](props.md#prop_mover), `RotateToDest`). Its other output enables a cover hint, `table_cover`, that no entity is named, so it does nothing. The gang members there have `allow_kick_hint_use`; Carl, 64 units off it with a .38, is the one who kicks.
+
+- **When.** The ranged schedule choice (`0x102b7cf0`) searches with every hint class, the kick-over hints' (class 4, `0x102d0e7e`) among them, for an NPC with `allow_kick_hint_use` (`0x102b7690`). The melee choice searches only for kick-at hints, of which the maps have none (`info_node_kick_at`, `SCHED_TROIKA_HINT_KICK_AT_ENEMY`). It looks when it looks for cover ([Taking cover](#taking-cover)), and the hint found decides: a kick-over one (type 10300) gives `SCHED_TROIKA_HINT_KICK_OVER`.
+- **The hint's test** (`FValidateHintType`, `0x10295ed0`) passes when:
+  - it has a group in common with the NPC and is not disabled;
+  - the enemy is within its `target_dist_min` to `target_dist_max` across the ground (256 and any distance by default), 64 units more either way for the hint the NPC holds;
+  - the enemy is in front of it within its `target_angle_range` (60 by default, halved: 30 degrees either way);
+  - the NPC is within 512 units of it (but for the hint it holds);
+  - and the enemy's eyes are in clear sight from it, at the top of the NPC's hull (`0x102968f0`).
+- **What it does.** It runs to the hint (`FORCE_RELAXED_ANIMS`: `ACT_RUN`), is snapped onto it, and turns the way it faces (`TASK_FACE_HINTNODE`). Then `TASK_KICK_HINT` (`0x10f`, `0x102a5f86`) plays `ACT_KICK_MELEESHARED_ONEHAND` (`kick_short`, `kick_long`).
+  - **As the kick starts,** the hint fires `OnNPCKicked`, the NPC its activator (`0x102d0910`). It is then disabled, and with it every hint of its `Group` when it has one.
+  - **Once the kick is done,** the NPC lets the hint go, not to be used for 60 s (`ClearHintNode(60)`), and fights on.
+  - The hint failing its test on the way (`COND_HINT_INVALID`) ends it.
+- *OpenBL's:* the kick plays in full before the NPC goes on. It turns until it is within 2 degrees of the hint's facing.
 
 ## NPCs throwing
 

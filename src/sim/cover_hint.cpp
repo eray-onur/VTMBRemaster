@@ -12,7 +12,10 @@ namespace openbl::sim {
 
 CoverHint::CoverHint(EntityId id, formats::BspEntityPairs kv) : Entity(id, std::move(kv)) {
     const std::string_view cls = classname();
-    kind_ = cls == "info_node_cover_corner" ? Kind::Corner : cls == "info_node_cover_low" ? Kind::Low : Kind::Med;
+    kind_ = cls == "info_node_cover_corner" ? Kind::Corner
+            : cls == "info_node_cover_low"  ? Kind::Low
+            : cls == "info_node_kick_over"  ? Kind::KickOver
+                                            : Kind::Med;
     // CAI_Hint::Spawn (0x102d0b60): a field left at 0 takes its kind's
     // default; the angle becomes the cosine NPCs test against.
     float range = number("target_angle_range");
@@ -40,6 +43,22 @@ CoverHint::CoverHint(EntityId id, formats::BspEntityPairs kv) : Entity(id, std::
     disabled_ = number("StartHintDisabled") != 0;
 }
 
+void CoverHint::kicked(World& world, EntityId npc) {
+    fire_output(world, "OnNPCKicked", npc);
+    const std::string_view group = value("Group");
+    if (group.empty()) {
+        disabled_ = true;
+    } else {
+        for (EntityId h = 0; h < world.entity_count(); ++h) {
+            if (auto* other = dynamic_cast<CoverHint*>(world.entity(h));
+                other && formats::iequals(other->value("Group"), group)) {
+                other->disabled_ = true;
+            }
+        }
+    }
+    world.touch();
+}
+
 bool CoverHint::input(World& world, std::string_view name, std::string_view parameter, EntityId activator,
                       EntityId caller) {
     if (formats::iequals(name, "EnableHint") || formats::iequals(name, "DisableHint")) {
@@ -61,7 +80,7 @@ void CoverHint::load_state(World& world, const formats::KvNode& in) {
 }
 
 void add_cover_classes(EntityClasses& classes) {
-    for (const char* name : {"info_node_cover_med", "info_node_cover_low", "info_node_cover_corner"}) {
+    for (const char* name : {"info_node_cover_med", "info_node_cover_low", "info_node_cover_corner", "info_node_kick_over"}) {
         classes[name] = make<CoverHint>();
     }
 }

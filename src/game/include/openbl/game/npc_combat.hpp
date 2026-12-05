@@ -96,6 +96,15 @@ std::vector<std::string> gun_activity(std::string_view activity, std::string_vie
 bool cover_hint_valid(const sim::World& world, sim::EntityId npc, std::uint32_t groups, const formats::Vec3& at,
                       float range, const sim::CoverHint& hint, const formats::Vec3& floor, const formats::Vec3& enemy,
                       const formats::Vec3& enemy_eye, bool current, bool entrenched, bool line);
+// A kick hint (info_node_kick_over) a gunman with allow_kick_hint_use may
+// go to (FValidateHintType's kick test, 0x10295ed0): a group in common, not
+// disabled; the enemy across the ground within its distances (64 units
+// more either way for the hint it holds, `current`); in front of it within
+// its angle range; the NPC within 512 units of it (but for the one it
+// holds); the enemy's eyes in sight from `floor` at the NPC's full height.
+bool kick_hint_valid(const sim::World& world, sim::EntityId npc, std::uint32_t groups, const formats::Vec3& at,
+                     const sim::CoverHint& hint, const formats::Vec3& floor, const formats::Vec3& enemy,
+                     const formats::Vec3& enemy_eye, bool current);
 // Where an NPC stands at a hint (TASK_SNAP_TO_HINT, 0x102b6120): on its
 // floor; at a corner 1.4 times the hull's half width off it, 45 degrees
 // right of its facing when it leans out to the left, left when right.
@@ -419,6 +428,7 @@ private:
             float hide_for = 0;     // The hidden step's random wait.
             bool melee_mode = false; // COVER_VS_MELEE_MODE: out against a fighter without a gun.
             bool after_wait = false; // Its last schedule was the wait out of cover.
+            bool kicked = false;     // At a kick hint: the kick is under way.
             float next_check = 0;   // COND_HINT_INVALID, ten times a second.
         };
         Cover cover;

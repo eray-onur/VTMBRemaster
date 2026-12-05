@@ -162,6 +162,38 @@ bool cover_hint_valid(const sim::World& world, sim::EntityId npc, std::uint32_t 
     return true;
 }
 
+// A kick hint (info_node_kick_over) a gunman with allow_kick_hint_use may
+// go to (FValidateHintType's kick test, 0x10295ed0): a group in common, not
+// disabled; the enemy across the ground within its distances (64 units
+// more either way for the hint it holds); in front of it within its angle
+// range (its facing_dot); the NPC within 512 units of it (but for the one it
+// holds); and the enemy's eyes in sight from it at the top of the NPC's
+// hull (0x102968f0, as for cover).
+bool kick_hint_valid(const sim::World& world, sim::EntityId npc, std::uint32_t groups, const formats::Vec3& at,
+                     const sim::CoverHint& hint, const formats::Vec3& floor, const formats::Vec3& enemy,
+                     const formats::Vec3& enemy_eye, bool current) {
+    if ((hint.group() & groups) == 0 || hint.disabled() || hint.removed()) {
+        return false;
+    }
+    const formats::Vec3 h = hint.position();
+    const float ex = enemy[0] - h[0], ey = enemy[1] - h[1];
+    const float distance = std::hypot(ex, ey);
+    const float slack = current ? 64.0f : 0.0f;
+    if (distance < hint.dist_min() - slack || distance > hint.dist_max() + slack) {
+        return false;
+    }
+    const float yaw = hint.yaw() / kDegrees;
+    if ((std::cos(yaw) * ex + std::sin(yaw) * ey) / (distance + 1.2e-7f) <= hint.facing_dot()) {
+        return false;
+    }
+    if (!current && std::hypot(h[0] - at[0], h[1] - at[1], h[2] - at[2]) > 512.0f) {
+        return false;
+    }
+    const formats::Vec3 from{floor[0], floor[1], floor[2] + sim::kNpcHullMaxs[2]};
+    const sim::Trace t = world.trace(from, enemy_eye, {0, 0, 0}, {0, 0, 0}, kShotMask, npc);
+    return t.fraction >= 1.0f && !t.start_solid && !t.all_solid;
+}
+
 formats::Vec3 cover_stand(const sim::CoverHint& hint, const formats::Vec3& floor, bool lean_left) {
     if (hint.kind() != sim::CoverHint::Kind::Corner) {
         return floor;
@@ -221,6 +253,9 @@ sim::EntityId NpcCombat::find_cover(sim::World& world, sim::EntityId id, const F
     const std::string_view list = e.value("hint_groups");
     const std::uint32_t groups = list.empty() ? 0xffffffffu : sim::place_groups(list);
     const bool entrenched = e.value("stay_entrenched") == "1";
+    // Kick hints too, for one that may (the ranged choice's flag 4 with
+    // m_bAllowKickHintUse, 0x102b7cf0 into 0x102b7690).
+    const bool kicks = e.value("allow_kick_hint_use") == "1";
     const formats::Vec3 eye{enemy[0], enemy[1], enemy[2] + 64.0f};
     const sim::Rules* rules = world.rules();
     sim::EntityId best = sim::kNoEntity;
@@ -249,7 +284,9 @@ sim::EntityId NpcCombat::find_cover(sim::World& world, sim::EntityId id, const F
             continue;
         }
         const formats::Vec3& floor = hint_floor(world, id, *hint);
-        if (!cover_hint_valid(world, id, groups, at, f.range, *hint, floor, enemy, eye, false, entrenched, true)) {
+        if (hint->kind() == sim::CoverHint::Kind::KickOver
+                ? !kicks || !kick_hint_valid(world, id, groups, at, *hint, floor, enemy, eye, false)
+                : !cover_hint_valid(world, id, groups, at, f.range, *hint, floor, enemy, eye, false, entrenched, true)) {
             continue;
         }
         // Its distance times its rating's NPC_Cover_Distance_Scalar (3:
@@ -302,8 +339,12 @@ bool NpcCombat::cover_think(sim::World& world, NpcActions& actions, const sim::P
         const std::string_view list = e.value("hint_groups");
         const std::uint32_t groups = list.empty() ? 0xffffffffu : sim::place_groups(list);
         const formats::Vec3 eye{aim[0], aim[1], aim[2] + 64.0f};
-        if (!hint || !cover_hint_valid(world, id, groups, at, f.range, *hint, hint_floor(world, id, *hint), aim, eye, true,
-                                       entrenched, false)) {
+        const bool valid =
+            hint && (hint->kind() == sim::CoverHint::Kind::KickOver
+                         ? c.kicked || kick_hint_valid(world, id, groups, at, *hint, hint_floor(world, id, *hint), aim, eye, true)
+                         : cover_hint_valid(world, id, groups, at, f.range, *hint, hint_floor(world, id, *hint), aim, eye,
+                                            true, entrenched, false));
+        if (!valid) {
             leave_cover(world, id, f, 0.0f, time);
             return false;
         }
@@ -334,7 +375,8 @@ bool NpcCombat::cover_think(sim::World& world, NpcActions& actions, const sim::P
         const float cross = std::cos(yaw) * (aim[1] - p[1]) - std::sin(yaw) * (aim[0] - p[0]);
         c.lean_left = cross >= 0.0f;
         c.spot = cover_stand(*hint, hint_floor(world, id, *hint), c.lean_left);
-        log_.push_back(name_of(e) + " takes cover");
+        log_.push_back(name_of(e) + (hint->kind() == sim::CoverHint::Kind::KickOver ? " goes to kick something over"
+                                                                                    : " takes cover"));
     }
     const auto* hint = dynamic_cast<const sim::CoverHint*>(world.entity(c.hint));
     if (!hint) {
@@ -375,8 +417,42 @@ bool NpcCombat::cover_think(sim::World& world, NpcActions& actions, const sim::P
         e.place(world, c.spot, e.yaw());
         c.arrived = true;
         c.step = Cover::Step::Choose;
-        hidden();
-        log_.push_back(name_of(e) + " is in cover");
+        if (hint->kind() != sim::CoverHint::Kind::KickOver) {
+            hidden();
+            log_.push_back(name_of(e) + " is in cover");
+        }
+    }
+
+    // SCHED_TROIKA_HINT_KICK_OVER, there: TASK_FACE_HINTNODE (turned the way
+    // the hint faces), then TASK_KICK_HINT (0x10f, 0x102a5f86):
+    // ACT_KICK_MELEESHARED_ONEHAND, the hint told as it starts (OnNPCKicked:
+    // the beach house's table tips over), and the hint let go with 60 s
+    // before it is used again (ClearHintNode(60)) once the kick is done.
+    if (hint->kind() == sim::CoverHint::Kind::KickOver) {
+        if (!c.kicked) {
+            const float off = std::remainder(hint->yaw() - e.yaw(), 360.0f);
+            if (std::abs(off) > 2.0f) {
+                e.face(world, e.yaw() + std::clamp(off, -kTurnRate * dt, kTurnRate * dt));
+                actions.loop(world, id, "ACT_IDLE", time);
+                return true;
+            }
+            const std::string kick = first_had(world, actions, id, {"ACT_KICK_MELEESHARED_ONEHAND"});
+            if (kick.empty() || !actions.play(world, id, {kick}, time, std::nullopt, false)) {
+                leave_cover(world, id, f, 60.0f, time); // (No kick of its own: the task fails.)
+                return false;
+            }
+            if (auto* kicked = dynamic_cast<sim::CoverHint*>(world.entity(c.hint))) {
+                kicked->kicked(world, id);
+            }
+            c.kicked = true;
+            log_.push_back(name_of(e) + " kicks something over");
+            return true;
+        }
+        if (actions.reacting(id)) {
+            return true;
+        }
+        leave_cover(world, id, f, 60.0f, time);
+        return false;
     }
 
     // There it keeps facing the player (TASK_FACE_ENEMY, TASKS_FACE_ENEMY).

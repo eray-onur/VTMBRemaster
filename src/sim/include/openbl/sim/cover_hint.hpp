@@ -1,7 +1,9 @@
 #pragma once
 
 // info_node_cover_med, info_node_cover_low, info_node_cover_corner: the spots
-// NPCs with guns take cover at (docs/scripting/melee.md#taking-cover). In
+// NPCs with guns take cover at (docs/scripting/melee.md#taking-cover); and
+// info_node_kick_over, a spot a gunman kicks something over at
+// (docs/scripting/melee.md#kick-hints). In
 // vampire.dll the node entity makes a CAI_Hint of itself (0x102d7d30), whose
 // Spawn (0x102d0b60) fills in what the map leaves at 0; NPCs look for one
 // (CAI_BaseNPCTroika::FindHintNode, 0x102b7110) and fight from it
@@ -15,10 +17,11 @@ namespace openbl::sim {
 
 class CoverHint final : public Entity {
 public:
-    // Its kind: HINT_TACTICAL_COVER_MED (100), _LOW (101), _CORNER (10200).
-    // The class decides, as the original corrects a node of the wrong type
-    // ("... with the wrong hint type. Changing type to ...", 0x102d7d30).
-    enum class Kind : std::uint8_t { Med, Low, Corner };
+    // Its kind: HINT_TACTICAL_COVER_MED (100), _LOW (101), _CORNER (10200),
+    // the kick over (10300). The class decides, as the original corrects a
+    // node of the wrong type ("... with the wrong hint type. Changing type
+    // to ...", 0x102d7d30).
+    enum class Kind : std::uint8_t { Med, Low, Corner, KickOver };
 
     CoverHint(EntityId id, formats::BspEntityPairs kv);
 
@@ -47,6 +50,10 @@ public:
     std::uint32_t group() const { return group_; }
     // StartHintDisabled, then the EnableHint and DisableHint inputs.
     bool disabled() const { return disabled_; }
+    // An NPC kicks at it (CAI_Hint 0x102d0910, as TASK_KICK_HINT starts):
+    // OnNPCKicked, the NPC its activator; then it is disabled, and with it
+    // every hint of its "Group" when it has one.
+    void kicked(World& world, EntityId npc);
 
 private:
     Kind kind_ = Kind::Med;

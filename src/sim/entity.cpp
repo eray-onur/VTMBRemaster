@@ -460,6 +460,11 @@ bool Entity::common_input(World& world, std::string_view name, std::string_view 
         set_value("spawnflags", std::to_string(on ? flags | 8 : flags & ~8));
         return true;
     }
+    if (iequals(name, "AllowKickHintUse")) {
+        // m_bAllowKickHintUse (allow_kick_hint_use): kicking props and kick hints.
+        set_value("allow_kick_hint_use", std::atoi(std::string(parameter).c_str()) != 0 ? "1" : "0");
+        return true;
+    }
     if (iequals(name, "SetBossMonster")) {
         // m_bIsBossMonster (0x102c3500): its health shows on the HUD once it fights.
         set_value("is_bossmonster", std::atoi(std::string(parameter).c_str()) != 0 ? "1" : "0");

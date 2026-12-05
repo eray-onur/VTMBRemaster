@@ -1157,6 +1157,96 @@ TEST_CASE("Cover hints: their defaults, the test a hint must pass, where an NPC 
     CHECK(game::gun_family("SUBMACHINEGUN").empty());
 }
 
+TEST_CASE("Melee integration: a gunman kicks the beach house's table over at its kick hint") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/sm_beachhouse_1.bsp"));
+    sim::World world(bsp);
+    world.set_files(&fs);
+    world.set_rules(&rules);
+    world.set_player_character(sim::Character::from_template(rules, "Player_Brujah", 1));
+    world.start();
+    sim::Player& player = world.spawn_player();
+    world.advance(0.1);
+    const sim::EntityId carl = world.find_by_name("Carl").at(0);
+    const sim::EntityId spot = world.find_by_name("kick_spot").at(0);
+    const sim::EntityId table = world.find_by_name("table").at(0);
+    const auto* hint = dynamic_cast<const sim::CoverHint*>(world.entity(spot));
+    REQUIRE(hint);
+    CHECK(hint->kind() == sim::CoverHint::Kind::KickOver);
+    CHECK(world.entity(carl)->value("allow_kick_hint_use") == "1");
+    CHECK_FALSE(world.render_transform(table));
+    // The player in front of the hint, where it sees him and Carl does.
+    const formats::Vec3 h = hint->position(), at = world.entity(carl)->position();
+    bool placed = false;
+    for (float r = 300.0f; r <= 800.0f && !placed; r += 50.0f) {
+        for (float yaw = 70.0f; yaw <= 110.0f && !placed; yaw += 5.0f) {
+            const float a = yaw / 57.29578f;
+            const formats::Vec3 to{h[0] + r * std::cos(a), h[1] + r * std::sin(a), at[2]};
+            const sim::Trace seen = world.trace({at[0], at[1], at[2] + 56}, {to[0], to[1], to[2] + 56}, {0, 0, 0},
+                                                {0, 0, 0}, sim::contents::Solid, carl);
+            placed = seen.fraction >= 1.0f &&
+                     game::kick_hint_valid(world, carl, 0xffffffffu, at, *hint, h, to, {to[0], to[1], to[2] + 64}, false) &&
+                     player.teleport(world, to);
+        }
+    }
+    REQUIRE(placed);
+    player.move(world, {}, 1.0f / 60.0f);
+    game::NpcCombat combat(fs);
+    combat.reset(game::NavGraph::load(fs, "sm_beachhouse_1"));
+    game::NpcActions actions(fs);
+    combat.set_player_gun(true);
+    std::mt19937 rng(5);
+    REQUIRE(combat.armed(world, carl));
+    combat.provoke(world, carl);
+    std::map<std::string, int> said;
+    float kicked_at = -1;
+    for (int i = 1; i <= 60 * 15; ++i) {
+        const float t = i / 60.0f;
+        world.advance(1.0 / 60.0);
+        combat.update(world, actions, player, t, rng);
+        for (const std::string& line : combat.take_log()) {
+            for (const char* what : {"goes to kick something over", "kicks something over", "takes cover"}) {
+                if (line.find(what) != std::string::npos) {
+                    ++said[what];
+                    if (std::string_view(what) == "kicks something over" && kicked_at < 0) {
+                        kicked_at = t;
+                    }
+                    break;
+                }
+            }
+        }
+        actions.update(world, t);
+    }
+    for (const auto& [what, n] : said) {
+        MESSAGE(what << ": " << n);
+    }
+    MESSAGE("kicked at " << kicked_at << " s");
+    // He runs to the hint (64 units off), faces its way and kicks: the hint
+    // fires OnNPCKicked, the table turns over (RotateToDest: 90 degrees on
+    // its pitch at 90 a second), and the hint is done with.
+    CHECK(said["goes to kick something over"] == 1);
+    CHECK(said["kicks something over"] == 1);
+    CHECK(kicked_at >= 1.0f);
+    CHECK(hint->disabled());
+    const auto turned = world.render_transform(table);
+    REQUIRE(turned);
+    const formats::Vec3 o = world.entity(table)->origin();
+    const formats::Vec3 up = turned->apply({o[0], o[1], o[2] + 10.0f});
+    CHECK(std::abs(up[2] - o[2]) < 1.0f); // Its top now faces sideways.
+    // And its brush (func_brush, parented to it) with it.
+    for (sim::EntityId id = 0; id < world.entity_count(); ++id) {
+        if (const sim::Entity* e = world.entity(id); e && e->classname() == "func_brush" && e->value("parentname") == "table") {
+            CHECK(world.render_transform(id));
+        }
+    }
+}
+
 TEST_CASE("Melee integration: a gunman takes cover at a hint and fights from it") {
     const auto dir = test::game_dir();
     if (!dir) {
