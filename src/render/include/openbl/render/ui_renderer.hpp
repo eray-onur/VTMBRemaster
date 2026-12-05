@@ -45,10 +45,15 @@ public:
     float ascent() const;
     // Below the baseline; ascent + descent is the font's size (its "tall").
     float descent() const;
+    // How much its glyphs are drawn larger than the file's: 1, unless no
+    // file of the face was within 4 of the size asked for (a big screen
+    // past the largest the game ships), when the nearest is scaled to it.
+    float scale() const { return scale_; }
 
 private:
     friend class UiRenderer;
     std::string file_;
+    float scale_ = 1.0f;
     formats::FntFile fnt_;
     std::vector<const rhi::Texture*> pages_;
 };

@@ -38,15 +38,15 @@ std::string text_of(const std::optional<std::vector<std::byte>>& data) {
 } // namespace
 
 float UiFont::line_height() const {
-    return static_cast<float>(fnt_.header[4]);
+    return static_cast<float>(fnt_.header[4]) * scale_;
 }
 
 float UiFont::ascent() const {
-    return static_cast<float>(fnt_.header[1]);
+    return static_cast<float>(fnt_.header[1]) * scale_;
 }
 
 float UiFont::descent() const {
-    return static_cast<float>(fnt_.header[2]);
+    return static_cast<float>(fnt_.header[2]) * scale_;
 }
 
 UiRenderer::UiRenderer(rhi::Device& device, const vfs::GameFileSystem& files) : device_(device), files_(files) {
@@ -300,19 +300,25 @@ const UiFont* UiRenderer::font(std::string_view name) {
 
 const UiFont* UiRenderer::face(std::string_view face, int tall, int weight) {
     const std::string key = "face:" + lower(face) + "_" + std::to_string(tall) + "_" + std::to_string(weight);
-    auto& slot = fonts_[key];
-    if (!slot) {
-        load_font(slot, face, tall, weight);
+    if (const auto it = fonts_.find(key); it != fonts_.end()) {
+        return it->second.get(); // Loaded, or tried (null: none of the face).
     }
+    auto& slot = fonts_[key];
+    load_font(slot, face, tall, weight);
     return slot.get();
 }
 
 void UiRenderer::load_font(std::unique_ptr<UiFont>& slot, std::string_view face_name, int wanted, int weight) {
     std::string face = lower(face_name);
     std::replace(face.begin(), face.end(), ' ', '_');
-    // The file of that face, weight and size; or the nearest size there is.
-    for (int delta = 0; delta <= 4 && !slot; ++delta) {
+    // The file of that face, weight and size; or the nearest size there is,
+    // within 4. Past that (a screen taller than the largest file was made
+    // for), the nearest file of the face, drawn scaled to the size asked for.
+    for (int delta = 0; delta <= 64 && !slot; ++delta) {
         for (const int tall : {wanted - delta, wanted + delta}) {
+            if (tall < 1) {
+                continue;
+            }
             char file[128];
             std::snprintf(file, sizeof(file), "%s_%02d_%03d_000", face.c_str(), tall, weight);
             const auto data = files_.read(std::string("materials/fonts/") + file + ".fnt");
@@ -325,6 +331,9 @@ void UiRenderer::load_font(std::unique_ptr<UiFont>& slot, std::string_view face_
                 f->fnt_ = formats::parse_fnt(*data);
                 for (std::size_t p = 0; p < f->fnt_.pages.size(); ++p) {
                     f->pages_.push_back(load_texture("materials/fonts/" + f->file_ + "-page" + std::to_string(p)));
+                }
+                if (delta > 4) {
+                    f->scale_ = static_cast<float>(wanted) / static_cast<float>(tall);
                 }
                 slot = std::move(f);
                 ++stats_.fonts;
@@ -348,7 +357,7 @@ float advance(const UiFont& font, const formats::FntFile& fnt, unsigned char c) 
     }
     const formats::FntGlyph* g = fnt.glyph_for(c);
     const auto bearing = static_cast<std::int8_t>(g ? g->unknown[16] : 0);
-    return g ? static_cast<float>(bearing) + static_cast<float>(g->width) + 1.0f : 0.0f;
+    return g ? (static_cast<float>(bearing) + static_cast<float>(g->width) + 1.0f) * font.scale() : 0.0f;
 }
 
 } // namespace
@@ -362,9 +371,10 @@ float UiRenderer::text(const UiFont& font, float x, float y, std::string_view te
         if (c != ' ' && g && g->page >= 0 && static_cast<std::size_t>(g->page) < font.pages_.size() &&
             font.pages_[static_cast<std::size_t>(g->page)]) {
             const auto& page = font.fnt_.pages[static_cast<std::size_t>(g->page)];
-            const float h = std::round((g->uv[3] - g->uv[1]) * static_cast<float>(page.height));
+            const float s = font.scale();
+            const float h = std::round((g->uv[3] - g->uv[1]) * static_cast<float>(page.height) * s);
             push(font.pages_[static_cast<std::size_t>(g->page)], Blend::Alpha,
-                 {pen, baseline + g->y_offset, static_cast<float>(g->width), h},
+                 {pen, baseline + std::round(static_cast<float>(g->y_offset) * s), static_cast<float>(g->width) * s, h},
                  {g->uv[0], g->uv[1], g->uv[2] - g->uv[0], g->uv[3] - g->uv[1]}, color);
         }
         pen += advance(font, font.fnt_, c);
