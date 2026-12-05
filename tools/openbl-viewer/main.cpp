@@ -52,6 +52,7 @@
 #include "openbl/game/anim_events.hpp"
 #include "openbl/game/feed_animation.hpp"
 #include "openbl/game/rats.hpp"
+#include "openbl/game/werewolf.hpp"
 #include "openbl/game/zombies.hpp"
 #include "openbl/sim/zombie.hpp"
 #include "openbl/game/stealth_kill.hpp"
@@ -796,6 +797,8 @@ public:
         npc_reactions_.reset(npc_combat_.graph());
         patrols_.reset(npc_combat_.graph());
         rats_.reset(session.map());
+        werewolf_.reset(session.map());
+        places_.set_event_hint([this](sim::EntityId id) { return werewolf_.event_hint(id); });
         places_.reset(npc_combat_.graph(), rats_.graph());
         pvs_cluster_ = -2;
         scripted_.reset(npc_combat_.graph());
@@ -2657,7 +2660,9 @@ private:
         // A zombie neither dodges nor blocks, and is not knocked back (its
         // template's Disallow_Knockbacks): it flinches, and dies its own
         // way (game::Zombies).
-        const bool zombie = sim::zombie_class(e->classname());
+        // (The werewolf neither: CNPC_VWerewolf's dodge, block and reaction
+        // hooks do nothing, and it dies its own way, game::Werewolf.)
+        const bool zombie = sim::zombie_class(e->classname()) || sim::werewolf_class(e->classname());
         // Not a stealth kill (there are none yet): breaks Obfuscate's cover from level 3 up.
         simulation_->perception().note_player_action(sim::kObfuscateAttackingNotStealth);
         sim::MeleeRoll roll;
@@ -2715,7 +2720,8 @@ private:
         if (killed && characters_ && simulation_->entity(id)->number("cantdropweapons") == 0) {
             characters_->set_weapon(static_cast<std::int32_t>(id), {}); // Dropped.
         }
-        if (killed && (!zombie || game::Zombies::ragdolls(*simulation_->entity(id)))) {
+        if (killed && !sim::werewolf_class(e->classname()) &&
+            (!zombie || game::Zombies::ragdolls(*simulation_->entity(id)))) {
             // Limp from the next pose: thrown as a flying knockback throws
             // (docs/scripting/melee.md#reactions), else knocked back a little.
             const formats::Vec3 at = simulation_->entity(id)->position();
@@ -2837,7 +2843,8 @@ private:
             const bool mine = player && it->first == player->id();
             const auto pose = characters_->bone_pose(drawn(it->first));
             const sim::Entity* e = simulation_->entity(it->first);
-            if (e && !mine && sim::zombie_class(e->classname()) && !game::Zombies::ragdolls(*e)) {
+            if (e && !mine && ((sim::zombie_class(e->classname()) && !game::Zombies::ragdolls(*e)) ||
+                               sim::werewolf_class(e->classname()))) {
                 it = dying_.erase(it); // It plays its death, or was blown apart (game::Zombies).
                 continue;
             }
@@ -2931,6 +2938,23 @@ private:
                                                        [](const std::string&) { return false; });
                 if (a.kind == game::AnimEventAction::Kind::MuzzleFlash) {
                     muzzle_flash(ev.entity, readied_gun_, a, true, time);
+                }
+                continue;
+            }
+            // The werewolf's own events (CNPC_VWerewolf::HandleAnimEvent,
+            // 0x103d88e0): 2100 shakes the screen at its Bip01 (amplitude
+            // 16, frequency 2, for 2 s, within 1500, in the air too); 2101
+            // plays a sound by what it does; its footsteps (2050 to 2053)
+            // are silent (werewolf_footstep_sounds 0); 2102 to 2109 nothing.
+            if (e && sim::werewolf_class(e->classname()) && ev.id >= 2050 && ev.id <= 2109) {
+                if (ev.id == 2100 && p) {
+                    const auto bone = characters_->bone_position(ev.entity, "Bip01");
+                    const formats::Vec3 at = bone ? formats::Vec3{(*bone)[0], (*bone)[1], (*bone)[2]} : e->position();
+                    shake_.start({16.0f, 2.0f, 2.0f, 1500.0f}, at, p->eye(), fight_clock_);
+                } else if (ev.id == 2101) {
+                    if (const std::string sound = werewolf_.event_sound(*simulation_, id, melee_rng_); !sound.empty()) {
+                        simulation_->play_sound(id, sound);
+                    }
                 }
                 continue;
             }
@@ -4190,6 +4214,7 @@ private:
         npc_combat_.provoke(*simulation_, id);
         zombies_.provoke(id);
         const bool zombie = sim::zombie_class(e->classname());
+        const bool werewolf = sim::werewolf_class(e->classname());
         sim::MeleeRoll roll = sim::roll_melee(*me, *victim, gun_weapon_, melee_rng_);
         roll.defense = 0;
         // A zombie shot in the head (CNPC_VZombie::TraceAttack, 0x103e0430):
@@ -4213,16 +4238,16 @@ private:
         }
         const bool killed = simulation_->hurt_npc(id, points, gun_weapon_.damage.bits, player.id());
         criminal_attack(readied_gun_);
-        if (!killed && !zombie && !npc_combat_.armed(*simulation_, id)) {
+        if (!killed && !zombie && !werewolf && !npc_combat_.armed(*simulation_, id)) {
             npc_reactions_.struck(*simulation_, npc_actions_, id, fight_clock_);
         }
         impact(id, readied_gun_, points, killed);
         npc_combat_.interrupt(id);
-        if (!zombie) {
+        if (!zombie && !werewolf) {
             npc_actions_.react(*simulation_, id, player.feet(), sim::DefenderReaction::Hit, nullptr, {}, killed, 0.0f,
                                fight_clock_, melee_rng_);
         }
-        if (killed && (!zombie || game::Zombies::ragdolls(*e))) {
+        if (killed && !werewolf && (!zombie || game::Zombies::ragdolls(*e))) {
             if (characters_) {
                 characters_->set_weapon(static_cast<std::int32_t>(id), {});
             }
@@ -4552,6 +4577,17 @@ private:
             for (const std::string& line : rats_.take_log()) {
                 std::cout << "rat: " << line << "\n";
             }
+            // The werewolf (docs/scripting/werewolf.md).
+            for (const game::NpcBlow& blow : werewolf_.update(*simulation_, npc_actions_, *player, time, dt, melee_rng_,
+                                                              [this](sim::EntityId id) { return zombie_taken(id); })) {
+                resolve_npc_blow(*player, blow);
+            }
+            if (werewolf_.fighting_anyone()) {
+                simulation_->note_combat();
+            }
+            for (const std::string& line : werewolf_.take_log()) {
+                std::cout << "werewolf: " << line << "\n";
+            }
         }
         // The cops (docs/scripting/reactions.md#cops): those fighting the
         // player are its pursuit; those made for a crime are sent to the scene.
@@ -4768,7 +4804,7 @@ private:
             f.held = discipline_victims_.held(id) || feed_animation_.victim() == id || stealth_kill_.victim() == id ||
                      (p && p->feeding() == id) || e->think_disabled();
             f.talking = talking(id);
-            f.fighting = npc_combat_.fighting(id) || zombies_.driving(id);
+            f.fighting = npc_combat_.fighting(id) || zombies_.driving(id) || werewolf_.driving(id);
             // (What an NPC plays at its interesting place is no reaction.)
             f.visiting = places_.driving(id);
             f.reacting = npc_reactions_.handling(id) || rats_.driving(id) || (npc_actions_.reacting(id) && !f.visiting);
@@ -4901,6 +4937,7 @@ private:
     // the player: third person, as any grapple is seen.
     game::Zombies zombies_{gfs_};
     game::Rats rats_{gfs_};
+    game::Werewolf werewolf_{gfs_};
     bool grab_view_held_ = false, grabbed_in_third_person_ = false;
     bool grab_pressed_ = false; // A key that shortens the hold, newly pressed since the hold's last tick.
     // The player's powers aimed at others (docs/scripting/disciplines.md#powers-aimed-at-others):
@@ -5049,6 +5086,9 @@ private:
         if (!weapon && e && sim::zombie_class(e->classname())) {
             weapon = zombies_.weapon();
         }
+        if (!weapon && e && sim::werewolf_class(e->classname())) {
+            weapon = werewolf_.weapon();
+        }
         if (!e || !attacker || !me || !weapon || player.dead()) {
             return;
         }
@@ -5098,8 +5138,9 @@ private:
         // (A zombie's weapon is its fists, NPCInit's; the others' their
         // additionalequipment.)
         player_impact_effect(player, from,
-                             sim::zombie_class(e->classname()) ? "item_w_zombie_fists"
-                                                               : std::string(e->value("additionalequipment")));
+                             sim::zombie_class(e->classname())     ? "item_w_zombie_fists"
+                             : sim::werewolf_class(e->classname()) ? "item_w_werewolf_attacks"
+                                                                   : std::string(e->value("additionalequipment")));
         std::cout << (e->targetname().empty() ? e->classname() : e->targetname()) << " hits you with "
                   << blow.attack->label << ": attack " << roll.attack << " - defence " << roll.defense << " - soak "
                   << roll.soak << " = " << roll.margin();

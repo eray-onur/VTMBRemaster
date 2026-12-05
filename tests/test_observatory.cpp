@@ -280,3 +280,53 @@ TEST_CASE("Werewolf: unhidden, it hunts and strikes the player; hurt to death it
     CHECK(player.character()->current("Experience") > before); // OnFinishCrushAnimation: AwardExp Alliance04.
     CHECK_FALSE(w.entity(wolf)->removed());
 }
+
+TEST_CASE("Werewolf: the trap. The player on the platform with the doors open: it reaches in at the death hint; closing them crushes it") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {});
+    session.start("sp_observatory_2");
+    World& w = session.world();
+    Player& player = *w.player();
+    game::NpcActions actions(fs);
+    game::Werewolf werewolf(fs);
+    werewolf.reset("sp_observatory_2");
+    const EntityId wolf = w.find_by_name("werewolf").front();
+    std::mt19937 rng(2);
+    float t = 0;
+    const auto step = [&](float seconds) {
+        for (float s = 0; s < seconds; s += 0.05f) {
+            t += 0.05f;
+            player.move(w, UserCommand{}, 0.05f);
+            w.advance(0.05);
+            werewolf.update(w, actions, player, t, 0.05f, rng, {});
+            actions.update(w, t);
+        }
+    };
+    w.queue_input("werewolf", "ScriptUnhide", "", 0, kNoEntity, kNoEntity);
+    REQUIRE(player.teleport(w, {-200.0f, 260.0f, 258.0f})); // On the telescope platform.
+    w.entity(wolf)->place(w, {-90.0f, 460.0f, 258.0f}, 232.0f); // On the ledge by the doors.
+    // The doors opened (as the lever would: ToggleMovement to both).
+    w.queue_input("rotdoor1", "ToggleMovement", "", 0, kNoEntity, kNoEntity);
+    w.queue_input("rotdoor2", "ToggleMovement", "", 0, kNoEntity, kNoEntity);
+    step(4.5f);
+    CHECK(w.entity(wolf)->value("door_state") == "2");
+    CHECK(game::Werewolf::doors_open_enough(w, 2));
+    // It goes to the death hint and reaches in.
+    bool reaching = false;
+    for (int i = 0; i < 300 && !reaching; ++i) {
+        step(0.05f);
+        const auto* p = actions.playing(wolf);
+        reaching = werewolf.doing(wolf) == game::Werewolf::Doing::DeathHint && p && p->sequence == "death_attack";
+    }
+    REQUIRE(reaching);
+    // Closing the doors on it: the crush.
+    w.queue_input("rotdoor1", "ToggleMovement", "", 0, kNoEntity, kNoEntity);
+    w.queue_input("rotdoor2", "ToggleMovement", "", 0, kNoEntity, kNoEntity);
+    step(0.3f);
+    CHECK(werewolf.doing(wolf) == game::Werewolf::Doing::Finale);
+    CHECK(dead(*w.character(wolf)));
+}

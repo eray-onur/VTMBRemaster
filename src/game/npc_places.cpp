@@ -1,5 +1,6 @@
 #include "openbl/game/npc_places.hpp"
 
+#include "openbl/sim/werewolf.hpp"
 #include "openbl/sim/zombie.hpp"
 
 #include "openbl/formats/keyvalues.hpp"
@@ -231,7 +232,7 @@ void NpcPlaces::update(sim::World& world, NpcActions& actions, float time, float
     // 0x10274e30), its option n from 1 to 8: its scripted_sequence's
     // OnScriptEvent0n if one has it (FireScriptEvent, 0x101a7230: the
     // Gargoyle's entrance, Mercurio's door, the Malkavian sconce); else its
-    // hint's OnAnimEventn (0x102d09b0: the werewolf's hints; not built);
+    // hint's OnAnimEventn (0x102d09b0: the werewolf's hints);
     // else its interesting place's OnAnimEventn (0x102db3e0: a zombie's
     // BangGate, event 1, takes a point off the cemetery's gate).
     for (const NpcActions::ScriptEvent& ev : actions.take_script_events()) {
@@ -246,6 +247,12 @@ void NpcPlaces::update(sim::World& world, NpcActions& actions, float time, float
                 script->fire_output(world, output, ev.npc);
             }
             continue;
+        }
+        if (event_hint_) {
+            if (auto* hint = dynamic_cast<sim::WerewolfHint*>(world.entity(event_hint_(ev.npc)))) {
+                hint->fire_anim_event(world, ev.number, ev.npc);
+                continue;
+            }
         }
         const auto v = visitors_.find(ev.npc);
         if (v == visitors_.end() || v->second.stage != Stage::Stay) {

@@ -55,6 +55,9 @@ public:
     explicit NpcPlaces(const vfs::GameFileSystem& files) : types_(PlaceTypes::load(files)) {}
     explicit NpcPlaces(PlaceTypes types) : types_(std::move(types)) {}
 
+    // Who has a hint whose OnAnimEvent its animation event 1003 fires (the
+    // werewolf's: game::Werewolf::event_hint); kNoEntity for none.
+    void set_event_hint(std::function<sim::EntityId(sim::EntityId)> hint) { event_hint_ = std::move(hint); }
     // A new map: its graph (null: straight lines only), and its graph for
     // the rat hull (the rats'; null: theirs is the other).
     void reset(const NavGraph* graph, const NavGraph* rat_graph = nullptr);
@@ -122,6 +125,7 @@ private:
     PlaceTypes types_;
     const NavGraph* graph_ = nullptr;
     const NavGraph* rat_graph_ = nullptr;
+    std::function<sim::EntityId(sim::EntityId)> event_hint_;
     std::vector<sim::EntityId> npcs_;
     std::size_t counted_ = 0;
     std::map<sim::EntityId, Visitor> visitors_;

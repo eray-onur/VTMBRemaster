@@ -19,8 +19,11 @@ class NavGraph {
 public:
     // The map's graph for hull `hull` (0, a human's; sim::kRatHull, a
     // rat's): its links that hull can take. Nothing if it has none or no nodes.
-    static std::optional<NavGraph> load(const vfs::GameFileSystem& files, std::string_view map, std::size_t hull = 0);
-    explicit NavGraph(formats::AinGraph graph, std::size_t hull = 0);
+    // `ground_only`: only the links the hull walks (move type 1), not those it
+    // can only jump (2).
+    static std::optional<NavGraph> load(const vfs::GameFileSystem& files, std::string_view map, std::size_t hull = 0,
+                                        bool ground_only = false);
+    explicit NavGraph(formats::AinGraph graph, std::size_t hull = 0, bool ground_only = false);
 
     // What an NPC found it could not walk, kept off its next ways: links
     // between two nodes (by their places, in the order walked) and nodes it

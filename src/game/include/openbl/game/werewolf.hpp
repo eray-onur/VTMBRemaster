@@ -1,22 +1,25 @@
 #pragma once
 
 // The werewolf (npc_VWerewolf, sp_observatory_2; docs/scripting/werewolf.md),
-// as vampire.dll's CNPC_VWerewolf runs it. Built so far: it hunts the
-// player from the moment it is unhidden (the player is always its enemy,
-// and it always "sees" them), running by the node graph's links for its own
-// hull, and strikes with its attacks (the troika melee's choice: those made
-// from this distance whose swing passes through the player, by their
-// weights), never dodging, blocking or flinching. Its hint moves, teleports
-// and the telescope doors' trap are still to come.
+// as vampire.dll's CNPC_VWerewolf runs it. It hunts the player from the
+// moment it is unhidden (the player is always its enemy, and it always
+// "sees" them), running by the node graph's links for its own hull, and
+// strikes with its attacks (the troika melee's choice), never dodging,
+// blocking or flinching. Where it cannot reach the player it uses the map's
+// hints (info_node_werewolf_hint): it smashes through a door or wall and
+// squeezes through the opening, jumps onto or off the telescope platform,
+// breaks the stairs under the player, and at the telescope doors reaches in
+// at a player on the platform, where closing the doors on it crushes it.
+// Its teleports are still to come.
 //
 // Unlike the original's, it can be hurt and killed: CNPC_VWerewolf::NPCInit
 // sets m_takedamage to DAMAGE_EVENTS_ONLY (0x103cafb5) and its TraceAttack
 // zeroes every blow's and shot's damage (0x103ccc63); OpenBL does neither.
-// Dying, by damage or (to come) the crush, it plays the crush's finale
-// (death_finale), firing OnBeginCrushAnimation, then OnFinishCrushAnimation
-// as it ends, and lies in play_dead for good. (The original's crush fires
-// those; a health death is OpenBL's, and fires them too: the cable car comes,
-// the countdown stops, the award is paid.)
+// Dying, by damage or the crush, it plays the crush's finale (death_finale),
+// firing OnBeginCrushAnimation, then OnFinishCrushAnimation as it ends, and
+// lies in play_dead for good. (The original's crush fires those; a health
+// death is OpenBL's, and fires them too: the cable car comes, the countdown
+// stops, the award is paid.)
 
 #include "openbl/game/melee.hpp"
 #include "openbl/game/nav.hpp"
@@ -24,6 +27,7 @@
 #include "openbl/game/npc_combat.hpp"
 #include "openbl/game/npc_walk.hpp"
 #include "openbl/sim/player.hpp"
+#include "openbl/sim/werewolf.hpp"
 #include "openbl/sim/world.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
 
@@ -42,7 +46,7 @@ class Werewolf {
 public:
     explicit Werewolf(const vfs::GameFileSystem& files) : files_(files) {}
 
-    // A new map: its node graph for the werewolf's hull (12).
+    // A new map: its node graph for the werewolf's hull (12), the links it walks.
     void reset(std::string_view map);
     void reset(std::optional<NavGraph> graph);
 
@@ -51,7 +55,20 @@ public:
     std::vector<NpcBlow> update(sim::World& world, NpcActions& actions, sim::Player& player, float time, float dt,
                                 std::mt19937& rng, const std::function<bool(sim::EntityId)>& taken);
 
-    enum class Doing { None, Hunt, Attack, Finale, Dead };
+    enum class Doing {
+        None,
+        Hunt,        // The troika melee: running at the player, striking.
+        Attack,
+        Unreachable, // SCHED_VWEREWOLF_UNREACHABLE: its roar, or a sniff.
+        RunToHint,   // RUN_TO_SPECIAL_MOVEMENT, DO_JUMP_HINT's run, the others'.
+        SpecialMove, // DO_SPECIAL_MOVEMENT: a hint's move, and those it chains to.
+        Jump,        // DO_JUMP_HINT's jump.
+        Break,       // PLAYER_ON_BREAKABLE: breaking the stairs.
+        DeathHint,   // DO_DEATH_HINT: reaching in at the telescope doors.
+        ObsDoor,     // DO_OBS_DOOR_HINT: out through the telescope doors.
+        Finale,
+        Dead,
+    };
     Doing doing(sim::EntityId id) const {
         const auto it = wolves_.find(id);
         return it == wolves_.end() ? Doing::None : it->second.doing;
@@ -59,18 +76,25 @@ public:
     // It has the werewolf (always, once it is out): nothing else moves it.
     bool driving(sim::EntityId id) const;
     bool fighting_anyone() const;
-    // The hint whose OnAnimEvent its animation event 1003 fires (its
-    // teleport hint, else its move hint, else its break hint); kNoEntity if
-    // none (HandleAnimEvent, 0x103d88e0).
+    // The hint whose OnAnimEvent its animation event 1003 fires (its move
+    // hint, else its break hint); kNoEntity if none (HandleAnimEvent,
+    // 0x103d88e0; its teleport hint comes first there).
     sim::EntityId event_hint(sim::EntityId id) const;
+    // The hint it goes to or acts at now; kNoEntity if none.
+    sim::EntityId move_hint(sim::EntityId id) const;
     // The sound its animation event 2101 plays, by what it is doing
     // (0x103d8df0); empty if none.
     std::string event_sound(const sim::World& world, sim::EntityId id, std::mt19937& rng) const;
     // Its claws' dice (item_w_werewolf_attacks), for the blows.
     const sim::MeleeWeapon* weapon() const { return weapon_ ? &*weapon_ : nullptr; }
     const NavGraph* graph() const { return graph_ ? &*graph_ : nullptr; }
-    // "werewolf runs at the player".
+    // "werewolf smashes door_b_1_breakthrough".
     std::vector<std::string> take_log() { return std::exchange(log_, {}); }
+
+    // Whether the telescope doors are open enough to reach through (0x103d1e50):
+    // open (2), or moving (1, 3) with the two panels' centres more than
+    // 135 units apart; closed (0), no.
+    static bool doors_open_enough(const sim::World& world, int door_state);
 
     static constexpr float kThink = 0.1f;
     static constexpr std::size_t kHull = 12; // WEREWOLF_HULL in the node graphs.
@@ -79,14 +103,31 @@ public:
     static constexpr float kTooClose = 80.2f;
     // No melee across the platform's step (GatherAttackConditions, 0x103d02b0).
     static constexpr float kPlatformStep = 40.0f;
+    static constexpr float kFastBreakChance = 40.0f; // werewolf_fastbreak_chance: the quick squeezes.
+    static constexpr float kHintLock = 3.0f;          // A hint used is not used again for 3 s,
+    static constexpr float kJumpLock = 15.0f;         // a jump or fence leap for 15.
+    static constexpr float kGravity = 800.0f;         // sv_gravity, for its jumps.
+    // How near a hint its run ends before it snaps to it (its
+    // TASK_SET_TOLERANCE_DISTANCE: the two hulls' half-diagonals and 5).
+    static constexpr float kHintTolerance = 84.2f;
 
 private:
     struct Wolf {
         Doing doing = Doing::None;
+        int phase = 0;
         float next_think = 0;
+        float until = 0;
         float finale_end = 0;
-        bool finale_begun = false;
-        std::string activity; // What it plays now, for its sounds.
+        std::string activity; // What it plays now, for its sounds and the trap.
+        sim::EntityId move_hint = sim::kNoEntity;
+        sim::EntityId break_hint = sim::kNoEntity;
+        sim::EntityId last_move_hint = sim::kNoEntity;
+        std::map<sim::EntityId, float> locked; // Hints used lately, until when.
+        bool unreachable = false;     // The sticky unreachable flag (+0x66a1).
+        bool show_unreachable = false; // +0x66a9: the next choice plays UNREACHABLE.
+        // A jump: from, to, its apex over the higher end, and its times.
+        formats::Vec3 jump_from{}, jump_to{};
+        float jump_apex = 0, jump_start = 0, jump_end = 0;
         NpcWalk walk;
         MeleeMoves moves;
         bool moves_read = false;
@@ -96,6 +137,25 @@ private:
                                    const formats::Vec3& target, std::mt19937& rng);
     void begin_finale(sim::World& world, NpcActions& actions, sim::EntityId id, Wolf& w, float time);
     void say(const sim::Entity& e, std::string_view what);
+
+    // Hints.
+    bool has_path(const sim::World& world, sim::EntityId id, const formats::Vec3& from, const formats::Vec3& to) const;
+    sim::EntityId imperative_move_hint(const sim::World& world, sim::EntityId id, std::uint32_t zones,
+                                       int door_state) const;
+    sim::EntityId find_move_hint(const sim::World& world, sim::EntityId id, const Wolf& w, const sim::Player& player,
+                                 std::uint32_t zones, int door_state, float time) const;
+    bool valid_move_hint(const sim::World& world, const Wolf& w, const sim::WerewolfHint& h, int door_state,
+                         float time) const;
+    // Starts the hint's own move where it stands (SetHintActivity: snapped
+    // to the hint, then its activity); false if it has none.
+    bool start_hint_move(sim::World& world, NpcActions& actions, sim::EntityId id, Wolf& w, sim::WerewolfHint& h,
+                         float time, std::mt19937& rng);
+    // Its hint move done: on through the hint it opens, else finished.
+    void after_hint_move(sim::World& world, NpcActions& actions, sim::EntityId id, Wolf& w, float time,
+                         std::mt19937& rng);
+    void finish_special_move(sim::World& world, sim::EntityId id, Wolf& w, float time, float lock);
+    void choose(sim::World& world, NpcActions& actions, sim::Player& player, sim::EntityId id, Wolf& w,
+                std::uint32_t zones, float time, std::mt19937& rng);
 
     const vfs::GameFileSystem& files_;
     std::optional<NavGraph> graph_;

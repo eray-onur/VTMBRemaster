@@ -23,13 +23,14 @@ float distance(const formats::Vec3& a, const formats::Vec3& b) {
 
 } // namespace
 
-std::optional<NavGraph> NavGraph::load(const vfs::GameFileSystem& files, std::string_view map, std::size_t hull) {
+std::optional<NavGraph> NavGraph::load(const vfs::GameFileSystem& files, std::string_view map, std::size_t hull,
+                                       bool ground_only) {
     const auto data = files.read("maps/graphs/" + std::string(map) + ".ain");
     if (!data) {
         return std::nullopt;
     }
     try {
-        NavGraph g(formats::parse_ain({reinterpret_cast<const char*>(data->data()), data->size()}), hull);
+        NavGraph g(formats::parse_ain({reinterpret_cast<const char*>(data->data()), data->size()}), hull, ground_only);
         if (g.size() == 0) {
             return std::nullopt;
         }
@@ -39,7 +40,7 @@ std::optional<NavGraph> NavGraph::load(const vfs::GameFileSystem& files, std::st
     }
 }
 
-NavGraph::NavGraph(formats::AinGraph graph, std::size_t hull) {
+NavGraph::NavGraph(formats::AinGraph graph, std::size_t hull, bool ground_only) {
     nodes_.reserve(graph.nodes.size());
     for (const formats::AinNode& n : graph.nodes) {
         nodes_.push_back(n.origin);
@@ -48,7 +49,8 @@ NavGraph::NavGraph(formats::AinGraph graph, std::size_t hull) {
     for (const formats::AinLink& l : graph.links) {
         const auto a = static_cast<std::size_t>(l.source), b = static_cast<std::size_t>(l.dest);
         // 0 for the hull: not for it.
-        if (a >= nodes_.size() || b >= nodes_.size() || hull >= l.hull_moves.size() || l.hull_moves[hull] == 0) {
+        if (a >= nodes_.size() || b >= nodes_.size() || hull >= l.hull_moves.size() || l.hull_moves[hull] == 0 ||
+            (ground_only && (l.hull_moves[hull] & 1) == 0)) {
             continue;
         }
         const float length = distance(nodes_[a], nodes_[b]);
@@ -59,7 +61,7 @@ NavGraph::NavGraph(formats::AinGraph graph, std::size_t hull) {
 
 bool NavGraph::clear(const sim::World& world, sim::EntityId id, const formats::Vec3& from, const formats::Vec3& to) {
     const sim::Entity* e = world.entity(id);
-    const sim::NpcHull hull = sim::npc_hull(e ? e->classname() : std::string_view());
+    const sim::NpcHull hull = e ? sim::npc_hull(*e) : sim::npc_hull(std::string_view());
     const sim::Trace t = world.trace({from[0], from[1], from[2] + kLift}, {to[0], to[1], to[2] + kLift}, hull.mins,
                                      hull.maxs, kMask, id);
     if (t.start_solid || t.fraction < 1.0f) {

@@ -5,9 +5,10 @@ At Griffith Park the player meets Nines at the observatory. A werewolf kills him
 This page is being written as the fight is built. Done so far:
 - the map's own classes: [the cable car](#the-cable-car), [the countdown](../UI.md#the-countdown) and the telescope doors' inputs;
 - the werewolf's hints and zones;
-- the werewolf's hunt, claws and death.
+- the werewolf's hunt, claws and death;
+- its hint moves and the trap.
 
-Still to come: its hint moves, teleports and the trap, and `func_breakable`.
+Still to come: its teleports and `func_breakable`.
 
 ## The fight, start to end
 
@@ -45,14 +46,86 @@ The original's werewolf cannot be hurt, by two hard-coded layers in its own code
 1. **`NPCInit` sets `m_takedamage` to 1, `DAMAGE_EVENTS_ONLY`** (`0x103cafb5`). `CBaseCombatCharacter::OnTakeDamage_Alive` then skips all damage (`0x1033065a`): every source is refused, bullets, blows, explosions, fire and disciplines alike. Its pain sounds still play.
 2. **Its `TraceAttack` sets every blow's and shot's damage multiplier to 0** (`0x103ccc63`).
 
-Its only death is the trap: closing the telescope doors on it while it reaches through them. That is still to come here.
+Its only death is [the trap](#the-trap): closing the telescope doors on it while it reaches through them.
 
 **OpenBL leaves both layers out:** blows, shots and every other damage count against its 80 health.
 - **Its death:** whether it dies by damage or by the crush, it plays the crush's finale, `death_finale` (6.4 s), and lies in the `play_dead` pose for good, its body left where it fell.
 - **The outputs:** `OnBeginCrushAnimation` fires as the finale begins and `OnFinishCrushAnimation` as it ends. So by either death the map calls the cable car, stops and hides the countdown, and pays `Alliance04` ("Killed the Werewolf").
 - **Why the finale:** the original has no health death to copy. Its model has no other death and no `.phy` to ragdoll, and the map listens only to those two outputs.
 
-*Not built yet:* its step back when the player is too close (`SCHED_TROIKA_MELEE_STEPBACK`); what it does when it cannot reach the player (its roar, special moves and teleports); and retreating when unseen and far off.
+*Not built yet:* its step back when the player is too close (`SCHED_TROIKA_MELEE_STEPBACK`), its teleports, and retreating when unseen and far off.
+
+### Its hints
+
+`info_node_werewolf_hint`s are the werewolf's ways round what its hull cannot pass (132 in the map).
+- **What a hint is:** each has a type (15000 to 18), a `target_name` (the hint it opens, or the `point_target` it leads to) and a `UserData`. `EnableHint` and `DisableHint` switch it.
+- **What the game makes of it:** the original turns each into an `ai_hint` carrying the node's keys (`CNodeEnt::Spawn`, `0x102d78d0`). OpenBL keeps the map's class.
+- **Firing the map's breaks:** animation event 1003 in what the werewolf plays at a hint fires the hint's `OnAnimEventN` (`0x102d09b0`). The map wires `OnAnimEvent1` to break doors, walls, skylights and stairs.
+
+**When it uses one.** While the player cannot be reached (no way to them by its graph: `ENEMY_UNREACHABLE`), it looks for a move hint (`FindMoveHint`, `0x103d2a10`). An imperative hint is taken at once (`IsImperativeMoveHint`, `0x103d2070`, the level's hard-coded routes):
+1. **It is on the telescope platform and the player is not:** out through the doors to a player outside if they are open enough (`obs_door_squeeze_hint`), else down off the platform (`platform_jumpdown_hint`).
+2. **The player is in the bathroom:** through its wall or door (`wall_b_1_*`, `door_b_5_*`).
+3. **The player is in the station:** through its door (`tramdoor_*`).
+4. **The player is on the platform and it is not:**
+   - up onto it (`platform_jump_up_hint`) if it can get there;
+   - with the doors open enough, to `death_hint`, or a jump to the platform (`jump_to_platform_hint_1`, `_2`);
+   - with the doors shut, round by the archways (`archway_a_5_squeeze_front`, `archway_b_6_squeeze_front`).
+
+"Open enough" (`0x103d1e50`) means open, or moving with the two panels' centres more than 135 units apart. The panels are found by the names `rotdoor1` and `rotdoor2`, hard-coded.
+
+**Otherwise** it takes a usable hint (`IsValidMoveHint`, `0x103d8060`): enabled, not used in the last 3 seconds (15 for a leap), its end there.
+- **Never used as move hints:** breaking the stairs, the cheater hints and the window leap (which `FValidateHintType` refuses).
+- **Only on conditions:** the death hint only with the doors fully open; the roof exits only to teleport.
+- **Which one:** *OpenBL's* ranking, since the original's was not decoded: the nearest by the way there plus the way from its far end to the player, among those whose far end is nearer the player.
+
+**What it does there:**
+- **A special move** (smash, squeeze, fence leap, the platform's jumps; `SCHED_VWEREWOLF_RUN_TO_SPECIAL_MOVEMENT`, `DO_SPECIAL_MOVEMENT`):
+  - It runs to the hint and stops within its tolerance (the two hulls' half-diagonals and 5: 84 units). It is snapped to the hint's place and yaw (`PositionAtHint`) and plays the type's activity, carried by its root motion, on its small hull (40 by 40 by 60).
+  - The squeezes are quick 40 times in 100 (`werewolf_fastbreak_chance`), else slow.
+  - Then it goes on through the hint its `target_name` names: a smash opens a squeeze, which leads to its endpoint.
+  - When the chain ends, the hint is locked for 3 seconds and its zone word cleared.
+  - *OpenBL's:* where a move climbs or drops (the platform's jumps), it is put at the hint's endpoint, where the original snaps to its animation's end point.
+- **A jump** (`JUMP_TO_ENDPOINT`, `DO_JUMP_HINT`): it runs to the hint and leaps to its endpoint (`ACT_LEAP`, then `ACT_LAND`). The apex is the climb plus 100 going up, or a quarter of the way across going down, plus the hint's `UserData` (300 for the fence jumps, 200 for the rock leaps). Then the hint is locked for 15 seconds.
+- **Breaking the stairs** (`SCHED_VWEREWOLF_PLAYER_ON_BREAKABLE`): with the player on breakable stairs (their zone, type 2), and not itself on the platform, it runs to the zone's stairs hint and plays `ACT_DESTROY_STAIRS`. Its event breaks them.
+- **Unreachable with no hint** (`SCHED_VWEREWOLF_UNREACHABLE`): as the player first becomes unreachable, it stops, faces them and roars (`ACT_ROAR_LONG`). It sniffs or searches instead in a zone too low to stand tall (type 1).
+
+Code: `game::Werewolf`, `sim::WerewolfHint`, `sim::WerewolfZone`; tests: `tests/test_observatory.cpp`.
+
+### Its zones
+
+`trigger_werewolf_zone` (`CTriggerWWZone`) tells the werewolf where it and the player are. It works in its `Touch`, which runs every tick for whatever touches it, past the trigger's filters. So it sees the werewolf, although its spawnflags allow only the player. `zone_type` picks the bit:
+
+| zone_type | Who | Means | In the map |
+|---|---|---|---|
+| 0 | player / werewolf | inside or outside the observatory, by the zone's name | `player_inside_trigger`, `player_outside_trigger` |
+| 1 | werewolf | too low to stand tall (it sniffs instead of roaring) | two |
+| 2 | player | on breakable stairs; the zone names the stairs' hint | `breakable_stairs_trigger_1`-`3` |
+| 3 | player / werewolf | on the telescope platform | one |
+| 6 | werewolf | fallen through the map (it teleports out) | `underground` |
+| 7 | player | in the bathroom | `player_in_bathroom_trigger` |
+| 8 | player | in the station | `player_inside_station_trigger` |
+
+Leaving a zone clears its bit. The exception is the werewolf leaving a type 3 or 6 zone, which sets it again (a slip, kept: the platform bit then sticks until the werewolf clears its word, at the end of a special move or jump). The zone's own trigger outputs (`OnStartTouch`, `OnEndTouch`) fire for the player only: the stairs' zones use them to make the stairs damageable.
+
+### The trap
+
+The telescope doors (`rotdoor1`, `rotdoor2`, two `func_movelinear`s) slide apart 40 units each at 10 a second.
+- **The lever:** `telescope_doors_switch` moves them (`ToggleMovement`). It starts locked; the generator's switch in another room unlocks it.
+- **What the werewolf knows of them:** `rotdoor1` tells it the doors' state (`ToggleDoorState`) as it moves.
+
+With the player on the platform and the doors open enough, the werewolf goes to `death_hint`, just outside the doors (`SCHED_VWEREWOLF_DO_DEATH_HINT`).
+1. It is snapped to the hint and winds up (`death_into`).
+2. It reaches in at the player (`death_attack`).
+3. It draws back (`death_outof`), and picks again.
+
+If the doors are closing (state 1) while it reaches in (`ACT_DEATH_ATTACK`; `UpdateConditionDeathTriggered`, `0x103cc890`), they crush it:
+- it fires `OnConditionDeathTriggered`;
+- it dies, firing `OnDeath` at once as the original does;
+- it plays [its death](#it-can-be-killed).
+
+The map then slows and stops the doors, calls the cable car, hides the countdown and pays the award.
+
+*OpenBL's:* `OnConditionDeathTriggered` fires once. The original fires it on every evaluation while the condition holds (a slip; no map listens). *Not built:* `death_attack`'s own hit records, which in the original can strike the player through the doors.
 
 ## The cable car
 

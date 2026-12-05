@@ -594,7 +594,8 @@ void NpcActions::update(sim::World& world, float time) {
                 constexpr std::int32_t mask = sim::contents::Solid | sim::contents::Window | sim::contents::Grate |
                                               sim::contents::Moveable | sim::contents::MonsterClip |
                                               sim::contents::Monster;
-                const sim::Trace t = world.trace(lifted, end, sim::kNpcHullMins, sim::kNpcHullMaxs, mask, e->id());
+                const sim::NpcHull hull = sim::npc_hull(*e);
+                const sim::Trace t = world.trace(lifted, end, hull.mins, hull.maxs, mask, e->id());
                 if (!t.start_solid) {
                     e->place(world, {t.end[0], t.end[1], p[2]}, e->yaw());
                 }

@@ -72,14 +72,19 @@ constexpr std::size_t kRatHull = 19; // Its index in the node graphs' hulls.
 struct NpcHull {
     formats::Vec3 mins, maxs;
 };
-// The hull an NPC of `classname` moves with: a rat's, else a human's.
+// The hull an NPC of `classname` moves with: a rat's, the werewolf's, else a human's.
 NpcHull npc_hull(std::string_view classname);
+class Entity;
+// The hull NPC `e` moves with now: its class's, or the werewolf's small one
+// while it is set to ("small_hull" 1: through an opening, UpdateFakeHull).
+NpcHull npc_hull(const Entity& e);
 // CNPC_VScurrying and the rats derived from it (docs/scripting/animals.md).
 bool scurrying_class(std::string_view classname);
 // npc_VWerewolf (docs/scripting/werewolf.md): its hull is WEREWOLF_HULL, hull
 // 12, 80 by 80 by 110 (0x102d5400).
 bool werewolf_class(std::string_view classname);
 constexpr formats::Vec3 kWerewolfHullMins{-40, -40, 0}, kWerewolfHullMaxs{40, 40, 110};
+constexpr formats::Vec3 kWerewolfSmallHullMins{-20, -20, 0}, kWerewolfSmallHullMaxs{20, 20, 60};
 // A hud_timer as the HUD shows it (docs/UI.md#the-countdown): whether it is
 // shown, and the seconds it reads (counting up or down by its count_type).
 struct HudTimerReading {

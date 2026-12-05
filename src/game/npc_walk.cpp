@@ -16,7 +16,7 @@ constexpr std::int32_t kDoorMask = sim::contents::Solid | sim::contents::Window 
 
 // A door between `at` and `to` that opens for it (opened now, if shut).
 bool door_ahead(sim::World& world, sim::Entity& e, const formats::Vec3& at, const formats::Vec3& to) {
-    const sim::NpcHull hull = sim::npc_hull(e.classname());
+    const sim::NpcHull hull = sim::npc_hull(e);
     const sim::Trace door = world.trace({at[0], at[1], at[2] + 18.0f}, {to[0], to[1], to[2] + 18.0f}, hull.mins,
                                         hull.maxs, kDoorMask, e.id());
     if (door.entity < 0 || (door.fraction >= 1.0f && !door.start_solid)) {

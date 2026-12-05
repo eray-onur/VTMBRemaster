@@ -2300,6 +2300,13 @@ bool scurrying_class(std::string_view classname) {
     return formats::iequals(classname, "npc_VRat") || formats::iequals(classname, "npc_VScurrying");
 }
 
+NpcHull npc_hull(const Entity& e) {
+    if (werewolf_class(e.classname()) && e.value("small_hull") == "1") {
+        return {kWerewolfSmallHullMins, kWerewolfSmallHullMaxs};
+    }
+    return npc_hull(e.classname());
+}
+
 bool werewolf_class(std::string_view classname) {
     return formats::iequals(classname, "npc_VWerewolf");
 }

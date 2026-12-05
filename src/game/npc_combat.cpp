@@ -352,7 +352,7 @@ void NpcCombat::interrupt(sim::EntityId id) {
 void npc_step(sim::World& world, sim::Entity& e, float dx, float dy) {
     // Its class's hull (a rat's is small); the player never blocks a rat
     // (CNPC_VRat's slot 0x110, 0x103ad6d0, true for the player).
-    const sim::NpcHull hull = sim::npc_hull(e.classname());
+    const sim::NpcHull hull = sim::npc_hull(e);
     const sim::Player* player = world.player();
     const sim::EntityId passes = player && sim::scurrying_class(e.classname()) ? player->id() : sim::kNoEntity;
     const formats::Vec3 p = e.position();
