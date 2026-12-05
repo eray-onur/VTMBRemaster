@@ -92,6 +92,22 @@ A `!playercontroller` target (4 of them) moves the player's controller NPC, and 
 - A multiplying fade is drawn as the others; no shipped `env_fade` multiplies.
 - The fades run on the world's clock, so they wait while the game is paused.
 
+## Gib shooters (`env_shooter`)
+
+21 in 6 maps, shot 26 times: the subway's and the Ventrue tower's debris, skylight glass as the Gargoyle comes through (`hw_chinese_1`) and in the Ventrue tower, the warehouse's flung body parts, the observatory's stairs. Code: `EnvShooter` and `PointGib` in `src/sim/effects.cpp`. Test: "Gib shooters integration: point gibs fall, rest and fade; physics gibs fly; a repeatable shooter stays" in `tests/test_physics.cpp`.
+
+`Shoot` (`CGibShooter`'s `ShootThink`, `0x100f4ba0`) shoots `m_iGibs` of its `shootmodel`, one every `delay` seconds.
+- **Direction:** along its facing, scattered by `m_flVariance`: its forward, right and up each moved by a random −1 to 1 of it.
+- **Speed and life:** `m_flVelocity`, living `m_flGibLife`, 5% either way.
+- **When done:** with spawnflag 1 it can shoot again; without it, it is removed.
+
+What it shoots (`simulation`):
+- **0, a point gib** (`CGib`): it flies under gravity, turning 100 to 200 and 100 to 300 degrees a second, bounces off the world, comes to rest, and fades out when its life is over. *OpenBL's:* how it bounces (half the speed into a surface lost, friction on the ground) and its fade of a second, since Bloodlines' `CGib` was not read.
+- **1, a physics gib:** debris (`prop_physics`, spawnflag 4) thrown at that velocity and spun −60 to 60 degrees a second about each axis. When its life is over it fades out (`FadeOutKill`). A model with no collision model is shot as a point gib instead.
+- **2, a ragdoll:** used by no map.
+
+Not built: the gibs' bounce sounds (`shootsounds`, the material), as with the physics props' impacts.
+
 ## Where OpenBL differs
 
 - **A switch whose model cannot be read** (or lacks the sequence) fires `OnActivate` at once.

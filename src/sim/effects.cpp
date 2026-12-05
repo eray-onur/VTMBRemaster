@@ -1,11 +1,16 @@
 // Entity classes that only change what is drawn, or where something is.
 
 #include "classes.hpp"
+#include "openbl/sim/collision.hpp"
 #include "openbl/sim/player.hpp"
+#include "openbl/sim/transform.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <random>
+#include <string>
 
 namespace openbl::sim {
 
@@ -42,6 +47,198 @@ public:
 // "duration"; less the further off. Spawnflag 4 shakes one in the air too.
 // StopShake ends it; Amplitude and Frequency set those. Source's CEnvShake;
 // the client plays it (game::ScreenShake).
+// A point gib (Source's CGib, as env_shooter's simulation 0 makes them):
+// flies under gravity (MOVETYPE_FLYGRAVITY), turning, bounces off the world
+// and comes to rest, then fades out once its life is over. OpenBL's: how it
+// bounces (half its speed kept off what it strikes, friction on the
+// ground) and its second's fade, as Source's CGib's were not read in
+// vampire.dll.
+class PointGib final : public Entity {
+public:
+    using Entity::Entity;
+    void launch(World& world, const formats::Vec3& velocity, const formats::Vec3& spin, float life) {
+        at_ = origin();
+        angles_ = parse_angles(value("angles"));
+        start_angles_ = angles_;
+        velocity_ = velocity;
+        spin_ = spin;
+        fade_at_ = world.time() + std::max(life, 0.0f);
+        set_next_think(world.time());
+    }
+    void think(World& world) override {
+        constexpr double kStep = 1.0 / 33.0;
+        set_next_think(world.time() + kStep);
+        if (world.time() >= fade_at_ + kFade) {
+            world.remove(id());
+            return;
+        }
+        if (resting_) {
+            return;
+        }
+        const float dt = static_cast<float>(kStep);
+        velocity_[2] -= 800.0f * dt; // sv_gravity.
+        const formats::Vec3 to{at_[0] + velocity_[0] * dt, at_[1] + velocity_[1] * dt, at_[2] + velocity_[2] * dt};
+        const Trace t = world.trace(at_, to, {-2, -2, -2}, {2, 2, 2}, contents::Solid | contents::Moveable, id());
+        at_ = t.end;
+        if (t.fraction < 1.0f && !t.start_solid) {
+            // Off what it struck: the speed into it reversed at half, along it kept.
+            const float into = velocity_[0] * t.normal[0] + velocity_[1] * t.normal[1] + velocity_[2] * t.normal[2];
+            for (std::size_t k = 0; k < 3; ++k) {
+                velocity_[k] -= 1.5f * into * t.normal[k];
+            }
+            if (t.normal[2] > 0.7f) {
+                // On the ground: friction, the turning stops (BounceGibTouch).
+                for (float& v : velocity_) {
+                    v *= 0.55f;
+                }
+                spin_ = {0, 0, 0};
+                angles_[0] = angles_[2] = 0.0f;
+                if (std::hypot(velocity_[0], velocity_[1], velocity_[2]) < 20.0f) {
+                    resting_ = true;
+                }
+            }
+        }
+        for (std::size_t k = 0; k < 3; ++k) {
+            angles_[k] += spin_[k] * dt;
+        }
+        set_motion(world, angle_pose(at_, angles_).after(inverse(angle_pose(origin(), start_angles_))));
+    }
+    float alpha(double time) const override {
+        return time <= fade_at_ ? 1.0f : std::clamp(static_cast<float>(1.0 - (time - fade_at_) / kFade), 0.0f, 1.0f);
+    }
+
+private:
+    static formats::Vec3 parse_angles(std::string_view text) {
+        formats::Vec3 a{};
+        std::sscanf(std::string(text).c_str(), "%f %f %f", &a[0], &a[1], &a[2]);
+        return a;
+    }
+    static constexpr double kFade = 1.0;
+    formats::Vec3 at_{}, angles_{}, start_angles_{}, velocity_{}, spin_{};
+    double fade_at_ = 0;
+    bool resting_ = false;
+};
+
+// env_shooter (vampire.dll's CEnvShooter on CGibShooter;
+// docs/scripting/props.md#gib-shooters-env_shooter): Shoot shoots m_iGibs of
+// "shootmodel", one every "delay" seconds (ShootThink, 0x100f4ba0): along
+// its facing, scattered by m_flVariance (its forward, right and up each by
+// a random -1 to 1 of it), at m_flVelocity. Simulation 0 a point gib
+// (CGib, turning 100-200 and 100-300 degrees a second), 1 a physics one
+// (debris, spun -60 to 60 a second about each axis), living m_flGibLife
+// (5% either way). Spawnflag 1 shoots again; else it is gone when done.
+class EnvShooter final : public Entity {
+public:
+    EnvShooter(EntityId id, formats::BspEntityPairs kv) : Entity(id, std::move(kv)) {
+        gibs_ = std::max(static_cast<int>(number("m_iGibs")), 0);
+        capacity_ = gibs_;
+    }
+    bool input(World& world, std::string_view name, std::string_view parameter, EntityId activator,
+               EntityId caller) override {
+        if (iequals(name, "Shoot")) {
+            shooting_ = true;
+            set_next_think(world.time());
+            return true;
+        }
+        return Entity::input(world, name, parameter, activator, caller);
+    }
+    void think(World& world) override {
+        if (!shooting_) {
+            return;
+        }
+        set_next_think(world.time() + std::max(static_cast<double>(number("delay")), 1.0 / 66.0));
+        if (gibs_ > 0) {
+            shoot(world);
+        }
+        if (--gibs_ <= 0) {
+            if (spawnflags() & 1) {
+                gibs_ = capacity_;
+                shooting_ = false;
+                set_next_think(std::nullopt);
+            } else {
+                world.remove(id());
+            }
+        }
+    }
+    void save_state(formats::KvNode& out) const override {
+        Entity::save_state(out);
+        formats::add_number(out, "gibs", gibs_);
+        formats::add_value(out, "shooting", shooting_ ? "1" : "0");
+    }
+    void load_state(World& world, const formats::KvNode& in) override {
+        Entity::load_state(world, in);
+        gibs_ = static_cast<int>(formats::number_of(in, "gibs", gibs_));
+        shooting_ = formats::value_of(in, "shooting") == "1";
+    }
+
+private:
+    void shoot(World& world) {
+        std::mt19937& rng = world.sound_rng();
+        std::uniform_real_distribution<float> unit(-1.0f, 1.0f);
+        // AngleVectors of its angles.
+        formats::Vec3 a{};
+        std::sscanf(std::string(value("angles")).c_str(), "%f %f %f", &a[0], &a[1], &a[2]);
+        constexpr float kRad = 3.14159265f / 180.0f;
+        const float sp = std::sin(a[0] * kRad), cp = std::cos(a[0] * kRad), sy = std::sin(a[1] * kRad),
+                    cy = std::cos(a[1] * kRad), sr = std::sin(a[2] * kRad), cr = std::cos(a[2] * kRad);
+        const formats::Vec3 forward{cp * cy, cp * sy, -sp};
+        const formats::Vec3 right{-sr * sp * cy + cr * sy, -sr * sp * sy - cr * cy, -sr * cp};
+        const formats::Vec3 up{cr * sp * cy + sr * sy, cr * sp * sy - sr * cy, cr * cp};
+        const float variance = number("m_flVariance");
+        const float r = unit(rng) * variance, f = unit(rng) * variance, u = unit(rng) * variance;
+        formats::Vec3 dir{};
+        for (std::size_t k = 0; k < 3; ++k) {
+            dir[k] = forward[k] + right[k] * r + forward[k] * f + up[k] * u;
+        }
+        const float len = std::max(std::hypot(dir[0], dir[1], dir[2]), 1e-6f);
+        for (float& v : dir) {
+            v /= len;
+        }
+        const float speed = number("m_flVelocity");
+        const formats::Vec3 velocity{dir[0] * speed, dir[1] * speed, dir[2] * speed};
+        const float life = number("m_flGibLife") * std::uniform_real_distribution<float>(0.95f, 1.05f)(rng);
+        // VectorAngles of the way it flies.
+        const float yaw = std::atan2(dir[1], dir[0]) / kRad;
+        const float pitch = -std::atan2(dir[2], std::hypot(dir[0], dir[1])) / kRad;
+        const formats::Vec3 at = position();
+        char origin_text[96], angles_text[96];
+        std::snprintf(origin_text, sizeof origin_text, "%g %g %g", at[0], at[1], at[2]);
+        std::snprintf(angles_text, sizeof angles_text, "%g %g 0", pitch, yaw);
+        const std::string model(value("shootmodel"));
+        const std::string skin(value("skin"));
+        if (number("simulation") != 0) {
+            const EntityId gib = world.create({{"classname", "prop_physics"},
+                                               {"model", model},
+                                               {"origin", origin_text},
+                                               {"angles", angles_text},
+                                               {"skin", skin},
+                                               {"spawnflags", "4"}}); // Debris.
+            world.spawn(gib);
+            if (world.physics().has(gib)) {
+                std::uniform_real_distribution<float> spin(-60.0f * kRad, 60.0f * kRad);
+                world.physics().set_velocity(gib, {velocity[0], velocity[1], velocity[2]}, {spin(rng), spin(rng), spin(rng)});
+                world.fire_input(gib, "FadeOutKill", std::to_string(life), id(), id());
+                return;
+            }
+            world.remove(gib); // No hull to fly with: a point gib instead.
+        }
+        const EntityId gib = world.create({{"classname", "gib"},
+                                           {"model", model},
+                                           {"origin", origin_text},
+                                           {"angles", angles_text},
+                                           {"skin", skin}});
+        world.spawn(gib);
+        if (auto* g = dynamic_cast<PointGib*>(world.entity(gib))) {
+            g->launch(world, velocity,
+                      {std::uniform_real_distribution<float>(100.0f, 200.0f)(rng),
+                       std::uniform_real_distribution<float>(100.0f, 300.0f)(rng), 0.0f},
+                      life);
+        }
+    }
+    int gibs_ = 0, capacity_ = 0;
+    bool shooting_ = false;
+};
+
 // env_fade (CEnvFade; docs/scripting/props.md#screen-fades-env_fade): Fade
 // (0x10100f90) fades the screen to "rendercolor" at "renderamt" over
 // "duration" seconds and holds it "holdtime": spawnflag 1 from the colour
@@ -181,6 +378,8 @@ void add_effect_classes(EntityClasses& classes) {
     classes["env_sprite"] = make<EnvSprite>();
     classes["env_shake"] = make<EnvShake>();
     classes["env_fade"] = make<EnvFade>();
+    classes["env_shooter"] = make<EnvShooter>();
+    classes["gib"] = make<PointGib>();
     classes["point_teleport"] = make<PointTeleport>();
 }
 

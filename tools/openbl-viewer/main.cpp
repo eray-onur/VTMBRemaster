@@ -1920,8 +1920,9 @@ public:
                     arm_npc(static_cast<sim::EntityId>(items_drawn_));
                     continue;
                 }
-                // Items dropped, and the gibs of broken props.
-                if (!e || !(e->classname().starts_with("item_") || e->classname() == "prop_physics")) {
+                // Items dropped, the gibs of broken props, and env_shooter's.
+                if (!e || !(e->classname().starts_with("item_") || e->classname() == "prop_physics" ||
+                            e->classname() == "gib")) {
                     continue;
                 }
                 std::string model(e->value("model"));

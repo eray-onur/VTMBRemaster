@@ -1,3 +1,4 @@
+#include "openbl/game/session.hpp"
 #include "openbl/formats/bsp.hpp"
 #include "openbl/formats/state_tree.hpp"
 #include "openbl/sim/character.hpp"
@@ -1239,4 +1240,75 @@ TEST_CASE("Physics integration: sm_junkyard_1's first car, knocked onto the crat
     }
     MESSAGE(blown << " of the 11 crates moved");
     CHECK(blown >= 3);
+}
+
+TEST_CASE("Gib shooters integration: point gibs fall, rest and fade; physics gibs fly; a repeatable shooter stays") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const auto count = [](const sim::World& world, std::string_view cls) {
+        int n = 0;
+        for (sim::EntityId id = 0; id < world.entity_count(); ++id) {
+            const sim::Entity* e = world.entity(id);
+            n += e && !e->removed() && e->classname() == cls ? 1 : 0;
+        }
+        return n;
+    };
+    {
+        // The observatory's stairs: ten point gibs (simulation 0; their
+        // model has no collision model), at once (delay 0), living 4 s.
+        game::Session session(fs, {"Gangrel", false, [](std::string_view) {}, {}});
+        session.start("sp_observatory_2");
+        sim::World& world = session.world();
+        const sim::EntityId shooter = world.find_by_name("stairgibs").front();
+        const int before = count(world, "gib");
+        world.fire_input(shooter, "Shoot", {}, sim::kNoEntity, sim::kNoEntity);
+        session.advance(0.5);
+        CHECK(count(world, "gib") - before == 10);
+        CHECK(world.entity(shooter)->removed()); // Not repeatable: gone once done.
+        // They fly from the shooter, under gravity.
+        sim::EntityId gib = sim::kNoEntity;
+        for (sim::EntityId id = 0; id < world.entity_count(); ++id) {
+            if (world.entity(id) && world.entity(id)->classname() == "gib") {
+                gib = id;
+            }
+        }
+        REQUIRE(gib != sim::kNoEntity);
+        CHECK(world.render_transform(gib));
+        CHECK(world.entity(gib)->alpha(world.time()) == 1.0f);
+        session.advance(4.5);
+        CHECK(world.entity(gib)->alpha(world.time()) < 1.0f); // Its life over: fading.
+        session.advance(1.5);
+        CHECK(count(world, "gib") == before);
+    }
+    {
+        // The skylight's glass (simulation 1): physics debris, fading after its life.
+        game::Session session(fs, {"Gangrel", false, [](std::string_view) {}, {}});
+        session.start("hw_chinese_1");
+        sim::World& world = session.world();
+        const int before = count(world, "prop_physics");
+        world.queue_input("glassgibs", "Shoot", "", 0, sim::kNoEntity, sim::kNoEntity);
+        session.advance(0.6);
+        const int flying = count(world, "prop_physics") - before;
+        CHECK(flying == 20);
+        session.advance(12.5);
+        CHECK(count(world, "prop_physics") == before);
+    }
+    {
+        // The warehouse's body parts: one each, repeatable (spawnflag 1).
+        game::Session session(fs, {"Gangrel", false, [](std::string_view) {}, {}});
+        session.start("sm_warehouse_1");
+        sim::World& world = session.world();
+        const sim::EntityId head = world.find_by_name("FlingBodyParts_1_Head").front();
+        const int before = count(world, "prop_physics");
+        world.fire_input(head, "Shoot", {}, sim::kNoEntity, sim::kNoEntity);
+        session.advance(0.2);
+        CHECK(count(world, "prop_physics") - before == 1);
+        CHECK_FALSE(world.entity(head)->removed());
+        world.fire_input(head, "Shoot", {}, sim::kNoEntity, sim::kNoEntity);
+        session.advance(0.2);
+        CHECK(count(world, "prop_physics") - before == 2);
+    }
 }
