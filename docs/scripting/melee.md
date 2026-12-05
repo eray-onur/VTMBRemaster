@@ -26,7 +26,33 @@ Committed to an attack, the controls do nothing until it is over: the movement k
 
 ## Hits
 
-Each hit record gives a stretch of the attack (start and end cycles), a bone (a forearm, a hand, a foot) and a value: 15, 20, 25 or 30 on the striking records. Records of value 1, followed by 1, 1, −1, −1, −1, come in pairs with them and are left out. OpenBL takes the value as the reach: a sphere of that radius about the bone, posed as the attack is at that moment, is tested against NPCs as upright cylinders 16 units round and 72 tall, each struck once an attack. Whether the value is the reach, and how the original tests hitboxes (`BoneHitboxVolumes`, the models' hitbox sets), is not confirmed. Physics props are struck too, those whose box meets the box about the sphere, each once an attack: the weapon's dice as damage, which pushes them and breaks the breakable ones ([physics.md](physics.md#damage)). The viewer prints what it hits.
+### What a swing strikes
+
+Code: `game::MeleeFighter::update`, `game::strike_meets_box`, `game::strike_overlaps`. Test: "Melee integration: the fists' attacks, as the movement keys pick them, and their combos" in `tests/test_melee.cpp`. This is the original's `CBaseCombatCharacter::MeleeSwingUpdate` (`0x10346cd0`, run each update by `UpdateCharacter`) and `MeleeSwingStep` (`0x10343020`).
+
+**A hit record is a segment** in its bone's space: a stretch of the attack (start and end cycles), a bone, and two points, A and B. At most 20 records an attack are read.
+- **Forearms, hands, a foot:** A = (15, 20, 25 or 30, 0, 0) and B = the bone itself, so the record is a segment along the bone (what the files' "value" is: A's x).
+- **Fingers, a foot:** A = (1, 1, 1) and B = (−1, −1, −1), a point at the bone.
+- **Other axes:** a tire iron's record runs along its z, A = (0, 0, 15).
+
+**The swing is stepped** a hundred times a second (`ceil(dt × 100)` steps from the last update). Each step poses the attack's own sequence at its cycle, with no layers, and the feet and facing in between.
+- **Active:** a record is in its stretch over a step when its start is at most the step's cycle and its end at least the last step's.
+- **Points:** its segment holds `ceil(length / 6)` points, B's end first. A segment of 12 units or less is a single point at its middle.
+- **Rays:** each point is traced as a ray from where it was the step before to where it is.
+
+**What it meets:**
+- **A character** (an NPC, or the player when an NPC swings) is struck when a point's ray passes through its collision box (`ClipRayToEntity` with `MASK_SOLID`) or starts in it. That box is its hull: 13 units round and 72 tall for NPCs, 16 and 72 (36 crouched) for the player. Hitboxes are not used, nothing in the way stops the swing, and there is no facing or distance test.
+- **Anything else in the swing's reach** (physics props, breakables and containers with health; the gathering mask `0x22102080`) is struck when the box about the segment, then and now, meets its box. No ray is tested for these.
+
+**Once per stretch.** Each record keeps whom it struck, and forgets them while it is out of its stretch. A character struck is struck for every record whose stretch overlaps the striking one's; what the box struck is struck for every record. A blow lands with its record's reactions ([Reactions](#reactions)).
+
+**A wall met head on** bounces the player's swing (`0x10343fa8`, for the player's class only). A point's ray meets the world (solid, window, grate, moveable) on a face that stands (normal |z| < 0.3), facing the player within 45°, within 20 units of their feet across the ground. The attack's blocked reaction plays, as when an NPC blocks it.
+
+**OpenBL's own way:**
+- The original steps 0.1 s ahead of its animation (it takes the cycle from `m_flAnimTime` less 0.1); OpenBL strikes where the swing is drawn.
+- The impact effect when a swing meets the world without bouncing (`0x101cfef0`, once a swing) is not built.
+
+What was struck takes the weapon's dice: characters through the melee roll, props as damage, which pushes them and breaks the breakable ones ([physics.md](physics.md#damage)). The viewer prints what it hits. (The strings `BoneHitboxVolumes` and `HitboxVolumes` are particle emitters' placements, nothing of melee.)
 
 ## Resolution
 
@@ -70,7 +96,7 @@ NPCs holding a weapon for hand-to-hand fighting fight the player (code: `game::N
 
 **Fighting.** Not reacting to anything, the NPC turns to face the player (360° a second) and does what the [melee](#npcs-in-a-melee) has it do: runs up (`ACT_RUN_<weapon>`; by the map's node graph when it cannot go straight, [AI graphs](../formats/ai_graphs.md#pathfinding)) at its sequence's speed going forward (the `move_yaw` blend's animation at 0), as the player's hull swept against walls, NPCs and the player, up 18-unit steps; moves about the player; attacks. Footage of the original shows a tire iron swung every 1.5 to 2.8 s.
 
-**Its blows** strike as the player's do (the attack's hit records, its bones posed, against the player as a cylinder 16 units round and 72 tall, once an attack) and are rolled the same way the other way round: the NPC's attack value (its weapon's lethality, plus Melee + Strength for a bat, less the skill required), the player's defence and soak rolls at the player's difficulties (3). Landing, they take the damage off the player's health (`Player::hurt`, which the tutorial's unkillable player survives) and knock the player back by the side struck, as NPCs are, the controls waiting until it is over; a flying knockback throws the player as NPCs are thrown (away from the attacker, harder for its higher attack value): the throw (`ACT_KNOCKBACK_FLYING_INTO_*`), the flight's loop while in the air, and once down the landing, which lies a moment and gets up again (`ACT_KNOCKBACK_FLYING_LAND`). Of the two families answering these activities with equal weight, OpenBL plays the gut one (`knockback_flyinggut_*`): footage of the original (Ming Xiao's tentacle) shows the thrown player tumble, lie on his back about 1.5 s with the legs up, and rise in half a second, as `knockback_flyinggut_land_back` does; `knockback_flying_land` sits up at once. The landing's first frames carry on from the flight (the legs still up from it), so it is never played from standing. Footage of the original shows the player knocked down by a tire iron.
+**Its blows** strike as the player's do (its hit records' rays through the player's hull, once a stretch: [What a swing strikes](#what-a-swing-strikes)) and are rolled the same way the other way round: the NPC's attack value (its weapon's lethality, plus Melee + Strength for a bat, less the skill required), the player's defence and soak rolls at the player's difficulties (3). Landing, they take the damage off the player's health (`Player::hurt`, which the tutorial's unkillable player survives) and knock the player back by the side struck, as NPCs are, the controls waiting until it is over; a flying knockback throws the player as NPCs are thrown (away from the attacker, harder for its higher attack value): the throw (`ACT_KNOCKBACK_FLYING_INTO_*`), the flight's loop while in the air, and once down the landing, which lies a moment and gets up again (`ACT_KNOCKBACK_FLYING_LAND`). Of the two families answering these activities with equal weight, OpenBL plays the gut one (`knockback_flyinggut_*`): footage of the original (Ming Xiao's tentacle) shows the thrown player tumble, lie on his back about 1.5 s with the legs up, and rise in half a second, as `knockback_flyinggut_land_back` does; `knockback_flying_land` sits up at once. The landing's first frames carry on from the flight (the legs still up from it), so it is never played from standing. Footage of the original shows the player knocked down by a tire iron.
 
 **The guard.** TAB (`+wpn_secondaryatk`, "Toggle attack mode" in `kb_act.lst`) held with a melee weapon readied raises the guard (`ACT_PREBLOCK_fists`). `vampire.dll` counts the player as blocking (`WasMeleeBlocked`, `0x10160e90`) while the player's activity is `0x1154` or `0x52`. A blow from in front (the half the player faces, as for NPCs) that the dice say is dodged or blocked is: the player plays the block (`ACT_BLOCK_fists`, `_HEAVY_` staggering), dodge or dodge with a counter-attack (`ACT_DODGE_ATTACK_fists`, whose own blow strikes), and takes nothing; blocked, the NPC recoils (its attack's blocked reaction). Blows from the side or behind are never blocked. With the bat thug's attack value of 6 a guarded Brujah blocks most of his swings.
 

@@ -1456,53 +1456,48 @@ public:
                 camera_mode_.toggle(game::CameraClass::NoSwitch);
             }
         }
-        // The swing: what its spheres touch of the NPCs, each once an attack.
-        const std::uint32_t attack_number = fighter_.count();
+        // The swing (docs/scripting/melee.md#what-a-swing-strikes): its
+        // points' rays through the NPCs' hulls, its box over the physics
+        // props and what breaks; each struck once a stretch of a record.
+        bool bounced = false;
         for (const game::MeleeStrike& strike : fighter_.update(melee_moves_, player_clock_, player.feet(), player.facing())) {
-            if (attack_number != struck_attack_) {
-                struck_attack_ = attack_number;
-                struck_.clear();
-            }
             for (std::size_t i = 0; i < simulation_->entity_count(); ++i) {
                 const sim::Entity* e = simulation_->entity(static_cast<sim::EntityId>(i));
                 const sim::Character* sheet = e ? simulation_->character(e->id()) : nullptr;
                 if (!e || e->hidden() || e->removed() || !sim::npc_character_class(e->classname()) ||
-                    (sheet && sim::dead(*sheet)) || std::find(struck_.begin(), struck_.end(), e->id()) != struck_.end()) {
+                    (sheet && sim::dead(*sheet)) || fighter_.struck(strike, e->id())) {
                     continue;
                 }
-                // A person-sized upright cylinder: 16 units round, 72 tall.
+                // Its collision box: the NPC's hull where it stands.
                 const formats::Vec3 o = e->position();
-                const float dx = strike.at[0] - o[0], dy = strike.at[1] - o[1];
-                if (dx * dx + dy * dy <= (16.0f + strike.radius) * (16.0f + strike.radius) &&
-                    strike.at[2] >= o[2] - strike.radius && strike.at[2] <= o[2] + 72.0f + strike.radius) {
-                    struck_.push_back(e->id());
-                    resolve_blow(player, e->id(), strike);
+                const formats::Vec3 lo{o[0] + sim::kNpcHullMins[0], o[1] + sim::kNpcHullMins[1], o[2] + sim::kNpcHullMins[2]};
+                const formats::Vec3 hi{o[0] + sim::kNpcHullMaxs[0], o[1] + sim::kNpcHullMaxs[1], o[2] + sim::kNpcHullMaxs[2]};
+                if (const auto at = game::strike_meets_box(strike, lo, hi)) {
+                    fighter_.mark_struck(strike, e->id());
+                    resolve_blow(player, e->id(), strike, *at);
                 }
             }
-            // And the physics props: those whose box meets the box about the
-            // sphere (MeleeSwingStep gathers what is in it, UTIL_EntitiesInBox),
-            // each once an attack. A blow at what is not a character skips
-            // the dice: its points are the weapon's dice (docs/scripting/physics.md#damage).
+            // The physics props whose box the strike's box meets (MeleeSwingStep
+            // gathers what is in it, UTIL_EntitiesInBox). A blow at what is
+            // not a character skips the dice: its points are the weapon's
+            // dice (docs/scripting/physics.md#damage).
             for (std::size_t i = 0; i < simulation_->entity_count(); ++i) {
                 const auto id = static_cast<sim::EntityId>(i);
                 const sim::Entity* e = simulation_->entity(id);
                 const sim::PhysicsProps::Body* b = simulation_->physics().body(id);
-                if (!e || !b || e->hidden() || e->removed() ||
-                    std::find(struck_.begin(), struck_.end(), id) != struck_.end()) {
+                if (!e || !b || e->hidden() || e->removed() || fighter_.struck(strike, id)) {
                     continue;
                 }
-                bool meets = true;
-                for (int k = 0; k < 3 && meets; ++k) {
-                    float lo = 1e30f, hi = -1e30f;
-                    for (std::size_t c = 0; c < b->points.size(); ++c) {
-                        const float v = sim::PhysicsProps::corner(*b, c)[static_cast<std::size_t>(k)];
-                        lo = std::min(lo, v);
-                        hi = std::max(hi, v);
+                formats::Vec3 lo{1e30f, 1e30f, 1e30f}, hi{-1e30f, -1e30f, -1e30f};
+                for (std::size_t c = 0; c < b->points.size(); ++c) {
+                    const formats::Vec3 v = sim::PhysicsProps::corner(*b, c);
+                    for (std::size_t k = 0; k < 3; ++k) {
+                        lo[k] = std::min(lo[k], v[k]);
+                        hi[k] = std::max(hi[k], v[k]);
                     }
-                    meets = strike.at[k] + strike.radius >= lo && strike.at[k] - strike.radius <= hi;
                 }
-                if (meets) {
-                    struck_.push_back(id);
+                if (game::strike_overlaps(strike, lo, hi)) {
+                    fighter_.mark_struck(strike, id, true);
                     strike_prop(player, id, melee_weapon_);
                 }
             }
@@ -1513,18 +1508,44 @@ public:
                 const auto id = static_cast<sim::EntityId>(i);
                 const sim::Entity* e = simulation_->entity(id);
                 if (!e || e->hidden() || e->removed() || !e->breakable() || simulation_->physics().body(id) ||
-                    std::find(struck_.begin(), struck_.end(), id) != struck_.end()) {
+                    fighter_.struck(strike, id)) {
                     continue;
                 }
-                const auto box = simulation_->prop_box(id);
-                bool meets = box.has_value();
-                for (int k = 0; k < 3 && meets; ++k) {
-                    meets = strike.at[k] + strike.radius >= box->first[k] && strike.at[k] - strike.radius <= box->second[k];
-                }
-                if (meets) {
-                    struck_.push_back(id);
+                if (const auto box = simulation_->prop_box(id); box && game::strike_overlaps(strike, box->first, box->second)) {
+                    fighter_.mark_struck(strike, id, true);
                     strike_prop(player, id, melee_weapon_);
                 }
+            }
+            // A wall met head on bounces the swing (0x10343fa8, the
+            // player's): a point's ray meeting the world (solid, window,
+            // grate, moveable) on a face that stands (|normal z| < 0.3), the
+            // player facing it within 45 degrees, within 20 units of their
+            // feet across the ground: the attack's blocked reaction, as when
+            // an NPC blocks it.
+            if (!bounced && fighter_.current()) {
+                constexpr std::int32_t kWorld =
+                    sim::contents::Solid | sim::contents::Window | sim::contents::Grate | sim::contents::Moveable;
+                const float y = player.facing() / 57.29578f;
+                const formats::Vec3 feet = player.feet();
+                for (const auto& [from, to] : strike.rays) {
+                    const sim::Trace tr = simulation_->trace(from, to, {0, 0, 0}, {0, 0, 0}, kWorld, player.id());
+                    if (tr.fraction >= 1.0f || tr.start_solid || std::abs(tr.normal[2]) >= 0.3f) {
+                        continue;
+                    }
+                    const float nh = std::hypot(tr.normal[0], tr.normal[1]);
+                    const bool facing = nh > 0.0f && -(std::cos(y) * tr.normal[0] + std::sin(y) * tr.normal[1]) / nh >= 0.7071f;
+                    if (facing && std::hypot(tr.end[0] - feet[0], tr.end[1] - feet[1]) <= 20.0f) {
+                        if (const game::MeleeAttack* r = melee_moves_.recoil(fighter_.current()->blocked)) {
+                            std::cout << "swing bounces off the wall\n";
+                            fighter_.recoil(*r, player_clock_);
+                            bounced = true;
+                        }
+                        break;
+                    }
+                }
+            }
+            if (bounced) {
+                break;
             }
         }
         // Console commands the scripts ran (`ccmd`): nothing carries them out yet.
@@ -2547,7 +2568,7 @@ private:
         std::cout << "struck " << simulation_->entity(id)->classname() << " for " << points << "\n";
         return true;
     }
-    void resolve_blow(sim::Player& player, sim::EntityId id, const game::MeleeStrike& strike) {
+    void resolve_blow(sim::Player& player, sim::EntityId id, const game::MeleeStrike& strike, const formats::Vec3& at) {
         simulation_->note_combat();
         const sim::Entity* e = simulation_->entity(id);
         sim::Character* victim = simulation_->character(id);
@@ -2606,7 +2627,7 @@ private:
         }
         impact(id, wielded_, points, killed);
         if (const int potence = sim::potence_hit(*me, points, killed); potence > 0) {
-            potence_blow(player, id, strike.at, potence);
+            potence_blow(player, id, at, potence);
         }
         npc_combat_.interrupt(id);
         const std::string played = npc_actions_.react(*simulation_, id, player.feet(), sim::DefenderReaction::Hit,
@@ -4870,10 +4891,8 @@ private:
         last_scene_time_ = scene;
         return world_clock_;
     }
-    std::uint32_t struck_attack_ = 0;
     std::uint32_t faced_attack_ = 0; // The attack attack_yaw_ was taken for.
     float attack_yaw_ = 0;           // The facing of the attack under way.
-    std::vector<sim::EntityId> struck_; // Hit by that attack.
     sim::MeleeWeapon melee_weapon_;      // item_w_fists' activation.
     std::mt19937 melee_rng_{std::random_device{}()};
     std::optional<render::PlayerBody> body_;

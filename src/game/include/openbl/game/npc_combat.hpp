@@ -358,7 +358,6 @@ private:
         std::string suffix; // The weapon in activities: TIREIRON.
         float next_attack = 0;
         float next_look = 0; // When it looks for the player again.
-        std::uint32_t landed = 0; // The attack that has landed already.
         std::vector<formats::Vec3> path; // The way to the player, when not straight.
         // A gun: its activation's figures.
         bool ranged = false;

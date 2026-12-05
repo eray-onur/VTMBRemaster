@@ -27,14 +27,20 @@ MeleeAttack make_attack(const std::shared_ptr<const formats::MdlFile>& file, std
     a.travel = anim::sequence_root_motion(*file, s, 1.0f)[0];
     a.file = file;
     a.sequence = index;
+    // Its hit records: at most 20 (MeleeSwingStep reads no more); one whose
+    // bone is not in the model strikes nothing.
     for (const formats::MdlMeleeHit& h : s.melee_hits) {
-        // The records of value 1 (with 1, 1, -1, -1, -1 after it) mark
-        // something else; the others are the striking bones and their reach.
-        if (h.value <= 1.0f || h.bone < 0) {
-            continue;
+        if (a.hits.size() >= 20) {
+            break;
         }
-        a.hits.push_back(
-            {h.start_cycle, h.end_cycle >= h.start_cycle ? h.end_cycle : 1.0f, h.bone, h.value, h.reaction_choices});
+        MeleeHitWindow w;
+        w.start = h.start_cycle;
+        w.end = h.end_cycle;
+        w.bone = h.bone;
+        w.a = {h.value, h.params[0], h.params[1]};
+        w.b = {h.params[2], h.params[3], h.params[4]};
+        w.reactions = h.reaction_choices;
+        a.hits.push_back(std::move(w));
     }
     return a;
 }
@@ -245,9 +251,61 @@ std::array<float, 2> MeleeFighter::root_velocity(float time, float yaw) const {
     return {c * x - s * y, s * x + c * y};
 }
 
+namespace {
+
+// Each record's segment (a, b) in the world, the attack posed at `cycle`
+// (its own sequence, the pose parameters at rest, no layers) standing at
+// `feet` facing `yaw`; one of 12 units or less is a point at its middle
+// (MeleeSwingStep: ceil(length / 6) points, one if that is below 2). A
+// record whose bone is not there: nullopt.
+std::vector<std::optional<std::array<formats::Vec3, 2>>> segments(const MeleeAttack& attack, float cycle,
+                                                                  const formats::Vec3& feet, float yaw) {
+    std::vector<std::optional<std::array<formats::Vec3, 2>>> out(attack.hits.size());
+    std::vector<formats::MdlMatrix> world;
+    try {
+        const std::vector<float> params(attack.file->pose_parameters.size(), 0.0f);
+        world = formats::mdl_world_transforms(attack.file->bones,
+                                              anim::sample_sequence(*attack.file, attack.sequence, cycle, params));
+    } catch (const formats::FormatError&) {
+        return out;
+    }
+    const float y = yaw / kDegrees;
+    const float c = std::cos(y), s = std::sin(y);
+    for (std::size_t r = 0; r < attack.hits.size(); ++r) {
+        const MeleeHitWindow& h = attack.hits[r];
+        if (h.bone < 0 || static_cast<std::size_t>(h.bone) >= world.size()) {
+            continue;
+        }
+        const auto& m = world[static_cast<std::size_t>(h.bone)];
+        // The bone's space into the model's (x forward, y left), then the world.
+        const auto place = [&](const formats::Vec3& p) -> formats::Vec3 {
+            const float x = m[0][0] * p[0] + m[0][1] * p[1] + m[0][2] * p[2] + m[0][3];
+            const float ly = m[1][0] * p[0] + m[1][1] * p[1] + m[1][2] * p[2] + m[1][3];
+            const float z = m[2][0] * p[0] + m[2][1] * p[1] + m[2][2] * p[2] + m[2][3];
+            return {feet[0] + c * x - s * ly, feet[1] + s * x + c * ly, feet[2] + z};
+        };
+        std::array<formats::Vec3, 2> ab{place(h.a), place(h.b)};
+        const float length = std::hypot(ab[1][0] - ab[0][0], ab[1][1] - ab[0][1], ab[1][2] - ab[0][2]);
+        if (static_cast<int>(std::ceil(length / 6.0f)) < 2) {
+            const formats::Vec3 mid{(ab[0][0] + ab[1][0]) * 0.5f, (ab[0][1] + ab[1][1]) * 0.5f,
+                                    (ab[0][2] + ab[1][2]) * 0.5f};
+            ab = {mid, mid};
+        }
+        out[r] = ab;
+    }
+    return out;
+}
+
+formats::Vec3 lerp(const formats::Vec3& a, const formats::Vec3& b, float t) {
+    return {a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t};
+}
+
+} // namespace
+
 std::vector<MeleeStrike> MeleeFighter::update(const MeleeMoves&, float time, const formats::Vec3& feet, float yaw) {
     std::vector<MeleeStrike> out;
     if (!current_) {
+        swing_ = nullptr;
         return out;
     }
     float cycle = current_->duration > 0 ? (time - started_) / current_->duration : 1.0f;
@@ -260,37 +318,139 @@ std::vector<MeleeStrike> MeleeFighter::update(const MeleeMoves&, float time, con
         ++count_;
         cycle = 0.0f;
     }
+    if (current_ != swing_ || count_ != swing_count_) {
+        // A new swing (MeleeSwingUpdate, 0x10346cd0): its segments where
+        // they start, nothing struck yet.
+        swing_ = current_;
+        swing_count_ = count_;
+        swing_cycle_ = 0.0f;
+        swing_time_ = started_;
+        swing_feet_ = feet;
+        swing_yaw_ = yaw;
+        ends_.assign(current_->hits.size(), {feet, feet});
+        for (std::size_t r = 0; const auto& ab : segments(*current_, 0.0f, feet, yaw)) {
+            if (ab) {
+                ends_[r] = *ab;
+            }
+            ++r;
+        }
+        struck_.assign(current_->hits.size(), {});
+    }
+    // From the last step to now, a step each 10 ms at most (ceil(dt x
+    // 100)): the cycle, the feet and the facing in between. A record in
+    // its stretch over the step (its start at most the step's cycle, its
+    // end at least the last's) strikes; one out of it forgets whom it
+    // struck. (The original steps 0.1 s ahead of its animation, m_flAnimTime
+    // less 0.1; OpenBL strikes where the swing is drawn.)
+    const float now = std::min(cycle, 1.0f), before = swing_cycle_;
+    const int steps = std::max(1, static_cast<int>(std::ceil((time - swing_time_) * 100.0f - 1e-3f)));
+    for (int k = 1; now > before && k <= steps; ++k) {
+        const float w = static_cast<float>(k) / static_cast<float>(steps);
+        const float c = before + (now - before) * w;
+        const float last = before + (now - before) * static_cast<float>(k - 1) / static_cast<float>(steps);
+        if (c <= 0.0f) {
+            continue;
+        }
+        const auto at = segments(*current_, c, lerp(swing_feet_, feet, w),
+                                 swing_yaw_ + std::remainder(yaw - swing_yaw_, 360.0f) * w);
+        for (std::size_t r = 0; r < current_->hits.size(); ++r) {
+            const MeleeHitWindow& h = current_->hits[r];
+            if (!at[r]) {
+                continue;
+            }
+            const std::array<formats::Vec3, 2> was = ends_[r], is = *at[r];
+            ends_[r] = is;
+            if (!(h.start <= c && h.end >= last)) {
+                struck_[r].clear();
+                continue;
+            }
+            MeleeStrike s;
+            s.hit = &h;
+            s.record = r;
+            const float length = std::hypot(is[1][0] - is[0][0], is[1][1] - is[0][1], is[1][2] - is[0][2]);
+            const int points = std::max(1, static_cast<int>(std::ceil(length / 6.0f)));
+            for (int i = 0; i < points; ++i) {
+                // B's end first, to A's (the last).
+                const float t = points > 1 ? 1.0f - static_cast<float>(i) / static_cast<float>(points - 1) : 0.0f;
+                s.rays.push_back({lerp(was[0], was[1], t), lerp(is[0], is[1], t)});
+            }
+            s.mins = s.maxs = is[0];
+            for (const formats::Vec3& p : {is[1], was[0], was[1]}) {
+                for (int i = 0; i < 3; ++i) {
+                    s.mins[static_cast<std::size_t>(i)] = std::min(s.mins[static_cast<std::size_t>(i)], p[static_cast<std::size_t>(i)]);
+                    s.maxs[static_cast<std::size_t>(i)] = std::max(s.maxs[static_cast<std::size_t>(i)], p[static_cast<std::size_t>(i)]);
+                }
+            }
+            out.push_back(std::move(s));
+        }
+        if (c >= 1.0f) {
+            break;
+        }
+    }
+    swing_cycle_ = std::max(now, before);
+    swing_time_ = time;
+    swing_feet_ = feet;
+    swing_yaw_ = yaw;
     if (cycle >= 1.0f) {
         current_ = nullptr;
         queued_ = nullptr;
-        return out;
-    }
-    std::vector<formats::MdlBonePose> pose;
-    std::vector<formats::MdlMatrix> world;
-    const float y = yaw / kDegrees;
-    const float c = std::cos(y), s = std::sin(y);
-    for (const MeleeHitWindow& h : current_->hits) {
-        if (cycle < h.start || cycle > h.end) {
-            continue;
-        }
-        if (world.empty()) {
-            const std::vector<float> params(current_->file->pose_parameters.size(), 0.0f);
-            try {
-                pose = anim::sample_sequence(*current_->file, current_->sequence, cycle, params);
-                world = formats::mdl_world_transforms(current_->file->bones, pose);
-            } catch (const formats::FormatError&) {
-                return out;
-            }
-        }
-        if (static_cast<std::size_t>(h.bone) >= world.size()) {
-            continue;
-        }
-        // Model space (x forward, y left) into the world.
-        const auto& m = world[static_cast<std::size_t>(h.bone)];
-        const float x = m[0][3], ly = m[1][3], z = m[2][3];
-        out.push_back({{feet[0] + c * x - s * ly, feet[1] + s * x + c * ly, feet[2] + z}, h.radius, &h});
     }
     return out;
+}
+
+bool MeleeFighter::struck(const MeleeStrike& strike, std::uint32_t victim) const {
+    return strike.record < struck_.size() &&
+           std::find(struck_[strike.record].begin(), struck_[strike.record].end(), victim) != struck_[strike.record].end();
+}
+
+void MeleeFighter::mark_struck(const MeleeStrike& strike, std::uint32_t victim, bool all) {
+    if (!swing_ || !strike.hit) {
+        return;
+    }
+    for (std::size_t r = 0; r < struck_.size() && r < swing_->hits.size(); ++r) {
+        const MeleeHitWindow& h = swing_->hits[r];
+        if (all || (h.start <= strike.hit->end && h.end >= strike.hit->start)) {
+            if (std::find(struck_[r].begin(), struck_[r].end(), victim) == struck_[r].end()) {
+                struck_[r].push_back(victim);
+            }
+        }
+    }
+}
+
+std::optional<formats::Vec3> strike_meets_box(const MeleeStrike& strike, const formats::Vec3& mins,
+                                              const formats::Vec3& maxs) {
+    for (const auto& [from, to] : strike.rays) {
+        // A ray through the box (slabs), or starting in it.
+        float enter = 0.0f, leave = 1.0f;
+        bool misses = false;
+        for (std::size_t i = 0; i < 3 && !misses; ++i) {
+            const float d = to[i] - from[i];
+            if (std::abs(d) < 1e-6f) {
+                misses = from[i] < mins[i] || from[i] > maxs[i];
+                continue;
+            }
+            float t0 = (mins[i] - from[i]) / d, t1 = (maxs[i] - from[i]) / d;
+            if (t0 > t1) {
+                std::swap(t0, t1);
+            }
+            enter = std::max(enter, t0);
+            leave = std::min(leave, t1);
+            misses = enter > leave;
+        }
+        if (!misses) {
+            return lerp(from, to, enter);
+        }
+    }
+    return std::nullopt;
+}
+
+bool strike_overlaps(const MeleeStrike& strike, const formats::Vec3& mins, const formats::Vec3& maxs) {
+    for (std::size_t i = 0; i < 3; ++i) {
+        if (strike.maxs[i] < mins[i] || strike.mins[i] > maxs[i]) {
+            return false;
+        }
+    }
+    return true;
 }
 
 } // namespace openbl::game

@@ -768,12 +768,14 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
                     e->face(world, e->yaw() + turn);
                 }
             }
-            const std::uint32_t number = f.fighter.count();
+            // Its points' rays through the player's hull (their collision
+            // box), each record striking once a stretch
+            // (docs/scripting/melee.md#what-a-swing-strikes).
+            const formats::Vec3 lo{target[0] + player.mins()[0], target[1] + player.mins()[1], target[2] + player.mins()[2]};
+            const formats::Vec3 hi{target[0] + player.maxs()[0], target[1] + player.maxs()[1], target[2] + player.maxs()[2]};
             for (const MeleeStrike& s : f.fighter.update(f.moves, time, at, e->yaw())) {
-                const float dx = s.at[0] - target[0], dy = s.at[1] - target[1];
-                if (f.landed != number && dx * dx + dy * dy <= (16.0f + s.radius) * (16.0f + s.radius) &&
-                    s.at[2] >= target[2] - s.radius && s.at[2] <= target[2] + 72.0f + s.radius) {
-                    f.landed = number;
+                if (!f.fighter.struck(s, player.id()) && strike_meets_box(s, lo, hi)) {
+                    f.fighter.mark_struck(s, player.id());
                     blows.push_back({id, f.fighter.current(), s.hit});
                 }
             }

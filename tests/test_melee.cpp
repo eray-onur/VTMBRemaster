@@ -55,7 +55,15 @@ TEST_CASE("Melee integration: the fists' attacks, as the movement keys pick them
     CHECK(jab->window[0] == doctest::Approx(0.65f));
     CHECK(jab->duration == doctest::Approx(0.6f).epsilon(0.01));
     REQUIRE_FALSE(jab->hits.empty());
-    CHECK(jab->hits[0].radius == 30.0f);
+    // Its hit records: segments in their bones' space, forearms along x
+    // (to the bone), fingers a point at the bone ((1, 1, 1) to (-1, -1, -1)).
+    bool forearm = false, finger = false;
+    for (const game::MeleeHitWindow& h : jab->hits) {
+        forearm = forearm || (h.a[0] >= 15.0f && h.a[1] == 0.0f && h.b == formats::Vec3{0, 0, 0});
+        finger = finger || (h.a == formats::Vec3{1, 1, 1} && h.b == formats::Vec3{-1, -1, -1});
+    }
+    CHECK(forearm);
+    CHECK(finger);
 
     const formats::Vec3 feet{0, 0, 0};
     game::MeleeFighter fighter;
@@ -78,24 +86,78 @@ TEST_CASE("Melee integration: the fists' attacks, as the movement keys pick them
     CHECK(fighter.count() == 3);
 
     // The swing: in its hit window the right forearm is out in front, about
-    // shoulder height (the body faces +x here).
+    // shoulder height (the body faces +x here). It is stepped every 10 ms
+    // at most: a frame of 1/60 s holds two steps.
     const game::MeleeAttack* right = fighter.current();
     const float t = fighter.started();
+    fighter.update(moves, t + 0.5f * right->duration - 1.0f / 60.0f, feet, 0);
     const auto strikes = fighter.update(moves, t + 0.5f * right->duration, feet, 0);
     REQUIRE_FALSE(strikes.empty());
-    CHECK(strikes[0].at[0] > 5.0f);
-    CHECK(strikes[0].at[2] > 30.0f);
-    CHECK(strikes[0].at[2] < 75.0f);
-    CHECK(strikes[0].radius == 25.0f);
+    const game::MeleeStrike* arm = nullptr;
+    for (const game::MeleeStrike& k : strikes) {
+        if (!arm && k.hit->a[0] == 25.0f) {
+            arm = &k;
+        }
+    }
+    REQUIRE(arm);
+    CHECK(arm->at()[0] > 5.0f);
+    CHECK(arm->at()[2] > 30.0f);
+    CHECK(arm->at()[2] < 75.0f);
+    // 25 units: five points (ceil(25 / 6)), the bone's end first, each
+    // moved from where it was a step before; the box holds them all.
+    CHECK(arm->rays.size() == 5);
+    CHECK(std::hypot(arm->rays[0][1][0] - arm->at()[0], arm->rays[0][1][1] - arm->at()[1],
+                     arm->rays[0][1][2] - arm->at()[2]) == doctest::Approx(25.0f).epsilon(0.02));
+    for (const auto& [from, to] : arm->rays) {
+        for (std::size_t k = 0; k < 3; ++k) {
+            CHECK(from[k] >= arm->mins[k] - 1e-3f);
+            CHECK(to[k] <= arm->maxs[k] + 1e-3f);
+        }
+    }
+    std::size_t steps = 0;
+    for (const game::MeleeStrike& k : strikes) {
+        steps += k.record == arm->record ? 1 : 0;
+    }
+    CHECK(steps == 2);
+    // A finger's record is a point: one ray.
+    for (const game::MeleeStrike& k : strikes) {
+        if (k.hit->a == formats::Vec3{1, 1, 1}) {
+            CHECK(k.rays.size() == 1);
+        }
+    }
     // Facing +y, the same strike is out along +y.
     game::MeleeFighter turned;
     turned.attack(moves, 0, false, 0.0f);
     turned.attack(moves, 0, false, 0.7f * jab->duration);
     turned.update(moves, 0.92f * jab->duration, feet, 90);
+    turned.update(moves, turned.started() + 0.5f * right->duration - 1.0f / 60.0f, feet, 90);
     const auto side = turned.update(moves, turned.started() + 0.5f * right->duration, feet, 90);
-    REQUIRE_FALSE(side.empty());
-    CHECK(side[0].at[1] == doctest::Approx(strikes[0].at[0]).epsilon(0.01));
-    CHECK(std::abs(side[0].at[0] + strikes[0].at[1]) < 0.1f);
+    const game::MeleeStrike* side_arm = nullptr;
+    for (const game::MeleeStrike& k : side) {
+        if (!side_arm && k.record == arm->record) {
+            side_arm = &k;
+        }
+    }
+    REQUIRE(side_arm);
+    CHECK(side_arm->at()[1] == doctest::Approx(arm->at()[0]).epsilon(0.01));
+    CHECK(std::abs(side_arm->at()[0] + arm->at()[1]) < 0.1f);
+
+    // What it strikes: a ray through a box (or starting in it), not one
+    // beside it; a victim struck once for the records whose stretches
+    // overlap the striking one's.
+    const formats::Vec3 tip = arm->at();
+    CHECK(game::strike_meets_box(*arm, {tip[0] - 2, tip[1] - 2, tip[2] - 2}, {tip[0] + 2, tip[1] + 2, tip[2] + 2}));
+    CHECK_FALSE(game::strike_meets_box(*arm, {tip[0] + 100, tip[1] - 2, tip[2] - 2}, {tip[0] + 104, tip[1] + 2, tip[2] + 2}));
+    CHECK(game::strike_overlaps(*arm, arm->mins, arm->maxs));
+    CHECK_FALSE(game::strike_overlaps(*arm, {arm->maxs[0] + 1, arm->mins[1], arm->mins[2]},
+                                      {arm->maxs[0] + 5, arm->maxs[1], arm->maxs[2]}));
+    CHECK_FALSE(fighter.struck(*arm, 7));
+    fighter.mark_struck(*arm, 7);
+    CHECK(fighter.struck(*arm, 7));
+    for (const game::MeleeStrike& k : strikes) {
+        const bool overlaps = k.hit->start <= arm->hit->end && k.hit->end >= arm->hit->start;
+        CHECK(fighter.struck(k, 7) == overlaps);
+    }
 
     // The attacks' own motion carries the player: W1 lunges forward at about
     // its ground speed (172 units a second over the attack), facing +y

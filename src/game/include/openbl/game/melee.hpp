@@ -12,6 +12,7 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -36,11 +37,14 @@ constexpr std::uint32_t Movement = 0x79a; // What the choice compares (also IN_L
 // activities.
 std::string_view flight_sequence(std::string_view activity);
 
-// A stretch of an attack in which a bone strikes: a sphere this big about it.
+// A stretch of an attack in which a bone strikes (the sequence's hit
+// record, as MeleeSwingStep reads it, 0x10343020): a segment from `a` to
+// `b` in the bone's space ((15, 0, 0) to the bone on a forearm: along it;
+// (1, 1, 1) to (-1, -1, -1) on a finger or a foot: a point at the bone).
 struct MeleeHitWindow {
     float start = 0, end = 0; // Cycles.
     std::int32_t bone = -1;   // In the sequence's file.
-    float radius = 0;
+    formats::Vec3 a{}, b{};
     // The knockbacks a victim it lands on plays, by the side struck (front,
     // its right, behind, its left): choices of activity.
     std::array<std::vector<std::string>, 4> reactions;
@@ -103,12 +107,30 @@ private:
     std::string weapon_;
 };
 
-// Where a swing strikes this frame.
+// A hit record's part of a swing over one step (at most 10 ms: the swing
+// is stepped a hundred times a second, MeleeSwingUpdate 0x10346cd0): the
+// points along its segment, about 6 units apart (one, its middle, for a
+// segment of 12 units or less), each moved from where it was the step
+// before to where it is (`rays`: from, to; B's end first); and the box
+// about the segment then and now.
 struct MeleeStrike {
-    formats::Vec3 at{};
-    float radius = 0;
+    std::vector<std::array<formats::Vec3, 2>> rays;
+    formats::Vec3 mins{}, maxs{};
     const MeleeHitWindow* hit = nullptr; // Its hit record.
+    std::size_t record = 0;              // Its index among the attack's.
+    // Where it reaches now: its segment's far end (the record's `a`).
+    const formats::Vec3& at() const { return rays.back()[1]; }
 };
+
+// Where the strike's points meet a box (a character's: its hull, the
+// collision box the original clips each point's ray to, 0x10343b34; not
+// its hitboxes): the first ray through it, or starting in it, where it
+// enters (or starts). Nothing in the way counts: no line of sight.
+std::optional<formats::Vec3> strike_meets_box(const MeleeStrike& strike, const formats::Vec3& mins,
+                                              const formats::Vec3& maxs);
+// Whether the strike's box overlaps a box (what is not a character, a prop
+// or a breakable, is struck by that alone, 0x10343eb0).
+bool strike_overlaps(const MeleeStrike& strike, const formats::Vec3& mins, const formats::Vec3& maxs);
 
 class MeleeFighter {
 public:
@@ -139,6 +161,14 @@ public:
     // Counts the attacks started: a new number is a new attack (the same
     // sequence again restarts).
     std::uint32_t count() const { return count_; }
+    // Whether the strike's record has struck `victim` already: each
+    // record keeps whom it struck, forgotten while it is out of its
+    // stretch, so a victim is struck once a stretch.
+    bool struck(const MeleeStrike& strike, std::uint32_t victim) const;
+    // `victim` struck by `strike`: struck for every record whose stretch
+    // overlaps the strike's record's (a character), or for every record
+    // (`all`: what was struck by the box alone).
+    void mark_struck(const MeleeStrike& strike, std::uint32_t victim, bool all = false);
 
     float attack_rate = 0.5f; // The item's Attack_Rate: seconds between attacks.
 
@@ -148,6 +178,15 @@ private:
     float started_ = 0.0f;
     float last_start_ = -1e9f;
     std::uint32_t count_ = 0;
+    // The swing under way: the attack it is (and its number), where it
+    // stood at the last step (cycle, time, feet, yaw), where each record's
+    // segment was then (world: a, b), and whom each has struck.
+    const MeleeAttack* swing_ = nullptr;
+    std::uint32_t swing_count_ = 0;
+    float swing_cycle_ = 0, swing_time_ = 0, swing_yaw_ = 0;
+    formats::Vec3 swing_feet_{};
+    std::vector<std::array<formats::Vec3, 2>> ends_;
+    std::vector<std::vector<std::uint32_t>> struck_;
 };
 
 } // namespace openbl::game
