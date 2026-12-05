@@ -79,9 +79,22 @@ private:
     // The first button's action for one of the player's items, and whether
     // it can be done now.
     static std::pair<std::string, bool> action(const sim::Character& character, const formats::ItemDef& item);
-    // A column of tiles from x down; returns their screen spans.
+    // A column of tiles from x down, each with its count label (empty:
+    // none) and, `ammo` set, the ammo art; returns their screen spans.
     std::vector<std::pair<float, float>> column(const sim::Character& character, const std::vector<std::string>& items,
-                                                float x, std::optional<std::size_t> selected);
+                                                float x, std::optional<std::size_t> selected,
+                                                const std::vector<std::string>& labels = {},
+                                                const std::vector<bool>& ammo = {});
+    // The container's or vendor's column as shown (VBarterUI): one tile
+    // per class, in the order first held; a class the player carries
+    // already shows its ammo art, or is not shown if it has none
+    // (0x1016dfa4). `source`: each tile's first unit in other().
+    struct TheirColumn {
+        std::vector<std::string> items, labels;
+        std::vector<std::size_t> source;
+        std::vector<bool> ammo;
+    };
+    TheirColumn their_column(const sim::Character& character) const;
     // The selected item, and whether it is the vendor's.
     std::optional<std::pair<std::string, bool>> selection(const sim::Character& character) const;
 

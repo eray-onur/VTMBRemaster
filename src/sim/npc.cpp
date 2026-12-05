@@ -141,8 +141,8 @@ bool Npc::use(World& world, EntityId activator) {
 bool Npc::take_item(World& world, std::size_t index, EntityId taker) {
     Player* player = world.player();
     Character* c = player ? player->character() : nullptr;
-    if (index >= loot_.size() || !c) {
-        return false;
+    if (index >= loot_.size() || !c || !c->can_carry_one_more(loot_[index])) {
+        return false; // (A full stack takes no more: Inventory_Can_Insert.)
     }
     const std::string item = loot_[index];
     loot_.erase(loot_.begin() + static_cast<std::ptrdiff_t>(index));

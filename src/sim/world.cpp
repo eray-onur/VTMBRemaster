@@ -1116,12 +1116,20 @@ void World::take_loot(std::string_view item, int rounds) {
     if (!c) {
         return;
     }
+    // The loot screen's Take is the world pickup (0x10173f90), its sound
+    // with it: the item's "pickup" (a blood pack's bloodpack_reload.wav),
+    // from the player; a gun already carried gives its rounds instead, with
+    // GiveAmmo's sound.
     const auto def = rules_ ? rules_->item_defs.find(item) : decltype(rules_->item_defs.end()){};
     if (!rules_ || def == rules_->item_defs.end() || !keeps_rounds(def->second)) {
         ++c->items[std::string(item)];
+        play_item_sound(*this, item, "pickup", player_->id());
         return;
     }
     const Character::GunTaken taken = c->take_gun(item, rounds);
+    if (taken.kept) {
+        play_item_sound(*this, item, "pickup", player_->id());
+    }
     if (taken.ammo > 0) {
         play_sound(player_->id(), "weapons/misc/ammo_pickup.wav");
     }

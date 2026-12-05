@@ -342,7 +342,7 @@ public:
     bool take_item(World& world, std::size_t index, EntityId taker) override {
         Player* player = world.player();
         Character* c = player ? player->character() : nullptr;
-        if (index >= items_.size() || !c) {
+        if (index >= items_.size() || !c || !c->can_carry_one_more(items_[index])) {
             return false;
         }
         const std::string item = items_[index];
@@ -535,6 +535,10 @@ public:
                 return true;
             }
         } else {
+            // A full stack takes no more: it stays where it lies (0x10173f90).
+            if (!c->can_carry_one_more(classname())) {
+                return false;
+            }
             ++c->items[classname()];
         }
         // Its "pickup" sound, from the player (the item goes now).

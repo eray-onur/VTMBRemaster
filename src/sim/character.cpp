@@ -296,6 +296,15 @@ int Rules::ammo_cap(std::string_view gun) const {
     return cap == ammo_caps.end() ? 0 : cap->second;
 }
 
+bool Character::can_carry_one_more(std::string_view item) const {
+    const auto def = rules().item_defs.find(std::string(item));
+    if (def == rules().item_defs.end() || !def->second.stackable) {
+        return true;
+    }
+    const auto had = items.find(std::string(item));
+    return had == items.end() || had->second < def->second.stack_limit;
+}
+
 Character::GunTaken Character::take_gun(std::string_view gun, int rounds) {
     GunTaken out;
     rounds = std::max(rounds, 0);

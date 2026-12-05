@@ -211,6 +211,9 @@ struct ItemDef {
     std::string type; // item_type: "weapon_melee", "weapon_firearm", "weapon_thrown", "armor", "generic", "hidden", ...
     bool droppable = true;
     bool stackable = false; // is_stackable: carried as a count (blood packs), not one by one.
+    // stack_limit: the most one stack holds (10 if not given). (The
+    // "stacklimit" some items give, 100, is read by neither DLL.)
+    int stack_limit = 10;
     int blood_points = 0;   // bloodpoints_restored: a blood pack's points of blood.
     int worth = 0;          // item_worth: barter prices start from it.
     int bucket = 0, bucket_position = 0; // Its weapon menu, and its place there.
@@ -230,6 +233,9 @@ struct ItemDef {
     // SpriteData: the inventory tile when selected ("weapon") and not
     // ("weapon_s"), with their size in a 640x480 layout.
     std::string sprite, sprite_unselected;
+    // "ammo" and "ammo2": shown, selected and not, in a container's or a
+    // vendor's column for a class the player carries already (guns, blood packs).
+    std::string sprite_ammo, sprite_ammo_unselected;
     float sprite_width = 100, sprite_height = 64;
     // Armour: wield_effect, the trait effect group in force while it is worn
     // ("Item (Light Leather)": Armor_Rating +2, Dexterity -1); and its index,

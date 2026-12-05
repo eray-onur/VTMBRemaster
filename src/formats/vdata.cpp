@@ -233,6 +233,9 @@ ItemDef parse_item_def(const KvDocument& doc) {
         d.type = text(root, "item_type");
         d.droppable = !root.find("is_droppable") || number(root, "is_droppable") != 0;
         d.stackable = number(root, "is_stackable") != 0;
+        if (root.find("stack_limit")) {
+            d.stack_limit = static_cast<int>(number(root, "stack_limit"));
+        }
         d.blood_points = static_cast<int>(number(root, "bloodpoints_restored"));
         d.info_model = text(root, "infomodel");
         d.bucket = static_cast<int>(number(root, "bucket"));
@@ -291,6 +294,13 @@ ItemDef parse_item_def(const KvDocument& doc) {
                 (std::string_view(key) == "weapon" ? d.sprite : d.sprite_unselected) = text(*size, "file");
                 d.sprite_width = static_cast<float>(number(*size, "width"));
                 d.sprite_height = static_cast<float>(number(*size, "height"));
+            }
+            for (const char* key : {"ammo", "ammo2"}) {
+                const KvNode* s = sprites->find(key);
+                const KvNode* size = s ? s->find("640") : nullptr;
+                if (size) {
+                    (std::string_view(key) == "ammo" ? d.sprite_ammo : d.sprite_ammo_unselected) = text(*size, "file");
+                }
             }
         }
         d.wield_effect = text(root, "wield_effect");

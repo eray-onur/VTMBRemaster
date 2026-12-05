@@ -59,6 +59,14 @@ Whole features the game holds but never shows (cut content) are in [CUT_CONTENT.
 | func_breakable | Spawnflag 1 does not stop impact damage (*medium*) | Not built (impact on brushes) |
 | func_breakable | Standing on one (spawnflag 4) breaks it after `PressureDelay` whatever its health: `sm_warehouse_1`'s 10000-health crush boxes break as soon as they are stood on | Not built (pressure) |
 
+| Stacks | Ten stackable items give their limit as `stacklimit` 100, a key neither DLL reads: their limit is the default 10 ([containers.md](scripting/containers.md#stacks)) | Kept |
+| Stacks | A container's or vendor's item the player already carries is not shown unless it has `ammo` art, so the ten stackables without it (drugs, rings, watches, stereo) cannot be taken once one is carried, though they would merge (`0x1016dfa4`; *to confirm in the game*) | Kept (to decide) |
+| Stacks | Buying what is carried already charges its `ammo_worth` (123 by default); no effect with the shipped data | Kept |
+| Stacks | `GiveAmmo` ignores the limit; merging adds 1, not the incoming item's count | Kept (not built) |
+| Stacks | `Inventory_Insert` takes a free slot before merging, so with a full bucket a given unit is lost | Kept (slots not modelled) |
+| Stacks | `vbarter sell` or `give` typed at the console moves an undroppable item and pays: only the client's "Can't Sell" stops it | Kept (no console) |
+| Stacks | Vendors never lose their non-stackable goods when bought | Kept |
+
 ## A limit kept on record
 
 - **A maker's keys go into a 4,096-byte buffer** with no length check ([zombies.md](scripting/zombies.md#a-limit-of-the-original-kept-on-record)). No shipped maker comes near it. OpenBL has no such buffer, but the figure is kept should a limit be wanted.

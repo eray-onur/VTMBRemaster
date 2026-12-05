@@ -254,6 +254,11 @@ public:
     int money = 0;
     // Quest states by quest title.
     std::map<std::string, int, ILess> quests;
+    // Whether one more of `item` may be carried (Inventory_Can_Insert,
+    // vampire.dll 0x10334c20): a stackable one only while its stack is under
+    // its stack_limit; at the limit it is refused, silently (no second
+    // stack). (Inventory slots are not modelled: the rest always fits.)
+    bool can_carry_one_more(std::string_view item) const;
     // Items carried, by classname, with how many.
     std::map<std::string, int, ILess> items;
     // The armour worn (docs/scripting/characters.md#armour): an item_type

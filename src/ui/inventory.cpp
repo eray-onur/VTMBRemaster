@@ -66,7 +66,10 @@ std::vector<Inventory::Category> Inventory::categories(const sim::Character& cha
         for (const auto& [item, count] : character.items) {
             const auto def = character.rules().item_defs.find(item);
             if (count > 0 && def != character.rules().item_defs.end() && first_word(def->second.type) == type) {
-                c.items.push_back(item);
+                // A stack is one tile; anything else one tile a piece.
+                for (int k = 0; k < (def->second.stackable ? 1 : count); ++k) {
+                    c.items.push_back(item);
+                }
             }
         }
         if (c.items.empty()) {
@@ -109,6 +112,38 @@ void Inventory::open_shop(const formats::Vendor& vendor, int stage, int vendor_s
     vendor_selected_ = 0;
 }
 
+Inventory::TheirColumn Inventory::their_column(const sim::Character& character) const {
+    TheirColumn out;
+    const std::vector<std::string>* items = other();
+    if (!items) {
+        return out;
+    }
+    for (std::size_t i = 0; i < items->size(); ++i) {
+        const std::string& item = (*items)[i];
+        const auto seen = std::find(out.items.begin(), out.items.end(), item);
+        if (seen != out.items.end()) {
+            continue; // Grouped with the first of its class.
+        }
+        const auto def = character.rules().item_defs.find(item);
+        const auto had = character.items.find(item);
+        const bool carried = had != character.items.end() && had->second > 0;
+        const bool has_ammo_art = def != character.rules().item_defs.end() && !def->second.sprite_ammo.empty();
+        if (carried && !has_ammo_art) {
+            continue; // Carried, with no ammo art: not shown (a slip for the stackables; ORIGINAL_ISSUES).
+        }
+        out.items.push_back(item);
+        out.source.push_back(i);
+        out.ammo.push_back(carried);
+        std::string label;
+        if (def != character.rules().item_defs.end() && def->second.stackable) {
+            // "\n%d": how many of it the column holds.
+            label = std::to_string(std::count(items->begin(), items->end(), item));
+        }
+        out.labels.push_back(label);
+    }
+    return out;
+}
+
 std::pair<std::string, bool> Inventory::action(const sim::Character& character, const formats::ItemDef& item) {
     // UIBarterActionStrs: Equip / Can't Equip (7, 8), Use / Can't Use (11, 12).
     const std::string type = first_word(item.type);
@@ -139,8 +174,11 @@ std::string Inventory::sprite(const sim::Character& character, const formats::It
 }
 
 std::optional<std::pair<std::string, bool>> Inventory::selection(const sim::Character& character) const {
-    if (const auto* items = other(); items && vendor_side_ && vendor_selected_ < items->size()) {
-        return std::pair{(*items)[vendor_selected_], true};
+    if (vendor_side_) {
+        const TheirColumn theirs = their_column(character);
+        if (vendor_selected_ < theirs.items.size()) {
+            return std::pair{theirs.items[vendor_selected_], true};
+        }
     }
     const auto cats = categories(character);
     if (cats.empty()) {
@@ -170,7 +208,10 @@ bool Inventory::click(sim::Character& character, float x, float y) {
         const sim::Player* me = loot_world_->player();
         if (picked && box && me) {
             if (picked->second) {
-                box->take_item(*loot_world_, vendor_selected_, me->id());
+                const TheirColumn theirs = their_column(character);
+                if (vendor_selected_ < theirs.source.size() && character.can_carry_one_more(picked->first)) {
+                    box->take_item(*loot_world_, theirs.source[vendor_selected_], me->id());
+                }
             } else {
                 const auto def = character.rules().item_defs.find(picked->first);
                 if (def != character.rules().item_defs.end() && def->second.droppable) {
@@ -199,7 +240,7 @@ bool Inventory::click(sim::Character& character, float x, float y) {
         if (def != character.rules().item_defs.end()) {
             if (picked->second) {
                 const int price = game::buy_price(character, def->second);
-                if (character.money >= price) {
+                if (character.money >= price && character.can_carry_one_more(picked->first)) {
                     character.money -= price;
                     ++character.items[picked->first];
                 }
@@ -230,7 +271,9 @@ bool Inventory::click(sim::Character& character, float x, float y) {
 
 std::vector<std::pair<float, float>> Inventory::column(const sim::Character& character,
                                                        const std::vector<std::string>& items, float x,
-                                                       std::optional<std::size_t> selected) {
+                                                       std::optional<std::size_t> selected,
+                                                       const std::vector<std::string>& labels,
+                                                       const std::vector<bool>& ammo) {
     const auto rect = [&](const UiRect& r) { return UiRect{X(r.x), Y(r.y), X(r.w), Y(r.h)}; };
     std::vector<std::pair<float, float>> spans;
     float y = kTileTop;
@@ -242,7 +285,13 @@ std::vector<std::pair<float, float>> Inventory::column(const sim::Character& cha
         }
         const formats::ItemDef& def = found->second;
         const bool on = selected && *selected == i;
-        const std::string art = sprite(character, def, on);
+        std::string art = sprite(character, def, on);
+        if (i < ammo.size() && ammo[i] && !def.sprite_ammo.empty()) {
+            std::string file = on || def.sprite_ammo_unselected.empty() ? def.sprite_ammo : def.sprite_ammo_unselected;
+            std::replace(file.begin(), file.end(), '\\', '/');
+            std::transform(file.begin(), file.end(), file.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            art = file;
+        }
         const auto size = ui_.image_size(art);
         const float tw = size ? size->first : 128, th = size ? size->second : 64;
         // The art's used part: 100 wide; the sprite's height, or all of it
@@ -258,6 +307,18 @@ std::vector<std::pair<float, float>> Inventory::column(const sim::Character& cha
         if (on) {
             ui_.image("hud/selectionframe", rect({tile.x - 6, tile.y - 6, tile.w + 12, tile.h + 12}), {},
                       {0, 55.0f / 256, 191.0f / 256, 127.0f / 256});
+        }
+        // Its count (a vgui2::Label over the tile, VBarterUI): HudFont,
+        // bottom-right in a box 95 by 58 of the tile's 100 by 64 frame from
+        // its corner; white under the mouse, else LabelDimText.
+        if (i < labels.size() && !labels[i].empty()) {
+            if (const render::UiFont* f = ui_.font("HudFont")) {
+                const bool hovered = mouse_.first >= X(tile.x) && mouse_.first <= X(tile.x + tile.w) &&
+                                     mouse_.second >= Y(tile.y) && mouse_.second <= Y(tile.y + tile.h);
+                const float right = X(tile.x + tile.w * 0.95f), bottom = Y(tile.y + tile.h * 58.0f / 64.0f);
+                ui_.text(*f, std::round(right - ui_.text_width(*f, labels[i])), std::round(bottom - f->descent()), labels[i],
+                         hovered ? render::UiColor{1, 1, 1, 1} : render::UiColor::rgba8(160, 170, 149));
+            }
         }
         spans.emplace_back(Y(y), Y(y + h));
         y += h + kTileGap + (on ? 6 : 0);
@@ -293,15 +354,25 @@ void Inventory::draw(const sim::Character& character) {
         ui_.image(over(kLeft) ? "hud/barter_loot/bart_catcycle_l_dwn" : "hud/barter_loot/bart_catcycle_l_up", rect(kLeft));
         ui_.image(over(kRight) ? "hud/barter_loot/bart_catcycle_r_dwn" : "hud/barter_loot/bart_catcycle_r_up", rect(kRight));
         ui_.image("hud/catagory_icons/" + cat.icon, rect(kIcon));
-        tiles_ = column(character, cat.items, kTileX, vendor_side_ ? std::nullopt : std::optional(selected_));
+        // A stack's count over its tile: "\n%d/%d", its count and limit (shown at 1 too).
+        std::vector<std::string> labels;
+        for (const std::string& item : cat.items) {
+            const auto def = character.rules().item_defs.find(item);
+            const auto had = character.items.find(item);
+            labels.push_back(def != character.rules().item_defs.end() && def->second.stackable && had != character.items.end()
+                                 ? std::to_string(had->second) + "/" + std::to_string(def->second.stack_limit)
+                                 : std::string());
+        }
+        tiles_ = column(character, cat.items, kTileX, vendor_side_ ? std::nullopt : std::optional(selected_), labels);
     }
 
     // A container's: the loot picture and its items.
     if (loot_world_ && theirs) {
         ui_.image("hud/barter_loot/bart_icon_loot", rect(kVendorIcon));
-        vendor_selected_ = std::min(vendor_selected_, theirs->empty() ? 0 : theirs->size() - 1);
-        vendor_tiles_ = column(character, *theirs, kVendorTileX,
-                               vendor_side_ ? std::optional(vendor_selected_) : std::nullopt);
+        const TheirColumn shown = their_column(character);
+        vendor_selected_ = std::min(vendor_selected_, shown.items.empty() ? 0 : shown.items.size() - 1);
+        vendor_tiles_ = column(character, shown.items, kVendorTileX,
+                               vendor_side_ ? std::optional(vendor_selected_) : std::nullopt, shown.labels, shown.ammo);
     }
 
     // The vendor's: the cash register, its picture, its goods; the money.
@@ -311,9 +382,10 @@ void Inventory::draw(const sim::Character& character) {
             ui_.image_size(shop_->image)) {
             ui_.image(shop_->image, rect(kVendorImage));
         }
-        vendor_selected_ = std::min(vendor_selected_, shop_->items.empty() ? 0 : shop_->items.size() - 1);
-        vendor_tiles_ = column(character, shop_->items, kVendorTileX,
-                               vendor_side_ ? std::optional(vendor_selected_) : std::nullopt);
+        const TheirColumn shown = their_column(character);
+        vendor_selected_ = std::min(vendor_selected_, shown.items.empty() ? 0 : shown.items.size() - 1);
+        vendor_tiles_ = column(character, shown.items, kVendorTileX,
+                               vendor_side_ ? std::optional(vendor_selected_) : std::nullopt, shown.labels, shown.ammo);
         // (Vamp_MainFont has no digits.)
         if (const render::UiFont* f = ui_.face("Vamp_Ammo", static_cast<int>(std::lround(24 * ui_.height() / 720.0f)), 900)) {
             // "Current Money:" (strings.txt UI_Wallet_Strings).
@@ -368,11 +440,11 @@ void Inventory::draw(const sim::Character& character) {
     const std::string type = first_word(def.type);
     std::pair<std::string, bool> first;
     if (loot_world_ && vendors) {
-        first = {"Take", true};
+        first = {"Take", character.can_carry_one_more(picked->first)};
     } else if (loot_world_) {
         first = {def.droppable ? "Give" : "Can't drop", def.droppable};
     } else if (shop_ && vendors) {
-        first = {"Buy", character.money >= game::buy_price(character, def)};
+        first = {"Buy", character.money >= game::buy_price(character, def) && character.can_carry_one_more(picked->first)};
     } else if (shop_) {
         first = {def.droppable ? "Sell" : "Can't Sell", def.droppable};
     } else {

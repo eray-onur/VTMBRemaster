@@ -38,3 +38,18 @@ OpenBL: when an NPC dies (`World::hurt_npc`) its body keeps its `additionalequip
 
 The one-item kind's filter: `item_container_one_item_filtered` does nothing but set its `lootable_type` to 5 (its class, `0x10209ef0`); there is no filter on what goes in, only the one item.
 
+## Stacks
+
+Some items are carried as a count: `is_stackable` 1 in the item's file, with a `stack_limit` (10 if not given). There are 13:
+- blood packs and the blue blood packs, 10 each, and the elder vitae pack, 4;
+- the drug bottles and box, the car stereo, the rings and the watches, 10 each. Their `stacklimit` 100 ("maximum number in the stack") is a key neither DLL reads.
+
+- **Storage:** a stack is one item with a count (`m_iItemCount`) in the player's, a container's or a vendor's inventory.
+- **The limit** (`Inventory_Can_Insert`, `0x10334c20`): one more joins a stack only while it is under its limit. At the limit it is refused, silently: there is no second stack and no message. On the floor it stays where it lies. In a container, Take is greyed and does nothing; at a vendor, Buy is the same.
+- **Moving:** Take, Give, Buy, Sell, Drop and Use each move one unit; there is no quantity prompt.
+- **Prices:** each unit is priced on its own.
+- **Vendors:** their listed goods are never used up.
+- **The loot sound:** the loot screen's Take is the floor pickup (`0x10173f90`), so the item's `pickup` sound plays (a blood pack's `bloodpack_reload.wav`). A gun you carry already only gives its rounds, with the ammunition sound.
+
+What the screens show is in [UI.md](../UI.md#inventory). Code: `Character::can_carry_one_more`, `ui::Inventory::their_column`. Test: `tests/test_stacking.cpp`.
+

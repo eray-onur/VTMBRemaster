@@ -185,6 +185,12 @@ On the Sheet tab a click on a bubble raises its stat to it, a dot at a time whil
 
 **What the buttons do** (code: `ui::Inventory::take_request`, the viewer's `MapScene::inventory_action`): Equip takes a weapon in hand as its weapon menu's pick does (a melee weapon wielded, a gun readied) and wears the armour picked, Can't Equip for the one worn ([characters.md](scripting/characters.md#armour)); Use drinks a blood pack ([feeding.md](scripting/feeding.md#blood-packs)), Can't Use while the blood pool is full and the player unhurt (the pack's own test); Drop lays one of the item on the floor a step ahead, a gun with the rounds in its magazine, out of the hands first if it was the last one there (*OpenBL's place*: where the original's `dropitem` puts it was not traced). Not yet: the action of the occult items (`powerupability`, `occult_regen_trigger`: the client's `ActionClicked`, `0x10170580`), `Read`, `Use` for anything but blood packs.
 
+**Stacks and duplicates** (`VBarterUI`, the one panel of the inventory, loot and barter; [containers.md](scripting/containers.md#stacks)):
+- **Tiles:** a stack is one tile. On the player's side, an item that does not stack gets a tile per piece. The container's or vendor's column shows one tile per class, in the order first held.
+- **Already carried:** a class the player carries already shows its `ammo` art in the container's or vendor's column (guns, blood packs). With no `ammo` art it is not shown at all (`0x1016dfa4`).
+- **The count:** a label over the tile, in `HudFont` (`Vamp_Dialog_Base`, weight 900, 9 tall at 1280×720). It sits bottom-right in a box 95 by 58 of the tile's 100 by 64 frame from its corner. It is white under the mouse, else `LabelDimText` (160, 170, 149).
+- **What it says:** on the player's side, the count and the limit ("3/10", shown at 1 too); on the other side, the count ("3").
+
 Not yet: the item's `infomodel` turned in the panel's picture (its tile art stands in), a weapon's figures (Brawl Combat Requirement, Damage Potential, Lethality, Feat Adjustment, Base Damage, in yellow above its description), the wallet's picture by the money carried.
 
 

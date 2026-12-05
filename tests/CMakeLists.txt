@@ -64,6 +64,7 @@ add_executable(openbl_tests
     test_frenzy.cpp
     test_stealth_kill.cpp
     test_terminal.cpp
+    test_stacking.cpp
     test_text_data.cpp
     test_tth.cpp
     test_vcd.cpp
