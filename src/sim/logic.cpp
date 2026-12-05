@@ -563,14 +563,13 @@ private:
         }
         if (p) {
             const formats::Vec3 eye = p->eye();
-            // Flag_NPCClip: not within the player's PVS. (OpenBL tests the
-            // middle of where the NPC would stand; the original the maker's
-            // bounds.)
+            // Flag_NPCClip: not within the player's PVS: the maker's bounds,
+            // which for this point entity are its origin (0x101d1a90).
             if (value("Flag_NPCClip") == "1") {
                 const formats::BspFile& bsp = world.bsp();
                 if (bsp.visibility.clusters > 0 && !bsp.leafs.empty()) {
                     const std::int32_t mine = bsp.leafs[bsp.leaf_at(eye)].cluster;
-                    const std::int32_t its = bsp.leafs[bsp.leaf_at({at[0], at[1], at[2] + 36.0f})].cluster;
+                    const std::int32_t its = bsp.leafs[bsp.leaf_at(at)].cluster;
                     if (mine >= 0 && its >= 0) {
                         const std::vector<std::uint8_t> bits = bsp.visibility.decompress(mine);
                         if (static_cast<std::size_t>(its >> 3) < bits.size() &&

@@ -57,7 +57,6 @@ A zombie maker asks one thing first (`0x1034d0a0`): the player must be within it
 
 ### Where OpenBL differs
 
-- **The PVS test** uses the middle of where the NPC would stand; the original tests the maker's bounds.
 - **The child's name:** the original spawns it under the maker's name and renames it after. OpenBL names it first.
 - **`spawnflags` 0x200** is HL2's corpse fade, but no NPC code in `vampire.dll` was found to read it: `CorpseFade` is called only after gibbing (`0x102658f0`, `0x1032af40`). Nothing is done with it.
 - **A think never runs twice in a tick.** With `SpawnFrequency` 0 the original thinks again the next frame.
@@ -159,7 +158,7 @@ The Hollywood cemetery's gate zombies come from eight makers with type 2 and `us
 
 - **The lunge's timeout is 3.6 s,** `rules.txt`'s `LungeTimeMin` and `LungeTimeMax`. The original's `TASK_VZOMBIE_FEED_LUNGE_PATH` (`0x103e00ac`, `0x103e00ba`) reads the lunge's *distances* there instead, giving 98 to 160 seconds, and never reads the times. It shows only when the zombie cannot reach the player: the original's keeps lunge-running after them for minutes, OpenBL's gives up after 3.6 s.
 - **Its paths' ends:** the original's end within 24 units of the player (10 for the lunge) or where the player blocks the way; OpenBL's walker stops where the two hulls meet (33 across, centre to centre), which is where the original's are blocked.
-- **A provoked zombie stays hostile.** The original's NPC state falls back to idle in time.
+- **A provoked zombie keeps the player as its enemy** for good, standing where it cannot see them. What the original does when its enemy stays unseen (Source's enemy memory and the NPC state falling back to idle) was not read.
 - **Saved:** whether it has crawled out and its AI type. Not what it is doing, nor a grab under way.
 
 ## Not built
