@@ -478,6 +478,22 @@ void Hud::draw_lockpick(const sim::World& world) {
     ui_.image("hud/lockpick_progressbar", {x, y, w, h});
 }
 
+void Hud::draw_grab() {
+    if (!grab_) {
+        return;
+    }
+    // The client's CProgBar (the ProgBar message: shown, and its percent).
+    // Its art here is the targeted attack's bar, 256x64, filled from the
+    // left as far as the hold has left. OpenBL's: the art's choice and its
+    // place, above the use icon (the panel's drawing was not read).
+    const float s = ui_.height() / 720.0f;
+    const float w = std::round(256.0f * s), h = std::round(64.0f * s);
+    const float x = std::round((ui_.width() - w) * 0.5f), y = std::round(ui_.height() * 0.894f - 50.0f * s - h - 8.0f * s);
+    const float u = std::clamp(*grab_, 0.0f, 1.0f);
+    ui_.image("hud/targetedattack_progressliquid", {x, y, std::round(w * u), h}, {}, {0, 0, u, 1});
+    ui_.image("hud/targetedattack_progressbar", {x, y, w, h});
+}
+
 void Hud::draw_crosshair(const sim::World& world, sim::EntityId use_target, double now) {
     (void)now;
     if (world.player() && world.player()->dead()) {
@@ -789,6 +805,7 @@ void Hud::draw(const sim::World* world, sim::EntityId use_target, double now, bo
         draw_bars(*world, now);
         draw_use_icon(*world, use_target, now);
         draw_lockpick(*world);
+        draw_grab();
         draw_sneak(*world, now);
         if (crosshair) {
             draw_crosshair(*world, use_target, now);

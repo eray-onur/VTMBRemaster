@@ -75,6 +75,10 @@ What the player can use within reach (`World::use_target`) shows in the original
 
 Where OpenBL differs: the original drops a boss when its entity is removed, which for the claw's brother came 12.7 s after his death in the footage; OpenBL keeps bodies, so it drops a dead boss after those 12.7 s. The original's fade is 5 of 255 a frame; OpenBL's is half a second whatever the frame rate.
 
+### The zombie's hold
+
+While a zombie holds the player ([scripting/zombies.md](scripting/zombies.md#the-lunge-and-the-grab)) a bar shows how much of the hold is left, emptying as it runs out and jumping down at each key press. The original sends it as a `ProgBar` message (shown, and the percent) to the client's `CProgBar` panel. *OpenBL's:* the art (`hud/targetedattack_progressliquid`, the targeted attack's bar, filled from the left) and its place above the use icon; the panel's drawing was not read. Code: `ui::Hud::draw_grab`.
+
 ### Damage floaters
 
 The points of damage an NPC takes, rising over its head. `vampire.dll` queues them (`CBaseCombatCharacter::OnTakeDamage_Alive` `0x103302e0`, the queue `0x1023e4b0` and `0x1023ea20`) and `client.dll` draws them as sprites, a digit each (`0x1009a870`). Code: `game::DamageFloaters`; the viewer draws them. Checked against footage of the Chang brothers' fight.

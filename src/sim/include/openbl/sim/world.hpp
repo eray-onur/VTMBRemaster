@@ -905,6 +905,11 @@ const EntityClasses& entity_classes();
 // MaxLiveChildren and MaxNPCCount (the cops' CopGenerator). kNoEntity if
 // `maker` is no npc_maker or its limits forbid.
 EntityId spawn_from_maker(World& world, EntityId maker, bool force);
+// A point gib (Source's CGib; the class "gib") of `model` thrown from
+// `origin` at `velocity`, turning by `spin` (degrees a second about its
+// pitch and yaw), fading out after `life` seconds.
+EntityId throw_point_gib(World& world, std::string_view model, const formats::Vec3& origin,
+                         const formats::Vec3& velocity, const formats::Vec3& spin, float life);
 // An NPC a maker made has been killed: the maker's OnNPCDied (hurt_npc calls it).
 void maker_child_died(World& world, EntityId child);
 

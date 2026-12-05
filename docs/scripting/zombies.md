@@ -2,7 +2,9 @@
 
 `npc_VZombie` (48 placed in 4 maps) and the makers that spawn them, `npc_maker_zombie` (114 in 6 maps): the Hollywood cemetery's risen dead, the crackhouse's plague victims, the hospital's, and the Giovanni crypt's.
 
-Read from `vampire.dll`: `CNPC_VZombie` (`NPC_VZombie.cpp`, vtable `0x104d1d3c`), `CNPCMaker` (vtable `0x1049f404`) and `CNPCMaker_Zombie` (`0x104a0bbc`). Tests: `tests/test_zombies.cpp`.
+A zombie crawls out of the ground, shambles at the player and claws them, and now and then lunges to grab them and feed until they struggle free. The cemetery's bang on its gates instead. This page has the makers first, then [the zombie](#the-zombie), [the gates](#the-gates), and where OpenBL differs.
+
+Read from `vampire.dll`: `CNPC_VZombie` (`NPC_VZombie.cpp`, vtable `0x104d1d3c`), `CNPCMaker` (vtable `0x1049f404`) and `CNPCMaker_Zombie` (`0x104a0bbc`), and the player's side of the grab in `CBasePlayer`. Tests: `tests/test_zombies.cpp`.
 
 ## The makers
 
@@ -60,6 +62,111 @@ A zombie maker asks one thing first (`0x1034d0a0`): the player must be within it
 - **The corpse fade** (`spawnflags` 0x200) is not built.
 - **A think never runs twice in a tick.** With `SpawnFrequency` 0 the original thinks again the next frame.
 - **Not built:** removing a maker that has no model.
+
+## The zombie
+
+Code: `game::Zombies` (`src/game/zombies.cpp`) runs every `npc_VZombie`; `sim::Npc` sets it up; `game::NpcCombat` and `game::NpcReactions` leave the class alone. The viewer prints what they do ("zombie: … crawls out of the ground").
+
+### As it spawns
+
+`Spawn` and `NPCInit` (`0x103df170`, `0x103defc0`), whatever its keys say:
+
+- **Its fists:** `item_w_zombie_fists` (3 dice of bashing, `Close_Combat_Brawl`). The maps' `additionalequipment` is ignored.
+- **No notice of the Masquerade:** its five `pl_` reaction levels are 999999, so it never investigates, flees or attacks over the player's crimes or powers.
+- **Its voice** is `Zombie_Male` or `Zombie_Female` by its sex (`SetModel`, `0x103e0540`), whatever its template names.
+- **It is not drawn** until it crawls out.
+- **Its first lunge** may come `DelayInitial` (10 s) later at the soonest.
+
+The `Zombie` template (`npctemplate009.txt`) gives it 50 health, Strength 5, bashing damage cut to 45%, `Disallow_Knockbacks`, bad blood, and a feed on it that always succeeds.
+
+### Out of the ground
+
+Its first think is `SCHED_VZOMBIE_CRAWL_OUT_OF_GROUND`: it is shown and plays `ACT_GETUP_FRONT` (the models' `CrawlOut`, four seconds). Nothing interrupts it. A zombie that is hidden, or held by `DisableThink`, crawls out when it first thinks.
+
+### AI types
+
+The `ZombieAIType` key (a number), a maker's `Flag_ZombieAIType`, or the `SetZombieAIType` input (a name; `0x103e0e30`).
+
+| # | Name | What it does |
+|---|---|---|
+| 0 | `None` | Idle, it goes about its interesting places if it has any. With the player for its enemy it attacks. |
+| 1 | `AttackPlayer` | The player is its enemy from the start. Farther from the player than its `remove_distance` (1024 if not given), it dies. |
+| 2, 3 | `AttackNearestGate`, `AttackNextNearestGate` | Its interesting places. The two are the same code; nothing looks for a gate. See [the gates](#the-gates). |
+| 4 | `AttackRandom` | Set by the input or a maker, it becomes 1, 2 or 3 at random. Written as a key it stays 4 and acts as 2. |
+| 5 | `Idle` | Stands still. |
+| 6 | `Wander` | Its interesting places, as 2. |
+| 7 | `FearPlayer` | Cowers where it stands, turning to keep the player in front of it. |
+| 8 | `FearFacing` | Cowers without turning. |
+
+- **Struck by the player**, a zombie of any type has the player for its enemy from then on. One that cowered becomes `AttackPlayer` for good.
+- **Cowering** is `ACT_COWER`, `ACT_COWER2` or `ACT_COWER3`, one rolled as the zombie is made. Only the plague victims' models have them, and only the crackhouse uses the fear types.
+- **A type 0 zombie that hates the player** (`player_reaction` `D_HT`) takes them for its enemy when it sees them. *OpenBL's reading:* the original gives every zombie a class hatred of the player, and how that ranks against a `D_NU` of its own was not read; the Giovanni crypt's puzzle zombies are `D_NU` until a relay sets `D_HT`, which fits the zombie's own key winning.
+
+### Fighting
+
+`SelectSchedule` (`0x103df2e0`), with the player for its enemy:
+
+- **It sees them** (`FVisible`, `0x103e0bc0`: no line of sight is asked, so walls do not hide the player; Obfuscate does): `SCHED_VZOMBIE_MELEE_ATTACK`. It walks up at its run, a shamble of 17 units a second, then makes one of its fists' attacks, picked by their weights: `Claw1`, `Claw2` (twice as likely) or `Lunge`. Their hit records strike as any NPC's ([melee.md](melee.md)).
+- **No way to them:** it waits two to three seconds facing them, then tries again.
+- **It does not see them:** it stands. A zombie never hunts where it last saw the player.
+
+**Every hit makes it flinch** (`OnTakeDamage`, `0x103e06d0`): `ACT_BIG_FLINCH`, whatever it was doing, even when the blow did no damage. It is not knocked back, and it neither dodges nor blocks.
+
+### The lunge and the grab
+
+Ten times a second (`RunAI`, `0x103df850`), a zombie of type 0 or 1 that sees its enemy 98 to 160 units away, is not mid-attack, and has waited out its timer, lunges 2 times in 100. Its next lunge is 20 seconds later at the soonest, whether or not this one lands. All figures are `rules.txt`'s `Zombie_Grapple_Info`.
+
+- **The lunge** (`SCHED_VZOMBIE_FEED_LUNGE`): it runs at the player with `ACT_ZOMBIE_FEED_LUNGE`, 54 units a second.
+- **The grab** (`TASK_VZOMBIE_ATTEMPT_FEED`): it has the player grab *it*. `CBasePlayer::BeFedOnByZombie` (`0x10168700`) starts the player's own grapple, type 8, with the zombie as its partner. It is refused when the player is in any grapple already, is crouched with no room to stand, or is more than 64 units away over the ground.
+- **The embrace** is the feed's ([feeding.md](feeding.md#the-embrace)) with `ACT_ZOMBIE_FEEDING_…` activities: the grab, the bite, then the feed loop while the player is held, then a release. The activities' numbers run the other way round for the first three, so there the player plays the `VICTIM` side and the zombie the `ATTACKER`'s. In the releases the player plays the `ATTACKER` side and the zombie the `VICTIM`'s, whose motion carries it off. A zombie with its back to a wall cannot be shoved off, so the player is thrown back instead.
+- **Held** (`0x10169960`): the hold lasts 9 seconds. Each frame with a new press of attack, jump, a movement key or feed takes 0.3 seconds off it. From 1.3 seconds in, the player takes 1 point of claw damage every 0.2 seconds, not soaked. With no key pressed that is 39 points.
+- **Free:** when the hold is over the release plays as the loop's round ends. The zombie never lets go by itself; it dying or being removed ends the hold too.
+- **Meanwhile:** the player cannot move, is seen in third person, puts their weapon away, and makes no frenzy check. The player does not feed on the zombie. No grapple sounds play.
+- **The bar:** the original sends a `ProgBar` message with the percent of the hold left. Code: `sim::Player::begin_zombie_grab`, `grab_tick`; `game::FeedAnimation::start_zombie`; `ui::Hud::draw_grab`.
+
+No other NPC grabs the player: every other grapple in `vampire.dll` has the player as the attacker.
+
+### Damage
+
+- **A gun's shot to the head** (`TraceAttack`, `0x103e0430`): the shot's multiplier becomes `zombie_headshot_mod`, 10, over the head's usual doubling. Blood bursts from the head (`zombie_headshot_dmg_emitter`).
+- **A melee blow's** multiplier is `zombie_melee_mod`, 1: no change.
+- There is no instant kill: with 50 health, most head shots kill by the damage alone.
+
+### Death
+
+`CreateCorpse` (`0x103dfbb0`):
+
+- **Blown apart:** a hit of more than `zombie_gib_amt` (100) over the health it had left marks it. When it dies a chunk of flesh flies from its head, its template's `DeathGib` model (`models/gibs/hgibs.mdl`) breaks into its six pieces (jaw, arms, leg, skull, torso), one time in twenty a severed arm drops, and the zombie is removed.
+- **`should_ragdoll` 1:** a ragdoll, as any NPC.
+- **Otherwise:** it plays its death (`ACT_CAULDRON_DEATH`) and lies as that ends.
+
+## The gates
+
+The Hollywood cemetery's gate zombies come from eight makers with type 2 and `use_interesting` 1. They go to the two `zombie_bang_gate` places, and each bang of the gate takes a point of its health.
+
+- **The places** are [interesting places](interesting_places.md). The zombie has its own copies of the schedules (`SCHED_VZOMBIE_WALK_TO_INTERESTING_PLACE`…), which seeing the player does not interrupt and which do not wait for the player to be able to see it before it sets off again.
+- **The type** `zombie_bang_gate` plays `ACT_IDLE` 1 time in 100 and `ACT_MELEE_ATTACK_HEAVY` (`BangGate`) 5 in 100; the rest of the hundred is its idle too.
+- **The bang:** `BangGate` carries animation event 1003 with option 1, and the place fires `OnAnimEvent1`. The map takes a point of health off the gate with it (`gate_north,RemoveHealth,1`) and counts it for the quest. *Inferred:* the code that fires the output was not found; 1003 is Source's "fire the script's event of this number", and the event and the output are the only ones of their kind here.
+
+## Where OpenBL differs
+
+- **Struck while crawling out**, a zombie that does not ragdoll dies. The original forces its death schedule on it alive, so it plays its death and becomes a corpse without `OnDeath` firing; OpenBL kills it, and `OnDeath` fires.
+- **The crawl** is always the `CrawlOut` sequence. The original picks by weight between it and `GetUpFront`, which the men's models also file under `ACT_GETUP_FRONT`.
+- **A zombie a scripted sequence takes before it has crawled out** is out at once. The original finishes the crawl first.
+- **A lunge that gets nowhere** ends after 6 seconds. The original's timeout is 98 to 160 seconds: it reads the lunge's distances where its times were meant (`LungeTimeMin` and `Max` are never read).
+- **How near it walks before it claws** (40 units) and where its lunge ends are OpenBL's: the original's paths end where the hulls meet.
+- **The progress bar's art and place** are OpenBL's choice: the targeted attack's bar, above the use icon. The client's panel was not read.
+- **A provoked zombie stays hostile.** The original's NPC state falls back to idle in time.
+- **Its animated death** leaves the zombie itself lying as the corpse. The original puts a prop in its pose and removes it.
+- **Saved:** whether it has crawled out and its AI type. Not what it is doing, nor a grab under way.
+
+## Not built
+
+- `SCHED_VZOMBIE_WANDER`: with no place to go to, the original shuffles to the nearest node. OpenBL's zombie stands.
+- The idle groans (`float_1` to `float_12`: within 250 units of the player, one check in ten).
+- `OnAttackedVictim`: what fires it was not found.
+- The corpse fade of a maker's `Flag_Fade` children.
+- Deaths at an interesting place, and the other gaps [interesting_places.md](interesting_places.md) lists.
 
 ## Two NPC inputs the zombie maps use
 

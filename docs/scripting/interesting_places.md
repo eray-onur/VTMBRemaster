@@ -21,7 +21,7 @@ Read from `vampire.dll`: the entity `CAI_InterestingPlace` (its spawn `0x102d9c2
 | `holster_weapon` | 1: it puts its weapon away there (not built) |
 
 - **Inputs:** `Enable`, `Disable`. Disabled, a place sends off whoever it has (`0x102daac0`): an NPC on its way gives it up, and looks again in 5 to 10 s; one at its activity is done there as if its time were up, by the way out if the type has one.
-- **Outputs:** `OnNPCArrived` and `OnNPCLeft`, the NPC the activator; `OnAnimEvent1` (four uses, the zombies at the cemetery gates; not built).
+- **Outputs:** `OnNPCArrived` and `OnNPCLeft`, the NPC the activator; `OnAnimEvent1` (four uses, the zombies at the cemetery gates): animation event 1003 in what the NPC plays there fires the `OnAnimEvent` of the event's number ([zombies.md](zombies.md#the-gates)).
 - **Hidden or not:** 84 places have `StartHidden` 1, Doris's coffee and soda spots among them. Nothing in the place's code looks at it: enabled, they are gone to.
 
 ## The NPC
@@ -99,7 +99,7 @@ Read from `vampire.dll`: its wait and talk thinks (`0x102dc180`, `0x102dbfb0`), 
 
 ## Where OpenBL differs
 
-- **Who.** The classes whose idle is `CAI_BaseNPCTroika`'s (humans, pedestrians, vampires, cops: `game::disposition_idle_class`). The rats', dogs' and zombies' own versions of the schedules (`SCHED_VSCURRYING_…`, `SCHED_VZOMBIE_…`) are not built: 86 rats and the cemetery's zombies stay where they are.
+- **Who.** The classes whose idle is `CAI_BaseNPCTroika`'s (humans, pedestrians, vampires, cops: `game::disposition_idle_class`). The zombies go about theirs too, by their own copies of the schedules (`SCHED_VZOMBIE_…`), which seeing the player does not interrupt and which have no wait for the player's view ([zombies.md](zombies.md#the-gates)). The rats' and dogs' own versions (`SCHED_VSCURRYING_…`) are not built: 86 rats stay where they are.
 - **The spot** is taken as the walk ends within 4 units of it; whether another NPC already stands on a spot of the same place is not looked at.
 - **A looping activity** is changed at its pick, not at its loop's end.
-- Not built: the weapon put away, deaths at a place, `OnAnimEvent1`, the stops at patrol points ([patrols.md](patrols.md)). Of all this only whether a place is enabled is saved: an NPC picks anew after a load.
+- Not built: the weapon put away, deaths at a place, the stops at patrol points ([patrols.md](patrols.md)). Of all this only whether a place is enabled is saved: an NPC picks anew after a load.

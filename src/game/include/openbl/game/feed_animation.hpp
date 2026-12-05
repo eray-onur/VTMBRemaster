@@ -15,6 +15,15 @@
 // the player off, when its back is to a wall (sim::thrown_back); the
 // player's feet follow where the body landed. A rat (grapple type 6) plays
 // ACT_RAT_FEED_ENGAGE, _LOOP and _RELEASE instead, with no bite.
+//
+// A zombie's grab (docs/scripting/zombies.md#the-grab) is the same grapple,
+// type 8, the player still its "attacker" (BeFedOnByZombie, 0x10168700):
+// ACT_ZOMBIE_FEEDING_<phase>..., the phases as the feed's with "the player
+// feeds" read as "the player is still held" (0x10165f20). Its activities'
+// numbers run the other way round for the grab, the bite and the loop, so
+// there the player plays the VICTIM side and the zombie the ATTACKER's; in
+// the releases the player plays the ATTACKER side and the zombie the
+// VICTIM's, whose motion carries it off.
 
 #include "openbl/game/camera.hpp"
 #include "openbl/game/npc_actions.hpp"
@@ -72,6 +81,12 @@ public:
     // (RELEASE_TO_MEZ), else plain (0x10165ae0).
     bool start(sim::World& world, NpcActions& actions, sim::Player& player, const std::string& player_model,
                sim::EntityId victim, float time, bool seductive = false);
+    // A zombie has the player grab it (the grapple of type 8): both turned
+    // and placed as for a feed, the engagement started. False (nothing done)
+    // if the models lack the activities on both sides. update()'s `feeding`
+    // is then whether the player is still held (sim::Player::held).
+    bool start_zombie(sim::World& world, NpcActions& actions, sim::Player& player, const std::string& player_model,
+                      sim::EntityId zombie, float time);
     // Each frame (`feeding`: the player still feeds): what the player's body
     // plays now; empty once the release is over.
     struct Body {
@@ -90,6 +105,8 @@ public:
     bool rat() const { return rat_; }
     // The seductive embrace.
     bool seductive() const { return seductive_; }
+    // A zombie's grab.
+    bool zombie() const { return zombie_; }
     // The release playing throws the player off.
     bool thrown() const { return thrown_; }
 
@@ -123,7 +140,8 @@ private:
     std::string prefix_ = "FEEDING";                 // RAT_FEED for a rat, SEDUCTIVE for the seduction.
     std::string attacker_size_, victim_size_, side_; // TALLVICTIM, TALLATTACKER, BACK.
     float yaw_ = 0;
-    bool rat_ = false, thrown_ = false, seductive_ = false;
+    bool rat_ = false, thrown_ = false, seductive_ = false, zombie_ = false;
+    bool partner_male_ = true, player_male_ = true;
     enum class Phase { Engage, Bite, Loop, Release } phase_ = Phase::Engage;
     float phase_start_ = 0, phase_length_ = 0;
     Body body_;

@@ -12,6 +12,7 @@
 #include "openbl/formats/state_tree.hpp"
 #include "openbl/formats/vdata.hpp"
 #include "openbl/sim/physics.hpp"
+#include "openbl/sim/zombie.hpp"
 
 #include <array>
 #include <functional>
@@ -111,6 +112,8 @@ struct Rules {
     std::vector<formats::LevelingTemplate> leveling;
     // rules.txt's Physics_Hand: what the player can lift and how.
     PhysicsHandRules hand;
+    // rules.txt's Zombie_Grapple_Info: the zombies' lunge and hold.
+    ZombieGrabRules zombie_grab;
     // rules_tables.txt: number tables by name (Barter_Buy_Adjustment, ...),
     // then feats.txt's (Inspection_Vision_Distances, ...).
     std::vector<formats::RuleTable> tables;

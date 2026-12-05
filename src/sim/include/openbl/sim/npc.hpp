@@ -23,7 +23,22 @@ enum class ScriptState : std::uint8_t { None, WalkToMark, RunToMark, CustomMoveT
 
 class Npc final : public Entity {
 public:
-    using Entity::Entity;
+    // A zombie (npc_VZombie; docs/scripting/zombies.md) arms and sets
+    // itself up as it spawns, whatever its keys say (CNPC_VZombie's Spawn
+    // and NPCInit, 0x103df170 and 0x103defc0): its fists
+    // (item_w_zombie_fists), and no notice taken of the player's crimes or
+    // supernatural displays (the five pl_ levels at 999999).
+    Npc(EntityId id, formats::BspEntityPairs kv);
+
+    // How many times it has been struck (every hit that reaches its
+    // OnTakeDamage, hurting or not): a zombie flinches at each.
+    // And who struck it last (kNoEntity: no one, or the world).
+    std::uint32_t hits() const { return hits_; }
+    EntityId last_attacker() const { return last_attacker_; }
+    void note_hit(EntityId attacker) {
+        ++hits_;
+        last_attacker_ = attacker;
+    }
 
     // Dead (World::hurt_npc): what the body holds from now on. Its
     // additionalequipment when it was not dropped on the floor (`dropped`:
@@ -95,6 +110,8 @@ private:
     std::optional<PatrolPath> patrol_;
     std::uint32_t patrol_epoch_ = 0;
     std::vector<std::string> patrol_warnings_;
+    std::uint32_t hits_ = 0;
+    EntityId last_attacker_ = kNoEntity;
 };
 
 } // namespace openbl::sim

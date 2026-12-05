@@ -36,7 +36,8 @@ add_library(openbl_game
     sound_player.cpp
     terminal.cpp
     terminal_display.cpp
-    travel.cpp)
+    travel.cpp
+    zombies.cpp)
 add_library(openbl::game ALIAS openbl_game)
 
 target_include_directories(openbl_game PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)

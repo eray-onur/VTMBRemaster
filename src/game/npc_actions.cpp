@@ -507,13 +507,20 @@ void NpcActions::footsteps(sim::World& world, sim::EntityId id, const Sequence& 
         return;
     }
     for (const formats::MdlEvent& ev : s.file->sequences[s.index].events) {
-        if (ev.id < 2050 || ev.id > 2053) {
+        const bool script = ev.id == 1003;
+        if (!script && (ev.id < 2050 || ev.id > 2053)) {
             continue;
         }
         for (float k = std::floor(from); k <= std::floor(to); k += 1.0f) {
             const float at = k + ev.cycle;
             if (at > from && at <= to) {
-                sim::play_npc_footstep(world, id, ev.id >= 2052);
+                if (script) {
+                    if (script_events_.size() < 256) {
+                        script_events_.push_back({id, std::atoi(ev.options.c_str())});
+                    }
+                } else {
+                    sim::play_npc_footstep(world, id, ev.id >= 2052);
+                }
             }
         }
     }

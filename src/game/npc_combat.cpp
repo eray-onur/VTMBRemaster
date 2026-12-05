@@ -1,5 +1,7 @@
 #include "openbl/game/npc_combat.hpp"
 
+#include "openbl/sim/zombie.hpp"
+
 #include "openbl/formats/keyvalues.hpp"
 #include "openbl/formats/path.hpp"
 #include "openbl/sim/collision.hpp"
@@ -91,6 +93,9 @@ NpcCombat::Fighter* NpcCombat::fighter(sim::World& world, sim::EntityId id) {
     unarmed_[id] = true;
     if (!e || !rules || !world.character(id)) {
         return nullptr;
+    }
+    if (sim::zombie_class(e->classname())) {
+        return nullptr; // A zombie's fight is its own (game::Zombies).
     }
     const auto item = rules->item_defs.find(e->value("additionalequipment"));
     // The Chang brothers (npc_VChangBros*, sp_giovanni_5): their blade and

@@ -135,6 +135,7 @@ Rules Rules::load(const vfs::GameFileSystem& files) {
     };
     Rules r;
     r.health = HealthRules::from_rules_txt(doc("vdata/system/rules.txt"));
+    r.zombie_grab = ZombieGrabRules::from_rules_txt(doc("vdata/system/rules.txt"));
     {
         // The file writes `Hand_Damping"` with a stray quote, which throws
         // the reading of the Strength_1 block after it off. OpenBL reads the

@@ -5,9 +5,11 @@
 #include "openbl/sim/damage.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/world.hpp"
+#include "openbl/sim/zombie.hpp"
 
 #include <algorithm>
 #include <cstdlib>
+#include <random>
 #include <string>
 #include <tuple>
 
@@ -26,6 +28,19 @@ bool carriable(const Rules& rules, std::string_view item) {
 }
 
 } // namespace
+
+Npc::Npc(EntityId id, formats::BspEntityPairs kv) : Entity(id, std::move(kv)) {
+    if (zombie_class(classname())) {
+        set_value("additionalequipment", "item_w_zombie_fists");
+        for (const char* key : {"pl_investigate", "pl_criminal_flee", "pl_criminal_attack", "pl_supernatural_flee",
+                                "pl_supernatural_attack"}) {
+            set_value(key, "999999");
+        }
+        if (value("ZombieAIType").empty()) {
+            set_value("ZombieAIType", "0");
+        }
+    }
+}
 
 std::optional<float> Npc::floor_under(const World& world, const Entity& e, float reach, bool step_out) {
     // Source's "pizza box": the hull's width, no height (CAI_MoveProbe's
@@ -144,6 +159,17 @@ bool Npc::input(World& world, std::string_view name, std::string_view parameter,
     // damage from the activator (the cemetery's shot zombies take 500).
     if (formats::iequals(name, "TakeDamage")) {
         world.hurt_npc(id(), static_cast<float>(std::atoi(std::string(parameter).c_str())), 0, activator);
+        return true;
+    }
+    // SetZombieAIType (0x103e0e30, a zombie's): the type by name;
+    // AttackRandom is one of the three attack types, chosen now.
+    if (formats::iequals(name, "SetZombieAIType") && zombie_class(classname())) {
+        int type = zombie_ai_from_name(parameter);
+        if (type == static_cast<int>(ZombieAi::AttackRandom)) {
+            type = std::uniform_int_distribution<int>(1, 3)(world.sound_rng());
+        }
+        set_value("ZombieAIType", std::to_string(type));
+        world.touch();
         return true;
     }
     // DisableThink (InputDisableThink, 0x1029f2a0): its think skipped from

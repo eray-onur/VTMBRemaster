@@ -503,7 +503,7 @@ const NpcSenses& Perception::senses_of(World& world, EntityId npc) {
     return senses_.emplace(npc, npc_senses(*world.rules(), *world.entity(npc))).first->second;
 }
 
-bool Perception::sees_player(World& world, EntityId npc) {
+bool Perception::sees_player(World& world, EntityId npc, bool line_of_sight) {
     Player* p = world.player();
     if (!p || p->dead() || !world.rules() || !alive_npc(world, npc)) {
         return false;
@@ -533,9 +533,11 @@ bool Perception::sees_player(World& world, EntityId npc) {
     }
     // In clear sight: nothing between, or what the line meets the player
     // itself (FVisible: the trace's entity the target).
-    const Trace t = world.trace(eye, target, {0, 0, 0}, {0, 0, 0}, kSightMask, npc);
-    if (t.fraction < 1 && !t.start_solid && !within(t.end, *p)) {
-        return false;
+    if (line_of_sight) {
+        const Trace t = world.trace(eye, target, {0, 0, 0}, {0, 0, 0}, kSightMask, npc);
+        if (t.fraction < 1 && !t.start_solid && !within(t.end, *p)) {
+            return false;
+        }
     }
     // Obfuscated: seen only by true sight within its distance, or by an
     // NPC with Auspex or Divine Vision in force (0x10146b20).

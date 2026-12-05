@@ -492,6 +492,12 @@ void Player::move(World& world, const UserCommand& given, float dt) {
         cmd.forward = cmd.side = 0;
         cmd.jump = false;
     }
+    if (grab_) {
+        // In a zombie's hold (MOVETYPE_NONE while the grapple lasts).
+        cmd.forward = cmd.side = 0;
+        cmd.jump = cmd.crouch = false;
+        cmd.driven.reset();
+    }
     dt = std::min(dt, 0.1f);
     facing_ = cmd.yaw;
     view_pitch_ = cmd.pitch;
@@ -743,6 +749,57 @@ void Player::hurt_events(World& world, int taken) {
         if (dead()) {
             world.entity(e)->fire_output(world, "OnPlayerKilled", id());
         }
+    }
+}
+
+bool Player::begin_zombie_grab(World& world, EntityId zombie) {
+    const Entity* z = world.entity(zombie);
+    const Character* zc = world.character(zombie);
+    if (!z || z->removed() || !zc || sim::dead(*zc) || dead() || feeding_ || grab_) {
+        return false;
+    }
+    const ZombieGrabRules r = world.rules() ? world.rules()->zombie_grab : ZombieGrabRules{};
+    if (crouched_) {
+        const Trace up = world.trace(feet_, feet_, {-16, -16, 0}, {16, 16, 72}, contents::PlayerSolid, id());
+        if (up.start_solid) {
+            return false;
+        }
+    }
+    const Vec3 at = z->position();
+    if (std::hypot(at[0] - feet_[0], at[1] - feet_[1]) > r.reach) {
+        return false;
+    }
+    grab_ = Grab{zombie, true, world.time() + r.break_time, world.time() + r.damage_first, r.break_time};
+    return true;
+}
+
+std::optional<float> Player::grab_left(const World& world) const {
+    if (!held() || grab_->break_time <= 0) {
+        return std::nullopt;
+    }
+    return std::clamp(static_cast<float>((grab_->break_at - world.time()) / grab_->break_time), 0.0f, 1.0f);
+}
+
+void Player::grab_tick(World& world, bool pressed) {
+    if (!grab_ || !grab_->held) {
+        return;
+    }
+    // The zombie gone or dead lets go (the grapple's update, 0x10165f20).
+    const Entity* z = world.entity(grab_->zombie);
+    const Character* zc = world.character(grab_->zombie);
+    if (!z || z->removed() || !zc || sim::dead(*zc) || dead()) {
+        grab_->held = false;
+        return;
+    }
+    const ZombieGrabRules r = world.rules() ? world.rules()->zombie_grab : ZombieGrabRules{};
+    if (pressed) {
+        grab_->break_at -= r.break_press;
+    }
+    if (world.time() >= grab_->break_at) {
+        grab_->held = false; // Broken free: the release plays as the round of the loop ends.
+    } else if (world.time() >= grab_->damage_at) {
+        grab_->damage_at += r.damage_step;
+        hurt(world, static_cast<float>(r.damage), damage_bits::ClawBite, grab_->zombie);
     }
 }
 

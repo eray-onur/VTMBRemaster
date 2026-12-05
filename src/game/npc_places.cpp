@@ -1,5 +1,7 @@
 #include "openbl/game/npc_places.hpp"
 
+#include "openbl/sim/zombie.hpp"
+
 #include "openbl/formats/keyvalues.hpp"
 #include "openbl/game/npc_bodies.hpp"
 #include "openbl/sim/damage.hpp"
@@ -222,13 +224,28 @@ void NpcPlaces::update(sim::World& world, NpcActions& actions, float time, float
             npcs_.push_back(static_cast<sim::EntityId>(counted_));
         }
     }
+    // Animation event 1003 in what an NPC plays at its place: the place's
+    // OnAnimEvent of the event's number (a zombie's BangGate, event 1: the
+    // cemetery's gates lose a point of health each). The numbers 0 to 7.
+    for (const NpcActions::ScriptEvent& ev : actions.take_script_events()) {
+        const auto v = visitors_.find(ev.npc);
+        if (v == visitors_.end() || v->second.stage != Stage::Stay || ev.number < 0 || ev.number > 7) {
+            continue;
+        }
+        if (sim::Entity* place = world.entity(v->second.place); place && !place->removed()) {
+            place->fire_output(world, "OnAnimEvent" + std::to_string(ev.number), ev.npc);
+        }
+    }
     for (const sim::EntityId id : npcs_) {
         sim::Entity* e = world.entity(id);
         const auto it = visitors_.find(id);
-        // The classes whose idle is CAI_BaseNPCTroika's (0x102af6eb); the
-        // rats', dogs' and zombies' own schedules are not built.
+        // The classes whose idle is CAI_BaseNPCTroika's (0x102af6eb), and
+        // the zombies (their own copies of the schedules, SCHED_VZOMBIE_...;
+        // docs/scripting/zombies.md#the-gates); the rats' and dogs' own
+        // schedules are not built.
+        const bool zombie = e && sim::zombie_class(e->classname());
         const bool wants = e && !e->removed() && e->number("use_interesting") != 0 &&
-                           disposition_idle_class(e->classname());
+                           (disposition_idle_class(e->classname()) || zombie);
         if (!wants) {
             // Told to stop (UseInteresting 0), or gone: its place is free.
             // Where it was last is kept, should it go on again.
@@ -424,8 +441,9 @@ void NpcPlaces::update(sim::World& world, NpcActions& actions, float time, float
             }
             break;
         case Stage::Wait:
-            // TASK_WAIT_PVS: it sets off again once the player could see it.
-            if (!in_player_pvs || in_player_pvs(id)) {
+            // TASK_WAIT_PVS: it sets off again once the player could see it
+            // (a zombie's schedule has no such wait).
+            if (zombie || !in_player_pvs || in_player_pvs(id)) {
                 v.stage = Stage::None;
                 v.retry_at = 0;
             }

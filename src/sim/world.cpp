@@ -1018,6 +1018,15 @@ bool World::hurt_npc(EntityId id, float points, int bits, EntityId attacker) {
         note_damage({id, points, bits, attacker});
         make_noise(NoiseType::NpcTakeDamage, e->origin(), id);
     }
+    if (Npc* npc = dynamic_cast<Npc*>(e)) {
+        npc->note_hit(attacker);
+        // CNPC_VZombie::OnTakeDamage (0x103e06d0): a hit more than
+        // zombie_gib_amt (100) over the hit points it has left marks it to
+        // be blown apart when it dies, for good.
+        if (zombie_class(e->classname()) && points > static_cast<float>(kZombieGibAmount + hit_points(*c))) {
+            e->set_value("zombie_gib", "1");
+        }
+    }
     const bool hurt = take_damage(*c, points, bits) > 0;
     if (hurt) {
         e->fire_output(*this, "OnDamaged", attacker);

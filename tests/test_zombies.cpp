@@ -1,8 +1,18 @@
 #include "openbl/formats/bsp.hpp"
+#include "openbl/game/feed_animation.hpp"
+#include "openbl/game/nav.hpp"
+#include "openbl/game/npc_actions.hpp"
+#include "openbl/game/npc_owner.hpp"
+#include "openbl/game/npc_places.hpp"
+#include "openbl/game/player_body.hpp"
+#include "openbl/game/session.hpp"
+#include "openbl/game/zombies.hpp"
 #include "openbl/sim/character.hpp"
+#include "openbl/sim/frenzy.hpp"
 #include "openbl/sim/npc.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/world.hpp"
+#include "openbl/sim/zombie.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
 #include "test_support.hpp"
 
@@ -10,6 +20,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -40,6 +52,31 @@ std::vector<EntityId> living(World& world, std::string_view name) {
 int count(const RecordingScriptHost& scripts, std::string_view statement) {
     return static_cast<int>(std::count_if(scripts.calls.begin(), scripts.calls.end(),
                                           [&](const auto& c) { return c.statement == statement; }));
+}
+
+// The crypt's zombies that are there from the start with 200 units of
+// open floor in front of them.
+std::vector<EntityId> open_zombies(World& w, Player& player) {
+    std::vector<EntityId> out;
+    for (const EntityId id : w.find_by_class("npc_VZombie")) {
+        const Entity* e = w.entity(id);
+        if (e->hidden()) {
+            continue;
+        }
+        const formats::Vec3 at = e->position();
+        const float yaw = e->yaw() * 3.14159265f / 180.0f;
+        bool open = true;
+        for (const float d : {90.0f, 130.0f, 200.0f}) {
+            const formats::Vec3 to{at[0] + d * std::cos(yaw), at[1] + d * std::sin(yaw), at[2] + 4.0f};
+            const Trace tr = w.trace({at[0], at[1], at[2] + 40}, {to[0], to[1], to[2] + 40}, {-16, -16, -30},
+                                     {16, 16, 30}, contents::Solid, id);
+            open = open && player.teleport(w, to) && tr.fraction >= 1.0f;
+        }
+        if (open) {
+            out.push_back(id);
+        }
+    }
+    return out;
 }
 
 // A zombie maker's keys, as the cemetery's have them.
@@ -225,4 +262,444 @@ TEST_CASE("Makers: Enable makes one at once, MaxLiveChildren, MaxNPCCount, OnNPC
     world.queue_input("seen", "DisableThink", "0", 0, kNoEntity, kNoEntity);
     world.advance(0.05);
     CHECK_FALSE(world.entity(held)->think_disabled());
+}
+
+TEST_CASE("Zombies integration: out of the ground, clawing the player, flinching, dying its own way, blown apart") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {});
+    session.start("sp_giovanni_4");
+    sim::World& w = session.world();
+    sim::Player& player = *w.player();
+    game::NpcActions actions(fs);
+    game::Zombies zombies(fs);
+    const auto graph = game::NavGraph::load(fs, session.map());
+    std::mt19937 rng(7);
+    const std::vector<EntityId> all = open_zombies(w, player);
+    REQUIRE(all.size() >= 3);
+    const EntityId first = all[0];
+    const Entity* z = w.entity(first);
+    // A zombie arms itself, and takes no notice of the player's crimes.
+    CHECK(z->value("additionalequipment") == "item_w_zombie_fists");
+    CHECK(z->value("pl_criminal_attack") == "999999");
+    REQUIRE(w.character(first));
+    CHECK(sim::hit_points(*w.character(first)) == 50);
+    // The player in front of it, 90 units off.
+    const formats::Vec3 at = z->position();
+    const float yaw = z->yaw() * 3.14159265f / 180.0f;
+    REQUIRE(player.teleport(w, {at[0] + 90.0f * std::cos(yaw), at[1] + 90.0f * std::sin(yaw), at[2] + 4.0f}));
+    float t = 0;
+    const auto step = [&](float seconds, const std::function<bool()>& until = {}) {
+        std::vector<game::NpcBlow> blows;
+        for (const float end = t + seconds; t < end; t += 0.02f) {
+            for (const game::NpcBlow& b : zombies.update(w, actions, graph ? &*graph : nullptr, player, t, 0.02f, rng,
+                                                         [](EntityId) { return false; })) {
+                blows.push_back(b);
+            }
+            actions.update(w, t);
+            session.advance(0.02);
+            if (until && until()) {
+                break;
+            }
+        }
+        return blows;
+    };
+    // Not yet out of the ground it is not shown; its first think is the crawl.
+    CHECK_FALSE(zombies.buried(first)); // (Not met yet.)
+    step(0.02f);
+    CHECK(zombies.doing(first) == game::Zombies::Doing::Crawl);
+    CHECK_FALSE(zombies.buried(first));
+    REQUIRE(actions.playing(first));
+    CHECK(actions.playing(first)->sequence == "CrawlOut");
+    CHECK(zombies.driving(first));
+    // Out (121 frames at 30 a second), with the player for its enemy it
+    // shambles up and claws: its fists' three dice of bashing.
+    zombies.provoke(first);
+    step(4.2f);
+    CHECK(zombies.doing(first) == game::Zombies::Doing::Chase);
+    CHECK(zombies.fighting(first));
+    std::vector<game::NpcBlow> blows = step(30.0f, [&] { return zombies.doing(first) == game::Zombies::Doing::Attack; });
+    CHECK(zombies.doing(first) == game::Zombies::Doing::Attack);
+    {
+        const formats::Vec3 now = w.entity(first)->position(), feet = player.feet();
+        CHECK(std::hypot(now[0] - feet[0], now[1] - feet[1]) < 60.0f);
+    }
+    blows = step(6.0f);
+    bool struck = false;
+    for (const game::NpcBlow& b : blows) {
+        struck = struck || (b.attacker == first && b.attack && b.hit);
+    }
+    CHECK(struck);
+    REQUIRE(zombies.weapon());
+    CHECK(zombies.weapon()->damage.dice == 3);
+    // Struck, it flinches, whatever it was at.
+    w.hurt_npc(first, 1.0f, 0, player.id());
+    step(0.04f);
+    CHECK(zombies.doing(first) == game::Zombies::Doing::Flinch);
+    REQUIRE(actions.playing(first));
+    CHECK(actions.playing(first)->sequence.starts_with("Flinch"));
+    step(3.0f);
+    CHECK(zombies.doing(first) != game::Zombies::Doing::Flinch);
+    // Killed: a ragdoll with should_ragdoll, else its death played and held.
+    const bool ragdoll = w.entity(first)->value("should_ragdoll") == "1";
+    CHECK(w.hurt_npc(first, 60.0f, 0, player.id()));
+    step(0.04f);
+    const auto fell = zombies.take_ragdolls();
+    CHECK((std::find(fell.begin(), fell.end(), first) != fell.end()) == ragdoll);
+    CHECK(game::Zombies::ragdolls(*w.entity(first)) == ragdoll);
+    if (!ragdoll) {
+        REQUIRE(actions.playing(first));
+        CHECK(actions.playing(first)->sequence == "Death");
+        CHECK(actions.playing(first)->hold);
+    }
+    CHECK_FALSE(zombies.driving(first));
+    CHECK_FALSE(zombies.fighting(first));
+
+    // A hit of more than 100 over its 50 points blows the next apart: it is
+    // gone, a chunk of flesh flies, and the pieces of hgibs lie about.
+    const EntityId second = all[1];
+    const std::size_t before = w.entity_count();
+    CHECK(w.hurt_npc(second, 151.0f, 0, player.id()));
+    CHECK(w.entity(second)->value("zombie_gib") == "1");
+    step(0.04f);
+    CHECK(w.entity(second)->removed());
+    int chunks = 0, pieces = 0;
+    for (EntityId id = static_cast<EntityId>(before); id < w.entity_count(); ++id) {
+        const Entity* e = w.entity(id);
+        chunks += e->classname() == "gib" ? 1 : 0;
+        pieces += e->classname() == "prop_physics" && !e->removed() &&
+                          std::string_view(e->value("model")).find("hgibs") != std::string_view::npos
+                      ? 1
+                      : 0;
+    }
+    CHECK(chunks == 1);
+    CHECK(pieces == 6);
+    // (One of 150 exactly does not.)
+    const EntityId third = all[2];
+    CHECK(w.hurt_npc(third, 150.0f, 0, player.id()));
+    CHECK(w.entity(third)->value("zombie_gib") != "1");
+}
+
+TEST_CASE("Zombies integration: the lunge, the grab, the hold broken by the keys") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {});
+    session.start("sp_giovanni_4");
+    sim::World& w = session.world();
+    sim::Player& player = *w.player();
+    game::NpcActions actions(fs);
+    game::FeedAnimation feed(actions);
+    game::Zombies zombies(fs);
+    const auto graph = game::NavGraph::load(fs, session.map());
+    std::mt19937 rng(11);
+    const std::vector<EntityId> open = open_zombies(w, player);
+    REQUIRE(open.size() >= 8);
+    const EntityId zombie = open[7]; // (One of the far room's.)
+    // (The others would come for the player too, and stand in the way.)
+    for (const EntityId id : w.find_by_class("npc_VZombie")) {
+        if (id != zombie) {
+            w.fire_input(id, "ScriptHide", "", kNoEntity, kNoEntity);
+        }
+    }
+    const ZombieGrabRules& rules = w.rules()->zombie_grab;
+    CHECK(rules.lunge_min == doctest::Approx(98.0f));
+    CHECK(rules.lunge_max == doctest::Approx(160.0f));
+    CHECK(rules.reach == doctest::Approx(64.0f));
+    CHECK(rules.percent == 2);
+    CHECK(rules.break_time == doctest::Approx(9.0f));
+    CHECK(rules.break_press == doctest::Approx(0.3f));
+    CHECK(rules.delay_first == doctest::Approx(10.0f)); // (The code's own default is 20.)
+    CHECK(rules.delay_between == doctest::Approx(20.0f));
+    // The player kept 130 units in front of it, within the lunge's range,
+    // and the zombie where it is.
+    const formats::Vec3 stood = w.entity(zombie)->position();
+    const float faced = w.entity(zombie)->yaw();
+    const auto hold_player = [&] {
+        const float yaw = faced * 3.14159265f / 180.0f;
+        w.entity(zombie)->place(w, stood, faced);
+        player.teleport(w, {stood[0] + 130.0f * std::cos(yaw), stood[1] + 130.0f * std::sin(yaw), stood[2] + 4.0f});
+    };
+    hold_player();
+    float t = 0;
+    const auto step = [&](bool hold) {
+        zombies.update(w, actions, graph ? &*graph : nullptr, player, t, 0.02f, rng,
+                       [&](EntityId id) { return feed.victim() == id; });
+        actions.update(w, t);
+        session.advance(0.02);
+        if (hold) {
+            hold_player();
+        }
+        t += 0.02f;
+    };
+    step(true);
+    zombies.provoke(zombie);
+    // No lunge in its first ten seconds (DelayInitial).
+    bool early = false;
+    while (t < 9.9f) {
+        step(true);
+        early = early || zombies.doing(zombie) == game::Zombies::Doing::Lunge;
+    }
+    CHECK_FALSE(early);
+    // Then two times in a hundred each think: within a few seconds.
+    while (t < 120.0f && zombies.doing(zombie) != game::Zombies::Doing::Lunge) {
+        step(true);
+    }
+    REQUIRE(zombies.doing(zombie) == game::Zombies::Doing::Lunge);
+    REQUIRE(actions.playing(zombie));
+    CHECK(actions.playing(zombie)->sequence == "Feed_Lunge");
+    const float lunged = t;
+    // It runs at the player (54 units a second) and tries the grab.
+    std::vector<EntityId> grabs;
+    while (t < lunged + 5.0f && grabs.empty()) {
+        step(false);
+        grabs = zombies.take_grabs();
+    }
+    REQUIRE(grabs.size() == 1);
+    CHECK(grabs[0] == zombie);
+    {
+        const formats::Vec3 at = w.entity(zombie)->position(), feet = player.feet();
+        CHECK(std::hypot(at[0] - feet[0], at[1] - feet[1]) <= 64.0f);
+    }
+    // The grab: the player held, face to face, the zombie on the attacker's
+    // side of the embrace and the player on the victim's.
+    const std::string body = game::player_body_model(*w.rules(), *player.character());
+    REQUIRE(player.begin_zombie_grab(w, zombie));
+    REQUIRE(feed.start_zombie(w, actions, player, body, zombie, t));
+    CHECK(feed.zombie());
+    CHECK(player.grabbed_by() == zombie);
+    CHECK(player.held());
+    CHECK_FALSE(player.begin_zombie_grab(w, zombie)); // Not twice.
+    REQUIRE(player.grab_left(w));
+    CHECK(*player.grab_left(w) == doctest::Approx(1.0f).epsilon(0.01));
+    const bool man = player.character()->male(), undead_man = w.character(zombie)->male();
+    const std::string mine = std::string("zombie_feeding_victim_") + (undead_man ? "tall" : "short") + "attacker_front_";
+    const std::string its = std::string("zombie_feeding_attacker_") + (man ? "tall" : "short") + "victim_front_";
+    const int health = player.character()->current("Health");
+    const float grabbed = t;
+    std::vector<std::string> phases, theirs;
+    const auto embrace = [&](bool pressed) {
+        player.grab_tick(w, pressed);
+        const auto b = feed.update(w, actions, player.held(), t);
+        if (b && (phases.empty() || phases.back() != b->sequence)) {
+            phases.push_back(b->sequence);
+        }
+        if (const auto* p = actions.playing(zombie); p && (theirs.empty() || theirs.back() != p->sequence)) {
+            theirs.push_back(p->sequence);
+        }
+        step(false);
+        return b.has_value();
+    };
+    // No key pressed: nothing for 1.3 s, then a point every 0.2 s.
+    while (t < grabbed + 1.25f) {
+        REQUIRE(embrace(false));
+    }
+    CHECK(player.character()->current("Health") == health);
+    while (t < grabbed + 2.25f) {
+        REQUIRE(embrace(false));
+    }
+    CHECK(player.character()->current("Health") == health + 5); // At 1.3, 1.5, 1.7, 1.9 and 2.1 s.
+    CHECK(zombies.doing(zombie) == game::Zombies::Doing::None); // Held: it does nothing of its own.
+    CHECK(w.frenzy().check(w, 1) == sim::Frenzy::Outcome::Skipped); // No frenzy check meanwhile.
+    REQUIRE(phases.size() >= 3);
+    CHECK(phases[0] == mine + "engage");
+    CHECK(phases[1] == mine + "bite");
+    CHECK(phases[2] == mine + "feed_loop");
+    REQUIRE(theirs.size() >= 3);
+    CHECK(theirs[0] == its + "engage");
+    CHECK(theirs[1] == its + "bite");
+    CHECK(theirs[2] == its + "feed_loop");
+    // Each new press takes 0.3 s off the 9: twenty of them and it is over
+    // at 3 s; the release plays as the round of the loop ends, the player
+    // on the attacker's side of it and the zombie on the victim's.
+    for (int i = 0; i < 20; ++i) {
+        embrace(true);
+    }
+    while (t < grabbed + 3.1f) {
+        embrace(false);
+    }
+    CHECK_FALSE(player.held());
+    CHECK(player.grabbed_by() == zombie);
+    CHECK_FALSE(player.grab_left(w));
+    const int hurt = player.character()->current("Health");
+    bool going = true;
+    while (going && t < grabbed + 12.0f) {
+        going = embrace(false);
+    }
+    CHECK_FALSE(feed.active());
+    CHECK(player.character()->current("Health") <= hurt); // Free, it is hurt no more (and heals).
+    CHECK(phases.back().find("zombie_feeding_attacker_") == 0);
+    CHECK(phases.back().find("release") != std::string::npos);
+    CHECK(theirs.back().find("zombie_feeding_victim_") == 0);
+    player.end_zombie_grab();
+    CHECK(player.grabbed_by() == kNoEntity);
+    // Its next lunge is twenty seconds after the last began.
+    hold_player();
+    bool again = false;
+    while (t < lunged + 19.5f) {
+        step(true);
+        again = again || zombies.doing(zombie) == game::Zombies::Doing::Lunge;
+    }
+    CHECK_FALSE(again);
+}
+
+TEST_CASE("Zombies: the AI types by name, cowering until struck, too far from the player") {
+    CHECK(zombie_ai_from_name("AttackPlayer") == 1);
+    CHECK(zombie_ai_from_name("attacknearestgate") == 2);
+    CHECK(zombie_ai_from_name("AttackNextNearestGate") == 3);
+    CHECK(zombie_ai_from_name("AttackRandom") == 4);
+    CHECK(zombie_ai_from_name("Idle") == 5);
+    CHECK(zombie_ai_from_name("Wander") == 6);
+    CHECK(zombie_ai_from_name("FearPlayer") == 7);
+    CHECK(zombie_ai_from_name("FearFacing") == 8);
+    CHECK(zombie_ai_from_name("None") == 0);
+    CHECK(zombie_ai_from_name("Nonsense") == 0);
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const Rules rules = Rules::load(fs);
+    RecordingScriptHost scripts;
+    World world(map_from(R"(
+{ "classname" "worldspawn" }
+{ "classname" "info_player_start" "origin" "0 0 0" }
+{ "classname" "npc_VZombie" "targetname" "victim" "origin" "100 0 0" "angles" "0 180 0" "ZombieAIType" "8"
+  "model" "models/character/npc/common/ebola_victim/male/ebola_victim_male_zombie.mdl"
+  "stattemplate" "CrackhousePlagueVictim" "player_reaction" "D_NU 0" "remove_distance" "9999" }
+{ "classname" "npc_VZombie" "targetname" "stray" "origin" "0 700 0" "angles" "0 0 0" "ZombieAIType" "1"
+  "model" "models/character/monster/undead/male/undead_Male.mdl" "stattemplate" "Zombie" "remove_distance" "600"
+  "should_ragdoll" "1" "OnDeath" ",,,0,-1,died()," }
+{ "classname" "npc_VZombie" "targetname" "still" "origin" "-300 0 0" "angles" "0 0 0" "ZombieAIType" "5"
+  "model" "models/character/monster/undead/male/undead_Male.mdl" "stattemplate" "Zombie" "player_reaction" "D_HT 0" }
+)"),
+                &scripts);
+    world.set_files(&fs);
+    world.set_rules(&rules);
+    world.set_player_character(Character::from_template(rules, "Player_Brujah", 1));
+    world.start();
+    Player& player = world.spawn_player();
+    game::NpcActions actions(fs);
+    game::Zombies zombies(fs);
+    std::mt19937 rng(3);
+    float t = 0;
+    const auto step = [&](float seconds) {
+        for (const float end = t + seconds; t < end; t += 0.05f) {
+            player.teleport(world, {0, 0, 0}); // (No floor in this map.)
+            zombies.update(world, actions, nullptr, player, t, 0.05f, rng, {});
+            actions.update(world, t);
+            world.advance(0.05);
+        }
+    };
+    const EntityId victim = world.find_by_name("victim")[0], stray = world.find_by_name("stray")[0],
+                   still = world.find_by_name("still")[0];
+    step(0.1f);
+    // 700 units off with a remove_distance of 600, the one that attacks the
+    // player dies (after its crawl): a death, its OnDeath fired.
+    step(6.0f);
+    CHECK(dead(*world.character(stray)));
+    CHECK(std::any_of(scripts.calls.begin(), scripts.calls.end(), [](const auto& c) { return c.statement == "died()"; }));
+    const auto fell = zombies.take_ragdolls();
+    CHECK(std::find(fell.begin(), fell.end(), stray) != fell.end());
+    // FearFacing: it cowers where it stands and does not fight; Idle stands.
+    CHECK(zombies.doing(victim) == game::Zombies::Doing::Cower);
+    REQUIRE(actions.playing(victim));
+    CHECK(actions.playing(victim)->sequence.find("cower") != std::string::npos);
+    CHECK_FALSE(zombies.fighting(victim));
+    CHECK(zombies.doing(still) == game::Zombies::Doing::Stand);
+    CHECK_FALSE(zombies.fighting(still));
+    // SetZombieAIType by name; struck while it fears, it attacks the player for good.
+    world.queue_input("victim", "SetZombieAIType", "FearPlayer", 0, kNoEntity, kNoEntity);
+    step(0.2f);
+    CHECK(world.entity(victim)->value("ZombieAIType") == "7");
+    CHECK(zombies.doing(victim) == game::Zombies::Doing::Cower);
+    world.hurt_npc(victim, 1.0f, 0, player.id());
+    step(0.1f);
+    CHECK(world.entity(victim)->value("ZombieAIType") == "1");
+    step(4.0f);
+    CHECK(zombies.fighting(victim));
+    CHECK((zombies.doing(victim) == game::Zombies::Doing::Chase || zombies.doing(victim) == game::Zombies::Doing::Attack));
+    world.queue_input("still", "SetZombieAIType", "AttackPlayer", 0, kNoEntity, kNoEntity);
+    step(0.3f);
+    CHECK(zombies.fighting(still));
+}
+
+TEST_CASE("Zombies: a gate zombie goes to its place and bangs the gate; struck, it turns on the player") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const Rules rules = Rules::load(fs);
+    RecordingScriptHost scripts;
+    // As the cemetery has them: a zombie_bang_gate place whose OnAnimEvent1
+    // takes a point off its gate, and a zombie of type 2 (AttackNearestGate)
+    // that hates the player.
+    World world(map_from(R"(
+{ "classname" "worldspawn" }
+{ "classname" "info_player_start" "origin" "0 0 0" }
+{ "classname" "intersting_place" "targetname" "gate_place" "type" "zombie_bang_gate" "origin" "200 100 0"
+  "angles" "0 0 0" "min_bounds" "-16 -16 0" "max_bounds" "16 16 72" "min_time" "600" "max_time" "6000"
+  "max_npcs" "50" "match_orientation" "1" "group_id" "19" "enabled" "1" "rating" "5"
+  "OnAnimEvent1" ",,,0,-1,bang()," }
+{ "classname" "npc_VZombie" "targetname" "banger" "origin" "200 40 0" "angles" "0 90 0" "ZombieAIType" "2"
+  "use_interesting" "1" "interesting_place_groups" "19" "player_reaction" "D_HT 0"
+  "model" "models/character/monster/undead/male/undead_Male.mdl" "stattemplate" "Zombie" }
+)"),
+                &scripts);
+    world.set_files(&fs);
+    world.set_rules(&rules);
+    world.set_player_character(Character::from_template(rules, "Player_Brujah", 1));
+    world.start();
+    Player& player = world.spawn_player();
+    game::NpcActions actions(fs);
+    game::Zombies zombies(fs);
+    game::NpcPlaces places(fs);
+    places.reset(nullptr);
+    std::mt19937 rng(5);
+    const EntityId banger = world.find_by_name("banger")[0];
+    float t = 0;
+    const auto bangs = [&] {
+        return std::count_if(scripts.calls.begin(), scripts.calls.end(), [](const auto& c) { return c.statement == "bang()"; });
+    };
+    const auto step = [&](float seconds, const std::function<bool()>& until = {}) {
+        for (const float end = t + seconds; t < end; t += 0.05f) {
+            player.teleport(world, {0, 0, 0}); // (No floor in this map.)
+            zombies.update(world, actions, nullptr, player, t, 0.05f, rng, {});
+            places.update(world, actions, t, 0.05f, rng, [&](EntityId id) {
+                return zombies.driving(id) ? game::NpcOwner::Fighting : game::NpcOwner::Idle;
+            });
+            actions.update(world, t);
+            world.advance(0.05);
+            if (until && until()) {
+                return;
+            }
+        }
+    };
+    // Out of the ground, it is its places' (no fight, though it hates the
+    // player and they stand in front of it).
+    step(5.0f);
+    CHECK_FALSE(zombies.driving(banger));
+    CHECK_FALSE(zombies.fighting(banger));
+    step(30.0f, [&] { return places.stage(banger) == game::NpcPlaces::Stage::Stay; });
+    CHECK(places.stage(banger) == game::NpcPlaces::Stage::Stay);
+    // There it idles, and now and then (five picks in a hundred) bangs the
+    // gate: the bang's animation event 1003, option 1, fires OnAnimEvent1.
+    step(600.0f, [&] { return bangs() > 0; });
+    CHECK(bangs() > 0);
+    REQUIRE(actions.playing(banger));
+    CHECK(actions.playing(banger)->sequence == "BangGate");
+    // Struck by the player it leaves the gate for them.
+    world.hurt_npc(banger, 1.0f, 0, player.id());
+    step(0.1f);
+    CHECK(zombies.doing(banger) == game::Zombies::Doing::Flinch);
+    step(4.0f);
+    CHECK(zombies.fighting(banger));
+    CHECK(zombies.driving(banger));
+    CHECK(places.stage(banger) == game::NpcPlaces::Stage::None);
 }

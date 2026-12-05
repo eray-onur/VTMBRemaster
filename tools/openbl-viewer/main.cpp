@@ -51,6 +51,8 @@
 #include "openbl/sim/npc.hpp"
 #include "openbl/game/anim_events.hpp"
 #include "openbl/game/feed_animation.hpp"
+#include "openbl/game/zombies.hpp"
+#include "openbl/sim/zombie.hpp"
 #include "openbl/game/stealth_kill.hpp"
 #include "openbl/sim/stealth_kill.hpp"
 #include "openbl/game/npc_combat.hpp"
@@ -593,6 +595,8 @@ public:
     virtual std::vector<game::DamageFloaters::Drawn> floaters() const { return {}; }
     // The player frenzying (docs/scripting/frenzy.md): the HUD's red view.
     virtual bool frenzying() const { return false; }
+    // Held by a zombie: how much of the hold is left, 0 to 1.
+    virtual std::optional<float> grab_left() const { return std::nullopt; }
     // An NPC the player could stealth kill now (the HUD's icon); kNoEntity: none.
     virtual sim::EntityId stealth_target() const { return sim::kNoEntity; }
     // A stealth kill's camera shot wanted now (its name); empty: none.
@@ -789,6 +793,8 @@ public:
         pvs_cluster_ = -2;
         scripted_.reset(npc_combat_.graph());
         chang_.reset();
+        zombies_.reset();
+        grab_view_held_ = false;
         boss_bars_.reset();
         floaters_.reset();
         floaters_drawn_.clear();
@@ -1389,6 +1395,15 @@ public:
             std::cout << "feed: let go after " << fight_clock_ - feed_started_ << " s\n";
             player.stop_feeding(*simulation_);
         }
+        // Held by a zombie (docs/scripting/zombies.md#the-grab): each new
+        // press of attack, jump, a movement key or feed shortens the hold.
+        if (player.grabbed_by() != sim::kNoEntity) {
+            const bool pressed =
+                input.pressed(Key::F) || input.pressed(platform::MouseButton::Left) ||
+                input.pressed(platform::MouseButton::Right) || input.pressed(Key::Enter) || input.pressed(Key::Space) ||
+                input.pressed(Key::W) || input.pressed(Key::S) || input.pressed(Key::A) || input.pressed(Key::D);
+            player.grab_tick(*simulation_, pressed);
+        }
         if (player.feeding() != sim::kNoEntity || feed_animation_.active()) {
             cmd.forward = 0;
             cmd.side = 0;
@@ -1583,7 +1598,10 @@ public:
         view_from(camera, view);
         // The feeding camera, circling up and away from the eyes, eased in
         // from the view and back to it over half a second.
-        feed_blend_ = std::clamp(feed_blend_ + (feed_animation_.active() ? 2.0f : -2.0f) * dt, 0.0f, 1.0f);
+        // (A zombie's grab is seen in the plain third-person view: the
+        // feeding camera is for the player's own feeds.)
+        feed_blend_ = std::clamp(
+            feed_blend_ + (feed_animation_.active() && !feed_animation_.zombie() ? 2.0f : -2.0f) * dt, 0.0f, 1.0f);
         if (feed_blend_ > 0.0f) {
             const float since = fight_clock_ - feed_started_;
             const game::CameraView fv =
@@ -1640,8 +1658,17 @@ public:
             player.velocity(), player.facing(), player.on_ground(), player.jumping(), player.crouched(),
             player.settings.walk_speed, player.settings.run_speed, dt, player.water_level() >= 2 && ladder == 0, ladder);
         // Feeding: the body plays the embrace; a victim drained falls limp.
-        const auto fed = feed_animation_.update(*simulation_, npc_actions_, player.feeding() != sim::kNoEntity,
-                                                fight_clock_);
+        const auto fed = feed_animation_.update(
+            *simulation_, npc_actions_, feed_animation_.zombie() ? player.held() : player.feeding() != sim::kNoEntity,
+            fight_clock_);
+        if (!feed_animation_.active() && player.grabbed_by() != sim::kNoEntity) {
+            player.end_zombie_grab(); // The release has played out.
+            std::cout << "zombie: you are free\n";
+        }
+        if (grab_view_held_ && player.grabbed_by() == sim::kNoEntity) {
+            grab_view_held_ = false;
+            camera_mode_.set_third_person(grabbed_in_third_person_);
+        }
         if (const sim::EntityId drained = feed_animation_.take_drained(); drained != sim::kNoEntity) {
             if (characters_) {
                 characters_->set_weapon(static_cast<std::int32_t>(drained), {}); // Dropped.
@@ -1945,7 +1972,7 @@ public:
             std::map<sim::EntityId, std::string> worn;
             for (std::size_t i = 0; i < states.size(); ++i) {
                 const sim::Entity* e = simulation_->entity(static_cast<sim::EntityId>(i));
-                states[i].hidden = e->hidden() || e->removed();
+                states[i].hidden = e->hidden() || e->removed() || zombies_.buried(e->id());
                 states[i].skin = e->skin();
                 states[i].alpha = e->alpha(simulation_->time());
                 if (e->animation() && !e->removed()) {
@@ -2617,6 +2644,11 @@ private:
             return;
         }
         npc_combat_.provoke(*simulation_, id);
+        zombies_.provoke(id);
+        // A zombie neither dodges nor blocks, and is not knocked back (its
+        // template's Disallow_Knockbacks): it flinches, and dies its own
+        // way (game::Zombies).
+        const bool zombie = sim::zombie_class(e->classname());
         // Not a stealth kill (there are none yet): breaks Obfuscate's cover from level 3 up.
         simulation_->perception().note_player_action(sim::kObfuscateAttackingNotStealth);
         sim::MeleeRoll roll;
@@ -2635,7 +2667,7 @@ private:
         const auto& reactions = strike.hit ? &strike.hit->reactions : nullptr;
         // GetRawAttackValue: the weapon feat's value, which throws harder.
         const float raw_attack = static_cast<float>(me->trait(melee_weapon_.feat).value_or(0));
-        if (sim::avoids(reaction) && simulation_->can_block(id, player.feet())) {
+        if (!zombie && sim::avoids(reaction) && simulation_->can_block(id, player.feet())) {
             // The NPC dodges or blocks with the weapon it holds; blocked, the
             // attacker recoils.
             const auto item = me->rules().item_defs.find(e->value("additionalequipment"));
@@ -2659,7 +2691,7 @@ private:
         const float points = sim::melee_damage(*victim, roll, melee_weapon_.damage);
         const bool killed = simulation_->hurt_npc(id, points, melee_weapon_.damage.bits, player.id());
         criminal_attack(wielded_);
-        if (!killed && !npc_combat_.armed(*simulation_, id)) {
+        if (!killed && !zombie && !npc_combat_.armed(*simulation_, id)) {
             npc_reactions_.struck(*simulation_, npc_actions_, id, fight_clock_);
         }
         impact(id, wielded_, points, killed);
@@ -2667,12 +2699,14 @@ private:
             potence_blow(player, id, at, potence);
         }
         npc_combat_.interrupt(id);
-        const std::string played = npc_actions_.react(*simulation_, id, player.feet(), sim::DefenderReaction::Hit,
-                                                      reactions, {}, killed, raw_attack, fight_clock_, melee_rng_);
+        const std::string played =
+            zombie ? std::string()
+                   : npc_actions_.react(*simulation_, id, player.feet(), sim::DefenderReaction::Hit, reactions, {}, killed,
+                                        raw_attack, fight_clock_, melee_rng_);
         if (killed && characters_ && simulation_->entity(id)->number("cantdropweapons") == 0) {
             characters_->set_weapon(static_cast<std::int32_t>(id), {}); // Dropped.
         }
-        if (killed) {
+        if (killed && (!zombie || game::Zombies::ragdolls(*simulation_->entity(id)))) {
             // Limp from the next pose: thrown as a flying knockback throws
             // (docs/scripting/melee.md#reactions), else knocked back a little.
             const formats::Vec3 at = simulation_->entity(id)->position();
@@ -2794,6 +2828,10 @@ private:
             const bool mine = player && it->first == player->id();
             const auto pose = characters_->bone_pose(drawn(it->first));
             const sim::Entity* e = simulation_->entity(it->first);
+            if (e && !mine && sim::zombie_class(e->classname()) && !game::Zombies::ragdolls(*e)) {
+                it = dying_.erase(it); // It plays its death, or was blown apart (game::Zombies).
+                continue;
+            }
             if (!pose || (!e && !mine)) {
                 ++it;
                 continue;
@@ -4139,9 +4177,24 @@ private:
             return;
         }
         npc_combat_.provoke(*simulation_, id);
+        zombies_.provoke(id);
+        const bool zombie = sim::zombie_class(e->classname());
         sim::MeleeRoll roll = sim::roll_melee(*me, *victim, gun_weapon_, melee_rng_);
         roll.defense = 0;
-        const float points = sim::melee_damage(*victim, roll, gun_weapon_.damage, game::npc_hit_group_scale(group));
+        // A zombie shot in the head (CNPC_VZombie::TraceAttack, 0x103e0430):
+        // the shot's multiplier is zombie_headshot_mod (10), over the head's
+        // own scale; blood bursts from its head.
+        float scale = game::npc_hit_group_scale(group);
+        if (zombie && group == 1) {
+            scale *= sim::kZombieHeadshotMod;
+            const formats::Vec3 zat = e->position();
+            sim::World::ExplosionEffect fx;
+            fx.origin = {zat[0], zat[1], zat[2] + 64.0f};
+            fx.particle = "zombie_headshot_dmg_emitter";
+            fx.particle_seconds = 2.0f;
+            simulation_->request_explosion_effect(std::move(fx));
+        }
+        const float points = sim::melee_damage(*victim, roll, gun_weapon_.damage, scale);
         static const char* const kGroups[] = {"", " in the head", " in the chest", " in the stomach", " in the left arm",
                                               " in the right arm", " in the left leg", " in the right leg"};
         if (group > 0 && group < 8) {
@@ -4149,14 +4202,16 @@ private:
         }
         const bool killed = simulation_->hurt_npc(id, points, gun_weapon_.damage.bits, player.id());
         criminal_attack(readied_gun_);
-        if (!killed && !npc_combat_.armed(*simulation_, id)) {
+        if (!killed && !zombie && !npc_combat_.armed(*simulation_, id)) {
             npc_reactions_.struck(*simulation_, npc_actions_, id, fight_clock_);
         }
         impact(id, readied_gun_, points, killed);
         npc_combat_.interrupt(id);
-        const std::string played = npc_actions_.react(*simulation_, id, player.feet(), sim::DefenderReaction::Hit,
-                                                      nullptr, {}, killed, 0.0f, fight_clock_, melee_rng_);
-        if (killed) {
+        if (!zombie) {
+            npc_actions_.react(*simulation_, id, player.feet(), sim::DefenderReaction::Hit, nullptr, {}, killed, 0.0f,
+                               fight_clock_, melee_rng_);
+        }
+        if (killed && (!zombie || game::Zombies::ragdolls(*e))) {
             if (characters_) {
                 characters_->set_weapon(static_cast<std::int32_t>(id), {});
             }
@@ -4201,6 +4256,10 @@ public:
     }
     std::vector<sim::World::InfobarMessage> take_infobars() override { return std::exchange(infobars_, {}); }
     bool frenzying() const override { return simulation_ && simulation_->frenzy().frenzying(); }
+    std::optional<float> grab_left() const override {
+        const sim::Player* p = simulation_ ? simulation_->player() : nullptr;
+        return p ? p->grab_left(*simulation_) : std::nullopt;
+    }
     std::string wielded() const override { return wielded_; }
     std::vector<game::BossBars::Bar> bosses() const override { return boss_bars_.bars(); }
     std::vector<game::DamageFloaters::Drawn> floaters() const override { return floaters_drawn_; }
@@ -4415,6 +4474,27 @@ private:
             }
             for (const std::string& line : chang_.take_log()) {
                 std::cout << "combat: " << line << "\n";
+            }
+            // The zombies (docs/scripting/zombies.md): their own fight, the
+            // lunge that ends in the grab, their deaths.
+            for (const game::NpcBlow& blow : zombies_.update(*simulation_, npc_actions_, npc_combat_.graph(), *player, time,
+                                                             dt, melee_rng_,
+                                                             [this](sim::EntityId id) { return zombie_taken(id); })) {
+                resolve_npc_blow(*player, blow);
+            }
+            if (zombies_.fighting_anyone()) {
+                simulation_->note_combat();
+            }
+            for (const sim::EntityId id : zombies_.take_grabs()) {
+                zombie_grabs(*player, id);
+            }
+            for (const sim::EntityId id : zombies_.take_ragdolls()) {
+                if (!dying_.contains(id) && !ragdolls_.contains(id)) {
+                    dying_[id] = {0.0f, 0.0f, 0.0f};
+                }
+            }
+            for (const std::string& line : zombies_.take_log()) {
+                std::cout << "zombie: " << line << "\n";
             }
         }
         // The cops (docs/scripting/reactions.md#cops): those fighting the
@@ -4632,7 +4712,7 @@ private:
             f.held = discipline_victims_.held(id) || feed_animation_.victim() == id || stealth_kill_.victim() == id ||
                      (p && p->feeding() == id) || e->think_disabled();
             f.talking = talking(id);
-            f.fighting = npc_combat_.fighting(id);
+            f.fighting = npc_combat_.fighting(id) || zombies_.driving(id);
             // (What an NPC plays at its interesting place is no reaction.)
             f.visiting = places_.driving(id);
             f.reacting = npc_reactions_.handling(id) || (npc_actions_.reacting(id) && !f.visiting);
@@ -4642,6 +4722,36 @@ private:
         return game::npc_owner(f);
     }
 
+    // Something outranks a zombie's own doings: a script, a scene, a hold,
+    // a conversation, the grab's embrace.
+    bool zombie_taken(sim::EntityId id) {
+        const sim::Player* p = simulation_->player();
+        return scripted_.possessed(id) || choreo_.held(id) || talking(id) || discipline_victims_.held(id) ||
+               feed_animation_.victim() == id || stealth_kill_.victim() == id || (p && p->feeding() == id);
+    }
+    // A zombie's lunge has ended (TASK_VZOMBIE_ATTEMPT_FEED): it has the
+    // player grab it, if they can (BeFedOnByZombie). Held, the player is
+    // seen from behind, weapon away, until the release has played out.
+    void zombie_grabs(sim::Player& player, sim::EntityId id) {
+        if (feed_animation_.active() || stealth_kill_.active() || session_.dialogue() || knockdown_ ||
+            !player.begin_zombie_grab(*simulation_, id)) {
+            return;
+        }
+        if (!feed_animation_.start_zombie(*simulation_, npc_actions_, player, body_model_, id, fight_clock_)) {
+            player.end_zombie_grab(); // No embrace in the models.
+            return;
+        }
+        fighter_.stop();
+        gun_ready_ = false;
+        if (!grab_view_held_) {
+            grabbed_in_third_person_ = camera_mode_.third_person();
+        }
+        grab_view_held_ = true;
+        camera_mode_.set_third_person(true);
+        const sim::Entity* e = simulation_->entity(id);
+        std::cout << "zombie: " << (e && !e->targetname().empty() ? std::string(e->targetname()) : std::string("a zombie"))
+                  << " grabs you\n";
+    }
     // Something a scripted_sequence gives way to has the NPC (unless the
     // script cannot be interrupted): a fight, a flight, a hold.
     bool taken_from_scripts(sim::EntityId id) {
@@ -4724,6 +4834,10 @@ private:
     game::ScriptedSequences scripted_;
     game::ChoreoScenes choreo_;
     game::ChangBrothers chang_;
+    // The zombies (docs/scripting/zombies.md), and the view while one holds
+    // the player: third person, as any grapple is seen.
+    game::Zombies zombies_{gfs_};
+    bool grab_view_held_ = false, grabbed_in_third_person_ = false;
     // The player's powers aimed at others (docs/scripting/disciplines.md#powers-aimed-at-others):
     // their victims, the power shown and whom it is aimed at (its highlight),
     // and a cast made this frame whose caster's effects are to play.
@@ -4812,6 +4926,9 @@ private:
         const sim::Character* attacker = simulation_->character(blow.attacker);
         sim::Character* me = player.character();
         const sim::MeleeWeapon* weapon = npc_combat_.weapon(blow.attacker);
+        if (!weapon && e && sim::zombie_class(e->classname())) {
+            weapon = zombies_.weapon();
+        }
         if (!e || !attacker || !me || !weapon || player.dead()) {
             return;
         }
@@ -7300,6 +7417,7 @@ int run(const Options& options) {
                         hud->set_bosses(std::move(bars), time);
                     }
                     hud->set_frenzy(scene->frenzying());
+                    hud->set_grab(scene->grab_left());
                     // At a computer the view is its screen's: nothing to aim at or use.
                     const bool at_computer = terminal && terminal_font.has_value();
                     hud->draw(&world, conversation || at_computer ? sim::kNoEntity : target, time, !at_computer);

@@ -238,6 +238,32 @@ public:
     // message; `detail` a Data type's number).
     void infobar(World& world, std::string_view name, std::string_view detail = {});
 
+    // Held by a zombie (docs/scripting/zombies.md#the-grab): the zombie's
+    // lunge over, it has the player grab it (BeFedOnByZombie, 0x10168700,
+    // the player's grapple of type 8). Refused in any grapple already,
+    // crouched where there is no room to stand, or farther than
+    // GrappleDistanceMax (64) from it over the ground
+    // (CanStartGrappleAttack, 0x103285a0). The hold lasts BreakTime (9 s).
+    bool begin_zombie_grab(World& world, EntityId zombie);
+    // The zombie that has the player; kNoEntity if none. Until the release
+    // has played out (end_zombie_grab), though the hold may be over.
+    EntityId grabbed_by() const { return grab_ ? grab_->zombie : kNoEntity; }
+    // Still held (the original's m_bFeeding, reused): not yet broken free,
+    // and the zombie still there and alive.
+    bool held() const { return grab_ && grab_->held; }
+    // How much of the hold is left, 0 to 1 (the ProgBar message's percent,
+    // 0x10175400); nullopt when not held.
+    std::optional<float> grab_left(const World& world) const;
+    // Each frame while grabbed (0x10169960). `pressed`: attack, jump, a
+    // movement or turn key or feed newly pressed this frame, which takes
+    // BreakTimeSub (0.3 s) off the hold, once however many. The hold over,
+    // the player is free; until then DamagePerTick (1) of claw damage every
+    // DamageTimeStep (0.2 s) from DamageTimeInitial (1.3 s) in, plain (not
+    // soaked).
+    void grab_tick(World& world, bool pressed);
+    // The release has played out (EndGrapple, 0x10329560).
+    void end_zombie_grab() { grab_.reset(); }
+
     // Malkavian whispers (docs/scripting/whispers.md). The Whisper input
     // (pc.Whisper("Danger"), InputWhisper 0x10171da0) does nothing unless
     // the player is a Malkavian. In a conversation its category is held for
@@ -320,6 +346,14 @@ private:
         SoundId heartbeat = 0, loop = 0, victim_loop = 0;
     };
     std::optional<Feeding> feeding_;
+    struct Grab {
+        EntityId zombie = kNoEntity;
+        bool held = true;
+        double break_at = 0;  // +0x1478.
+        double damage_at = 0; // +0x147c.
+        float break_time = 9.0f;
+    };
+    std::optional<Grab> grab_;
     std::optional<Vomit> vomit_;
     void start_vomit(World& world, int blood);
     std::optional<float> view_yaw_;

@@ -136,12 +136,43 @@ std::optional<FeedAnimation::Found> FeedAnimation::find(const std::string& model
     return std::nullopt;
 }
 
+namespace {
+
+// The zombie grab's phases whose activity numbers put the VICTIM side first
+// (0xfcb, 0xfdd, 0xfe6...): there the grapple's first role, the player, plays it.
+bool victim_first(std::string_view phase) {
+    return phase == "ENGAGE" || phase == "BITE" || phase == "FEED_LOOP" || phase == "IDLE";
+}
+
+} // namespace
+
+// The player's activity, and its partner's: each named by the other's size
+// (the translation, 0x10328380: the phase's number + 1, + 1 for a tall
+// partner, + 2 for the second role, + 4 from behind).
 std::string FeedAnimation::attacker(std::string_view phase) const {
+    if (zombie_ && victim_first(phase)) {
+        return "ACT_" + prefix_ + "_" + std::string(phase) + "_VICTIM_" + (partner_male_ ? "TALL" : "SHORT") +
+               "ATTACKER_" + side_;
+    }
     return "ACT_" + prefix_ + "_" + std::string(phase) + "_ATTACKER_" + attacker_size_ + "_" + side_;
 }
 
 std::string FeedAnimation::victim_activity(std::string_view phase) const {
+    if (zombie_ && victim_first(phase)) {
+        return "ACT_" + prefix_ + "_" + std::string(phase) + "_ATTACKER_" + (player_male_ ? "TALL" : "SHORT") +
+               "VICTIM_" + side_;
+    }
     return "ACT_" + prefix_ + "_" + std::string(phase) + "_VICTIM_" + victim_size_ + "_" + side_;
+}
+
+bool FeedAnimation::start_zombie(sim::World& world, NpcActions& actions, sim::Player& player,
+                                 const std::string& player_model, sim::EntityId zombie, float time) {
+    zombie_ = true;
+    if (start(world, actions, player, player_model, zombie, time, false)) {
+        return true;
+    }
+    zombie_ = false;
+    return false;
 }
 
 bool FeedAnimation::start(sim::World& world, NpcActions& actions, sim::Player& player, const std::string& player_model,
@@ -154,10 +185,12 @@ bool FeedAnimation::start(sim::World& world, NpcActions& actions, sim::Player& p
     }
     player_model_ = player_model;
     victim_model_ = std::string(e->value("model"));
-    rat_ = sim::rat_victim(world, victim);
-    seductive_ = seductive && !rat_;
-    prefix_ = seductive_ ? "SEDUCTIVE" : rat_ ? "RAT_FEED" : "FEEDING";
+    rat_ = !zombie_ && sim::rat_victim(world, victim);
+    seductive_ = seductive && !rat_ && !zombie_;
+    prefix_ = zombie_ ? "ZOMBIE_FEEDING" : seductive_ ? "SEDUCTIVE" : rat_ ? "RAT_FEED" : "FEEDING";
     thrown_ = false;
+    partner_male_ = them->male();
+    player_male_ = me->male();
     // A man is the tall one, a woman the short one.
     attacker_size_ = them->male() ? "TALLVICTIM" : "SHORTVICTIM";
     victim_size_ = me->male() ? "TALLATTACKER" : "SHORTATTACKER";
@@ -214,7 +247,7 @@ void FeedAnimation::release(std::string_view plain, bool dead, sim::World& world
               find(player_model_, attacker("RELEASE_PC_FLYBACK")) &&
               find(victim_model_, victim_activity("RELEASE_PC_FLYBACK"));
     begin(thrown_ ? "RELEASE_PC_FLYBACK" : plain, world, actions, time, false, !dead, true);
-    if (dead) {
+    if (dead && !zombie_) {
         drained_ = victim_;
     }
 }
@@ -332,6 +365,7 @@ std::optional<FeedAnimation::Body> FeedAnimation::update(sim::World& world, NpcA
         }
         victim_ = sim::kNoEntity;
         phase_ = Phase::Engage;
+        zombie_ = false;
         return std::nullopt;
     }
     return body_;

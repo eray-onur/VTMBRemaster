@@ -86,6 +86,10 @@ public:
     }
     // The player frenzying (docs/scripting/frenzy.md): the screen seen red.
     void set_frenzy(bool on) { frenzy_ = on; }
+    // Held by a zombie (docs/scripting/zombies.md#the-grab): the hold's time
+    // left, 0 to 1, as the original's ProgBar message carries it; nullopt:
+    // no bar.
+    void set_grab(std::optional<float> left) { grab_ = left; }
 private:
     struct Line {
         std::string text;
@@ -111,6 +115,7 @@ private:
     // A lock being picked: hud/lockpick_progressbar, filled with
     // lockpick_progressliquid as far as it is picked.
     void draw_lockpick(const sim::World& world);
+    void draw_grab();
     // The sneak HUD (client.dll's VStealth element): the light gauge, the
     // orb in its ring for the nearest threat, Obfuscate's mask.
     void draw_sneak(const sim::World& world, double now);
@@ -146,6 +151,7 @@ private:
     float gauge_level_ = -1;                 // The gauge's eased light level times 10, 0 (lit) to 100 (dark); -1: not shown yet.
     double sneak_clock_ = 0;
     bool frenzy_ = false;
+    std::optional<float> grab_;
     float frenzy_alpha_ = 0; // The red's fade, 0..1.
     double frenzy_clock_ = 0;
 };

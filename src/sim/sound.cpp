@@ -104,6 +104,10 @@ std::string character_sound_folder(const World& world, EntityId npc) {
         return {};
     }
     std::string group(e->value("soundgroup"));
+    if (zombie_class(e->classname())) {
+        // CNPC_VZombie::SetModel (0x103e0540): by its sex, whatever the template says.
+        group = npc_female(world, npc) ? "Zombie_Female" : "Zombie_Male";
+    }
     if (rules && group.empty()) {
         std::string name(e->value("stattemplate"));
         auto t = formats::resolve_char_template(rules->templates, name.empty() ? "NPCGeneric" : name);

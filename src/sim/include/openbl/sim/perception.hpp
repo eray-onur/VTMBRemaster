@@ -266,7 +266,9 @@ public:
     // An NPC's look at the player now: within its seek distance (times the
     // stealth's vision; unless it is fighting or alert), in its view cone,
     // in clear sight, and not Obfuscated from it.
-    bool sees_player(World& world, EntityId npc);
+    // `line_of_sight` false: what is between is not asked (a zombie's look
+    // at its enemy, CNPC_VZombie::FVisible, 0x103e0bc0).
+    bool sees_player(World& world, EntityId npc, bool line_of_sight = true);
     // Whether an NPC sees a place: within its view cone (its own, unshrunk)
     // and in clear sight from its eyes through NPCs and the player (what
     // stands at the place): the static acts' test (0x1028ebc0).

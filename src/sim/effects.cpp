@@ -374,6 +374,22 @@ public:
 
 } // namespace
 
+EntityId throw_point_gib(World& world, std::string_view model, const formats::Vec3& origin,
+                         const formats::Vec3& velocity, const formats::Vec3& spin, float life) {
+    char origin_text[96], angles_text[96];
+    std::snprintf(origin_text, sizeof origin_text, "%g %g %g", origin[0], origin[1], origin[2]);
+    std::snprintf(angles_text, sizeof angles_text, "%g %g 0",
+                  -std::atan2(velocity[2], std::hypot(velocity[0], velocity[1])) * 57.29577951f,
+                  std::atan2(velocity[1], velocity[0]) * 57.29577951f);
+    const EntityId gib = world.create(
+        {{"classname", "gib"}, {"model", std::string(model)}, {"origin", origin_text}, {"angles", angles_text}});
+    world.spawn(gib);
+    if (auto* g = dynamic_cast<PointGib*>(world.entity(gib))) {
+        g->launch(world, velocity, spin, life);
+    }
+    return gib;
+}
+
 void add_effect_classes(EntityClasses& classes) {
     classes["env_sprite"] = make<EnvSprite>();
     classes["env_shake"] = make<EnvShake>();

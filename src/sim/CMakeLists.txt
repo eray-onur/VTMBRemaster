@@ -32,7 +32,8 @@ add_library(openbl_sim
     usables.cpp
     cops.cpp
     frenzy.cpp
-    world.cpp)
+    world.cpp
+    zombie.cpp)
 add_library(openbl::sim ALIAS openbl_sim)
 
 target_include_directories(openbl_sim PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)

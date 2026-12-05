@@ -1,5 +1,7 @@
 #include "openbl/game/npc_reactions.hpp"
 
+#include "openbl/sim/zombie.hpp"
+
 #include "openbl/sim/damage.hpp"
 #include "openbl/sim/perception.hpp"
 #include "openbl/sim/sound.hpp"
@@ -270,7 +272,7 @@ void NpcReactions::hear(sim::World& world, NpcActions& actions, NpcCombat& comba
     for (sim::EntityId id = 0; id < world.entity_count(); ++id) {
         const sim::Entity* e = world.entity(id);
         if (!e || e->hidden() || e->removed() || e->think_disabled() || !sim::npc_character_class(e->classname()) ||
-            combat.fighting(id) ||
+            sim::zombie_class(e->classname()) || combat.fighting(id) ||
             e->number("no_alert_state") != 0 || (skip_ && skip_(id))) {
             continue;
         }

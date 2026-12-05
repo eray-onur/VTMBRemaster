@@ -60,6 +60,10 @@ Frenzy::Outcome Frenzy::check(World& world, int difficulty) {
     if (!c || p->dead() || !world.rules() || count_ > 0 || no_frenzy_area(world)) {
         return Outcome::Skipped;
     }
+    // "FrenzyCheck - Being grappled by zombie" (0x1033ec37): none meanwhile.
+    if (p->grabbed_by() != kNoEntity) {
+        return Outcome::Skipped;
+    }
     const double now = world.time();
     if (now < next_check_ && difficulty < kForced) {
         return Outcome::Skipped;

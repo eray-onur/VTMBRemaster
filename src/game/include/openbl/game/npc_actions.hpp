@@ -153,6 +153,15 @@ public:
     // Null: its idle.
     const Playing* playing(sim::EntityId id) const;
     bool busy(sim::EntityId id) const { return actors_.count(id) != 0; }
+    // Animation event 1003 (Source's SCRIPT_EVENT_FIREEVENT) as the NPCs'
+    // sequences reached it since the last call: whose, and the event's
+    // number (its option). An NPC at an interesting place fires the place's
+    // OnAnimEvent of that number (game::NpcPlaces).
+    struct ScriptEvent {
+        sim::EntityId npc = sim::kNoEntity;
+        int number = 0;
+    };
+    std::vector<ScriptEvent> take_script_events() { return std::exchange(script_events_, {}); }
     // A model read once (by its game path), shared with the embrace's
     // animations; null if it cannot be read.
     std::shared_ptr<const formats::MdlFile> model(const std::string& path);
@@ -193,7 +202,8 @@ private:
     // The footstep events (2050, 2051 normal; 2052, 2053 heavy) of `s` passed
     // between cycles `from` and `to` (counted from the sequence's start; a
     // loop's run past 1): their footsteps.
-    static void footsteps(sim::World& world, sim::EntityId id, const Sequence& s, float from, float to);
+    void footsteps(sim::World& world, sim::EntityId id, const Sequence& s, float from, float to);
+    std::vector<ScriptEvent> script_events_;
     void start(Actor& actor, std::size_t step, float time);
     // Shows `s` from `time` (a flight's sequences).
     void show(Actor& actor, const Sequence& s, float time);
