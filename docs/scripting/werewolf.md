@@ -148,6 +148,7 @@ The map then slows and stops the doors, calls the cable car, hides the countdown
 **OpenBL's corrections to the map** (`game::apply_map_fixes`, as it loads):
 - **Both doors stop after the crush.** The original sends `rotdoor1 StopMoving` twice and `rotdoor2` never, so one panel stopped and the other closed fully. The second now goes to `rotdoor2`.
 - **Each skylight breaks on its own.** Both skylights' broken models are named `skylight_damaged`, so breaking either showed both. They become `skylight_1_damaged` and `skylight_2_damaged`, and each relay shows its own.
+- **The car can no longer be pulled back with the player in it.** The cutscene queues the car's return (`tram_to_station`) 210 s ahead for the countdown's end, and nothing cancels it. On the crush route the car is called at once; if the player boards and rides out before the queued call fires, it reverses the car back to the station. There the blocking brush (`dont_leave`) is up and the spent boarding trigger cannot send it again, a soft-lock (read from the data, not reproduced in the original). The crush now also switches `tram_to_station` off a second after calling the car, so the queued call does nothing. The countdown route never crushes the werewolf, so it is untouched.
 
 *OpenBL's:* `OnConditionDeathTriggered` fires once. The original fires it on every evaluation while the condition holds (a slip; no map listens). *Not built:* `death_attack`'s own hit records, which in the original can strike the player through the doors.
 

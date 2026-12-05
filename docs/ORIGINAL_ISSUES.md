@@ -48,7 +48,7 @@ Whole features the game holds but never shows (cut content) are in [CUT_CONTENT.
 | Observatory map | Stairs 3 breaking does not kill its zone, which goes on reporting | Kept |
 | Observatory map | After the crush, `rotdoor1` is sent `StopMoving` twice and `rotdoor2` never (*inferred* one was meant for it) | Fixed: the second goes to `rotdoor2` (`game::apply_map_fixes`) |
 | Observatory map | Both skylights' damaged models are named `skylight_damaged`, so breaking one shows both | Fixed: `skylight_1_damaged` and `skylight_2_damaged`, each relay showing its own (`game::apply_map_fixes`) |
-| Observatory map | The cable car's 210 s call is never cancelled: on the crush route it can pull the car back with the player inside (*inferred*, not reproduced) | Kept |
+| Observatory map | The cable car's 210 s call is never cancelled: on the crush route it can pull the car back with the player inside (*inferred*, not reproduced) | Fixed: the crush switches `tram_to_station` off a second after calling the car (`game::apply_map_fixes`) |
 | Observatory map | On the countdown route the timer is never hidden: 00:00:00 stays up until the level changes | Kept |
 
 | func_breakable | The shards' base velocity is never set (Troika cut `m_Explosion` but kept the variable) | Not built (shards) |

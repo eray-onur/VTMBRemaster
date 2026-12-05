@@ -65,6 +65,20 @@ int observatory(std::vector<Pairs>& entities) {
                                "rotdoor2,StopMoving,,2.5,-1,,", 1)
                     ? 1
                     : 0;
+        // The cutscene queues tram_to_station 210 s ahead for the countdown's
+        // end, and nothing cancels it: on the crush's route it could reverse
+        // the car with the player riding out (a soft-lock). The crush calls
+        // the car itself, then switches the relay off a second later, so the
+        // queued call does nothing.
+        const std::string disable = "tram_to_station,Disable,,1,-1,,";
+        bool has = false;
+        for (const auto& [k, v] : *wolf) {
+            has = has || (formats::iequals(k, "OnBeginCrushAnimation") && v == disable);
+        }
+        if (!has && find(entities, "logic_relay", "tram_to_station")) {
+            wolf->emplace_back("OnBeginCrushAnimation", disable);
+            ++made;
+        }
     }
     // Both skylights' broken models are named skylight_damaged, so breaking
     // either shows both: each gets its own name (by the skylight it sits

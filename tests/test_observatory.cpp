@@ -442,3 +442,27 @@ TEST_CASE("Map fixes: after the crush both telescope doors stop; breaking one sk
     CHECK(std::hypot(b1[0] - a1[0], b1[1] - a1[1]) < 0.01f);
     CHECK(std::hypot(b2[0] - a2[0], b2[1] - a2[1]) < 0.01f);
 }
+
+TEST_CASE("Map fixes: after the crush the cutscene's queued car call no longer reverses the car") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {});
+    session.start("sp_observatory_2");
+    World& w = session.world();
+    const EntityId wolf = w.find_by_name("werewolf").front();
+    const EntityId car = w.find_by_name("tram_mover").front();
+    w.advance(15.0); // The arrival ride ends at the station.
+    // The cutscene's call, queued ahead; then the crush.
+    w.queue_input("tram_to_station", "Trigger", "", 20.0, kNoEntity, kNoEntity);
+    w.entity(wolf)->fire_output(w, "OnBeginCrushAnimation", kNoEntity);
+    w.advance(2.0);
+    // The player boards: the car leaves.
+    w.queue_input("tram_mover", "MoveBackwards", "", 0, kNoEntity, kNoEntity);
+    w.advance(10.0);
+    const float leaving = w.entity(car)->position()[0];
+    w.advance(15.0); // Past the queued call.
+    CHECK(w.entity(car)->position()[0] > leaving); // Still going out (towards +x), not back.
+}
