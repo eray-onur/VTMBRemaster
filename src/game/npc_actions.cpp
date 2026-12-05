@@ -119,6 +119,52 @@ std::optional<NpcActions::Sequence> NpcActions::find(const std::string& model, s
     return found;
 }
 
+std::vector<std::string> weapon_tables(std::string_view suffix) {
+    // The tables' runs in vampire.dll's data (an ACT_IDLE row each,
+    // 0x10666e5c to 0x10678000 for the melee weapons, 0x105b6d64 on for the
+    // guns): one weapon class's tables lie 0x534 bytes apart.
+    struct Chain {
+        std::string_view weapon;
+        std::array<std::string_view, 3> then;
+    };
+    static constexpr Chain kChains[] = {
+        {"BASEBALLBAT", {"MELEESHARED_ONEHAND", "KATANA"}},
+        {"KATANA", {"MELEESHARED_ONEHAND", "BASEBALLBAT"}},
+        {"BUSHHOOK", {"MELEESHARED_TWOHAND", "SLEDGEHAMMER"}},
+        {"SLEDGEHAMMER", {"MELEESHARED_TWOHAND", "BUSHHOOK"}},
+        {"KNIFE", {"MELEESHARED_ONEHAND"}},
+        {"TIREIRON", {"MELEESHARED_ONEHAND"}},
+        {"CLAWS", {"MELEESHARED_ONEHAND"}},
+        {"CLAW", {"MELEESHARED_ONEHAND"}},
+        {"FISTS", {"MELEESHARED_ONEHAND"}},
+        {"FIST", {"MELEESHARED_ONEHAND"}},
+        {"CHANG_CLAW", {"CLAWS", "MELEESHARED_ONEHAND"}},
+        {"CHANG_BLADE", {"KATANA", "MELEESHARED_ONEHAND", "BASEBALLBAT"}},
+        {"SMITH", {"PISTOL"}},
+        {"GLOCK", {"PISTOL"}},
+        {"ANACONDA", {"PISTOL"}},
+        {"DESERTEAGLE", {"PISTOL"}},
+        {"M37", {"TWOHANDED"}},
+        {"REM700", {"TWOHANDED"}},
+        {"STEYR", {"TWOHANDED"}},
+        {"SUPERSHOTGUN", {"TWOHANDED"}},
+        {"CROSSBOW", {"TWOHANDED"}},
+        {"ENFIELD", {"TWOHANDED"}}, // OpenBL's: its tables were not found.
+    };
+    std::vector<std::string> out{std::string(suffix)};
+    for (const Chain& c : kChains) {
+        if (formats::iequals(c.weapon, suffix)) {
+            for (const std::string_view t : c.then) {
+                if (!t.empty()) {
+                    out.emplace_back(t);
+                }
+            }
+            break;
+        }
+    }
+    return out;
+}
+
 void NpcActions::arm(sim::EntityId id, std::string suffix) {
     if (suffix.empty()) {
         armed_.erase(id);
@@ -138,12 +184,22 @@ std::optional<NpcActions::Sequence> NpcActions::find_for(sim::EntityId id, const
         };
         // Not one that names a weapon already. The weapons' tables give
         // ACT_AIM as their ACT_READY; the rest take the suffix (some models
-        // name the fists' and claws' in the plural).
-        if (!ends_with("_" + suffix) && !ends_with("_" + suffix + "S")) {
+        // name the fists' and claws' in the plural), then the suffixes of
+        // the tables the weapon falls back on, in their order.
+        const std::vector<std::string> tables = weapon_tables(suffix);
+        const bool named = std::any_of(tables.begin(), tables.end(), [&](const std::string& t) {
+            return ends_with("_" + t) || ends_with("_" + t + "S");
+        });
+        if (!named) {
             const std::string base = formats::iequals(activity, "ACT_AIM") ? "ACT_READY" : std::string(activity);
-            for (const std::string& name : {base + "_" + suffix, base + "_" + suffix + "S"}) {
-                if (auto s = find(model, name)) {
+            for (std::size_t k = 0; k < tables.size(); ++k) {
+                if (auto s = find(model, base + "_" + tables[k])) {
                     return s;
+                }
+                if (k == 0) {
+                    if (auto s = find(model, base + "_" + tables[k] + "S")) {
+                        return s;
+                    }
                 }
             }
         }

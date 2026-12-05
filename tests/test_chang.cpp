@@ -262,4 +262,13 @@ TEST_CASE("Armed NPCs integration: what an NPC plays is its weapon's") {
     CHECK(actions.playing(guard)->activity == "ACT_WALK_KNIFE");
     actions.arm(guard, {});
     CHECK(actions.sequence(world, guard, "ACT_IDLE")->label == plain->label);
+    // The tables a weapon falls back on, in vampire.dll's order: a Glock's
+    // cover crouch the model has only as the pistols' (ACT_MIDCRUNCH_IDLE_PISTOL).
+    CHECK(game::weapon_tables("BASEBALLBAT") ==
+          std::vector<std::string>{"BASEBALLBAT", "MELEESHARED_ONEHAND", "KATANA"});
+    CHECK(game::weapon_tables("GLOCK") == std::vector<std::string>{"GLOCK", "PISTOL"});
+    CHECK(game::weapon_tables("SUBMACHINEGUN") == std::vector<std::string>{"SUBMACHINEGUN"});
+    actions.arm(guard, "GLOCK");
+    CHECK(actions.weapon_activity(world, guard, "ACT_MIDCRUNCH_IDLE") == "ACT_MIDCRUNCH_IDLE_PISTOL");
+    CHECK(actions.weapon_activity(world, guard, "ACT_IDLE") == "ACT_IDLE_GLOCK"); // Its own first.
 }

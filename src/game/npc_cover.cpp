@@ -85,14 +85,10 @@ std::vector<std::string> then(std::vector<std::string> names, std::initializer_l
 } // namespace
 
 std::string_view gun_family(std::string_view gun_class) {
-    for (const std::string_view pistol : {"SMITH", "GLOCK", "ANACONDA", "DESERTEAGLE"}) {
-        if (gun_class == pistol) {
-            return "PISTOL";
-        }
-    }
-    for (const std::string_view rifle : {"M37", "REM700", "STEYR", "SUPERSHOTGUN", "CROSSBOW", "ENFIELD"}) {
-        if (gun_class == rifle) {
-            return "TWOHANDED";
+    const std::vector<std::string> tables = weapon_tables(gun_class);
+    for (const std::string_view family : {"PISTOL", "TWOHANDED"}) {
+        if (tables.size() > 1 && tables[1] == family) {
+            return family;
         }
     }
     return {};

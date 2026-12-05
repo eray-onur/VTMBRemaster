@@ -536,7 +536,13 @@ bool NpcCombat::kick_think(sim::World& world, NpcActions& actions, const sim::Pl
         return true;
     }
     // The kick (TASK_KICK_PROP): ACT_KICK, and the prop flies at once.
-    actions.play(world, id, activity_chain("ACT_KICK", f.suffix), time, std::nullopt, false);
+    // (The first of the chain the model has: play() would play them all in turn.)
+    for (const std::string& kick : activity_chain("ACT_KICK", f.suffix)) {
+        if (actions.has(world, id, kick)) {
+            actions.play(world, id, {kick}, time, std::nullopt, false);
+            break;
+        }
+    }
     kick_prop(world, e, f.kick_prop, player.feet());
     log_.push_back(name_of(e) + " kicks a prop at the player");
     f.kick_prop = sim::kNoEntity;
@@ -941,7 +947,9 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
                 f.magazine = f.magazine_size;
             } else {
                 f.reload_due = false;
-                if (actions.play(world, id, {"ACT_RELOAD_" + f.suffix, "ACT_RELOAD"}, time, std::nullopt, false)) {
+                const std::string reload =
+                    actions.has(world, id, "ACT_RELOAD_" + f.suffix) ? "ACT_RELOAD_" + f.suffix : "ACT_RELOAD";
+                if (actions.play(world, id, {reload}, time, std::nullopt, false)) {
                     sim::play_item_sound(world, e->value("additionalequipment"), "reload_npc", id);
                     f.reloading = true;
                     log_.push_back(name_of(*e) + " reloads");

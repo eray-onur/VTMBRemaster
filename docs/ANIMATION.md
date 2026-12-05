@@ -91,7 +91,7 @@ OpenBL does the same in one place: `game::NpcActions::arm(id, suffix)` names the
 
 - Sequence labels and activities that already name a weapon are played as asked.
 - An NPC whose disposition's stances show (see above) keeps them, weapon in hand. Whether the original's weapon idle or its stance wins there was not read.
-- The tables' fallback chains (a bat's activities fall back to the one-handed melee set, then the katana's) are not followed: only the weapon's own suffix is tried, and its plural.
+- A weapon class has several tables, tried in turn (`game::weapon_tables`; each class's run of tables lies 0x534 bytes apart in `vampire.dll`'s data, by their `ACT_IDLE` rows): the bat's own (`BASEBALLBAT`, and the plural for the fists and claws), then the shared one-handed set (`MELEESHARED_ONEHAND`), then the katana's; the katana's own, the one-handed set, the bat's; the bush hook's and the sledgehammer's the two-handed set (`MELEESHARED_TWOHAND`) and each other's; the knife's, the tire iron's, the claws' and the fists' the one-handed set; the Chang brothers' claw the claws' and the one-handed set, their blade the katana's, the one-handed set and the bat's; the .38, the Glock, the Anaconda and the Desert Eagle `PISTOL`; the Ithaca, the Remingtons, the Steyr, the super shotgun and the crossbows `TWOHANDED` (the Enfield's tables were not found: OpenBL gives it `TWOHANDED`). So a Glock's cover crouch, which the models have only as the pistols' (`ACT_MIDCRUNCH_IDLE_PISTOL`), is played. The sheriff's sword, the werewolf, the mac-10 and Uzi and the flamethrower have one table.
 
 ## Eyes
 

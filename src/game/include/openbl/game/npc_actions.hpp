@@ -37,6 +37,13 @@ float struck_yaw(const formats::Vec3& at, const formats::Vec3& from, StruckSide 
 // is "BACK"): BACK, FORWARD, LEFT or RIGHT; empty if none.
 std::string_view knockback_direction(std::string_view activity);
 
+// A weapon class's activity tables in vampire.dll's order (the classes'
+// ActivityLists, docs/ANIMATION.md#armed-npcs): its own suffix, then the
+// tables it falls back on. The bat's: BASEBALLBAT, MELEESHARED_ONEHAND,
+// KATANA; the pistols' (SMITH, GLOCK, ANACONDA, DESERTEAGLE) on PISTOL; the
+// long guns' on TWOHANDED. A suffix the tables do not know: itself alone.
+std::vector<std::string> weapon_tables(std::string_view suffix);
+
 class NpcActions {
 public:
     explicit NpcActions(const vfs::GameFileSystem& files) : files_(files) {}
