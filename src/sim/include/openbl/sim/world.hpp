@@ -76,6 +76,10 @@ struct NpcHull {
 NpcHull npc_hull(std::string_view classname);
 // CNPC_VScurrying and the rats derived from it (docs/scripting/animals.md).
 bool scurrying_class(std::string_view classname);
+// npc_VWerewolf (docs/scripting/werewolf.md): its hull is WEREWOLF_HULL, hull
+// 12, 80 by 80 by 110 (0x102d5400).
+bool werewolf_class(std::string_view classname);
+constexpr formats::Vec3 kWerewolfHullMins{-40, -40, 0}, kWerewolfHullMaxs{40, 40, 110};
 // A hud_timer as the HUD shows it (docs/UI.md#the-countdown): whether it is
 // shown, and the seconds it reads (counting up or down by its count_type).
 struct HudTimerReading {

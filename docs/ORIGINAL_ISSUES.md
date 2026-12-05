@@ -32,7 +32,23 @@ Whole features the game holds but never shows (cut content) are in [CUT_CONTENT.
 | Rats | The evade point's jitter leans toward the threat (2, *inferred*) | Kept |
 | Rats | `fright_duration` is saved as a time, so a load re-bases it (3) | Kept |
 | Animals | `CNPC_VAnimal::SelectIdealState`'s no-enemy combat case tests a condition that cannot hold, and warns even when it handles the case (4) | Kept (no effect) |
-| Werewolf | Made unkillable by hard-coded behaviour (community report; being read) | To be removed |
+| Werewolf | Made unkillable by two hard-coded layers: `m_takedamage` set to events only (`0x103cafb5`) and every blow's damage multiplier zeroed (`0x103ccc63`) ([werewolf.md](scripting/werewolf.md#it-can-be-killed)) | Removed: it dies by damage, with the crush's finale and outputs |
+| Werewolf | `OnTakeDamage` builds a copy of the damage with the multiplier at 0, then passes the original | Dead (nothing to do) |
+| Werewolf | `UpdateConditionDeathTriggered` tests the condition it has just cleared, so `OnConditionDeathTriggered` repeats while it holds (no map uses it) | To come with the trap |
+| Werewolf | `SelectIdealState` gathers conditions a second time each think | Kept (no effect) |
+| Werewolf | `CAN_TELEPORT`'s "player farther than 800" test is a dead store | To come with its teleports |
+| Werewolf | `SCHED_VWEREWOLF_DO_OBS_DOOR_HINT` opens with the death hint's wind-up (`death_into`), looks copied (*inferred*) | To come with its hints |
+| Werewolf | The move-hint test takes the death hint only with the doors fully open, the others "open enough"; harmless, the imperative test runs first | To come with its hints |
+| Dialogue | `IsDead("Werewolf")` in Nines' and Damsel's dialogue can never be true: the crush never marks it dead, and the morgue would hold `werewolf` in lower case | Kept for now |
+| Werewolf zones | Leaving a platform or underground zone sets the werewolf's bit instead of clearing it; the platform one sticks until it clears its word | Kept |
+| Observatory map | The stairs' damage filter names `npc_VWerwolf` (misspelt), so no damage breaks them: only the werewolf's stairs hint does | Kept |
+| Observatory map | `breakable_stairs_trigger_1` sends `SetDamageable 0` on entry, the others on leaving (moot: see above) | Kept |
+| Observatory map | `breakable_stairs_hint_3` targets `breakable_stairs_endpoint_1`, not `_3` | Kept |
+| Observatory map | Stairs 3 breaking does not kill its zone, which goes on reporting | Kept |
+| Observatory map | After the crush, `rotdoor1` is sent `StopMoving` twice and `rotdoor2` never (*inferred* one was meant for it) | Kept |
+| Observatory map | Both skylights' damaged models are named `skylight_damaged`, so breaking one shows both | Kept |
+| Observatory map | The cable car's 210 s call is never cancelled: on the crush route it can pull the car back with the player inside (*inferred*, not reproduced) | Kept |
+| Observatory map | On the countdown route the timer is never hidden: 00:00:00 stays up until the level changes | Kept |
 
 ## A limit kept on record
 
@@ -55,6 +71,12 @@ Whole features the game holds but never shows (cut content) are in [CUT_CONTENT.
 | Rats | `TASK_VSCURRYING_MARK_EVADE_FAIL` marks nothing | 〃 |
 | Animals | `friendship_level`, `warn_range`, `conflict_range`, "player attacked me": unused by rats (meant for the dog) | 〃 |
 | Dog | `npc_VDog` is in no map | 〃 |
+| Werewolf | `HINT_WEREWOLF_WINDOW_LEAP` is wired but rejected by `FValidateHintType`; rock, patio and slow-right squeeze moves unused | [werewolf.md](scripting/werewolf.md) |
+| Werewolf | Zone bits 0x8 and 0x10 (zone types 4 and 5): written, read by nothing, used by no zone | 〃 |
+| Werewolf | The "player is Malkavian" flag: computed, never read | 〃 |
+| Werewolf | `VICTORY_DANCE`: chosen only for a hint that cannot be null | 〃 |
+| Werewolf zones | The zone_type 0 "location markers" (point_targets hidden and shown, read by nothing) | 〃 |
+| Observatory map | `float691()` in griffith.py, never called; `debug_switch`, which skips the intro, ships in the map | 〃 |
 | Feeding | `camfeed_pitch_min` and `camfeed_yaw_end`: registered, never read | [feeding.md](scripting/feeding.md) |
 | Physics | `prop_physics` flag 8: only Source's unused gravity gun reads what it withholds | [physics.md](scripting/physics.md) |
 
@@ -68,3 +90,5 @@ Whole features the game holds but never shows (cut content) are in [CUT_CONTENT.
 | `hw_luckystar_1`'s werewolf prop is sent `dance01`; its model has `dance` | [props.md](scripting/props.md) |
 | 58 lip-sync words end before they start | [formats/lipsync.md](formats/lipsync.md) |
 | `particleimpacttable.txt`'s comments give stale material letters for six materials | [damage.md](scripting/damage.md#impact-effects) |
+| 51 I/O sends in `sp_observatory_2` name hints and door parts that do not exist (the relays were written for a fuller set) | [werewolf.md](scripting/werewolf.md) |
+| The experience table calls the crush "Killed the Werwewolf" | 〃 |

@@ -94,8 +94,8 @@ NpcCombat::Fighter* NpcCombat::fighter(sim::World& world, sim::EntityId id) {
     if (!e || !rules || !world.character(id)) {
         return nullptr;
     }
-    if (sim::zombie_class(e->classname())) {
-        return nullptr; // A zombie's fight is its own (game::Zombies).
+    if (sim::zombie_class(e->classname()) || sim::werewolf_class(e->classname())) {
+        return nullptr; // A zombie's or the werewolf's fight is its own (game::Zombies, game::Werewolf).
     }
     const auto item = rules->item_defs.find(e->value("additionalequipment"));
     // The Chang brothers (npc_VChangBros*, sp_giovanni_5): their blade and

@@ -38,6 +38,7 @@ add_library(openbl_game
     terminal_display.cpp
     travel.cpp
     rats.cpp
+    werewolf.cpp
     zombies.cpp)
 add_library(openbl::game ALIAS openbl_game)
 

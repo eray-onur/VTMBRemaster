@@ -30,6 +30,14 @@ bool carriable(const Rules& rules, std::string_view item) {
 } // namespace
 
 Npc::Npc(EntityId id, formats::BspEntityPairs kv) : Entity(id, std::move(kv)) {
+    // Classes whose Spawn forces their stat template, whatever the map says:
+    // the werewolf's (0x103caa30), the rat's (0x103ad630: six placed rats
+    // name NPCGeneric).
+    if (werewolf_class(classname())) {
+        set_value("stattemplate", "Werewolf");
+    } else if (formats::iequals(classname(), "npc_VRat")) {
+        set_value("stattemplate", "Rat");
+    }
     if (zombie_class(classname())) {
         set_value("additionalequipment", "item_w_zombie_fists");
         for (const char* key : {"pl_investigate", "pl_criminal_flee", "pl_criminal_attack", "pl_supernatural_flee",
@@ -157,6 +165,13 @@ bool Npc::take_item(World& world, std::size_t index, EntityId taker) {
 bool Npc::input(World& world, std::string_view name, std::string_view parameter, EntityId activator, EntityId) {
     // TakeDamage (InputTakeDamage, 0x102c29a0): that many points of plain
     // damage from the activator (the cemetery's shot zombies take 500).
+    // ToggleDoorState (the werewolf's, 0x103d99a0): the telescope doors'
+    // state, 0 closed, 1 closing, 2 open, 3 opening (anything else 0),
+    // for game::Werewolf.
+    if (formats::iequals(name, "ToggleDoorState")) {
+        set_value("door_state", std::to_string(std::clamp(std::atoi(std::string(parameter).c_str()), 0, 3)));
+        return true;
+    }
     if (formats::iequals(name, "TakeDamage")) {
         world.hurt_npc(id(), static_cast<float>(std::atoi(std::string(parameter).c_str())), 0, activator);
         return true;

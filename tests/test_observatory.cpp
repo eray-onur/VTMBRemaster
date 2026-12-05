@@ -6,7 +6,9 @@
 #include "openbl/sim/character.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/script_host.hpp"
+#include "openbl/game/npc_actions.hpp"
 #include "openbl/game/session.hpp"
+#include "openbl/game/werewolf.hpp"
 #include "openbl/sim/werewolf.hpp"
 #include "openbl/sim/world.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
@@ -224,4 +226,57 @@ TEST_CASE("Werewolf hints and zones: the map's 132 hints by type; the platform z
     player.move(w, UserCommand{}, 0.05f);
     w.advance(0.1);
     CHECK((platform->reports() & werewolf_zone::PlayerOnPlatform) == 0);
+}
+
+TEST_CASE("Werewolf: unhidden, it hunts and strikes the player; hurt to death it plays the crush's finale and its outputs") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {});
+    session.start("sp_observatory_2");
+    World& w = session.world();
+    Player& player = *w.player();
+    game::NpcActions actions(fs);
+    game::Werewolf werewolf(fs);
+    werewolf.reset("sp_observatory_2");
+    REQUIRE(werewolf.graph());
+    const EntityId wolf = w.find_by_name("werewolf").front();
+    std::mt19937 rng(1);
+    float t = 0;
+    std::vector<game::NpcBlow> blows;
+    const auto step = [&](float seconds) {
+        for (float s = 0; s < seconds; s += 0.05f) {
+            t += 0.05f;
+            w.advance(0.05);
+            for (const game::NpcBlow& b : werewolf.update(w, actions, player, t, 0.05f, rng, {})) {
+                blows.push_back(b);
+            }
+            actions.update(w, t);
+        }
+    };
+    step(0.5f);
+    CHECK(werewolf.doing(wolf) == game::Werewolf::Doing::None); // Hidden until the cutscene's end.
+    w.queue_input("werewolf", "ScriptUnhide", "", 0, kNoEntity, kNoEntity);
+    // The player 150 units in front of it, where it was staged.
+    const formats::Vec3 at = w.entity(wolf)->position();
+    REQUIRE(player.teleport(w, {at[0] + 150.0f, at[1], at[2] + 4.0f}));
+    step(3.0f);
+    CHECK(werewolf.doing(wolf) != game::Werewolf::Doing::None);
+    CHECK_FALSE(blows.empty());
+    // Ordinary damage hurts and kills it (the original refuses it all).
+    const Character* c = w.character(wolf);
+    REQUIRE(c);
+    const int before = player.character()->current("Experience");
+    CHECK(c->current("Max_Health") == 80); // The Werewolf template, which its Spawn forces.
+    CHECK(w.hurt_npc(wolf, 50.0f, 0, player.id()) == false);
+    CHECK(hit_points(*c) < c->current("Max_Health"));
+    CHECK(w.hurt_npc(wolf, 100.0f, 0, player.id()));
+    step(0.2f);
+    CHECK(werewolf.doing(wolf) == game::Werewolf::Doing::Finale);
+    step(7.0f);
+    CHECK(werewolf.doing(wolf) == game::Werewolf::Doing::Dead);
+    CHECK(player.character()->current("Experience") > before); // OnFinishCrushAnimation: AwardExp Alliance04.
+    CHECK_FALSE(w.entity(wolf)->removed());
 }
