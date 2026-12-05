@@ -1,6 +1,9 @@
 #include "openbl/formats/keyvalues.hpp"
 #include "openbl/formats/terminal.hpp"
+#include "openbl/game/session.hpp"
 #include "openbl/game/terminal.hpp"
+#include "openbl/sim/character.hpp"
+#include "openbl/sim/player.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
 #include "test_support.hpp"
 
@@ -547,4 +550,103 @@ TEST_CASE("Terminals: a keypad's title, a wrong code, the right one, quitting") 
     easy.advance(1.1);
     CHECK(easy.solved());
     CHECK(right == 2);
+
+    // Its screen kept: a keypad solved shows so again (on its screen in
+    // the world, and when a save is loaded).
+    CHECK(pad.state().solved);
+    CHECK_FALSE(hard.state().solved);
+    game::Terminal again("Glaze", "", hacking_strings(), 20, 6, 0, {});
+    again.restore(pad.state());
+    CHECK(again.solved());
+    CHECK(again.screen()[5] == "Password Succeeded");
+}
+
+TEST_CASE("Terminals: what was read, deleted and unlocked is kept between uses") {
+    std::vector<std::string> ran;
+    game::TerminalHooks hooks;
+    hooks.test = [](std::string_view e) { return e.find("99") == std::string_view::npos; };
+    hooks.run = [&](std::string_view s) { ran.emplace_back(s); };
+    const formats::TerminalDefinition def = formats::parse_terminal(formats::parse_keyvalues(kTerminal));
+    sim::TerminalState kept;
+    {
+        game::Terminal t(def, hacking_strings(), "Bailey", 36, 24, 0, hooks);
+        CHECK(t.state().email_flags == std::vector<int>{0, 0, 0});
+        line(t, "email");
+        line(t, "sunrise");
+        t.enter();
+        line(t, "1"); // Read.
+        line(t, "m");
+        line(t, "2"); // The spam: read, and gone once left.
+        line(t, "m");
+        line(t, "q");
+        line(t, "Reports");
+        line(t, "griff");
+        t.enter();
+        line(t, "quit");
+        kept = t.state();
+    }
+    CHECK(kept.unlocked == std::vector<bool>{true});
+    CHECK(kept.email_unlocked);
+    CHECK(kept.email_flags == std::vector<int>{sim::TerminalState::kRead, 0,
+                                               sim::TerminalState::kRead | sim::TerminalState::kDeleted});
+    CHECK(ran.size() == 1);
+    // Sat down to again: no password asked, the email read is not unread,
+    // the spam is gone, and the reminder's script does not run again.
+    game::Terminal t(def, hacking_strings(), "Bailey", 36, 24, 0, hooks);
+    t.restore(kept);
+    CHECK(shows(t, " You have 1 email messages, 0"));
+    line(t, "email");
+    CHECK_FALSE(t.asks_password());
+    CHECK(t.screen()[5] == " [1]A reminder");
+    CHECK_FALSE(t.display().inverted(1, 5));
+    CHECK(shows(t, " 1 total emails, choose 1...1"));
+    line(t, "1");
+    CHECK(ran.size() == 1);
+    line(t, "q");
+    line(t, "Reports");
+    CHECK_FALSE(t.asks_password());
+    CHECK(shows(t, " Reports Menu"));
+}
+
+TEST_CASE("Terminals integration: a computer keeps its terminal's state in saves; the havens' share their email") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    std::string text;
+    sim::EntityId pc = sim::kNoEntity;
+    {
+        game::Session session(fs, {"Gangrel", false, [](std::string_view) {}, {}});
+        session.start("sm_pawnshop_1");
+        session.advance(0.1);
+        sim::World& world = session.world();
+        const auto found = world.find_by_name("haven_pc");
+        REQUIRE(found.size() == 1);
+        pc = found.front();
+        CHECK(world.entity(pc)->number("global_email") == 1);
+        sim::TerminalState s;
+        s.unlocked = {true, false};
+        s.email_unlocked = true;
+        s.email_flags = {1, 3, 0};
+        game::keep_terminal_state(world, pc, s);
+        // The email's flags are the player's too, by the computer's name:
+        // what another haven's computer of that name reads.
+        const sim::Character& c = *world.player()->character();
+        REQUIRE(c.global_email.contains("haven_pc"));
+        CHECK(c.global_email.at("haven_pc") == std::vector<int>{1, 3, 0});
+        world.entity(pc)->terminal_state()->email_flags.clear();
+        CHECK(game::kept_terminal_state(world, pc).email_flags == std::vector<int>{1, 3, 0});
+        world.entity(pc)->terminal_state()->email_flags = {1, 3, 0};
+        text = session.save_game({0.0f, 0.0f});
+    }
+    game::Session session(fs, {"Gangrel", false, [](std::string_view) {}, {}});
+    session.load_game(text);
+    sim::World& world = session.world();
+    const sim::TerminalState* kept = world.entity(pc)->terminal_state();
+    REQUIRE(kept);
+    CHECK(kept->unlocked == std::vector<bool>{true, false});
+    CHECK(kept->email_unlocked);
+    CHECK(kept->email_flags == std::vector<int>{1, 3, 0});
+    CHECK(world.player()->character()->global_email.at("haven_pc") == std::vector<int>{1, 3, 0});
 }

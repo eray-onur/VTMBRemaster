@@ -6,9 +6,11 @@
 #include "openbl/sim/disciplines.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/sound.hpp"
+#include "openbl/sim/terminal_state.hpp"
 
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
 #include <array>
 
 namespace openbl::sim {
@@ -188,14 +190,16 @@ private:
 // now, OnUseEnd when the player leaves it (the game fires it); a computer's
 // commands fire OnTrigger0..7, a keypad's code OnCorrectPassword or
 // OnIncorrectPassword. A keypad given its code is done with (CPropKeypad's
-// use, 0x1021ddc0): the game sends it Solved.
+// use, 0x1021ddc0): the game sends it Solved. A computer keeps what its
+// terminal was told (TerminalState): the game takes it as the player sits
+// down and gives it back as they leave.
 class Computer final : public Entity {
 public:
     Computer(EntityId id, formats::BspEntityPairs kv) : Entity(id, std::move(kv)) {
         enabled_ = value("start_enabled").empty() || number("start_enabled") != 0;
     }
     float use_radius() const override { return 24.0f; }
-    bool can_use() const override { return enabled_ && !solved_ && !hidden(); }
+    bool can_use() const override { return enabled_ && !terminal_.solved && !hidden(); }
     bool use(World& world, EntityId activator) override {
         if (!can_use() || !world.player() || activator != world.player()->id()) {
             return false;
@@ -213,25 +217,90 @@ public:
         } else if (iequals(name, "Use")) { // Source's InputUse, as if the player used it.
             return world.player() && use(world, world.player()->id());
         } else if (iequals(name, "Solved")) { // OpenBL's: the keypad's code given.
-            solved_ = true;
+            terminal_.solved = true;
         } else {
             return Entity::input(world, name, parameter, activator, caller);
         }
         return true;
     }
+    TerminalState* terminal_state() override { return &terminal_; }
     void save_state(formats::KvNode& out) const override {
         Entity::save_state(out);
         formats::add_value(out, "enabled", enabled_ ? "1" : "0");
-        formats::add_value(out, "solved", solved_ ? "1" : "0");
+        formats::add_value(out, "solved", terminal_.solved ? "1" : "0");
+        std::string unlocked, flags;
+        for (const bool u : terminal_.unlocked) {
+            unlocked += unlocked.empty() ? "" : " ";
+            unlocked += u ? "1" : "0";
+        }
+        for (const int f : terminal_.email_flags) {
+            flags += (flags.empty() ? "" : " ") + std::to_string(f);
+        }
+        formats::add_value(out, "unlocked", unlocked);
+        formats::add_value(out, "email_unlocked", terminal_.email_unlocked ? "1" : "0");
+        formats::add_value(out, "email_flags", flags);
     }
     void load_state(World& world, const formats::KvNode& in) override {
         Entity::load_state(world, in);
         enabled_ = formats::value_of(in, "enabled") != "0";
-        solved_ = formats::value_of(in, "solved") == "1";
+        terminal_ = {};
+        terminal_.solved = formats::value_of(in, "solved") == "1";
+        for (const std::string_view u : split_spaces(formats::value_of(in, "unlocked"))) {
+            terminal_.unlocked.push_back(u == "1");
+        }
+        terminal_.email_unlocked = formats::value_of(in, "email_unlocked") == "1";
+        for (const std::string_view f : split_spaces(formats::value_of(in, "email_flags"))) {
+            terminal_.email_flags.push_back(std::atoi(std::string(f).c_str()));
+        }
+    }
+    // An original save: m_bEnabled; a keypad's m_bIsUnlocked (done with); a
+    // computer's m_bSubdirUnlocked (5 menus), m_bEmailUnlocked and
+    // m_EmailFlags (128 emails). (A field all zero is not in the save.)
+    void restore(World& world, const SavedFields& saved) override {
+        Entity::restore(world, saved);
+        const auto bytes = [&](std::string_view name) -> const std::vector<std::byte>* {
+            const auto it = saved.find(name);
+            return it == saved.end() ? nullptr : &it->second->data;
+        };
+        if (const auto* b = bytes("m_bEnabled"); b && !b->empty()) {
+            enabled_ = (*b)[0] != std::byte{0};
+        }
+        terminal_ = {};
+        if (const auto* b = bytes("m_bIsUnlocked"); b && !b->empty()) {
+            terminal_.solved = (*b)[0] != std::byte{0};
+        }
+        if (const auto* b = bytes("m_bSubdirUnlocked")) {
+            for (const std::byte c : *b) {
+                terminal_.unlocked.push_back(c != std::byte{0});
+            }
+        }
+        if (const auto* b = bytes("m_bEmailUnlocked"); b && !b->empty()) {
+            terminal_.email_unlocked = (*b)[0] != std::byte{0};
+        }
+        if (const auto* b = bytes("m_EmailFlags")) {
+            for (std::size_t i = 0; i + 4 <= b->size(); i += 4) {
+                std::int32_t f = 0;
+                std::memcpy(&f, b->data() + i, 4);
+                terminal_.email_flags.push_back(f);
+            }
+        }
     }
 
 private:
-    bool enabled_ = true, solved_ = false;
+    static std::vector<std::string_view> split_spaces(std::string_view text) {
+        std::vector<std::string_view> out;
+        std::size_t at = 0;
+        while (at < text.size()) {
+            const std::size_t end = std::min(text.find(' ', at), text.size());
+            if (end > at) {
+                out.push_back(text.substr(at, end - at));
+            }
+            at = end + 1;
+        }
+        return out;
+    }
+    bool enabled_ = true;
+    TerminalState terminal_;
 };
 
 // item_container, item_container_animated, item_container_one_item_filtered:

@@ -70,12 +70,39 @@ Fourteen entities name `elevator_button`, a group with no files: silent.
 
 - Typed characters and rubbing out redraw the row; the original writes and erases cell by cell.
 - A hack's two messages are printed on the password screen; where the original shows them was not read.
-- A menu's `dependency` is not read, nor `global_email` (shared email).
-- What was read, deleted and unlocked is kept while the terminal is open, not between uses nor in saves.
+- A menu's `dependency` is not read.
 - Without the game's `client.dll` there is no font, and the terminal is drawn over the view in Tahoma as before.
 
 ## Keypads
 
-A keypad's terminal is still drawn over the view (green text on a dark panel, in Tahoma): its screen material is the same magenta placeholder with no proxy, and how the original puts its text there was not read. Its screen in the world is dark.
+**Its screen.** A keypad is drawn on its own screen as a computer is on its monitor. The keypad model (`AlarmKeypad.mdl`) looks for its materials in `models/scenery/furniture/computer/` before its own folder, so its `screen` is the computers' `screen.vmt`, with the `TextConsole` proxy. (Its own folder's `screen.vmt`, with no proxy, is never reached.) Both classes reach the client as `CBaseTerminal` (`client.dll` knows only `C_BaseTerminal`), so the keypad's 20 by 6 grid is painted as a computer's is ([The screen](#the-screen)), its text in the middle of the texture.
+- **What it shows:** its title and the code's row (`0x1021df90`), drawn by a think a second after it spawns (`0x1021d9d0`; OpenBL draws it at once). It shows "Password:", or "Password Succeeded" once solved. It changes as its use goes and keeps what its use left (`0x1021de40` sets no saver).
+- **The view** goes up to it as to a computer's screen, and the crosshair and use icon are off meanwhile. *OpenBL's inference:* where the original moves the view was not found, and nothing in `CBaseTerminal` or `C_BaseTerminal` tells a keypad from a computer.
+- Without the game's `client.dll` the keypad is drawn over the view in Tahoma, as computers are.
 
-A `prop_keypad` (16 in the maps) is a terminal too: `vampire.dll`'s `CPropKeypad` on `CBaseTerminal` (`0x1021d660` on). Its keys: `passcode`, `text_id` (a `keypad` block of `vdata/HackTerminals/prop_keypad.txt` by its `TextID`, whose `TitleText` it shows), `textcolumns` and `textrows` (20 by 6), `difficulty`, `start_enabled`; outputs `OnCorrectPassword` and `OnIncorrectPassword`. Its screen (`0x1021df90`): the title at the top and "Password:" with the code typed on the last row; a wrong code fires `OnIncorrectPassword` and shows "PASSWORD FAILED" above it; the right one (in any case) fires `OnCorrectPassword` and shows "Password Succeeded" instead, and the keypad is done with: it cannot be used again (`0x1021ddc0`; OpenBL sends it `Solved`, kept in saves). "quit" or "exit" leaves it (`0x1021deb0`). Each key typed plays `Environmental/Electronic/pad_keystroke_1.wav`. CTRL-C hacks it as a computer's password (with the Hacking feat, `0x1021ddf0`, against its `difficulty`). Several maps put a decoy by the real pad (`glaze_keypad_fake`, `GLAZE`; `hannah_keypad_fake` and `fake_keypad`, `haha`), the real one hidden until a script shows it. OpenBL shows a hack's messages under the title (the original's keypad screen has no place for them), and draws the panel as big as the keypad's 20 by 6 cells, in the computers' cell size.
+A `prop_keypad` (16 in the maps) is a terminal too: `vampire.dll`'s `CPropKeypad` on `CBaseTerminal` (`0x1021d660` on). Its keys: `passcode`, `text_id` (a `keypad` block of `vdata/HackTerminals/prop_keypad.txt` by its `TextID`, whose `TitleText` it shows), `textcolumns` and `textrows` (20 by 6), `difficulty`, `start_enabled`; outputs `OnCorrectPassword` and `OnIncorrectPassword`. Its screen (`0x1021df90`): the title at the top and "Password:" with the code typed on the last row; a wrong code fires `OnIncorrectPassword` and shows "PASSWORD FAILED" above it; the right one (in any case) fires `OnCorrectPassword` and shows "Password Succeeded" instead, and the keypad is done with: it cannot be used again (`0x1021ddc0`; OpenBL sends it `Solved`, kept in saves). "quit" or "exit" leaves it (`0x1021deb0`). Each key typed plays `Environmental/Electronic/pad_keystroke_1.wav`. CTRL-C hacks it as a computer's password (with the Hacking feat, `0x1021ddf0`, against its `difficulty`). Several maps put a decoy by the real pad (`glaze_keypad_fake`, `GLAZE`; `hannah_keypad_fake` and `fake_keypad`, `haha`), the real one hidden until a script shows it. OpenBL shows a hack's messages under the title (the original's keypad screen has no place for them), and, without the game's font, draws the panel over the view as big as the keypad's 20 by 6 cells, in the computers' cell size.
+
+## Kept between uses
+
+A computer remembers what its terminal was told (code: `sim::TerminalState`, `game::kept_terminal_state` and `game::keep_terminal_state`, `Terminal::state` and `restore`). Tests in `tests/test_terminal.cpp`: "what was read, deleted and unlocked is kept between uses" and "a computer keeps its terminal's state in saves; the havens' share their email".
+
+`CPropHacking` keeps it in fields its save holds:
+- `m_bSubdirUnlocked`: five flags, one per menu whose password was given.
+- `m_bEmailUnlocked`: the email's password was given.
+- `m_EmailFlags`: 128 numbers, one per email. 1 means read (`0x1021a530`) and 2 means deleted (`0x1021a560`), whether by `[d]elete` or by `autodelete`.
+
+`CPropKeypad` keeps `m_bIsUnlocked`, its code given.
+
+When the player sits down to the computer again:
+- the menus and email whose password was given do not ask again;
+- an email read is not counted unread, and its `runscript` does not run again;
+- an email deleted is gone;
+- a keypad solved stays solved, on its screen too.
+
+OpenBL's saves keep the same (the computer's `unlocked`, `email_unlocked`, `email_flags`, `solved`). A loaded original save gives them from those fields.
+
+**Shared email.** The four havens' computers (`haven_pc` in `sm_pawnshop_1`, `la_hub_1`, `la_chantry_1` and `la_skyline_1`) have `global_email` 1. Their email's flags are the player's, by the computer's name (`CBasePlayer::m_GlobalEmailFlags`):
+- taken as the player sits down (`LoadGlobalEmailState`, `0x1021a2f0`, from the use's start, `0x1021a5b0`);
+- given back as they leave (`SaveGlobalEmailState`, `0x1021a3d0`, from `0x1021a6c0`).
+
+So an email read in one haven is read in all of them. OpenBL keeps these flags in the player's character (`sim::Character::global_email`, in its saves). The original's save holds them in a field of its own kind that OpenBL does not read, so a loaded original save starts them unread.

@@ -403,6 +403,14 @@ void Character::save_state(formats::KvNode& out) const {
     for (const std::string& effect : effects_) {
         formats::add_value(ef, "effect", effect);
     }
+    formats::KvNode& ge = formats::add_block(out, "global_email");
+    for (const auto& [name, flags] : global_email) {
+        std::string text;
+        for (const int f : flags) {
+            text += (text.empty() ? "" : " ") + std::to_string(f);
+        }
+        formats::add_value(ge, name, text);
+    }
     formats::KvNode& dt = formats::add_block(out, "discipline_time");
     for (const auto& [active, time] : discipline_time) {
         char text[64];
@@ -446,6 +454,18 @@ void Character::load_state(const formats::KvNode& in) {
     // The effects in force (the armour's among them): the saved current
     // values already hold them, and the items they gave are among the items.
     armor_ = std::string(formats::value_of(in, "armor"));
+    global_email.clear();
+    if (const formats::KvNode* b = formats::block_of(in, "global_email")) {
+        for (const formats::KvNode& c : b->children) {
+            std::vector<int>& flags = global_email[c.key];
+            const char* p = c.value.c_str();
+            char* end = nullptr;
+            for (long f = std::strtol(p, &end, 10); end != p; f = std::strtol(p, &end, 10)) {
+                flags.push_back(static_cast<int>(f));
+                p = end;
+            }
+        }
+    }
     effects_.clear();
     if (const formats::KvNode* b = formats::block_of(in, "effects")) {
         for (const formats::KvNode& c : b->children) {

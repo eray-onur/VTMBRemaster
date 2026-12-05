@@ -24,6 +24,7 @@ namespace openbl::sim {
 
 class Character;
 class World;
+struct TerminalState;
 
 // A saved entity's fields by name (all its classes' structs together; the
 // first of a name), as the original's save holds them. A field the save
@@ -152,6 +153,10 @@ public:
     // Usable from a distance without solid geometry (props): within this
     // radius of its origin. 0: only brush entities hit by the use ray.
     virtual float use_radius() const { return talks() ? 24.0f : 0.0f; }
+    // A computer's memory of its terminal (openbl/sim/terminal_state.hpp);
+    // null for everything else.
+    virtual TerminalState* terminal_state() { return nullptr; }
+    const TerminalState* terminal_state() const { return const_cast<Entity*>(this)->terminal_state(); }
     // Where that radius is measured from: the origin, or a talker's chest
     // (characters stand on their origin).
     virtual formats::Vec3 use_point() const;

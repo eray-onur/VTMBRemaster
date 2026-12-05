@@ -11,6 +11,8 @@
 
 #include "openbl/formats/terminal.hpp"
 #include "openbl/game/terminal_display.hpp"
+#include "openbl/sim/terminal_state.hpp"
+#include "openbl/sim/world.hpp"
 
 #include <functional>
 #include <optional>
@@ -40,6 +42,14 @@ struct TerminalHooks {
 // a menu entered. The player's own keys make no sound at a computer.
 enum class TerminalSound { Typing, Error, Accept, Quiet };
 
+// The computer `id`'s memory of its terminal, as the player sits down
+// (CPropHacking 0x1021a5b0): its own, its email's flags the player's for
+// its name where it has "global_email" (LoadGlobalEmailState, 0x1021a2f0;
+// none kept yet: its own).
+sim::TerminalState kept_terminal_state(const sim::World& world, sim::EntityId id);
+// And given back as they leave (0x1021a6c0; SaveGlobalEmailState, 0x1021a3d0).
+void keep_terminal_state(sim::World& world, sim::EntityId id, sim::TerminalState state);
+
 class Terminal {
 public:
     // `strings`: Hacking_Strings, by number; `user`: the prompt's name
@@ -57,6 +67,13 @@ public:
              int difficulty, TerminalHooks hooks);
     // A keypad whose code was given (or hacked).
     bool solved() const { return solved_; }
+    // What the computer keeps between uses (sim::TerminalState): the
+    // passwords given, each email read or deleted. restore() takes it back
+    // as the player sits down: those menus and the email no longer ask, an
+    // email read is not unread (nor runs its runscript again), one deleted
+    // is gone. A keypad keeps whether its code was given.
+    sim::TerminalState state() const;
+    void restore(const sim::TerminalState& state);
 
     int columns() const { return columns_; }
     int rows() const { return rows_; }

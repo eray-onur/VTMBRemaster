@@ -1,6 +1,8 @@
 #include "openbl/game/terminal.hpp"
 
 #include "openbl/formats/keyvalues.hpp"
+#include "openbl/sim/character.hpp"
+#include "openbl/sim/player.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -526,6 +528,80 @@ void Terminal::open_menu(int menu) {
         mode_ = Mode::Menu;
     }
     sounds_.push_back(TerminalSound::Accept);
+}
+
+sim::TerminalState Terminal::state() const {
+    sim::TerminalState s;
+    if (keypad_) {
+        s.solved = solved_;
+        return s;
+    }
+    for (std::size_t i = 0; i < unlocked_.size(); ++i) {
+        s.unlocked.push_back(unlocked_[i] && !def_.menus[i].password.empty());
+    }
+    s.email_unlocked = email_unlocked_ && !def_.email_password.empty();
+    for (std::size_t i = 0; i < read_.size(); ++i) {
+        s.email_flags.push_back((read_[i] ? sim::TerminalState::kRead : 0) |
+                                (deleted_[i] ? sim::TerminalState::kDeleted : 0));
+    }
+    return s;
+}
+
+void Terminal::restore(const sim::TerminalState& s) {
+    if (keypad_) {
+        solved_ = solved_ || s.solved;
+        return;
+    }
+    for (std::size_t i = 0; i < unlocked_.size() && i < s.unlocked.size(); ++i) {
+        unlocked_[i] = unlocked_[i] || s.unlocked[i];
+    }
+    email_unlocked_ = email_unlocked_ || s.email_unlocked;
+    for (std::size_t i = 0; i < read_.size() && i < s.email_flags.size(); ++i) {
+        read_[i] = read_[i] || (s.email_flags[i] & sim::TerminalState::kRead) != 0;
+        deleted_[i] = deleted_[i] || (s.email_flags[i] & sim::TerminalState::kDeleted) != 0;
+    }
+}
+
+namespace {
+// The player's character, whose shared email a "global_email" computer reads.
+const sim::Character* player_character(const sim::World& world) {
+    const sim::Player* p = world.player();
+    return p ? p->character() : nullptr;
+}
+} // namespace
+
+sim::TerminalState kept_terminal_state(const sim::World& world, sim::EntityId id) {
+    const sim::Entity* e = world.entity(id);
+    sim::TerminalState s;
+    if (!e) {
+        return s;
+    }
+    if (const sim::TerminalState* kept = e->terminal_state()) {
+        s = *kept;
+    }
+    if (e->number("global_email") != 0) {
+        if (const sim::Character* c = player_character(world)) {
+            if (const auto it = c->global_email.find(e->targetname()); it != c->global_email.end()) {
+                s.email_flags = it->second;
+            }
+        }
+    }
+    return s;
+}
+
+void keep_terminal_state(sim::World& world, sim::EntityId id, sim::TerminalState state) {
+    sim::Entity* e = world.entity(id);
+    if (!e) {
+        return;
+    }
+    if (e->number("global_email") != 0) {
+        if (sim::Player* p = world.player(); p && p->character()) {
+            p->character()->global_email[e->targetname()] = state.email_flags;
+        }
+    }
+    if (sim::TerminalState* kept = e->terminal_state()) {
+        *kept = std::move(state);
+    }
 }
 
 void Terminal::read_email(std::size_t index) {

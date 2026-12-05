@@ -5244,7 +5244,44 @@ int run(const Options& options) {
         }
         std::cout << "terminal font: " << (terminal_font ? "client.dll's" : "not found (terminals drawn over the view)")
                   << std::endl;
+        // A keypad's title: prop_keypad.txt's TitleText for its text_id.
+        auto keypad_title = [&](const sim::Entity& keypad) {
+            if (const auto data = gfs->read("vdata/hackterminals/prop_keypad.txt")) {
+                return formats::keypad_title(formats::parse_keyvalues(std::string_view(
+                                                 reinterpret_cast<const char*>(data->data()), data->size())),
+                                             keypad.value("text_id"))
+                    .value_or("");
+            }
+            return std::string();
+        };
+        // Hacking_Strings, the terminals' words.
+        auto strings_of = [](const sim::World& w) {
+            if (const sim::Rules* rules = w.rules()) {
+                if (const auto it = rules->name_tables.find("Hacking_Strings"); it != rules->name_tables.end()) {
+                    return it->second;
+                }
+            }
+            return std::vector<std::string>{};
+        };
+        // What a screen shows: its cells and its cursor, the blink's phase.
+        auto screen_key = [](const game::TerminalDisplay& display, bool cursor) {
+            std::string key(1, cursor ? '1' : '0');
+            key += std::to_string(display.cursor_x()) + "," + std::to_string(display.cursor_y()) +
+                   (display.cursor_shown() ? "+" : "-");
+            for (int y = 0; y < display.rows(); ++y) {
+                for (int x = 0; x < display.columns(); ++x) {
+                    const std::uint16_t c = display.cell(x, y);
+                    key += static_cast<char>(c & 0xFF);
+                    key += static_cast<char>(c >> 8);
+                }
+            }
+            return key;
+        };
         struct ComputerScreen {
+            bool keypad = false;
+            std::string title;         // A keypad's.
+            std::optional<game::TerminalDisplay> last; // A keypad's screen as its use left it.
+            std::string shown;         // What a keypad's screen shows now (its cells and cursor).
             std::string saver;         // Its terminal's "screen saver".
             int columns = 36, rows = 24, scheme = 0;
             float delay = 2.0f, start = 0.0f; // ss_delay, ss_start.
@@ -6125,15 +6162,7 @@ int run(const Options& options) {
                                 e->fire_output(w, "OnIncorrectPassword", w.player() ? w.player()->id() : sim::kNoEntity);
                             }
                         };
-                        // Its title: prop_keypad.txt's TitleText for its text_id.
-                        std::string title;
-                        if (const auto data = gfs->read("vdata/hackterminals/prop_keypad.txt")) {
-                            title = formats::keypad_title(
-                                        formats::parse_keyvalues(std::string_view(
-                                            reinterpret_cast<const char*>(data->data()), data->size())),
-                                        computer->value("text_id"))
-                                        .value_or("");
-                        }
+                        const std::string title = keypad_title(*computer);
                         terminal = std::make_unique<game::Terminal>(
                             title, std::string(computer->value("passcode")), std::move(strings),
                             static_cast<int>(computer->number("textcolumns", 20)),
@@ -6148,6 +6177,8 @@ int run(const Options& options) {
                     }
                     terminal_keypad = keypad;
                     terminal_entity = id;
+                    // What it was told before (docs/scripting/computers.md#kept-between-uses).
+                    terminal->restore(game::kept_terminal_state(world, id));
                     std::cout << "computer: " << file << std::endl;
                     // Sitting down to it: its sound group's "access".
                     if (computer && !computer->value("soundgroup").empty()) {
@@ -6194,6 +6225,7 @@ int run(const Options& options) {
                         // (OpenBL: nothing of it plays on after the player has left.)
                         world.stop_sound(terminal_sound);
                         terminal_sound = 0;
+                        game::keep_terminal_state(world, terminal_entity, terminal->state());
                         if (sim::Entity* e = world.entity(terminal_entity)) {
                             const sim::Player* pl = world.player();
                             e->fire_output(world, "OnUseEnd", pl ? pl->id() : sim::kNoEntity);
@@ -6203,7 +6235,7 @@ int run(const Options& options) {
                     }
                 }
                 if (scene) {
-                    scene->set_at_computer(terminal && !terminal_keypad && terminal_font.has_value());
+                    scene->set_at_computer(terminal && terminal_font.has_value());
                 }
                 // The computers' screens.
                 terminal_clock += std::min(dt, 0.1f);
@@ -6215,10 +6247,19 @@ int run(const Options& options) {
                         computer_screens.clear();
                         for (sim::EntityId id = 0; id < world.entity_count(); ++id) {
                             const sim::Entity* e = world.entity(id);
-                            if (!e || e->classname() != "prop_hacking") {
+                            if (!e || (e->classname() != "prop_hacking" && e->classname() != "prop_keypad")) {
                                 continue;
                             }
                             ComputerScreen screen;
+                            if (e->classname() == "prop_keypad") {
+                                screen.keypad = true;
+                                screen.title = keypad_title(*e);
+                                screen.columns = static_cast<int>(e->number("textcolumns", 20));
+                                screen.rows = static_cast<int>(e->number("textrows", 6));
+                                screen.scheme = static_cast<int>(e->number("colorscheme"));
+                                computer_screens.emplace(id, std::move(screen));
+                                continue;
+                            }
                             if (const auto data = gfs->read(formats::normalize_game_path(e->value("hack_file")))) {
                                 screen.saver = formats::parse_terminal(
                                                    formats::parse_keyvalues(
@@ -6237,20 +6278,37 @@ int run(const Options& options) {
                         terminal_shown.clear();
                     }
                     for (auto& [id, screen] : computer_screens) {
+                        if (screen.keypad) {
+                            // A keypad's screen (CPropKeypad 0x1021df90): its
+                            // title and its code's row, drawn a second after
+                            // it spawns (OpenBL: at once), as its use goes,
+                            // and as its use left it (no saver).
+                            const game::TerminalDisplay display = [&]() {
+                                if (terminal && id == terminal_entity) {
+                                    screen.last = terminal->display();
+                                    return *screen.last;
+                                }
+                                if (screen.last) {
+                                    return *screen.last;
+                                }
+                                game::Terminal idle(screen.title, {}, strings_of(world), screen.columns, screen.rows, 0, {});
+                                idle.restore(game::kept_terminal_state(world, id));
+                                return idle.display();
+                            }();
+                            const bool cursor = std::fmod(terminal_clock, 2.0 * game::kTerminalBlink) < game::kTerminalBlink;
+                            const std::string key = screen_key(display, cursor);
+                            if (key != screen.shown) {
+                                screen.shown = key;
+                                scene->set_screen(id, game::paint_terminal(display, *terminal_font, screen.scheme, cursor),
+                                                  game::kTerminalTexture);
+                            }
+                            continue;
+                        }
                         if (terminal && !terminal_keypad && id == terminal_entity) {
                             // In use: its terminal, the cursor blinking.
                             const game::TerminalDisplay display = terminal->display();
                             const bool cursor = std::fmod(terminal_clock, 2.0 * game::kTerminalBlink) < game::kTerminalBlink;
-                            std::string key(1, cursor ? '1' : '0');
-                            key += std::to_string(display.cursor_x()) + "," + std::to_string(display.cursor_y()) +
-                                   (display.cursor_shown() ? "+" : "-");
-                            for (int y = 0; y < display.rows(); ++y) {
-                                for (int x = 0; x < display.columns(); ++x) {
-                                    const std::uint16_t c = display.cell(x, y);
-                                    key += static_cast<char>(c & 0xFF);
-                                    key += static_cast<char>(c >> 8);
-                                }
-                            }
+                            std::string key = screen_key(display, cursor);
                             if (key != terminal_shown) {
                                 terminal_shown = std::move(key);
                                 scene->set_screen(id, game::paint_terminal(display, *terminal_font, screen.scheme, cursor),
@@ -6864,7 +6922,7 @@ int run(const Options& options) {
             // over half a second, and back as the player leaves it (footage
             // of the original; the screen fills about half the view's height).
             {
-                const bool at_screen = terminal && !terminal_keypad && terminal_font && scene && session;
+                const bool at_screen = terminal && terminal_font && scene && session;
                 if (at_screen && !terminal_rect) {
                     terminal_rect = scene->screen_rect(terminal_entity, camera.position);
                 }
@@ -7144,7 +7202,7 @@ int run(const Options& options) {
                     }
                     hud->set_frenzy(scene->frenzying());
                     // At a computer the view is its screen's: nothing to aim at or use.
-                    const bool at_computer = terminal && !terminal_keypad && terminal_font.has_value();
+                    const bool at_computer = terminal && terminal_font.has_value();
                     hud->draw(&world, conversation || at_computer ? sim::kNoEntity : target, time, !at_computer);
                     ui_renderer->set_opacity(1.0f);
                     hud->draw_notices(time);
@@ -7165,10 +7223,10 @@ int run(const Options& options) {
                             }
                         }
                     }
-                    // On its monitor, the terminal needs only the hint; a
-                    // keypad's (and a computer's, without the game's font)
-                    // is drawn over the view.
-                    terminal_screen->draw(*terminal, hint, time, !terminal_keypad && terminal_font.has_value());
+                    // On its monitor (or a keypad's screen), the terminal
+                    // needs only the hint; without the game's font it is
+                    // drawn over the view.
+                    terminal_screen->draw(*terminal, hint, time, terminal_font.has_value());
                 }
                 if (loading_screen) {
                     loading_screen->draw();

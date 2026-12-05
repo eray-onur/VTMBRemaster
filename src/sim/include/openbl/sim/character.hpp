@@ -284,6 +284,10 @@ public:
     // Experience awards and quest states already paid out ("Museum04",
     // "Quest/State"), so each pays once.
     std::set<std::string, ILess> awarded;
+    // The shared email of the computers with "global_email", by the
+    // computer's name ("haven_pc"): each email's flags (TerminalState),
+    // as the original's player keeps them (m_GlobalEmailFlags).
+    std::map<std::string, std::vector<int>, ILess> global_email;
     // Awards are in hundredths of a point (experience_table.txt's "201" is
     // 2): the whole points go to Experience, the rest waits here for the
     // next award, as vampire.dll keeps them.
