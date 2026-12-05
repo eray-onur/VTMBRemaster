@@ -116,7 +116,11 @@ std::pair<std::string, bool> Inventory::action(const sim::Character& character, 
         const bool on = sim::can_drink_blood_pack(character);
         return {on ? "Use" : "Can't Use", on};
     }
-    const bool equips = type.starts_with("weapon_") || type == "armor";
+    // (The armour worn is worn already.)
+    const bool worn = type == "armor" && item.armor_index >= 0 && !character.armor().empty() &&
+                      character.rules().item_defs.contains(character.armor()) &&
+                      &character.rules().item_defs.at(character.armor()) == &item;
+    const bool equips = (type.starts_with("weapon_") || type == "armor") && !worn;
     return {equips ? "Equip" : "Can't Equip", equips};
 }
 

@@ -231,6 +231,14 @@ struct ItemDef {
     // ("weapon_s"), with their size in a 640x480 layout.
     std::string sprite, sprite_unselected;
     float sprite_width = 100, sprite_height = 64;
+    // Armour: wield_effect, the trait effect group in force while it is worn
+    // ("Item (Light Leather)": Armor_Rating +2, Dexterity -1); and its index,
+    // the digit its sprite's name ends in ("..._A2": "these need to be here
+    // to be 'correct' armor indexes for the code"), which picks the clan
+    // template's body (M_Body2, F_Body2) and the clan's inventory picture.
+    // -1 for what is no armour.
+    std::string wield_effect;
+    int armor_index = -1;
     // A weapon's Activation blocks, as their leaf fields ("Tag" "Primary",
     // "BaseLethality" "8", "Dmg" "2 Bashing Close_Combat_Brawl DMG_FIST").
     std::vector<VdataFields> activations;

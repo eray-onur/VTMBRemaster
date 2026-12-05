@@ -1,5 +1,6 @@
 #include "character_rules.hpp"
 #include "openbl/formats/bsp.hpp"
+#include "openbl/formats/state_tree.hpp"
 #include "openbl/sim/advancement.hpp"
 #include "openbl/sim/character.hpp"
 #include "openbl/sim/creation.hpp"
@@ -12,6 +13,7 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <iostream>
 
 using namespace openbl;
@@ -256,6 +258,64 @@ TEST_CASE("Item definitions: what the inventory shows of an item") {
     CHECK(cloth.print_name == "Light Clothing");
     CHECK(cloth.type == "armor");
     CHECK(cloth.sprite == "hud/Inventory_Images/Armors/BrujahF/Brujah_F_A0");
+}
+
+TEST_CASE("Armour: worn, its Armor_Rating and Dexterity, its body; kept in saves") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    // The index from the sprite's name; the effect from wield_effect.
+    CHECK(rules.item_defs.at("item_a_lt_cloth").armor_index == 0);
+    CHECK(rules.item_defs.at("item_a_hvy_cloth").armor_index == 1);
+    CHECK(rules.item_defs.at("item_a_lt_leather").armor_index == 2);
+    CHECK(rules.item_defs.at("item_a_hvy_leather").armor_index == 3);
+    CHECK(rules.item_defs.at("item_a_body_armor").armor_index == 4);
+    CHECK(rules.item_defs.at("item_w_fists").armor_index == -1);
+    CHECK(rules.item_defs.at("item_a_lt_leather").wield_effect == "Item (Light Leather)");
+    CHECK(rules.item_defs.at("item_a_lt_cloth").wield_effect.empty());
+    // The kit's light clothing is worn from the start: nothing more.
+    auto c = sim::Character::from_template(rules, "Player_Brujah", 1);
+    CHECK(c.armor() == "item_a_lt_cloth");
+    CHECK(c.armor_index() == 0);
+    c.set("Dexterity", 3);
+    const int dexterity = c.current("Dexterity");
+    const std::size_t groups = c.effects().size();
+    CHECK(c.current("Armor_Rating") == 0);
+    const int lethal = c.trait("Soak_vs_Lethal_Kindred").value_or(-1);
+    // Not carried: not worn.
+    CHECK_FALSE(c.wear("item_a_lt_leather"));
+    CHECK_FALSE(c.wear("item_w_fists"));
+    // Light leather: Armor_Rating 2, Dexterity 1 less; the soak feats rise with it.
+    ++c.items["item_a_lt_leather"];
+    ++c.items["item_a_body_armor"];
+    REQUIRE(c.wear("item_a_lt_leather"));
+    CHECK(c.armor_index() == 2);
+    CHECK(c.current("Armor_Rating") == 2);
+    CHECK(c.current("Dexterity") == dexterity - 1);
+    CHECK(c.trait("Soak_vs_Lethal_Kindred").value_or(-1) == lethal + 2);
+    // Body armour in its place: 4 and 2 less; the body is the fifth.
+    REQUIRE(c.wear("item_a_body_armor"));
+    CHECK(c.current("Armor_Rating") == 4);
+    CHECK(c.current("Dexterity") == dexterity - 2);
+    CHECK(c.armor_index() == 4);
+    CHECK(sim::template_field(rules, "Player_Brujah", "M_Body4") ==
+          "models/character/pc/male/brujah/armor3/brujah_male_armor_3.mdl");
+    // Saved and loaded: worn still, its effect in force once.
+    formats::KvNode saved;
+    c.save_state(saved);
+    auto d = sim::Character::from_template(rules, "Player_Brujah", 1);
+    d.load_state(saved);
+    CHECK(d.armor() == "item_a_body_armor");
+    CHECK(d.current("Armor_Rating") == 4);
+    CHECK(std::count(d.effects().begin(), d.effects().end(), std::string("Item (Body Armor)")) == 1);
+    // Back to the clothes: nothing.
+    REQUIRE(d.wear("item_a_lt_cloth"));
+    CHECK(d.current("Armor_Rating") == 0);
+    CHECK(d.current("Dexterity") == dexterity);
+    CHECK(d.effects().size() == groups);
 }
 
 TEST_CASE("Barter: what a vendor sells, and at what price") {

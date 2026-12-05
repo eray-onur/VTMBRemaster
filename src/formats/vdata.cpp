@@ -293,6 +293,18 @@ ItemDef parse_item_def(const KvDocument& doc) {
                 d.sprite_height = static_cast<float>(number(*size, "height"));
             }
         }
+        d.wield_effect = text(root, "wield_effect");
+        if (d.type == "armor" || d.type.starts_with("armor ")) {
+            // "hud/Inventory_Images/Armors/BrujahF/Brujah_F_A2": 2.
+            const std::string& file = d.sprite;
+            const std::size_t a = file.find_last_of("aA");
+            if (a != std::string::npos && a + 1 < file.size() && a > 0 && file[a - 1] == '_' &&
+                std::isdigit(static_cast<unsigned char>(file[a + 1]))) {
+                d.armor_index = file[a + 1] - '0';
+            } else {
+                d.armor_index = 0;
+            }
+        }
     });
     return d;
 }

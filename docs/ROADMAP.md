@@ -218,7 +218,8 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] Inventory (I): categories, tiles and the selected item's panel from the original's art, laid out as footage shows it ([UI.md](UI.md#inventory))
 - [x] Barter (`npc.StartBarter`): the vendor's stock by story stage and vendor state, prices with Haggle, buying and selling ([UI.md](UI.md#barter))
 - [x] Inventory: Equip (weapons in hand, clothes remembered), Use (blood packs drunk), Drop (laid on the floor, a gun with its rounds) ([UI.md](UI.md#inventory), [scripting/feeding.md](scripting/feeding.md#blood-packs))
-- [ ] Inventory: the info model in the panel, weapons' figures, wearing clothes, the occult items' actions, Read
+- [x] Armour worn: F3 and the inventory's Equip, its trait effects (Armor_Rating in the soak feats, Dexterity), the player's body by its index, kept in saves and read from the original's ([scripting/characters.md](scripting/characters.md#armour))
+- [ ] Inventory: the info model in the panel, weapons' figures, the occult items' actions, Read
 - [x] Main menu: the turning skybox, the glow under the mouse, the title and buttons as `CVMainMenu` lays them out; Escape opens it over a game ([UI.md](UI.md#main-menu))
 - [x] Load menu: the saves with their name, map title, play time and date, loaded from the list ([UI.md](UI.md#load-game))
 - [x] Options menu: the six pages as the original lays them out; the mouse, volume and subtitles applied ([UI.md](UI.md#options))

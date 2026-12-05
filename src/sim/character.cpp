@@ -398,6 +398,7 @@ void Character::save_state(formats::KvNode& out) const {
     formats::add_value(out, "selected_discipline", selected_discipline);
     formats::add_number(out, "selected_level", selected_level);
     formats::add_number(out, "health_buffer_block_percent", health_buffer_block_percent);
+    formats::add_value(out, "armor", armor_);
     formats::KvNode& ef = formats::add_block(out, "effects");
     for (const std::string& effect : effects_) {
         formats::add_value(ef, "effect", effect);
@@ -442,8 +443,9 @@ void Character::load_state(const formats::KvNode& in) {
     selected_discipline = std::string(formats::value_of(in, "selected_discipline"));
     selected_level = static_cast<int>(formats::number_of(in, "selected_level"));
     health_buffer_block_percent = static_cast<int>(formats::number_of(in, "health_buffer_block_percent"));
-    // The effects in force: the saved current values already hold them,
-    // and the items they gave are among the items.
+    // The effects in force (the armour's among them): the saved current
+    // values already hold them, and the items they gave are among the items.
+    armor_ = std::string(formats::value_of(in, "armor"));
     effects_.clear();
     if (const formats::KvNode* b = formats::block_of(in, "effects")) {
         for (const formats::KvNode& c : b->children) {
@@ -564,6 +566,13 @@ Character Character::from_template(const Rules& rules, std::string_view template
         for (const std::string& item : equipment.items) {
             ++c.items[item];
         }
+        // The kit's armour is worn (the original's m_hActiveIArmor names its
+        // light clothing from the start).
+        for (const std::string& item : equipment.items) {
+            if (c.armor_.empty()) {
+                c.wear(item);
+            }
+        }
     }
     return c;
 }
@@ -637,6 +646,30 @@ int modified(int value, std::string_view modifier) {
 }
 
 } // namespace
+
+bool Character::wear(std::string_view item) {
+    const auto def = rules_->item_defs.find(item);
+    const auto had = items.find(std::string(item));
+    if (def == rules_->item_defs.end() || def->second.armor_index < 0 || had == items.end() || had->second <= 0) {
+        return false;
+    }
+    if (iequals(armor_, item)) {
+        return true;
+    }
+    if (const auto old = rules_->item_defs.find(armor_); old != rules_->item_defs.end() && !old->second.wield_effect.empty()) {
+        remove_effect(old->second.wield_effect);
+    }
+    armor_ = def->first;
+    if (!def->second.wield_effect.empty()) {
+        add_effect(def->second.wield_effect);
+    }
+    return true;
+}
+
+int Character::armor_index() const {
+    const auto def = rules_->item_defs.find(armor_);
+    return def != rules_->item_defs.end() ? std::max(def->second.armor_index, 0) : 0;
+}
 
 void Character::add_effect(std::string_view group) {
     effects_.emplace_back(group);

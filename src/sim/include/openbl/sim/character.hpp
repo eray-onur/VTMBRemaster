@@ -253,6 +253,15 @@ public:
     std::map<std::string, int, ILess> quests;
     // Items carried, by classname, with how many.
     std::map<std::string, int, ILess> items;
+    // The armour worn (docs/scripting/characters.md#armour): an item_type
+    // "armor" carried, empty for none (the light clothing of the starting
+    // kit, item_a_lt_cloth, is worn as none is: no effect, the first body).
+    // wear: its wield_effect's group in force in place of the last one's
+    // (CBaseCombatCharacter's m_hActiveIArmor); false if it is no armour or
+    // not carried. armor_index: its index (0 to 4), 0 for none.
+    bool wear(std::string_view item);
+    const std::string& armor() const { return armor_; }
+    int armor_index() const;
     std::map<std::string, int, ILess> ammo; // Rounds carried, by weapon classname.
     // Rounds in each gun's magazine, by classname; a gun not in it is full.
     std::map<std::string, int, ILess> magazines;
@@ -309,6 +318,7 @@ private:
     const Rules* rules_;
     std::map<std::string, Value, ILess> stats_;
     std::vector<std::string> effects_;
+    std::string armor_;
     std::set<std::string, ILess> effect_stats_; // Stats effects have changed.
     std::map<std::string, int, ILess> feat_mods_, fx_;
 };

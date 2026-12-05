@@ -645,6 +645,18 @@ std::array<float, 2> Session::load_save(std::span<const std::byte> data) {
         }
     }
 
+    // The armour worn: m_hActiveIArmor, the slot of the armour item it
+    // carries (-1: none).
+    if (const formats::SaveRecord* worn = player->field("m_hActiveIArmor")) {
+        if (const auto slot = worn->as_int(); slot && *slot >= 0) {
+            for (const auto& e : saved.entities) {
+                if (e.id == *slot && e.classname.starts_with("item_a_")) {
+                    character.wear(e.classname);
+                }
+            }
+        }
+    }
+
     // Every map the save holds: this one now, the others as level changes
     // enter them.
     saved_maps_.clear();

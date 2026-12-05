@@ -1097,10 +1097,10 @@ public:
         bool menu_click = false, menu_wheel = false; // Used by the weapon menu this frame.
         if (player.character() && simulation_->rules()) {
             const sim::Character& c = *player.character();
-            const std::pair<int, bool> key{c.current("Clan"), c.male()};
+            const std::tuple<int, bool, int> key{c.current("Clan"), c.male(), c.armor_index()};
             if (key != body_key_) {
                 body_key_ = key;
-                body_model_ = game::player_body_model(*simulation_->rules(), c);
+                body_model_ = game::player_body_model(*simulation_->rules(), c, c.armor_index());
                 player.set_value("model", body_model_); // What its controller NPC is made with.
                 feed_animation_.preload(body_model_);
                 player_female_ = !c.male();
@@ -1141,7 +1141,8 @@ public:
                     std::stable_sort(item_menu_.begin(), item_menu_.end(), [&](const std::string& a, const std::string& b) {
                         return defs.at(a).bucket_position < defs.at(b).bucket_position;
                     });
-                    const std::string& current = asked == 1 ? wielded_ : asked == 2 ? readied_gun_ : worn_;
+                    const std::string worn = worn_armor();
+                    const std::string& current = asked == 1 ? wielded_ : asked == 2 ? readied_gun_ : worn;
                     menu_pick_ = 0;
                     for (std::size_t i = 0; i < item_menu_.size(); ++i) {
                         menu_pick_ = formats::iequals(item_menu_[i], current) ? i : menu_pick_;
@@ -3765,7 +3766,7 @@ private:
         }
     }
     // Takes `picked` in hand as its menu's pick does (1 melee, F1: wielded;
-    // 2 a gun, F2: readied; 3 clothes, F3: remembered, wearing not yet).
+    // 2 a gun, F2: readied; 3 clothes, F3: worn).
     void hold(int kind, const std::string& picked, sim::Player& player) {
         if (kind == 1 && !fighter_.current() && wield(picked)) {
             sim::play_item_sound(*simulation_, picked, "deploy", player.id());
@@ -3785,10 +3786,17 @@ private:
                 characters_->set_player_weapon(gun_model_);
             }
             std::cout << "readied " << picked << "\n";
-        } else if (kind == 3) {
-            worn_ = picked; // Not worn yet.
-            std::cout << "armour " << picked << " (wearing not yet)\n";
+        } else if (kind == 3 && player.character() && player.character()->wear(picked)) {
+            // Worn: its effects, and the body for it (above, as the frame
+            // begins).
+            std::cout << "wearing " << picked << "\n";
         }
+    }
+    // The armour worn (the character's; docs/scripting/characters.md#armour).
+    std::string worn_armor() const {
+        const sim::Player* p = simulation_ ? simulation_->player() : nullptr;
+        const sim::Character* c = p ? p->character() : nullptr;
+        return c ? c->armor() : std::string();
     }
 
 public:
@@ -3840,9 +3848,6 @@ public:
             if (characters_) {
                 characters_->set_player_weapon(fists_ ? wield_model_ : std::string());
             }
-        }
-        if (last && formats::iequals(worn_, item)) {
-            worn_.clear();
         }
         int rounds = -1;
         if (sim::keeps_rounds(def->second)) {
@@ -4154,14 +4159,15 @@ private:
     bool was_on_ladder_ = false;         // For the console's ladder lines.
     std::vector<std::string> item_menu_; // The weapon menu open: what it offers (empty: closed).
     int menu_kind_ = 0;                  // Which: 1 melee (F1), 2 ranged (F2), 3 armour (F3).
-    std::string readied_gun_, worn_;     // The F2 and F3 menus' picks.
+    std::string readied_gun_;            // The F2 menu's pick (F3's is the character's armour).
     std::size_t menu_pick_ = 0;          // Its highlighted one.
 
 public:
     std::tuple<std::vector<std::string>, std::size_t, std::string, std::string> item_menu() const override {
         // In use: the weapon in hand (the gun readied, else the melee weapon
         // when readied), or the armour worn.
-        const std::string& active = menu_kind_ == 3 ? worn_ : gun_ready_ ? readied_gun_ : fists_ ? wielded_ : worn_;
+        const std::string worn = worn_armor();
+        const std::string& active = menu_kind_ == 3 ? worn : gun_ready_ ? readied_gun_ : fists_ ? wielded_ : worn;
         return {item_menu_, menu_pick_, menu_kind_ == 2 ? "rangedweapons" : menu_kind_ == 3 ? "armors" : "meleeweapons",
                 menu_kind_ == 3 || gun_ready_ || fists_ ? active : std::string()};
     }
@@ -4836,7 +4842,7 @@ private:
     sim::MeleeWeapon melee_weapon_;      // item_w_fists' activation.
     std::mt19937 melee_rng_{std::random_device{}()};
     std::optional<render::PlayerBody> body_;
-    std::pair<int, bool> body_key_{-1, false}; // Clan and gender the model was chosen for.
+    std::tuple<int, bool, int> body_key_{-1, false, 0}; // Clan, gender and armour the model was chosen for.
     std::string body_model_;
     std::vector<render::TranslucentItem> translucent_;
 };
