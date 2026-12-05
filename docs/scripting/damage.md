@@ -124,6 +124,17 @@ OpenBL (`sim::impact_material`, `sim::impact_particle`, `sim::play_impact_sound`
 - a shot into the world plays the surface's own `bullet_norm_impact`: the original counts it as soaked (oddity 5);
 - OpenBL's blocks stop all of a blow's damage, so a blow is never norm.
 
+### Tracers
+
+Every shot and every pellet, the player's and NPCs', draws a tracer (`FireSingleShot` calls `MakeTracer`, `0x10267260`, each time: the guns' frequency is 1). The server sends a `Tracer` temp entity from the shot's source to where it struck; the client (`C_TETracer::PostDataUpdate`, `0x10040a60`) draws Half-Life 2's:
+
+- **Another's shot** (`FX_Tracer`, `0x100d9da0`): a streak of `effects/spark`, added to what is behind, 64 to 128 units long and 0.75 to 0.9 wide, running from the source to the end at 5,000 units a second, its tail finishing the run too.
+- **The player's own** (`FX_PlayerTracer`, `0x100d9830`): a line of `effects/spark` 6 to 12 wide, from 0 to 8 units along the shot for 256 to 1,024 units (no further than the shot), there for 0.01 s: a frame. Its source is 4 units ahead of the eyes, half a unit down, so the line runs along the view, seen end on: hardly anything shows.
+- **Neither** for a shot of under 256 units.
+- **The near miss's whiz** (`Bullets.DefaultNearmiss`) is silent: the game sound is only in `scripts/sounds.txt`, which `game_sounds_manifest.txt` leaves out, and its files (`weapons/fx/nearmiss/`) are not shipped.
+
+OpenBL: the viewer's `add_tracer` and `tracer_beams`, drawn by the beam renderer; NPCs' hitscan shots from their muzzle to the world or the player's box (`game::NpcCombat::take_tracers`; test: `tests/test_melee.cpp`, the gunman). NPCs' projectiles (crossbow bolts, Celerity's slow bullets) fly as their own effects instead.
+
 ### What the original leaves dead
 
 - **The blood sprite.** `SpawnBlood` (`0x102699e0`) calls `UTIL_BloodDrips` (`0x101cfb30`), which ends in `te->BloodSprite`. The server's `TE_BloodSprite` (`0x1005df40`) is an empty `ret`, so nothing is sent. The client's own blood spray after `CTempEnts::BloodSprite` (`0x1002ebc0`) is empty too, and its `FX_Blood` functions (`0x1002dce0`, `0x1002e730`, `0x1002f480`) have no callers. So the whole HL2 blood-sprite chain is dead: perhaps on purpose, since the impact table replaces it.

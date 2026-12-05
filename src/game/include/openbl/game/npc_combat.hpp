@@ -237,6 +237,10 @@ public:
     const std::vector<EnergyBall>& balls() const { return balls_; }
     // Where energy balls detonated since the last call.
     std::vector<formats::Vec3> take_bursts() { return std::exchange(bursts_, {}); }
+    // The NPCs' hitscan shots since the last call, each from the muzzle to
+    // where it meets the world or the player (or 8192 units on): their
+    // tracers (MakeTracer, 0x10267260, a tracer every shot).
+    std::vector<std::array<formats::Vec3, 2>> take_tracers() { return std::exchange(tracers_, {}); }
     // Whether NPC `id` throws energy balls (a Chang brother), and whether
     // it is charging one now (the ball glows in its hand until it leaves).
     bool throws(sim::EntityId id) const;
@@ -498,6 +502,7 @@ private:
     std::uint32_t bullet_number_ = 0;
     std::vector<EnergyBall> balls_;
     std::vector<formats::Vec3> bursts_;
+    std::vector<std::array<formats::Vec3, 2>> tracers_;
     std::uint32_t ball_number_ = 0;
     float slow_bullets_ = 0;
     bool throws_elsewhere_ = false;

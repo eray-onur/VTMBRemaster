@@ -1013,7 +1013,7 @@ TEST_CASE("Melee integration: an NPC with a gun shoots the player from where he 
     REQUIRE(placed);
     player.move(world, {}, 1.0f / 60.0f);
     combat.provoke(world, gun);
-    int shots = 0, reloads = 0;
+    int shots = 0, reloads = 0, tracers = 0;
     float nearest = 1e9f;
     for (int i = 1; i <= 60 * 30; ++i) {
         const float t = i / 60.0f;
@@ -1027,6 +1027,16 @@ TEST_CASE("Melee integration: an NPC with a gun shoots the player from where he 
         for (const std::string& line : combat.take_log()) {
             reloads += line.find("reloads") != std::string::npos ? 1 : 0;
         }
+        for (const auto& [from, to] : combat.take_tracers()) {
+            // A tracer every shot, hit or miss, from his muzzle to what it
+            // met: the player's box, else the world, before 8192 units.
+            if (i <= 60 * 15) {
+                ++tracers;
+            }
+            const float d = std::hypot(to[0] - from[0], to[1] - from[1]);
+            CHECK(d > 0.0f);
+            CHECK(d < 8192.0f);
+        }
         actions.update(world, t);
         const formats::Vec3 p = world.entity(gun)->position();
         nearest = std::min(nearest, std::hypot(p[0] - player.feet()[0], p[1] - player.feet()[1]));
@@ -1038,6 +1048,7 @@ TEST_CASE("Melee integration: an NPC with a gun shoots the player from where he 
     CHECK(nearest > 150.0f);
     CHECK(shots >= 2);
     CHECK(shots <= 12);
+    CHECK(tracers >= shots);
     CHECK(reloads >= 1);
 }
 

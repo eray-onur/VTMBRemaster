@@ -2472,6 +2472,7 @@ private:
                                      b->width, b->noise, b->color, b->material, b->scroll, b->shade_start, b->shade_end});
                 }
             }
+            tracer_beams(settings_.time, beams);
             beams_->draw(cmd, m, {eye.x, eye.y, eye.z}, beams, settings_.time);
         }
         draw_translucent(cmd, m, to_array(view), eye, fog, false, 1.0f, prop_settings, &character_settings);
@@ -2783,6 +2784,72 @@ private:
         simulation_->note_combat();
         std::cout << "struck " << simulation_->entity(id)->classname() << " for " << points << "\n";
         return true;
+    }
+    // Tracers (docs/scripting/damage.md#tracers), a tracer every shot
+    // (MakeTracer, 0x10267260; the client's C_TETracer, 0x10040a60):
+    // another's shot, Half-Life 2's FX_Tracer (0x100d9da0), a streak 64 to
+    // 128 units long, 0.75 to 0.9 wide, running at 5000 units a second from
+    // the muzzle to where it struck; the player's own, FX_PlayerTracer
+    // (0x100d9830), a line 256 to 1024 long, 6 to 12 wide, from 0 to 8
+    // units along the shot, there for a frame. Neither for a shot of under
+    // 256 units. effects/spark, added to what is behind.
+    struct Tracer {
+        formats::Vec3 start{}, dir{};
+        float dist = 0, length = 0, width = 0, speed = 0, born = 0, life = 0;
+        bool drawn = false; // The player's: gone once drawn.
+    };
+    std::vector<Tracer> tracers_;
+    std::mt19937 tracer_rng_{5000};
+    void add_tracer(const formats::Vec3& from, const formats::Vec3& to, bool player_own, float now) {
+        formats::Vec3 dir{to[0] - from[0], to[1] - from[1], to[2] - from[2]};
+        const float dist = std::sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
+        if (dist < 256.0f) {
+            return;
+        }
+        for (float& c : dir) {
+            c /= dist;
+        }
+        auto uniform = [&](float a, float b) { return std::uniform_real_distribution<float>(a, b)(tracer_rng_); };
+        Tracer t;
+        t.dir = dir;
+        t.born = now;
+        if (player_own) {
+            const float skip = uniform(0.0f, 8.0f);
+            t.start = {from[0] + dir[0] * skip, from[1] + dir[1] * skip, from[2] + dir[2] * skip};
+            t.length = std::min(dist, uniform(256.0f, 1024.0f));
+            t.dist = t.length;
+            t.width = uniform(6.0f, 12.0f);
+            t.life = 0.01f;
+        } else {
+            t.start = from;
+            t.dist = dist;
+            t.length = uniform(64.0f, 128.0f);
+            t.width = uniform(0.75f, 0.9f);
+            t.speed = 5000.0f;
+            t.life = (dist + t.length) / t.speed; // The tail runs its course too.
+        }
+        tracers_.push_back(t);
+    }
+    // The tracers in flight now, as beams; those done are dropped.
+    void tracer_beams(float now, std::vector<render::BeamDraw>& out) {
+        std::erase_if(tracers_, [&](const Tracer& t) {
+            return t.speed > 0 ? now - t.born > t.life : (t.drawn && now - t.born > t.life);
+        });
+        for (Tracer& t : tracers_) {
+            float head = t.dist, tail = 0.0f;
+            if (t.speed > 0) {
+                head = std::clamp((now - t.born) * t.speed, 0.0f, t.dist);
+                tail = std::clamp((now - t.born) * t.speed - t.length, 0.0f, t.dist);
+                if (head - tail < 0.5f) {
+                    continue;
+                }
+            }
+            t.drawn = true;
+            const formats::Vec3& a = t.start;
+            out.push_back({{a[0] + t.dir[0] * tail, a[1] + t.dir[1] * tail, a[2] + t.dir[2] * tail},
+                           {a[0] + t.dir[0] * head, a[1] + t.dir[1] * head, a[2] + t.dir[2] * head},
+                           t.width, 0.0f, {1, 1, 1, 1}, "effects/spark", 0.0f, false, false});
+        }
     }
     // A blow at a prop or a breakable: its damage, and its impact, crit if
     // it takes the damage, else soak. *OpenBL's* where: the line from the
@@ -3691,6 +3758,9 @@ private:
                 std::cout << "explosion at " << fx.origin[0] << " " << fx.origin[1] << " " << fx.origin[2] << "\n";
             }
         }
+        for (const auto& [from, to] : npc_combat_.take_tracers()) {
+            add_tracer(from, to, false, time);
+        }
         for (const formats::Vec3& at : npc_combat_.take_bursts()) {
             if (const auto index = particles_->add("grenade_frag_emitter", at)) {
                 timed_effects_.push_back(CharacterEffect{*index, 0, {}, false, CharacterEffect::Screen::No,
@@ -4388,6 +4458,12 @@ private:
             t = {};
         }
         push_ragdoll(player, eye, t.fraction < 1.0f ? t.end : end);
+        {
+            // Its tracer, from a little ahead of the eyes (FX_PlayerTracer's
+            // start: the source plus 4 along the view, half a unit down).
+            const formats::Vec3 source{eye[0] + aim[0] * 4.0f, eye[1] + aim[1] * 4.0f, eye[2] + aim[2] * 4.0f - 0.5f};
+            add_tracer(source, hit_at ? *hit_at : (t.fraction < 1.0f ? t.end : end), true, settings_.time);
+        }
         const sim::Character* me = player.character();
         std::cout << "shot (" << rounds << " left)";
         if (victim && !sim::dead(*victim)) {

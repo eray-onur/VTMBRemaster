@@ -34,6 +34,7 @@ Whole features the game holds but never shows (cut content) are in [CUT_CONTENT.
 | Impacts | A shotgun volley strikes each thing once, on the last pellet's trace (7) | Not built (one pellet a shot) |
 | Impacts | A client ragdoll on the shot's line skips the struck surface's effect and sound (8) | Not copied |
 | Impacts | `particleimpacttable.txt`: supershotgun on concrete is an explosion; crossbow and wolf_head on flesh swapped-looking (9) | Kept (data) |
+| Tracers | The near miss's whiz is silent: its game sound is only in the unloaded `sounds.txt`, its files not shipped ([damage.md](scripting/damage.md#tracers)) | Kept (silent) |
 | Rats | The threat-rescan timer is never set, so the rat looks every think ([animals.md](scripting/animals.md#original-oddities) 1) | Kept |
 | Rats | The evade point's jitter leans toward the threat (2, *inferred*) | Kept |
 | Rats | `fright_duration` is saved as a time, so a load re-bases it (3) | Kept |

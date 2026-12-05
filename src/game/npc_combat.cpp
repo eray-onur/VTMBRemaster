@@ -196,6 +196,7 @@ void NpcCombat::reset(std::optional<NavGraph> graph) {
     bullets_.clear();
     balls_.clear();
     bursts_.clear();
+    tracers_.clear();
     last_.reset();
     hints_.reset();
     hint_floors_.clear();
@@ -1089,6 +1090,15 @@ void NpcCombat::shoot(sim::World& world, NpcActions& actions, const sim::Player&
     // Against the player's box, unless the world is in the way first (the
     // player's hitboxes then decide it: NpcBlow::shot).
     const auto t0 = segment_box(muzzle, dir, len * 2 + 64, box_lo, box_hi);
+    {
+        // Its tracer: to the world on its line, or the player's box first.
+        constexpr float kFar = 8192.0f;
+        const sim::Trace line = world.trace(muzzle, {muzzle[0] + dir[0] * kFar, muzzle[1] + dir[1] * kFar, muzzle[2] + dir[2] * kFar},
+                                            {0, 0, 0}, {0, 0, 0}, sim::contents::Solid | sim::contents::Moveable, id);
+        const float reach = t0 && *t0 < line.fraction * kFar ? *t0 : line.fraction * kFar;
+        tracers_.push_back({muzzle, formats::Vec3{muzzle[0] + dir[0] * reach, muzzle[1] + dir[1] * reach,
+                                                  muzzle[2] + dir[2] * reach}});
+    }
     if (!t0) {
         return; // Missed.
     }
