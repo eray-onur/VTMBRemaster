@@ -223,7 +223,9 @@ SoundId World::say(EntityId speaker, Sound sound) {
     if (const auto it = voices_.find(speaker); it != voices_.end()) {
         stop_sound(it->second);
     }
-    sound.source = speaker;
+    if (sound.source == kNoEntity) {
+        sound.source = speaker; // (A scene's override_speech_target speaks for it.)
+    }
     const SoundId id = start_sound(std::move(sound));
     voices_[speaker] = id;
     return id;

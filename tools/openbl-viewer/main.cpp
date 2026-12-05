@@ -43,6 +43,7 @@
 #include "openbl/game/npc_owner.hpp"
 #include "openbl/game/npc_places.hpp"
 #include "openbl/game/chang_brothers.hpp"
+#include "openbl/game/choreo_scenes.hpp"
 #include "openbl/game/npc_patrols.hpp"
 #include "openbl/game/scripted_sequences.hpp"
 #include "openbl/sim/npc.hpp"
@@ -544,6 +545,11 @@ public:
     virtual void set_walking(bool, viewer::Camera&) {}
     // A character's facial flex controllers (lip-sync); empty: its own again.
     virtual void set_face(sim::EntityId, const std::map<std::string, float>&) {}
+    // Choreographed scenes' faces (game::ChoreoScenes): those begun, those
+    // over, and whether an actor's face is a scene's.
+    virtual std::vector<game::ChoreoScenes::SceneFace> take_scene_faces() { return {}; }
+    virtual std::vector<sim::EntityId> take_ended_scene_faces() { return {}; }
+    virtual bool scene_face(sim::EntityId) const { return false; }
     // The conversation now (before draw()): the NPC talked to moves as its
     // disposition and the line's choreography have it.
     virtual void converse(const Conversation&) {}
@@ -796,7 +802,8 @@ public:
         npc_reactions_.set_skip([this](sim::EntityId id) {
             const sim::Player* p = simulation_->player();
             return talking(id) || (p && p->feeding() == id) || feed_animation_.victim() == id ||
-                   stealth_kill_.victim() == id || discipline_victims_.held(id) || scripted_.possessed(id);
+                   stealth_kill_.victim() == id || discipline_victims_.held(id) || scripted_.possessed(id) ||
+                   choreo_.held(id);
         });
         // NPCs fighting, talking, fed on, being killed or held by a power do
         // not react to the player's acts; nor those in a script that cannot
@@ -944,6 +951,9 @@ public:
         third_person_.settle(on);
     }
 
+    std::vector<game::ChoreoScenes::SceneFace> take_scene_faces() override { return choreo_.take_faces(); }
+    std::vector<sim::EntityId> take_ended_scene_faces() override { return choreo_.take_ended(); }
+    bool scene_face(sim::EntityId id) const override { return choreo_.scene_face(id); }
     void set_face(sim::EntityId id, const std::map<std::string, float>& controllers) override {
         if (characters_) {
             characters_->set_face(static_cast<std::int32_t>(id), controllers);
@@ -4437,6 +4447,17 @@ private:
         for (const std::string& line : scripted_.take_log()) {
             std::cout << "script: " << line << "\n";
         }
+        // The choreographed scenes' actors (docs/scripting/choreographed_scenes.md):
+        // their sequences, and the gestures layered over them.
+        choreo_.update(*simulation_, npc_actions_, time);
+        for (const game::ChoreoScenes::GestureStart& g : choreo_.take_gestures()) {
+            if (characters_) {
+                characters_->play_gesture(static_cast<std::int32_t>(g.actor), g.name, time - g.into, g.duration);
+            }
+        }
+        for (const std::string& line : choreo_.take_log()) {
+            std::cout << "scene: " << line << "\n";
+        }
         simulation_->follow_controller(); // The player goes with its controller NPC.
         // The bosses fought, for the HUD's bars.
         boss_bars_.update(*simulation_, time, [this](sim::EntityId id) { return npc_combat_.fighting(id); });
@@ -4586,7 +4607,7 @@ private:
             f.visiting = places_.driving(id);
             f.reacting = npc_reactions_.handling(id) || (npc_actions_.reacting(id) && !f.visiting);
             f.patrolling = patrols_.driving(id);
-            f.scripted = scripted_.possessed(id);
+            f.scripted = scripted_.possessed(id) || choreo_.held(id); // (A scene's actor too.)
         }
         return game::npc_owner(f);
     }
@@ -4671,6 +4692,7 @@ private:
     std::int32_t pvs_cluster_ = -2;      // The player's cluster the bits below are of.
     std::vector<std::uint8_t> pvs_bits_; // Its potentially visible set, a bit a cluster.
     game::ScriptedSequences scripted_;
+    game::ChoreoScenes choreo_;
     game::ChangBrothers chang_;
     // The player's powers aimed at others (docs/scripting/disciplines.md#powers-aimed-at-others):
     // their victims, the power shown and whom it is aimed at (its highlight),
@@ -6674,6 +6696,26 @@ int run(const Options& options) {
             // its mouth moves with the line's phonemes (the .lip beside it),
             // as the client's flex setup moves any speaker's; there is no
             // scene, so none of its expression or loud events.
+            if (session && scene) {
+                // A choreographed scene's actors: its expressions and loud
+                // stretches on the scene's clock; over, their own again.
+                const float steady = std::chrono::duration<float>(now - start_time).count();
+                for (game::ChoreoScenes::SceneFace& f : scene->take_scene_faces()) {
+                    if (faces.find(f.actor) == faces.end()) {
+                        if (const sim::Entity* npc = session->world().entity(f.actor)) {
+                            faces.emplace(f.actor, load_face(*gfs, *npc));
+                        }
+                    }
+                    if (const auto it = faces.find(f.actor); it != faces.end()) {
+                        it->second.scene(steady - f.ago, std::move(f.loud), std::move(f.expressions));
+                    }
+                }
+                for (const sim::EntityId id : scene->take_ended_scene_faces()) {
+                    if (const auto it = faces.find(id); it != faces.end()) {
+                        it->second.end_scene();
+                    }
+                }
+            }
             if (session && scene && world_sounds) {
                 const sim::World& w = session->world();
                 for (const auto& [id, sound] : w.voices()) {
@@ -6687,8 +6729,12 @@ int run(const Options& options) {
                         }
                     }
                     if (const auto it = faces.find(id); it != faces.end()) {
-                        it->second.speak(std::chrono::duration<float>(now - start_time).count(),
-                                         voice_line(*gfs, "sound/" + w.sounds().at(sound).path).lip, {}, {});
+                        formats::LipFile lip = voice_line(*gfs, "sound/" + w.sounds().at(sound).path).lip;
+                        if (scene->scene_face(id)) {
+                            it->second.scene_lip(std::move(lip)); // A scene's line: its clock stays the scene's.
+                        } else {
+                            it->second.speak(std::chrono::duration<float>(now - start_time).count(), std::move(lip), {}, {});
+                        }
                     }
                 }
             }

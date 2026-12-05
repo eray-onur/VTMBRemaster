@@ -273,6 +273,18 @@ float NpcActions::ground_speed(const sim::World& world, sim::EntityId id, std::s
     return anim::sequence_ground_speed(*s->file, seq);
 }
 
+std::optional<bool> NpcActions::loops(const sim::World& world, sim::EntityId id, std::string_view name) {
+    const sim::Entity* e = world.entity(id);
+    if (!e) {
+        return std::nullopt;
+    }
+    const auto s = find_for(id, formats::normalize_game_path(e->value("model")), name);
+    if (!s) {
+        return std::nullopt;
+    }
+    return (s->file->sequences[s->index].flags & 1) != 0;
+}
+
 bool NpcActions::has(const sim::World& world, sim::EntityId id, std::string_view activity) {
     const sim::Entity* e = world.entity(id);
     return e && find_for(id, formats::normalize_game_path(e->value("model")), activity).has_value();

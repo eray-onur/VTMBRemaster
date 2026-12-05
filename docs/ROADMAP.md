@@ -302,7 +302,9 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] Boss health bars: the flagged bosses in combat, two at most, with their templates' names ([UI.md](UI.md#boss-health-bars))
 - [x] `sp_giovanni_5` from the doorway to the truck: the shot, the brothers' conversation (a dialogue with no starting condition opens on line 1), the fight, `math_counter` counting the deaths, the level change
 - [x] `aiscripted_schedule`: its NPC found, its state, walking or running to its goal or along a path, the player made its enemy; `OnScriptEvent` read (the original fires a script's never) ([scripting/scripted_sequences.md](scripting/scripted_sequences.md#aiscripted_schedule))
-- [ ] Scripted sequences: `logic_choreographed_scene`; the controller's `LookAtEntity` inputs
+- [x] `logic_choreographed_scene`: the scene's clock, its actors held, their lines, faces, sequences and gestures, its triggers, `hide_ents`, `position_start` and `position_end` ([scripting/choreographed_scenes.md](scripting/choreographed_scenes.md))
+- [ ] Choreographed scenes: the cinematics' extra animation models (`BaseAnim`, `MaleAnim`, `FemaleAnim`) with `bonerename`, `position_end` 3
+- [ ] Scripted sequences: the controller's `LookAtEntity` inputs
 - [x] Props that do things: `prop_switch` turns on and off with `OnActivate`/`OnDeactivate` after its sequence (the hubs' manholes and sewer pipes work), `prop_button` states and its `locked` key, `prop_dynamic` `LoopSequence` and `SetAnimation` with their outputs, shown in steps; ornaments worn by their owners; `point_teleport`; `env_shake`; `env_fade`, its fades out, out and back in, and in ([scripting/props.md](scripting/props.md))
 - [x] The Chang brothers' own moves: the blade's leaps and teleports, the jump to a ledge to throw from, the united attack's blast, as `CNPC_VChangBros` chooses them ([scripting/chang_brothers.md](scripting/chang_brothers.md)); not the ghost
 - [x] Blood Shield's highlight on the player's body, as two passes over the model (the original's is a Refract material; [RENDERING.md](RENDERING.md#highlights-on-characters))

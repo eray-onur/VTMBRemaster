@@ -23,6 +23,7 @@ add_library(openbl_sim
     player.cpp
     props.cpp
     reactions.cpp
+    scene.cpp
     scripted.cpp
     sound.cpp
     stealth_kill.cpp

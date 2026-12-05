@@ -1,9 +1,11 @@
 #include "openbl/formats/keyvalues.hpp"
+#include "openbl/game/choreo_scenes.hpp"
 #include "openbl/game/nav.hpp"
 #include "openbl/game/npc_actions.hpp"
 #include "openbl/game/scripted_sequences.hpp"
 #include "openbl/game/session.hpp"
 #include "openbl/sim/npc.hpp"
+#include "openbl/sim/scene.hpp"
 #include "openbl/sim/scripted.hpp"
 #include "openbl/sim/world.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
@@ -563,4 +565,59 @@ TEST_CASE("Scripted schedules integration: the beach house's ambush walk, alert;
             CHECK(world.perception().alert(id));
         }
     }
+}
+
+TEST_CASE("Choreographed scenes integration: the dirty cop calls his buddy, speaking and gesturing, then the scene ends") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {"Gangrel", false, [](std::string_view) {}, {}});
+    session.start("la_dane_1");
+    sim::World& world = session.world();
+    const sim::EntityId cop = world.find_by_name("Cop_Dirty").front();
+    const sim::EntityId id = world.find_by_name("ChoreoScene_Call_Buddy").front();
+    const auto& scene = dynamic_cast<const sim::SceneEntity&>(*world.entity(id));
+    REQUIRE(scene.scene());
+    CHECK(scene.end_time() == doctest::Approx(15.913333f));
+    game::NpcActions actions(fs);
+    game::ChoreoScenes choreo;
+    std::vector<game::ChoreoScenes::GestureStart> gestures;
+    std::vector<std::string> said;
+    const auto run = [&](double seconds) {
+        for (const double end = world.time() + seconds; world.time() < end - 1e-6;) {
+            session.advance(0.05);
+            const float t = static_cast<float>(world.time());
+            choreo.update(world, actions, t);
+            actions.update(world, t);
+            for (auto& g : choreo.take_gestures()) {
+                gestures.push_back(std::move(g));
+            }
+            if (const sim::SoundId v = world.voice(cop); v && (said.empty() || said.back() != world.sounds().at(v).path)) {
+                said.push_back(world.sounds().at(v).path);
+            }
+        }
+    };
+    run(0.2);
+    CHECK_FALSE(scene.playing());
+    world.queue_input("ChoreoScene_Call_Buddy", "Start", "", 0, sim::kNoEntity, sim::kNoEntity);
+    run(0.3);
+    CHECK(scene.playing());
+    CHECK(choreo.held(cop));
+    CHECK(choreo.scene_face(cop));
+    // The walkie-talkie's gestures, layered; the three lines on his voice,
+    // each .wav the scene names played as the game's .mp3, at 80 dB.
+    run(16.0);
+    REQUIRE(gestures.size() == 3);
+    CHECK(gestures[0].name == "Crooked_Cop_Walkie_Talkie_Into");
+    CHECK(gestures[1].duration == doctest::Approx(12.986668f - 1.313334f).epsilon(0.01));
+    REQUIRE(said.size() == 3);
+    CHECK(said[0] == "character/dlg/downtown la/dirty_cop/line6_col_e.mp3");
+    CHECK(said[2].ends_with("line7_col_e.mp3"));
+    // Over at its last event's end: OnCompletion; the cop his own again.
+    CHECK_FALSE(scene.playing());
+    CHECK_FALSE(choreo.held(cop));
+    CHECK_FALSE(choreo.scene_face(cop));
+    CHECK(choreo.take_ended() == std::vector<sim::EntityId>{cop});
 }

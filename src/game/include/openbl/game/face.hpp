@@ -85,6 +85,16 @@ public:
                std::vector<ExpressionEvent> expressions);
     // The line was cut short: its expressions and loud expressions end.
     void cut();
+    // A choreographed scene began at `start` (the steady clock): its
+    // expression events and loud stretches on the scene's own clock, not a
+    // voice's; each line said in it gives its phonemes alone (scene_lip).
+    // end_scene: over.
+    void scene(float start, std::vector<std::pair<float, float>> loud, std::vector<ExpressionEvent> expressions);
+    void scene_lip(formats::LipFile lip) { lip_ = std::move(lip); }
+    void end_scene() {
+        cut();
+        scene_clock_ = false;
+    }
 
     // Controller values at `now` (seconds on a steady clock), the voice
     // `voice_time` seconds in while it plays (nullopt: not speaking). Every
@@ -113,6 +123,7 @@ private:
     // The line: its clock, events, phonemes and loud stretches.
     bool line_ = false;
     float line_start_ = 0; // On the steady clock; from the voice while it plays.
+    bool scene_clock_ = false; // A scene's: its clock is its own, not the voice's.
     struct Event {
         ExpressionEvent event;
         const Target* target = nullptr;

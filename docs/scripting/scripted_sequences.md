@@ -122,5 +122,5 @@ The maps connect `OnScriptEvent01` to `03` on three scripts: the Gargoyle's entr
 
 - **Where the action leaves the NPC** when its animation moves the skeleton without root motion (spawnflags 128 and 8192).
 - **Spawnflag 4096** (the NPC walks through others) and 8 (leave the corpse).
-- **`logic_choreographed_scene`** (100 in 29 maps), which many scenes combine with their scripts. The cutscene camera is in [camera_tracks.md](camera_tracks.md).
+- The scenes many scripts are combined with are in [choreographed_scenes.md](choreographed_scenes.md); the cutscene camera is in [camera_tracks.md](camera_tracks.md).
 - **What begins some scripts:** the NPC outputs `OnHearCombat` (Doris's cower) and `OnFoundPlayer`.

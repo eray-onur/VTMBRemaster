@@ -278,6 +278,11 @@ void Face::speak(float now, formats::LipFile lip, std::vector<std::pair<float, f
     line_start_ = now;
 }
 
+void Face::scene(float start, std::vector<std::pair<float, float>> loud, std::vector<ExpressionEvent> expressions) {
+    speak(start, {}, std::move(loud), std::move(expressions));
+    scene_clock_ = true;
+}
+
 void Face::cut() {
     entries_.clear();
     next_event_ = events_.size();
@@ -287,7 +292,7 @@ void Face::cut() {
 
 std::map<std::string, float> Face::controllers(float now, std::optional<float> voice_time) {
     const bool talking = voice_time.has_value();
-    if (talking && line_) {
+    if (talking && line_ && !scene_clock_) {
         line_start_ = now - *voice_time;
     }
     const float scene = now - line_start_;
@@ -298,7 +303,8 @@ std::map<std::string, float> Face::controllers(float now, std::optional<float> v
     }
     // A loud stretch reached: one of the disposition's loud expressions,
     // unless one was pulled too recently (the loud handler, 0x102c17ff).
-    while (talking && next_loud_ < loud_.size() && loud_[next_loud_].first <= *voice_time) {
+    while ((scene_clock_ ? line_ : talking) && next_loud_ < loud_.size() &&
+           loud_[next_loud_].first <= (scene_clock_ ? scene : *voice_time)) {
         const auto [start, end] = loud_[next_loud_++];
         if (now <= loud_allowed_) {
             continue;

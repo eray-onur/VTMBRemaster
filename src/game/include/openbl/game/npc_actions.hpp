@@ -99,6 +99,9 @@ public:
     float ground_speed(const sim::World& world, sim::EntityId id, std::string_view activity, float move_yaw = 0.0f);
     // Whether the NPC's model has a sequence for `activity`.
     bool has(const sim::World& world, sim::EntityId id, std::string_view activity);
+    // Whether NPC `id`'s sequence (or activity) `name` loops (its STUDIO_LOOPING
+    // flag); nullopt if its model has none.
+    std::optional<bool> loops(const sim::World& world, sim::EntityId id, std::string_view name);
     // The weapon an NPC holds, as its activities name it ("KNIFE"; empty:
     // none). From then on an activity asked of it is its weapon's where its
     // model has one, as vampire.dll's weapons translate them by their
