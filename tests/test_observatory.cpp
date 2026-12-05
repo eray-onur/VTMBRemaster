@@ -127,3 +127,52 @@ TEST_CASE("events_player AwardExp pays an experience award by its name") {
     world.advance(0.1);
     CHECK(player.character()->current("Experience") > before);
 }
+
+TEST_CASE("func_keyframed_mover: keyframe to keyframe at its speed, the ends, turning back, the same way again ignored") {
+    RecordingScriptHost scripts;
+    World world(map_from(R"(
+{ "classname" "worldspawn" }
+{ "classname" "func_keyframed_mover" "targetname" "car" "origin" "0 0 0" "start_key" "k0" "speed" "100"
+  "OnReachedKeyframe" ",,,0,-1,key()," "OnReachedEnd" ",,,0,-1,end()," "OnReachedBeginning" ",,,0,-1,begin()," }
+{ "classname" "mover_keyframe" "targetname" "k0" "origin" "0 0 0" "NextKey" "k1" }
+{ "classname" "mover_keyframe" "targetname" "k1" "origin" "100 0 0" "NextKey" "k2" "OnReached" ",,,0,-1,k1()," }
+{ "classname" "mover_keyframe" "targetname" "k2" "origin" "100 100 0" "NextKey" "k3" }
+)"),
+                &scripts);
+    world.start();
+    const EntityId car = world.find_by_name("car").front();
+    const auto at = [&] { return world.entity(car)->position(); };
+    world.queue_input("car", "MoveForwards", "", 0, kNoEntity, kNoEntity);
+    world.advance(0.5);
+    CHECK(at()[0] == doctest::Approx(50.0f).epsilon(0.05));
+    world.queue_input("car", "MoveForwards", "", 0, kNoEntity, kNoEntity); // The same way: nothing.
+    world.advance(0.6);
+    CHECK(count(scripts, "key()") == 1);
+    CHECK(count(scripts, "k1()") == 1);
+    world.advance(1.2);
+    CHECK(count(scripts, "end()") == 1); // k3 is no keyframe: the line ends at k2.
+    CHECK(at()[1] == doctest::Approx(100.0f));
+    world.queue_input("car", "SetSpeed", "200", 0, kNoEntity, kNoEntity);
+    world.queue_input("car", "MoveBackwards", "", 0, kNoEntity, kNoEntity);
+    world.advance(1.2);
+    CHECK(count(scripts, "begin()") == 1);
+    CHECK(at()[0] == doctest::Approx(0.0f));
+}
+
+TEST_CASE("prop_clockhand: turned by its timer's time gone, once round over units_per_rot") {
+    World world(map_from(R"(
+{ "classname" "worldspawn" }
+{ "classname" "hud_timer" "targetname" "t" "count_time" "240" "count_type" "-1" }
+{ "classname" "prop_clockhand" "targetname" "hand" "origin" "0 0 0" "angles" "0 0 0" "timer_entity" "t"
+  "units_per_rot" "240" "rotational_axis" "1" }
+)"));
+    world.start();
+    world.queue_input("t", "RestartTimer", "", 0, kNoEntity, kNoEntity);
+    world.advance(60.0);
+    const auto& motion = world.entity(world.find_by_name("hand").front())->motion();
+    REQUIRE(motion);
+    // A quarter turn about z (yaw): +x goes to +y.
+    const formats::Vec3 p = motion->apply({10, 0, 0});
+    CHECK(p[0] == doctest::Approx(0.0f).epsilon(0.02));
+    CHECK(p[1] == doctest::Approx(10.0f).epsilon(0.02));
+}

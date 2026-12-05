@@ -341,6 +341,7 @@ public:
         set_next_think(world.time() + kTick);
     }
     bool shown() const { return shown_ && !removed(); }
+    float elapsed() const { return count_time_ - remaining_; }
     // What it reads: the time gone by (count_type 1) or the time left.
     float reading() const {
         const float v = count_type_ == 1 ? count_time_ - remaining_ : remaining_;
@@ -443,7 +444,7 @@ std::vector<HudTimerReading> hud_timers(const World& world) {
     std::vector<HudTimerReading> out;
     for (const EntityId id : world.find_by_class("hud_timer")) {
         if (const auto* t = dynamic_cast<const HudTimer*>(world.entity(id))) {
-            out.push_back({id, t->shown(), t->reading()});
+            out.push_back({id, t->shown(), t->reading(), t->elapsed()});
         }
     }
     return out;

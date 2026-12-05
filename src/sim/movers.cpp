@@ -706,6 +706,232 @@ private:
     std::optional<Move> linear_, angular_;
 };
 
+// mover_keyframe (CMoverKeyFrame): a point on a func_keyframed_mover's line;
+// NextKey names the next one. Fires OnReached as a mover arrives at it.
+class MoverKeyframe final : public Entity {
+public:
+    using Entity::Entity;
+};
+
+// func_keyframed_mover (CFuncKeyframedMover, vampire.dll 0x10223940 on;
+// docs/scripting/werewolf.md#the-cable-car): a brush moved along a line of
+// mover_keyframes at a constant speed. It starts at start_key (its origin is
+// there in the maps). MoveForwards heads for each keyframe's NextKey in
+// turn, MoveBackwards for the keyframe whose NextKey names the one it left;
+// the way it already goes again does nothing; StopMoving stops it.
+// SetSpeed sets the speed (a leg under way goes on at the new one);
+// SnapToKeyframe puts it at a keyframe at once. At each keyframe it fires
+// OnReachedKeyframe and the keyframe's OnReached; with none beyond,
+// OnReachedEnd (forwards) or OnReachedBeginning (backwards), and it stops.
+// Its children (parentname) ride with it. The observatory's cable car, the
+// sewer train, the Giovanni truck, the taxi ride's scenery.
+class FuncKeyframedMover final : public Entity {
+public:
+    FuncKeyframedMover(EntityId id, formats::BspEntityPairs kv) : Entity(id, std::move(kv)) {
+        speed_ = number("speed", 0.0f);
+    }
+    void spawn(World& world) override {
+        at_key_ = std::string(value("start_key"));
+        pos_ = origin();
+        update(world);
+    }
+    bool input(World& world, std::string_view name, std::string_view parameter, EntityId activator,
+               EntityId) override {
+        if (iequals(name, "MoveForwards")) {
+            set_direction(world, 1, activator);
+        } else if (iequals(name, "MoveBackwards")) {
+            set_direction(world, -1, activator);
+        } else if (iequals(name, "StopMoving")) {
+            set_direction(world, 0, activator);
+        } else if (iequals(name, "SetSpeed")) {
+            speed_ = static_cast<float>(std::atof(std::string(parameter).c_str()));
+        } else if (iequals(name, "SnapToKeyframe")) {
+            if (const Entity* k = keyframe(world, parameter)) {
+                at_key_ = std::string(k->targetname());
+                pos_ = k->origin();
+                heading_.clear();
+                direction_ = 0;
+                set_next_think(std::nullopt);
+                update(world);
+            }
+        } else {
+            return false;
+        }
+        return true;
+    }
+    void think(World& world) override {
+        const Entity* to = keyframe(world, heading_);
+        if (direction_ == 0 || !to) {
+            return;
+        }
+        const formats::Vec3 goal = to->origin();
+        const float dx = goal[0] - pos_[0], dy = goal[1] - pos_[1], dz = goal[2] - pos_[2];
+        const float left = std::sqrt(dx * dx + dy * dy + dz * dz);
+        const float step = static_cast<float>(std::max(speed_, 0.0f) * kMoveStep);
+        if (left > step) {
+            pos_ = {pos_[0] + dx / left * step, pos_[1] + dy / left * step, pos_[2] + dz / left * step};
+            update(world);
+            set_next_think(world.time() + kMoveStep);
+            return;
+        }
+        // At the keyframe (0x10223a80): its outputs, then on to the next.
+        pos_ = goal;
+        update(world);
+        at_key_ = heading_;
+        fire_output(world, "OnReachedKeyframe", activator_);
+        if (Entity* k = world.entity(to->id())) {
+            k->fire_output(world, "OnReached", activator_);
+        }
+        heading_ = next_key(world, direction_);
+        if (heading_.empty()) {
+            // None beyond (0x10223b90).
+            fire_output(world, direction_ > 0 ? "OnReachedEnd" : "OnReachedBeginning", activator_);
+            direction_ = 0;
+            return;
+        }
+        set_next_think(world.time() + kMoveStep);
+    }
+    void save_state(formats::KvNode& out) const override {
+        Entity::save_state(out);
+        formats::add_value(out, "at_key", at_key_);
+        formats::add_value(out, "heading", heading_);
+        formats::add_number(out, "direction", direction_);
+        formats::add_number(out, "speed", speed_);
+        formats::add_number(out, "x", pos_[0]);
+        formats::add_number(out, "y", pos_[1]);
+        formats::add_number(out, "z", pos_[2]);
+    }
+    void load_state(World& world, const formats::KvNode& in) override {
+        Entity::load_state(world, in);
+        at_key_ = std::string(formats::value_of(in, "at_key"));
+        heading_ = std::string(formats::value_of(in, "heading"));
+        direction_ = static_cast<int>(formats::number_of(in, "direction"));
+        speed_ = static_cast<float>(formats::number_of(in, "speed", speed_));
+        pos_ = {static_cast<float>(formats::number_of(in, "x", pos_[0])),
+                static_cast<float>(formats::number_of(in, "y", pos_[1])),
+                static_cast<float>(formats::number_of(in, "z", pos_[2]))};
+        update(world);
+        if (direction_ != 0 && !heading_.empty()) {
+            set_next_think(world.time() + kMoveStep);
+        }
+    }
+
+private:
+    const Entity* keyframe(const World& world, std::string_view name) const {
+        if (name.empty()) {
+            return nullptr;
+        }
+        for (const EntityId id : world.find(name)) {
+            const Entity* e = world.entity(id);
+            if (e && iequals(e->classname(), "mover_keyframe") && !e->removed()) {
+                return e;
+            }
+        }
+        return nullptr;
+    }
+    // The keyframe after the one it is at, that way; empty if none (a
+    // NextKey naming no keyframe ends the line).
+    std::string next_key(const World& world, int direction) const {
+        if (direction > 0) {
+            const Entity* at = keyframe(world, at_key_);
+            const Entity* next = at ? keyframe(world, at->value("NextKey")) : nullptr;
+            return next ? std::string(next->targetname()) : std::string();
+        }
+        for (const EntityId id : world.find_by_class("mover_keyframe")) {
+            const Entity* e = world.entity(id);
+            if (e && !e->removed() && iequals(e->value("NextKey"), at_key_)) {
+                return std::string(e->targetname());
+            }
+        }
+        return {};
+    }
+    // SetDirection: the way it goes already, nothing; a new one, a leg from
+    // where it is to the keyframe that way; 0 stops it.
+    void set_direction(World& world, int direction, EntityId activator) {
+        if (direction == direction_) {
+            return;
+        }
+        activator_ = activator;
+        const bool turned = direction_ != 0;
+        direction_ = direction;
+        if (direction == 0) {
+            set_next_think(std::nullopt);
+            return;
+        }
+        // Turned round mid-leg: back to the keyframe it left.
+        heading_ = turned && !heading_.empty() && heading_ != at_key_ ? at_key_ : next_key(world, direction);
+        if (heading_.empty()) {
+            direction_ = 0;
+            return;
+        }
+        set_next_think(world.time() + kMoveStep);
+    }
+    void update(World& world) {
+        const formats::Vec3 o = origin();
+        const formats::Vec3 d{pos_[0] - o[0], pos_[1] - o[1], pos_[2] - o[2]};
+        set_motion(world, d[0] == 0 && d[1] == 0 && d[2] == 0 ? std::nullopt
+                                                           : std::optional<Transform>(Transform::translate(d)));
+        world.note_moved(id());
+    }
+
+    float speed_ = 0;
+    int direction_ = 0;
+    std::string at_key_, heading_;
+    formats::Vec3 pos_{};
+    EntityId activator_ = kNoEntity;
+};
+
+// prop_clockhand (CPropClockHand, vampire.dll 0x1012d950; docs/scripting/werewolf.md#the-cable-car):
+// a model turned like a clock's hand by a hud_timer (timer_entity): about its
+// angle rotational_axis (0 pitch, 1 yaw, 2 roll, the default) by the time
+// gone on the timer, in units (0 seconds, 1 minutes, 2 hours), times 360
+// over units_per_rot (60). With no timer, by the time since it spawned. Each
+// tick (0x1012dbd0). (timer_elapsed is read by nothing.) The observatory
+// station's two clocks turn once over the cable car's 240 seconds.
+class PropClockHand final : public Entity {
+public:
+    using Entity::Entity;
+    void spawn(World& world) override {
+        home_ = parse_vec3(value("angles"));
+        spawned_ = world.time();
+        set_next_think(world.time() + kMoveStep);
+    }
+    void think(World& world) override {
+        float elapsed = static_cast<float>(world.time() - spawned_);
+        if (const std::string_view timer = value("timer_entity"); !timer.empty()) {
+            const auto ids = world.find(timer);
+            for (const HudTimerReading& r : hud_timers(world)) {
+                if (!ids.empty() && r.id == ids.front()) {
+                    elapsed = r.elapsed;
+                }
+            }
+        }
+        const int units = static_cast<int>(number("units", 0.0f));
+        const float per = units == 2 ? 3600.0f : units == 1 ? 60.0f : 1.0f;
+        const float per_rot = std::max(number("units_per_rot", 60.0f), 1e-3f);
+        formats::Vec3 angles = home_;
+        const int axis = std::clamp(static_cast<int>(number("rotational_axis", 2.0f)), 0, 2);
+        angles[static_cast<std::size_t>(axis)] += elapsed / per * 360.0f / per_rot;
+        const formats::Vec3 o = origin();
+        set_motion(world, angle_pose(o, angles).after(inverse(angle_pose(o, home_))));
+        set_next_think(world.time() + kMoveStep);
+    }
+
+private:
+    formats::Vec3 home_{};
+    double spawned_ = 0;
+};
+
+// prop_largehull_ignore (CPropLargeHullIgnore, 0x10194270): a model prop
+// the werewolf walks through (its second flag word's 0x8, which the
+// werewolf's ShouldIgnoreCollision and NavIgnoreCollision skip). Its other
+// flags (not sound-occluding, NPC-transparent) are a prop's. 31 in
+// sp_observatory_2 (the stairs' broken pieces, the signs).
+class PropLargeHullIgnore final : public Entity {
+public:
+    using Entity::Entity;
+};
+
 // func_areaportal: its portal starts closed unless StartOpen is 1 (or the key
 // is missing, the editor's default); Open and Close set it. Doors naming it
 // set it too.
@@ -741,6 +967,10 @@ void add_mover_classes(EntityClasses& classes) {
     classes["func_rotating"] = make<FuncRotating>();
     classes["prop_mover"] = make<PropMover>();
     classes["func_areaportal"] = make<FuncAreaPortal>();
+    classes["func_keyframed_mover"] = make<FuncKeyframedMover>();
+    classes["mover_keyframe"] = make<MoverKeyframe>();
+    classes["prop_clockhand"] = make<PropClockHand>();
+    classes["prop_largehull_ignore"] = make<PropLargeHullIgnore>();
 }
 
 } // namespace openbl::sim

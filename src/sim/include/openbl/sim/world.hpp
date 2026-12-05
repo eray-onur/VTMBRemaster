@@ -82,6 +82,7 @@ struct HudTimerReading {
     EntityId id = kNoEntity;
     bool shown = false;
     float seconds = 0;
+    float elapsed = 0; // count_time less what is left.
 };
 class World;
 std::vector<HudTimerReading> hud_timers(const World& world);
