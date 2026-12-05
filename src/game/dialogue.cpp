@@ -91,6 +91,9 @@ Dialogue::Dialogue(formats::DlgFile file, sim::World& world, script::PythonHost&
         active_ = false;
         return;
     }
+    if (sim::Player* p = world_.player()) {
+        p->set_talking(true);
+    }
     // This conversation counts: the starting conditions test times_talked == 1
     // on a first meeting.
     e->set_value("times_talked", std::to_string(std::atoi(std::string(e->value("times_talked")).c_str()) + 1));
@@ -111,7 +114,15 @@ Dialogue::Dialogue(formats::DlgFile file, sim::World& world, script::PythonHost&
         say(1);
         return;
     }
-    active_ = false;
+    end();
+}
+
+Dialogue::~Dialogue() {
+    if (active_) {
+        if (sim::Player* p = world_.player()) {
+            p->set_talking(false);
+        }
+    }
 }
 
 std::optional<std::size_t> Dialogue::find_npc_line(int line) const {
@@ -247,6 +258,19 @@ void Dialogue::say(int line) {
     // camera shots); then its action.
     run(npc.condition);
     run(npc.action);
+    // A whisper its statements (or the reply before) held comes with it:
+    // half a second before its voice ends, a tenth of a second on if it has
+    // none (CDialog::message_send, 0x100e58e0, then the NPC's line).
+    if (sim::Player* p = world_.player(); p && !p->held_whisper().empty()) {
+        std::optional<double> seconds;
+        for (const std::string& path : voice_files()) {
+            if (const auto file = world_.sound_file(std::string_view(path).substr(6))) {
+                seconds = file->seconds;
+                break;
+            }
+        }
+        p->play_held_whisper(world_, seconds);
+    }
     npc_text_ = without_directions(text_of(npc));
     for (std::size_t i = *at + 1; i < file_.lines.size(); ++i) {
         const formats::DlgLine& r = file_.lines[i];
@@ -340,6 +364,11 @@ void Dialogue::end() {
     active_ = false;
     replies_.clear();
     pending_.reset();
+    // (A whisper still held stays held for the next NPC line given, as the
+    // original's dialogue keeps it.)
+    if (sim::Player* p = world_.player()) {
+        p->set_talking(false);
+    }
 }
 
 } // namespace openbl::game

@@ -17,6 +17,9 @@
 //   waits for the player to continue, then ends or follows the link.
 //
 // Scripts see the NPC and the player as `npc` and `pc` in __main__.
+//
+// While it runs the player is talking (sim::Player::talking), so a Malkavian
+// whisper is held, and given with each NPC line, timed to its voice.
 
 #include "openbl/formats/dlg.hpp"
 #include "openbl/script/python_host.hpp"
@@ -47,6 +50,9 @@ public:
     // the NPC's voice lines are ("sound/character/dlg/santa monica/doris").
     Dialogue(formats::DlgFile file, sim::World& world, script::PythonHost& scripts, sim::EntityId npc,
              std::string voices = {});
+    ~Dialogue();
+    Dialogue(const Dialogue&) = delete;
+    Dialogue& operator=(const Dialogue&) = delete;
 
     bool active() const { return active_; }
     sim::EntityId npc() const { return npc_; }

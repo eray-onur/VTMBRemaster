@@ -238,6 +238,27 @@ public:
     // message; `detail` a Data type's number).
     void infobar(World& world, std::string_view name, std::string_view detail = {});
 
+    // Malkavian whispers (docs/scripting/whispers.md). The Whisper input
+    // (pc.Whisper("Danger"), InputWhisper 0x10171da0) does nothing unless
+    // the player is a Malkavian. In a conversation its category is held for
+    // the NPC line being given; otherwise one plays at once.
+    // In a conversation: the dialogue says so as it starts and ends (the
+    // original's dialogue partner, +0xfe8).
+    void set_talking(bool talking) { talking_ = talking; }
+    bool talking() const { return talking_; }
+    // The held whisper, timed to the NPC line now given (CDialog::PlayWhisper,
+    // 0x100e0a40, and 0x10182c40): half a second before the end of its voice
+    // (`line_seconds` long), or a tenth of a second on without one. Nothing
+    // if none is held.
+    void play_held_whisper(World& world, std::optional<double> line_seconds);
+    const std::string& held_whisper() const { return held_whisper_; }
+    // One of sound/whispers/<category>/'s .wav files at random, heard by the
+    // player alone, at full volume (0x101f63b0, 0x101f6530). 0 if the
+    // category has none.
+    SoundId whisper(World& world, std::string_view category);
+    // A whisper whose time has come plays (the world calls it each tick).
+    void whisper_tick(World& world);
+
 private:
     void categorize(World& world);
     void check_water(World& world);                                // The water level and its material.
@@ -256,6 +277,10 @@ private:
     void push_props(World& world, const UserCommand& cmd);
     // The paces of the body model ("model"), read again when it changes.
     void update_paces(World& world);
+    bool talking_ = false;
+    std::string held_whisper_;   // CDialog's (+0x33ad), until an NPC line is given.
+    std::string queued_whisper_; // +0x1ca4, playing at whisper_at_ (+0x1ca8).
+    double whisper_at_ = 0;
     std::string paces_model_;
 
     formats::Vec3 feet_;

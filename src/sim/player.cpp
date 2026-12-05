@@ -746,6 +746,47 @@ void Player::hurt_events(World& world, int taken) {
     }
 }
 
+void Player::play_held_whisper(World& world, std::optional<double> line_seconds) {
+    if (held_whisper_.empty()) {
+        return;
+    }
+    queued_whisper_ = std::exchange(held_whisper_, {});
+    whisper_at_ = world.time() - 0.5 + (line_seconds ? *line_seconds : 0.6);
+}
+
+SoundId Player::whisper(World& world, std::string_view category) {
+    const vfs::GameFileSystem* files = world.files();
+    if (!files || category.empty()) {
+        return 0;
+    }
+    // The folder's .wav files (FindFirst on sound/whispers/<category>/*.wav),
+    // one at random.
+    const std::string folder = "sound/whispers/" + formats::normalize_game_path(category) + "/";
+    std::vector<std::string> found;
+    for (const std::string& path : files->list_files()) {
+        if (path.starts_with(folder) && path.ends_with(".wav") && path.find('/', folder.size()) == std::string::npos) {
+            found.push_back(path.substr(6)); // Under sound/.
+        }
+    }
+    if (found.empty()) {
+        return 0;
+    }
+    const std::size_t pick = std::uniform_int_distribution<std::size_t>(0, found.size() - 1)(world.sound_rng());
+    // From the player, to the player alone (a single-user filter), at full
+    // volume and normal pitch.
+    Sound s;
+    s.path = found[pick];
+    s.source = id();
+    s.soundlevel = 0;
+    return world.start_sound(std::move(s));
+}
+
+void Player::whisper_tick(World& world) {
+    if (!queued_whisper_.empty() && world.time() >= whisper_at_) {
+        whisper(world, std::exchange(queued_whisper_, {}));
+    }
+}
+
 void Player::think(World& world) {
     Character* c = character();
     if (!c || dead()) {
@@ -908,6 +949,22 @@ void Player::infobar(World& world, std::string_view name, std::string_view detai
 }
 
 bool Player::input(World& world, std::string_view name, std::string_view parameter, EntityId, EntityId) {
+    if (iequals(name, "Whisper")) {
+        // InputWhisper (0x10171da0): only a Malkavian hears them (the
+        // original compares the player's template with Player_Malkavian). In
+        // a conversation the dialogue holds it for the NPC line being given
+        // (all six of the shipped ones are NPC lines' actions: Cal, Chunk and
+        // the Santa Monica killer); otherwise it plays at once.
+        const Character* c = character();
+        if (c && c->current("Clan") == *clan_number("Malkavian")) {
+            if (talking_) {
+                held_whisper_ = std::string(parameter);
+            } else {
+                whisper(world, parameter);
+            }
+        }
+        return true;
+    }
     if (iequals(name, "RemoveCamera")) {
         // The conversation's camera back to its own shot (pc.RemoveCamera(),
         // 0x10171f10): an empty request.

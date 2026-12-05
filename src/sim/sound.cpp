@@ -475,6 +475,7 @@ void World::update_sounds(double dt) {
     if (player_) {
         player_->feed_tick(*this);
         player_->discipline_sounds(*this);
+        player_->whisper_tick(*this);
     }
     // One-shots are over once they have played through; an entity removed
     // takes its sounds with it.

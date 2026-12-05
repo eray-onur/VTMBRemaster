@@ -426,6 +426,90 @@ TEST_CASE("Dialogue: a silenced talker keeps its dialogue file and its count") {
     CHECK(world.entity(1)->talks());
 }
 
+TEST_CASE("Malkavian whispers: held for the NPC line, timed to its voice; at once outside a conversation; for Malkavians alone") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    // Line 21 is the Santa Monica killer's "My work is done..." (its voice
+    // is there); line 9001 has none. The whispers as killer.dlg and cal.dlg
+    // write them (curly quotes and all).
+    const std::string dlg = row("21", "My work is done.", "#", "", "Whisper(\"Danger\")") + row("22", "Next.", "9001") +
+                            row("23", "", "") + row("9001", "No voice.", "#", "", "Whisper(\x93" "Crying\x94)") +
+                            row("9002", "Bye.", "0") + row("9003", "", "") +
+                            row("41", "(Starting Condition)", "21", "1");
+    // vamputil's Whisper, as shipped.
+    std::map<std::string, std::string, std::less<>> files{
+        {"python/vamputil.py",
+         "import __main__\ndef Whisper(soundfile):\n    from __main__ import pc\n    pc.Whisper(soundfile)\n"}};
+    script::PythonHost host([&](std::string_view p) -> std::optional<std::string> {
+        const auto it = files.find(p);
+        return it == files.end() ? std::nullopt : std::optional(it->second);
+    }, [](std::string_view) {});
+    const sim::Rules rules = sim::Rules::load(fs);
+    const auto whispers =[](const sim::World& world, std::string_view folder) {
+        std::vector<sim::Sound> out;
+        for (const auto& [id, sound] : world.sounds()) {
+            if (sound.path.starts_with(folder)) {
+                out.push_back(sound);
+            }
+        }
+        return out;
+    };
+    for (const std::string clan : {"Player_Malkavian", "Player_Brujah"}) {
+        INFO(clan);
+        const bool malkavian = clan == "Player_Malkavian";
+        formats::BspFile bsp;
+        bsp.entity_pairs = formats::parse_bsp_entity_pairs(
+            R"({ "classname" "worldspawn" } { "classname" "npc_VPedestrian" "targetname" "killer" "dialogname" "x.dlg" })");
+        sim::World world(bsp, &host);
+        world.set_files(&fs);
+        world.set_rules(&rules);
+        world.set_player_character(sim::Character::from_template(rules, clan, 1));
+        host.bind(&world);
+        world.start();
+        sim::Player& player = world.spawn_player();
+        {
+            game::Dialogue d(formats::parse_dlg(dlg), world, host, 1, "sound/character/dlg/santa monica/killer");
+            REQUIRE(d.active());
+            CHECK(player.talking());
+            const double said = world.time();
+            const double seconds = world.sound_file("character/dlg/santa monica/killer/line21_col_e.mp3")->seconds;
+            REQUIRE(seconds > 1.0);
+            // Not yet: half a second before the line's voice ends.
+            world.advance(seconds - 0.5 - 0.1);
+            CHECK(whispers(world, "whispers/").empty());
+            world.advance(0.2);
+            const auto heard = whispers(world, "whispers/danger/");
+            CHECK(heard.size() == (malkavian ? 1u : 0u));
+            if (malkavian && !heard.empty()) {
+                CHECK(heard[0].source == player.id());
+                CHECK(heard[0].soundlevel == 0);
+                CHECK(heard[0].volume == 1.0f);
+                CHECK(heard[0].start == doctest::Approx(said + seconds - 0.5).epsilon(0.05));
+            }
+            // A line with no voice: a tenth of a second on.
+            d.choose(0);
+            CHECK(d.npc_line() == 9001);
+            world.advance(0.05);
+            CHECK(whispers(world, "whispers/crying/").empty());
+            world.advance(0.1);
+            CHECK(whispers(world, "whispers/crying/").size() == (malkavian ? 1u : 0u));
+            d.choose(0);
+            CHECK_FALSE(d.active());
+            CHECK_FALSE(player.talking());
+        }
+        // Outside a conversation it plays at once.
+        world.queue_input("!player", "Whisper", "Threat", 0, sim::kNoEntity, sim::kNoEntity);
+        world.advance(0.01);
+        CHECK(whispers(world, "whispers/threat/").size() == (malkavian ? 1u : 0u));
+        // A category with no files plays nothing.
+        CHECK(player.whisper(world, "nonsense") == 0);
+        host.bind(nullptr);
+    }
+}
+
 TEST_CASE("PlayDialogFile: the NPC says the file on its voice, from its eyes, cutting its last line short") {
     const auto dir = test::game_dir();
     if (!dir) {
