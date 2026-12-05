@@ -316,6 +316,60 @@ TEST_CASE("Movers: a prop_mover moved to its destination and back, turned on one
     CHECK(scripts.calls.size() == 3);
 }
 
+TEST_CASE("Screen fades: env_fade out, out and back in, in; colours mixed; the activator's alone") {
+    RecordingScriptHost scripts;
+    World world(map_from(R"(
+{ "classname" "worldspawn" }
+{ "classname" "env_fade" "targetname" "out" "duration" "2" "holdtime" "1" "renderamt" "255" "rendercolor" "0 0 0"
+  "OnBeginFade" ",,,0,-1,began()," }
+{ "classname" "env_fade" "targetname" "outin" "spawnflags" "8" "duration" "1" "holdtime" "2" "renderamt" "255" "rendercolor" "255 255 255" }
+{ "classname" "env_fade" "targetname" "in" "spawnflags" "1" "duration" "2" "holdtime" "1" "renderamt" "128" "rendercolor" "255 0 0" }
+{ "classname" "env_fade" "targetname" "mine" "spawnflags" "4" "duration" "1" "holdtime" "1" "renderamt" "255" "rendercolor" "0 0 0" }
+)"),
+                &scripts);
+    world.start();
+    CHECK(world.screen_fade() == 0.0f);
+    // Out: up over 2 s, held 1 s, then gone.
+    world.queue_input("out", "Fade", "", 0, kNoEntity, kNoEntity);
+    world.advance(1.0);
+    CHECK(world.screen_fade() == doctest::Approx(0.5f).epsilon(0.05));
+    REQUIRE(scripts.calls.size() == 1);
+    CHECK(scripts.calls[0].statement == "began()");
+    world.advance(1.5);
+    CHECK(world.screen_fade() == doctest::Approx(1.0f));
+    world.advance(0.6);
+    CHECK(world.screen_fade() == 0.0f);
+    // Out and back in: up over 1 s, held 2 s, down over 1 s.
+    world.queue_input("outin", "Fade", "", 0, kNoEntity, kNoEntity);
+    world.advance(0.5);
+    CHECK(world.screen_fade() == doctest::Approx(0.5f).epsilon(0.05));
+    CHECK(world.screen_fade_view().color[0] == doctest::Approx(1.0f)); // White.
+    world.advance(2.0);
+    CHECK(world.screen_fade() == doctest::Approx(1.0f));
+    world.advance(1.0);
+    CHECK(world.screen_fade() == doctest::Approx(0.5f).epsilon(0.05));
+    world.advance(0.6);
+    CHECK(world.screen_fade() == 0.0f);
+    // In: held at its alpha (128) 1 s, then down over 2 s; with another,
+    // the colours averaged and the most opaque one's alpha.
+    world.queue_input("in", "Fade", "", 0, kNoEntity, kNoEntity);
+    world.advance(0.5);
+    CHECK(world.screen_fade() == doctest::Approx(128.0f / 255.0f).epsilon(0.01));
+    world.queue_input("out", "Fade", "", 0, kNoEntity, kNoEntity);
+    world.advance(1.5);
+    const auto both = world.screen_fade_view();
+    CHECK(both.color[0] == doctest::Approx(0.5f));
+    CHECK(both.color[1] == doctest::Approx(0.0f));
+    CHECK(both.alpha == doctest::Approx(0.75f).epsilon(0.05)); // The black one, 1.5 s into its 2.
+    world.advance(5.0);
+    CHECK(world.screen_fade() == 0.0f);
+    // The activator's alone: someone else sets it off, no fade (its output
+    // still fires).
+    world.queue_input("mine", "Fade", "", 0, kNoEntity, kNoEntity);
+    world.advance(0.5);
+    CHECK(world.screen_fade() == 0.0f);
+}
+
 TEST_CASE("Movers: a sliding door and a fan") {
     formats::BspFile bsp = map_from(R"(
 { "classname" "worldspawn" }

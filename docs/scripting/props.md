@@ -71,6 +71,27 @@ A `!playercontroller` target (4 of them) moves the player's controller NPC, and 
 
 `StartShake` shakes the view of a player within its `radius` (anywhere with spawnflag 1) by its `amplitude`, `frequency` and `duration`, less the further off. Spawnflag 4 shakes a player in the air too. `StopShake` ends the shakes; `Amplitude` and `Frequency` set those values. The viewer plays it with `game::ScreenShake`, as Potence's blows. This is Source's `CEnvShake`; the Bloodlines handler was not read.
 
+## Screen fades (`env_fade`)
+
+66 in 29 maps, set off 89 times (code: `EnvFade` in `src/sim/effects.cpp`, `World::screen_fade`; test: "Screen fades: env_fade out, out and back in, in; colours mixed; the activator's alone" in `tests/test_sim.cpp`).
+
+**The input.** `Fade` (`CEnvFade::InputFade`, `0x10100f90`) fades the screen to its `rendercolor` at `renderamt` over `duration` seconds, held for `holdtime`, then fires `OnBeginFade`. The spawnflags:
+- 1 fades from the colour (in); otherwise the fade goes to it (out).
+- 8 fades out and back in again: the client's flag `0x20`.
+- 2 multiplies the picture.
+- 4 fades only the activator's screen, when the activator is the player (`UTIL_ScreenFade`); otherwise every player's (`UTIL_ScreenFadeAll`).
+
+**The client** keeps a list of fades (`CViewEffects::Fade`, `0x10196fe0`; `FadeCalculate`, `0x10197195`):
+- **Out:** up from nothing to its alpha over the duration, held, then gone at once.
+- **Out and back in** (the flag `0x20`, Bloodlines' own; HL2 has no such flag): once its hold is over, the fade turns into a fade in over the same duration (`0x10197259`). This is the usual cutscene fade: 31 of the 66 `env_fade`s have spawnflag 8.
+- **Several at once:** the picture takes the fades' colours averaged, the most opaque one's alpha, and multiplies if any of them does.
+- A level change clears them. Scripts' `ChangeMap` fades to black over its time and stays so until the map changes.
+
+**OpenBL's own way:**
+- **A fade in** (spawnflag 1, five in the maps): the server sends no fade-in flag, so the original's client holds the colour at full strength for the hold and the duration, then drops it at once. OpenBL fades it in as meant: held, then down to nothing over the duration.
+- A multiplying fade is drawn as the others; no shipped `env_fade` multiplies.
+- The fades run on the world's clock, so they wait while the game is paused.
+
 ## Where OpenBL differs
 
 - **A switch whose model cannot be read** (or lacks the sequence) fires `OnActivate` at once.

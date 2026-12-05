@@ -3,6 +3,8 @@
 #include "classes.hpp"
 #include "openbl/sim/player.hpp"
 
+#include <algorithm>
+#include <cstdio>
 #include <cstdlib>
 
 namespace openbl::sim {
@@ -40,6 +42,44 @@ public:
 // "duration"; less the further off. Spawnflag 4 shakes one in the air too.
 // StopShake ends it; Amplitude and Frequency set those. Source's CEnvShake;
 // the client plays it (game::ScreenShake).
+// env_fade (CEnvFade; docs/scripting/props.md#screen-fades-env_fade): Fade
+// (0x10100f90) fades the screen to "rendercolor" at "renderamt" over
+// "duration" seconds and holds it "holdtime": spawnflag 1 from the colour
+// (in), else to it (out); 8 out and back in again (the client's flag
+// 0x20); 2 multiplying the picture; 4 only for the activator, if it is the
+// player (UTIL_ScreenFade; else every player's, UTIL_ScreenFadeAll).
+// OnBeginFade then.
+class EnvFade final : public Entity {
+public:
+    using Entity::Entity;
+    bool input(World& world, std::string_view name, std::string_view, EntityId activator, EntityId) override {
+        if (!iequals(name, "Fade")) {
+            return false;
+        }
+        const int flags = spawnflags();
+        const bool to_player = !(flags & 4) || (world.player() && activator == world.player()->id());
+        if (to_player) {
+            World::Fade fade;
+            fade.kind = (flags & 1) ? World::Fade::Kind::In
+                        : (flags & 8) ? World::Fade::Kind::OutIn
+                                      : World::Fade::Kind::Out;
+            int r = 255, g = 255, b = 255;
+            const std::string color(value("rendercolor"));
+            if (!color.empty()) {
+                std::sscanf(color.c_str(), "%d %d %d", &r, &g, &b);
+            }
+            fade.color = {std::clamp(r, 0, 255) / 255.0f, std::clamp(g, 0, 255) / 255.0f, std::clamp(b, 0, 255) / 255.0f};
+            fade.alpha = std::clamp(number("renderamt", 255.0f), 0.0f, 255.0f) / 255.0f;
+            fade.duration = number("duration");
+            fade.hold = number("holdtime");
+            fade.modulate = (flags & 2) != 0;
+            world.screen_fade(fade);
+        }
+        fire_output(world, "OnBeginFade", activator);
+        return true;
+    }
+};
+
 class EnvShake final : public Entity {
 public:
     EnvShake(EntityId id, formats::BspEntityPairs kv)
@@ -140,6 +180,7 @@ public:
 void add_effect_classes(EntityClasses& classes) {
     classes["env_sprite"] = make<EnvSprite>();
     classes["env_shake"] = make<EnvShake>();
+    classes["env_fade"] = make<EnvFade>();
     classes["point_teleport"] = make<PointTeleport>();
 }
 

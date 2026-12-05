@@ -118,21 +118,43 @@ public:
     void request_level_change(std::string_view map, std::string_view landmark);
     std::optional<LevelChange> take_level_change() {
         if (level_change_) {
-            screen_fade_.reset(); // The map is left: its fade with it.
+            fades_.clear(); // The map is left: its fades with it.
         }
         return std::exchange(level_change_, std::nullopt);
     }
+    // Screen fades (docs/scripting/props.md#screen-fades-env_fade), as
+    // client.dll's CViewEffects keeps them (Fade, 0x10196fe0; FadeCalculate,
+    // 0x10197195): a colour over the picture, to its alpha over `duration`
+    // seconds and held `hold` more, then gone. Out: up from nothing. OutIn:
+    // up, held, then down over the duration again (the flag 0x20 env_fade's
+    // spawnflag 8 sends). In: held, then down to nothing. Stay: up, and
+    // there until the map is left.
+    struct Fade {
+        enum class Kind { Out, OutIn, In, Stay } kind = Kind::Out;
+        std::array<float, 3> color{0, 0, 0}; // 0..1.
+        float alpha = 1.0f;                  // 0..1.
+        float duration = 0, hold = 0;
+        bool modulate = false; // Multiplies the picture (no shipped fade does).
+        double start = 0;      // The world's clock when it began (screen_fade sets it).
+    };
+    void screen_fade(Fade fade) {
+        fade.start = time_;
+        std::erase_if(fades_, [&](const Fade& f) { return fade_over(f); });
+        fades_.push_back(fade);
+    }
     // The screen fades to black over `seconds` from now and stays so
     // (scripts' ChangeMap, before it changes the map).
-    void fade_out(float seconds) { screen_fade_ = std::pair<double, float>(time_, seconds); }
-    // How black the screen is now: 0 not at all, 1 wholly.
-    float screen_fade() const {
-        if (!screen_fade_) {
-            return 0.0f;
-        }
-        const double gone = time_ - screen_fade_->first;
-        return screen_fade_->second > 0 ? std::clamp(static_cast<float>(gone / screen_fade_->second), 0.0f, 1.0f) : 1.0f;
-    }
+    void fade_out(float seconds) { screen_fade(Fade{Fade::Kind::Stay, {0, 0, 0}, 1.0f, seconds, 0.0f}); }
+    // The picture's fade now: the fades' colours averaged, the most opaque
+    // one's alpha, multiplying if any does (FadeCalculate).
+    struct FadeView {
+        std::array<float, 3> color{0, 0, 0};
+        float alpha = 0;
+        bool modulate = false;
+    };
+    FadeView screen_fade_view() const;
+    // How covered the screen is now: 0 not at all, 1 wholly.
+    float screen_fade() const { return screen_fade_view().alpha; }
     Player& arrive(const LevelChange& change, Character character);
     // Camera shots scripts ask for (pc.SetCamera("tTherese") on a dialogue
     // line): the last one until the game takes it.
@@ -727,7 +749,9 @@ private:
     std::optional<Character> player_character_;
     std::map<EntityId, Character> npc_characters_;
     std::optional<LevelChange> level_change_;
-    std::optional<std::pair<double, float>> screen_fade_; // Since when, over how long.
+    std::vector<Fade> fades_;
+    bool fade_over(const Fade& f) const;
+    float fade_alpha(const Fade& f) const;
     std::optional<std::string> camera_request_;
     std::optional<DialogueRequest> dialogue_request_;
     std::optional<BarterRequest> barter_request_;

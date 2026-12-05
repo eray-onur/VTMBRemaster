@@ -2434,4 +2434,56 @@ formats::Vec3 World::world_angles(EntityId id) const {
     return {a[0] + 0.0f, a[1] + 0.0f, a[2] + 0.0f}; // (No -0: scripts print them.)
 }
 
+float World::fade_alpha(const Fade& f) const {
+    const double t = time_ - f.start;
+    const double d = std::max(static_cast<double>(f.duration), 0.0), h = std::max(static_cast<double>(f.hold), 0.0);
+    double level = 0;
+    switch (f.kind) {
+    case Fade::Kind::Out:
+    case Fade::Kind::Stay:
+        level = d > 0 ? t / d : 1.0;
+        break;
+    case Fade::Kind::OutIn:
+        level = t < d + h ? (d > 0 ? t / d : 1.0) : (d > 0 ? (2 * d + h - t) / d : 0.0);
+        break;
+    case Fade::Kind::In:
+        level = d > 0 ? (h + d - t) / d : (t < h ? 1.0 : 0.0);
+        break;
+    }
+    return f.alpha * static_cast<float>(std::clamp(level, 0.0, 1.0));
+}
+
+bool World::fade_over(const Fade& f) const {
+    const double t = time_ - f.start;
+    const double d = std::max(static_cast<double>(f.duration), 0.0), h = std::max(static_cast<double>(f.hold), 0.0);
+    switch (f.kind) {
+    case Fade::Kind::Stay:
+        return false;
+    case Fade::Kind::OutIn:
+        return t > 2 * d + h;
+    default:
+        return t > d + h;
+    }
+}
+
+World::FadeView World::screen_fade_view() const {
+    FadeView view;
+    int count = 0;
+    for (const Fade& f : fades_) {
+        if (fade_over(f)) {
+            continue;
+        }
+        ++count;
+        for (std::size_t k = 0; k < 3; ++k) {
+            view.color[k] += f.color[k];
+        }
+        view.alpha = std::max(view.alpha, fade_alpha(f));
+        view.modulate = view.modulate || f.modulate;
+    }
+    for (float& c : view.color) {
+        c = count > 0 ? c / static_cast<float>(count) : 0.0f;
+    }
+    return view;
+}
+
 } // namespace openbl::sim

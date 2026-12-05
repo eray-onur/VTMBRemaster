@@ -7113,12 +7113,13 @@ int run(const Options& options) {
                         }
                     }
                 }
-                // A script leaving the map (ChangeMap) fades the picture to
-                // black first, under the HUD.
-                if (const float black = world.screen_fade(); black > 0.0f) {
+                // The screen's fades (env_fade; a script leaving the map,
+                // ChangeMap, fades it to black first), under the HUD. (A
+                // multiplying fade is drawn as the others: none ships.)
+                if (const sim::World::FadeView fade = world.screen_fade_view(); fade.alpha > 0.0f) {
                     ui_renderer->fill({0.0f, 0.0f, static_cast<float>(device->frame_width()),
                                        static_cast<float>(device->frame_height())},
-                                      render::UiColor::rgba8(0, 0, 0, static_cast<int>(black * 255.0f)));
+                                      render::UiColor{fade.color[0], fade.color[1], fade.color[2], fade.alpha});
                 }
                 // Footage of the original: in a conversation the HUD fades
                 // out over 2 s, and back in after; the box fades in over
