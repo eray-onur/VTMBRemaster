@@ -54,6 +54,9 @@ public:
 
     // Hidden entities are not drawn ("StartHidden", ScriptHide / ScriptUnhide).
     bool hidden() const { return hidden_; }
+    // How many times ScriptUnhide has reached it (CBaseEntity::Unhide, which
+    // clears EF_NODRAW whatever set it: a zombie not yet out of the ground).
+    std::uint32_t unhides() const { return unhides_; }
     // An NPC DisableThink 1 holds (Npc::input): it does nothing and keeps
     // what it plays (CAI_BaseNPCTroika::NPCThink leaves at once, 0x10292e58).
     bool think_disabled() const { return value("think_disabled") == "1"; }
@@ -227,6 +230,7 @@ private:
     std::vector<Connection> outputs_;
     std::optional<double> next_think_;
     bool hidden_ = false;
+    std::uint32_t unhides_ = 0;
     bool removed_ = false;
     std::int32_t skin_ = -1;
     std::optional<Animation> animation_;

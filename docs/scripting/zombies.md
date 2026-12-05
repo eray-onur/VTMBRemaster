@@ -83,6 +83,8 @@ The `Zombie` template (`npctemplate009.txt`) gives it 50 health, Strength 5, bas
 
 Its first think is `SCHED_VZOMBIE_CRAWL_OUT_OF_GROUND`: it is shown and plays `ACT_GETUP_FRONT`, one of the model's sequences for it by their weights (a man's model has `CrawlOut`, four seconds, and `GetUpFront`). Nothing interrupts it. A zombie that is hidden, or held by `DisableThink`, crawls out when it first thinks.
 
+**A scripted sequence can take it before or during its crawl:** the original's `CanPlaySequence` (`0x10278090`) asks nothing of its schedule. Until something shows it, it stays unseen: `NPCInit` hid it (`EF_NODRAW`), and only the crawl or an `Unhide` clears that. `ScriptUnhide` shows it whether or not it is out of the ground. If its crawl had not begun, it crawls out when the script lets it go. The cemetery's three shot zombies are shown by the map's `ScriptUnhide`, play their scripts, and die without crawling.
+
 **Struck as it crawls out** (`OnTakeDamage`, `0x103e0826`), it does not flinch. One that does not ragdoll has its death forced on it alive: it plays its death and becomes a corpse ([below](#death)) without dying, so `OnDeath` never fires. One that ragdolls takes no notice.
 
 ### AI types
@@ -156,7 +158,6 @@ The Hollywood cemetery's gate zombies come from eight makers with type 2 and `us
 ## Where OpenBL differs
 
 - **The lunge's timeout is 3.6 s,** `rules.txt`'s `LungeTimeMin` and `LungeTimeMax`. The original's `TASK_VZOMBIE_FEED_LUNGE_PATH` (`0x103e00ac`, `0x103e00ba`) reads the lunge's *distances* there instead, giving 98 to 160 seconds, and never reads the times. It shows only when the zombie cannot reach the player: the original's keeps lunge-running after them for minutes, OpenBL's gives up after 3.6 s.
-- **A zombie a scripted sequence takes before it has crawled out** is out at once. The original finishes the crawl first.
 - **Its paths' ends:** the original's end within 24 units of the player (10 for the lunge) or where the player blocks the way; OpenBL's walker stops where the two hulls meet (33 across, centre to centre), which is where the original's are blocked.
 - **A provoked zombie stays hostile.** The original's NPC state falls back to idle in time.
 - **Saved:** whether it has crawled out and its AI type. Not what it is doing, nor a grab under way.

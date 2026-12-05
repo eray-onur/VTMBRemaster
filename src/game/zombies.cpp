@@ -74,7 +74,7 @@ bool Zombies::fighting_anyone() const {
 
 bool Zombies::buried(sim::EntityId id) const {
     const auto it = zombies_.find(id);
-    return it != zombies_.end() && !it->second.crawled && !it->second.dead_seen;
+    return it != zombies_.end() && it->second.nodraw;
 }
 
 bool Zombies::ragdolls(const sim::Entity& zombie) {
@@ -99,7 +99,7 @@ void Zombies::die(sim::World& world, NpcActions& actions, sim::EntityId id, Zomb
         sim::gib_zombie(world, id);
         return;
     }
-    if (e->value("should_ragdoll") == "1" || !z.crawled) {
+    if (e->value("should_ragdoll") == "1") {
         ragdolls_.push_back(id);
         return;
     }
@@ -208,6 +208,8 @@ std::vector<NpcBlow> Zombies::update(sim::World& world, NpcActions& actions, con
         // A saved game's zombies are out already.
         const sim::Character* c = world.character(id);
         z.crawled = e->value("zombie_out") == "1";
+        z.nodraw = !z.crawled;
+        z.unhides = e->unhides();
         z.dead_seen = c && sim::dead(*c);
         if (z.dead_seen && !ragdolls(*e) && !e->hidden()) {
             // A loaded game's dead: lying as its death left it.
@@ -238,6 +240,12 @@ std::vector<NpcBlow> Zombies::update(sim::World& world, NpcActions& actions, con
         if (!c || !npc) {
             continue;
         }
+        // ScriptUnhide shows it, out of the ground or not (CBaseEntity::Unhide
+        // clears the EF_NODRAW its NPCInit set).
+        if (e->unhides() != z.unhides) {
+            z.unhides = e->unhides();
+            z.nodraw = false;
+        }
         // Its death played out: the static corpse in its place, then it goes
         // (its health set to nothing first: a zombie that never died, struck
         // as it crawled out, dies so without OnDeath).
@@ -264,12 +272,10 @@ std::vector<NpcBlow> Zombies::update(sim::World& world, NpcActions& actions, con
             continue; // It does not think: still in the ground if it never has.
         }
         if (taken && taken(id)) {
-            // A script or a hold has it. (OpenBL: one taken before it has
-            // crawled out is out at once.)
-            if (!z.crawled) {
-                z.crawled = true;
-                e->set_value("zombie_out", "1");
-            }
+            // A script or a hold has it, mid-crawl or before it (the
+            // original's CanPlaySequence asks nothing of its schedule): not
+            // shown unless something unhid it, and still to crawl out after
+            // if its crawl had not begun.
             if (z.doing != Doing::None) {
                 z.doing = Doing::None;
                 z.fighter.stop();
@@ -286,6 +292,7 @@ std::vector<NpcBlow> Zombies::update(sim::World& world, NpcActions& actions, con
         if (!z.crawled) {
             z.crawled = true;
             e->set_value("zombie_out", "1");
+            z.nodraw = false; // TASK_VZOMBIE_CRAWL_OUT_OF_GROUND: Unhide.
             const auto info = actions.weighted(world, id, "ACT_GETUP_FRONT", rng);
             if (info && actions.play(world, id, {info->label}, time, std::nullopt, false)) {
                 z.doing = Doing::Crawl;

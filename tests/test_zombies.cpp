@@ -876,3 +876,45 @@ TEST_CASE("Animation event 1003: an NPC's scripted_sequence's OnScriptEvent befo
     CHECK(count("script_one()") == 1);
     CHECK(count("script_two()") == 0);
 }
+
+TEST_CASE("Zombies: taken by a script before it crawls out, unseen until unhidden, and crawls out when let go") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const Rules rules = Rules::load(fs);
+    World world(map_from(R"(
+{ "classname" "worldspawn" }
+{ "classname" "info_player_start" "origin" "0 0 0" }
+{ "classname" "npc_VZombie" "targetname" "z" "origin" "200 0 0" "angles" "0 180 0" "ZombieAIType" "5"
+  "model" "models/character/monster/undead/male/undead_Male.mdl" "stattemplate" "Zombie" }
+)"));
+    world.set_files(&fs);
+    world.set_rules(&rules);
+    world.set_player_character(Character::from_template(rules, "Player_Brujah", 1));
+    world.start();
+    Player& player = world.spawn_player();
+    game::NpcActions actions(fs);
+    game::Zombies zombies(fs);
+    std::mt19937 rng(2);
+    const EntityId z = world.find_by_name("z")[0];
+    bool scripted = true;
+    float t = 0;
+    const auto step = [&](float seconds) {
+        for (const float end = t + seconds; t < end; t += 0.05f) {
+            zombies.update(world, actions, nullptr, player, t, 0.05f, rng, [&](EntityId) { return scripted; });
+            actions.update(world, t);
+            world.advance(0.05);
+        }
+    };
+    step(1.0f);
+    CHECK(zombies.buried(z)); // Not shown: NPCInit hid it, and no crawl has begun.
+    CHECK(zombies.doing(z) == game::Zombies::Doing::None);
+    world.queue_input("z", "ScriptUnhide", "", 0, kNoEntity, kNoEntity);
+    step(0.1f);
+    CHECK_FALSE(zombies.buried(z)); // Unhide shows it, out of the ground or not.
+    scripted = false;
+    step(0.1f);
+    CHECK(zombies.doing(z) == game::Zombies::Doing::Crawl); // Let go, it still crawls out.
+}

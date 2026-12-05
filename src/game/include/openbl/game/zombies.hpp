@@ -94,6 +94,8 @@ private:
     struct Zombie {
         Doing doing = Doing::None;
         bool crawled = false;  // Out of the ground (m_iNeedsCrawlOutOfGround cleared).
+        bool nodraw = true;    // Not drawn (NPCInit's Hide, EF_NODRAW): until its crawl begins, or an Unhide.
+        std::uint32_t unhides = 0; // sim::Entity::unhides as last looked at.
         bool enemy = false;    // The player is its enemy.
         bool dead_seen = false;
         float until = 0;       // When what it does ends by itself.

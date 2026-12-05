@@ -476,6 +476,9 @@ bool Entity::common_input(World& world, std::string_view name, std::string_view 
     }
     if (iequals(name, "ScriptHide") || iequals(name, "ScriptUnhide")) {
         const bool hide = iequals(name, "ScriptHide");
+        if (!hide) {
+            ++unhides_;
+        }
         if (hidden_ != hide) {
             hidden_ = hide;
             world.touch();
