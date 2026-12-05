@@ -128,8 +128,13 @@ Inventory::TheirColumn Inventory::their_column(const sim::Character& character) 
         const auto had = character.items.find(item);
         const bool carried = had != character.items.end() && had->second > 0;
         const bool has_ammo_art = def != character.rules().item_defs.end() && !def->second.sprite_ammo.empty();
-        if (carried && !has_ammo_art) {
-            continue; // Carried, with no ammo art: not shown (a slip for the stackables; ORIGINAL_ISSUES).
+        const bool stackable = def != character.rules().item_defs.end() && def->second.stackable;
+        // Carried, with no ammo art: not shown (0x1016dfa4). OpenBL shows a
+        // stackable one all the same, by its own art, so its stack can be
+        // topped up (the original hides the drugs, rings and watches so,
+        // though they would merge: ORIGINAL_ISSUES).
+        if (carried && !has_ammo_art && !stackable) {
+            continue;
         }
         out.items.push_back(item);
         out.source.push_back(i);

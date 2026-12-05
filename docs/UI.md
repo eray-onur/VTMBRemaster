@@ -187,7 +187,7 @@ On the Sheet tab a click on a bubble raises its stat to it, a dot at a time whil
 
 **Stacks and duplicates** (`VBarterUI`, the one panel of the inventory, loot and barter; [containers.md](scripting/containers.md#stacks)):
 - **Tiles:** a stack is one tile. On the player's side, an item that does not stack gets a tile per piece. The container's or vendor's column shows one tile per class, in the order first held.
-- **Already carried:** a class the player carries already shows its `ammo` art in the container's or vendor's column (guns, blood packs). With no `ammo` art it is not shown at all (`0x1016dfa4`).
+- **Already carried:** a class the player carries already shows its `ammo` art in the container's or vendor's column (guns, blood packs). With no `ammo` art it is not shown at all (`0x1016dfa4`). *OpenBL's:* a stackable one is shown all the same, by its own art, so its stack can be topped up. The original hides the drugs, rings, watches and car stereo so, though they would merge.
 - **The count:** a label over the tile, in `HudFont` (`Vamp_Dialog_Base`, weight 900, 9 tall at 1280×720). It sits bottom-right in a box 95 by 58 of the tile's 100 by 64 frame from its corner. It is white under the mouse, else `LabelDimText` (160, 170, 149).
 - **What it says:** on the player's side, the count and the limit ("3/10", shown at 1 too); on the other side, the count ("3").
 

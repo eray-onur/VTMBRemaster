@@ -88,7 +88,8 @@ private:
     // The container's or vendor's column as shown (VBarterUI): one tile
     // per class, in the order first held; a class the player carries
     // already shows its ammo art, or is not shown if it has none
-    // (0x1016dfa4). `source`: each tile's first unit in other().
+    // (0x1016dfa4) unless it stacks (OpenBL's: shown by its own art).
+    // `source`: each tile's first unit in other().
     struct TheirColumn {
         std::vector<std::string> items, labels;
         std::vector<std::size_t> source;
