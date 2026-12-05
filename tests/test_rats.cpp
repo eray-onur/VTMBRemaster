@@ -1,6 +1,7 @@
 #include "openbl/formats/bsp.hpp"
 #include "openbl/game/nav.hpp"
 #include "openbl/game/npc_actions.hpp"
+#include "openbl/game/npc_places.hpp"
 #include "openbl/game/rats.hpp"
 #include "openbl/game/session.hpp"
 #include "openbl/sim/character.hpp"
@@ -13,6 +14,7 @@
 #include <doctest/doctest.h>
 
 #include <cmath>
+#include <map>
 #include <random>
 #include <string>
 #include <vector>
@@ -170,4 +172,48 @@ TEST_CASE("Rats: without use_interesting it fidgets; with no graph it runs strai
     REQUIRE(point);
     CHECK((*point)[0] == doctest::Approx(300.0f).epsilon(0.01));
     CHECK((*point)[1] == doctest::Approx(0.0f));
+}
+
+TEST_CASE("Rats: the Santa Monica sewer's rats go from place to place, and none is stranded") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {});
+    session.start("sm_hub_1");
+    sim::World& w = session.world();
+    const auto graph = game::NavGraph::load(fs, "sm_hub_1");
+    const auto rat_graph = game::NavGraph::load(fs, "sm_hub_1", sim::kRatHull);
+    REQUIRE(graph);
+    REQUIRE(rat_graph);
+    game::NpcActions actions(fs);
+    float t = 0;
+    game::NpcPlaces places(fs);
+    places.reset(&*graph, &*rat_graph);
+    std::mt19937 rng{1};
+    std::map<std::string, int> fails;
+    for (int i = 0; i < 20 * 60; ++i) {
+        t += 0.05f;
+        w.advance(0.05);
+        places.update(w, actions, t, 0.05f, rng, [](sim::EntityId) { return game::NpcOwner::Idle; });
+        actions.update(w, t);
+        for (const std::string& line : places.take_log()) {
+            if (line.find("can't reach") != std::string::npos) {
+                ++fails[line.substr(0, line.find(' '))];
+            }
+        }
+    }
+    // Each step ends on the floor, not a unit into it.
+    for (const sim::EntityId id : w.find_by_class("npc_VRat")) {
+        const formats::Vec3 at = w.entity(id)->position();
+        const sim::NpcHull hull = sim::npc_hull(*w.entity(id));
+        CHECK_FALSE(w.trace(at, at, hull.mins, hull.maxs, sim::contents::Solid, id).start_solid);
+    }
+    // A rat whose walk fails picks again at once: stranded, one failed
+    // every other tick for good.
+    for (const auto& [who, n] : fails) {
+        INFO(who);
+        CHECK(n < 10);
+    }
 }

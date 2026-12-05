@@ -11,6 +11,7 @@ namespace {
 
 constexpr float kDegrees = 57.29577951308232f;
 constexpr float kTurnRate = 360.0f; // Degrees a second (OpenBL's, as its other walkers turn).
+constexpr float kReplanMoved = 32.0f; // How far its goal moves before it looks for the way again (OpenBL's).
 constexpr std::int32_t kDoorMask = sim::contents::Solid | sim::contents::Window | sim::contents::Grate |
                                    sim::contents::Moveable | sim::contents::MonsterClip;
 
@@ -54,9 +55,17 @@ std::optional<bool> npc_walk_to(sim::World& world, NpcActions& actions, const Na
         if (!graph) {
             return std::nullopt;
         }
-        if (w.path.empty() || time >= w.next_plan) {
+        // Its way is found once and followed (Source's navigator keeps its
+        // route); found again only when it has none or, a second at most
+        // after the last, when the goal has moved. Found afresh every
+        // second, a way could start each time at the node just behind it
+        // and send it back there, from where the next node was in sight
+        // again, for ever (a rat in the Santa Monica sewer).
+        const float moved = std::hypot(goal[0] - w.planned_for[0], goal[1] - w.planned_for[1]);
+        if (w.path.empty() || (time >= w.next_plan && moved > kReplanMoved)) {
             w.path = graph->path(world, e.id(), at, goal);
             w.next_plan = time + 1.0f;
+            w.planned_for = goal;
         }
         while (w.path.size() > 1 && (std::hypot(w.path[0][0] - at[0], w.path[0][1] - at[1]) < 16.0f ||
                                      NavGraph::clear(world, e.id(), at, w.path[1]))) {

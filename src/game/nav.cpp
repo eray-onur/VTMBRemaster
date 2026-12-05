@@ -62,25 +62,48 @@ NavGraph::NavGraph(formats::AinGraph graph, std::size_t hull, bool ground_only) 
 bool NavGraph::clear(const sim::World& world, sim::EntityId id, const formats::Vec3& from, const formats::Vec3& to) {
     const sim::Entity* e = world.entity(id);
     const sim::NpcHull hull = e ? sim::npc_hull(*e) : sim::npc_hull(std::string_view());
-    const sim::Trace t = world.trace({from[0], from[1], from[2] + kLift}, {to[0], to[1], to[2] + kLift}, hull.mins,
-                                     hull.maxs, kMask, id);
-    if (t.start_solid || t.fraction < 1.0f) {
-        return false;
-    }
-    // And a floor to walk on all the way: under each few units of the line
-    // a floor no more than a step above the last one's (drops are walked
-    // off). Nodes hover some 40 units above their floors, so the floors are
-    // measured, not the line: a hull sweeping clear through the air to a
-    // node over a ledge is no way to walk.
     constexpr float kStep = 18.0f, kEvery = 32.0f, kDrop = 128.0f;
     const auto floor_under = [&](float x, float y, float top, float bottom) -> std::optional<float> {
         const sim::Trace down = world.trace({x, y, top}, {x, y, bottom}, {0, 0, 0}, {0, 0, 0}, kMask, id);
         return !down.start_solid && down.fraction < 1.0f ? std::optional(down.end[2]) : std::nullopt;
     };
-    const auto start = floor_under(from[0], from[1], from[2] + kLift, from[2] - kDrop);
+    // The floors under both ends. Nodes hover some 25 to 40 units above
+    // theirs, so the hull is swept from floor to floor, not between the
+    // points themselves: a rat climbing through the air to a node would
+    // meet a sewer's low, curving roof that it walks under. At the start,
+    // where its hull rests: a box can rest on an edge (a rat on a ledge's
+    // corner) with a drop under its middle.
+    const auto start = [&]() -> std::optional<float> {
+        const sim::Trace down = world.trace({from[0], from[1], from[2] + 1.0f}, {from[0], from[1], from[2] - kDrop},
+                                            hull.mins, hull.maxs, kMask, id);
+        if (down.start_solid) {
+            return floor_under(from[0], from[1], from[2] + kLift, from[2] - kDrop);
+        }
+        return down.fraction < 1.0f ? std::optional(down.end[2]) : std::nullopt;
+    }();
+    const auto end = floor_under(to[0], to[1], to[2] + kLift, to[2] - kDrop);
+    const float z0 = start ? *start + 1.0f : from[2];
+    const float z1 = end ? *end + 1.0f : to[2];
+    // Lifted a step, or as far as there is room above it (as Source's move
+    // probe steps up, CAI_MoveProbe::TestGroundMove), so steps and slopes do
+    // not stop it.
+    float lift = kLift;
+    if (const sim::Trace up = world.trace({from[0], from[1], z0}, {from[0], from[1], z0 + kLift}, hull.mins, hull.maxs,
+                                          kMask, id);
+        !up.start_solid) {
+        lift = up.end[2] - z0;
+    }
+    const sim::Trace t = world.trace({from[0], from[1], z0 + lift}, {to[0], to[1], z1 + lift}, hull.mins, hull.maxs,
+                                     kMask, id);
+    if (t.start_solid || t.fraction < 1.0f) {
+        return false;
+    }
     if (!start) {
         return true; // In the air: nothing to say.
     }
+    // And a floor to walk on all the way: under each few units of the line
+    // a floor no more than a step above the last one's (drops are walked
+    // off): a hull sweeping clear over a ledge is no way to walk.
     float last = *start;
     const float dx = to[0] - from[0], dy = to[1] - from[1];
     const int samples = std::max(1, static_cast<int>(std::hypot(dx, dy) / kEvery));
@@ -94,7 +117,6 @@ bool NavGraph::clear(const sim::World& world, sim::EntityId id, const formats::V
     }
     // And the walk must end on the floor the goal stands on, not on the one
     // under it (a mezzanine's node from the ground floor below).
-    const auto end = floor_under(to[0], to[1], to[2] + kLift, to[2] - kDrop);
     return !end || std::abs(*end - last) <= kStep + 2.0f;
 }
 

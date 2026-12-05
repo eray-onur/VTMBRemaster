@@ -411,9 +411,16 @@ void npc_step(sim::World& world, sim::Entity& e, float dx, float dy) {
             }
         }
     }
-    // Down to the floor (a step down, or off a ledge).
+    // Down to the floor (a step down, or off a ledge): where the hull rests
+    // on it, as it is (taking the lift off that too would set it a unit
+    // into the floor at every step, and a rat under a sewer's curving wall
+    // could then find no way out at all); else the lift taken off.
     const sim::Trace down = world.trace(to, {to[0], to[1], to[2] - kStepSize - 1.0f - 8.0f}, hull.mins,
                                         hull.maxs, kMask, e.id(), passes);
+    if (!down.start_solid && down.fraction < 1.0f) {
+        e.place(world, down.end, e.yaw());
+        return;
+    }
     if (!down.start_solid) {
         to = down.end;
     }

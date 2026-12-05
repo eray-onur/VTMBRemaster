@@ -20,6 +20,7 @@ namespace openbl::game {
 struct NpcWalk {
     std::vector<formats::Vec3> path;
     float next_plan = 0;
+    formats::Vec3 planned_for{}; // The goal its way was found for.
     // Where it heads now: the next node of its way, or the goal.
     std::optional<formats::Vec3> next;
     // A point to the side it goes by first, round something in its way.
