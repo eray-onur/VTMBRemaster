@@ -1403,12 +1403,12 @@ public:
         }
         // Held by a zombie (docs/scripting/zombies.md#the-grab): each new
         // press of attack, jump, a movement key or feed shortens the hold.
+        // (The hold itself moves on with the NPCs, each frame: update_npcs.)
         if (player.grabbed_by() != sim::kNoEntity) {
-            const bool pressed =
-                input.pressed(Key::F) || input.pressed(platform::MouseButton::Left) ||
-                input.pressed(platform::MouseButton::Right) || input.pressed(Key::Enter) || input.pressed(Key::Space) ||
-                input.pressed(Key::W) || input.pressed(Key::S) || input.pressed(Key::A) || input.pressed(Key::D);
-            player.grab_tick(*simulation_, pressed);
+            grab_pressed_ = grab_pressed_ || input.pressed(Key::F) || input.pressed(platform::MouseButton::Left) ||
+                            input.pressed(platform::MouseButton::Right) || input.pressed(Key::Enter) ||
+                            input.pressed(Key::Space) || input.pressed(Key::W) || input.pressed(Key::S) ||
+                            input.pressed(Key::A) || input.pressed(Key::D);
         }
         if (player.feeding() != sim::kNoEntity || feed_animation_.active()) {
             cmd.forward = 0;
@@ -4515,6 +4515,10 @@ private:
             for (const std::string& line : chang_.take_log()) {
                 std::cout << "combat: " << line << "\n";
             }
+            // Held by a zombie: the hold's tick, each frame (0x10169960).
+            if (player->grabbed_by() != sim::kNoEntity) {
+                player->grab_tick(*simulation_, std::exchange(grab_pressed_, false));
+            }
             // The zombies (docs/scripting/zombies.md): their own fight, the
             // lunge that ends in the grab, their deaths.
             for (const game::NpcBlow& blow : zombies_.update(*simulation_, npc_actions_, npc_combat_.graph(), *player, time,
@@ -4882,6 +4886,7 @@ private:
     // the player: third person, as any grapple is seen.
     game::Zombies zombies_{gfs_};
     bool grab_view_held_ = false, grabbed_in_third_person_ = false;
+    bool grab_pressed_ = false; // A key that shortens the hold, newly pressed since the hold's last tick.
     // The player's powers aimed at others (docs/scripting/disciplines.md#powers-aimed-at-others):
     // their victims, the power shown and whom it is aimed at (its highlight),
     // and a cast made this frame whose caster's effects are to play.
@@ -7354,12 +7359,18 @@ int run(const Options& options) {
                     }
                 }
                 // The screen's fades (env_fade; a script leaving the map,
-                // ChangeMap, fades it to black first), under the HUD. (A
-                // multiplying fade is drawn as the others: none ships.)
+                // ChangeMap, fades it to black first; the player hurt), under
+                // the HUD. A modulating fade is engine/modulatesinglecolor,
+                // which Bloodlines makes additive (CRender::ViewDrawFade).
                 if (const sim::World::FadeView fade = world.screen_fade_view(); fade.alpha > 0.0f) {
-                    ui_renderer->fill({0.0f, 0.0f, static_cast<float>(device->frame_width()),
-                                       static_cast<float>(device->frame_height())},
-                                      render::UiColor{fade.color[0], fade.color[1], fade.color[2], fade.alpha});
+                    const render::UiRect all{0.0f, 0.0f, static_cast<float>(device->frame_width()),
+                                             static_cast<float>(device->frame_height())};
+                    const render::UiColor colour{fade.color[0], fade.color[1], fade.color[2], fade.alpha};
+                    if (fade.modulate) {
+                        ui_renderer->fill_additive(all, colour);
+                    } else {
+                        ui_renderer->fill(all, colour);
+                    }
                 }
                 // Footage of the original: in a conversation the HUD fades
                 // out over 2 s, and back in after; the box fades in over

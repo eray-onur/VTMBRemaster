@@ -298,6 +298,9 @@ private:
     void land(World& world, float speed); // Fall damage.
     // After damage: healing starts over, the events fire.
     void hurt_events(World& world, int taken);
+    // Damage that came through (more than 0) fades the screen
+    // (docs/scripting/damage.md#the-damage-fade).
+    void damage_fade(World& world);
     // Footsteps, as vampire.dll's step sound update times and voices them.
     void step_sounds(World& world, const UserCommand& cmd, float dt);
     // A physics prop the player walks into is shoved along (docs/scripting/physics.md).

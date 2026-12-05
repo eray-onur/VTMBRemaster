@@ -134,7 +134,7 @@ public:
         std::array<float, 3> color{0, 0, 0}; // 0..1.
         float alpha = 1.0f;                  // 0..1.
         float duration = 0, hold = 0;
-        bool modulate = false; // Multiplies the picture (no shipped fade does).
+        bool modulate = false; // Added to the picture (FFADE_MODULATE: engine/modulatesinglecolor, $additive).
         double start = 0;      // The world's clock when it began (screen_fade sets it).
     };
     void screen_fade(Fade fade) {
@@ -146,7 +146,7 @@ public:
     // (scripts' ChangeMap, before it changes the map).
     void fade_out(float seconds) { screen_fade(Fade{Fade::Kind::Stay, {0, 0, 0}, 1.0f, seconds, 0.0f}); }
     // The picture's fade now: the fades' colours averaged, the most opaque
-    // one's alpha, multiplying if any does (FadeCalculate).
+    // one's alpha, added if any modulates (FadeCalculate).
     struct FadeView {
         std::array<float, 3> color{0, 0, 0};
         float alpha = 0;

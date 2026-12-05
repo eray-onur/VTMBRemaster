@@ -73,6 +73,8 @@ public:
     // over `rect`; `uv` picks part of its texture. Missing materials draw nothing.
     void image(std::string_view material, const UiRect& rect, UiColor tint = {}, const UiRect& uv = {0, 0, 1, 1});
     void fill(const UiRect& rect, UiColor color);
+    // The colour times its alpha added to what is under it.
+    void fill_additive(const UiRect& rect, UiColor color);
     // A UI material's texture size in pixels; nullopt if it is missing.
     std::optional<std::pair<float, float>> image_size(std::string_view material);
 

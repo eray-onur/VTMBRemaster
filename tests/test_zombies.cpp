@@ -795,3 +795,40 @@ TEST_CASE("Zombies: a gate zombie goes to its place and bangs the gate; struck, 
     CHECK(zombies.driving(banger));
     CHECK(places.stage(banger) == game::NpcPlaces::Stage::None);
 }
+
+TEST_CASE("The damage fade: red on any hit, held 0.3 s and gone over 0.1 s; grey under Fortitude") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const Rules rules = Rules::load(fs);
+    World world(map_from(R"({ "classname" "worldspawn" } { "classname" "info_player_start" "origin" "0 0 0" })"));
+    world.set_rules(&rules);
+    world.set_player_character(Character::from_template(rules, "Player_Brujah", 1));
+    world.start();
+    Player& player = world.spawn_player();
+    CHECK(world.screen_fade_view().alpha == 0.0f);
+    player.hurt(world, 1.0f, damage_bits::ClawBite);
+    World::FadeView v = world.screen_fade_view();
+    CHECK(v.alpha == doctest::Approx(120.0f / 255.0f));
+    CHECK(v.color[0] == doctest::Approx(1.0f));
+    CHECK(v.color[1] == doctest::Approx(120.0f / 255.0f));
+    CHECK(v.modulate);
+    world.advance(0.25);
+    CHECK(world.screen_fade_view().alpha == doctest::Approx(120.0f / 255.0f)); // Held.
+    world.advance(0.1);
+    CHECK(world.screen_fade_view().alpha == doctest::Approx(60.0f / 255.0f).epsilon(0.1)); // Half gone.
+    world.advance(0.1);
+    CHECK(world.screen_fade_view().alpha == 0.0f);
+    // Nothing for no damage.
+    player.hurt(world, 0.0f, 0);
+    CHECK(world.screen_fade_view().alpha == 0.0f);
+    // Under Fortitude: grey, not added, gone over 0.2 s.
+    player.character()->set("Active_Fortitude", 1);
+    player.hurt(world, 1.0f, 0);
+    v = world.screen_fade_view();
+    CHECK(v.alpha == doctest::Approx(60.0f / 255.0f));
+    CHECK(v.color[0] == doctest::Approx(180.0f / 255.0f));
+    CHECK_FALSE(v.modulate);
+}

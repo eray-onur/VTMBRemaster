@@ -68,7 +68,23 @@ Knockbacks, burning (a burn sets NPCs alight) and the weighting tables Heavy and
 
 The player's body falls limp as it dies (the player models' `ACT_DIERAGDOLL` is a ragdoll's pose: OpenBL's ragdoll, as for NPCs, from the body's last pose and speed), and `client.dll`'s camera (`0x100fe7f0`, the player's flag 0x400) circles it as the feeding camera does ([feeding.md](feeding.md#the-embrace)): the same angles, yaw turning 50 degrees a second and the view tipping down to 60, but drawn back from the eyes by `camdead_forward_base` (−50) × t ^ `camdead_forward_pow` (1), 50 units a second, through walls as that one does (`game::death_view`), eased in as the views are. The death sign then shows ([UI.md](../UI.md)). A game loaded stands the body up again.
 
-Being hit has no flash of its own: `vampire.dll` registers no damage message (its user messages are `HudText`, `SayText`, `TextMsg`, `ResetHUD`, `InitHUD`, `GameTitle`, `DeathMsg`, `GameMode`, `MOTD`, `ItemPickup`, `ShowMenu`, `ScreenShake`, `ScreenFade`, `TeamChange`), and nothing fades the screen when the player is hurt (`ScreenFade` is sent by fade entities and scripts). What damage shows are its effects (below).
+### The damage fade
+
+Being hit washes the screen red: `CBasePlayer::OnTakeDamage` (`0x10163020`; the fades at `0x1016330e`–`0x1016347a`) sends a `ScreenFade` (`UTIL_ScreenFade`, `0x101ce290`) for any damage more than 0, whatever its kind, with no cooldown. None is sent while a cutscene camera has the view (the player's view mode 6). Its colour depends on the disciplines in force:
+
+| In force | Colour (RGBA) | Held | Then gone over | Flags |
+|---|---|---|---|---|
+| Shield of Faith | 180, 240, 255, 120 | 0.1 s | 0.05 s | in, modulate |
+| else Fortitude | 180, 180, 180, 60 | 0 | 0.2 s | in |
+| else | 255, 120, 120, 120 | 0.3 s | 0.1 s | in, modulate |
+
+- **Several hits:** each adds a fade. The client averages the live fades' colours and takes the highest alpha (`CViewEffects::FadeCalculate`, `client.dll` `0x10197190`). So a zombie's bite, a point every 0.2 s, keeps the screen red from its first tick until 0.4 s after its last.
+- **Modulate:** the fade is drawn with `engine/modulatesinglecolor`, which Bloodlines makes `$additive`. Its colour times its alpha is added to the picture, under the HUD (`engine.dll` `CRender::ViewDrawFade`, `0x20079560`).
+- *Inferred:* a blow soaked to nothing sends none, since its damage is not more than 0.
+
+Code: `sim::Player::damage_fade`, drawn with the screen's other fades (`World::screen_fade_view`).
+
+What else damage shows are its effects (below).
 
 ## Damage effects
 

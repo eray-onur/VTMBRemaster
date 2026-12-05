@@ -715,6 +715,9 @@ int Player::hurt(World& world, float amount, int bits, EntityId attacker) {
         world.note_damage({id(), amount, bits, attacker});
     }
     const int taken = sim::take_damage(*c, amount, bits, unkillable);
+    if (amount > 0) {
+        damage_fade(world);
+    }
     hurt_events(world, taken);
     world.frenzy().on_damage(world, taken, bits);
     return taken;
@@ -732,9 +735,47 @@ int Player::hurt(World& world, const DiceDamage& damage, EntityId attacker) {
         world.note_damage({id(), static_cast<float>(points), damage.bits, attacker});
     }
     const int taken = points > 0 ? sim::take_damage(*c, static_cast<float>(points), damage.bits, unkillable) : 0;
+    if (points > 0) {
+        damage_fade(world);
+    }
     hurt_events(world, taken);
     world.frenzy().on_damage(world, taken, damage.bits);
     return taken;
+}
+
+void Player::damage_fade(World& world) {
+    // CBasePlayer::OnTakeDamage (0x10163020, the fades at 0x1016330e to
+    // 0x1016347a): any damage more than 0, whatever its kind, unless a
+    // cutscene camera has the view (the player's view mode 6). A fade "in"
+    // (UTIL_ScreenFade, 0x101ce290): its colour held, then gone. Shield of
+    // Faith's pale blue, else Fortitude's grey, else red; red and blue
+    // modulate (drawn added, engine/modulatesinglecolor).
+    if (world.camera_override()) {
+        return;
+    }
+    const Character* c = character();
+    World::Fade f;
+    f.kind = World::Fade::Kind::In;
+    if (c && c->current("Active_Shield_of_Faith") >= 1) {
+        f.color = {180 / 255.0f, 240 / 255.0f, 1.0f};
+        f.alpha = 120 / 255.0f;
+        f.duration = 0.05f;
+        f.hold = 0.1f;
+        f.modulate = true;
+    } else if (c && c->current("Active_Fortitude") >= 1) {
+        f.color = {180 / 255.0f, 180 / 255.0f, 180 / 255.0f};
+        f.alpha = 60 / 255.0f;
+        f.duration = 0.2f;
+        f.hold = 0.0f;
+        f.modulate = false;
+    } else {
+        f.color = {1.0f, 120 / 255.0f, 120 / 255.0f};
+        f.alpha = 120 / 255.0f;
+        f.duration = 0.1f;
+        f.hold = 0.3f;
+        f.modulate = true;
+    }
+    world.screen_fade(f);
 }
 
 void Player::hurt_events(World& world, int taken) {

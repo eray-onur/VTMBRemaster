@@ -268,6 +268,10 @@ void UiRenderer::fill(const UiRect& rect, UiColor color) {
     push(white_.get(), Blend::Alpha, rect, {0, 0, 1, 1}, color);
 }
 
+void UiRenderer::fill_additive(const UiRect& rect, UiColor color) {
+    push(white_.get(), Blend::Additive, rect, {0, 0, 1, 1}, color);
+}
+
 const UiFont* UiRenderer::font(std::string_view name) {
     // The scheme's sizes are named for the 4:3 modes (640x480 ... 1600x1200);
     // the original takes the one for the tallest of them the screen reaches
