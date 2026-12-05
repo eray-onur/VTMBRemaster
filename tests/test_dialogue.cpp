@@ -2,6 +2,9 @@
 #include "openbl/formats/bsp.hpp"
 #include "openbl/formats/dlg.hpp"
 #include "openbl/game/dialogue.hpp"
+#include "openbl/game/nav.hpp"
+#include "openbl/game/npc_actions.hpp"
+#include "openbl/game/npc_walk.hpp"
 #include "openbl/game/session.hpp"
 #include "openbl/script/python_host.hpp"
 #include "openbl/sim/player.hpp"
@@ -282,6 +285,91 @@ TEST_CASE("Dialogue integration: WillTalk, OnDialogBegin and End, StartPlayerDia
     session.advance(0.1);
     session.advance(0.1);
     CHECK_FALSE(session.dialogue());
+}
+
+TEST_CASE("Dialogue integration: an NPC starting a conversation walks up to the player first") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {"Gangrel", false, [](std::string_view) {}, {}});
+    session.set_walk_ups(true);
+    session.start("sm_diner_1");
+    session.advance(0.1);
+    sim::World& world = session.world();
+    const sim::EntityId doris = world.find_by_name("Doris").front();
+    sim::Entity& e = *world.entity(doris);
+    sim::Player& player = *world.player();
+    // (The cook shares the space behind the counter with her, in the way:
+    // put him out of it, by the patrons.)
+    const sim::EntityId cook = world.find_by_name("cook").front();
+    world.entity(cook)->place(world, {350.0f, 150.0f, 9.0f}, 0.0f);
+    // The player across the diner from her.
+    const formats::Vec3 at = e.position();
+    const auto graph = game::NavGraph::load(fs, "sm_diner_1");
+    REQUIRE(graph);
+    float far = 0;
+    for (const float yaw : {0.0f, 90.0f, 180.0f, 270.0f, 45.0f, 135.0f, 225.0f, 315.0f}) {
+        for (float r = 300.0f; r >= 150.0f; r -= 50.0f) {
+            const float a = yaw / 57.29578f;
+            const formats::Vec3 to{at[0] + r * std::cos(a), at[1] + r * std::sin(a), at[2]};
+            if (far == 0 && graph->path(world, doris, at, to).size() > 0 && player.teleport(world, to)) {
+                far = r;
+            }
+        }
+    }
+    REQUIRE(far > 0);
+    // StartPlayerDialog with no distance: she walks up, and talks once there.
+    world.queue_input("Doris", "StartPlayerDialog", "", 0.0, sim::kNoEntity, sim::kNoEntity);
+    session.advance(0.1);
+    CHECK_FALSE(session.dialogue());
+    REQUIRE(session.approach());
+    CHECK(session.approach()->npc == doris);
+    CHECK(session.approach_reach() == doctest::Approx(game::Session::kApproachContact));
+    game::NpcActions actions(fs);
+    game::NpcWalk walk;
+    float t = 0.0f;
+    for (int i = 0; i < 60 * 20 && !session.dialogue(); ++i) {
+        t += 1.0f / 60.0f;
+        if (session.approach()) {
+            const auto there = game::npc_walk_to(world, actions, &*graph, e, walk, player.feet(),
+                                                 "ACT_RUN_RELAXED", session.approach_reach(), t, 1.0f / 60.0f);
+            if (!there) {
+                session.end_approach();
+            }
+        }
+        actions.update(world, t);
+        session.advance(1.0 / 60.0);
+    }
+    REQUIRE(session.dialogue());
+    CHECK(session.dialogue()->npc() == doris);
+    const formats::Vec3 now = e.position(), feet = player.feet();
+    MESSAGE("set off " << far << " units away, talked from " << std::hypot(now[0] - feet[0], now[1] - feet[1]) << " after "
+                       << t << " s");
+    CHECK(std::hypot(now[0] - feet[0], now[1] - feet[1]) <= game::Session::kApproachContact + 1.0f);
+    CHECK(t > 0.5f);
+    CHECK_FALSE(session.approach());
+    session.dialogue()->end();
+    // The Remote one talks from where it stands.
+    world.queue_input("Doris", "StartPlayerDialogRemote", "", 0.0, sim::kNoEntity, sim::kNoEntity);
+    player.teleport(world, {at[0] + 600.0f, at[1], at[2]});
+    session.advance(0.1);
+    REQUIRE(session.dialogue());
+    session.dialogue()->end();
+    // One that gets no nearer talks from where it stands, kApproachStall
+    // seconds on (OpenBL's).
+    REQUIRE(player.teleport(world, at));
+    world.queue_input("Doris", "StartPlayerDialog", "", 0.0, sim::kNoEntity, sim::kNoEntity);
+    session.advance(0.1);
+    REQUIRE(session.approach());
+    double waited = 0;
+    while (!session.dialogue() && waited < 10.0) {
+        session.advance(0.1);
+        waited += 0.1;
+    }
+    CHECK(session.dialogue());
+    CHECK(waited == doctest::Approx(game::Session::kApproachStall).epsilon(0.1));
 }
 
 TEST_CASE("Dialogue: with no starting condition that holds, it opens on line 1") {

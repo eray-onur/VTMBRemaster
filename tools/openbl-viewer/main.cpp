@@ -685,6 +685,7 @@ public:
              bool first)
         : settings_{options.light_scale, options.fullbright, {}, 0.0f, options.light_styles}, device_(device),
           gfs_(gfs), bsp_(session.bsp()), session_(session) {
+        session_.set_walk_ups(true); // NPCs walk up to talk: this scene walks them.
         const std::string path = "maps/" + session.map() + ".bsp";
         const auto start = std::chrono::steady_clock::now();
         light_styles_.emplace(bsp_);
@@ -793,18 +794,16 @@ public:
         // Nor does the NPC talked to, one held, or one in a script react to
         // what it hears.
         npc_reactions_.set_skip([this](sim::EntityId id) {
-            const game::Dialogue* talk = session_.dialogue();
             const sim::Player* p = simulation_->player();
-            return (talk && talk->npc() == id) || (p && p->feeding() == id) || feed_animation_.victim() == id ||
+            return talking(id) || (p && p->feeding() == id) || feed_animation_.victim() == id ||
                    stealth_kill_.victim() == id || discipline_victims_.held(id) || scripted_.possessed(id);
         });
         // NPCs fighting, talking, fed on, being killed or held by a power do
         // not react to the player's acts; nor those in a script that cannot
         // be interrupted.
         simulation_->reactions().set_busy([this](sim::EntityId id) {
-            const game::Dialogue* talk = session_.dialogue();
             const sim::Player* p = simulation_->player();
-            return npc_combat_.fighting(id) || (talk && talk->npc() == id) || (p && p->feeding() == id) ||
+            return npc_combat_.fighting(id) || talking(id) || (p && p->feeding() == id) ||
                    feed_animation_.victim() == id || stealth_kill_.victim() == id || discipline_victims_.held(id) ||
                    scripted_.shielded(id);
         });
@@ -1246,8 +1245,7 @@ public:
         const bool may_stealth = !stealth_kill_.active() && !fighter_.current() && !knockdown_ && !beast &&
                                  player.feeding() == sim::kNoEntity && !feed_animation_.active();
         const auto busy = [&](sim::EntityId id) {
-            const game::Dialogue* talk = session_.dialogue();
-            return npc_combat_.fighting(id) || (talk && talk->npc() == id);
+            return npc_combat_.fighting(id) || talking(id);
         };
         const sim::StealthKillTarget stealth =
             may_stealth ? sim::find_stealth_victim(*simulation_, player, camera.pitch, camera.yaw, !gun_ready_, busy)
@@ -4384,6 +4382,32 @@ private:
         for (const std::string& line : npc_combat_.take_log()) {
             std::cout << "combat: " << line << "\n";
         }
+        // An NPC walking up to talk (SCHED_TROIKA_START_PLAYER_DIALOG;
+        // docs/formats/dialogue.md#talkers-inputs-and-outputs): by the node
+        // graph's way, its relaxed run (FORCE_RELAXED_ANIMS; it walks once
+        // within its distance, TASK_WALK_RUN_PATH_FOR_DIALOG), to within
+        // the session's reach. No way there: the conversation begins where
+        // it stands (OpenBL's).
+        if (const auto& approach = session_.approach()) {
+            sim::Entity* e = simulation_->entity(approach->npc);
+            const sim::Player* pl = simulation_->player();
+            if (e && pl) {
+                const formats::Vec3 at = e->position(), to = pl->feet();
+                const bool walk = std::hypot(to[0] - at[0], to[1] - at[1]) < approach->distance;
+                const auto there = game::npc_walk_to(*simulation_, npc_actions_, npc_combat_.graph(), *e, approach_walk_,
+                                                     to, walk ? "ACT_WALK" : "ACT_RUN_RELAXED", session_.approach_reach(),
+                                                     time, dt);
+                if (!there) {
+                    approach_walk_ = {};
+                    session_.end_approach();
+                } else if (*there) {
+                    approach_walk_ = {};
+                    npc_actions_.stop(*simulation_, approach->npc);
+                }
+            }
+        } else if (!approach_walk_.path.empty() || approach_walk_.next) {
+            approach_walk_ = {};
+        }
         // The NPCs scripted_sequences have (docs/scripting/scripted_sequences.md).
         scripted_.update(*simulation_, npc_actions_, time, dt, [this](sim::EntityId id) { return taken_from_scripts(id); });
         for (const std::string& line : scripted_.take_log()) {
@@ -4515,6 +4539,13 @@ private:
     }
 
     // Which system has an NPC now (game::NpcOwner).
+    // In a conversation with the player, or walking up to start one.
+    bool talking(sim::EntityId id) {
+        const game::Dialogue* talk = session_.dialogue();
+        const auto& approach = session_.approach();
+        return (talk && talk->npc() == id) || (approach && approach->npc == id);
+    }
+
     game::NpcOwner owner(sim::EntityId id) {
         game::NpcFacts f;
         const sim::Entity* e = simulation_->entity(id);
@@ -4522,11 +4553,10 @@ private:
         if (!f.gone) {
             const sim::Character* c = simulation_->character(id);
             const sim::Player* p = simulation_->player();
-            const game::Dialogue* talk = session_.dialogue();
             f.dead = (c && sim::dead(*c)) || dying_.count(id) != 0 || ragdolls_.count(id) != 0;
             f.held = discipline_victims_.held(id) || feed_animation_.victim() == id || stealth_kill_.victim() == id ||
                      (p && p->feeding() == id);
-            f.talking = talk && talk->npc() == id;
+            f.talking = talking(id);
             f.fighting = npc_combat_.fighting(id);
             // (What an NPC plays at its interesting place is no reaction.)
             f.visiting = places_.driving(id);
@@ -4541,10 +4571,9 @@ private:
     // script cannot be interrupted): a fight, a flight, a hold.
     bool taken_from_scripts(sim::EntityId id) {
         const sim::Player* p = simulation_->player();
-        const game::Dialogue* talk = session_.dialogue();
         const auto reaction = npc_reactions_.state(id);
         return npc_combat_.fighting(id) || reaction == game::NpcReactions::State::Fleeing ||
-               reaction == game::NpcReactions::State::Cowering || (talk && talk->npc() == id) ||
+               reaction == game::NpcReactions::State::Cowering || talking(id) ||
                discipline_victims_.held(id) || feed_animation_.victim() == id || stealth_kill_.victim() == id ||
                (p && p->feeding() == id);
     }
@@ -4639,6 +4668,7 @@ private:
     float feed_started_ = 0, feed_yaw_ = 0; // When the embrace began, and the view's yaw then.
     bool feed_refused_ = false; // A feed tried while F is down was refused: not again before a new press.
     bool seduced_ = false;      // The embrace is the seductive one: the seduction camera.
+    game::NpcWalk approach_walk_; // The way of the NPC walking up to talk.
     float feed_blend_ = 0;        // The feeding camera's share of the view (eased in and out).
     bool feed_view_held_ = false; // Third person forced for it; restored once it has eased out.
     std::optional<float> died_at_; // The player died then (the fight clock).

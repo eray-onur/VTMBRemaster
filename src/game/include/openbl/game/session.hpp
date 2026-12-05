@@ -122,6 +122,35 @@ public:
     // vampire.dll 0x102c0270, 0x102c0360), the player its activator.
     // Conversations NPCs start (StartPlayerDialog) begin in advance().
     Dialogue* dialogue();
+    // NPCs walking up to talk (SCHED_TROIKA_START_PLAYER_DIALOG;
+    // docs/formats/dialogue.md#talkers-inputs-and-outputs): with walk-ups
+    // on (the viewer, which walks them there), an NPC that starts a
+    // conversation (not by the Remote input) farther than its distance from
+    // the player is held as approaching until it is within it
+    // (approach_reach), then the conversation begins. Dropped if it can no
+    // longer talk or another conversation begins; begun where it stands
+    // once it has got no nearer for kApproachStall seconds, or after
+    // kApproachGiveUp (OpenBL's: a walker stuck behind someone; the
+    // original's paths round them). Off (the tests, the tools),
+    // the conversation begins at once.
+    void set_walk_ups(bool on) { walk_ups_ = on; }
+    struct Approach {
+        sim::EntityId npc = sim::kNoEntity;
+        float distance = 0;
+        double since = 0; // World time it set off.
+        float nearest = 1e30f; // The nearest it has got to the player,
+        double nearest_at = 0; // and when.
+    };
+    const std::optional<Approach>& approach() const { return approach_; }
+    // How near the player an approach ends: its distance, or where the
+    // hulls all but touch (OpenBL's: the path's tolerance 0 ends at the
+    // player in the original).
+    float approach_reach() const { return approach_ ? std::max(approach_->distance, kApproachContact) : 0.0f; }
+    // The NPC cannot get there (no way): the conversation begins where it stands.
+    void end_approach();
+    static constexpr float kApproachContact = 40.0f;
+    static constexpr double kApproachGiveUp = 30.0;
+    static constexpr double kApproachStall = 3.0;
     // The camera shot an NPC's "default_camera" names: a shot
     // ("DialogDefault") or a file ("vdata/CameraShots/Cabbie.txt", its first
     // shot). DialogDefault for a name no file defines (a few maps name shots
@@ -155,6 +184,8 @@ private:
     std::unique_ptr<script::PythonHost> scripts_;
     Map* current_ = nullptr;
     std::unique_ptr<Dialogue> dialogue_;
+    bool walk_ups_ = false;
+    std::optional<Approach> approach_;
     // The NPC talked to, turning to the facing it turns to.
     std::optional<std::pair<sim::EntityId, float>> turning_;
     sim::EntityId talker_ = sim::kNoEntity; // Whom the conversation is with, for OnDialogEnd.

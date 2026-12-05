@@ -418,12 +418,14 @@ bool Entity::common_input(World& world, std::string_view name, std::string_view 
     if (iequals(name, "StartPlayerDialog") || iequals(name, "StartPlayerDialogRemote") ||
         iequals(name, "StartPlayerDialogUnforced")) {
         // The NPC starts a conversation with the player (0x1029ef80), if it
-        // would talk now. The original first walks it to within the
-        // parameter's distance (SCHED_TROIKA_START_PLAYER_DIALOG); OpenBL
-        // starts where it stands. Unforced waits out the player's last 10 s
-        // of combat in the original; OpenBL has no such timers yet.
+        // would talk now: first walking up to within the parameter's
+        // distance (a float; none is 0: as close as it gets), but for the
+        // Remote one (game::Session::approach). Unforced waits out the
+        // player's last 10 s of combat in the original; OpenBL has no such
+        // timers yet.
         if (talks()) {
-            world.request_dialogue(id_);
+            world.request_dialogue(id_, static_cast<float>(std::atof(std::string(parameter).c_str())),
+                                   !iequals(name, "StartPlayerDialogRemote"));
         }
         return true;
     }

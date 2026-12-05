@@ -969,11 +969,52 @@ bool Session::advance(double seconds) {
     if (turning_) {
         turn_talker(seconds);
     }
-    // A conversation an NPC starts (StartPlayerDialog), unless one is on.
-    if (const auto npc = current_->world->take_dialogue_request(); npc && !dialogue()) {
-        start_dialogue(*npc);
+    // A conversation an NPC starts (StartPlayerDialog), unless one is on:
+    // at once, or once it has walked up to the player (approach).
+    sim::World& w = *current_->world;
+    const auto near = [&](sim::EntityId npc, float reach) {
+        const sim::Entity* e = w.entity(npc);
+        const sim::Player* p = w.player();
+        if (!e || !p) {
+            return true;
+        }
+        const formats::Vec3 a = e->position(), b = p->feet();
+        return std::hypot(a[0] - b[0], a[1] - b[1]) <= reach && std::abs(a[2] - b[2]) < 72.0f;
+    };
+    if (const auto request = w.take_dialogue_request(); request && !dialogue()) {
+        if (walk_ups_ && request->approach &&
+            !near(request->npc, std::max(request->distance, kApproachContact))) {
+            approach_ = Approach{request->npc, request->distance, w.time(), 1e30f, w.time()};
+        } else {
+            approach_.reset();
+            start_dialogue(request->npc);
+        }
+    }
+    if (approach_) {
+        const sim::Entity* e = w.entity(approach_->npc);
+        if (dialogue() || !e || e->removed() || e->hidden() || !e->talks() ||
+            (w.character(approach_->npc) && sim::dead(*w.character(approach_->npc)))) {
+            approach_.reset();
+        } else {
+            const formats::Vec3 a = e->position(), b = w.player() ? w.player()->feet() : a;
+            const float d = std::hypot(a[0] - b[0], a[1] - b[1]);
+            if (d < approach_->nearest - 8.0f) {
+                approach_->nearest = d;
+                approach_->nearest_at = w.time();
+            }
+            if (near(approach_->npc, approach_reach()) || w.time() - approach_->since > kApproachGiveUp ||
+                w.time() - approach_->nearest_at > kApproachStall) {
+                end_approach();
+            }
+        }
     }
     return change_level();
+}
+
+void Session::end_approach() {
+    if (const auto a = std::exchange(approach_, std::nullopt); a && !dialogue()) {
+        start_dialogue(a->npc);
+    }
 }
 
 bool Session::change_level() {
