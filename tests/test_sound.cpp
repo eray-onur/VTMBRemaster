@@ -525,6 +525,9 @@ TEST_CASE("Effect sounds integration: schemes, doors, items, NPC voices") {
     const auto& flesh = w.surface_properties().find("flesh");
     CHECK(played(sim::play_impact_sound(w, flesh, "blade", sim::ImpactOutcome::Crit, player, {}))
               .starts_with("surfaces/flesh/blade_crit_impact"));
+    // A victim with Blood Shield up: the shield's hit, whatever struck it.
+    CHECK(played(sim::play_impact_sound(w, flesh, "bullet", sim::ImpactOutcome::Norm, player, {}, true))
+              .starts_with("disciplines/thaumaturgy/blood shield/hit_"));
 
     // A door with a sound group: open as it starts, close once shut.
     sim::EntityId door = sim::kNoEntity;

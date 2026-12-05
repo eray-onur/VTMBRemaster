@@ -951,4 +951,23 @@ TEST_CASE("Impact effects: a zombie's blow on the player's flesh is Impact_Flesh
     CHECK(impact_particle(world, "flesh", "item_w_claws") == "ImpactClaws_flesh_Emitter");
     CHECK(impact_particle(world, "metal", "item_w_zombie_fists") == "Impact_Metal_Emitter");
     CHECK(impact_particle(world, "concrete", "item_w_mac_10") == "ImpactMac10_Concrete_Emitter");
+    // A hit soaked to nothing: flesh shows flesh_soak, or Blood Shield's or
+    // Fortitude's soak on a victim with them up (DecalTrace, 0x100a6c50);
+    // gargoyle its soak; the rest as they are. A hit that lands keeps flesh.
+    Character victim = Character::from_template(rules, "Player_Brujah", 1);
+    CHECK(impact_material('F', ImpactOutcome::Crit, &victim) == 'F');
+    CHECK(impact_material('F', ImpactOutcome::Norm, &victim) == 'F');
+    CHECK(impact_material('F', ImpactOutcome::Soak, &victim) == 'K');
+    CHECK(impact_material('C', ImpactOutcome::Soak, &victim) == 'C');
+    CHECK(impact_material('A', ImpactOutcome::Soak, nullptr) == 'B');
+    CHECK(impact_particle(world, 'K', "item_w_glock_17c") == "Impact_Soak_Emitter");
+    victim.set("HealthBuffer", 5);
+    CHECK(impact_blood_shield(victim));
+    CHECK(impact_material('F', ImpactOutcome::Soak, &victim) == 'Z');
+    CHECK(impact_particle(world, 'Z', "item_w_glock_17c") == "Impact_Bloodshield_Soak_Emitter");
+    victim.set("Active_Fortitude", 1);
+    CHECK(impact_material('F', ImpactOutcome::Soak, &victim) == 'R');
+    CHECK(impact_particle(world, 'R', "item_w_glock_17c") == "Impact_Fortitude_Soak_Emitter");
+    // A letter with no row: nothing.
+    CHECK(impact_particle(world, 'T', "item_w_glock_17c").empty());
 }

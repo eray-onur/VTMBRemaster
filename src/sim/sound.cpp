@@ -57,26 +57,62 @@ std::string impact_group(const World& world, std::string_view item) {
 }
 
 SoundId play_impact_sound(World& world, const formats::SurfaceProperty& surface, std::string_view group,
-                          ImpactOutcome outcome, EntityId source, const formats::Vec3& at) {
+                          ImpactOutcome outcome, EntityId source, const formats::Vec3& at, bool blood_shield) {
     static constexpr const char* kOutcomes[] = {"soak", "norm", "crit"};
     const std::string key = std::string(group) + "_" + kOutcomes[static_cast<int>(outcome)] + "_impact";
     std::string path = world.pick_sound(surface.all(key));
     if (path.empty()) {
-        return 0;
+        return 0; // (The shield's sound too needs the surface to have one.)
+    }
+    if (blood_shield) {
+        static constexpr const char* kShield[] = {"disciplines/thaumaturgy/blood shield/hit_1.wav",
+                                                  "disciplines/thaumaturgy/blood shield/hit_2.wav",
+                                                  "disciplines/thaumaturgy/blood shield/hit_3.wav"};
+        path = world.pick_sound({kShield[0], kShield[1], kShield[2]});
     }
     Sound s;
     s.path = std::move(path);
     s.source = source;
     s.origin = at;
     s.soundlevel = 75;
+    s.volume = std::uniform_real_distribution<float>(0.75f, 1.0f)(world.sound_rng());
+    s.pitch = static_cast<float>(std::uniform_int_distribution<int>(94, 106)(world.sound_rng())) / 100.0f;
     return world.start_sound(std::move(s));
 }
 
-std::string impact_particle(const World& world, std::string_view surface, std::string_view item) {
-    // A melee blow keeps the surface's letter; flesh would turn to special_dmg_soak (Q)
-    // on a victim with the MiscFlag Has_Special_Hit_Mod, which no shipped file sets.
-    const char material = world.surface_properties().find(surface).game_material;
+bool impact_fortitude_soak(const Character& c) {
+    return c.kindred ? c.current("Active_Fortitude") > 0 : c.current("Active_Shield_of_Faith") > 0;
+}
+
+bool impact_blood_shield(const Character& c) {
+    return c.current("HealthBuffer") > 0;
+}
+
+char impact_material(char material, ImpactOutcome outcome, const Character* victim) {
+    if (outcome != ImpactOutcome::Soak) {
+        return material; // (F to Q with Has_Special_Hit_Mod: never set.)
+    }
+    if (material == 'A') {
+        return 'B';
+    }
+    if (material != 'F') {
+        return material;
+    }
+    if (victim && impact_fortitude_soak(*victim)) {
+        return 'R';
+    }
+    if (victim && impact_blood_shield(*victim)) {
+        return 'Z';
+    }
+    return 'K';
+}
+
+std::string impact_particle(const World& world, char material, std::string_view item) {
     return std::string(world.particle_impact_table().effect(material, item));
+}
+
+std::string impact_particle(const World& world, std::string_view surface, std::string_view item) {
+    return impact_particle(world, world.surface_properties().find(surface).game_material, item);
 }
 
 bool npc_female(const World& world, EntityId npc) {

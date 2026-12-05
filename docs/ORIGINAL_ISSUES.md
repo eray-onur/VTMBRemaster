@@ -27,8 +27,13 @@ Whole features the game holds but never shows (cut content) are in [CUT_CONTENT.
 | Zombie maker | A maker's zombie is given a second pair of fists (8) | Fixed (not copied) |
 | Melee blood | `DMG_FIST` is no flag `StrToDMGFlags` knows, so the zombie fists (and one other weapon) leave no wall blood ([damage.md](scripting/damage.md#original-oddities) 1) | Not built (wall blood) |
 | Melee blood | `TraceBleed` counts the `Dmg`'s dice where HL2 used the damage dealt, so it nearly always puts one decal (2, *inferred*) | Not built (wall blood) |
-| Melee impact | A blow that does no damage takes its impact kind from the attacker's debug field (3, *inferred*) | Kept (no visible effect found) |
+| Melee impact | A blow's impact kind is loaded from the attacker's field at +0xa8 and overwritten with 1 at once (3) | Harmless |
 | Melee impact | The client plays the flesh effect a second time when its own re-trace *misses* (4) | Not copied (one effect) |
+| Impacts | Shots into the world count as soaked: default's `bullet_soak_impact1.wav`, never the surfaces' own `bullet_norm_impact` (5, *code only*) | Not copied (the surface's own) |
+| Impacts | A blow on a prop gets a trace whose point, normal and surface are never filled (6) | Not copied (a real line) |
+| Impacts | A shotgun volley strikes each thing once, on the last pellet's trace (7) | Not built (one pellet a shot) |
+| Impacts | A client ragdoll on the shot's line skips the struck surface's effect and sound (8) | Not copied |
+| Impacts | `particleimpacttable.txt`: supershotgun on concrete is an explosion; crossbow and wolf_head on flesh swapped-looking (9) | Kept (data) |
 | Rats | The threat-rescan timer is never set, so the rat looks every think ([animals.md](scripting/animals.md#original-oddities) 1) | Kept |
 | Rats | The evade point's jitter leans toward the threat (2, *inferred*) | Kept |
 | Rats | `fright_duration` is saved as a time, so a load re-bases it (3) | Kept |

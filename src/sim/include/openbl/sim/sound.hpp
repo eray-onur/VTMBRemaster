@@ -22,6 +22,7 @@
 namespace openbl::sim {
 
 class World;
+class Character;
 
 using SoundId = std::uint64_t; // Unique across worlds; 0: none.
 
@@ -65,19 +66,38 @@ SoundId play_item_sound(World& world, std::string_view item, std::string_view na
 // What a weapon's blows sound like on what they hit: its
 // "impact_snd_group" (fist, blade, metal, wood, bullet); fist if none.
 std::string impact_group(const World& world, std::string_view item);
-// How a blow went, for its impact sound: soaked (no damage), normal, or
-// critical (OpenBL: the blow kills).
+// How a hit went: UTIL_ImpactTrace's `kind` (0x101cfef0). A blow: Crit
+// landed, Norm landed through a block, Soak blocked or soaked to nothing
+// (MeleeHit, 0x102579f0); a shot: Norm it did damage, Soak none
+// (RangedDamage, 0x10268330); the player's swing on a wall: Norm.
 enum class ImpactOutcome { Soak, Norm, Crit };
 // A blow or a bullet striking a surface: one of its
 // "<group>_<soak|norm|crit>_impact" files ("blade_crit_impact"), heard
-// from `source` (else from `at`). 0 if the surface has none.
+// from `source` (else from `at`), volume 0.75 to 1, pitch 94 to 106, 75 dB
+// (the client's 0x10038c40). A victim with Blood Shield up
+// (impact_blood_shield) is heard as the shield's hit_1 to 3 instead.
+// 0 if the surface has none.
 SoundId play_impact_sound(World& world, const formats::SurfaceProperty& surface, std::string_view group,
-                          ImpactOutcome outcome, EntityId source, const formats::Vec3& at);
-// The particle effect a melee blow plays where it strikes `surface` (a
-// model's $surfaceprop) with `item`: particleimpacttable.txt's, by the
-// surface's gamematerial (UTIL_ImpactTrace, 0x101cfef0, then the client's
-// GetImpactParticle). Empty if the table has none for it.
+                          ImpactOutcome outcome, EntityId source, const formats::Vec3& at,
+                          bool blood_shield = false);
+// The material letter an impact shows (UTIL_ImpactTrace's and DecalTrace's,
+// 0x100a6c50) for a hit on `material` (a surface's gamematerial): soaked,
+// flesh (F) shows flesh_soak (K), or on a `victim` with Fortitude's soak up
+// fortitude_soak (R), with Blood Shield up bloodshield_soak (Z); and A shows
+// B. (Flesh would show special_dmg_soak, Q, on a victim with the MiscFlag
+// Has_Special_Hit_Mod, which no shipped file sets.)
+char impact_material(char material, ImpactOutcome outcome, const Character* victim);
+// IsFortitudeSoak (0x103300c0): a Kindred with Fortitude active, anyone
+// else with Shield of Faith active (whether it soaked anything or not).
+bool impact_fortitude_soak(const Character& c);
+// IsBloodShield (0x10330220): its HealthBuffer (Blood Shield's) not spent.
+bool impact_blood_shield(const Character& c);
+// The particle effect a hit plays where it strikes material `material` (a
+// letter, impact_material's) with `item`: particleimpacttable.txt's (the
+// client's GetImpactParticle). Empty if the table has none for it.
 // (docs/scripting/damage.md#impact-effects.)
+std::string impact_particle(const World& world, char material, std::string_view item);
+// The same for a hit landed on `surface` (a model's $surfaceprop) by name.
 std::string impact_particle(const World& world, std::string_view surface, std::string_view item);
 
 // An NPC's voice folder (the Character scheme, sound/character/...): its

@@ -98,21 +98,31 @@ How long the freezing and shock effects last is not read: OpenBL keeps them 3 se
 
 ## Impact effects
 
-What shows where an NPC's melee blow strikes, the player included, is an effect from the impact table. It is not a blood sprite.
+What shows and sounds where a blow or a shot strikes is an effect from the impact table and the surface's impact sound. It is not a blood sprite.
 
-- **When:** `MeleeHit` (`0x102579f0`) ends every blow that reaches its target with `UTIL_ImpactTrace` (`0x101cfef0`, called at `0x10258032`), blocked or not. It sends a `CTEGunshotDecal` temp entity to the clients (`TE_GunshotDecal`, `0x10064870`).
-- **The material:** the struck model's `$surfaceprop`, through its `gamematerial` letter. The engine fills a hull hit on a model from the model's own `$surfaceprop`. Every player body (the seven clans') is `flesh`, F. For a melee blow, F becomes Q (`special_dmg_soak`) on a victim with the MiscFlag `Has_Special_Hit_Mod`, which no shipped file sets. (Other hits, `kind` 1, turn F into K, `flesh_soak`, then R, Z or Q by the victim's Fortitude soak, Blood Shield or that flag, and A into B. That is not built.)
-- **The effect** (the client's `C_TEGunshotDecal::PostDataUpdate`, `client.dll` `0x10039190`; `GetImpactParticle`, `engine.dll` `0x200cacc0`): `vdata/system/particleimpacttable.txt`'s row for the letter. The row's override for the weapon (its item name without `item_w_`) is used, else its `Default_Effect`. A letter with no row plays nothing. The engine files rows by its own table of material names (`0x201a8b88`). The file's comments give stale letters for six of them: the real ones are fortitude_soak R, bloodshield_soak Z, special_dmg_soak Q, stone O, ming_xiao N, ming_xiao_tentacle U.
-- **Zombie fists** are not in the table, so a zombie's blow on flesh plays `Impact_Flesh_Emitter`: thirty drops of blood spattering out and falling, and one spray (`Bloodspray2`). The player's own fists would play `ImpactFX_Melee_Generic`, claws `ImpactClaws_flesh_Emitter`.
-- **Where:** at the server's hit point, parented to the bone of the struck hitbox, its x axis along the surface's normal, tinted by the light there. Only a bullet's impact group leaves a decal, so a melee blow leaves none on the player. The client also plays the surface's impact sound.
-- **Behind the victim:** `TraceBleed` (`0x10268ef0`) puts blood on walls up to 172 units behind it. That happens only for damage with `DMG_CRUSH`, `BULLET`, `SLASH`, `BLAST` or `CLUB`: 1 decal for a `Dmg` of fewer than 10 dice, 2 under 25, else 4 (`decals/stains/blooda` to `bloodg`). The zombie fists' `DMG_FIST` is no flag `StrToDMGFlags` knows, so they leave none.
+- **When:** every blow that reaches its target, blocked or not (`MeleeHit`, `0x102579f0`, the same for the player and NPCs), and every shot, once for each thing a volley strikes (`RangedDamage`, `0x10268330`), end in `UTIL_ImpactTrace` (`0x101cfef0`). It sends a `CTEGunshotDecal` temp entity to the clients (`TE_GunshotDecal`, `0x10064870`). The player's swing also makes one where it meets a wall without bouncing off it, once a swing (`0x10343f96`; floors and ceilings make none). NPCs' swings meet no walls.
+- **How it went** (the call's `kind`):
+  - a blow: 2 (crit) it landed, 0 (norm) it landed through a block, 1 (soak) it was blocked or soaked to nothing;
+  - a shot: 0 (norm) it did damage, 1 (soak) none;
+  - the swing on a wall: 0.
+- **The material:** the struck surface's `gamematerial` letter: a brush's texture's, a model's `$surfaceprop` (the engine fills a hull or hitbox hit on a model from it). Every player body (the seven clans') is `flesh`, F. With `kind` 1 (`DecalTrace`, `0x100a6c50`):
+  - flesh, F, becomes `flesh_soak`, K; or `fortitude_soak`, R, on a victim with Fortitude's soak up (`IsFortitudeSoak`, `0x103300c0`: a Kindred with Fortitude active, anyone else with Shield of Faith active, whether it soaked anything or not); else `bloodshield_soak`, Z, with Blood Shield up (`IsBloodShield`, `0x10330220`: its HealthBuffer not spent, or the MiscFlag `Forced_BloodShield`); else `special_dmg_soak`, Q, with the MiscFlag `Has_Special_Hit_Mod`;
+  - `gargoyle`, A, becomes `gargoyle_soak`, B.
+  With another `kind`, F becomes Q with `Has_Special_Hit_Mod` only. No shipped file sets that flag.
+- **The effect** (the client's `C_TEGunshotDecal::PostDataUpdate`, `client.dll` `0x10039190`; `GetImpactParticle`, `engine.dll` `0x200cacc0`): `vdata/system/particleimpacttable.txt`'s row for the letter. The row's override for the weapon (its item name without `item_w_`) is used, else its `Default_Effect`. A letter with no row plays nothing (tile, slosh, stone...). The engine files rows by its own table of material names (`0x201a8b88`). The file's comments give stale letters for six of them: the real ones are fortitude_soak R, bloodshield_soak Z, special_dmg_soak Q, stone O, ming_xiao N, ming_xiao_tentacle U.
+  - **Zombie fists** are not in the table, so a zombie's blow on flesh plays `Impact_Flesh_Emitter`: thirty drops of blood spattering out and falling, and one spray (`Bloodspray2`). The player's own fists play `ImpactFX_Melee_Generic`, claws `ImpactClaws_flesh_Emitter`; most guns on flesh `ImpactFX_Ranged_Generic`; a soaked shot `Impact_Soak_Emitter`.
+- **Where:** on a character, at the hit point, following the bone of the struck hitbox (a blow's is the first, a shot's the one it meets), its x axis along the surface's normal, tinted by the light there. Elsewhere (the world, props, glass), at the server's hit point, its x axis along the normal (the client's `cl_v_combat_effects`, 1 by default).
+- **The sound** (the client's `0x10038c40`): the struck surface's `<group>_<norm|soak|crit>_impact` for `kind` 0, 1 or 2, the group the weapon's `impact_snd_group` (metal, wood, blade, fist, bullet); a surface without the key has default's, as every surface starts as a copy of it. Volume 0.75 to 1, pitch 94 to 106, 75 dB. A victim with Blood Shield up is heard as `Disciplines/Thaumaturgy/Blood Shield/Hit_1` to `3` instead.
+- **Decals:** only a bullet's impact group leaves one, so no blow leaves one. *Not built yet:* bullet holes, flesh marks on models and the blood behind the victim.
+- **Behind the victim:** `TraceBleed` (`0x10268ef0`) puts blood on walls up to 172 units behind it, for damage with `DMG_CRUSH`, `BULLET`, `SLASH`, `BLAST` or `CLUB`: 1 decal under 10, 2 under 25, else 4 (`decals/stains/blooda` to `bloodg`). What it counts is a blow's `Dmg` dice but a shot's attack value. The zombie fists' `DMG_FIST` is no flag `StrToDMGFlags` knows, so they leave none. *Not built yet.*
 
-OpenBL: `sim::impact_particle` (the table, `formats::ParticleImpactTable`), played on the player by the viewer for NPCs' melee blows, landed or blocked (`player_impact_effect`). *OpenBL's:*
-- where the hit point is: the side of the player's box facing the attacker, at its middle height (the original's melee trace was not read);
-- following the bone of the body's first hitbox with the offset kept in the world's axes, not the bone's;
-- no tint by the light.
-
-*Not built:* the player's blows and shots on NPCs, NPCs' shots, and the wall decals.
+OpenBL (`sim::impact_material`, `sim::impact_particle`, `sim::play_impact_sound`; the viewer's `show_impact`): the impacts of the player's blows on NPCs, props and walls, the player's shots on NPCs, props and the world, NPCs' blows and shots on the player. Code: `formats::ParticleImpactTable`. Tests: `tests/test_zombies.cpp`, `tests/test_sound.cpp`. *OpenBL's:*
+- no tint by the light;
+- an NPC's blow on the player strikes the side of the player's box facing the attacker, at its middle height (the original's melee trace was not read); the player's blow on an NPC, where the swing meets the NPC's box, on that face;
+- a shot's normal is the line it came along;
+- a blow on a prop strikes where the line from the player's middle to the middle of the prop's box meets it: crit if it takes the damage, else soak (the original's trace there is never filled: oddity 6);
+- a shot into the world plays the surface's own `bullet_norm_impact`: the original counts it as soaked (oddity 5);
+- OpenBL's blocks stop all of a blow's damage, so a blow is never norm.
 
 ### What the original leaves dead
 
@@ -125,5 +135,10 @@ These look like developer slips, read from code; OpenBL does not copy what it ha
 
 1. **`DMG_FIST` is not a damage flag.** The zombie fists' `Dmg` names it (as one other weapon does), but `StrToDMGFlags` (`0x101fab10`) does not know it, so their bits are 0 and `TraceBleed` leaves no wall blood for them.
 2. **`TraceBleed` counts dice, not damage.** *Inferred:* it compares the `Dmg`'s number of dice with its 10 and 25, where HL2 compared the damage dealt. So it almost always puts 1 decal.
-3. **A blow that does no damage** keeps its impact `kind` from the attacker's field at `+0xa8` (*inferred:* debug-overlay flags, normally 0).
+3. **A blow's `kind` starts as soak.** `MeleeHit` loads the attacker's field at `+0xa8` as the `kind` and overwrites it with 1 at once (`0x10257b7b`): left over, but harmless.
 4. **A miss draws the effect twice.** The client re-traces the hit against the victim. Only when that trace *misses* does it play the flesh effect at the hit point (fixed axes, tint 0.8), and then the normal one as well. It may be meant as a fallback, but it reads as an inverted test.
+5. **Shots into the world count as soaked.** The world takes no damage, so the damage of a shot into it is 0 and its `kind` 1: it plays default's `Surfaces/bullet_soak_impact1.wav`, and the surfaces' own `bullet_norm_impact` files play only for props that take damage (`RangedDamage`, `0x10268535` to `0x10268791`; *read from code, not heard in the game*). OpenBL plays the surface's own.
+6. **A blow on a prop is handed an empty trace.** For what is not a character, `MeleeSwingStep` makes up a trace from the attacker's middle to the target's whose point, normal and surface are never written (`0x10343eb0` to `0x10343f1a`): the effect's material and place come from whatever was on the stack. OpenBL traces a real line.
+7. **A shotgun's volley strikes once.** Each thing struck gets one impact and one `TraceAttack` for the whole volley, on the last pellet's trace (`0x10268796`); earlier pellets' walls get nothing, and a last pellet into nothing leaves the volley no impact at all. OpenBL fires one pellet a shot for now.
+8. **A ragdoll on the line** keeps the client from playing the effect and sound of what the shot struck (`0x1003941f`, Half-Life 2's).
+9. **The impact table's odd entries:** `supershotgun` on concrete is `Impact_FX_Explosion` (the other shotguns get the shotgun emitter there), `crossbow` on flesh `ImpactFX_Melee_Generic`, `wolf_head` on flesh `ImpactFX_Ranged_Generic`. Kept, as data.
