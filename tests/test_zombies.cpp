@@ -359,6 +359,28 @@ TEST_CASE("Zombies integration: out of the ground, clawing the player, flinching
     }
     CHECK_FALSE(zombies.driving(first));
     CHECK_FALSE(zombies.fighting(first));
+    if (!ragdoll) {
+        // Its death over (61 frames), a static corpse in its pose takes its
+        // place; the zombie is hidden, and gone half a second later.
+        const std::size_t made = w.entity_count();
+        step(2.1f);
+        EntityId corpse = kNoEntity;
+        for (EntityId id = static_cast<EntityId>(made); id < w.entity_count(); ++id) {
+            if (w.entity(id)->classname() == "prop_base") {
+                corpse = id;
+            }
+        }
+        REQUIRE(corpse != kNoEntity);
+        CHECK(w.entity(corpse)->value("corpse_sequence") == "Death");
+        CHECK(w.entity(corpse)->value("model") == w.entity(first)->value("model"));
+        REQUIRE(w.entity(corpse)->animation());
+        CHECK(w.entity(corpse)->animation()->sequence == "Death");
+        CHECK(w.time() - w.entity(corpse)->animation()->started > w.entity(corpse)->animation()->seconds); // Held at its end.
+        CHECK(w.entity(first)->hidden());
+        step(0.6f);
+        CHECK(w.entity(first)->removed());
+        CHECK_FALSE(w.entity(corpse)->removed());
+    }
 
     // A hit of more than 100 over its 50 points blows the next apart: it is
     // gone, a chunk of flesh flies, and the pieces of hgibs lie about.
@@ -527,7 +549,8 @@ TEST_CASE("Zombies integration: the lunge, the grab, the hold broken by the keys
     }
     CHECK_FALSE(player.held());
     CHECK(player.grabbed_by() == zombie);
-    CHECK_FALSE(player.grab_left(w));
+    REQUIRE(player.grab_left(w)); // The bar stays, empty, while the release plays.
+    CHECK(*player.grab_left(w) == 0.0f);
     const int hurt = player.character()->current("Health");
     bool going = true;
     while (going && t < grabbed + 12.0f) {
@@ -540,6 +563,7 @@ TEST_CASE("Zombies integration: the lunge, the grab, the hold broken by the keys
     CHECK(theirs.back().find("zombie_feeding_victim_") == 0);
     player.end_zombie_grab();
     CHECK(player.grabbed_by() == kNoEntity);
+    CHECK_FALSE(player.grab_left(w));
     // Its next lunge is twenty seconds after the last began.
     hold_player();
     bool again = false;
@@ -629,6 +653,58 @@ TEST_CASE("Zombies: the AI types by name, cowering until struck, too far from th
     world.queue_input("still", "SetZombieAIType", "AttackPlayer", 0, kNoEntity, kNoEntity);
     step(0.3f);
     CHECK(zombies.fighting(still));
+}
+
+TEST_CASE("Zombies: struck as it crawls out, it lies down dead without dying; one that ragdolls takes no notice") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const Rules rules = Rules::load(fs);
+    RecordingScriptHost scripts;
+    World world(map_from(R"(
+{ "classname" "worldspawn" }
+{ "classname" "info_player_start" "origin" "0 0 0" }
+{ "classname" "npc_VZombie" "targetname" "crawler" "origin" "200 0 0" "angles" "0 180 0" "ZombieAIType" "5"
+  "model" "models/character/monster/undead/male/undead_Male.mdl" "stattemplate" "Zombie" "OnDeath" ",,,0,-1,died()," }
+{ "classname" "npc_VZombie" "targetname" "limp" "origin" "-200 0 0" "angles" "0 0 0" "ZombieAIType" "5"
+  "should_ragdoll" "1" "model" "models/character/monster/undead/male/undead_Male.mdl" "stattemplate" "Zombie" }
+)"),
+                &scripts);
+    world.set_files(&fs);
+    world.set_rules(&rules);
+    world.set_player_character(Character::from_template(rules, "Player_Brujah", 1));
+    world.start();
+    Player& player = world.spawn_player();
+    game::NpcActions actions(fs);
+    game::Zombies zombies(fs);
+    std::mt19937 rng(9);
+    float t = 0;
+    const auto step = [&](float seconds) {
+        for (const float end = t + seconds; t < end; t += 0.05f) {
+            zombies.update(world, actions, nullptr, player, t, 0.05f, rng, {});
+            actions.update(world, t);
+            world.advance(0.05);
+        }
+    };
+    const EntityId crawler = world.find_by_name("crawler")[0], limp = world.find_by_name("limp")[0];
+    step(0.5f);
+    REQUIRE(zombies.doing(crawler) == game::Zombies::Doing::Crawl);
+    REQUIRE(zombies.doing(limp) == game::Zombies::Doing::Crawl);
+    world.hurt_npc(crawler, 1.0f, 0, player.id());
+    world.hurt_npc(limp, 1.0f, 0, player.id());
+    step(0.1f);
+    // The one that ragdolls crawls on; the other plays its death alive.
+    CHECK(zombies.doing(limp) == game::Zombies::Doing::Crawl);
+    REQUIRE(actions.playing(crawler));
+    CHECK(actions.playing(crawler)->sequence == "Death");
+    CHECK_FALSE(dead(*world.character(crawler)));
+    step(3.0f);
+    // A corpse in its place, it gone, and no OnDeath.
+    CHECK(world.entity(crawler)->removed());
+    CHECK_FALSE(world.find_by_class("prop_base").empty());
+    CHECK(std::none_of(scripts.calls.begin(), scripts.calls.end(), [](const auto& c) { return c.statement == "died()"; }));
 }
 
 TEST_CASE("Zombies: a gate zombie goes to its place and bangs the gate; struck, it turns on the player") {

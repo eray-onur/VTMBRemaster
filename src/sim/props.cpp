@@ -1012,7 +1012,30 @@ private:
 
 } // namespace
 
+namespace {
+
+// prop_base as CBaseCombatCharacter::SpawnStaticCorpse (0x1032be80) makes
+// it: a character's body held as its last sequence left it, not solid
+// (a zombie's played death; docs/scripting/zombies.md#death). Keys: its
+// model, origin, angles and skin, and corpse_sequence.
+class StaticCorpse final : public Entity {
+public:
+    using Entity::Entity;
+    void activate(World& world) override {
+        Entity::activate(world);
+        const std::string sequence(value("corpse_sequence"));
+        if (sequence.empty() || animation()) {
+            return;
+        }
+        const float seconds = world.sequence_seconds(value("model"), sequence).value_or(0.0f);
+        set_animation(world, Animation{sequence, world.time() - seconds - 1.0, seconds, {}, false});
+    }
+};
+
+} // namespace
+
 void add_prop_classes(EntityClasses& classes) {
+    classes["prop_base"] = make<StaticCorpse>();
     classes["prop_switch"] = make<PropSwitch>();
     classes["prop_button"] = make<PropButton>();
     classes["prop_dynamic"] = make<PropDynamic>();

@@ -132,7 +132,7 @@ namespace {
 constexpr const char* kUsage =
     "usage: openbl-viewer [--game DIR] [--mod NAME]... [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH]\n"
     "                     [--light-scale F] [--fullbright] [--no-fog] [--no-water] [--no-envmap] [--no-bump] [--no-sprites] [--no-ropes] [--no-detail-props] [--no-cull] [--no-area-portals] [--no-prop-fade] [--no-cloth] [--no-shadows] [--no-light-styles] [--no-props] [--no-characters] [--screenshot out.png [--frames N | --capture-at SECONDS] [--hold KEY[@SECONDS[-UNTIL]],...] [--click SECONDS,...] [--wheel SECONDS,...] [--turn DEG/S]] [--time T] [--sequence N [--fps F]] [--shots FILE --out DIR]\n"
-    "                     [--validation] [--no-vsync] [--no-hud] [--dialogue-npc-lines] [--talk NAME [--pick N,...]] [--load SAVE] [--give ITEM]... [--hurt-npc NAME,AMOUNT[,SECONDS]]...";
+    "                     [--validation] [--no-vsync] [--no-hud] [--dialogue-npc-lines] [--talk NAME [--pick N,...]] [--load SAVE] [--give ITEM]... [--hurt-npc NAME,AMOUNT[,SECONDS]]... [--zombie-grab SECONDS]";
 
 struct Options {
     std::optional<std::filesystem::path> game_dir;
@@ -144,6 +144,9 @@ struct Options {
     std::vector<std::string> hurts; // --hurt AMOUNT[,BITS]: plain damage to the player at the start (Source's hurtme).
     // --hurt-npc NAME,AMOUNT[,SECONDS]: plain damage to the NPCs of that name at that scene time (screenshot runs).
     std::vector<std::string> npc_hurts;
+    // --zombie-grab SECONDS: at that scene time the nearest zombie out of the
+    // ground is put before the player and grabs them (screenshot runs).
+    float zombie_grab = -1.0f;
     std::vector<std::string> python; // --python STATEMENT: run in __main__ at the start, as the console's "python".
     bool walk = false; // Start walking at the player start instead of flying.
     bool third_person = false; // --third-person: start in the third-person view.
@@ -313,6 +316,8 @@ Options parse_args(int argc, char** argv) {
             o.hurts.push_back(next());
         } else if (a == "--hurt-npc") {
             o.npc_hurts.push_back(next());
+        } else if (a == "--zombie-grab") {
+            o.zombie_grab = static_cast<float>(std::atof(next().c_str()));
         } else if (a == "--python") {
             o.python.push_back(next());
         } else if (a == "--flex") {
@@ -904,6 +909,7 @@ public:
                       << (sim::activation_message(a).empty() ? std::string_view("on") : sim::activation_message(a)) << "\n";
         }
         npc_hurts_ = first ? options.npc_hurts : std::vector<std::string>{};
+        zombie_grab_at_ = first ? options.zombie_grab : -1.0f;
         for (const std::string& spec : first ? options.hurts : std::vector<std::string>{}) {
             if (sim::Player* player = simulation_->player()) {
                 const auto comma = spec.find(',');
@@ -1952,7 +1958,7 @@ public:
                 }
                 // Items dropped, the gibs of broken props, and env_shooter's.
                 if (!e || !(e->classname().starts_with("item_") || e->classname() == "prop_physics" ||
-                            e->classname() == "gib")) {
+                            e->classname() == "gib" || e->classname() == "prop_base")) {
                     continue;
                 }
                 std::string model(e->value("model"));
@@ -2592,6 +2598,7 @@ private:
     game::DamageFloaters floaters_;
     sim::EntityId still_speaking_ = sim::kNoEntity;
     std::vector<std::string> npc_hurts_; // --hurt-npc, not yet due.
+    float zombie_grab_at_ = -1.0f;       // --zombie-grab, not yet due (-1: none).
     std::vector<game::DamageFloaters::Drawn> floaters_drawn_;
     // The player's view and body (docs/CAMERA.md).
     game::CameraMode camera_mode_;
@@ -4446,6 +4453,39 @@ private:
                 std::cout << "hurt-npc: " << spec.substr(0, c1) << (died ? " dies" : " hurt") << std::endl;
             }
         }
+        // --zombie-grab: the nearest zombie out of the ground, alive, set
+        // 40 units in front of the player, facing them, grabs them.
+        if (zombie_grab_at_ >= 0.0f && time >= zombie_grab_at_) {
+            zombie_grab_at_ = -1.0f;
+            if (sim::Player* player = simulation_->player()) {
+                sim::EntityId best = sim::kNoEntity;
+                float nearest = 1e30f;
+                for (sim::EntityId id = 0; id < simulation_->entity_count(); ++id) {
+                    const sim::Entity* e = simulation_->entity(id);
+                    const sim::Character* c = simulation_->character(id);
+                    if (!e || e->removed() || e->hidden() || !sim::zombie_class(e->classname()) || !c || sim::dead(*c) ||
+                        zombies_.buried(id)) {
+                        continue;
+                    }
+                    const formats::Vec3 at = e->position(), feet = player->feet();
+                    if (const float d = std::hypot(at[0] - feet[0], at[1] - feet[1]); d < nearest) {
+                        nearest = d;
+                        best = id;
+                    }
+                }
+                if (sim::Entity* z = simulation_->entity(best)) {
+                    const float yaw = player->facing() * 3.14159265f / 180.0f;
+                    const formats::Vec3 feet = player->feet();
+                    z->place(*simulation_, {feet[0] + 40.0f * std::cos(yaw), feet[1] + 40.0f * std::sin(yaw), feet[2]},
+                             player->facing() + 180.0f);
+                    zombie_grabs(*player, best);
+                    std::cout << "zombie-grab: " << best << (player->grabbed_by() == best ? " has the player" : " could not grab")
+                              << std::endl;
+                } else {
+                    std::cout << "zombie-grab: no zombie up" << std::endl;
+                }
+            }
+        }
         npc_time_ = time;
         fight_clock_ = time;
         if (sim::Player* player = simulation_->player()) {
@@ -4737,7 +4777,11 @@ private:
             !player.begin_zombie_grab(*simulation_, id)) {
             return;
         }
-        if (!feed_animation_.start_zombie(*simulation_, npc_actions_, player, body_model_, id, fight_clock_)) {
+        const std::string body = !body_model_.empty() || !player.character() || !simulation_->rules()
+                                     ? body_model_
+                                     : game::player_body_model(*simulation_->rules(), *player.character(),
+                                                               player.character()->armor_index());
+        if (!feed_animation_.start_zombie(*simulation_, npc_actions_, player, body, id, fight_clock_)) {
             player.end_zombie_grab(); // No embrace in the models.
             return;
         }

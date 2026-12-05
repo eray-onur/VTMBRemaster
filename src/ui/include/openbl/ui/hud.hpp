@@ -86,9 +86,10 @@ public:
     }
     // The player frenzying (docs/scripting/frenzy.md): the screen seen red.
     void set_frenzy(bool on) { frenzy_ = on; }
-    // Held by a zombie (docs/scripting/zombies.md#the-grab): the hold's time
-    // left, 0 to 1, as the original's ProgBar message carries it; nullopt:
-    // no bar.
+    // In a zombie's grapple (docs/scripting/zombies.md#the-grab): the hold's
+    // time left, 0 to 1 (0 once broken free, until the release is over), as
+    // the server's ProgBar message carries it each frame; nullopt: the
+    // grapple is over (the message's hide). The client's CProgBar shows it.
     void set_grab(std::optional<float> left) { grab_ = left; }
 private:
     struct Line {
@@ -115,7 +116,7 @@ private:
     // A lock being picked: hud/lockpick_progressbar, filled with
     // lockpick_progressliquid as far as it is picked.
     void draw_lockpick(const sim::World& world);
-    void draw_grab();
+    void draw_grab(const sim::World& world, double now);
     // The sneak HUD (client.dll's VStealth element): the light gauge, the
     // orb in its ring for the nearest threat, Obfuscate's mask.
     void draw_sneak(const sim::World& world, double now);
@@ -152,6 +153,13 @@ private:
     double sneak_clock_ = 0;
     bool frenzy_ = false;
     std::optional<float> grab_;
+    // CProgBar's state (client.dll 0x1005fa90): shown, fading in or out, its
+    // alpha (0 to 255), the percent the last message carried, and whether
+    // that was the zombie's (byte 0's bit 0x80).
+    bool bar_shown_ = false, bar_in_ = false, bar_out_ = false, bar_zombie_ = false;
+    float bar_alpha_ = 0;
+    int bar_percent_ = 0;
+    double bar_time_ = -1;
     float frenzy_alpha_ = 0; // The red's fade, 0..1.
     double frenzy_clock_ = 0;
 };

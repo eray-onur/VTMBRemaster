@@ -81,7 +81,9 @@ The `Zombie` template (`npctemplate009.txt`) gives it 50 health, Strength 5, bas
 
 ### Out of the ground
 
-Its first think is `SCHED_VZOMBIE_CRAWL_OUT_OF_GROUND`: it is shown and plays `ACT_GETUP_FRONT` (the models' `CrawlOut`, four seconds). Nothing interrupts it. A zombie that is hidden, or held by `DisableThink`, crawls out when it first thinks.
+Its first think is `SCHED_VZOMBIE_CRAWL_OUT_OF_GROUND`: it is shown and plays `ACT_GETUP_FRONT`, one of the model's sequences for it by their weights (a man's model has `CrawlOut`, four seconds, and `GetUpFront`). Nothing interrupts it. A zombie that is hidden, or held by `DisableThink`, crawls out when it first thinks.
+
+**Struck as it crawls out** (`OnTakeDamage`, `0x103e0826`), it does not flinch. One that does not ragdoll has its death forced on it alive: it plays its death and becomes a corpse ([below](#death)) without dying, so `OnDeath` never fires. One that ragdolls takes no notice.
 
 ### AI types
 
@@ -118,13 +120,13 @@ The `ZombieAIType` key (a number), a maker's `Flag_ZombieAIType`, or the `SetZom
 
 Ten times a second (`RunAI`, `0x103df850`), a zombie of type 0 or 1 that sees its enemy 98 to 160 units away, is not mid-attack, and has waited out its timer, lunges 2 times in 100. Its next lunge is 20 seconds later at the soonest, whether or not this one lands. All figures are `rules.txt`'s `Zombie_Grapple_Info`.
 
-- **The lunge** (`SCHED_VZOMBIE_FEED_LUNGE`): it runs at the player with `ACT_ZOMBIE_FEED_LUNGE`, 54 units a second.
+- **The lunge** (`SCHED_VZOMBIE_FEED_LUNGE`): it runs at the player with `ACT_ZOMBIE_FEED_LUNGE`, 54 units a second, until its path ends against them. Its timeout is the lunge's *distances* read as seconds, 98 to 160 (`TASK_VZOMBIE_FEED_LUNGE_PATH`: the original reads the distances where `LungeTimeMin` and `Max` were meant, and those are never read); OpenBL keeps the original's figure.
 - **The grab** (`TASK_VZOMBIE_ATTEMPT_FEED`): it has the player grab *it*. `CBasePlayer::BeFedOnByZombie` (`0x10168700`) starts the player's own grapple, type 8, with the zombie as its partner. It is refused when the player is in any grapple already, is crouched with no room to stand, or is more than 64 units away over the ground.
 - **The embrace** is the feed's ([feeding.md](feeding.md#the-embrace)) with `ACT_ZOMBIE_FEEDING_…` activities: the grab, the bite, then the feed loop while the player is held, then a release. The activities' numbers run the other way round for the first three, so there the player plays the `VICTIM` side and the zombie the `ATTACKER`'s. In the releases the player plays the `ATTACKER` side and the zombie the `VICTIM`'s, whose motion carries it off. A zombie with its back to a wall cannot be shoved off, so the player is thrown back instead.
 - **Held** (`0x10169960`): the hold lasts 9 seconds. Each frame with a new press of attack, jump, a movement key or feed takes 0.3 seconds off it. From 1.3 seconds in, the player takes 1 point of claw damage every 0.2 seconds, not soaked. With no key pressed that is 39 points.
 - **Free:** when the hold is over the release plays as the loop's round ends. The zombie never lets go by itself; it dying or being removed ends the hold too.
 - **Meanwhile:** the player cannot move, is seen in third person, puts their weapon away, and makes no frenzy check. The player does not feed on the zombie. No grapple sounds play.
-- **The bar:** the original sends a `ProgBar` message with the percent of the hold left. Code: `sim::Player::begin_zombie_grab`, `grab_tick`; `game::FeedAnimation::start_zombie`; `ui::Hud::draw_grab`.
+- **The bar** ([UI.md](../UI.md#the-zombies-hold)): "BRAINS!!!" with the hold's time left, every frame of the grapple. Broken free, it stays empty while the release plays; when the grapple ends it says "Escaped!" as it fades out. Code: `sim::Player::begin_zombie_grab`, `grab_tick`, `grab_left`; `game::FeedAnimation::start_zombie`; `ui::Hud::draw_grab`.
 
 No other NPC grabs the player: every other grapple in `vampire.dll` has the player as the attacker.
 
@@ -140,7 +142,7 @@ No other NPC grabs the player: every other grapple in `vampire.dll` has the play
 
 - **Blown apart:** a hit of more than `zombie_gib_amt` (100) over the health it had left marks it. When it dies a chunk of flesh flies from its head, its template's `DeathGib` model (`models/gibs/hgibs.mdl`) breaks into its six pieces (jaw, arms, leg, skull, torso), one time in twenty a severed arm drops, and the zombie is removed.
 - **`should_ragdoll` 1:** a ragdoll, as any NPC.
-- **Otherwise:** it plays its death (`ACT_CAULDRON_DEATH`) and lies as that ends.
+- **Otherwise:** it plays its death (`ACT_CAULDRON_DEATH`, `SCHED_VZOMBIE_ANIMATED_DEATH`). As that ends, `CBaseCombatCharacter::SpawnStaticCorpse` (`0x1032be80`) puts a `prop_base` in its place: its model held in the death's last frame, not solid. The zombie is hidden, and removed half a second later. So once its corpse lies there, scripts no longer find it by name or class. Code: `StaticCorpse` in `src/sim/props.cpp`.
 
 ## The gates
 
@@ -153,14 +155,9 @@ The Hollywood cemetery's gate zombies come from eight makers with type 2 and `us
 
 ## Where OpenBL differs
 
-- **Struck while crawling out**, a zombie that does not ragdoll dies. The original forces its death schedule on it alive, so it plays its death and becomes a corpse without `OnDeath` firing; OpenBL kills it, and `OnDeath` fires.
-- **The crawl** is always the `CrawlOut` sequence. The original picks by weight between it and `GetUpFront`, which the men's models also file under `ACT_GETUP_FRONT`.
 - **A zombie a scripted sequence takes before it has crawled out** is out at once. The original finishes the crawl first.
-- **A lunge that gets nowhere** ends after 6 seconds. The original's timeout is 98 to 160 seconds: it reads the lunge's distances where its times were meant (`LungeTimeMin` and `Max` are never read).
-- **How near it walks before it claws** (40 units) and where its lunge ends are OpenBL's: the original's paths end where the hulls meet.
-- **The progress bar's art and place** are OpenBL's choice: the targeted attack's bar, above the use icon. The client's panel was not read.
+- **Its paths' ends:** the original's end within 24 units of the player (10 for the lunge) or where the player blocks the way; OpenBL's walker stops where the two hulls meet (33 across, centre to centre), which is where the original's are blocked.
 - **A provoked zombie stays hostile.** The original's NPC state falls back to idle in time.
-- **Its animated death** leaves the zombie itself lying as the corpse. The original puts a prop in its pose and removes it.
 - **Saved:** whether it has crawled out and its AI type. Not what it is doing, nor a grab under way.
 
 ## Not built

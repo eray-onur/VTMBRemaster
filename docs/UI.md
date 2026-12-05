@@ -77,7 +77,13 @@ Where OpenBL differs: the original drops a boss when its entity is removed, whic
 
 ### The zombie's hold
 
-While a zombie holds the player ([scripting/zombies.md](scripting/zombies.md#the-lunge-and-the-grab)) a bar shows how much of the hold is left, emptying as it runs out and jumping down at each key press. The original sends it as a `ProgBar` message (shown, and the percent) to the client's `CProgBar` panel. *OpenBL's:* the art (`hud/targetedattack_progressliquid`, the targeted attack's bar, filled from the left) and its place above the use icon; the panel's drawing was not read. Code: `ui::Hud::draw_grab`.
+While a zombie holds the player ([scripting/zombies.md](scripting/zombies.md#the-lunge-and-the-grab)) a bar shows how much of the hold is left, emptying as it runs out and jumping down at each key press. The server sends a `ProgBar` message every frame of the grapple (`0x10175400`): byte 0x81 and the percent left, truncated (0 once broken free, while the release plays); 0x82 and 0 when the grapple ends. The client's `CProgBar` (`client.dll` `0x1005fa90`) shows it:
+
+- **The art:** the lockpick bar's, `hud/Lockpick_ProgressBar` over `hud/Lockpick_ProgressLiquid`, 256 by 32 on a 1024-by-768 screen. It is centred across, its top 135 of 768 up from the bottom (`0x1005fb40`). The liquid fills as much of it as the percent, from the left, keeping the art's right part (its tip).
+- **Fading** (`0x1005ff70`): shown from hidden it fades in, hidden from shown it fades out, both at 170 of 255 a second (1.5 s). The liquid and the frame fade alike.
+- **The words** (strings.txt's `UI_Progress_Bar`): the zombie's flag (0x80) gives entry 7, "BRAINS!!!", while shown, and entry 8, "Escaped!", while it fades out. They are in `PercolatorSmall`, centred across the bar, 4 of 768 below its top, white over a black shadow 2 across and 2 down. (The same panel shows the lockpick's, the explosives' and the targeted disciplines' words by other flags.)
+
+*OpenBL's:* vanilla's code scales the bar across by the screen's width. Footage on a wide screen shows it 256 of a 4:3 screen as tall, so OpenBL scales it by the height, as the rest of its HUD. Code: `ui::Hud::draw_grab`.
 
 ### Damage floaters
 

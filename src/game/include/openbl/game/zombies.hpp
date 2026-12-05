@@ -82,9 +82,11 @@ public:
     static constexpr float kThink = 0.1f;        // Its AI runs ten times a second.
     static constexpr float kFailedWait = 2.0f;   // SCHED_VZOMBIE_MELEE_ATTACK_FAILED: TASK_WAIT 2,
     static constexpr float kFailedRandom = 1.0f; // TASK_WAIT_RANDOM 1.
-    static constexpr float kReach = 40.0f;       // OpenBL's: how near it walks before it claws (hull against hull).
-    static constexpr float kLungeReach = 40.0f;  // OpenBL's: where its lunge's path ends.
-    static constexpr float kLungeGiveUp = 6.0f;  // OpenBL's: a lunge that gets nowhere ends (the original's never does).
+    // Its paths to the player end within 24 units (10 for the lunge), or
+    // where the player blocks it: the two hulls meet, 32 apart.
+    static constexpr float kReach = 33.0f;
+    static constexpr float kLungeReach = 33.0f;
+    static constexpr float kCorpseRemove = 0.5f; // The static corpse made, the zombie goes this much later.
     static constexpr float kTurnRate = 360.0f;   // Degrees a second (the walkers').
     static constexpr int kGroanChance = 10;      // One check in this many groans (m_iFloatSoundFrequency 9).
 
@@ -97,6 +99,10 @@ private:
         float until = 0;       // When what it does ends by itself.
         float grab_ready = 0;  // m_flGrappleReadyTimer.
         float next_groan = 0;  // m_flNextFloatSoundTime.
+        // Its death played (SCHED_VZOMBIE_ANIMATED_DEATH): when it ends, a
+        // static corpse takes its place; 0.5 s later it is removed.
+        std::string death;     // The death's sequence.
+        float corpse_at = 0, remove_at = 0;
         float next_think = 0;
         int cower = 1;         // ACT_COWER, 2 or 3: rolled once.
         std::uint32_t hits = 0; // sim::Npc::hits as last looked at.
@@ -106,6 +112,8 @@ private:
         MeleeFighter fighter;
     };
     void die(sim::World& world, NpcActions& actions, sim::EntityId id, Zombie& z, float time);
+    void play_death(sim::World& world, NpcActions& actions, sim::EntityId id, Zombie& z, float time);
+    void make_corpse(sim::World& world, sim::EntityId id, Zombie& z, float time);
     void choose(sim::World& world, NpcActions& actions, sim::Player& player, sim::EntityId id, Zombie& z,
                 sim::Entity& e, int type, float time);
     void say(const sim::Entity& e, std::string_view what);

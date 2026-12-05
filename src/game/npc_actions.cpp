@@ -265,6 +265,31 @@ std::optional<NpcActions::SequenceInfo> NpcActions::heaviest(const sim::World& w
     return best;
 }
 
+std::optional<NpcActions::SequenceInfo> NpcActions::weighted(const sim::World& world, sim::EntityId id,
+                                                              std::string_view activity, std::mt19937& rng) {
+    const sim::Entity* e = world.entity(id);
+    if (!e) {
+        return std::nullopt;
+    }
+    std::optional<SequenceInfo> pick;
+    int total = 0;
+    each_sequence(formats::normalize_game_path(e->value("model")),
+                  [&](const std::shared_ptr<const formats::MdlFile>& file, std::size_t i) {
+                      const formats::MdlSequence& s = file->sequences[i];
+                      if (s.animation < 0 || !formats::iequals(s.activity_name, activity)) {
+                          return false;
+                      }
+                      const int w = std::abs(s.activity_weight);
+                      total += w;
+                      if (total == 0 || std::uniform_int_distribution<int>(0, total - 1)(rng) < w) {
+                          pick = SequenceInfo{s.label, anim::sequence_duration(*file, s),
+                                              (s.flags & formats::sequence_flags::Looping) != 0};
+                      }
+                      return false;
+                  });
+    return pick;
+}
+
 float NpcActions::ground_speed(const sim::World& world, sim::EntityId id, std::string_view activity, float move_yaw) {
     const sim::Entity* e = world.entity(id);
     const auto s = e ? find_for(id, formats::normalize_game_path(e->value("model")), activity) : std::nullopt;

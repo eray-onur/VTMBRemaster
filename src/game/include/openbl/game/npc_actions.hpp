@@ -132,6 +132,11 @@ public:
     // The heaviest of the model's sequences for `activity` (Source's
     // SelectHeaviestSequence; the first of the heaviest).
     std::optional<SequenceInfo> heaviest(const sim::World& world, sim::EntityId id, std::string_view activity);
+    // One of the model's sequences for `activity` at random by their weights
+    // (Source's SelectWeightedSequence: each in turn replaces the pick with
+    // a chance of its weight in the weights so far).
+    std::optional<SequenceInfo> weighted(const sim::World& world, sim::EntityId id, std::string_view activity,
+                                         std::mt19937& rng);
 
     // What an NPC plays now, for the renderer: the sequence's label, a number
     // new with each sequence started, and the cycle it holds at.

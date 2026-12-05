@@ -774,8 +774,13 @@ bool Player::begin_zombie_grab(World& world, EntityId zombie) {
 }
 
 std::optional<float> Player::grab_left(const World& world) const {
-    if (!held() || grab_->break_time <= 0) {
+    if (!grab_) {
         return std::nullopt;
+    }
+    // (Broken free, the original's break time is 0: the percent comes out
+    // below 0 and is held at 0.)
+    if (!grab_->held || grab_->break_time <= 0) {
+        return 0.0f;
     }
     return std::clamp(static_cast<float>((grab_->break_at - world.time()) / grab_->break_time), 0.0f, 1.0f);
 }

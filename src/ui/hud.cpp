@@ -478,20 +478,82 @@ void Hud::draw_lockpick(const sim::World& world) {
     ui_.image("hud/lockpick_progressbar", {x, y, w, h});
 }
 
-void Hud::draw_grab() {
-    if (!grab_) {
+void Hud::draw_grab(const sim::World& world, double now) {
+    const float dt = bar_time_ < 0 ? 0.0f : static_cast<float>(std::max(now - bar_time_, 0.0));
+    bar_time_ = now;
+    // The message (0x10175400; its handler 0x1005fe40, SetVisible
+    // 0x1005fdd0): 0x81 and the percent left (truncated) every frame of a
+    // zombie's grapple; 0x82 and 0 as it ends. Shown from hidden it fades
+    // in; hidden from shown it fades out.
+    if (grab_) {
+        if (!bar_shown_) {
+            bar_in_ = true;
+            bar_out_ = false;
+        }
+        bar_shown_ = true;
+        bar_zombie_ = true;
+        bar_percent_ = static_cast<int>(std::clamp(*grab_ * 100.0f, 0.0f, 100.0f));
+    } else if (bar_shown_) {
+        bar_shown_ = false;
+        bar_out_ = true;
+        bar_in_ = false;
+        bar_percent_ = 0;
+    }
+    // Its alpha (the paint, 0x1005ff70): in at 170 a second to 255, out at
+    // 170 (51 when the message's last byte is set: never for the zombie's).
+    const auto approach = [](float from, float to, float step) {
+        return from < to ? std::min(from + step, to) : std::max(from - step, to);
+    };
+    if (bar_in_ && bar_alpha_ < 255.0f) {
+        bar_alpha_ = approach(bar_alpha_, 255.0f, dt * 170.0f);
+    } else if (bar_out_ && bar_alpha_ > 0.0f) {
+        bar_alpha_ = approach(bar_alpha_, 0.0f, dt * 170.0f);
+    } else {
+        bar_in_ = bar_out_ = false;
+    }
+    bar_alpha_ = std::clamp(bar_alpha_, 0.0f, 255.0f);
+    if (!bar_shown_ && !bar_in_ && !bar_out_) {
         return;
     }
-    // The client's CProgBar (the ProgBar message: shown, and its percent).
-    // Its art here is the targeted attack's bar, 256x64, filled from the
-    // left as far as the hold has left. OpenBL's: the art's choice and its
-    // place, above the use icon (the panel's drawing was not read).
-    const float s = ui_.height() / 720.0f;
-    const float w = std::round(256.0f * s), h = std::round(64.0f * s);
-    const float x = std::round((ui_.width() - w) * 0.5f), y = std::round(ui_.height() * 0.894f - 50.0f * s - h - 8.0f * s);
-    const float u = std::clamp(*grab_, 0.0f, 1.0f);
-    ui_.image("hud/targetedattack_progressliquid", {x, y, std::round(w * u), h}, {}, {0, 0, u, 1});
-    ui_.image("hud/targetedattack_progressbar", {x, y, w, h});
+    // Its place (0x1005fb40): the lockpick bar's art, 256 by 32 on a
+    // 1024-by-768 screen, centred, its top 135 of 768 up from the bottom.
+    // (Vanilla's code scales across by the screen's width; the footage, on a
+    // wide screen, shows it 256 of a 4:3 screen as tall: the HUD's units, as
+    // the rest of OpenBL's HUD has them.)
+    const float sx = ui_.height() / 768.0f, sy = ui_.height() / 768.0f;
+    const float w = std::round(256.0f * sx), h = std::round(32.0f * sy);
+    const float x = std::floor((ui_.width() - w) * 0.5f), y = std::round(ui_.height() - sy * 135.0f);
+    const float a = std::round(bar_alpha_) / 255.0f;
+    // The liquid: as much of it as the percent, from the left, the art's
+    // right part (its tip) kept.
+    const int left = 256 - 256 * bar_percent_ / 100;
+    const float liquid = std::round(w - sx * static_cast<float>(left));
+    if (liquid > 0) {
+        ui_.image("hud/Lockpick_ProgressLiquid", {x, y, liquid, h}, {1, 1, 1, a},
+                  {static_cast<float>(left) / 256.0f, 0.0f, 1.0f - static_cast<float>(left) / 256.0f, 1.0f});
+    }
+    ui_.image("hud/Lockpick_ProgressBar", {x, y, w, h}, {1, 1, 1, a});
+    // Its words: UI_Progress_Bar's 7 while shown ("BRAINS!!!"), 8 as it
+    // fades out ("Escaped!"), in PercolatorSmall, centred across the bar,
+    // 4 of 768 below its top, over a black shadow 2 across and down.
+    if (!bar_zombie_) {
+        return;
+    }
+    std::string words = bar_shown_ ? "BRAINS!!!" : "Escaped!";
+    if (const sim::Rules* rules = world.rules()) {
+        if (const auto it = rules->name_tables.find("UI_Progress_Bar");
+            it != rules->name_tables.end() && it->second.size() > 8) {
+            words = it->second[bar_shown_ ? 7 : 8];
+        }
+    }
+    const render::UiFont* font = ui_.font("PercolatorSmall");
+    if (!font || words.empty()) {
+        return;
+    }
+    const float tx = x + std::floor((w - ui_.text_width(*font, words)) * 0.5f);
+    const float ty = y + std::round(sy * 4.0f) + font->ascent();
+    ui_.text(*font, std::round(tx + 2.0f * sx), std::round(ty + 2.0f * sy), words, {0, 0, 0, a});
+    ui_.text(*font, tx, ty, words, {1, 1, 1, a});
 }
 
 void Hud::draw_crosshair(const sim::World& world, sim::EntityId use_target, double now) {
@@ -805,7 +867,7 @@ void Hud::draw(const sim::World* world, sim::EntityId use_target, double now, bo
         draw_bars(*world, now);
         draw_use_icon(*world, use_target, now);
         draw_lockpick(*world);
-        draw_grab();
+        draw_grab(*world, now);
         draw_sneak(*world, now);
         if (crosshair) {
             draw_crosshair(*world, use_target, now);

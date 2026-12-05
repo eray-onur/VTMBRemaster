@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 
 namespace openbl::game {
@@ -102,9 +103,43 @@ void Zombies::die(sim::World& world, NpcActions& actions, sim::EntityId id, Zomb
         ragdolls_.push_back(id);
         return;
     }
-    if (!actions.play(world, id, {"ACT_CAULDRON_DEATH"}, time, 1.0f, false)) {
+    play_death(world, actions, id, z, time);
+}
+
+void Zombies::play_death(sim::World& world, NpcActions& actions, sim::EntityId id, Zombie& z, float time) {
+    // TASK_VZOMBIE_PERFORM_ANIMATED_DEATH (0x103dfe65, 0x103e01ee):
+    // ACT_CAULDRON_DEATH; as it ends, the static corpse.
+    z.dead_seen = true;
+    z.doing = Doing::None;
+    z.fighter.stop();
+    z.walk = {};
+    const auto info = actions.sequence(world, id, "ACT_CAULDRON_DEATH");
+    if (!info || !actions.play(world, id, {"ACT_CAULDRON_DEATH"}, time, 1.0f, false)) {
         ragdolls_.push_back(id); // (No death in the model.)
+        return;
     }
+    z.death = info->label;
+    z.corpse_at = time + info->duration;
+}
+
+void Zombies::make_corpse(sim::World& world, sim::EntityId id, Zombie& z, float time) {
+    sim::Entity* e = world.entity(id);
+    if (!e) {
+        return;
+    }
+    const formats::Vec3 at = e->position();
+    char origin[96], angles[64];
+    std::snprintf(origin, sizeof origin, "%g %g %g", at[0], at[1], at[2]);
+    std::snprintf(angles, sizeof angles, "0 %g 0", e->yaw());
+    const sim::EntityId corpse = world.create({{"classname", "prop_base"},
+                                              {"model", std::string(e->value("model"))},
+                                              {"origin", origin},
+                                              {"angles", angles},
+                                              {"skin", std::to_string(std::max(e->skin(), 0))},
+                                              {"corpse_sequence", z.death}});
+    world.spawn(corpse);
+    world.fire_input(id, "ScriptHide", "", id, id);
+    z.remove_at = time + kCorpseRemove;
 }
 
 void Zombies::choose(sim::World& world, NpcActions& actions, sim::Player& player, sim::EntityId id, Zombie& z,
@@ -198,9 +233,25 @@ std::vector<NpcBlow> Zombies::update(sim::World& world, NpcActions& actions, con
             continue;
         }
         ++it;
-        const sim::Character* c = world.character(id);
+        sim::Character* c = world.character(id);
         auto* npc = dynamic_cast<sim::Npc*>(e);
         if (!c || !npc) {
+            continue;
+        }
+        // Its death played out: the static corpse in its place, then it goes
+        // (its health set to nothing first: a zombie that never died, struck
+        // as it crawled out, dies so without OnDeath).
+        if (z.remove_at > 0) {
+            if (time >= z.remove_at) {
+                c->set("Health", c->current("Max_Health"));
+                world.remove(id);
+            }
+            continue;
+        }
+        if (z.corpse_at > 0) {
+            if (time >= z.corpse_at) {
+                make_corpse(world, id, z, time);
+            }
             continue;
         }
         if (sim::dead(*c)) {
@@ -230,14 +281,13 @@ std::vector<NpcBlow> Zombies::update(sim::World& world, NpcActions& actions, con
         const int type = ai_type(*e);
         const formats::Vec3 at = e->position();
         // Out of the ground first (SCHED_VZOMBIE_CRAWL_OUT_OF_GROUND:
-        // ACT_GETUP_FRONT; OpenBL takes the CrawlOut of the two sequences a
-        // man's model has for it).
+        // ACT_GETUP_FRONT, one of its sequences by their weights: a man's
+        // model has CrawlOut and GetUpFront).
         if (!z.crawled) {
             z.crawled = true;
             e->set_value("zombie_out", "1");
-            const std::string crawl = actions.has(world, id, "CrawlOut") ? "CrawlOut" : "ACT_GETUP_FRONT";
-            const auto info = actions.sequence(world, id, crawl);
-            if (info && actions.play(world, id, {crawl}, time, std::nullopt, false)) {
+            const auto info = actions.weighted(world, id, "ACT_GETUP_FRONT", rng);
+            if (info && actions.play(world, id, {info->label}, time, std::nullopt, false)) {
                 z.doing = Doing::Crawl;
                 z.until = time + info->duration;
                 say(*e, "crawls out of the ground");
@@ -252,11 +302,12 @@ std::vector<NpcBlow> Zombies::update(sim::World& world, NpcActions& actions, con
                 z.enemy = true; // Whatever its type, it turns on the player who struck it.
             }
             if (z.doing == Doing::Crawl) {
+                // Struck as it crawls out: no flinch. One that does not
+                // ragdoll plays its death alive and becomes a corpse (the
+                // schedule forced on it, 0x103e0826); OnDeath never fires.
                 if (e->value("should_ragdoll") != "1") {
-                    // Struck as it crawls out, one that does not ragdoll
-                    // plays its death (the original forces the schedule on
-                    // it alive; OpenBL kills it).
-                    world.hurt_npc(id, static_cast<float>(sim::hit_points(*c)) + 1.0f, 0, sim::kNoEntity);
+                    say(*e, "is struck as it crawls out, and lies down dead");
+                    play_death(world, actions, id, z, time);
                     continue;
                 }
             } else {
@@ -265,8 +316,8 @@ std::vector<NpcBlow> Zombies::update(sim::World& world, NpcActions& actions, con
                 }
                 z.fighter.stop();
                 z.walk = {};
-                const auto info = actions.sequence(world, id, "ACT_BIG_FLINCH");
-                if (info && actions.play(world, id, {"ACT_BIG_FLINCH"}, time, std::nullopt, false)) {
+                const auto info = actions.weighted(world, id, "ACT_BIG_FLINCH", rng);
+                if (info && actions.play(world, id, {info->label}, time, std::nullopt, false)) {
                     z.doing = Doing::Flinch;
                     z.until = time + info->duration;
                 } else {
@@ -314,7 +365,10 @@ std::vector<NpcBlow> Zombies::update(sim::World& world, NpcActions& actions, con
                 grab.percent > std::uniform_int_distribution<int>(0, 99)(rng)) {
                 z.grab_ready = time + grab.delay_between;
                 z.doing = Doing::Lunge;
-                z.until = time + kLungeGiveUp;
+                // TASK_VZOMBIE_FEED_LUNGE_PATH's timeout: the lunge's
+                // distances taken for seconds (98 to 160), as the original
+                // reads them; its path's end comes first.
+                z.until = time + std::uniform_real_distribution<float>(grab.lunge_min, grab.lunge_max)(rng);
                 z.walk = {};
                 say(*e, "lunges to grab the player");
             }
