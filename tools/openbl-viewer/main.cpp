@@ -1234,6 +1234,7 @@ public:
             // The game's fovs are horizontal at 4:3: default_fov 75, viewmodel_fov 54.
             // (The camera's fov is vertical: tan(h / 2) = tan(v / 2) * 4 / 3.)
             vm.lateral_scale = std::tan(glm::radians(camera.fov) * 0.5f) * (4.0f / 3.0f) / std::tan(glm::radians(27.0f));
+            vm.rate = c ? sim::celerity_rate(*c) : 1.0f;
             view_model_ = vm;
         } else {
             view_model_.reset();
@@ -3990,7 +3991,11 @@ private:
         if (fight_clock_ < next_shot_) {
             return;
         }
-        next_shot_ = fight_clock_ + gun_rate_;
+        // The next shot's wait on the world's clock: the gun's over the
+        // Celerity rate (CWeaponRanged::Attack, 0x102386d7), so it fires as
+        // often as ever as the player sees it, the world slowed.
+        const sim::Character* shooter = player.character();
+        next_shot_ = fight_clock_ + gun_rate_ / (shooter ? sim::celerity_rate(*shooter) : 1.0f);
         simulation_->note_combat();
         int& rounds = magazine(readied_gun_);
         if (rounds <= 0) {

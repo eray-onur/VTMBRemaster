@@ -131,6 +131,10 @@ struct ViewModel {
     // Drawn as with its own field of view (viewmodel_fov, 54) in the main
     // view's: across the view, scaled by tan(main / 2) / tan(54 / 2).
     float lateral_scale = 1.0f;
+    // How fast it plays: the player's Celerity rate, as client.dll sets the
+    // view model's playback rate to m_flSpeedScale (0x1007c0a1); on the
+    // world's clock, slowed by as much, it plays at its own speed.
+    float rate = 1.0f;
 };
 
 class CharacterRenderer {
@@ -478,6 +482,7 @@ private:
         std::string model, activity, hands;
         std::uint32_t restart = 0;
         bool idling = false;
+        float rate = 1.0f;
         formats::Vec3 lit_at{0, 0, -1e9f};
     };
     std::optional<ViewState> view_;

@@ -1125,13 +1125,20 @@ void CharacterRenderer::set_view_model(const std::optional<ViewModel>& view, flo
         }
         return found.has_value();
     };
+    bool started = false;
     if (view->activity != state.activity || view->restart != state.restart) {
         state.activity = view->activity;
         state.restart = view->restart;
         state.idling = !play(view->activity) && play(view->idle);
+        started = true;
     } else if (!state.idling && inst.player->cycle(time) >= 1.0f) {
         state.idling = true; // Done: its idle.
         play(view->idle);
+        started = true;
+    }
+    if (started || state.rate != view->rate) {
+        state.rate = view->rate;
+        inst.player->set_rate(time, view->rate);
     }
 }
 
