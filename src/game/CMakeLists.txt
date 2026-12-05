@@ -9,6 +9,7 @@ add_library(openbl_game
     face.cpp
     feed_animation.cpp
     stealth_kill.cpp
+    map_fixes.cpp
     melee.cpp
     nav.cpp
     ragdoll.cpp

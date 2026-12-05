@@ -5,6 +5,7 @@ The developers' apparent mistakes and the code that never runs, found while rebu
 Whole features the game holds but never shows (cut content) are in [CUT_CONTENT.md](CUT_CONTENT.md); this page is for smaller slips and unreachable code.
 
 **Status:**
+- **Fixed in the map:** OpenBL corrects the map's entities as it loads (`game::apply_map_fixes`, `src/game/map_fixes.cpp`).
 - **Fixed:** OpenBL does what was clearly meant.
 - **Kept:** OpenBL does as the original does, for now.
 - **Not built:** OpenBL has not built the feature it belongs to yet.
@@ -45,8 +46,8 @@ Whole features the game holds but never shows (cut content) are in [CUT_CONTENT.
 | Observatory map | `breakable_stairs_trigger_1` sends `SetDamageable 0` on entry, the others on leaving (moot: see above) | Kept |
 | Observatory map | `breakable_stairs_hint_3` targets `breakable_stairs_endpoint_1`, not `_3` | Kept |
 | Observatory map | Stairs 3 breaking does not kill its zone, which goes on reporting | Kept |
-| Observatory map | After the crush, `rotdoor1` is sent `StopMoving` twice and `rotdoor2` never (*inferred* one was meant for it) | Kept |
-| Observatory map | Both skylights' damaged models are named `skylight_damaged`, so breaking one shows both | Kept |
+| Observatory map | After the crush, `rotdoor1` is sent `StopMoving` twice and `rotdoor2` never (*inferred* one was meant for it) | Fixed: the second goes to `rotdoor2` (`game::apply_map_fixes`) |
+| Observatory map | Both skylights' damaged models are named `skylight_damaged`, so breaking one shows both | Fixed: `skylight_1_damaged` and `skylight_2_damaged`, each relay showing its own (`game::apply_map_fixes`) |
 | Observatory map | The cable car's 210 s call is never cancelled: on the crush route it can pull the car back with the player inside (*inferred*, not reproduced) | Kept |
 | Observatory map | On the countdown route the timer is never hidden: 00:00:00 stays up until the level changes | Kept |
 

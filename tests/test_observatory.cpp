@@ -409,3 +409,36 @@ TEST_CASE("Werewolf: unseen by the player for 4 s it teleports out, and in again
     CHECK(out);
     CHECK(in);
 }
+
+TEST_CASE("Map fixes: after the crush both telescope doors stop; breaking one skylight shows only its own broken model") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {});
+    session.start("sp_observatory_2");
+    World& w = session.world();
+    // The skylights' broken models: one name each.
+    REQUIRE(w.find_by_name("skylight_1_damaged").size() == 1);
+    REQUIRE(w.find_by_name("skylight_2_damaged").size() == 1);
+    CHECK(w.find_by_name("skylight_damaged").empty());
+    w.queue_input("skylight_1_relay", "Trigger", "", 0, kNoEntity, kNoEntity);
+    w.advance(0.1);
+    CHECK_FALSE(w.entity(w.find_by_name("skylight_1_damaged").front())->hidden());
+    CHECK(w.entity(w.find_by_name("skylight_2_damaged").front())->hidden());
+    // The crush's outputs stop both doors: open them, then fire the finale's output.
+    w.queue_input("rotdoor1", "ToggleMovement", "", 0, kNoEntity, kNoEntity);
+    w.queue_input("rotdoor2", "ToggleMovement", "", 0, kNoEntity, kNoEntity);
+    w.advance(1.0);
+    const EntityId wolf = w.find_by_name("werewolf").front();
+    w.entity(wolf)->fire_output(w, "OnBeginCrushAnimation", kNoEntity);
+    w.advance(3.0);
+    const formats::Vec3 a1 = w.entity(w.find_by_name("rotdoor1").front())->position();
+    const formats::Vec3 a2 = w.entity(w.find_by_name("rotdoor2").front())->position();
+    w.advance(5.0);
+    const formats::Vec3 b1 = w.entity(w.find_by_name("rotdoor1").front())->position();
+    const formats::Vec3 b2 = w.entity(w.find_by_name("rotdoor2").front())->position();
+    CHECK(std::hypot(b1[0] - a1[0], b1[1] - a1[1]) < 0.01f);
+    CHECK(std::hypot(b2[0] - a2[0], b2[1] - a2[1]) < 0.01f);
+}

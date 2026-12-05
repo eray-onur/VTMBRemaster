@@ -1,3 +1,4 @@
+#include "openbl/game/map_fixes.hpp"
 #include "openbl/game/session.hpp"
 
 #include "openbl/formats/dlg.hpp"
@@ -65,6 +66,8 @@ Session::Map& Session::load(std::string_view name) {
     auto map = std::make_unique<Map>();
     map->name = path.substr(5, path.size() - 9);
     map->bsp = std::make_unique<formats::BspFile>(formats::parse_bsp(*data));
+    // The original's slips in the map that change play (docs/ORIGINAL_ISSUES.md).
+    apply_map_fixes(map->name, *map->bsp);
     map->world = std::make_unique<sim::World>(*map->bsp, scripts_.get());
     map->world->set_rules(&rules_);
     map->world->load_prop_collision(files_);
