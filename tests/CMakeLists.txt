@@ -21,6 +21,7 @@ add_executable(openbl_tests
     test_conversation_body.cpp
     test_dialogue.cpp
     test_npc_bodies.cpp
+    test_observatory.cpp
     test_patrols.cpp
     test_props.cpp
     test_chang.cpp

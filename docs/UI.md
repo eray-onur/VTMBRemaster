@@ -85,6 +85,18 @@ While a zombie holds the player ([scripting/zombies.md](scripting/zombies.md#the
 
 *OpenBL's:* vanilla's code scales the bar across by the screen's width. Footage on a wide screen shows it 256 of a 4:3 screen as tall, so OpenBL scales it by the height, as the rest of its HUD. Code: `ui::Hud::draw_grab`.
 
+### The countdown
+
+A `hud_timer` (`CHudTimer`, `vampire.dll` `0x1012cfd0`) is a clock maps put on the screen: `sp_observatory_2`'s 240 seconds until the cable car comes back, and timers in the cemetery, the warehouse, the Society of Leopold and the Shrek hub.
+
+- **Keys:** `count_time` (seconds), `count_type` (1 counts up, anything else down; the observatory's is -1), `remaining_time`.
+- **Inputs:** `RestartTimer` and `ResetTimer` set it to `count_time` and start it. `StartTimer` runs it on from where it is. `PauseTimer` stops it. `Show` and `Hide` put it on the screen or take it off.
+- **Output:** `OnTimerComplete` at 0, with the timer as the activator; then it stops. It thinks every hundredth of a second.
+- **To begin with** it is paused and hidden, and at 0: the constructor copies `count_time` before the keys are read, and nothing copies it after. So a `StartTimer` before any restart completes at once.
+- **On screen** (`client.dll`'s `C_HudTimer`, draw `0x1005dc60`): the time gone by or left as `MM:SS:hh` (minutes, seconds, hundredths) in the scheme's `LCD` font (`Vamp_LCD`), centred across, its top 40 of 768 down. It is red (*inferred* from the draw call's colour arguments). Its alpha eases toward 210 while shown and 0 while hidden; *OpenBL's:* at 210 a second. While the player has an effect of type 3, the original refreshes the hundredths only on some frames (not read; not built).
+
+Code: `HudTimer` in `src/sim/logic.cpp`, `sim::hud_timers`, `ui::Hud::draw_timers`. Test: `tests/test_observatory.cpp`.
+
 ### Damage floaters
 
 The points of damage an NPC takes, rising over its head. `vampire.dll` queues them (`CBaseCombatCharacter::OnTakeDamage_Alive` `0x103302e0`, the queue `0x1023e4b0` and `0x1023ea20`) and `client.dll` draws them as sprites, a digit each (`0x1009a870`). Code: `game::DamageFloaters`; the viewer draws them. Checked against footage of the Chang brothers' fight.

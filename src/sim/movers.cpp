@@ -302,7 +302,9 @@ private:
 // func_movelinear: a brush moved "movedistance" units along its "angles"
 // direction at "speed" from "startposition" (0 to 1) of the way; Open and
 // Close send it to either end, SetPosition to a fraction, SetSpeed changes
-// its speed; it never comes back by itself. OnMoveTowardsEnd and
+// its speed, ToggleMovement sends it back from the end and out from the
+// start (not while going out), StopMoving stops it; it never comes back by
+// itself. OnMoveTowardsEnd and
 // OnMoveTowardsStart as it sets off; OnReachEnd, OnReachStart and OnStop as
 // it arrives; "startsound" as it sets off and "stopsound" as it arrives (the
 // "loopsound" meanwhile is not played). The shipped maps' 33 are lifts and
@@ -323,6 +325,28 @@ public:
         }
         if (iequals(name, "SetSpeed")) {
             speed_ = std::max(std::atof(std::string(parameter).c_str()), 1e-3);
+            return true;
+        }
+        if (iequals(name, "ToggleMovement")) {
+            // CFuncMoveLinear (0x10116ff0): at the end, back to the start; at
+            // the start, or on its way back, to the end; on its way to the
+            // end, nothing. (Stopped part way, it counts as still going
+            // where it went.)
+            const double heading = target_ != position_ ? target_ : stopped_heading_;
+            if (position_ >= 1.0) {
+                move(world, 0.0, activator);
+            } else if (position_ <= 0.0 || heading < position_) {
+                move(world, 1.0, activator);
+            }
+            return true;
+        }
+        if (iequals(name, "StopMoving")) {
+            // 0x10117470: it stops where it is (no arrival outputs).
+            if (target_ != position_) {
+                stopped_heading_ = target_;
+                target_ = position_;
+                set_next_think(std::nullopt);
+            }
             return true;
         }
         return Door::input(world, name, parameter, activator, caller);
@@ -368,6 +392,7 @@ protected:
 private:
     mutable formats::Vec3 dir_{};
     mutable float distance_ = 0;
+    double stopped_heading_ = 0.0; // Where it was going when StopMoving stopped it.
 };
 
 // func_door_rotating: swings "distance" degrees about its origin: about z, or

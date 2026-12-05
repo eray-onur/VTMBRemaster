@@ -229,13 +229,23 @@ public:
 // death; MakePlayerKillable ends that. CreateControllerNPC puts an unseen
 // NPC in the player's place for scripts to move (World::create_player_controller),
 // RemoveControllerNPC takes it away; ImmobilizePlayer and MobilizePlayer
-// stop and free the player's legs. The player fires its outputs
+// stop and free the player's legs; AwardExp pays an award. The player fires its outputs
 // (OnPlayerTookDamage, OnPlayerKilled: Player::hurt).
 class EventsPlayer final : public Entity {
 public:
     using Entity::Entity;
-    bool input(World& world, std::string_view name, std::string_view, EntityId, EntityId) override {
+    bool input(World& world, std::string_view name, std::string_view parameter, EntityId activator,
+               EntityId caller) override {
         Player* player = world.player();
+        if (iequals(name, "AwardExp")) {
+            // An award by its name in experience_table.txt (0x10227320), as
+            // the player's AwardExperience pays it: the werewolf's crush
+            // (Alliance04), la_museum_1.
+            if (player) {
+                player->input(world, "AwardExperience", parameter, activator, caller);
+            }
+            return true;
+        }
         if (iequals(name, "MakePlayerUnkillable") || iequals(name, "MakePlayerKillable")) {
             if (player) {
                 player->unkillable = iequals(name, "MakePlayerUnkillable");
@@ -279,6 +289,92 @@ public:
         return false;
     }
 };
+
+// hud_timer (CHudTimer, vampire.dll 0x1012cfd0; docs/UI.md#the-countdown): a
+// clock for the HUD. count_time seconds, counting down (count_type -1, or
+// anything but 1) or up (1). RestartTimer and ResetTimer set it to
+// count_time and start it (0x1012d480); StartTimer runs it on from where it
+// is (0x1012d4e0), PauseTimer stops it, Show and Hide put it on the screen
+// or take it off. At 0 it fires OnTimerComplete (the timer the activator)
+// and stops. It starts paused and hidden, and at 0 (the constructor reads
+// count_time before the keys come), so a StartTimer before any restart
+// completes at once. sp_observatory_2's cable car, the cemetery, the
+// warehouse, the Society of Leopold, the Shrek hub.
+class HudTimer final : public Entity {
+public:
+    HudTimer(EntityId id, formats::BspEntityPairs kv) : Entity(id, std::move(kv)) {
+        count_time_ = number("count_time", 0.0f);
+        count_type_ = static_cast<int>(number("count_type", 0.0f));
+        remaining_ = number("remaining_time", 0.0f);
+    }
+    bool input(World& world, std::string_view name, std::string_view, EntityId, EntityId) override {
+        if (iequals(name, "RestartTimer") || iequals(name, "ResetTimer")) {
+            remaining_ = count_time_;
+            start(world);
+        } else if (iequals(name, "StartTimer")) {
+            start(world);
+        } else if (iequals(name, "PauseTimer")) {
+            running_ = false;
+            set_next_think(std::nullopt);
+        } else if (iequals(name, "Show")) {
+            shown_ = true;
+        } else if (iequals(name, "Hide")) {
+            shown_ = false;
+        } else {
+            return false;
+        }
+        world.touch();
+        return true;
+    }
+    void think(World& world) override {
+        if (!running_) {
+            return;
+        }
+        remaining_ -= static_cast<float>(world.time() - last_);
+        last_ = world.time();
+        if (remaining_ <= 0.0f) {
+            remaining_ = 0.0f;
+            running_ = false;
+            fire_output(world, "OnTimerComplete", id());
+            return;
+        }
+        set_next_think(world.time() + kTick);
+    }
+    bool shown() const { return shown_ && !removed(); }
+    // What it reads: the time gone by (count_type 1) or the time left.
+    float reading() const {
+        const float v = count_type_ == 1 ? count_time_ - remaining_ : remaining_;
+        return std::clamp(v, 0.0f, std::max(count_time_, 0.0f));
+    }
+    void save_state(formats::KvNode& out) const override {
+        Entity::save_state(out);
+        formats::add_number(out, "remaining", remaining_);
+        formats::add_value(out, "running", running_ ? "1" : "0");
+        formats::add_value(out, "shown", shown_ ? "1" : "0");
+    }
+    void load_state(World& world, const formats::KvNode& in) override {
+        Entity::load_state(world, in);
+        remaining_ = static_cast<float>(formats::number_of(in, "remaining"));
+        shown_ = formats::value_of(in, "shown") == "1";
+        running_ = false;
+        if (formats::value_of(in, "running") == "1") {
+            start(world);
+        }
+    }
+
+private:
+    static constexpr double kTick = 0.01; // It thinks every hundredth of a second.
+    void start(World& world) {
+        running_ = true;
+        last_ = world.time();
+        set_next_think(world.time() + kTick);
+    }
+    float count_time_ = 0, remaining_ = 0;
+    int count_type_ = 0;
+    bool running_ = false, shown_ = false;
+    double last_ = 0;
+};
+
 
 // events_world (one a map, targetname "world"; docs/scripting/reactions.md#cops):
 // the map's standing with the law and the Masquerade, and the outputs the
@@ -342,6 +438,16 @@ public:
 };
 
 } // namespace
+
+std::vector<HudTimerReading> hud_timers(const World& world) {
+    std::vector<HudTimerReading> out;
+    for (const EntityId id : world.find_by_class("hud_timer")) {
+        if (const auto* t = dynamic_cast<const HudTimer*>(world.entity(id))) {
+            out.push_back({id, t->shown(), t->reading()});
+        }
+    }
+    return out;
+}
 
 // npc_maker, npc_maker_zombie (docs/scripting/zombies.md#the-makers;
 // vampire.dll's CNPCMaker, vtable 0x1049f404, and CNPCMaker_Zombie,
@@ -831,6 +937,7 @@ void add_logic_classes(EntityClasses& classes) {
     classes["npc_maker"] = make<NpcMaker>();
     classes["npc_maker_zombie"] = make<NpcMaker>();
     classes["events_player"] = make<EventsPlayer>();
+    classes["hud_timer"] = make<HudTimer>();
     classes["events_world"] = make<EventsWorld>();
     classes["logic_auto"] = make<LogicAuto>();
     classes["logic_relay"] = make<LogicRelay>();

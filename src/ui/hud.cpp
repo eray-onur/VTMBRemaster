@@ -7,6 +7,7 @@
 #include "openbl/sim/sound.hpp"
 #include "openbl/ui/inventory.hpp"
 
+#include <cstdio>
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -556,6 +557,31 @@ void Hud::draw_grab(const sim::World& world, double now) {
     ui_.text(*font, tx, ty, words, {1, 1, 1, a});
 }
 
+void Hud::draw_timers(const sim::World& world, double now) {
+    const float dt = timer_clock_ < 0 ? 0.0f : static_cast<float>(std::max(now - timer_clock_, 0.0));
+    timer_clock_ = now;
+    // client.dll's C_HudTimer (draw 0x1005dc60, layout 0x1005db50): the time
+    // as %02d:%02d:%02d (minutes, seconds, hundredths) in the scheme's LCD
+    // font, centred across, its top 40 of 768 down, red (the draw's colour
+    // arguments, *inferred*). Its alpha eases toward 210 shown and 0 hidden.
+    // *OpenBL's:* how fast (210 a second).
+    const render::UiFont* font = ui_.font("LCD");
+    for (const sim::HudTimerReading& t : sim::hud_timers(world)) {
+        float& alpha = timer_alpha_[t.id];
+        const float goal = t.shown ? 210.0f : 0.0f;
+        alpha = alpha < goal ? std::min(alpha + 210.0f * dt, goal) : std::max(alpha - 210.0f * dt, goal);
+        if (alpha <= 0.0f || !font) {
+            continue;
+        }
+        const int hundredths = static_cast<int>(t.seconds * 100.0f);
+        char text[32];
+        std::snprintf(text, sizeof text, "%02d:%02d:%02d", hundredths / 6000, hundredths / 100 % 60, hundredths % 100);
+        const float x = std::floor((ui_.width() - ui_.text_width(*font, text)) * 0.5f);
+        const float y = std::round(ui_.height() * 40.0f / 768.0f) + font->ascent();
+        ui_.text(*font, x, y, text, {1.0f, 0.0f, 0.0f, alpha / 255.0f});
+    }
+}
+
 void Hud::draw_crosshair(const sim::World& world, sim::EntityId use_target, double now) {
     (void)now;
     if (world.player() && world.player()->dead()) {
@@ -868,6 +894,7 @@ void Hud::draw(const sim::World* world, sim::EntityId use_target, double now, bo
         draw_use_icon(*world, use_target, now);
         draw_lockpick(*world);
         draw_grab(*world, now);
+        draw_timers(*world, now);
         draw_sneak(*world, now);
         if (crosshair) {
             draw_crosshair(*world, use_target, now);

@@ -76,6 +76,15 @@ struct NpcHull {
 NpcHull npc_hull(std::string_view classname);
 // CNPC_VScurrying and the rats derived from it (docs/scripting/animals.md).
 bool scurrying_class(std::string_view classname);
+// A hud_timer as the HUD shows it (docs/UI.md#the-countdown): whether it is
+// shown, and the seconds it reads (counting up or down by its count_type).
+struct HudTimerReading {
+    EntityId id = kNoEntity;
+    bool shown = false;
+    float seconds = 0;
+};
+class World;
+std::vector<HudTimerReading> hud_timers(const World& world);
 
 struct TraceEntry {
     double time = 0;

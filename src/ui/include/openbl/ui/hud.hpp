@@ -117,6 +117,11 @@ private:
     // lockpick_progressliquid as far as it is picked.
     void draw_lockpick(const sim::World& world);
     void draw_grab(const sim::World& world, double now);
+    // The hud_timers' countdown (client.dll's C_HudTimer): MM:SS:hh at the
+    // top of the screen, fading in as shown and out as hidden.
+    void draw_timers(const sim::World& world, double now);
+    std::map<sim::EntityId, float> timer_alpha_; // Each timer's fade, 0 to 210.
+    double timer_clock_ = -1;
     // The sneak HUD (client.dll's VStealth element): the light gauge, the
     // orb in its ring for the nearest threat, Obfuscate's mask.
     void draw_sneak(const sim::World& world, double now);
