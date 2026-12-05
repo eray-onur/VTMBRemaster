@@ -267,6 +267,55 @@ TEST_CASE("Movers: a func_movelinear lift") {
     CHECK(scripts.calls[5].statement == "stop()");
 }
 
+TEST_CASE("Movers: a prop_mover moved to its destination and back, turned on one of its angles") {
+    RecordingScriptHost scripts;
+    World world(map_from(R"(
+{ "classname" "worldspawn" }
+{ "classname" "prop_mover" "targetname" "cage" "origin" "0 0 100" "angles" "0 90 0" "move_dest" "0 0 -150"
+  "move_speed" "250" "rot_axis" "0" "rot_dist" "90" "rot_speed" "90" "OnLinearMoveDone" ",,,0,-1,landed()," }
+{ "classname" "info_target" "targetname" "rider" "origin" "10 0 100" "parentname" "cage" }
+)"),
+                &scripts);
+    world.start();
+    const EntityId cage = named(world, "cage");
+    CHECK_FALSE(world.render_transform(cage));
+    // 250 units down at 250 a second: halfway at half a second, there at one.
+    world.queue_input("cage", "MoveToDest", "", 0, kNoEntity, kNoEntity);
+    world.advance(0.5);
+    REQUIRE(world.render_transform(cage));
+    CHECK(world.entity(cage)->position()[2] == doctest::Approx(-25.0f).epsilon(0.05));
+    CHECK(scripts.calls.empty());
+    world.advance(0.6);
+    CHECK(world.entity(cage)->position()[2] == doctest::Approx(-150.0f));
+    REQUIRE(scripts.calls.size() == 1);
+    CHECK(scripts.calls[0].statement == "landed()");
+    // Its child rides along.
+    const auto rider = world.render_transform(named(world, "rider"));
+    REQUIRE(rider);
+    CHECK(rider->apply(world.entity(named(world, "rider"))->origin())[2] == doctest::Approx(-150.0f));
+    // Turned: rot_dist on its pitch (rot_axis 0) at 90 a second. Facing +y,
+    // a point ahead of it ends up below it.
+    world.queue_input("cage", "RotateToDest", "", 0, kNoEntity, kNoEntity);
+    world.advance(1.1);
+    const auto turned = world.render_transform(cage);
+    REQUIRE(turned);
+    const formats::Vec3 ahead = turned->apply({0, 10, 100});
+    CHECK(ahead[0] == doctest::Approx(0.0f).epsilon(0.01));
+    CHECK(ahead[1] == doctest::Approx(0.0f).epsilon(0.01));
+    CHECK(ahead[2] == doctest::Approx(-160.0f).epsilon(0.01));
+    CHECK(scripts.calls.size() == 1); // A turn's end fires nothing.
+    // And home again.
+    world.queue_input("cage", "RotateToHome", "", 0, kNoEntity, kNoEntity);
+    world.queue_input("cage", "MoveToHome", "", 0, kNoEntity, kNoEntity);
+    world.advance(1.2);
+    CHECK_FALSE(world.render_transform(cage));
+    CHECK(scripts.calls.size() == 2);
+    // Already there: done at once.
+    world.queue_input("cage", "MoveToHome", "", 0, kNoEntity, kNoEntity);
+    world.advance(0.05);
+    CHECK(scripts.calls.size() == 3);
+}
+
 TEST_CASE("Movers: a sliding door and a fan") {
     formats::BspFile bsp = map_from(R"(
 { "classname" "worldspawn" }

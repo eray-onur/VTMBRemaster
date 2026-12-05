@@ -514,6 +514,173 @@ private:
     double angle_ = 0;
 };
 
+// prop_mover (vampire.dll's CPropMover; docs/scripting/props.md#prop_mover):
+// a model moved to "move_dest" at "move_speed" units a second (MoveToDest;
+// MoveToHome back to where the map put it), or turned "rot_dist" degrees on
+// its angle "rot_axis" (0 pitch, 1 yaw, 2 roll) at "rot_speed" degrees a
+// second (RotateToDest; RotateToHome back): the inputs (0x101c1b40 on) go
+// through 0x101c1bc0 to CBaseToggle's LinearMove (0x101c1520) and
+// AngularMove, at a constant speed, through whatever is in the way
+// (MOVETYPE_NOCLIP, 0x101c1cb0). A move that ends lands on its goal; a
+// linear one fires OnLinearMoveDone (0x101c1790; the angular one's output
+// has no name to connect). 3 in the maps: the beach house's table, which a
+// kick tips over (info_node_kick_over), the falling elevator cage in
+// sm_oceanhouse_2, a car stereo in sm_oceanhouse_1.
+class PropMover final : public Entity {
+public:
+    PropMover(EntityId id, formats::BspEntityPairs kv) : Entity(id, std::move(kv)) {
+        home_ = origin();
+        dest_ = parse_vec3(value("move_dest"));
+        if (const std::string_view a = value("angles"); !a.empty()) {
+            home_angles_ = parse_vec3(a);
+        } else {
+            home_angles_[1] = number("angle");
+        }
+        // Spawn: the far angles are the map's with rot_dist added to one.
+        dest_angles_ = home_angles_;
+        const int axis = std::clamp(static_cast<int>(number("rot_axis")), 0, 2);
+        dest_angles_[static_cast<std::size_t>(axis)] += number("rot_dist");
+        move_speed_ = number("move_speed");
+        rot_speed_ = number("rot_speed");
+        pos_ = home_;
+        angles_ = home_angles_;
+    }
+
+    bool input(World& world, std::string_view name, std::string_view parameter, EntityId activator,
+               EntityId caller) override {
+        if (iequals(name, "MoveToDest") || iequals(name, "MoveToHome")) {
+            start(world, linear_, pos_, iequals(name, "MoveToDest") ? dest_ : home_, move_speed_, true);
+        } else if (iequals(name, "RotateToDest") || iequals(name, "RotateToHome")) {
+            start(world, angular_, angles_, iequals(name, "RotateToDest") ? dest_angles_ : home_angles_, rot_speed_,
+                  false);
+        } else {
+            return Entity::input(world, name, parameter, activator, caller);
+        }
+        return true;
+    }
+
+    void think(World& world) override {
+        step(world, linear_, pos_, true);
+        step(world, angular_, angles_, false);
+        update_motion(world);
+        if (linear_ || angular_) {
+            set_next_think(world.time() + kMoveStep);
+        }
+    }
+
+    // Where it is and what it is doing: a loaded game carries on.
+    void save_state(formats::KvNode& out) const override {
+        Entity::save_state(out);
+        formats::add_value(out, "pos", text(pos_));
+        formats::add_value(out, "angles_now", text(angles_));
+        for (const auto& [key, move] : {std::pair{"linear", &linear_}, std::pair{"angular", &angular_}}) {
+            if (*move) {
+                char line[256];
+                std::snprintf(line, sizeof(line), "%s %s %.17g %.17g", text((*move)->from).c_str(),
+                              text((*move)->to).c_str(), (*move)->start, (*move)->duration);
+                formats::add_value(out, key, line);
+            }
+        }
+    }
+    void load_state(World& world, const formats::KvNode& in) override {
+        Entity::load_state(world, in);
+        pos_ = parse_vec3(formats::value_of(in, "pos"));
+        angles_ = parse_vec3(formats::value_of(in, "angles_now"));
+        for (const auto& [key, move] : {std::pair{"linear", &linear_}, std::pair{"angular", &angular_}}) {
+            move->reset();
+            Move m;
+            const std::string line(formats::value_of(in, key));
+            if (std::sscanf(line.c_str(), "%f %f %f %f %f %f %lf %lf", &m.from[0], &m.from[1], &m.from[2], &m.to[0],
+                            &m.to[1], &m.to[2], &m.start, &m.duration) == 8) {
+                *move = m;
+            }
+        }
+        update_motion(world);
+        set_next_think(linear_ || angular_ ? std::optional<double>(world.time() + kMoveStep) : std::nullopt);
+    }
+    // An original save: where it is (m_vecAbsOrigin, m_angAbsRotation), and
+    // a move under way (m_movementType 1 linear, 2 angular) carried on to
+    // its goal (m_vecFinalDest, m_vecFinalAngle).
+    void restore(World& world, const SavedFields& saved) override {
+        Entity::restore(world, saved);
+        pos_ = saved_vec3(saved, "m_vecAbsOrigin").value_or(pos_);
+        angles_ = saved_vec3(saved, "m_angAbsRotation").value_or(angles_);
+        linear_.reset();
+        angular_.reset();
+        if (const int type = saved_int(saved, "m_movementType"); type == 1) {
+            if (const auto to = saved_vec3(saved, "m_vecFinalDest")) {
+                start(world, linear_, pos_, *to, move_speed_, true);
+            }
+        } else if (type == 2) {
+            if (const auto to = saved_vec3(saved, "m_vecFinalAngle")) {
+                start(world, angular_, angles_, *to, rot_speed_, false);
+            }
+        }
+        update_motion(world);
+    }
+
+private:
+    struct Move {
+        formats::Vec3 from{}, to{};
+        double start = 0, duration = 0;
+    };
+
+    static std::string text(const formats::Vec3& v) {
+        char s[96];
+        std::snprintf(s, sizeof(s), "%.9g %.9g %.9g", v[0], v[1], v[2]);
+        return s;
+    }
+
+    // A move from where it is to `to` at `speed` (its length, or for angles
+    // the length of the turn's three angles, over the speed); already there,
+    // it is done at once.
+    void start(World& world, std::optional<Move>& move, const formats::Vec3& from, const formats::Vec3& to, float speed,
+               bool linear) {
+        const float length = std::hypot(to[0] - from[0], to[1] - from[1], to[2] - from[2]);
+        if (length <= 0.0f) {
+            move.reset();
+            arrived(world, linear);
+            return;
+        }
+        if (speed <= 0.0f) {
+            return; // No speed: it never sets off.
+        }
+        move = Move{from, to, world.time(), length / speed};
+        set_next_think(world.time() + kMoveStep);
+    }
+    void step(World& world, std::optional<Move>& move, formats::Vec3& now, bool linear) {
+        if (!move) {
+            return;
+        }
+        const double t = std::clamp((world.time() - move->start) / std::max(move->duration, 1e-6), 0.0, 1.0);
+        for (std::size_t k = 0; k < 3; ++k) {
+            now[k] = move->from[k] + (move->to[k] - move->from[k]) * static_cast<float>(t);
+        }
+        if (t >= 1.0) {
+            now = move->to;
+            move.reset();
+            arrived(world, linear);
+        }
+    }
+    void arrived(World& world, bool linear) {
+        if (linear) {
+            fire_output(world, "OnLinearMoveDone", kNoEntity);
+        }
+    }
+    void update_motion(World& world) {
+        if (pos_ == home_ && angles_ == home_angles_) {
+            set_motion(world, std::nullopt);
+            return;
+        }
+        set_motion(world, angle_pose(pos_, angles_).after(inverse(angle_pose(home_, home_angles_))));
+        world.note_moved(id());
+    }
+
+    formats::Vec3 home_{}, dest_{}, home_angles_{}, dest_angles_{}, pos_{}, angles_{};
+    float move_speed_ = 0, rot_speed_ = 0;
+    std::optional<Move> linear_, angular_;
+};
+
 // func_areaportal: its portal starts closed unless StartOpen is 1 (or the key
 // is missing, the editor's default); Open and Close set it. Doors naming it
 // set it too.
@@ -547,6 +714,7 @@ void add_mover_classes(EntityClasses& classes) {
     classes["func_door_rotating"] = make<FuncDoorRotating>();
     classes["func_movelinear"] = make<FuncMoveLinear>();
     classes["func_rotating"] = make<FuncRotating>();
+    classes["prop_mover"] = make<PropMover>();
     classes["func_areaportal"] = make<FuncAreaPortal>();
 }
 

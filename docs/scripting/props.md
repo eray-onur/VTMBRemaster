@@ -46,6 +46,21 @@ Switches, buttons, the props maps animate, the ornaments NPCs hold, and two smal
 - Hidden (`StartHidden`, `ScriptHide`) it is not drawn either; 15 start so.
 - Drawn through the character renderer's ornament slot, one per character.
 
+## `prop_mover`
+
+A model that moves to one place, or turns one way, and back: `vampire.dll`'s `CPropMover` (code: `PropMover` in `src/sim/movers.cpp`; test: "Movers: a prop_mover moved to its destination and back, turned on one of its angles" in `tests/test_sim.cpp`). 3 in the maps:
+- **The beach house's table** (`sm_beachhouse_1`): a gang member's kick turns it over into cover ([melee.md](melee.md#kick-hints)). Its collision is a `func_brush` parented to it, which turns with it.
+- **The falling elevator cage** (`sm_oceanhouse_2`), whose `OnLinearMoveDone` sets off the crash.
+- **A car stereo** in `sm_oceanhouse_1`, hidden from the start, which nothing moves.
+
+Its keys are `move_dest`, `move_speed`, `rot_axis`, `rot_dist`, `rot_speed`, and `use_pref` (kept by the original, not read by the moves). Spawn (`0x101c1cb0`) takes where the map puts it as home: its origin, and its angles. Its far angles are those angles with `rot_dist` added to one of them, by `rot_axis` (0 pitch, 1 yaw, 2 roll). The table's `rot_axis` 0 and `rot_dist` 90 turn its top to face where it was facing.
+
+The inputs (`0x101c1b40` on, through `0x101c1bc0`):
+- **`MoveToDest`** and **`MoveToHome`** move it to `move_dest` or home at `move_speed` units a second (CBaseToggle's `LinearMove`, `0x101c1520`). Arriving, it lands on its goal and fires `OnLinearMoveDone` (`0x101c1790`); one already there fires it at once.
+- **`RotateToDest`** and **`RotateToHome`** turn it to its far angles or home at `rot_speed` degrees a second (`AngularMove`). The time is the length of the turn's three angles over the speed. Its end fires an output the map has no name for.
+
+It moves at a constant speed through whatever is in its way (`MOVETYPE_NOCLIP`), and a move and a turn can run at once. Saves keep where it is and what it is doing; an original save's `m_movementType` carries a move under way on to `m_vecFinalDest` or `m_vecFinalAngle`. *Not built:* the "rebound" fields (`m_flMoveReboundDuration` and the rest), which nothing sets.
+
 ## `point_teleport`
 
 `Teleport` puts its `target` where the entity stands, facing as it faces. For the player the view turns too, level. The hubs' manholes and pipes are these: 60 or so, fired by their switches' `OnActivate`.
