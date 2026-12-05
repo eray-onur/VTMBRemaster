@@ -1,0 +1,104 @@
+# Rats and other animals
+
+A rat never attacks. It goes about its interesting places, or fidgets where it stands. It runs from the player when they come near and it notices them, and from whoever fires a shot whose impact it hears. That is all `vampire.dll` gives it.
+
+There are three classes: `CNPC_VAnimal`, the base; `CNPC_VScurrying` (`npc_VScurrying`), which every rat runs; and `CNPC_VRat` (`npc_VRat`), which adds a few changes. The dog (`npc_VDog`) is in no shipped map ([below](#the-dog)).
+
+Code: `game::Rats` (`src/game/rats.cpp`) runs every `npc_VRat` and `npc_VScurrying`. `game::NpcPlaces` takes them to their places. `game::NpcCombat` and `game::NpcReactions`' hearing leave them alone. The viewer prints what they do ("rat: Splinter runs from the player"). Tests: `tests/test_rats.cpp`.
+
+## In the maps
+
+- **Placed:** 92 rats in `ch_temple_1`, `hw_hub_1`, the warrens (`hw_warrens_1`, `_3`, `_4`), `la_crackhouse_1`, `la_hub_1`, the Malkavian maps and `sp_tutorial_1`. All are `rat.mdl`, 86 with `use_interesting 1`.
+- **Made:** 56 `npc_maker`s make rats (`NPCType npc_VRat`, `StatTemplate Rat`), 53 of them `rat_swimming.mdl`. `la_hub_1` spawns its rat makers on load. In `sp_tutorial_1` the rat maker's `OnDeath` sets `G.Tut_Ratfeed`, and the bum's `OnFedUponEnd` makes a new rat.
+- **Inputs** the maps use on rats: `Kill`, `ScriptHide`, `ScriptUnhide`. The classes have no outputs of their own.
+- **The one `npc_VScurrying`** is `la_hub_1`'s `CabbieSewer`: hidden, with a dialogue, and `detection_distance 0`, so the player never frightens it.
+
+## The rat
+
+`CNPC_VRat`'s and `CNPC_VScurrying`'s spawn and constructor (`0x103ad630`, `0x103ac430`, `0x103abb00`):
+
+- **Its template is always `Rat`**, whatever the map says: six placed rats name `NPCGeneric` and still get `Rat`. The template gives 1 health, so any hit kills it, and one point of blood ([feeding.md](feeding.md#rats)).
+- **Its hull** is `RAT_HULL`, 12 by 12 by 10 units (hull 19). It finds its way by the node graph's links for that hull, which the shipped graphs carry (`UsedHullBits` has bit 19 on the rats' maps). Code: `sim::npc_hull`, `NavGraph::load(..., sim::kRatHull)`.
+- **The player never blocks it** (the rat's slot `0x110`, `0x103ad6d0`): it runs through them. Stepping on a rat does nothing.
+- **It never dodges, blocks or reacts to a blow**: the rat empties the troika's melee hooks. It does not turn its head apart from its body. It cannot be talked to.
+- **The models:** `rat.mdl` walks and runs at 84.9 units a second; `rat_swimming.mdl` has the same sequences at 16.4. Nothing in the code tells them apart. Neither has a death sequence or a `.phy`.
+- **Its voice** is the `Rat` sound group's (`sound/character/animal/rat/`), played by the generic voice slots: `death`, `pain` and the feed's `fed_upon` sounds as for any NPC. The idle voices are not built for any NPC yet.
+
+### Its keys
+
+| Key | Default | |
+|---|---|---|
+| `detection_distance` | 256 | How near the player frightens it |
+| `ignore_nosferatu` | 1 | A Nosferatu does not frighten it |
+| `must_detect` | 1 | Only while it sees or hears the player |
+| `fright_distance` | 128 | How far it runs from a shot |
+| `fright_duration` | 5 | Seconds a shot frightens it for |
+
+Every placed rat has these defaults. A maker's rat gets the constructor's, which are the same.
+
+## What frightens it
+
+Each think (`GatherConditions`, `0x103ac500`), the player is its threat when:
+
+- they are within `detection_distance`, from origin to origin, measured in 3D;
+- with `ignore_nosferatu`, they are not a Nosferatu (`GetCharTemplate` is `Player_Nosferatu`; OpenBL asks the clan);
+- with `must_detect`, it sees them or hears them this think (`COND_SEE_PLAYER`, `COND_HEAR_PLAYER`: [perception.md](perception.md)).
+
+The original meant to look again only now and then, but its timer (`+0x6678`) is never set, so it looks every think.
+
+Then `SelectSchedule` (`0x103ac610`) picks, in this order:
+
+1. Still frightened by a shot: it runs.
+2. The player is its threat: it runs.
+3. It heard a bullet's impact (`COND_HEAR_BULLET_IMPACT`): it is frightened for `fright_duration` seconds, from the shooter's place (`GetSoundReactOrigin`, `0x101b99d0`: the noise's owner, else the noise itself). Then it runs.
+4. Otherwise it is idle: its places if it has `use_interesting`, else it fidgets ([below](#idle)).
+
+## The run
+
+`SCHED_VSCURRYING_EVADE`. The point it runs to (`TASK_VSCURRYING_FIND_EVADE_PATH`, `FindEvadePoint` `0x103acba0`) is either twice `detection_distance` from the player (512), or `fright_distance` (128) from the shot.
+
+1. **A node to back away to** (`FindBackAwayNode`, `0x103008f0`). It walks the graph depth first from the node nearest the rat. Each step goes to a node not yet visited, farther from the threat than the node it comes from, and nearer the rat than the threat. It takes the first node at least that far away where the rat can stand. Code: `NavGraph::back_away_node`.
+2. **Round that node**, up to five points are tried, and the first clear one is kept, else the node itself:
+   - along the axis on which the threat lies farther off: 0 to 60 units *toward* the threat;
+   - along the other axis: −80 to 80 units;
+   - half a step (9) up.
+3. **With no node:** a straight line away from the threat. When the line hits something, the direction turns half along the hit's normal and the distance halves, until a line is clear or the distance falls to 1. A rat in a corner makes short runs this way.
+
+It runs there (`ACT_RUN`, within 12 units). Only `COND_LOST_ENEMY` interrupts the run, so it always finishes, and then picks again: it runs again while the player is still its threat.
+
+**The weave** (`CAI_RatPlaneSolver`, `0x103ad270`): the rat's steering gets an extra heading, swinging 20° either side of its own every 1.5 s, begun again when the heading has moved more than 45°. *OpenBL's reading:* how that suggestion weighs against the way's was not read, so OpenBL turns the rat's steps by it.
+
+**No point found**, or no way there: `SCHED_VSCURRYING_EVADE_FAILED`. It stands idle for 0.25 s plus 0 to 0.5 s, then 0.25 s plus 0 to 0.75 s, and picks again. Nothing interrupts it.
+
+## Idle
+
+- **With `use_interesting`:** its places, by the rats' own copies of the schedules (`SCHED_VSCURRYING_…`; [interesting_places.md](interesting_places.md#where-openbl-differs)). Unlike a person, it does not turn as the place faces, and a walk that fails goes straight back to the search, with no 5 to 10 second pause. The rats' places are of type `Idle`, which plays only `ACT_IDLE`. Seeing or hearing the player, or a bullet's impact, cuts its walk or its stay short.
+- **Without it:** the troika's idle stance becomes `SCHED_VSCURRYING_LOITER`. It stops, fidgets (`ACT_FIDGET`) and waits until the player could see it, then picks again. While it waits, only its threat breaks in; a shot's impact does not.
+
+## Not built
+
+- **The troika's state machine on rats.** A rat whose `pl_criminal_flee` a crime reaches flees as a person does (`game::NpcReactions`; `hw_hub_1`'s rats have 1). Its alert investigations of sounds are not built.
+- What the client shows when a rat dies, with no `.phy` and no death sequence (a capture is needed). OpenBL treats it as any NPC's death.
+- Whether a full stealth kill works on a rat. `IsValidStealthKillTarget` is always true for one (`0x103ad680`).
+
+## Dead or unfinished in the original
+
+None of this does anything in the shipped game:
+
+- **The startle.** `SCHED_VANIMAL_STARTLED` runs on the NPC flag `DO_STARTLED`, which nothing sets: no code, no schedule, no template.
+- **`SCHED_VANIMAL_FLEE`, `_LOITER`, `_INTERACT` and `_WAIT_AT_CROSSWALK`** are never chosen.
+- **`TASK_VSCURRYING_MARK_EVADE_FAIL`** marks nothing.
+- **`friendship_level`, `warn_range` and `conflict_range`** (every rat has 1, 200, 100) and the "player attacked me" flag are unused by the rats. They look meant for the dog.
+
+## Original oddities
+
+These look like developer slips. OpenBL keeps them, as they change little:
+
+1. **The threat timer is never set,** so the threat is looked for every think, where a rescan was meant.
+2. **The evade point leans toward the threat:** its 0 to 60 units go in the sign of threat minus node (*intent inferred*).
+3. **`fright_duration` is saved as a time,** so loading a save re-bases it like a timestamp. That is harmless when the save is loaded at the time it was made.
+4. **`CNPC_VAnimal::SelectIdealState`** (`0x1035fe80`), with no enemy in combat, tests `COND_SEE_ENEMY`, which cannot hold then. It prints its warning even when it handles the case.
+
+## The dog
+
+`CNPC_VDog` (`npc_VDog`) is in no shipped map. It has its own schedules: snarling at the player within a warn range, befriending (sitting), scavenging, playing in trash. Its template is `DoggieTemp`. It is not built: unused content.

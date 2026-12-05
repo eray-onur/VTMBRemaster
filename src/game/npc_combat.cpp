@@ -350,10 +350,15 @@ void NpcCombat::interrupt(sim::EntityId id) {
 }
 
 void npc_step(sim::World& world, sim::Entity& e, float dx, float dy) {
+    // Its class's hull (a rat's is small); the player never blocks a rat
+    // (CNPC_VRat's slot 0x110, 0x103ad6d0, true for the player).
+    const sim::NpcHull hull = sim::npc_hull(e.classname());
+    const sim::Player* player = world.player();
+    const sim::EntityId passes = player && sim::scurrying_class(e.classname()) ? player->id() : sim::kNoEntity;
     const formats::Vec3 p = e.position();
     const formats::Vec3 lifted{p[0], p[1], p[2] + 1.0f};
-    sim::Trace t = world.trace(lifted, {lifted[0] + dx, lifted[1] + dy, lifted[2]}, sim::kNpcHullMins,
-                               sim::kNpcHullMaxs, kMask, e.id());
+    sim::Trace t = world.trace(lifted, {lifted[0] + dx, lifted[1] + dy, lifted[2]}, hull.mins,
+                               hull.maxs, kMask, e.id(), passes);
     if (t.start_solid) {
         // In something (a door's leaf that swung against it, a wall it
         // touches): out of it by the nearest free spot, a few units off at
@@ -362,7 +367,7 @@ void npc_step(sim::World& world, sim::Entity& e, float dx, float dy) {
             for (int k = 0; k < 8; ++k) {
                 const float a = static_cast<float>(k) * 0.7853982f;
                 const formats::Vec3 spot{lifted[0] + std::cos(a) * r, lifted[1] + std::sin(a) * r, lifted[2]};
-                if (!world.trace(spot, spot, sim::kNpcHullMins, sim::kNpcHullMaxs, kMask, e.id()).start_solid) {
+                if (!world.trace(spot, spot, hull.mins, hull.maxs, kMask, e.id(), passes).start_solid) {
                     e.place(world, {spot[0], spot[1], p[2]}, e.yaw());
                     return;
                 }
@@ -376,8 +381,8 @@ void npc_step(sim::World& world, sim::Entity& e, float dx, float dy) {
         for (const float turn : {60.0f, -60.0f, 90.0f, -90.0f}) {
             const float c = std::cos(turn / kDegrees), s = std::sin(turn / kDegrees);
             const float ax = c * dx - s * dy, ay = s * dx + c * dy;
-            const sim::Trace aside = world.trace(lifted, {lifted[0] + ax, lifted[1] + ay, lifted[2]}, sim::kNpcHullMins,
-                                                 sim::kNpcHullMaxs, kMask, e.id());
+            const sim::Trace aside = world.trace(lifted, {lifted[0] + ax, lifted[1] + ay, lifted[2]}, hull.mins,
+                                                 hull.maxs, kMask, e.id(), passes);
             if (!aside.start_solid && aside.fraction >= 1.0f) {
                 dx = ax;
                 dy = ay;
@@ -389,10 +394,10 @@ void npc_step(sim::World& world, sim::Entity& e, float dx, float dy) {
     formats::Vec3 to = t.end;
     if (t.fraction < 1.0f) {
         // Up a step and on, if that gets further.
-        const sim::Trace up = world.trace(lifted, {lifted[0], lifted[1], lifted[2] + kStepSize}, sim::kNpcHullMins,
-                                          sim::kNpcHullMaxs, kMask, e.id());
-        const sim::Trace over = world.trace(up.end, {up.end[0] + dx, up.end[1] + dy, up.end[2]}, sim::kNpcHullMins,
-                                            sim::kNpcHullMaxs, kMask, e.id());
+        const sim::Trace up = world.trace(lifted, {lifted[0], lifted[1], lifted[2] + kStepSize}, hull.mins,
+                                          hull.maxs, kMask, e.id(), passes);
+        const sim::Trace over = world.trace(up.end, {up.end[0] + dx, up.end[1] + dy, up.end[2]}, hull.mins,
+                                            hull.maxs, kMask, e.id(), passes);
         if (!over.start_solid && over.fraction > t.fraction) {
             to = over.end;
         } else {
@@ -400,15 +405,15 @@ void npc_step(sim::World& world, sim::Entity& e, float dx, float dy) {
             const float into = dx * t.normal[0] + dy * t.normal[1];
             const float sx = dx - into * t.normal[0], sy = dy - into * t.normal[1];
             const sim::Trace slide = world.trace(t.end, {t.end[0] + sx * (1 - t.fraction), t.end[1] + sy * (1 - t.fraction), t.end[2]},
-                                                 sim::kNpcHullMins, sim::kNpcHullMaxs, kMask, e.id());
+                                                 hull.mins, hull.maxs, kMask, e.id(), passes);
             if (!slide.start_solid) {
                 to = slide.end;
             }
         }
     }
     // Down to the floor (a step down, or off a ledge).
-    const sim::Trace down = world.trace(to, {to[0], to[1], to[2] - kStepSize - 1.0f - 8.0f}, sim::kNpcHullMins,
-                                        sim::kNpcHullMaxs, kMask, e.id());
+    const sim::Trace down = world.trace(to, {to[0], to[1], to[2] - kStepSize - 1.0f - 8.0f}, hull.mins,
+                                        hull.maxs, kMask, e.id(), passes);
     if (!down.start_solid) {
         to = down.end;
     }

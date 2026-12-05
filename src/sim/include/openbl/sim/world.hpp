@@ -65,6 +65,17 @@ bool npc_character_class(std::string_view classname);
 // cars): an upright hull, Source's human one.
 bool npc_solid_class(std::string_view classname);
 constexpr formats::Vec3 kNpcHullMins{-13, -13, 0}, kNpcHullMaxs{13, 13, 72};
+// The rats' (npc_VRat, npc_VScurrying): CNPC_VScurrying's RAT_HULL, hull
+// 19, 12 by 12 by 10 (vampire.dll 0x103abb00, the hull table 0x1060a750).
+constexpr formats::Vec3 kRatHullMins{-6, -6, 0}, kRatHullMaxs{6, 6, 10};
+constexpr std::size_t kRatHull = 19; // Its index in the node graphs' hulls.
+struct NpcHull {
+    formats::Vec3 mins, maxs;
+};
+// The hull an NPC of `classname` moves with: a rat's, else a human's.
+NpcHull npc_hull(std::string_view classname);
+// CNPC_VScurrying and the rats derived from it (docs/scripting/animals.md).
+bool scurrying_class(std::string_view classname);
 
 struct TraceEntry {
     double time = 0;

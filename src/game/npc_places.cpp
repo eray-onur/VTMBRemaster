@@ -94,8 +94,9 @@ const PlaceType* PlaceTypes::find(std::string_view name) const {
     return nullptr;
 }
 
-void NpcPlaces::reset(const NavGraph* graph) {
+void NpcPlaces::reset(const NavGraph* graph, const NavGraph* rat_graph) {
     graph_ = graph;
+    rat_graph_ = rat_graph;
     npcs_.clear();
     counted_ = 0;
     visitors_.clear();
@@ -257,13 +258,15 @@ void NpcPlaces::update(sim::World& world, NpcActions& actions, float time, float
     for (const sim::EntityId id : npcs_) {
         sim::Entity* e = world.entity(id);
         const auto it = visitors_.find(id);
-        // The classes whose idle is CAI_BaseNPCTroika's (0x102af6eb), and
-        // the zombies (their own copies of the schedules, SCHED_VZOMBIE_...;
-        // docs/scripting/zombies.md#the-gates); the rats' and dogs' own
-        // schedules are not built.
+        // The classes whose idle is CAI_BaseNPCTroika's (0x102af6eb), the
+        // zombies (their own copies of the schedules, SCHED_VZOMBIE_...;
+        // docs/scripting/zombies.md#the-gates) and the rats (theirs,
+        // SCHED_VSCURRYING_...; docs/scripting/animals.md#interesting-places).
         const bool zombie = e && sim::zombie_class(e->classname());
+        const bool rat = e && sim::scurrying_class(e->classname());
         const bool wants = e && !e->removed() && e->number("use_interesting") != 0 &&
-                           (disposition_idle_class(e->classname()) || zombie);
+                           (disposition_idle_class(e->classname()) || zombie || rat);
+        const NavGraph* graph = rat && rat_graph_ ? rat_graph_ : graph_; // A rat goes by the rat hull's.
         if (!wants) {
             // Told to stop (UseInteresting 0), or gone: its place is free.
             // Where it was last is kept, should it go on again.
@@ -334,11 +337,11 @@ void NpcPlaces::update(sim::World& world, NpcActions& actions, float time, float
                 // (TASK_VZOMBIE_WANDER_GET_PATH, 0x103dfd80): towards the
                 // node nearest it, a cycle of its walk at a time, until it
                 // is there; then it looks for a place again.
-                if (!v.wander && graph_) {
-                    v.wander = graph_->nearest_node(world, id, e->position());
+                if (!v.wander && graph) {
+                    v.wander = graph->nearest_node(world, id, e->position());
                 }
                 if (v.wander) {
-                    const auto there = npc_walk_to(world, actions, graph_, *e, v.walk, *v.wander, "ACT_WALK", kReach, time, dt);
+                    const auto there = npc_walk_to(world, actions, graph, *e, v.walk, *v.wander, "ACT_WALK", kReach, time, dt);
                     if (!there || *there) {
                         actions.stop(world, id);
                         v.walk = {};
@@ -361,20 +364,27 @@ void NpcPlaces::update(sim::World& world, NpcActions& actions, float time, float
             break;
         }
         case Stage::Walk: {
-            const auto arrived = npc_walk_to(world, actions, graph_, *e, v.walk, v.spot, "ACT_WALK", kReach, time, dt);
+            const auto arrived = npc_walk_to(world, actions, graph, *e, v.walk, v.spot, "ACT_WALK", kReach, time, dt);
             if (!arrived) {
-                // No way there: it stands, and looks for another.
+                // No way there: it stands, and looks for another. (A rat's
+                // walk fails straight back to its setup, with no pause.)
                 log_.push_back(name_of(*e) + " can't reach " + name_of(*place));
                 actions.stop(world, id);
                 leave(world, actions, id, v, false);
                 v.stage = Stage::None;
-                v.retry_at = time + kRetryMin + uniform(rng, 0.0f, kRetryRandom);
+                v.retry_at = rat ? time : time + kRetryMin + uniform(rng, 0.0f, kRetryRandom);
                 break;
             }
             v.acting = true;
             if (*arrived) {
                 actions.stop(world, id);
-                v.stage = Stage::Face;
+                if (rat) {
+                    // SCHED_VSCURRYING_WALK_TO_INTERESTING_PLACE has no turn
+                    // to the place's yaw: its activity at once.
+                    start_activity(world, actions, id, v, *type, time, rng);
+                } else {
+                    v.stage = Stage::Face;
+                }
             }
             break;
         }

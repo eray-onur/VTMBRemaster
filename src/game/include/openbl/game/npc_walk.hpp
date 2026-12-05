@@ -26,6 +26,7 @@ struct NpcWalk {
     std::optional<formats::Vec3> detour;
     float detour_until = 0;
     float blocked = 0; // Seconds it has not got on.
+    float steer = 0;   // Degrees its steps turn off the way (a rat's weave); 0: none.
 };
 
 // A step of `dt` seconds towards `goal`, looping `activity` (ACT_RUN where

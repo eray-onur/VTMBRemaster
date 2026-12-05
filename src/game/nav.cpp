@@ -23,13 +23,13 @@ float distance(const formats::Vec3& a, const formats::Vec3& b) {
 
 } // namespace
 
-std::optional<NavGraph> NavGraph::load(const vfs::GameFileSystem& files, std::string_view map) {
+std::optional<NavGraph> NavGraph::load(const vfs::GameFileSystem& files, std::string_view map, std::size_t hull) {
     const auto data = files.read("maps/graphs/" + std::string(map) + ".ain");
     if (!data) {
         return std::nullopt;
     }
     try {
-        NavGraph g(formats::parse_ain({reinterpret_cast<const char*>(data->data()), data->size()}));
+        NavGraph g(formats::parse_ain({reinterpret_cast<const char*>(data->data()), data->size()}), hull);
         if (g.size() == 0) {
             return std::nullopt;
         }
@@ -39,7 +39,7 @@ std::optional<NavGraph> NavGraph::load(const vfs::GameFileSystem& files, std::st
     }
 }
 
-NavGraph::NavGraph(formats::AinGraph graph) {
+NavGraph::NavGraph(formats::AinGraph graph, std::size_t hull) {
     nodes_.reserve(graph.nodes.size());
     for (const formats::AinNode& n : graph.nodes) {
         nodes_.push_back(n.origin);
@@ -47,8 +47,8 @@ NavGraph::NavGraph(formats::AinGraph graph) {
     links_.resize(nodes_.size());
     for (const formats::AinLink& l : graph.links) {
         const auto a = static_cast<std::size_t>(l.source), b = static_cast<std::size_t>(l.dest);
-        // The first hull is a human's; 0 there: not for it.
-        if (a >= nodes_.size() || b >= nodes_.size() || l.hull_moves.empty() || l.hull_moves[0] == 0) {
+        // 0 for the hull: not for it.
+        if (a >= nodes_.size() || b >= nodes_.size() || hull >= l.hull_moves.size() || l.hull_moves[hull] == 0) {
             continue;
         }
         const float length = distance(nodes_[a], nodes_[b]);
@@ -58,8 +58,10 @@ NavGraph::NavGraph(formats::AinGraph graph) {
 }
 
 bool NavGraph::clear(const sim::World& world, sim::EntityId id, const formats::Vec3& from, const formats::Vec3& to) {
-    const sim::Trace t = world.trace({from[0], from[1], from[2] + kLift}, {to[0], to[1], to[2] + kLift},
-                                     sim::kNpcHullMins, sim::kNpcHullMaxs, kMask, id);
+    const sim::Entity* e = world.entity(id);
+    const sim::NpcHull hull = sim::npc_hull(e ? e->classname() : std::string_view());
+    const sim::Trace t = world.trace({from[0], from[1], from[2] + kLift}, {to[0], to[1], to[2] + kLift}, hull.mins,
+                                     hull.maxs, kMask, id);
     if (t.start_solid || t.fraction < 1.0f) {
         return false;
     }
@@ -113,6 +115,44 @@ std::optional<std::size_t> NavGraph::nearest(const sim::World& world, sim::Entit
         }
     }
     return std::nullopt;
+}
+
+std::optional<formats::Vec3> NavGraph::back_away_node(const sim::World& world, sim::EntityId id,
+                                                    const formats::Vec3& from, float away,
+                                                    const std::function<bool(const formats::Vec3&)>& stands) const {
+    const sim::Entity* e = world.entity(id);
+    if (!e) {
+        return std::nullopt;
+    }
+    const formats::Vec3 me = e->position();
+    const auto start = nearest(world, id, me);
+    if (!start) {
+        return std::nullopt;
+    }
+    std::vector<bool> visited(nodes_.size(), false);
+    visited[*start] = true;
+    std::optional<formats::Vec3> found;
+    const auto walk = [&](auto& self, std::size_t n) -> bool {
+        const float here = distance(nodes_[n], from);
+        for (const auto& [m, length] : links_[n]) {
+            (void)length;
+            const float there = distance(nodes_[m], from);
+            if (visited[m] || there <= here || distance(nodes_[m], me) >= there) {
+                continue;
+            }
+            visited[m] = true;
+            if (there >= away && stands(nodes_[m])) {
+                found = nodes_[m];
+                return true;
+            }
+            if (self(self, m)) {
+                return true;
+            }
+        }
+        return false;
+    };
+    walk(walk, *start);
+    return found;
 }
 
 std::vector<formats::Vec3> NavGraph::path(const sim::World& world, sim::EntityId id, const formats::Vec3& from,

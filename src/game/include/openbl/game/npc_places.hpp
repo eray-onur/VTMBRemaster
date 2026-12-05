@@ -55,8 +55,9 @@ public:
     explicit NpcPlaces(const vfs::GameFileSystem& files) : types_(PlaceTypes::load(files)) {}
     explicit NpcPlaces(PlaceTypes types) : types_(std::move(types)) {}
 
-    // A new map: its graph (null: straight lines only).
-    void reset(const NavGraph* graph);
+    // A new map: its graph (null: straight lines only), and its graph for
+    // the rat hull (the rats'; null: theirs is the other).
+    void reset(const NavGraph* graph, const NavGraph* rat_graph = nullptr);
 
     // Every NPC with use_interesting, to `time`, `dt` seconds on. `owner`:
     // which system has an NPC (one something else has leaves its place;
@@ -120,6 +121,7 @@ private:
 
     PlaceTypes types_;
     const NavGraph* graph_ = nullptr;
+    const NavGraph* rat_graph_ = nullptr;
     std::vector<sim::EntityId> npcs_;
     std::size_t counted_ = 0;
     std::map<sim::EntityId, Visitor> visitors_;

@@ -51,6 +51,7 @@
 #include "openbl/sim/npc.hpp"
 #include "openbl/game/anim_events.hpp"
 #include "openbl/game/feed_animation.hpp"
+#include "openbl/game/rats.hpp"
 #include "openbl/game/zombies.hpp"
 #include "openbl/sim/zombie.hpp"
 #include "openbl/game/stealth_kill.hpp"
@@ -794,7 +795,8 @@ public:
         npc_combat_.reset(game::NavGraph::load(gfs_, session.map()));
         npc_reactions_.reset(npc_combat_.graph());
         patrols_.reset(npc_combat_.graph());
-        places_.reset(npc_combat_.graph());
+        rats_.reset(session.map());
+        places_.reset(npc_combat_.graph(), rats_.graph());
         pvs_cluster_ = -2;
         scripted_.reset(npc_combat_.graph());
         chang_.reset();
@@ -4542,6 +4544,14 @@ private:
             for (const std::string& line : zombies_.take_log()) {
                 std::cout << "zombie: " << line << "\n";
             }
+            // The rats (docs/scripting/animals.md): they run from the player
+            // and from shots.
+            rats_.update(
+                *simulation_, npc_actions_, *player, time, dt, melee_rng_,
+                [this](sim::EntityId id) { return rat_taken(id); }, [this](sim::EntityId id) { return in_player_pvs(id); });
+            for (const std::string& line : rats_.take_log()) {
+                std::cout << "rat: " << line << "\n";
+            }
         }
         // The cops (docs/scripting/reactions.md#cops): those fighting the
         // player are its pursuit; those made for a crime are sent to the scene.
@@ -4761,7 +4771,7 @@ private:
             f.fighting = npc_combat_.fighting(id) || zombies_.driving(id);
             // (What an NPC plays at its interesting place is no reaction.)
             f.visiting = places_.driving(id);
-            f.reacting = npc_reactions_.handling(id) || (npc_actions_.reacting(id) && !f.visiting);
+            f.reacting = npc_reactions_.handling(id) || rats_.driving(id) || (npc_actions_.reacting(id) && !f.visiting);
             f.patrolling = patrols_.driving(id);
             f.scripted = scripted_.possessed(id) || choreo_.held(id); // (A scene's actor too.)
         }
@@ -4775,6 +4785,9 @@ private:
         return scripted_.possessed(id) || choreo_.held(id) || talking(id) || discipline_victims_.held(id) ||
                feed_animation_.victim() == id || stealth_kill_.victim() == id || (p && p->feeding() == id);
     }
+    // Something outranks a rat's own doings: as a zombie's, and a reaction
+    // under way (a crime it flees, the troika's).
+    bool rat_taken(sim::EntityId id) { return zombie_taken(id) || npc_reactions_.handling(id); }
     // A zombie's lunge has ended (TASK_VZOMBIE_ATTEMPT_FEED): it has the
     // player grab it, if they can (BeFedOnByZombie). Held, the player is
     // seen from behind, weapon away, until the release has played out.
@@ -4887,6 +4900,7 @@ private:
     // The zombies (docs/scripting/zombies.md), and the view while one holds
     // the player: third person, as any grapple is seen.
     game::Zombies zombies_{gfs_};
+    game::Rats rats_{gfs_};
     bool grab_view_held_ = false, grabbed_in_third_person_ = false;
     bool grab_pressed_ = false; // A key that shortens the hold, newly pressed since the hold's last tick.
     // The player's powers aimed at others (docs/scripting/disciplines.md#powers-aimed-at-others):

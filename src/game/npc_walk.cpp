@@ -16,8 +16,9 @@ constexpr std::int32_t kDoorMask = sim::contents::Solid | sim::contents::Window 
 
 // A door between `at` and `to` that opens for it (opened now, if shut).
 bool door_ahead(sim::World& world, sim::Entity& e, const formats::Vec3& at, const formats::Vec3& to) {
-    const sim::Trace door = world.trace({at[0], at[1], at[2] + 18.0f}, {to[0], to[1], to[2] + 18.0f}, sim::kNpcHullMins,
-                                        sim::kNpcHullMaxs, kDoorMask, e.id());
+    const sim::NpcHull hull = sim::npc_hull(e.classname());
+    const sim::Trace door = world.trace({at[0], at[1], at[2] + 18.0f}, {to[0], to[1], to[2] + 18.0f}, hull.mins,
+                                        hull.maxs, kDoorMask, e.id());
     if (door.entity < 0 || (door.fraction >= 1.0f && !door.start_solid)) {
         return false;
     }
@@ -93,7 +94,14 @@ std::optional<bool> npc_walk_to(sim::World& world, NpcActions& actions, const Na
         move = "ACT_RUN";
         actions.loop(world, e.id(), move, time);
     }
-    const float dx = next[0] - at[0], dy = next[1] - at[1];
+    float dx = next[0] - at[0], dy = next[1] - at[1];
+    if (w.steer != 0.0f) {
+        // Steered off its way by `steer` degrees (a rat's weave).
+        const float c = std::cos(w.steer / kDegrees), sn = std::sin(w.steer / kDegrees);
+        const float rx = c * dx - sn * dy, ry = sn * dx + c * dy;
+        dx = rx;
+        dy = ry;
+    }
     const float ahead = std::max(std::hypot(dx, dy), 1e-3f);
     const float want = std::atan2(dy, dx) * kDegrees;
     const float off = std::remainder(want - e.yaw(), 360.0f);

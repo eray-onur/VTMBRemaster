@@ -99,7 +99,7 @@ Read from `vampire.dll`: its wait and talk thinks (`0x102dc180`, `0x102dbfb0`), 
 
 ## Where OpenBL differs
 
-- **Who.** The classes whose idle is `CAI_BaseNPCTroika`'s (humans, pedestrians, vampires, cops: `game::disposition_idle_class`). The zombies go about theirs too, by their own copies of the schedules (`SCHED_VZOMBIE_…`), which seeing the player does not interrupt and which have no wait for the player's view ([zombies.md](zombies.md#the-gates)). The rats' and dogs' own versions (`SCHED_VSCURRYING_…`) are not built: 86 rats stay where they are.
+- **Who.** The classes whose idle is `CAI_BaseNPCTroika`'s (humans, pedestrians, vampires, cops: `game::disposition_idle_class`). The zombies go about theirs too, by their own copies of the schedules (`SCHED_VZOMBIE_…`), which seeing the player does not interrupt and which have no wait for the player's view ([zombies.md](zombies.md#the-gates)). The rats go about theirs by their own copies (`SCHED_VSCURRYING_…`): no turn to the place's yaw, a failed walk straight back to the search, and the player near or a bullet's impact cutting them short ([animals.md](animals.md#idle)). The dog's are not built (no map has one).
 - **The spot** is taken as the walk ends within 4 units of it; whether another NPC already stands on a spot of the same place is not looked at.
 - **A looping activity** is changed at its pick, not at its loop's end.
 - Not built: the weapon put away, deaths at a place, the stops at patrol points ([patrols.md](patrols.md)). Of all this only whether a place is enabled is saved: an NPC picks anew after a load.

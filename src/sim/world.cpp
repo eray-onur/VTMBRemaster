@@ -2296,6 +2296,14 @@ bool npc_solid_class(std::string_view classname) {
            std::none_of(std::begin(kNot), std::end(kNot), [&](std::string_view n) { return classname == n; });
 }
 
+bool scurrying_class(std::string_view classname) {
+    return formats::iequals(classname, "npc_VRat") || formats::iequals(classname, "npc_VScurrying");
+}
+
+NpcHull npc_hull(std::string_view classname) {
+    return scurrying_class(classname) ? NpcHull{kRatHullMins, kRatHullMaxs} : NpcHull{kNpcHullMins, kNpcHullMaxs};
+}
+
 bool World::portal_open(int portal) const {
     const auto it = portals_.find(portal);
     return it == portals_.end() || it->second;
