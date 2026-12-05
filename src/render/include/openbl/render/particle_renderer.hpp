@@ -39,8 +39,10 @@ public:
     ParticleRenderer(rhi::Device& device, const AssetSource& assets);
     ~ParticleRenderer();
 
-    // Adds an effect at `origin`; its index, or nothing if its definition is missing.
-    std::optional<std::size_t> add(const std::string& definition, const particles::Vec3& origin);
+    // Adds an effect at `origin`, turned by `angles` (pitch, yaw, roll); its
+    // index, or nothing if its definition is missing.
+    std::optional<std::size_t> add(const std::string& definition, const particles::Vec3& origin,
+                                   const particles::Vec3& angles = {});
     // Moves an effect and sets where its particles start and how fast they come.
     void place(std::size_t index, const particles::Vec3& origin, const particles::SystemPlacement& placement);
     // Ends an effect added with add() at once (its particles gone); its index

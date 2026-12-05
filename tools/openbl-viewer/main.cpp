@@ -3057,8 +3057,10 @@ private:
                     at = segments.front()[0];
                     placement.segments.assign(segments.begin(), segments.end());
                 }
-            } else {
-                at = characters_->bone_position(fx.entity, fx.bone);
+            } else if ((at = characters_->bone_position(fx.entity, fx.bone))) {
+                for (int i = 0; i < 3; ++i) {
+                    (*at)[i] += fx.offset[i];
+                }
             }
         }
         if (!at) {
@@ -4966,6 +4968,61 @@ private:
         }
     }
 
+    // An NPC's melee blow reaching the player, landed or blocked: its
+    // impact effect (docs/scripting/damage.md#impact-effects), the table's
+    // for the body model's $surfaceprop and the weapon, following the bone
+    // of the body's first hitbox (a hull trace's), its x axis out toward the
+    // attacker. OpenBL's: where (the side of the player's box facing the
+    // attacker, at its middle height), the offset kept in the world's axes
+    // rather than the bone's, and no tint by the light there.
+    void player_impact_effect(const sim::Player& player, const formats::Vec3& from, std::string_view item) {
+        if (!particles_ || body_model_.empty()) {
+            return;
+        }
+        const formats::MdlFile* mdl = hitbox_model(body_model_);
+        const std::string effect = sim::impact_particle(*simulation_, mdl ? mdl->surface_prop : "", item);
+        if (effect.empty()) {
+            return;
+        }
+        const formats::Vec3 f = player.feet(), lo = player.mins(), hi = player.maxs();
+        float dx = from[0] - f[0], dy = from[1] - f[1];
+        const float length = std::hypot(dx, dy);
+        if (length < 0.001f) {
+            dx = 1.0f;
+            dy = 0.0f;
+        } else {
+            dx /= length;
+            dy /= length;
+        }
+        const float half = (hi[0] - lo[0]) * 0.5f;
+        const formats::Vec3 hit{f[0] + dx * half, f[1] + dy * half, f[2] + (lo[2] + hi[2]) * 0.5f};
+        const float yaw = std::atan2(dy, dx) * 57.29577951308232f;
+        const auto index = particles_->add(effect, {hit[0], hit[1], hit[2]}, {0.0f, yaw, 0.0f});
+        if (!index) {
+            return;
+        }
+        std::cout << "impact: " << effect << " on the player\n";
+        std::string bone;
+        if (mdl && !mdl->hitbox_sets.empty() && !mdl->hitbox_sets[0].hitboxes.empty()) {
+            const std::int32_t b = mdl->hitbox_sets[0].hitboxes[0].bone;
+            if (b >= 0 && static_cast<std::size_t>(b) < mdl->bones.size()) {
+                bone = mdl->bones[static_cast<std::size_t>(b)].name;
+            }
+        }
+        formats::Vec3 offset{hit[0] - f[0], hit[1] - f[1], hit[2] - f[2]};
+        if (const auto at = characters_ && !bone.empty()
+                                ? characters_->bone_position(render::CharacterRenderer::kPlayerBody, bone)
+                                : std::nullopt) {
+            offset = {hit[0] - (*at)[0], hit[1] - (*at)[1], hit[2] - (*at)[2]};
+        } else {
+            bone.clear();
+        }
+        timed_effects_.push_back(CharacterEffect{*index, render::CharacterRenderer::kPlayerBody, bone, false,
+                                                 CharacterEffect::Screen::No, offset,
+                                                 simulation_clock_.value_or(0.0f) + 3.0f});
+        place_effect(timed_effects_.back());
+    }
+
     // An NPC's blow landing on the player: the same dice the other way
     // round. Guarding and facing it, the player may block or dodge (and the
     // NPC recoils); else the damage, and a knockback by the side struck.
@@ -5024,6 +5081,11 @@ private:
         const sim::DefenderReaction reaction = sim::defender_reaction(me->rules().health, roll.margin());
         const formats::Vec3 at = player.feet(), from = e->position();
         const game::StruckSide side = game::struck_side(at, player.facing(), from);
+        // (A zombie's weapon is its fists, NPCInit's; the others' their
+        // additionalequipment.)
+        player_impact_effect(player, from,
+                             sim::zombie_class(e->classname()) ? "item_w_zombie_fists"
+                                                               : std::string(e->value("additionalequipment")));
         std::cout << (e->targetname().empty() ? e->classname() : e->targetname()) << " hits you with "
                   << blow.attack->label << ": attack " << roll.attack << " - defence " << roll.defense << " - soak "
                   << roll.soak << " = " << roll.margin();

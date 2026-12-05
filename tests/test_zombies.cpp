@@ -1,4 +1,6 @@
 #include "openbl/formats/bsp.hpp"
+#include "openbl/formats/mdl.hpp"
+#include "openbl/formats/particle_impact_table.hpp"
 #include "openbl/game/feed_animation.hpp"
 #include "openbl/game/nav.hpp"
 #include "openbl/game/npc_actions.hpp"
@@ -915,4 +917,38 @@ TEST_CASE("Zombies: taken by a script before it crawls out, unseen until unhidde
     scripted = false;
     step(0.1f);
     CHECK(zombies.doing(z) == game::Zombies::Doing::Crawl); // Let go, it still crawls out.
+}
+
+TEST_CASE("Impact effects: a zombie's blow on the player's flesh is Impact_Flesh_Emitter, by the table") {
+    CHECK(formats::ParticleImpactTable::material_code("flesh") == 'F');
+    CHECK(formats::ParticleImpactTable::material_code("special_dmg_soak") == 'Q');
+    CHECK(formats::ParticleImpactTable::material_code("nonsense") == 0);
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const Rules rules = Rules::load(fs);
+    World world(map_from(R"(
+{ "classname" "worldspawn" }
+{ "classname" "info_player_start" "origin" "0 0 0" }
+)"));
+    world.set_files(&fs);
+    world.set_rules(&rules);
+    // Every clan's body is flesh (the engine's hull hit takes the model's $surfaceprop).
+    for (const char* clan : {"Brujah", "Gangrel", "Malkavian", "Nosferatu", "Toreador", "Tremere", "Ventrue"}) {
+        const Character c = Character::from_template(rules, std::string("Player_") + clan, 1);
+        const std::string body = game::player_body_model(rules, c);
+        const auto data = fs.read(body);
+        REQUIRE_MESSAGE(data, body);
+        const formats::MdlFile mdl = formats::parse_mdl(*data);
+        CHECK_MESSAGE(formats::iequals(mdl.surface_prop, "flesh"), body << ": " << mdl.surface_prop);
+    }
+    // Zombie fists are not in the table: the flesh row's default. The
+    // player's own fists and the claws have their own.
+    CHECK(impact_particle(world, "flesh", "item_w_zombie_fists") == "Impact_Flesh_Emitter");
+    CHECK(impact_particle(world, "flesh", "item_w_fists") == "ImpactFX_Melee_Generic");
+    CHECK(impact_particle(world, "flesh", "item_w_claws") == "ImpactClaws_flesh_Emitter");
+    CHECK(impact_particle(world, "metal", "item_w_zombie_fists") == "Impact_Metal_Emitter");
+    CHECK(impact_particle(world, "concrete", "item_w_mac_10") == "ImpactMac10_Concrete_Emitter");
 }

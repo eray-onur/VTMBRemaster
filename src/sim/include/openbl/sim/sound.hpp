@@ -73,6 +73,12 @@ enum class ImpactOutcome { Soak, Norm, Crit };
 // from `source` (else from `at`). 0 if the surface has none.
 SoundId play_impact_sound(World& world, const formats::SurfaceProperty& surface, std::string_view group,
                           ImpactOutcome outcome, EntityId source, const formats::Vec3& at);
+// The particle effect a melee blow plays where it strikes `surface` (a
+// model's $surfaceprop) with `item`: particleimpacttable.txt's, by the
+// surface's gamematerial (UTIL_ImpactTrace, 0x101cfef0, then the client's
+// GetImpactParticle). Empty if the table has none for it.
+// (docs/scripting/damage.md#impact-effects.)
+std::string impact_particle(const World& world, std::string_view surface, std::string_view item);
 
 // An NPC's voice folder (the Character scheme, sound/character/...): its
 // "soundgroup", else its stat template's SoundGroup, under its gender's

@@ -109,7 +109,7 @@ The `ZombieAIType` key (a number), a maker's `Flag_ZombieAIType`, or the `SetZom
 
 `SelectSchedule` (`0x103df2e0`), with the player for its enemy:
 
-- **It sees them** (`FVisible`, `0x103e0bc0`: no line of sight is asked, so walls do not hide the player; Obfuscate does): `SCHED_VZOMBIE_MELEE_ATTACK`. It walks up at its run, a shamble of 17 units a second, then makes one of its fists' attacks, picked by their weights: `Claw1`, `Claw2` (twice as likely) or `Lunge`. Their hit records strike as any NPC's ([melee.md](melee.md)).
+- **It sees them** (`FVisible`, `0x103e0bc0`: no line of sight is asked, so walls do not hide the player; Obfuscate does): `SCHED_VZOMBIE_MELEE_ATTACK`. It walks up at its run, a shamble of 17 units a second, then makes one of its fists' attacks, picked by their weights: `Claw1`, `Claw2` (twice as likely) or `Lunge`. Their hit records strike as any NPC's ([melee.md](melee.md)). A blow that reaches the player, blocked or not, spatters blood on them: the impact table's `Impact_Flesh_Emitter`, as the fists are not in it ([damage.md](damage.md#impact-effects)). A landed one also washes the screen red ([damage.md](damage.md#the-damage-fade)).
 - **No way to them:** it waits two to three seconds facing them, then tries again.
 - **It does not see them:** it stands. A zombie never hunts where it last saw the player.
 

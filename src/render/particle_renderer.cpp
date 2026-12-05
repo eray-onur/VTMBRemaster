@@ -143,10 +143,12 @@ ParticleRenderer::ParticleRenderer(rhi::Device& device, const AssetSource& asset
     create_pipeline();
 }
 
-std::optional<std::size_t> ParticleRenderer::add(const std::string& definition, const particles::Vec3& origin) {
+std::optional<std::size_t> ParticleRenderer::add(const std::string& definition, const particles::Vec3& origin,
+                                                 const particles::Vec3& angles) {
     Emitter em;
     em.definition = definition;
     em.origin = origin;
+    em.angles = angles;
     em.seed = static_cast<std::uint32_t>(emitters_.size() + 1);
     em.system = std::make_unique<particles::ParticleSystem>(library_, em.definition, em.origin, em.seed, em.angles);
     if (!em.system->valid()) {

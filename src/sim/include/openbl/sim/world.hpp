@@ -17,6 +17,7 @@
 #include "openbl/sim/reactions.hpp"
 #include "openbl/sim/script_host.hpp"
 #include "openbl/sim/sound.hpp"
+#include "openbl/formats/particle_impact_table.hpp"
 #include "openbl/formats/surface_properties.hpp"
 #include "openbl/formats/zip.hpp"
 
@@ -262,6 +263,7 @@ public:
     void set_files(const vfs::GameFileSystem* files) {
         files_ = files;
         surface_properties_.reset(); // Read again from these files.
+        particle_impact_table_.reset();
         texinfo_surfaces_.clear();
         game_sounds_.reset();
         prop_shapes_.clear();
@@ -393,6 +395,9 @@ public:
     // or without files).
     const formats::SurfaceProperty& surface(std::int32_t texinfo) const;
     const formats::SurfaceProperties& surface_properties() const;
+    // The impact effects (vdata/system/particleimpacttable.txt); empty
+    // without files.
+    const formats::ParticleImpactTable& particle_impact_table() const;
     // A game sound by its name (case-insensitive); null if no sound script
     // has it, or without files.
     const GameSound* game_sound(std::string_view name) const;
@@ -888,6 +893,7 @@ private:
     std::optional<double> last_combat_;
     std::vector<DamageEvent> damage_events_;
     mutable std::optional<formats::SurfaceProperties> surface_properties_;
+    mutable std::optional<formats::ParticleImpactTable> particle_impact_table_;
     mutable std::optional<std::map<std::string, GameSound, std::less<>>> game_sounds_; // By lowercase name.
     mutable std::map<std::int32_t, const formats::SurfaceProperty*> texinfo_surfaces_;
     mutable std::optional<formats::ZipArchive> pak_; // The map's pakfile, for its own materials.

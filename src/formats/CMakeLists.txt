@@ -19,6 +19,7 @@ add_library(openbl_formats
     mesh_decal.cpp
     mp3.cpp
     particle.cpp
+    particle_impact_table.cpp
     path.cpp
     sav.cpp
     save_state.cpp

@@ -95,3 +95,35 @@ What else damage shows are its effects (below).
 - **Shocks** (`DMG_SHOCK`, 256): `DMGFX_body_shock_emitter`, and for the player `DMGFX_hud_shock_emitter`, with `disciplines/potence/melee_hit.wav`.
 
 How long the freezing and shock effects last is not read: OpenBL keeps them 3 seconds. A blast (`DMG_BLAST`, 64; `0x10331144`) also throws the one struck: away from the damage's attacker (its inflictor failing that), centre to centre, or backward with neither, at the damage × 50 units a second within 200 and 1000, the vertical share tripled, handed to the character's throw virtual (slot `0x2a8`), which only `CBasePlayer` fills (`0x10171150`: added to its velocity, off the ground); NPCs are not thrown, nor is a physics object (it gets the force instead). Shipped sources: `la_ventruetower_2`'s `explosion_player` trigger (30 a second, `damagetype` 64) and the Chang brothers' thrown weapons (`item_w_chang_energy_ball`, `_ghost`: `Throwing`, aggravated, `DMG_BLAST`; the frag grenade is in the files but on no map). OpenBL (`sim::blast_throw_speed`, the viewer's damage events with the damage's attacker): the throw as the original's, played as a flying knockback (the throw animation for the side the blast comes from, the flight, the landing), which the original does not play; the Chang brothers' energy balls detonate as blasts of their item's 10 aggravated dice within 256 units ([melee.md](melee.md#npcs-throwing)).
+
+## Impact effects
+
+What shows where an NPC's melee blow strikes, the player included, is an effect from the impact table. It is not a blood sprite.
+
+- **When:** `MeleeHit` (`0x102579f0`) ends every blow that reaches its target with `UTIL_ImpactTrace` (`0x101cfef0`, called at `0x10258032`), blocked or not. It sends a `CTEGunshotDecal` temp entity to the clients (`TE_GunshotDecal`, `0x10064870`).
+- **The material:** the struck model's `$surfaceprop`, through its `gamematerial` letter. The engine fills a hull hit on a model from the model's own `$surfaceprop`. Every player body (the seven clans') is `flesh`, F. For a melee blow, F becomes Q (`special_dmg_soak`) on a victim with the MiscFlag `Has_Special_Hit_Mod`, which no shipped file sets. (Other hits, `kind` 1, turn F into K, `flesh_soak`, then R, Z or Q by the victim's Fortitude soak, Blood Shield or that flag, and A into B. That is not built.)
+- **The effect** (the client's `C_TEGunshotDecal::PostDataUpdate`, `client.dll` `0x10039190`; `GetImpactParticle`, `engine.dll` `0x200cacc0`): `vdata/system/particleimpacttable.txt`'s row for the letter. The row's override for the weapon (its item name without `item_w_`) is used, else its `Default_Effect`. A letter with no row plays nothing. The engine files rows by its own table of material names (`0x201a8b88`). The file's comments give stale letters for six of them: the real ones are fortitude_soak R, bloodshield_soak Z, special_dmg_soak Q, stone O, ming_xiao N, ming_xiao_tentacle U.
+- **Zombie fists** are not in the table, so a zombie's blow on flesh plays `Impact_Flesh_Emitter`: thirty drops of blood spattering out and falling, and one spray (`Bloodspray2`). The player's own fists would play `ImpactFX_Melee_Generic`, claws `ImpactClaws_flesh_Emitter`.
+- **Where:** at the server's hit point, parented to the bone of the struck hitbox, its x axis along the surface's normal, tinted by the light there. Only a bullet's impact group leaves a decal, so a melee blow leaves none on the player. The client also plays the surface's impact sound.
+- **Behind the victim:** `TraceBleed` (`0x10268ef0`) puts blood on walls up to 172 units behind it. That happens only for damage with `DMG_CRUSH`, `BULLET`, `SLASH`, `BLAST` or `CLUB`: 1 decal for a `Dmg` of fewer than 10 dice, 2 under 25, else 4 (`decals/stains/blooda` to `bloodg`). The zombie fists' `DMG_FIST` is no flag `StrToDMGFlags` knows, so they leave none.
+
+OpenBL: `sim::impact_particle` (the table, `formats::ParticleImpactTable`), played on the player by the viewer for NPCs' melee blows, landed or blocked (`player_impact_effect`). *OpenBL's:*
+- where the hit point is: the side of the player's box facing the attacker, at its middle height (the original's melee trace was not read);
+- following the bone of the body's first hitbox with the offset kept in the world's axes, not the bone's;
+- no tint by the light.
+
+*Not built:* the player's blows and shots on NPCs, NPCs' shots, and the wall decals.
+
+### What the original leaves dead
+
+- **The blood sprite.** `SpawnBlood` (`0x102699e0`) calls `UTIL_BloodDrips` (`0x101cfb30`), which ends in `te->BloodSprite`. The server's `TE_BloodSprite` (`0x1005df40`) is an empty `ret`, so nothing is sent. The client's own blood spray after `CTempEnts::BloodSprite` (`0x1002ebc0`) is empty too, and its `FX_Blood` functions (`0x1002dce0`, `0x1002e730`, `0x1002f480`) have no callers. So the whole HL2 blood-sprite chain is dead: perhaps on purpose, since the impact table replaces it.
+- **The German blood remap** in `UTIL_BloodDrips` has no effect (left from HL1).
+
+### Original oddities
+
+These look like developer slips, read from code; OpenBL does not copy what it has not built:
+
+1. **`DMG_FIST` is not a damage flag.** The zombie fists' `Dmg` names it (as one other weapon does), but `StrToDMGFlags` (`0x101fab10`) does not know it, so their bits are 0 and `TraceBleed` leaves no wall blood for them.
+2. **`TraceBleed` counts dice, not damage.** *Inferred:* it compares the `Dmg`'s number of dice with its 10 and 25, where HL2 compared the damage dealt. So it almost always puts 1 decal.
+3. **A blow that does no damage** keeps its impact `kind` from the attacker's field at `+0xa8` (*inferred:* debug-overlay flags, normally 0).
+4. **A miss draws the effect twice.** The client re-traces the hit against the victim. Only when that trace *misses* does it play the flesh effect at the hit point (fixed axes, tint 0.8), and then the normal one as well. It may be meant as a fallback, but it reads as an inverted test.

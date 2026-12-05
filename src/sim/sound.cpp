@@ -72,6 +72,13 @@ SoundId play_impact_sound(World& world, const formats::SurfaceProperty& surface,
     return world.start_sound(std::move(s));
 }
 
+std::string impact_particle(const World& world, std::string_view surface, std::string_view item) {
+    // A melee blow keeps the surface's letter; flesh would turn to special_dmg_soak (Q)
+    // on a victim with the MiscFlag Has_Special_Hit_Mod, which no shipped file sets.
+    const char material = world.surface_properties().find(surface).game_material;
+    return std::string(world.particle_impact_table().effect(material, item));
+}
+
 bool npc_female(const World& world, EntityId npc) {
     const Entity* e = world.entity(npc);
     if (!e) {
@@ -274,6 +281,19 @@ const formats::SurfaceProperties& World::surface_properties() const {
         }
     }
     return *surface_properties_;
+}
+
+const formats::ParticleImpactTable& World::particle_impact_table() const {
+    if (!particle_impact_table_) {
+        particle_impact_table_.emplace();
+        if (files_) {
+            if (const auto data = files_->read("vdata/system/particleimpacttable.txt")) {
+                const std::string text(reinterpret_cast<const char*>(data->data()), data->size());
+                particle_impact_table_.emplace(formats::parse_keyvalues(text));
+            }
+        }
+    }
+    return *particle_impact_table_;
 }
 
 const GameSound* World::game_sound(std::string_view name) const {
