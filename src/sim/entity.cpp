@@ -1,5 +1,6 @@
 #include "openbl/sim/entity.hpp"
 
+#include "openbl/formats/path.hpp"
 #include "openbl/sim/world.hpp"
 
 #include <algorithm>
@@ -426,6 +427,29 @@ bool Entity::common_input(World& world, std::string_view name, std::string_view 
         if (talks()) {
             world.request_dialogue(id_, static_cast<float>(std::atof(std::string(parameter).c_str())),
                                    !iequals(name, "StartPlayerDialogRemote"));
+        }
+        return true;
+    }
+    if (iequals(name, "PlayDialogFile")) {
+        // An NPC voicing a line outside a conversation (InputPlayDialogFile,
+        // 0x102c2890, into the NPC's speech, 0x102c0520): the file on its
+        // voice, cutting short what it was saying, heard from its eyes
+        // (OpenBL's: 64 units up) at 80 dB, its speech volume (1;
+        // SetSpeechVolume changes it, which nothing shipped sends) and pitch
+        // 100. A path under "sound/" or "*sound/" loses that. (A .vcd plays
+        // as a scripted_scene instead; no script gives one.)
+        std::string path(parameter);
+        for (const std::string_view prefix : {std::string_view("sound/"), std::string_view("*sound/")}) {
+            if (path.starts_with(prefix)) {
+                path.erase(0, prefix.size());
+            }
+        }
+        if (!path.empty() && !formats::normalize_game_path(path).ends_with(".vcd")) {
+            Sound sound;
+            sound.path = std::move(path);
+            sound.soundlevel = 80;
+            sound.height = 64.0f;
+            world.say(id_, std::move(sound));
         }
         return true;
     }

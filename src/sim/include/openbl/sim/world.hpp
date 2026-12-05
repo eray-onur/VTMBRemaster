@@ -240,6 +240,14 @@ public:
     void stop_sound(SoundId id);
     bool sound_playing(SoundId id) const { return sounds_.contains(id); }
     const std::map<SoundId, Sound>& sounds() const { return sounds_; }
+    // An NPC's voice outside a conversation (PlayDialogFile): from it, cutting
+    // short what it was saying, as the original's voice channel (CHAN_VOICE)
+    // holds one sound an entity.
+    SoundId say(EntityId speaker, Sound sound);
+    // What `speaker` is saying now; 0: nothing.
+    SoundId voice(EntityId speaker) const;
+    // The last thing each speaker said (over or not: voice() tells).
+    const std::map<EntityId, SoundId>& voices() const { return voices_; }
     // What NPCs see and hear of the player (openbl/sim/perception.hpp), run
     // as the world advances.
     Perception& perception() { return perception_; }
@@ -821,6 +829,7 @@ private:
     void update_sounds(double dt);
     const vfs::GameFileSystem* files_ = nullptr;
     std::map<SoundId, Sound> sounds_;
+    std::map<EntityId, SoundId> voices_; // say()'s, by speaker.
     Perception perception_;
     PlayerActs acts_;
     Reactions reactions_;

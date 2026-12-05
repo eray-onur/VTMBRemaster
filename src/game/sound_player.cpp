@@ -67,6 +67,14 @@ SoundPlayer::Clip SoundPlayer::clip(const std::string& path, bool& pending) {
     return pending ? nullptr : it->second.get();
 }
 
+std::optional<float> SoundPlayer::position(sim::SoundId id) const {
+    const auto it = playing_.find(id);
+    if (it == playing_.end() || !it->second.handle || !mixer_.playing(it->second.handle)) {
+        return std::nullopt;
+    }
+    return mixer_.position(it->second.handle);
+}
+
 void SoundPlayer::update(const sim::World* world, const Listener& listener, bool paused) {
     if (world != world_) {
         // Another map (or none): its sounds are not these.

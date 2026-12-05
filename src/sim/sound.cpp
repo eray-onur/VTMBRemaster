@@ -213,9 +213,25 @@ formats::Vec3 World::sound_position(const Sound& sound) const {
         }
     }
     if (const std::optional<Transform> t = render_transform(e->id())) {
-        return t->apply(at);
+        at = t->apply(at);
     }
+    at[2] += sound.height;
     return at;
+}
+
+SoundId World::say(EntityId speaker, Sound sound) {
+    if (const auto it = voices_.find(speaker); it != voices_.end()) {
+        stop_sound(it->second);
+    }
+    sound.source = speaker;
+    const SoundId id = start_sound(std::move(sound));
+    voices_[speaker] = id;
+    return id;
+}
+
+SoundId World::voice(EntityId speaker) const {
+    const auto it = voices_.find(speaker);
+    return it != voices_.end() && sounds_.contains(it->second) ? it->second : 0;
 }
 
 std::optional<World::SoundFile> World::sound_file(std::string_view path) const {

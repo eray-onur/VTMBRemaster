@@ -29,6 +29,7 @@ struct Sound {
     std::string path;            // Under sound/, as the data names it.
     EntityId source = kNoEntity; // Heard from this entity, wherever it is (else from `origin`).
     formats::Vec3 origin{};
+    float height = 0; // Heard this far above its source's origin (an NPC's voice, from its eyes).
     float volume = 1.0f; // 0..1.
     int soundlevel = 0;  // dB; 0: heard everywhere, at full volume, from no direction.
     float pitch = 1.0f;  // Playback rate.

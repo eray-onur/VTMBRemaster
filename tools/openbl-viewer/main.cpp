@@ -5207,6 +5207,7 @@ int run(const Options& options) {
         bool box_seen = false;   // The box has been up in this conversation: it comes back quicker.
         bool sneak_spotted = false;                   // The sneak HUD's "!" last frame.
         std::map<sim::EntityId, std::pair<std::string, int>> face_dispositions;
+        std::map<sim::EntityId, sim::SoundId> world_voiced; // The PlayDialogFile line each face was given.
         // The dialogue camera: the NPC's shot while talking, then back to the
         // player's eyes; and the view it left.
         std::optional<game::ShotCamera> shot_camera;
@@ -5343,6 +5344,7 @@ int run(const Options& options) {
             shot_camera.reset();
             faces.clear();
             face_dispositions.clear();
+            world_voiced.clear();
             mixer.stop(voice);
             voice = 0;
             pending_voice.reset();
@@ -6470,6 +6472,7 @@ int run(const Options& options) {
                 shot_camera.reset();
                 faces.clear();
                 face_dispositions.clear();
+                world_voiced.clear();
                 auto map = std::make_unique<MapScene>(*device, *gfs, *session, options, false);
                 map->follow_player(camera, walking);
                 map->set_third_person(third_person);
@@ -6587,6 +6590,28 @@ int run(const Options& options) {
                 }
                 scene->converse(conversation);
             }
+            // An NPC voicing a line outside a conversation (PlayDialogFile):
+            // its mouth moves with the line's phonemes (the .lip beside it),
+            // as the client's flex setup moves any speaker's; there is no
+            // scene, so none of its expression or loud events.
+            if (session && scene && world_sounds) {
+                const sim::World& w = session->world();
+                for (const auto& [id, sound] : w.voices()) {
+                    if (w.voice(id) != sound || world_voiced[id] == sound) {
+                        continue;
+                    }
+                    world_voiced[id] = sound;
+                    if (faces.find(id) == faces.end()) {
+                        if (const sim::Entity* npc = w.entity(id)) {
+                            faces.emplace(id, load_face(*gfs, *npc));
+                        }
+                    }
+                    if (const auto it = faces.find(id); it != faces.end()) {
+                        it->second.speak(std::chrono::duration<float>(now - start_time).count(),
+                                         voice_line(*gfs, "sound/" + w.sounds().at(sound).path).lip, {}, {});
+                    }
+                }
+            }
             // Faces: each NPC talked to keeps its disposition's expression;
             // the one speaking pulls loud expressions and moves its mouth in
             // step with how far the voice has played.
@@ -6600,8 +6625,13 @@ int run(const Options& options) {
                 // The one whose voice plays moves its mouth: in the
                 // conversation, or saying its last line after it.
                 const bool says = voice_npc == id && (speaking || (voice_trails && mixer.playing(voice)));
-                scene->set_face(id, face.controllers(std::chrono::duration<float>(now - start_time).count(),
-                                                     says ? std::optional(mixer.position(voice)) : std::nullopt));
+                std::optional<float> voice_time = says ? std::optional(mixer.position(voice)) : std::nullopt;
+                if (!voice_time && world_sounds) {
+                    if (const sim::SoundId said = session->world().voice(id); said && world_voiced[id] == said) {
+                        voice_time = world_sounds->position(said);
+                    }
+                }
+                scene->set_face(id, face.controllers(std::chrono::duration<float>(now - start_time).count(), voice_time));
             }
             if (talk && voice && !speaking && talk->waits()) {
                 // A line that ends or leads on by itself, once it has been said.

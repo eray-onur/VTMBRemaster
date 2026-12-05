@@ -67,10 +67,14 @@ Every NPC and payphone with a `dialogname` can be talked to, and maps and script
   - The unforced form waits until the player's last fight is 10 s past; OpenBL keeps no such timers, and `events_player.ClearDialogCombatTimers` does nothing.
 - **`SetDontFacePlayerInDialog`** sets spawnflag 8: the NPC does not turn to the player when a conversation starts.
 - **`SetDefaultDialogCamera shot`** changes the NPC's `default_camera`. `pc.RemoveCamera()` takes the conversation's camera back to it from a `pc.SetCamera` shot.
+- **`PlayDialogFile file`** (15 calls in 9 scripts, 3 more commented out: Heather in the Bradbury, Yukie, the Mandarin, Victor, Nines, Spicoli, Bach, Jack in the tutorial, the Prince; code: the input in `sim::Entity::common_input`, `sim::World::say`; test: "PlayDialogFile: the NPC says the file on its voice, from its eyes, cutting its last line short" in `tests/test_dialogue.cpp`). The NPC voices a line outside a conversation (`InputPlayDialogFile`, 0x102c2890, into the NPC's speech, 0x102c0520).
+  - The file plays on the NPC's voice channel (`CHAN_VOICE`), so it cuts short whatever the NPC was saying. It is heard from the NPC's eyes (OpenBL: 64 units above its feet) at 80 dB, pitch 100, and the NPC's speech volume: 1, which `SetSpeechVolume` would change, but no shipped map or script sends it.
+  - The path is under `sound/`, a leading `sound/` or `*sound/` dropped, written either way round: `\Character\dlg\Main Characters\Heather\line901_col_e.mp3` or `Character/dlg/Chinatown/mandarin/line181_col_e.mp3`. Every file the scripts name outright is in the game.
+  - A `.vcd` would play as a `scripted_scene` instead; no script gives one.
+  - The NPC's mouth moves with the line's `.lip`, as the client's flex setup moves any speaker's. With no scene there are none of its expression or loud events. Captions (`cl_captions`, off by default) are not shown.
 - **`npc.SetGesture`**: both shipped calls (`tourette.dlg` 901, 911) are written `npc.SetDisposition(...) and npc.SetGesture(...)`. `SetDisposition` returns None, so neither runs in the original, and the sequences they name are not on Tourette's model anyway.
 
 Not done:
-- `PlayDialogFile`: an NPC voicing a line outside a conversation, 18 Python calls.
 - The methods that need gameplay OpenBL lacks: `IsFollowerOf` (followers), `HasWeaponEquipped`, `Whisper` (Malkavian whispers). (`SeductiveFeed`, the seduction a reply ends in, is in [feeding.md](../scripting/feeding.md#seduction).)
 
 ## Voice lines

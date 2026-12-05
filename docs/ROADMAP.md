@@ -311,7 +311,8 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] Conversations at interesting places (`intersting_place_conversation`, 47 in 17 maps): the NPCs at a set of places take turns as talker and listeners, the listeners turning to the talker; the murmur and the lines the player overhears (the parking garage, the warehouse, the Society's guards); broken up as the player comes close ([scripting/interesting_places.md](scripting/interesting_places.md#conversations))
 - [ ] Interesting places: rats, dogs and zombies, deaths at a place, the weapon put away, the stops at patrol points
 - [x] Seduction: `SeductiveFeed` from a conversation's reply, the seductive embrace (face to face, the loop, the release to the mesmerized stance), a feed that commits no acts, the seduction camera ([scripting/feeding.md](scripting/feeding.md#seduction))
-- [ ] Dialogue: NPCs walking up to start a conversation, `PlayDialogFile`, `IsFollowerOf`, `HasWeaponEquipped`, `Whisper`; faces of NPCs not talked to, replies fading in (no mouse selection: the original picks replies by number only). (`DialogDiscipline` is called by nothing shipped; the discipline replies' conditions and fonts are done.)
+- [x] Dialogue: NPCs walking up to start a conversation, `PlayDialogFile` (the NPC's voice outside a conversation, its mouth moving) ([formats/dialogue.md](formats/dialogue.md#talkers-inputs-and-outputs))
+- [ ] Dialogue: `IsFollowerOf`, `HasWeaponEquipped`, `Whisper`; faces of NPCs not talked to, replies fading in (no mouse selection: the original picks replies by number only). (`DialogDiscipline` is called by nothing shipped; the discipline replies' conditions and fonts are done.)
 - [ ] UI screens: inventory, character sheet, journal, menus
 - [ ] Input bindings, audio
 

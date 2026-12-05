@@ -45,6 +45,9 @@ public:
     void stop_all();
     // Sounds playing now.
     std::size_t playing() const { return playing_.size(); }
+    // How far into the world's sound `id` its file has played (seconds);
+    // nullopt while it has not started (decoding, no file) or once over.
+    std::optional<float> position(sim::SoundId id) const;
 
 private:
     using Clip = std::shared_ptr<const formats::AudioClip>;

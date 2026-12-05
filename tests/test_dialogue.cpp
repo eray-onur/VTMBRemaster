@@ -1,6 +1,7 @@
 #include "character_rules.hpp"
 #include "openbl/formats/bsp.hpp"
 #include "openbl/formats/dlg.hpp"
+#include "openbl/formats/path.hpp"
 #include "openbl/game/dialogue.hpp"
 #include "openbl/game/nav.hpp"
 #include "openbl/game/npc_actions.hpp"
@@ -423,4 +424,60 @@ TEST_CASE("Dialogue: a silenced talker keeps its dialogue file and its count") {
     world.queue_input("doris", "WillTalk", "1", 0.0, sim::kNoEntity, sim::kNoEntity);
     world.advance(0.1);
     CHECK(world.entity(1)->talks());
+}
+
+TEST_CASE("PlayDialogFile: the NPC says the file on its voice, from its eyes, cutting its last line short") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    // Every file the scripts name outright is there (some build the name:
+    // Yukie's, Spicoli's, the Mandarin's line by number).
+    for (const char* path :
+         {R"(\Character\dlg\Main Characters\Heather\line901_col_e.mp3)",
+          R"(\Character\dlg\Main Characters\Heather\line911_col_e.mp3)",
+          R"(\Character\dlg\Main Characters\Heather\line931_col_e.mp3)",
+          "Character/dlg/Chinatown/mandarin/line181_col_e.mp3", "Character/dlg/Chinatown/mandarin/line181_col_f.mp3",
+          "Character/dlg/Chinatown/mandarin/line171_col_e.mp3", "Character/dlg/Chinatown/mandarin/line171_col_f.mp3",
+          R"(Character\dlg\Giovanni\Victor\line191_col_e.mp3)", "Character/dlg/MAIN CHARACTERS/nines/line691_col_e.mp3",
+          R"(Character\dlg\MAIN CHARACTERS\BACH\line91_col_e.mp3)",
+          "Character/dlg/MAIN CHARACTERS/jack_tutorial/line251_col_e.mp3",
+          "Character/dlg/Downtown LA/prince2/line1278_col_e.mp3"}) {
+        INFO(std::string(path));
+        CHECK(fs.read("sound/" + formats::normalize_game_path(path)));
+    }
+    game::Session session(fs, {"Gangrel", false, [](std::string_view) {}, {}});
+    session.start("sm_diner_1");
+    session.advance(0.1);
+    sim::World& world = session.world();
+    const sim::EntityId doris = world.find_by_name("Doris").front();
+    CHECK(world.voice(doris) == 0);
+    // As the scripts write it: a backslash first, any case.
+    session.scripts().exec(
+        R"(__main__.FindEntityByName('Doris').PlayDialogFile('\Character\dlg\Santa Monica\Doris\line101_col_e.mp3'))");
+    session.advance(0.05);
+    const sim::SoundId first = world.voice(doris);
+    REQUIRE(first != 0);
+    const sim::Sound& s = world.sounds().at(first);
+    CHECK(s.source == doris);
+    CHECK(s.soundlevel == 80);
+    CHECK(s.volume == 1.0f);
+    CHECK(s.pitch == 1.0f);
+    REQUIRE(s.end);
+    CHECK(*s.end - s.start > 0.5); // The file's length.
+    const formats::Vec3 at = world.sound_position(s), feet = world.entity(doris)->position();
+    CHECK(at[2] == doctest::Approx(feet[2] + 64.0f));
+    // The next line cuts it short; "sound/" before it is dropped.
+    world.queue_input("Doris", "PlayDialogFile", "sound/character/dlg/santa monica/doris/line111_col_e.mp3", 0.0,
+                      sim::kNoEntity, sim::kNoEntity);
+    session.advance(0.05);
+    const sim::SoundId second = world.voice(doris);
+    REQUIRE(second != 0);
+    CHECK(second != first);
+    CHECK_FALSE(world.sound_playing(first));
+    CHECK(world.sounds().at(second).path == "character/dlg/santa monica/doris/line111_col_e.mp3");
+    // Over once said.
+    session.advance(*world.sounds().at(second).end - world.time() + 0.1);
+    CHECK(world.voice(doris) == 0);
 }
