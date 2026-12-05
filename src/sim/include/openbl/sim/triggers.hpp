@@ -17,6 +17,9 @@ public:
     virtual bool active() const;
     // Whether NPCs can (spawnflag 2).
     virtual bool active_for_npcs() const;
+    // Whether every NPC is checked against it, whatever its spawnflags (a
+    // werewolf zone's Touch is past the filters).
+    virtual bool sees_all_npcs() const { return false; }
     // Whether physics objects can (spawnflag 8: a prop flying into it).
     bool active_for_props() const;
     // Whether `activator` passes its filter ("filtername"; none: everyone).

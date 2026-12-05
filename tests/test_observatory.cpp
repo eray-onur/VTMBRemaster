@@ -6,6 +6,8 @@
 #include "openbl/sim/character.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/script_host.hpp"
+#include "openbl/game/session.hpp"
+#include "openbl/sim/werewolf.hpp"
 #include "openbl/sim/world.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
 #include "test_support.hpp"
@@ -175,4 +177,51 @@ TEST_CASE("prop_clockhand: turned by its timer's time gone, once round over unit
     const formats::Vec3 p = motion->apply({10, 0, 0});
     CHECK(p[0] == doctest::Approx(0.0f).epsilon(0.02));
     CHECK(p[1] == doctest::Approx(10.0f).epsilon(0.02));
+}
+
+TEST_CASE("Werewolf hints and zones: the map's 132 hints by type; the platform zone reports the player on it") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {});
+    session.start("sp_observatory_2");
+    World& w = session.world();
+    int hints = 0, disabled = 0;
+    const WerewolfHint* death = nullptr;
+    for (const EntityId id : w.find_by_class("info_node_werewolf_hint")) {
+        const auto* h = dynamic_cast<const WerewolfHint*>(w.entity(id));
+        REQUIRE(h);
+        ++hints;
+        disabled += h->enabled() ? 0 : 1;
+        if (h->targetname() == "death_hint") {
+            death = h;
+        }
+    }
+    CHECK(hints == 132);
+    CHECK(disabled == 44);
+    REQUIRE(death);
+    CHECK(death->type() == WerewolfHintType::DeathSequence);
+    CHECK(death->target_name() == "death_hint_endpoint");
+    // The telescope platform's zone (zone_type 3).
+    const WerewolfZone* platform = nullptr;
+    for (const EntityId id : w.find_by_class("trigger_werewolf_zone")) {
+        const auto* z = dynamic_cast<const WerewolfZone*>(w.entity(id));
+        REQUIRE(z);
+        if (z->zone_type() == 3) {
+            platform = z;
+        }
+    }
+    REQUIRE(platform);
+    CHECK(in_brush(w, platform->id(), {-262.0f, 214.0f, 285.0f}));
+    Player& player = *w.player();
+    REQUIRE(player.teleport(w, {-262.0f, 214.0f, 262.0f}));
+    player.move(w, UserCommand{}, 0.05f);
+    w.advance(0.1);
+    CHECK((platform->reports() & werewolf_zone::PlayerOnPlatform) != 0);
+    REQUIRE(player.teleport(w, {-262.0f, 600.0f, 262.0f}));
+    player.move(w, UserCommand{}, 0.05f);
+    w.advance(0.1);
+    CHECK((platform->reports() & werewolf_zone::PlayerOnPlatform) == 0);
 }

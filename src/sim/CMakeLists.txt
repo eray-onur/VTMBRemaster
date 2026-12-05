@@ -33,6 +33,7 @@ add_library(openbl_sim
     cops.cpp
     frenzy.cpp
     world.cpp
+    werewolf.cpp
     zombie.cpp)
 add_library(openbl::sim ALIAS openbl_sim)
 

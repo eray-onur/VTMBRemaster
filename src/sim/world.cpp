@@ -149,7 +149,7 @@ void World::start(bool new_game) {
                 if ((trigger->spawnflags() & 8) && !trigger->changes_level()) {
                     prop_triggers_.push_back({trigger, index, {}});
                 }
-                if ((trigger->spawnflags() & 2) && !trigger->changes_level()) {
+                if (((trigger->spawnflags() & 2) || trigger->sees_all_npcs()) && !trigger->changes_level()) {
                     npc_triggers_.push_back({trigger, index, {}});
                 }
             }

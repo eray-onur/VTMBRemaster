@@ -29,6 +29,7 @@ void add_place_classes(EntityClasses& classes);    // interesting_place.cpp
 void add_cover_classes(EntityClasses& classes);    // cover_hint.cpp
 void add_scene_classes(EntityClasses& classes);    // scene.cpp
 void add_beam_classes(EntityClasses& classes);     // beam.cpp
+void add_werewolf_classes(EntityClasses& classes); // werewolf.cpp
 // item_*: an item lying in the world, picked up by using it (usables.cpp).
 std::unique_ptr<Entity> make_item(EntityId id, formats::BspEntityPairs kv);
 
