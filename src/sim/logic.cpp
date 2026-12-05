@@ -583,10 +583,10 @@ private:
             }
             // Flag_ViewCone: not in the player's view cone (FInViewCone's 3D
             // test, 0x103264d0: ahead of the eyes, and within a cone of 0.5
-            // from 40 units behind them; no line of sight is asked). The
-            // maker's own cone factor is 0 until it has made one, so its
-            // first may appear in view.
-            if (value("Flag_ViewCone") == "1" && primed_) {
+            // from 40 units behind them; no line of sight is asked). (The
+            // original's cone factor is 0 until the maker has made one, so
+            // its first may appear in view: OpenBL leaves that out.)
+            if (value("Flag_ViewCone") == "1") {
                 const formats::Vec3 f = p->view_direction();
                 const formats::Vec3 t{at[0], at[1], at[2] + 36.0f};
                 const float ahead = (t[0] - eye[0]) * f[0] + (t[1] - eye[1]) * f[1] + (t[2] - eye[2]) * f[2];

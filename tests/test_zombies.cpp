@@ -238,20 +238,19 @@ TEST_CASE("Makers: Enable makes one at once, MaxLiveChildren, MaxNPCCount, OnNPC
     world.advance(0.05);
     CHECK(living(world, "solo").size() == 1);
 
-    // Flag_ViewCone: its first may come in view; after that only while the
-    // player looks away.
+    // Flag_ViewCone: only while the player looks away, the first too.
     sim::UserCommand look;
     look.yaw = -90.0f; // At the maker.
     player.move(world, look, 0.01f);
     world.queue_input("cone", "Spawn", "", 0, kNoEntity, kNoEntity);
     world.advance(0.05);
-    REQUIRE(living(world, "seen").size() == 1);
-    world.entity(living(world, "seen")[0])->place(world, {200, -300, 0}, 0);
-    world.queue_input("cone", "Spawn", "", 0, kNoEntity, kNoEntity);
-    world.advance(0.05);
-    CHECK(living(world, "seen").size() == 1);
+    CHECK(living(world, "seen").empty());
     look.yaw = 90.0f; // Away.
     player.move(world, look, 0.01f);
+    world.queue_input("cone", "Spawn", "", 0, kNoEntity, kNoEntity);
+    world.advance(0.05);
+    REQUIRE(living(world, "seen").size() == 1);
+    world.entity(living(world, "seen")[0])->place(world, {200, -300, 0}, 0);
     world.queue_input("cone", "Spawn", "", 0, kNoEntity, kNoEntity);
     world.advance(0.05);
     CHECK(living(world, "seen").size() == 2);
@@ -551,8 +550,7 @@ TEST_CASE("Zombies integration: the lunge, the grab, the hold broken by the keys
     }
     CHECK_FALSE(player.held());
     CHECK(player.grabbed_by() == zombie);
-    REQUIRE(player.grab_left(w)); // The bar stays, empty, while the release plays.
-    CHECK(*player.grab_left(w) == 0.0f);
+    CHECK_FALSE(player.grab_left(w)); // Free: the bar goes at once ("Escaped!").
     const int hurt = player.character()->current("Health");
     bool going = true;
     while (going && t < grabbed + 12.0f) {
@@ -657,7 +655,7 @@ TEST_CASE("Zombies: the AI types by name, cowering until struck, too far from th
     CHECK(zombies.fighting(still));
 }
 
-TEST_CASE("Zombies: struck as it crawls out, it lies down dead without dying; one that ragdolls takes no notice") {
+TEST_CASE("Zombies: struck as it crawls out, it dies; one that ragdolls takes no notice") {
     const auto dir = test::game_dir();
     if (!dir) {
         return;
@@ -697,16 +695,16 @@ TEST_CASE("Zombies: struck as it crawls out, it lies down dead without dying; on
     world.hurt_npc(crawler, 1.0f, 0, player.id());
     world.hurt_npc(limp, 1.0f, 0, player.id());
     step(0.1f);
-    // The one that ragdolls crawls on; the other plays its death alive.
+    // The one that ragdolls crawls on; the other dies, its death played.
     CHECK(zombies.doing(limp) == game::Zombies::Doing::Crawl);
+    CHECK(dead(*world.character(crawler)));
     REQUIRE(actions.playing(crawler));
     CHECK(actions.playing(crawler)->sequence == "Death");
-    CHECK_FALSE(dead(*world.character(crawler)));
     step(3.0f);
-    // A corpse in its place, it gone, and no OnDeath.
+    // A corpse in its place, it gone, and OnDeath fired.
     CHECK(world.entity(crawler)->removed());
     CHECK_FALSE(world.find_by_class("prop_base").empty());
-    CHECK(std::none_of(scripts.calls.begin(), scripts.calls.end(), [](const auto& c) { return c.statement == "died()"; }));
+    CHECK(std::count_if(scripts.calls.begin(), scripts.calls.end(), [](const auto& c) { return c.statement == "died()"; }) == 1);
 }
 
 TEST_CASE("Zombies: a gate zombie goes to its place and bangs the gate; struck, it turns on the player") {

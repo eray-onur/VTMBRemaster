@@ -27,7 +27,7 @@ Read from `vampire.dll`: `CNPC_VZombie` (`NPC_VZombie.cpp`, vtable `0x104d1d3c`)
 1. **`MaxLiveChildren`** of its children are alive. 0 or less means any number.
 2. **A cutscene hides what is in its way** (`events_world`'s `HideCutsceneInterferingEntities`, until `Unhide…`).
 3. **`Flag_NPCClip`:** the maker is within the player's potentially visible set. Despite its name, it means "only where the player cannot see".
-4. **`Flag_ViewCone`:** the maker is in the player's view cone: ahead of the eyes, and within a cone of 0.5 from a point 40 units behind them. No line of sight is asked. The maker's own cone factor is 0 until it has made one, so its first child may appear in view.
+4. **`Flag_ViewCone`:** the maker is in the player's view cone: ahead of the eyes, and within a cone of 0.5 from a point 40 units behind them. No line of sight is asked. (The original lets a maker's first child through; see [Original bugs OpenBL leaves out](#original-bugs-openbl-leaves-out).)
 5. **`MinPCDistance`:** the player is nearer than this. It is 0 in every shipped map.
 6. **Someone stands on the spot:** the player or a living NPC within a flat box 34 units each way at the maker's height.
 
@@ -84,7 +84,7 @@ Its first think is `SCHED_VZOMBIE_CRAWL_OUT_OF_GROUND`: it is shown and plays `A
 
 **A scripted sequence can take it before or during its crawl:** the original's `CanPlaySequence` (`0x10278090`) asks nothing of its schedule. Until something shows it, it stays unseen: `NPCInit` hid it (`EF_NODRAW`), and only the crawl or an `Unhide` clears that. `ScriptUnhide` shows it whether or not it is out of the ground. If its crawl had not begun, it crawls out when the script lets it go. The cemetery's three shot zombies are shown by the map's `ScriptUnhide`, play their scripts, and die without crawling.
 
-**Struck as it crawls out** (`OnTakeDamage`, `0x103e0826`), it does not flinch. One that does not ragdoll has its death forced on it alive: it plays its death and becomes a corpse ([below](#death)) without dying, so `OnDeath` never fires. One that ragdolls takes no notice.
+**Struck as it crawls out** (`OnTakeDamage`, `0x103e0826`), it does not flinch. One that does not ragdoll dies: it plays its death and becomes a corpse ([below](#death)), and `OnDeath` fires. One that ragdolls takes no notice. (The original forces the death on it without killing it; see [Original bugs OpenBL leaves out](#original-bugs-openbl-leaves-out).)
 
 ### AI types
 
@@ -95,7 +95,7 @@ The `ZombieAIType` key (a number), a maker's `Flag_ZombieAIType`, or the `SetZom
 | 0 | `None` | Idle, it goes about its interesting places if it has any. With the player for its enemy it attacks. |
 | 1 | `AttackPlayer` | The player is its enemy from the start. Farther from the player than its `remove_distance` (1024 if not given), it dies. |
 | 2, 3 | `AttackNearestGate`, `AttackNextNearestGate` | Its interesting places. The two are the same code; nothing looks for a gate. See [the gates](#the-gates). |
-| 4 | `AttackRandom` | Set by the input or a maker, it becomes 1, 2 or 3 at random. Written as a key it stays 4 and acts as 2. |
+| 4 | `AttackRandom` | It becomes 1, 2 or 3 at random, whether set by the input, a maker or the key. |
 | 5 | `Idle` | Stands still. |
 | 6 | `Wander` | Its interesting places, as 2. |
 | 7 | `FearPlayer` | Cowers where it stands, turning to keep the player in front of it. |
@@ -127,7 +127,7 @@ Ten times a second (`RunAI`, `0x103df850`), a zombie of type 0 or 1 that sees it
 - **Held** (`0x10169960`): the hold lasts 9 seconds. Each frame with a new press of attack, jump, a movement key or feed takes 0.3 seconds off it. From 1.3 seconds in, the player takes 1 point of claw damage every 0.2 seconds, not soaked. With no key pressed that is 39 points.
 - **Free:** when the hold is over the release plays as the loop's round ends. The zombie never lets go by itself; it dying or being removed ends the hold too.
 - **Meanwhile:** the player cannot move, is seen in third person, puts their weapon away, and makes no frenzy check. The player does not feed on the zombie. No grapple sounds play. Each bite washes the screen red ([damage.md](damage.md#the-damage-fade)), so it stays red from the first bite until 0.4 s after the last.
-- **The bar** ([UI.md](../UI.md#the-zombies-hold)): "BRAINS!!!" with the hold's time left, every frame of the grapple. Broken free, it stays empty while the release plays; when the grapple ends it says "Escaped!" as it fades out. Code: `sim::Player::begin_zombie_grab`, `grab_tick`, `grab_left`; `game::FeedAnimation::start_zombie`; `ui::Hud::draw_grab`.
+- **The bar** ([UI.md](../UI.md#the-zombies-hold)): "BRAINS!!!" with the hold's time left while the player is held. Broken free, it says "Escaped!" at once as it fades out. Code: `sim::Player::begin_zombie_grab`, `grab_tick`, `grab_left`; `game::FeedAnimation::start_zombie`; `ui::Hud::draw_grab`.
 
 No other NPC grabs the player: every other grapple in `vampire.dll` has the player as the attacker.
 
@@ -154,9 +154,36 @@ The Hollywood cemetery's gate zombies come from eight makers with type 2 and `us
 - **The type** `zombie_bang_gate` plays `ACT_IDLE` 1 time in 100 and `ACT_MELEE_ATTACK_HEAVY` (`BangGate`) 5 in 100; the rest of the hundred is its idle too.
 - **The bang:** `BangGate` carries animation event 1003 with option 1. The NPC's handler (`CAI_BaseNPC::HandleAnimEvent`, `0x10274e30`) passes it to its interesting place, which fires `OnAnimEvent1` (`0x102db3e0`). The map takes a point of health off the gate with it (`gate_north,RemoveHealth,1`) and counts it for the quest.
 
+## Original bugs OpenBL leaves out
+
+These look like developer mistakes in `vampire.dll`. OpenBL does what was clearly meant.
+
+1. **The hold's bar after breaking free.** The server hides it as the player breaks free ("Escaped!"), but its per-frame update (`0x10175672`, every frame of the grapple) shows it again at 0 on the next frame, since the grapple lasts until the release ends. So the original shows "BRAINS!!!" over an empty bar through the release, and "Escaped!" only when the grapple ends. OpenBL says "Escaped!" as the player breaks free.
+2. **Struck as it crawls out, a zombie lies down without dying.** `OnTakeDamage` (`0x103e0826`) forces `SCHED_VZOMBIE_ANIMATED_DEATH` on a zombie still alive: it becomes a corpse and is removed, but `OnDeath` never fires, and the maps' counters hang on it (the Giovanni mansion's `zombieKillCounter()` and `gio3_checkAllZombieDead()`). OpenBL kills it, so `OnDeath` fires.
+3. **A `Flag_ViewCone` maker's first child may appear in plain view.** The cone test multiplies by the maker's `m_flStealthVisionCone`, which is 0 until its first `MakeNPC` sets it to 1 (`0x1028fc90`), so the first spawn passes whatever the player looks at. OpenBL applies the cone to the first too.
+4. **`ZombieAIType` 4 (`AttackRandom`) written as a key is never rolled.** Only `SetZombieAIType` (`0x103e0980`), the input and the makers turn it into 1 to 3. As a key it stays 4 and acts as a gate type. OpenBL rolls it as the zombie is first met. (No map uses it.)
+5. **The lunge's timeout.** `TASK_VZOMBIE_FEED_LUNGE_PATH` (`0x103e00ac`, `0x103e00ba`) reads the lunge's *distances* where its times were meant, giving 98 to 160 seconds, and never reads `LungeTimeMin` and `LungeTimeMax`. It shows only when the zombie cannot reach the player: the original's keeps lunge-running after them for minutes. OpenBL uses the times, 3.6 s.
+6. **A zombie whose damage is refused "dies".** The same branch of `OnTakeDamage` forces the death schedule when the base refuses the damage: an `invincible` zombie, or one struck by its own team, that does not ragdoll plays its death and turns into a corpse. OpenBL has no such branch. (No shipped zombie is invincible.)
+7. **The headshot flag is never cleared.** `TraceAttack` (`0x103e0430`) sets `m_bHeadshot` and only a later traced hit clears it, so damage without a trace after a head shot still shows the head's blood. OpenBL works a head shot out for each shot.
+8. **A maker's zombie gets two pairs of fists.** `CNPCMaker_Zombie::MakeNPC` (`0x1034d140`) equips `item_w_zombie_fists` though the zombie's own `NPCInit` (`0x103defc0`) has armed it already: apparently for the 58 makers that name `item_w_fists_zombie`, which is no item. OpenBL gives one.
+
+## A limit of the original kept on record
+
+- **A maker's keys are copied into a buffer of 4,096 bytes** (`ParseMapData`, `0x1034b3c0`) with no check of their length; the child is made from that copy. A maker with more would overflow it in the original. No shipped maker comes near it. OpenBL has no such buffer; should a limit on a maker's keys be wanted, this is the original's.
+
+## Dead or unfinished in the original (not worked on)
+
+None of this does anything in the shipped game, so OpenBL leaves it out:
+
+- **The makers' `SetZombieAIType` inputs.** `CNPCMaker_Zombie::SetSpawnType` (`0x1034cf20`) and its two input handlers (`0x1034d000`, `0x1034d050`) are written but never registered in a datadesc: no map can call them.
+- **`TASK_VZOMBIE_ATTACK_GATE` and `TASK_VZOMBIE_ATTACK_PLAYER`** are registered but in no schedule and handled by no task code.
+- **`COND_VZOMBIE_PLAYER_ATTACKED` and `COND_VZOMBIE_PLAYER_TOOCLOSE`** are registered but never set, so the fear types' "attacked" test is always false: only damage ends their fear.
+- **`AttackNearestGate` and `AttackNextNearestGate`** run the same code: nothing in the zombie looks for a gate, and "next nearest" is never told apart.
+- **The template's `DeathGibParticle`** has a getter (`0x101d4f40`) that nothing calls; the template's own comment says "currently ignored!!".
+- **`SCHED_VZOMBIE_IGNORE_INVESTIGATE_UNKNOWN_ATTACK`** is never chosen: `TranslateSchedule` turns the troika's unknown-attack investigation into the melee attack instead.
+
 ## Where OpenBL differs
 
-- **The lunge's timeout is 3.6 s,** `rules.txt`'s `LungeTimeMin` and `LungeTimeMax`. The original's `TASK_VZOMBIE_FEED_LUNGE_PATH` (`0x103e00ac`, `0x103e00ba`) reads the lunge's *distances* there instead, giving 98 to 160 seconds, and never reads the times. It shows only when the zombie cannot reach the player: the original's keeps lunge-running after them for minutes, OpenBL's gives up after 3.6 s.
 - **Its paths' ends:** the original's end within 24 units of the player (10 for the lunge) or where the player blocks the way; OpenBL's walker stops where the two hulls meet (33 across, centre to centre), which is where the original's are blocked.
 - **A provoked zombie keeps the player as its enemy** for good, standing where it cannot see them. What the original does when its enemy stays unseen (Source's enemy memory and the NPC state falling back to idle) was not read.
 - **Saved:** whether it has crawled out and its AI type. Not what it is doing, nor a grab under way.

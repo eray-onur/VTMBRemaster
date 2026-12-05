@@ -252,8 +252,7 @@ public:
     // and the zombie still there and alive.
     bool held() const { return grab_ && grab_->held; }
     // How much of the hold is left, 0 to 1, as the ProgBar message carries
-    // it every frame of the grapple (0x10175400, from 0x10175672): 0 once
-    // broken free, while the release plays; nullopt with no grapple.
+    // it (0x10175400); nullopt once broken free, or with no grapple.
     std::optional<float> grab_left(const World& world) const;
     // Each frame while grabbed (0x10169960). `pressed`: attack, jump, a
     // movement or turn key or feed newly pressed this frame, which takes

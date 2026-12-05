@@ -77,7 +77,7 @@ Where OpenBL differs: the original drops a boss when its entity is removed, whic
 
 ### The zombie's hold
 
-While a zombie holds the player ([scripting/zombies.md](scripting/zombies.md#the-lunge-and-the-grab)) a bar shows how much of the hold is left, emptying as it runs out and jumping down at each key press. The server sends a `ProgBar` message every frame of the grapple (`0x10175400`): byte 0x81 and the percent left, truncated (0 once broken free, while the release plays); 0x82 and 0 when the grapple ends. The client's `CProgBar` (`client.dll` `0x1005fa90`) shows it:
+While a zombie holds the player ([scripting/zombies.md](scripting/zombies.md#the-lunge-and-the-grab)) a bar shows how much of the hold is left, emptying as it runs out and jumping down at each key press. The server sends a `ProgBar` message (`0x10175400`): byte 0x81 and the percent left, truncated, each frame while the player is held; 0x82 and 0 as they break free. (The original's per-frame update shows it again at 0 through the release, until the grapple ends: OpenBL leaves that out; see [zombies.md](scripting/zombies.md#original-bugs-openbl-leaves-out).) The client's `CProgBar` (`client.dll` `0x1005fa90`) shows it:
 
 - **The art:** the lockpick bar's, `hud/Lockpick_ProgressBar` over `hud/Lockpick_ProgressLiquid`, 256 by 32 on a 1024-by-768 screen. It is centred across, its top 135 of 768 up from the bottom (`0x1005fb40`). The liquid fills as much of it as the percent, from the left, keeping the art's right part (its tip).
 - **Fading** (`0x1005ff70`): shown from hidden it fades in, hidden from shown it fades out, both at 170 of 255 a second (1.5 s). The liquid and the frame fade alike.

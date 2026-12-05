@@ -198,6 +198,12 @@ std::vector<NpcBlow> Zombies::update(sim::World& world, NpcActions& actions, con
         if (!e || e->removed() || !sim::zombie_class(e->classname())) {
             continue;
         }
+        // AttackRandom (4) as a key: one of 1 to 3, as the input and the
+        // makers roll it. (The original reads the key raw and never rolls
+        // it: OpenBL leaves that out.)
+        if (ai_type(*e) == static_cast<int>(sim::ZombieAi::AttackRandom)) {
+            world.entity(id)->set_value("ZombieAIType", std::to_string(std::uniform_int_distribution<int>(1, 3)(rng)));
+        }
         Zombie z;
         // NPCInit (0x103defc0): no grab this soon after it is made.
         z.grab_ready = time + grab.delay_first;
@@ -310,11 +316,13 @@ std::vector<NpcBlow> Zombies::update(sim::World& world, NpcActions& actions, con
             }
             if (z.doing == Doing::Crawl) {
                 // Struck as it crawls out: no flinch. One that does not
-                // ragdoll plays its death alive and becomes a corpse (the
-                // schedule forced on it, 0x103e0826); OnDeath never fires.
+                // ragdoll dies: its death played, OnDeath fired. (The
+                // original forces the death schedule on it alive, 0x103e0826,
+                // so it lies down a corpse without dying and OnDeath never
+                // fires: OpenBL leaves that out.)
                 if (e->value("should_ragdoll") != "1") {
-                    say(*e, "is struck as it crawls out, and lies down dead");
-                    play_death(world, actions, id, z, time);
+                    say(*e, "is struck as it crawls out, and dies");
+                    world.hurt_npc(id, static_cast<float>(sim::hit_points(*c)) + 1.0f, 0, npc->last_attacker());
                     continue;
                 }
             } else {

@@ -815,13 +815,12 @@ bool Player::begin_zombie_grab(World& world, EntityId zombie) {
 }
 
 std::optional<float> Player::grab_left(const World& world) const {
-    if (!grab_) {
+    // Broken free, the bar is hidden at once ("Escaped!"). (The original
+    // hides it there too, but its per-frame update shows it again at 0 for
+    // as long as the release plays: OpenBL leaves that out;
+    // docs/scripting/zombies.md#original-bugs-openbl-leaves-out.)
+    if (!grab_ || !grab_->held || grab_->break_time <= 0) {
         return std::nullopt;
-    }
-    // (Broken free, the original's break time is 0: the percent comes out
-    // below 0 and is held at 0.)
-    if (!grab_->held || grab_->break_time <= 0) {
-        return 0.0f;
     }
     return std::clamp(static_cast<float>((grab_->break_at - world.time()) / grab_->break_time), 0.0f, 1.0f);
 }
