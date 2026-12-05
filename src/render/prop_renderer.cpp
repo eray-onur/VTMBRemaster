@@ -384,6 +384,30 @@ void PropRenderer::fit_box(Instance& inst) const {
     inst.maxs = {hi.x, hi.y, hi.z};
 }
 
+struct PropRenderer::ParsedModel {
+    formats::MdlFile mdl;
+    formats::VtxFile vtx;
+};
+
+std::shared_ptr<const PropRenderer::ParsedModel> PropRenderer::parsed(const std::string& path) {
+    if (const auto it = parsed_.find(path); it != parsed_.end()) {
+        return it->second;
+    }
+    std::shared_ptr<ParsedModel> out;
+    try {
+        const std::string base = path.substr(0, path.size() - 4);
+        const auto mdl_data = assets_.read(path);
+        const auto vtx_data = assets_.read(base + ".dx80.vtx");
+        if (mdl_data && vtx_data) {
+            out = std::make_shared<ParsedModel>(ParsedModel{formats::parse_mdl(*mdl_data), formats::parse_vtx(*vtx_data)});
+        }
+    } catch (const std::exception&) {
+        out.reset();
+    }
+    parsed_.emplace(path, out);
+    return out;
+}
+
 const PropRenderer::Model* PropRenderer::load_model(const std::string& path, const std::string& pose) {
     const std::string key = pose.empty() ? path : path + "|" + pose;
     if (auto it = models_.find(key); it != models_.end()) {
@@ -391,12 +415,10 @@ const PropRenderer::Model* PropRenderer::load_model(const std::string& path, con
     }
     std::unique_ptr<Model> model;
     try {
-        const std::string base = path.substr(0, path.size() - 4);
-        auto mdl_data = assets_.read(path);
-        auto vtx_data = assets_.read(base + ".dx80.vtx");
-        if (mdl_data && vtx_data) {
-            const auto mdl = formats::parse_mdl(*mdl_data);
-            const auto vtx = formats::parse_vtx(*vtx_data);
+        const auto files = parsed(path);
+        if (files) {
+            const formats::MdlFile& mdl = files->mdl;
+            const formats::VtxFile& vtx = files->vtx;
             if (mdl.checksum != vtx.checksum || vtx.body_parts.size() != mdl.body_parts.size()) {
                 throw formats::FormatError("mdl/vtx mismatch");
             }
@@ -813,11 +835,13 @@ std::uint32_t PropRenderer::pose_steps(const std::string& path, const std::strin
                     !formats::iequals(s.label, sequence)) {
                     continue;
                 }
-                // A step a frame, 15 a second at most, 256 in all; one for a single frame.
+                // 60 steps a second (the poses between frames sampled as the
+                // original's renderer blends them), 256 in all; one for a
+                // single frame.
                 const auto& a = mdl.animations[static_cast<std::size_t>(s.animation)];
                 const std::uint32_t frames = a.frame_count > 1 ? a.frame_count - 1 : 1;
                 const float seconds = a.fps > 0 ? static_cast<float>(frames) / a.fps : 0.0f;
-                steps = std::clamp(std::min(frames, static_cast<std::uint32_t>(seconds * 15.0f + 0.5f)), 1u, 256u);
+                steps = a.frame_count > 1 ? std::clamp(static_cast<std::uint32_t>(seconds * 60.0f + 0.5f), 1u, 256u) : 1u;
                 break;
             }
         }

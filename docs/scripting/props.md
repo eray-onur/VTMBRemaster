@@ -35,7 +35,7 @@ Switches, buttons, the props maps animate, the ornaments NPCs hold, and two smal
   - A name the model lacks does nothing (`hw_luckystar_1`'s werewolf is sent `dance01`; its model has `dance`).
 - Bloodlines has no `DefaultAnim`, `SetDefaultAnimation` or `prop_dynamic_override`. `demo_sequence` is an editor key the game does not read.
 
-**Drawing.** Prop meshes are posed on the CPU, so a playing sequence is shown in steps: one per frame of the sequence, at most 15 a second and 256 in all, each step's mesh made once and kept. Short animations (a manhole, a gate) look as they should; the long cinematic ones are coarse.
+**Drawing.** Prop meshes are posed on the CPU, so a playing sequence is shown in steps: 60 a second (the poses between its frames sampled, as the original's renderer blends them) and 256 in all, each step's mesh made once and kept. So a fridge's or a gate's swing is smooth at up to 60 frames a second; sequences longer than about 4 seconds get fewer steps a second (the long cinematic ones are coarse). (At 15 a second, as before, the fridge doors visibly stepped.)
 
 ## Ornaments (`prop_dynamic_ornament`)
 

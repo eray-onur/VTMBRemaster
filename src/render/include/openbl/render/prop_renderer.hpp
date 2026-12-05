@@ -81,7 +81,7 @@ public:
     // A model entity playing one of its sequences (a switch thrown, a gate
     // banged open: sim::Entity::animation): posed by `sequence` (its label)
     // at `cycle` (0 to 1). The mesh is posed on the CPU, so the cycle is
-    // taken in steps: one per frame of the sequence, 15 a second at most
+    // taken in steps: 60 a second (between its frames too), 256 at most
     // and 256 in all; each step's mesh is made once and kept. Nothing
     // happens for a model without that sequence.
     void set_entity_pose(std::int32_t entity, const std::string& sequence, float cycle);
@@ -219,6 +219,11 @@ private:
     std::unique_ptr<rhi::Sampler> sampler_;
     std::array<std::array<std::unique_ptr<rhi::Pipeline>, 2>, 3> pipelines_; // [blend][cull]
     std::unordered_map<std::string, std::unique_ptr<Model>> models_; // Null caches failures.
+    // A model's files as parsed, kept for its poses (each pose is skinned
+    // from them without reading and parsing them again); null: unreadable.
+    struct ParsedModel;
+    std::unordered_map<std::string, std::shared_ptr<const ParsedModel>> parsed_;
+    std::shared_ptr<const ParsedModel> parsed(const std::string& path);
     std::unordered_map<std::string, std::uint32_t> pose_steps_;      // By "path|sequence".
     std::unordered_map<std::int32_t, std::vector<std::size_t>> entity_instances_; // Built when first asked.
     std::vector<Instance> instances_;
