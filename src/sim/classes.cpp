@@ -18,6 +18,7 @@ const EntityClasses& entity_classes() {
         add_place_classes(c);
         add_cover_classes(c);
         add_scene_classes(c);
+        add_beam_classes(c);
         return c;
     }();
     return classes;

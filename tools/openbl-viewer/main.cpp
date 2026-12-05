@@ -43,6 +43,8 @@
 #include "openbl/game/npc_owner.hpp"
 #include "openbl/game/npc_places.hpp"
 #include "openbl/game/chang_brothers.hpp"
+#include "openbl/render/beam_renderer.hpp"
+#include "openbl/sim/beam.hpp"
 #include "openbl/game/choreo_scenes.hpp"
 #include "openbl/game/npc_patrols.hpp"
 #include "openbl/game/scripted_sequences.hpp"
@@ -728,6 +730,7 @@ public:
         }
         if (options.ropes) {
             ropes_ = std::make_unique<render::RopeRenderer>(device, *materials_, bsp_);
+            beams_ = std::make_unique<render::BeamRenderer>(device, *materials_);
             std::cout << "ropes: " << ropes_->stats().ropes << " (" << ropes_->stats().missing_materials
                       << " with a missing material)\n";
         }
@@ -2410,6 +2413,23 @@ private:
         if (detail_props_) {
             detail_props_->draw(cmd, m, {eye.x, eye.y, eye.z}, fog, settings_.visibility);
         }
+        // The beams shown now: added to what is behind, so drawn before the
+        // translucent pass in any order (OpenBL's: the original sorts them
+        // with the translucent entities).
+        if (beams_ && simulation_) {
+            std::vector<render::BeamDraw> beams;
+            for (sim::EntityId id = 0; id < simulation_->entity_count(); ++id) {
+                const auto* beam = dynamic_cast<const sim::EnvBeam*>(simulation_->entity(id));
+                if (!beam) {
+                    continue;
+                }
+                if (const auto b = beam->view(*simulation_)) {
+                    beams.push_back({{b->start[0], b->start[1], b->start[2]}, {b->end[0], b->end[1], b->end[2]},
+                                     b->width, b->noise, b->color, b->material, b->scroll, b->shade_start, b->shade_end});
+                }
+            }
+            beams_->draw(cmd, m, {eye.x, eye.y, eye.z}, beams, settings_.time);
+        }
         draw_translucent(cmd, m, to_array(view), eye, fog, false, 1.0f, prop_settings, &character_settings);
     }
 
@@ -2526,6 +2546,7 @@ private:
     std::unique_ptr<render::ParticleRenderer> particles_;
     std::unique_ptr<render::SpriteRenderer> sprites_;
     std::unique_ptr<render::RopeRenderer> ropes_;
+    std::unique_ptr<render::BeamRenderer> beams_; // env_beam (docs/scripting/beams.md).
     std::unique_ptr<render::DetailPropRenderer> detail_props_;
     bool draw_sprites_ = true; // false: --no-sprites.
     bool prop_fade_ = true;    // false: --no-prop-fade.

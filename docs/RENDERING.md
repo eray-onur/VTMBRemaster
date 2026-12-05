@@ -239,6 +239,10 @@ Not done: scripts switching sprites on and off (the traffic lights cycle every 4
 - **Light**: at each node, the mean of the six faces of the prop-lighting ambient cube with all lights folded in ([Models](#models-vertexlitgeneric)), encoded (^(1/2.2)) and clamped per channel to `$minlight`–`$maxlight`, interpolated along the rope. The normal map's light direction is taken as the strip's facing, so the shading term is the normal map's z. The engine's light direction and constant are not known. Unlit materials take the base texture alone.
 - `Type`, `Collide`, `Barbed`, and ropes moving between keyframes are not modelled. Ropes are not culled. `openbl-viewer --no-ropes` hides them.
 
+## Beams (`env_beam`)
+
+Lasers and arcs between two entities, drawn by `render::BeamRenderer`: strips facing the camera, jagged by their noise, the texture tiled and scrolling along them, added to what is behind. They are drawn after the opaque world and before the translucent pass. [scripting/beams.md](scripting/beams.md) has what they do and which drawing choices are OpenBL's.
+
 ## Translucent order
 
 The original draws translucent things in BSP order, back to front from the eye, as Source does:

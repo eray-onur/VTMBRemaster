@@ -1,5 +1,7 @@
 #include "openbl/formats/bsp.hpp"
 #include "openbl/formats/entity_io.hpp"
+#include "openbl/sim/beam.hpp"
+#include "openbl/sim/character.hpp"
 #include "openbl/sim/filters.hpp"
 #include "openbl/sim/npc.hpp"
 #include "openbl/sim/player.hpp"
@@ -1855,4 +1857,116 @@ TEST_CASE("Pushers: hw_warrens_4's fan carries the player, and they slip through
     CHECK(lowest == doctest::Approx(-511.97f).epsilon(0.001)); // ...and is at the bottom of the shaft.
     CHECK(player.on_ground());
     CHECK(player.passing_through() == kNoEntity);
+}
+
+TEST_CASE("Beams: on, struck for its life again and again, switched off; its damage to the player crossing it") {
+    RecordingScriptHost scripts;
+    World world(map_from(R"(
+{ "classname" "worldspawn" }
+{ "classname" "info_target" "targetname" "a" "origin" "0 0 40" }
+{ "classname" "info_target" "targetname" "b" "origin" "200 0 40" }
+{ "classname" "env_beam" "targetname" "laser" "LightningStart" "a" "LightningEnd" "b" "life" "0" "damage" "100"
+  "BoltWidth" "10" "NoiseAmplitude" "0" "texture" "materials/sprites/beama.vmt" "rendercolor" "255 0 0" "renderamt" "200" }
+{ "classname" "env_beam" "targetname" "arc" "LightningStart" "a" "LightningEnd" "b" "life" ".1" "StrikeTime" "2"
+  "spawnflags" "385" "NoiseAmplitude" "200" "BoltWidth" "6" "texture" "materials/sprites/beama.vmt" }
+)"),
+                &scripts);
+    world.start();
+    const auto* laser = dynamic_cast<const EnvBeam*>(world.entity(named(world, "laser")));
+    const auto* arc = dynamic_cast<const EnvBeam*>(world.entity(named(world, "arc")));
+    REQUIRE(laser);
+    REQUIRE(arc);
+    world.advance(0.01);
+    // Not "Start on": off until turned on. The arc (spawnflag 1) strikes at
+    // once, shown its life (0.1 s), and again its life and StrikeTime on.
+    CHECK_FALSE(laser->view(world));
+    REQUIRE(arc->view(world));
+    CHECK(arc->view(world)->shade_start);
+    CHECK(arc->view(world)->shade_end);
+    world.advance(0.2);
+    CHECK_FALSE(arc->view(world));
+    world.advance(1.93);
+    CHECK(arc->view(world));
+    // On: between its ends, its colour and alpha.
+    world.queue_input("laser", "TurnOn", "", 0, kNoEntity, kNoEntity);
+    world.advance(0.05);
+    const auto v = laser->view(world);
+    REQUIRE(v);
+    CHECK(v->start[0] == doctest::Approx(0.0f));
+    CHECK(v->end[0] == doctest::Approx(200.0f));
+    CHECK(v->color[0] == doctest::Approx(1.0f));
+    CHECK(v->color[3] == doctest::Approx(200.0f / 255.0f));
+    CHECK(v->material == "sprites/beama");
+    CHECK(v->width == doctest::Approx(10.0f));
+    // Width and Noise change how it is drawn on for good, not a strike.
+    world.queue_input("laser", "Width", "1", 0, kNoEntity, kNoEntity);
+    world.queue_input("laser", "Noise", "3", 0, kNoEntity, kNoEntity);
+    world.queue_input("arc", "Width", "1", 0, kNoEntity, kNoEntity);
+    world.advance(0.01);
+    CHECK(laser->view(world)->width == doctest::Approx(1.0f));
+    CHECK(laser->view(world)->noise == doctest::Approx(3.0f));
+    world.queue_input("laser", "TurnOff", "", 0, kNoEntity, kNoEntity);
+    world.advance(0.05);
+    CHECK_FALSE(laser->view(world));
+    // Off, struck once: shown for its life all the same.
+    world.queue_input("arc", "TurnOff", "", 0, kNoEntity, kNoEntity);
+    world.advance(0.2);
+    CHECK_FALSE(arc->view(world));
+    world.queue_input("arc", "StrikeOnce", "", 0, kNoEntity, kNoEntity);
+    world.advance(0.05);
+    REQUIRE(arc->view(world));
+    CHECK(arc->view(world)->width == doctest::Approx(6.0f)); // BoltWidth still.
+    world.advance(0.1);
+    CHECK_FALSE(arc->view(world));
+    world.advance(3.0);
+    CHECK_FALSE(arc->view(world)); // Not striking again.
+}
+
+TEST_CASE("Beams integration: the Malkavian mansion's beams shine; the Fu lab's lasers hurt the player crossing them") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    {
+        const auto bsp = formats::parse_bsp(*fs.read("maps/la_malkavian_2.bsp"));
+        RecordingScriptHost scripts;
+        World world(bsp, &scripts);
+        world.set_files(&fs);
+        world.start();
+        world.advance(0.1);
+        int shown = 0;
+        for (EntityId id = 0; id < world.entity_count(); ++id) {
+            if (const auto* b = dynamic_cast<const EnvBeam*>(world.entity(id)); b && b->view(world)) {
+                ++shown;
+            }
+        }
+        CHECK(shown >= 13); // The "Start on" ones not hidden.
+    }
+    {
+        const auto bsp = formats::parse_bsp(*fs.read("maps/ch_fulab_1.bsp"));
+        RecordingScriptHost scripts;
+        World world(bsp, &scripts);
+        world.set_files(&fs);
+        const sim::Rules rules = sim::Rules::load(fs);
+        world.set_rules(&rules);
+        world.set_player_character(sim::Character::from_template(rules, "Player_Brujah", 1));
+        world.start();
+        Player& player = world.spawn_player();
+        world.advance(0.1);
+        const EntityId beam = named(world, "beam_1");
+        const auto* laser = dynamic_cast<const EnvBeam*>(world.entity(beam));
+        REQUIRE(laser);
+        world.queue_input("beam_1", "TurnOn", "", 0, kNoEntity, kNoEntity);
+        world.advance(0.05);
+        const auto v = laser->view(world);
+        REQUIRE(v);
+        // The player in its way: 600 a second, a tenth of a second at a time.
+        const formats::Vec3 mid{(v->start[0] + v->end[0]) * 0.5f, (v->start[1] + v->end[1]) * 0.5f,
+                                std::min(v->start[2], v->end[2]) - 30.0f};
+        REQUIRE(player.teleport(world, mid));
+        const int before = player.character()->current("Health"); // (The damage taken.)
+        world.advance(0.35);
+        CHECK(player.character()->current("Health") > before);
+    }
 }

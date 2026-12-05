@@ -6,6 +6,7 @@ add_library(openbl_render
     particle_renderer.cpp
     prop_lighting.cpp
     prop_renderer.cpp
+    beam_renderer.cpp
     rope_renderer.cpp
     screen_feedback.cpp
     sky_renderer.cpp
@@ -34,6 +35,8 @@ openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/shadow.hlsl vert v
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/shadow.hlsl frag ps_main openbl_shadow_ps)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/particle.hlsl vert vs_main openbl_particle_vs)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/particle.hlsl frag ps_main openbl_particle_ps)
+openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/beam.hlsl vert vs_main openbl_beam_vs)
+openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/beam.hlsl frag ps_main openbl_beam_ps)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/rope.hlsl vert vs_main openbl_rope_vs)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/rope.hlsl frag ps_main openbl_rope_ps)
 openbl_add_shader(openbl_render ${PROJECT_SOURCE_DIR}/shaders/sprite.hlsl vert vs_main openbl_sprite_vs)
