@@ -10,7 +10,10 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
+#include <deque>
+#include <functional>
 #include <map>
 #include <sstream>
 #include <string>
@@ -215,10 +218,37 @@ constexpr std::uint32_t kMonitorResolution = 512;
 
 } // namespace
 
+// The decals made in play: each its vertices and indices, the buffers made
+// again from them when they change, the old ones kept a while for the
+// frames still drawing with them.
+struct WorldRenderer::DynamicDecals {
+    const BspFile* bsp = nullptr;
+    std::vector<std::array<float, 2>> lightmap_offsets;
+    std::vector<char> fixed_faces; // Faces that never move (made on the first decal).
+    std::function<void(Vertex&, std::size_t, const std::array<float, 2>&)> light;
+    struct Decal {
+        const RenderMaterial* material = nullptr;
+        std::vector<Vertex> vertices;
+        std::vector<std::uint32_t> indices; // Into its own vertices.
+    };
+    std::deque<Decal> decals;
+    bool dirty = false;
+    std::unique_ptr<rhi::Buffer> vertices_buffer, indices_buffer;
+    std::vector<Batch> batches; // One per material.
+    struct Retired {
+        std::unique_ptr<rhi::Buffer> vertices, indices;
+        std::vector<Batch> batches;
+        std::uint64_t at = 0;
+    };
+    std::deque<Retired> retired;
+    std::uint64_t draws = 0;
+};
+
 WorldRenderer::WorldRenderer(rhi::Device& device, MaterialSystem& materials, const BspFile& bsp,
                              const std::vector<std::string>& shown)
-    : device_(device), styles_(bsp) {
-    std::vector<std::array<float, 2>> lightmap_offsets;
+    : device_(device), styles_(bsp), dynamic_(std::make_unique<DynamicDecals>()), materials_(&materials) {
+    dynamic_->bsp = &bsp;
+    std::vector<std::array<float, 2>>& lightmap_offsets = dynamic_->lightmap_offsets;
     build_lightmap_atlas(bsp, lightmap_offsets);
     const float inv_w = 1.0f / static_cast<float>(stats_.lightmap_width);
     const float inv_h = 1.0f / static_cast<float>(stats_.lightmap_height);
@@ -454,7 +484,8 @@ WorldRenderer::WorldRenderer(rhi::Device& device, MaterialSystem& materials, con
     std::vector<std::uint32_t> indices;
     // Lightmap coordinates and styles of a point on face `f`, from its
     // face-relative luxel position.
-    auto light_vertex = [&](Vertex& out, std::size_t f, const std::array<float, 2>& luxel) {
+    auto light_vertex = [this, &bsp, &lightmap_offsets, inv_w, inv_h](Vertex& out, std::size_t f,
+                                                                      const std::array<float, 2>& luxel) {
         const BspFace& face = bsp.faces[f];
         const bool lit = face_has_lightmap(bsp, face);
         if (lit) {
@@ -492,6 +523,7 @@ WorldRenderer::WorldRenderer(rhi::Device& device, MaterialSystem& materials, con
             out.styles[0] = 0; // The white luxel, at full brightness.
         }
     };
+    dynamic_->light = light_vertex;
     for (const auto& [key, faces] : by_material) {
         const RenderMaterial& mat = materials.material(std::get<0>(key));
         stats_.missing_materials += mat.missing;
@@ -834,6 +866,153 @@ WorldRenderer::WorldRenderer(rhi::Device& device, MaterialSystem& materials, con
 }
 
 WorldRenderer::~WorldRenderer() = default;
+
+namespace {
+constexpr std::size_t kMaxDynamicDecals = 4096; // r_decals.
+constexpr std::uint64_t kRetireAfter = 64;      // Opaque draws (several a frame) before old buffers go.
+} // namespace
+
+bool WorldRenderer::add_decal(const std::string& material, const formats::Vec3& origin, float reach,
+                              const std::optional<formats::Vec3>& facing) {
+    DynamicDecals& d = *dynamic_;
+    if (!d.bsp || !materials_ || !d.light) {
+        return false;
+    }
+    const RenderMaterial& mat = materials_->material(material);
+    if (mat.missing || mat.skip || !mat.base) {
+        return false;
+    }
+    const auto& size = mat.base->desc();
+    const auto pieces = formats::project_decal(*d.bsp, origin, static_cast<float>(size.width) * mat.decal_scale,
+                                               static_cast<float>(size.height) * mat.decal_scale, reach,
+                                               facing ? &*facing : nullptr);
+    const BspFile& bsp = *d.bsp;
+    if (d.fixed_faces.empty()) {
+        // Every face but those of brush entities that move or go.
+        d.fixed_faces.assign(bsp.faces.size(), 1);
+        static constexpr std::string_view kMoving[] = {"func_door", "func_movelinear", "func_rotating", "func_train",
+                                                       "func_tracktrain", "func_breakable", "func_physbox",
+                                                       "func_button", "func_rot_button", "func_plat", "func_pushable",
+                                                       "func_keyframed", "func_water_analog", "momentary_"};
+        for (const auto& e : bsp.entities) {
+            const std::string model = entity_value(e, "model");
+            const std::string cls = entity_value(e, "classname");
+            if (model.size() < 2 || model[0] != '*' ||
+                std::none_of(std::begin(kMoving), std::end(kMoving), [&](std::string_view m) { return cls.starts_with(m); })) {
+                continue;
+            }
+            const std::size_t index = std::strtoul(model.c_str() + 1, nullptr, 10);
+            if (index == 0 || index >= bsp.models.size()) {
+                continue;
+            }
+            const auto& m = bsp.models[index];
+            for (std::int32_t i = 0; i < m.num_faces; ++i) {
+                const auto f = static_cast<std::size_t>(m.first_face + i);
+                if (f < d.fixed_faces.size()) {
+                    d.fixed_faces[f] = 0;
+                }
+            }
+        }
+    }
+    constexpr float kLift = 0.1f; // As the infodecals.
+    DynamicDecals::Decal decal;
+    decal.material = &mat;
+    for (const auto& piece : pieces) {
+        if (piece.face >= d.fixed_faces.size() || !d.fixed_faces[piece.face]) {
+            continue;
+        }
+        const auto base = static_cast<std::uint32_t>(decal.vertices.size());
+        for (std::size_t v = 0; v < piece.positions.size(); ++v) {
+            Vertex out{};
+            for (std::size_t k = 0; k < 3; ++k) {
+                out.position[k] = piece.positions[v][k] + piece.normal[k] * kLift;
+            }
+            out.uv[0] = piece.uvs[v][0];
+            out.uv[1] = piece.uvs[v][1];
+            d.light(out, piece.face, piece.lightmap_uvs[v]);
+            std::copy(piece.normal.begin(), piece.normal.end(), out.normal);
+            decal.vertices.push_back(out);
+        }
+        for (std::uint32_t k = 2; k < piece.positions.size(); ++k) {
+            decal.indices.insert(decal.indices.end(), {base, base + k - 1, base + k});
+        }
+    }
+    if (decal.indices.empty()) {
+        return false;
+    }
+    d.decals.push_back(std::move(decal));
+    if (d.decals.size() > kMaxDynamicDecals) {
+        d.decals.pop_front();
+    }
+    d.dirty = true;
+    return true;
+}
+
+std::size_t WorldRenderer::decal_count() const {
+    return dynamic_->decals.size();
+}
+
+void WorldRenderer::draw_dynamic_decals(rhi::CommandList& cmd, const std::array<float, 16>& view_projection,
+                                        const WorldDrawSettings& settings) {
+    DynamicDecals& d = *dynamic_;
+    ++d.draws;
+    while (!d.retired.empty() && d.draws - d.retired.front().at > kRetireAfter) {
+        d.retired.pop_front();
+    }
+    if (d.dirty) {
+        d.dirty = false;
+        if (d.vertices_buffer) {
+            d.retired.push_back({std::move(d.vertices_buffer), std::move(d.indices_buffer), std::move(d.batches), d.draws});
+        }
+        d.batches.clear();
+        std::vector<Vertex> vertices;
+        std::vector<std::uint32_t> indices;
+        // Grouped by material, each its own draw, in the order first made.
+        std::vector<const RenderMaterial*> order;
+        for (const auto& decal : d.decals) {
+            if (std::find(order.begin(), order.end(), decal.material) == order.end()) {
+                order.push_back(decal.material);
+            }
+        }
+        for (const RenderMaterial* m : order) {
+            Batch batch;
+            batch.material = m;
+            batch.decal = true;
+            batch.first_index = static_cast<std::uint32_t>(indices.size());
+            for (const auto& decal : d.decals) {
+                if (decal.material != m) {
+                    continue;
+                }
+                const auto base = static_cast<std::uint32_t>(vertices.size());
+                vertices.insert(vertices.end(), decal.vertices.begin(), decal.vertices.end());
+                for (const std::uint32_t i : decal.indices) {
+                    indices.push_back(base + i);
+                }
+            }
+            batch.index_count = static_cast<std::uint32_t>(indices.size()) - batch.first_index;
+            MaterialSystem& ms = *materials_;
+            const rhi::Texture* textures[] = {m->base, m->base2, lightmap_.get(), m->envmap ? m->envmap : ms.black_cube(),
+                                              m->envmap_mask ? m->envmap_mask : ms.white(),
+                                              m->bumpmap ? m->bumpmap : ms.white(), m->detail ? m->detail : ms.white()};
+            batch.bind_group = device_.create_bind_group(*decal_pipelines_[0], *decal_sampler_, textures);
+            d.batches.push_back(std::move(batch));
+        }
+        if (!vertices.empty()) {
+            d.vertices_buffer = device_.create_buffer({vertices.size() * sizeof(Vertex), rhi::BufferUsage::Vertex},
+                                                      std::as_bytes(std::span(vertices)));
+            d.indices_buffer = device_.create_buffer({indices.size() * sizeof(std::uint32_t), rhi::BufferUsage::Index},
+                                                     std::as_bytes(std::span(indices)));
+        }
+    }
+    if (!d.vertices_buffer || d.batches.empty() || settings.skybox) {
+        return;
+    }
+    cmd.set_vertex_buffer(*d.vertices_buffer);
+    cmd.set_index_buffer(*d.indices_buffer);
+    draw_batches(cmd, d.batches, view_projection, settings);
+    cmd.set_vertex_buffer(*vertices_);
+    cmd.set_index_buffer(*indices_);
+}
 
 void WorldRenderer::create_water_targets(std::uint32_t width, std::uint32_t height) {
     const bool built = water_.empty() || water_.front().bind_group;
@@ -1178,6 +1357,7 @@ void WorldRenderer::draw_opaque(rhi::CommandList& cmd, const std::array<float, 1
     cmd.set_index_buffer(*indices_);
     draw_batches(cmd, opaque_, view_projection, settings);
     draw_batches(cmd, decals_, view_projection, settings);
+    draw_dynamic_decals(cmd, view_projection, settings);
 }
 
 void WorldRenderer::draw_water_surfaces(rhi::CommandList& cmd, const std::array<float, 16>& view_projection,

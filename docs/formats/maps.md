@@ -62,7 +62,7 @@ Also decoded: world lights (15), nodes (5), leafs (10), visibility (4), leaf fac
 |---|---|---|
 | 0 | `u32[8]` | average light colour per style (`ColorRGBExp32`) |
 | 32 | `u16` | plane |
-| 34 | `u8, u8` | side, on node |
+| 34 | `u8, u8` | side, on node: `side` is the low bit of the face's plane number, as vbsp writes it; planes come in pairs, the even one (the nodes') and its opposite, so the plane a face names already faces out of its front, and `side` says only how it lies against its node's plane |
 | 36 | `i32` | first surfedge |
 | 40 | `u16` | surfedge count |
 | 42 | `u16` | texinfo |
@@ -196,7 +196,9 @@ There are 4,609 `infodecal` entities across 80 maps, each with only a `texture` 
 - **Clipping:** the decal rectangle is clipped to each face, so a decal in a corner wraps onto both walls.
 - **Orientation:** the decal's up axis follows world +z on walls and world +y on floors and ceilings. This is our choice, not taken from the engine. Parking-bay stencils in `la_parkinggarage_1` read correctly from the lane on both rows, and Santa Monica's posters read correctly, but other orientations are unconfirmed until there are screenshots of the original.
 
-This places 4,520 of 4,609 decals on the world (98.1%; 4,401 with front faces alone) at a test size of 32 × 32; at their real sizes the displacement rule places a few large sprays more (`hw_hub_1`: 3). **Props:** `PropRenderer` projects the rest onto the nearest prop surface within 8 units, in the prop's model space, using the decal's `$modelmaterial` variant if it has one; this finds only a handful (one in `sp_tutorial_1`).
+The front of a face is its own plane's normal, whatever its `side`. (Read the other way, as OpenBL did until it placed bullet holes, the decals on a face with side 1, about a third of them, went on its back, lifted into the wall and hidden: `sm_apartment_1`'s door numbers among them.)
+
+This places 4,513 of 4,609 decals on the world (97.9%) at a test size of 32 × 32; at their real sizes the displacement rule places a few large sprays more (`hw_hub_1`: 3). **Props:** `PropRenderer` projects the rest onto the nearest prop surface within 8 units, in the prop's model space, using the decal's `$modelmaterial` variant if it has one; this finds only a handful (one in `sp_tutorial_1`).
 
 **The original's rule**, read from Bloodlines' `engine.dll` (`R_DecalNode` at `0x20085510`, the leaf pass at `0x20084f70`, `R_DecalCreate` at `0x20084af0`, found through its `psurface NULL in R_DecalCreate!` message): a face lying on a BSP node takes the decal when the origin is within 4 units of the node's plane, in front or behind (`DECAL_DISTANCE`, the constants 4.0 and −4.0); a detail face in a leaf, when |distance to its plane| < 4; a displacement, when its bounds overlap the origin ± the decal's half size. So the decals left over (about 85, mostly graffiti sprays and posters 20 to 64 units in front of walls, such as `sm_hub_1`'s five sprays above the alley dumpsters and `la_expipe_1`'s upstairs posters, 64 units in front of the wall above copies placed correctly downstairs) are not drawn in the original either. OpenBL's 8-unit fallback behind a surface goes beyond the original: decals 4 to 8 units behind (a light switch, tunnel lights) are drawn in OpenBL only. They look intended, so OpenBL keeps them.
 

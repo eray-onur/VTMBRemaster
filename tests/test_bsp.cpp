@@ -683,6 +683,48 @@ TEST_CASE("BSP decal projection") {
     CHECK(max_u == doctest::Approx(0.625f));
 }
 
+TEST_CASE("BSP decal projection: a face's own plane faces out of its front, whatever its side") {
+    // A floor face at z = 0 (its plane the pair's even one, side 0) and the
+    // ceiling below it (the odd one, already facing down, side 1: vbsp
+    // writes the plane's number's low bit as the side).
+    BspFile bsp;
+    bsp.planes.push_back({{0, 0, 1}, 0});
+    bsp.planes.push_back({{0, 0, -1}, 0});
+    bsp.vertices = {{-64, -64, 0}, {-64, 64, 0}, {64, 64, 0}, {64, -64, 0}};
+    bsp.edges = {{0, 1}, {1, 2}, {2, 3}, {3, 0}};
+    bsp.edges.insert(bsp.edges.end(), {{0, 3}, {3, 2}, {2, 1}, {1, 0}}); // The ceiling's, wound the other way.
+    bsp.surf_edges = {0, 1, 2, 3, 4, 5, 6, 7};
+    bsp.texdatas.push_back({});
+    bsp.texdatas[0].material = "concrete/floor";
+    bsp.texinfos.push_back({});
+    bsp.texinfos[0].texdata = 0;
+    BspFace floor;
+    floor.num_edges = 4;
+    BspFace ceiling = floor;
+    ceiling.plane = 1;
+    ceiling.side = 1;
+    ceiling.first_edge = 4;
+    bsp.faces = {floor, ceiling};
+    BspModel world;
+    world.num_faces = 2;
+    bsp.models.push_back(world);
+    // From below, on the ceiling, facing down.
+    const auto below = project_decal(bsp, {0, 0, -2}, 16, 16);
+    REQUIRE(below.size() == 1);
+    CHECK(below[0].face == 1);
+    CHECK(below[0].normal[2] == doctest::Approx(-1.0f));
+    // From above, on the floor.
+    const auto above = project_decal(bsp, {0, 0, 2}, 16, 16);
+    REQUIRE(above.size() == 1);
+    CHECK(above[0].face == 0);
+    // On the surface itself, both qualify; a bullet's normal picks the one it struck.
+    CHECK(project_decal(bsp, {0, 0, 0}, 16, 16).size() == 2);
+    const Vec3 down{0, 0, -1};
+    const auto struck = project_decal(bsp, {0, 0, 0}, 16, 16, 4.0f, &down);
+    REQUIRE(struck.size() == 1);
+    CHECK(struck[0].face == 1);
+}
+
 TEST_CASE("Mesh decal projection") {
     // A 32-unit cube, triangles wound counter-clockwise seen from outside.
     const std::vector<Vec3> p{{0, 0, 0}, {32, 0, 0}, {32, 32, 0}, {0, 32, 0}, {0, 0, 32}, {32, 0, 32}, {32, 32, 32}, {0, 32, 32}};
@@ -974,7 +1016,9 @@ TEST_CASE("BSP integration: infodecals land on world faces") {
     CHECK(bad_uvs == 0);
     // Faces in front, faces up to 8 units behind, then displacements; the rest
     // are probably on props (PropRenderer places those) or float further off.
-    CHECK(placed >= 4520);
+    // (4520 while a face with side 1 was read backwards: decals 4 to 8 units
+    // in front of such a face passed as "behind" it.)
+    CHECK(placed >= 4513);
 }
 
 TEST_CASE("BSP integration: 3D skyboxes are areas of their own") {

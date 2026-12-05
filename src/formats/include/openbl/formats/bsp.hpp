@@ -423,9 +423,11 @@ struct BspDecalPiece {
 // their origins) within `reach` units in front of `origin` (failing that, up
 // to 8 behind), or failing both onto displacements near it. The decal's up
 // axis follows world +z on walls and +y on floors; see docs/formats/maps.md.
-// Props and tool brushes are not decaled.
+// Props and tool brushes are not decaled. With `facing`, only faces whose
+// front looks within 60 degrees of it (a bullet's: the struck surface's
+// normal, so not the back of a thin wall).
 std::vector<BspDecalPiece> project_decal(const BspFile& bsp, const Vec3& origin, float width, float height,
-                                         float reach = 4.0f);
+                                         float reach = 4.0f, const Vec3* facing = nullptr);
 
 // Decodes one ColorRGBExp32 luxel (r, g, b, signed exponent) to linear RGB.
 std::array<float, 3> decode_rgbe(const std::byte* luxel);

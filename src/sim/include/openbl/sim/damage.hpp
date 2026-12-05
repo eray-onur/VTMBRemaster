@@ -158,4 +158,26 @@ double heal_delay(const Character& c);
 // The points that heal at once (at least 1).
 int heal_amount(const Character& c);
 
+// The decal a bullet leaves on the world (DamageDecal, 0x100b4ea0, then the
+// table at 0x101d00c4), by the struck surface's own gamematerial: metal (M)
+// decals/hits/metal/shot1 to 5, wood (W) wood/shot, glass (Y) glass/shot,
+// flesh (F) flesh/blood (soak1 to 5 when `soaked`), anything else
+// concrete/shot; the variant at random.
+std::string bullet_decal(char material, bool soaked, std::mt19937& rng);
+// The blood a hit puts on the walls behind its victim (TraceBleed,
+// 0x10268ef0): for damage of `bits` with crush, bullet, slash, blast or
+// club, by `amount` (a blow's Dmg dice, a shot's attack value): under 10, 1
+// stain, its line jittered by up to 0.1 on each axis; under 25, 2 by 0.2;
+// else 4 by 0.3. Each traced up to kBleedReach on along the hit from where
+// it struck, brushes only. Nothing for other bits.
+struct Bleed {
+    int stains = 0;
+    float noise = 0;
+};
+constexpr float kBleedReach = 172.0f;
+Bleed trace_bleed(int bits, float amount);
+// One of the red stains: decals/stains/blooda to bloodg (BloodColor 247,
+// the player's and NPCs').
+std::string blood_stain(std::mt19937& rng);
+
 } // namespace openbl::sim

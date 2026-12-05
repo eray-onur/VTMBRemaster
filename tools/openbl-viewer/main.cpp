@@ -2735,6 +2735,40 @@ private:
         n[axis] = sign;
         return n;
     }
+    // The blood a hit puts on the walls behind its victim (TraceBleed,
+    // docs/scripting/damage.md#decals): its stains, each along the hit from
+    // where it struck, jittered, up to 172 units on, on the world's brushes.
+    void bleed(const formats::Vec3& at, const formats::Vec3& along, int bits, float amount, sim::EntityId victim) {
+        if (!world_) {
+            return;
+        }
+        const sim::Bleed b = sim::trace_bleed(bits, amount);
+        std::uniform_real_distribution<float> jitter(-b.noise, b.noise);
+        for (int i = 0; i < b.stains; ++i) {
+            formats::Vec3 dir = along;
+            for (float& v : dir) {
+                v += jitter(melee_rng_);
+            }
+            const formats::Vec3 end{at[0] + dir[0] * sim::kBleedReach, at[1] + dir[1] * sim::kBleedReach,
+                                    at[2] + dir[2] * sim::kBleedReach};
+            const sim::Trace t = simulation_->trace(at, end, {0, 0, 0}, {0, 0, 0},
+                                                    sim::contents::Solid | sim::contents::Window | sim::contents::Grate,
+                                                    victim);
+            if (!t.start_solid && t.fraction < 1.0f && t.entity <= 0) {
+                world_->add_decal(sim::blood_stain(melee_rng_), t.end, 4.0f, t.normal);
+            }
+        }
+    }
+    // A gun's shots' damage bits as TraceBleed reads them: its ammunition's
+    // (FireBullets puts them in the place of its Dmg's, 0x10268950): a
+    // bullet's, but the flamethrower's burn.
+    static int gun_bleed_bits(std::string_view gun) {
+        return formats::iequals(gun, "item_w_flamethrower") ? sim::damage_bits::Burn : sim::damage_bits::Bullet;
+    }
+    static formats::Vec3 unit(const formats::Vec3& v) {
+        const float d = std::max(std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]), 1e-3f);
+        return {v[0] / d, v[1] / d, v[2] / d};
+    }
     // A blow or a shot at something that is not a character (a physics
     // prop): the weapon's dice as the points, with its damage bits, from the
     // player's middle (docs/scripting/physics.md#damage). False if it takes none.
@@ -2858,6 +2892,12 @@ private:
             npc_reactions_.struck(*simulation_, npc_actions_, id, fight_clock_);
         }
         show_impact(blow_hit, wielded_, points > 0 ? sim::ImpactOutcome::Crit : sim::ImpactOutcome::Soak);
+        if (points >= 1.0f) {
+            // Blood behind it, for a club's or a blade's (its Dmg dice).
+            const formats::Vec3 o = e->position(), f = player.feet();
+            bleed(at, unit({o[0] - f[0], o[1] - f[1], 0.0f}), melee_weapon_.damage.bits,
+                  static_cast<float>(melee_weapon_.damage.dice), id);
+        }
         if (const int potence = sim::potence_hit(*me, points, killed); potence > 0) {
             potence_blow(player, id, at, potence);
         }
@@ -4363,6 +4403,14 @@ private:
                 const bool world = t.entity <= 0;
                 const bool took = !world && e && strike_prop(player, id, gun_weapon_);
                 show_impact(surface_hit(t), readied_gun_, world || took ? sim::ImpactOutcome::Norm : sim::ImpactOutcome::Soak);
+                // A bullet's leaves its hole, by the surface's own material
+                // (only the bullet impact group leaves a decal), on the world
+                // and the brush entities that never move. *Not yet:* on props.
+                const bool brush = e && std::string_view(e->value("model")).starts_with("*");
+                if ((world || brush) && world_ && sim::impact_group(*simulation_, readied_gun_) == "bullet") {
+                    world_->add_decal(sim::bullet_decal(simulation_->surface(t.texinfo).game_material, false, melee_rng_),
+                                      t.end, 4.0f, t.normal);
+                }
                 if (took) {
                     std::cout << ": hits " << e->classname() << "\n";
                     return;
@@ -4406,6 +4454,12 @@ private:
         show_impact(character_hit(id, static_cast<std::int32_t>(id), std::string(e->value("model")),
                                   hit_at ? *hit_at : t.end, {-aim[0], -aim[1], -aim[2]}, hit_bone),
                     readied_gun_, points > 0 ? sim::ImpactOutcome::Norm : sim::ImpactOutcome::Soak);
+        // Blood behind it, by the attack value; none for less than a point,
+        // nor for a shot in the head that kills (the NPC's TraceAttack,
+        // 0x10266780).
+        if (points >= 1.0f && !(group == 1 && killed)) {
+            bleed(hit_at ? *hit_at : t.end, unit(aim), gun_bleed_bits(readied_gun_), static_cast<float>(roll.attack), id);
+        }
         npc_combat_.interrupt(id);
         if (!zombie && !werewolf) {
             npc_actions_.react(*simulation_, id, player.feet(), sim::DefenderReaction::Hit, nullptr, {}, killed, 0.0f,
@@ -5275,6 +5329,12 @@ private:
                                         {dx / d, dy / d, dz / d}, hit_bone);
                 }
                 show_impact(hit, e->value("additionalequipment"), taken > 0 ? sim::ImpactOutcome::Norm : sim::ImpactOutcome::Soak);
+                if (points >= 1.0f && blow.shot) {
+                    // Blood behind the player, by the NPC's attack value.
+                    const auto& [s0, s1] = *blow.shot;
+                    bleed(hit.point, unit({s1[0] - s0[0], s1[1] - s0[1], s1[2] - s0[2]}),
+                          gun_bleed_bits(e->value("additionalequipment")), static_cast<float>(roll.attack), player.id());
+                }
             }
             std::cout << (e->targetname().empty() ? e->classname() : e->targetname())
                       << (group == 1 ? " shoots you in the head: attack " : " shoots you: attack ") << roll.attack
@@ -5317,6 +5377,10 @@ private:
         const float points = sim::melee_damage(*me, roll, weapon->damage);
         const int taken = player.hurt(*simulation_, points, weapon->damage.bits);
         show_impact(blow_hit, blow_item, taken > 0 ? sim::ImpactOutcome::Crit : sim::ImpactOutcome::Soak);
+        if (points >= 1.0f) {
+            bleed(blow_hit.point, unit({at[0] - from[0], at[1] - from[1], 0.0f}), weapon->damage.bits,
+                  static_cast<float>(weapon->damage.dice), player.id());
+        }
         // Knocked back by the side struck (a flying knockback knocks the
         // player down, and up again).
         std::string knockback;

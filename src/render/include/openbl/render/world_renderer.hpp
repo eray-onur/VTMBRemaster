@@ -130,6 +130,20 @@ public:
     // entities have batches of their own for this. Until this is called,
     // those with StartHidden are hidden unless named in `shown`.
     void set_entity_states(const std::vector<EntityState>& states);
+    // A decal made in play (a bullet hole, blood on a wall): `material`'s
+    // base texture times its $decalscale, projected onto the world's faces
+    // within `reach` in front of `origin` (failing that, up to 8 behind), as
+    // an infodecal is (formats::project_decal), lit by their lightmaps; with
+    // `facing` (the struck surface's normal), only onto faces that look the
+    // same way (not the back of a thin wall). The world's faces,
+    // displacements and brush entities that never move, not doors, movers,
+    // trains, breakables or buttons (it would not follow them). Past 4096
+    // the oldest goes (r_decals). False if it lies on none or the material
+    // is missing. Drawn with the opaque world, after the infodecals. (The
+    // BSP given to the constructor must outlive this.)
+    bool add_decal(const std::string& material, const formats::Vec3& origin, float reach = 4.0f,
+                   const std::optional<formats::Vec3>& facing = std::nullopt);
+    std::size_t decal_count() const;
 
     void collect_translucent(const formats::BspDrawOrder& order, const WorldDrawSettings& settings,
                              std::uint32_t source, std::vector<TranslucentItem>& out) const;
@@ -241,6 +255,11 @@ private:
     std::unique_ptr<rhi::Pipeline> water_pipeline_;
     std::vector<float> water_data_; // Water shader data: camera and time, world fog.
     std::array<std::unique_ptr<rhi::Pipeline>, 2> decal_pipelines_; // [alpha, modulate]
+    struct DynamicDecals; // add_decal's (world_renderer.cpp).
+    std::unique_ptr<DynamicDecals> dynamic_;
+    MaterialSystem* materials_ = nullptr;
+    void draw_dynamic_decals(rhi::CommandList& cmd, const std::array<float, 16>& view_projection,
+                             const WorldDrawSettings& settings);
     std::unique_ptr<rhi::Sampler> decal_sampler_;                    // Clamped, so edges do not wrap.
     std::array<float, 2> white_luxel_{}; // Lightmap coordinates used by faces that take no light (SURF_NOLIGHT).
     std::array<float, 2> black_luxel_{}; // And by faces that take light and were given none.

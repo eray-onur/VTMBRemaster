@@ -1384,7 +1384,7 @@ Vec3 cross3(const Vec3& a, const Vec3& b) {
 // Adds the part of a decal centred near `origin` (in the face's model space)
 // that lies on face `f`, moved by `offset` into world space.
 void append_decal_piece(const BspFile& bsp, std::size_t f, const Vec3& origin, const Vec3& offset, float width,
-                        float height, float reach, float behind, std::vector<BspDecalPiece>& out) {
+                        float height, float reach, float behind, const Vec3* facing, std::vector<BspDecalPiece>& out) {
     const BspFace& face = bsp.faces[f];
     if (face.dispinfo >= 0 || face.plane >= bsp.planes.size() || face.texinfo >= bsp.texinfos.size()) {
         return;
@@ -1396,12 +1396,14 @@ void append_decal_piece(const BspFile& bsp, std::size_t f, const Vec3& origin, c
         bsp.texdatas[static_cast<std::size_t>(ti.texdata)].material.starts_with("tools/")) {
         return; // Invisible: tool brushes (triggers, clips) take no decals.
     }
+    // The face's own plane faces out of its front: `side` (the plane's
+    // number's low bit, as vbsp writes it) tells how it lies against its
+    // node's plane, the pair's even one, not against this.
     const BspPlane& plane = bsp.planes[face.plane];
-    const float sign = face.side ? -1.0f : 1.0f;
-    const Vec3 n{plane.normal[0] * sign, plane.normal[1] * sign, plane.normal[2] * sign};
-    const float d = dot3(n, origin) - plane.dist * sign;
+    const Vec3 n{plane.normal[0], plane.normal[1], plane.normal[2]};
+    const float d = dot3(n, origin) - plane.dist;
     // The decal must be in front of the face (or on it) and close.
-    if (d < -behind || d > reach) {
+    if (d < -behind || d > reach || (facing && dot3(n, *facing) < 0.5f)) {
         return;
     }
     // Decal axes on the face: up follows world +z on walls and world +y on
@@ -1455,7 +1457,7 @@ void append_decal_piece(const BspFile& bsp, std::size_t f, const Vec3& origin, c
 } // namespace
 
 std::vector<BspDecalPiece> project_decal(const BspFile& bsp, const Vec3& origin, float width, float height,
-                                         float reach) {
+                                         float reach, const Vec3* facing) {
     std::vector<BspDecalPiece> out;
     if (bsp.models.empty() || width <= 0.0f || height <= 0.0f) {
         return out;
@@ -1488,7 +1490,7 @@ std::vector<BspDecalPiece> project_decal(const BspFile& bsp, const Vec3& origin,
                 if (f >= bsp.faces.size()) {
                     break;
                 }
-                append_decal_piece(bsp, f, local, offset, width, height, reach, behind, out);
+                append_decal_piece(bsp, f, local, offset, width, height, reach, behind, facing, out);
             }
         }
         if (!out.empty()) {
@@ -1527,6 +1529,9 @@ std::vector<BspDecalPiece> project_decal(const BspFile& bsp, const Vec3& origin,
         }
         // One piece per clipped triangle, with lightmap coordinates interpolated.
         for (std::size_t t = 0; t + 2 < decal->indices.size(); t += 3) {
+            if (facing && dot3(decal->normals[decal->indices[t]], *facing) < 0.5f) {
+                continue;
+            }
             BspDecalPiece piece;
             piece.face = f;
             for (std::size_t k = 0; k < 3; ++k) {

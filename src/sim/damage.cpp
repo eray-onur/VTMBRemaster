@@ -324,6 +324,49 @@ double heal_delay(const Character& c) {
     return delay;
 }
 
+std::string bullet_decal(char material, bool soaked, std::mt19937& rng) {
+    const int variant = std::uniform_int_distribution<int>(1, 5)(rng);
+    std::string kind;
+    switch (material) {
+    case 'M':
+        kind = "metal/shot";
+        break;
+    case 'W':
+        kind = "wood/shot";
+        break;
+    case 'Y':
+        kind = "glass/shot";
+        break;
+    case 'F':
+        kind = soaked ? "flesh/soak" : "flesh/blood";
+        break;
+    default:
+        kind = "concrete/shot";
+        break;
+    }
+    return "decals/hits/" + kind + std::to_string(variant);
+}
+
+Bleed trace_bleed(int bits, float amount) {
+    using namespace damage_bits;
+    constexpr int kCrush = 1;
+    if ((bits & (kCrush | Bullet | Slash | Blast | Club)) == 0) {
+        return {};
+    }
+    if (amount < 10.0f) {
+        return {1, 0.1f};
+    }
+    if (amount < 25.0f) {
+        return {2, 0.2f};
+    }
+    return {4, 0.3f};
+}
+
+std::string blood_stain(std::mt19937& rng) {
+    const char letter = static_cast<char>('a' + std::uniform_int_distribution<int>(0, 6)(rng));
+    return std::string("decals/stains/blood") + letter;
+}
+
 int heal_amount(const Character& c) {
     const HealthRules& r = c.rules().health;
     const int damage = c.current("Health"), max = c.current("Max_Health");

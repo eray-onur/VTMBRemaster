@@ -970,4 +970,25 @@ TEST_CASE("Impact effects: a zombie's blow on the player's flesh is Impact_Flesh
     CHECK(impact_particle(world, 'R', "item_w_glock_17c") == "Impact_Fortitude_Soak_Emitter");
     // A letter with no row: nothing.
     CHECK(impact_particle(world, 'T', "item_w_glock_17c").empty());
+    // A bullet's hole by the surface's own letter; and the decals exist.
+    std::mt19937 rng(7);
+    CHECK(bullet_decal('M', false, rng).starts_with("decals/hits/metal/shot"));
+    CHECK(bullet_decal('W', false, rng).starts_with("decals/hits/wood/shot"));
+    CHECK(bullet_decal('Y', false, rng).starts_with("decals/hits/glass/shot"));
+    CHECK(bullet_decal('F', true, rng).starts_with("decals/hits/flesh/soak"));
+    CHECK(bullet_decal('T', false, rng).starts_with("decals/hits/concrete/shot"));
+    for (int i = 0; i < 20; ++i) {
+        const std::string decal = bullet_decal('C', false, rng);
+        CHECK_MESSAGE(fs.exists("materials/" + decal + ".vmt"), decal);
+        const std::string stain = blood_stain(rng);
+        CHECK_MESSAGE(fs.exists("materials/" + stain + ".vmt"), stain);
+    }
+    // TraceBleed: clubs, blades and bullets bleed, fists and burns do not;
+    // 1, 2 or 4 stains by the amount.
+    CHECK(trace_bleed(damage_bits::Club, 3).stains == 1);
+    CHECK(trace_bleed(damage_bits::Bullet, 12).stains == 2);
+    CHECK(trace_bleed(damage_bits::Bullet, 12).noise == doctest::Approx(0.2f));
+    CHECK(trace_bleed(damage_bits::Bullet, 30).stains == 4);
+    CHECK(trace_bleed(damage_bits::Burn, 30).stains == 0);
+    CHECK(trace_bleed(damage_bits::SuperClawBite, 30).stains == 0);
 }

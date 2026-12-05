@@ -162,7 +162,8 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] Damage: Blood Shield's `HealthBuffer` (half of each damage until spent, the shield ending with it), its view's overlay, the hits' `TraitEffect` blocks ([scripting/disciplines.md](scripting/disciplines.md#blood-shield)); effects drawn in the view take `Depth_offset` and draw over the world
 - [ ] Damage: the Chang brothers' ghost, teleports and united attack; Blood Shield's body highlight and NPCs casting it
 - [x] Damage: impact effects from `particleimpacttable.txt` and the surfaces' impact sounds, by material, weapon and how the hit went (the soak materials, Blood Shield's sound): blows and shots on characters both ways, the player's on props, walls and the world ([scripting/damage.md](scripting/damage.md#impact-effects))
-- [ ] Damage: decals (bullet holes, flesh marks on models, `TraceBleed`'s wall blood), tracers
+- [x] Damage: decals made in play: the player's bullet holes on the world, `TraceBleed`'s wall blood behind every character struck ([scripting/damage.md](scripting/damage.md#impact-effects))
+- [ ] Damage: decals on props and characters' models, a breakable's glass marks, NPCs' bullet holes; tracers
 - [x] Filters and map logic: the six filter classes (triggers and buttons naming one, `TestActivator`), `logic_case`, `logic_pythoncheck`, `logic_npc_condition` ([scripting/triggers.md](scripting/triggers.md))
 - [ ] Triggers: the Bloodlines-specific ones (stealth, werewolf zones, discipline context)
 - [x] Player: the jump as `rules.txt` and `vampire.dll` make it (BaseJumpVelocity 185, kept while the button is held for JumpHoldTime 0.2 s: 28 units tapped, 65 held), checked on footage
