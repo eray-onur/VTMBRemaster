@@ -59,7 +59,7 @@ A zombie maker asks one thing first (`0x1034d0a0`): the player must be within it
 
 - **The PVS test** uses the middle of where the NPC would stand; the original tests the maker's bounds.
 - **The child's name:** the original spawns it under the maker's name and renames it after. OpenBL names it first.
-- **The corpse fade** (`spawnflags` 0x200) is not built.
+- **`spawnflags` 0x200** is HL2's corpse fade, but no NPC code in `vampire.dll` was found to read it: `CorpseFade` is called only after gibbing (`0x102658f0`, `0x1032af40`). Nothing is done with it.
 - **A think never runs twice in a tick.** With `SpawnFrequency` 0 the original thinks again the next frame.
 - **Not built:** removing a maker that has no model.
 
@@ -166,7 +166,6 @@ The Hollywood cemetery's gate zombies come from eight makers with type 2 and `us
 ## Not built
 
 - `OnAttackedVictim`: what fires it was not found. No map connects it.
-- The corpse fade of a maker's `Flag_Fade` children.
 - Deaths at an interesting place, and the other gaps [interesting_places.md](interesting_places.md) lists.
 
 ## Two NPC inputs the zombie maps use

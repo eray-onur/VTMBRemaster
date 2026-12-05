@@ -308,7 +308,7 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] Malkavian whispers: `pc.Whisper` for Malkavians alone, held in a conversation and played half a second before the NPC line's voice ends, a random file of its kind (Cal, Chunk, the Santa Monica killer) ([scripting/whispers.md](scripting/whispers.md))
 - [x] Zombies (`npc_VZombie`, `npc_maker_zombie`): the makers as the original runs them, the crawl out of the ground, the AI types and `SetZombieAIType`, the shamble and the claws, the flinch at every hit, the lunge and the grab (the hold, the struggle, its bar), head shots, the played death and the gibs, the cemetery's gate bangers ([scripting/zombies.md](scripting/zombies.md))
 - [x] Zombies: wandering with no place to go, the groans within 250 units of the player
-- [ ] Zombies: `OnAttackedVictim` (unconnected), the corpse fade of `Flag_Fade` children
+- [ ] Zombies: `OnAttackedVictim` (no map connects it; what fires it was not found)
 - [ ] Scripted sequences: the controller's `LookAtEntity` inputs
 - [x] Props that do things: `prop_switch` turns on and off with `OnActivate`/`OnDeactivate` after its sequence (the hubs' manholes and sewer pipes work), `prop_button` states and its `locked` key, `prop_dynamic` `LoopSequence` and `SetAnimation` with their outputs, shown in steps; ornaments worn by their owners; `point_teleport`; `env_shake`; `env_fade`, its fades out, out and back in, and in; `env_shooter`'s point and physics gibs ([scripting/props.md](scripting/props.md))
 - [x] The Chang brothers' own moves: the blade's leaps and teleports, the jump to a ledge to throw from, the united attack's blast, as `CNPC_VChangBros` chooses them ([scripting/chang_brothers.md](scripting/chang_brothers.md)); not the ghost
