@@ -9,6 +9,7 @@
 #include "openbl/sim/npc.hpp"
 
 #include <algorithm>
+#include <cstdio>
 #include <cmath>
 #include <cstdlib>
 
@@ -225,12 +226,28 @@ void NpcPlaces::update(sim::World& world, NpcActions& actions, float time, float
             npcs_.push_back(static_cast<sim::EntityId>(counted_));
         }
     }
-    // Animation event 1003 in what an NPC plays at its place: the place's
-    // OnAnimEvent of the event's number (a zombie's BangGate, event 1: the
-    // cemetery's gates lose a point of health each). The numbers 0 to 7.
+    // Animation event 1003 in what an NPC plays (CAI_BaseNPC::HandleAnimEvent,
+    // 0x10274e30), its option n from 1 to 8: its scripted_sequence's
+    // OnScriptEvent0n if one has it (FireScriptEvent, 0x101a7230: the
+    // Gargoyle's entrance, Mercurio's door, the Malkavian sconce); else its
+    // hint's OnAnimEventn (0x102d09b0: the werewolf's hints; not built);
+    // else its interesting place's OnAnimEventn (0x102db3e0: a zombie's
+    // BangGate, event 1, takes a point off the cemetery's gate).
     for (const NpcActions::ScriptEvent& ev : actions.take_script_events()) {
+        if (ev.number < 1 || ev.number > 8) {
+            continue;
+        }
+        const auto* npc = dynamic_cast<const sim::Npc*>(world.entity(ev.npc));
+        if (npc && npc->script() != sim::kNoEntity) {
+            if (sim::Entity* script = world.entity(npc->script()); script && !script->removed()) {
+                char output[24];
+                std::snprintf(output, sizeof output, "OnScriptEvent%02d", ev.number);
+                script->fire_output(world, output, ev.npc);
+            }
+            continue;
+        }
         const auto v = visitors_.find(ev.npc);
-        if (v == visitors_.end() || v->second.stage != Stage::Stay || ev.number < 0 || ev.number > 7) {
+        if (v == visitors_.end() || v->second.stage != Stage::Stay) {
             continue;
         }
         if (sim::Entity* place = world.entity(v->second.place); place && !place->removed()) {

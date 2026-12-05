@@ -151,7 +151,7 @@ The Hollywood cemetery's gate zombies come from eight makers with type 2 and `us
 - **The places** are [interesting places](interesting_places.md). The zombie has its own copies of the schedules (`SCHED_VZOMBIE_WALK_TO_INTERESTING_PLACE`…), which seeing the player does not interrupt and which do not wait for the player to be able to see it before it sets off again.
 - **No place to go:** where a human stands and looks again, a zombie wanders (`SCHED_VZOMBIE_WANDER`, `TASK_VZOMBIE_WANDER_GET_PATH`): it walks towards the node nearest it, a cycle of its walk at a time, until it is there, then looks for a place again.
 - **The type** `zombie_bang_gate` plays `ACT_IDLE` 1 time in 100 and `ACT_MELEE_ATTACK_HEAVY` (`BangGate`) 5 in 100; the rest of the hundred is its idle too.
-- **The bang:** `BangGate` carries animation event 1003 with option 1, and the place fires `OnAnimEvent1`. The map takes a point of health off the gate with it (`gate_north,RemoveHealth,1`) and counts it for the quest. *Inferred:* the code that fires the output was not found; 1003 is Source's "fire the script's event of this number", and the event and the output are the only ones of their kind here.
+- **The bang:** `BangGate` carries animation event 1003 with option 1. The NPC's handler (`CAI_BaseNPC::HandleAnimEvent`, `0x10274e30`) passes it to its interesting place, which fires `OnAnimEvent1` (`0x102db3e0`). The map takes a point of health off the gate with it (`gate_north,RemoveHealth,1`) and counts it for the quest.
 
 ## Where OpenBL differs
 

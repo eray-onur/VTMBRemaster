@@ -90,7 +90,15 @@ Not built: the controller's `LookAtEntityEye`, `LookAtEntityCenter` and `LookAtE
 
 ## `OnScriptEvent`
 
-The maps connect `OnScriptEvent01` to `03` on three scripts: the Gargoyle's entrance in `hw_chinese_1` (the skylight breaking, its shakes and roar), Mercurio opening and closing his door in `sm_hub_1`, and a sconce in `la_malkavian_2`. In `vampire.dll` the `scripted_sequence` class (`CCineNPC`) declares the eight outputs (at `+0x5fcc`), but no code fires them. Animation event 1003, which fires them in Source, is answered only by animated cameras (`CCameraAnimated`, `0x10071900`: `OnScriptEvent<n>` for the event's option n, 1 to 8), and no map connects a camera's. So those 14 connections do nothing in the original, and nothing in OpenBL.
+The maps connect `OnScriptEvent01` to `03` on three scripts:
+
+- **The Gargoyle's entrance** in `hw_chinese_1` (the skylight breaking, its shakes and roar): `gargoyle_unconceal` carries event 1003 with options 1, 2 and 3.
+- **Mercurio opening and closing his door** in `sm_hub_1`: `enter_apt`, options 1 to 3 at its very end.
+- **A sconce** in `la_malkavian_2`: the stalker's lever pull, option 1.
+
+Animation event 1003 in what an NPC plays is `CAI_BaseNPC::HandleAnimEvent`'s (`0x10274e30`), its option n from 1 to 8. It goes to the NPC's scripted sequence if it has one: `CCineNPC::FireScriptEvent` (`0x101a7230`) fires `OnScriptEvent0n` (the outputs at `+0x5fcc`), the NPC the activator. Failing that it goes to the NPC's hint (`0x102d09b0`, its `OnAnimEventn`: only the werewolf's hints in `sp_observatory_2` connect it; not built), else to its interesting place ([interesting_places.md](interesting_places.md)). Animated cameras answer the event for themselves (`CCameraAnimated`, `0x10071900`). Code: the routing in `game::NpcPlaces::update`; test: "Animation event 1003: an NPC's scripted_sequence's OnScriptEvent before its interesting place's OnAnimEvent" in `tests/test_zombies.cpp`.
+
+(An earlier reading here held that no code fires these outputs; `FireScriptEvent` does.)
 
 ## `aiscripted_schedule`
 

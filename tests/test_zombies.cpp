@@ -834,3 +834,45 @@ TEST_CASE("The damage fade: red on any hit, held 0.3 s and gone over 0.1 s; grey
     CHECK(v.color[0] == doctest::Approx(180.0f / 255.0f));
     CHECK_FALSE(v.modulate);
 }
+
+TEST_CASE("Animation event 1003: an NPC's scripted_sequence's OnScriptEvent before its interesting place's OnAnimEvent") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const Rules rules = Rules::load(fs);
+    RecordingScriptHost scripts;
+    // BangGate carries event 1003 with option 1 at 0.62 of its 2 s.
+    World world(map_from(R"(
+{ "classname" "worldspawn" }
+{ "classname" "info_player_start" "origin" "0 0 0" }
+{ "classname" "scripted_sequence" "targetname" "seq" "origin" "200 0 0"
+  "OnScriptEvent01" ",,,0,-1,script_one()," "OnScriptEvent02" ",,,0,-1,script_two()," }
+{ "classname" "npc_VZombie" "targetname" "actor" "origin" "200 0 0" "angles" "0 180 0" "ZombieAIType" "5"
+  "model" "models/character/monster/undead/male/undead_Male.mdl" "stattemplate" "Zombie" }
+)"),
+                &scripts);
+    world.set_files(&fs);
+    world.set_rules(&rules);
+    world.set_player_character(Character::from_template(rules, "Player_Brujah", 1));
+    world.start();
+    game::NpcActions actions(fs);
+    game::NpcPlaces places(fs);
+    places.reset(nullptr);
+    std::mt19937 rng(1);
+    auto* actor = dynamic_cast<Npc*>(world.entity(world.find_by_name("actor")[0]));
+    REQUIRE(actor);
+    actor->set_script(world.find_by_name("seq")[0], ScriptState::Playing);
+    REQUIRE(actions.play(world, actor->id(), {"BangGate"}, 0.0f, std::nullopt, false));
+    for (float t = 0.0f; t < 2.1f; t += 0.05f) {
+        actions.update(world, t);
+        places.update(world, actions, t, 0.05f, rng, [](EntityId) { return game::NpcOwner::Scripted; });
+        world.advance(0.05);
+    }
+    const auto count = [&](std::string_view s) {
+        return std::count_if(scripts.calls.begin(), scripts.calls.end(), [&](const auto& c) { return c.statement == s; });
+    };
+    CHECK(count("script_one()") == 1);
+    CHECK(count("script_two()") == 0);
+}
