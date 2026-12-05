@@ -117,13 +117,8 @@ std::size_t face_styles(const BspFace& face) {
 // Per-vertex normals of a face mesh: its triangles' normals summed and
 // normalised, turned to the face's front (so displacements curve smoothly).
 std::vector<std::array<float, 3>> face_normals(const BspFile& bsp, std::size_t f, const formats::BspFaceMesh& mesh) {
-    const BspFace& face = bsp.faces[f];
-    formats::Vec3 front = bsp.planes[face.plane].normal;
-    if (face.side) {
-        for (float& c : front) {
-            c = -c;
-        }
-    }
+    // Its front: the face's own plane faces out of its front; `side` tells only how it lies against its node's plane (docs/formats/maps.md).
+    const formats::Vec3 front = bsp.planes[bsp.faces[f].plane].normal;
     std::vector<std::array<float, 3>> out(mesh.positions.size(), {0, 0, 0});
     for (std::size_t i = 0; i + 2 < mesh.indices.size(); i += 3) {
         const auto& a = mesh.positions[mesh.indices[i]];
@@ -421,7 +416,7 @@ WorldRenderer::WorldRenderer(rhi::Device& device, MaterialSystem& materials, con
                 // (undersides with the $bottommaterial, and sides) are seen
                 // from below the water, which is not drawn yet.
                 const auto& face = bsp.faces[f];
-                const float up = bsp.planes[face.plane].normal[2] * (face.side ? -1.0f : 1.0f);
+                const float up = bsp.planes[face.plane].normal[2]; // (Its front: its own plane's.)
                 if (up < 0.9f) {
                     ++stats_.skipped_faces;
                     continue;

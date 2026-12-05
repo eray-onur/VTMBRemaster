@@ -594,10 +594,8 @@ std::vector<float> shadow_receivers(const formats::BspFile& bsp, MaterialSystem&
         if (m.skip || m.translucent || m.water || m.unlit || m.alpha_test) {
             continue;
         }
-        formats::Vec3 plane_normal = bsp.planes[face.plane].normal;
-        if (face.side != 0) {
-            plane_normal = {-plane_normal[0], -plane_normal[1], -plane_normal[2]};
-        }
+        // Its front: the face's own plane faces out of its front; `side` tells only how it lies against its node's plane (docs/formats/maps.md).
+        const formats::Vec3 plane_normal = bsp.planes[face.plane].normal;
         const formats::BspFaceMesh mesh = formats::build_face_mesh(bsp, f);
         for (std::size_t t = 0; t + 2 < mesh.indices.size(); t += 3) {
             const auto& a = mesh.positions[mesh.indices[t]];

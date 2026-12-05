@@ -72,9 +72,9 @@ ParticleRenderer::ParticleRenderer(rhi::Device& device, const AssetSource& asset
             return std::nullopt;
         }
         const formats::BspFace& face = bsp.faces[hit->face];
+        // Its front: the face's own plane faces out of its front; `side` tells only how it lies against its node's plane (docs/formats/maps.md).
         const formats::Vec3& n = bsp.planes[face.plane].normal;
-        const float sign = face.side ? -1.0f : 1.0f;
-        return particles::ParticleHit{hit->point, {n[0] * sign, n[1] * sign, n[2] * sign}};
+        return particles::ParticleHit{hit->point, {n[0], n[1], n[2]}};
     };
     world_.open_sky = [&bsp](const particles::Vec3& p) {
         bool sky = false;
