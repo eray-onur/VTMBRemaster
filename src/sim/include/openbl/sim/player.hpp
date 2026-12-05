@@ -200,6 +200,11 @@ public:
 
     // Feeding (openbl/sim/feeding.hpp): on whom, kNoEntity if not.
     EntityId feeding() const { return feeding_ ? feeding_->victim : kNoEntity; }
+    // The item in hand (GetActiveWeapon), its classname: a readied gun, the
+    // fists or a melee weapon readied, else item_w_unarmed (holstered). The
+    // game keeps it (the scripts' HasWeaponEquipped reads it).
+    const std::string& active_weapon() const { return active_weapon_; }
+    void set_active_weapon(std::string item) { active_weapon_ = std::move(item); }
     // FeedBegin (attempt_feed calls it): the pulses' clock, the sounds;
     // `bonus` points of blood more with the first pulse. `seductive`: the
     // seductive embrace (sim::seductive_feed), which neither makes a noise
@@ -363,6 +368,7 @@ private:
     float view_pitch_ = 0; // Degrees, down positive.
     std::optional<Character> character_;
     std::mt19937 rng_{20040110}; // The dice; seeded so that runs repeat.
+    std::string active_weapon_ = "item_w_unarmed";
 };
 
 } // namespace openbl::sim

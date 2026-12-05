@@ -51,7 +51,7 @@ Characters are entities with more fields and methods ([README.md](README.md#enti
 
 **Quests** (`quests_*.txt`, 62 quests): a quest's state is 0 until set. The first time the player reaches a state, it pays the state's experience and money and runs its `Event` script. 139 states award experience: 138 by an award's name in `experience_table.txt` (`"AwardXP" "Carson01"`) and one by a number; no shipped state has an event. Each named award pays once, whether it comes from a quest state or from `AwardExperience`.
 
-`SetRelationship` is an input on NPCs ([reactions.md](reactions.md#relationships)). Not yet: the other character methods in the DLL (`React`, `DialogDiscipline` (unused by the shipped game), `StartBarter`, `IsFollowerOf`, …; `SeductiveFeed` is in [feeding.md](feeding.md#seduction)), dialogue fields such as `times_talked`, feats, and keeping the character through a level change or a save. NPCs' sheets, from their `stattemplate`, are in [melee.md](melee.md#resolution).
+`SetRelationship` is an input on NPCs ([reactions.md](reactions.md#relationships)). Not yet: the other character methods in the DLL (`React`, `DialogDiscipline` (unused by the shipped game), `StartBarter`, …; `SeductiveFeed` is in [feeding.md](feeding.md#seduction), `IsFollowerOf` and `HasWeaponEquipped` in [followers.md](followers.md#the-scripts-tests)), dialogue fields such as `times_talked`, feats, and keeping the character through a level change or a save. NPCs' sheets, from their `stattemplate`, are in [melee.md](melee.md#resolution).
 
 ## Armour
 

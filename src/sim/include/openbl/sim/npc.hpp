@@ -8,6 +8,7 @@
 // take_item); the HUD's Lootable icon while there is something.
 
 #include "openbl/sim/entity.hpp"
+#include "openbl/sim/follower.hpp"
 #include "openbl/sim/patrol.hpp"
 
 #include <optional>
@@ -89,6 +90,14 @@ public:
     // A number new each time a script takes it or lets it go.
     std::uint32_t script_epoch() const { return script_epoch_; }
 
+    // Its follower boss (docs/scripting/followers.md): its follower_boss
+    // key's name, resolved (resolve_follower_boss) when first asked after
+    // the map starts or a game loads (NPCInit, Restore), and at each
+    // SetFollowerBoss; kNoEntity: none. A boss gone stays its boss.
+    EntityId follower_boss(const World& world) const;
+    // Its follower_type's distances (rules.txt's Npc_Follower_Info).
+    FollowerType follower_type(const World& world) const;
+
     // Stood on the floor under it as it starts (the maps place nearly all
     // of them some units up: docs/scripting/movement.md#npcs-start-on-the-floor).
     void activate(World& world) override;
@@ -112,6 +121,8 @@ private:
     std::vector<std::string> patrol_warnings_;
     std::uint32_t hits_ = 0;
     EntityId last_attacker_ = kNoEntity;
+    mutable bool boss_resolved_ = false;
+    mutable EntityId boss_ = kNoEntity;
 };
 
 } // namespace openbl::sim

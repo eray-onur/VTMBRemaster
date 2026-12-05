@@ -162,12 +162,41 @@ bool Npc::take_item(World& world, std::size_t index, EntityId taker) {
     return true;
 }
 
+EntityId Npc::follower_boss(const World& world) const {
+    if (!boss_resolved_) {
+        boss_resolved_ = true;
+        boss_ = resolve_follower_boss(world, id(), value("follower_boss"));
+    }
+    return boss_;
+}
+
+FollowerType Npc::follower_type(const World& world) const {
+    const Rules* rules = world.rules();
+    return rules ? rules->followers.find(value("follower_type")) : FollowerType{};
+}
+
 bool Npc::input(World& world, std::string_view name, std::string_view parameter, EntityId activator, EntityId) {
     // TakeDamage (InputTakeDamage, 0x102c29a0): that many points of plain
     // damage from the activator (the cemetery's shot zombies take 500).
     // ToggleDoorState (the werewolf's, 0x103d99a0): the telescope doors'
     // state, 0 closed, 1 closing, 2 open, 3 opening (anything else 0),
     // for game::Werewolf.
+    // SetFollowerBoss (0x102c4430): its boss by name, resolved now; the
+    // name is kept whether it names anyone or not. SetFollowerType: its
+    // distances by name (an unknown one gives the first type's).
+    // (docs/scripting/followers.md.)
+    if (formats::iequals(name, "SetFollowerBoss")) {
+        set_value("follower_boss", std::string(parameter));
+        boss_ = resolve_follower_boss(world, id(), parameter);
+        boss_resolved_ = true;
+        world.touch();
+        return true;
+    }
+    if (formats::iequals(name, "SetFollowerType")) {
+        set_value("follower_type", std::string(parameter));
+        world.touch();
+        return true;
+    }
     if (formats::iequals(name, "ToggleDoorState")) {
         set_value("door_state", std::to_string(std::clamp(std::atoi(std::string(parameter).c_str()), 0, 3)));
         return true;
@@ -298,6 +327,7 @@ void Npc::save_state(formats::KvNode& out) const {
 
 void Npc::load_state(World& world, const formats::KvNode& in) {
     Entity::load_state(world, in);
+    boss_resolved_ = false; // Its boss found again by name (Restore).
     // A save from before NPCs were stood on the floor has those that never
     // moved up where the map has them.
     if (formats::value_of(in, "settled").empty() && position() == origin()) {

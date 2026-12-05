@@ -6,6 +6,7 @@
 #include "openbl/script/python_host.hpp"
 
 #include "openbl/sim/feeding.hpp"
+#include "openbl/sim/npc.hpp"
 #include "openbl/sim/player.hpp"
 
 #include <algorithm>
@@ -426,6 +427,10 @@ PyObject* entity_SewerMap(PyObject*, PyObject* args) {
     return travel_map(args, true);
 }
 
+// Character methods NPCs answer too (the scripts get NPCs as entities).
+PyObject* character_IsFollowerOf(PyObject* self, PyObject* args);
+PyObject* character_HasWeaponEquipped(PyObject* self, PyObject* args);
+
 PyMethodDef entity_methods[] = {
     {cs("GetName"), entity_GetName, METH_VARARGS, cs("GetName() -> the targetname")},
     {cs("SetName"), entity_SetName, METH_VARARGS, cs("SetName(name): renames the entity")},
@@ -445,6 +450,9 @@ PyMethodDef entity_methods[] = {
     {cs("SewerMap"), entity_SewerMap, METH_VARARGS, cs("SewerMap(state=0): the sewers' travel map")},
     {cs("SetDisposition"), entity_SetDisposition, METH_VARARGS,
      cs("SetDisposition(name, level=1): its mood (dispositiontable.txt)")},
+    {cs("IsFollowerOf"), character_IsFollowerOf, METH_VARARGS, cs("char1.IsFollowerOf(char2) -> 1 if char2 is char1's boss")},
+    {cs("HasWeaponEquipped"), character_HasWeaponEquipped, METH_VARARGS,
+     cs("HasWeaponEquipped(weapon_name) -> 1 if that item is in hand")},
     {nullptr, nullptr, 0, nullptr},
 };
 
@@ -715,6 +723,57 @@ PyObject* character_SeductiveFeed(PyObject* self, PyObject* args) {
     return none();
 }
 
+// A character's sheet: the player's own, an NPC's the world's (made from
+// its template when first asked for).
+sim::Character* any_character(sim::Entity* e) {
+    return !e ? nullptr : e->character() ? e->character() : g_host->world->character(e->id());
+}
+
+// char1.IsFollowerOf(char2) (0x101988c0): 1 when char1's follower boss is
+// char2 (docs/scripting/followers.md); the player follows no one.
+PyObject* character_IsFollowerOf(PyObject* self, PyObject* args) {
+    PyObject* other = nullptr;
+    if (!PyArg_ParseTuple(args, cs("O:IsFollowerOf"), &other)) {
+        return nullptr;
+    }
+    // (NPCs' sheets are the world's, made from their templates when asked for.)
+    sim::Entity* e = live(self);
+    if (!any_character(e)) {
+        PyErr_Clear();
+        PyErr_SetString(PyExc_TypeError, "bad args to char1.IsFollowerOf(char2)");
+        return nullptr;
+    }
+    sim::Entity* boss = live(other);
+    if (!any_character(boss)) {
+        PyErr_Clear();
+        PyErr_SetString(PyExc_TypeError, "bad args to char1.IsFollowerOf(char2)");
+        return nullptr;
+    }
+    const auto* npc = dynamic_cast<const sim::Npc*>(e);
+    return PyInt_FromLong(npc && npc->follower_boss(*g_host->world) == boss->id());
+}
+
+// HasWeaponEquipped(name) (0x101984c0): 1 when the item in hand is that
+// one, by its classname, case and all (strcmp): the player's readied gun,
+// fists or melee weapon, else item_w_unarmed (holstered); an NPC's, the
+// weapon it carries (its additionalequipment).
+PyObject* character_HasWeaponEquipped(PyObject* self, PyObject* args) {
+    char* name = nullptr;
+    if (!PyArg_ParseTuple(args, cs("s:HasWeaponEquipped"), &name)) {
+        return nullptr;
+    }
+    sim::Entity* e = live(self);
+    if (!any_character(e)) {
+        PyErr_Clear();
+        PyErr_SetString(PyExc_TypeError, "invalid combat character");
+        return nullptr;
+    }
+    const std::string held =
+        dynamic_cast<const sim::Player*>(e) ? dynamic_cast<const sim::Player*>(e)->active_weapon()
+                                             : std::string(e->value("additionalequipment"));
+    return PyInt_FromLong(!held.empty() && std::strcmp(held.c_str(), name) == 0);
+}
+
 PyMethodDef character_methods[] = {
     {cs("HasItem"), character_HasItem, METH_VARARGS, cs("HasItem(item) -> 1 if carried")},
     {cs("GiveItem"), character_GiveItem, METH_VARARGS, cs("GiveItem(item): adds an item to the inventory")},
@@ -733,6 +792,9 @@ PyMethodDef character_methods[] = {
     {cs("BumpStat"), character_BumpStat, METH_VARARGS,
      cs("BumpStat(stat, steps): raises a stat a point a step, up to 5")},
     {cs("SeductiveFeed"), character_SeductiveFeed, METH_VARARGS, cs("begins a seductive feed on the target")},
+    {cs("IsFollowerOf"), character_IsFollowerOf, METH_VARARGS, cs("char1.IsFollowerOf(char2) -> 1 if char2 is char1's boss")},
+    {cs("HasWeaponEquipped"), character_HasWeaponEquipped, METH_VARARGS,
+     cs("HasWeaponEquipped(weapon_name) -> 1 if that item is in hand")},
     {nullptr, nullptr, 0, nullptr},
 };
 

@@ -42,6 +42,7 @@
 #include "openbl/game/npc_bodies.hpp"
 #include "openbl/game/npc_owner.hpp"
 #include "openbl/game/npc_places.hpp"
+#include "openbl/game/followers.hpp"
 #include "openbl/game/chang_brothers.hpp"
 #include "openbl/render/beam_renderer.hpp"
 #include "openbl/sim/beam.hpp"
@@ -800,6 +801,7 @@ public:
         werewolf_.reset(session.map());
         places_.set_event_hint([this](sim::EntityId id) { return werewolf_.event_hint(id); });
         places_.reset(npc_combat_.graph(), rats_.graph());
+        followers_.reset(npc_combat_.graph());
         pvs_cluster_ = -2;
         scripted_.reset(npc_combat_.graph());
         chang_.reset();
@@ -1241,6 +1243,9 @@ public:
         // The world's clock, slowed by Celerity, and the player's, which is
         // not (docs/scripting/disciplines.md#celerity).
         player_clock_ += dt;
+        // The item in hand, for the scripts' HasWeaponEquipped: the readied
+        // gun, the fists or melee weapon readied, else unarmed (holstered).
+        player.set_active_weapon(gun_ready_ ? readied_gun_ : fists_ ? wielded_ : std::string("item_w_unarmed"));
         if (gun_ready_ && input.pressed(Key::R)) {
             reload(player);
         }
@@ -4957,6 +4962,12 @@ private:
         // The bosses fought, for the HUD's bars.
         boss_bars_.update(*simulation_, time, [this](sim::EntityId id) { return npc_combat_.fighting(id); });
         // Patrols (docs/scripting/patrols.md), for the NPCs nothing else has.
+        // Followers (docs/scripting/followers.md): before patrols and
+        // places, as the troika's idle looks at its boss first.
+        followers_.update(*simulation_, npc_actions_, time, dt, melee_rng_, [this](sim::EntityId id) { return owner(id); });
+        for (const std::string& line : followers_.take_log()) {
+            std::cout << "follower: " << line << std::endl;
+        }
         patrols_.update(*simulation_, npc_actions_, time, dt, [this](sim::EntityId id) { return owner(id); });
         for (const std::string& line : patrols_.take_log()) {
             std::cout << "patrol: " << line << "\n";
@@ -5103,6 +5114,7 @@ private:
             f.visiting = places_.driving(id);
             f.reacting = npc_reactions_.handling(id) || rats_.driving(id) || (npc_actions_.reacting(id) && !f.visiting);
             f.patrolling = patrols_.driving(id);
+            f.following = followers_.driving(id);
             f.scripted = scripted_.possessed(id) || choreo_.held(id); // (A scene's actor too.)
         }
         return game::npc_owner(f);
@@ -5222,6 +5234,7 @@ private:
     game::NpcReactions npc_reactions_;
     game::NpcPatrols patrols_;
     game::NpcPlaces places_{gfs_};
+    game::Followers followers_;
     std::int32_t pvs_cluster_ = -2;      // The player's cluster the bits below are of.
     std::vector<std::uint8_t> pvs_bits_; // Its potentially visible set, a bit a cluster.
     game::ScriptedSequences scripted_;

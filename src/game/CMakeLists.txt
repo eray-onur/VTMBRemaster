@@ -18,6 +18,7 @@ add_library(openbl_game
     npc_bodies.cpp
     npc_patrols.cpp
     npc_places.cpp
+    followers.cpp
     chang_brothers.cpp
     npc_walk.cpp
     choreo_scenes.cpp

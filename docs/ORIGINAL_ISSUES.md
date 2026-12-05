@@ -34,6 +34,13 @@ Whole features the game holds but never shows (cut content) are in [CUT_CONTENT.
 | Impacts | A shotgun volley strikes each thing once, on the last pellet's trace (7) | Not built (one pellet a shot) |
 | Impacts | A client ragdoll on the shot's line skips the struck surface's effect and sound (8) | Not copied |
 | Impacts | `particleimpacttable.txt`: supershotgun on concrete is an explosion; crossbow and wolf_head on flesh swapped-looking (9) | Kept (data) |
+| Followers | `SCHED_TROIKA_FOLLOWER_BACKAWAY_NODE` is never chosen; its task is dead ([followers.md](scripting/followers.md#the-originals-slips) 1) | Dead (not built) |
+| Followers | `SetFollowerBoss` keeps a name that names no one, and never clears the flags it sets (2) | Kept (the name) |
+| Followers | `HasWeaponEquipped`'s help and error strings are copied from other methods (3) | Not copied |
+| Followers | `!friend` and `!nearestfriend` name the player, `!target1` the NPC itself (4) | Kept |
+| Followers | Vanilla `vamputil.py`'s `fleeingHos` uses `G` undefined: a NameError, the prostitute neither let go nor afraid (5) | Kept (vanilla script) |
+| Followers | `hw_hub_1`'s `prostitute_filter` is among the prostitutes `resetHos` and `IsFollowerOf` go through (6) | Kept (vanilla script) |
+| Followers | `unfinishedHo` leaves `G.Whore_Follower` set; `endRomero` only prints (7) | Kept (vanilla script) |
 | Tracers | The near miss's whiz is silent: its game sound is only in the unloaded `sounds.txt`, its files not shipped ([damage.md](scripting/damage.md#tracers)) | Kept (silent) |
 | Rats | The threat-rescan timer is never set, so the rat looks every think ([animals.md](scripting/animals.md#original-oddities) 1) | Kept |
 | Rats | The evade point's jitter leans toward the threat (2, *inferred*) | Kept |

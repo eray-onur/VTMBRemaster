@@ -75,7 +75,7 @@ Every NPC and payphone with a `dialogname` can be talked to, and maps and script
 - **`npc.SetGesture`**: both shipped calls (`tourette.dlg` 901, 911) are written `npc.SetDisposition(...) and npc.SetGesture(...)`. `SetDisposition` returns None, so neither runs in the original, and the sequences they name are not on Tourette's model anyway.
 
 Not done:
-- The methods that need gameplay OpenBL lacks: `IsFollowerOf` (followers), `HasWeaponEquipped`. (`Whisper`, the Malkavian whispers, is in [whispers.md](../scripting/whispers.md).) (`SeductiveFeed`, the seduction a reply ends in, is in [feeding.md](../scripting/feeding.md#seduction).)
+- `IsFollowerOf` and `HasWeaponEquipped` are in [followers.md](../scripting/followers.md#the-scripts-tests). (`Whisper`, the Malkavian whispers, is in [whispers.md](../scripting/whispers.md).) (`SeductiveFeed`, the seduction a reply ends in, is in [feeding.md](../scripting/feeding.md#seduction).)
 
 ## Voice lines
 

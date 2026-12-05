@@ -19,6 +19,7 @@ enum class NpcOwner : std::uint8_t {
     Talking,
     Fighting,
     Reacting,
+    Following, // Its follower boss's (game::Followers): before patrols and places.
     Patrolling,
     Visiting, // At an interesting place, or on its way to one.
     Idle
@@ -30,7 +31,7 @@ enum class NpcOwner : std::uint8_t {
 // into something, or plays a reaction.
 struct NpcFacts {
     bool gone = false, dead = false, held = false, scripted = false, talking = false, fighting = false,
-         reacting = false, patrolling = false, visiting = false;
+         reacting = false, following = false, patrolling = false, visiting = false;
 };
 
 // The first true fact in the enum's order; none: Idle.
@@ -42,6 +43,7 @@ constexpr NpcOwner npc_owner(const NpcFacts& f) {
            : f.talking    ? NpcOwner::Talking
            : f.fighting   ? NpcOwner::Fighting
            : f.reacting   ? NpcOwner::Reacting
+           : f.following  ? NpcOwner::Following
            : f.patrolling ? NpcOwner::Patrolling
            : f.visiting   ? NpcOwner::Visiting
                           : NpcOwner::Idle;

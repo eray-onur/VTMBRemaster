@@ -34,7 +34,8 @@ add_library(openbl_sim
     frenzy.cpp
     world.cpp
     werewolf.cpp
-    zombie.cpp)
+    zombie.cpp
+    follower.cpp)
 add_library(openbl::sim ALIAS openbl_sim)
 
 target_include_directories(openbl_sim PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)

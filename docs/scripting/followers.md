@@ -1,0 +1,62 @@
+# Followers
+
+An NPC with a follower boss keeps near it while nothing else has it: the prostitutes who walk with the player to an alley, Ash through the sewer, Barabus, Kiki, Nadia, Johansen. Read from `vampire.dll` (CAI_BaseNPCTroika); addresses are its.
+
+## The boss and the distances
+
+- **Keys:** `follower_boss` (the boss's name; saved) and `follower_type` (its distances; saved). 1,859 NPCs and makers carry `follower_type Default`; only Ash (`hw_ash_sewer_1`) starts with a boss, `!player`.
+- **Inputs:** `SetFollowerBoss <name>` (`0x102c4430`) and `SetFollowerType <name>`. There is no MakeFollower or AddFollower: scripts call the inputs as methods, `npc.SetFollowerBoss("!player")` (vamputil's `makeFollower()`).
+- **Whom a name names** (`ResolveFollowerBoss`, `0x102c44e0`), without case: `!player`, `!friend` and `!nearestfriend` the player; `Player` the player too, with an error printed; `!self` and `!target1` itself; `!enemy` its enemy; any other name the first entity of that name, else itself. Itself or no one leaves it without a boss, which is how the maps' `""` and `"0"` disband. The name is kept even when it names no one.
+- **When:** the name is resolved at NPCInit (held back a tenth of a second at a map's start, so `!player` finds the player), after a load, and at each `SetFollowerBoss`. A boss that dies stays the boss.
+- **The types** (`rules.txt`'s `Npc_Follower_Info`, `LoadFollowerInfo` `0x102c4680`; an unknown name gets the first, with a warning):
+
+  | Type | Backs away within | Walks beyond | Runs beyond |
+  |---|---|---|---|
+  | Default | 64 | 100 | 150 |
+  | Combat | 64 | 100 | 150 |
+  | CombatNonCombatant | 384 | 500 | 550 |
+
+  Walk is forced to at least backaway + 10 and run to at least walk + 10 (`FOLLOWER_DISTANCE_OVERLAP`).
+- **How many:** no limit. Each NPC holds only its own boss.
+
+## What a follower does
+
+Only in the idle state, and first: `SelectFollowerSchedule` (`0x102b93c0`) comes before patrols and interesting places. Fights, frights, conversations and scripts have it before that, and it follows again once let go. Only the classes whose idle is the troika's do it (humans, pedestrians, cops, vampires); not animals, zombies, bosses or Chang. By the distance between the two (z too):
+
+- **Within the back-away distance:** it backs away (`SCHED_TROIKA_FOLLOWER_BACKAWAY`): its back-away distance away from the boss, turned by up to 45° either way (`0x102a2d9b`); failing that, a node at least walk − 10 from the boss (`_BACKAWAY_ASTAR`, `0x102a3096`); failing both, it stands 2 to 3 s. It stops once the boss is beyond walk − 10, or within 20 of its spot.
+- **Beyond run:** it runs to within walk + 10, then chooses again.
+- **Beyond walk:** it walks to within backaway + 10 (74 for Default), running instead once the boss is beyond run + 10.
+- **Otherwise:** it waits 2 to 3 s, facing the boss, and chooses again; sooner if the boss comes within the back-away distance or goes beyond walk + 10.
+- **No way there:** it stands 2 to 3 s, facing the boss, and tries again. It never teleports.
+
+**Its relationships** (`IRelationType`, `0x10299da0`): a follower likes its boss, hates whatever the boss hates, the boss's enemy and anyone who hates the boss or targets it, and else takes the boss's relationship; others hate the followers of those they hate.
+
+**Level changes:** a follower never goes with the player (the transition list, `0x101c7ff0`, takes only the player, what the player holds and global entities); the scripts disband the prostitutes at every hub's level change (`resetHos`), and the cemetery shows a prostitute of its own (`ProstituteCem`). Pedestrians coming back into a map by a level change are put back where they spawned and lose their boss (`0x103a25a0`) unless their `level_reset_type` is 2 (Samantha).
+
+**Dominate's Possession** (`DoPossession`, `0x102c51a0`) is built on it: the caster becomes the victim's boss, type Combat.
+
+## The scripts' tests
+
+- **`char1.IsFollowerOf(char2)`** (`0x101988c0`): 1 when char1's boss is char2. The player follows no one. Anything but a character as char2 raises `bad args to char1.IsFollowerOf(char2)`. The prostitutes' dialogue opens on it (`prostitute.dlg`), and `hollywood.py` and `vamputil.py` test it.
+- **`HasWeaponEquipped(name)`** (`0x101984c0`): 1 when the item in hand (`GetActiveWeapon`) is that one, by classname, case and all (`strcmp`). The player's holstered hands are `item_w_unarmed`, readied fists `item_w_fists`. Brian (`brian.dlg`, line 175) turns angry at anything else in hand: a gun, a melee weapon.
+
+## OpenBL
+
+`sim::Npc::follower_boss`, `follower_type` and the inputs; `sim::FollowerRules`, `sim::resolve_follower_boss` (`openbl/sim/follower.hpp`); `game::Followers` walks them, its owner `NpcOwner::Following` ranked before patrols and places; the scripts' `IsFollowerOf` and `HasWeaponEquipped` (on the player and on NPCs), the player's item in hand kept by the viewer (`sim::Player::active_weapon`). The console says `follower: NAME walks to its boss` and the like. Tests: `tests/test_followers.cpp` (Ash in `hw_ash_sewer_1`), `tests/test_script.cpp`.
+
+*OpenBL's:*
+- `!enemy` names no one (the sim keeps no NPC's enemy), so it disbands;
+- an NPC's item in hand is its `additionalequipment`;
+- SetFollowerBoss's other effects are left out: forgetting its enemy and memory, the flags `0x3008` at `+0x5b84` (meaning unknown), and the refusal of an NPC in a squad (OpenBL has no squads).
+
+*Not built yet:* the relationships (a follower fights or flees by its own reactions), the pedestrians' reset on coming back into a map, Possession's following, the warnings the original prints.
+
+## The original's slips
+
+1. **Dead schedules:** `SCHED_TROIKA_FOLLOWER_BACKAWAY_NODE` and its failure are never chosen, so `TASK_FIND_FOLLOWER_BACKAWAY_NODE` is dead.
+2. **SetFollowerBoss keeps a name that names no one** (`"0"`, `""`), and the flags it sets are never cleared on disbanding.
+3. **Copied strings:** HasWeaponEquipped's help says `args: weapon_name ammo_count`, and its argument error is `bad args to HasItem()`.
+4. **The names:** `!friend` and `!nearestfriend` name the player, `!target1` the NPC itself.
+5. **`fleeingHos` (vanilla `vamputil.py`) uses `G` without defining it**, so it raises a NameError at the first prostitute following the player: she is neither let go nor made to fear the player. (The Unofficial Patch adds `G = __main__.G`.) OpenBL runs the vanilla script as it is.
+6. **`hw_hub_1`'s `prostitute_filter`** (a `filter_activator_name`) is among `FindList("prostitut*")`, so `IsFollowerOf` raises on it and `resetHos` sends an input to a filter.
+7. **`unfinishedHo`** disbands every prostitute and leaves `G.Whore_Follower` set; **`endRomero`** promises to "disband, fade and teleport" and only prints.

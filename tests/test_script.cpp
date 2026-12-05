@@ -99,11 +99,13 @@ TEST_CASE("Python host: runaway recursion raises instead of overflowing the stac
 TEST_CASE("Python host: one at a time, and a fresh one after") {
     Files files;
     {
-        PythonHost host(files.reader(), [](std::string_view) {});
+        std::string out;
+    PythonHost host(files.reader(), [&](std::string_view text) { out += text; });
         CHECK_THROWS_AS(PythonHost(files.reader()), std::logic_error);
         CHECK(host.exec("x = 1"));
     }
-    PythonHost host(files.reader(), [](std::string_view) {});
+    std::string out;
+    PythonHost host(files.reader(), [&](std::string_view text) { out += text; });
     CHECK_FALSE(host.eval("x"));
     CHECK(host.eval("1 + 1") == "2");
 }
@@ -449,6 +451,60 @@ TEST_CASE("Python host: the player's character") {
     CHECK(host.eval("pc.GetMasqueradeLevel()") == "2");
     CHECK(host.eval("pc.masquerade") == "2");
     CHECK(host.stats().unhandled_inputs.empty());
+}
+
+TEST_CASE("Python host: followers (IsFollowerOf, SetFollowerBoss) and HasWeaponEquipped") {
+    Files files;
+    std::string out;
+    PythonHost host(files.reader(), [&](std::string_view text) { out += text; });
+    const sim::Rules rules = test::character_rules();
+    sim::World world(map_from(R"({ "classname" "worldspawn" }
+{ "classname" "npc_VHuman" "targetname" "girl" "origin" "64 0 0" "stattemplate" "Player_Malkavian" }
+{ "classname" "npc_VHuman" "targetname" "ash" "origin" "0 64 0" "stattemplate" "Player_Malkavian" "follower_boss" "!player" }
+{ "classname" "npc_VHuman" "targetname" "pimp" "origin" "0 -64 0" "stattemplate" "Player_Malkavian" })"),
+                     &host);
+    world.set_rules(&rules);
+    world.set_player_character(sim::Character::from_template(rules, "Player_Malkavian", 0));
+    host.bind(&world);
+    world.start();
+    sim::Player& player = world.spawn_player();
+    REQUIRE(host.exec("pc = FindPlayer()"));
+    REQUIRE(host.exec("girl = FindEntityByName('girl')"));
+    REQUIRE(host.exec("ash = FindEntityByName('ash')"));
+    REQUIRE(host.exec("pimp = FindEntityByName('pimp')"));
+    // A follower_boss key: the player, found as the map starts.
+    CHECK(host.eval("ash.IsFollowerOf(pc)") == "1");
+
+    CHECK(host.eval("girl.IsFollowerOf(pc)") == "0");
+
+    CHECK(host.eval("pc.IsFollowerOf(ash)") == "0"); // The player follows no one.
+    // SetFollowerBoss as a script calls it, the input by name; any case of
+    // !player; another NPC by name; "" and "0" disband.
+    REQUIRE(host.exec("girl.SetFollowerBoss('!Player')"));
+    world.advance(0);
+    CHECK(host.eval("girl.IsFollowerOf(pc)") == "1");
+    REQUIRE(host.exec("girl.SetFollowerBoss('pimp')"));
+    world.advance(0);
+    CHECK(host.eval("girl.IsFollowerOf(pimp)") == "1");
+    CHECK(host.eval("girl.IsFollowerOf(pc)") == "0");
+
+    REQUIRE(host.exec("girl.SetFollowerBoss('')"));
+    world.advance(0);
+    CHECK(host.eval("girl.IsFollowerOf(pimp)") == "0");
+    REQUIRE(host.exec("ash.SetFollowerBoss('0')"));
+    world.advance(0);
+    CHECK(host.eval("ash.IsFollowerOf(pc)") == "0");
+    CHECK_FALSE(host.eval("ash.IsFollowerOf(3)")); // bad args to char1.IsFollowerOf(char2)
+    // The item in hand, by classname, case and all: holstered is unarmed.
+    CHECK(host.eval("pc.HasWeaponEquipped('item_w_unarmed')") == "1");
+    CHECK(host.eval("pc.HasWeaponEquipped('item_w_fists')") == "0");
+    player.set_active_weapon("item_w_fists");
+    CHECK(host.eval("pc.HasWeaponEquipped('item_w_fists')") == "1");
+    CHECK(host.eval("pc.HasWeaponEquipped('ITEM_W_FISTS')") == "0");
+    // Brian's test (brian.dlg, line 175): anything but the fists or unarmed.
+    CHECK(host.eval("not pc.HasWeaponEquipped('item_w_fists') and not pc.HasWeaponEquipped('item_w_unarmed')") == "0");
+    player.set_active_weapon("item_w_glock_17c");
+    CHECK(host.eval("not pc.HasWeaponEquipped('item_w_fists') and not pc.HasWeaponEquipped('item_w_unarmed')") == "1");
 }
 
 TEST_CASE("Python host: the game's level scripts load, and every map's statements run") {
