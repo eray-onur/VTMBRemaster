@@ -2,6 +2,7 @@
 
 #include "openbl/formats/keyvalues.hpp"
 #include "openbl/sim/damage.hpp"
+#include "openbl/sim/player.hpp"
 
 #include <algorithm>
 #include <string>
@@ -61,8 +62,110 @@ bool ScriptedSequences::show(sim::World& world, NpcActions& actions, sim::Entity
     return actions.play(world, npc, {std::string(name)}, time, 1.0f, false);
 }
 
+void ScriptedSequences::take_schedules(sim::World& world, NpcActions& actions, float time) {
+    for (const sim::World::ScheduleRequest& r : world.take_schedule_requests()) {
+        sim::Entity* npc = world.entity(r.npc);
+        const sim::Entity* goal = world.entity(r.goal);
+        const sim::Entity* script = world.entity(r.script);
+        if (!npc || !goal) {
+            continue;
+        }
+        const std::string who = name_of(*npc), from = script ? name_of(*script) : std::string("aiscripted_schedule");
+        // forcestate (0x101a991c): 1 idle, 2 alert, 3 combat. (OpenBL has
+        // no combat state without an enemy: combat is alert until the NPC
+        // has one.)
+        if (r.state == 1 || r.state == 2 || r.state == 3) {
+            world.perception().set_alert(r.npc, r.state != 1);
+        }
+        switch (r.schedule) {
+        case 1:
+        case 2:
+        case 4:
+        case 5: {
+            // To the goal (ScheduledMoveToGoalEntity) at a walk (1, 4:
+            // ACT_WALK) or a run (2, 5: ACT_RUN); 4 and 5 then follow the
+            // path on from it (ScheduledFollowPath): its target's, and on.
+            Scheduled s;
+            s.gait = r.schedule == 1 || r.schedule == 4 ? "ACT_WALK" : "ACT_RUN";
+            s.script = r.script;
+            s.way.push_back(goal->position());
+            if (r.schedule >= 4) {
+                const sim::Entity* at = goal;
+                for (int k = 0; k < 64 && at; ++k) {
+                    const std::string_view next = at->value("target");
+                    const auto found = next.empty() ? std::vector<sim::EntityId>{} : world.find_by_name(next);
+                    at = found.empty() ? nullptr : world.entity(found.front());
+                    if (at == goal) {
+                        break; // A loop: once round.
+                    }
+                    if (at) {
+                        s.way.push_back(at->position());
+                    }
+                }
+            }
+            actions.stop(world, r.npc);
+            scheduled_[r.npc] = std::move(s);
+            log_.push_back(from + ": " + who + (r.schedule == 1 || r.schedule == 4 ? " walks to " : " runs to ") +
+                           name_of(*goal));
+            break;
+        }
+        case 3:
+            // Its enemy the goal (SetEnemy, its place known; 0x101a9a59).
+            // The player: the fight takes it. (NPCs fighting each other are
+            // not built.)
+            if (world.player() && r.goal == world.player()->id()) {
+                provoked_.push_back(r.npc);
+                log_.push_back(from + ": " + who + " turns on the player");
+            } else {
+                log_.push_back(from + ": " + who + " would turn on " + name_of(*goal) + " (not built)");
+            }
+            break;
+        default:
+            break; // "aiscripted_schedule - no schedule or state has been set!"
+        }
+    }
+    (void)time;
+}
+
+void ScriptedSequences::walk_schedules(sim::World& world, NpcActions& actions, float time, float dt,
+                                       const std::function<bool(sim::EntityId)>& taken) {
+    for (auto it = scheduled_.begin(); it != scheduled_.end();) {
+        const sim::EntityId id = it->first;
+        Scheduled& s = it->second;
+        sim::Entity* e = world.entity(id);
+        const sim::Character* c = world.character(id);
+        const auto* npc = dynamic_cast<const sim::Npc*>(e);
+        // Gone, dead, taken by something stronger (a fight), or put in a
+        // scripted_sequence: the order is over.
+        if (!e || e->removed() || (c && sim::dead(*c)) || (taken && taken(id)) ||
+            (npc && npc->script() != sim::kNoEntity)) {
+            it = scheduled_.erase(it);
+            continue;
+        }
+        const auto there = npc_walk_to(world, actions, graph_, *e, s.walk, s.way[s.next], s.gait, kScheduleReach, time, dt);
+        if (!there) {
+            log_.push_back(name_of(*e) + " finds no way on its schedule");
+            actions.stop(world, id);
+            it = scheduled_.erase(it);
+            continue;
+        }
+        if (*there) {
+            s.walk = {};
+            if (++s.next >= s.way.size()) {
+                actions.stop(world, id);
+                log_.push_back(name_of(*e) + " is done with its schedule");
+                it = scheduled_.erase(it);
+                continue;
+            }
+        }
+        ++it;
+    }
+}
+
 void ScriptedSequences::update(sim::World& world, NpcActions& actions, float time, float dt,
                                const std::function<bool(sim::EntityId)>& taken) {
+    take_schedules(world, actions, time);
+    walk_schedules(world, actions, time, dt, taken);
     for (; counted_ < world.entity_count(); ++counted_) {
         if (dynamic_cast<sim::ScriptedSequence*>(world.entity(static_cast<sim::EntityId>(counted_)))) {
             scripts_.push_back(static_cast<sim::EntityId>(counted_));

@@ -483,3 +483,84 @@ TEST_CASE("Scripted sequences integration: Romero leaves his couch for the gate"
     }
     CHECK(found);
 }
+
+TEST_CASE("Scripted schedules integration: the beach house's ambush walk, alert; the diner's assassins turn on the player") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    {
+        game::Session session(fs, {"Gangrel", false, [](std::string_view) {}, {}});
+        session.start("sm_beachhouse_1");
+        sim::World& world = session.world();
+        const sim::EntityId mike = world.find_by_name("Al").front();
+        const sim::EntityId point = world.find_by_name("ambush_point").front();
+        game::NpcActions actions(fs);
+        const auto graph = game::NavGraph::load(fs, "sm_beachhouse_1");
+        game::ScriptedSequences scripted;
+        scripted.reset(graph ? &*graph : nullptr);
+        std::vector<std::string> log;
+        const auto run = [&](double seconds) {
+            for (const double end = world.time() + seconds; world.time() < end - 1e-6;) {
+                session.advance(0.05);
+                const float t = static_cast<float>(world.time());
+                scripted.update(world, actions, t, 0.05f);
+                actions.update(world, t);
+                for (std::string& line : scripted.take_log()) {
+                    log.push_back(std::move(line));
+                }
+            }
+        };
+        run(0.2);
+        CHECK_FALSE(world.perception().alert(mike));
+        // Schedule 1 (walk to the goal), forcestate 2 (alert): it finds Al
+        // within 64 units of itself (m_flRadius). (The pizza surfer's
+        // finds nobody while Mike sits on his stool, 185 off.)
+        // (Its way out is the front door, which the player has come in by.)
+        world.queue_input("housedoor1", "Open", "", 0, sim::kNoEntity, sim::kNoEntity);
+        world.queue_input("ambush_player_tv_surfer", "StartSchedule", "", 0, sim::kNoEntity, sim::kNoEntity);
+        run(0.2);
+        CHECK(scripted.possessed(mike));
+        CHECK(world.perception().alert(mike));
+        const formats::Vec3 goal = world.entity(point)->position();
+        run(40.0);
+        for (const std::string& line : log) {
+            MESSAGE(line);
+        }
+        const formats::Vec3 at = world.entity(mike)->position();
+        CHECK(std::hypot(at[0] - goal[0], at[1] - goal[1]) <= game::ScriptedSequences::kScheduleReach + 1.0f);
+        CHECK_FALSE(scripted.possessed(mike)); // Done: its own again.
+    }
+    {
+        game::Session session(fs, {"Gangrel", false, [](std::string_view) {}, {}});
+        session.start("sm_diner_1");
+        sim::World& world = session.world();
+        game::NpcActions actions(fs);
+        game::ScriptedSequences scripted;
+        // Hidden, they are not found; shown, a second later they are.
+        world.queue_input("assassins_attack", "StartSchedule", "", 0, sim::kNoEntity, sim::kNoEntity);
+        for (int i = 0; i < 10; ++i) {
+            session.advance(0.05);
+            scripted.update(world, actions, static_cast<float>(world.time()), 0.05f);
+        }
+        CHECK(scripted.take_provoked().empty());
+        for (const char* name : {"assassin_w", "assassin_e", "assassin_n", "assassin_s"}) {
+            world.queue_input(name, "ScriptUnhide", "", 0, sim::kNoEntity, sim::kNoEntity);
+        }
+        std::vector<sim::EntityId> provoked;
+        for (int i = 0; i < 30; ++i) {
+            session.advance(0.05);
+            scripted.update(world, actions, static_cast<float>(world.time()), 0.05f);
+            for (const sim::EntityId id : scripted.take_provoked()) {
+                provoked.push_back(id);
+            }
+        }
+        // One schedule of that name each, but the one found first takes
+        // the order: each schedule entity finds one NPC (its m_iszEntity).
+        CHECK(provoked.size() == 4);
+        for (const sim::EntityId id : provoked) {
+            CHECK(world.perception().alert(id));
+        }
+    }
+}

@@ -2,6 +2,7 @@
 
 #include "classes.hpp"
 #include "openbl/sim/damage.hpp"
+#include "openbl/sim/player.hpp"
 #include "openbl/sim/world.hpp"
 
 #include <cmath>
@@ -334,7 +335,75 @@ void ScriptedSequence::load_state(World& world, const formats::KvNode& in) {
     removing_ = formats::value_of(in, "removing") == "1";
 }
 
+// aiscripted_schedule (vampire.dll's CAI_ScriptedSchedule, vtable
+// 0x10478854; docs/scripting/scripted_sequences.md#aiscripted_schedule):
+// StartSchedule (0x101a9b30) looks for its NPC at once and every second
+// until it finds one (0x101a8070): m_iszEntity, a targetname (then a
+// classname) within m_flRadius of it (0: anywhere), alive. Found, it gives
+// the NPC its order (0x101a98c0): the goal (goalent; !player the player)
+// first, nothing at all without one ("... can't find goal entity"); then
+// the state (forcestate) and the schedule, which the game carries out.
+class AiScriptedSchedule final : public Entity {
+public:
+    using Entity::Entity;
+    bool input(World& world, std::string_view name, std::string_view parameter, EntityId activator,
+               EntityId caller) override {
+        if (iequals(name, "StartSchedule")) {
+            set_next_think(world.time());
+            return true;
+        }
+        return Entity::input(world, name, parameter, activator, caller);
+    }
+    void think(World& world) override {
+        const EntityId npc = find(world);
+        if (npc == kNoEntity) {
+            set_next_think(world.time() + 1.0);
+            return;
+        }
+        set_next_think(std::nullopt);
+        const std::string_view goal_name = value("goalent");
+        EntityId goal = kNoEntity;
+        if (iequals(goal_name, "!player")) {
+            goal = world.player() ? world.player()->id() : kNoEntity;
+        } else if (!goal_name.empty()) {
+            const auto found = world.find_by_name(goal_name);
+            goal = found.empty() ? kNoEntity : found.front();
+        }
+        if (goal == kNoEntity) {
+            return;
+        }
+        world.request_schedule({npc, goal, id(), static_cast<int>(number("schedule")), static_cast<int>(number("forcestate"))});
+    }
+
+private:
+    EntityId find(World& world) const {
+        const std::string_view target = value("m_iszEntity");
+        if (target.empty() || target.front() == '!') {
+            return kNoEntity;
+        }
+        std::vector<EntityId> candidates = world.find_by_name(target);
+        const auto by_class = world.find_by_class(target);
+        candidates.insert(candidates.end(), by_class.begin(), by_class.end());
+        const float radius = number("m_flRadius");
+        const formats::Vec3 at = position();
+        for (const EntityId id : candidates) {
+            const Npc* npc = npc_of(world, id);
+            const Character* c = world.character(id);
+            if (!npc || npc->removed() || npc->hidden() || (c && dead(*c))) {
+                continue;
+            }
+            const formats::Vec3 p = npc->position();
+            if (radius > 0 && std::hypot(p[0] - at[0], p[1] - at[1], p[2] - at[2]) > radius) {
+                continue;
+            }
+            return id;
+        }
+        return kNoEntity;
+    }
+};
+
 void add_scripted_classes(EntityClasses& classes) {
+    classes["aiscripted_schedule"] = make<AiScriptedSchedule>();
     classes["scripted_sequence"] = make<ScriptedSequence>();
     classes["aiscripted_sequence"] = make<ScriptedSequence>();
 }

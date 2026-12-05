@@ -33,8 +33,12 @@ public:
     void update(sim::World& world, NpcActions& actions, float time, float dt,
                 const std::function<bool(sim::EntityId)>& taken = {});
 
-    // A script has it.
-    bool possessed(sim::EntityId npc) const { return puppets_.count(npc) != 0; }
+    // A script has it (or an aiscripted_schedule walks it).
+    bool possessed(sim::EntityId npc) const { return puppets_.count(npc) != 0 || scheduled_.count(npc) != 0; }
+    // The NPCs an aiscripted_schedule made the player the enemy of (its
+    // schedule 3): the game's fight takes them.
+    std::vector<sim::EntityId> take_provoked() { return std::exchange(provoked_, {}); }
+    static constexpr float kScheduleReach = 16.0f; // OpenBL's: how near the goal a walk ends.
     // One that cannot be interrupted has it (spawnflag 32): nothing else
     // moves the NPC, not even a conversation.
     bool shielded(sim::EntityId npc) const {
@@ -68,6 +72,20 @@ private:
     // and held at its end. False if the model has none.
     bool show(sim::World& world, NpcActions& actions, sim::EntityId npc, std::string_view name, float time,
               float* ends_at = nullptr);
+
+    // aiscripted_schedule's orders (sim::World::take_schedule_requests).
+    void take_schedules(sim::World& world, NpcActions& actions, float time);
+    void walk_schedules(sim::World& world, NpcActions& actions, float time, float dt,
+                        const std::function<bool(sim::EntityId)>& taken);
+    struct Scheduled {
+        std::vector<formats::Vec3> way; // The goal, then (a path schedule) the path on from it.
+        std::size_t next = 0;
+        std::string gait; // ACT_WALK or ACT_RUN.
+        NpcWalk walk;
+        sim::EntityId script = sim::kNoEntity;
+    };
+    std::map<sim::EntityId, Scheduled> scheduled_; // By NPC.
+    std::vector<sim::EntityId> provoked_;
 
     const NavGraph* graph_ = nullptr;
     std::vector<sim::EntityId> scripts_;

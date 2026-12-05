@@ -160,6 +160,17 @@ public:
     // line): the last one until the game takes it.
     void request_camera(std::string shot) { camera_request_ = std::move(shot); }
     std::optional<std::string> take_camera_request() { return std::exchange(camera_request_, std::nullopt); }
+    // An aiscripted_schedule's order to its NPC (sim::AiScriptedSchedule),
+    // for the game to carry out: walk (1) or run (2) to `goal`, make it its
+    // enemy (3), walk (4) or run (5) along the path from it; and the state
+    // to put it in (0 none, 1 idle, 2 alert, 3 combat).
+    struct ScheduleRequest {
+        EntityId npc = kNoEntity, goal = kNoEntity, script = kNoEntity;
+        int schedule = 0, state = 0;
+    };
+    void request_schedule(const ScheduleRequest& r) { schedule_requests_.push_back(r); }
+    std::vector<ScheduleRequest> take_schedule_requests() { return std::exchange(schedule_requests_, {}); }
+
     // An NPC that starts a conversation with the player (StartPlayerDialog):
     // the last until the game takes it. `approach`: it walks up to within
     // `distance` of the player first (StartPlayerDialog, _Unforced; not
@@ -754,6 +765,7 @@ private:
     float fade_alpha(const Fade& f) const;
     std::optional<std::string> camera_request_;
     std::optional<DialogueRequest> dialogue_request_;
+    std::vector<ScheduleRequest> schedule_requests_;
     std::optional<BarterRequest> barter_request_;
     std::optional<MapScreenRequest> map_screen_request_;
     struct CameraRole {

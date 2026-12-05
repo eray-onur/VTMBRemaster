@@ -88,6 +88,25 @@ Not built: the controller's `LookAtEntityEye`, `LookAtEntityCenter` and `LookAtE
 - Something in the way for half a second (a door's open leaf, a chair): the NPC goes by a point to its side, the nearest that is clear from where it stands and clear to where it heads. This stands in for Source's local navigation.
 - An NPC that finds itself inside something that moved against it steps out of it (`game::npc_step`).
 
+## `OnScriptEvent`
+
+The maps connect `OnScriptEvent01` to `03` on three scripts: the Gargoyle's entrance in `hw_chinese_1` (the skylight breaking, its shakes and roar), Mercurio opening and closing his door in `sm_hub_1`, and a sconce in `la_malkavian_2`. In `vampire.dll` the `scripted_sequence` class (`CCineNPC`) declares the eight outputs (at `+0x5fcc`), but no code fires them. Animation event 1003, which fires them in Source, is answered only by animated cameras (`CCameraAnimated`, `0x10071900`: `OnScriptEvent<n>` for the event's option n, 1 to 8), and no map connects a camera's. So those 14 connections do nothing in the original, and nothing in OpenBL.
+
+## `aiscripted_schedule`
+
+23 in 8 maps: the beach house's ambush, the diner's assassins, the warehouse's thugs running at the player, the clinic's guards, and people walking somewhere (Hollywood's hooker and her client to the Lucky Star, Santa Monica's blue blood to the alley). Code: `AiScriptedSchedule` in `src/sim/scripted.cpp`, carried out by `game::ScriptedSequences`. Test: "Scripted schedules integration: the beach house's ambush walk, alert; the diner's assassins turn on the player" in `tests/test_scripted.cpp`. It is `vampire.dll`'s `CAI_ScriptedSchedule` (vtable `0x10478854`).
+
+- **Finding the NPC.** `StartSchedule` (`0x101a9b30`) looks for its NPC at once, then every second until it finds one (`0x101a8070`). It wants `m_iszEntity`, a targetname (then a classname), within `m_flRadius` of itself (0: anywhere). OpenBL also wants it alive and shown.
+  - The original warns about one that starts hidden and is scripted at once ("Put at least a .1 second delay between ScriptUnhide and starting the scripted sequence").
+  - Some radii are tight: the beach house's pizza surfer looks within 64 units, and finds nobody while Mike sits on his stool 185 units off.
+- **The order** (`0x101a98c0`). First the goal (`goalent`; `!player` is the player). Without one nothing happens ("... can't find goal entity"). Then:
+  - **The state** (`forcestate`): 1 idle, 2 alert, 3 combat. Bloodlines numbers the NPC states the old way (combat 2, alert 3); the order maps them. *OpenBL's:* combat with no enemy is alert.
+  - **The schedule:**
+    - 1 and 2 walk (`ACT_WALK`) or run (`ACT_RUN`) to the goal entity (`ScheduledMoveToGoalEntity`). *OpenBL's:* to within 16 units of it, by the node graph's way.
+    - 4 and 5 walk or run along the path from the goal (`ScheduledFollowPath`). OpenBL goes to the goal, then on through its `target` chain.
+    - 3 makes the goal the NPC's enemy (`SetEnemy`, its place known; `0x101a9a59`). With the player as goal, OpenBL hands the NPC to the fight (`NpcCombat::provoke`): the diner's assassins, neutral until then, attack. NPCs fighting each other are not built.
+  - The schedule is the NPC's until it gets there, finds no way, dies, is taken by something stronger (a fight), or a `scripted_sequence` takes it. Then it is its own again.
+
 ## Where OpenBL differs
 
 - **A mark no way leads to.** After three tries the NPC is put on the mark, so that what waits for the script goes on. The original keeps trying.
@@ -101,8 +120,7 @@ Not built: the controller's `LookAtEntityEye`, `LookAtEntityCenter` and `LookAtE
 
 ## Not built
 
-- **`OnScriptEvent01`–`08`**, fired by animation events (6 scripts).
 - **Where the action leaves the NPC** when its animation moves the skeleton without root motion (spawnflags 128 and 8192).
 - **Spawnflag 4096** (the NPC walks through others) and 8 (leave the corpse).
-- **`aiscripted_schedule`** (23 in 8 maps), **`logic_choreographed_scene`** (100 in 29 maps), which many scenes combine with their scripts. The cutscene camera is in [camera_tracks.md](camera_tracks.md).
+- **`logic_choreographed_scene`** (100 in 29 maps), which many scenes combine with their scripts. The cutscene camera is in [camera_tracks.md](camera_tracks.md).
 - **What begins some scripts:** the NPC outputs `OnHearCombat` (Doris's cower) and `OnFoundPlayer`.

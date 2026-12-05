@@ -4431,6 +4431,9 @@ private:
         }
         // The NPCs scripted_sequences have (docs/scripting/scripted_sequences.md).
         scripted_.update(*simulation_, npc_actions_, time, dt, [this](sim::EntityId id) { return taken_from_scripts(id); });
+        for (const sim::EntityId id : scripted_.take_provoked()) {
+            npc_combat_.provoke(*simulation_, id); // An aiscripted_schedule's enemy: the player.
+        }
         for (const std::string& line : scripted_.take_log()) {
             std::cout << "script: " << line << "\n";
         }
