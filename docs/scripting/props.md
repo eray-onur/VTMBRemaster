@@ -108,6 +108,24 @@ What it shoots (`simulation`):
 
 Not built: the gibs' bounce sounds (`shootsounds`, the material), as with the physics props' impacts.
 
+## func_breakable
+
+135 in 23 maps: windows, crates, glass, the observatory's stairs (`CBreakable`, `vampire.dll` `0x1010d3a0`). Code: `FuncBreakable` in `src/sim/props.cpp`; test: `tests/test_observatory.cpp`.
+
+- **`material`** 0 to 9: glass, wood, metal, flesh, cinder block, ceiling tile, computer, unbreakable glass, rocks, none. Anything else is wood. Unbreakable glass (7) never breaks.
+- **Health:** each blow, shot or blast takes its points off `health` (a blow's are its dice count, as for the props: [physics.md](physics.md#damage)), truncated to whole points. `OnHealthChanged` fires with what is left. At 0 or less it breaks, so `health 1` (97 of them) breaks at the first hit and `health 0` at any. The original has no hit sound, and no minimum damage.
+- **`dmg_filter_name`:** a filter that refuses the attacker leaves it untouched.
+- **Spawnflag 1:** only `Break` and the health inputs break it.
+- **Inputs:** `Break` breaks it whatever its health. `SetHealth`, `AddHealth` and `RemoveHealth` change its health and break it at 0 or less. `SetDamageable` sets a value nothing reads (OpenBL takes it and does nothing).
+- **Breaking** (`Die`, `0x1010e750`): `OnBreak` fires, with the breaker as the activator; its `explosion_params` explosion goes off at its middle; it stops being solid, and is gone 0.1 s later.
+- **Keys that do nothing in Bloodlines:** `explosion`, `spawnobject`, `explodemagnitude`, `ExplodeDamage`, `ExplodeRadius`, `collideable_gibs`, `fragility` and `surfacetype` (on a `func_breakable`; `func_breakable_surf` reads the last two), and `minhealthdmg`. Troika cut those features.
+
+*Not built:*
+- the flight of shards, the client's `BreakModel`: a box of the material's gibs (`models/gibs/glass.mdl` and the like), (area / 432) of them up to 100, 2.5 to 4.5 s, half gravity;
+- the break sound (`debris/bust*.wav` by material, files the game does not ship);
+- breaking by a player's touch (spawnflag 2: the toucher's speed times 0.01 at least its health) and by standing on it (spawnflag 4: after `PressureDelay`, whatever its health; `sm_warehouse_1`'s crush boxes);
+- `func_breakable_surf`'s panes.
+
 ## Where OpenBL differs
 
 - **A switch whose model cannot be read** (or lacks the sequence) fires `OnActivate` at once.

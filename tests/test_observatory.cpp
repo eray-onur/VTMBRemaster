@@ -330,3 +330,36 @@ TEST_CASE("Werewolf: the trap. The player on the platform with the doors open: i
     CHECK(werewolf.doing(wolf) == game::Werewolf::Doing::Finale);
     CHECK(dead(*w.character(wolf)));
 }
+
+TEST_CASE("func_breakable: damage off its health, OnHealthChanged and OnBreak; its filter; Break; gone 0.1 s later") {
+    RecordingScriptHost scripts;
+    World world(map_from(R"(
+{ "classname" "worldspawn" }
+{ "classname" "func_breakable" "targetname" "box" "health" "10" "material" "1" "spawnflags" "256"
+  "OnHealthChanged" ",,,0,-1,changed()," "OnBreak" ",,,0,-1,broke()," }
+{ "classname" "func_breakable" "targetname" "stairs" "health" "1" "material" "1" "dmg_filter_name" "only_wolf"
+  "OnBreak" ",,,0,-1,stairs()," }
+{ "classname" "filter_activator_class" "targetname" "only_wolf" "filterclass" "npc_VWerwolf" "Negated" "0" }
+)"),
+                &scripts);
+    world.start();
+    const EntityId box = world.find_by_name("box").front();
+    const EntityId stairs = world.find_by_name("stairs").front();
+    CHECK(world.entity(box)->breakable());
+    CHECK(world.damage(box, {4.0f, 0, {0, 0, 0}, kNoEntity}));
+    world.advance(0.01);
+    CHECK(count(scripts, "changed()") == 1);
+    CHECK(count(scripts, "broke()") == 0);
+    CHECK(world.damage(box, {7.0f, 0, {0, 0, 0}, kNoEntity}));
+    world.advance(0.01);
+    CHECK(count(scripts, "broke()") == 1);
+    world.advance(0.2);
+    CHECK(world.entity(box)->removed());
+    // The misspelt class in the stairs' filter refuses everyone: only Break breaks them.
+    world.damage(stairs, {5.0f, 0, {0, 0, 0}, kNoEntity});
+    world.advance(0.01);
+    CHECK(count(scripts, "stairs()") == 0);
+    world.queue_input("stairs", "Break", "", 0, kNoEntity, kNoEntity);
+    world.advance(0.01);
+    CHECK(count(scripts, "stairs()") == 1);
+}

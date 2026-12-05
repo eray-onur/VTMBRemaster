@@ -50,6 +50,14 @@ Whole features the game holds but never shows (cut content) are in [CUT_CONTENT.
 | Observatory map | The cable car's 210 s call is never cancelled: on the crush route it can pull the car back with the player inside (*inferred*, not reproduced) | Kept |
 | Observatory map | On the countdown route the timer is never hidden: 00:00:00 stays up until the level changes | Kept |
 
+| func_breakable | The shards' base velocity is never set (Troika cut `m_Explosion` but kept the variable) | Not built (shards) |
+| func_breakable | Its break sounds (`debris/bust*.wav`) and the computer's sparks are not in the game: breaking is silent unless the map adds a sound | Kept (nothing to play) |
+| func_breakable | The computer gibs' path lacks `gibs/`; the flesh and ceiling gibs do not exist (no map uses those materials) | Not built (shards) |
+| func_breakable | Spawnflag 256 and the club and poison scalings are computed and ignored whenever the hit carries dice | Kept (no effect) |
+| func_breakable | `SetDamageable` sets `m_takedamage` 1 or 2, which no damage path tells apart: it changes nothing | Kept |
+| func_breakable | Spawnflag 1 does not stop impact damage (*medium*) | Not built (impact on brushes) |
+| func_breakable | Standing on one (spawnflag 4) breaks it after `PressureDelay` whatever its health: `sm_warehouse_1`'s 10000-health crush boxes break as soon as they are stood on | Not built (pressure) |
+
 ## A limit kept on record
 
 - **A maker's keys go into a 4,096-byte buffer** with no length check ([zombies.md](scripting/zombies.md#a-limit-of-the-original-kept-on-record)). No shipped maker comes near it. OpenBL has no such buffer, but the figure is kept should a limit be wanted.

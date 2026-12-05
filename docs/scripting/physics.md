@@ -162,7 +162,7 @@ In `hw_ash_sewer_1` the wall's 22 pieces lie in each other, hidden; the relay sh
 
 ## func_physbox
 
-181 in the maps (42 in `sp_observatory_2`, 30 in `la_bradbury_2`, mostly the pieces of things that are blown apart). A brush entity that moves as a physics object: `CPhysBox`, over `CBreakable` (datadesc `0x1053cf74`). Code: `sim::PhysBox` (`src/sim/props.cpp`), its body made by `World::load_prop_collision` (`PhysicsShape::from_brush`). Tests: `tests/test_physics.cpp`, "la_bradbury_2's func_physboxes".
+181 in the maps (42 in `sp_observatory_2`, 30 in `la_bradbury_2`, mostly the pieces of things that are blown apart). A brush entity that moves as a physics object: `CPhysBox`, over `CBaseEntity` alone in Bloodlines (its RTTI bases, and its datamap at `0x1053cf30` with `CBaseEntity`'s as base; HL2's is over `CBreakable`) (datadesc `0x1053cf74`). Code: `sim::PhysBox` (`src/sim/props.cpp`), its body made by `World::load_prop_collision` (`PhysicsShape::from_brush`). Tests: `tests/test_physics.cpp`, "la_bradbury_2's func_physboxes".
 
 - **Its shape and mass** are the map's own: the brush model's solids in the BSP's collision lump, whose text gives each solid's `"mass"` (the compiler's, from the brushes' volume and their material's density) and `"surfaceprop"`. Its VPhysicsInitNormal (`0x1004e500`) multiplies the mass by `massbias` when above 0, takes `override_mass` when above 0, and keeps it within 1 to 1,000,000 kg.
 - **Spawnflags** (its Spawn, `0x1004e260`; CreateVPhysics, `0x1004e430`): 1 starts it asleep (156 of the 181 have 17); 16 makes it debris (`SetCollisionGroup(1)`); 4 not solid (not built: no map sets it alone); without 32 it gets an `AddFlag2(2)` not read.
@@ -289,5 +289,5 @@ A prop that strikes something plays its material's impact sound (`CBaseEntity::V
 
 - Impact damage on characters (above).
 - NPCs' blows and shots at props; the original's first-frame rule (damage in the frame a prop was made only fires its events).
-- `func_breakable` (135): brushes that break.
+- `func_breakable`'s flight of shards, sounds, and breaking by touch or by standing on it ([props.md](props.md#func_breakable)).
 - Ipion's own drag (an air density and each object's drag coefficient) and its contact solver.

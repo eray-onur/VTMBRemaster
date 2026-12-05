@@ -4,6 +4,7 @@
 
 #include "classes.hpp"
 #include "openbl/sim/damage.hpp"
+#include "openbl/sim/filters.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/sound.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
@@ -653,7 +654,7 @@ private:
     std::optional<Fade> fade_;
 };
 
-// func_physbox (CPhysBox, over CBreakable; datadesc 0x1053cf74): a brush
+// func_physbox (CPhysBox, over CBaseEntity alone in Bloodlines; datadesc 0x1053cf74): a brush
 // that moves as a physics object (docs/scripting/physics.md#func_physbox).
 // Its body is made with the props' (World::load_prop_collision). Damage
 // only pushes it and fires OnDamaged (its OnTakeDamage, 0x1004e970; the
@@ -915,6 +916,117 @@ private:
     }
 };
 
+// func_breakable (CBreakable, vampire.dll 0x1010d3a0; docs/scripting/props.md#func_breakable):
+// a brush that breaks. "material" 0 to 9 (glass, wood, metal, flesh, cinder
+// block, ceiling tile, computer, unbreakable glass, rocks, none; anything
+// else wood). Damage (OnTakeDamage, 0x1010e100), unless its dmg_filter_name
+// refuses the attacker or it is unbreakable glass (7): its points (the
+// blow's dice, as the original's CVDmg_t gives them) off its health,
+// truncated, OnHealthChanged with what is left; at 0 or less it breaks.
+// Spawnflag 1: only Break and the health inputs break it. Break breaks it
+// whatever its health; SetHealth, AddHealth and RemoveHealth change it
+// (breaking it at 0 or less). Breaking (Die, 0x1010e750): OnBreak (the
+// breaker the activator), its params_explosion (explosion_params) set off at
+// its middle, and it is gone 0.1 s later. SetDamageable is taken and does
+// nothing, as in the original (nothing reads the m_takedamage it sets).
+// Its explosion, flight of shards (the client's BreakModel) and sound (the
+// debris/bust files are not in the game) are not drawn or played; touching
+// (spawnflag 2) and standing on it (4) do not break it yet.
+class FuncBreakable final : public Entity {
+public:
+    FuncBreakable(EntityId id, formats::BspEntityPairs kv) : Entity(id, std::move(kv)) {
+        const int material = static_cast<int>(number("material", 1.0f));
+        material_ = material >= 0 && material <= 9 ? material : 1;
+        health_ = static_cast<int>(number("health", 0.0f));
+    }
+    bool breakable() const override { return !broken_ && material_ != 7 && !(spawnflags() & 1); }
+    bool receives_impact_damage() const override { return !broken_ && material_ != 7; }
+    bool take_damage(World& world, const Damage& d) override {
+        if (broken_ || (spawnflags() & 1)) {
+            return false;
+        }
+        if (const std::string_view filter = value("dmg_filter_name");
+            !filter.empty() && !passes_filter(world, filter, d.attacker)) {
+            return true; // Taken, and nothing done.
+        }
+        if (material_ == 7) {
+            return true;
+        }
+        health_ -= static_cast<int>(d.points);
+        fire_output(world, "OnHealthChanged", d.attacker, std::to_string(health_));
+        if (health_ <= 0) {
+            break_apart(world, d.attacker);
+        }
+        return true;
+    }
+    bool input(World& world, std::string_view name, std::string_view parameter, EntityId activator,
+               EntityId caller) override {
+        const int amount = std::atoi(std::string(parameter).c_str());
+        if (iequals(name, "Break")) {
+            break_apart(world, activator);
+        } else if (iequals(name, "SetHealth") || iequals(name, "AddHealth") || iequals(name, "RemoveHealth")) {
+            health_ = iequals(name, "SetHealth") ? amount : iequals(name, "AddHealth") ? health_ + amount : health_ - amount;
+            if (health_ <= 0) {
+                break_apart(world, activator);
+            }
+        } else if (iequals(name, "SetDamageable")) {
+            // (Sets m_takedamage 2 or 1, which no damage path tells apart.)
+        } else {
+            return Entity::input(world, name, parameter, activator, caller);
+        }
+        return true;
+    }
+    void think(World& world) override {
+        if (broken_) {
+            world.remove(id());
+        }
+    }
+    void save_state(formats::KvNode& out) const override {
+        Entity::save_state(out);
+        formats::add_number(out, "health", health_);
+        formats::add_value(out, "broken", broken_ ? "1" : "0");
+    }
+    void load_state(World& world, const formats::KvNode& in) override {
+        Entity::load_state(world, in);
+        health_ = static_cast<int>(formats::number_of(in, "health", health_));
+        broken_ = formats::value_of(in, "broken") == "1";
+        if (broken_) {
+            world.remove(id());
+        }
+    }
+    bool broken() const { return broken_; }
+
+private:
+    void break_apart(World& world, EntityId breaker) {
+        if (broken_ || material_ == 7) {
+            return;
+        }
+        broken_ = true;
+        fire_output(world, "OnBreak", breaker);
+        if (const std::string_view params = value("explosion_params"); !params.empty()) {
+            world.explode(params, middle(world), id());
+        }
+        set_next_think(world.time() + 0.1);
+        world.touch();
+    }
+    formats::Vec3 middle(const World& world) const {
+        const std::string_view model = value("model");
+        if (model.size() > 1 && model[0] == '*') {
+            const auto index = static_cast<std::size_t>(std::strtoul(std::string(model.substr(1)).c_str(), nullptr, 10));
+            if (index < world.bsp().models.size()) {
+                const auto& m = world.bsp().models[index];
+                const formats::Vec3 at = position();
+                return {(m.mins[0] + m.maxs[0]) * 0.5f + at[0], (m.mins[1] + m.maxs[1]) * 0.5f + at[1],
+                        (m.mins[2] + m.maxs[2]) * 0.5f + at[2]};
+            }
+        }
+        return position();
+    }
+    int material_ = 1;
+    int health_ = 0;
+    bool broken_ = false;
+};
+
 // point_explosion (CPointExplosion, 0x10104650): Explode sets off the
 // params_explosion "explosion_params" names where it stands (World::explode);
 // with spawnflag 1 it is then removed.
@@ -1044,6 +1156,7 @@ void add_prop_classes(EntityClasses& classes) {
     classes["prop_physics"] = make<PhysicsProp>();
     classes["env_physexplosion"] = make<PhysExplosion>();
     classes["func_physbox"] = make<PhysBox>();
+    classes["func_breakable"] = make<FuncBreakable>();
     classes["phys_convert"] = make<PhysConvert>();
     classes["point_explosion"] = make<PointExplosion>();
     classes["env_physimpact"] = make<PhysImpact>();
