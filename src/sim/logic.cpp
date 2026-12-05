@@ -328,7 +328,14 @@ public:
         if (iequals(name, "AIEnable") || iequals(name, "FadeGlobalWetness") ||
             iequals(name, "HideCutsceneInterferingEntities") || iequals(name, "UnhideCutsceneInterferingEntities") ||
             iequals(name, "PlayEndCredits")) {
-            return true; // Nothing of theirs is built.
+            // Of the cutscene's hiding only this is kept: the makers make
+            // nothing meanwhile (0x106c8a41, read by CanMakeNPC).
+            if (iequals(name, "HideCutsceneInterferingEntities")) {
+                world.set_cutscene_hiding(true);
+            } else if (iequals(name, "UnhideCutsceneInterferingEntities")) {
+                world.set_cutscene_hiding(false);
+            }
+            return true; // Nothing else of theirs is built.
         }
         return Entity::input(world, name, parameter, activator, caller);
     }
@@ -336,83 +343,300 @@ public:
 
 } // namespace
 
-// npc_maker, npc_maker_zombie: makes the NPC whose keys it carries (its
-// model, stattemplate, additionalequipment, outputs...), of class NPCType
-// named NPCTargetname, where it stands. Spawn makes one now; enabled (not
-// Flag_StartDisabled, or Enable), it makes one every SpawnFrequency
-// seconds. Never more than MaxLiveChildren alive at once, nor more than
-// MaxNPCCount in all unless Flag_InfChild. OnSpawnNPC fires for each.
+// npc_maker, npc_maker_zombie (docs/scripting/zombies.md#the-makers;
+// vampire.dll's CNPCMaker, vtable 0x1049f404, and CNPCMaker_Zombie,
+// 0x104a0bbc): makes the NPC whose keys it carries (its model, stattemplate,
+// outputs...), of class NPCType named NPCTargetname, where it stands.
+//
+// Enabled (not Flag_StartDisabled, or Enable, which makes one at once), it
+// makes one every SpawnFrequency seconds until MaxNPCCount are made
+// (Flag_InfChild: for ever). Spawn makes one now, whatever MaxNPCCount says.
+// Before each (CanMakeNPC, 0x1034b580): no more than MaxLiveChildren alive
+// (0: any number); not while a cutscene hides what is in its way;
+// Flag_NPCClip: not where the player's PVS reaches; Flag_ViewCone: not in
+// the player's view cone; the player at least MinPCDistance away; nobody
+// standing on the spot. A zombie maker also wants the player within its
+// remove_distance. Held up by anything but MaxLiveChildren, it tries again
+// in one to two seconds.
 class NpcMaker final : public Entity {
 public:
     NpcMaker(EntityId id, formats::BspEntityPairs kv) : Entity(id, std::move(kv)) {
+        zombie_ = iequals(classname(), "npc_maker_zombie");
         enabled_ = value("Flag_StartDisabled") != "1";
+        left_ = static_cast<int>(number("MaxNPCCount", 1.0f));
     }
     void activate(World& world) override {
         Entity::activate(world);
-        schedule(world);
+        if (enabled_) {
+            // (The zombie maker's Spawn, 0x1034cc60, adds one to two seconds.)
+            set_next_think(world.time() + frequency() + (zombie_ ? pause(world) : 0.0));
+        }
     }
     bool input(World& world, std::string_view name, std::string_view parameter, EntityId activator,
                EntityId caller) override {
         if (iequals(name, "Spawn")) {
-            make_npc(world);
+            make_npc(world); // (0x1034b500: MaxNPCCount is not asked.)
             return true;
         }
-        if (iequals(name, "Enable") || iequals(name, "Disable") || iequals(name, "Toggle")) {
-            enabled_ = iequals(name, "Enable") || (iequals(name, "Toggle") && !enabled_);
-            schedule(world);
+        const bool toggle = iequals(name, "Toggle");
+        if (iequals(name, "Enable") || (toggle && !enabled_)) {
+            prune(world);
+            if (!depleted()) { // Enable, 0x1034b490: it thinks at once.
+                enabled_ = true;
+                set_next_think(world.time());
+            }
+            return true;
+        }
+        if (iequals(name, "Disable") || toggle) {
+            enabled_ = false;
+            set_next_think(std::nullopt);
             return true;
         }
         return Entity::input(world, name, parameter, activator, caller);
     }
     void think(World& world) override {
-        if (enabled_) {
-            make_npc(world);
-            schedule(world);
+        if (!enabled_) {
+            return;
         }
+        // MakerThink (0x1034bbf0): again after SpawnFrequency when it made
+        // one or has all it may have alive; sooner when something else was
+        // in the way. (Never twice in a tick: OpenBL's, the original thinks
+        // once a frame.)
+        const EntityId child = make_npc(world);
+        if (depleted()) {
+            return;
+        }
+        const int most = max_live();
+        const bool wait = child != kNoEntity || (most > 0 && live(world) >= most);
+        set_next_think(world.time() + std::max(wait ? frequency() : pause(world), kTick));
     }
-    const std::vector<EntityId>& children() const { return children_; }
-    // One now; `force` past its limits (the cops' CopGenerator).
+    // One now; `force` past every check (the cops' CopGenerator, a saved
+    // game's NPCs).
     EntityId make_npc(World& world, bool force = false) {
-        std::size_t alive = 0;
-        for (const EntityId child : children_) {
-            const Entity* e = world.entity(child);
-            const Character* c = world.character(child);
-            alive += e && !e->removed() && !(c && dead(*c)) ? 1 : 0;
-        }
-        if (!force && (alive >= static_cast<std::size_t>(std::max(number("MaxLiveChildren", 1.0f), 0.0f)) ||
-                       (value("Flag_InfChild") != "1" && made_ >= static_cast<int>(number("MaxNPCCount", 1.0f))))) {
+        prune(world);
+        if (!force && !can_make(world)) {
             return kNoEntity;
         }
         static constexpr std::string_view kOwn[] = {"classname", "targetname", "spawnflags", "MaxNPCCount",
-                                                    "SpawnFrequency", "MaxLiveChildren", "NPCType", "NPCTargetname"};
+                                                    "SpawnFrequency", "MaxLiveChildren", "NPCType", "NPCTargetname",
+                                                    "MinPCDistance", "NPCSquadname"};
         formats::BspEntityPairs pairs;
         pairs.emplace_back("classname", std::string(value("NPCType")));
-        if (!value("NPCTargetname").empty()) {
-            pairs.emplace_back("targetname", std::string(value("NPCTargetname")));
-        }
+        // (The original spawns it under the maker's name and renames it after.)
+        pairs.emplace_back("targetname",
+                           std::string(value("NPCTargetname").empty() ? value("targetname") : value("NPCTargetname")));
+        // It falls to the ground, and with Flag_Fade (or Flag_InfChild, which
+        // sets it: 0x1034cc60) its corpse fades: spawnflags 4 and 0x200.
+        const bool fade = value("Flag_Fade") == "1" || value("Flag_InfChild") == "1";
+        pairs.emplace_back("spawnflags", fade ? "516" : "4");
         for (const auto& [key, v] : keyvalues()) {
             const bool own = std::any_of(std::begin(kOwn), std::end(kOwn), [&](std::string_view k) { return iequals(k, key); });
-            if (!own && !std::string_view(key).starts_with("Flag_")) {
-                pairs.emplace_back(key, v);
+            if (own || std::string_view(key).starts_with("Flag_")) {
+                continue;
             }
+            if (zombie_ && (iequals(key, "additionalequipment") || iequals(key, "StartHidden") ||
+                            iequals(key, "think_disabled") || iequals(key, "ZombieAIType"))) {
+                continue;
+            }
+            pairs.emplace_back(key, v);
         }
+        pairs.emplace_back("made_by", std::to_string(id()));
+        if (zombie_) {
+            // CNPCMaker_Zombie::MakeNPC (0x1034d140): its fists whatever the
+            // map names (58 makers name item_w_fists_zombie, which is no
+            // item), its AI type (4: one of 1 to 3, as SetZombieAIType has
+            // it), shown and thinking, in a burst of earth.
+            pairs.emplace_back("additionalequipment", "item_w_zombie_fists");
+            int type = static_cast<int>(number("Flag_ZombieAIType", 0.0f));
+            if (type == 4) {
+                type = std::uniform_int_distribution<int>(1, 3)(world.sound_rng());
+            }
+            pairs.emplace_back("ZombieAIType", std::to_string(type));
+            World::ExplosionEffect fx;
+            fx.origin = origin();
+            fx.particle = "Zombies_spawning_emitter";
+            fx.particle_seconds = 15.0f;
+            world.request_explosion_effect(std::move(fx));
+        }
+        // OnSpawnNPC, from the maker (before the child spawns: 0x1034b7b0).
+        fire_output(world, "OnSpawnNPC", id());
         const EntityId child = world.create(std::move(pairs));
         world.spawn(child);
         children_.push_back(child);
-        ++made_;
-        fire_output(world, "OnSpawnNPC", child);
+        primed_ = true;
+        if (value("Flag_InfChild") != "1") {
+            --left_;
+            if (depleted()) {
+                set_next_think(std::nullopt);
+            }
+        }
         return child;
+    }
+    // A child killed (DeathNotice, 0x1034bc90): OnNPCDied, and OnLastNPCDied
+    // once no more are to come.
+    void child_died(World& world, EntityId child) {
+        const auto it = std::find(children_.begin(), children_.end(), child);
+        if (it == children_.end()) {
+            return;
+        }
+        children_.erase(it);
+        fire_output(world, "OnNPCDied", child);
+        if (depleted()) {
+            fire_output(world, "OnLastNPCDied", child);
+        }
+    }
+
+    void save_state(formats::KvNode& out) const override {
+        Entity::save_state(out);
+        formats::add_value(out, "maker_enabled", enabled_ ? "1" : "0");
+        formats::add_number(out, "maker_left", left_);
+        formats::add_value(out, "maker_primed", primed_ ? "1" : "0");
+        std::string ids;
+        for (const EntityId child : children_) {
+            ids += (ids.empty() ? "" : " ") + std::to_string(child);
+        }
+        formats::add_value(out, "maker_children", ids);
+    }
+    void load_state(World& world, const formats::KvNode& in) override {
+        Entity::load_state(world, in);
+        if (formats::value_of(in, "maker_enabled").empty()) {
+            return; // A save from before the maker kept its state.
+        }
+        enabled_ = formats::value_of(in, "maker_enabled") == "1";
+        left_ = static_cast<int>(formats::number_of(in, "maker_left", left_));
+        primed_ = formats::value_of(in, "maker_primed") == "1";
+        children_.clear();
+        const std::string ids(formats::value_of(in, "maker_children"));
+        for (std::size_t at = 0; at < ids.size();) {
+            const std::size_t end = std::min(ids.find(' ', at), ids.size());
+            children_.push_back(static_cast<EntityId>(std::strtoul(ids.substr(at, end - at).c_str(), nullptr, 10)));
+            at = end + 1;
+        }
     }
 
 private:
-    void schedule(World& world) {
-        const float every = number("SpawnFrequency", 0.0f);
-        set_next_think(enabled_ && every > 0 ? std::optional<double>(world.time() + every) : std::nullopt);
+    static constexpr double kTick = 1.0 / 66.0;
+
+    double frequency() const { return std::max(number("SpawnFrequency", 0.0f), 0.0f); }
+    double pause(World& world) const { return std::uniform_real_distribution<double>(1.0, 2.0)(world.sound_rng()); }
+    int max_live() const { return static_cast<int>(number("MaxLiveChildren", 0.0f)); }
+    // IsDepleted (0x1034b430).
+    bool depleted() const { return value("Flag_InfChild") != "1" && left_ <= 0; }
+    // The children gone: one removed while it lived gives its place back
+    // (DeathNotice's refund); the dead were told of as they died.
+    void prune(World& world) {
+        for (auto it = children_.begin(); it != children_.end();) {
+            const Entity* e = world.entity(*it);
+            const Character* c = world.character(*it);
+            if (e && !e->removed() && !(c && dead(*c))) {
+                ++it;
+                continue;
+            }
+            if (!(c && dead(*c)) && value("Flag_InfChild") != "1") {
+                ++left_;
+            }
+            it = children_.erase(it);
+        }
+    }
+    int live(World& world) {
+        prune(world);
+        return static_cast<int>(children_.size());
+    }
+    bool can_make(World& world) {
+        const int most = max_live();
+        if (most > 0 && static_cast<int>(children_.size()) >= most) {
+            return false;
+        }
+        const formats::Vec3 at = origin();
+        const Player* p = world.player();
+        if (zombie_ && p) {
+            // CNPCMaker_Zombie::CanMakeNPC (0x1034d0a0): the player within
+            // its remove_distance, the three distances summed, times 0.9.
+            const formats::Vec3 feet = p->feet();
+            const float sum = std::abs(feet[0] - at[0]) + std::abs(feet[1] - at[1]) + std::abs(feet[2] - at[2]);
+            if (sum * 0.9f > number("remove_distance", 1024.0f)) {
+                return false;
+            }
+        }
+        if (world.cutscene_hiding()) {
+            return false;
+        }
+        if (p) {
+            const formats::Vec3 eye = p->eye();
+            // Flag_NPCClip: not within the player's PVS. (OpenBL tests the
+            // middle of where the NPC would stand; the original the maker's
+            // bounds.)
+            if (value("Flag_NPCClip") == "1") {
+                const formats::BspFile& bsp = world.bsp();
+                if (bsp.visibility.clusters > 0 && !bsp.leafs.empty()) {
+                    const std::int32_t mine = bsp.leafs[bsp.leaf_at(eye)].cluster;
+                    const std::int32_t its = bsp.leafs[bsp.leaf_at({at[0], at[1], at[2] + 36.0f})].cluster;
+                    if (mine >= 0 && its >= 0) {
+                        const std::vector<std::uint8_t> bits = bsp.visibility.decompress(mine);
+                        if (static_cast<std::size_t>(its >> 3) < bits.size() &&
+                            ((bits[static_cast<std::size_t>(its >> 3)] >> (its & 7)) & 1) != 0) {
+                            return false;
+                        }
+                    }
+                } else {
+                    return false; // No visibility data: all of the map is seen.
+                }
+            }
+            // Flag_ViewCone: not in the player's view cone (FInViewCone's 3D
+            // test, 0x103264d0: ahead of the eyes, and within a cone of 0.5
+            // from 40 units behind them; no line of sight is asked). The
+            // maker's own cone factor is 0 until it has made one, so its
+            // first may appear in view.
+            if (value("Flag_ViewCone") == "1" && primed_) {
+                const formats::Vec3 f = p->view_direction();
+                const formats::Vec3 t{at[0], at[1], at[2] + 36.0f};
+                const float ahead = (t[0] - eye[0]) * f[0] + (t[1] - eye[1]) * f[1] + (t[2] - eye[2]) * f[2];
+                if (ahead > 0) {
+                    const formats::Vec3 d{t[0] - (eye[0] - f[0] * 40.0f), t[1] - (eye[1] - f[1] * 40.0f),
+                                          t[2] - (eye[2] - f[2] * 40.0f)};
+                    const float length = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+                    if (length > 0 && (d[0] * f[0] + d[1] * f[1] + d[2] * f[2]) / length > 0.5f) {
+                        return false;
+                    }
+                }
+            }
+            // MinPCDistance (0 in every shipped map).
+            if (const int least = static_cast<int>(number("MinPCDistance", 0.0f)); least > 0) {
+                const formats::Vec3 feet = p->feet();
+                const float d = std::sqrt((feet[0] - at[0]) * (feet[0] - at[0]) + (feet[1] - at[1]) * (feet[1] - at[1]) +
+                                          (feet[2] - at[2]) * (feet[2] - at[2]));
+                if (static_cast<int>(d) < least) {
+                    return false;
+                }
+            }
+        }
+        // Nobody on the spot: a flat box 34 units each way at its height,
+        // against the player's and the living NPCs' boxes.
+        const auto on_spot = [&](const formats::Vec3& feet, float height) {
+            return std::abs(feet[0] - at[0]) <= 34.0f + 16.0f && std::abs(feet[1] - at[1]) <= 34.0f + 16.0f &&
+                   at[2] >= feet[2] && at[2] <= feet[2] + height;
+        };
+        if (p && on_spot(p->feet(), p->maxs()[2])) {
+            return false;
+        }
+        for (EntityId other = 0; other < world.entity_count(); ++other) {
+            const Entity* e = world.entity(other);
+            if (other == id() || !e || e->removed() || e->hidden() || !npc_character_class(e->classname())) {
+                continue;
+            }
+            const Character* c = world.character(other);
+            if (c && !dead(*c) && on_spot(e->position(), 72.0f)) {
+                return false;
+            }
+        }
+        return true;
     }
 
+    bool zombie_ = false;
     bool enabled_ = true;
-    int made_ = 0;
-    std::vector<EntityId> children_;
+    bool primed_ = false; // It has made one: its view cone counts from now on.
+    int left_ = 0;        // m_iMaxNumNPCs: how many it may still make.
+    std::vector<EntityId> children_; // Those alive.
 };
 
 namespace {
@@ -592,6 +816,16 @@ public:
 EntityId spawn_from_maker(World& world, EntityId maker, bool force) {
     auto* m = dynamic_cast<NpcMaker*>(world.entity(maker));
     return m ? m->make_npc(world, force) : kNoEntity;
+}
+
+void maker_child_died(World& world, EntityId child) {
+    const Entity* e = world.entity(child);
+    if (!e || e->value("made_by").empty()) {
+        return;
+    }
+    if (auto* m = dynamic_cast<NpcMaker*>(world.entity(static_cast<EntityId>(e->number("made_by"))))) {
+        m->child_died(world, child);
+    }
 }
 
 void add_logic_classes(EntityClasses& classes) {

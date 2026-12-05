@@ -54,6 +54,9 @@ public:
 
     // Hidden entities are not drawn ("StartHidden", ScriptHide / ScriptUnhide).
     bool hidden() const { return hidden_; }
+    // An NPC DisableThink 1 holds (Npc::input): it does nothing and keeps
+    // what it plays (CAI_BaseNPCTroika::NPCThink leaves at once, 0x10292e58).
+    bool think_disabled() const { return value("think_disabled") == "1"; }
     // Killed entities stay in the world's table until the end of the tick.
     bool removed() const { return removed_; }
     // Model entities: the skin to draw ("skin", the Skin input); -1 for others.

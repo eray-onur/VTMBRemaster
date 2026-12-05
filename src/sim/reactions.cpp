@@ -278,7 +278,7 @@ void Reactions::sense(World& world) {
     for (EntityId id = 0; id < world.entity_count(); ++id) {
         const Entity* e = world.entity(id);
         const Character* c = e && npc_character_class(e->classname()) ? world.character(id) : nullptr;
-        if (!c || e->hidden() || e->removed() || dead(*c)) {
+        if (!c || e->hidden() || e->removed() || e->think_disabled() || dead(*c)) {
             witnesses_.erase(id);
             continue;
         }

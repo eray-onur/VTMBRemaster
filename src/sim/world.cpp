@@ -1030,6 +1030,7 @@ bool World::hurt_npc(EntityId id, float points, int bits, EntityId attacker) {
     }
     play_character_sound(*this, id, "death");
     e->fire_output(*this, "OnDeath", attacker);
+    maker_child_died(*this, id);
     // The body: a static criminal act of 3 for good (0x102bf340; reactions.md).
     const formats::Vec3 body = e->origin();
     reactions_.add_static_act({false, {body[0], body[1], body[2] + 16.0f}, 3, 1e30, kNoEntity, id});

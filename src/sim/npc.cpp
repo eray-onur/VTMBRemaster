@@ -139,7 +139,21 @@ bool Npc::take_item(World& world, std::size_t index, EntityId taker) {
     return true;
 }
 
-bool Npc::input(World& world, std::string_view name, std::string_view parameter, EntityId, EntityId) {
+bool Npc::input(World& world, std::string_view name, std::string_view parameter, EntityId activator, EntityId) {
+    // TakeDamage (InputTakeDamage, 0x102c29a0): that many points of plain
+    // damage from the activator (the cemetery's shot zombies take 500).
+    if (formats::iequals(name, "TakeDamage")) {
+        world.hurt_npc(id(), static_cast<float>(std::atoi(std::string(parameter).c_str())), 0, activator);
+        return true;
+    }
+    // DisableThink (InputDisableThink, 0x1029f2a0): its think skipped from
+    // now on, so it neither acts nor changes what it plays, until 0 lets it
+    // go on (the Giovanni crypt's zombies wait so for their doors).
+    if (formats::iequals(name, "DisableThink")) {
+        set_value("think_disabled", std::atoi(std::string(parameter).c_str()) != 0 ? "1" : "0");
+        world.touch();
+        return true;
+    }
     // UseInteresting (InputUseInteresting, 0x102c2a70): whether it goes
     // about its interesting places (docs/scripting/interesting_places.md).
     if (formats::iequals(name, "UseInteresting")) {

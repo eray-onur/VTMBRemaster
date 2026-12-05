@@ -662,7 +662,7 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
         if (const auto it = fighters_.find(id); it != fighters_.end() && it->second.hostile) {
             continue;
         }
-        if (!e || e->hidden() || e->removed() || unarmed_.count(id) ||
+        if (!e || e->hidden() || e->removed() || e->think_disabled() || unarmed_.count(id) ||
             !sim::npc_character_class(e->classname()) || !std::string_view(e->value("player_reaction")).starts_with("D_HT")) {
             continue;
         }
@@ -679,7 +679,7 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
     for (auto& [id, f] : fighters_) {
         sim::Entity* e = world.entity(id);
         const sim::Character* c = world.character(id);
-        if (!e || e->hidden() || e->removed() || !c || sim::dead(*c)) {
+        if (!e || e->hidden() || e->removed() || e->think_disabled() || !c || sim::dead(*c)) {
             brawl_leave(id, f); // The dead give up their place,
             f.cover = {};       // and their hint.
             continue;

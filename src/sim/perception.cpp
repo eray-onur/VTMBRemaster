@@ -97,7 +97,7 @@ bool within(const formats::Vec3& point, const Player& p) {
 
 bool alive_npc(World& world, EntityId id) {
     const Entity* e = world.entity(id);
-    if (!e || e->removed() || e->hidden() || !npc_character_class(e->classname())) {
+    if (!e || e->removed() || e->hidden() || e->think_disabled() || !npc_character_class(e->classname())) {
         return false;
     }
     const Character* c = world.character(id);

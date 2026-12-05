@@ -46,6 +46,7 @@ add_executable(openbl_tests
     test_sim.cpp
     test_sound.cpp
     test_vpk.cpp
+    test_zombies.cpp
     test_game_filesystem.cpp
     test_image_decode.cpp
     test_image_io.cpp

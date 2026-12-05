@@ -3421,11 +3421,13 @@ private:
                 }
                 if (const auto index = particles_->add(name, fx.origin)) {
                     timed_effects_.push_back(CharacterEffect{*index, 0, {}, false, CharacterEffect::Screen::No,
-                                                             {0, 0, 0}, time + 5.0f});
+                                                             {0, 0, 0}, time + fx.particle_seconds});
                     timed_effects_.back().fixed = {fx.origin[0], fx.origin[1], fx.origin[2]};
                 }
             }
-            std::cout << "explosion at " << fx.origin[0] << " " << fx.origin[1] << " " << fx.origin[2] << "\n";
+            if (fx.light) {
+                std::cout << "explosion at " << fx.origin[0] << " " << fx.origin[1] << " " << fx.origin[2] << "\n";
+            }
         }
         for (const formats::Vec3& at : npc_combat_.take_bursts()) {
             if (const auto index = particles_->add("grenade_frag_emitter", at)) {
@@ -4626,8 +4628,9 @@ private:
             const sim::Character* c = simulation_->character(id);
             const sim::Player* p = simulation_->player();
             f.dead = (c && sim::dead(*c)) || dying_.count(id) != 0 || ragdolls_.count(id) != 0;
+            // (DisableThink holds it too: nothing has it, and it keeps what it plays.)
             f.held = discipline_victims_.held(id) || feed_animation_.victim() == id || stealth_kill_.victim() == id ||
-                     (p && p->feeding() == id);
+                     (p && p->feeding() == id) || e->think_disabled();
             f.talking = talking(id);
             f.fighting = npc_combat_.fighting(id);
             // (What an NPC plays at its interesting place is no reaction.)

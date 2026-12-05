@@ -355,6 +355,7 @@ public:
         int r = 255, g = 255, b = 255, exponent = 0; // te->DynamicLight's.
         float radius = 0, seconds = 0, decay = 0;
         std::string particle; // A particle definition; empty: none.
+        float particle_seconds = 5.0f; // How long it plays.
     };
     void request_explosion_effect(ExplosionEffect e) { explosion_effects_.push_back(std::move(e)); }
     std::vector<ExplosionEffect> take_explosion_effects() { return std::exchange(explosion_effects_, {}); }
@@ -672,6 +673,10 @@ public:
     // override (fighting, fleeing, talking): the game's to say. Nobody is,
     // without it.
     void set_npc_busy(std::function<bool(EntityId)> busy) { npc_busy_ = std::move(busy); }
+    // A cutscene hides what would be in its way (events_world's
+    // HideCutsceneInterferingEntities): the makers make nothing meanwhile.
+    void set_cutscene_hiding(bool hiding) { cutscene_hiding_ = hiding; }
+    bool cutscene_hiding() const { return cutscene_hiding_; }
     bool npc_busy(EntityId id) const { return npc_busy_ && npc_busy_(id); }
     void set_trace(std::function<void(const TraceEntry&)> trace) { trace_ = std::move(trace); }
 
@@ -765,6 +770,7 @@ private:
     float fade_alpha(const Fade& f) const;
     std::optional<std::string> camera_request_;
     std::optional<DialogueRequest> dialogue_request_;
+    bool cutscene_hiding_ = false;
     std::vector<ScheduleRequest> schedule_requests_;
     std::optional<BarterRequest> barter_request_;
     std::optional<MapScreenRequest> map_screen_request_;
@@ -899,5 +905,7 @@ const EntityClasses& entity_classes();
 // MaxLiveChildren and MaxNPCCount (the cops' CopGenerator). kNoEntity if
 // `maker` is no npc_maker or its limits forbid.
 EntityId spawn_from_maker(World& world, EntityId maker, bool force);
+// An NPC a maker made has been killed: the maker's OnNPCDied (hurt_npc calls it).
+void maker_child_died(World& world, EntityId child);
 
 } // namespace openbl::sim
