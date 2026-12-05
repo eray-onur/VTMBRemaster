@@ -1565,6 +1565,9 @@ void CharacterRenderer::set_entity_states(const std::vector<EntityState>& states
         inst.transform = state.transform ? multiply(transform_matrix(*state.transform), inst.map_transform)
                                          : inst.map_transform;
         inst.wanted = state.sequence;
+        inst.extra_models = state.extra_models;
+        inst.rename_from = state.rename_from;
+        inst.rename_to = state.rename_to;
         inst.wanted_number = state.sequence_number;
         inst.wanted_cycle = state.sequence_cycle;
         inst.hold = state.sequence_hold;
@@ -1608,9 +1611,18 @@ void CharacterRenderer::update(float time, const formats::ViewVisibility* visibl
             if (inst.idling) {
                 found = pick_idle(inst);
             } else {
-                found = library_.find_sequence(inst.path, [&](const formats::MdlSequence& s) {
+                const auto accept = [&](const formats::MdlSequence& s) {
                     return formats::iequals(s.label, inst.wanted) || formats::iequals(s.activity_name, inst.wanted);
-                });
+                };
+                found = library_.find_sequence(inst.path, accept);
+                // Else a choreographed scene's extra models, in order
+                // (LookupSequence, 0x1008f7b0), its skeleton renamed there.
+                for (std::size_t m = 0; !found && m < inst.extra_models.size(); ++m) {
+                    found = library_.find_sequence(inst.extra_models[m], accept);
+                    if (found && !inst.rename_to.empty()) {
+                        inst.player->rename_bones(found->file.get(), inst.rename_from, inst.rename_to);
+                    }
+                }
             }
             if (found) {
                 inst.player->play(found->file, found->sequence, time, inst.idling ? 0.0f : inst.wanted_cycle);

@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace openbl::render {
 
@@ -25,6 +26,11 @@ struct EntityState {
     std::uint32_t sequence_number = 0;
     std::optional<float> sequence_hold;
     float sequence_cycle = 0; // Where in its cycle (0 to 1) a newly started sequence begins.
+    // NPCs in a choreographed scene: the models the sequence may come from
+    // after its own (the gendered, then BaseAnim; game paths), and the bone
+    // prefix the actor's skeleton takes there (bonerename: from, to).
+    std::vector<std::string> extra_models;
+    std::string rename_from, rename_to;
     // NPCs: which way it travels against its facing, degrees, to its right
     // positive (the move_yaw pose parameter of a combat move).
     float move_yaw = 0;

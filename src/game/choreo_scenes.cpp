@@ -1,9 +1,15 @@
 #include "openbl/game/choreo_scenes.hpp"
 
+#include "openbl/anim/animation.hpp"
+#include "openbl/formats/error.hpp"
+#include "openbl/formats/path.hpp"
+#include "openbl/sim/character.hpp"
 #include "openbl/sim/npc.hpp"
+#include "openbl/sim/player.hpp"
 #include "openbl/sim/scene.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 namespace openbl::game {
 
@@ -28,10 +34,18 @@ void ChoreoScenes::update(sim::World& world, NpcActions& actions, float time) {
         auto it = playing_.find(id);
         if (!playing) {
             if (it != playing_.end()) {
-                // Over (or cancelled): its actors their own again.
+                // Over (or cancelled): position_end 3 (run to its end), and
+                // its actors their own again.
                 for (const sim::EntityId a : it->second.actors) {
+                    if (scene && scene->completed() && scene->number("position_end") == 3 &&
+                        dynamic_cast<const sim::Npc*>(world.entity(a))) {
+                        match_root(world, actions, *scene, it->second, a);
+                    }
                     if (faced_.erase(a)) {
                         ended_.push_back(a);
+                    }
+                    if (extras_.erase(a)) {
+                        actions.set_extra_models(a, {});
                     }
                 }
                 playing_.erase(it);
@@ -47,6 +61,32 @@ void ChoreoScenes::update(sim::World& world, NpcActions& actions, float time) {
             p.actors = scene->actors();
             it = playing_.insert_or_assign(id, std::move(p)).first;
             log_.push_back(name_of(*scene) + " begins");
+            // The extra animation models (0x100843d0): the player's
+            // gender's MaleAnim or FemaleAnim, then BaseAnim; each actor's
+            // skeleton named there by its bonerename.
+            std::vector<std::string> models;
+            const sim::Player* pl = world.player();
+            const bool male = !pl || !pl->character() || pl->character()->male();
+            for (const std::string_view key : {male ? std::string_view("MaleAnim") : std::string_view("FemaleAnim"),
+                                               std::string_view("BaseAnim")}) {
+                if (const std::string_view m = scene->value(key); !m.empty()) {
+                    models.push_back(formats::normalize_game_path(m));
+                }
+            }
+            for (std::size_t a = 0; a < vcd.actors.size() && a < it->second.actors.size(); ++a) {
+                const sim::EntityId who = it->second.actors[a];
+                if (models.empty() || !dynamic_cast<const sim::Npc*>(world.entity(who))) {
+                    continue;
+                }
+                Extra extra;
+                extra.models = models;
+                if (!vcd.actors[a].bone_renames.empty()) {
+                    extra.from = vcd.actors[a].bone_renames.front().first;
+                    extra.to = vcd.actors[a].bone_renames.front().second;
+                }
+                actions.set_extra_models(who, models);
+                extras_[who] = std::move(extra);
+            }
             for (std::size_t a = 0; a < vcd.actors.size() && a < it->second.actors.size(); ++a) {
                 const sim::EntityId who = it->second.actors[a];
                 if (who == sim::kNoEntity) {
@@ -108,6 +148,7 @@ void ChoreoScenes::update(sim::World& world, NpcActions& actions, float time) {
                         }
                         actions.play(world, who, {event.param}, time - static_cast<float>(now - event.start),
                                      *loops ? std::nullopt : std::optional<float>(0.999f), !scene->places_actors());
+                        p.sequence[who] = {event.param, event.start};
                     } else if (event.type == "gesture") {
                         gestures_.push_back({who, event.param, static_cast<float>(now - event.start),
                                              std::max(event.end - event.start, 0.1f)});
@@ -124,6 +165,58 @@ void ChoreoScenes::update(sim::World& world, NpcActions& actions, float time) {
         }
     }
     held_ = std::move(held);
+}
+
+void ChoreoScenes::match_root(sim::World& world, NpcActions& actions, const sim::SceneEntity& scene, const Playing& p,
+                              sim::EntityId actor) {
+    sim::Entity* e = world.entity(actor);
+    const auto last = p.sequence.find(actor);
+    if (!e || last == p.sequence.end()) {
+        return;
+    }
+    const auto found = actions.find_sequence(world, actor, last->second.first);
+    if (!found || !found->file) {
+        return;
+    }
+    const formats::MdlFile& file = *found->file;
+    // Where the sequence is as the scene ends.
+    const float into = scene.end_time() - last->second.second;
+    float cycle = found->duration > 0 ? into / found->duration : 1.0f;
+    const bool loops = (file.sequences[found->index].flags & 1) != 0;
+    cycle = loops ? cycle - std::floor(cycle) : std::clamp(cycle, 0.0f, 1.0f);
+    // The root: "bip01" as the actor's skeleton names it there.
+    const auto extra = extras_.find(actor);
+    const std::string root = extra != extras_.end() && !extra->second.from.empty() ? extra->second.from : "Bip01";
+    std::size_t bone = file.bones.size();
+    for (std::size_t b = 0; b < file.bones.size(); ++b) {
+        if (formats::iequals(file.bones[b].name, root)) {
+            bone = b;
+            break;
+        }
+    }
+    if (bone == file.bones.size()) {
+        return;
+    }
+    std::vector<formats::MdlMatrix> posed, bind;
+    try {
+        const std::vector<float> params(file.pose_parameters.size(), 0.0f);
+        posed = formats::mdl_world_transforms(file.bones, anim::sample_sequence(file, found->index, cycle, params));
+        bind = formats::mdl_world_transforms(file.bones, formats::mdl_bind_pose(file.bones));
+    } catch (const formats::FormatError&) {
+        return;
+    }
+    // Its facing: the root's own -y, posed against as it binds (the model
+    // facing +x); its place: the root's, at the actor's height (OpenBL's:
+    // how the original settles the height was not read).
+    const auto& m = posed[bone];
+    const auto& b = bind[bone];
+    const float yaw_posed = std::atan2(-m[1][1], -m[0][1]), yaw_bind = std::atan2(-b[1][1], -b[0][1]);
+    const float turn = (yaw_posed - yaw_bind) * 57.29577951308232f;
+    const formats::Vec3 at = e->position();
+    const float y = e->yaw() / 57.29577951308232f, c = std::cos(y), s = std::sin(y);
+    const float x = m[0][3], ly = m[1][3];
+    e->place(world, {at[0] + c * x - s * ly, at[1] + s * x + c * ly, at[2]}, e->yaw() + turn);
+    log_.push_back(name_of(*e) + " ends on its animation's root");
 }
 
 } // namespace openbl::game

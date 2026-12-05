@@ -50,6 +50,8 @@ public:
     bool places_actors() const { return number("position_start") == 1; }
     // When the scene ends: its last event's end.
     float end_time() const { return end_; }
+    // Its last play ran to its end (not cancelled).
+    bool completed() const { return completed_; }
     // speak's lead (snd_mixahead): speech starts this much early.
     static constexpr float kSpeechLead = 0.1f;
 
@@ -65,7 +67,7 @@ private:
 
     std::shared_ptr<const formats::VcdScene> scene_;
     float end_ = 0;
-    bool playing_ = false, paused_ = false;
+    bool playing_ = false, paused_ = false, completed_ = false;
     double start_ = 0, last_ = -1;
     std::uint32_t plays_ = 0;
     std::vector<EntityId> actors_;

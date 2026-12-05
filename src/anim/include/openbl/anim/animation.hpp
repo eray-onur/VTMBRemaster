@@ -106,6 +106,12 @@ public:
     void play(std::shared_ptr<const formats::MdlFile> file, std::size_t sequence, float time, float cycle_offset = 0);
     // By name (case-insensitive), for the sequences' own files. Unknown names are ignored.
     void set_pose_parameter(std::string_view name, float value);
+    // `file`'s bones stand for others (a choreographed scene's extra
+    // animation model and its actor's bonerename, CBaseAnimating 0x100c7be0):
+    // the model's bone named `to`... takes the file's named `from`... (the
+    // Embrace's Sire: "Bip01 Spine" from "Bip02 Spine"); the file's bones
+    // without the prefix animate nothing.
+    void rename_bones(const formats::MdlFile* file, std::string from, std::string to);
     // The current sequence plays `rate` times as fast from `time` on (1: as authored).
     void set_rate(float time, float rate);
     // The current sequence's ground speed at the pose parameters set now
@@ -172,6 +178,7 @@ private:
     std::vector<float> pose_values(const formats::MdlFile& file) const;
     std::unordered_map<std::string, float> params_; // Lowercase name -> value.
     std::unordered_map<const formats::MdlFile*, std::vector<int>> bone_maps_;
+    std::unordered_map<const formats::MdlFile*, std::pair<std::string, std::string>> renames_; // From, to.
 };
 
 } // namespace openbl::anim

@@ -10,6 +10,10 @@
 #include "openbl/game/npc_actions.hpp"
 #include "openbl/sim/world.hpp"
 
+namespace openbl::sim {
+class SceneEntity;
+}
+
 #include <cstdint>
 #include <map>
 #include <set>
@@ -51,6 +55,18 @@ public:
     std::vector<sim::EntityId> take_ended() { return std::exchange(ended_, {}); }
     // An actor whose face is a scene's now.
     bool scene_face(sim::EntityId actor) const { return faced_.count(actor) != 0; }
+    // An actor's extra animation models while its scene plays (the
+    // player's gender's MaleAnim or FemaleAnim, then BaseAnim; game paths)
+    // and the prefix its skeleton takes there (its bonerename): for the
+    // renderer. Null: none.
+    struct Extra {
+        std::vector<std::string> models;
+        std::string from, to;
+    };
+    const Extra* extra(sim::EntityId actor) const {
+        const auto it = extras_.find(actor);
+        return it == extras_.end() ? nullptr : &it->second;
+    }
 
     std::vector<std::string> take_log() { return std::exchange(log_, {}); }
 
@@ -59,7 +75,13 @@ private:
         std::uint32_t number = 0;
         double last = -1.0; // The scene's time its events were played to.
         std::vector<sim::EntityId> actors;
+        std::map<sim::EntityId, std::pair<std::string, float>> sequence; // Each actor's last: name, start.
     };
+    // position_end 3 (MatchOriginAnglesToAnimation("bip01"), 0x1008eec0):
+    // the actor where its last sequence leaves its skeleton's root.
+    void match_root(sim::World& world, NpcActions& actions, const sim::SceneEntity& scene, const Playing& p,
+                    sim::EntityId actor);
+    std::map<sim::EntityId, Extra> extras_;
     std::vector<sim::EntityId> scenes_;
     std::size_t counted_ = 0;
     std::map<sim::EntityId, Playing> playing_; // By scene.

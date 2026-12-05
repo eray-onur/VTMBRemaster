@@ -1975,6 +1975,11 @@ public:
                     }
                     states[i].sequence_number = it->second.second;
                 }
+                if (const game::ChoreoScenes::Extra* extra = choreo_.extra(static_cast<sim::EntityId>(i))) {
+                    states[i].extra_models = extra->models; // A choreographed scene's.
+                    states[i].rename_from = extra->from;
+                    states[i].rename_to = extra->to;
+                }
                 if (const auto t = simulation_->render_transform(static_cast<sim::EntityId>(i))) {
                     states[i].transform = std::array<float, 12>{
                         t->rotation[0], t->rotation[1], t->rotation[2], t->translation[0],

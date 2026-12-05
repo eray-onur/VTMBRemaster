@@ -102,6 +102,17 @@ public:
     // Whether NPC `id`'s sequence (or activity) `name` loops (its STUDIO_LOOPING
     // flag); nullopt if its model has none.
     std::optional<bool> loops(const sim::World& world, sim::EntityId id, std::string_view name);
+    // A choreographed scene's extra animation models for NPC `id`, searched
+    // after its own model, in order (game paths); empty: none again.
+    void set_extra_models(sim::EntityId id, std::vector<std::string> models);
+    // Its sequence `name` (own model, then the extra models): the file
+    // holding it, its index and length.
+    struct FoundSequence {
+        std::shared_ptr<const formats::MdlFile> file;
+        std::size_t index = 0;
+        float duration = 0;
+    };
+    std::optional<FoundSequence> find_sequence(const sim::World& world, sim::EntityId id, std::string_view name);
     // The weapon an NPC holds, as its activities name it ("KNIFE"; empty:
     // none). From then on an activity asked of it is its weapon's where its
     // model has one, as vampire.dll's weapons translate them by their
@@ -195,6 +206,7 @@ private:
     std::map<std::pair<std::string, std::string>, std::optional<Sequence>> found_;
     std::map<sim::EntityId, Actor> actors_;
     std::map<sim::EntityId, std::string> armed_; // By NPC: its weapon's suffix.
+    std::map<sim::EntityId, std::vector<std::string>> extra_models_; // By NPC.
     std::uint32_t number_ = 0;
 };
 

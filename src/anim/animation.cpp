@@ -326,9 +326,30 @@ std::optional<AnimationPlayer::Current> AnimationPlayer::current() const {
                    (t.file->sequences[t.sequence].flags & formats::sequence_flags::Looping) != 0};
 }
 
+void AnimationPlayer::rename_bones(const MdlFile* file, std::string from, std::string to) {
+    renames_[file] = {std::move(from), std::move(to)};
+    bone_maps_.erase(file);
+}
+
 const std::vector<int>& AnimationPlayer::bone_map(const MdlFile& file) {
     auto [it, inserted] = bone_maps_.try_emplace(&file);
-    if (inserted) {
+    if (inserted && renames_.count(&file)) {
+        const auto& [from, to] = renames_.at(&file);
+        it->second.assign(bones_.size(), -1);
+        for (std::size_t b = 0; b < bones_.size(); ++b) {
+            const std::string& name = bones_[b].name;
+            if (name.size() < to.size() || !formats::iequals(std::string_view(name).substr(0, to.size()), to)) {
+                continue;
+            }
+            const std::string theirs = from + name.substr(to.size());
+            for (std::size_t a = 0; a < file.bones.size(); ++a) {
+                if (formats::iequals(file.bones[a].name, theirs)) {
+                    it->second[b] = static_cast<int>(a);
+                    break;
+                }
+            }
+        }
+    } else if (inserted) {
         it->second.assign(bones_.size(), -1);
         for (std::size_t b = 0; b < bones_.size(); ++b) {
             for (std::size_t a = 0; a < file.bones.size(); ++a) {

@@ -95,6 +95,7 @@ bool SceneEntity::input(World& world, std::string_view name, std::string_view pa
 void SceneEntity::start(World& world) {
     playing_ = true;
     paused_ = false;
+    completed_ = false;
     start_ = world.time();
     last_ = -1.0;
     ++plays_;
@@ -208,8 +209,8 @@ void SceneEntity::think(World& world) {
 
 void SceneEntity::finish(World& world) {
     // 0x10081b60: position_end (0x100821f0): 0 where they are, 1 on the
-    // scene, 2 back where they stood, 3 on the animation's root (stays for
-    // now: OpenBL has no extra animation models yet).
+    // scene, 2 back where they stood, 3 on the animation's root (the game's,
+    // which poses them: game::ChoreoScenes).
     const int end = static_cast<int>(number("position_end"));
     for (const Pose& p : saved_) {
         Entity* e = world.entity(p.actor);
@@ -224,6 +225,7 @@ void SceneEntity::finish(World& world) {
     }
     playing_ = false;
     paused_ = false;
+    completed_ = true;
     set_next_think(std::nullopt);
     fire_output(world, "OnCompletion", id());
     unhide(world);

@@ -204,7 +204,18 @@ std::optional<NpcActions::Sequence> NpcActions::find_for(sim::EntityId id, const
             }
         }
     }
-    return find(model, activity);
+    if (auto s = find(model, activity)) {
+        return s;
+    }
+    // A choreographed scene's extra animation models (LookupSequence, 0x1008f7b0).
+    if (const auto extra = extra_models_.find(id); extra != extra_models_.end()) {
+        for (const std::string& m : extra->second) {
+            if (auto s = find(m, activity)) {
+                return s;
+            }
+        }
+    }
+    return std::nullopt;
 }
 
 std::string NpcActions::weapon_activity(const sim::World& world, sim::EntityId id, std::string_view activity) {
@@ -271,6 +282,27 @@ float NpcActions::ground_speed(const sim::World& world, sim::EntityId id, std::s
         }
     }
     return anim::sequence_ground_speed(*s->file, seq);
+}
+
+void NpcActions::set_extra_models(sim::EntityId id, std::vector<std::string> models) {
+    if (models.empty()) {
+        extra_models_.erase(id);
+    } else {
+        extra_models_[id] = std::move(models);
+    }
+}
+
+std::optional<NpcActions::FoundSequence> NpcActions::find_sequence(const sim::World& world, sim::EntityId id,
+                                                                   std::string_view name) {
+    const sim::Entity* e = world.entity(id);
+    if (!e) {
+        return std::nullopt;
+    }
+    const auto s = find_for(id, formats::normalize_game_path(e->value("model")), name);
+    if (!s) {
+        return std::nullopt;
+    }
+    return FoundSequence{s->file, s->index, s->duration};
 }
 
 std::optional<bool> NpcActions::loops(const sim::World& world, sim::EntityId id, std::string_view name) {

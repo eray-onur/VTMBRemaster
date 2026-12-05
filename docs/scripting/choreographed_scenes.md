@@ -9,7 +9,7 @@ Code:
 - `game::ChoreoScenes` (`src/game/choreo_scenes.cpp`) moves the actors.
 - The viewer layers the gestures and drives the faces.
 
-Test: "Choreographed scenes integration: the dirty cop calls his buddy, speaking and gesturing, then the scene ends" in `tests/test_scripted.cpp`.
+Tests in `tests/test_scripted.cpp`: "Choreographed scenes integration: the dirty cop calls his buddy, speaking and gesturing, then the scene ends", and "... a cinematic's actors play its model's sequence, each on its own skeleton, and end on its root" (`hw_luckystar_1`'s killer and Muddy).
 
 ## The scene
 
@@ -38,7 +38,7 @@ While its scene plays, an NPC actor is the scene's. Nothing else moves it: no pa
   - 0 leaves them where they are;
   - 1 puts them on the scene;
   - 2 puts them back where they stood at the start;
-  - 3 puts them on the animation's root bone. Not built: for now they stay.
+  - 3 puts them where the animation leaves its root bone (`MatchOriginAnglesToAnimation("bip01")`, `0x1008eec0`), 30 of the scenes. The root is the actor's skeleton's `bip01` as named in the animation model (`Bip02` for an actor renamed from it). The new facing is the root's own −y axis, posed, against the same axis in the bind pose (the model faces +x). *OpenBL's:* the actor keeps its height; how the original settles the height was not read.
 - *OpenBL's:* a cancelled scene's actors are let go. The original leaves those of a `position_start` 1 scene frozen and not solid, because cancelling restores nothing.
 
 ## Events
@@ -52,11 +52,22 @@ While its scene plays, an NPC actor is the scene's. Nothing else moves it: no pa
 - **`sequence`**: the actor's sequence of that name (CNPC_VHuman's `AddSceneEvent`, `0x102c1680`: `LookupSequence`, then `ResetSequence` from its start), at its own rate.
   - A sequence that does not loop holds its last frame.
   - On the scene's spot (`position_start` 1) its root motion does not move the actor.
-  - *Not built:* the sequences of the scene's extra animation models (`BaseAnim`, `MaleAnim`, `FemaleAnim`) and `bonerename`, which the cinematics use.
+  - The sequence is looked for in the actor's own model, then in the scene's extra animation models ([below](#the-cinematics-animation-models)).
 - **`gesture`**: the gesture layered over the actor's body, one cycle stretched over the event (`AddGestureSequence`, `0x10099140`).
 - **`expression`** and **`loud`**: the actor's face. The scene's expression events and loud stretches run on the scene's own clock rather than a line's. Each line said in it gives its phonemes, so the mouth moves to the line on top ([ANIMATION.md](../ANIMATION.md#faces)).
 - **`firetrigger`**: `OnTrigger1` to `OnTrigger4` by its number, the actor the activator. With the actor not found, nothing fires.
 - **`silence`** plays a listening idle only for an NPC in conversation; it does nothing in these scenes.
+
+## The cinematics' animation models
+
+The cinematics (56 scenes with a `BaseAnim`, 19 also with `MaleAnim` and `FemaleAnim`) keep their actors' animations in one model under `models/cinematic/`.
+- **The models** (`0x100843d0`, `AddExtraAnimationModels` at `0x1008e0a0`). While the scene plays, each actor takes the extra models: the player's gender's `MaleAnim` or `FemaleAnim` (`IsMale`, `0x10336920`), then `BaseAnim`.
+- **Finding a sequence.** A sequence the actor's own model lacks is found in those, in that order (`LookupSequence`, `0x1008f7b0`). The Embrace's actors all play `entire_scene` from the Embrace's model. OpenBL keeps the extra models on the actor (`NpcActions::set_extra_models`) and hands them to the renderer (`EntityState::extra_models`).
+- **`bonerename "Bip02" "Bip01"`** (each actor's, in the `.vcd`) says which skeleton in the model is the actor's (`0x100c7be0`). The model holds one skeleton per actor, `Bip01` to `Bip04`.
+  - The actor's bone named `Bip01 …` takes the model's `Bip02 …`; the model's bones without the prefix animate nothing (`anim::AnimationPlayer::rename_bones`).
+  - The original's client does the renaming (the networked `m_szBoneRenameSrcPrefix` and `m_szBoneRenameDstPrefix`).
+- **Root motion.** On the scene's spot the actor does not move, and the root bone's travel shows in the pose. In a group model each skeleton starts apart from the others, so the actors stand where their skeletons are.
+- **The end.** When the scene ends or is cancelled, the extra models are gone, and the actor goes back to its idle.
 
 ## `hide_ents`
 
@@ -64,6 +75,5 @@ While its scene plays, an NPC actor is the scene's. Nothing else moves it: no pa
 
 ## Not built
 
-- The extra animation models (`BaseAnim` and the player's gender's `MaleAnim` or `FemaleAnim`) with the actors' `bonerename`; `position_end` 3.
 - `force_lod_2` (a networked flag the client was not read for). `force_lod`, without the `_2`, is read by nothing.
 - Captions.

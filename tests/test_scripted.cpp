@@ -621,3 +621,69 @@ TEST_CASE("Choreographed scenes integration: the dirty cop calls his buddy, spea
     CHECK_FALSE(choreo.scene_face(cop));
     CHECK(choreo.take_ended() == std::vector<sim::EntityId>{cop});
 }
+
+TEST_CASE("Choreographed scenes integration: a cinematic's actors play its model's sequence, each on its own skeleton, and end on its root") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {"Gangrel", false, [](std::string_view) {}, {}});
+    session.start("hw_luckystar_1");
+    sim::World& world = session.world();
+    const sim::EntityId id = world.find_by_name("killer_escapes").front();
+    const auto& scene = dynamic_cast<const sim::SceneEntity&>(*world.entity(id));
+    REQUIRE(scene.scene());
+    game::NpcActions actions(fs);
+    game::ChoreoScenes choreo;
+    std::vector<std::string> log;
+    const auto run = [&](double seconds) {
+        for (const double end = world.time() + seconds; world.time() < end - 1e-6;) {
+            session.advance(0.05);
+            const float t = static_cast<float>(world.time());
+            choreo.update(world, actions, t);
+            actions.update(world, t);
+            for (std::string& line : choreo.take_log()) {
+                log.push_back(std::move(line));
+            }
+        }
+    };
+    run(0.2);
+    world.queue_input("killer_escapes", "Start", "", 0, sim::kNoEntity, sim::kNoEntity);
+    run(0.3);
+    REQUIRE(scene.playing());
+    REQUIRE(scene.actors().size() == 2);
+    const sim::EntityId killer = scene.actors()[0], muddy = scene.actors()[1];
+    REQUIRE(killer != sim::kNoEntity);
+    REQUIRE(muddy != sim::kNoEntity);
+    // On the scene's spot (position_start 1); BaseAnim the model their
+    // sequence comes from, Muddy's skeleton its "Bip02".
+    const formats::Vec3 spot = scene.position();
+    CHECK(std::hypot(world.entity(killer)->position()[0] - spot[0], world.entity(killer)->position()[1] - spot[1]) < 1.0f);
+    const game::ChoreoScenes::Extra* extra = choreo.extra(muddy);
+    REQUIRE(extra);
+    REQUIRE(extra->models.size() == 1);
+    CHECK(extra->models[0] == "models/cinematic/hollywood/luckystar/serial_killer_kills_muddy.mdl");
+    CHECK(extra->from == "Bip02");
+    CHECK(extra->to == "Bip01");
+    const game::NpcActions::Playing* playing = actions.playing(muddy);
+    REQUIRE(playing);
+    CHECK(actions.find_sequence(world, muddy, playing->sequence));
+    for (const std::string& line : log) {
+        CHECK(line.find(" has no ") == std::string::npos);
+    }
+    // Over: each where the animation leaves its root (position_end 3), its
+    // extra models gone.
+    const formats::Vec3 before = world.entity(muddy)->position();
+    run(3.5);
+    for (const std::string& line : log) {
+        MESSAGE(line);
+    }
+    CHECK_FALSE(scene.playing());
+    CHECK_FALSE(choreo.extra(muddy));
+    CHECK(std::count_if(log.begin(), log.end(), [](const std::string& l) {
+              return l.find("ends on its animation's root") != std::string::npos;
+          }) == 2);
+    const formats::Vec3 after = world.entity(muddy)->position();
+    MESSAGE("Muddy moved " << std::hypot(after[0] - before[0], after[1] - before[1]) << " units");
+}
