@@ -6850,7 +6850,12 @@ int run(const Options& options) {
                 looking = hide_pointer;
                 window.set_relative_mouse(looking);
             }
-            if (input.pressed(platform::Key::P)) {
+            // Text being typed (a computer's terminal, a save's name, the new
+            // character's name) is not the viewer's keys: a "p" or "v" in a
+            // password would pause the scene's clock or stop the walking.
+            const bool typing = terminal || (menu_open && load_open && load_dialog && load_dialog->new_save_selected()) ||
+                                (creating && sheet && sheet->typing_name);
+            if (!typing && input.pressed(platform::Key::P)) {
                 paused = !paused;
             }
             // The game's clock stops while the menu is up; the menu has its own.
@@ -6859,7 +6864,7 @@ int run(const Options& options) {
             } else if (!paused) {
                 scene_clock += dt;
             }
-            if (input.pressed(platform::Key::V)) {
+            if (!typing && input.pressed(platform::Key::V)) {
                 scene->set_walking(!scene->walking(), camera);
             }
             if (scene->map_changed() && loading_screen && !loading_shown) {
