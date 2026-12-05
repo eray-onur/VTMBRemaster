@@ -6,9 +6,11 @@ This page is being written as the fight is built. Done so far:
 - the map's own classes: [the cable car](#the-cable-car), [the countdown](../UI.md#the-countdown) and the telescope doors' inputs;
 - the werewolf's hints and zones;
 - the werewolf's hunt, claws and death;
-- its hint moves and the trap.
+- its hint moves and the trap;
+- its teleports and retreat;
+- `func_breakable` ([props.md](props.md#func_breakable)).
 
-Still to come: its teleports and `func_breakable`.
+Not built: its step back when too close, its stuck handling, and `death_attack`'s own blows.
 
 ## The fight, start to end
 
@@ -53,7 +55,25 @@ Its only death is [the trap](#the-trap): closing the telescope doors on it while
 - **The outputs:** `OnBeginCrushAnimation` fires as the finale begins and `OnFinishCrushAnimation` as it ends. So by either death the map calls the cable car, stops and hides the countdown, and pays `Alliance04` ("Killed the Werewolf").
 - **Why the finale:** the original has no health death to copy. Its model has no other death and no `.phy` to ragdoll, and the map listens only to those two outputs.
 
-*Not built yet:* its step back when the player is too close (`SCHED_TROIKA_MELEE_STEPBACK`), its teleports, and retreating when unseen and far off.
+*Not built yet:* its step back when the player is too close (`SCHED_TROIKA_MELEE_STEPBACK`) and `CheckStuck`.
+
+### Out of sight: teleports and retreat
+
+"Seen" for the werewolf means the player could see it (`EnemyCouldSeeHull`, from its `Bip01`). *OpenBL's* test for that: in front of the player's view, within 60° of it, in clear sight.
+- **It teleports out** (`TeleportOut`, `0x103d4a60`) when it has been unseen for 4 seconds (`werewolf_teleport_out_time`) and is more than about 180 units off (`COND_VWEREWOLF_CAN_TELEPORT`). Out, it is hidden and not solid, its hints and zone word are cleared, and it fires `OnTeleportOut`. Fallen through the map into the `underground` zone, it teleports out at once.
+- **It retreats** when it has been unseen for 3 seconds (`werewolf_pursuit_unseen_time`) and is over 800 units off (`werewolf_pursuit_distance`), unless the player is on the platform (`ShouldPursueEnemy`, `0x103cf5f0`). Retreating, or unable to reach the player with no hint to use, it runs off to a random node of its graph up to 5000 units away (`SCHED_VWEREWOLF_RUN_TO_TELEPORT`), until it may teleport out. *OpenBL's:* at the end of a run it picks another node; the original then looks for a roof exit out of sight, else gives up and hunts again.
+- **A roof exit** (`roof_egress_hint_*`, `ACT_ROOF_EGRESS`) is used only to teleport, with its endpoint out of the player's sight. After its jump the werewolf teleports out.
+- **It teleports in** 2 seconds later (`werewolf_teleport_in_time`; `SCHED_VWEREWOLF_DO_TELEPORT`), at the first hint its search finds (`FindTeleportHint`, `0x103d3c20`, each think). It is put at the hint, shown and solid, counts as just seen, fires `OnTeleportIn`, and plays the hint's move (a smash into a house, a drop through a skylight), going on through the chain. The hint is then locked for 5 seconds.
+  - **The anti-cheese** (`IsImperativeTeleportHint`, `0x103d3360`): for a player hiding where it cannot path, the level hard-codes where it comes in.
+    - player in the bathroom: the cheater hint outside it, or the shard drop `shard_hint_3`;
+    - player in the station: the cheater hint outside it;
+    - player on the platform, doors closed or closing: the skylight drop `skylight_2_teleports`, or the smash `fulldoor_a_3_breakthrough_f`;
+    - player on the platform, doors open or opening: the cheater hint `cheater_outside_hint_1`, or a jump to the platform the player cannot see.
+
+    At a cheater hint it plays no move, but sniffs or searches.
+  - **Otherwise** a usable hint: enabled; not a jump, stairs or roof hint (15011 to 15016); on the player's side, inside or outside the observatory (the hint's group, which the `player_inside_trigger` and `player_outside_trigger` zones set over the hints within them, `0x103daa30`); its end there; not used lately. They are ranked by `GetHintTeleportPriority` (the side smashes 3, the front smashes 2, the roof drops 1, the rest 0) and nearness to the player. *OpenBL's*, as the original's ranking was read only in part: the highest priority, then the nearest, out of the player's sight, with a way on from its end to the player. After 25 s out (`werewolf_force_teleport_in_time`) the way is not asked.
+
+*Not built:* the check that it was not seen in the last second before teleporting out (moot here: it needs four unseen seconds), and the search's give-up after 10 tries.
 
 ### Its hints
 

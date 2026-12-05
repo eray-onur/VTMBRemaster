@@ -10,7 +10,10 @@
 // squeezes through the opening, jumps onto or off the telescope platform,
 // breaks the stairs under the player, and at the telescope doors reaches in
 // at a player on the platform, where closing the doors on it crushes it.
-// Its teleports are still to come.
+// Unseen by the player for 4 s and far enough off, it teleports out (hides)
+// and in again 2 s later at a hint near the player, by hints the level
+// hard-codes for a player hiding in the bathroom, the station or on the
+// platform; unseen for 3 s and over 800 units off, it retreats.
 //
 // Unlike the original's, it can be hurt and killed: CNPC_VWerewolf::NPCInit
 // sets m_takedamage to DAMAGE_EVENTS_ONLY (0x103cafb5) and its TraceAttack
@@ -66,6 +69,8 @@ public:
         Break,       // PLAYER_ON_BREAKABLE: breaking the stairs.
         DeathHint,   // DO_DEATH_HINT: reaching in at the telescope doors.
         ObsDoor,     // DO_OBS_DOOR_HINT: out through the telescope doors.
+        RunToTeleport, // RUN_TO_TELEPORT: off to a random node until unseen.
+        Out,         // Teleported out (hidden): DO_TELEPORT's wait and search.
         Finale,
         Dead,
     };
@@ -107,6 +112,16 @@ public:
     static constexpr float kHintLock = 3.0f;          // A hint used is not used again for 3 s,
     static constexpr float kJumpLock = 15.0f;         // a jump or fence leap for 15.
     static constexpr float kGravity = 800.0f;         // sv_gravity, for its jumps.
+    static constexpr float kTeleportOutTime = 4.0f;   // werewolf_teleport_out_time: unseen this long,
+    static constexpr float kTeleportMinDistance = 179.2f; // and this far (the hulls' radii and 100),
+    static constexpr float kTeleportInTime = 2.0f;    // werewolf_teleport_in_time: out this long first.
+    static constexpr float kForceTeleportInTime = 25.0f; // werewolf_force_teleport_in_time.
+    static constexpr float kPursuitDistance = 800.0f; // werewolf_pursuit_distance,
+    static constexpr float kPursuitUnseen = 3.0f;     // werewolf_pursuit_unseen_time.
+    static constexpr float kTeleportLock = 5.0f;      // FINISH_TELEPORT locks its hint.
+    // Whether the player could see `point` (EnemyCouldSeeHull; OpenBL's:
+    // in front of their view, within 60 degrees of it, in clear sight).
+    static bool player_sees(const sim::World& world, const sim::Player& player, const formats::Vec3& point);
     // How near a hint its run ends before it snaps to it (its
     // TASK_SET_TOLERANCE_DISTANCE: the two hulls' half-diagonals and 5).
     static constexpr float kHintTolerance = 84.2f;
@@ -125,6 +140,11 @@ private:
         std::map<sim::EntityId, float> locked; // Hints used lately, until when.
         bool unreachable = false;     // The sticky unreachable flag (+0x66a1).
         bool show_unreachable = false; // +0x66a9: the next choice plays UNREACHABLE.
+        float last_seen = -1;   // +0x66ec: when the player last could see it.
+        bool out = false;       // Teleported out.
+        float out_at = 0;       // m_flTimeTeleportedOut.
+        bool can_teleport = false;
+        std::optional<formats::Vec3> run_goal; // RUN_TO_TELEPORT's random node.
         // A jump: from, to, its apex over the higher end, and its times.
         formats::Vec3 jump_from{}, jump_to{};
         float jump_apex = 0, jump_start = 0, jump_end = 0;
@@ -156,6 +176,12 @@ private:
     void finish_special_move(sim::World& world, sim::EntityId id, Wolf& w, float time, float lock);
     void choose(sim::World& world, NpcActions& actions, sim::Player& player, sim::EntityId id, Wolf& w,
                 std::uint32_t zones, float time, std::mt19937& rng);
+    void teleport_out(sim::World& world, NpcActions& actions, sim::EntityId id, Wolf& w, float time);
+    sim::EntityId find_teleport_hint(const sim::World& world, sim::EntityId id, const Wolf& w,
+                                     const sim::Player& player, std::uint32_t zones, int door_state,
+                                     float time) const;
+    void init_hint_groups(sim::World& world);
+    bool groups_done_ = false;
 
     const vfs::GameFileSystem& files_;
     std::optional<NavGraph> graph_;

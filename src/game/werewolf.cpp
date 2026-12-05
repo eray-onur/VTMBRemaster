@@ -133,6 +133,7 @@ void Werewolf::reset(std::optional<NavGraph> graph) {
     graph_ = std::move(graph);
     wolves_.clear();
     log_.clear();
+    groups_done_ = false;
 }
 
 bool Werewolf::driving(sim::EntityId id) const {
@@ -340,8 +341,15 @@ bool Werewolf::valid_move_hint(const sim::World& world, const Wolf& w, const sim
     // only to teleport (to come); its end there; not used lately.
     const HintType t = h.type();
     if (!h.enabled() || t == HintType::None || t == HintType::WindowLeap || t == HintType::BreakZone ||
-        t == HintType::FilthyCheater || t == HintType::RoofEgress) {
+        t == HintType::FilthyCheater) {
         return false;
+    }
+    if (t == HintType::RoofEgress) {
+        const sim::Entity* end = end_entity(world, h);
+        const sim::Player* p = world.player();
+        if (!w.can_teleport || !end || !p || player_sees(world, *p, end->position())) {
+            return false;
+        }
     }
     if (t == HintType::DeathSequence && door_state != 2) {
         return false;
@@ -569,6 +577,12 @@ void Werewolf::after_hint_move(sim::World& world, NpcActions& actions, sim::Enti
     const sim::Entity* end = end_entity(world, *h);
     w.locked[h->id()] = time + (h->type() == HintType::FenceLeap ? kJumpLock : kHintLock);
     w.last_move_hint = h->id();
+    if (h->type() == HintType::RoofEgress) {
+        // Out by the roof: TeleportOut, then DO_TELEPORT.
+        finish_special_move(world, id, w, time, kHintLock);
+        teleport_out(world, actions, id, w, time);
+        return;
+    }
     if (auto* next = end ? hint_of(world, end->id()) : nullptr; next && next != h) {
         if (start_hint_move(world, actions, id, w, *next, time, rng)) {
             return;
@@ -586,6 +600,158 @@ void Werewolf::after_hint_move(sim::World& world, NpcActions& actions, sim::Enti
     finish_special_move(world, id, w, time, kHintLock);
 }
 
+bool Werewolf::player_sees(const sim::World& world, const sim::Player& player, const formats::Vec3& point) {
+    const formats::Vec3 eye = player.eye();
+    const float yaw = player.facing() / kDegrees;
+    const float dx = point[0] - eye[0], dy = point[1] - eye[1];
+    const float length = std::hypot(dx, dy);
+    if (length > 1.0f && (dx * std::cos(yaw) + dy * std::sin(yaw)) / length < 0.5f) {
+        return false;
+    }
+    const sim::Trace t = world.trace(eye, point, {0, 0, 0}, {0, 0, 0}, kWorld, player.id());
+    return !t.start_solid && t.fraction >= 0.99f;
+}
+
+void Werewolf::init_hint_groups(sim::World& world) {
+    // InitHintFlags (0x103daa30), from the werewolf's first think: the hints
+    // inside player_inside_trigger are group 1, inside player_outside_trigger 0.
+    for (const sim::EntityId zid : world.find_by_class("trigger_werewolf_zone")) {
+        const sim::Entity* z = world.entity(zid);
+        if (!z) {
+            continue;
+        }
+        const bool inside = formats::iequals(z->targetname(), "player_inside_trigger");
+        const bool outside = formats::iequals(z->targetname(), "player_outside_trigger");
+        if (!inside && !outside) {
+            continue;
+        }
+        for (const sim::EntityId hid : world.find_by_class("info_node_werewolf_hint")) {
+            if (auto* h = hint_of(world, hid); h && sim::in_brush(world, zid, h->position())) {
+                h->set_group(inside ? 1 : 0);
+            }
+        }
+    }
+    groups_done_ = true;
+}
+
+void Werewolf::teleport_out(sim::World& world, NpcActions& actions, sim::EntityId id, Wolf& w, float time) {
+    // TeleportOut (0x103d4a60): hidden and not solid, its hints cleared,
+    // the zone word cleared, OnTeleportOut.
+    sim::Entity* e = world.entity(id);
+    if (!e) {
+        return;
+    }
+    w.fighter.stop();
+    w.walk = {};
+    w.move_hint = w.break_hint = sim::kNoEntity;
+    w.run_goal.reset();
+    w.out = true;
+    w.out_at = time;
+    w.doing = Doing::Out;
+    actions.stop(world, id);
+    e->set_value("small_hull", "0");
+    e->input(world, "ScriptHide", "", id, id);
+    clear_zone_word(world);
+    e->fire_output(world, "OnTeleportOut", id);
+    say(*e, "teleports out");
+}
+
+sim::EntityId Werewolf::find_teleport_hint(const sim::World& world, sim::EntityId id, const Wolf& w,
+                                           const sim::Player& player, std::uint32_t zones, int state,
+                                           float time) const {
+    // IsImperativeTeleportHint (0x103d3360): the anti-cheese for a player
+    // hiding where it cannot path.
+    const auto named = [&](std::string_view name, HintType type) -> sim::EntityId {
+        const sim::WerewolfHint* h = hint_named(world, name);
+        return h && h->enabled() && h->type() == type ? h->id() : sim::kNoEntity;
+    };
+    const auto either = [&](sim::EntityId a, sim::EntityId b) { return a != sim::kNoEntity ? a : b; };
+    if (zones & zone::PlayerInBathroom) {
+        if (const sim::EntityId h = either(named("cheater_outside_hint_2", HintType::FilthyCheater),
+                                           named("shard_hint_3", HintType::RoofJumpDown));
+            h != sim::kNoEntity) {
+            return h;
+        }
+    }
+    if (zones & zone::PlayerInStation) {
+        if (const sim::EntityId h = named("cheater_outside_hint_3", HintType::FilthyCheater); h != sim::kNoEntity) {
+            return h;
+        }
+    }
+    if (zones & zone::PlayerOnPlatform) {
+        if (state == 0 || state == 1) {
+            if (const sim::EntityId h = either(named("skylight_2_teleports", HintType::RoofJumpDown),
+                                               named("fulldoor_a_3_breakthrough_f", HintType::SmashDoorFront));
+                h != sim::kNoEntity) {
+                return h;
+            }
+        } else {
+            if (const sim::EntityId h = named("cheater_outside_hint_1", HintType::FilthyCheater); h != sim::kNoEntity) {
+                return h;
+            }
+            for (const char* name : {"jump_to_platform_hint_1", "jump_to_platform_hint_2"}) {
+                const sim::EntityId h = named(name, HintType::JumpToEndpoint);
+                if (h != sim::kNoEntity && !player_sees(world, player, world.entity(h)->position())) {
+                    return h;
+                }
+            }
+        }
+    }
+    // Else (IsValidTeleportHint, 0x103d8300): enabled, one of its types but
+    // the jumps, stairs and roof exits (15011 to 15016), on the player's side
+    // (inside or outside: its group), its end there, not used lately. Ranked
+    // by GetHintTeleportPriority (the roof drops 1, the front smashes 2, the
+    // side smashes 3) and nearness to the player. (The original's ranking
+    // was read only in part: OpenBL takes the highest priority, then the
+    // nearest, out of the player's sight, with a way on to them; after 25 s
+    // out the way is not asked.)
+    const bool inside = (zones & zone::PlayerInside) != 0;
+    const bool relaxed = time - w.out_at >= kForceTeleportInTime;
+    const formats::Vec3 target = player.feet();
+    sim::EntityId best = sim::kNoEntity;
+    int best_priority = -1;
+    float best_distance = 1e30f;
+    for (const sim::EntityId hid : world.find_by_class("info_node_werewolf_hint")) {
+        const sim::WerewolfHint* h = hint_of(world, hid);
+        if (!h || !h->enabled()) {
+            continue;
+        }
+        const int t = static_cast<int>(h->type());
+        if (h->type() == HintType::None || h->type() == HintType::WindowLeap || (t >= 15011 && t <= 15016)) {
+            continue;
+        }
+        if ((h->group() == 1) != inside || !end_entity(world, *h)) {
+            continue;
+        }
+        if (const auto lock = w.locked.find(hid); lock != w.locked.end() && time < lock->second) {
+            continue;
+        }
+        const formats::Vec3 at = h->position();
+        if (player_sees(world, player, at)) {
+            continue;
+        }
+        const int priority = h->type() == HintType::RoofJumpDown     ? 1
+                             : h->type() == HintType::SmashDoorFront ? 2
+                             : (h->type() == HintType::SmashDoorLeft || h->type() == HintType::SmashDoorRight) ? 3
+                                                                                                               : 0;
+        const float distance = flat(at, target);
+        if (priority < best_priority || (priority == best_priority && distance >= best_distance)) {
+            continue;
+        }
+        if (!relaxed) {
+            const sim::Entity* end = end_entity(world, *h);
+            const formats::Vec3 from = ground_point(world, id, end->position());
+            if (!dynamic_cast<const sim::WerewolfHint*>(end) && !has_path(world, id, from, target)) {
+                continue;
+            }
+        }
+        best = hid;
+        best_priority = priority;
+        best_distance = distance;
+    }
+    return best;
+}
+
 void Werewolf::choose(sim::World& world, NpcActions& actions, sim::Player& player, sim::EntityId id, Wolf& w,
                       std::uint32_t zones, float time, std::mt19937& rng) {
     sim::Entity* e = world.entity(id);
@@ -594,6 +760,26 @@ void Werewolf::choose(sim::World& world, NpcActions& actions, sim::Player& playe
     }
     const int state = door_state(*e);
     const formats::Vec3 at = e->position(), target = player.feet();
+    // CAN_TELEPORT (0x103cc0d0): unseen by the player 4 s, and far enough off;
+    // ShouldPursueEnemy (0x103cf5f0): the player on the platform, or seen in
+    // the last 3 s, or within 800 units. Not pursuing, it retreats
+    // (RETREATING): out of sight it teleports out, else off to a node.
+    const float unseen = time - w.last_seen, distance = flat(at, target);
+    w.can_teleport = unseen >= kTeleportOutTime && distance >= kTeleportMinDistance;
+    const bool pursue = (zones & zone::PlayerOnPlatform) || unseen < kPursuitUnseen || distance <= kPursuitDistance;
+    if (w.can_teleport) {
+        teleport_out(world, actions, id, w, time);
+        return;
+    }
+    if (!pursue) {
+        if (w.doing != Doing::RunToTeleport) {
+            w.doing = Doing::RunToTeleport;
+            w.run_goal.reset();
+            w.walk = {};
+            say(*e, "retreats");
+        }
+        return;
+    }
     // ENEMY_UNREACHABLE (0x103cc320): sticky until a way to the player is
     // found; turning unreachable with no special move to make, it plays
     // its unreachable fidget next.
@@ -676,6 +862,16 @@ void Werewolf::choose(sim::World& world, NpcActions& actions, sim::Player& playe
         say(*e, "goes to " + (h ? name_of(*h) : std::string("a hint")));
         return;
     }
+    if (w.unreachable) {
+        // RUN_TO_TELEPORT: off out of the player's sight to teleport.
+        if (w.doing != Doing::RunToTeleport) {
+            w.doing = Doing::RunToTeleport;
+            w.run_goal.reset();
+            w.walk = {};
+            say(*e, "runs off to teleport");
+        }
+        return;
+    }
     w.doing = Doing::Hunt;
 }
 
@@ -694,6 +890,9 @@ std::vector<NpcBlow> Werewolf::update(sim::World& world, NpcActions& actions, si
     const formats::Vec3 lo{target[0] + player.mins()[0], target[1] + player.mins()[1], target[2] + player.mins()[2]};
     const formats::Vec3 hi{target[0] + player.maxs()[0], target[1] + player.maxs()[1], target[2] + player.maxs()[2]};
     const std::uint32_t zones = zone_word(world);
+    if (!groups_done_ && !world.find_by_class("npc_VWerewolf").empty()) {
+        init_hint_groups(world);
+    }
     for (const sim::EntityId id : world.find_by_class("npc_VWerewolf")) {
         sim::Entity* e = world.entity(id);
         const sim::Character* c = world.character(id);
@@ -717,6 +916,43 @@ std::vector<NpcBlow> Werewolf::update(sim::World& world, NpcActions& actions, si
             }
             continue;
         }
+        // Teleported out (DO_TELEPORT): it waits werewolf_teleport_in_time,
+        // then looks for a hint each think (QUERY_TELEPORT); TeleportIn
+        // (0x103d4d60): at the hint, shown and solid, seen now, OnTeleportIn;
+        // then the hint's own move (a cheater hint has none).
+        if (w.out && w.doing == Doing::Out) {
+            if (time >= w.out_at + kTeleportInTime && time >= w.next_think) {
+                w.next_think = time + kThink;
+                sim::WerewolfHint* h =
+                    hint_of(world, find_teleport_hint(world, id, w, player, zones, door_state(*e), time));
+                if (h) {
+                    w.out = false;
+                    e->place(world, ground_point(world, id, h->position()), hint_yaw(*h));
+                    e->input(world, "ScriptUnhide", "", id, id);
+                    w.last_seen = time;
+                    e->fire_output(world, "OnTeleportIn", id);
+                    say(*e, "teleports in at " + name_of(*h));
+                    w.locked[h->id()] = time + kTeleportLock;
+                    if (h->type() != HintType::FilthyCheater &&
+                        start_hint_move(world, actions, id, w, *h, time, rng)) {
+                        w.doing = Doing::SpecialMove;
+                    } else {
+                        if (h->type() == HintType::FilthyCheater) {
+                            // Its sniff or search there.
+                            const char* act = std::uniform_int_distribution<int>(0, 1)(rng) ? "ACT_SNIFFING" : "ACT_SEARCH";
+                            const auto info = actions.sequence(world, id, act);
+                            actions.play(world, id, {act}, time, std::nullopt, false);
+                            w.activity = act;
+                            w.until = time + (info ? info->duration : 2.0f);
+                            w.doing = Doing::Unreachable;
+                        } else {
+                            w.doing = Doing::Hunt;
+                        }
+                    }
+                }
+            }
+            continue;
+        }
         // Hidden (StartHidden until the cutscene's end unhides it): nothing.
         if (e->hidden() || e->think_disabled() || (taken && taken(id))) {
             if (w.doing != Doing::None) {
@@ -731,8 +967,21 @@ std::vector<NpcBlow> Werewolf::update(sim::World& world, NpcActions& actions, si
         if (w.doing == Doing::None) {
             // TASK_VWEREWOLF_ESTABLISH_ENEMY: the player, always.
             w.doing = Doing::Hunt;
+            w.last_seen = time;
             world.perception().set_alert(id, true);
             say(*e, "hunts the player");
+        }
+        // Fallen through the map (the underground zone): out at once.
+        if (zones & zone::Underground) {
+            teleport_out(world, actions, id, w, time);
+            continue;
+        }
+        // The last time the player could see it (its Bip01, about its middle).
+        {
+            const formats::Vec3 p = e->position();
+            if (player_sees(world, player, {p[0], p[1], p[2] + 55.0f})) {
+                w.last_seen = time;
+            }
         }
         // The trap (UpdateConditionDeathTriggered, 0x103cc890): reaching in
         // (ACT_DEATH_ATTACK) as the doors close on it. OnConditionDeathTriggered,
@@ -935,6 +1184,49 @@ std::vector<NpcBlow> Werewolf::update(sim::World& world, NpcActions& actions, si
             }
             continue;
         }
+        case Doing::RunToTeleport: {
+            // RUN_TO_TELEPORT: to a random node up to 5000 away
+            // (GET_PATH_TO_RANDOM_NODE), until it may teleport out, or a
+            // special move or a way to the player turns up.
+            if (time >= w.next_think) {
+                w.next_think = time + kThink;
+                const Doing before = w.doing;
+                choose(world, actions, player, id, w, zones, time, rng);
+                if (w.doing != before && w.doing != Doing::Hunt) {
+                    continue;
+                }
+                if (w.doing == Doing::Hunt && !w.unreachable &&
+                    (zones & zone::PlayerOnPlatform || time - w.last_seen < kPursuitUnseen ||
+                     flat(at, target) <= kPursuitDistance)) {
+                    w.run_goal.reset();
+                    break;
+                }
+                w.doing = Doing::RunToTeleport;
+            }
+            if (!w.run_goal && graph_ && graph_->size() > 0) {
+                for (int k = 0; k < 8 && !w.run_goal; ++k) {
+                    const formats::Vec3 n = graph_->nodes()[std::uniform_int_distribution<std::size_t>(
+                        0, graph_->size() - 1)(rng)];
+                    if (flat(n, at) <= 5000.0f && has_path(world, id, at, n)) {
+                        w.run_goal = n;
+                    }
+                }
+            }
+            if (!w.run_goal) {
+                actions.loop(world, id, "ACT_IDLE", time);
+                w.activity = "ACT_IDLE";
+                continue;
+            }
+            const auto there = npc_walk_to(world, actions, graph(), *e, w.walk, *w.run_goal, "ACT_RUN", 32.0f, time, dt);
+            w.activity = "ACT_RUN";
+            if (!there || *there) {
+                w.run_goal.reset(); // (Its path done: OpenBL's, another node.)
+                w.walk = {};
+            }
+            continue;
+        }
+        case Doing::Out:
+            continue;
         case Doing::Hunt:
         default:
             break;

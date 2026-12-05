@@ -363,3 +363,49 @@ TEST_CASE("func_breakable: damage off its health, OnHealthChanged and OnBreak; i
     world.advance(0.01);
     CHECK(count(scripts, "stairs()") == 1);
 }
+
+TEST_CASE("Werewolf: unseen by the player for 4 s it teleports out, and in again at a hint 2 s later") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {});
+    session.start("sp_observatory_2");
+    World& w = session.world();
+    Player& player = *w.player();
+    game::NpcActions actions(fs);
+    game::Werewolf werewolf(fs);
+    werewolf.reset("sp_observatory_2");
+    const EntityId wolf = w.find_by_name("werewolf").front();
+    std::mt19937 rng(3);
+    float t = 0;
+    std::vector<std::string> log;
+    const auto step = [&](float seconds) {
+        for (float s = 0; s < seconds; s += 0.05f) {
+            t += 0.05f;
+            w.advance(0.05);
+            werewolf.update(w, actions, player, t, 0.05f, rng, {});
+            actions.update(w, t);
+            for (std::string& line : werewolf.take_log()) {
+                log.push_back(std::move(line));
+            }
+        }
+    };
+    w.queue_input("werewolf", "ScriptUnhide", "", 0, kNoEntity, kNoEntity);
+    // The player far off, looking away from it.
+    const formats::Vec3 at = w.entity(wolf)->position();
+    REQUIRE(player.teleport(w, {at[0] + 600.0f, at[1], at[2] + 4.0f}));
+    UserCommand away;
+    away.yaw = 0.0f; // Along +x, away from the werewolf.
+    player.move(w, away, 0.01f);
+    bool out = false, in = false;
+    for (int i = 0; i < 400 && !(out && in); ++i) {
+        step(0.05f);
+        out = out || werewolf.doing(wolf) == game::Werewolf::Doing::Out;
+        in = in || (out && werewolf.doing(wolf) != game::Werewolf::Doing::Out && !w.entity(wolf)->hidden());
+        player.move(w, away, 0.01f);
+    }
+    CHECK(out);
+    CHECK(in);
+}
