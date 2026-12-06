@@ -127,6 +127,8 @@ Whole features the game holds but never shows (cut content) are in [CUT_CONTENT.
 
 ## Mistakes in the shipped data
 
+The ones found while building OpenBL's features, below; a survey of the whole of the data (dialogue, level scripts, map I/O, `vdata`, sound schemes) is in [CONTENT_ISSUES.md](CONTENT_ISSUES.md).
+
 | What | Page |
 |---|---|
 | 125 lines in 100 materials comment out with `\\` instead of `//`, shifting the keys after them | [formats/materials.md](formats/materials.md) |
