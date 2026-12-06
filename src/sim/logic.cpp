@@ -751,7 +751,7 @@ namespace {
 // the parameter (without case), else OnDefault; PickRandom fires one of the
 // sixteen OnCaseNN outputs that have a connection, at random (CLogicCase,
 // 0x10134420; with none it warns, as vampire.dll does).
-class LogicCase final : public Entity {
+class LogicCase : public Entity {
 public:
     LogicCase(EntityId id, formats::BspEntityPairs kv) : Entity(id, std::move(kv)), rng_(id) {}
     bool input(World& world, std::string_view name, std::string_view parameter, EntityId activator,
@@ -794,6 +794,94 @@ private:
     std::mt19937 rng_; // Seeded per entity: runs repeat exactly.
 };
 
+// logic_case_toggle (vampire.dll's CLogicCaseToggle, the tutorial's
+// warehouse and lift: 8 in sp_tutorial_1): a logic_case that keeps a current
+// case (m_iCurrentCase, "InitialCase", an index: 1 is Case02). InValue
+// (0x10134780) makes the case matching the parameter current and fires it,
+// else makes none current (-1) and fires OnDefault with it. InValueDelta
+// (0x101348a0) steps the current case on by an integer, round the sixteen
+// and counting only those set (0x101346e0), then fires it (OnDefault when
+// none is current). PickRandom is logic_case's.
+class LogicCaseToggle final : public LogicCase {
+public:
+    LogicCaseToggle(EntityId id, formats::BspEntityPairs kv) : LogicCase(id, std::move(kv)) {
+        current_ = static_cast<int>(number("InitialCase"));
+    }
+    bool input(World& world, std::string_view name, std::string_view parameter, EntityId activator,
+               EntityId caller) override {
+        char key[16];
+        if (iequals(name, "InValue")) {
+            for (int i = 0; i < 16; ++i) {
+                std::snprintf(key, sizeof(key), "Case%02d", i + 1);
+                const std::string_view v = value(key);
+                if (!v.empty() && iequals(v, parameter)) {
+                    current_ = i;
+                    std::snprintf(key, sizeof(key), "OnCase%02d", i + 1);
+                    fire_output(world, key, activator);
+                    return true;
+                }
+            }
+            current_ = -1;
+            fire_output(world, "OnDefault", activator, parameter);
+            return true;
+        }
+        if (iequals(name, "InValueDelta")) {
+            const int delta = std::atoi(std::string(parameter).c_str());
+            if (delta == 0) {
+                std::fprintf(stderr, "WARNING: logic_case_toggle (%s) called Input ValueDelta with 0 delta.\n",
+                             targetname().c_str());
+            }
+            step(delta);
+            if (current_ >= 0 && current_ < 16) {
+                std::snprintf(key, sizeof(key), "OnCase%02d", current_ + 1);
+                fire_output(world, key, activator);
+            } else {
+                fire_output(world, "OnDefault", activator, parameter);
+            }
+            return true;
+        }
+        return LogicCase::input(world, name, parameter, activator, caller);
+    }
+    void save_state(formats::KvNode& out) const override {
+        LogicCase::save_state(out);
+        formats::add_number(out, "case", current_);
+    }
+    void load_state(World& world, const formats::KvNode& in) override {
+        LogicCase::load_state(world, in);
+        current_ = static_cast<int>(formats::number_of(in, "case", current_));
+    }
+    void restore(World& world, const SavedFields& saved) override {
+        LogicCase::restore(world, saved);
+        current_ = saved_int(saved, "m_iCurrentCase");
+    }
+
+private:
+    bool set(int i) const {
+        char key[16];
+        std::snprintf(key, sizeof(key), "Case%02d", i + 1);
+        return !value(key).empty();
+    }
+    void step(int delta) {
+        // (With no case set the original goes round for ever; OpenBL stops.)
+        bool any = false;
+        for (int i = 0; i < 16; ++i) {
+            any = any || set(i);
+        }
+        if (!any) {
+            return;
+        }
+        while (delta > 0) {
+            current_ = current_ + 1 < 0 || current_ + 1 >= 16 ? 0 : current_ + 1;
+            delta -= set(current_) ? 1 : 0;
+        }
+        while (delta < 0) {
+            current_ = current_ - 1 < 0 || current_ - 1 >= 16 ? 15 : current_ - 1;
+            delta += set(current_) ? 1 : 0;
+        }
+    }
+    int current_ = 0;
+};
+
 // math_counter (29 in 13 maps: the deaths that end a fight, the switches
 // thrown): a number, "startvalue", kept within "min" and "max" unless both
 // are 0. Add, Subtract, Multiply, Divide and SetValue change it; OutValue
@@ -819,6 +907,15 @@ public:
         value_ = static_cast<float>(formats::number_of(in, "value", value_));
         hit_max_ = formats::value_of(in, "hit") == "max";
         hit_min_ = formats::value_of(in, "hit") == "min";
+    }
+    // The original's save: m_OutValue's value, m_bHitMax and m_bHitMin.
+    void restore(World& world, const SavedFields& saved) override {
+        Entity::restore(world, saved);
+        if (const auto v = saved_output_value(saved, "m_OutValue")) {
+            value_ = *v;
+        }
+        hit_max_ = saved_int(saved, "m_bHitMax") != 0;
+        hit_min_ = saved_int(saved, "m_bHitMin") != 0;
     }
     bool input(World& world, std::string_view name, std::string_view parameter, EntityId activator,
                EntityId) override {
@@ -944,6 +1041,7 @@ void add_logic_classes(EntityClasses& classes) {
     classes["logic_relay"] = make<LogicRelay>();
     classes["logic_timer"] = make<LogicTimer>();
     classes["logic_case"] = make<LogicCase>();
+    classes["logic_case_toggle"] = make<LogicCaseToggle>();
     classes["math_counter"] = make<MathCounter>();
     classes["logic_pythoncheck"] = make<LogicPythonCheck>();
     classes["logic_npc_condition"] = make<LogicNpcCondition>();

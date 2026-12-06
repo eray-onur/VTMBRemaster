@@ -62,7 +62,18 @@ The player entity holds the character sheet as array fields with readable elemen
 
 A save must be loaded over the map it was made on. Saves of the unpatched game load over the Steam release's maps: 14 test saves (the tutorial, the Hollywood hub, the Red Spot, the cemetery) restore 65 to 1,022 entities each, money, quests and items. The three test saves were made with the Unofficial Patch, which replaces 109 maps (the tutorial's among them, with twice the lights and info_nodes); over the patched maps (`--game <GOG> --mod Unofficial_Patch`) every class lines up: 1,170 of the tutorial's entities restored and 3 removed in each save, and the player stands where the save has it (on an elevator the map starts lower down).
 
-Every `prop_physics` of the test saves (54 in the tutorial) stands where the save has it. Not yet: other classes' own state (buttons, counters, NPCs' sequences, the dead), spare rounds tried on a save that carries them, the journal's order, the transition list (`.HL3`: the carried items travel with the character anyway). Over the patch's files, its re-encoded textures load (their range tables are only read at the end; [textures.md](textures.md#tth-layout)) and its Python imports (`import nt` finds a module that refuses the file system; [scripting/README.md](../scripting/README.md)).
+Every `prop_physics` of the test saves (54 in the tutorial) stands where the save has it.
+
+**Classes' own state.** Each matched or re-made entity's class reads what the save has of it (`Entity::restore`; a field left out is 0):
+
+- `math_counter`: its value, from `m_OutValue` (an output variable: its records are `Value`, the variant's type, 1 float or 5 integer, then `m_Value`, an `i32` and the value in a record of its own; `sim::saved_output_value`), `m_bHitMax`, `m_bHitMin`. Every counter in the test saves is still at 0.
+- `logic_case_toggle`: its current case, `m_iCurrentCase` (`case_noblood` is at 0 in the tutorial saves, against the map's 1).
+- `func_button`: `m_bLocked`, and `m_toggle_state` (`CBaseToggle`: 0 at the top, pressed in, which the save leaves out; 1 at the bottom, out; 2 going in; 3 coming out); one still in comes back out when its saved `m_flNextThink` falls due (times are from the save's).
+- `prop_button`: `m_bLocked` (the hub's `sewer_map` is locked) and its skin, `m_nSkin` (its `m_nState` stays the map's).
+- `prop_switch`: `m_bActivated` and `m_bLocked`, standing as it rests.
+- NPCs whose `m_lifeState` is not 0 (1 dying, 2 dead): their sheets are spent, so they lie dead where the save has them, without `OnDeath` again (`LoadedEntities::dead`). The test saves' one is `quick02`'s `thug_1` in the tutorial (dying, in death sequence 1085, `m_NPCState` 7).
+
+Not yet: NPCs' and `prop_dynamic`s' sequences (`m_nSequence`, `m_flCycle`), what a dead NPC's body carries, spare rounds tried on a save that carries them, the journal's order, the transition list (`.HL3`: the carried items travel with the character anyway). Over the patch's files, its re-encoded textures load (their range tables are only read at the end; [textures.md](textures.md#tth-layout)) and its Python imports (`import nt` finds a module that refuses the file system; [scripting/README.md](../scripting/README.md)).
 
 The light style strings saved here match the Quake patterns OpenBL uses for styles 1–12, which independently confirms them.
 

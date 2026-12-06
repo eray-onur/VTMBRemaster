@@ -605,6 +605,20 @@ public:
         in_ = formats::value_of(in, "in") == "1";
         activator_ = static_cast<EntityId>(formats::number_of(in, "activator", kNoEntity));
     }
+    // The original's save: m_bLocked, and m_toggle_state (CBaseToggle: 0 at
+    // the top, pressed in; 1 at the bottom, out; 2 going in; 3 coming out;
+    // left out when 0). One still in that comes back out does so when its
+    // saved think falls due (m_flNextThink, from the save's time).
+    void restore(World& world, const SavedFields& saved) override {
+        Entity::restore(world, saved);
+        locked_ = saved_int(saved, "m_bLocked") != 0;
+        const int state = saved_int(saved, "m_toggle_state");
+        in_ = state == 0 || state == 2;
+        if (in_ && number("wait", 1.0f) >= 0) {
+            const float next = saved_float(saved, "m_flNextThink");
+            set_next_think(world.time() + (next > 0.0f && next < 1e30f ? next : std::max(number("wait", 1.0f), 0.1f)));
+        }
+    }
     bool input(World& world, std::string_view name, std::string_view, EntityId activator, EntityId) override {
         if (iequals(name, "Lock")) {
             locked_ = true;

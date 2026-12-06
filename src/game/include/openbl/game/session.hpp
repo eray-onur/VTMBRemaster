@@ -41,6 +41,7 @@ struct LoadedEntities {
     std::size_t created = 0;         // Of those, made again: loose items, makers' NPCs, physics props.
     std::vector<std::string> left_out; // The rest, "classname name" (player_manager, NPCs without a maker, ...).
     std::size_t events = 0;          // Queued inputs and statements restored.
+    std::size_t dead = 0;            // NPCs the save has dead or dying, laid dead.
 };
 
 struct SessionOptions {

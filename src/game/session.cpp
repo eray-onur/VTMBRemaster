@@ -376,6 +376,25 @@ std::map<std::int32_t, sim::EntityId> restore_entities(sim::World& world, const 
             }
         }
     }
+    // The dead: an NPC whose m_lifeState is not 0 (1 dying, 2 dead; the
+    // test saves' one, quick02's thug_1, is dying, in its death sequence,
+    // m_NPCState 7, Dead) has its sheet spent, so it lies dead where it is.
+    // Not OnDeath again: what that set off is in the save already.
+    for (const auto& [classname, sv] : by_class) {
+        if (!classname.starts_with("npc_")) {
+            continue;
+        }
+        for (const SavedEntityView& s : sv) {
+            const auto it = by_saved_id.find(s.id);
+            if (it == by_saved_id.end() || sim::saved_int(s.fields, "m_lifeState") == 0) {
+                continue;
+            }
+            if (sim::Character* c = world.character(it->second)) {
+                c->set("Health", c->current("Max_Health"));
+                ++out.dead;
+            }
+        }
+    }
     return by_saved_id;
 }
 

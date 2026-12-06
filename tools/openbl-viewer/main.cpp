@@ -6634,7 +6634,7 @@ int run(const Options& options) {
                 const game::LoadedEntities& e = session->loaded_entities();
                 std::cout << "save: " << e.restored << " entities restored, " << e.removed << " removed, "
                           << e.created << " made again of " << e.unmatched_saved << " made while playing, "
-                          << e.events << " events queued\n";
+                          << e.events << " events queued, " << e.dead << " dead\n";
             }
         };
         // OpenBL's own save of the game being played.

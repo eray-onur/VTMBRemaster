@@ -1574,6 +1574,74 @@ TEST_CASE("Logic: logic_case's values and random picks") {
     CHECK(picked.size() == 3);
 }
 
+TEST_CASE("Logic: logic_case_toggle keeps its case and steps through those set") {
+    RecordingScriptHost scripts;
+    // The tutorial's lift (case_elev): Case01 "1", Case02 "2", InitialCase 1.
+    World world(map_from(R"(
+{ "classname" "logic_case_toggle" "targetname" "lift" "Case01" "1" "Case02" "2" "InitialCase" "1"
+  "OnCase01" ",,,0,-1,one()," "OnCase02" ",,,0,-1,two()," "OnDefault" ",,,0,-1,other()," }
+)"),
+                &scripts);
+    world.start();
+    const auto fired = [&] {
+        world.advance(0.1);
+        std::string out;
+        for (const auto& c : scripts.calls) {
+            out += c.statement + ";";
+        }
+        scripts.calls.clear();
+        return out;
+    };
+    // From case 1 (Case02) one on, past the unset ones and round: Case01.
+    world.queue_input("lift", "InValueDelta", "1", 0, kNoEntity, kNoEntity);
+    CHECK(fired() == "one();");
+    world.queue_input("lift", "InValueDelta", "1", 0, kNoEntity, kNoEntity);
+    CHECK(fired() == "two();");
+    world.queue_input("lift", "InValueDelta", "-1", 0, kNoEntity, kNoEntity);
+    CHECK(fired() == "one();");
+    // InValue as logic_case's, making the case current; none matched: none
+    // current, and the next step starts from the first.
+    world.queue_input("lift", "InValue", "2", 0, kNoEntity, kNoEntity);
+    CHECK(fired() == "two();");
+    world.queue_input("lift", "InValue", "9", 0, kNoEntity, kNoEntity);
+    CHECK(fired() == "other();");
+    world.queue_input("lift", "InValueDelta", "1", 0, kNoEntity, kNoEntity);
+    CHECK(fired() == "one();");
+    // The original's save: m_iCurrentCase, left out when 0 (Case01).
+    world.queue_input("lift", "InValue", "2", 0, kNoEntity, kNoEntity);
+    CHECK(fired() == "two();");
+    Entity* lift = world.entity(world.find_by_name("lift").front());
+    lift->restore(world, {});
+    world.queue_input("lift", "InValueDelta", "1", 0, kNoEntity, kNoEntity);
+    CHECK(fired() == "two();");
+}
+
+TEST_CASE("Logic: math_counter restored from the original's save") {
+    RecordingScriptHost scripts;
+    World world(map_from(R"(
+{ "classname" "math_counter" "targetname" "deaths" "startvalue" "0" "min" "0" "max" "4" "OnHitMax" ",,,0,-1,all()," }
+)"),
+                &scripts);
+    world.start();
+    // m_OutValue as the save packs it: an i32 count; "Value", the variant's
+    // type (1, float); "m_Value", an i32 and the value in a record of its own.
+    const auto u8 = [](int v) { return static_cast<std::byte>(v); };
+    formats::SaveRecord out_value;
+    out_value.name = "m_OutValue";
+    out_value.data = {u8(1),    u8(0),    u8(0),    u8(0),    u8(4),    u8(0),    u8(0x7d), u8(0x29), u8(1),
+                      u8(0),    u8(0),    u8(0),    u8(12),   u8(0),    u8(0x74), u8(0x06), u8(1),    u8(0),
+                      u8(0),    u8(0),    u8(4),    u8(0),    u8(0x74), u8(0x06), u8(0),    u8(0),    u8(0x40),
+                      u8(0x40), u8(4),    u8(0),    u8(0xe4), u8(0x03)};
+    const SavedFields saved{{"m_OutValue", &out_value}};
+    REQUIRE(saved_output_value(saved, "m_OutValue"));
+    CHECK(*saved_output_value(saved, "m_OutValue") == 3.0f);
+    world.entity(world.find_by_name("deaths").front())->restore(world, saved);
+    world.queue_input("deaths", "Add", "1", 0, kNoEntity, kNoEntity);
+    world.advance(0.1);
+    REQUIRE(scripts.calls.size() == 1);
+    CHECK(scripts.calls.front().statement == "all()");
+}
+
 TEST_CASE("Logic: math_counter counts within its bounds and fires on reaching them") {
     RecordingScriptHost scripts;
     World world(map_from(R"(

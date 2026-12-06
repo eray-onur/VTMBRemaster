@@ -143,6 +143,17 @@ public:
         }
     }
 
+    // The original's save: m_bActivated and m_bLocked; it stands as it
+    // rests (a turn under way is finished).
+    void restore(World& world, const SavedFields& saved) override {
+        Entity::restore(world, saved);
+        active_ = saved_int(saved, "m_bActivated") != 0;
+        locked_ = saved_int(saved, "m_bLocked") != 0;
+        turning_.reset();
+        set_next_think(std::nullopt);
+        rest(world);
+    }
+
 private:
     // SetActive (0x1020dce0): the sound and the sequence now; the rest when
     // the sequence has played (at once for a model without it).
@@ -230,6 +241,13 @@ public:
     void load_state(World& world, const formats::KvNode& in) override {
         Entity::load_state(world, in);
         locked_ = formats::value_of(in, "locked") == "1";
+    }
+    // The original's save: m_bLocked, and the skin it shows (m_nSkin; its
+    // m_nState stays the map's, as the presses count from it).
+    void restore(World& world, const SavedFields& saved) override {
+        Entity::restore(world, saved);
+        locked_ = saved_int(saved, "m_bLocked") != 0;
+        set_skin(world, saved_int(saved, "m_nSkin"));
     }
 
 private:

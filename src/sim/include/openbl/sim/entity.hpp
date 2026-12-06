@@ -33,6 +33,12 @@ using SavedFields = std::map<std::string, const formats::SaveRecord*, std::less<
 SavedFields saved_fields(const formats::SaveEntity& saved);
 int saved_int(const SavedFields& fields, std::string_view name, int fallback = 0);
 std::optional<formats::Vec3> saved_vec3(const SavedFields& fields, std::string_view name);
+// A float field (0 when left out).
+float saved_float(const SavedFields& fields, std::string_view name);
+// An output variable's value (math_counter's m_OutValue): its records are
+// "Value", the variant's type (1 float, 5 integer), then "m_Value", an i32
+// and the value in a record of its own. None if the bytes are not so.
+std::optional<float> saved_output_value(const SavedFields& fields, std::string_view name);
 
 class Entity {
 public:

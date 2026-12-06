@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 
 namespace openbl::sim {
 
@@ -157,6 +158,43 @@ int saved_int(const SavedFields& fields, std::string_view name, int fallback) {
 std::optional<formats::Vec3> saved_vec3(const SavedFields& fields, std::string_view name) {
     const auto it = fields.find(name);
     return it == fields.end() ? std::nullopt : it->second->as_vec3();
+}
+
+float saved_float(const SavedFields& fields, std::string_view name) {
+    const auto it = fields.find(name);
+    return it == fields.end() ? 0.0f : it->second->as_float().value_or(0.0f);
+}
+
+std::optional<float> saved_output_value(const SavedFields& fields, std::string_view name) {
+    const auto it = fields.find(name);
+    if (it == fields.end()) {
+        return std::nullopt;
+    }
+    const std::vector<std::byte>& d = it->second->data;
+    const auto u16 = [&](std::size_t at) {
+        return static_cast<std::size_t>(std::to_integer<unsigned>(d[at]) | (std::to_integer<unsigned>(d[at + 1]) << 8));
+    };
+    const auto i32 = [&](std::size_t at) {
+        std::uint32_t v = 0;
+        for (int k = 3; k >= 0; --k) {
+            v = (v << 8) | std::to_integer<std::uint32_t>(d[at + static_cast<std::size_t>(k)]);
+        }
+        return v;
+    };
+    // i32 count; {u16 4, u16 token, i32 type}; {u16 12, u16 token, i32, {u16 4, u16 token, value}}.
+    if (d.size() < 32 || u16(4) != 4 || u16(12) != 12 || u16(20) != 4) {
+        return std::nullopt;
+    }
+    const std::uint32_t type = i32(8), bits = i32(24);
+    if (type == 5) {
+        return static_cast<float>(static_cast<std::int32_t>(bits));
+    }
+    if (type != 1) {
+        return std::nullopt;
+    }
+    float f = 0;
+    std::memcpy(&f, &bits, sizeof(f));
+    return f;
 }
 
 namespace {
