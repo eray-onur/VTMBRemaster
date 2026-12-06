@@ -97,6 +97,7 @@ public:
 
     static constexpr float kReach = 4.0f;       // Within this of its spot it is there.
     static constexpr float kRetryMin = 5.0f, kRetryRandom = 5.0f; // ..._WALK_TO_INTERESTING_PLACE_FAILED.
+    static constexpr float kThink = 0.1f; // An NPC's think in the player's sight (a rat's failed walk retries at the next).
     static constexpr float kChangeMin = 2.0f, kChangeMax = 10.0f; // Between picks of its activity.
     static constexpr float kListenerTurn = 0.75f; // Of its turning speed, towards the talker.
 

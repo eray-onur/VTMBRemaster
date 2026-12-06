@@ -72,7 +72,7 @@ It runs there (`ACT_RUN`, within 12 units). Only `COND_LOST_ENEMY` interrupts th
 
 ## Idle
 
-- **With `use_interesting`:** its places, by the rats' own copies of the schedules (`SCHED_VSCURRYING_…`; [interesting_places.md](interesting_places.md#where-openbl-differs)). Unlike a person, it does not turn as the place faces, and a walk that fails goes straight back to the search, with no 5 to 10 second pause. The rats' places are of type `Idle`, which plays only `ACT_IDLE`. Seeing or hearing the player, or a bullet's impact, cuts its walk or its stay short.
+- **With `use_interesting`:** its places, by the rats' own copies of the schedules (`SCHED_VSCURRYING_…`; [interesting_places.md](interesting_places.md#where-openbl-differs)). Unlike a person, it does not turn as the place faces, and a walk that fails goes straight back to the search, with no 5 to 10 second pause: at its next think, a tenth of a second on in the player's sight (OpenBL: always a tenth, so a rat stranded where no node is in reach, as one of `ch_temple_1`'s, does not search for ways every frame). The rats' places are of type `Idle`, which plays only `ACT_IDLE`. Seeing or hearing the player, or a bullet's impact, cuts its walk or its stay short.
 - **Without it:** the troika's idle stance becomes `SCHED_VSCURRYING_LOITER`. It stops, fidgets (`ACT_FIDGET`) and waits until the player could see it, then picks again. While it waits, only its threat breaks in; a shot's impact does not.
 
 ## Not built

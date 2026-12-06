@@ -374,12 +374,16 @@ void NpcPlaces::update(sim::World& world, NpcActions& actions, float time, float
             const auto arrived = npc_walk_to(world, actions, graph, *e, v.walk, v.spot, "ACT_WALK", kReach, time, dt);
             if (!arrived) {
                 // No way there: it stands, and looks for another. (A rat's
-                // walk fails straight back to its setup, with no pause.)
+                // walk fails straight back to its setup, with no pause: at
+                // its next think, a tenth of a second on, as the schedule
+                // runs no faster; every frame, one stranded where no node is
+                // in reach, as one of ch_temple_1's starts, searched for ways
+                // over and over.)
                 log_.push_back(name_of(*e) + " can't reach " + name_of(*place));
                 actions.stop(world, id);
                 leave(world, actions, id, v, false);
                 v.stage = Stage::None;
-                v.retry_at = rat ? time : time + kRetryMin + uniform(rng, 0.0f, kRetryRandom);
+                v.retry_at = rat ? time + kThink : time + kRetryMin + uniform(rng, 0.0f, kRetryRandom);
                 break;
             }
             v.acting = true;
