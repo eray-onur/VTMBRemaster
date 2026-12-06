@@ -124,9 +124,13 @@ formats::Vec3 Npc::use_point() const {
     if (loot_.empty()) {
         return Entity::use_point(); // Alive: a talker's chest.
     }
-    // Where the body lies (the game places the entity at its ragdoll).
-    const formats::Vec3 p = position();
-    return {p[0], p[1], p[2] + 12.0f};
+    // Where the body lies (the game places the entity at its ragdoll), low:
+    // in the map pose, as every use point is, for World::use_target moves it
+    // with the entity. (Until 2026-12-06 this was where it lies already, and
+    // so was moved twice: a body that walked or turned before it died could
+    // not be looted.)
+    const formats::Vec3 o = origin();
+    return {o[0], o[1], o[2] + 12.0f};
 }
 
 bool Npc::use(World& world, EntityId activator) {

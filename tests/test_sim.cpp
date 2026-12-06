@@ -1395,6 +1395,25 @@ TEST_CASE("Bodies integration: a dead NPC's body is looted for what it kept") {
     CHECK_FALSE(body.can_use());
     CHECK_FALSE(world.use_icon(thug));
 
+    // One that walked off and turned before it died is found where its body
+    // lies, not where its walk would take it a second time.
+    const EntityId walker = world.create({{"classname", "npc_VHumanCombatant"},
+                                          {"targetname", "test_walker"},
+                                          {"origin", origin},
+                                          {"angles", "0 0 0"},
+                                          {"model", "models/character/npc/common/gangmember_male_2/gangmember_male_2.mdl"},
+                                          {"stattemplate", "NPCGeneric"},
+                                          {"additionalequipment", "item_w_knife"},
+                                          {"cantdropweapons", "1"}});
+    world.spawn(walker);
+    world.entity(walker)->place(world, {at[0] + 80.0f, at[1] + 200.0f, at[2]}, 90.0f);
+    REQUIRE(world.hurt_npc(walker, 1000.0f, 0, player.id()));
+    REQUIRE(world.entity(walker)->can_use());
+    const formats::Vec3 lies = world.entity(walker)->position();
+    CHECK(lies[0] == doctest::Approx(at[0] + 80.0f));
+    const formats::Vec3 over{lies[0], lies[1] - 40.0f, lies[2] + 64.0f};
+    CHECK(world.use_target(player.id(), over, {0, 1, -0.5f}) == walker);
+
     // The pedestrian, unarmed: its body holds nothing. One that drops its
     // gun on the floor holds nothing of it either.
     REQUIRE(world.hurt_npc(pedestrian, 1000.0f, 0, player.id()));

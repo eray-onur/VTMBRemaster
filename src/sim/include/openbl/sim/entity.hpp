@@ -170,7 +170,8 @@ public:
     virtual TerminalState* terminal_state() { return nullptr; }
     const TerminalState* terminal_state() const { return const_cast<Entity*>(this)->terminal_state(); }
     // Where that radius is measured from: the origin, or a talker's chest
-    // (characters stand on their origin).
+    // (characters stand on their origin). In the map pose: World::use_target
+    // moves it with the entity (render_transform).
     virtual formats::Vec3 use_point() const;
     // Damage to something that is not a character (CBaseEntity::OnTakeDamage
     // and what the class adds; docs/scripting/physics.md#damage): physics
