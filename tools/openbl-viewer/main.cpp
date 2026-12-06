@@ -666,9 +666,122 @@ public:
 };
 
 // Nothing: no game is running (the main menu before one).
+// A model in a UI panel (docs/UI.md#model-panels; client.dll's model panel,
+// 0x1018b600), posed by `characters` and drawn into `target` (made again at
+// the panel's size): the camera as MapScene's panels have it. False when
+// nothing was drawn (no request, no model).
+bool draw_model_panel(rhi::Device& device_, rhi::CommandList& cmd, render::CharacterRenderer& characters,
+                  render::MaterialSystem& materials, float light_scale, bool envmaps, bool bumpmaps,
+                  const std::optional<PanelRequest>& panel_, std::unique_ptr<rhi::RenderTarget>& panel_target_,
+                  std::pair<std::uint32_t, std::uint32_t>& panel_size_, float time) {
+render::CharacterRenderer* characters_ = &characters;
+    if (!characters_ || !panel_ || panel_->model.empty() || panel_->width == 0 || panel_->height == 0) {
+        characters_->set_panel_model(std::nullopt, time);
+        return false;
+    }
+    characters_->set_panel_model(render::CharacterRenderer::PanelModel{panel_->model, panel_->activity, panel_->yaw},
+                                 time);
+    const auto bounds = characters_->panel_bounds();
+    if (!bounds) {
+        return false;
+    }
+    if (!panel_target_ || panel_size_ != std::pair{panel_->width, panel_->height}) {
+        panel_target_ = device_.create_render_target(panel_->width, panel_->height);
+        panel_size_ = {panel_->width, panel_->height};
+    }
+    const auto& [lo, hi] = *bounds;
+    const glm::vec3 centre((lo[0] + hi[0]) * 0.5f, (lo[1] + hi[1]) * 0.5f, (lo[2] + hi[2]) * 0.5f);
+    const float aspect = static_cast<float>(panel_->width) / static_cast<float>(panel_->height);
+    constexpr float kFov = 35.0f, kScalar = 1.2f;
+    // Source's axes to the view's: x into it, y to the right... (the
+    // panel's turns of -90 about x and z): view = (y, z, x).
+    glm::mat4 axes(0.0f);
+    axes[0][2] = 1.0f;
+    axes[1][0] = 1.0f;
+    axes[2][1] = 1.0f;
+    axes[3][3] = 1.0f;
+    glm::mat4 view;
+    glm::mat4 projection = glm::perspective(glm::radians(kFov), aspect, 1.0f, 4096.0f);
+    if (panel_->offset) {
+        // The character screen: fitted to the original at 1280x720
+        // (creation's Base tab: the body's 72 units from 36% to 96% of
+        // the screen's height, its middle 73.5% across), so in the
+        // panel from 22.6% to 95.2% of its height, 42.8% across; seen
+        // square on through the panel's 35 degrees. *OpenBL's:* the
+        // original's camera (offset 32, -20, -190, tilt 8, 0x10174063)
+        // was not followed to its matrices.
+        const float span = 2.0f * std::tan(glm::radians(kFov) * 0.5f);
+        const float distance = std::max(hi[2] - lo[2], 1.0f) / ((0.952f - 0.226f) * span);
+        const float seen = span * distance; // The panel's height in units, at the model.
+        view = glm::translate(glm::mat4(1.0f),
+                              glm::vec3(-0.072f * seen * aspect, -(0.952f - 0.5f) * seen - lo[2], -distance)) *
+               axes;
+    } else {
+        const float ex = std::max(-lo[0], hi[0]), ey = std::max(-lo[1], hi[1]);
+        const float across = 2.0f * std::sqrt(ex * ex + ey * ey), tall = hi[2] - lo[2];
+        const float fit = std::max(tall, across / aspect) * kScalar;
+        const float distance = fit / (2.0f * std::tan(glm::radians(kFov) * 0.5f)) + across * 0.5f;
+        view = glm::translate(glm::mat4(1.0f), glm::vec3(0, 0, -distance)) * axes *
+               glm::translate(glm::mat4(1.0f), -centre);
+    }
+    projection[1][1] *= -1.0f; // Vulkan clip space has +Y down.
+    const glm::mat4 vp = projection * view;
+    std::array<float, 16> m{};
+    std::memcpy(m.data(), glm::value_ptr(vp), sizeof(m));
+    render::ModelLighting lighting;
+    for (auto& face : lighting.cube.color) {
+        face = {0.35f, 0.35f, 0.35f};
+    }
+    lighting.folded = lighting.cube;
+    render::LocalLight& light = lighting.lights[0];
+    light.type = render::LocalLight::Type::Point;
+    light.position = {centre.x + 60.0f, centre.y + 30.0f, centre.z + 60.0f};
+    light.color = {0.8f, 0.8f, 1.0f};
+    light.attenuation = {1.0f, 0.0f, 0.0f};
+    light.range = 200.0f;
+    render::CharacterDrawSettings s{light_scale, false, &materials.params()};
+    s.envmaps = envmaps;
+    s.bumpmaps = bumpmaps;
+    const float clear[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    cmd.begin_render_target(*panel_target_, clear);
+    characters_->draw_panel(cmd, m, lighting, s);
+    cmd.end_render_target();
+    return true;
+}
+
+// No map (creation's sheet, before a game): nothing drawn but a UI panel's
+// model, the creation's body on the sheet (docs/UI.md#model-panels), with a
+// renderer of its own over the game's files, made when first asked.
 class EmptyScene final : public Scene {
 public:
-    void draw(rhi::CommandList&, const glm::mat4&, const glm::mat4&, const viewer::Camera&, float) override {}
+    EmptyScene() = default;
+    EmptyScene(rhi::Device& device, const vfs::GameFileSystem& files) : device_(&device), files_(&files) {}
+    void draw(rhi::CommandList& cmd, const glm::mat4&, const glm::mat4&, const viewer::Camera&, float time) override {
+        drawn_ = false;
+        if (!device_ || !files_ || !panel_ || panel_->model.empty()) {
+            return;
+        }
+        if (!characters_) {
+            assets_ = std::make_unique<render::AssetSource>(*files_, nullptr);
+            materials_ = std::make_unique<render::MaterialSystem>(*device_, *assets_);
+            characters_ = std::make_unique<render::CharacterRenderer>(*device_, *materials_, *assets_, bsp_);
+        }
+        drawn_ = draw_model_panel(*device_, cmd, *characters_, *materials_, 1.0f, true, true, panel_, target_, size_, time);
+    }
+    void set_panel(std::optional<PanelRequest> panel) override { panel_ = std::move(panel); }
+    const rhi::Texture* panel_texture() const override { return drawn_ && target_ ? &target_->texture() : nullptr; }
+
+private:
+    rhi::Device* device_ = nullptr;
+    const vfs::GameFileSystem* files_ = nullptr;
+    formats::BspFile bsp_; // None: the panel's model stands nowhere.
+    std::unique_ptr<render::AssetSource> assets_;
+    std::unique_ptr<render::MaterialSystem> materials_;
+    std::unique_ptr<render::CharacterRenderer> characters_;
+    std::optional<PanelRequest> panel_;
+    std::unique_ptr<rhi::RenderTarget> target_;
+    std::pair<std::uint32_t, std::uint32_t> size_{};
+    bool drawn_ = false;
 };
 
 // --- Test cube -------------------------------------------------------------
@@ -4817,81 +4930,9 @@ public:
     // *OpenBL's:* the projection (the original's calls were not read to the
     // end: its fit and its two modes' matrices), the ambient light.
     void draw_panel(rhi::CommandList& cmd, float time) {
-        panel_drawn_ = false;
-        if (!characters_ || !panel_ || panel_->model.empty() || panel_->width == 0 || panel_->height == 0) {
-            if (characters_) {
-                characters_->set_panel_model(std::nullopt, time);
-            }
-            return;
-        }
-        characters_->set_panel_model(render::CharacterRenderer::PanelModel{panel_->model, panel_->activity, panel_->yaw},
-                                     time);
-        const auto bounds = characters_->panel_bounds();
-        if (!bounds) {
-            return;
-        }
-        if (!panel_target_ || panel_size_ != std::pair{panel_->width, panel_->height}) {
-            panel_target_ = device_.create_render_target(panel_->width, panel_->height);
-            panel_size_ = {panel_->width, panel_->height};
-        }
-        const auto& [lo, hi] = *bounds;
-        const glm::vec3 centre((lo[0] + hi[0]) * 0.5f, (lo[1] + hi[1]) * 0.5f, (lo[2] + hi[2]) * 0.5f);
-        const float aspect = static_cast<float>(panel_->width) / static_cast<float>(panel_->height);
-        constexpr float kFov = 35.0f, kScalar = 1.2f;
-        // Source's axes to the view's: x into it, y to the right... (the
-        // panel's turns of -90 about x and z): view = (y, z, x).
-        glm::mat4 axes(0.0f);
-        axes[0][2] = 1.0f;
-        axes[1][0] = 1.0f;
-        axes[2][1] = 1.0f;
-        axes[3][3] = 1.0f;
-        glm::mat4 view;
-        glm::mat4 projection = glm::perspective(glm::radians(kFov), aspect, 1.0f, 4096.0f);
-        if (panel_->offset) {
-            // The character screen: fitted to the original at 1280x720
-            // (creation's Base tab: the body's 72 units from 36% to 96% of
-            // the screen's height, its middle 73.5% across), so in the
-            // panel from 22.6% to 95.2% of its height, 42.8% across; seen
-            // square on through the panel's 35 degrees. *OpenBL's:* the
-            // original's camera (offset 32, -20, -190, tilt 8, 0x10174063)
-            // was not followed to its matrices.
-            const float span = 2.0f * std::tan(glm::radians(kFov) * 0.5f);
-            const float distance = std::max(hi[2] - lo[2], 1.0f) / ((0.952f - 0.226f) * span);
-            const float seen = span * distance; // The panel's height in units, at the model.
-            view = glm::translate(glm::mat4(1.0f),
-                                  glm::vec3(-0.072f * seen * aspect, -(0.952f - 0.5f) * seen - lo[2], -distance)) *
-                   axes;
-        } else {
-            const float ex = std::max(-lo[0], hi[0]), ey = std::max(-lo[1], hi[1]);
-            const float across = 2.0f * std::sqrt(ex * ex + ey * ey), tall = hi[2] - lo[2];
-            const float fit = std::max(tall, across / aspect) * kScalar;
-            const float distance = fit / (2.0f * std::tan(glm::radians(kFov) * 0.5f)) + across * 0.5f;
-            view = glm::translate(glm::mat4(1.0f), glm::vec3(0, 0, -distance)) * axes *
-                   glm::translate(glm::mat4(1.0f), -centre);
-        }
-        projection[1][1] *= -1.0f; // Vulkan clip space has +Y down.
-        const glm::mat4 vp = projection * view;
-        std::array<float, 16> m{};
-        std::memcpy(m.data(), glm::value_ptr(vp), sizeof(m));
-        render::ModelLighting lighting;
-        for (auto& face : lighting.cube.color) {
-            face = {0.35f, 0.35f, 0.35f};
-        }
-        lighting.folded = lighting.cube;
-        render::LocalLight& light = lighting.lights[0];
-        light.type = render::LocalLight::Type::Point;
-        light.position = {centre.x + 60.0f, centre.y + 30.0f, centre.z + 60.0f};
-        light.color = {0.8f, 0.8f, 1.0f};
-        light.attenuation = {1.0f, 0.0f, 0.0f};
-        light.range = 200.0f;
-        render::CharacterDrawSettings s{settings_.light_scale, false, &materials_->params()};
-        s.envmaps = settings_.envmaps;
-        s.bumpmaps = settings_.bumpmaps;
-        const float clear[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-        cmd.begin_render_target(*panel_target_, clear);
-        characters_->draw_panel(cmd, m, lighting, s);
-        cmd.end_render_target();
-        panel_drawn_ = true;
+        panel_drawn_ = characters_ && draw_model_panel(device_, cmd, *characters_, *materials_, settings_.light_scale,
+                                                       settings_.envmaps, settings_.bumpmaps, panel_, panel_target_,
+                                                       panel_size_, time);
     }
     std::optional<PanelRequest> panel_;
     std::unique_ptr<rhi::RenderTarget> panel_target_;
@@ -6705,7 +6746,7 @@ int run(const Options& options) {
         // New Game: the game ends and creation starts at the wizard's first question.
         auto start_creation = [&]() {
             end_game();
-            scene = std::make_unique<EmptyScene>();
+            scene = std::make_unique<EmptyScene>(*device, *gfs);
             game::SessionOptions session_options{options.clan, options.female, {}, {}};
             session_options.output = [](std::string_view text) { std::fwrite(text.data(), 1, text.size(), stdout); };
             session_options.on_new_world = [](sim::World& w) { w.physics().set_frame_limited(true); };
@@ -8326,10 +8367,27 @@ int run(const Options& options) {
                 ui_renderer->draw(*cmd);
             } else if (creating && sheet) {
                 // Black, then the sheet once there is a character, then the
-                // wizard's pop-up over it.
+                // wizard's pop-up over it. The character stands on the sheet
+                // as on the character screen (both tabs: the Base tab's
+                // street, faint behind the Sheet tab's windows), in the
+                // clothes it starts in.
+                std::optional<PanelRequest> panel;
+                if (creation && creation_session && !wizard) {
+                    const render::UiRect r = sheet->model_rect();
+                    panel = PanelRequest{game::player_body_model(creation_session->rules(), creation->character(), 0),
+                                         "ACT_CHARSHEET_FIDGET"};
+                    panel->offset = std::array<float, 3>{32.0f, -20.0f, -190.0f};
+                    panel->tilt = 8.0f;
+                    panel->width = static_cast<std::uint32_t>(std::max(1.0f, r.w));
+                    panel->height = static_cast<std::uint32_t>(std::max(1.0f, r.h));
+                }
+                scene->set_panel(panel);
+                scene->draw(*cmd, camera.projection(aspect), camera.view(), camera, time);
                 ui_renderer->begin(device->frame_width(), device->frame_height(), menu_clock);
                 if (creation) {
+                    sheet->model_picture = scene->panel_texture();
                     sheet->draw(creation->character());
+                    sheet->model_picture = nullptr;
                 }
                 if (wizard) {
                     wizard_screen->draw(*wizard);

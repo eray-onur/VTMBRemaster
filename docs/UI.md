@@ -218,7 +218,9 @@ OpenBL: `render::CharacterRenderer::set_panel_model`, `draw_panel` (the model po
 
 *OpenBL's:* the projection: the inventory's a perspective of 35 degrees at the distance that fits the box times 1.2; the character screen's fitted to a screenshot of the original at 1280x720 (creation's Base tab: the 72-unit body from 36% to 96% of the screen's height, 73.5% across), seen square on, the original's two modes' matrix calls (`0x14c`, `0x150` of the render context) not being read to the end; the ambient light (0.35 on every side: the original sets four 1s, whose meaning is not settled).
 
-*Not yet:* creation's Base tab (no map is running to draw it with), `ammoinfomodel`.
+Creation's sheet has the character standing on it too, on both tabs (the Base tab's street, faint behind the Sheet tab's windows), in the clothes it starts in, drawn by the creation's own renderer (no map is running: the viewer's `EmptyScene` makes one over the game's files when first asked; `draw_model_panel` is shared with the map's scene).
+
+*Not yet:* `ammoinfomodel`, turning creation's model by dragging.
 
 ## Main menu
 
@@ -319,7 +321,7 @@ New Game starts `client.dll`'s character creation wizard (`CharGenWizard`) over 
 
 **The sheet in creation.** Measured on footage: the header's "Name:" in yellow (248 216 56) with the name typed after it (clicking the field takes the keyboard; Enter or a click elsewhere ends it), no Masquerade title; the tabs Base and Sheet. Base: the street through `cm_fogging`, the titles Clan and Gender over lists (71…618, at 194 and 288, 23 high) that open their choices under them; the original's are plain white Windows-style lists with `cm_dropdownbutton_up` at the right and a blue highlight, OpenBL's darker to suit the game: a dark fill with a thin beige edge, beige text and arrow, the chosen entry in dark red (Brujah … Ventrue; Male, Female: a choice starts the character again with that clan or gender), the clan's `clandoc` description in `infowindow3` at (24, 428), and Next (to the Sheet tab). Sheet: as in the game, a bubble raising its stat to it (or lowering it below it) with the group's points, the description box's "Remaining Points: N" in the cost's place, and the buttons Turn AutoLevel On, Reset Stats, Accept and Cancel (1000…1259, at 622, 652 and 682, 23 high); Reset Stats and Cancel ask first (`Misc_Popup_WarnResetStats`, `Misc_Popup_WarnCancel`), Accept without a name says so (`Misc_Popup_NoName`).
 
-Not yet: the character standing on the Base tab's street (the player's model), Turn AutoLevel On, the clans' feat bonuses on the sheet (Brujah's +1 to Brawl shows Unarmed 4 in the original, 3 here), and the loading screen before the wizard (the original loads a map with its tips).
+The character stands on the Base tab's street as on the character screen ([model panels](#model-panels)). Not yet: Turn AutoLevel On, the clans' feat bonuses on the sheet (Brujah's +1 to Brawl shows Unarmed 4 in the original, 3 here), and the loading screen before the wizard (the original loads a map with its tips).
 
 ## Barter
 
