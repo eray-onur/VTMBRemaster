@@ -466,3 +466,64 @@ TEST_CASE("Map fixes: after the crush the cutscene's queued car call no longer r
     w.advance(15.0); // Past the queued call.
     CHECK(w.entity(car)->position()[0] > leaving); // Still going out (towards +x), not back.
 }
+
+TEST_CASE("Map fixes: the countdown hides 5 s after it runs out; the stairs break only to the werewolf, and only with the player on them") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {});
+    session.start("sp_observatory_2");
+    World& w = session.world();
+    // The countdown route: shown and restarted by the cutscene, it runs out
+    // and tram_timer_complete hides it 5 s later (its alpha then fades).
+    const EntityId timer = w.find_by_name("tram_timer").front();
+    const auto shown = [&] {
+        for (const HudTimerReading& r : hud_timers(w)) {
+            if (r.id == timer) {
+                return r.shown;
+            }
+        }
+        return false;
+    };
+    w.queue_input("tram_timer", "RestartTimer", "", 0, kNoEntity, kNoEntity);
+    w.queue_input("tram_timer", "Show", "", 0, kNoEntity, kNoEntity);
+    w.advance(241.0);
+    CHECK(shown());
+    w.advance(5.0);
+    CHECK_FALSE(shown());
+
+    // The stairs' filter names the werewolf's class; their first zone makes
+    // them undamageable as the player leaves, not as the player arrives.
+    const EntityId wolf = w.find_by_name("werewolf").front();
+    const EntityId stairs = w.find_by_name("breakable_stairs_brush_1").front();
+    const Entity* filter = w.entity(w.find_by_name("filter_werewolf_class").front());
+    CHECK(filter->value("filterclass") == "npc_VWerewolf");
+    const Entity* zone = w.entity(w.find_by_name("breakable_stairs_trigger_1").front());
+    CHECK(zone->output_connections("OnEndTouch") == 1);
+    CHECK(zone->output_connections("OnStartTouch") == 1);
+    CHECK(w.entity(w.find_by_name("breakable_stairs_hint_3").front())->value("target_name") ==
+          "breakable_stairs_endpoint_3");
+    // Not damageable (the player off them): a werewolf's blow does nothing.
+    w.queue_input("breakable_stairs_brush_1", "SetDamageable", "0", 0, kNoEntity, kNoEntity);
+    w.advance(0.1);
+    w.entity(stairs)->take_damage(w, Entity::Damage{5.0f, 0, {}, wolf});
+    w.advance(0.2);
+    REQUIRE(w.entity(stairs));
+    CHECK_FALSE(w.entity(stairs)->removed());
+    // Damageable (the player on them): anyone else's blow does nothing, the
+    // werewolf's breaks them, and the third stairs' break kills its zone.
+    w.queue_input("breakable_stairs_brush_1", "SetDamageable", "1", 0, kNoEntity, kNoEntity);
+    w.advance(0.1);
+    w.entity(stairs)->take_damage(w, Entity::Damage{5.0f, 0, {}, kNoEntity});
+    w.advance(0.2);
+    CHECK_FALSE(w.entity(stairs)->removed());
+    w.entity(stairs)->take_damage(w, Entity::Damage{5.0f, 0, {}, wolf});
+    w.advance(0.2);
+    CHECK(w.entity(stairs)->removed());
+    const EntityId zone3 = w.find_by_name("breakable_stairs_trigger_3").front();
+    w.queue_input("breakable_stairs_brush_3", "Break", "", 0, kNoEntity, kNoEntity);
+    w.advance(0.2);
+    CHECK(w.entity(zone3)->removed());
+}

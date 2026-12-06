@@ -127,6 +127,19 @@ Code: `game::Werewolf`, `sim::WerewolfHint`, `sim::WerewolfZone`; tests: `tests/
 
 Leaving a zone clears its bit. The exception is the werewolf leaving a type 3 or 6 zone, which sets it again (a slip, kept: the platform bit then sticks until the werewolf clears its word, at the end of a special move or jump). The zone's own trigger outputs (`OnStartTouch`, `OnEndTouch`) fire for the player only: the stairs' zones use them to make the stairs damageable.
 
+### The stairs
+
+Three flights (`breakable_stairs_brush_1` to `_3`, `func_breakable`s, the third with spawnflag 256 and 10 health) can come down under the player. With the player on a flight (its zone, `breakable_stairs_trigger_N`, type 2) the werewolf runs to the flight's hint and plays `ACT_DESTROY_STAIRS`, whose event breaks it ([its hints](#its-hints)). Each break shows the flight's broken pieces, shakes, plays its sound and kills its hint and zone. The map also lets the werewolf's blows break a flight: its zone makes it damageable as the player steps on (`SetDamageable 1`) and not as the player steps off (`SetDamageable 0`), and its damage filter passes only the werewolf.
+
+The shipped map gets four things wrong, which OpenBL corrects as it loads it (`game::apply_map_fixes`; [ORIGINAL_ISSUES.md](../ORIGINAL_ISSUES.md)):
+
+- the filter (`filter_werewolf_class`) names `npc_VWerwolf`, so no blow broke a flight: now `npc_VWerewolf`;
+- the first zone sent `SetDamageable 0` as the player stepped on, right after its `1`: now as the player steps off;
+- the third hint aimed at the first flight's end point: now its own (`breakable_stairs_endpoint_3`);
+- the third flight's break left its zone, which went on telling the werewolf the player stood on breakable stairs: its `OnBreak` now kills it, as the others' do.
+
+`SetDamageable` sets `m_takedamage`, which nothing in the original reads. *OpenBL's:* a flight made undamageable takes a blow without losing health, as Source means it, so with the filter mended the werewolf's blows break a flight only while the player is on it.
+
 ### The trap
 
 The telescope doors (`rotdoor1`, `rotdoor2`, two `func_movelinear`s) slide apart 40 units each at 10 a second.

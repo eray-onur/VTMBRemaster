@@ -109,6 +109,8 @@ A `hud_timer` (`CHudTimer`, `vampire.dll` `0x1012cfd0`) is a clock maps put on t
 - **To begin with** it is paused and hidden, and at 0: the constructor copies `count_time` before the keys are read, and nothing copies it after. So a `StartTimer` before any restart completes at once.
 - **On screen** (`client.dll`'s `C_HudTimer`, draw `0x1005dc60`): the time gone by or left as `MM:SS:hh` (minutes, seconds, hundredths) in the scheme's `LCD` font (`Vamp_LCD`), centred across, its top 40 of 768 down. It is red (*inferred* from the draw call's colour arguments). Its alpha eases toward 210 while shown and 0 while hidden; *OpenBL's:* at 210 a second. While the player has an effect of type 3, the original refreshes the hundredths only on some frames (not read; not built).
 
+`sp_observatory_2`'s countdown is hidden 5 s after it runs out (the map's `tram_timer_complete`, which only the crush triggered: OpenBL wires the timer's end to it, [ORIGINAL_ISSUES.md](ORIGINAL_ISSUES.md)), so the clock fades out from 00:00:00 instead of staying up until the level changes.
+
 Code: `HudTimer` in `src/sim/logic.cpp`, `sim::hud_timers`, `ui::Hud::draw_timers`. Test: `tests/test_observatory.cpp`.
 
 ### Damage floaters

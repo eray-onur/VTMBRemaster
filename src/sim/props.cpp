@@ -946,8 +946,11 @@ private:
 // whatever its health; SetHealth, AddHealth and RemoveHealth change it
 // (breaking it at 0 or less). Breaking (Die, 0x1010e750): OnBreak (the
 // breaker the activator), its params_explosion (explosion_params) set off at
-// its middle, and it is gone 0.1 s later. SetDamageable is taken and does
-// nothing, as in the original (nothing reads the m_takedamage it sets).
+// its middle, and it is gone 0.1 s later. SetDamageable sets m_takedamage
+// (1 or 2), which nothing in the original reads; *OpenBL's:* as Source
+// means it, 0 takes the blow without loss of health, so the observatory's
+// stairs are damageable only while the player is on them, as the map's
+// zones intend (docs/scripting/werewolf.md#the-stairs).
 // Its explosion, flight of shards (the client's BreakModel) and sound (the
 // debris/bust files are not in the game) are not drawn or played; touching
 // (spawnflag 2) and standing on it (4) do not break it yet.
@@ -968,7 +971,7 @@ public:
             !filter.empty() && !passes_filter(world, filter, d.attacker)) {
             return true; // Taken, and nothing done.
         }
-        if (material_ == 7) {
+        if (material_ == 7 || !damageable_) {
             return true;
         }
         health_ -= static_cast<int>(d.points);
@@ -989,7 +992,7 @@ public:
                 break_apart(world, activator);
             }
         } else if (iequals(name, "SetDamageable")) {
-            // (Sets m_takedamage 2 or 1, which no damage path tells apart.)
+            damageable_ = amount != 0;
         } else {
             return Entity::input(world, name, parameter, activator, caller);
         }
@@ -1004,11 +1007,13 @@ public:
         Entity::save_state(out);
         formats::add_number(out, "health", health_);
         formats::add_value(out, "broken", broken_ ? "1" : "0");
+        formats::add_value(out, "damageable", damageable_ ? "1" : "0");
     }
     void load_state(World& world, const formats::KvNode& in) override {
         Entity::load_state(world, in);
         health_ = static_cast<int>(formats::number_of(in, "health", health_));
         broken_ = formats::value_of(in, "broken") == "1";
+        damageable_ = formats::value_of(in, "damageable") != "0";
         if (broken_) {
             world.remove(id());
         }
@@ -1044,6 +1049,7 @@ private:
     int material_ = 1;
     int health_ = 0;
     bool broken_ = false;
+    bool damageable_ = true; // SetDamageable (OpenBL's reading; above).
 };
 
 // point_explosion (CPointExplosion, 0x10104650): Explode sets off the

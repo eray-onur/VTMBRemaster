@@ -101,6 +101,59 @@ int observatory(std::vector<Pairs>& entities) {
             ++made;
         }
     }
+    // The countdown is never hidden on its own route: tram_timer_complete
+    // (pause, then Hide 5 s later, which fades it out) is only triggered by
+    // the crush. The timer's end now triggers it too.
+    if (Pairs* timer = find(entities, "hud_timer", "tram_timer");
+        timer && find(entities, "logic_relay", "tram_timer_complete")) {
+        const std::string complete = "tram_timer_complete,Trigger,,0,-1,,";
+        bool has = false;
+        for (const auto& [k, v] : *timer) {
+            has = has || (formats::iequals(k, "OnTimerComplete") && v == complete);
+        }
+        if (!has) {
+            timer->emplace_back("OnTimerComplete", complete);
+            ++made;
+        }
+    }
+    // The stairs (docs/scripting/werewolf.md#the-stairs): their damage
+    // filter names npc_VWerwolf, a class that does not exist, so no blow
+    // could break them.
+    if (Pairs* filter = find(entities, "filter_activator_class", "filter_werewolf_class");
+        filter && value_of(*filter, "filterclass") == "npc_VWerwolf") {
+        set_value(*filter, "filterclass", "npc_VWerewolf");
+        ++made;
+    }
+    // The first stairs' zone makes them undamageable as the player steps on
+    // them (the others: as the player steps off).
+    if (Pairs* zone = find(entities, "trigger_werewolf_zone", "breakable_stairs_trigger_1")) {
+        for (auto& [k, v] : *zone) {
+            if (formats::iequals(k, "OnStartTouch") && v == "breakable_stairs_brush_1,SetDamageable,0,0,-1,,") {
+                k = "OnEndTouch";
+                ++made;
+            }
+        }
+    }
+    // The third stairs' hint aims at the first stairs' end point.
+    if (Pairs* hint = find(entities, "info_node_werewolf_hint", "breakable_stairs_hint_3");
+        hint && value_of(*hint, "target_name") == "breakable_stairs_endpoint_1") {
+        set_value(*hint, "target_name", "breakable_stairs_endpoint_3");
+        ++made;
+    }
+    // The third stairs breaking leaves their zone, which goes on telling the
+    // werewolf the player is on breakable stairs (the others' kill theirs).
+    if (Pairs* brush = find(entities, "func_breakable", "breakable_stairs_brush_3");
+        brush && find(entities, "trigger_werewolf_zone", "breakable_stairs_trigger_3")) {
+        const std::string kill = "breakable_stairs_trigger_3,Kill,,0,-1,,";
+        bool has = false;
+        for (const auto& [k, v] : *brush) {
+            has = has || (formats::iequals(k, "OnBreak") && v == kill);
+        }
+        if (!has) {
+            brush->emplace_back("OnBreak", kill);
+            ++made;
+        }
+    }
     return made;
 }
 

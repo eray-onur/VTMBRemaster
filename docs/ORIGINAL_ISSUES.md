@@ -69,20 +69,20 @@ Whole features the game holds but never shows (cut content) are in [CUT_CONTENT.
 | Werewolf | The move-hint test takes the death hint only with the doors fully open, the others "open enough"; harmless, the imperative test runs first | To come with its hints |
 | Dialogue | `IsDead("Werewolf")` in Nines' and Damsel's dialogue can never be true: the crush never marks it dead, and the morgue would hold `werewolf` in lower case | Kept for now |
 | Werewolf zones | Leaving a platform or underground zone sets the werewolf's bit instead of clearing it; the platform one sticks until it clears its word | Kept |
-| Observatory map | The stairs' damage filter names `npc_VWerwolf` (misspelt), so no damage breaks them: only the werewolf's stairs hint does | Kept |
-| Observatory map | `breakable_stairs_trigger_1` sends `SetDamageable 0` on entry, the others on leaving (moot: see above) | Kept |
-| Observatory map | `breakable_stairs_hint_3` targets `breakable_stairs_endpoint_1`, not `_3` | Kept |
-| Observatory map | Stairs 3 breaking does not kill its zone, which goes on reporting | Kept |
+| Observatory map | The stairs' damage filter names `npc_VWerwolf` (misspelt), so no damage breaks them: only the werewolf's stairs hint does | Fixed: `npc_VWerewolf` (`game::apply_map_fixes`); with OpenBL honouring `SetDamageable`, the werewolf's blows break them only while the player is on them ([werewolf.md](scripting/werewolf.md#the-stairs)) |
+| Observatory map | `breakable_stairs_trigger_1` sends `SetDamageable 0` on entry, the others on leaving | Fixed: on leaving (`game::apply_map_fixes`) |
+| Observatory map | `breakable_stairs_hint_3` targets `breakable_stairs_endpoint_1`, not `_3` | Fixed: `_3` (`game::apply_map_fixes`) |
+| Observatory map | Stairs 3 breaking does not kill its zone, which goes on reporting | Fixed: its `OnBreak` kills `breakable_stairs_trigger_3`, as the other stairs' do (`game::apply_map_fixes`) |
+| `func_breakable` | `SetDamageable` sets `m_takedamage` 1 or 2, which nothing reads, so the observatory's zones making the stairs damageable only with the player on them change nothing | Fixed: 0 takes the blow without loss of health, as Source means it |
 | Observatory map | After the crush, `rotdoor1` is sent `StopMoving` twice and `rotdoor2` never (*inferred* one was meant for it) | Fixed: the second goes to `rotdoor2` (`game::apply_map_fixes`) |
 | Observatory map | Both skylights' damaged models are named `skylight_damaged`, so breaking one shows both | Fixed: `skylight_1_damaged` and `skylight_2_damaged`, each relay showing its own (`game::apply_map_fixes`) |
 | Observatory map | The cable car's 210 s call is never cancelled: on the crush route it can pull the car back with the player inside (*inferred*, not reproduced) | Fixed: the crush switches `tram_to_station` off a second after calling the car (`game::apply_map_fixes`) |
-| Observatory map | On the countdown route the timer is never hidden: 00:00:00 stays up until the level changes | Kept |
+| Observatory map | On the countdown route the timer is never hidden: 00:00:00 stays up until the level changes. The map's `tram_timer_complete` (pause, Hide 5 s later) is triggered only by the crush | Fixed: the timer's `OnTimerComplete` triggers it too, so it fades out 5 s after 00:00:00 (`game::apply_map_fixes`) |
 
 | func_breakable | The shards' base velocity is never set (Troika cut `m_Explosion` but kept the variable) | Not built (shards) |
 | func_breakable | Its break sounds (`debris/bust*.wav`) and the computer's sparks are not in the game: breaking is silent unless the map adds a sound | Kept (nothing to play) |
 | func_breakable | The computer gibs' path lacks `gibs/`; the flesh and ceiling gibs do not exist (no map uses those materials) | Not built (shards) |
 | func_breakable | Spawnflag 256 and the club and poison scalings are computed and ignored whenever the hit carries dice | Kept (no effect) |
-| func_breakable | `SetDamageable` sets `m_takedamage` 1 or 2, which no damage path tells apart: it changes nothing | Kept |
 | func_breakable | Spawnflag 1 does not stop impact damage (*medium*) | Not built (impact on brushes) |
 | func_breakable | Standing on one (spawnflag 4) breaks it after `PressureDelay` whatever its health: `sm_warehouse_1`'s 10000-health crush boxes break as soon as they are stood on | Not built (pressure) |
 
