@@ -7611,6 +7611,9 @@ int run(const Options& options) {
                     }
                 } else if (creation) {
                     sheet->point(mx, my);
+                    if (options.point) {
+                        sheet->point(options.point->x, options.point->y);
+                    }
                     if (sheet_clicked) {
                         switch (sheet->click(mx, my)) {
                         case ui::CharacterSheet::Action::Accept:

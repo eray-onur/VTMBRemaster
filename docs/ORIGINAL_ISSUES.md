@@ -94,6 +94,7 @@ Whole features the game holds but never shows (cut content) are in [CUT_CONTENT.
 | Stacks | `vbarter sell` or `give` typed at the console moves an undroppable item and pays: only the client's "Can't Sell" stops it | Kept (no console) |
 | Stacks | Vendors never lose their non-stackable goods when bought | Kept |
 | Sound DSP | Preset algorithms `FEEDBACK4` and `MOD3` run their last processor and return an earlier one's result; `RVA`'s room delays space the largest dimension by the other pair's gap; `AMP` stores its `vfeed` and never uses it, and tests its clip threshold (scaled to 32767) against 4096, so only thresholds below 0.125 clip ([AUDIO.md](AUDIO.md#room-effects)) | Kept (no shipped preset the game reaches uses them) |
+| Character sheet | The line between a discipline's name and its dots (`VUnderscoreLabel`, `client.dll` `0x1017d5b0`) describes its row without setting the level, so the box tells of the level of whichever dot was pointed at before, another discipline's included ([UI.md](UI.md#the-description-box)) | Fixed (the line counts as the name) |
 | Sound DSP | The spatial pass pushes two equal sides apart by moving the right one, so in the open the right ear hears everything 25 ms after the left ([AUDIO.md](AUDIO.md#room-effects)) | Kept |
 
 ## A limit kept on record

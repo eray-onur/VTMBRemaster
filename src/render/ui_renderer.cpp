@@ -187,6 +187,16 @@ void UiRenderer::begin(std::uint32_t width, std::uint32_t height, double time) {
     opacity_ = 1;
     time_ = time;
     quads_.clear();
+    // The caller's own textures drawn last frame: their bind groups go, as
+    // such a texture may be gone by now (a model panel's picture, with its
+    // map), and one made later at its address (a font's page, loaded when
+    // first used) would be drawn with the old one's.
+    for (const rhi::Texture* t : borrowed_) {
+        for (const Blend blend : {Blend::Alpha, Blend::Additive, Blend::Opaque}) {
+            bind_groups_.erase({t, blend});
+        }
+    }
+    borrowed_.clear();
 }
 
 void UiRenderer::push(const rhi::Texture* texture, Blend blend, const UiRect& rect, const UiRect& uv,
@@ -257,6 +267,7 @@ void UiRenderer::image(std::string_view name, const UiRect& rect, UiColor tint, 
 }
 
 void UiRenderer::texture(const rhi::Texture& texture, const UiRect& rect) {
+    borrowed_.push_back(&texture);
     push(&texture, Blend::Alpha, rect, {0, 0, 1, 1}, {});
 }
 

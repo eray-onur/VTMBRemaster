@@ -161,6 +161,7 @@ std::vector<StatCategory> parse_stats(const KvDocument& doc) {
                         break;
                     }
                     d.level_help.push_back(h->value);
+                    d.level_text.push_back(text(s, "HelpTextL" + std::to_string(level)));
                 }
                 if (const KvNode* costs = s.find("Costs")) {
                     d.raise_cost = text(*costs, "Raise");

@@ -210,6 +210,15 @@ TEST_CASE("Character: the discipline the HUD shows, and its power's name") {
     CHECK(rules.discipline_power("Thaumaturgy", 5)->internal_name == "Thaumaturgy_Blood_Boil");
     CHECK(rules.discipline_power("Dominate", 6) == nullptr);
     CHECK(rules.discipline_power("Dominate", 0) == nullptr);
+    // What the sheet tells of a discipline's dot: the level's heading and
+    // text (HelpTextH<N>, HelpTextL<N>).
+    const formats::StatDef* thaumaturgy = rules.stat("Thaumaturgy");
+    REQUIRE(thaumaturgy);
+    REQUIRE(thaumaturgy->level_help.size() == 5);
+    REQUIRE(thaumaturgy->level_text.size() == 5);
+    CHECK(thaumaturgy->level_help[1] == "Level 2: Purge");
+    CHECK(thaumaturgy->level_text[1].starts_with("Activation Cost: 2 Blood. Enemies near your character"));
+    CHECK(rules.stat("Strength")->level_text.empty());
     // Every clan shows one of its disciplines; Fortitude never.
     for (const char* clan : {"Brujah", "Gangrel", "Malkavian", "Nosferatu", "Toreador", "Tremere", "Ventrue"}) {
         CAPTURE(clan);

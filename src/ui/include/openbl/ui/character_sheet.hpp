@@ -63,7 +63,8 @@ public:
     // Typing into the name field.
     void type(std::string_view text, bool backspace, bool enter);
     // The mouse is at (x, y) on the screen: a stat under it fills the
-    // description box, which keeps the last one pointed at.
+    // description box, which keeps the last one pointed at. A discipline's
+    // dot under it tells of that level's power; its name, of the discipline.
     void point(float x, float y);
 
     void draw(const sim::Character& character);
@@ -100,7 +101,17 @@ private:
         int group;
     };
     std::vector<Row> rows_;
-    std::optional<std::pair<std::string, int>> described_;
+    // The dot of a row at x (1 to 5), or -1 left of them (its name).
+    int dot_at(const Row& row, float x) const;
+    // What the description box tells of: a stat, its group, and the dot
+    // that was pointed at (1 to 5; -1: the name). The original's selected
+    // row and its m_iHoverLevel (client.dll, CharEditStatsPanel +0xbc).
+    struct Described {
+        std::string stat;
+        int group = 0;
+        int level = -1;
+    };
+    std::optional<Described> described_;
     std::optional<int> open_list_; // The Base tab's open drop-down: 0 clan, 1 gender.
     // The quest log's boxes (Active, Completed, Failed): the first line
     // shown, and whether lines are left below the box.

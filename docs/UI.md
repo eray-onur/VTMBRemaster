@@ -189,7 +189,7 @@ The original's "character editor": `C` opens it on its Sheet tab, `L` on its Que
 | Stats | three columns from x 27, 342, 657; a row every 27 lines; the name in `Vamp_Small` 14 (tan), a grey line to x +193, five bubbles from x +206.5, 21.9 apart (`cm_bubble_filled` to the base value, `cm_bubble_bonus` above it, `cm_bubble_empty`) |
 | Disciplines | the ones the character has, three to a row (not the blood powers, `Blood_Healing` and `Corpus_Vampirus`) |
 | Feats | `featwindow` at (960, 94); Combat, Covert, Mental, Soak with their feats as "Unarmed ~ 1" (feats.txt's sums: `Close_Combat_Brawl`, `Intrusion`, `Soak_vs_Bashing`, …) |
-| Help | `infowindow` at (−150, 477): the last stat pointed at, as footage shows it: its group's title and line (`strings.txt` `StatCategoryTitles`, `StatCategoryLine1`, by group 0–6: Physical … Disciplines) in `Vamp_MainFont` 26 and `Vamp_Dialog_Base` 15, what the next dot costs at the right (`client.dll`'s `"%s: %d"` with `strings.txt`'s `CostStrings`: "Cost: N", "Initial Cost: N" from a rating of 0, "Cost: --" at the stat's maximum; costs in [characters.md](scripting/characters.md#experience)), then the stat's name and its `HelpText`. The clans' `<Clan>StatCategoryLine2` lines are not shown there |
+| Help | `infowindow` at (−150, 477): the last stat pointed at ([below](#the-description-box)): a title and text, then a second title and text, in `Vamp_MainFont` 26 and `Vamp_Dialog_Base` 15, with what the next dot costs at the right of the first title (`client.dll`'s `"%s: %d"` with `strings.txt`'s `CostStrings`: "Cost: N", "Initial Cost: N" from a rating of 0, "Cost: --" at the stat's maximum; costs in [characters.md](scripting/characters.md#experience)) |
 | Below | Experience in `experience` at (970.5, 588.8); the buttons Turn AutoLevel On, Accept, Cancel |
 | Info tab | `infowindow2` at (30, 141); "Clan: <name>", then the clan's advantage and penalty (`clandoc000.txt`'s `ShortDescription`, `ShortPenaltyDescription`, on the clan's text-only template entry) |
 | Quest Log | the regions Santa Monica, Downtown, Hollywood, Chinatown (the one being played lit); Active Quests (`activequestwindow`), Completed and Failed boxes with scroll buttons (`cm_dropdownbutton_up`, turned over for the top ones); a quest is its journal name in green small caps and its state's text, wrapped; each box lists the region's quests newest first (`client.dll` `0x101896a3` walks the quest table, keeps the region's assigned quests, sorts each box by the journal's order, highest first: `0x10189890`; the order is given when a quest is first assigned, [saves.md](formats/saves.md#loading-a-save)) |
@@ -330,6 +330,18 @@ Also: `+left` and `+right` turn the view at `cl_yawspeed` (210 degrees a second)
 The hotkeys (`vhotkey #N`, `showhotkeys`) are [above](#hotkeys).
 
 *Not yet:* `+strafe`, `+mlook` (the mouse always looks), the dialogue history's keys, `+moveup` and `+movedown` on ladders.
+
+### The description box
+
+`CharEditStatsPanel::DescribeStat` (`client.dll` `0x10181400`) fills it when the pointer enters a row's name or one of its dots (the row's buttons, `0x1017c9e0`: a dot carries its number, 1 to 5, the name −1):
+
+- **A discipline's dot:** the discipline's name and what it is (`stats.txt`'s `Name`, `HelpText`), then that level's heading and text (`HelpTextH<N>`, `HelpTextL<N>`: "Level 2: Purge", "Activation Cost: 2 Blood. Enemies near your character..."). The level is the dot pointed at, not the character's own: on a discipline at one dot, the fifth dot tells of its fifth power.
+- **A discipline's name:** "Disciplines" and its line (`strings.txt`'s `StatCategoryTitles` and `StatCategoryLine1`, entry 6), then the discipline's name and `HelpText`.
+- **An attribute or ability** (name or dot alike): its group's title (`StatCategoryTitles`, 0 to 5: Physical ... Knowledges) and line, then the stat's name and `HelpText`. The line is `StatCategoryLine1`'s in the game and, in creation, the clan's own (`StatCategoryLine2` names a table by the clan's number, `TremereStatCategoryLine2`: "Tremere eschew physical prowess in favor of mental power, but are predators still.").
+
+The name of the row already described changes nothing, so moving from a dot back onto its name keeps that level's text. The texts wrap at their boxes' width, 734 of the 1024 units across (a screenshot of the original's creation sheet, a Tremere's Thaumaturgy at its second dot, breaks its lines where OpenBL does). In creation each group's heading tells the points left to spend, "Physical(1)", and each section's the sum of its groups', "Attributes(3)" (`0x1017f470`; the plain name when none is left).
+
+*OpenBL's:* the line between a name and its dots counts as the name (in the original it describes its row but keeps the level of the dot pointed at before, another row's included). Not yet: the described row's name lit, and the feats lit that the stat pointed at feeds; Humanity's, the Masquerade's and the buttons' own texts in the box.
 
 ## Character creation
 

@@ -149,6 +149,7 @@ private:
     std::map<std::string, std::vector<std::unique_ptr<rhi::Texture>>> textures_; // Frames by texture path.
     std::map<std::string, MaterialInfo, std::less<>> materials_;
     std::map<std::pair<const rhi::Texture*, Blend>, std::unique_ptr<rhi::BindGroup>> bind_groups_;
+    std::vector<const rhi::Texture*> borrowed_; // The caller's textures drawn this frame (texture()).
     std::map<std::string, SchemeFont, std::less<>> scheme_fonts_; // Lowercase names.
     std::map<std::string, UiColor, std::less<>> scheme_colors_;   // Lowercase names.
     std::map<std::string, std::unique_ptr<UiFont>, std::less<>> fonts_; // By scheme name and screen bucket.

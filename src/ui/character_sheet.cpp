@@ -244,7 +244,7 @@ void CharacterSheet::click_bubble(float x, float y) {
             while (character.current(r.stat) > bubble && lower()) {
             }
         }
-        described_ = std::pair{r.stat, r.group};
+        described_ = Described{r.stat, r.group, bubble + 1};
     }
 }
 
@@ -269,11 +269,27 @@ void CharacterSheet::point(float x, float y) {
     if (tab != Tab::Sheet) {
         return;
     }
+    // As the row's buttons do when the pointer enters them (VHButton,
+    // client.dll 0x1017c9e0): a dot describes its row at that dot; the name
+    // describes its row, unless the row is the one described already, which
+    // then keeps the dot it told of.
     for (const Row& r : rows_) {
         if (x >= r.x0 && x <= r.x1 && y >= r.y0 && y <= r.y1) {
-            described_ = std::pair{r.stat, r.group};
+            const int level = dot_at(r, x);
+            if (level < 0 && described_ && described_->stat == r.stat) {
+                continue;
+            }
+            described_ = Described{r.stat, r.group, level};
         }
     }
+}
+
+int CharacterSheet::dot_at(const Row& row, float x) const {
+    const float first = row.x1 - X(4 * kBubbleStep + kBubbleW * 0.5f); // The first bubble's middle.
+    if (x < first - X(kBubbleW * 0.5f)) {
+        return -1;
+    }
+    return std::clamp(static_cast<int>(std::lround((x - first) / X(kBubbleStep))), 0, 4) + 1;
 }
 
 void CharacterSheet::draw_description(const sim::Character& character) {
@@ -281,7 +297,8 @@ void CharacterSheet::draw_description(const sim::Character& character) {
         return;
     }
     const auto& rules = character.rules();
-    const auto& [stat, group] = *described_;
+    const std::string& stat = described_->stat;
+    const int group = described_->group, level = described_->level;
     const auto name_of = [&](std::string_view table, int i) -> std::string {
         const auto it = rules.name_tables.find(table);
         return it != rules.name_tables.end() && i >= 0 && static_cast<std::size_t>(i) < it->second.size()
@@ -293,15 +310,41 @@ void CharacterSheet::draw_description(const sim::Character& character) {
     if (!head || !body) {
         return;
     }
-    // The group: its title and line (strings.txt StatCategoryTitles,
-    // StatCategoryLine1), and what raising the stat costs.
-    ui_.text(*head, X(47), Y(521), name_of("StatCategoryTitles", group), kTitle);
+    // The box's two parts (DescribeStat, client.dll 0x10181400). For a
+    // discipline's dot: the discipline and what it is, then that level's
+    // heading and text (HelpTextH<N>, HelpTextL<N>: "Level 2: Purge"), for
+    // the dot pointed at, whatever the character's own. Else the group's
+    // title and line (strings.txt StatCategoryTitles; StatCategoryLine1, or
+    // in creation the clan's own for attributes and abilities,
+    // <Clan>StatCategoryLine2), then the stat's name and help.
+    const formats::StatDef* def = rules.stat(stat);
+    std::string top_title, top_text, low_title, low_text;
+    if (group >= 6 && level >= 1 && def) {
+        const auto at = [&](const std::vector<std::string>& texts) {
+            return static_cast<std::size_t>(level) <= texts.size() ? texts[static_cast<std::size_t>(level - 1)] : std::string();
+        };
+        top_title = def->name;
+        top_text = def->help_text;
+        low_title = at(def->level_help);
+        low_text = at(def->level_text);
+    } else {
+        top_title = name_of("StatCategoryTitles", group);
+        top_text = creation && group < 6
+                       ? name_of(name_of("StatCategoryLine2", character.current("Clan")), group)
+                       : name_of("StatCategoryLine1", group);
+        if (def) {
+            low_title = def->name;
+            low_text = def->help_text;
+        }
+    }
+    // The texts wrap at their boxes' width (734 of the 1024 across).
+    const float wrap = X(912);
+    ui_.text(*head, X(47), Y(521), top_title, kTitle);
     float y = 541;
-    for (const std::string& line : ui_.wrap(*body, name_of("StatCategoryLine1", group), X(880))) {
+    for (const std::string& line : ui_.wrap(*body, top_text, wrap)) {
         ui_.text(*body, X(48), Y(y), line, kText);
         y += 17;
     }
-    const formats::StatDef* def = rules.stat(stat);
     if (creation) {
         // In creation, the points the stat's group has left.
         const std::optional<sim::Pool> pool = sim::pool_of(character, stat);
@@ -317,14 +360,11 @@ void CharacterSheet::draw_description(const sim::Character& character) {
                                  : std::string(rating > 0 ? "Cost" : "Initial Cost") + ": " + std::to_string(*cost);
         ui_.text(*head, std::round(X(946) - ui_.text_width(*head, text)), Y(521), text, kTitle);
     }
-    // The stat: its name and help.
-    if (def) {
-        ui_.text(*head, X(47), Y(602), def->name, kTitle);
-        y = 621;
-        for (const std::string& line : ui_.wrap(*body, def->help_text, X(880))) {
-            ui_.text(*body, X(48), Y(y), line, kText);
-            y += 17;
-        }
+    ui_.text(*head, X(47), Y(602), low_title, kTitle);
+    y = 621;
+    for (const std::string& line : ui_.wrap(*body, low_text, wrap)) {
+        ui_.text(*body, X(48), Y(y), line, kText);
+        y += 17;
     }
 }
 
@@ -452,22 +492,33 @@ void CharacterSheet::draw_sheet(const sim::Character& character) {
         rows_.push_back({x, Y(y - 12), X(col + kFirstBubble + 4 * kBubbleStep + kBubbleW * 0.5f), Y(y + 12),
                          std::string(stat), current_group});
     };
+    // In creation the headings tell the points left to spend (client.dll
+    // 0x1017f470): a group's own, "Physical(1)", and a section's the sum of
+    // its groups', "Attributes(3)"; none left, the plain name.
+    const auto with_points = [&](std::string_view text, int first, int count) {
+        int left = 0;
+        for (int i = 0; creation && i < count; ++i) {
+            left += creation->points(static_cast<sim::Pool>(first + i));
+        }
+        return left > 0 ? std::string(text) + "(" + std::to_string(left) + ")" : std::string(text);
+    };
     const auto group = [&](const Group (&groups)[3], float title_y, float columns_y, float first_row) {
         for (int c = 0; c < 3; ++c) {
             current_group = (&groups[0] == &kAttributes[0] ? 0 : 3) + c;
-            const float w = ui_.text_width(*column, groups[c].title);
-            ui_.text(*column, std::round(X(kColumns[c] + 152) - w * 0.5f), Y(columns_y), groups[c].title, kTitle);
+            const std::string heading = with_points(groups[c].title, current_group, 1);
+            const float w = ui_.text_width(*column, heading);
+            ui_.text(*column, std::round(X(kColumns[c] + 152) - w * 0.5f), Y(columns_y), heading, kTitle);
             for (int r = 0; r < 4 && groups[c].stats[r]; ++r) {
                 row(kColumns[c], first_row + 27.0f * static_cast<float>(r), groups[c].stats[r]);
             }
         }
         (void)title_y;
     };
-    title(502, 52, 968, 110, "Attributes");
+    title(502, 52, 968, 110, with_points("Attributes", 0, 3));
     group(kAttributes, 110, 140, 156.5f);
-    title(502, 52, 968, 251, "Abilities");
+    title(502, 52, 968, 251, with_points("Abilities", 3, 3));
     group(kAbilities, 251, 281, 296);
-    title(502, 52, 968, 417, "Disciplines");
+    title(502, 52, 968, 417, with_points("Disciplines", 6, 1));
     // The disciplines it has, three to a row.
     std::vector<std::string> disciplines;
     for (const auto& category : rules.stats) {
