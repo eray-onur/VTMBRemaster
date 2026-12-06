@@ -176,6 +176,7 @@ bool Player::ladder_move(World& world, const UserCommand& cmd, float dt) {
     const Trace t = world.trace(feet_, end, mins(), maxs(), contents::PlayerSolid, id(), carried(world));
     if (t.fraction >= 1.0f || !(t.contents & contents::Ladder)) {
         on_ladder_ = false;
+        ladder_key_ = 0;
         return false;
     }
     on_ladder_ = true;
@@ -213,6 +214,30 @@ bool Player::ladder_move(World& world, const UserCommand& cmd, float dt) {
         const Vec3 along{v[0] - n[0] * into, v[1] - n[1] * into, v[2] - n[2] * into};
         const Vec3 rise{n[1] * perp[2] - n[2] * perp[1], n[2] * perp[0] - n[0] * perp[2], n[0] * perp[1] - n[1] * perp[0]};
         velocity_ = {along[0] - rise[0] * into, along[1] - rise[1] * into, along[2] - rise[2] * into};
+        // OpenBL's: forward and back climb at the full speed, the way the
+        // original's fold gives. Its own speed up the face falls to nothing
+        // as the view nears 45 degrees down (forward descends past it, back
+        // climbs), so there it crawls and turns about with a twitch of the
+        // mouse. Within a quarter of the speed of that (about 35 to 55
+        // degrees down on an upright ladder) the way already taken is
+        // kept, the original's way when there is none yet.
+        if (climb != 0) {
+            const float r = dot(velocity_, rise);
+            const int key = climb > 0 ? 1 : -1;
+            if (ladder_key_ != key) {
+                ladder_key_ = key;
+                ladder_way_ = 0;
+            }
+            if (std::abs(r) >= 0.25f * climb_speed || ladder_way_ == 0) {
+                ladder_way_ = r > 0 ? 1 : r < 0 ? -1 : 0;
+            }
+            const float want = static_cast<float>(ladder_way_) * climb_speed;
+            for (int k = 0; k < 3; ++k) {
+                velocity_[k] += rise[k] * (want - r);
+            }
+        } else {
+            ladder_key_ = 0;
+        }
         if (on_floor && into > 0) {
             for (int k = 0; k < 3; ++k) {
                 velocity_[k] += n[k] * climb_speed;
@@ -220,6 +245,7 @@ bool Player::ladder_move(World& world, const UserCommand& cmd, float dt) {
         }
     } else {
         velocity_ = {0, 0, 0};
+        ladder_key_ = 0;
     }
     on_ground_ = false;
     jumping_ = false;

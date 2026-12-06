@@ -359,6 +359,8 @@ private:
     std::int32_t water_texinfo_ = -1;  // The water's surface material, for the steps.
     bool on_ladder_ = false;
     formats::Vec3 ladder_normal_{};    // The ladder's face, toward the player.
+    int ladder_key_ = 0;               // Forward (1) or back (-1) held on the ladder; 0 neither.
+    int ladder_way_ = 0;               // The way that key climbs (1 up, -1 down; ladder_move).
     // The water jump (climbing out onto an edge): seconds left of its push,
     // and the push over the ground meanwhile.
     float water_jump_time_ = 0;

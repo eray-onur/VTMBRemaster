@@ -713,30 +713,34 @@ TEST_CASE("Player: ladders: climbing a ladder brush, and leaping off it") {
     CHECK(player.feet()[2] < hung - 20.0f);
     // The view picks the way (vampire.dll 0x10123540: the pitched forward
     // folded up the face): forward looking down past 45 degrees descends,
-    // looking up climbs; level, at rules.txt's 100 a second.
+    // looking up climbs; always at rules.txt's 100 a second (OpenBL's: the
+    // original's speed follows the fold, nothing at 45 degrees down).
+    const auto climbs = [&](const UserCommand& cmd, int frames) {
+        const float from = player.feet()[2];
+        for (int i = 0; i < frames; ++i) {
+            player.move(world, cmd, 0.05f);
+        }
+        return player.feet()[2] - from;
+    };
     UserCommand look_down = hold;
     look_down.forward = 1;
     look_down.pitch = 60; // Down positive.
-    float before = player.feet()[2];
-    for (int i = 0; i < 6; ++i) {
-        player.move(world, look_down, 0.05f);
-    }
+    CHECK(climbs(look_down, 6) == doctest::Approx(-30.0f).epsilon(0.1));
     CHECK(player.on_ladder());
-    CHECK(player.feet()[2] < before - 5.0f);
     UserCommand look_up = look_down;
     look_up.pitch = -30;
-    before = player.feet()[2];
-    for (int i = 0; i < 6; ++i) {
-        player.move(world, look_up, 0.05f);
-    }
-    CHECK(player.feet()[2] > before + 20.0f);
+    CHECK(climbs(look_up, 6) == doctest::Approx(30.0f).epsilon(0.1));
     UserCommand level = look_down;
     level.pitch = 0;
-    before = player.feet()[2];
-    for (int i = 0; i < 4; ++i) {
-        player.move(world, level, 0.05f);
-    }
-    CHECK(player.feet()[2] - before == doctest::Approx(20.0f).epsilon(0.1));
+    CHECK(climbs(level, 4) == doctest::Approx(20.0f).epsilon(0.1));
+    // Near 45 degrees down the way already taken is kept (the original
+    // would crawl down at 12 a second here); pressed afresh there, the
+    // original's way, at the full speed.
+    UserCommand near = level;
+    near.pitch = 50;
+    CHECK(climbs(near, 4) == doctest::Approx(20.0f).epsilon(0.1));
+    climbs(hold, 1);
+    CHECK(climbs(near, 4) == doctest::Approx(-20.0f).epsilon(0.1));
     UserCommand leap = hold;
     leap.jump = true;
     player.move(world, leap, 0.05f);
