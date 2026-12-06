@@ -42,6 +42,6 @@ Code: `Player::input`, `play_held_whisper`, `whisper` and `whisper_tick` in `src
 - **Which file:** the `.wav` files in `sound/whispers/<kind>/` are counted and one is picked at random.
 - **How it sounds:** emitted from the player, to the player alone, at full volume and normal pitch.
 
-A whisper still held when a conversation ends stays held, and comes with the first NPC line of the next conversation, as the original's dialogue object keeps it. No shipped line leaves one held.
+A whisper still held when a conversation ends is forgotten when the next one starts (`Acquire` and `load` clear CDialog's +0x33ad). Every shipped `Whisper(...)` is in an NPC line's action column, which runs once the line has been said ([dialogue.md](../formats/dialogue.md)), so the whisper comes with the next NPC line; after Cal's 151, an `(Auto-End)`, it is held as the conversation closes and never heard.
 
 Not kept over a save: a held whisper, and one waiting its turn (at most a few seconds).

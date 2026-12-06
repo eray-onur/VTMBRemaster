@@ -88,6 +88,12 @@ public:
     void choose(std::size_t i);
     // After an NPC line with nothing to reply (auto-end, auto-link).
     void continue_();
+    // The NPC has finished saying its line, or was cut short
+    // (NPCNotifyDoneTalking, 0x100e4780): the line's action runs now
+    // (CallPendingNPCEventScript, 0x100e5c70), once. A line no voice was
+    // played for leaves it pending: the next line with an action of its own
+    // replaces it, and a plain end of the conversation drops it.
+    void npc_done_talking();
     void end();
 
 private:
@@ -138,6 +144,7 @@ private:
     std::string npc_text_;
     std::vector<DialogueReply> replies_;
     std::optional<std::size_t> pending_; // The auto-end or auto-link reply to follow on continue_().
+    std::string pending_action_;         // The NPC line's action, until it has been said (CDialog+0x30ea).
     std::string last_pick_;
     std::size_t last_pick_number_ = 0;
     std::string voices_;

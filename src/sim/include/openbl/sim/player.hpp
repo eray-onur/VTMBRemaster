@@ -306,6 +306,9 @@ public:
     // if none is held.
     void play_held_whisper(World& world, std::optional<double> line_seconds);
     const std::string& held_whisper() const { return held_whisper_; }
+    // A new conversation forgets one held from the last (Acquire and load,
+    // 0x100e05f0, clear CDialog's +0x33ad).
+    void forget_held_whisper() { held_whisper_.clear(); }
     // One of sound/whispers/<category>/'s .wav files at random, heard by the
     // player alone, at full volume (0x101f63b0, 0x101f6530). 0 if the
     // category has none.

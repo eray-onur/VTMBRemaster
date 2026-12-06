@@ -90,6 +90,11 @@ TEST_CASE("Dialogue: starting conditions, reply blocks, traits, links, auto-end"
     REQUIRE(d.active());
     CHECK(d.npc_line() == 1);
     CHECK(d.npc_text() == "What'll it be?"); // Acting direction left out.
+    // The line's action waits until the NPC has said it.
+    CHECK(host.eval("G.Opened") == "0");
+    d.npc_done_talking();
+    CHECK(host.eval("G.Opened") == "1");
+    d.npc_done_talking(); // Once.
     CHECK(host.eval("G.Opened") == "1");
     // Malkavian text where the record has one; the trait and Python conditions
     // filter; the reply after the empty row is offered, the rows with no
@@ -348,9 +353,9 @@ TEST_CASE("Dialogue: a female player hears Doris's other recording") {
 // Python; a ';' in a condition fails.
 TEST_CASE("Dialogue: compound conditions, joined statements, curly quotes, OneOfSet") {
     // The line, and its replies in three lots (a line offers four at most).
+    // The statements in the NPC line's condition column, run as it is given.
     const std::string line =
-        row("1", "Line.", "#", "",
-            "G.A = 1; G.B = 2 & G.C = 3; G.Q = \x93yes\x94 & pc.BumpStat(\x93" "Computer\x94, 9)");
+        row("1", "Line.", "#", "G.A = 1; G.B = 2 & G.C = 3; G.Q = \x93yes\x94 & pc.BumpStat(\x93" "Computer\x94, 9)");
     const std::string start = row("41", "(Starting Condition)", "1", "1");
     const std::string dlg = line +
         row("2", "Both.", "0", "Humanity 1 & G.A == 1") +
@@ -609,8 +614,11 @@ TEST_CASE("Malkavian whispers: held for the NPC line, timed to its voice; at onc
     // Line 21 is the Santa Monica killer's "My work is done..." (its voice
     // is there); line 9001 has none. The whispers as killer.dlg and cal.dlg
     // write them (curly quotes and all).
-    const std::string dlg = row("21", "My work is done.", "#", "", "Whisper(\"Danger\")") + row("22", "Next.", "9001") +
-                            row("23", "", "") + row("9001", "No voice.", "#", "", "Whisper(\x93" "Crying\x94)") +
+    // One whispered by the line's condition column (run as it is given)
+    // comes with that line; one by its action (run once it has been said),
+    // with the next. Every shipped Whisper is in an action column.
+    const std::string dlg = row("21", "My work is done.", "#", "Whisper(\"Danger\")", "Whisper(\x93" "Crying\x94)") +
+                            row("22", "Next.", "9001") + row("23", "", "") + row("9001", "No voice.", "#") +
                             row("9002", "Bye.", "0") + row("9003", "", "") +
                             row("41", "(Starting Condition)", "21", "1");
     // vamputil's Whisper, as shipped.
@@ -663,7 +671,10 @@ TEST_CASE("Malkavian whispers: held for the NPC line, timed to its voice; at onc
                 CHECK(heard[0].volume == 1.0f);
                 CHECK(heard[0].start == doctest::Approx(said + seconds - 0.5).epsilon(0.05));
             }
-            // A line with no voice: a tenth of a second on.
+            // Said: its action holds Crying for the next line, which has no
+            // voice: a tenth of a second on.
+            d.npc_done_talking();
+            CHECK(whispers(world, "whispers/crying/").empty());
             d.choose(0);
             CHECK(d.npc_line() == 9001);
             world.advance(0.05);

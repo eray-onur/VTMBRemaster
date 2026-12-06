@@ -8402,11 +8402,17 @@ int run(const Options& options) {
                 }
                 scene->set_face(id, face.controllers(std::chrono::duration<float>(now - start_time).count(), voice_time));
             }
-            if (talk && voice && !speaking && talk->waits()) {
-                // A line that ends or leads on by itself, once it has been said.
+            if (talk && voice && !speaking) {
+                // The line has been said, or cut short (NPCNotifyDoneTalking,
+                // vampire.dll 0x100e4780): its action runs now; then a line
+                // that ends or leads on by itself does.
                 voice = 0;
-                talk->continue_();
+                talk->npc_done_talking();
                 talk = session->dialogue();
+                if (talk && talk->waits()) {
+                    talk->continue_();
+                    talk = session->dialogue();
+                }
             }
             // A stealth kill's camera shot wanted now (the player keeps moving
             // under it, unlike a conversation's).
@@ -8425,7 +8431,10 @@ int run(const Options& options) {
                     if (input.pressed(k)) {
                         mixer.stop(voice);
                         if (line_pending) {
+                            // Not begun: cut all the same, and done
+                            // (Interrupt, 0x102c0bb0, then FinishTalking).
                             pending_voice.reset();
+                            talk->npc_done_talking();
                         }
                         line_cut = true;
                         if (const auto f = faces.find(talk->npc()); f != faces.end()) {

@@ -7,6 +7,7 @@
 #include <cctype>
 #include <cstdlib>
 #include <initializer_list>
+#include <utility>
 #include <regex>
 #include <vector>
 
@@ -129,6 +130,7 @@ Dialogue::Dialogue(formats::DlgFile file, sim::World& world, script::PythonHost&
     }
     if (sim::Player* p = world_.player()) {
         p->set_talking(true);
+        p->forget_held_whisper();
     }
     // This conversation counts: the starting conditions test times_talked == 1
     // on a first meeting.
@@ -451,9 +453,14 @@ void Dialogue::say(int line) {
     ++said_;
     const formats::DlgLine& npc = file_.lines[*at];
     // The condition column of an NPC line holds statements (dispositions,
-    // camera shots); then its action.
+    // camera shots), run as it is given; its action waits until the NPC has
+    // said it (process_npc_line, 0x100e8100: CallEventScript on the
+    // condition, the action copied to CDialog+0x30ea, replacing one still
+    // waiting). So the replies are chosen before it runs.
     run(npc.condition);
-    run(npc.action);
+    if (!npc.action.empty()) {
+        pending_action_ = npc.action;
+    }
     // A whisper its statements (or the reply before) held comes with it:
     // half a second before its voice ends, a tenth of a second on if it has
     // none (CDialog::message_send, 0x100e58e0, then the NPC's line).
@@ -582,11 +589,26 @@ void Dialogue::continue_() {
     if (!active_ || !replies_.empty()) {
         return;
     }
-    if (pending_) {
+    if (pending_ && auto_kind(file_.lines[*pending_]) == Auto::End) {
+        // An (Auto-End) releases the conversation (Release, 0x100e5240): the
+        // reply's action, then the NPC line's (said or not), then the end;
+        // its link is never followed.
+        run(file_.lines[*pending_].action);
+        npc_done_talking();
+        end();
+    } else if (pending_) {
         follow(file_.lines[*pending_]);
     } else {
         end();
     }
+}
+
+void Dialogue::npc_done_talking() {
+    if (!active_) {
+        return;
+    }
+    const std::string action = std::exchange(pending_action_, {});
+    run(action);
 }
 
 void Dialogue::end() {
