@@ -69,6 +69,11 @@ bool dependency_holds(const Character& character, std::string_view dependency) {
         want = character.current(value); // Another stat: "Health < Max_Health".
     } else {
         want = rules.value_of_name(*s, value);
+        // Clan's names come from a function (its NameFunc, ClanNameFunc),
+        // not a table: "Clan != Toreador".
+        if (!want && formats::iequals(s->internal_name, "Clan")) {
+            want = clan_number(value);
+        }
     }
     if (!want) {
         return false;

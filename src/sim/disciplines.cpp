@@ -49,11 +49,18 @@ bool value_holds(std::string_view condition, int value) {
                         : value == n;
 }
 
+// An action's Predependency keys all hold for the character (Protean's
+// claws: one group for a Toreador, one for the rest).
+bool action_allowed(const Character& character, const formats::StatAction& a) {
+    return std::all_of(a.predependencies.begin(), a.predependencies.end(),
+                       [&](const std::string& d) { return dependency_holds(character, d); });
+}
+
 // The trait effect groups the active stat's Effect actions put in force at `value`.
-std::vector<std::string> effects_at(const formats::StatDef& active, int value) {
+std::vector<std::string> effects_at(const Character& character, const formats::StatDef& active, int value) {
     std::vector<std::string> out;
     for (const auto& a : active.actions) {
-        if (!a.effect.empty() && a.triggers.empty() && value_holds(a.value, value)) {
+        if (!a.effect.empty() && a.triggers.empty() && value_holds(a.value, value) && action_allowed(character, a)) {
             out.push_back(a.effect);
         }
     }
@@ -64,7 +71,7 @@ std::vector<std::string> effects_at(const formats::StatDef& active, int value) {
 // stat; BloodHealFunc heals (rules.txt: a blood point is 10 health).
 void run_inc_actions(Character& character, const formats::StatDef& active, int value) {
     for (const auto& a : active.actions) {
-        if (!formats::iequals(a.triggers, "Inc") || !value_holds(a.value, value)) {
+        if (!formats::iequals(a.triggers, "Inc") || !value_holds(a.value, value) || !action_allowed(character, a)) {
             continue;
         }
         if (!a.stat.empty()) {
@@ -167,12 +174,12 @@ Activation activate_discipline(Character& character, std::string_view discipline
         }
     }
     auto& time = character.discipline_time[name];
-    for (const std::string& e : effects_at(*active, now)) {
+    for (const std::string& e : effects_at(character, *active, now)) {
         character.remove_effect(e);
     }
     character.set(name, level);
     run_inc_actions(character, *active, level);
-    for (const std::string& e : effects_at(*active, level)) {
+    for (const std::string& e : effects_at(character, *active, level)) {
         character.add_effect(e);
     }
     const double initial = duration_of(active->initial_durations, level);
@@ -193,7 +200,7 @@ void end_discipline(Character& character, std::string_view discipline) {
         character.discipline_time.erase(name);
         return;
     }
-    for (const std::string& e : effects_at(*active, now)) {
+    for (const std::string& e : effects_at(character, *active, now)) {
         character.remove_effect(e);
     }
     for (const auto& a : active->actions) {
@@ -310,7 +317,7 @@ std::vector<DisciplineParticle> discipline_particles(const Character& character)
                 continue;
             }
             for (const auto& a : s.actions) {
-                if (a.triggers.empty() && value_holds(a.value, level)) {
+                if (a.triggers.empty() && value_holds(a.value, level) && action_allowed(character, a)) {
                     for (const auto& p : a.particles) {
                         out.push_back({s.internal_name.substr(7), p, a.value});
                     }

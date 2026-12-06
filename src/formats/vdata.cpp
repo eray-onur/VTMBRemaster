@@ -151,6 +151,11 @@ std::vector<StatCategory> parse_stats(const KvDocument& doc) {
                     each_block(a, "Particle", [&](const KvNode& p) {
                         action.particles.push_back({text(p, "Definition"), text(p, "Bone"), text(p, "AttachType")});
                     });
+                    for (const KvNode& k : a.children) {
+                        if (iequals(k.key, "Predependency") && !k.value.empty()) {
+                            action.predependencies.push_back(k.value);
+                        }
+                    }
                     d.actions.push_back(std::move(action));
                 });
                 d.default_value = number(s, "Default");

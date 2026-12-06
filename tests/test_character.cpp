@@ -796,6 +796,15 @@ TEST_CASE("Disciplines: Auspex's auras, how far, and Protean's heat above it") {
     REQUIRE(activate_discipline(gangrel, "Protean", 2) == Activation::Activated);
     CHECK(aura_sight(gangrel).kind == AuraSight::Kind::Heat);
     CHECK(aura_sight(gangrel).radius == 324);
+    // Its claws: one of the two groups, by the action's Predependency
+    // ("Clan != Toreador" here), not both.
+    const auto in_force = [&](const char* group) {
+        return std::count(gangrel.effects().begin(), gangrel.effects().end(), std::string(group));
+    };
+    CHECK(in_force("Discipline (Protean-Feral_Claws)") == 1);
+    CHECK(in_force("Discipline (Protean-Feral_Claws-Toreador)") == 0);
+    end_all_disciplines(gangrel);
+    CHECK(in_force("Discipline (Protean-Feral_Claws)") == 0);
     CHECK(aura_effect("Calm", false) == "D_AuspexAura_Calm_Emitter");
     CHECK(aura_effect("Angry", true) == "D_AuspexAura_Angry_Kindred_Emitter");
     CHECK(aura_effect("Afraid", true, true) == "D_AuspexAura_Afraid_Diablerist_Emitter");

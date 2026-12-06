@@ -49,6 +49,10 @@ struct StatAction {
     std::string effect;    // A trait effect group's InternalName.
     std::string function;
     std::vector<StatParticle> particles;
+    // Its Predependency keys ("Clan != Toreador"): it applies only while
+    // each holds (CVStatAction_t's list at +0x10, tested as it is applied,
+    // vampire.dll 0x1022eec8). Two in vanilla, Protean's two claw groups.
+    std::vector<std::string> predependencies;
 };
 
 struct StatDef {
