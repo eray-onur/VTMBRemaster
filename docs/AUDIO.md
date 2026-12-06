@@ -103,7 +103,7 @@ A sound behind walls is quieter (`engine.dll` `0x2011a6a8`..`0x2011aec1`; `game:
 - Blocked, four more traces run to points offset from the sound across the line of sight, 138 units each way, sideways and up and down. That is the channel's radius when it has none of its own: the engine works it out from a sound level it reads as 0, (0 − 60) × 216 / 80 + 24.
 - Each blocked trace past the first takes off `snd_obscured_gain_dB`, −2.70 dB. A sound blocked only on the straight line is not lowered at all; with every trace blocked it is 10.8 dB down (0.29).
 - The gain eases toward that over a quarter of a second (`0x2011a460`). Sounds on the player and sounds heard everywhere are never obscured.
-- *OpenBL's:* each sound is traced again every 0.15 s (the engine traces two channels a frame), and a new sound starts at its target.
+- Two sounds are traced again each frame, in turn (the engine traces two channels a frame). *OpenBL's:* a new sound is traced at once and starts at its target; a sound too far to be heard (at the floor its level falls to, a thousandth of its volume) is not traced, and counts as new when it is heard again.
 
 **Ducking.** The engine's ducking (`snd_duckvolume` 0.4, `snd_duckattacktime` 0.25 s, `snd_duckreleasetime` 3.0 s; `0x20120560`) answers only voice-chat sources (the channels whose source says it is voice, its virtual at `+0x10`). The second kind it measures (`+0x44`) only drives the speakers' mouths (`0x20118880`). So nothing lowers the game's sounds under an NPC's speech in single player, and OpenBL lowers nothing either. `ambient_generic`'s `flag_no_voice_duck` has nothing to opt out of.
 

@@ -86,3 +86,17 @@ Constraints:
 OpenBL writes its own saves, a versioned text tree of what it simulates (every visited map's entities, the player and character, the scripts' `G`, the event queue), and loads both those and the original's `.sav` files. Writing the original's format would need every saved field of every entity class in the engine's own layout (some 245,000 fields across three test saves), most of which OpenBL does not model yet, so it would stay partial for a long time; its own format is complete for what OpenBL has. Each entity class saves and loads its own state, so new behaviour adds its fields where it is written. See [formats/openbl_saves.md](formats/openbl_saves.md).
 
 Until then, keep per-instance update code free of shared mutable state, so it can run in parallel later without a rewrite.
+
+### 9. A frame's time is measured, not guessed
+
+A capture run of the viewer (`--capture-at T --screenshot F`) prints how many frames it drew and how long each named part of a frame took on average (`Profile` in the viewer: the session's step, the NPCs' systems one by one, the sounds, the drawing). That says which part is slow; a stack sampler on the running viewer says why.
+
+The downtown hub (`la_hub_1`: 2264 entities, 64 characters, 60 sounds) ran at 30 frames a second where the Santa Monica hub ran at 70, with drawing only 3 ms of its 33. What it was spending the rest on, and the rules that came of it:
+
+- **Nothing per entity behind a name.** Every sweep through the world asked every NPC whether it was dead, which is two stats found by name in a map ordered without case, each comparison going through the C library's `tolower`. Now the sweep is tried first and only an NPC in its way is asked; and names are folded as ASCII (`sim::iequals`, `sim::ILess`), which is all the game's are.
+- **The cheap test first.** A trigger asked its filter about every moving NPC (finding the filter by name among all the entities) before looking whether the NPC was inside it; the use ray asked every entity what it was (keys read by name) before looking whether it was anywhere near. Both now look first.
+- **Looks at the pace of thought.** A walking NPC swept its hull to its goal, to the node after next and at the door ahead on every frame, sounding the floor every 32 units of each. It now looks ten times a second, as its AI thinks, each NPC at its own moment, and walks on between looks (`game::npc_walk_to`).
+- **Sounds:** two are traced for walls each frame, in turn, as the engine does, and one too far to hear is not traced ([AUDIO.md](AUDIO.md#occlusion)); before, every sound was traced every 0.15 s, all in the same frame.
+- **The GPU is not waited for in a frame.** Making a buffer or texture while a frame is recorded only submits its transfer, which the queue runs before the frame's own commands; the staging memory goes when that frame is done (`VulkanDevice::submit_upload`). Before, each such making stopped the game until the GPU had done it, and a character's shadow is made again every 16 units it walks. A shadow is also only made again for a character the view could see.
+
+After these the hub runs at about 90 frames a second on the same machine (an RTX 4060 laptop, 1280x720).

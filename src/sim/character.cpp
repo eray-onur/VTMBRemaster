@@ -48,9 +48,19 @@ constexpr std::array<std::string_view, 9> kClans{"None", "",         "Brujah",  
 } // namespace
 
 bool ILess::operator()(std::string_view a, std::string_view b) const {
-    return std::lexicographical_compare(a.begin(), a.end(), b.begin(), b.end(), [](char x, char y) {
-        return std::tolower(static_cast<unsigned char>(x)) < std::tolower(static_cast<unsigned char>(y));
-    });
+    // ASCII's letters only (the C library's tolower goes through the
+    // locale; this runs several times for every stat read).
+    const auto lower = [](char c) {
+        return static_cast<unsigned char>(c >= 'A' && c <= 'Z' ? c + 32 : c);
+    };
+    const std::size_t n = std::min(a.size(), b.size());
+    for (std::size_t i = 0; i < n; ++i) {
+        const unsigned char x = lower(a[i]), y = lower(b[i]);
+        if (x != y) {
+            return x < y;
+        }
+    }
+    return a.size() < b.size();
 }
 
 bool Character::has_powers(std::string_view discipline) const {

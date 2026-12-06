@@ -474,12 +474,15 @@ void World::touch_npcs() {
         if (const auto carried = render_transform(t.id())) {
             pose = carried->after(pose);
         }
+        // In its volume first, its filter after (finding the filter by its
+        // name costs far more, and most NPCs are nowhere near).
         const auto in = [&](EntityId id) {
-            if (!active || !present(id) || !t.accepts(*this, id)) {
+            if (!active || !present(id)) {
                 return false;
             }
             const formats::Vec3 p = entity(id)->position();
-            return collision_->trace_moved(model, pose, p, p, kNpcHullMins, kNpcHullMaxs, contents::Any).start_solid;
+            return collision_->trace_moved(model, pose, p, p, kNpcHullMins, kNpcHullMaxs, contents::Any).start_solid &&
+                   t.accepts(*this, id);
         };
         // Those inside: still there (touching), or gone.
         std::vector<EntityId> were = npc_triggers_[i].inside;
@@ -1254,12 +1257,29 @@ EntityId World::use_target(EntityId activator, const formats::Vec3& eye, const f
     const float limit = best;
     float nearest = std::numeric_limits<float>::infinity();
     for (const auto& e : entities_) {
+        if (e->removed() || e->hidden()) {
+            continue;
+        }
+        // Nowhere near (no use point is further from its entity than a
+        // talker's chest, no radius over 32): passed over before asking
+        // what it is, which reads its keys. A use point is reckoned from
+        // the entity's map origin or, a body's, from where it stands, and
+        // moved from there: both places are looked at.
+        const auto moved = render_transform(e->id());
+        constexpr float kNear = kReach + 32.0f + 64.0f;
+        const auto far = [&](const formats::Vec3& from) {
+            const formats::Vec3 p = moved ? moved->apply(from) : from;
+            return std::abs(p[0] - eye[0]) > kNear || std::abs(p[1] - eye[1]) > kNear || std::abs(p[2] - eye[2]) > kNear;
+        };
+        if (far(e->origin()) && far(e->position())) {
+            continue;
+        }
         const float radius = e->use_radius();
-        if (radius <= 0 || e->removed() || e->hidden()) {
+        if (radius <= 0) {
             continue;
         }
         formats::Vec3 o = e->use_point();
-        if (const auto moved = render_transform(e->id())) {
+        if (moved) {
             o = moved->apply(o);
         }
         const formats::Vec3 w{o[0] - eye[0], o[1] - eye[1], o[2] - eye[2]};
@@ -1787,10 +1807,18 @@ void World::trace_npcs(const formats::Vec3& start, const formats::Vec3& end, con
             if (id == ignore || e.removed() || e.hidden()) {
                 continue;
             }
+            // The dead stop nothing: asked only of one in the way (its
+            // health is stats looked up by name, and nearly every sweep
+            // passes nearly every NPC by).
+            Trace hit = best;
+            sweep_box(start, end, mins, maxs, e.position(), kNpcHullMins, kNpcHullMaxs, id, hit);
+            if (!(hit.fraction < best.fraction)) {
+                continue;
+            }
             if (const auto c = npc_characters_.find(id); c != npc_characters_.end() && dead(c->second)) {
                 continue;
             }
-            sweep_box(start, end, mins, maxs, e.position(), kNpcHullMins, kNpcHullMaxs, id, best);
+            best = hit;
         }
     }
     // The player stands in NPCs' way too (their sweeps: the player's own

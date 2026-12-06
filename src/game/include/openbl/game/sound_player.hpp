@@ -98,12 +98,12 @@ private:
         audio::Mixer::Sound handle = 0; // 0: not started (decoding, or no file).
         bool failed = false;
         // Its obscured gain, easing toward the last target (0x2011a460:
-        // a quarter of a second), and when to trace it again.
+        // a quarter of a second); not traced yet (or not heard since).
         float obscured = 1.0f, obscured_target = 1.0f;
-        double next_trace = 0.0;
         bool traced = false;
     };
-    double clock_ = 0.0; // Seconds of updates, for the traces' pace.
+    double clock_ = 0.0; // Seconds of updates.
+    sim::SoundId trace_turn_ = 0; // The last sound traced in its turn.
     SpatialPass spatial_;
     std::map<sim::SoundId, Playing> playing_;
     std::map<std::string, std::shared_future<Clip>> clips_; // By normalised path.

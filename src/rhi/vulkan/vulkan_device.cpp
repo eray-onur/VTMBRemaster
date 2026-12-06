@@ -427,11 +427,11 @@ public:
         if (!data.empty()) {
             Staging staging = create_staging(data.size());
             std::memcpy(staging.mapped, data.data(), data.size());
-            submit_upload([&](VkCommandBuffer cmd) {
+            const bool done = submit_upload([&](VkCommandBuffer cmd) {
                 const VkBufferCopy region{0, 0, data.size()};
                 vkCmdCopyBuffer(cmd, staging.buffer, buffer, 1, &region);
             });
-            vmaDestroyBuffer(allocator_, staging.buffer, staging.allocation);
+            release_staging(staging, done);
         }
         return result;
     }
@@ -496,7 +496,7 @@ public:
             }
             offset += (face * layers + 15) & ~std::size_t{15};
         }
-        submit_upload([&](VkCommandBuffer cmd) {
+        const bool done = submit_upload([&](VkCommandBuffer cmd) {
             image_barrier(cmd, image, VK_IMAGE_ASPECT_COLOR_BIT, desc.mip_levels, VK_IMAGE_LAYOUT_UNDEFINED,
                           VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_PIPELINE_STAGE_2_NONE, 0,
                           VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT);
@@ -509,7 +509,7 @@ public:
                           VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
                           VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
         });
-        vmaDestroyBuffer(allocator_, staging.buffer, staging.allocation);
+        release_staging(staging, done);
         return result;
     }
 
@@ -1348,7 +1348,14 @@ private:
     }
 
     // Records and runs a one-off transfer, waiting for it to finish.
-    void submit_upload(const std::function<void(VkCommandBuffer)>& record) {
+    // While a frame is being recorded the transfer is only submitted: the
+    // queue runs it before the frame's own commands, which are submitted
+    // after it, so what the frame draws with is there in time, and the game
+    // does not stop for the GPU each time something is made as it plays (a
+    // character's shadow, built again as it walks; a texture first used).
+    // Returns whether the transfer is done (false: what it reads must be
+    // kept until the frame is, release_staging).
+    bool submit_upload(const std::function<void(VkCommandBuffer)>& record) {
         VkCommandBufferAllocateInfo alloc{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
         alloc.commandPool = upload_pool_;
         alloc.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
@@ -1365,10 +1372,26 @@ private:
         VkSubmitInfo2 submit{VK_STRUCTURE_TYPE_SUBMIT_INFO_2};
         submit.commandBufferInfoCount = 1;
         submit.pCommandBufferInfos = &cmd_info;
+        if (in_frame_) {
+            check(vkQueueSubmit2(queue_, 1, &submit, VK_NULL_HANDLE), "vkQueueSubmit2 (upload)");
+            defer([d = device_, pool = upload_pool_, cmd] { vkFreeCommandBuffers(d, pool, 1, &cmd); });
+            return false;
+        }
         check(vkQueueSubmit2(queue_, 1, &submit, upload_fence_), "vkQueueSubmit2 (upload)");
         check(vkWaitForFences(device_, 1, &upload_fence_, VK_TRUE, UINT64_MAX), "vkWaitForFences (upload)");
         check(vkResetFences(device_, 1, &upload_fence_), "vkResetFences");
         vkFreeCommandBuffers(device_, upload_pool_, 1, &cmd);
+        return true;
+    }
+
+    // A transfer's source: destroyed now if the transfer is done, else once
+    // the frame being recorded has run.
+    void release_staging(const Staging& staging, bool done) {
+        if (done) {
+            vmaDestroyBuffer(allocator_, staging.buffer, staging.allocation);
+        } else {
+            defer([a = allocator_, b = staging.buffer, m = staging.allocation] { vmaDestroyBuffer(a, b, m); });
+        }
     }
 
     VkDescriptorSet allocate_set(VkDescriptorSetLayout layout, VkDescriptorPool& pool_out) {

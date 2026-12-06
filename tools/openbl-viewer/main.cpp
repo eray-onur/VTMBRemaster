@@ -140,6 +140,28 @@ constexpr const char* kUsage =
     "                     [--light-scale F] [--fullbright] [--no-fog] [--no-water] [--no-envmap] [--no-bump] [--no-sprites] [--no-ropes] [--no-detail-props] [--no-cull] [--no-area-portals] [--no-prop-fade] [--no-cloth] [--no-shadows] [--no-light-styles] [--no-props] [--no-characters] [--screenshot out.png [--frames N | --capture-at SECONDS] [--hold KEY[@SECONDS[-UNTIL]],...] [--click SECONDS,...] [--wheel SECONDS,...] [--turn DEG/S]] [--time T] [--sequence N [--fps F]] [--shots FILE --out DIR]\n"
     "                     [--validation] [--no-vsync] [--no-hud] [--dialogue-npc-lines] [--talk NAME [--pick N,...]] [--load SAVE] [--give ITEM]... [--hurt-npc NAME,AMOUNT[,SECONDS]]... [--zombie-grab SECONDS]";
 
+// A rough profile of the frame: the time each named part of it took,
+// summed over the run and printed with a capture ("frames: ..."), for
+// finding what a slow map spends its time on.
+struct Profile {
+    static inline std::map<std::string, double> totals;
+    struct Scope {
+        const char* name;
+        std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+        explicit Scope(const char* n) : name(n) {}
+        ~Scope() { totals[name] += std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(); }
+    };
+    // The time since the last lap (or its making) goes to `name`.
+    struct Lap {
+        std::chrono::steady_clock::time_point last = std::chrono::steady_clock::now();
+        void operator()(const char* name) {
+            const auto now = std::chrono::steady_clock::now();
+            totals[name] += std::chrono::duration<double>(now - last).count();
+            last = now;
+        }
+    };
+};
+
 struct Options {
     std::optional<std::filesystem::path> game_dir;
     std::vector<std::string> mods; // Mod folders mounted over the game, e.g. Unofficial_Patch.
@@ -2220,6 +2242,7 @@ public:
         // (docs/scripting/disciplines.md#celerity): everything but the
         // player runs on the world's clock.
         const float time = world_time(scene_time);
+        Profile::Lap lap;
         // The server runs on the scene clock (it stops while paused).
         if (simulation_clock_ && time > *simulation_clock_ && !map_changed_) {
             // How lit the player is, for how well NPCs see it sneak
@@ -2233,6 +2256,7 @@ public:
             map_changed_ = session_.advance(time - *simulation_clock_);
         }
         simulation_clock_ = time;
+        lap("draw: session advance");
         if (!map_changed_) {
             for (const sim::EntityId id : simulation_->take_model_changes()) {
                 apply_model(id);
@@ -2240,6 +2264,7 @@ public:
             update_conversation(time);
             update_npcs(time);
         }
+        lap("draw: npcs");
         // What the player can use glows (docs/UI.md#use-icons): the
         // material's Sine proxy on $alpha, as its vmt has it.
         if (props_) {
@@ -2300,6 +2325,7 @@ public:
                 props_->set_highlight(-1, {}, 0.0f, true);
             }
         }
+        lap("draw: use glow");
         if (simulation_->revision() != simulation_revision_) {
             simulation_revision_ = simulation_->revision();
             // Items lying about (the map's, and weapons the dead drop): their
@@ -2440,6 +2466,7 @@ public:
                 props_->set_entity_pose(static_cast<std::int32_t>(id), std::string(sequence), cycle);
             }
         }
+        lap("draw: entity states");
         settings_.time = time;
         materials_->update({.time = time});
         settings_.material_params = &materials_->params();
@@ -2453,6 +2480,7 @@ public:
                 main_visibility_->update(simulation_->player()->eye(), to_array(projection * view));
             }
         }
+        lap("draw: visibility");
         if (characters_) {
             // The damage numbers due, from the victims' eyes, sized by how
             // far the view is.
@@ -2493,12 +2521,15 @@ public:
             }
             characters_->set_player_body(walking_ ? body_ : std::nullopt, time);
             characters_->set_view_model(walking_ && !staged_ ? view_model_ : std::nullopt, time);
+            lap("draw: characters before update");
             characters_->update(time, main_visibility_.get());
+            lap("draw: characters update");
             update_gaze(time);
             handle_anim_events(time);
             update_ragdolls(time);
             set_view_frame(camera, projection);
             update_character_effects(time);
+            lap("draw: gaze, events, ragdolls, effects");
         }
         // Models lit by styled lights follow them (as the world's lightmaps do).
         auto& styles = frame_styles_;
@@ -2523,6 +2554,7 @@ public:
         if (props_ && prop_fade_) {
             props_->update_fades({viewpoint.x, viewpoint.y, viewpoint.z});
         }
+        lap("draw: lights, particles, fades");
         // Character shadows' silhouettes, for the shadows the main view can see.
         if (characters_) {
             render::CharacterDrawSettings shadow_settings{settings_.light_scale, settings_.fullbright,
@@ -2530,6 +2562,7 @@ public:
             shadow_settings.visibility = main_visibility_.get();
             characters_->draw_shadow_textures(cmd, shadow_settings);
         }
+        lap("draw: shadow textures");
         // Monitor pictures first: each camera's view into its monitor's render
         // target, without monitor screens (a target is never drawn while sampled).
         for (const render::MonitorView& monitor : world_->monitors()) {
@@ -2544,8 +2577,10 @@ public:
             draw_view(cmd, v);
             cmd.end_render_target();
         }
+        lap("draw: monitors");
         draw_panel(cmd, time); // A UI panel's model (the inventory's, the character screen's).
         settings_.water_targets = water_targets_ && draw_water_targets(cmd, projection, view, viewpoint);
+        lap("draw: panel, water");
         View main{projection, projection, view, viewpoint};
         // An eye under water sees everything through the water's fog.
         if (const auto water = underwater(viewpoint)) {
@@ -2610,6 +2645,7 @@ public:
             feedback_->reset();
         }
         draw_view(cmd, main);
+        lap("draw: main view");
     }
 
 private:
@@ -5439,6 +5475,7 @@ private:
         }
         npc_time_ = time;
         fight_clock_ = time;
+        Profile::Lap lap;
         if (sim::Player* player = simulation_->player()) {
             // Celerity 3 and up: others' bullets fly where the player can see
             // them, slower (docs/scripting/disciplines.md#celerity).
@@ -5457,7 +5494,9 @@ private:
             if (npc_combat_.fighting_anyone(*simulation_)) {
                 simulation_->note_combat(); // The schemes' combat music.
             }
+            lap("npcs: combat");
             npc_reactions_.update(*simulation_, npc_actions_, npc_combat_, *player, time, dt, melee_rng_);
+            lap("npcs: reactions");
             // The Chang brothers' own moves (docs/scripting/chang_brothers.md).
             chang_.update(*simulation_, npc_actions_, npc_combat_, *player, time, dt, melee_rng_);
             for (const game::ChangBrothers::Effect& fx : chang_.take_effects()) {
@@ -5470,6 +5509,7 @@ private:
             for (const std::string& line : chang_.take_log()) {
                 std::cout << "combat: " << line << "\n";
             }
+            lap("npcs: chang");
             // Held by a zombie: the hold's tick, each frame (0x10169960).
             if (player->grabbed_by() != sim::kNoEntity) {
                 player->grab_tick(*simulation_, std::exchange(grab_pressed_, false));
@@ -5495,6 +5535,7 @@ private:
             for (const std::string& line : zombies_.take_log()) {
                 std::cout << "zombie: " << line << "\n";
             }
+            lap("npcs: zombies");
             // The rats (docs/scripting/animals.md): they run from the player
             // and from shots.
             rats_.update(
@@ -5503,6 +5544,7 @@ private:
             for (const std::string& line : rats_.take_log()) {
                 std::cout << "rat: " << line << "\n";
             }
+            lap("npcs: rats");
             // The werewolf (docs/scripting/werewolf.md).
             for (const game::NpcBlow& blow : werewolf_.update(*simulation_, npc_actions_, *player, time, dt, melee_rng_,
                                                               [this](sim::EntityId id) { return zombie_taken(id); })) {
@@ -5515,6 +5557,7 @@ private:
                 std::cout << "werewolf: " << line << "\n";
             }
         }
+        lap("npcs: werewolf");
         // The cops (docs/scripting/reactions.md#cops): those fighting the
         // player are its pursuit; those made for a crime are sent to the scene.
         int pursuing = 0, hunting = 0;
@@ -5566,6 +5609,7 @@ private:
         } else if (!approach_walk_.path.empty() || approach_walk_.next) {
             approach_walk_ = {};
         }
+        lap("npcs: cops, approach");
         // The NPCs scripted_sequences have (docs/scripting/scripted_sequences.md).
         scripted_.update(*simulation_, npc_actions_, time, dt, [this](sim::EntityId id) { return taken_from_scripts(id); });
         for (const sim::EntityId id : scripted_.take_provoked()) {
@@ -5574,6 +5618,7 @@ private:
         for (const std::string& line : scripted_.take_log()) {
             std::cout << "script: " << line << "\n";
         }
+        lap("npcs: scripted");
         // The choreographed scenes' actors (docs/scripting/choreographed_scenes.md):
         // their sequences, and the gestures layered over them.
         choreo_.update(*simulation_, npc_actions_, time);
@@ -5585,9 +5630,11 @@ private:
         for (const std::string& line : choreo_.take_log()) {
             std::cout << "scene: " << line << "\n";
         }
+        lap("npcs: choreo");
         simulation_->follow_controller(); // The player goes with its controller NPC.
         // The bosses fought, for the HUD's bars.
         boss_bars_.update(*simulation_, time, [this](sim::EntityId id) { return npc_combat_.fighting(id); });
+        lap("npcs: boss bars");
         // Patrols (docs/scripting/patrols.md), for the NPCs nothing else has.
         // Followers (docs/scripting/followers.md): before patrols and
         // places, as the troika's idle looks at its boss first.
@@ -5595,7 +5642,9 @@ private:
         for (const std::string& line : followers_.take_log()) {
             std::cout << "follower: " << line << std::endl;
         }
+        lap("npcs: followers");
         patrols_.update(*simulation_, npc_actions_, time, dt, [this](sim::EntityId id) { return owner(id); });
+        lap("npcs: patrols");
         for (const std::string& line : patrols_.take_log()) {
             std::cout << "patrol: " << line << "\n";
         }
@@ -5607,6 +5656,7 @@ private:
         for (const std::string& line : places_.take_log()) {
             std::cout << "place: " << line << "\n";
         }
+        lap("npcs: places");
         // What NPCs say on their own (docs/scripting/voices.md): idle lines,
         // floats, and their fights' and frights' barks.
         {
@@ -5640,8 +5690,11 @@ private:
                 std::cout << "voice: " << line << "\n";
             }
         }
+        lap("npcs: voices");
         update_bodies(time);
+        lap("npcs: bodies");
         npc_actions_.update(*simulation_, time);
+        lap("npcs: actions");
     }
 
     // The NPC talked to plays its disposition's stances, changing them on
@@ -8151,6 +8204,7 @@ int run(const Options& options) {
             // with none), the left mouse button shows or hides the NPC's line;
             // the player and the camera stay put.
             game::Dialogue* talk = session ? session->dialogue() : nullptr;
+            Profile::Lap sound_lap;
             mixer.update();
             // Frenzying, dsp_player 140 (the frenzy's preset), set as it begins
             // and ends (OpenBL's reading: vampire.dll's setter is not traced, so
@@ -8175,6 +8229,7 @@ int run(const Options& options) {
                                       {std::cos(pitch) * std::cos(yaw), std::cos(pitch) * std::sin(yaw), std::sin(pitch)}},
                                      menu_open || creating || paused, menu_open || creating || paused ? 0.0f : dt);
             }
+            sound_lap("sounds");
             if (!talk) {
                 voiced_talk = nullptr;
                 voiced = 0;
@@ -8409,10 +8464,12 @@ int run(const Options& options) {
                 // A controller NPC has the player (CreateControllerNPC): the
                 // keys, the buttons and the mouse do nothing (0x10351090).
                 static const platform::Input nothing;
+                const Profile::Scope profile("walk");
                 scene->walk(nothing, camera, std::min(dt, 0.1f));
             } else if (scene->walking()) {
                 camera.look(input, interactive); // Screenshot runs keep their view.
                 camera.yaw += options.turn * std::min(dt, 0.1f);
+                const Profile::Scope profile("walk");
                 scene->walk(input, camera, std::min(dt, 0.1f));
             } else {
                 camera.update(input, std::min(dt, 0.1f));
@@ -8662,7 +8719,11 @@ int run(const Options& options) {
             if (capture || snapshot) {
                 device->request_capture();
             }
-            rhi::CommandList* cmd = device->begin_frame({});
+            rhi::CommandList* cmd = nullptr;
+            {
+                const Profile::Scope profile("begin_frame");
+                cmd = device->begin_frame({});
+            }
             if (!cmd) {
                 continue;
             }
@@ -8795,6 +8856,7 @@ int run(const Options& options) {
                     panel_dragging = false;
                 }
                 scene->set_panel(panel);
+                const Profile::Scope profile("draw");
                 scene->draw(*cmd, camera.projection(aspect), camera.view(), camera, time);
             }
             if (!menu_open && !creating && session && hud && options.hud) {
@@ -8994,9 +9056,13 @@ int run(const Options& options) {
                     loading_screen->draw();
                 }
                 dialogue_box->draw(box_opacity);
+                const Profile::Scope profile("ui draw");
                 ui_renderer->draw(*cmd);
             }
-            device->end_frame();
+            {
+                const Profile::Scope profile("end_frame");
+                device->end_frame();
+            }
 
             if (snapshot) {
                 snapshot_pending = false;
@@ -9037,6 +9103,9 @@ int run(const Options& options) {
                           << camera.pitch << " " << camera.yaw << "\n";
                 // How fast it ran (for comparing builds): the frames drawn over the time run.
                 std::cout << "frames: " << frame << " in " << run_time << " s\n";
+                for (const auto& [name, seconds] : Profile::totals) {
+                    std::cout << "  " << name << ": " << 1000.0 * seconds / std::max(frame, 1) << " ms a frame\n";
+                }
                 if (world_sounds && session) {
                     std::cout << "sounds: " << world_sounds->playing() << " playing of "
                               << session->world().sounds().size() << " the map has\n";

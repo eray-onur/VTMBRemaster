@@ -27,6 +27,10 @@ struct NpcWalk {
     std::optional<formats::Vec3> detour;
     float detour_until = 0;
     float blocked = 0; // Seconds it has not got on.
+    // Its look along the way (npc_walk_to): when it is next taken, and
+    // whether the goal was then straight ahead with nothing between.
+    float next_look = 0;
+    bool direct = false;
     float steer = 0;   // Degrees its steps turn off the way (a rat's weave); 0: none.
 };
 

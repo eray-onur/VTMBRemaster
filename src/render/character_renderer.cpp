@@ -1581,7 +1581,11 @@ void CharacterRenderer::draw_shadow_textures(rhi::CommandList& cmd, const Charac
             continue;
         }
         Shadow& s = *inst.shadow;
-        if (inst.hidden) {
+        // Hidden, or walked off from where its shadow was built while out
+        // of sight (not yet built again): none.
+        const float mx = inst.transform[12] - inst.shadow_at[0], my = inst.transform[13] - inst.shadow_at[1],
+                    mz = inst.transform[14] - inst.shadow_at[2];
+        if (inst.hidden || mx * mx + my * my + mz * mz > 32.0f * 32.0f) {
             s.ready = false;
             continue;
         }
@@ -1856,12 +1860,6 @@ void CharacterRenderer::set_entity_states(const std::vector<EntityState>& states
             inst.mins = {at[0] - 48, at[1] - 48, at[2] - 16};
             inst.maxs = {at[0] + 48, at[1] + 48, at[2] + 96};
         }
-        // Its shadow follows it, built again every 16 units (from its light
-        // as sampled in the map pose, as its lighting is).
-        const float sx = at[0] - inst.shadow_at[0], sy = at[1] - inst.shadow_at[1], sz = at[2] - inst.shadow_at[2];
-        if (options_.shadows && !inst.hidden && sx * sx + sy * sy + sz * sz > 256.0f) {
-            create_shadow(inst, bsp_, at);
-        }
     }
 }
 
@@ -1878,6 +1876,18 @@ void CharacterRenderer::update(float time, const formats::ViewVisibility* visibl
         inst.in_view = !visible || visible->any_leaf(inst.leaves);
         if (!inst.in_view) {
             continue;
+        }
+        // An entity's shadow follows it, built again every 16 units (from
+        // its light as sampled in the map pose, as its lighting is). Only
+        // for one the view could see: each building reads the map round it
+        // and makes its buffers, and a street has dozens walking out of
+        // sight. One that comes into sight is built then.
+        if (options_.shadows && inst.entity >= 0 && !inst.hidden) {
+            const formats::Vec3 at{inst.transform[12], inst.transform[13], inst.transform[14]};
+            const float sx = at[0] - inst.shadow_at[0], sy = at[1] - inst.shadow_at[1], sz = at[2] - inst.shadow_at[2];
+            if (sx * sx + sy * sy + sz * sz > 256.0f) {
+                create_shadow(inst, bsp_, at);
+            }
         }
         if (inst.player && !inst.path.empty() && inst.wanted_number != inst.played_number) {
             // The simulation's sequence (or, asked for none or for ACT_IDLE,

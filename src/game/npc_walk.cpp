@@ -51,7 +51,20 @@ std::optional<bool> npc_walk_to(sim::World& world, NpcActions& actions, const Na
         return true;
     }
     formats::Vec3 next = goal;
-    if (!NavGraph::clear(world, e.id(), at, goal)) {
+    // Its look along the way (is the goal straight ahead; which nodes it
+    // can skip; a door to open) is taken as often as an NPC thinks, ten
+    // times a second, not every frame: each is hulls swept across the map
+    // and the floor sounded under them. Between looks it walks on as it
+    // was going. The first is put off by a part of that time that goes by
+    // the NPC, so that a crowd's looks do not all fall in one frame.
+    constexpr float kLook = 0.1f;
+    const bool look = time >= w.next_look;
+    if (look) {
+        const float spread = w.next_look == 0.0f ? std::fmod(static_cast<float>(e.id()) * 0.618034f, 1.0f) : 0.0f;
+        w.next_look = time + kLook * (1.0f + spread);
+        w.direct = NavGraph::clear(world, e.id(), at, goal);
+    }
+    if (!w.direct) {
         if (!graph) {
             return std::nullopt;
         }
@@ -68,7 +81,7 @@ std::optional<bool> npc_walk_to(sim::World& world, NpcActions& actions, const Na
             w.planned_for = goal;
         }
         while (w.path.size() > 1 && (std::hypot(w.path[0][0] - at[0], w.path[0][1] - at[1]) < 16.0f ||
-                                     NavGraph::clear(world, e.id(), at, w.path[1]))) {
+                                     (look && NavGraph::clear(world, e.id(), at, w.path[1])))) {
             w.path.erase(w.path.begin());
         }
         if (w.path.empty()) {
@@ -84,7 +97,9 @@ std::optional<bool> npc_walk_to(sim::World& world, NpcActions& actions, const Na
             w.path.clear();
             return true; // The way ends short of the goal: as far as it goes.
         }
-        door_ahead(world, e, at, next); // A closed door in the way: it opens it.
+        if (look) {
+            door_ahead(world, e, at, next); // A closed door in the way: it opens it.
+        }
     } else {
         w.path.clear();
     }

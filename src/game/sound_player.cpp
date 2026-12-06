@@ -29,6 +29,15 @@ audio::Stereo sound_gains(const sim::World& world, const sim::Sound& sound, cons
     return {2.0f * s.left, 2.0f * s.right};
 }
 
+namespace {
+
+using sim::SoundId;
+// Both sides' gains together under this: not heard (a sound past its range
+// keeps a thousandth of its volume, which is twice that here).
+constexpr float kHeard = 0.004f;
+
+} // namespace
+
 float obscured_target(const sim::World& world, const sim::Sound& sound, const Listener& listener) {
     const sim::Player* player = world.player();
     if ((player && sound.source == player->id()) || sound.soundlevel == 0) {
@@ -230,18 +239,39 @@ void SoundPlayer::update(const sim::World* world, const Listener& listener, bool
             ++it;
         }
     }
+    // Behind walls: two sounds are traced again each frame, in turn, as the
+    // engine traces two channels a frame; a sound too far to be heard (at
+    // the floor its level falls to) is passed over, and starts afresh when
+    // it is heard again.
+    const auto heard = [](const audio::Stereo& g) { return g.left + g.right > kHeard; };
+    SoundId turn[2] = {0, 0};
+    if (dt > 0.0f && !sounds.empty()) {
+        auto it = sounds.upper_bound(trace_turn_);
+        int found = 0;
+        for (std::size_t n = 0; n < sounds.size() && found < 2; ++n, ++it) {
+            if (it == sounds.end()) {
+                it = sounds.begin();
+            }
+            const auto p = playing_.find(it->first);
+            if (p != playing_.end() && !p->second.failed && p->second.traced &&
+                heard(sound_gains(*world, it->second, listener))) {
+                turn[found++] = it->first;
+                trace_turn_ = it->first;
+            }
+        }
+    }
     for (const auto& [id, sound] : sounds) {
         Playing& p = playing_[id];
         if (p.failed) {
             continue;
         }
         audio::Stereo gains = sound_gains(*world, sound, listener);
-        // Behind walls: traced again a few times a second (OpenBL's pace;
-        // the engine traces two channels a frame), easing over a quarter
-        // of a second; a new sound starts at its target.
-        if (dt > 0.0f && clock_ >= p.next_trace) {
+        // A new sound is traced at once and starts at its target (OpenBL's);
+        // its gain eases toward each later one over a quarter of a second.
+        if (!heard(gains)) {
+            p.traced = false;
+        } else if (dt > 0.0f && (!p.traced || id == turn[0] || id == turn[1])) {
             p.obscured_target = obscured_target(*world, sound, listener);
-            p.next_trace = clock_ + 0.15;
             if (!p.traced) {
                 p.obscured = p.obscured_target;
                 p.traced = true;
