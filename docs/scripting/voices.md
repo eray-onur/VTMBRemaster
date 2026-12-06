@@ -12,10 +12,11 @@ Every voice slot (`CAI_BaseNPCTroika`'s vtable from `0x7a0`) looks its name up i
 
 ## Idle lines
 
-Each think (`CAI_BaseNPC::GatherConditions`, `0x1026ec30`), an NPC in the Idle or Alert state, not gagged (spawnflag 2), not talking, not held by a power, may say something (`ShouldPlayIdleSound`, `0x1027a420`):
+Each think (`CAI_BaseNPC::GatherConditions`, `0x1026ec30`), an NPC in the Idle or Combat state (`m_NPCState`, `+0x5cc0`, 1 or 3: `0x1027a424`; HL2's gate takes Idle and Alert), not gagged (spawnflag 2), with no script holding it (`+0xfe8`), not busy with a power (`IsBusyWithDiscipline`, `0x1033e2b0`: the `D_IS_BUSY` flag, which the powers' holds set), may say something (`ShouldPlayIdleSound`, `0x1027a420`):
 
 - **A float first** (`ShouldFloat`, `0x10294070`, and `0x1027a530`): the player within 50 units (`Float_Sound_Info`) and not in a conversation, the NPC's `floatfreq` neither 0 nor 8, 5 s since its last float, and one chance in `floatfreq` + 1. That think it says nothing else. About 90 map NPCs set a `floatfreq`; no map or script fires the input `PlayFloat`.
-- **Else one time in a thousand**, `Idle_Calm`: `Comfort` instead under Presence's calm (`D_CALM`), `Upset` while being comforted (`SCHED_TROIKA_COMFORT`, then one think in 21). Only Presence's mesmerize hits set `D_CALM` (`Hit_Human_Mesmerized`'s `AI_NPCFlag`), and their schedule holds the victim oblivious, which the gate refuses: the calm's `Comfort` never plays as an idle line.
+- **Else one time in a thousand** (one think in 21 while it comforts someone: `SCHED_TROIKA_COMFORT`, schedule `0x12f`), the line by what it is (`CAI_BaseNPC_IdleSound`, `0x1026ed47`): `Idle_Agitated` when its state's mask (`+0x5b64`, set per state at `0x1026e3e0`: Idle `0x31`, Alert `0x8f`, Combat `0x39`) has `0x2`; else `Upset` when calmed (`D_CALM`, `0x80010000`: bit `0x10000` of the flags' second word, `+0x14bc`); else `Comfort` while comforting; else `Idle_Calm`.
+- **The calm** is `Hit_Human_Mesmerized`'s `AI_NPCFlag` (Presence's mesmerize), set on the victim when the hit lands (`0x101de6e1`). While the hit lasts its schedule holds the victim busy, so it says nothing; the hit's end means to clear the flag, but clears it from the wrong word (below, slip 8), so the victim stays calmed and says `Upset` from then on.
 - **The think** (`CalcNextNormalThink`, `0x10290b60`) comes every 0.1 s while the NPC is in the player's sight; else, by its distance from them, every 0.1 to 3 s from 2,048 units on (up to 0.3 s more at 3), three times that (6 at most) in their PVS but out of sight, ten times (16 at most) out of it. So an idle NPC in sight says a line about every 100 s.
 
 ## Barks
@@ -54,23 +55,23 @@ The zombies' idle and float are their own ([zombies.md](zombies.md)); the bosses
 
 ## OpenBL
 
-`sim::play_character_sound` (variants to `MaxRange`, on the voice channel through `World::say`, 66 dB; `World::character_sounds` reads the scheme); `game::NpcVoices` runs the idle lines, floats and barks at the original's rates, the barks from `game::NpcCombat::take_cues` and `game::NpcReactions::take_cues`, the activities' sounds ([above](#activities)), and Scream_Death for the victims of a Berserk hit (the viewer's `Senses::insane`). The console says `voice: NAME: idle_calm` and the like. Tests: `tests/test_npc_voices.cpp`.
+`sim::play_character_sound` (variants to `MaxRange`, on the voice channel through `World::say`, 66 dB; `World::character_sounds` reads the scheme); `game::NpcVoices` runs the idle lines, floats and barks at the original's rates, the barks from `game::NpcCombat::take_cues` and `game::NpcReactions::take_cues`, the activities' sounds ([above](#activities)), Scream_Death for the victims of a Berserk hit (the viewer's `Senses::insane`), and Upset for the calmed (`game::DisciplineVictims::calm`: once hit with `D_CALM`, for good). The console says `voice: NAME: idle_calm` and the like. Tests: `tests/test_npc_voices.cpp`.
 
 *OpenBL's:*
-- the Idle state is an NPC that is idle, at an interesting place, patrolling or following; the Alert state's idle lines are left out;
+- the Idle state is an NPC that is idle, at an interesting place, patrolling or following, the Combat state one fighting; the gate's script and other tests are OpenBL's owners (talking, held, scripted);
 - "in sight" is in the player's PVS with a clear line from their eyes to its head;
 - the activity sounds are never muted (the `+0x5cd8` byte is not copied); an activity that lasts less than a frame says nothing.
 
-*Not built yet:* comforting (the comfort list Berserk's and Suicide's victims join, `AddToComfort`, and the friends who come to them: `SCHED_TROIKA_COMFORT`, its `Comfort` and the comforted's `Upset`), Fear_Start on catching fire (nothing burns yet).
+*Not built yet:* comforting (the comfort list Berserk's and Suicide's victims join, `AddToComfort`, and the friends who come to them: `SCHED_TROIKA_COMFORT` and its `Comfort` lines), Fear_Start on catching fire (nothing burns yet).
 
 ## The original's slips
 
 1. **`floatfreq` 8 turns floats off** (`cmp eax, 8` at `0x1027a547`), yet 49 of the hubs' NPC makers and the pier's cops set 8; and a frequency of X gives one chance in X + 1, not the "1 time in X" `rules_tables.txt` says. Kept.
-2. **Idle_Agitated cannot play:** the idle gate allows only Idle and Alert, and neither state has the flag that picks it. Only the zombies, whose gate has no state test, say it.
+2. **Idle_Agitated cannot play:** the idle gate allows only the Idle and Combat states, and neither one's mask has the bit (`0x2`) that picks it; the Alert state's has it, but the gate refuses Alert (HL2's takes it). Only the zombies, whose gate has no state test, say it.
 3. **One stray numbered file silences a whole table's plain ones:** the number of variants is counted over all the folders of a table, so a `_2` anywhere makes every pick numbered: no male NPC's `fear_start.wav`, `laugh_insane_*.wav` or `scream_start.wav` ever plays, and `Surprised` is silent for every man but the Asian and Mercurio. And the count is one past the last number, so a pick can fall on a file that does not exist. OpenBL plays the folder's own: not copied.
 4. **MaxRange 3** keeps most folders' fourth to fifteenth lines silent. Kept (it is the scheme's).
 5. **Dead slots:** `Target_Acquired`'s slot, `Exert_Light`, `Riled` and `Target_GiveUp` have no caller (their files never play); one slot looks up the name `???` and plays nothing; another is a copy of `Target_Reacquired` that nothing calls; `Alarmed_Loop`, `Animal_Kened` and `Warning_Loop` are never called.
 6. **The female player's override folders** (`Female_PC_Override`) are supported, but none ship.
 7. **`Scream_Start` and `Scream_End` name the activity `Activity`**, which does not exist, so they never play. Kept (data).
-8. **The calm's `Comfort` idle line cannot play:** only the mesmerize hits set `D_CALM`, and they hold the victim oblivious ([above](#idle-lines)). Kept (dead).
+8. **A hit's NPC flag is never taken off when it is in the second word:** the hit's end (`0x101def45`) inverts the flag before testing its sign, so a second-word flag (top bit set, as `D_CALM`'s `0x80010000`) is cleared from the first word instead: `FORCE_RELAXED_ANIMS` (`0x10000`) and the top bit go, `D_CALM` stays. So Presence's mesmerize leaves its victim calmed for good, saying `Upset` instead of `Idle_Calm`; it is the only way `Upset` ever plays. Kept (OpenBL keeps the calm).
 9. **Misnamed files never load:** `suprised_*`, `target_aqquired`, `target_give_up`, `maddness_*`, names with spaces. One map sets `soundgroup "Unqiue/nurse"`, and nine entities name `Young_Thug/Tong`, a folder that does not exist.

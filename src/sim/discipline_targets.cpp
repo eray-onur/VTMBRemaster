@@ -288,6 +288,7 @@ void DisciplineHits::land(World& world, const formats::DisciplineTarget& power, 
     h.target = id;
     h.caster = caster;
     h.schedule = hit->field("AI_Schedule");
+    h.npc_flag = hit->field("AI_NPCFlag");
     h.effect = hit->field("Effect");
     // Or its TraitEffect block's (Blood Shield's Fx_Bloodshield, Presence's
     // and Dementation's: 33 hits name theirs so).

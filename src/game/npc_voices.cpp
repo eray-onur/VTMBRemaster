@@ -174,11 +174,13 @@ void NpcVoices::update(sim::World& world, float time, std::mt19937& rng, const S
             }
         }
         // Idle lines (GatherConditions, 0x1026ec30, each think): idle (at a
-        // place, patrolling, following: the Idle state), not gagged
+        // place, patrolling, following: the Idle state; fighting: the
+        // Combat state, which the gate takes too, 0x1027a42f), not gagged
         // (spawnflag 2), not talking, held or under a power.
         const sim::Entity& e = *world.entity(id);
         const NpcOwner o = owner(id);
-        if (o != NpcOwner::Idle && o != NpcOwner::Visiting && o != NpcOwner::Patrolling && o != NpcOwner::Following) {
+        if (o != NpcOwner::Idle && o != NpcOwner::Visiting && o != NpcOwner::Patrolling && o != NpcOwner::Following &&
+            o != NpcOwner::Fighting) {
             continue;
         }
         if (e.spawnflags() & 2) {
@@ -206,10 +208,11 @@ void NpcVoices::update(sim::World& world, float time, std::mt19937& rng, const S
                 continue;
             }
         }
-        // Else one time in a thousand, Idle_Calm. (Comfort under Presence's
-        // calm and Upset while comforted are not built.)
+        // Else one time in a thousand (CAI_BaseNPC_IdleSound, 0x1026ed47):
+        // Upset when calmed (D_CALM), else Idle_Calm. (Comfort, one think in
+        // 21 while comforting someone, SCHED_TROIKA_COMFORT, is not built.)
         if (roll(1, 1000)) {
-            say(world, id, "idle_calm");
+            say(world, id, senses.calm && senses.calm(id) ? "upset" : "idle_calm");
         }
     }
 }

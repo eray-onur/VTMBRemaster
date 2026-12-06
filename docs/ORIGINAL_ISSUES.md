@@ -43,14 +43,14 @@ Whole features the game holds but never shows (cut content) are in [CUT_CONTENT.
 | Followers | `unfinishedHo` leaves `G.Whore_Follower` set; `endRomero` only prints (7) | Kept (vanilla script) |
 | Followers | Possession's boss is never cleared (only the constructor and `ResolveFollowerBoss` write it); the victim's death at the hit's end makes it moot ([followers.md](scripting/followers.md#possession)) | Kept (moot) |
 | Voices | `floatfreq` 8 turns floats off, yet 49 hub makers and the pier cops set it; X gives 1 in X + 1 ([voices.md](scripting/voices.md#the-originals-slips) 1) | Kept |
-| Voices | Idle_Agitated cannot play for any NPC but the zombies (2) | Kept |
+| Voices | Idle_Agitated cannot play for any NPC but the zombies: the idle gate takes Idle and Combat, whose masks lack its bit, and refuses Alert, whose has it (2) | Kept |
 | Voices | One stray numbered file silences a whole table's plain voice files; a pick can fall past the last file (3) | Not copied |
 | Voices | Dead voice slots and methods (5); female-player override folders none ship (6); misnamed files and sound groups (7) | Kept (data) |
 | Feeding bar | A victim with 15 blood or more never shows it (`SetFeed` hides at 15, whatever the victim's full blood; [UI.md](UI.md#the-feeding-bar)) | Kept |
 | Purge | The strata 2 and 4 hits likely end before the event 4020 deals their damage (*inferred*); the 35% entry names `Hit_Supernatural`, which Purge lacks ([disciplines.md](scripting/disciplines.md#callbacks)) | Kept |
 | Decals | A breakable's unbreakable glass names `decals/bproof1`, which does not ship: no mark ([damage.md](scripting/damage.md#impact-effects)) | Kept (data) |
 | Voices | `Scream_Start` and `Scream_End` name the activity `Activity`, which does not exist: never played ([voices.md](scripting/voices.md#the-originals-slips) 7) | Kept (data) |
-| Voices | The calm's `Comfort` idle line: only the mesmerize hits set `D_CALM`, and they hold the victim oblivious, which the idle gate refuses (8) | Kept (dead) |
+| Disciplines | A hit's NPC flag in the flags' second word is cleared from the first at the hit's end (`0x101def45`): Presence's mesmerize leaves `D_CALM` for good, its victim saying Upset from then on ([voices.md](scripting/voices.md#the-originals-slips) 8) | Kept |
 | Shells | The first-person guard lets the shell code run only on the first pass after a sequence starts, with the carried-over cycle at 0.9 or more: almost nothing thrown (`0x100ab53d`; [models.md](formats/models.md#shells-and-clips)) | Not copied (every event throws) |
 | Shells | The 12 shell and clip events on the characters' `move_and_ranged.mdl` are handled by no class | Kept (dead) |
 | Shells | The Mac-10's and the Uzi's reloads throw each other's clip; the Glock's names a type `EjectBrass` refuses; two view models have no attachments | Kept (data) |

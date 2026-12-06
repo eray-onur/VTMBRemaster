@@ -53,6 +53,11 @@ public:
     // Possessed (its hit still on): it follows and fights for the caster,
     // and fears nothing.
     bool possessed(sim::EntityId id) const { return possessed_.count(id) != 0; }
+    // Calmed (D_CALM): a hit naming it as its AI_NPCFlag (Presence's
+    // mesmerize) sets it (0x101de6e1), and it stays: the hit's end clears
+    // the flag from the wrong word (0x101def45), so the calm is for good.
+    // A calmed NPC's idle lines are Upset (docs/scripting/voices.md#idle-lines).
+    bool calm(sim::EntityId id) const { return calm_.count(id) != 0; }
     std::vector<std::string> take_log() { return std::exchange(log_, {}); }
 
 private:
@@ -77,6 +82,7 @@ private:
     void finish(sim::World& world, NpcActions& actions, NpcCombat& combat, sim::EntityId id, Victim& v, float time);
     std::map<sim::EntityId, Victim> victims_;
     std::set<sim::EntityId> possessed_;
+    std::set<sim::EntityId> calm_;
     std::vector<std::string> log_;
 };
 

@@ -94,6 +94,9 @@ void DisciplineVictims::begin(sim::World& world, NpcActions& actions, NpcCombat&
     const std::string& s = hit.schedule;
     const std::string who = name_of(world, hit.target);
     const sim::Entity* e = world.entity(hit.target);
+    if (formats::iequals(hit.npc_flag, "D_CALM") && e) {
+        calm_.insert(hit.target);
+    }
     if (s.empty() || !e) {
         return;
     }

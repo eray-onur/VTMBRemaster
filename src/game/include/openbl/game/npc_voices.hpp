@@ -35,6 +35,8 @@ public:
         bool player_talking = false; // The player in a conversation (no floats).
         // Frenzied by Dementation (D_INSANE: Berserk's and Bedlam's victims).
         std::function<bool(sim::EntityId)> insane;
+        // Calmed (D_CALM: once mesmerized by Presence): its idle lines are Upset.
+        std::function<bool(sim::EntityId)> calm;
     };
     void update(sim::World& world, float time, std::mt19937& rng, const Senses& senses,
                 const std::vector<std::pair<sim::EntityId, NpcCombat::Cue>>& fight,

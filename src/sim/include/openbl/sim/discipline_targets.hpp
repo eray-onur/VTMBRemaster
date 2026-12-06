@@ -61,6 +61,7 @@ struct DisciplineHit {
     std::string table; // The hit table's name.
     EntityId target = kNoEntity, caster = kNoEntity;
     std::string schedule;     // Its AI_Schedule, the victim's state for the game.
+    std::string npc_flag;     // Its AI_NPCFlag (D_CALM: Presence's mesmerize), set on the victim.
     std::string effect;       // Its trait effect group on the target, off when it ends.
     float damage = 0;         // Dmg_Health dealt.
     double until = 0;         // When it ends; below 0, not by time.

@@ -182,3 +182,39 @@ TEST_CASE("NPC voices: the activities' sounds start with the activity and stop a
     CHECK(screams >= 10);
     CHECK(screams <= 60);
 }
+
+TEST_CASE("NPC voices: a calmed NPC's idle lines are Upset") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {});
+    session.start("sm_hub_1");
+    sim::World& w = session.world();
+    const auto bums = w.find_by_name("haven_bum_male");
+    REQUIRE_FALSE(bums.empty());
+    const sim::EntityId bum = bums.front();
+    game::NpcVoices voices;
+    std::mt19937 rng(9);
+    game::NpcVoices::Senses senses;
+    senses.owner = [](sim::EntityId) { return game::NpcOwner::Idle; };
+    senses.in_pvs = [](sim::EntityId) { return true; };
+    senses.in_sight = [](sim::EntityId) { return true; };
+    senses.calm = [&](sim::EntityId id) { return id == bum; };
+    int upset = 0, calm = 0;
+    float t = 0;
+    for (int i = 0; i < 20000; ++i) {
+        t += 0.1f;
+        voices.update(w, t, rng, senses, {}, {});
+        for (const std::string& line : voices.take_log()) {
+            if (line.starts_with("haven_bum_male")) {
+                upset += line.ends_with(": upset") ? 1 : 0;
+                calm += line.ends_with(": idle_calm") ? 1 : 0;
+            }
+        }
+    }
+    MESSAGE(upset << " Upset lines in 2000 s");
+    CHECK(upset >= 1);
+    CHECK(calm == 0);
+}
