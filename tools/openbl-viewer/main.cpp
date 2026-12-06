@@ -5635,7 +5635,7 @@ private:
                   << victim->current("Max_Health") << " left" << (killed ? ": dead" : "")
                   << (played.empty() ? "" : " (" + played + ")") << "\n";
     }
-    // A bullet's hole where a shot met a surface (docs/scripting/damage.md#impacts):
+    // A bullet's hole where a shot met a surface (docs/scripting/damage.md#impact-effects):
     // only the bullet impact group leaves one, by the surface's own material,
     // on the world and on brush entities (riding on those that move, gone
     // with a breakable; a breakable's glass takes its break marks).

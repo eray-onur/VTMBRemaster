@@ -288,7 +288,7 @@ public:
     std::vector<std::array<formats::Vec3, 2>> take_tracers() { return std::exchange(tracers_, {}); }
     // Where the NPCs' shots (hitscan or flying) met the world or a prop
     // since the last call: their impacts and bullet holes (UTIL_ImpactTrace,
-    // every shot's end; docs/scripting/damage.md#impacts).
+    // every shot's end; docs/scripting/damage.md#impact-effects).
     struct WorldHit {
         sim::EntityId attacker = sim::kNoEntity;
         sim::Trace trace;
