@@ -255,6 +255,33 @@ public:
     // value, by name without case; nullopt if neither exists.
     std::optional<int> trait(std::string_view name) const;
 
+    // The hotkeys, keys 1 to 9 and 0 (docs/UI.md#hotkeys; the player's
+    // m_iHotkeyTypes and m_iHotkeyData, vampire.dll): what each runs. The
+    // original keeps a weapon as its classname's CRC32 and a discipline as
+    // its index with the level index + 1 above it; OpenBL keeps the names.
+    enum class HotkeyType { None = 0, Discipline = 1, Melee = 2, Ranged = 3, Bloodpack = 4, BlueBloodpack = 5,
+                            ElderVitae = 6 };
+    struct Hotkey {
+        HotkeyType type = HotkeyType::None;
+        std::string name; // The weapon's classname, or the discipline's internal name.
+        int level = 0;    // A discipline's power, from 1; 0: none chosen (a passive one).
+    };
+    std::array<Hotkey, 10> hotkeys{};
+    // init_hotkeys (vampire.dll 0x1016cf30), as creation's Accept sends it:
+    // key 1 the fists, 2 the .38, 3 to 8 the character's first three
+    // disciplines, each at its first power then its second (the first again
+    // with one dot; no power for a passive one), 9 a blood pack, 0 a blue one.
+    void init_hotkeys();
+    // A discipline's index in stats.txt's Disciplines (the original's id), or
+    // -1; and the discipline at an index, or empty.
+    int discipline_index(std::string_view name) const;
+    std::string discipline_at(int index) const;
+    // The hotkeys as the original stores them (an original save's
+    // m_Local.m_iHotkeyTypes and m_iHotkeyData): a weapon by its
+    // classname's CRC32 (matched against the items there are), a discipline
+    // by its index | (level << 16).
+    void set_saved_hotkeys(const std::array<std::int32_t, 10>& types, const std::array<std::int32_t, 10>& data);
+
     int money = 0;
     // Quest states by quest title.
     std::map<std::string, int, ILess> quests;

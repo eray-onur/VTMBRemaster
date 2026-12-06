@@ -81,6 +81,7 @@
 #include "openbl/rhi/vulkan.hpp"
 #include "openbl/ui/character_sheet.hpp"
 #include "openbl/ui/confirm_dialog.hpp"
+#include "openbl/ui/hotkeys_window.hpp"
 #include "openbl/ui/inventory.hpp"
 #include "openbl/ui/dialogue_box.hpp"
 #include "openbl/ui/hud.hpp"
@@ -639,6 +640,13 @@ public:
     virtual std::tuple<std::string, int, int> readied_gun() const { return {}; }
     // The inventory's own buttons (docs/UI.md#inventory): Equip, Use, Drop.
     virtual void inventory_action(ui::Inventory::Request, const std::string&) {}
+    // A hotkey pressed (vhotkey #N, keys 1 to 0): what slot `slot` holds
+    // (docs/UI.md#hotkeys).
+    virtual void run_hotkey(int) {}
+    // What the Hotkeys window offers under Melee and Ranged Weapons.
+    virtual std::pair<std::vector<ui::HotkeysWindow::Weapon>, std::vector<ui::HotkeysWindow::Weapon>> hotkey_weapons() const {
+        return {};
+    }
     // The melee weapon in hand (item_w_fists bare-handed); empty: not walking.
     virtual std::string wielded() const { return {}; }
     // The bosses whose health the HUD shows (docs/UI.md#boss-health-bars).
@@ -4646,6 +4654,102 @@ private:
     }
 
 public:
+    // The fists and melee weapons (kind 1) or the guns (2) carried, in
+    // their places in the menus (F1, F2).
+    std::vector<std::string> carried_weapons(const sim::Character& c, int kind) const {
+        const auto& defs = simulation_->rules()->item_defs;
+        std::vector<std::string> out;
+        if (kind == 1) {
+            out.push_back("item_w_fists");
+        }
+        for (const auto& [name, count] : c.items) {
+            const auto item = defs.find(name);
+            if (count <= 0 || item == defs.end() || formats::iequals(name, "item_w_fists")) {
+                continue;
+            }
+            if (kind == 1 ? sim::melee_item(item->second) : item->second.type.starts_with("weapon_firearm")) {
+                out.push_back(name);
+            }
+        }
+        std::stable_sort(out.begin(), out.end(), [&](const std::string& a, const std::string& b) {
+            return defs.at(a).bucket_position < defs.at(b).bucket_position;
+        });
+        return out;
+    }
+    std::pair<std::vector<ui::HotkeysWindow::Weapon>, std::vector<ui::HotkeysWindow::Weapon>> hotkey_weapons() const override {
+        std::pair<std::vector<ui::HotkeysWindow::Weapon>, std::vector<ui::HotkeysWindow::Weapon>> out;
+        const sim::Player* player = simulation_ ? simulation_->player() : nullptr;
+        if (!player || !player->character() || !simulation_->rules()) {
+            return out;
+        }
+        const auto& defs = simulation_->rules()->item_defs;
+        for (int kind = 1; kind <= 2; ++kind) {
+            for (const std::string& name : carried_weapons(*player->character(), kind)) {
+                const auto it = defs.find(name);
+                (kind == 1 ? out.first : out.second)
+                    .push_back({name, it != defs.end() && !it->second.print_name.empty() ? it->second.print_name : name});
+            }
+        }
+        return out;
+    }
+    // vhotkey_int (vampire.dll 0x100d8220): a discipline is made the one
+    // the right button uses, at its power; a weapon carried is taken in hand
+    // (SelectItem; not again if in hand); a blood pack carried is drunk.
+    // The selection bar open is closed first (vhotkey, client.dll
+    // 0x100591b0). *OpenBL's:* nothing while frenzying (the Beast has the
+    // controls); an unnamed discipline slot (the init's leftovers, the
+    // original's discipline 0 with no power) does nothing.
+    void run_hotkey(int slot) override {
+        sim::Player* player = simulation_ ? simulation_->player() : nullptr;
+        if (!player || !player->character() || !simulation_->rules() || slot < 0 || slot >= 10 ||
+            simulation_->frenzy().frenzying()) {
+            return;
+        }
+        sim::Character& c = *player->character();
+        item_menu_.clear();
+        menu_kind_ = 0;
+        const sim::Character::Hotkey h = c.hotkeys[static_cast<std::size_t>(slot)];
+        using T = sim::Character::HotkeyType;
+        switch (h.type) {
+        case T::Discipline:
+            if (!h.name.empty()) {
+                c.selected_discipline = h.name;
+                c.selected_level = h.level; // 0: no power chosen (the shown level is then its own).
+            }
+            break;
+        case T::Melee:
+        case T::Ranged: {
+            if (h.name.empty() || formats::iequals(in_hand().second, h.name)) {
+                break;
+            }
+            const auto& defs = simulation_->rules()->item_defs;
+            const auto it = defs.find(h.name);
+            const auto carried = c.items.find(h.name);
+            const bool have = formats::iequals(h.name, "item_w_fists") || (carried != c.items.end() && carried->second > 0);
+            if (it == defs.end() || !have) {
+                break;
+            }
+            const int kind = sim::melee_item(it->second) ? 1 : it->second.type.starts_with("weapon_firearm") ? 2 : 0;
+            if (kind != 0) {
+                hold(kind, h.name, *player);
+            }
+            break;
+        }
+        case T::Bloodpack:
+        case T::BlueBloodpack:
+        case T::ElderVitae: {
+            const char* pack = h.type == T::Bloodpack       ? "item_g_bloodpack"
+                               : h.type == T::BlueBloodpack ? "item_g_bluebloodpack"
+                                                            : "item_g_eldervitaepack";
+            if (const auto it = c.items.find(pack); it != c.items.end() && it->second > 0) {
+                inventory_action(ui::Inventory::Request::Use, pack);
+            }
+            break;
+        }
+        case T::None:
+            break;
+        }
+    }
     void inventory_action(ui::Inventory::Request request, const std::string& item) override {
         sim::Player* player = simulation_ ? simulation_->player() : nullptr;
         sim::Character* c = player ? player->character() : nullptr;
@@ -6724,6 +6828,7 @@ int run(const Options& options) {
         std::unique_ptr<ui::LoadDialog> load_dialog;
         // A question over the menus, and what OK then does.
         std::unique_ptr<ui::ConfirmDialog> confirm_dialog;
+        std::unique_ptr<ui::HotkeysWindow> hotkeys_window; // K (docs/UI.md#hotkeys).
         std::function<void()> on_confirm;
         bool quit_requested = false;
         std::size_t menu_click = 0, menu_frames = 0; // --menu-clicks.
@@ -6950,6 +7055,7 @@ int run(const Options& options) {
                 return;
             }
             sim::Character made = creation->character();
+            made.init_hotkeys(); // Creation's Accept sends init_hotkeys (client.dll 0x101811f4).
             session = std::move(creation_session);
             sheet->creation = nullptr;
             sheet->typing_name = false;
@@ -6981,6 +7087,7 @@ int run(const Options& options) {
             main_menu = std::make_unique<ui::MainMenu>(*ui_renderer, ui_strings);
             load_dialog = std::make_unique<ui::LoadDialog>(*ui_renderer, ui_strings);
             confirm_dialog = std::make_unique<ui::ConfirmDialog>(*ui_renderer, ui_strings);
+            hotkeys_window = std::make_unique<ui::HotkeysWindow>(*ui_renderer);
             std::vector<std::string> resolutions;
             for (const auto& [w, h] : sizes) {
                 resolutions.push_back(std::to_string(w) + " x " + std::to_string(h));
@@ -7193,6 +7300,9 @@ int run(const Options& options) {
                     terminal->escape();
                 } else if (travel_map && travel_map->is_open()) {
                     travel_map->close();
+                } else if (hotkeys_window && hotkeys_window->is_open()) {
+                    hotkeys_window->close();
+                    paused = false; // unpause.
                 } else if (sheet_open || inventory_open) {
                     sheet_open = false;
                     inventory_open = false;
@@ -7848,6 +7958,51 @@ int run(const Options& options) {
                     }
                 }
             }
+            // The Hotkeys window (showhotkeys, K; VHotkeysUI, client.dll
+            // 0x10184360): a toggle, not while a sign is read; it closes the
+            // other game windows and pauses the game until it closes. Accept
+            // writes the keys (sethotkeys).
+            if (hotkeys_window && session && !menu_open && !creating && !session->dialogue() && !terminal &&
+                session->world().player() && session->world().player()->character()) {
+                sim::Character& hc = *session->world().player()->character();
+                if (command_pressed(input, "showhotkeys")) {
+                    if (hotkeys_window->is_open()) {
+                        hotkeys_window->close();
+                        paused = false;
+                    } else if (!death_sign->is_open()) {
+                        inventory_open = sheet_open = false;
+                        if (travel_map) {
+                            travel_map->close();
+                        }
+                        const auto [melee, ranged] = scene->hotkey_weapons();
+                        hotkeys_window->open(hc, melee, ranged);
+                        paused = true; // setpause.
+                    }
+                }
+                if (hotkeys_window->is_open() && input.pressed(platform::MouseButton::Left)) {
+                    const auto [ww, wh] = window.size();
+                    const float sx = static_cast<float>(device->frame_width()) / static_cast<float>(std::max(ww, 1));
+                    const float sy = static_cast<float>(device->frame_height()) / static_cast<float>(std::max(wh, 1));
+                    const auto action = hotkeys_window->click(input.mouse_x() * sx, input.mouse_y() * sy);
+                    if (action == ui::HotkeysWindow::Action::Accept) {
+                        hc.hotkeys = hotkeys_window->keys();
+                    }
+                    if (action != ui::HotkeysWindow::Action::None) {
+                        hotkeys_window->close();
+                        paused = false;
+                    }
+                }
+            }
+            // The hotkeys, keys 1 to 0 (vhotkey #1 .. #10): not in a
+            // conversation (the client's check, 0x10052ed0).
+            if (scene && session && !menu_open && !creating && !session->dialogue() && !terminal &&
+                !(hotkeys_window && hotkeys_window->is_open())) {
+                for (int n = 1; n <= 10; ++n) {
+                    if (command_pressed(input, "vhotkey #" + std::to_string(n))) {
+                        scene->run_hotkey(n - 1);
+                    }
+                }
+            }
             // The character screen: C opens and closes it, L opens its quest
             // log; the mouse picks its tabs.
             if (sheet && session && !menu_open && !session->dialogue() && !terminal) {
@@ -7925,7 +8080,8 @@ int run(const Options& options) {
             // held, so turning does not stop at the screen's edge). Flying,
             // the right button turns it.
             const bool travelling = (travel_map && travel_map->is_open()) || terminal;
-            const bool screen_up = menu_open || creating || sheet_open || inventory_open || travelling;
+            const bool screen_up = menu_open || creating || sheet_open || inventory_open || travelling ||
+                                   (hotkeys_window && hotkeys_window->is_open());
             const bool hide_pointer = interactive && !screen_up && (scene->walking() || input.down(platform::MouseButton::Right));
             if (hide_pointer != looking) {
                 looking = hide_pointer;
@@ -8237,7 +8393,8 @@ int run(const Options& options) {
                 if (input.pressed(platform::MouseButton::Left) && !options.dialogue_npc_lines) {
                     dialogue_box->show_npc_line = !dialogue_box->show_npc_line;
                 }
-            } else if (sheet_open || inventory_open || (travel_map && travel_map->is_open()) || terminal) {
+            } else if (sheet_open || inventory_open || (travel_map && travel_map->is_open()) || terminal ||
+                       (hotkeys_window && hotkeys_window->is_open())) {
                 // A screen is up: the player stands still.
             } else if (shot_camera && stealth_shot.empty()) {
                 // Flying back to the player's eyes.
@@ -8807,6 +8964,9 @@ int run(const Options& options) {
                 }
                 if (travel_map) {
                     travel_map->draw();
+                }
+                if (hotkeys_window) {
+                    hotkeys_window->draw();
                 }
                 if (terminal && terminal_screen) {
                     std::string hint;

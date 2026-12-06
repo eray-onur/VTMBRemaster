@@ -86,6 +86,103 @@ std::string Character::power_name(std::string_view discipline, int level) const 
     return stat->name;
 }
 
+void Character::init_hotkeys() {
+    // The types: fists, the .38, six disciplines, two blood packs (0x10583630).
+    constexpr HotkeyType kTypes[10] = {HotkeyType::Melee,      HotkeyType::Ranged,     HotkeyType::Discipline,
+                                       HotkeyType::Discipline, HotkeyType::Discipline, HotkeyType::Discipline,
+                                       HotkeyType::Discipline, HotkeyType::Discipline, HotkeyType::Bloodpack,
+                                       HotkeyType::BlueBloodpack};
+    for (std::size_t i = 0; i < hotkeys.size(); ++i) {
+        hotkeys[i] = Hotkey{kTypes[i], {}, 0};
+    }
+    hotkeys[0].name = "item_w_fists";
+    hotkeys[1].name = "item_w_thirtyeight";
+    // The character's first three disciplines (its clan's: those it may
+    // have, in stats.txt's order), each filling the next two slots; a
+    // missing one leaves its slots (the original's id 0 with no power,
+    // which OpenBL leaves unnamed).
+    std::size_t out = 2;
+    int found = 0;
+    for (const formats::StatCategory& category : rules().stats) {
+        if (!formats::iequals(category.key, "Disciplines")) {
+            continue;
+        }
+        for (const formats::StatDef& d : category.stats) {
+            if (found >= 3 || d.disabled || current(d.internal_name) < 0) {
+                continue;
+            }
+            ++found;
+            int a = 0, b = 0;
+            if (formats::vdata_field(d.fields, "Is_Passive") != "1") {
+                a = 1;
+                b = current(d.internal_name) > 1 ? 2 : 1;
+            }
+            hotkeys[out++] = Hotkey{HotkeyType::Discipline, d.internal_name, a};
+            hotkeys[out++] = Hotkey{HotkeyType::Discipline, d.internal_name, b};
+        }
+    }
+}
+
+namespace {
+// The standard reflected CRC-32, as the original's (vampire.dll 0x10001645,
+// 0x100143b7, 0x10003c65): over the classname's bytes, case kept.
+std::uint32_t crc32(std::string_view s) {
+    std::uint32_t c = 0xffffffffu;
+    for (const char ch : s) {
+        c ^= static_cast<std::uint8_t>(ch);
+        for (int k = 0; k < 8; ++k) {
+            c = (c >> 1) ^ (0xedb88320u & (0u - (c & 1u)));
+        }
+    }
+    return ~c;
+}
+} // namespace
+
+void Character::set_saved_hotkeys(const std::array<std::int32_t, 10>& types, const std::array<std::int32_t, 10>& data) {
+    for (std::size_t i = 0; i < hotkeys.size(); ++i) {
+        Hotkey h;
+        h.type = types[i] >= 0 && types[i] <= 6 ? static_cast<HotkeyType>(types[i]) : HotkeyType::None;
+        const auto d = static_cast<std::uint32_t>(data[i]);
+        if (h.type == HotkeyType::Discipline) {
+            if (d != 0) { // The init's leftovers: id 0 with no power.
+                h.name = discipline_at(static_cast<int>(d & 0xffffu));
+                h.level = static_cast<int>(d >> 16);
+            }
+        } else if (h.type == HotkeyType::Melee || h.type == HotkeyType::Ranged) {
+            for (const std::string& item : rules().item_names) {
+                if (crc32(item) == d) {
+                    h.name = item;
+                }
+            }
+        }
+        hotkeys[i] = h;
+    }
+}
+
+int Character::discipline_index(std::string_view name) const {
+    for (const formats::StatCategory& category : rules().stats) {
+        if (!formats::iequals(category.key, "Disciplines")) {
+            continue;
+        }
+        for (std::size_t i = 0; i < category.stats.size(); ++i) {
+            if (formats::iequals(category.stats[i].internal_name, name)) {
+                return static_cast<int>(i);
+            }
+        }
+    }
+    return -1;
+}
+
+std::string Character::discipline_at(int index) const {
+    for (const formats::StatCategory& category : rules().stats) {
+        if (formats::iequals(category.key, "Disciplines") && index >= 0 &&
+            static_cast<std::size_t>(index) < category.stats.size()) {
+            return category.stats[static_cast<std::size_t>(index)].internal_name;
+        }
+    }
+    return {};
+}
+
 std::optional<DisciplinePower> Character::shown_discipline() const {
     if (!selected_discipline.empty()) {
         if (const int have = current(selected_discipline); have >= 1) {
@@ -410,6 +507,13 @@ void Character::save_state(formats::KvNode& out) const {
     for (const std::string& award : awarded) {
         formats::add_value(aw, "award", award);
     }
+    formats::KvNode& hk = formats::add_block(out, "hotkeys");
+    for (const Hotkey& h : hotkeys) {
+        formats::KvNode& k = formats::add_block(hk, "key");
+        formats::add_number(k, "type", static_cast<int>(h.type));
+        formats::add_value(k, "name", h.name);
+        formats::add_number(k, "level", h.level);
+    }
     formats::add_value(out, "selected_discipline", selected_discipline);
     formats::add_number(out, "selected_level", selected_level);
     formats::add_number(out, "health_buffer_block_percent", health_buffer_block_percent);
@@ -465,6 +569,16 @@ void Character::load_state(const formats::KvNode& in) {
     if (const formats::KvNode* b = formats::block_of(in, "awarded")) {
         for (const formats::KvNode& c : b->children) {
             awarded.insert(c.value);
+        }
+    }
+    if (const formats::KvNode* b = formats::block_of(in, "hotkeys")) {
+        std::size_t i = 0;
+        for (const formats::KvNode& k : b->children) {
+            if (i < hotkeys.size()) {
+                hotkeys[i++] = Hotkey{static_cast<HotkeyType>(static_cast<int>(formats::number_of(k, "type"))),
+                                      std::string(formats::value_of(k, "name")),
+                                      static_cast<int>(formats::number_of(k, "level"))};
+            }
         }
     }
     selected_discipline = std::string(formats::value_of(in, "selected_discipline"));

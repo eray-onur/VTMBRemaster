@@ -626,7 +626,31 @@ std::array<float, 2> Session::load_save(std::span<const std::byte> data) {
     std::vector<std::int32_t> ammo_carried; // m_iAmmo: rounds by ammo type.
     for (const formats::SaveStruct& s : player->data) {
         for (const formats::SaveRecord& r : s.fields) {
-            if (r.name == "m_iMoney") {
+            if (r.name == "m_Local") {
+                // The hotkeys (m_Local's m_iHotkeyTypes and m_iHotkeyData,
+                // ten ints each; docs/UI.md#hotkeys).
+                std::array<std::int32_t, 10> types{}, data{};
+                bool any = false;
+                for (const formats::SaveStruct& n : r.nested) {
+                    for (const formats::SaveRecord& f : n.fields) {
+                        const bool t = f.name == "m_iHotkeyTypes", d = f.name == "m_iHotkeyData";
+                        if ((t || d) && f.data.size() >= 40) {
+                            auto& into = t ? types : data;
+                            for (std::size_t i = 0; i < 10; ++i) {
+                                std::uint32_t v = 0;
+                                for (std::size_t b = 0; b < 4; ++b) {
+                                    v |= static_cast<std::uint32_t>(std::to_integer<std::uint8_t>(f.data[4 * i + b])) << (8 * b);
+                                }
+                                into[i] = static_cast<std::int32_t>(v);
+                            }
+                            any = true;
+                        }
+                    }
+                }
+                if (any) {
+                    character.set_saved_hotkeys(types, data);
+                }
+            } else if (r.name == "m_iMoney") {
                 character.money = r.as_int().value_or(0);
             } else if (r.name == "m_QuestList") {
                 for (const SavedQuest& q : saved_quests(r.data, saved.tokens)) {

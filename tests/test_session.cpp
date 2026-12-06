@@ -698,6 +698,16 @@ TEST_CASE("Session: loading the original's saves") {
         CHECK(player->character()->current("Strength") == strength);
         CHECK(player->character()->money == money);
         CHECK(player->character()->quests.empty() == !has_quests);
+        // The hotkeys from m_Local (docs/UI.md#hotkeys): a weapon by its
+        // classname's CRC32 (each found among the items), a discipline by its
+        // index in stats.txt (Blood_Healing 2, Corpus_Vampirus 4, ...).
+        for (const auto& h : player->character()->hotkeys) {
+            using T = sim::Character::HotkeyType;
+            if (h.type == T::Melee || h.type == T::Ranged) {
+                CHECK_FALSE(h.name.empty());
+            }
+        }
+        CHECK(player->character()->hotkeys[0].name == "item_w_fists");
         // Each quest at its saved state (idxState among the quest's states).
         for (const auto& [title, index] : quests) {
             CAPTURE(title);

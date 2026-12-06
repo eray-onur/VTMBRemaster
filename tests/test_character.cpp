@@ -652,3 +652,52 @@ TEST_CASE("Disciplines: Auspex's auras, how far, and Protean's heat above it") {
     CHECK(aura_effect("Angry", true) == "D_AuspexAura_Angry_Kindred_Emitter");
     CHECK(aura_effect("Afraid", true, true) == "D_AuspexAura_Afraid_Diablerist_Emitter");
 }
+
+// The hotkeys (docs/UI.md#hotkeys): init_hotkeys as creation's Accept sends
+// it (vampire.dll 0x1016cf30), an original save's numbers read back, and
+// OpenBL's saves keeping them.
+TEST_CASE("Character: hotkeys, as init_hotkeys sets them and saves keep them") {
+    Rules rules = test::character_rules();
+    rules.item_names.insert("item_w_fists");
+    rules.item_names.insert("item_w_thirtyeight");
+    Character c = Character::from_template(rules, "Player_Malkavian", 1);
+    c.init_hotkeys();
+    using T = Character::HotkeyType;
+    CHECK(c.hotkeys[0].type == T::Melee);
+    CHECK(c.hotkeys[0].name == "item_w_fists");
+    CHECK(c.hotkeys[1].type == T::Ranged);
+    CHECK(c.hotkeys[1].name == "item_w_thirtyeight");
+    // The disciplines it may have, in stats order: Auspex at one dot (power
+    // 1, then 1 again); Obfuscate is not the template's (-1), so the second
+    // and third pairs stay empty.
+    CHECK(c.hotkeys[2].name == "Auspex");
+    CHECK(c.hotkeys[2].level == 1);
+    CHECK(c.hotkeys[3].level == 1);
+    CHECK(c.hotkeys[4].name.empty());
+    CHECK(c.hotkeys[6].type == T::Discipline);
+    CHECK(c.hotkeys[6].name.empty());
+    CHECK(c.hotkeys[8].type == T::Bloodpack);
+    CHECK(c.hotkeys[9].type == T::BlueBloodpack);
+
+    // An original save's: CRC32 of the classname, index | level << 16.
+    std::array<std::int32_t, 10> types{2, 3, 1, 0, 0, 0, 0, 0, 6, 0}, data{};
+    data[0] = static_cast<std::int32_t>(0xC692DDB4u); // crc32("item_w_fists")
+    data[1] = static_cast<std::int32_t>(0x6CECF4B5u); // crc32("item_w_thirtyeight")
+    data[2] = 1 | (2 << 16);                          // Obfuscate (index 1), power 2.
+    c.set_saved_hotkeys(types, data);
+    CHECK(c.hotkeys[0].name == "item_w_fists");
+    CHECK(c.hotkeys[1].name == "item_w_thirtyeight");
+    CHECK(c.hotkeys[2].name == "Obfuscate");
+    CHECK(c.hotkeys[2].level == 2);
+    CHECK(c.hotkeys[8].type == T::ElderVitae);
+
+    formats::KvNode saved;
+    c.save_state(saved);
+    Character back = Character::from_template(rules, "Player_Malkavian", 1);
+    back.load_state(saved);
+    for (std::size_t i = 0; i < 10; ++i) {
+        CHECK(back.hotkeys[i].type == c.hotkeys[i].type);
+        CHECK(back.hotkeys[i].name == c.hotkeys[i].name);
+        CHECK(back.hotkeys[i].level == c.hotkeys[i].level);
+    }
+}

@@ -1,6 +1,7 @@
 add_library(openbl_ui
     character_sheet.cpp
     confirm_dialog.cpp
+    hotkeys_window.cpp
     main_menu.cpp
     load_dialog.cpp
     wizard_screen.cpp
