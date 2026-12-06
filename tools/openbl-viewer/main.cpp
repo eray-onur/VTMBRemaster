@@ -1679,7 +1679,13 @@ public:
             simulation_->supernatural_act(c->current("Active_Celerity") - 1, 0.5, "Celerity");
         }
         const sim::EntityId self = player.id();
-        third_person_.set_airborne(!player.on_ground());
+        // The camera's spring lets go while the screen fades (the think's
+        // snap, 0x100fd4dd: from a tenth of a second before the player's
+        // fade begins to its end, or its hold), so what a fade hides (a
+        // teleport, a scene's cut) is not seen sprung across.
+        if (simulation_->screen_fade() > 0.0f) {
+            third_person_.snap();
+        }
         const game::CameraView view = third_person_.update(
             eye, camera.pitch, camera.yaw, camera_mode_.third_person(), dt,
             [&](const formats::Vec3& from, const formats::Vec3& to, float r) {

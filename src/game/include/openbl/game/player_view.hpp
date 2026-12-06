@@ -68,11 +68,12 @@ struct ThirdPersonSettings {
     float fade_end = 18.0f;       // cam_fadeend: comes within these of the eyes.
     float aim_distance = 2000.0f; // How far along the line of sight the aim point is.
     float transition_speed = 2.0f; // The views blend over 1/this seconds.
-    // Off the ground the camera's height follows the eyes' through a
-    // critically damped spring of this angular frequency (rad/s), fitted to
-    // footage of the original's jumps, at most height_lag_max behind.
-    float height_follow = 5.9f;
-    float height_lag_max = 50.0f;
+    // The camera's spring (client.dll 0x100fd0b0 from the think 0x100fd350;
+    // docs/CAMERA.md): cdamp_on, cdamp_hookesconstant, and
+    // cdamp_hookesconstantwall while a wall holds the camera in.
+    bool damping = true;
+    float hookes_constant = 4.0f;
+    float hookes_constant_wall = 15.0f;
 };
 
 class ThirdPersonCamera {
@@ -90,19 +91,16 @@ public:
     // this opaque (0 to 1): it fades out as the camera closes in.
     bool body_visible() const { return transition_ > 0.0f; }
     float body_alpha() const { return body_alpha_; }
-    // Whether the player is off the ground (a jump or a fall): the camera's
-    // height trails on its spring meanwhile.
-    void set_airborne(bool airborne) { airborne_ = airborne; }
     // The camera jumps to its place next frame instead of easing there.
     void snap() {
         smoothed_.reset();
-        height_.reset();
+        damp_.reset();
     }
     // Wholly in first or third person at once, without the blend.
     void settle(bool third_person) {
         transition_ = third_person ? 1.0f : 0.0f;
         smoothed_.reset();
-        height_.reset();
+        damp_.reset();
     }
 
     const ThirdPersonSettings& settings() const { return settings_; }
@@ -117,15 +115,12 @@ private:
     float transition_ = 0.0f;
     float body_alpha_ = 1.0f;
     std::optional<Smoothed> smoothed_;
-    // The sprung height of the camera, how fast it moves, and where it would
-    // be without the spring last frame.
-    struct Height {
-        float z = 0, speed = 0;
-        float last_target = 0;
-        bool air = false; // Off the ground last frame.
+    // The spring's state: the eyes as last frame left them, less the lag
+    // the camera had (CInput +0x8), and the camera last frame (+0x14).
+    struct Damp {
+        formats::Vec3 eye{}, camera{};
     };
-    std::optional<Height> height_;
-    bool airborne_ = false;
+    std::optional<Damp> damp_;
 };
 
 // client.dll's easing towards a target (0x100fc000): moves `current` by

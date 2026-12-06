@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
 
 using namespace openbl;
 using game::CameraClass;
@@ -122,10 +123,15 @@ TEST_CASE("Third-person camera: walls pull it in and fade the player") {
     CHECK(std::sqrt(arm[0] * arm[0] + arm[1] * arm[1] + arm[2] * arm[2]) == doctest::Approx(25.5f));
     // Fading between 32 and 18 units.
     CHECK(camera.body_alpha() == doctest::Approx((25.5f - 18) / 14));
-    // Once the wall is gone it goes back out at 170 units a second.
-    v = camera.update(eye, 0, 0, true, 0.1f, open);
+    // Once the wall is gone it goes back out at 170 units a second (the
+    // arm; the camera trails it on its spring, so measured without).
+    game::ThirdPersonSettings off;
+    off.damping = false;
+    game::ThirdPersonCamera stiff(off);
+    stiff.settle(true);
+    stiff.update(eye, 0, 0, true, 0.016f, wall);
+    v = stiff.update(eye, 0, 0, true, 0.1f, open);
     const formats::Vec3 out = minus(v.position, eye);
-    // (Along the ground: its height trails on the spring.)
     CHECK(-out[0] == doctest::Approx((25.5f + 17) * std::cos(15.63f / kDegrees)).epsilon(2e-3));
 
     // A floor or ceiling: 7 units closer still.
@@ -137,52 +143,70 @@ TEST_CASE("Third-person camera: walls pull it in and fade the player") {
     CHECK(low.body_alpha() == doctest::Approx((25.5f - 7 - 18) / 14));
 }
 
-TEST_CASE("Third-person camera: its height follows a jump as the original's does") {
-    game::ThirdPersonCamera camera;
-    camera.settle(true);
-    formats::Vec3 eye{0, 0, 64};
-    const float rest = camera.update(eye, 0, 0, true, 0.016f, open).position[2] - eye[2];
-    // On the ground the camera keeps to the eyes, up a step.
-    eye[2] += 18;
-    CHECK(camera.update(eye, 0, 0, true, 0.016f, open).position[2] == doctest::Approx(eye[2] + rest));
-    camera.update(eye, 0, 0, true, 0.016f, open);
-    const float ground = eye[2];
-    // A held jump (rules.txt's: 185 units a second for 0.2 s, then 600 down;
-    // 0.82 s in the air): the camera's rise above its rest height at each
-    // tenth of a second, from the model fitted to footage of the original (a
-    // critically damped follow at 5.9 radians a second; in the footage's
-    // pixels, 1.48 a unit, it matches the measured curve within 3 to 7).
-    const float model[] = {0.0f, 0.8f, 4.9f, 12.9f, 23.3f, 34.2f, 43.7f, 50.2f, 52.8f, 50.5f, 43.2f};
-    std::vector<float> rise;
-    for (int frame = 0; frame <= 600; ++frame) {
-        const float t = frame / 600.0f;
-        const float up = t <= 0.2f ? 185.0f * t : 37.0f + 185.0f * (t - 0.2f) - 300.0f * (t - 0.2f) * (t - 0.2f);
-        const bool air = t > 0.0f && up > 0.0f;
-        camera.set_airborne(air);
-        eye[2] = ground + (air ? up : 0.0f);
-        const float z = camera.update(eye, 0, 0, true, 1.0f / 600.0f, open).position[2];
-        if (frame % 60 == 0) {
-            rise.push_back(z - (ground + rest));
+TEST_CASE("Third-person camera: its spring, as client.dll's") {
+    // Settled behind the eyes, looking along +x.
+    const auto settled = [](formats::Vec3 eye) {
+        auto camera = std::make_unique<game::ThirdPersonCamera>();
+        camera->settle(true);
+        for (int i = 0; i < 10; ++i) {
+            camera->update(eye, 0, 0, true, 1.0f / 60.0f, open);
         }
+        return camera;
+    };
+    formats::Vec3 eye{0, 0, 64};
+    auto camera = settled(eye);
+    const formats::Vec3 rest = minus(camera->update(eye, 0, 0, true, 1.0f / 60.0f, open).position, eye);
+    CHECK(std::sqrt(rest[0] * rest[0] + rest[1] * rest[1] + rest[2] * rest[2]) == doctest::Approx(85).epsilon(1e-3));
+    // Up and down it closes k dt of its lag a frame (cdamp_hookesconstant 4).
+    eye[2] += 10;
+    float z = camera->update(eye, 0, 0, true, 1.0f / 60.0f, open).position[2];
+    CHECK(z == doctest::Approx(64 + rest[2] + 10 * 4 / 60.0f).epsilon(1e-4));
+    // Running ahead it trails by speed x (1 / k - dt): 47.8 units at 205.
+    for (int i = 0; i < 300; ++i) {
+        eye[0] += 205.0f / 60.0f;
+        camera->update(eye, 0, 0, true, 1.0f / 60.0f, open);
     }
-    REQUIRE(rise.size() == 11);
-    for (std::size_t k = 0; k < rise.size(); ++k) {
-        CHECK(std::abs(rise[k] - model[k]) < 1.0f);
+    eye[0] += 205.0f / 60.0f;
+    const formats::Vec3 behind = minus(camera->update(eye, 0, 0, true, 1.0f / 60.0f, open).position, eye);
+    CHECK(behind[0] - rest[0] == doctest::Approx(-205.0f * (0.25f - 1.0f / 60.0f)).epsilon(1e-3));
+    // Across its facing it keeps to its place (a fraction of a unit off).
+    camera = settled(eye);
+    for (int i = 0; i < 300; ++i) {
+        eye[1] += 205.0f / 60.0f;
+        camera->update(eye, 0, 0, true, 1.0f / 60.0f, open);
     }
-    // It has settled a second and a half after the landing.
-    for (int i = 0; i < 90; ++i) {
-        camera.update(eye, 0, 0, true, 1.0f / 60.0f, open);
+    eye[1] += 205.0f / 60.0f;
+    const formats::Vec3 across = minus(camera->update(eye, 0, 0, true, 1.0f / 60.0f, open).position, eye);
+    CHECK(std::abs(across[1] - rest[1]) < 0.5f);
+    // Against a wall the stiffer spring: 15.
+    auto wall = [](const formats::Vec3&, const formats::Vec3&, float r) {
+        return r > 0 ? game::CameraHit{0.5f, {1, 0, 0}} : game::CameraHit{};
+    };
+    game::ThirdPersonCamera walled;
+    walled.settle(true);
+    formats::Vec3 at{0, 0, 64};
+    for (int i = 0; i < 10; ++i) {
+        walled.update(at, 0, 0, true, 1.0f / 60.0f, wall);
     }
-    CHECK(std::abs(camera.update(eye, 0, 0, true, 0.016f, open).position[2] - (ground + rest)) < 1.0f);
-    // Never more than 50 units behind.
-    camera.set_airborne(true);
-    eye[2] += 500;
-    CHECK(camera.update(eye, 0, 0, true, 0.016f, open).position[2] == doctest::Approx(eye[2] + rest - 50));
+    const float before = walled.update(at, 0, 0, true, 1.0f / 60.0f, wall).position[2] - at[2];
+    at[2] += 10;
+    z = walled.update(at, 0, 0, true, 1.0f / 60.0f, wall).position[2];
+    CHECK(z == doctest::Approx(64 + before + 10 * 15 / 60.0f).epsilon(1e-4));
+    // cdamp_on 0: the camera is where it belongs.
+    game::ThirdPersonSettings off;
+    off.damping = false;
+    game::ThirdPersonCamera stiff(off);
+    stiff.settle(true);
+    stiff.update(eye, 0, 0, true, 1.0f / 60.0f, open);
+    eye[2] += 10;
+    CHECK(stiff.update(eye, 0, 0, true, 1.0f / 60.0f, open).position[2] == doctest::Approx(eye[2] + rest[2]).epsilon(1e-4));
 }
 
 TEST_CASE("Third-person camera: the views blend over half a second") {
     const formats::Vec3 eye{0, 0, 64};
-    game::ThirdPersonCamera camera;
+    game::ThirdPersonSettings off; // Where it belongs, the spring aside.
+    off.damping = false;
+    game::ThirdPersonCamera camera(off);
     game::CameraView v = camera.update(eye, 10, 30, false, 0.016f, open);
     CHECK_FALSE(camera.body_visible());
     CHECK(v.position == eye);

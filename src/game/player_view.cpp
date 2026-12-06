@@ -108,7 +108,7 @@ CameraView ThirdPersonCamera::update(const formats::Vec3& eye, float pitch, floa
     body_alpha_ = 1.0f;
     if (transition_ <= 0.0f) {
         smoothed_.reset();
-        height_.reset();
+        damp_.reset();
         return view;
     }
     // client.dll works in Source's angles: pitch down positive.
@@ -149,6 +149,8 @@ CameraView ThirdPersonCamera::update(const formats::Vec3& eye, float pitch, floa
         jump = true;
     }
     distance = std::max(distance, 0.0f);
+    // A wall holds the camera in: its spring is the stiffer one.
+    const bool walled = distance < s.ideal_distance;
     // Coming in is at once; going back out, at twice ideal_distance a second.
     if (!jump && distance > smoothed_->distance) {
         distance = camera_approach(smoothed_->distance, distance, 100000.0f, 2.0f * s.ideal_distance, 0.0f, seconds,
@@ -175,35 +177,38 @@ CameraView ThirdPersonCamera::update(const formats::Vec3& eye, float pitch, floa
     const float t = smoothstep(transition_);
     const float camera_pitch = view_pitch + angle_normalize(arm_pitch + half_angle - view_pitch) * t;
     const float camera_yaw = yaw + angle_normalize(arm_yaw - yaw) * t;
-    view.position = {eye[0] + offset[0] * t, eye[1] + offset[1] * t, eye[2] + offset[2] * t};
-    // The camera's height follows the eyes' through a critically damped
-    // spring once the player leaves the ground: fitted to footage of the
-    // original (Chinatown, a running jump measured on the distant
-    // buildings), the camera rises a moment late, peaks just after the
-    // landing and settles over about a second, within a few pixels of
-    // the model all along. On the ground the camera rides along with the
-    // eyes (slopes, stairs) and only what is left of a jump settles. The
-    // angles stay as they are.
-    const float target = view.position[2];
-    if (!height_) {
-        height_ = Height{target, 0.0f, target, airborne_};
+    // Where the camera belongs this frame.
+    const formats::Vec3 place{eye[0] + offset[0] * t, eye[1] + offset[1] * t, eye[2] + offset[2] * t};
+    // Its spring (0x100fd8b7..0x100fdb17). B is where the camera would be
+    // had the eyes not moved since last frame along the camera's facing or
+    // up and down: the eyes' move less last frame's lag, its part across
+    // the camera's yaw taken away. It is sprung towards its place from where
+    // it was last frame: B + dt ((1 - d)(B - last) - k (B - place)), with
+    // d = 2 sqrt(k). Along the facing and up and down B is last frame's
+    // camera, so the camera closes k dt of its lag each frame (4 a second:
+    // it trails a run by speed / 4, a jump by about a quarter of a second);
+    // across, it keeps to its place. Placed at once on entering the view,
+    // on a floor or ceiling, and when the arm jumps.
+    formats::Vec3 camera = place;
+    if (!damp_ || jump) {
+        damp_ = Damp{eye, place};
     }
-    Height& h = *height_;
-    // (Riding along from the second frame on the ground: the landing's
-    // last drop is the spring's to follow.)
-    if (!airborne_ && !h.air) {
-        h.z += target - h.last_target;
+    if (s.damping) {
+        Damp& dm = *damp_;
+        formats::Vec3 moved{eye[0] - dm.eye[0], eye[1] - dm.eye[1], eye[2] - dm.eye[2]};
+        const float fx = std::cos(camera_yaw / kDegrees), fy = std::sin(camera_yaw / kDegrees);
+        const float along = moved[0] * fx + moved[1] * fy;
+        moved = {along * fx, along * fy, moved[2]};
+        const formats::Vec3 b{place[0] - moved[0], place[1] - moved[1], place[2] - moved[2]};
+        const float k = walled ? s.hookes_constant_wall : s.hookes_constant;
+        const float d = 2.0f * std::sqrt(k);
+        for (int i = 0; i < 3; ++i) {
+            camera[i] = b[i] + seconds * ((1.0f - d) * (b[i] - dm.camera[i]) - k * (b[i] - place[i]));
+        }
     }
-    h.air = airborne_;
-    const float w = s.height_follow;
-    for (float left = seconds; left > 0.0f; left -= 0.005f) {
-        const float step = std::min(left, 0.005f);
-        h.speed += (-w * w * (h.z - target) - 2.0f * w * h.speed) * step;
-        h.z += h.speed * step;
-    }
-    h.z = std::clamp(h.z, target - s.height_lag_max, target + s.height_lag_max);
-    h.last_target = target;
-    view.position[2] = h.z;
+    damp_ = Damp{{eye[0] + camera[0] - place[0], eye[1] + camera[1] - place[1], eye[2] + camera[2] - place[2]},
+                 camera};
+    view.position = camera;
     view.pitch = -angle_normalize(camera_pitch);
     view.yaw = camera_yaw;
     body_alpha_ = std::clamp((distance * t - s.fade_end) / (s.fade_start - s.fade_end), 0.0f, 1.0f);
