@@ -371,9 +371,12 @@ public:
         int order = 0; // When it was turned on, against the others (renewing keeps it).
     };
     std::map<std::string, DisciplineTime, ILess> discipline_time;
-    // Powers turned on or renewed since the player last took them (their
-    // active stat names), for their sounds.
+    // Powers turned on since the player last took them (their active stat
+    // names), for their sounds, the message line and events_player's
+    // OnActivate<X>; renewing adds none.
     std::vector<std::string> discipline_activations;
+    // Powers that restarted themselves (Auto Renew), for OnActivate<X> alone.
+    std::vector<std::string> discipline_restarts;
 
     const Rules& rules() const { return *rules_; }
 

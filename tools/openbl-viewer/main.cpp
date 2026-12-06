@@ -653,6 +653,8 @@ public:
     // First or third person; kept over level changes.
     virtual bool third_person() const { return false; }
     virtual void set_third_person(bool) {}
+    // The options' Auto Renew Disciplines (vdiscipline_allow_renewables).
+    virtual void set_allow_renewables(bool) {}
     // The weapon menu open (the items it offers, the highlighted one, the
     // menu's emblem, the item in use); empty: none.
     virtual std::tuple<std::vector<std::string>, std::size_t, std::string, std::string> item_menu() const {
@@ -1221,6 +1223,7 @@ public:
         return view;
     }
     bool third_person() const override { return camera_mode_.third_person(); }
+    void set_allow_renewables(bool on) override { simulation_->set_allow_renewables(on); }
     void set_third_person(bool on) override {
         camera_mode_.set_third_person(on);
         third_person_.settle(on);
@@ -2169,9 +2172,13 @@ public:
             }
             if (command_pressed(input, "vdiscipline_last") && !beast) {
                 const auto shown = c->shown_discipline();
-                const sim::Activation a = sim::activate_selected_discipline(*c);
-                if ((a == sim::Activation::Activated || a == sim::Activation::Renewed) && shown) {
+                const sim::Activation a = sim::activate_selected_discipline(*c, simulation_->allow_renewables());
+                // Raised, not renewed: a renewal changes no level and runs no action.
+                if (a == sim::Activation::Activated && shown) {
                     discipline_act(shown->discipline, c->current("Active_" + shown->discipline));
+                }
+                if (a == sim::Activation::Conditions) {
+                    simulation_->infobar("Need_More_Blood"); // 0x100d8d61.
                 }
                 if (a == sim::Activation::Targeted && shown) {
                     cast_targeted(player, camera, shown->discipline, shown->level);
@@ -9132,6 +9139,7 @@ int run(const Options& options) {
                     hud->set_stealth_target(scene->stealth_target());
                     hud->set_wielded(scene->wielded());
                     hud->set_allow_renewables(settings.auto_renew_disciplines);
+                    scene->set_allow_renewables(settings.auto_renew_disciplines);
                     {
                         std::vector<ui::Hud::BossBar> bars;
                         for (const game::BossBars::Bar& b : scene->bosses()) {

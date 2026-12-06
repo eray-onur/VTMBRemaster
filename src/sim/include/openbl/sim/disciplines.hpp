@@ -20,21 +20,28 @@ namespace openbl::sim {
 enum class Activation {
     Activated,  // Now active at the level asked.
     Renewed,    // Already active at it: its time extended.
+    TurnedOff,  // With Auto Renew, used while on: now off.
     Unknown,    // No such discipline (or no active stat for it).
     NotHad,     // The character lacks it, or that level of it.
     Targeted,   // Aimed at others: not yet.
-    Conditions, // An IncPredependency does not hold (no blood, dead, seen).
-    NotRenewable,
+    Conditions, // An IncPredependency does not hold: "Need More Blood".
+    Silent,     // Nothing happens and nothing is said (renewing without the blood; Obfuscate seen).
 };
 
 // Activates `discipline` ("Celerity") at `level` (1..its rating; 0: its
-// rating), as the original's vdiscipline.
-Activation activate_discipline(Character& character, std::string_view discipline, int level = 0);
+// rating), as the original's vdiscipline (UseDiscipline, vampire.dll
+// 0x100d8830; docs/scripting/disciplines.md#using-one). `allow_renewables`:
+// the cvar vdiscipline_allow_renewables (the options' Auto Renew
+// Disciplines), under which a renewable one that is on is turned off.
+Activation activate_discipline(Character& character, std::string_view discipline, int level = 0,
+                               bool allow_renewables = false);
 // Ends one (its effects come off); the original's vdiscipline_endall ends all.
 void end_discipline(Character& character, std::string_view discipline);
 void end_all_disciplines(Character& character);
-// Runs their durations `seconds` on, ending those that run out.
-void run_disciplines(Character& character, double seconds);
+// Runs their durations `seconds` on, ending those that run out; with
+// `allow_renewables`, a renewable one restarts instead while there is
+// blood (AutoRenew, 0x100d94a0).
+void run_disciplines(Character& character, double seconds, bool allow_renewables = false);
 
 struct ActiveDiscipline {
     std::string discipline; // "Celerity".
@@ -115,7 +122,12 @@ bool discipline_unready(const World& world, const Character& character, const Di
                         bool allow_renewables = false);
 // Activates the selected (shown) discipline, as the original's
 // vdiscipline_last; Unknown if there is none.
-Activation activate_selected_discipline(Character& character);
+Activation activate_selected_discipline(Character& character, bool allow_renewables = false);
+// What the HUD's message line says of a discipline's level changing (the
+// InfoBar's Discipline_Activated and _Deactivated): "Celerity ( 3 )",
+// "-Celerity ( 0 )" (vampire.dll's "%s ( %d )" and strings.txt's
+// UI_Discipline_Feedback), by the discipline's Name.
+std::string discipline_feedback(const Character& character, std::string_view discipline, int level, bool lowered);
 // What an activation's outcome tells the player, empty when it worked.
 std::string_view activation_message(Activation a);
 

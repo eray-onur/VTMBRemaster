@@ -549,13 +549,28 @@ TEST_CASE("Disciplines: activating, renewing, effects and running out") {
     CHECK(brujah.fx("Fx_Motion_Trail") == 1);
     REQUIRE(active_disciplines(brujah).size() == 1);
     CHECK(active_disciplines(brujah)[0].remaining == doctest::Approx(14));
-    // Again: renewed (Add_1, 14 more), another blood point.
+    CHECK(brujah.discipline_activations == std::vector<std::string>{"Active_Celerity"});
+    CHECK(discipline_feedback(brujah, "Active_Celerity", 1, false) == "Celerity ( 1 )");
+    CHECK(discipline_feedback(brujah, "Corpus_Vampirus", 0, true) == "-Blood Buff ( 0 )");
+    brujah.discipline_activations.clear();
+    // Again: renewed (Add_1, 14 more), another blood point, the bar full
+    // again; no sound, message or output.
+    run_disciplines(brujah, 4.0);
     CHECK(activate_discipline(brujah, "Celerity") == Activation::Renewed);
     CHECK(brujah.current("BloodPool") == 6);
-    CHECK(active_disciplines(brujah)[0].remaining == doctest::Approx(28));
+    CHECK(active_disciplines(brujah)[0].remaining == doctest::Approx(24));
+    CHECK(active_disciplines(brujah)[0].duration == doctest::Approx(24));
+    CHECK(brujah.discipline_activations.empty());
+    // Renewing needs no IncPredependency (Health < Max_Health here), only
+    // the blood.
+    run_disciplines(brujah, 4.0);
+    brujah.set("BloodPool", 0);
+    CHECK(activate_discipline(brujah, "Celerity") == Activation::Silent);
+    CHECK(active_disciplines(brujah)[0].remaining == doctest::Approx(20));
+    brujah.set("BloodPool", 6);
     CHECK(activate_discipline(brujah, "Celerity", 2) == Activation::NotHad);
     CHECK(activate_discipline(brujah, "Auspex") == Activation::NotHad);
-    run_disciplines(brujah, 27.5);
+    run_disciplines(brujah, 19.5);
     CHECK(brujah.current("Active_Celerity") == 1);
     run_disciplines(brujah, 1.0);
     CHECK(brujah.current("Active_Celerity") == 0);
@@ -571,9 +586,43 @@ TEST_CASE("Disciplines: activating, renewing, effects and running out") {
     CHECK(brujah.trait("Strength") == 5); // What dialogue tests read.
     end_all_disciplines(brujah);
     CHECK(brujah.current("Strength") == 1);
-    // Needs more than 2 blood.
+    // Needs more than 2 blood: "Need More Blood".
     brujah.set("BloodPool", 2);
     CHECK(activate_discipline(brujah, "Corpus_Vampirus") == Activation::Conditions);
+    CHECK(activation_message(Activation::Conditions) == "Need More Blood");
+    // Renewing it costs three.
+    brujah.set("BloodPool", 8);
+    REQUIRE(activate_discipline(brujah, "Corpus_Vampirus") == Activation::Activated);
+    CHECK(brujah.current("BloodPool") == 5);
+    CHECK(activate_discipline(brujah, "Corpus_Vampirus") == Activation::Renewed);
+    CHECK(brujah.current("BloodPool") == 2);
+    CHECK(activate_discipline(brujah, "Corpus_Vampirus") == Activation::Silent);
+    CHECK(brujah.current("BloodPool") == 2);
+    end_all_disciplines(brujah);
+
+    // Auto Renew (vdiscipline_allow_renewables): used while on, a renewable
+    // one turns off; run out, it restarts for a blood point with
+    // Initial_N at twice its level, OnActivate<X> again.
+    brujah.set("BloodPool", 8);
+    brujah.set("Potence", 1);
+    REQUIRE(activate_discipline(brujah, "Potence", 0, true) == Activation::Activated);
+    CHECK(activate_discipline(brujah, "Potence", 0, true) == Activation::TurnedOff);
+    CHECK(brujah.current("Active_Potence") == 0);
+    CHECK(brujah.current("BloodPool") == 7);
+    REQUIRE(activate_discipline(brujah, "Potence", 0, true) == Activation::Activated);
+    CHECK(brujah.current("BloodPool") == 6);
+    run_disciplines(brujah, 25.5, true);
+    CHECK(brujah.current("Active_Potence") == 1);
+    CHECK(brujah.current("BloodPool") == 5);
+    CHECK(brujah.discipline_restarts == std::vector<std::string>{"Active_Potence"});
+    // Without it the same runs out.
+    run_disciplines(brujah, 25.5, false);
+    CHECK(brujah.current("Active_Potence") == 0);
+    // Nor without the blood.
+    REQUIRE(activate_discipline(brujah, "Potence", 0, true) == Activation::Activated);
+    brujah.set("BloodPool", 0);
+    run_disciplines(brujah, 25.5, true);
+    CHECK(brujah.current("Active_Potence") == 0);
 
     // Auspex 1 on a Malkavian: Wits +1.
     Character malk = Character::from_template(rules, "Player_Malkavian", 0);
@@ -582,7 +631,7 @@ TEST_CASE("Disciplines: activating, renewing, effects and running out") {
     CHECK(malk.current("Wits") == wits + 1);
     run_disciplines(malk, 21);
     CHECK(malk.current("Wits") == wits);
-    // Without blood, nothing.
+    // Without blood: "Need More Blood".
     malk.set("BloodPool", 0);
     CHECK(activate_discipline(malk, "Auspex") == Activation::Conditions);
 

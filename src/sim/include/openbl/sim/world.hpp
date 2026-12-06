@@ -723,6 +723,11 @@ public:
     // HideCutsceneInterferingEntities): the makers make nothing meanwhile.
     void set_cutscene_hiding(bool hiding) { cutscene_hiding_ = hiding; }
     bool cutscene_hiding() const { return cutscene_hiding_; }
+    // The server cvar vdiscipline_allow_renewables, the options' Auto Renew
+    // Disciplines (0 by default): renewable disciplines restart as they run
+    // out and are turned off when used while on (docs/scripting/disciplines.md#using-one).
+    void set_allow_renewables(bool on) { allow_renewables_ = on; }
+    bool allow_renewables() const { return allow_renewables_; }
     bool npc_busy(EntityId id) const { return npc_busy_ && npc_busy_(id); }
     void set_trace(std::function<void(const TraceEntry&)> trace) { trace_ = std::move(trace); }
 
@@ -817,6 +822,7 @@ private:
     std::optional<std::string> camera_request_;
     std::optional<DialogueRequest> dialogue_request_;
     bool cutscene_hiding_ = false;
+    bool allow_renewables_ = false;
     std::vector<ScheduleRequest> schedule_requests_;
     std::optional<BarterRequest> barter_request_;
     std::optional<MapScreenRequest> map_screen_request_;

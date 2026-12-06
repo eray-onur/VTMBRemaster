@@ -96,6 +96,8 @@ Whole features the game holds but never shows (cut content) are in [CUT_CONTENT.
 | Sound DSP | Preset algorithms `FEEDBACK4` and `MOD3` run their last processor and return an earlier one's result; `RVA`'s room delays space the largest dimension by the other pair's gap; `AMP` stores its `vfeed` and never uses it, and tests its clip threshold (scaled to 32767) against 4096, so only thresholds below 0.125 clip ([AUDIO.md](AUDIO.md#room-effects)) | Kept (no shipped preset the game reaches uses them) |
 | Character sheet | The line between a discipline's name and its dots (`VUnderscoreLabel`, `client.dll` `0x1017d5b0`) describes its row without setting the level, so the box tells of the level of whichever dot was pointed at before, another discipline's included ([UI.md](UI.md#the-description-box)) | Fixed (the line counts as the name) |
 | Sound DSP | The spatial pass pushes two equal sides apart by moving the right one, so in the open the right ear hears everything 25 ms after the left ([AUDIO.md](AUDIO.md#room-effects)) | Kept |
+| Auto Renew | A discipline restarting itself (`AutoRenew`, `vampire.dll` `0x100d94a0`) passes its level to `PostRaise` as both the levels added and those there, so its new time is `Initial_N` at twice its level (Auspex 1 gets 24 s, not 20) ([disciplines.md](scripting/disciplines.md#using-one)) | Kept |
+| Discipline durations | `Initial_N` and `Add_N` are read as `(int)` of the float, so Blood Healing's 0.1 s is 0 (its timer runs out at once) | Kept |
 
 ## A limit kept on record
 

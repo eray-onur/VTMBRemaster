@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdlib>
 #include <sstream>
 
@@ -92,16 +93,24 @@ bool flag(const formats::StatDef& d, std::string_view key) {
     return formats::vdata_field(d.fields, key) == "1";
 }
 
+// Initial_N or Add_N, read as whole seconds (CVStatInfo_t's load,
+// 0x101fe4b1: (int) of the float, so Blood_Healing's 0.1 is 0).
 double duration_of(const std::vector<float>& durations, int level) {
     if (durations.empty()) {
         return 0;
     }
-    return durations[static_cast<std::size_t>(std::clamp(level, 1, static_cast<int>(durations.size())) - 1)];
+    return std::trunc(durations[static_cast<std::size_t>(std::clamp(level, 1, static_cast<int>(durations.size())) - 1)]);
+}
+
+// Renewing passes this many blood points straight off the pool: three
+// for Blood Buff (its id, 4, hard-coded at 0x100d8d97), else one.
+int renew_cost(std::string_view discipline) {
+    return formats::iequals(discipline, "Corpus_Vampirus") ? 3 : 1;
 }
 
 } // namespace
 
-Activation activate_discipline(Character& character, std::string_view discipline, int level) {
+Activation activate_discipline(Character& character, std::string_view discipline, int level, bool allow_renewables) {
     const Rules& rules = character.rules();
     const formats::StatDef* def = discipline_def(rules, discipline);
     const std::string name = active_name(def ? std::string_view(def->internal_name) : discipline);
@@ -119,35 +128,45 @@ Activation activate_discipline(Character& character, std::string_view discipline
     if (formats::vdata_field(def->fields, "Is_Instant") == "0") {
         return Activation::Targeted;
     }
-    for (const std::string& condition : active->inc_predependencies) {
-        // ObfuscateCanInc is the engine's, not a stat: whether no one sees the
-        // player (openbl/sim/perception.hpp).
-        if (condition.starts_with("ObfuscateCanInc")) {
-            if (character.watched) {
-                return Activation::Conditions;
-            }
-            continue;
-        }
-        if (!dependency_holds(character, condition)) {
-            return Activation::Conditions;
-        }
-    }
     const int now = character.current(name);
-    auto& time = character.discipline_time[name];
-    if (now == level) {
-        // Renewing: more time, at the cost of activating.
-        if (!flag(*def, "Is_Renewable")) {
-            return Activation::NotRenewable;
+    // With Auto Renew (IsRenewable is the flag and the cvar, 0x101fec30),
+    // using one that is on turns it off, at any level: no blood back.
+    if (allow_renewables && flag(*def, "Is_Renewable") && now > 0) {
+        end_discipline(character, def->internal_name);
+        return Activation::TurnedOff;
+    }
+    if (now >= level) {
+        // On at the level asked (a passive one, as every vanilla instant
+        // one is, is raised to its dots, so: on at its dots): renewed,
+        // whatever its Is_Renewable says (0x100d8d7c). The blood straight
+        // off the pool, without its Inc actions or IncPredependencies; Add_N
+        // more seconds; the HUD's bar full again. No sound, message or
+        // output; without the blood, nothing.
+        const int cost = renew_cost(def->internal_name);
+        if (character.current("BloodPool") < cost) {
+            return Activation::Silent;
         }
-        run_inc_actions(character, *active, level);
-        const double add = duration_of(active->add_durations, level);
+        character.add("BloodPool", -cost);
+        auto& time = character.discipline_time[name];
         if (time.remaining >= 0) {
-            time.remaining += add;
-            time.duration += add;
+            time.remaining += duration_of(active->add_durations, now);
+            time.duration = time.remaining;
         }
-        character.discipline_activations.push_back(name);
         return Activation::Renewed;
     }
+    for (const std::string& condition : active->inc_predependencies) {
+        // ObfuscateCanInc is the engine's, not a stat: whether no one sees the
+        // player (openbl/sim/perception.hpp). Obfuscate failing with 2
+        // blood or more says nothing (0x100d8cf1, 0x100d8d56); else "Need More Blood".
+        const bool held = condition.starts_with("ObfuscateCanInc") ? !character.watched
+                                                                     : dependency_holds(character, condition);
+        if (!held) {
+            return formats::iequals(def->internal_name, "Obfuscate") && character.current("BloodPool") >= 2
+                       ? Activation::Silent
+                       : Activation::Conditions;
+        }
+    }
+    auto& time = character.discipline_time[name];
     for (const std::string& e : effects_at(*active, now)) {
         character.remove_effect(e);
     }
@@ -192,7 +211,7 @@ void end_all_disciplines(Character& character) {
     }
 }
 
-void run_disciplines(Character& character, double seconds) {
+void run_disciplines(Character& character, double seconds, bool allow_renewables) {
     std::vector<std::string> ended;
     for (auto& [name, time] : character.discipline_time) {
         if (time.remaining < 0) {
@@ -202,9 +221,28 @@ void run_disciplines(Character& character, double seconds) {
             continue; // Keeping still: its timer paused.
         }
         time.remaining -= seconds;
-        if (time.remaining <= 0) {
-            ended.push_back(name.substr(7)); // After "Active_".
+        if (time.remaining > 0) {
+            continue;
         }
+        // Auto Renew (AutoRenew, 0x100d94a0, from the expiry, 0x10230910):
+        // a renewable one restarts itself for a blood point (Blood Buff's
+        // too) while the pool has one, its new time Initial_N at twice its
+        // level (PostRaise given the level as both what is added and what
+        // was there, 0x100d9220: Initial_2 at level 1, Initial_5 from 3),
+        // with OnActivate<X> again.
+        const formats::StatDef* def = discipline_def(character.rules(), std::string_view(name).substr(7));
+        const formats::StatDef* active = character.rules().stat(name);
+        const int level = character.current(name);
+        if (allow_renewables && def && active && flag(*def, "Is_Renewable") && level > 0 &&
+            character.current("BloodPool") >= 1) {
+            character.add("BloodPool", -1);
+            const double initial = duration_of(active->initial_durations, std::min(2 * level, 5));
+            time.remaining = initial;
+            time.duration = initial;
+            character.discipline_restarts.push_back(name);
+            continue;
+        }
+        ended.push_back(name.substr(7)); // After "Active_".
     }
     for (const std::string& d : ended) {
         end_discipline(character, d);
@@ -383,15 +421,27 @@ bool discipline_unready(const World& world, const Character& character, const Di
     return power && world.discipline_hits().ready_at(power->internal_name) > world.time();
 }
 
-Activation activate_selected_discipline(Character& character) {
+Activation activate_selected_discipline(Character& character, bool allow_renewables) {
     const auto shown = character.shown_discipline();
-    return shown ? activate_discipline(character, shown->discipline, shown->level) : Activation::Unknown;
+    return shown ? activate_discipline(character, shown->discipline, shown->level, allow_renewables)
+                 : Activation::Unknown;
+}
+
+std::string discipline_feedback(const Character& character, std::string_view discipline, int level, bool lowered) {
+    if (discipline.starts_with("Active_")) {
+        discipline.remove_prefix(7);
+    }
+    const formats::StatDef* def = discipline_def(character.rules(), discipline);
+    const std::string name = def && !def->name.empty() ? def->name : std::string(discipline);
+    return (lowered ? "-" : "") + name + " ( " + std::to_string(level) + " )";
 }
 
 std::string_view activation_message(Activation a) {
     switch (a) {
     case Activation::Activated:
     case Activation::Renewed:
+    case Activation::TurnedOff:
+    case Activation::Silent:
         return {};
     case Activation::Unknown:
     case Activation::NotHad:
@@ -399,9 +449,7 @@ std::string_view activation_message(Activation a) {
     case Activation::Targeted:
         return "That power is aimed at others: the game casts it at whoever is in view.";
     case Activation::Conditions:
-        return "You cannot use that discipline now.";
-    case Activation::NotRenewable:
-        return "That discipline is already active.";
+        return "Need More Blood";
     }
     return {};
 }

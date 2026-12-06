@@ -1096,8 +1096,36 @@ void Player::discipline_sounds(World& world) {
         const formats::StatDef* def = c->rules().stat(power);
         return def ? std::string(formats::vdata_field(def->fields, key)) : std::string();
     };
-    // Turned on or renewed: its activation sound, then its loop while it lasts.
+    // events_player's OnActivate<X> (PostRaise, vampire.dll 0x100d9321,
+    // a table by the discipline's id, 1 to 11): only these eight have one,
+    // Presence's spelt "Presense".
+    auto on_activate = [&](std::string_view power) {
+        if (power.starts_with("Active_")) {
+            power.remove_prefix(7);
+        }
+        static constexpr std::pair<std::string_view, std::string_view> kOutputs[] = {
+            {"Auspex", "OnActivateAuspex"},       {"Celerity", "OnActivateCelerity"},
+            {"Corpus_Vampirus", "OnActivateCorpusVampirus"}, {"Fortitude", "OnActivateFortitude"},
+            {"Obfuscate", "OnActivateObfuscate"}, {"Potence", "OnActivatePotence"},
+            {"Presence", "OnActivatePresense"},   {"Protean", "OnActivateProtean"},
+        };
+        for (const auto& [discipline, output] : kOutputs) {
+            if (iequals(power, discipline)) {
+                for (const EntityId e : world.find_by_class("events_player")) {
+                    world.entity(e)->fire_output(world, output, id());
+                }
+            }
+        }
+    };
+    for (const std::string& power : std::exchange(c->discipline_restarts, {})) {
+        on_activate(power);
+    }
+    // Turned on: its output, the message line's "Celerity ( 3 )"
+    // (Discipline_Activated, 0x100d8cd7), its activation sound, then its
+    // loop while it lasts.
     for (const std::string& power : std::exchange(c->discipline_activations, {})) {
+        on_activate(power);
+        world.infobar("Discipline_Activated", discipline_feedback(*c, power, c->current(power), false));
         world.play_sound(id(), sound(power, "Snd_ActivateUI"), 1.0f, 0);
         if (!maintain_sounds_.contains(power)) {
             Sound s;
@@ -1115,6 +1143,9 @@ void Player::discipline_sounds(World& world) {
         }
         world.stop_sound(it->second);
         world.play_sound(id(), sound(it->first, "Snd_DeactivateUI"), 1.0f, 0);
+        // "-Celerity ( 0 )" (Discipline_Deactivated: run out, turned off or
+        // ended, 0x10230910).
+        world.infobar("Discipline_Deactivated", discipline_feedback(*c, it->first, c->current(it->first), true));
         it = maintain_sounds_.erase(it);
     }
 }

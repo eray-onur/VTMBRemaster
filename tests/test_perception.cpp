@@ -319,8 +319,8 @@ TEST_CASE("Perception integration: an NPC sees the player in front, hears it beh
     CHECK(world.perception().awareness(thug)->sees);
     CHECK(world.perception().player_seen());
     CHECK(player.character()->watched);
-    // Seen, Obfuscate will not start.
-    CHECK(sim::activate_discipline(*player.character(), "Obfuscate", 4) == sim::Activation::Conditions);
+    // Seen, Obfuscate will not start, and with the blood says nothing.
+    CHECK(sim::activate_discipline(*player.character(), "Obfuscate", 4) == sim::Activation::Silent);
 
     // Turned away: not seen; standing still, not heard either.
     face(toward + 180);
