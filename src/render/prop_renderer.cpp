@@ -54,6 +54,7 @@ constexpr std::uint32_t kAlphaTest = 1;
 constexpr std::uint32_t kUnlit = 4;
 constexpr std::uint32_t kSelfIllum = 8;
 constexpr std::uint32_t kTranslucent = 16;
+constexpr std::uint32_t kModulate = 32; // DecalModulate (prop.hlsl).
 constexpr std::uint32_t kMultiplyLayers = 64;
 constexpr std::uint32_t kAdditive = 128;
 constexpr std::uint32_t kEnvmap = 256;
@@ -107,6 +108,10 @@ PropRenderer::PropRenderer(rhi::Device& device, MaterialSystem& materials, const
             pipelines_[b][c] = device.create_pipeline(pd);
         }
     }
+    pd.blend = rhi::BlendMode::Modulate;
+    pd.depth_write = false;
+    pd.cull = rhi::CullMode::Back;
+    modulate_pipeline_ = device.create_pipeline(pd);
     sampler_ = device.create_sampler({});
 
     const PropLighting lighting(bsp);
@@ -211,31 +216,77 @@ void PropRenderer::place_decals(const formats::BspFile& bsp) {
             ++stats_.unplaced_decals;
             continue;
         }
-        // Models use the decal's $modelmaterial variant when it has one.
-        const RenderMaterial& draw_mat = mat.model_material.empty() ? mat : materials_.material(mat.model_material);
-        if (draw_mat.missing || draw_mat.modulate) {
-            ++stats_.unplaced_decals; // DecalModulate has no prop pipeline yet.
+        if (!make_decal(*best, mat, *best_decal)) {
+            ++stats_.unplaced_decals;
             continue;
         }
-        std::vector<Vertex> vertices;
-        for (std::size_t v = 0; v < best_decal->positions.size(); ++v) {
-            const auto& p = best_decal->positions[v];
-            const auto& n = best_decal->normals[v];
-            vertices.push_back({{p[0], p[1], p[2]}, {best_decal->uvs[v][0], best_decal->uvs[v][1]}, {n[0], n[1], n[2]}});
-        }
-        Decal decal;
-        decal.vertices = device_.create_buffer({vertices.size() * sizeof(Vertex), rhi::BufferUsage::Vertex},
-                                               std::as_bytes(std::span(vertices)));
-        decal.indices = device_.create_buffer({best_decal->indices.size() * sizeof(std::uint32_t), rhi::BufferUsage::Index},
-                                              std::as_bytes(std::span(best_decal->indices)));
-        decal.index_count = static_cast<std::uint32_t>(best_decal->indices.size());
-        decal.material = &draw_mat;
-        const rhi::Texture* textures[] = {draw_mat.base,     draw_mat.base2,    materials_.black_cube(),
-                                          materials_.white(), materials_.white(), materials_.white()};
-        decal.bind_group = device_.create_bind_group(*pipelines_[0][0], *sampler_, textures);
-        best->decals.push_back(std::move(decal));
         ++stats_.decals;
     }
+}
+
+bool PropRenderer::make_decal(Instance& inst, const RenderMaterial& mat, const formats::MeshDecal& projected) {
+    // Models use the decal's $modelmaterial variant when it has one.
+    const RenderMaterial& draw_mat = mat.model_material.empty() ? mat : materials_.material(mat.model_material);
+    if (draw_mat.missing || !draw_mat.base || projected.indices.empty()) {
+        return false;
+    }
+    std::vector<Vertex> vertices;
+    for (std::size_t v = 0; v < projected.positions.size(); ++v) {
+        const auto& p = projected.positions[v];
+        const auto& n = projected.normals[v];
+        vertices.push_back({{p[0], p[1], p[2]}, {projected.uvs[v][0], projected.uvs[v][1]}, {n[0], n[1], n[2]}});
+    }
+    Decal decal;
+    decal.vertices = device_.create_buffer({vertices.size() * sizeof(Vertex), rhi::BufferUsage::Vertex},
+                                           std::as_bytes(std::span(vertices)));
+    decal.indices = device_.create_buffer({projected.indices.size() * sizeof(std::uint32_t), rhi::BufferUsage::Index},
+                                          std::as_bytes(std::span(projected.indices)));
+    decal.index_count = static_cast<std::uint32_t>(projected.indices.size());
+    decal.material = &draw_mat;
+    const rhi::Texture* textures[] = {draw_mat.base,     draw_mat.base2,    materials_.black_cube(),
+                                      materials_.white(), materials_.white(), materials_.white()};
+    decal.bind_group = device_.create_bind_group(*pipelines_[0][0], *sampler_, textures);
+    inst.decals.push_back(std::move(decal));
+    if (inst.decals.size() > kMaxModelDecals) {
+        retired_decals_.emplace_back(std::move(inst.decals.front()), draws_);
+        inst.decals.erase(inst.decals.begin());
+    }
+    return true;
+}
+
+bool PropRenderer::add_decal(std::int32_t entity, const std::string& material, const formats::Vec3& origin) {
+    const RenderMaterial& mat = materials_.material(material);
+    if (mat.missing || mat.skip || !mat.base) {
+        return false;
+    }
+    const auto& size = mat.base->desc();
+    const float width = static_cast<float>(size.width) * mat.decal_scale;
+    const float height = static_cast<float>(size.height) * mat.decal_scale;
+    constexpr float kReach = 8.0f;
+    const glm::vec3 o(origin[0], origin[1], origin[2]);
+    Instance* best = nullptr;
+    std::optional<formats::MeshDecal> best_decal;
+    for (Instance& inst : instances_) {
+        if (inst.hidden || (entity >= 0 ? inst.entity != entity : inst.entity >= 0)) {
+            continue;
+        }
+        const glm::mat4 m = glm::make_mat4(inst.transform.data());
+        const glm::vec3 c(m * glm::vec4(glm::make_vec3(inst.model->center.data()), 1.0f));
+        if (glm::length(o - c) > inst.model->radius + kReach) {
+            continue;
+        }
+        const glm::mat4 inv = glm::inverse(m);
+        const glm::vec3 lo(inv * glm::vec4(o, 1.0f));
+        const glm::vec3 z = glm::normalize(glm::vec3(inv * glm::vec4(0, 0, 1, 0)));
+        const glm::vec3 y = glm::normalize(glm::vec3(inv * glm::vec4(0, 1, 0, 0)));
+        auto d = formats::project_mesh_decal(inst.model->positions, inst.model->triangle_indices, {lo.x, lo.y, lo.z},
+                                             width, height, {z.x, z.y, z.z}, {y.x, y.y, y.z}, kReach);
+        if (d && (!best_decal || d->distance < best_decal->distance)) {
+            best = &inst;
+            best_decal = std::move(d);
+        }
+    }
+    return best && make_decal(*best, mat, *best_decal);
 }
 
 bool PropRenderer::add_instance(const formats::BspFile& bsp, const PropLighting& lighting, const std::string& path,
@@ -360,7 +411,11 @@ bool PropRenderer::set_entity_model(std::int32_t entity, const std::string& path
             inst.envmapped = inst.envmapped || mesh.material->envmap;
             inst.has_translucent = inst.has_translucent || mesh.material->translucent;
         }
-        inst.decals.clear(); // (Placed on the old model's faces.)
+        // (Placed on the old model's faces: kept a while for the frames drawing them.)
+        for (Decal& decal : inst.decals) {
+            retired_decals_.emplace_back(std::move(decal), draws_);
+        }
+        inst.decals.clear();
         fit_box(inst);
         changed = true;
     }
@@ -755,16 +810,18 @@ void PropRenderer::draw_instance(rhi::CommandList& cmd, const std::array<float, 
             cmd.draw_indexed(mesh.index_count, mesh.first_index);
         }
     }
-    // Decals on this prop: alpha-blended over it, lit like it.
+    // Decals on this prop: alpha-blended over it, lit like it; a
+    // DecalModulate one darkening or lightening what is there.
     for (const Decal& decal : inst.decals) {
         const RenderMaterial& m = *decal.material;
-        bind(*pipelines_[1][0]);
+        bind(m.modulate ? *modulate_pipeline_ : *pipelines_[1][0]);
         cmd.set_vertex_buffer(*decal.vertices);
         cmd.set_index_buffer(*decal.indices);
         bound.model = nullptr;
         pc.alpha_ref = m.alpha_ref;
         pc.flags = (m.alpha_test ? kAlphaTest : 0) | ((m.unlit || settings.fullbright) ? kUnlit : 0) |
-                   (m.self_illum ? kSelfIllum : 0) | kTranslucent | light_bits | fade_bits;
+                   (m.self_illum ? kSelfIllum : 0) | kTranslucent | (m.modulate ? kModulate : 0) | light_bits |
+                   fade_bits;
         pc.params_index = (m.params_index < rows ? m.params_index : 0) | block_bits;
         cmd.set_bind_group(*decal.bind_group);
         cmd.push_constants(&pc, sizeof(pc));
@@ -986,6 +1043,10 @@ void PropRenderer::update_lighting(const std::array<float, LightStyles::kCount>&
 void PropRenderer::draw_opaque(rhi::CommandList& cmd, const std::array<float, 16>& view_projection,
                                const PropDrawSettings& settings) {
     const std::size_t rows = build_shader_data(settings);
+    ++draws_;
+    while (!retired_decals_.empty() && draws_ - retired_decals_.front().second > 64) {
+        retired_decals_.pop_front();
+    }
     // Placed once and bound again at each pipeline change: a copy per change
     // ran out of the frame's shader data in busy views (ch_temple_1).
     cmd.set_pipeline(*pipelines_[0][0]);

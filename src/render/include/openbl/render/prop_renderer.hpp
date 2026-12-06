@@ -7,6 +7,7 @@
 #include "openbl/render/dynamic_light.hpp"
 #include "openbl/render/entity_state.hpp"
 #include "openbl/formats/bsp.hpp"
+#include "openbl/formats/mesh_decal.hpp"
 #include "openbl/formats/visibility.hpp"
 #include "openbl/formats/draw_order.hpp"
 #include "openbl/render/fog.hpp"
@@ -17,6 +18,7 @@
 #include "openbl/rhi/rhi.hpp"
 
 #include <array>
+#include <deque>
 #include <memory>
 #include <optional>
 #include <span>
@@ -117,6 +119,16 @@ public:
     // `rebind`: another renderer drew since this one last did.
     void draw_translucent_item(rhi::CommandList& cmd, std::uint32_t index, bool rebind);
 
+    // A decal made in play on a prop (a bullet's hole;
+    // docs/scripting/damage.md#impact-effects): on the model of map or
+    // runtime entity `entity` (-1: the static prop nearest `origin` within
+    // 8 units), projected onto its mesh where `origin` lies, in its model
+    // space so that it follows the prop; the material's $modelmaterial
+    // variant when it has one. At most 50 on a prop, the oldest going
+    // (r_maxmodeldecal). False if it lies on none.
+    bool add_decal(std::int32_t entity, const std::string& material, const formats::Vec3& origin);
+    static constexpr std::size_t kMaxModelDecals = 50;
+
     // A model drawn for an entity made while the map runs (a dropped
     // weapon), posed by its first sequence, lit where it lies; it follows
     // the entity's state as map entities do. False if the model does not load.
@@ -180,6 +192,10 @@ private:
         float alpha = 1.0f;                 // This frame's fade: 0 hidden, 1 solid.
     };
 
+    // A decal projected onto `inst` (in its model space), drawn with `mat`'s
+    // model variant; the oldest past kMaxModelDecals goes. False if `mat`
+    // cannot be drawn.
+    bool make_decal(Instance& inst, const RenderMaterial& mat, const formats::MeshDecal& projected);
     // `pose`: the sequence (by label; "#0": the model's first) that poses
     // the mesh, at its first frame, or at step k of n with "label@k/n";
     // empty: the mesh as stored (static props). Each path and pose is
@@ -218,6 +234,11 @@ private:
     PropStats stats_;
     std::unique_ptr<rhi::Sampler> sampler_;
     std::array<std::array<std::unique_ptr<rhi::Pipeline>, 2>, 3> pipelines_; // [blend][cull]
+    std::unique_ptr<rhi::Pipeline> modulate_pipeline_; // DecalModulate decals.
+    // Decals gone (the oldest past the cap, a model swapped) kept a while
+    // for the frames still drawing with them, by the draw they went at.
+    std::deque<std::pair<Decal, std::uint64_t>> retired_decals_;
+    std::uint64_t draws_ = 0;
     std::unordered_map<std::string, std::unique_ptr<Model>> models_; // Null caches failures.
     // A model's files as parsed, kept for its poses (each pose is skinned
     // from them without reading and parsing them again); null: unreadable.

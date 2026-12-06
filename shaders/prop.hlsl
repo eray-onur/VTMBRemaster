@@ -22,6 +22,7 @@ static const uint kAlphaTest = 1;
 static const uint kUnlit = 4;
 static const uint kSelfIllum = 8;
 static const uint kTranslucent = 16;
+static const uint kModulate = 32;       // DecalModulate: the blend makes 2 x texture x what is there.
 static const uint kMultiplyLayers = 64;
 static const uint kAdditive = 128;
 static const uint kEnvmap = 256;
@@ -153,6 +154,13 @@ float4 ps_main(VSOutput input) : SV_Target {
     }
     if (pc.flags & kAlphaTest) {
         clip(base.a - pc.alpha_ref);
+    }
+    if (pc.flags & kModulate) {
+        // As the world's modulating decals: 2 * src * dst on encoded values;
+        // fog and the prop's fade take it to neutral (0.5).
+        const float fog = fog_amount(input.depth_z.x, input.depth_z.y, material_params[0], material_params[1]);
+        const float fade = 1.0 - (float)(pc.flags >> kFadeShift) / 255.0;
+        return float4(lerp(base.rgb, float3(0.5, 0.5, 0.5), max(fog, 1.0 - fade)), 1.0);
     }
     float3 light = input.light;
     float4 bump = float4(0.0, 0.0, 1.0, 1.0);

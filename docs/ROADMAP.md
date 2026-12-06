@@ -132,7 +132,8 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [ ] Particles: calibrate units and colour scale on more captures (one done: barrel fire), rain streaks 1.6× as bright as the original's (count and length match), bouncing (`self`) and `vdecal` collisions, refraction, script-started effects, fire light
 - [x] Decals: faces just behind the decal, displacements, and props (`$modelmaterial`); 4,520 of 4,609 on the world plus a few on props
 - [x] Decals: the original's placement rule read from `engine.dll` (within 4 units of a face's plane; displacements by bounds overlap); the remaining ~85 float too far from any surface for the original to draw them either; displacements now follow the original ([formats/maps.md](formats/maps.md#decals-infodecal))
-- [ ] Decals: `DecalModulate` on props; confirm orientation against the original
+- [x] Decals: `DecalModulate` on props (a modulating pipeline for the prop shader), bullet holes on props in play, 50 a prop at most ([scripting/damage.md](scripting/damage.md#impact-effects))
+- [ ] Decals: confirm orientation against the original
 - [x] Cloth simulation for hair and clothing on characters: Verlet particles with the model's constraints (second group as minimum distances), capsules, shape pull; viewer `--no-cloth` ([ANIMATION.md](ANIMATION.md))
 - [ ] Cloth: props, once physics and scripts move them (at rest they settle within about 1 unit of their authored shape; the only animated ones are `ch_temple_2`'s hidden broken panels; [ANIMATION.md](ANIMATION.md#cloth)); the unknown piece parameter and settings records, comparison with the running game
 - [ ] Animation: confirm the third fade time (+620) and the last two combo-window values in the running game

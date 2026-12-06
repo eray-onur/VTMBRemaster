@@ -5638,8 +5638,8 @@ private:
     // A bullet's hole where a shot met a surface (docs/scripting/damage.md#impact-effects):
     // only the bullet impact group leaves one, by the surface's own material,
     // on the world and on brush entities (riding on those that move, gone
-    // with a breakable; a breakable's glass takes its break marks).
-    // *Not yet:* on props.
+    // with a breakable; a breakable's glass takes its break marks), and on
+    // props, by their $surfaceprop's material (riding on them).
     void bullet_hole(const sim::Trace& t, const std::string& item) {
         if (!world_ || t.fraction >= 1.0f || sim::impact_group(*simulation_, item) != "bullet") {
             return;
@@ -5647,6 +5647,9 @@ private:
         const sim::Entity* e = t.entity > 0 ? simulation_->entity(static_cast<sim::EntityId>(t.entity)) : nullptr;
         const bool brush = e && std::string_view(e->value("model")).starts_with("*");
         if (t.entity > 0 && !brush) {
+            if (props_) {
+                props_->add_decal(t.entity, sim::bullet_decal(surface_hit(t).material, false, melee_rng_), t.end);
+            }
             return;
         }
         std::string decal;
@@ -5656,7 +5659,10 @@ private:
         if (decal.empty()) {
             decal = sim::bullet_decal(simulation_->surface(t.texinfo).game_material, false, melee_rng_);
         }
-        world_->add_decal(decal, t.end, 4.0f, t.normal, brush ? t.entity : -1);
+        if (!world_->add_decal(decal, t.end, 4.0f, t.normal, brush ? t.entity : -1) && !brush && props_) {
+            // No brush face there: a static prop's (the world's trace takes them in).
+            props_->add_decal(-1, decal, t.end);
+        }
     }
     void resolve_npc_blow(sim::Player& player, const game::NpcBlow& blow) {
         simulation_->note_combat();
