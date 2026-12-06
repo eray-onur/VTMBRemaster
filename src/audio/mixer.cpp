@@ -43,12 +43,19 @@ void Mixer::callback(void* self, SDL_AudioStream* stream, int additional, int) {
 }
 
 void Mixer::mix(float* out, int frames) {
+    const bool frenzy = frenzy_.load();
+    const bool filtering = frenzy || filter_.level() > 0.0f;
+    if (filtering) {
+        filtered_.assign(static_cast<std::size_t>(frames) * 2, 0.0f);
+    }
     {
         std::lock_guard lock(mutex_);
         for (auto& [id, s] : sounds_) {
             if (s.finished || (paused_ && s.voice.pausable)) {
                 continue;
             }
+            // The game's sounds go through the frenzy's filter while it is heard.
+            float* const into = filtering && s.voice.pausable ? filtered_.data() : out;
             const formats::AudioClip& clip = *s.clip;
             const std::size_t length = clip.frames();
             const bool loops = s.voice.loop || clip.loop.has_value();
@@ -90,17 +97,23 @@ void Mixer::mix(float* out, int frames) {
                 if (stereo) {
                     const float a = samples[2 * i] + (samples[2 * j] - samples[2 * i]) * t;
                     const float b = samples[2 * i + 1] + (samples[2 * j + 1] - samples[2 * i + 1]) * t;
-                    out[2 * f] += a * gl;
-                    out[2 * f + 1] += b * gr;
+                    into[2 * f] += a * gl;
+                    into[2 * f + 1] += b * gr;
                 } else {
                     const float a = samples[i] + (samples[j] - samples[i]) * t;
-                    out[2 * f] += a * gl;
-                    out[2 * f + 1] += a * gr;
+                    into[2 * f] += a * gl;
+                    into[2 * f + 1] += a * gr;
                 }
                 s.frame += step;
             }
             s.left = s.voice.left;
             s.right = s.voice.right;
+        }
+    }
+    if (filtering) {
+        filter_.process(filtered_.data(), frames, frenzy);
+        for (int i = 0; i < frames * 2; ++i) {
+            out[i] += filtered_[static_cast<std::size_t>(i)];
         }
     }
     // Samples are 16-bit integers: to -1..1, the master volume, and clipped.

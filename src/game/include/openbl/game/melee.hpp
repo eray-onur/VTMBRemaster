@@ -89,6 +89,9 @@ public:
     // last to the side, else the last for none.
     const MeleeAttack* choose(std::uint32_t held, bool airborne) const;
     const MeleeAttack* find(std::string_view label) const;
+    // The attacks whose sequences are of `activity` (the frenzy's
+    // ACT_ATTACK_FRENZY), whatever the weapon.
+    std::vector<const MeleeAttack*> of_activity(std::string_view activity) const;
     bool empty() const { return ground_.empty() && air_.empty(); }
     // A fighter's reaction by activity (blocks, guards, dodges, knockbacks,
     // the recoil when a blow is blocked): the weapon's own sequence for

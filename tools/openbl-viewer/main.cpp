@@ -1234,10 +1234,19 @@ public:
                 if (characters_) {
                     characters_->set_player_weapon(wield_model_);
                 }
+                // The shadow's attacks, which the player copies: ACT_ATTACK_FRENZY
+                // (frenzy_attack_01 to 03 of shared/<gender>/frenzy.mdl), with
+                // the fists' dice.
+                if (game::MeleeMoves frenzy = game::MeleeMoves::load(gfs_, body_model_, "FRENZY");
+                    !frenzy.of_activity("ACT_ATTACK_FRENZY").empty()) {
+                    melee_moves_ = std::move(frenzy);
+                }
                 frenzy_target_ = sim::kNoEntity;
                 frenzy_tried_ = -10;
             } else {
                 std::cout << "frenzy: ends\n";
+                fighter_.stop();
+                wield(wielded_); // Its own moves back.
                 if (player.feeding() != sim::kNoEntity && !simulation_->frenzy().grapple()) {
                     player.stop_feeding(*simulation_);
                 }
@@ -1750,6 +1759,10 @@ public:
             animation.restart = fighter_.count();
         } else if (const game::MeleeAttack* guard = guarding_ ? melee_moves_.reaction("ACT_PREBLOCK") : nullptr) {
             animation.sequence = guard->label; // The guard, held.
+        } else if (simulation_->frenzy().frenzying() && animation.sequence == "run") {
+            // The shadow's run, copied (ACT_RUN_FRENZY; the first of its three).
+            animation.sequence = "frenzy_aggressive_run";
+            animation.move_yaw = 0.0f;
         } else if (fists_ && animation.sequence == "idle01") {
             // Fists readied, standing: the fighting stance (ACT_READY_FISTS),
             // as footage of the original shows.
@@ -4087,6 +4100,12 @@ private:
         camera.yaw = std::remainder(camera.yaw + turn, 360.0f);
         cmd.yaw = yaw;
         cmd.forward = dist > 40.0f ? 1.0f : 0.0f;
+        if (cmd.forward > 0.0f) {
+            // The shadow runs at its run's own pace (frenzy_aggressive_run,
+            // 193 units a second), and the player copies its place.
+            const float r = yaw / 57.29577951308232f;
+            cmd.driven = std::array<float, 2>{std::cos(r) * kFrenzyRun, std::sin(r) * kFrenzyRun};
+        }
         if (dist > 90.0f || goal != o) {
             frenzy_near_since_ = fight_clock_;
             return;
@@ -4107,8 +4126,18 @@ private:
             frenzy_strikes_ = true;
         }
         if (frenzy_strikes_ || (dist > 44.0f && fight_clock_ - frenzy_near_since_ > 1.5f)) {
-            fighter_.attack(melee_moves_, dist > 48.0f ? game::buttons::Forward : 0u, !player.on_ground(),
-                            player_clock_);
+            // One of ACT_ATTACK_FRENZY's three, by their weights (33 each:
+            // SelectWeightedSequence), at the fists' rate.
+            const auto attacks = melee_moves_.of_activity("ACT_ATTACK_FRENZY");
+            if (attacks.empty()) {
+                fighter_.attack(melee_moves_, dist > 48.0f ? game::buttons::Forward : 0u, !player.on_ground(),
+                                player_clock_);
+            } else if (!fighter_.current() && player_clock_ - frenzy_attacked_ >= fighter_.attack_rate) {
+                const game::MeleeAttack* a =
+                    attacks[std::uniform_int_distribution<std::size_t>(0, attacks.size() - 1)(melee_rng_)];
+                fighter_.start(*a, player_clock_);
+                frenzy_attacked_ = player_clock_;
+            }
             simulation_->perception().note_player_action(sim::kObfuscateAttacking);
         }
     }
@@ -5767,6 +5796,8 @@ private:
     // feed on it, and whether that was refused (it is struck from then on).
     sim::EntityId frenzy_target_ = sim::kNoEntity;
     float frenzy_tried_ = -10;
+    float frenzy_attacked_ = -10; // When its last attack began (the player's clock).
+    static constexpr float kFrenzyRun = 192.952f; // frenzy_aggressive_run's ground speed.
     bool frenzy_strikes_ = false;
     float frenzy_near_since_ = 0; // Since when it has been within 90 units, in a straight line.
     std::vector<formats::Vec3> frenzy_way_; // The nodes still to pass on the way to it.
@@ -7468,6 +7499,8 @@ int run(const Options& options) {
             // the player and the camera stay put.
             game::Dialogue* talk = session ? session->dialogue() : nullptr;
             mixer.update();
+            // Frenzying, the game's sounds through the frenzy's filter (DSP preset 140).
+            mixer.set_frenzy_filter(scene && scene->frenzying());
             if (world_sounds) {
                 // Heard from where the picture is drawn from; Source's +y is left.
                 const float yaw = glm::radians(camera.render_from ? camera.render_from->yaw : camera.yaw);

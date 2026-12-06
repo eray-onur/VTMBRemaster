@@ -5,6 +5,7 @@
 // not) into one stream on the default audio device. Without an audio device
 // it plays nothing and every sound has ended at once. See docs/AUDIO.md.
 
+#include "openbl/audio/dsp.hpp"
 #include "openbl/formats/wav.hpp"
 
 #include <atomic>
@@ -12,6 +13,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <vector>
 
 struct SDL_AudioStream;
 
@@ -57,6 +59,9 @@ public:
     void set_paused(bool paused);
     // Every sound's loudness, 0..1 (the options' Volume).
     void set_volume(float volume);
+    // The frenzy's filter on the game's (pausable) sounds while `on`
+    // (FrenzyFilter: dsp_presets.txt's preset 140; docs/AUDIO.md#the-frenzys-filter).
+    void set_frenzy_filter(bool on) { frenzy_.store(on); }
     // Frees finished sounds (call once a frame).
     void update();
 
@@ -82,6 +87,9 @@ private:
     Sound next_ = 1;
     bool paused_ = false;
     std::atomic<float> volume_{1.0f};
+    std::atomic<bool> frenzy_{false};
+    FrenzyFilter filter_{kRate};
+    std::vector<float> filtered_; // The game's sounds this buffer, while filtered.
 };
 
 } // namespace openbl::audio

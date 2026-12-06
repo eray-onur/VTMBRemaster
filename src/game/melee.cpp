@@ -164,6 +164,17 @@ const MeleeAttack* MeleeMoves::reaction(std::string_view activity) const {
     return nullptr;
 }
 
+std::vector<const MeleeAttack*> MeleeMoves::of_activity(std::string_view activity) const {
+    std::vector<const MeleeAttack*> out;
+    for (const MeleeAttack& a : all_) {
+        if (a.file && a.sequence < a.file->sequences.size() &&
+            formats::iequals(a.file->sequences[a.sequence].activity_name, activity)) {
+            out.push_back(&a);
+        }
+    }
+    return out;
+}
+
 const MeleeAttack* MeleeMoves::choose(std::uint32_t held, bool airborne) const {
     const std::vector<MeleeAttack>& candidates = airborne && !air_.empty() ? air_ : ground_;
     const std::uint32_t moving = held & buttons::Movement;

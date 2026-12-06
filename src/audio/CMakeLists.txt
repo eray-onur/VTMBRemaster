@@ -1,4 +1,4 @@
-add_library(openbl_audio mixer.cpp spatial.cpp)
+add_library(openbl_audio dsp.cpp mixer.cpp spatial.cpp)
 add_library(openbl::audio ALIAS openbl_audio)
 
 target_include_directories(openbl_audio PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)

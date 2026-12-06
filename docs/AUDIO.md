@@ -97,6 +97,14 @@ It is panned across two speakers as Source does: right = gain (1 + *d*) / 2, lef
 
 Not yet: room effects (`RoomDSP`, `dsp_room`, the dry flag), occlusion by walls, Source's widening of near sounds to both speakers, ducking under speech.
 
+## The frenzy's filter
+
+While the player frenzies, `vampire.dll` sets `dsp_player` to 140, `scripts/dsp_presets.txt`'s "Frenzy player DSP", one of the Troika presets past 139: `LINEAR`, mix 0.2 to 0.8, a 70 s duration and a 0.75 s fade; in series a chorus (`CRS`: a sine at 10 Hz, depth 1.0, mix 0.7) and a low-pass (`FLT LP`: 3000 Hz, `MED` quality, gain 0.9). A delay line is written but commented out.
+
+OpenBL: `audio::FrenzyFilter`, which the mixer runs over the game's (pausable) sounds while the viewer says the player frenzies (`Mixer::set_frenzy_filter`); the menus' sounds and the music stay clean. Test: "Frenzy: the filter on the game's sounds" in `tests/test_frenzy.cpp`.
+
+*OpenBL's:* the chorus's delay (10 ms, swung 5 ms either way at full depth), the filters (two 12 dB-an-octave Butterworth sections) and the mix (always 0.8: the preset's level-driven mix is not read) are its own, Source's DSP code not being read; it fades in over 0.1 s and out over 0.75 s.
+
 ## The mixer
 
 `audio::Mixer` mixes every sound in software into one 48 kHz stereo float stream on the default device (SDL3), resampling each at its pitch with linear interpolation. Each sound has left and right gains, eased over a buffer when they change. A clip whose file marks a loop loops over it; one told to loop and marking none loops whole. Pausing holds the game's sounds; music marked `NoPause`, the menus' sounds and conversation voices play on. The options' volume scales the whole mix. Files are decoded off the main thread (a scheme's music is minutes of MP3); decoded files no sound uses are dropped once they take more than 256 MB.
