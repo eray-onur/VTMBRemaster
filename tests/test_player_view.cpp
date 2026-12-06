@@ -349,6 +349,10 @@ TEST_CASE("Player body: sequences from movement") {
     climb = body.update({0, 0, -30}, 0, false, false, false, 90, 0, dt, 0, 1);
     CHECK(climb.sequence == "ladder_up");
     CHECK(climb.rate == 0.0f);
+    // Sliding along it climbs on the spot (OpenBL's: the original holds it).
+    climb = body.update({0, 50, 0}, 0, false, false, false, 90, 0, dt, 0, 1);
+    CHECK(climb.sequence == "ladder_up");
+    CHECK(climb.rate == 1.0f);
     // Hanging there long: still climbing, not falling (off the ground, not in the air).
     climb = body.update({0, 0, 0}, 0, false, false, false, 90, 0, 2.0f, 0, 1);
     CHECK(climb.sequence == "ladder_up");

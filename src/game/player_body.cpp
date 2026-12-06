@@ -137,9 +137,13 @@ BodyAnimation BodyAnimator::update(const formats::Vec3& velocity, float facing, 
     if (ladder != 0) {
         // Down (ACT_CLIMB_DOWN) when sinking faster than 40 units a second,
         // else up (ACT_CLIMB_UP), held while within 40 either way; at the
-        // usual rate, not paced by the climb (0x10164bb8).
+        // usual rate, not paced by the climb (0x10164bb8). OpenBL's: sliding
+        // along the ladder (faster than 10 a second over the ground) plays
+        // the climb up too, where the original holds it (its first person
+        // never shows the body there; the models have no sideways climb).
+        const bool sliding = speed > 10.0f;
         out.sequence = velocity[2] < -40.0f ? "ladder_down" : "ladder_up";
-        out.rate = std::abs(velocity[2]) < 40.0f ? 0.0f : 1.0f;
+        out.rate = std::abs(velocity[2]) < 40.0f && !sliding ? 0.0f : 1.0f;
         out.speed = 0.0f;
         out.move_yaw = 0.0f;
         landing_ = 0.0f;
