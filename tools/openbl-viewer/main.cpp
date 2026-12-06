@@ -712,11 +712,14 @@ render::CharacterRenderer* characters_ = &characters;
         // square on through the panel's 35 degrees. *OpenBL's:* the
         // original's camera (offset 32, -20, -190, tilt 8, 0x10174063)
         // was not followed to its matrices.
+        // A standing body's 72 units on the model's origin, whatever its
+        // hull (some bodies' hulls are their poses' boxes: the male
+        // Gangrel's runs from -52 to 68, which sat it in the air, far off).
+        constexpr float kBody = 72.0f;
         const float span = 2.0f * std::tan(glm::radians(kFov) * 0.5f);
-        const float distance = std::max(hi[2] - lo[2], 1.0f) / ((0.952f - 0.226f) * span);
+        const float distance = kBody / ((0.952f - 0.226f) * span);
         const float seen = span * distance; // The panel's height in units, at the model.
-        view = glm::translate(glm::mat4(1.0f),
-                              glm::vec3(-0.072f * seen * aspect, -(0.952f - 0.5f) * seen - lo[2], -distance)) *
+        view = glm::translate(glm::mat4(1.0f), glm::vec3(-0.072f * seen * aspect, -(0.952f - 0.5f) * seen, -distance)) *
                axes;
     } else {
         const float ex = std::max(-lo[0], hi[0]), ey = std::max(-lo[1], hi[1]);
@@ -8438,9 +8441,31 @@ int run(const Options& options) {
                     panel->tilt = 8.0f;
                     panel->width = static_cast<std::uint32_t>(std::max(1.0f, r.w));
                     panel->height = static_cast<std::uint32_t>(std::max(1.0f, r.h));
+                    // Dragged across with the left button it turns, 1440
+                    // degrees over the panel's width (0x1018bdc0), as on the
+                    // character screen; a new body starts unturned.
+                    if (panel->model != panel_model) {
+                        panel_model = panel->model;
+                        panel_yaw = 0.0f;
+                    }
+                    const auto [ww, wh] = window.size();
+                    const float sx = static_cast<float>(device->frame_width()) / static_cast<float>(std::max(ww, 1));
+                    const float px = input.mouse_x() * sx, py = input.mouse_y() * sx;
+                    if (input.pressed(platform::MouseButton::Left)) {
+                        panel_dragging = px >= r.x && px <= r.x + r.w && py >= r.y && py <= r.y + r.h;
+                    } else if (!input.down(platform::MouseButton::Left)) {
+                        panel_dragging = false;
+                    }
+                    if (panel_dragging && r.w > 0) {
+                        panel_yaw = std::remainder(panel_yaw + input.mouse_dx() * sx * 1440.0f / r.w, 360.0f);
+                    }
+                    panel->yaw = panel_yaw;
+                } else {
+                    panel_dragging = false;
                 }
                 scene->set_panel(panel);
-                scene->draw(*cmd, camera.projection(aspect), camera.view(), camera, time);
+                // On the menus' clock: no game runs to move the scene's.
+                scene->draw(*cmd, camera.projection(aspect), camera.view(), camera, static_cast<float>(menu_clock));
                 ui_renderer->begin(device->frame_width(), device->frame_height(), menu_clock);
                 if (creation) {
                     sheet->model_picture = scene->panel_texture();

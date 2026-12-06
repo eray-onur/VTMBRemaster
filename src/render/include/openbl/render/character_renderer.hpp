@@ -551,6 +551,7 @@ private:
     struct PanelState {
         Instance inst;
         std::string model, activity;
+        float last_cycle = 0; // A loop's cycle going back: it has ended, pick again.
     };
     std::optional<PanelState> panel_;
     // The translucent pass under way (begin_translucent).

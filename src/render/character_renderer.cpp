@@ -433,20 +433,35 @@ void CharacterRenderer::set_panel_model(const std::optional<PanelModel>& panel, 
     PanelState& state = *panel_;
     Instance& inst = state.inst;
     // Its activity, begun again each time it ends (SetSequence by activity,
-    // 0x1018bc30).
+    // 0x1018bc30), a sequence of it picked by weight each time (the
+    // Gangrel's three charsheet fidgets: crouched head down, looking up,
+    // sniffing).
     const auto play = [&]() {
-        const auto found = library_.find_sequence(state.model, [&](const formats::MdlSequence& s) {
+        const auto found = library_.find_sequences(state.model, [&](const formats::MdlSequence& s) {
             return formats::iequals(s.activity_name, panel->activity);
         });
-        if (found) {
-            inst.player->play(found->file, found->sequence, time);
+        if (found.empty()) {
+            return;
         }
+        std::vector<int> weights;
+        for (const auto& ref : found) {
+            weights.push_back(ref.file->sequences[ref.sequence].activity_weight);
+        }
+        const auto& pick = found[anim::pick_weighted(weights, inst.idle_seed)];
+        inst.player->play(pick.file, pick.sequence, time);
     };
     if (state.activity != panel->activity) {
         state.activity = panel->activity;
         play();
-    } else if (inst.player->current() && inst.player->cycle(time) >= 1.0f) {
-        play();
+        state.last_cycle = 0;
+    } else if (inst.player->current()) {
+        const float cycle = inst.player->cycle(time);
+        if (cycle >= 1.0f || cycle < state.last_cycle) {
+            play();
+            state.last_cycle = 0;
+        } else {
+            state.last_cycle = cycle;
+        }
     }
     const glm::mat4 m = glm::rotate(glm::mat4(1.0f), glm::radians(panel->yaw), glm::vec3(0, 0, 1));
     std::memcpy(inst.transform.data(), glm::value_ptr(m), sizeof(inst.transform));

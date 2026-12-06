@@ -220,7 +220,9 @@ OpenBL: `render::CharacterRenderer::set_panel_model`, `draw_panel` (the model po
 
 Creation's sheet has the character standing on it too, on both tabs (the Base tab's street, faint behind the Sheet tab's windows), in the clothes it starts in, drawn by the creation's own renderer (no map is running: the viewer's `EmptyScene` makes one over the game's files when first asked; `draw_model_panel` is shared with the map's scene).
 
-*Not yet:* `ammoinfomodel`, turning creation's model by dragging.
+The character screen's framing is of a standing body's 72 units on the model's origin, not the model's hull: some male bodies' hulls are their poses' boxes (the Gangrel's runs from −52 to 68, the Ventrue's to 101), which sat the Gangrel in the air and far off, much smaller than the original's (footage: the prologue's Base tab, `1_Prologue part 1`, at 9 s). The fit, 72 units over 72.6% of the panel's height, is the original's camera's: 190 units off through 35 degrees, zoomed by `modelpanel_scalar`, 1.2. The activity's sequence is picked by weight each time its loop ends (the Gangrel's three fidgets: crouched head down, looking up, sniffing). Creation's model turns by dragging as the character screen's does, and runs on the menus' clock (it stood frozen on its first frame).
+
+*Not yet:* `ammoinfomodel`; a crouched body sits about 40 pixels lower than the original's at 1280x720 (its lowest point 9 units under its origin is cut off; the original likely frames the sequence's own box).
 
 ## Main menu
 
