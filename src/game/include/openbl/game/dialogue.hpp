@@ -78,9 +78,10 @@ public:
     std::size_t last_pick_number() const { return last_pick_number_; }
     // Counts the NPC lines said so far: changes when a new line starts.
     std::uint64_t said() const { return said_; }
-    // The current line's voice files, best first: line<N>_col_m.mp3 for a
-    // Malkavian, _col_f for a female player, then _col_e and _col_n (the
-    // spreadsheet columns of the Malkavian, female and normal text).
+    // The current line's voice file: line<N>_col_n.mp3 for a Malkavian
+    // where the line has a Malkavian text, _col_f for a woman where it has
+    // a female text of its own, else _col_e (none to fall back on). Empty
+    // with no line.
     std::vector<std::string> voice_files() const;
 
     // Picks reply `i` (0-based); out of range does nothing.

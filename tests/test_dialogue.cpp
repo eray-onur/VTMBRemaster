@@ -231,6 +231,30 @@ TEST_CASE("Dialogue: conditions, discipline replies, links and dots as the origi
     CHECK_FALSE(again.active());
 }
 
+// The voice letter (vampire.dll 0x100e15c0): the Malkavian column's 'n',
+// else the plain 'e'; nothing to fall back on.
+TEST_CASE("Dialogue: a Malkavian hears _col_n where the line has a Malkavian text") {
+    const std::string dlg = row("1", "Hello.", "#", "", "", "Hello, moon child.") + row("2", "Next.", "11") +
+                            row("11", "Plain.", "#") + row("12", "Bye.", "0");
+    script::PythonHost host([](std::string_view) -> std::optional<std::string> { return std::nullopt; },
+                            [](std::string_view) {});
+    const sim::Rules rules = test::character_rules();
+    formats::BspFile bsp;
+    bsp.entity_pairs = formats::parse_bsp_entity_pairs(
+        R"({ "classname" "worldspawn" } { "classname" "npc_VPedestrian" "targetname" "doris" "dialogname" "x.dlg" })");
+    sim::World world(bsp, &host);
+    world.set_rules(&rules);
+    world.set_player_character(sim::Character::from_template(rules, "Player_Malkavian", 1));
+    host.bind(&world);
+    world.start();
+    world.spawn_player();
+    game::Dialogue d(formats::parse_dlg(dlg), world, host, 1, "sound/character/dlg/x");
+    CHECK(d.npc_text() == "Hello, moon child.");
+    CHECK(d.voice_files() == std::vector<std::string>{"sound/character/dlg/x/line1_col_n.mp3"});
+    d.choose(0);
+    CHECK(d.voice_files() == std::vector<std::string>{"sound/character/dlg/x/line11_col_e.mp3"});
+}
+
 TEST_CASE("Dialogue: the Santa Monica diner as the original shows it to a Gangrel") {
     const auto dir = test::game_dir();
     if (!dir) {

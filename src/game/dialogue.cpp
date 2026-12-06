@@ -511,19 +511,28 @@ std::vector<std::string> Dialogue::voice_files() const {
     if (voices_.empty() || !active_) {
         return out;
     }
+    // The one recording the line's texts point to (the letter, 0x100e15c0,
+    // called with 0 from generate_speech_filename, 0x100e175b): 'n' when the
+    // player is Malkavian and the line has a Malkavian text (the column
+    // letters "0XYKLMN"), else 'f' for a woman when the line has a female
+    // text of its own, else 'e'. There is no other to fall back on: a line
+    // whose file is missing is silent (20 Malkavian and 6 female texts;
+    // the Prince's 8 _col_m takes are never played).
+    const auto at = find_npc_line(npc_line_);
+    if (!at) {
+        return out;
+    }
+    const formats::DlgLine& line = file_.lines[*at];
     const sim::Player* player = world_.player();
     const sim::Character* c = player ? player->character() : nullptr;
-    std::string columns;
-    if (c && c->current("Clan") == *sim::clan_number("Malkavian")) {
-        columns += 'm';
+    char col = 'e';
+    if (c && c->current("Clan") == *sim::clan_number("Malkavian") && !read_field(line.malkavian_text).empty()) {
+        col = 'n';
+    } else if (c && !c->male() && !read_field(line.female_text).empty() &&
+               read_field(line.female_text) != read_field(line.male_text)) {
+        col = 'f';
     }
-    if (c && !c->male()) {
-        columns += 'f';
-    }
-    columns += "en";
-    for (const char col : columns) {
-        out.push_back(voices_ + "/line" + std::to_string(npc_line_) + "_col_" + col + ".mp3");
-    }
+    out.push_back(voices_ + "/line" + std::to_string(npc_line_) + "_col_" + col + ".mp3");
     return out;
 }
 
