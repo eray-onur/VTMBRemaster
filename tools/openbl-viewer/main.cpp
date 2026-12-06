@@ -3228,6 +3228,16 @@ private:
                 }
                 continue;
             }
+            // 4020: a targeted power's callback (CBaseCombatCharacter::
+            // HandleAnimEvent, 0x1032e330; docs/scripting/disciplines.md#callbacks):
+            // Purge's victim vomiting takes its damage now.
+            if (ev.id == 4020) {
+                const sim::EntityId on = mine && p ? p->id() : id;
+                if (const float dealt = simulation_->discipline_hits().callback(*simulation_, on, ev.options); dealt > 0) {
+                    std::cout << "discipline: " << ev.options << " callback, " << dealt << " damage\n";
+                }
+                continue;
+            }
             const std::string model = mine ? body_model_ : std::string(e->value("model"));
             const bool female = mine ? player_female_ : sim::npc_female(*simulation_, id);
             const auto mdl = npc_actions_.model(formats::normalize_game_path(model));

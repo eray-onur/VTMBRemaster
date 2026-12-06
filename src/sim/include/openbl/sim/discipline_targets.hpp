@@ -108,6 +108,14 @@ public:
     // ShouldRemove_OnTakeDamage and _OnWasBumped: the hits on `victim` so marked end.
     void on_damage(World& world, EntityId victim);
     void on_bump(World& world, EntityId victim);
+    // A power's callback (CVTgt_DisciplineFXMgr_t, 0x101e3e70, from the
+    // animation event 4020 its victim plays, CBaseCombatCharacter::
+    // HandleAnimEvent 0x1032e330; its options the power's InternalName):
+    // while `target` is under `power`'s hit, that hit table's OnCallback
+    // block applied, its caster the attacker: Dmg_Health, a percent of
+    // Max_Health (Thaumaturgy's Purge: humans take their damage as they
+    // vomit). Its damage, 0 when none.
+    float callback(World& world, EntityId target, std::string_view power);
     const std::vector<DisciplineHit>& hits() const { return hits_; }
     const DisciplineHit* on(EntityId target) const;
     // Since the last call: the hits begun, and those ended (`interrupted`

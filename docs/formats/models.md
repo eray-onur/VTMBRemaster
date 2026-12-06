@@ -289,7 +289,7 @@ Blend grids step evenly from the start to the end value. Andrei's `run` blends `
 | 5005 | 1 | `Animalism/.../Anm_Lvl4_Activate.wav` | a sound by path |
 | 2070, 2071 | 36 | `Bip01 L MainTenticleRoot` | a physics chain (cloth) off and on by its root bone (Ming Xiao's tentacles regrowing; not built) |
 | 4005 | — | a number | sets the model's body group (`CBaseAnimating`, `0x6f0`) |
-| 4020 | 2 | `Thaumaturgy_Purge` | triggers a targeted discipline's effect (`CVTgt_DisciplineFXMgr_t`; not built) |
+| 4020 | 2 | `Thaumaturgy_Purge` | a targeted power's callback: the victim's hit table's `OnCallback` (`CVTgt_DisciplineFXMgr_t`; [disciplines.md](../scripting/disciplines.md#callbacks)) |
 | 1003 | 26 | `1`..`3` | fires the entity's numbered animation output (a monster class's table at `0x730`; not built); 1005 (1 use) `MX_CHARGE_ROAR` a sound |
 | 2022, 2060, 2100, 2101, 2006, 2021, 2040, 3001–3200 | 180 | `-22`, `Exhale 1.0 0.25 0.75` | knockback and breathing details, monsters' attack frames (OpenBL's melee uses the hit windows instead) |
 | 5001, 5003, 5011, 5013, 5021, 5023 | 146 | `4`, `0` | a gun's muzzle flash (`client.dll` `0x1009c970`, the weapon's model; `0x10099c00`, the view model's): at the weapon model's attachment `0` (5001, 5013), `1` (5003, 5021) or `2` (5011, 5023), with smoke for the first three. The emitters are the item's `muzzleflash_particle` and `muzzlesmoke_particle` (the view model's `viewmuzzleflash_particle`, `viewmuzzlesmoke_particle`; 7 items name them: `W_ThirtyEight_Emitter`, `W_SuperShotgun_Emitter`...), else `MuzzleFlash_Emitter`. The options (`4`) are not read. `CharacterRenderer::attachment_position`; the viewer's `muzzle_flash` |

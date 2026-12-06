@@ -441,6 +441,44 @@ void DisciplineHits::on_bump(World& world, EntityId victim) {
     }
 }
 
+float DisciplineHits::callback(World& world, EntityId target, std::string_view power) {
+    const DisciplineHit* h = nullptr;
+    for (const DisciplineHit& hit : hits_) {
+        if (hit.target == target && formats::iequals(hit.power, power)) {
+            h = &hit;
+            break;
+        }
+    }
+    if (!h || !world.rules()) {
+        return 0; // Over (or never): nothing (the hit's end forgets it).
+    }
+    const formats::DisciplineBlock* table = nullptr;
+    for (const formats::DisciplineTarget& p : world.rules()->discipline_targets) {
+        if (formats::iequals(p.internal_name, h->power)) {
+            table = p.hit(h->table);
+            break;
+        }
+    }
+    const formats::DisciplineBlock* on_callback = table ? table->block("OnCallback") : nullptr;
+    Character* victim = character_of(world, target);
+    if (!on_callback || !victim || dead(*victim)) {
+        return 0;
+    }
+    float damage = 0;
+    if (const std::string_view dmg = on_callback->field("Dmg_Health"); !dmg.empty()) {
+        damage = std::round(victim->current("Max_Health") * roll_range(dmg, rng_) / 100.0f);
+        if (damage > 0) {
+            Player* player = world.player();
+            if (player && target == player->id()) {
+                player->hurt(world, damage, 0, h->caster);
+            } else {
+                world.hurt_npc(target, damage, 0, h->caster);
+            }
+        }
+    }
+    return damage;
+}
+
 const DisciplineHit* DisciplineHits::on(EntityId target) const {
     for (const DisciplineHit& h : hits_) {
         if (h.target == target) {

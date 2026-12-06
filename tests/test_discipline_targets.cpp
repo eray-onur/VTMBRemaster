@@ -399,3 +399,50 @@ TEST_CASE("Discipline targets integration: Blood Shield takes half of each damag
     // Without it, damage goes on whole.
     CHECK(player.hurt(w, 4.0f, 0) == 4);
 }
+
+TEST_CASE("Discipline targets integration: Purge's damage lands on its callback, the event 4020") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    vfs::GameFileSystem gfs(*dir);
+    game::Session session(gfs, {});
+    session.start("sm_hub_1");
+    sim::World& w = session.world();
+    sim::Player& player = *w.player();
+    player.character()->set("BloodPool", 10);
+    const auto folk = w.find("pedestrian_male");
+    REQUIRE_FALSE(folk.empty());
+    const sim::EntityId victim = folk.front();
+    const formats::Vec3 at = player.feet();
+    w.entity(victim)->place(w, {at[0] + 100.0f, at[1], at[2]}, 180.0f);
+    w.advance(0.1);
+    const formats::DisciplineTarget* purge = nullptr;
+    for (const formats::DisciplineTarget& p : w.rules()->discipline_targets) {
+        purge = p.internal_name == "Thaumaturgy_Purge" ? &p : purge;
+    }
+    REQUIRE(purge);
+    std::mt19937 rng{5};
+    sim::DisciplineHits& hits = w.discipline_hits();
+    sim::Character* c = w.character(victim);
+    REQUIRE(c);
+    const int full = sim::hit_points(*c);
+    // The hit itself does no damage to a human (Hit_Human has none).
+    REQUIRE(hits.use(w, player, *purge, victim, rng) == sim::UseOutcome::Used);
+    const sim::DisciplineHit* h = hits.on(victim);
+    REQUIRE(h);
+    CHECK(h->table == "Hit_Human");
+    CHECK(sim::hit_points(*c) == full);
+    // Its callback, as the victim's vomit_into plays the event 4020: its
+    // OnCallback's Dmg_Health, 30 to 50% of Max_Health.
+    const float dealt = hits.callback(w, victim, "Thaumaturgy_Purge");
+    const int max = c->current("Max_Health");
+    CHECK(dealt >= std::round(max * 0.3f) - 1);
+    CHECK(dealt <= std::round(max * 0.5f) + 1);
+    CHECK(sim::hit_points(*c) < full);
+    // Another power's name, or none in force: nothing.
+    CHECK(hits.callback(w, victim, "Dominate_Trance") == 0.0f);
+    w.advance(60.0);
+    CHECK(hits.callback(w, victim, "Thaumaturgy_Purge") == 0.0f);
+}
