@@ -218,3 +218,42 @@ TEST_CASE("NPC voices: a calmed NPC's idle lines are Upset") {
     CHECK(upset >= 1);
     CHECK(calm == 0);
 }
+
+TEST_CASE("NPC voices: in the alert state the idle line is Idle_Agitated") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {});
+    session.start("sm_hub_1");
+    sim::World& w = session.world();
+    const auto bums = w.find_by_name("haven_bum_male");
+    REQUIRE_FALSE(bums.empty());
+    const sim::EntityId bum = bums.front();
+    game::NpcVoices voices;
+    std::mt19937 rng(9);
+    game::NpcVoices::Senses senses;
+    // The bum looks into something (NpcReactions' Investigating: the alert
+    // state); everyone else flees or plays a reaction, not alert.
+    senses.owner = [](sim::EntityId) { return game::NpcOwner::Reacting; };
+    senses.in_pvs = [](sim::EntityId) { return true; };
+    senses.in_sight = [](sim::EntityId) { return true; };
+    senses.alert = [&](sim::EntityId id) { return id == bum; };
+    int agitated = 0, others = 0;
+    float t = 0;
+    for (int i = 0; i < 20000; ++i) {
+        t += 0.1f;
+        voices.update(w, t, rng, senses, {}, {});
+        for (const std::string& line : voices.take_log()) {
+            if (line.starts_with("haven_bum_male")) {
+                agitated += line.ends_with(": idle_agitated") ? 1 : 0;
+            } else if (line.ends_with(": idle_calm") || line.ends_with(": idle_agitated")) {
+                ++others;
+            }
+        }
+    }
+    MESSAGE(agitated << " Idle_Agitated lines in 2000 s");
+    CHECK(agitated >= 1);
+    CHECK(others == 0);
+}

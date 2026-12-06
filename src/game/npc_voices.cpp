@@ -176,11 +176,15 @@ void NpcVoices::update(sim::World& world, float time, std::mt19937& rng, const S
         // Idle lines (GatherConditions, 0x1026ec30, each think): idle (at a
         // place, patrolling, following: the Idle state; fighting: the
         // Combat state, which the gate takes too, 0x1027a42f), not gagged
-        // (spawnflag 2), not talking, held or under a power.
+        // (spawnflag 2), not talking, held or under a power. *OpenBL's:*
+        // also the Alert state, as HL2's gate takes it: the original's
+        // refuses Alert, the one state whose mask picks Idle_Agitated, so
+        // that line never played (docs/scripting/voices.md, slip 2).
         const sim::Entity& e = *world.entity(id);
         const NpcOwner o = owner(id);
+        const bool alert = o == NpcOwner::Reacting && senses.alert && senses.alert(id);
         if (o != NpcOwner::Idle && o != NpcOwner::Visiting && o != NpcOwner::Patrolling && o != NpcOwner::Following &&
-            o != NpcOwner::Fighting) {
+            o != NpcOwner::Fighting && !alert) {
             continue;
         }
         if (e.spawnflags() & 2) {
@@ -209,10 +213,12 @@ void NpcVoices::update(sim::World& world, float time, std::mt19937& rng, const S
             }
         }
         // Else one time in a thousand (CAI_BaseNPC_IdleSound, 0x1026ed47):
-        // Upset when calmed (D_CALM), else Idle_Calm. (Comfort, one think in
-        // 21 while comforting someone, SCHED_TROIKA_COMFORT, is not built.)
+        // Idle_Agitated when its state's mask has 0x2 (the Alert state's),
+        // else Upset when calmed (D_CALM), else Idle_Calm. (Comfort, one
+        // think in 21 while comforting someone, SCHED_TROIKA_COMFORT, is
+        // not built.)
         if (roll(1, 1000)) {
-            say(world, id, senses.calm && senses.calm(id) ? "upset" : "idle_calm");
+            say(world, id, alert ? "idle_agitated" : senses.calm && senses.calm(id) ? "upset" : "idle_calm");
         }
     }
 }

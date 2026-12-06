@@ -37,6 +37,10 @@ public:
         std::function<bool(sim::EntityId)> insane;
         // Calmed (D_CALM: once mesmerized by Presence): its idle lines are Upset.
         std::function<bool(sim::EntityId)> calm;
+        // In the alert state (looking into something it heard or saw:
+        // NpcReactions' Investigating and Alert): its idle line is
+        // Idle_Agitated.
+        std::function<bool(sim::EntityId)> alert;
     };
     void update(sim::World& world, float time, std::mt19937& rng, const Senses& senses,
                 const std::vector<std::pair<sim::EntityId, NpcCombat::Cue>>& fight,

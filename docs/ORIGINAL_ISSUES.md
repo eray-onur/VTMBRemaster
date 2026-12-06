@@ -44,7 +44,7 @@ Whole features the game holds but never shows (cut content) are in [CUT_CONTENT.
 | Followers | `unfinishedHo` leaves `G.Whore_Follower` set; `endRomero` only prints (7) | Kept (vanilla script) |
 | Followers | Possession's boss is never cleared (only the constructor and `ResolveFollowerBoss` write it); the victim's death at the hit's end makes it moot ([followers.md](scripting/followers.md#possession)) | Kept (moot) |
 | Voices | `floatfreq` 8 turns floats off, yet 49 hub makers and the pier cops set it; X gives 1 in X + 1 ([voices.md](scripting/voices.md#the-originals-slips) 1) | Kept |
-| Voices | Idle_Agitated cannot play for any NPC but the zombies: the idle gate takes Idle and Combat, whose masks lack its bit, and refuses Alert, whose has it (2) | Kept |
+| Voices | Idle_Agitated cannot play for any NPC but the zombies: the idle gate takes Idle and Combat, whose masks lack its bit, and refuses Alert, whose has it (2) | Fixed: the gate takes Alert too, as HL2's does |
 | Voices | One stray numbered file silences a whole table's plain voice files; a pick can fall past the last file (3) | Not copied |
 | Voices | Dead voice slots and methods (5); female-player override folders none ship (6); misnamed files and sound groups (7) | Kept (data) |
 | Feeding bar | A victim with 15 blood or more never shows it (`SetFeed` hides at 15, `cmp edi, 0xf` at `0x10050463`, whatever the victim's full blood `+0x14cc` it has just read; [UI.md](UI.md#the-feeding-bar)) | Fixed (shown for any blood, at most full) |
