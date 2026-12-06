@@ -16,8 +16,8 @@ Scope: the shipped data and scripts (dialogue `.dlg`, Python level scripts, BSP 
 
 ## Engine facts used (read from `vampire.dll`)
 
-- **Dialogue conditions** (PC-line field 5) go through `CDialogDependency::Parse` (`0x100e8fdf`). It splits the text **once**, at the first `|` if there is one, otherwise at the first `&`. Each side is parsed by `0x102047d0`: the text is lower-cased, `-` becomes a space, and `strtok` is called twice to take a stat or feat name and then `atoi` of the next token. **Anything after those two tokens is ignored.** A side whose first token is not a stat goes to `TestPython`, which runs `PyRun_String(code, Py_eval_input=0x102, __main__)`. When that fails, it calls `PyErr_Print` and the condition is **false** (`0x100ea07f`, returns 0).
-- **NPC-line field 5 and every action field** are not dependencies. Dependency parsing is called only from process_pc_line, pc_passes_dependency, GetStartingLine and debug code. Both fields are run by `CDialog::CallEventScript` with `Py_single_input` (`0x100`, call at `0x100e5139`), so statements and `;` are legal there. A Python error stops the rest of that field.
+- **Dialogue conditions** (PC-line field 5) go through `CDialogDependency::Parse` (`0x100e8fc0`). It splits the text **once**, at the first `|` if there is one, otherwise at the first `&`; the sides are not split again, and a `;` is not a separator. Each side (`ParseDep`, `0x100e9290`) is a stat test when its first word names a stat or feat, else Python. The stat parser (`0x102047d0`) works on a lower-cased copy: `f_` or `m_` anywhere makes the test that gender's (and skips the first two characters), the first `-` becomes a space and makes it "at most", then `strtok` takes the name and `atoi` of the next word. **Anything after those two words is ignored**, and a second word that is no number gives 0 (`Humanity >= 5` tests "Humanity at least 0"). A Python side runs with `Py_eval_input`; when it raises, the side is **false**.
+- **NPC-line field 5 and every action field** are not dependencies: `CDialog::CallEventScript` (`0x100e4f30`) cuts the cell at its first `;`, or failing one its first `&`, again and again, and runs each piece on its own with `Py_single_input` (`0x100`, call at `0x100e5139`). A piece that raises does not stop the pieces after it. So `A & B` runs `A` and then `B`, but `A & B; C` runs `A & B` as one Python statement.
 - **`usescript`** on an NPC is evaluated (`0x102`, call at `0x100e0e5a`) only when no "(Starting Condition)" row matches.
 - **`pc.SetQuest`** returns `None` (`_Py_NoneStruct`, `0x1019987f`). Quest titles are matched with `Q_strnicmp(title, name, strlen(title))`, which is case-insensitive (`0x10221a79`).
 - **Map Python**: the 6th field of an output (`target,input,param,delay,times,<python>,`), `logic_pythoncheck.python_script` and `usescript` all run in `__main__`. `__main__` holds `from vampire import *`, `from vamputil import *` and `from <worldspawn levelscript> import *` (strings at `0x591960..`).
@@ -27,27 +27,8 @@ Scope: the shipped data and scripts (dialogue `.dlg`, Python level scripts, BSP 
 
 ## 1. Dialogue: options that never appear, or appear when they should not
 
-### 1.1 Windows "smart quotes" make conditions fail. Confirmed (UP fixes all)
-Bytes `0x93`/`0x94` (“ ”) stand in for `"`. Python 1.5 rejects them, so each condition fails to compile and stays false, and the option is never offered.
-
-| File:line (row) | Condition |
-|---|---|
-| `main characters/mingxiao.dlg` 43, 44 | `not IsClan(pc,“Toreador”)` / `IsClan(pc,“Toreador”)`. **Both** options after Ming Xiao's line 41 are hidden. |
-| mingxiao.dlg 182, 183, 184, 192, 212 | `IsClan(pc,“Toreador”)`, `IsClan(pc,“Ventrue”)` and similar |
-| mingxiao.dlg 322-326, 328 | all six clan-specific replies to line 321 (`IsClan(pc,“Nosferatu”)` …). Only row 329 is left. |
-| `main characters/regent.dlg` 273 | `pc.CalcFeat(“Persuasion”) <= 4` |
-| `hollywood/flynn.dlg` 14, 112 | `pc.CalcFeat(“Intimidate”) <= 5 and G.Flynn_Extra == 1`, `pc.CalcFeat(“Persuasion”) <= 5` |
-| `hollywood/andrei.dlg` 313 | `IsClan(pc,“Tremere”)` |
-| `chinatown/wongho.dlg` 585, 586 | `G.Mandarin_Knows == 1 and pc.CalcFeat(“Persuasion”) <= 6` (also: `Mandarin_Knows` is never set, see 1.5) |
-
-The same fault in **actions**, where the whole action is lost:
-
-| File:line | Action | Effect |
-|---|---|---|
-| `santa monica/cal.dlg` 151, 261 | `Whisper(“Crying”)`, `Whisper(“Deluded”)` | The Malkavian whisper never plays. |
-| `santa monica/chunk.dlg` 51 | `Whisper(“Deluded”); Chunk_Feed = 1` | Neither the whisper nor the assignment runs. `Chunk_Feed` is also a bare global, not `G.`. |
-
-**A player notices:** Ming Xiao's clan-flavoured conversation branches, and several persuasion fallbacks, are missing.
+### 1.1 Windows "smart quotes": not a bug
+Bytes `0x93`/`0x94` (“ ”) stand in for `"` in 22 conditions and 3 actions (Ming Xiao's clan branches, `regent.dlg` 273, `flynn.dlg` 14 and 112, `andrei.dlg` 313, `wongho.dlg` 585-586, Cal's and Chunk's whispers). The dialogue reader turns `0x93`, `0x94` and `0x92` into straight quotes as it reads each field (`0x100e7108`), so these run as written in vanilla. The Unofficial Patch rewrites them anyway. (`wongho.dlg` 585-586 still depend on `G.Mandarin_Knows`, which is never set: see 1.5.)
 
 ### 1.2 A stat check joined to Python with `and`/`or` instead of `&`/`|`. Confirmed (UP fixes most)
 The stat parser keeps the first two tokens and throws the rest away, so only the stat check counts. 29 rows:
@@ -65,12 +46,12 @@ The stat parser keeps the first two tokens and throws the rest away, so only the
 | `main characters/mingxiao.dlg` 522 | `Perception 4 or Wits 4` | Wits is never consulted. |
 | `brother_kanker.dlg` 35, `christopher.dlg` 164, `nines.dlg` 814, `e.dlg` 52, `phil.dlg` 42, `smblueblood.dlg` 167, `trip.dlg` 54 | `<Stat> N and G.<flag> ...` (`trip.dlg` 54: `Intimidate 3 and Seduction <= 2`) | The one-time or state flag is ignored, so the option repeats or shows out of turn. |
 
-### 1.3 Other conditions with a Python error, which are always false. Confirmed
+### 1.3 Other conditions with a Python error (always false), or a broken stat test. Confirmed
 | File:line | Condition | Effect |
 |---|---|---|
 | `downtown la/prince1.dlg` 674, 934, 963, 1059; `prince2.dlg` 294, 573, 1223 | `G.Prince_Hardwarn == 0 pc.masquerade == 4` (no `and`) | LaCroix's "hard warning" Auto-Link at Masquerade 4 never fires. The conversation falls through to Auto-End. UP rewrites these. |
-| `main characters/jack.dlg` 1832, 1833 | `Humanity >= 5` / `Humanity <= 4` | `Humanity` is not a Python name (NameError), so both answers about the hunter are gone and only 1834 is left. UP: `Humanity 5`/`Humanity -5`. |
-| `hollywood/romero.dlg` 539 | `Persuasion >= 4 & IsClan(pc,"Malkavian")` | The second token is not a number, so the text goes to Python, which raises NameError. The Malkavian version is hidden. |
+| `main characters/jack.dlg` 1832, 1833 | `Humanity >= 5` / `Humanity <= 4` | Stat tests whose value is `atoi(">=")` = 0 and `atoi("<=")` = 0, so both are "Humanity at least 0" and **both** answers about the hunter show, whatever the Humanity. UP: `Humanity 5`/`Humanity -5`. |
+| `hollywood/romero.dlg` 539 | `Persuasion >= 4 & IsClan(pc,"Malkavian")` | The left side is "Persuasion at least 0" (`atoi(">=")`), so the Persuasion 4 requirement is lost: any Malkavian gets the option. |
 | `main characters/mingxiao.dlg` 143 | `(perception -4 or intelligence -3) & G.Ming_Human == 0` | NameError, so the option is hidden. UP replaces it. |
 | `hollywood/vv.dlg` 794, 796, 797 | `G.Isaac_Quest == 1; G.Velvet_Snuff == 0` and similar (`;` inside an eval) | VV's "snuff film", "Ash" and "Isaac" topics never appear. UP fixes. |
 | `main characters/caine.dlg` 295 | `IsClan(pc,"Ventrue"); pc.CurrentMoney() >= 10` | The Ventrue "ten bucks" tip is never offered. UP fixes. |
@@ -128,7 +109,7 @@ Each one keeps a branch permanently on or permanently off.
 - **`giovanni/nadia.dlg` 72, 112, 262, 272**: `gio2_nadiaLeave()` is undefined; `giovanni.py` defines `nadiaLeave()`. NameError, so Nadia does not walk off after she is insulted. Confirmed.
 - **`giovanni/luca.dlg` 52, 54**: `Relay_Open_Front_Door()` calls an entity name as a function (NameError). Harmless: line 11 runs `gio1_openFront()`.
 - **`giovanni/nadia.dlg` 601, 611, 621** (placeholder "JDA im pissed JDA" lines): `Sequence_pull_lever_Nadia()`, an entity name called as a function. Suspect: the rows look unused.
-- **`santa monica/tourette.dlg` 721, 761**: `pc.SetQuest("Tourette",4) & pc.SetQuest("Warehouse",3)`. Both calls run, then `None & None` raises TypeError. Harmless.
+- **`santa monica/tourette.dlg` 721, 761**: `pc.SetQuest("Tourette",4) & pc.SetQuest("Warehouse",3)`. The action is cut at the `&`, so both calls run on their own. Not a bug.
 
 ### 1.8 Broken dialogue structure
 - **`chinatown/mandarin.dlg` 292, 293**: the Auto-Links point at rows 301 and 311, which are NPC rows (`#`) **with no text**. The conversation goes to an empty line. Likely (UP changes 292 to `0` and empties 293).
@@ -311,7 +292,7 @@ An odd number of `"` makes the KeyValues reader pair the rest of the block wrong
 
 | Area | Confirmed / Likely | Suspect |
 |---|---|---|
-| Dialogue: conditions (1.1-1.3, 1.6) | 77 rows across 17 entries | 1 |
+| Dialogue: conditions (1.2, 1.3, 1.6) | 55 rows across 16 entries (1.1 is not a bug) | 1 |
 | Dialogue: flag spellings (1.4) | 12 | 1 |
 | Dialogue: flags never set (1.5) | none | ~25 flags |
 | Dialogue: actions, structure, missing files (1.7-1.9) | 13 | 5 |

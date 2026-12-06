@@ -70,6 +70,9 @@ public:
     }
     // Runs Python source in __main__; false if it raised.
     bool exec(std::string_view source);
+    // Runs one statement as an interactive line (Py_single_input), as the
+    // original runs a piece of a dialogue cell; false if it raised.
+    bool exec_single(std::string_view source);
     // Evaluates an expression in __main__: its str(), or nullopt if it raised.
     std::optional<std::string> eval(std::string_view expression);
     // Evaluates an expression for its truth (Python's), or nullopt if it raised.

@@ -203,18 +203,28 @@ TEST_CASE("Dialogue: a female player hears Doris's other recording") {
 
 // The original's script cells: conditions split at '|' then '&', statements
 // at ';' and '&', curly quotes made straight; OneOfSet shows one of a set.
+// vampire.dll's rules (CallEventScript 0x100e4f30, CDialogDependency::Parse
+// 0x100e8fc0, ParseDep 0x100e9290): an action cut at its first ';', else
+// its first '&', each piece one statement; a condition split once, at '|'
+// else '&', a side a stat test by its first word (the rest ignored) or
+// Python; a ';' in a condition fails.
 TEST_CASE("Dialogue: compound conditions, joined statements, curly quotes, OneOfSet") {
     const std::string dlg =
-        row("1", "Line.", "#", "", "G.A = 1 & G.B = 2; G.C = 3 & G.Q = \x93yes\x94 & pc.BumpStat(\x93" "Computer\x94, 9)") +
+        row("1", "Line.", "#", "",
+            "G.A = 1; G.B = 2 & G.C = 3; G.Q = \x93yes\x94 & pc.BumpStat(\x93" "Computer\x94, 9)") +
         row("2", "Both.", "0", "Humanity 1 & G.A == 1") +
-        row("3", "Either.", "0", "G.A == 5 | G.B == 2") +
-        row("4", "Neither.", "0", "G.A == 5 | G.B == 5 & G.C == 3") +
+        row("3", "Either.", "0", "G.A == 5 | G.A == 1") +
+        row("4", "Neither.", "0", "G.A == 5 | G.B == 5 & G.A == 1") +
         row("5", "Curly.", "0", "G.Q == \x93yes\x94") +
         row("6", "One.", "0", "OneOfSet(1, 3)") +
         row("7", "Two.", "0", "OneOfSet(2, 3)") +
         row("8", "Three.", "0", "OneOfSet(3, 3)") +
         row("9", "Feat.", "0", "pc.CalcFeat(\"Strength\") >= 0") +
         row("10", "Bad feat.", "0", "pc.CalcFeat(\"Nonsense\") >= 0") +
+        row("12", "Tail ignored.", "0", "Humanity 1 and G.A == 9") +
+        row("13", "Semicolon.", "0", "G.A == 1; G.Q == 'yes'") +
+        row("14", "At most.", "0", "Humanity -1") +
+        row("15", "No number.", "0", "Humanity >= 99") +
         row("11", "", "") +
         row("41", "(Starting Condition)", "1", "1");
     std::map<std::string, std::string, std::less<>> files{{"python/vamputil.py", "import __main__\n"}};
@@ -234,16 +244,20 @@ TEST_CASE("Dialogue: compound conditions, joined statements, curly quotes, OneOf
     world.spawn_player();
     game::Dialogue d(formats::parse_dlg(dlg), world, host, 1);
     REQUIRE(d.active());
-    CHECK(host.eval("G.C") == "3");
+    CHECK(host.eval("G.A") == "1");
+    CHECK(host.eval("G.B") == "0"); // "G.B = 2 & G.C = 3" ran whole: a syntax error.
+    CHECK(host.eval("G.C") == "0");
     CHECK(host.eval("G.Q") == "yes");
     CHECK(world.player()->character()->current("Computer") == 5); // Raised a point a step, up to 5.
     const auto shown = texts(d);
-    REQUIRE(shown.size() == 5);
+    REQUIRE(shown.size() == 7);
     CHECK(shown[0] == "Both.");
     CHECK(shown[1] == "Either.");
     CHECK(shown[2] == "Curly.");
     CHECK((shown[3] == "One." || shown[3] == "Two." || shown[3] == "Three.")); // One of the set.
     CHECK(shown[4] == "Feat.");
+    CHECK(shown[5] == "Tail ignored.");
+    CHECK(shown[6] == "No number."); // atoi(">=") is 0: at least 0.
 }
 
 // The diner's talkers: the phone silenced on load (WillTalk 0), Doris's

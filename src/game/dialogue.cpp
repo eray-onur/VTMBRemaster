@@ -6,6 +6,7 @@
 #include <cctype>
 #include <cstdlib>
 #include <regex>
+#include <vector>
 
 namespace openbl::game {
 
@@ -147,14 +148,16 @@ std::string Dialogue::text_of(const formats::DlgLine& line) const {
 }
 
 std::string Dialogue::script_text(std::string text) {
-    // The original reads its dialogue files with Windows-1252 curly quotes
-    // made straight and tabs made spaces (CDialog's reader, 0x100e7108), so
-    // scripts written CalcFeat(\x93Persuasion\x94) run.
+    // The original reads its dialogue files with Windows-1252 curly double
+    // quotes and the closing single one made straight and tabs dropped
+    // (CDialog's field reader, 0x100e7108), so scripts written
+    // CalcFeat(\x93Persuasion\x94) run. (0x91, the opening single quote, is
+    // left as it is; the shipped files have it only in spoken text.)
     for (char& ch : text) {
         const auto u = static_cast<unsigned char>(ch);
         if (u == 0x93 || u == 0x94) {
             ch = '"';
-        } else if (u == 0x91 || u == 0x92) {
+        } else if (u == 0x92) {
             ch = '\'';
         } else if (ch == '\t') {
             ch = ' ';
@@ -164,83 +167,110 @@ std::string Dialogue::script_text(std::string text) {
 }
 
 void Dialogue::run(const std::string& statements) {
-    // CallEventScript (0x100e4f30): the cell split at ';', each piece at
-    // '&', each statement run on its own ("G.Therese_Quest = 2 &
-    // pc.SetQuest(\"Hotel\", 2)").
+    // CallEventScript (0x100e4f30): the cell cut at the first ';' left in it,
+    // or failing one its first '&', each piece run on its own as a single
+    // statement, a piece that raises not stopping the rest ("G.Therese_Quest
+    // = 2 & pc.SetQuest(\"Hotel\", 2)"; but "a & b; c" runs "a & b" whole).
     const std::string text = script_text(statements);
     std::size_t start = 0;
     while (start <= text.size()) {
-        std::size_t end = text.find_first_of(";&", start);
+        std::size_t end = text.find(';', start);
+        if (end == std::string::npos) {
+            end = text.find('&', start);
+        }
         if (end == std::string::npos) {
             end = text.size();
         }
         const std::string piece = text.substr(start, end - start);
         start = end + 1;
         if (piece.find_first_not_of(" ") != std::string::npos) {
-            scripts_.exec(piece.substr(piece.find_first_not_of(" ")));
+            scripts_.exec_single(piece.substr(piece.find_first_not_of(" ")));
         }
     }
 }
 
 bool Dialogue::holds(const std::string& condition, ReplyKind* kind) {
+    // CDialogDependency::Parse (0x100e8fc0): split once, at the first '|'
+    // (either side), else at the first '&' (both sides), else one test. The
+    // sides are not split again, and nothing else is: a ';' stays in the
+    // text (and fails as Python).
     const std::string text = script_text(condition);
-    std::size_t start = 0;
-    while (start <= text.size()) {
-        std::size_t end = text.find(';', start);
-        if (end == std::string::npos) {
-            end = text.size();
-        }
-        const std::string part = text.substr(start, end - start);
-        start = end + 1;
-        if (part.find_first_not_of(" ") != std::string::npos && !depends(part, kind)) {
-            return false;
-        }
+    if (const std::size_t bar = text.find('|'); bar != std::string::npos) {
+        const bool left = depends(text.substr(0, bar), kind);
+        const bool right = depends(text.substr(bar + 1), kind);
+        return left || right;
     }
-    return true;
+    if (const std::size_t amp = text.find('&'); amp != std::string::npos) {
+        const bool left = depends(text.substr(0, amp), kind);
+        const bool right = depends(text.substr(amp + 1), kind);
+        return left && right;
+    }
+    return depends(text, kind);
 }
 
-bool Dialogue::depends(const std::string& part, ReplyKind* kind) {
-    // CDialogDependency::Parse (0x100e9060): split at the first '|' (either
-    // side), else the first '&' (both sides), else one test.
-    if (const std::size_t bar = part.find('|'); bar != std::string::npos) {
-        return depends(part.substr(0, bar), kind) || depends(part.substr(bar + 1), kind);
+bool Dialogue::depends(const std::string& side, ReplyKind* kind) {
+    // ParseDep (0x100e9290): the side, spaces skipped, is a stat test when
+    // its name is a stat or feat, else Python (true or false; false if it
+    // raises). The stat parser (0x102047d0) works on a lower-cased copy:
+    // "f_" or "m_" anywhere in it makes the test that gender's and skips the
+    // copy's first two characters; its first '-' becomes a space and makes
+    // the test "at most"; then the first word is the name and the second,
+    // through atoi, the value. Anything after them is ignored ("Seduction 4
+    // and not IsMale(pc)" tests Seduction alone), and a value that is no
+    // number is 0.
+    const std::size_t first = side.find_first_not_of(" \n\r\v\f");
+    if (first == std::string::npos) {
+        return true;
     }
-    if (const std::size_t amp = part.find('&'); amp != std::string::npos) {
-        return depends(part.substr(0, amp), kind) && depends(part.substr(amp + 1), kind);
+    const std::string text = side.substr(first);
+    std::string copy = text;
+    for (char& ch : copy) {
+        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
     }
-    static const std::regex trait(R"(^\s*([A-Za-z_]+)\s*(-)?\s*(\d+)\s*$)");
+    int gender = -1; // 0 female, 1 male.
+    std::size_t from = 0;
+    if (copy.find("f_") != std::string::npos) {
+        gender = 0;
+        from = 2;
+    } else if (copy.find("m_") != std::string::npos) {
+        gender = 1;
+        from = 2;
+    }
+    copy = from < copy.size() ? copy.substr(from) : std::string();
+    bool at_most = false;
+    if (const std::size_t dash = copy.find('-'); dash != std::string::npos) {
+        copy[dash] = ' ';
+        at_most = true;
+    }
+    // strtok(" "): the first two words.
+    std::vector<std::string> words;
+    for (std::size_t at = 0; words.size() < 2 && at < copy.size();) {
+        const std::size_t start = copy.find_first_not_of(' ', at);
+        if (start == std::string::npos) {
+            break;
+        }
+        const std::size_t end = copy.find(' ', start);
+        words.push_back(copy.substr(start, end == std::string::npos ? std::string::npos : end - start));
+        at = end == std::string::npos ? copy.size() : end;
+    }
     const sim::Player* player = world_.player();
     const sim::Character* c = player ? player->character() : nullptr;
-    {
-        std::smatch m;
-        if (part.find_first_not_of(" ") == std::string::npos) {
-            return true;
-        }
-        if (std::regex_match(part, m, trait)) {
-            // "Trait N": at least N; "Trait -N": at most N. F_ and M_ traits
-            // are offered to that gender only.
-            std::string name = m[1].str();
-            if (name.size() > 2 && (name[0] == 'F' || name[0] == 'f' || name[0] == 'M' || name[0] == 'm') &&
-                name[1] == '_') {
-                const bool female = name[0] == 'F' || name[0] == 'f';
-                if (!c || c->male() == female) {
-                    return false;
-                }
-                name.erase(0, 2);
-            }
-            const auto value = c ? c->trait(name) : std::nullopt;
-            const int n = std::atoi(m[3].str().c_str());
-            if (!value || (m[2].matched ? *value > n : *value < n)) {
-                return false;
-            }
-            if (kind && kind_of_trait(name) != ReplyKind::Normal) {
-                *kind = kind_of_trait(name);
-            }
-            return true;
-        }
-        const std::size_t first = part.find_first_not_of(" ");
-        return scripts_.test(part.substr(first, part.find_last_not_of(" ") - first + 1)).value_or(false);
+    const std::optional<int> value = !words.empty() && c ? c->trait(words[0]) : std::nullopt;
+    if (!value) {
+        const std::size_t last = text.find_last_not_of(" ");
+        return scripts_.test(text.substr(0, last + 1)).value_or(false);
     }
+    if (gender >= 0 && c->male() != (gender == 1)) {
+        return false;
+    }
+    const int n = words.size() > 1 ? std::atoi(words[1].c_str()) : 0;
+    if (at_most ? *value > n : *value < n) {
+        return false;
+    }
+    if (kind && kind_of_trait(words[0]) != ReplyKind::Normal) {
+        *kind = kind_of_trait(words[0]);
+    }
+    return true;
 }
 
 void Dialogue::say(int line) {
