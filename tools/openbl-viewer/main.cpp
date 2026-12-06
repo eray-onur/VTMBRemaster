@@ -1549,13 +1549,18 @@ public:
         const auto eye = player.eye();
         camera.position = {eye[0], eye[1], eye[2]};
         // The view: at the eyes, or the third-person camera behind them.
-        // Unarmed (camera class noswitch), togglecamera (Z) flips it.
+        // togglecamera (Z; client.dll 0x100ff800) flips it: with a gun
+        // (camera class ranged) the choice is kept in camera_prefs; unarmed
+        // (noswitch) it simply flips. A melee weapon's third person is a flag
+        // of its own (+0xf8, set by its class, 0x1009c27c), and with it set
+        // and an item of type Weapon_Melee in hand (the item types' first,
+        // id 0: weapon info +0x24d0) togglecamera holsters it (inven_holster)
+        // and goes back to first person. Every melee item the player wields
+        // here is a Weapon_Melee; the claws (type hidden) would stay out, in
+        // third person.
         if (command_pressed(input, "togglecamera") && !beast) {
             if (gun_ready_) {
-                gun_ready_ = false; // Holstered.
-                if (characters_) {
-                    characters_->set_player_weapon({});
-                }
+                camera_mode_.toggle(game::CameraClass::Ranged);
             } else if (fists_) {
                 fists_ = false;
                 camera_mode_.set_third_person(false);
