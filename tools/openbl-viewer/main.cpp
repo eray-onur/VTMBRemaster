@@ -160,6 +160,7 @@ struct Options {
     struct Held {
         platform::Key key;
         float from = 0, until = 1e30f;
+        std::string name; // Set: a key by the original's name instead ("h", "LEFTARROW").
     };
     std::vector<Held> held;
     std::vector<float> clicks; // --click 1.0,1.3,...: the left mouse button pressed at these times (screenshot runs).
@@ -304,9 +305,10 @@ Options parse_args(int argc, char** argv) {
                 const auto it = std::find_if(std::begin(names), std::end(names),
                                              [&](const auto& n) { return formats::iequals(n.first, name); });
                 if (it == std::end(names)) {
-                    throw std::runtime_error("--hold: unknown key " + name);
+                    o.held.push_back({Key::Count, from, until, name}); // By the original's key name.
+                } else {
+                    o.held.push_back({it->second, from, until});
                 }
-                o.held.push_back({it->second, from, until});
                 at = comma + 1;
             }
         } else if (a == "--clan") {
@@ -1277,6 +1279,15 @@ public:
         cmd.jump = command_down(input, "+jump");
         cmd.crouch = command_down(input, "+duck");
         cmd.walk = command_down(input, "+speed");
+        cmd.up = (command_down(input, "+moveup") ? 1.0f : 0.0f) - (command_down(input, "+movedown") ? 1.0f : 0.0f);
+        // +left and +right turn the view at cl_yawspeed, 210 degrees a
+        // second, times cl_anglespeedkey (0.67) while +speed is held
+        // (CL_AdjustAngles, client.dll 0x101025f0 and 0x101025b0).
+        if (const float turn = (command_down(input, "+left") ? 1.0f : 0.0f) - (command_down(input, "+right") ? 1.0f : 0.0f);
+            turn != 0.0f) {
+            camera.yaw += turn * 210.0f * (cmd.walk ? 0.67f : 1.0f) * dt;
+            cmd.yaw = camera.yaw;
+        }
         sim::Player& player = simulation_->spawn_player();
         // A teleport that turns the view (point_teleport): level, along its facing.
         if (const auto yaw = player.take_view_yaw()) {
@@ -1673,6 +1684,28 @@ public:
         // and goes back to first person. Every melee item the player wields
         // here is a Weapon_Melee; the claws (type hidden) would stay out, in
         // third person.
+        // holster (H): the weapon in hand put away, the hands taken
+        // (client.dll's holster sends inven_holster: vampire.dll 0x100d5f10
+        // switches to item_w_unarmed); dropitem (Backspace) drops the
+        // weapon in hand (inven_drop_curr, 0x100d5e30: Weapon_Drop);
+        // lastinv (\) takes back the weapon held before.
+        if (!beast && command_pressed(input, "holster")) {
+            put_away();
+        }
+        if (!beast && command_pressed(input, "dropitem")) {
+            const std::string item = gun_ready_ ? readied_gun_ : fists_ ? wielded_ : std::string();
+            if (!item.empty()) {
+                inventory_action(ui::Inventory::Request::Drop, item);
+            }
+        }
+        if (!beast && command_pressed(input, "lastinv")) {
+            const auto [kind, item] = last_held_;
+            if (kind == 0) {
+                put_away();
+            } else {
+                hold(kind, item, player);
+            }
+        }
         if (command_pressed(input, "togglecamera") && !beast) {
             if (gun_ready_) {
                 camera_mode_.toggle(game::CameraClass::Ranged);
@@ -4478,9 +4511,33 @@ private:
             }
         }
     }
+    // What is in hand now: 1 a melee weapon (its item), 2 a gun, 0 the hands.
+    std::pair<int, std::string> in_hand() const {
+        return gun_ready_ ? std::pair{2, readied_gun_} : fists_ ? std::pair{1, wielded_} : std::pair{0, std::string()};
+    }
+    // The weapon put away (holster): the hands, the view back from a melee
+    // weapon's third person.
+    void put_away() {
+        if (!gun_ready_ && !fists_) {
+            return;
+        }
+        last_held_ = in_hand();
+        if (fists_) {
+            camera_mode_.set_third_person(false);
+        }
+        gun_ready_ = false;
+        fists_ = false;
+        if (characters_) {
+            characters_->set_player_weapon({});
+        }
+        std::cout << "holstered\n";
+    }
     // Takes `picked` in hand as its menu's pick does (1 melee, F1: wielded;
     // 2 a gun, F2: readied; 3 clothes, F3: worn).
     void hold(int kind, const std::string& picked, sim::Player& player) {
+        if (kind == 1 || kind == 2) {
+            last_held_ = in_hand(); // For lastinv.
+        }
         if (kind == 1 && !fighter_.current() && wield(picked)) {
             sim::play_item_sound(*simulation_, picked, "deploy", player.id());
             gun_ready_ = false;
@@ -4987,6 +5044,7 @@ public:
 
 private:
     std::string wielded_ = "item_w_fists";
+    std::pair<int, std::string> last_held_{0, {}}; // What lastinv takes back (in_hand()'s).
     // The last attack (a swing, a shot): the weapon is readied 5 s after it.
     float last_attack_ = -1e9f;
     std::string stance_shown_; // The stance last printed.
@@ -7011,9 +7069,9 @@ int run(const Options& options) {
                     continue;
                 }
                 if (run_time >= h.from && run_time - dt < h.from) {
-                    held_input.press(h.key);
+                    h.name.empty() ? held_input.press(h.key) : held_input.press(std::string_view(h.name));
                 } else if (run_time >= h.from) {
-                    held_input.hold(h.key);
+                    h.name.empty() ? held_input.hold(h.key) : held_input.hold(std::string_view(h.name));
                 }
             }
             for (const float t : options.wheel) {

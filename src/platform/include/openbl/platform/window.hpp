@@ -64,6 +64,10 @@ public:
         pressed_[static_cast<std::size_t>(k)] = true;
         name_down(name_of(k), true);
     }
+    // A key by the original's name held, or gone down this frame (scripted
+    // runs: keys the Key list lacks, "h", "LEFTARROW", "\\").
+    void hold(std::string_view name) { name_down(name, false); }
+    void press(std::string_view name) { name_down(name, true); }
     // Turns the mouse wheel this frame (scripted runs; positive: up).
     void scroll(float amount) {
         wheel_ += amount;

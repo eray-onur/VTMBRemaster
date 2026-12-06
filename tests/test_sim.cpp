@@ -609,6 +609,22 @@ TEST_CASE("Player: water: the level by depth, swimming up and sinking") {
     }
     CHECK(player.feet()[2] < risen);
     CHECK(player.feet()[2] > bottom[2] - 1.0f);
+    // +moveup swims straight up too (cl_upspeed); +movedown down, faster
+    // than the idle sink.
+    REQUIRE(player.teleport(world, {bottom[0], bottom[1], bottom[2] + 2.0f}));
+    UserCommand moveup;
+    moveup.up = 1.0f;
+    for (int i = 0; i < 20; ++i) {
+        player.move(world, moveup, 0.05f);
+    }
+    const float climbed = player.feet()[2];
+    CHECK(climbed > bottom[2] + 20.0f);
+    UserCommand movedown;
+    movedown.up = -1.0f;
+    for (int i = 0; i < 10; ++i) {
+        player.move(world, movedown, 0.05f);
+    }
+    CHECK(player.feet()[2] < climbed - 10.0f);
 }
 
 TEST_CASE("Player: ladders: climbing a ladder brush, and leaping off it") {

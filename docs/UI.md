@@ -305,7 +305,9 @@ The `.res` files also place controls the footage does not show (Video's Lighting
 
 *OpenBL's:* `config.cfg` is in OpenBL's user folder (`--user-dir`, else the system's), not the game's; Mouse look is saved as `in_mlook` (the original holds `+mlook`); the resolution is not saved.
 
-*Not yet:* `+left` and `+right` (turning by keys), `+moveup` and `+movedown`, `+strafe`, `+mlook`, `lastinv`, `dropitem`, `holster`, `showhotkeys` and the hotkeys (`vhotkey #N`), `snapshot`, the dialogue history's keys.
+Also: `+left` and `+right` turn the view at `cl_yawspeed` (210 degrees a second), times `cl_anglespeedkey` (0.67) while `+speed` is held (`CL_AdjustAngles`, `0x101025f0`); `+moveup` and `+movedown` swim straight up or down at `cl_upspeed` (320 units a second, added to the water move's wish as Source's upmove); `holster` puts the weapon away for the hands (`inven_holster`: `vampire.dll` `0x100d5f10` switches to `item_w_unarmed`; it does not take the weapon back); `dropitem` drops the weapon in hand (`inven_drop_curr`, `0x100d5e30`); `lastinv` takes back the weapon held before. The viewer's `--hold` takes these keys by the original's names (`h`, `LEFTARROW`, `\`, `BACKSPACE`).
+
+*Not yet:* `+strafe`, `+mlook` (the mouse always looks), `showhotkeys` and the hotkeys (`vhotkey #N`), `snapshot`, the dialogue history's keys, `+moveup` and `+movedown` on ladders.
 
 ## Character creation
 

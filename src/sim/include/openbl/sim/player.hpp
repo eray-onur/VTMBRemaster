@@ -33,6 +33,10 @@ struct UserCommand {
     bool jump = false;
     bool crouch = false;
     bool walk = false; // Slow walk instead of running.
+    // +moveup and +movedown (-1..1): swimming straight up or down at
+    // cl_upspeed, 320 units a second, as Source's water move adds the
+    // command's upmove (client.dll's cl_upspeed, 0x101018b0).
+    float up = 0;
     // An animation moving the player (a melee attack's root motion): its
     // velocity over the ground is this, whatever the controls.
     std::optional<std::array<float, 2>> driven;

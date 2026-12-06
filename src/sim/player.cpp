@@ -273,9 +273,10 @@ void Player::swim(World& world, const UserCommand& cmd, float dt) {
     const float max_speed = cmd.walk ? s.walk_speed : s.run_speed;
     Vec3 wish{(forward[0] * f + right[0] * cmd.side) * max_speed, (forward[1] * f + right[1] * cmd.side) * max_speed,
               forward[2] * f * max_speed};
+    wish[2] += cmd.up * 320.0f; // cl_upspeed.
     if (cmd.jump) {
         wish[2] += max_speed;
-    } else if (cmd.forward == 0 && cmd.side == 0) {
+    } else if (cmd.forward == 0 && cmd.side == 0 && cmd.up == 0) {
         wish[2] -= s.sink_speed;
     }
     float wish_speed = std::sqrt(dot(wish, wish));
