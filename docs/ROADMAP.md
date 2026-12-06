@@ -354,6 +354,8 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] Load original saves: the player's items (the entities it owns)
 - [x] Load original saves: props, NPCs and other moving entities where the save has them
 - [x] Load original saves: money (`m_iMoney`) and the journal's quests (`m_QuestList`); 14 saves of the unpatched game load over the Steam maps
+- [x] Load original saves: classes' own state (counters, case toggles, buttons, switches), the dead laid dead with their loot, the journal's order ([formats/saves.md](formats/saves.md#loading-a-save))
+- [ ] Load original saves: NPCs' and props' sequences, spare rounds on a save that carries them
 - [x] Load original saves: quests at their saved states (`idxState`), the guns' magazines (spare rounds written, untried), the entities made while playing made again (loose items, makers' NPCs, physics props), the event queue, and the other maps the save holds as level changes enter them ([formats/saves.md](formats/saves.md#loading-a-save))
 - [ ] Load original saves: other classes' own state (buttons, counters, NPCs' sequences, the dead), the journal's order
 - [x] Mods: the Unofficial Patch's re-encoded textures (the range table trusted only at its end, the cubemaps' resident count clamped; [formats/textures.md](formats/textures.md#tth-layout)), its Python (`import nt` finds a module that refuses the file system; packages and their relative imports for `zvtool`; [scripting/README.md](scripting/README.md#modules)); its character creation and the tutorial run over it
