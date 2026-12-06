@@ -242,15 +242,18 @@ bool Player::ladder_move(World& world, const UserCommand& cmd, float dt) {
         // the climber on while any of the hull touches the ladder brush, so
         // the side keys carry the body up to half its width past the edge,
         // hanging beside the rungs, and then off (its first person shows
-        // only the drop). Here the middle of the hull, a hand's width (8)
-        // further along, must still be before the brush, at the feet or at
-        // the head.
+        // only the drop). Here a point a hand's width (8) beyond the hull's
+        // leading side must still be before the brush, at the feet or at
+        // the head: the ladders' brushes are their models widened by half
+        // the hull each side (hw_warrens_4's shaft: rungs 32 wide, brush
+        // 64), so the body stays over the rungs; on a ladder no wider than
+        // the hull it does not slide at all.
         if (const float sideways = dot(velocity_, perp); sideways != 0.0f && plen > 1e-4f) {
-            constexpr float kHand = 8.0f;
+            const float half = std::abs(perp[0]) * maxs()[0] + std::abs(perp[1]) * maxs()[1] + 8.0f;
             const float reach = std::abs(n[0]) * maxs()[0] + std::abs(n[1]) * maxs()[1] + kReach + 2.0f;
-            const float ahead = sideways * dt + (sideways > 0 ? kHand : -kHand);
+            const float ahead = sideways * dt + (sideways > 0 ? half : -half);
             bool over = false;
-            for (const float z : {mins()[2] + kHand, maxs()[2] - kHand}) {
+            for (const float z : {mins()[2] + 8.0f, maxs()[2] - 8.0f}) {
                 const Vec3 from{feet_[0] + perp[0] * ahead, feet_[1] + perp[1] * ahead, feet_[2] + z};
                 const Vec3 to{from[0] - n[0] * reach, from[1] - n[1] * reach, from[2] - n[2] * reach};
                 const Trace edge = world.trace(from, to, {0, 0, 0}, {0, 0, 0}, contents::PlayerSolid, id());

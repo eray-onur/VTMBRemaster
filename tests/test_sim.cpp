@@ -741,7 +741,8 @@ TEST_CASE("Player: ladders: climbing a ladder brush, and leaping off it") {
     CHECK(climbs(near, 4) == doctest::Approx(20.0f).epsilon(0.1));
     climbs(hold, 1);
     CHECK(climbs(near, 4) == doctest::Approx(-20.0f).epsilon(0.1));
-    // The side keys slide along it but stop at its edge, not off it (OpenBL's).
+    // The side keys stop at its edge, not off it (OpenBL's); this ladder's
+    // brush is too narrow for the hull to slide at all.
     for (const float side : {1.0f, -1.0f}) {
         UserCommand sideways = hold;
         sideways.side = side;
@@ -754,7 +755,6 @@ TEST_CASE("Player: ladders: climbing a ladder brush, and leaping off it") {
         }
         CHECK(player.on_ladder());
         CHECK(player.feet()[2] == doctest::Approx(at).epsilon(0.01));
-        CHECK(moved > 2.0f);
         CHECK(moved < 150.0f); // Not 4 seconds of it: stopped at the edge.
     }
     UserCommand leap = hold;
@@ -763,6 +763,39 @@ TEST_CASE("Player: ladders: climbing a ladder brush, and leaping off it") {
     CHECK_FALSE(player.on_ladder());
     const formats::Vec3 v = player.velocity();
     CHECK(std::sqrt(v[0] * v[0] + v[1] * v[1]) > 100.0f);
+}
+
+TEST_CASE("Player: ladders: the side keys slide along a wide ladder to its edges") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    vfs::GameFileSystem fs(*dir);
+    // hw_warrens_4's shaft: a ladder brush 64 wide (y -1247 to -1183) with
+    // its face at x 3032, its rungs 32 wide in the middle; the body slides
+    // to 24 inside each edge (half the hull and a hand) and no further.
+    const formats::BspFile bsp = formats::parse_bsp(*fs.read("maps/hw_warrens_4.bsp"));
+    World world(bsp);
+    world.start();
+    Player& player = world.spawn_player();
+    REQUIRE(player.teleport(world, {3049, -1216, 2760}));
+    UserCommand on;
+    on.forward = 1;
+    on.yaw = 181;
+    for (int i = 0; i < 10; ++i) {
+        player.move(world, on, 0.05f);
+    }
+    REQUIRE(player.on_ladder());
+    for (const auto& [side, edge] : {std::pair{-1.0f, -1223.0f}, std::pair{1.0f, -1207.0f}}) {
+        UserCommand sideways;
+        sideways.yaw = 181;
+        sideways.side = side;
+        for (int i = 0; i < 80; ++i) {
+            player.move(world, sideways, 0.05f);
+        }
+        CHECK(player.on_ladder());
+        CHECK(player.feet()[1] == doctest::Approx(edge).epsilon(0.002));
+    }
 }
 
 TEST_CASE("Player: standing, falling, jumping, and walking every map without passing into solid") {
