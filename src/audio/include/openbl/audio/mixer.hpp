@@ -13,6 +13,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <string_view>
 #include <vector>
 
 struct SDL_AudioStream;
@@ -38,6 +39,9 @@ public:
         // Holds while the mixer is paused: the game's sounds, but not its
         // music marked NoPause, the menus' or a conversation's.
         bool pausable = false;
+        // No room effects (sound flag 0x800: a scheme's Dry, ambient_generic's
+        // flag_no_sfx): added after the DSP slots, as engine.dll's dry buffer.
+        bool dry = false;
     };
 
     using Sound = std::uint32_t; // 0: none.
@@ -59,14 +63,25 @@ public:
     void set_paused(bool paused);
     // Every sound's loudness, 0..1 (the options' Volume).
     void set_volume(float volume);
-    // The frenzy's filter on the game's (pausable) sounds while `on`
-    // (FrenzyFilter: dsp_presets.txt's preset 140; docs/AUDIO.md#the-frenzys-filter).
-    void set_frenzy_filter(bool on) { frenzy_.store(on); }
+    // engine.dll's DSP slots over every sound but the dry ones
+    // (docs/AUDIO.md#room-effects), from scripts/dsp_presets.txt's text: none
+    // run until it is given.
+    void set_dsp_presets(std::string_view text);
+    // dsp_player, as its cvar: the preset it runs (the frenzy's 140; 0 none).
+    // A one-shot preset that runs out sets it back.
+    void set_player_dsp(int preset) { player_dsp_.store(preset); }
+    int player_dsp() const { return player_dsp_.load(); }
+    // The local player's eyes under water: dsp_water's preset (14) runs.
+    void set_underwater(bool under) { underwater_.store(under); }
+    // The spatial pass's value for dsp_spatial's delay on `channel` (0 left,
+    // 1 right): DSP_ChangePresetValue on its first processor.
+    void set_spatial(int channel, float value);
     // Frees finished sounds (call once a frame).
     void update();
 
-    // The device's rate and channels the mix is made at.
-    static constexpr int kRate = 48000;
+    // The device's rate and channels the mix is made at: engine.dll's 44100,
+    // which its DSP is written for.
+    static constexpr int kRate = 44100;
 
 private:
     struct Playing {
@@ -87,9 +102,13 @@ private:
     Sound next_ = 1;
     bool paused_ = false;
     std::atomic<float> volume_{1.0f};
-    std::atomic<bool> frenzy_{false};
-    FrenzyFilter filter_{kRate};
-    std::vector<float> filtered_; // The game's sounds this buffer, while filtered.
+    // The DSP (the audio thread's, but for the queue of spatial values).
+    struct Dsp;
+    std::unique_ptr<Dsp> dsp_;
+    std::vector<std::pair<int, float>> spatial_; // Waiting for the next buffer (under mutex_).
+    std::atomic<int> player_dsp_{0};
+    std::atomic<bool> underwater_{false};
+    std::vector<float> wet_; // This buffer's sounds that are not dry.
 };
 
 } // namespace openbl::audio

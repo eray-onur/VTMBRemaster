@@ -122,6 +122,88 @@ std::optional<float> SoundPlayer::position(sim::SoundId id) const {
     return mixer_.position(it->second.handle);
 }
 
+std::vector<SpatialPass::Change> SpatialPass::update(const sim::World& world, const Listener& l, double now) {
+    if (dir_ == 0 && sub_ == 0 && std::fabs(now - last_) < 0.25) {
+        return {};
+    }
+    if (++sub_ == 3) {
+        sub_ = 0;
+        if (++dir_ >= 2) {
+            dir_ = 0;
+        }
+    }
+    // The direction: to the side, or half of the side a quarter ahead or
+    // behind (not unit length: the length counts).
+    const float side = dir_ == 0 ? -1.0f : 1.0f;
+    formats::Vec3 d{};
+    for (int k = 0; k < 3; ++k) {
+        const float r = side * l.right[k];
+        d[k] = sub_ == 0 ? r : sub_ == 1 ? 0.5f * (r + 0.5f * l.forward[k]) : 0.5f * (r - 0.5f * l.forward[k]);
+    }
+    const formats::Vec3& start = l.position;
+    const formats::Vec3 end{start[0] + d[0] * 1200.0f, start[1] + d[1] * 1200.0f, start[2] + d[2] * 1200.0f};
+    // The world alone (CTraceFilterWorldOnly), mask 0x4091.
+    const sim::Trace t = world.collision().trace(0, start, end, {0, 0, 0}, {0, 0, 0}, 0x4091);
+    float dist = 1200.0f;
+    if (t.fraction < 1.0f || t.all_solid || t.start_solid) {
+        const float dx = t.end[0] - start[0], dy = t.end[1] - start[1], dz = t.end[2] - start[2];
+        dist = std::sqrt(dx * dx + dy * dy + dz * dz);
+    }
+    distance_[static_cast<std::size_t>(dir_ * 3 + sub_)] = audio::dsp::ftol(dist);
+    if (sub_ != 0 || dir_ != 0) {
+        return {};
+    }
+    // RelChange (0x2011aee0): how far apart, as a share.
+    const auto change = [](float a, float b) -> float {
+        const int ia = audio::dsp::ftol(a);
+        if (ia == 0) {
+            return audio::dsp::ftol(b) == 0 ? 0.0f : 1.0f;
+        }
+        if (audio::dsp::ftol(b) == 0) {
+            return 1.0f;
+        }
+        const float r = a > b ? b / a : a / b;
+        return static_cast<float>(1.0 - r);
+    };
+    // SetSpatialDelay (0x2011af60): 1 - dist / 600, which MDY_Mod turns into
+    // a delay of dist / 1200 of the preset's 100 ms.
+    const auto value = [](float dist) {
+        float v = static_cast<float>(dist / 1200.0);
+        v = static_cast<float>(v - 1.0);
+        v = v + v;
+        v = static_cast<float>(v + 1.0);
+        return static_cast<float>(v * -1.0);
+    };
+    std::vector<Change> out;
+    for (int ch = 0; ch < 2; ++ch) {
+        const int sum = distance_[static_cast<std::size_t>(ch * 3)] + distance_[static_cast<std::size_t>(ch * 3 + 1)] +
+                        distance_[static_cast<std::size_t>(ch * 3 + 2)];
+        const float mean = static_cast<float>(static_cast<double>(sum) / 3.0);
+        const float before = mean_[static_cast<std::size_t>(ch)];
+        if (before != mean && audio::dsp::ftol(mean) != 0 && !(change(mean, before) < 0.1) && (ch & 1)) {
+            float a = mean < 600.0 ? mean : 600.0f;
+            const float partner = mean_[static_cast<std::size_t>(ch - 1)];
+            float b = partner < 600.0 ? partner : 600.0f;
+            float mid = static_cast<float>((b + a) / 2.0);
+            mid = mid / 2.0f;
+            const float diff = b - a;
+            const int apart = std::abs(audio::dsp::ftol(diff));
+            if (static_cast<float>(apart) < mid) {
+                if (b > a) {
+                    b = (mid - diff) + b;
+                } else {
+                    a = (mid - diff) + a;
+                }
+            }
+            out.push_back({ch - 1, value(b)});
+            out.push_back({ch, value(a)});
+        }
+        mean_[static_cast<std::size_t>(ch)] = mean;
+    }
+    last_ = now;
+    return out;
+}
+
 void SoundPlayer::update(const sim::World* world, const Listener& listener, bool paused, float dt) {
     clock_ += dt;
     if (world != world_) {
@@ -132,6 +214,12 @@ void SoundPlayer::update(const sim::World* world, const Listener& listener, bool
     mixer_.set_paused(paused);
     if (!world) {
         return;
+    }
+    // The spatial pass runs with the game (the client active).
+    if (dt > 0.0f) {
+        for (const SpatialPass::Change& c : spatial_.update(*world, listener, clock_)) {
+            mixer_.set_spatial(c.channel, c.value);
+        }
     }
     const auto& sounds = world->sounds();
     for (auto it = playing_.begin(); it != playing_.end();) {
@@ -179,6 +267,7 @@ void SoundPlayer::update(const sim::World* world, const Listener& listener, bool
         v.pitch = sound.pitch;
         v.loop = sound.loop;
         v.pausable = !sound.no_pause;
+        v.dry = sound.dry;
         p.handle = mixer_.play(std::move(c), v);
         p.failed = p.handle == 0;
     }

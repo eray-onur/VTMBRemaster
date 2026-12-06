@@ -9,9 +9,11 @@
 #include "openbl/sim/world.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
 
+#include <array>
 #include <future>
 #include <map>
 #include <memory>
+#include <vector>
 #include <string>
 
 namespace openbl::game {
@@ -19,7 +21,31 @@ namespace openbl::game {
 // Where sounds are heard from: the view (the camera's eye in third person).
 struct Listener {
     formats::Vec3 position{};
-    formats::Vec3 right{0, -1, 0}; // Unit; Source's +y is left.
+    formats::Vec3 right{0, -1, 0};  // Unit; Source's +y is left.
+    formats::Vec3 forward{1, 0, 0}; // Unit, along the view (its pitch too).
+};
+
+// engine.dll's automatic spatial pass (0x2011afc0; docs/AUDIO.md#room-effects):
+// one trace a sound update, 1200 units from the listener, three a side (to
+// the side, and half of that a little ahead and behind); once the six are
+// in, each side's mean distance (held to 600) sets dsp_spatial's delay on
+// that side, about a twelfth of a millisecond a unit, when the right side's
+// moved by a tenth or more, two sides within a quarter of their mean of each
+// other pushed that far apart; then nothing for a quarter of a second.
+class SpatialPass {
+public:
+    // The values for each side's delay (Mixer::set_spatial), when they change.
+    struct Change {
+        int channel;
+        float value;
+    };
+    std::vector<Change> update(const sim::World& world, const Listener& listener, double now);
+
+private:
+    int dir_ = 0, sub_ = 0;
+    std::array<int, 6> distance_{};
+    std::array<float, 2> mean_{};
+    double last_ = 0.0;
 };
 
 // The gains a sound plays at: its volume, its fall-off with distance
@@ -78,6 +104,7 @@ private:
         bool traced = false;
     };
     double clock_ = 0.0; // Seconds of updates, for the traces' pace.
+    SpatialPass spatial_;
     std::map<sim::SoundId, Playing> playing_;
     std::map<std::string, std::shared_future<Clip>> clips_; // By normalised path.
 };

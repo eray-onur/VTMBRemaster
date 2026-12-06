@@ -1,4 +1,3 @@
-#include "openbl/audio/dsp.hpp"
 #include "openbl/game/melee.hpp"
 #include "openbl/game/session.hpp"
 #include "openbl/sim/damage.hpp"
@@ -208,45 +207,6 @@ TEST_CASE("Frenzy integration: a feed ends it, the embrace the frenzy's; someone
         }
     }
     CHECK(frenzy.check(w, 99999) == sim::Frenzy::Outcome::Resisted);
-}
-
-TEST_CASE("Frenzy: the filter on the game's sounds, dsp_presets.txt's preset 140") {
-    // A low tone passes much as it was; a high one is cut by the low-pass.
-    const auto rms = [](float hz, bool on, int seconds_tenths) {
-        audio::FrenzyFilter filter(48000);
-        std::vector<float> buf(4800 * 2);
-        double t = 0, sum = 0;
-        std::size_t n = 0;
-        for (int block = 0; block < seconds_tenths; ++block) {
-            for (std::size_t f = 0; f < 4800; ++f, t += 1.0 / 48000) {
-                buf[2 * f] = buf[2 * f + 1] = static_cast<float>(std::sin(2 * 3.14159265358979 * hz * t));
-            }
-            filter.process(buf.data(), 4800, on);
-            if (block >= seconds_tenths / 2) {
-                for (float v : buf) {
-                    sum += v * v;
-                    ++n;
-                }
-            }
-        }
-        return std::sqrt(sum / static_cast<double>(n));
-    };
-    const double clean = 1.0 / std::sqrt(2.0);
-    CHECK(rms(200, false, 10) == doctest::Approx(clean).epsilon(0.001)); // Off: untouched.
-    CHECK(rms(200, true, 10) > 0.6 * clean);
-    CHECK(rms(12000, true, 10) < 0.35 * clean); // Only the 0.2 left clean comes through.
-    // Off again, it fades out over 0.75 s.
-    audio::FrenzyFilter filter(48000);
-    std::vector<float> buf(4800 * 2, 0.0f);
-    filter.process(buf.data(), 4800, true);
-    CHECK(filter.level() == doctest::Approx(1.0f));
-    filter.process(buf.data(), 4800, false);
-    CHECK(filter.level() > 0.8f);
-    CHECK(filter.level() < 0.9f);
-    for (int i = 0; i < 7; ++i) {
-        filter.process(buf.data(), 4800, false);
-    }
-    CHECK(filter.level() == 0.0f);
 }
 
 TEST_CASE("Frenzy: the shadow's attacks and run on the player's body") {

@@ -9,12 +9,29 @@
 
 namespace openbl::audio {
 
+// The slots MIX_PaintChannels runs (engine.dll 0x20135ab0; docs/AUDIO.md#room-effects),
+// as DSP_Init (0x201318c0) makes them: dsp_water (14, mono, 100 ms
+// crossfades), dsp_player (mono, 100 ms) and dsp_spatial (40, a side each,
+// 300 ms). dsp_room stays at 0 in the shipped game (nothing sets it), which
+// passes the sound through, so it is not run here; dsp_speaker never runs in
+// the original (its pass is gated on a byte nothing sets).
+struct Mixer::Dsp {
+    std::vector<dsp::PresetDef> presets;
+    dsp::Random random;
+    dsp::Slot water, player, spatial;
+    int player_saved = 0; // The cvar as last applied (DSP_CheckNewPresets).
+    std::vector<int> pairs;
+    explicit Dsp(std::vector<dsp::PresetDef> defs)
+        : presets(std::move(defs)), water(presets, 14, 100.0f, 1, random), player(presets, 0, 100.0f, 1, random),
+          spatial(presets, 40, 300.0f, 2, random) {}
+};
+
 Mixer::Mixer() {
     if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) {
         std::fprintf(stderr, "audio: %s\n", SDL_GetError());
         return;
     }
-    // The mix: 32-bit float stereo at 48 kHz; SDL converts it for the device.
+    // The mix: 32-bit float stereo at 44.1 kHz; SDL converts it for the device.
     const SDL_AudioSpec spec{SDL_AUDIO_F32, 2, kRate};
     stream_ = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, &Mixer::callback, this);
     if (!stream_) {
@@ -43,19 +60,17 @@ void Mixer::callback(void* self, SDL_AudioStream* stream, int additional, int) {
 }
 
 void Mixer::mix(float* out, int frames) {
-    const bool frenzy = frenzy_.load();
-    const bool filtering = frenzy || filter_.level() > 0.0f;
-    if (filtering) {
-        filtered_.assign(static_cast<std::size_t>(frames) * 2, 0.0f);
-    }
+    wet_.assign(static_cast<std::size_t>(frames) * 2, 0.0f);
+    std::vector<std::pair<int, float>> spatial;
     {
         std::lock_guard lock(mutex_);
+        spatial.swap(spatial_);
         for (auto& [id, s] : sounds_) {
             if (s.finished || (paused_ && s.voice.pausable)) {
                 continue;
             }
-            // The game's sounds go through the frenzy's filter while it is heard.
-            float* const into = filtering && s.voice.pausable ? filtered_.data() : out;
+            // The dry sounds straight out; the rest through the DSP.
+            float* const into = s.voice.dry ? out : wet_.data();
             const formats::AudioClip& clip = *s.clip;
             const std::size_t length = clip.frames();
             const bool loops = s.voice.loop || clip.loop.has_value();
@@ -110,17 +125,57 @@ void Mixer::mix(float* out, int frames) {
             s.right = s.voice.right;
         }
     }
-    if (filtering) {
-        filter_.process(filtered_.data(), frames, frenzy);
-        for (int i = 0; i < frames * 2; ++i) {
-            out[i] += filtered_[static_cast<std::size_t>(i)];
+    std::unique_lock dsp_lock(mutex_); // set_dsp_presets replaces it under the lock.
+    if (Dsp* d = dsp_.get()) {
+        // DSP_CheckNewPresets: a one-shot that ran out sets its cvar back
+        // (applied on the next buffer); a changed cvar is taken when its slot
+        // is not crossfading.
+        const int wanted = player_dsp_.load();
+        if (wanted == d->player_saved && !d->player.crossfading() && d->player.expired()) {
+            player_dsp_.store(d->player.oneshot_return());
+        }
+        if (wanted != d->player_saved && !d->player.crossfading()) {
+            d->player.set_preset(wanted);
+            d->player_saved = wanted;
+        }
+        for (const auto& [channel, value] : spatial) {
+            d->spatial.change_value(channel, 0, value);
+        }
+        // The paint buffer is integers: the samples truncated.
+        d->pairs.resize(static_cast<std::size_t>(frames) * 2);
+        for (std::size_t i = 0; i < d->pairs.size(); ++i) {
+            d->pairs[i] = static_cast<int>(wet_[i]);
+        }
+        if (underwater_.load()) {
+            d->water.process(d->pairs.data(), frames);
+        }
+        d->player.process(d->pairs.data(), frames);
+        d->spatial.process(d->pairs.data(), frames);
+        for (std::size_t i = 0; i < d->pairs.size(); ++i) {
+            out[i] += static_cast<float>(d->pairs[i]);
+        }
+    } else {
+        for (std::size_t i = 0; i < wet_.size(); ++i) {
+            out[i] += wet_[i];
         }
     }
-    // Samples are 16-bit integers: to -1..1, the master volume, and clipped.
+    // Samples are 16-bit integers: clipped to them (MIX_ClipPaintBuffer), to
+    // -1..1 with the master volume.
     const float scale = volume_.load() / 32768.0f;
     for (int i = 0; i < frames * 2; ++i) {
-        out[i] = std::clamp(out[i] * scale, -1.0f, 1.0f);
+        out[i] = std::clamp(out[i], -32767.0f, 32767.0f) * scale;
     }
+}
+
+void Mixer::set_dsp_presets(std::string_view text) {
+    auto d = std::make_unique<Dsp>(dsp::parse_presets(text));
+    std::lock_guard lock(mutex_);
+    dsp_ = std::move(d);
+}
+
+void Mixer::set_spatial(int channel, float value) {
+    std::lock_guard lock(mutex_);
+    spatial_.emplace_back(channel, value);
 }
 
 Mixer::Sound Mixer::play(std::shared_ptr<const formats::AudioClip> clip, const Voice& voice) {

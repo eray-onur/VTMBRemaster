@@ -6501,7 +6501,12 @@ int run(const Options& options) {
         std::unique_ptr<game::SoundPlayer> world_sounds;
         if (gfs) {
             world_sounds = std::make_unique<game::SoundPlayer>(mixer, *gfs);
+            // The engine's sound effects (docs/AUDIO.md#room-effects).
+            if (const auto data = gfs->read("scripts/dsp_presets.txt")) {
+                mixer.set_dsp_presets(std::string_view(reinterpret_cast<const char*>(data->data()), data->size()));
+            }
         }
+        bool frenzy_dsp = false; // dsp_player set for the frenzy.
         // The voice of the NPC line being said, and which line it is.
         audio::Mixer::Sound voice = 0;
         std::uint64_t voiced = 0;
@@ -7929,14 +7934,27 @@ int run(const Options& options) {
             // the player and the camera stay put.
             game::Dialogue* talk = session ? session->dialogue() : nullptr;
             mixer.update();
-            // Frenzying, the game's sounds through the frenzy's filter (DSP preset 140).
-            mixer.set_frenzy_filter(scene && scene->frenzying());
+            // Frenzying, dsp_player 140 (the frenzy's preset), set as it begins
+            // and ends (OpenBL's reading: vampire.dll's setter is not traced, so
+            // whether it is set again while a frenzy outlasts the preset's 70 s
+            // is not known). Under water to the eyes, dsp_water's preset.
+            if (const bool frenzy_now = scene && scene->frenzying(); frenzy_now != frenzy_dsp) {
+                frenzy_dsp = frenzy_now;
+                mixer.set_player_dsp(frenzy_now ? 140 : 0);
+            }
+            {
+                const sim::Player* p = session && scene ? session->world().player() : nullptr;
+                mixer.set_underwater(p && p->water_level() > 2);
+            }
             if (world_sounds) {
                 // Heard from where the picture is drawn from; Source's +y is left.
                 const float yaw = glm::radians(camera.render_from ? camera.render_from->yaw : camera.yaw);
+                const float pitch = glm::radians(camera.render_from ? camera.render_from->pitch : camera.pitch);
                 const glm::vec3 at = camera.view_position();
                 world_sounds->update(session && scene ? &session->world() : nullptr,
-                                     {{at.x, at.y, at.z}, {std::sin(yaw), -std::cos(yaw), 0.0f}},
+                                     {{at.x, at.y, at.z},
+                                      {std::sin(yaw), -std::cos(yaw), 0.0f},
+                                      {std::cos(pitch) * std::cos(yaw), std::cos(pitch) * std::sin(yaw), std::sin(pitch)}},
                                      menu_open || creating || paused, menu_open || creating || paused ? 0.0f : dt);
             }
             if (!talk) {

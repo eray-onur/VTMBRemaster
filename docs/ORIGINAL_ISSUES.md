@@ -93,6 +93,8 @@ Whole features the game holds but never shows (cut content) are in [CUT_CONTENT.
 | Stacks | `Inventory_Insert` takes a free slot before merging, so with a full bucket a given unit is lost | Kept (slots not modelled) |
 | Stacks | `vbarter sell` or `give` typed at the console moves an undroppable item and pays: only the client's "Can't Sell" stops it | Kept (no console) |
 | Stacks | Vendors never lose their non-stackable goods when bought | Kept |
+| Sound DSP | Preset algorithms `FEEDBACK4` and `MOD3` run their last processor and return an earlier one's result; `RVA`'s room delays space the largest dimension by the other pair's gap; `AMP` stores its `vfeed` and never uses it, and tests its clip threshold (scaled to 32767) against 4096, so only thresholds below 0.125 clip ([AUDIO.md](AUDIO.md#room-effects)) | Kept (no shipped preset the game reaches uses them) |
+| Sound DSP | The spatial pass pushes two equal sides apart by moving the right one, so in the open the right ear hears everything 25 ms after the left ([AUDIO.md](AUDIO.md#room-effects)) | Kept |
 
 ## A limit kept on record
 
@@ -103,6 +105,7 @@ Whole features the game holds but never shows (cut content) are in [CUT_CONTENT.
 | Where | What never runs | Page |
 |---|---|---|
 | Zombie makers | `SetZombieAIType` inputs: written, never registered | [zombies.md](scripting/zombies.md#dead-or-unfinished-in-the-original-not-worked-on) |
+| Sound DSP | `dsp_speaker` (39): its pass waits on a byte that is cleared every mix and set nowhere, so it never runs, and a sound flagged as a speaker's (0x40) and not dry is mixed in no pass at all; `dsp_automatic` has a slot that is never applied; `dsp_room` is set by nothing in the shipped data | [AUDIO.md](AUDIO.md#room-effects) |
 | Player's jumps | The air states Hop (2), Maintain (5) and Descent (6): `SetAnimation` maps them to `ACT_HOP`, `ACT_LEAP_ASCEND` and `ACT_LEAP_DESCEND`, but the movement never sets them (its writes to `m_VAirMovement` are 0, 1, 3, 4, 7, 8, 9), so those sequences never play. OpenBL plays the leap's two when the body is flung higher than a jump goes | [CAMERA.md](CAMERA.md#the-players-body) |
 | Zombies | `TASK_VZOMBIE_ATTACK_GATE`, `_ATTACK_PLAYER`: in no schedule | 〃 |
 | Zombies | `COND_VZOMBIE_PLAYER_ATTACKED`, `_TOOCLOSE`: never set | 〃 |
