@@ -210,8 +210,128 @@ std::array<float, 3> sequence_root_motion(const MdlFile& file, const MdlSequence
     return from;
 }
 
+namespace {
+
+using Quat = std::array<float, 4>; // x, y, z, w.
+
+// Source's mathlib, as client.dll has it.
+// QuaternionAlign: q, or -q, whichever is nearer p.
+Quat quat_align(const Quat& p, const Quat& q) {
+    float a = 0, b = 0;
+    for (std::size_t i = 0; i < 4; ++i) {
+        a += (p[i] - q[i]) * (p[i] - q[i]);
+        b += (p[i] + q[i]) * (p[i] + q[i]);
+    }
+    return a > b ? Quat{-q[0], -q[1], -q[2], -q[3]} : q;
+}
+// QuaternionMult (0x1010a450).
+Quat quat_mult(const Quat& p, const Quat& q) {
+    const Quat r = quat_align(p, q);
+    return {p[0] * r[3] + p[1] * r[2] - p[2] * r[1] + p[3] * r[0], -p[0] * r[2] + p[1] * r[3] + p[2] * r[0] + p[3] * r[1],
+            p[0] * r[1] - p[1] * r[0] + p[2] * r[3] + p[3] * r[2], -p[0] * r[0] - p[1] * r[1] - p[2] * r[2] + p[3] * r[3]};
+}
+// QuaternionNormalize (0x1010a2b0).
+Quat quat_normalize(Quat q) {
+    const float r = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
+    if (r != 0.0f) {
+        for (float& c : q) {
+            c /= r;
+        }
+    }
+    return q;
+}
+// QuaternionScale (0x1010a320): the rotation scaled by t, its sign kept.
+Quat quat_scale(const Quat& p, float t) {
+    float sinom = std::sqrt(p[0] * p[0] + p[1] * p[1] + p[2] * p[2]);
+    sinom = std::min(sinom, 1.0f);
+    const float sinsom = std::sin(std::asin(sinom) * t);
+    const float k = sinsom / (sinom + 1.192092896e-07f);
+    Quat q{p[0] * k, p[1] * k, p[2] * k, 0.0f};
+    const float r = std::sqrt(std::max(1.0f - sinsom * sinsom, 0.0f));
+    q[3] = p[3] < 0.0f ? -r : r;
+    return q;
+}
+// QuaternionSlerp: from p toward q by t (q aligned to p first).
+Quat quat_slerp(const Quat& p, const Quat& qin, float t) {
+    const Quat q = quat_align(p, qin);
+    const float cosom = p[0] * q[0] + p[1] * q[1] + p[2] * q[2] + p[3] * q[3];
+    Quat out;
+    if (1.0f + cosom > 0.000001f) {
+        float sclp, sclq;
+        if (1.0f - cosom > 0.000001f) {
+            const float omega = std::acos(cosom), sinom = std::sin(omega);
+            sclp = std::sin((1.0f - t) * omega) / sinom;
+            sclq = std::sin(t * omega) / sinom;
+        } else {
+            sclp = 1.0f - t;
+            sclq = t;
+        }
+        for (std::size_t i = 0; i < 4; ++i) {
+            out[i] = sclp * p[i] + sclq * q[i];
+        }
+    } else {
+        const Quat r{-q[1], q[0], -q[3], q[2]};
+        const float sclp = std::sin((1.0f - t) * 0.5f * 3.14159265f), sclq = std::sin(t * 0.5f * 3.14159265f);
+        for (std::size_t i = 0; i < 3; ++i) {
+            out[i] = sclp * p[i] + sclq * r[i];
+        }
+        out[3] = r[3];
+    }
+    return out;
+}
+
+// One bone of SlerpBones: `in`, of sequence `seq`, over `out` at s2.
+void overlay_bone(MdlBonePose& out, const MdlBonePose& in, const MdlSequence& seq, float s2) {
+    if (!(s2 > 0.0f)) {
+        return;
+    }
+    s2 = std::min(s2, 1.0f);
+    if (seq.flags & formats::sequence_flags::Delta) {
+        out.rotation = (seq.flags & formats::sequence_flags::Post)
+                           ? quat_normalize(quat_mult(out.rotation, quat_scale(in.rotation, s2)))
+                           : quat_normalize(quat_mult(quat_scale(in.rotation, s2), out.rotation));
+        for (std::size_t k = 0; k < 3; ++k) {
+            out.position[k] = out.position[k] + in.position[k] * s2;
+        }
+    } else {
+        const float s1 = 1.0f - s2;
+        out.rotation = quat_slerp(in.rotation, out.rotation, s1);
+        for (std::size_t k = 0; k < 3; ++k) {
+            out.position[k] = in.position[k] * s2 + out.position[k] * s1;
+        }
+    }
+}
+
+// SlerpBones (client.dll 0x10088e10): `layer` (a pose of sequence `seq`)
+// over `pose` at weight `s`, each bone by its weight in the sequence's first
+// animation. A delta sequence adds its rotation (after the pose beneath
+// with STUDIO_POST, QuaternionMA; else before, QuaternionSM) and position;
+// another slerps toward its own.
+void slerp_bones(const MdlFile& file, const MdlSequence& seq, std::vector<MdlBonePose>& pose,
+                 const std::vector<MdlBonePose>& layer, float s) {
+    if (s <= 0.0f) {
+        return;
+    }
+    s = std::min(s, 1.0f);
+    for (std::size_t b = 0; b < pose.size() && b < layer.size(); ++b) {
+        overlay_bone(pose[b], layer[b], seq, seq.animation < 0 ? 0.0f : s * file.bone_weight(static_cast<std::size_t>(seq.animation), b));
+    }
+}
+
+std::vector<MdlBonePose> sample_layered(const MdlFile& file, std::size_t sequence, float cycle,
+                                        std::span<const float> params, int depth);
+
+} // namespace
+
 std::vector<MdlBonePose> sample_sequence(const MdlFile& file, std::size_t sequence, float cycle,
                                          std::span<const float> params) {
+    return sample_layered(file, sequence, cycle, params, 0);
+}
+
+namespace {
+
+std::vector<MdlBonePose> sample_layered(const MdlFile& file, std::size_t sequence, float cycle,
+                                        std::span<const float> params, int depth) {
     const MdlSequence& seq = file.sequences.at(sequence);
     const BlendSample sample = blend_sample(file, seq, params);
     std::vector<MdlBonePose> out;
@@ -249,8 +369,23 @@ std::vector<MdlBonePose> sample_sequence(const MdlFile& file, std::size_t sequen
     if (out.empty()) {
         out = formats::mdl_bind_pose(file.bones);
     }
+    // Bloodlines' sequence layers (client.dll 0x10089c40, the pose of a
+    // sequence): each sequence it names (an aim pose, a delta bob) posed at
+    // the same cycle and pose parameters, with its own layers, laid over it
+    // at full weight. A weapon's walk thus carries its aim layer and bob.
+    if (depth < 4) {
+        for (const std::int32_t l : seq.layers) {
+            if (l < 0 || static_cast<std::size_t>(l) >= file.sequences.size() || static_cast<std::size_t>(l) == sequence) {
+                continue;
+            }
+            const auto layer = sample_layered(file, static_cast<std::size_t>(l), cycle, params, depth + 1);
+            slerp_bones(file, file.sequences[static_cast<std::size_t>(l)], out, layer, 1.0f);
+        }
+    }
     return out;
 }
+
+} // namespace
 
 AnimationPlayer::AnimationPlayer(std::vector<formats::MdlBone> bones) : bones_(std::move(bones)) {}
 
@@ -441,9 +576,15 @@ std::vector<MdlBonePose> AnimationPlayer::pose(float time) {
             const float weight = gesture_weight(cycle, g.blend) * std::min(faded, 1.0f);
             const auto sampled = sample_sequence(*g.file, g.sequence, cycle, pose_values(*g.file));
             const auto& map = bone_map(*g.file);
+            // As an overlay layer (Source's AccumulatePose through
+            // SlerpBones): each bone by its weight in the gesture, a delta
+            // gesture added.
+            const MdlSequence& seq = g.file->sequences[g.sequence];
             for (std::size_t b = 0; b < bones_.size(); ++b) {
                 if (map[b] >= 0) {
-                    out[b] = blend(out[b], sampled[static_cast<std::size_t>(map[b])], weight);
+                    const auto fb = static_cast<std::size_t>(map[b]);
+                    const float w = seq.animation < 0 ? 0.0f : g.file->bone_weight(static_cast<std::size_t>(seq.animation), fb);
+                    overlay_bone(out[b], sampled[fb], seq, weight * w);
                 }
             }
         }

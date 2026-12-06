@@ -71,6 +71,8 @@ struct MdlAnimation {
 namespace sequence_flags {
 constexpr std::int32_t Looping = 0x1;
 constexpr std::int32_t Snap = 0x2; // Source's STUDIO_SNAP: switched to without a blend (Stance_Neutral_Trans_1_2).
+constexpr std::int32_t Delta = 0x4; // STUDIO_DELTA: added to the pose beneath, as a layer (the "_delta" sequences).
+constexpr std::int32_t Post = 0x10; // STUDIO_POST: a delta applied after the pose beneath, not before.
 }
 
 struct MdlEvent {
@@ -377,6 +379,14 @@ struct MdlFile {
     // are absolute quaternion components. Missing channels keep the bind value.
     // Throws FormatError on corrupt animation data.
     std::vector<MdlBonePose> sample_animation(std::size_t animation, std::uint32_t frame) const;
+    // A bone's weight in an animation: the float opening its per-bone record
+    // (1 in the full animations; layers and gestures weigh only the bones
+    // they move), which the original's blends scale by (SlerpBones). It
+    // samples a bone of weight 0 as a zero rotation and position
+    // (CalcBoneQuaternion and CalcBonePosition, client.dll 0x100889f0 and
+    // 0x10088ba0), which only its weighted blends meet, and they skip it;
+    // OpenBL's sample_animation keeps the bind values there. 0 for a bad index.
+    float bone_weight(std::size_t animation, std::size_t bone) const;
 
     // Raw file bytes, kept when the model has animations (needed for sampling).
     std::shared_ptr<const std::vector<std::byte>> data;

@@ -2055,7 +2055,9 @@ public:
                                        animation.move_yaw,
                                        animation.speed * celerity, // Per second of the world's, which it is drawn on.
                                        animation.restart,
-                                       celerity * animation.rate};
+                                       celerity * animation.rate,
+                                       // Source's pitch, held within -180..180 (0x10164a71).
+                                       -camera.pitch};
         }
         // A screen shake (a Potence killing blow's) moves the view.
         const game::ShakeOffset shake = shake_.update(fight_clock_, dt);

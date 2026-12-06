@@ -115,6 +115,10 @@ struct PlayerBody {
     // How fast sequences that do not move it play (Celerity's attacks: 1.19
     // to 2.5); moving ones keep pace with `speed`.
     float rate = 1.0f;
+    // aim_pitch: the view's pitch (Source's, down positive), which the gun
+    // stances' aim layers follow; aim_yaw is always 0 (vampire.dll's
+    // SetAnimation, 0x10164a5c).
+    float aim_pitch = 0.0f;
 };
 
 // The weapon in first person (its item's viewmodel), drawn at the eyes

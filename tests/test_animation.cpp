@@ -391,3 +391,125 @@ TEST_CASE("Animation integration: a move blend's pace is the way it steps, not i
     player.pose(0.6f);
     CHECK(player.cycle(0.6f + 0.375f) == doctest::Approx(0.75f));
 }
+
+// Bloodlines' sequence layers (client.dll 0x10089c40): the bone weights
+// opening each per-bone record are 1 in every animation of a sequence that
+// is no layer (so weight 0 zeroing a bone touches only layers), and the
+// layers weigh only some bones.
+TEST_CASE("Animation integration: layer sequences weigh some bones, the rest weigh all") {
+    auto game = test::game_dir();
+    if (!game) {
+        return;
+    }
+    const vfs::GameFileSystem gfs(*game);
+    std::size_t models = 0, plain_with_zero = 0, layers = 0, layers_partial = 0;
+    for (const std::string& path : gfs.list_files()) {
+        if (path.size() < 4 || path.rfind("models/character/", 0) != 0 || path.substr(path.size() - 4) != ".mdl") {
+            continue;
+        }
+        const auto data = gfs.read(path);
+        if (!data) {
+            continue;
+        }
+        MdlFile file;
+        try {
+            file = parse_mdl(*data);
+        } catch (const formats::FormatError&) {
+            continue;
+        }
+        ++models;
+        std::vector<bool> is_layer(file.sequences.size(), false);
+        for (const auto& s : file.sequences) {
+            for (const std::int32_t l : s.layers) {
+                if (l >= 0 && static_cast<std::size_t>(l) < is_layer.size()) {
+                    is_layer[static_cast<std::size_t>(l)] = true;
+                }
+            }
+        }
+        for (std::size_t i = 0; i < file.sequences.size(); ++i) {
+            const auto& s = file.sequences[i];
+            if (s.animation < 0) {
+                continue;
+            }
+            std::size_t zero = 0;
+            for (std::size_t b = 0; b < file.bones.size(); ++b) {
+                zero += file.bone_weight(static_cast<std::size_t>(s.animation), b) == 0.0f ? 1 : 0;
+            }
+            if (is_layer[i]) {
+                ++layers;
+                layers_partial += zero > 0 ? 1 : 0;
+            } else if (zero > 0) {
+                if (plain_with_zero < 5) {
+                    MESSAGE(path << ": " << s.label << " has " << zero << " bones of weight 0");
+                }
+                ++plain_with_zero;
+            }
+        }
+    }
+    MESSAGE(models << " models; " << layers << " layer sequences, " << layers_partial << " weighing some bones only; "
+                   << plain_with_zero << " other sequences with weight-0 bones");
+    CHECK(models > 100);
+    CHECK(layers_partial > 0);
+}
+
+// The player's gun stance: anaconda_ready lays anaconda_aim_layer over the
+// body (client.dll 0x10089c40), steered by aim_pitch, which moves the arms
+// and spine but not the legs; the walk adds the delta bob.
+TEST_CASE("Animation integration: a sequence's layers, the aim layer following aim_pitch") {
+    auto game = test::game_dir();
+    if (!game) {
+        return;
+    }
+    const vfs::GameFileSystem gfs(*game);
+    const auto data = gfs.read("models/character/shared/female/move_and_ranged.mdl");
+    REQUIRE(data);
+    const MdlFile file = parse_mdl(*data);
+    const auto find = [&](std::string_view label) -> std::size_t {
+        for (std::size_t s = 0; s < file.sequences.size(); ++s) {
+            if (iequals(file.sequences[s].label, label)) {
+                return s;
+            }
+        }
+        return file.sequences.size();
+    };
+    const auto bone = [&](std::string_view name) -> std::size_t {
+        for (std::size_t b = 0; b < file.bones.size(); ++b) {
+            if (iequals(file.bones[b].name, name)) {
+                return b;
+            }
+        }
+        return file.bones.size();
+    };
+    const std::size_t ready = find("anaconda_ready"), aim = find("anaconda_aim_layer");
+    REQUIRE(ready < file.sequences.size());
+    REQUIRE(aim < file.sequences.size());
+    CHECK(file.sequences[ready].layers.size() == 1);
+    std::size_t pitch = file.pose_parameters.size();
+    for (std::size_t p = 0; p < file.pose_parameters.size(); ++p) {
+        if (iequals(file.pose_parameters[p].name, "aim_pitch")) {
+            pitch = p;
+        }
+    }
+    REQUIRE(pitch < file.pose_parameters.size());
+    std::vector<float> params(file.pose_parameters.size(), 0.0f);
+    params[pitch] = -45.0f;
+    const auto up = anim::sample_sequence(file, ready, 0.0f, params);
+    params[pitch] = 45.0f;
+    const auto down = anim::sample_sequence(file, ready, 0.0f, params);
+    const auto differs = [&](std::size_t b) {
+        float d = 0;
+        for (std::size_t k = 0; k < 4; ++k) {
+            d += std::abs(up[b].rotation[k] - down[b].rotation[k]);
+        }
+        return d > 0.01f;
+    };
+    const std::size_t arm = bone("Bip01 R UpperArm"), calf = bone("Bip01 L Calf");
+    REQUIRE(arm < file.bones.size());
+    REQUIRE(calf < file.bones.size());
+    CHECK(differs(arm));
+    CHECK_FALSE(differs(calf));
+    // The walk's delta bob: weighted on some bones only, and STUDIO_DELTA | STUDIO_POST.
+    const std::size_t bob = find("anaconda_bobble_delta");
+    REQUIRE(bob < file.sequences.size());
+    CHECK(file.sequences[bob].flags == 0x14);
+}

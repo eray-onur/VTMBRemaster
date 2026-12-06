@@ -118,7 +118,7 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] Eyes looking at a target: each iris projected toward a view target as StudioRender's `R_StudioEyeballPosition` does (the eyeball's up, forward, z offset and iris scale), the lids following the gaze (`R_StudioEyelidFACS`); NPCs talked to look at the player and glance aside every few seconds as their disposition's `EyeTarget` has it ([RENDERING.md](RENDERING.md#eyes-eyes), [ANIMATION.md](ANIMATION.md#eyes))
 - [x] Facial flexes: controllers through the flex rules and mesh-flex ramps to GPU vertex offsets; viewer `--flex`
 - [x] Animation: flex normal offsets (creases shade as faces move)
-- [ ] Animation: sequence layers (all weapon overlays; need weapons and a look at combat in the original), root motion, flex drivers (expressions, lip-sync; Phase 2); eye glints
+- [ ] Animation: root motion, flex drivers (expressions, lip-sync; Phase 2); eye glints
 - [x] Free-fly map viewer on Windows: the cursor held while looking, position, angles and frame rate in the title, **C** copies the view as `--pos`/`--angles` (and a `--shots` line), **P** pauses the scene clock
 - [ ] Free-fly viewer on Linux (SDL3 and Vulkan, untried)
 - [x] Material proxies at runtime: Sine, LinearRamp, noise, arithmetic chains, AnimatedTexture (base and water normal frames), TextureScroll, TextureTransform, driving the base texture transform, `$color`/`$alpha` and `$selfillumtint` on the world and props; `--time` for fixed-clock renders
@@ -193,7 +193,7 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] Melee blows as the original strikes: each hit record a segment on its bone, its points' rays swept a hundred times a second through the victims' hulls, props by the swing's box, once a stretch, the player's swing bouncing off a wall met head on ([scripting/melee.md](scripting/melee.md#what-a-swing-strikes))
 - [x] Third person: the camera's spring (`cdamp_*`), where the crosshair goes, the player's shadow, the armour's body, melee holstering on Z, how `vampire.dll` picks the player's activities ([CAMERA.md](CAMERA.md))
 - [x] Third person: the body's weapon stances, relaxed and readied, through the weapons' tables ([CAMERA.md](CAMERA.md#weapon-stances))
-- [ ] Third person: the stances' sequence layers (Maintain and Descent, never set in the original, play when the body is flung higher than a jump: OpenBL's)
+- [x] Third person: the stances' sequence layers (and Maintain and Descent, never set in the original, playing when the body is flung higher than a jump: OpenBL's)
 - [x] Static props solid: their `.phy` hulls (or model boxes) in the world's traces ([formats/physics.md](formats/physics.md#static-props))
 - [x] Physics: `prop_physics` as rigid bodies that fall, tumble, stack and sleep; asleep or awake, mass, materials and damping as the original has them, OpenBL's solver ([scripting/physics.md](scripting/physics.md))
 - [x] Physics: the physics hand (use takes hold by Strength, carrying slows, attack throws, the lift, drag and throw acts) and the player pushing props ([scripting/physics.md](scripting/physics.md#the-physics-hand))

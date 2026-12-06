@@ -21,6 +21,10 @@ inline std::uint32_t load_u32(const std::byte* p) {
            (static_cast<std::uint32_t>(p[2]) << 16) | (static_cast<std::uint32_t>(p[3]) << 24);
 }
 
+inline float load_f32(const std::byte* p) {
+    return std::bit_cast<float>(load_u32(p));
+}
+
 class BinaryReader {
 public:
     // `what` names the data in error messages, e.g. a file path.

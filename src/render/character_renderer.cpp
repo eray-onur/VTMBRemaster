@@ -1448,6 +1448,8 @@ void CharacterRenderer::set_player_body(const std::optional<PlayerBody>& body, f
         state.restart = body->restart;
     }
     inst.player->set_pose_parameter("move_yaw", body->move_yaw);
+    inst.player->set_pose_parameter("aim_yaw", 0.0f);
+    inst.player->set_pose_parameter("aim_pitch", body->aim_pitch);
     // Moving sequences keep their feet on the ground: they play as fast as
     // the body moves over their own ground speed, the speed of the way the
     // blend steps now (the forward walk's, not the backward one that comes

@@ -913,6 +913,17 @@ std::int16_t channel_value(std::span<const std::byte> data, std::size_t at, std:
 
 } // namespace
 
+float MdlFile::bone_weight(std::size_t animation, std::size_t bone) const {
+    if (animation >= animations.size() || bone >= bones.size() || !data) {
+        return 0.0f;
+    }
+    const std::size_t record = animations[animation].data_offset + 32 * bone;
+    if (record + 4 > data->size()) {
+        return 0.0f;
+    }
+    return detail::load_f32(data->data() + record);
+}
+
 std::vector<MdlBonePose> MdlFile::sample_animation(std::size_t animation, std::uint32_t frame) const {
     if (animation >= animations.size() || !data) {
         throw FormatError("MDL: animation index out of range");
