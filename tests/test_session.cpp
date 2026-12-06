@@ -708,6 +708,15 @@ TEST_CASE("Session: loading the original's saves") {
             }
         }
         CHECK(player->character()->hotkeys[0].name == "item_w_fists");
+        // The discipline the right button uses (m_iLastDiscipline, and its
+        // power, m_iLastDiscTgtMode): one the character has.
+        if (const sim::Character& pc = *player->character(); !pc.selected_discipline.empty()) {
+            CAPTURE(pc.selected_discipline);
+            CHECK(pc.current(pc.selected_discipline) >= 1);
+            CHECK(pc.selected_level >= 1);
+            REQUIRE(pc.shown_discipline());
+            CHECK(pc.shown_discipline()->discipline == pc.selected_discipline);
+        }
         // Each quest at its saved state (idxState among the quest's states).
         for (const auto& [title, index] : quests) {
             CAPTURE(title);

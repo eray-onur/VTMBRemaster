@@ -1,6 +1,7 @@
 #include "openbl/sim/character.hpp"
 
 #include "openbl/formats/keyvalues.hpp"
+#include "openbl/sim/disciplines.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
 
 #include <algorithm>
@@ -52,35 +53,35 @@ bool ILess::operator()(std::string_view a, std::string_view b) const {
     });
 }
 
-std::string Character::power_name(std::string_view discipline, int level) const {
-    static constexpr std::pair<std::string_view, std::string_view> targeting[] = {
-        {"Animalism", "UI_Animalism_Targeting"},
-        {"Dementation", "UI_Dem_Targeting"},
-        {"Dominate", "UI_Dom_Targeting"},
-        {"Thaumaturgy", "UI_Thaum_Targeting"},
-    };
-    for (const auto& [name, table] : targeting) {
-        if (formats::iequals(name, discipline)) {
-            if (const auto it = rules().name_tables.find(table);
-                it != rules().name_tables.end() && level >= 1 && static_cast<std::size_t>(level) <= it->second.size()) {
-                return it->second[static_cast<std::size_t>(level - 1)];
-            }
+bool Character::has_powers(std::string_view discipline) const {
+    const formats::StatDef* stat = rules().stat(discipline);
+    return stat && formats::vdata_field(stat->fields, "Is_Instant") == "0";
+}
+
+int Character::power_count(std::string_view discipline) const {
+    if (!has_powers(discipline)) {
+        return 0;
+    }
+    // The ones the player may start: those that cost blood (the loader's
+    // UserActivatable, 0x101e0839; no file sets the key itself).
+    int offered = 0;
+    for (const formats::DisciplineTarget& t : rules().discipline_targets) {
+        if (t.blood_cost > 0 && formats::iequals(t.discipline, discipline)) {
+            ++offered;
         }
     }
+    return std::min(std::max(current(discipline), 0), offered);
+}
+
+std::string Character::power_name(std::string_view discipline, int level) const {
     const formats::StatDef* stat = rules().stat(discipline);
     if (!stat) {
         return std::string(discipline);
     }
-    if (level >= 1 && static_cast<std::size_t>(level) <= stat->level_help.size()) {
-        std::string_view h = stat->level_help[static_cast<std::size_t>(level - 1)];
-        if (const auto colon = h.find(':'); colon != std::string_view::npos) {
-            h.remove_prefix(colon + 1);
-        }
-        while (!h.empty() && (h.front() == ' ' || h.front() == '\t')) {
-            h.remove_prefix(1);
-        }
-        if (!h.empty()) {
-            return std::string(h);
+    if (has_powers(discipline)) {
+        if (const formats::DisciplineTarget* power = rules().discipline_power(discipline, level);
+            power && !power->name.empty()) {
+            return power->name;
         }
     }
     return stat->name;
@@ -184,24 +185,17 @@ std::string Character::discipline_at(int index) const {
 }
 
 std::optional<DisciplinePower> Character::shown_discipline() const {
-    if (!selected_discipline.empty()) {
-        if (const int have = current(selected_discipline); have >= 1) {
-            const int level = selected_level >= 1 ? std::min(selected_level, have) : have;
-            return DisciplinePower{selected_discipline, level, power_name(selected_discipline, level)};
-        }
+    // One whose powers are chosen: the chosen one, held to those it offers;
+    // the others at their dots.
+    const auto at = [&](const std::string& name, int chosen) {
+        const int level = has_powers(name) ? std::clamp(chosen, 1, std::max(power_count(name), 1)) : current(name);
+        return DisciplinePower{name, level, power_name(name, level)};
+    };
+    if (!selected_discipline.empty() && current(selected_discipline) >= 1) {
+        return at(selected_discipline, selected_level);
     }
-    for (const formats::StatCategory& category : rules().stats) {
-        if (!formats::iequals(category.key, "Disciplines")) {
-            continue;
-        }
-        for (const formats::StatDef& d : category.stats) {
-            if (d.disabled || formats::iequals(d.internal_name, "Fortitude")) {
-                continue;
-            }
-            if (const int level = current(d.internal_name); level >= 1) {
-                return DisciplinePower{d.internal_name, level, power_name(d.internal_name, level)};
-            }
-        }
+    if (const std::vector<std::string> usable = usable_disciplines(*this); !usable.empty()) {
+        return at(usable.front(), 1);
     }
     return std::nullopt;
 }
@@ -418,6 +412,22 @@ Character::GunTaken Character::take_gun(std::string_view gun, int rounds) {
     carried += out.ammo;
     out.left = rounds - out.ammo;
     return out;
+}
+
+const formats::DisciplineTarget* Rules::discipline_power(std::string_view discipline, int level) const {
+    for (std::size_t i = 0; i < discipline_targets.size(); ++i) {
+        if (!formats::iequals(discipline_targets[i].discipline, discipline)) {
+            continue;
+        }
+        // The original adds the index to the discipline's first and takes
+        // whatever is there; OpenBL asks that it be the discipline's.
+        const std::size_t at = i + static_cast<std::size_t>(std::max(level - 1, 0));
+        return level >= 1 && at < discipline_targets.size() &&
+                       formats::iequals(discipline_targets[at].discipline, discipline)
+                   ? &discipline_targets[at]
+                   : nullptr;
+    }
+    return nullptr;
 }
 
 const formats::InfobarType* Rules::infobar_type(std::string_view internal_name) const {

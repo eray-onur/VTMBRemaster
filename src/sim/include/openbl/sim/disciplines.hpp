@@ -91,11 +91,17 @@ std::string aura_effect(std::string_view mood, bool kindred, bool diablerist = f
 // melee_hit.wav).
 int potence_hit(const Character& attacker, float points, bool killed);
 
-// The disciplines the character can use, in stats.txt's order (what the
-// selection cycles through): those it has at 1 or more.
+// The disciplines the character can use (those it has at 1 or more), in
+// the order the wheel goes through them (vamp_BuildSubSlotDisciplineInfo,
+// vampire.dll 0x10202140): stats.txt's order, but one with a Force_Ordering
+// at that place, the rest numbered from 1 around those: Blood Healing
+// first, Blood Buff after Thaumaturgy.
 std::vector<std::string> usable_disciplines(const Character& character);
-// Selects the next (or previous) usable discipline after the one shown, at
-// its full level; returns it, empty if there is none.
+// The wheel (vlastdiscipline_next and _prev, vampire.dll 0x100d9820 and
+// 0x100d99e0): the next (or previous) power of the discipline shown, if its
+// powers are chosen and it has one that way; else the next (previous)
+// usable discipline, around the ends, at its first power (going back: at
+// its last). Returns the discipline now selected, empty if there is none.
 std::string select_next_discipline(Character& character, bool previous = false);
 // Activates the selected (shown) discipline, as the original's
 // vdiscipline_last; Unknown if there is none.

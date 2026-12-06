@@ -335,21 +335,36 @@ std::vector<ActiveDiscipline> active_disciplines(const Character& character) {
 
 std::string select_next_discipline(Character& character, bool previous) {
     const auto usable = usable_disciplines(character);
-    if (usable.empty()) {
+    const auto shown = character.shown_discipline();
+    if (usable.empty() || !shown) {
         return {};
     }
-    const auto shown = character.shown_discipline();
-    std::size_t at = usable.size() - 1; // So that "next" starts at the first.
+    // Its powers first: the next one up to those it offers, the previous
+    // one down to the first.
+    if (character.has_powers(shown->discipline) &&
+        (previous ? shown->level > 1 : shown->level < character.power_count(shown->discipline))) {
+        character.selected_discipline = shown->discipline;
+        character.selected_level = shown->level + (previous ? -1 : 1);
+        return shown->discipline;
+    }
+    // Then the discipline after (before) it, around the ends; with no
+    // other, nothing changes (the powers do not wrap).
+    std::size_t at = 0; // The original's place for one not found.
     for (std::size_t i = 0; i < usable.size(); ++i) {
-        if (shown && formats::iequals(usable[i], shown->discipline)) {
+        if (formats::iequals(usable[i], shown->discipline)) {
             at = i;
+            break;
         }
     }
     const std::size_t n = usable.size();
-    const std::size_t next = previous ? (at + n - 1) % n : (at + 1) % n;
-    character.selected_discipline = usable[next];
-    character.selected_level = character.current(usable[next]);
-    return usable[next];
+    if (n < 2) {
+        return shown->discipline;
+    }
+    const std::string& picked = usable[previous ? (at + n - 1) % n : (at + 1) % n];
+    character.selected_discipline = picked;
+    // Forward: its first power; back: its last (0 for one used whole).
+    character.selected_level = previous ? character.power_count(picked) : character.has_powers(picked) ? 1 : 0;
+    return picked;
 }
 
 Activation activate_selected_discipline(Character& character) {
@@ -381,7 +396,31 @@ std::vector<std::string> usable_disciplines(const Character& character) {
         if (!formats::iequals(category.key, "Disciplines")) {
             continue;
         }
-        for (const auto& d : category.stats) {
+        // Each one's place: its Force_Ordering, else the next number from 1
+        // that no other has.
+        std::vector<int> place(category.stats.size(), -1);
+        for (std::size_t i = 0; i < place.size(); ++i) {
+            const int forced =
+                std::atoi(std::string(formats::vdata_field(category.stats[i].fields, "Force_Ordering")).c_str());
+            place[i] = forced != 0 ? forced : -1;
+        }
+        int next = 1;
+        for (std::size_t i = 0; i < place.size(); ++i) {
+            if (place[i] != -1) {
+                continue;
+            }
+            while (std::find(place.begin(), place.end(), next) != place.end()) {
+                ++next;
+            }
+            place[i] = next++;
+        }
+        std::vector<std::size_t> order(place.size());
+        for (std::size_t i = 0; i < order.size(); ++i) {
+            order[i] = i;
+        }
+        std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) { return place[a] < place[b]; });
+        for (std::size_t i : order) {
+            const auto& d = category.stats[i];
             if (!d.disabled && character.current(d.internal_name) >= 1) {
                 out.push_back(d.internal_name);
             }

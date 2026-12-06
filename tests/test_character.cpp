@@ -194,11 +194,22 @@ TEST_CASE("Character: the discipline the HUD shows, and its power's name") {
     CHECK(gangrel->discipline == "Animalism");
     CHECK(gangrel->level == 1);
     CHECK(gangrel->name == "Nightwisp Ravens");
+    // The power's own name (disciplinetgt_*.txt's Name) where the powers
+    // are chosen, not strings.txt's "Bloodshot"; else the discipline's.
     const auto c = sim::Character::from_template(rules, "Player_Tremere", 1);
-    CHECK(c.power_name("Thaumaturgy", 1) == "Bloodshot"); // strings.txt, not stats.txt's "Blood Strike".
-    CHECK(c.power_name("Dominate", 2) == "Brainwipe");
-    CHECK(c.power_name("Protean", 1) == "Gleam of Red Eyes"); // stats.txt's level names.
-    CHECK(c.power_name("Celerity", 1) == "Celerity");         // None given: the discipline's.
+    CHECK(c.power_name("Thaumaturgy", 1) == "Blood Strike");
+    CHECK(c.power_name("Thaumaturgy", 2) == "Purge");
+    CHECK(c.power_name("Dominate", 2) == "BrainWipe");
+    CHECK(c.power_name("Animalism", 5) == "Pestilence");
+    CHECK(c.power_name("Dementation", 4) == "Berserk");
+    CHECK(c.power_name("Protean", 1) == "Protean");
+    CHECK(c.power_name("Celerity", 1) == "Celerity");
+    CHECK(c.power_name("Corpus_Vampirus", 1) == "Blood Buff");
+    // The five the player casts, then no more (the ones cast back are not
+    // offered).
+    CHECK(rules.discipline_power("Thaumaturgy", 5)->internal_name == "Thaumaturgy_Blood_Boil");
+    CHECK(rules.discipline_power("Dominate", 6) == nullptr);
+    CHECK(rules.discipline_power("Dominate", 0) == nullptr);
     // Every clan shows one of its disciplines; Fortitude never.
     for (const char* clan : {"Brujah", "Gangrel", "Malkavian", "Nosferatu", "Toreador", "Tremere", "Ventrue"}) {
         CAPTURE(clan);
@@ -486,7 +497,8 @@ TEST_CASE("Disciplines: activating, renewing, effects and running out") {
     const Rules rules = Rules::load(fs);
     Character brujah = Character::from_template(rules, "Player_Brujah", 1);
     REQUIRE(brujah.current("BloodPool") == 8);
-    CHECK(usable_disciplines(brujah) == std::vector<std::string>{"Celerity", "Corpus_Vampirus", "Potence", "Presence"});
+    // The wheel's order: Blood Buff last (its Force_Ordering 13).
+    CHECK(usable_disciplines(brujah) == std::vector<std::string>{"Celerity", "Potence", "Presence", "Corpus_Vampirus"});
 
     // Celerity 1: a blood point, 14 seconds, the motion trail.
     CHECK(activate_discipline(brujah, "Celerity") == Activation::Activated);
@@ -536,14 +548,59 @@ TEST_CASE("Disciplines: activating, renewing, effects and running out") {
     Character ventrue = Character::from_template(rules, "Player_Ventrue", 1);
     CHECK(activate_discipline(ventrue, "Dominate") == Activation::Targeted);
 
-    // The selection: cycling on from the one shown, which is what the right
-    // button uses.
+    // The wheel (vlastdiscipline_next and _prev): each power of a
+    // discipline whose powers are chosen, then the next discipline; what is
+    // shown is what the right button uses.
+    ventrue.set("Dominate", 3);
     const auto usable = usable_disciplines(ventrue);
-    REQUIRE(usable.size() >= 2);
-    CHECK(ventrue.shown_discipline()->discipline == usable[0]);
+    REQUIRE(usable.size() >= 3);
+    CHECK(usable.front() == "Dominate");
+    CHECK(usable.back() == "Corpus_Vampirus");
+    CHECK(ventrue.has_powers("Dominate"));
+    CHECK_FALSE(ventrue.has_powers("Fortitude"));
+    CHECK(ventrue.power_count("Dominate") == 3);
+    CHECK(ventrue.power_count("Fortitude") == 0);
+    const auto shown = [&] {
+        const auto s = ventrue.shown_discipline();
+        return s ? s->discipline + " " + std::to_string(s->level) + " " + s->name : std::string();
+    };
+    CHECK(shown() == "Dominate 1 Trance"); // Not its highest.
+    CHECK(select_next_discipline(ventrue) == "Dominate");
+    CHECK(shown() == "Dominate 2 BrainWipe");
+    CHECK(select_next_discipline(ventrue) == "Dominate");
+    CHECK(shown() == "Dominate 3 Suicide");
+    CHECK(activate_selected_discipline(ventrue) == Activation::Targeted);
+    // Past its last power: the next discipline, used at its dots.
     CHECK(select_next_discipline(ventrue) == usable[1]);
-    CHECK(ventrue.shown_discipline()->discipline == usable[1]);
-    CHECK(select_next_discipline(ventrue, true) == usable[0]);
+    CHECK(ventrue.shown_discipline()->level == ventrue.current(usable[1]));
+    CHECK(ventrue.shown_discipline()->name == rules.stat(usable[1])->name);
+    // Back into Dominate: at its last power, and down to the first.
+    CHECK(select_next_discipline(ventrue, true) == "Dominate");
+    CHECK(shown() == "Dominate 3 Suicide");
+    CHECK(select_next_discipline(ventrue, true) == "Dominate");
+    CHECK(select_next_discipline(ventrue, true) == "Dominate");
+    CHECK(shown() == "Dominate 1 Trance");
+    // Before the first: around to the last discipline, and on to the first.
+    CHECK(select_next_discipline(ventrue, true) == "Corpus_Vampirus");
+    CHECK(shown() == "Corpus_Vampirus 1 Blood Buff");
+    CHECK(select_next_discipline(ventrue) == "Dominate");
+    CHECK(shown() == "Dominate 1 Trance");
+    // A power lost (the dots lowered): the one shown is held to those left.
+    ventrue.selected_level = 3;
+    ventrue.set("Dominate", 2);
+    CHECK(shown() == "Dominate 2 BrainWipe");
+    // With no other discipline the powers do not go around.
+    for (const std::string& other : usable) {
+        if (other != "Dominate") {
+            ventrue.set(other, 0);
+        }
+    }
+    REQUIRE(usable_disciplines(ventrue).size() == 1);
+    CHECK(select_next_discipline(ventrue) == "Dominate");
+    CHECK(shown() == "Dominate 2 BrainWipe");
+    CHECK(select_next_discipline(ventrue, true) == "Dominate");
+    CHECK(select_next_discipline(ventrue, true) == "Dominate");
+    CHECK(shown() == "Dominate 1 Trance");
 }
 
 TEST_CASE("Disciplines: Potence's strength, its glow and its blows") {

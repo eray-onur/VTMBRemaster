@@ -2123,9 +2123,9 @@ public:
         camera.shake = {shake.offset[0], shake.offset[1], shake.offset[2]};
         camera.shake_roll = shake.roll;
         // Disciplines, as the original: the mouse wheel selects the next or
-        // previous one, the right button uses it (MOUSE2, vdiscipline_last),
-        // F8 ends them all (vdiscipline_endall). The left button is for
-        // attacking.
+        // previous power or discipline, the right button uses it (MOUSE2,
+        // vdiscipline_last), F8 ends them all (vdiscipline_endall). The left
+        // button is for attacking.
         if (sim::Character* c = player.character()) {
             const bool next = command_pressed(input, "invnext"), previous = command_pressed(input, "invprev");
             if ((next || previous) && !menu_wheel) {
@@ -2133,8 +2133,12 @@ public:
                 // open, client.dll's invnext and invprev (0x100aa720) only
                 // send VLastDiscipline_Next or _Prev; the selected one shows
                 // in the blood ring.
-                const std::string picked = sim::select_next_discipline(*c, previous);
-                std::cout << "discipline: " << (picked.empty() ? "none" : picked) << "\n";
+                // Each power of a discipline whose powers are chosen
+                // (Dominate's Trance, BrainWipe, ...) before the next
+                // discipline (docs/UI.md#the-hud).
+                sim::select_next_discipline(*c, previous);
+                const auto picked = c->shown_discipline();
+                std::cout << "discipline: " << (picked ? picked->discipline + " (" + picked->name + ")" : "none") << "\n";
             }
             if (command_pressed(input, "vdiscipline_last") && !beast) {
                 const auto shown = c->shown_discipline();
@@ -9028,6 +9032,8 @@ int run(const Options& options) {
                 std::cout << "wrote " << out.string() << " (" << image->width << "x" << image->height << ") at pos "
                           << camera.position.x << " " << camera.position.y << " " << camera.position.z << " angles "
                           << camera.pitch << " " << camera.yaw << "\n";
+                // How fast it ran (for comparing builds): the frames drawn over the time run.
+                std::cout << "frames: " << frame << " in " << run_time << " s\n";
                 if (world_sounds && session) {
                     std::cout << "sounds: " << world_sounds->playing() << " playing of "
                               << session->world().sounds().size() << " the map has\n";

@@ -142,6 +142,11 @@ struct Rules {
     // The powers aimed at others (vdata/system/disciplinetgt_NNN.txt, every
     // file in turn), in file order.
     std::vector<formats::DisciplineTarget> discipline_targets;
+    // The `level`-th power of `discipline` (from 1), as the original finds
+    // it (vampire.dll 0x101e1250): the discipline's first in the list and
+    // the ones after it, so the five the player casts, which each file puts
+    // before the ones cast back (Bloodsuckers' Return). nullptr past them.
+    const formats::DisciplineTarget* discipline_power(std::string_view discipline, int level) const;
     const formats::InfobarType* infobar_type(std::string_view internal_name) const;
     // cfg/skill1.cfg's sk_max_* by Ammo_Type: the most of each ammunition a
     // character may carry (vampire.dll's ammunition table, 0x10355810, names
@@ -238,17 +243,27 @@ public:
     // ...Flame: what part of each kind of damage it takes (1: all).
     std::array<float, 4> damage_filter{1.0f, 1.0f, 1.0f, 1.0f};
     // The discipline selected for use (the original's m_iLastDiscipline:
-    // what the right mouse button activates), and at which level; empty:
-    // none chosen yet.
+    // what the right mouse button activates); empty: none chosen yet. And,
+    // for one whose powers are chosen (Animalism, Dementation, Dominate,
+    // Thaumaturgy), which power, from 1 (m_iLastDiscTgtMode + 1; 0: the
+    // first). The others are used at their dots, whatever this holds.
     std::string selected_discipline;
     int selected_level = 0;
-    // The discipline the HUD shows in the blood ring: the selected one, else
-    // the first (in stats.txt order) the character has, at its level, not
-    // Fortitude. nullopt: none.
+    // Whether the discipline's powers are chosen one by one (stats.txt's
+    // Is_Instant 0), and how many the wheel offers (NumPowers, vampire.dll
+    // 0x101e1650: its powers that cost blood, up to its dots; 0 for the
+    // disciplines used whole).
+    bool has_powers(std::string_view discipline) const;
+    int power_count(std::string_view discipline) const;
+    // The discipline the HUD shows in the blood ring and the right button
+    // uses: the selected one at its selected power, else the first the
+    // character has in the wheel's order (usable_disciplines; 0x10207483),
+    // at its first power. nullopt: none.
     std::optional<DisciplinePower> shown_discipline() const;
-    // A discipline power's name at `level`: the targeting names of
-    // strings.txt for the four targeted disciplines (UI_Animalism_Targeting,
-    // ...), else stats.txt's "Level N: <name>", else the discipline's name.
+    // What the blood ring calls a discipline at `level` (client.dll
+    // 0x1004c21d): its power's own name (disciplinetgt_*.txt's Name:
+    // "Trance", "Blood Strike") for one whose powers are chosen, else the
+    // discipline's name.
     std::string power_name(std::string_view discipline, int level) const;
     // A trait as dialogue tests it ("Persuasion 2", "Humanity -5"): a feat's
     // value (the sum of its base stats' current values) or a stat's current

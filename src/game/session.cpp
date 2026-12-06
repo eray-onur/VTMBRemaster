@@ -624,9 +624,17 @@ std::array<float, 2> Session::load_save(std::span<const std::byte> data) {
     // up to it were reached and their awards paid (the experience is in the
     // sheet), so they pay no more.
     std::vector<std::int32_t> ammo_carried; // m_iAmmo: rounds by ammo type.
+    // The discipline the right button uses and its power (m_iLastDiscipline,
+    // its place in stats.txt's Disciplines; m_iLastDiscTgtMode, from 0 and
+    // left out of the save when 0).
+    int last_discipline = -1, last_power = 0;
     for (const formats::SaveStruct& s : player->data) {
         for (const formats::SaveRecord& r : s.fields) {
-            if (r.name == "m_Local") {
+            if (r.name == "m_iLastDiscipline") {
+                last_discipline = r.as_int().value_or(-1);
+            } else if (r.name == "m_iLastDiscTgtMode") {
+                last_power = r.as_int().value_or(0);
+            } else if (r.name == "m_Local") {
                 // The hotkeys (m_Local's m_iHotkeyTypes and m_iHotkeyData,
                 // ten ints each; docs/UI.md#hotkeys).
                 std::array<std::int32_t, 10> types{}, data{};
@@ -672,6 +680,10 @@ std::array<float, 2> Session::load_save(std::span<const std::byte> data) {
                 ammo_carried = ints_of(r.data);
             }
         }
+    }
+    if (const std::string name = character.discipline_at(last_discipline); !name.empty()) {
+        character.selected_discipline = name;
+        character.selected_level = std::max(last_power, 0) + 1;
     }
 
     // What it carries: the items the player owns (m_hOwnerEntity is the
