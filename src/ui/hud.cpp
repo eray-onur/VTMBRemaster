@@ -930,7 +930,10 @@ void Hud::draw_frenzy_bar(double now) {
 // (0x10175bd4); nothing once the feed is over. Each one (SetFeed,
 // 0x100503d0) fills the bar to the blood x 100 / its full blood
 // (m_iClientFeedMaxBloodPool; 15 without one) and shows it until 3 s
-// after; 0, or 15 and more, empties and hides it.
+// after; 0 empties and hides it. The original also hides it at 15 and
+// more, whatever the victim's full blood (cmp edi, 0xf at 0x10050463): a
+// victim of more never showed a bar (docs/ORIGINAL_ISSUES.md). OpenBL shows
+// it for any blood, at most full.
 void Hud::set_feed(const std::optional<FeedReading>& feed, double now) {
     feed_interval_ = feed ? feed->interval : 0.0f;
     if (!feed) {
@@ -943,8 +946,8 @@ void Hud::set_feed(const std::optional<FeedReading>& feed, double now) {
     feed_sent_ = blood;
     feed_full_ = feed->full > 0 ? feed->full : 15;
     feed_at_ = now;
-    if (blood > 0 && blood < 15) {
-        feed_fill_ = blood * 100 / feed_full_;
+    if (blood > 0) {
+        feed_fill_ = std::min(blood * 100 / feed_full_, 100);
         feed_until_ = now + 3.0;
     } else {
         feed_fill_ = 0;
