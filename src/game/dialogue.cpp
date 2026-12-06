@@ -1,10 +1,12 @@
 #include "openbl/game/dialogue.hpp"
 
 #include "openbl/formats/keyvalues.hpp"
+#include "openbl/formats/vdata.hpp"
 #include "openbl/sim/player.hpp"
 
 #include <cctype>
 #include <cstdlib>
+#include <initializer_list>
 #include <regex>
 #include <vector>
 
@@ -28,21 +30,73 @@ std::string lower_trim(std::string_view s) {
     return out;
 }
 
-bool is_starting_condition(const formats::DlgLine& line) {
-    return lower_trim(line.male_text) == "(starting condition)";
+bool contains(const std::string& lowered, std::initializer_list<const char*> any) {
+    for (const char* a : any) {
+        if (lowered.find(a) != std::string::npos) {
+            return true;
+        }
+    }
+    return false;
 }
 
-// "(Auto-End)" and "(Auto-Link)", as the shipped files spell them.
+// A starting condition's row: its text holds "starting condition" (or with
+// '-' or '_'), without case (0x100df240).
+bool is_starting_condition(const formats::DlgLine& line) {
+    return contains(lower_trim(line.male_text), {"starting condition", "starting-condition", "starting_condition"});
+}
+
+// "(Auto-End)" and "(Auto-Link)": texts holding "auto-end" or "auto-link"
+// (or with '_' or ' '), without case (process_pc_line, 0x100e8520).
+// Beckett's "(Auo-Link)" is neither: it is offered as it is written.
 enum class Auto { No, End, Link };
 Auto auto_kind(const formats::DlgLine& line) {
     const std::string t = lower_trim(line.male_text);
-    if (t == "(auto-end)" || t == "(auto_end)" || t == "(auto end)") {
+    if (contains(t, {"auto-end", "auto_end", "auto end"})) {
         return Auto::End;
     }
-    if (t == "(auto-link)" || t == "(auto_link)" || t == "(auto link)" || t == "(auo-link)") {
+    if (contains(t, {"auto-link", "auto_link", "auto link"})) {
         return Auto::Link;
     }
     return Auto::No;
+}
+
+// What process_npc_line (0x100e8060) makes of an NPC line's dots, each in
+// turn until none is left: ". . ." as "...", the Windows ellipsis as "... ".
+std::string npc_dots(std::string text) {
+    static const std::pair<std::string, std::string> kPairs[] = {
+        {" . . . ", " ... "}, {". . . ", "... "}, {" . . .", " ..."}, {". . .", "..."},
+        {"\x85 ", "... "},   {"\x85", "... "},
+    };
+    for (const auto& [from, to] : kPairs) {
+        for (std::size_t at = text.find(from); at != std::string::npos; at = text.find(from)) {
+            text.replace(at, from.size(), to);
+        }
+    }
+    return text;
+}
+
+// A field as the original's reader leaves it (read_str_data, 0x100e6ed0):
+// "[...]" dropped (acting directions; in every field, links too), tabs
+// dropped, the ends trimmed, the Windows-1252 curly double quotes and
+// closing single quote made straight.
+std::string read_field(std::string_view raw) {
+    std::string out;
+    int depth = 0;
+    for (const char c : raw) {
+        if (c == '[') {
+            ++depth;
+        } else if (c == ']' && depth > 0) {
+            --depth;
+        } else if (depth == 0 && c != '\t') {
+            const auto u = static_cast<unsigned char>(c);
+            out += u == 0x93 || u == 0x94 ? '"' : u == 0x92 ? '\'' : c;
+        }
+    }
+    const std::size_t first = out.find_first_not_of(" \r\n\v\f");
+    if (first == std::string::npos) {
+        return {};
+    }
+    return out.substr(first, out.find_last_not_of(" \r\n\v\f") - first + 1);
 }
 
 // Acting directions ("[Tortured]") are for the actors, not the screen.
@@ -63,25 +117,6 @@ std::string without_directions(const std::string& text) {
     return first == std::string::npos ? std::string() : out.substr(first, last - first + 1);
 }
 
-ReplyKind kind_of_trait(std::string_view trait) {
-    if (iequals(trait, "persuasion")) {
-        return ReplyKind::Persuasion;
-    }
-    if (iequals(trait, "seduction")) {
-        return ReplyKind::Seduction;
-    }
-    if (iequals(trait, "intimidate") || iequals(trait, "intimidation")) {
-        return ReplyKind::Intimidate;
-    }
-    if (iequals(trait, "dominate")) {
-        return ReplyKind::Dominate;
-    }
-    if (iequals(trait, "dementation")) {
-        return ReplyKind::Dementation;
-    }
-    return ReplyKind::Normal;
-}
-
 } // namespace
 
 Dialogue::Dialogue(formats::DlgFile file, sim::World& world, script::PythonHost& scripts, sim::EntityId npc,
@@ -100,30 +135,50 @@ Dialogue::Dialogue(formats::DlgFile file, sim::World& world, script::PythonHost&
     e->set_value("times_talked", std::to_string(std::atoi(std::string(e->value("times_talked")).c_str()) + 1));
     scripts_.set_entity("npc", npc_);
     scripts_.set_entity("pc", world_.player() ? world_.player()->id() : sim::kNoEntity);
+    // A line is a row whose first text, read as the original reads it, has
+    // two characters or more (read_line_data, 0x100e61fd): a row that is
+    // only a direction ("[click]") is none.
     for (std::size_t i = 0; i < file_.lines.size(); ++i) {
-        if (!file_.lines[i].male_text.empty()) {
+        if (read_field(file_.lines[i].male_text).size() >= 2 && std::atoi(file_.lines[i].index.c_str()) >= 0) {
             lines_.push_back(i);
         }
     }
     std::stable_sort(lines_.begin(), lines_.end(), [&](std::size_t a, std::size_t b) {
-        return file_.lines[a].number().value_or(0) < file_.lines[b].number().value_or(0);
+        return std::atoi(file_.lines[a].index.c_str()) < std::atoi(file_.lines[b].index.c_str());
     });
-    for (const formats::DlgLine& line : file_.lines) {
+    if (lines_.empty()) {
+        end();
+        return;
+    }
+    // GetStartingLine (0x100e0b10): the first starting condition, in the
+    // table's order, that holds and names a line there is (one that names
+    // none is passed over: "invalid starting conditions"); else the NPC's
+    // usescript, a Python expression that gives the line (the blood dolls'
+    // doll1dlg()); else line 1. A line not there opens on the table's first
+    // (Acquire, 0x100e07c4).
+    int start = 0;
+    bool found = false;
+    for (const std::size_t i : lines_) {
+        const formats::DlgLine& line = file_.lines[i];
         if (is_starting_condition(line) && holds(line.condition, nullptr)) {
-            if (const auto next = line.next_number()) {
-                say(*next);
-                return;
+            const int next = std::atoi(read_field(line.next).c_str());
+            if (find_line(next)) {
+                start = next;
+                found = true;
+                break;
             }
         }
     }
-    // No starting condition holds, or the file has none (18 of the 138, the
-    // Chang brothers' among them): it opens on line 1 (CDialog::GetStartingLine,
-    // 0x100e0b00).
-    if (find_npc_line(1)) {
-        say(1);
-        return;
+    if (!found) {
+        start = 1;
+        if (const std::string use(e->value("usescript")); !use.empty()) {
+            start = std::atoi(scripts_.eval(script_text(use)).value_or("0").c_str());
+        }
     }
-    end();
+    if (!find_line(start)) {
+        start = std::atoi(file_.lines[lines_.front()].index.c_str());
+    }
+    say(start);
 }
 
 Dialogue::~Dialogue() {
@@ -134,11 +189,20 @@ Dialogue::~Dialogue() {
     }
 }
 
+std::optional<std::size_t> Dialogue::find_line(int line) const {
+    for (const std::size_t i : lines_) {
+        if (std::atoi(file_.lines[i].index.c_str()) == line) {
+            return i;
+        }
+    }
+    return std::nullopt;
+}
+
 std::optional<std::size_t> Dialogue::find_npc_line(int line) const {
     // Among the lines there are: a row marked as an NPC's but with no text
     // (113 of the files have such rows) is none.
     for (const std::size_t i : lines_) {
-        if (file_.lines[i].is_npc() && file_.lines[i].number() == line) {
+        if (file_.lines[i].is_npc() && std::atoi(file_.lines[i].index.c_str()) == line) {
             return i;
         }
     }
@@ -148,13 +212,16 @@ std::optional<std::size_t> Dialogue::find_npc_line(int line) const {
 std::string Dialogue::text_of(const formats::DlgLine& line) const {
     const sim::Player* player = world_.player();
     const sim::Character* c = player ? player->character() : nullptr;
-    if (c && c->current("Clan") == *sim::clan_number("Malkavian") && !line.malkavian_text.empty()) {
-        return line.malkavian_text;
+    // As the original shows it (process_npc_line, process_pc_line): the
+    // clan's text if it has one, else a female player's if it has one,
+    // else the male text; each read as the file reader leaves it.
+    if (c && c->current("Clan") == *sim::clan_number("Malkavian") && !read_field(line.malkavian_text).empty()) {
+        return read_field(line.malkavian_text);
     }
-    if (c && !c->male() && !line.female_text.empty()) {
-        return line.female_text;
+    if (c && !c->male() && !read_field(line.female_text).empty()) {
+        return read_field(line.female_text);
     }
-    return line.male_text;
+    return read_field(line.male_text);
 }
 
 std::string Dialogue::script_text(std::string text) {
@@ -199,58 +266,75 @@ void Dialogue::run(const std::string& statements) {
     }
 }
 
-bool Dialogue::holds(const std::string& condition, ReplyKind* kind) {
-    // CDialogDependency::Parse (0x100e8fc0): split once, at the first '|'
-    // (either side), else at the first '&' (both sides), else one test. The
-    // sides are not split again, and nothing else is: a ';' stays in the
-    // text (and fails as Python).
+Dialogue::Dependency Dialogue::parse(const std::string& condition) const {
+    Dependency d;
     const std::string text = script_text(condition);
+    if (text.find_first_not_of(" \t\n\r\v\f") == std::string::npos) {
+        return d; // No condition: it holds.
+    }
+    // Split once (Parse): at the first '|', else the first '&'.
+    std::vector<std::string> sides;
     if (const std::size_t bar = text.find('|'); bar != std::string::npos) {
-        const bool left = depends(text.substr(0, bar), kind);
-        const bool right = depends(text.substr(bar + 1), kind);
-        return left || right;
+        d.type = 3;
+        sides = {text.substr(0, bar), text.substr(bar + 1)};
+    } else if (const std::size_t amp = text.find('&'); amp != std::string::npos) {
+        d.type = 2;
+        sides = {text.substr(0, amp), text.substr(amp + 1)};
+    } else {
+        d.type = 1;
+        sides = {text};
     }
-    if (const std::size_t amp = text.find('&'); amp != std::string::npos) {
-        const bool left = depends(text.substr(0, amp), kind);
-        const bool right = depends(text.substr(amp + 1), kind);
-        return left && right;
+    // Each side (ParseDep): a stat test while the stat slot is free and the
+    // side names a stat or feat; else the Python text, which a later side
+    // overwrites. An empty side is nothing.
+    for (const std::string& side : sides) {
+        const std::size_t first = side.find_first_not_of(" \t\n\r\v\f");
+        if (first == std::string::npos) {
+            continue;
+        }
+        if (!d.stat) {
+            if (auto stat = parse_stat(side.substr(first))) {
+                d.stat = std::move(stat);
+                if (d.precedence == 0) {
+                    d.precedence = 1;
+                }
+                continue;
+            }
+        }
+        const std::string py = side.substr(first);
+        const std::size_t last = py.find_last_not_of(" \t\n\r\v\f");
+        d.python = py.substr(0, last + 1);
+        if (d.precedence == 0) {
+            d.precedence = 2;
+        }
     }
-    return depends(text, kind);
+    return d;
 }
 
-bool Dialogue::depends(const std::string& side, ReplyKind* kind) {
-    // ParseDep (0x100e9290): the side, spaces skipped, is a stat test when
-    // its name is a stat or feat, else Python (true or false; false if it
-    // raises). The stat parser (0x102047d0) works on a lower-cased copy:
-    // "f_" or "m_" anywhere in it makes the test that gender's and skips the
-    // copy's first two characters; its first '-' becomes a space and makes
-    // the test "at most"; then the first word is the name and the second,
-    // through atoi, the value. Anything after them is ignored ("Seduction 4
-    // and not IsMale(pc)" tests Seduction alone), and a value that is no
-    // number is 0.
-    const std::size_t first = side.find_first_not_of(" \n\r\v\f");
-    if (first == std::string::npos) {
-        return true;
-    }
-    const std::string text = side.substr(first);
+std::optional<Dialogue::Dependency::Stat> Dialogue::parse_stat(const std::string& text) const {
+    // The stat parser (0x102047d0) works on a lower-cased copy: "f_" or "m_"
+    // anywhere in it makes the test that gender's and skips the copy's first
+    // two characters; its first '-' becomes a space and makes the test "at
+    // most"; then the first word is the name and the second, through atoi,
+    // the value. Anything after them is ignored ("Seduction 4 and not
+    // IsMale(pc)" tests Seduction alone), and a value that is no number is 0.
     std::string copy = text;
     for (char& ch : copy) {
         ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
     }
-    int gender = -1; // 0 female, 1 male.
+    Dependency::Stat stat;
     std::size_t from = 0;
     if (copy.find("f_") != std::string::npos) {
-        gender = 0;
+        stat.gender = 0;
         from = 2;
     } else if (copy.find("m_") != std::string::npos) {
-        gender = 1;
+        stat.gender = 1;
         from = 2;
     }
     copy = from < copy.size() ? copy.substr(from) : std::string();
-    bool at_most = false;
     if (const std::size_t dash = copy.find('-'); dash != std::string::npos) {
         copy[dash] = ' ';
-        at_most = true;
+        stat.at_most = true;
     }
     // strtok(" "): the first two words.
     std::vector<std::string> words;
@@ -263,24 +347,96 @@ bool Dialogue::depends(const std::string& side, ReplyKind* kind) {
         words.push_back(copy.substr(start, end == std::string::npos ? std::string::npos : end - start));
         at = end == std::string::npos ? copy.size() : end;
     }
+    if (words.empty()) {
+        return std::nullopt;
+    }
+    const sim::Rules* rules = world_.rules();
+    if (!rules) {
+        return std::nullopt;
+    }
+    bool feat = false;
+    for (const formats::FeatDef& f : rules->feats) {
+        feat = feat || iequals(f.internal_name, words[0]);
+    }
+    const formats::StatDef* def = rules->stat(words[0]);
+    if (!feat && !def) {
+        return std::nullopt;
+    }
+    stat.name = words[0];
+    stat.value = words.size() > 1 ? std::atoi(words[1].c_str()) : 0;
+    if (feat) {
+        stat.kind = Dependency::Stat::Kind::Feat;
+    } else {
+        for (const formats::StatCategory& category : rules->stats) {
+            if (!iequals(category.key, "Disciplines")) {
+                continue;
+            }
+            for (const formats::StatDef& d : category.stats) {
+                if (iequals(d.internal_name, words[0])) {
+                    stat.kind = Dependency::Stat::Kind::Discipline;
+                }
+            }
+        }
+    }
+    return stat;
+}
+
+bool Dialogue::test_simple(const Dependency& d) const {
+    // TestSimple (0x100e9760): no stat test is false; the gender, then
+    // "at least" value >= N, or "at most" 0 <= value < N (0x100e9877).
+    if (!d.stat) {
+        return false;
+    }
     const sim::Player* player = world_.player();
     const sim::Character* c = player ? player->character() : nullptr;
-    const std::optional<int> value = !words.empty() && c ? c->trait(words[0]) : std::nullopt;
-    if (!value) {
-        const std::size_t last = text.find_last_not_of(" ");
-        return scripts_.test(text.substr(0, last + 1)).value_or(false);
-    }
-    if (gender >= 0 && c->male() != (gender == 1)) {
+    if (!c) {
         return false;
     }
-    const int n = words.size() > 1 ? std::atoi(words[1].c_str()) : 0;
-    if (at_most ? *value > n : *value < n) {
+    if (d.stat->gender >= 0 && c->male() != (d.stat->gender == 1)) {
         return false;
     }
-    if (kind && kind_of_trait(words[0]) != ReplyKind::Normal) {
-        *kind = kind_of_trait(words[0]);
+    const int value = c->trait(d.stat->name).value_or(0);
+    return d.stat->at_most ? value >= 0 && value < d.stat->value : value >= d.stat->value;
+}
+
+bool Dialogue::test(const Dependency& d) {
+    // Test (0x100e94e0): one side as it came; '&' both, '|' either, the one
+    // that came first tested first.
+    const auto python = [&] { return !d.python.empty() && scripts_.test(d.python).value_or(false); };
+    switch (d.type) {
+    case 0:
+        return true;
+    case 1:
+        return d.precedence == 1 ? test_simple(d) : d.precedence == 2 ? python() : false;
+    case 2:
+        return d.precedence == 2 ? python() && test_simple(d) : test_simple(d) && python();
+    case 3:
+        return d.precedence == 2 ? python() || test_simple(d) : test_simple(d) || python();
     }
-    return true;
+    return false;
+}
+
+bool Dialogue::holds(const std::string& condition, DialogueReply* reply) {
+    const Dependency d = parse(condition);
+    if (reply && d.stat) {
+        // The reply's font (process_pc_line's flags: 1 a discipline test, 2
+        // a feat test, each only "at least"), whichever side holds; and a
+        // discipline test's blood (ToStr, pc_charge_dependency).
+        using Kind = Dependency::Stat::Kind;
+        if (!d.stat->at_most && d.stat->kind == Kind::Discipline) {
+            reply->kind = iequals(d.stat->name, "dominate") ? ReplyKind::Dominate : ReplyKind::Dementation;
+        } else if (!d.stat->at_most && d.stat->kind == Kind::Feat) {
+            reply->kind = iequals(d.stat->name, "persuasion")   ? ReplyKind::Persuasion
+                          : iequals(d.stat->name, "seduction")  ? ReplyKind::Seduction
+                          : iequals(d.stat->name, "intimidate") ? ReplyKind::Intimidate
+                                                                : ReplyKind::Normal;
+        }
+        if (d.stat->kind == Kind::Discipline && d.stat->value > 0) {
+            reply->discipline = d.stat->name;
+            reply->blood = d.stat->value;
+        }
+    }
+    return test(d);
 }
 
 void Dialogue::say(int line) {
@@ -311,7 +467,7 @@ void Dialogue::say(int line) {
         }
         p->play_held_whisper(world_, seconds);
     }
-    npc_text_ = without_directions(text_of(npc));
+    npc_text_ = npc_dots(without_directions(text_of(npc)));
     // Its replies (0x100e82d0): the lines after it, by number, as far as the
     // next NPC line or a starting condition; those whose conditions fail are
     // passed over, and the fourth that holds is the last (the packet sent
@@ -325,8 +481,9 @@ void Dialogue::say(int line) {
         if (r.is_npc() || is_starting_condition(r)) {
             break;
         }
-        ReplyKind kind = ReplyKind::Normal;
-        if (!holds(r.condition, &kind)) {
+        DialogueReply reply;
+        reply.record = i;
+        if (!holds(r.condition, &reply)) {
             continue;
         }
         if (auto_kind(r) != Auto::No) {
@@ -334,7 +491,11 @@ void Dialogue::say(int line) {
                 pending_ = i;
             }
         } else {
-            replies_.push_back({without_directions(text_of(r)), kind, i});
+            // A discipline reply's blood drops first, then two spaces (ToStr,
+        // 0x100ea5e0; the dialogue font's glyph 0x7f is a drop).
+        reply.text = (reply.blood > 0 ? std::string(static_cast<std::size_t>(reply.blood), '\x7f') + "  " : "") +
+                     without_directions(text_of(r));
+        replies_.push_back(std::move(reply));
         }
         if (++held == 4) {
             break;
@@ -371,13 +532,11 @@ void Dialogue::follow(const formats::DlgLine& reply) {
     if (!active_) {
         return;
     }
-    if (reply.next == "0") {
-        end();
-    } else if (const auto n = reply.next_number()) {
-        say(*n);
-    } else if (const auto value = scripts_.eval(script_text(reply.next))) {
-        // A script picks the line (RandomLine([571, 561])).
-        say(std::atoi(value->c_str()));
+    // A link is a number, read with atoi as the file is loaded
+    // (read_line_data, 0x100e6344): 0 ends, and so does a script there
+    // (jack.dlg's RandomLine([...]) reads as 0).
+    if (const int next = std::atoi(reply.next.c_str()); next != 0) {
+        say(next);
     } else {
         end();
     }
@@ -390,6 +549,19 @@ void Dialogue::choose(std::size_t i) {
     const DialogueReply picked = replies_[i];
     last_pick_ = picked.text;
     last_pick_number_ = i + 1;
+    // A discipline reply costs its blood and plays the discipline's
+    // activation sound from the NPC (pc_charge_dependency, 0x100e8b90;
+    // AddFakedDisciplineEffect, 0x1033e0a0: volume 1, attenuation 0.8).
+    if (picked.blood > 0) {
+        if (sim::Player* p = world_.player(); p && p->character()) {
+            p->character()->add("BloodPool", -picked.blood);
+            if (const formats::StatDef* def = p->character()->rules().stat(picked.discipline)) {
+                if (const std::string_view sound = formats::vdata_field(def->fields, "Snd_ActivateUI"); !sound.empty()) {
+                    world_.play_sound(npc_, std::string(sound), 1.0f, 75);
+                }
+            }
+        }
+    }
     follow(file_.lines[picked.record]);
 }
 

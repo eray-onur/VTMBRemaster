@@ -56,7 +56,7 @@ TEST_CASE("Dialogue: starting conditions, reply blocks, traits, links, auto-end"
         row("8", "After the gap.", "0") +
         row("9", "", "", "", "", "Only a Malkavian's words.") + // Nor is one with no text in its first column.
         row("11", "Second line.", "#", "pc.SetCamera('Chunk2')") +
-        row("12", "Random on.", "RandomLine([21, 21])") +
+        row("12", "On to 21.", "21") +
         row("13", "Female only.", "0", "F_Seduction 0") +
         row("21", "Third line.", "#", "G.Said = G.Said + 1") +
         row("22", "(Auto-End)", "0", "", "G.Ended = 1") +
@@ -102,9 +102,9 @@ TEST_CASE("Dialogue: starting conditions, reply blocks, traits, links, auto-end"
     CHECK(d.npc_line() == 11);
     CHECK(world.take_camera_request() == "Chunk2");
     CHECK(d.last_pick() == "Plain reply.");
-    CHECK(texts(d) == std::vector<std::string>{"Random on."}); // Not female.
+    CHECK(texts(d) == std::vector<std::string>{"On to 21."}); // Not female.
     d.choose(0);
-    CHECK(d.npc_line() == 21); // Through RandomLine.
+    CHECK(d.npc_line() == 21);
     CHECK(host.eval("G.Said") == "1");
     CHECK(d.waits()); // Its only reply is (Auto-End).
     CHECK(d.auto_ends()); // So the conversation is over as the line is given.
@@ -150,6 +150,85 @@ TEST_CASE("Dialogue: replies run to the next NPC line, by their numbers, four at
     game::Dialogue d(formats::parse_dlg(dlg), world, host, 1);
     REQUIRE(d.active());
     CHECK(texts(d) == std::vector<std::string>{"Second.", "Fourth.", "Fifth.", "Seventh."});
+}
+
+// CDialogDependency (vampire.dll 0x100e8fc0, 0x100e9290, 0x100e94e0,
+// 0x100e9760), process_pc_line and ToStr (0x100e8520, 0x100ea5e0), the
+// links as numbers (read_line_data) and the NPC line's dots (0x100e8060).
+TEST_CASE("Dialogue: conditions, discipline replies, links and dots as the original reads them") {
+    const std::string dlg =
+        row("1", "Well?", "#") +
+        row("2", "At seven.", "11", "Humanity 7") +    // At least 7: offered at 7.
+        row("3", "Below seven.", "0", "Humanity -7") + // "-N" is below N: not at 7.
+        row("4", "Below eight.", "0", "Humanity -8") +
+        row("5", "Both Python.", "0", "1 == 1 & 2 == 2") + // Two Python sides: the second overwrites, no stat: false.
+        row("11", "Next.", "#") +
+        row("12", "Right side.", "21", "1 == 0 | 2 == 2") + // '|' with two Python sides: the right one alone.
+        row("13", "Left side.", "0", "1 == 1 | 2 == 0") +
+        row("14", "Feat at most.", "0", "Persuasion -5") + // Plain: only "at least" gets the feat's font.
+        row("15", "Feat at least.", "0", "Persuasion 0") +
+        row("21", "Third.", "#") +
+        row("22", "Mind.", "31", "Auspex 1") +            // A discipline reply.
+        row("23", "Random.", "RandomLine([31])") +        // A script link reads as 0: it ends.
+        row("31", ". . . and so . . . on", "#") +
+        row("32", "(Auo-Link)", "0");                     // No auto-link: offered as written.
+    script::PythonHost host([](std::string_view) -> std::optional<std::string> { return std::nullopt; },
+                            [](std::string_view) {});
+    sim::Rules rules = test::character_rules();
+    formats::FeatDef persuasion;
+    persuasion.internal_name = "Persuasion";
+    rules.feats = {persuasion};
+    for (formats::StatCategory& category : rules.stats) {
+        for (formats::StatDef& s : category.stats) {
+            if (s.internal_name == "Auspex") {
+                s.fields.emplace_back("Snd_ActivateUI", "Disciplines/Auspex/Activate.wav");
+            }
+        }
+    }
+    formats::BspFile bsp;
+    bsp.entity_pairs = formats::parse_bsp_entity_pairs(
+        R"({ "classname" "worldspawn" } { "classname" "npc_VPedestrian" "targetname" "doris" "dialogname" "x.dlg" })");
+    sim::World world(bsp, &host);
+    world.set_rules(&rules);
+    world.set_player_character(sim::Character::from_template(rules, "Player_Malkavian", 1));
+    host.bind(&world);
+    world.start();
+    world.spawn_player();
+    sim::Character& pc = *world.player()->character();
+    REQUIRE(pc.current("Humanity") == 7);
+    REQUIRE(pc.current("Auspex") == 1);
+    REQUIRE(pc.current("BloodPool") == 8);
+
+    game::Dialogue d(formats::parse_dlg(dlg), world, host, 1);
+    REQUIRE(d.active());
+    CHECK(texts(d) == std::vector<std::string>{"At seven.", "Below eight."});
+    d.choose(0);
+    REQUIRE(d.npc_line() == 11);
+    CHECK(texts(d) == std::vector<std::string>{"Right side.", "Feat at most.", "Feat at least."});
+    CHECK(d.replies()[1].kind == game::ReplyKind::Normal);
+    CHECK(d.replies()[2].kind == game::ReplyKind::Persuasion);
+    d.choose(0);
+    REQUIRE(d.npc_line() == 21);
+    // A blood drop (the font's glyph 0x7f) and two spaces before the text.
+    REQUIRE(d.replies().size() == 2);
+    CHECK(d.replies()[0].text == std::string("\x7f  Mind."));
+    CHECK(d.replies()[0].blood == 1);
+    // Picked: a blood point, and the discipline's sound from the NPC.
+    const std::size_t sounds = world.sounds().size();
+    d.choose(0);
+    CHECK(pc.current("BloodPool") == 7);
+    CHECK(world.sounds().size() == sounds + 1);
+    REQUIRE(d.npc_line() == 31);
+    CHECK(d.npc_text() == "... and so ... on");
+    CHECK(texts(d) == std::vector<std::string>{"(Auo-Link)"});
+
+    // The script link: the conversation ends.
+    game::Dialogue again(formats::parse_dlg(dlg), world, host, 1);
+    again.choose(0);
+    again.choose(0);
+    REQUIRE(again.npc_line() == 21);
+    again.choose(1);
+    CHECK_FALSE(again.active());
 }
 
 TEST_CASE("Dialogue: the Santa Monica diner as the original shows it to a Gangrel") {
@@ -432,7 +511,7 @@ TEST_CASE("Dialogue integration: an NPC starting a conversation walks up to the 
     CHECK(waited == doctest::Approx(game::Session::kApproachStall).epsilon(0.1));
 }
 
-TEST_CASE("Dialogue: with no starting condition that holds, it opens on line 1") {
+TEST_CASE("Dialogue: the opening line: starting conditions, usescript, line 1, the first line") {
     std::map<std::string, std::string, std::less<>> files{{"python/vamputil.py", "import __main__\n"}};
     script::PythonHost host([&](std::string_view p) -> std::optional<std::string> {
         const auto it = files.find(p);
@@ -455,11 +534,23 @@ TEST_CASE("Dialogue: with no starting condition that holds, it opens on line 1")
     const std::string failing = plain + row("21", "(Starting Condition)", "11", "npc.times_talked > 5");
     game::Dialogue again(formats::parse_dlg(failing), world, host, 1);
     CHECK(again.npc_line() == 1);
-    // With no line 1 to open on, it does not start.
-    const std::string none = row("11", "Leave.", "#") + row("12", "(Auto-End)", "0") +
+    // With no line 1, the table's first line (Acquire, 0x100e07c4): Lu
+    // Fang's and Trip's line 1 are only a direction, so they open on 2.
+    const std::string none = row("1", "[walks off]", "#") + row("11", "Leave.", "#") + row("12", "(Auto-End)", "0") +
                              row("21", "(Starting Condition)", "11", "npc.times_talked > 5");
-    game::Dialogue silent(formats::parse_dlg(none), world, host, 1);
-    CHECK_FALSE(silent.active());
+    game::Dialogue first(formats::parse_dlg(none), world, host, 1);
+    REQUIRE(first.active());
+    CHECK(first.npc_line() == 11);
+    // A starting condition naming a line there is not is passed over for
+    // the next ("invalid starting conditions", 0x100e0d29).
+    const std::string missing = plain + row("21", "(Starting Condition)", "141", "1") +
+                                row("22", "(Starting Condition)", "11", "1");
+    game::Dialogue next(formats::parse_dlg(missing), world, host, 1);
+    CHECK(next.npc_line() == 11);
+    // None holding: the NPC's usescript gives the line (the blood dolls').
+    world.entity(1)->set_value("usescript", "5 + 6");
+    game::Dialogue scripted(formats::parse_dlg(failing), world, host, 1);
+    CHECK(scripted.npc_line() == 11);
 }
 
 TEST_CASE("Dialogue: a silenced talker keeps its dialogue file and its count") {

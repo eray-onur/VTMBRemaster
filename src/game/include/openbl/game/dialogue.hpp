@@ -40,6 +40,10 @@ struct DialogueReply {
     std::string text;
     ReplyKind kind = ReplyKind::Normal;
     std::size_t record = 0; // Index into the file's records.
+    // A discipline reply ("Dominate 2"): its discipline and the blood it
+    // costs as it is picked; its text starts with that many blood drops.
+    std::string discipline;
+    int blood = 0;
 };
 
 class Dialogue {
@@ -89,10 +93,30 @@ private:
     void say(int line);
     void follow(const formats::DlgLine& reply);
     std::optional<std::size_t> find_npc_line(int line) const;
-    // A condition cell: its ';'-separated parts all hold (depends: one part,
-    // split at '|' and '&' as the original splits it).
-    bool holds(const std::string& condition, ReplyKind* kind);
-    bool depends(const std::string& part, ReplyKind* kind);
+    std::optional<std::size_t> find_line(int line) const; // Of any kind.
+    // A condition cell as CDialogDependency reads it (Parse, 0x100e8fc0):
+    // split once at the first '|' (either), else '&' (both), into at most
+    // one stat test and one Python text (ParseDep, 0x100e9290).
+    struct Dependency {
+        int type = 0;       // 0: no condition; 1: one side; 2: '&'; 3: '|'.
+        int precedence = 0; // Which came first: 1 the stat test, 2 the Python.
+        struct Stat {
+            std::string name;
+            int value = 0;
+            bool at_most = false; // "Trait -N": below N.
+            int gender = -1;      // 0 female, 1 male ("F_", "M_"); -1 either.
+            enum class Kind { Other, Feat, Discipline } kind = Kind::Other;
+        };
+        std::optional<Stat> stat;
+        std::string python; // The last side that was no stat test.
+    };
+    Dependency parse(const std::string& condition) const;
+    std::optional<Dependency::Stat> parse_stat(const std::string& side) const;
+    bool test(const Dependency& d);
+    bool test_simple(const Dependency& d) const;
+    // Parses and tests; `reply`, if given, gets the reply's kind (its font)
+    // and, for a discipline test, its blood.
+    bool holds(const std::string& condition, DialogueReply* reply = nullptr);
     std::string text_of(const formats::DlgLine& line) const;
     // A statement cell, split at ';' and '&', each statement run.
     void run(const std::string& statements);
