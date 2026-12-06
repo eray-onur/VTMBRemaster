@@ -1,6 +1,7 @@
 #include "openbl/sim/creation.hpp"
 
 #include "openbl/formats/keyvalues.hpp"
+#include "openbl/sim/advancement.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -109,6 +110,19 @@ void Creation::set_template(std::string template_name, int gender) {
     template_ = std::move(template_name);
     start_ = Character::from_template(*rules_, template_, gender);
     reset();
+}
+
+void Creation::set_autolevel(bool on) {
+    autolevel_ = on;
+    autolevel_template_ = on ? default_autolevel_template(character_).value_or(-1) : -1;
+}
+
+void Creation::accept_autolevel(Character& made) const {
+    if (made.current("AutoLevel_Template") == autolevel_template_) {
+        return;
+    }
+    made.set("AutoLevel_Template", autolevel_template_);
+    sim::auto_level(made);
 }
 
 int Creation::points_left() const {

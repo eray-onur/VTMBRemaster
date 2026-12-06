@@ -176,6 +176,18 @@ void Advancement::cancel() {
     }
 }
 
+void Advancement::set_autolevel(bool on) {
+    autolevel = on;
+    const int target = on ? default_autolevel_template(*character_).value_or(-1) : -1;
+    if (character_->current("AutoLevel_Template") == target) {
+        return;
+    }
+    // "vautolvl <target> -1": set to each in turn, levelling each time.
+    character_->set("AutoLevel_Template", target);
+    auto_level(*character_);
+    character_->set("AutoLevel_Template", -1);
+}
+
 void Advancement::accept() {
     raised_.clear();
     if (autolevel == (character_->current("AutoLevel_Template") >= 0)) {

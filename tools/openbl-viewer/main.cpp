@@ -7113,6 +7113,7 @@ int run(const Options& options) {
             }
             sim::Character made = creation->character();
             made.init_hotkeys(); // Creation's Accept sends init_hotkeys (client.dll 0x101811f4).
+            creation->accept_autolevel(made); // And the AutoLevel chosen (0x10174217).
             session = std::move(creation_session);
             sheet->creation = nullptr;
             sheet->typing_name = false;
@@ -7687,6 +7688,8 @@ int run(const Options& options) {
                             }
                             break;
                         case ui::CharacterSheet::Action::AutoLevel:
+                            creation->set_autolevel(!creation->autolevel());
+                            break;
                         case ui::CharacterSheet::Action::None:
                             break;
                         }
@@ -8124,7 +8127,7 @@ int run(const Options& options) {
                             break;
                         case ui::CharacterSheet::Action::AutoLevel:
                             if (advancement) {
-                                advancement->autolevel = !advancement->autolevel;
+                                advancement->set_autolevel(!advancement->autolevel);
                             }
                             break;
                         default:

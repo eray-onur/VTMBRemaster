@@ -71,6 +71,18 @@ public:
     // Another clan or gender, from the start.
     void set_template(std::string template_name, int gender);
 
+    // The sheet's Turn AutoLevel On and Off in creation (client.dll
+    // 0x10181b80, 0x10181bf0): only noted while creating (the dialog's
+    // +0xed0), the clan's Default_AutoLevel_Template as it is then, or -1;
+    // creation's Accept hands it to the new character (accept_autolevel).
+    // Neither another clan nor Reset Stats forgets it.
+    bool autolevel() const { return autolevel_; }
+    void set_autolevel(bool on);
+    // The new character as Accept leaves it: if the choice differs from its
+    // own AutoLevel_Template, set to it and levelled by it at once
+    // ("vautolvl %d", 0x10174217).
+    void accept_autolevel(Character& made) const;
+
     // The clan's CharGen_AutoLevel_Template ("Brujah_CharGen"), if any.
     const formats::LevelingTemplate* chargen_template() const;
     // Spends points as a leveling template lists them: each Level, in order,
@@ -86,6 +98,8 @@ private:
     Character start_; // As the template made it.
     std::array<int, kPoolCount> points_{};
     int spent_ = 0;
+    bool autolevel_ = false;
+    int autolevel_template_ = -1;
 };
 
 } // namespace openbl::sim

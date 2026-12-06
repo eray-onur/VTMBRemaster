@@ -408,6 +408,21 @@ TEST_CASE("Creation: a new character's points, spent as the wizard spends them")
     }
     CHECK(c.points_left() == 0); // Turn AutoLevel On shows.
     CHECK(c.spent() == 10);
+    // Turn AutoLevel On: only noted; Accept gives the new character the
+    // clan's Default_AutoLevel_Template. Off again: nothing changes.
+    CHECK_FALSE(c.autolevel());
+    c.set_autolevel(true);
+    CHECK(c.autolevel());
+    CHECK(c.character().current("AutoLevel_Template") == -1);
+    Character made = c.character();
+    c.accept_autolevel(made);
+    REQUIRE(made.current("AutoLevel_Template") >= 0);
+    CHECK(rules.leveling.at(static_cast<std::size_t>(made.current("AutoLevel_Template"))).internal_name ==
+          "Brujah_Default");
+    c.set_autolevel(false);
+    Character plain = c.character();
+    c.accept_autolevel(plain);
+    CHECK(plain.current("AutoLevel_Template") == -1);
     c.reset();
     CHECK(c.spent() == 0);
     CHECK(c.character().current("Strength") == 1);
@@ -472,13 +487,16 @@ TEST_CASE("AutoLevel: experience spent as the clan's default template lists it")
     REQUIRE(index);
     CHECK(rules.leveling[static_cast<std::size_t>(*index)].internal_name == "Brujah_Default");
 
-    // The switch takes effect on Accept, spending at once: Strength 2 (4),
+    // The switch spends at once (vautolvl <template> -1): Strength 2 (4),
     // Potence 2 (5), Intimidation 1 (3), Brawl 1 (3), Dexterity 1 (has it),
-    // Melee 1 (3); Firearms 1 (3) waits with 2 left.
+    // Melee 1 (3); Firearms 1 (3) waits with 2 left. The template is set
+    // only on Accept.
     pc.set("Experience", 20);
     Advancement a(pc);
     CHECK_FALSE(a.autolevel);
-    a.autolevel = true;
+    a.set_autolevel(true);
+    CHECK(pc.current("AutoLevel_Template") == -1);
+    CHECK(pc.current("Strength") == 2);
     a.accept();
     CHECK(pc.current("AutoLevel_Template") == *index);
     CHECK(pc.current("Strength") == 2);
@@ -494,14 +512,22 @@ TEST_CASE("AutoLevel: experience spent as the clan's default template lists it")
     CHECK(pc.current("Dodge") == 1);
     CHECK(pc.current("Presence") == 1);
     CHECK(pc.current("Experience") == 3);
-    // Off again: nothing is spent.
+    // Off again: at once, even if the sheet is cancelled; nothing is spent.
     Advancement off(pc);
     CHECK(off.autolevel);
-    off.autolevel = false;
-    off.accept();
+    off.set_autolevel(false);
+    CHECK(pc.current("AutoLevel_Template") == -1);
+    off.cancel();
     CHECK(pc.current("AutoLevel_Template") == -1);
     pc.add("Experience", 50);
     CHECK(auto_level(pc) == 0);
+    // On and cancelled: what it spent stays, the template stays off.
+    pc.set("Experience", 3);
+    Advancement once(pc);
+    once.set_autolevel(true);
+    once.cancel();
+    CHECK(pc.current("Firearms") == 1);
+    CHECK(pc.current("AutoLevel_Template") == -1);
 }
 
 TEST_CASE("Disciplines: activating, renewing, effects and running out") {

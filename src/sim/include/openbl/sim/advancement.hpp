@@ -43,9 +43,14 @@ public:
     explicit Advancement(Character& character)
         : autolevel(character.current("AutoLevel_Template") >= 0), character_(&character) {}
 
-    // The sheet's AutoLevel switch ("Turn AutoLevel On"/"Off"), applied on
-    // Accept as client.dll does.
+    // The sheet's AutoLevel switch ("Turn AutoLevel On"/"Off").
     bool autolevel;
+    // Flipping it (client.dll 0x10181bf0, in the game): at once, the
+    // character levels once by the clan's Default_AutoLevel_Template
+    // (turning it on) and its AutoLevel_Template is left -1 either way
+    // ("vautolvl <template> -1", "vautolvl -1"), whatever Cancel does
+    // after; Accept then sets the template the switch says.
+    void set_autolevel(bool on);
 
     Character& character() { return *character_; }
     const Character& character() const { return *character_; }
@@ -58,9 +63,9 @@ public:
     int raised(std::string_view stat) const;
     // Undoes every raise (Cancel).
     void cancel();
-    // Keeps the raises (Accept); if the switch changed, sets AutoLevel_Template
-    // to the clan's default template or -1, and levels with it at once
-    // (client.dll's "vautolvl %d").
+    // Keeps the raises (Accept); if the switch differs from AutoLevel_Template,
+    // sets it to the clan's default template or -1, and levels with it at
+    // once (client.dll's "vautolvl %d", 0x10174217).
     void accept();
 
 private:

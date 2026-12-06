@@ -648,7 +648,8 @@ void CharacterSheet::draw_sheet(const sim::Character& character) {
         // spent, Reset Stats in its place after; Turn AutoLevel On above them
         // once every point is spent. The numbers are UIMiscStrs' help texts.
         if (creation->points_left() <= 0) {
-            button(kButtonsX0, kAutoLevelY, kButtonsX1, kAutoLevelY + kButtonH, "Turn AutoLevel On", 24);
+            button(kButtonsX0, kAutoLevelY, kButtonsX1, kAutoLevelY + kButtonH,
+                   creation->autolevel() ? "Turn AutoLevel Off" : "Turn AutoLevel On", creation->autolevel() ? 23 : 24);
         }
         if (creation->spent() > 0) {
             button(kButtonsX0, kResetY, kButtonsX1, kResetY + kButtonH, "Reset Stats", 26);
