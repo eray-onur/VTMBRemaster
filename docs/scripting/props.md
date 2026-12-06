@@ -112,7 +112,7 @@ Not built: the gibs' bounce sounds (`shootsounds`, the material), as with the ph
 
 135 in 23 maps: windows, crates, glass, the observatory's stairs (`CBreakable`, `vampire.dll` `0x1010d3a0`). Code: `FuncBreakable` in `src/sim/props.cpp`; test: `tests/test_observatory.cpp`.
 
-- **`material`** 0 to 9: glass, wood, metal, flesh, cinder block, ceiling tile, computer, unbreakable glass, rocks, none. Anything else is wood. Unbreakable glass (7) never breaks.
+- **`material`** 0 to 9: glass, wood, metal, flesh, cinder block, ceiling tile, computer, unbreakable glass, rocks, none. Anything else is wood; no key at all is glass (the handler, `0x1010d590`, sets only what it is given, and the entity starts zeroed). Unbreakable glass (7) never breaks.
 - **Health:** each blow, shot or blast takes its points off `health` (a blow's are its dice count, as for the props: [physics.md](physics.md#damage)), truncated to whole points. `OnHealthChanged` fires with what is left. At 0 or less it breaks, so `health 1` (97 of them) breaks at the first hit and `health 0` at any. The original has no hit sound, and no minimum damage.
 - **`dmg_filter_name`:** a filter that refuses the attacker leaves it untouched.
 - **Spawnflag 1:** only `Break` and the health inputs break it.

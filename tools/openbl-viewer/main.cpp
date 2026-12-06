@@ -5702,7 +5702,9 @@ private:
         }
         std::string decal;
         if (brush && e->classname().starts_with("func_breakable")) {
-            decal = sim::breakable_decal(static_cast<int>(e->number("material", 1.0f)), melee_rng_);
+            // Its material as CBreakable keeps it (0x1010d590: 0 to 9, else 1; no key: 0).
+            const int material = static_cast<int>(e->number("material", 0.0f));
+            decal = sim::breakable_decal(material >= 0 && material <= 9 ? material : 1, melee_rng_);
         }
         if (decal.empty()) {
             decal = sim::bullet_decal(simulation_->surface(t.texinfo).game_material, false, melee_rng_);

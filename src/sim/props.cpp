@@ -919,7 +919,8 @@ private:
 // func_breakable (CBreakable, vampire.dll 0x1010d3a0; docs/scripting/props.md#func_breakable):
 // a brush that breaks. "material" 0 to 9 (glass, wood, metal, flesh, cinder
 // block, ceiling tile, computer, unbreakable glass, rocks, none; anything
-// else wood). Damage (OnTakeDamage, 0x1010e100), unless its dmg_filter_name
+// else wood: its KeyValue, 0x1010d590); without the key glass, the
+// entity's zeroed memory (the constructor does not set m_Material). Damage (OnTakeDamage, 0x1010e100), unless its dmg_filter_name
 // refuses the attacker or it is unbreakable glass (7): its points (the
 // blow's dice, as the original's CVDmg_t gives them) off its health,
 // truncated, OnHealthChanged with what is left; at 0 or less it breaks.
@@ -935,7 +936,7 @@ private:
 class FuncBreakable final : public Entity {
 public:
     FuncBreakable(EntityId id, formats::BspEntityPairs kv) : Entity(id, std::move(kv)) {
-        const int material = static_cast<int>(number("material", 1.0f));
+        const int material = static_cast<int>(number("material", 0.0f));
         material_ = material >= 0 && material <= 9 ? material : 1;
         health_ = static_cast<int>(number("health", 0.0f));
     }
