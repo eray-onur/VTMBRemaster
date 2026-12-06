@@ -205,10 +205,65 @@ SoundId play_npc_footstep(World& world, EntityId npc, bool heavy) {
                             soundlevel_for_radius(distance));
 }
 
-SoundId play_character_sound(World& world, EntityId npc, std::string_view name) {
+SoundId play_character_sound(World& world, EntityId npc, std::string_view name, int soundlevel) {
     const std::string folder = character_sound_folder(world, npc);
-    return folder.empty() ? 0 : world.play_sound(npc, world.scheme_sound(folder, name));
+    if (folder.empty()) {
+        return 0;
+    }
+    const auto& sounds = world.character_sounds();
+    const auto it = sounds.find(std::string(name));
+    const int range = it != sounds.end() ? it->second.max_range : 3;
+    Sound s;
+    s.path = world.scheme_sound(folder, name, range);
+    if (s.path.empty()) {
+        return 0;
+    }
+    s.source = npc;
+    s.soundlevel = soundlevel;
+    return world.say(npc, std::move(s)); // CHAN_VOICE: the new line cuts the last.
 }
+
+const std::map<std::string, World::CharacterSound, ILess>& World::character_sounds() const {
+    if (!character_sounds_) {
+        character_sounds_.emplace();
+        if (files_) {
+            if (const auto data = files_->read("vdata/system/sndscheme_char.txt")) {
+                const formats::KvDocument doc = formats::parse_keyvalues(
+                    std::string_view(reinterpret_cast<const char*>(data->data()), data->size()));
+                // SoundSchemeTables/SoundScheme(Character)/SoundList/Sound...
+                std::vector<const formats::KvNode*> stack;
+                for (const auto& r : doc.roots) {
+                    stack.push_back(&r);
+                }
+                while (!stack.empty()) {
+                    const formats::KvNode* n = stack.back();
+                    stack.pop_back();
+                    if (formats::iequals(n->key, "Sound") && n->is_block) {
+                        const formats::KvNode* name = n->find("Name");
+                        if (!name) {
+                            continue;
+                        }
+                        CharacterSound s;
+                        for (const formats::KvNode& c : n->children) {
+                            if (formats::iequals(c.key, "MaxRange")) {
+                                s.max_range = std::max(1, std::atoi(c.value.c_str()));
+                            } else if (formats::iequals(c.key, "Activity")) {
+                                s.activities.push_back(c.value);
+                            }
+                        }
+                        character_sounds_->emplace(name->value, std::move(s));
+                        continue;
+                    }
+                    for (const auto& c : n->children) {
+                        stack.push_back(&c);
+                    }
+                }
+            }
+        }
+    }
+    return *character_sounds_;
+}
+
 
 // The world's sounds.
 
@@ -490,6 +545,17 @@ std::string World::pick_sound(const std::vector<std::string>& files) {
         return {};
     }
     return files[std::uniform_int_distribution<std::size_t>(0, files.size() - 1)(sound_rng_)];
+}
+
+std::string World::scheme_sound(std::string_view folder, std::string_view name, int max_range) {
+    std::string any = scheme_sound(folder, name); // Fills the cache.
+    const auto it = scheme_sounds_.find(formats::normalize_game_path(folder) + "|" + formats::normalize_game_path(name));
+    if (it == scheme_sounds_.end() || it->second.size() <= 1 || max_range <= 0 ||
+        static_cast<int>(it->second.size()) <= max_range) {
+        return any;
+    }
+    // Numbered: 1 to MaxRange (they are kept in order).
+    return it->second[std::uniform_int_distribution<std::size_t>(0, static_cast<std::size_t>(max_range) - 1)(sound_rng_)];
 }
 
 std::string World::scheme_sound(std::string_view folder, std::string_view name) {

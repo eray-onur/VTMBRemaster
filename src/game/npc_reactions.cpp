@@ -215,6 +215,7 @@ void NpcReactions::struck(sim::World& world, NpcActions& actions, sim::EntityId 
     }
     begin(world, actions, id, n, State::Fleeing, time);
     log_.push_back(name_of(*e) + " flees (struck)");
+    cues_.push_back({id, Cue::Fear});
 }
 
 void NpcReactions::send(sim::World& world, NpcActions& actions, sim::EntityId id, const formats::Vec3& where,
@@ -378,6 +379,7 @@ void NpcReactions::update(sim::World& world, NpcActions& actions, NpcCombat& com
             if (n.state != State::Fleeing && n.state != State::Cowering) {
                 begin(world, actions, r.npc, n, State::Fleeing, time);
                 log_.push_back(who + " flees (" + act + ")");
+                cues_.push_back({r.npc, Cue::Flee});
             } else {
                 n.until = time + kCowerSeconds; // Frightened afresh.
             }

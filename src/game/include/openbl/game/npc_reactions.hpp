@@ -46,6 +46,12 @@ public:
     // act, or a noise, by its errand) and back. LookAround: looking about
     // where it stands.
     enum class State { None, Fleeing, Cowering, Suspicion, Investigating, Alert, LookAround };
+    // What its fright gives an NPC to say, since the last call
+    // (docs/scripting/voices.md#barks): Flee, a flight begun at a crime or
+    // a supernatural act (the INITIAL_FLEE flag, once a flight); Fear, a
+    // flight from what struck it (SCHED_TROIKA's fear of its enemy, hurt).
+    enum class Cue { Flee, Fear };
+    std::vector<std::pair<sim::EntityId, Cue>> take_cues() { return std::exchange(cues_, {}); }
     // What an investigation is after: the player's act in a zone (as before);
     // a noise, a step towards it (two seconds' walk) or all the way.
     enum class Errand { Zone, Step, Sound };
@@ -141,6 +147,7 @@ private:
     const NavGraph* graph_ = nullptr;
     std::map<sim::EntityId, Npc> npcs_;
     std::vector<std::string> log_;
+    std::vector<std::pair<sim::EntityId, Cue>> cues_;
     std::function<bool(sim::EntityId)> skip_;
 };
 

@@ -117,8 +117,13 @@ bool npc_female(const World& world, EntityId npc);
 // footstep_npc_use_templates 1), else footstep_normal_vol 0.5 over
 // footstep_normal_dist 256 (heavy: 0.85 over 512).
 SoundId play_npc_footstep(World& world, EntityId npc, bool heavy);
-// Its sound `name` (sndscheme_char.txt: "pain", "death", "riled", ...).
-SoundId play_character_sound(World& world, EntityId npc, std::string_view name);
+// Its sound `name` (sndscheme_char.txt: "pain", "death", "riled", ...),
+// as CVSoundScheme::Play (0x101f5950) plays it: one of variants 1 to the
+// sound's MaxRange, on its voice channel (a new line cuts the last; the
+// sound before it gone), volume 1, 66 dB (attenuation 1.25), or
+// `soundlevel` if given.
+inline constexpr int kVoiceSoundLevel = 66;
+SoundId play_character_sound(World& world, EntityId npc, std::string_view name, int soundlevel = kVoiceSoundLevel);
 
 // The sound scheme manager (vampire.dll's CSoundSchemeManager): one per map.
 // It keeps four looping tracks, the ambient loop and the music, combat and

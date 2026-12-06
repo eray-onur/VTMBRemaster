@@ -1,0 +1,155 @@
+#include "openbl/game/npc_voices.hpp"
+
+#include "openbl/game/npc_bodies.hpp"
+#include "openbl/sim/character.hpp"
+#include "openbl/sim/player.hpp"
+#include "openbl/sim/sound.hpp"
+
+#include <algorithm>
+#include <cmath>
+
+namespace openbl::game {
+namespace {
+
+constexpr float kFloatDistance = 50.0f; // rules_tables.txt's Float_Sound_Info[0].
+constexpr float kFloatPause = 5.0f;     // Float_Sound_Info[1]: seconds between floats.
+constexpr int kFloatOff = 8;            // A floatfreq of 8 turns floats off (0x1027a547).
+constexpr int kFloatHeardDialog = 80;   // An NPC with a dialogue floats at 80 dB.
+
+// Whose voices these are: the troika's NPCs (humans, pedestrians, cops,
+// vampires, the rats); the zombies' floats are their own (game::Zombies),
+// the werewolf's and the bosses' voices too.
+bool speaks(const sim::Entity& e) {
+    return (disposition_idle_class(e.classname()) && !formats::iequals(e.classname(), "npc_VVampireBoss")) ||
+           sim::scurrying_class(e.classname());
+}
+
+std::string name_of(const sim::Entity& e) {
+    return e.targetname().empty() ? std::string(e.classname()) : std::string(e.targetname());
+}
+
+} // namespace
+
+void NpcVoices::reset() {
+    npcs_.clear();
+    log_.clear();
+}
+
+float NpcVoices::think_interval(float distance, bool in_pvs, bool in_sight, float spread) {
+    if (in_sight) {
+        return 0.1f;
+    }
+    float base = std::clamp((distance - 2048.0f) / 1365.3f, 0.1f, 3.0f);
+    if (base >= 3.0f) {
+        base += 0.3f * spread;
+    }
+    return in_pvs ? std::min(base * 3.0f, 6.0f) : std::min(base * 10.0f, 16.0f);
+}
+
+void NpcVoices::say(sim::World& world, sim::EntityId id, std::string_view name, int soundlevel) {
+    if (sim::play_character_sound(world, id, name, soundlevel)) {
+        if (const sim::Entity* e = world.entity(id)) {
+            log_.push_back(name_of(*e) + ": " + std::string(name));
+        }
+    }
+}
+
+void NpcVoices::update(sim::World& world, float time, std::mt19937& rng, const Senses& senses,
+                       const std::vector<std::pair<sim::EntityId, NpcCombat::Cue>>& fight,
+                       const std::vector<std::pair<sim::EntityId, NpcReactions::Cue>>& fright) {
+    const auto roll = [&](int below, int of) { return std::uniform_int_distribution<int>(0, of - 1)(rng) < below; };
+    const auto alive = [&](sim::EntityId id) {
+        const sim::Entity* e = world.entity(id);
+        const sim::Character* c = e ? world.character(id) : nullptr;
+        return e && !e->removed() && speaks(*e) && c && !sim::dead(*c);
+    };
+    const auto owner = [&](sim::EntityId id) { return senses.owner ? senses.owner(id) : NpcOwner::Idle; };
+    // The fight's barks.
+    for (const auto& [id, cue] : fight) {
+        if (!alive(id)) {
+            continue;
+        }
+        switch (cue) {
+        case NpcCombat::Cue::Spotted:
+            // Surprised at a new enemy, one time in five (SelectIdealState,
+            // 0x102ad928); then SCHED_TROIKA_START_COMBAT says
+            // Target_Acquired once it has faced it 0.2 s, cutting it short.
+            if (roll(20, 100)) {
+                say(world, id, "surprised");
+            }
+            npcs_[id].acquired_at = time + 0.2f;
+            break;
+        case NpcCombat::Cue::Lost:
+            // Its enemy forgotten: Target_Lost one time in four (0x102944c9).
+            if (roll(25, 100)) {
+                say(world, id, "target_lost");
+            }
+            break;
+        case NpcCombat::Cue::Reacquired:
+            // Found again (UpdateEnemyMemory, 0x10270a37); not while a power holds it.
+            if (owner(id) != NpcOwner::Held) {
+                say(world, id, "target_reacquired");
+            }
+            break;
+        }
+    }
+    // The frights': Flee once a flight (0x102b03e1), Fear_Start at what hurt it.
+    for (const auto& [id, cue] : fright) {
+        if (alive(id)) {
+            say(world, id, cue == NpcReactions::Cue::Flee ? "flee" : "fear_start");
+        }
+    }
+    const sim::Player* player = world.player();
+    for (sim::EntityId id = 0; id < world.entity_count(); ++id) {
+        const auto it = npcs_.find(id);
+        if (it != npcs_.end() && it->second.acquired_at >= 0 && time >= it->second.acquired_at) {
+            it->second.acquired_at = -1;
+            if (alive(id) && owner(id) == NpcOwner::Fighting) {
+                say(world, id, "target_acquired");
+            }
+        }
+        if (!player || !alive(id)) {
+            continue;
+        }
+        // Idle lines (GatherConditions, 0x1026ec30, each think): idle (at a
+        // place, patrolling, following: the Idle state), not gagged
+        // (spawnflag 2), not talking, held or under a power.
+        const sim::Entity& e = *world.entity(id);
+        const NpcOwner o = owner(id);
+        if (o != NpcOwner::Idle && o != NpcOwner::Visiting && o != NpcOwner::Patrolling && o != NpcOwner::Following) {
+            continue;
+        }
+        if (e.spawnflags() & 2) {
+            continue; // SF_NPC_GAG.
+        }
+        Npc& n = npcs_[id];
+        if (time < n.next_think) {
+            continue;
+        }
+        const formats::Vec3 at = e.position(), f = player->feet();
+        const float distance = std::sqrt((at[0] - f[0]) * (at[0] - f[0]) + (at[1] - f[1]) * (at[1] - f[1]) +
+                                         (at[2] - f[2]) * (at[2] - f[2]));
+        const bool pvs = !senses.in_pvs || senses.in_pvs(id);
+        const bool sight = senses.in_sight && senses.in_sight(id);
+        n.next_think = time + think_interval(distance, pvs, sight, std::uniform_real_distribution<float>(0, 1)(rng));
+        // A float first (ShouldFloat, 0x10294070, and 0x1027a530): the player
+        // within 50 units and not talking, its floatfreq neither 0 nor 8, 5 s
+        // since its last, one time in floatfreq + 1. That think says nothing else.
+        const int frequency = static_cast<int>(e.number("floatfreq"));
+        if (distance <= kFloatDistance && !senses.player_talking && frequency != 0 &&
+            frequency != kFloatOff && time >= n.next_float) {
+            if (std::uniform_int_distribution<int>(0, std::max(frequency, 0))(rng) == 0) {
+                say(world, id, "float", e.has_dialogue() ? kFloatHeardDialog : sim::kVoiceSoundLevel);
+                n.next_float = time + kFloatPause;
+                continue;
+            }
+        }
+        // Else one time in a thousand, Idle_Calm. (Comfort under Presence's
+        // calm and Upset while comforted are not built.)
+        if (roll(1, 1000)) {
+            say(world, id, "idle_calm");
+        }
+    }
+}
+
+} // namespace openbl::game

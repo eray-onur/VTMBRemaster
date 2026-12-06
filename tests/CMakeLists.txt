@@ -49,6 +49,7 @@ add_executable(openbl_tests
     test_vpk.cpp
     test_rats.cpp
     test_followers.cpp
+    test_npc_voices.cpp
     test_zombies.cpp
     test_game_filesystem.cpp
     test_image_decode.cpp

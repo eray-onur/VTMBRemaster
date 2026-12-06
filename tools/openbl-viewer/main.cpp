@@ -43,6 +43,7 @@
 #include "openbl/game/npc_owner.hpp"
 #include "openbl/game/npc_places.hpp"
 #include "openbl/game/followers.hpp"
+#include "openbl/game/npc_voices.hpp"
 #include "openbl/game/chang_brothers.hpp"
 #include "openbl/render/beam_renderer.hpp"
 #include "openbl/sim/beam.hpp"
@@ -802,6 +803,7 @@ public:
         places_.set_event_hint([this](sim::EntityId id) { return werewolf_.event_hint(id); });
         places_.reset(npc_combat_.graph(), rats_.graph());
         followers_.reset(npc_combat_.graph());
+        npc_voices_.reset();
         pvs_cluster_ = -2;
         scripted_.reset(npc_combat_.graph());
         chang_.reset();
@@ -4980,6 +4982,29 @@ private:
         for (const std::string& line : places_.take_log()) {
             std::cout << "place: " << line << "\n";
         }
+        // What NPCs say on their own (docs/scripting/voices.md): idle lines,
+        // floats, and their fights' and frights' barks.
+        {
+            game::NpcVoices::Senses senses;
+            senses.owner = [this](sim::EntityId id) { return owner(id); };
+            senses.in_pvs = [this](sim::EntityId id) { return in_player_pvs(id); };
+            senses.in_sight = [this](sim::EntityId id) {
+                const sim::Player* p = simulation_->player();
+                const sim::Entity* e = simulation_->entity(id);
+                if (!p || !e || !in_player_pvs(id)) {
+                    return false;
+                }
+                const formats::Vec3 at = e->position();
+                const sim::Trace t = simulation_->trace(p->eye(), {at[0], at[1], at[2] + 60.0f}, {0, 0, 0}, {0, 0, 0},
+                                                        sim::contents::Solid, p->id());
+                return t.fraction >= 1.0f;
+            };
+            senses.player_talking = session_.dialogue() != nullptr;
+            npc_voices_.update(*simulation_, time, melee_rng_, senses, npc_combat_.take_cues(), npc_reactions_.take_cues());
+            for (const std::string& line : npc_voices_.take_log()) {
+                std::cout << "voice: " << line << "\n";
+            }
+        }
         update_bodies(time);
         npc_actions_.update(*simulation_, time);
     }
@@ -5235,6 +5260,7 @@ private:
     game::NpcPatrols patrols_;
     game::NpcPlaces places_{gfs_};
     game::Followers followers_;
+    game::NpcVoices npc_voices_;
     std::int32_t pvs_cluster_ = -2;      // The player's cluster the bits below are of.
     std::vector<std::uint8_t> pvs_bits_; // Its potentially visible set, a bit a cluster.
     game::ScriptedSequences scripted_;

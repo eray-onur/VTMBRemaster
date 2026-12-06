@@ -443,6 +443,17 @@ public:
     // ...; a folder lacking it falls back to its parent's
     // (weapons/melee/baton: weapons/melee/swish_N). Empty if none has it.
     std::string scheme_sound(std::string_view folder, std::string_view name);
+    // The same with numbered variants capped at `max_range` (the Character
+    // scheme's MaxRange: 1 to that many, not the folder's every one).
+    std::string scheme_sound(std::string_view folder, std::string_view name, int max_range);
+    // sndscheme_char.txt's sounds: each one's MaxRange (3 if not given;
+    // Float's 12), and the activities that play it (CVSoundActivityTable),
+    // by name without case.
+    struct CharacterSound {
+        int max_range = 3;
+        std::vector<std::string> activities;
+    };
+    const std::map<std::string, CharacterSound, ILess>& character_sounds() const;
     // Plays a sound from an entity (volume 0..1; Source's ATTN_NORM, 75 dB,
     // unless given); 0 if `path` is empty.
     SoundId play_sound(EntityId source, std::string path, float volume = 1.0f, int soundlevel = 75);
@@ -929,6 +940,7 @@ private:
     mutable std::optional<formats::ZipArchive> pak_; // The map's pakfile, for its own materials.
     std::mt19937 sound_rng_{20031116}; // Bloodlines' release date.
     std::map<std::string, std::vector<std::string>, std::less<>> scheme_sounds_; // By "folder|name".
+    mutable std::optional<std::map<std::string, CharacterSound, ILess>> character_sounds_;
 };
 
 // Builds the entity for one map entity; the class registry maps classnames

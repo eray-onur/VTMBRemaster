@@ -197,6 +197,7 @@ void NpcCombat::reset(std::optional<NavGraph> graph) {
     balls_.clear();
     bursts_.clear();
     tracers_.clear();
+    cues_.clear();
     last_.reset();
     hints_.reset();
     hint_floors_.clear();
@@ -296,6 +297,9 @@ void NpcCombat::provoke(sim::World& world, sim::EntityId id) {
     if (Fighter* f = fighter(world, id)) {
         if (!f->hostile) {
             ++sightings_[id];
+        }
+        if (!f->hostile || f->next_look >= 0) {
+            cues_.push_back({id, Cue::Spotted});
         }
         f->hostile = true;
         f->next_look = -1; // Struck: it knows where the player is.
@@ -727,6 +731,7 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
             }
             f.next_look = -1; // Seen: no more looking.
             world.perception().set_alert(id, true);
+            cues_.push_back({id, Cue::Spotted});
         }
         // Its memory of the player: seen, it knows where they are; lost, it
         // keeps the place it last saw or heard them (their true place 2.5 s
@@ -742,6 +747,7 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
             f.known = target;
             if (f.lost_at >= 0) {
                 log_.push_back(name_of(*e) + " sees the player again");
+                cues_.push_back({id, Cue::Reacquired});
             }
             f.lost_at = -1;
             f.hunt = Fighter::Hunt::None;
@@ -768,6 +774,7 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
             if (time - f.lost_at >= kDiscard) {
                 f.cover = {};
                 log_.push_back(name_of(*e) + " gives up the hunt");
+                cues_.push_back({id, Cue::Lost});
                 f.next_look = time;
                 f.hunt = Fighter::Hunt::None;
                 f.fighter.stop();

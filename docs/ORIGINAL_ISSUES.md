@@ -41,6 +41,10 @@ Whole features the game holds but never shows (cut content) are in [CUT_CONTENT.
 | Followers | Vanilla `vamputil.py`'s `fleeingHos` uses `G` undefined: a NameError, the prostitute neither let go nor afraid (5) | Kept (vanilla script) |
 | Followers | `hw_hub_1`'s `prostitute_filter` is among the prostitutes `resetHos` and `IsFollowerOf` go through (6) | Kept (vanilla script) |
 | Followers | `unfinishedHo` leaves `G.Whore_Follower` set; `endRomero` only prints (7) | Kept (vanilla script) |
+| Voices | `floatfreq` 8 turns floats off, yet 49 hub makers and the pier cops set it; X gives 1 in X + 1 ([voices.md](scripting/voices.md#the-originals-slips) 1) | Kept |
+| Voices | Idle_Agitated cannot play for any NPC but the zombies (2) | Kept |
+| Voices | One stray numbered file silences a whole table's plain voice files; a pick can fall past the last file (3) | Not copied |
+| Voices | Dead voice slots and methods (5); female-player override folders none ship (6); misnamed files and sound groups (7) | Kept (data) |
 | Tracers | The near miss's whiz is silent: its game sound is only in the unloaded `sounds.txt`, its files not shipped ([damage.md](scripting/damage.md#tracers)) | Kept (silent) |
 | Rats | The threat-rescan timer is never set, so the rat looks every think ([animals.md](scripting/animals.md#original-oddities) 1) | Kept |
 | Rats | The evade point's jitter leans toward the threat (2, *inferred*) | Kept |

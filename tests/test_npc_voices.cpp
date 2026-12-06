@@ -1,0 +1,119 @@
+#include "openbl/formats/path.hpp"
+#include "openbl/game/npc_voices.hpp"
+#include "openbl/game/session.hpp"
+#include "openbl/sim/player.hpp"
+#include "openbl/sim/sound.hpp"
+#include "openbl/sim/world.hpp"
+#include "openbl/vfs/game_filesystem.hpp"
+#include "test_support.hpp"
+
+#include <doctest/doctest.h>
+
+#include <random>
+#include <set>
+#include <string>
+
+using namespace openbl;
+
+TEST_CASE("NPC voices: the think's interval") {
+    using game::NpcVoices;
+    CHECK(NpcVoices::think_interval(5000, true, true, 0) == doctest::Approx(0.1f));
+    CHECK(NpcVoices::think_interval(500, true, false, 0) == doctest::Approx(0.3f)); // 0.1, x3 in the PVS.
+    CHECK(NpcVoices::think_interval(500, false, false, 0) == doctest::Approx(1.0f)); // x10 out of it.
+    CHECK(NpcVoices::think_interval(2048 + 1365.3f, true, false, 0) == doctest::Approx(3.0f));
+    CHECK(NpcVoices::think_interval(9000, true, false, 0) == doctest::Approx(6.0f));   // 3 x3, 6 at most.
+    CHECK(NpcVoices::think_interval(9000, false, false, 1) == doctest::Approx(16.0f)); // 3.3 x10, 16 at most.
+}
+
+TEST_CASE("NPC voices: variants up to MaxRange, the voice channel, floats, idle lines and barks") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {});
+    session.start("sm_hub_1");
+    sim::World& w = session.world();
+    sim::Player& player = *w.player();
+    const auto bums = w.find_by_name("haven_bum_male");
+    REQUIRE_FALSE(bums.empty());
+    const sim::EntityId bum = bums.front();
+    auto path = [&](sim::SoundId id) {
+        return id && w.sounds().contains(id) ? formats::normalize_game_path(w.sounds().at(id).path) : std::string();
+    };
+    // The Character scheme's MaxRange: Float 12, the rest 3.
+    CHECK(w.character_sounds().at("Float").max_range == 12);
+    CHECK(w.character_sounds().at("Idle_Calm").max_range == 3);
+    // Only 1 to 3 of a folder's idle lines, though it has more.
+    std::set<std::string> heard;
+    for (int i = 0; i < 60; ++i) {
+        heard.insert(path(sim::play_character_sound(w, bum, "idle_calm")));
+    }
+    CHECK(heard.size() <= 3);
+    for (const std::string& h : heard) {
+        CHECK_MESSAGE((h.ends_with("_1.wav") || h.ends_with("_2.wav") || h.ends_with("_3.wav") || h.ends_with("idle_calm.wav")), h);
+    }
+    // One voice: a new line cuts the last.
+    const sim::SoundId first = sim::play_character_sound(w, bum, "pain");
+    REQUIRE(first);
+    const sim::SoundId second = sim::play_character_sound(w, bum, "death");
+    REQUIRE(second);
+    CHECK_FALSE(w.sound_playing(first));
+    CHECK(w.sounds().at(second).soundlevel == sim::kVoiceSoundLevel);
+
+    // Floats: the player within 50 units, floatfreq 1 (one think in two).
+    game::NpcVoices voices;
+    std::mt19937 rng(3);
+    game::NpcVoices::Senses senses;
+    senses.owner = [](sim::EntityId) { return game::NpcOwner::Idle; };
+    senses.in_pvs = [](sim::EntityId) { return true; };
+    senses.in_sight = [](sim::EntityId) { return true; };
+    const formats::Vec3 at = w.entity(bum)->position();
+    REQUIRE(player.teleport(w, {at[0] + 30.0f, at[1], at[2]}));
+    w.entity(bum)->set_value("floatfreq", "1");
+    float t = 0;
+    int floats = 0, idles = 0;
+    const auto run = [&](float seconds, std::vector<std::pair<sim::EntityId, game::NpcCombat::Cue>> fight = {}) {
+        for (float s = 0; s < seconds; s += 0.05f) {
+            t += 0.05f;
+            w.advance(0.05);
+            voices.update(w, t, rng, senses, std::exchange(fight, {}), {});
+            for (const std::string& line : voices.take_log()) {
+                if (!line.starts_with("haven_bum_male:")) {
+                    continue; // (Every NPC of the map thinks; one is counted.)
+                }
+                floats += line.ends_with(": float") ? 1 : 0;
+                idles += line.ends_with(": idle_calm") ? 1 : 0;
+            }
+        }
+    };
+    run(12.0f);
+    // At most one each 5 s.
+    CHECK(floats >= 1);
+    CHECK(floats <= 3);
+    // floatfreq 8 turns them off; idle lines come about one think in a
+    // thousand (a thousand seconds in sight: ten thousand thinks).
+    w.entity(bum)->set_value("floatfreq", "8");
+    floats = 0;
+    run(1000.0f);
+    CHECK(floats == 0);
+    MESSAGE(idles << " idle lines in 1000 s");
+    CHECK(idles >= 2);
+    CHECK(idles <= 30);
+    // Spotting the player: Target_Acquired 0.2 s later, while it fights.
+    senses.owner = [](sim::EntityId) { return game::NpcOwner::Fighting; };
+    int acquired = 0;
+    for (int i = 0; i < 2; ++i) {
+        t += 0.05f;
+        voices.update(w, t, rng, senses, {{bum, game::NpcCombat::Cue::Spotted}}, {});
+        voices.take_log();
+    }
+    for (float s = 0; s < 0.5f; s += 0.05f) {
+        t += 0.05f;
+        voices.update(w, t, rng, senses, {}, {});
+        for (const std::string& line : voices.take_log()) {
+            acquired += line.ends_with(": target_acquired") ? 1 : 0;
+        }
+    }
+    CHECK(acquired >= 1);
+}

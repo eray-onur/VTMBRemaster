@@ -241,6 +241,13 @@ public:
     // where it meets the world or the player (or 8192 units on): their
     // tracers (MakeTracer, 0x10267260, a tracer every shot).
     std::vector<std::array<formats::Vec3, 2>> take_tracers() { return std::exchange(tracers_, {}); }
+    // What its fight gives an NPC to say, since the last call
+    // (docs/scripting/voices.md#barks): Spotted, it has a new enemy
+    // (COND_NEW_ENEMY: seen or struck); Lost, it gave up its hunt (its
+    // enemy forgotten, ChooseEnemy's COND_LOST_ENEMY); Reacquired, it sees
+    // the player again after losing them (UpdateEnemyMemory's HasEludedMe).
+    enum class Cue { Spotted, Lost, Reacquired };
+    std::vector<std::pair<sim::EntityId, Cue>> take_cues() { return std::exchange(cues_, {}); }
     // Whether NPC `id` throws energy balls (a Chang brother), and whether
     // it is charging one now (the ball glows in its hand until it leaves).
     bool throws(sim::EntityId id) const;
@@ -503,6 +510,7 @@ private:
     std::vector<EnergyBall> balls_;
     std::vector<formats::Vec3> bursts_;
     std::vector<std::array<formats::Vec3, 2>> tracers_;
+    std::vector<std::pair<sim::EntityId, Cue>> cues_;
     std::uint32_t ball_number_ = 0;
     float slow_bullets_ = 0;
     bool throws_elsewhere_ = false;
