@@ -107,7 +107,7 @@ A sound behind walls is quieter (`engine.dll` `0x2011a6a8`..`0x2011aec1`; `game:
 
 **Ducking.** The engine's ducking (`snd_duckvolume` 0.4, `snd_duckattacktime` 0.25 s, `snd_duckreleasetime` 3.0 s; `0x20120560`) answers only voice-chat sources (the channels whose source says it is voice, its virtual at `+0x10`). The second kind it measures (`+0x44`) only drives the speakers' mouths (`0x20118880`). So nothing lowers the game's sounds under an NPC's speech in single player, and OpenBL lowers nothing either. `ambient_generic`'s `flag_no_voice_duck` has nothing to opt out of.
 
-Not yet: room effects (`RoomDSP`, `dsp_room`, the dry flag), Source's widening of near sounds to both speakers.
+**Room effects (not built yet).** `engine.dll`'s DSP runs presets from `scripts/dsp_presets.txt` (`0x20131dd8`) in slots: `dsp_room` (0; set through the engine's function at `0x200016f0`, which the scheme's `RoomDSP` reaches as the player's `m_sndRoomDSP`; of the shipped schemes only one sets it, to 111, a small bright hall reverb), `dsp_water` (14 under water: a diffusor, an amplifier and a small reverb), `dsp_player` (the frenzy's 140, built: above), `dsp_speaker` (39, "distorted speaker": a 50× amplifier with its threshold and a 1000 Hz band-pass), `dsp_spatial` (40, "player spatial (wall) delay": a 100 ms modulated delay, which an automatic pass, `0x2011afc0`, sets from traces around the listener), `dsp_facingaway` (0); `dsp_automatic` is 0, so Source's automatic room detection (the `adsp_*` cvars) is off. Building them means porting the presets' processors (`DFR`, `AMP`, `RVA`, `MDY`, `FLT` and the rest) from `engine.dll`, and the dry flag (0x800) leaving a sound out. Also not yet: Source's widening of near sounds to both speakers.
 
 ## The frenzy's filter
 
