@@ -15,6 +15,10 @@ constexpr float kMoving = 15.0f;     // and faster than this moves (pushing agai
 constexpr float kFallDelay = 0.25f;  // Off the ground this long without a jump: falling (not a bump or a step down).
 constexpr float kLeapSpeed = 10.0f;  // Faster than this over the ground, a jump is a leap; slower, a hop (CheckJumpButton).
 constexpr float kLongAir = 1.0f;     // A leap or hop still in the air after this long is falling.
+// Rising faster than this, the body is flung higher than any jump takes it
+// (rules.txt's BaseJumpVelocity, 185, held at most at that): OpenBL's
+// Maintain and Descent (below).
+constexpr float kFlung = 200.0f;
 // Landing faster than a jump comes down (units/s) is a landing to show; a
 // jump's own landing goes straight on. Past the speed of a fall that hurts
 // (240 units at the player's 600 units/s^2) it is a hard one.
@@ -56,16 +60,30 @@ BodyAnimation BodyAnimator::update(const formats::Vec3& velocity, float facing, 
         moving_ = false;
     }
 
-    if (!on_ground) {
+    // On a ladder the player is off the ground but not in the air.
+    if (!on_ground && ladder == 0) {
         if (airborne_ == 0.0f && jumping) {
             // The take-off, as vampire.dll's CheckJumpButton tells them apart.
             air_ = speed > kLeapSpeed ? Air::Leap : Air::HopUp;
+        } else if (airborne_ == 0.0f && was_on_ladder_) {
+            // Off a ladder (its leap, or letting go): falling at once, as
+            // vampire.dll's LadderMove sets it (0x10123821).
+            air_ = Air::Falling;
         }
         airborne_ += seconds;
         landing_ = 0.0f;
         fall_speed_ = std::max(-velocity[2], 0.0f);
         if (air_ == Air::HopUp && velocity[2] <= 0.0f) {
             air_ = Air::HopDown;
+        }
+        // Flung higher than a jump goes (a push, a blast): the leap's flight
+        // up, then its way down to the landing. vampire.dll's SetAnimation
+        // maps Maintain and Descent to these, but its movement never sets
+        // them (docs/CAMERA.md); when they play is OpenBL's.
+        if (velocity[2] > kFlung) {
+            air_ = Air::Maintain;
+        } else if (air_ == Air::Maintain && velocity[2] <= 0.0f) {
+            air_ = Air::Descent;
         }
         // Losing the ground at a bump or the top of a slope is no fall yet.
         if ((air_ == Air::None && airborne_ >= kFallDelay) ||
@@ -85,13 +103,20 @@ BodyAnimation BodyAnimator::update(const formats::Vec3& velocity, float facing, 
         case Air::Falling:
             out.sequence = "falling";
             return out;
+        case Air::Maintain:
+            out.sequence = "leap_ascend";
+            return out;
+        case Air::Descent:
+            out.sequence = "leap_descend";
+            return out;
         case Air::None:
             break;
         }
     } else {
         // A jump lands straight back into what the player does; a fall shows
         // its landing, standing (vampire.dll lands only without movement keys).
-        if (airborne_ > 0.0f && (air_ == Air::Falling || fall_speed_ > kSoftLanding) && !moving_) {
+        if (airborne_ > 0.0f && ladder == 0 &&
+            (air_ == Air::Falling || air_ == Air::Descent || fall_speed_ > kSoftLanding) && !moving_) {
             hard_ = fall_speed_ > kHardLanding;
             landing_ = hard_ ? kLandHardTime : kLandTime;
         }
@@ -108,6 +133,7 @@ BodyAnimation BodyAnimator::update(const formats::Vec3& velocity, float facing, 
             return out;
         }
     }
+    was_on_ladder_ = ladder != 0;
     if (ladder != 0) {
         // Down (ACT_CLIMB_DOWN) when sinking faster than 40 units a second,
         // else up (ACT_CLIMB_UP), held while within 40 either way; at the

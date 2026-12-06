@@ -46,9 +46,12 @@ public:
 
 private:
     // In the air, as vampire.dll's m_VAirMovement tells it: a leap (a
-    // running jump), a hop going up then down (a standing one), or a fall.
-    enum class Air { None, Leap, HopUp, HopDown, Falling };
+    // running jump), a hop going up then down (a standing one), or a fall;
+    // flung higher than a jump goes, rising (Maintain) then coming down
+    // (Descent), which are OpenBL's.
+    enum class Air { None, Leap, HopUp, HopDown, Falling, Maintain, Descent };
     Air air_ = Air::None;
+    bool was_on_ladder_ = false; // On a ladder at the last update.
     float airborne_ = 0.0f;    // Seconds off the ground.
     float fall_speed_ = 0.0f;  // Downwards, as it lands.
     bool hard_ = false;        // The landing is a hard one.

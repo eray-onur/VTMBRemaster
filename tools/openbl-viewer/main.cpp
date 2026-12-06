@@ -1182,7 +1182,7 @@ public:
         std::int32_t drawn = static_cast<std::int32_t>(id);
         if (const sim::Player* player = simulation_->player(); player && player->id() == id) {
             at.position = player->feet();
-            at.yaw = player->facing();
+            at.yaw = player->body_yaw();
             drawn = render::CharacterRenderer::kPlayerBody;
         }
         const std::string_view pos = point.attach_pos;
@@ -1672,9 +1672,16 @@ public:
             // original keeps it in m_hLastLadderItem and switches to
             // item_w_unarmed, vampire.dll 0x101236fc; back at 0x10183330,
             // from the leap off and from leaving the ladder, 0x101276ba).
+            // The view stays as it was (a melee weapon's third person too),
+            // and togglecamera switches it on the ladder as with empty
+            // hands anywhere. OpenBL's: in the original the switch to
+            // item_w_unarmed ends a melee weapon's third person (the
+            // footage climbs in first person).
             if (was_on_ladder_) {
+                const bool third = camera_mode_.third_person();
                 ladder_item_ = in_hand();
                 put_away();
+                camera_mode_.set_third_person(third);
             } else if (ladder_item_.first != 0 && !beast) {
                 hold(ladder_item_.first, ladder_item_.second, player);
                 ladder_item_ = {0, {}};
@@ -1912,7 +1919,7 @@ public:
         // The body, while the view is not wholly at the eyes: an attack under
         // way, else how it moves.
         game::BodyAnimation animation = body_animator_.update(
-            player.velocity(), player.facing(), player.on_ground(), player.jumping(), player.crouched(),
+            player.velocity(), player.body_yaw(), player.on_ground(), player.jumping(), player.crouched(),
             player.settings.walk_speed, player.wish_speed(), dt, player.water_level(), player.on_ladder() ? 1 : 0);
         // The weapon's stance (docs/CAMERA.md#weapon-stances): SetAnimation's
         // activity, ACT_AIM standing and the plain walk and run while the
@@ -2042,7 +2049,7 @@ public:
             const float celerity = player.character() ? sim::celerity_rate(*player.character()) : 1.0f;
             body_ = render::PlayerBody{body_model_,
                                        player.feet(),
-                                       player.facing(),
+                                       player.body_yaw(),
                                        third_person_.body_visible() ? third_person_.body_alpha() * seen : 0.0f,
                                        animation.sequence,
                                        animation.move_yaw,

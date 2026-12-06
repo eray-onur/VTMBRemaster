@@ -309,13 +309,13 @@ TEST_CASE("Player body: sequences from movement") {
     CHECK(step({50, 0, 0}, 0, true, false, true, dt).sequence == "sneak");
 
     // A standing jump hops up, then down, and lands straight back to standing.
-    CHECK(step({0, 0, 232}, 0, false, true, false, dt).sequence == "hop_up");
+    CHECK(step({0, 0, 185}, 0, false, true, false, dt).sequence == "hop_up");
     CHECK(step({0, 0, 50}, 0, false, true, false, 0.3f).sequence == "hop_up");
     CHECK(step({0, 0, -100}, 0, false, true, false, 0.2f).sequence == "hop_down");
     CHECK(step({0, 0, -230}, 0, false, true, false, 0.2f).sequence == "hop_down");
     CHECK(step({0, 0, 0}, 0, true, false, false, dt).sequence == "idle01");
     // A running jump is a leap, and lands into the run.
-    CHECK(step({190, 0, 232}, 0, false, true, false, dt).sequence == "leap");
+    CHECK(step({190, 0, 185}, 0, false, true, false, dt).sequence == "leap");
     CHECK(step({190, 0, -230}, 0, false, true, false, 0.7f).sequence == "leap");
     CHECK(step({190, 0, 0}, 0, true, false, false, dt).sequence == "run");
     // Off a ledge: falling after a moment, then landing on the spot.
@@ -324,7 +324,7 @@ TEST_CASE("Player body: sequences from movement") {
     CHECK(step({0, 0, 0}, 0, true, false, false, dt).sequence == "land");
     CHECK(step({0, 0, 0}, 0, true, false, false, 1.0f).sequence == "idle01");
     // A long leap turns into a fall, and a fall fast enough to hurt lands hard.
-    CHECK(step({0, 0, 232}, 0, false, true, false, dt).sequence == "hop_up");
+    CHECK(step({0, 0, 185}, 0, false, true, false, dt).sequence == "hop_up");
     CHECK(step({0, 0, -600}, 0, false, true, false, 1.2f).sequence == "falling");
     CHECK(step({0, 0, 0}, 0, true, false, false, dt).sequence == "land_hard");
     CHECK(step({0, 0, 0}, 0, true, false, false, 3.0f).sequence == "idle01");
@@ -349,6 +349,24 @@ TEST_CASE("Player body: sequences from movement") {
     climb = body.update({0, 0, -30}, 0, false, false, false, 90, 0, dt, 0, 1);
     CHECK(climb.sequence == "ladder_up");
     CHECK(climb.rate == 0.0f);
+    // Hanging there long: still climbing, not falling (off the ground, not in the air).
+    climb = body.update({0, 0, 0}, 0, false, false, false, 90, 0, 2.0f, 0, 1);
+    CHECK(climb.sequence == "ladder_up");
+    // Off the ladder (its leap): falling at once.
+    CHECK(body.update({200, 0, 0}, 0, false, false, false, 90, 0, dt).sequence == "falling");
+    CHECK(body.update({0, 0, 0}, 0, true, false, false, 90, 0, dt).sequence == "land");
+    CHECK(body.update({0, 0, 0}, 0, true, false, false, 90, 0, 3.0f).sequence == "idle01");
+    // Flung higher than a jump goes (OpenBL's Maintain and Descent): the
+    // leap's flight up, then its way down, landing as from a fall.
+    CHECK(body.update({0, 0, 400}, 0, false, false, false, 90, 0, dt).sequence == "leap_ascend");
+    CHECK(body.update({0, 0, 100}, 0, false, false, false, 90, 0, 0.5f).sequence == "leap_ascend");
+    CHECK(body.update({0, 0, -100}, 0, false, false, false, 90, 0, 0.5f).sequence == "leap_descend");
+    CHECK(body.update({0, 0, -300}, 0, false, false, false, 90, 0, 1.0f).sequence == "leap_descend");
+    CHECK(body.update({0, 0, 0}, 0, true, false, false, 90, 0, dt).sequence == "land");
+    CHECK(body.update({0, 0, 0}, 0, true, false, false, 90, 0, 3.0f).sequence == "idle01");
+    // A jump never gets there.
+    CHECK(body.update({0, 0, 185}, 0, false, true, false, 90, 0, dt).sequence == "hop_up");
+    CHECK(body.update({0, 0, 0}, 0, true, false, false, 90, 0, dt).sequence == "idle01");
     // In water: swimming past 25 units a second under, or past 75 off the
     // bottom; else treading water.
     CHECK(body.update({30, 0, 0}, 0, false, false, false, 90, 190, dt, 3).sequence == "swim");

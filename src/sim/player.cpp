@@ -357,6 +357,13 @@ void Player::step_sounds(World& world, const UserCommand& cmd, float dt) {
     world.start_sound(std::move(s));
 }
 
+float Player::body_yaw() const {
+    if (on_ladder_ && (ladder_normal_[0] != 0.0f || ladder_normal_[1] != 0.0f)) {
+        return std::atan2(-ladder_normal_[1], -ladder_normal_[0]) * 180.0f / 3.14159265f;
+    }
+    return facing_;
+}
+
 formats::Vec3 Player::view_direction() const {
     const float p = view_pitch_ * 3.14159265f / 180.0f, y = facing_ * 3.14159265f / 180.0f;
     return {std::cos(p) * std::cos(y), std::cos(p) * std::sin(y), -std::sin(p)};

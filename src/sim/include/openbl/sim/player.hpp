@@ -158,6 +158,11 @@ public:
     int water_level() const { return water_level_; }
     // Climbing a ladder brush (docs/scripting/movement.md#ladders).
     bool on_ladder() const { return on_ladder_; }
+    // The ladder's face, toward the player (on_ladder()).
+    const formats::Vec3& ladder_normal() const { return ladder_normal_; }
+    // The way the body faces: the view's yaw, but into the ladder's face on
+    // one (OpenBL's: the original's first person never shows the body there).
+    float body_yaw() const;
     // Off the ground because it jumped (not stepped or fallen off something),
     // until it lands.
     bool jumping() const { return jumping_; }

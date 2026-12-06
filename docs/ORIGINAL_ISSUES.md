@@ -103,7 +103,7 @@ Whole features the game holds but never shows (cut content) are in [CUT_CONTENT.
 | Where | What never runs | Page |
 |---|---|---|
 | Zombie makers | `SetZombieAIType` inputs: written, never registered | [zombies.md](scripting/zombies.md#dead-or-unfinished-in-the-original-not-worked-on) |
-| Player's jumps | The air states Hop (2), Maintain (5) and Descent (6): `SetAnimation` maps them to `ACT_HOP`, `ACT_LEAP_ASCEND` and `ACT_LEAP_DESCEND`, but the movement never sets them (its writes to `m_VAirMovement` are 0, 1, 3, 4, 7, 8, 9), so those sequences never play | [CAMERA.md](CAMERA.md#the-players-body) |
+| Player's jumps | The air states Hop (2), Maintain (5) and Descent (6): `SetAnimation` maps them to `ACT_HOP`, `ACT_LEAP_ASCEND` and `ACT_LEAP_DESCEND`, but the movement never sets them (its writes to `m_VAirMovement` are 0, 1, 3, 4, 7, 8, 9), so those sequences never play. OpenBL plays the leap's two when the body is flung higher than a jump goes | [CAMERA.md](CAMERA.md#the-players-body) |
 | Zombies | `TASK_VZOMBIE_ATTACK_GATE`, `_ATTACK_PLAYER`: in no schedule | 〃 |
 | Zombies | `COND_VZOMBIE_PLAYER_ATTACKED`, `_TOOCLOSE`: never set | 〃 |
 | Zombies | `AttackNearestGate` and `AttackNextNearestGate` run the same code | 〃 |
