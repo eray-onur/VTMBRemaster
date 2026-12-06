@@ -905,35 +905,48 @@ void entity_dealloc(PyObject* self) {
 }
 
 // ---------------------------------------------------------------------------
-// G: the scripts' global variables, kept across maps and saved with the game.
-// A variable never set reads as 0 (the shipped scripts read some 340 names
-// without ever setting them first); `morgue` is a dictionary of the dead.
+// G: the scripts' global variables, kept across maps and saved with the game
+// (vampire.dll's PyDataManager, its type at 0x1058fa08, made with InitMode 0
+// as __main__.G at 0x1019a4b6). A variable never set reads as 0 (the shipped
+// scripts read some 340 names without ever setting them first); `morgue` is
+// a dictionary of the dead; `InitMode` a number kept on the object. As the
+// original's, it is also a mapping: G["name"] reads and writes as G.name does
+// (temple.py's idols, tutorial.py's saved state), len(G) counts the
+// variables, and G.keys() lists them.
 
 struct GlobalsObject {
     PyObject_HEAD
     PyObject* vars;
     PyObject* morgue;
+    long init_mode;
 };
 
 PyTypeObject GlobalsType;
+PyMappingMethods globals_mapping;
 
-PyObject* globals_ClearAll(PyObject* self, PyObject* args) {
-    if (!PyArg_ParseTuple(args, cs(":ClearAll"))) {
-        return nullptr;
-    }
-    auto* g = reinterpret_cast<GlobalsObject*>(self);
-    PyDict_Clear(g->vars);
-    PyDict_Clear(g->morgue);
+// ClearAll (0x1019b7b0): the variables, not the morgue.
+PyObject* globals_ClearAll(PyObject* self, PyObject*) {
+    PyDict_Clear(reinterpret_cast<GlobalsObject*>(self)->vars);
     return none();
 }
 
+// keys (0x1019b7e0): the variables' names.
+PyObject* globals_keys(PyObject* self, PyObject*) {
+    return PyDict_Keys(reinterpret_cast<GlobalsObject*>(self)->vars);
+}
+
 PyMethodDef globals_methods[] = {
-    {cs("ClearAll"), globals_ClearAll, METH_VARARGS, cs("ClearAll(): forgets every variable and the morgue")},
+    {cs("ClearAll"), globals_ClearAll, METH_VARARGS, cs("ClearAll(): forgets every variable")},
+    {cs("keys"), globals_keys, METH_VARARGS, cs("keys(): the variables' names")},
     {nullptr, nullptr, 0, nullptr},
 };
 
+// The getattr (0x1019b3d0): InitMode, morgue, the methods, a variable, else 0.
 PyObject* globals_getattr(PyObject* self, char* name) {
     auto* g = reinterpret_cast<GlobalsObject*>(self);
+    if (std::strcmp(name, "InitMode") == 0) {
+        return PyInt_FromLong(g->init_mode);
+    }
     if (std::strcmp(name, "morgue") == 0) {
         Py_INCREF(g->morgue);
         return g->morgue;
@@ -954,15 +967,27 @@ PyObject* globals_getattr(PyObject* self, char* name) {
     return PyInt_FromLong(0);
 }
 
+// The setattr (0x1019b570). *OpenBL's:* deleting a variable forgets it (the
+// original stores a null in its dictionary, which no shipped script does).
 int globals_setattr(PyObject* self, char* name, PyObject* value) {
     auto* g = reinterpret_cast<GlobalsObject*>(self);
+    if (std::strcmp(name, "InitMode") == 0) {
+        if (!value) {
+            PyErr_SetString(PyExc_AttributeError, "InitMode cannot be deleted");
+            return -1;
+        }
+        g->init_mode = PyInt_AsLong(value);
+        return 0;
+    }
     if (std::strcmp(name, "morgue") == 0) {
-        PyErr_SetString(PyExc_TypeError, "morgue cannot directly modified");
+        PyErr_SetString(PyExc_AttributeError, "morgue cannot directly modified");
         return -1;
     }
-    if (std::strcmp(name, "ClearAll") == 0) {
-        PyErr_SetString(PyExc_TypeError, "Cannot set method of PyDataManager");
-        return -1;
+    for (PyMethodDef* m = globals_methods; m->ml_name; ++m) {
+        if (std::strcmp(name, m->ml_name) == 0) {
+            PyErr_SetString(PyExc_AttributeError, "Cannot set method of PyDataManager");
+            return -1;
+        }
     }
     if (!value) {
         if (PyDict_DelItemString(g->vars, name) < 0) {
@@ -971,6 +996,34 @@ int globals_setattr(PyObject* self, char* name, PyObject* value) {
         return 0;
     }
     return PyDict_SetItemString(g->vars, name, value);
+}
+
+// The mapping (0x1058f9f8): len(G) is the variables' count (0x1019b790);
+// G[key] with a string key is G.key (0x1019b4a0), any other key 0; G[key] =
+// value with a string key sets G.key (0x1019b720). The original hands any
+// other key to PyDict_SetItem on G itself, which fails as a bad call.
+int globals_length(PyObject* self) {
+    return PyObject_Size(reinterpret_cast<GlobalsObject*>(self)->vars);
+}
+
+PyObject* globals_subscript(PyObject* self, PyObject* key) {
+    if (!PyString_Check(key)) {
+        return PyInt_FromLong(0);
+    }
+    return globals_getattr(self, PyString_AsString(key));
+}
+
+int globals_ass_subscript(PyObject* self, PyObject* key, PyObject* value) {
+    if (!PyString_Check(key)) {
+        PyErr_SetString(PyExc_SystemError, "bad argument to internal function");
+        return -1;
+    }
+    return globals_setattr(self, PyString_AsString(key), value);
+}
+
+// Its repr (0x1019b770): its variables'.
+PyObject* globals_repr(PyObject* self) {
+    return PyObject_Repr(reinterpret_cast<GlobalsObject*>(self)->vars);
 }
 
 void globals_dealloc(PyObject* self) {
@@ -1571,7 +1624,11 @@ PythonHost::PythonHost(FileReader read, OutputSink output) : impl_(std::make_uni
         init_type(EntityType, "Entity", sizeof(EntityObject), entity_dealloc, entity_getattr, entity_setattr,
                   entity_repr);
         init_type(GlobalsType, "PyDataManager", sizeof(GlobalsObject), globals_dealloc, globals_getattr,
-                  globals_setattr, nullptr);
+                  globals_setattr, globals_repr);
+        globals_mapping.mp_length = globals_length;
+        globals_mapping.mp_subscript = globals_subscript;
+        globals_mapping.mp_ass_subscript = globals_ass_subscript;
+        GlobalsType.tp_as_mapping = &globals_mapping;
         init_type(OutputType, "output", sizeof(OutputObject), output_dealloc, output_getattr, output_setattr,
                   nullptr);
         init_type(ConsoleType, "console", sizeof(ConsoleObject), console_dealloc, console_getattr, console_setattr,
@@ -1625,6 +1682,7 @@ PythonHost::PythonHost(FileReader read, OutputSink output) : impl_(std::make_uni
     auto* g = PyObject_NEW(GlobalsObject, &GlobalsType);
     g->vars = PyDict_New();
     g->morgue = PyDict_New();
+    g->init_mode = 0;
     PyDict_SetItemString(impl_->main_dict, cs("G"), reinterpret_cast<PyObject*>(g));
     Py_DECREF(g);
 
@@ -1760,6 +1818,9 @@ std::vector<std::pair<std::string, std::string>> PythonHost::saved_globals() {
 
 void PythonHost::restore_globals(const std::vector<std::pair<std::string, std::string>>& literals) {
     exec("G.ClearAll()");
+    if (auto* g = reinterpret_cast<GlobalsObject*>(PyDict_GetItemString(impl_->main_dict, cs("G")))) {
+        PyDict_Clear(g->morgue); // ClearAll keeps the morgue: a game restored has its own.
+    }
     for (const auto& [name, literal] : literals) {
         exec(name == "morgue" ? "G.morgue.update(" + literal + ")" : "G." + name + " = " + literal);
     }

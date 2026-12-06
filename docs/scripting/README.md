@@ -73,7 +73,15 @@ Entities reach scripts as objects of one Python class per entity, so `Find("a") 
 
 ## `G`
 
-`G` holds the story state that every map shares and that saves keep: 345 different variables in the shipped scripts (`G.Story_State`, `G.Yukie_Quest`, …), plus the `morgue` dictionary of dead characters that `IsDead` and `MarkAsDead` use. No script sets a variable before reading it, so an unset variable reads as **0**. Assigning `G.morgue` raises an error, as in the original ("morgue cannot directly modified"), and so does assigning `ClearAll`, its method that resets everything (`gclearall` in the console). Saves store the variables as a protocol 0 pickle ([formats/saves.md](../formats/saves.md)); OpenBL does not save or restore them yet.
+`G` holds the story state that every map shares and that saves keep: 345 different variables in the shipped scripts (`G.Story_State`, `G.Yukie_Quest`, …), plus the `morgue` dictionary of dead characters that `IsDead` and `MarkAsDead` use. No script sets a variable before reading it, so an unset variable reads as **0**. Assigning `G.morgue` raises an error, as in the original ("morgue cannot directly modified"), and so does assigning one of its methods ("Cannot set method of PyDataManager").
+
+The original's object is `vampire.dll`'s `PyDataManager` (its type at `0x1058fa08`; made with `InitMode` 0 and put in `__main__` at `0x1019a4b6`), and OpenBL's has what it has:
+
+- `G.ClearAll()` (`0x1019b7b0`) forgets the variables but not the morgue (`gclearall` in the console). `G.keys()` (`0x1019b7e0`) lists their names.
+- `G.InitMode` is a number kept on the object, 0 at the start; it cannot be deleted. No shipped script reads it.
+- It is a mapping too (`0x1058f9f8`): `G["name"]` reads and writes as `G.name` does, any key but a string reads as 0, and `len(G)` counts the variables. `temple.py` sets the idols' `G["tpl3_" + idol + "_final"]`, and `tutorial.py`'s `saveState` and its reset copy every variable with `G.keys()` and `G[k]` after each talk with Jack (`DialogPostProcess`). Until 2026-12-06 OpenBL's `G` had none of this, and both raised.
+
+Saves store the variables as a protocol 0 pickle ([formats/saves.md](../formats/saves.md)); OpenBL does not save or restore them yet.
 
 ## What the shipped scripts do in OpenBL today
 

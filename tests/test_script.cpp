@@ -137,6 +137,27 @@ TEST_CASE("Python host: modules from the game's files, level scripts, G") {
     CHECK(host.exec("G.morgue['Bob'] = 1"));
     CHECK(host.eval("G.morgue.has_key('Bob')") == "1");
     CHECK_FALSE(host.exec("G.morgue = {}"));
+    // As a mapping (temple.py, tutorial.py): G["name"] is G.name; keys, len.
+    CHECK(host.exec("G['Idol_final'] = 1"));
+    CHECK(host.eval("G.Idol_final") == "1");
+    CHECK(host.eval("G['Counter']") == "5");
+    CHECK(host.eval("G['NeverSet']") == "0");
+    CHECK(host.eval("G[3]") == "0");
+    CHECK(host.eval("len(G)") == "2");
+    CHECK(host.exec("ks = G.keys()\nks.sort()"));
+    CHECK(host.eval("ks") == "['Counter', 'Idol_final']");
+    CHECK(host.exec("saved = {}\nfor k in G.keys():\n    saved[k] = G[k]\n"));
+    CHECK(host.eval("saved['Counter']") == "5");
+    CHECK_FALSE(host.exec("G.keys = 1"));
+    CHECK(host.eval("G.InitMode") == "0");
+    CHECK(host.exec("G.InitMode = 2"));
+    CHECK(host.eval("G.InitMode") == "2");
+    CHECK(host.eval("len(G)") == "2"); // Not a variable.
+    // ClearAll forgets the variables, not the morgue.
+    CHECK(host.exec("G.ClearAll()"));
+    CHECK(host.eval("len(G)") == "0");
+    CHECK(host.eval("G.morgue.has_key('Bob')") == "1");
+    CHECK(host.exec("G.Counter = 5"));
     CHECK(host.stats().imports == 3);
 
     // Modules stay loaded, with their state, from map to map.
