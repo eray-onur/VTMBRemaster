@@ -333,7 +333,7 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [ ] Interesting places: deaths at a place, the weapon put away, the stops at patrol points (rats done: [scripting/animals.md](scripting/animals.md); the dog is in no map)
 - [x] Seduction: `SeductiveFeed` from a conversation's reply, the seductive embrace (face to face, the loop, the release to the mesmerized stance), a feed that commits no acts, the seduction camera ([scripting/feeding.md](scripting/feeding.md#seduction))
 - [x] Dialogue: NPCs walking up to start a conversation, `PlayDialogFile` (the NPC's voice outside a conversation, its mouth moving) ([formats/dialogue.md](formats/dialogue.md#talkers-inputs-and-outputs))
-- [ ] Dialogue: `IsFollowerOf`, `HasWeaponEquipped`; faces of NPCs not talked to, replies fading in (no mouse selection: the original picks replies by number only). (`DialogDiscipline` is called by nothing shipped; the discipline replies' conditions and fonts are done.)
+- [ ] Dialogue: faces of NPCs not talked to, replies fading in (no mouse selection: the original picks replies by number only). (`DialogDiscipline` is called by nothing shipped; the discipline replies' conditions and fonts are done.)
 - [ ] UI screens: inventory, character sheet, journal, menus
 - [ ] Input bindings, audio
 
