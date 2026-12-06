@@ -1,5 +1,6 @@
 #include "openbl/game/map_fixes.hpp"
 #include "openbl/game/session.hpp"
+#include "openbl/sim/npc.hpp"
 
 #include "openbl/formats/dlg.hpp"
 #include "openbl/formats/pickle.hpp"
@@ -392,6 +393,12 @@ std::map<std::int32_t, sim::EntityId> restore_entities(sim::World& world, const 
             if (sim::Character* c = world.character(it->second)) {
                 c->set("Health", c->current("Max_Health"));
                 ++out.dead;
+                // What the body holds, as at a death (World::hurt_npc): its
+                // weapon lies apart unless it cannot drop it (a dropped one
+                // is a loose item of the save's).
+                if (auto* npc = dynamic_cast<sim::Npc*>(world.entity(it->second))) {
+                    npc->fill_loot(world, npc->number("cantdropweapons") == 0);
+                }
             }
         }
     }
