@@ -77,6 +77,8 @@ public:
     // A UI material ("hud/new_ui/healthbarframe", under materials/), stretched
     // over `rect`; `uv` picks part of its texture. Missing materials draw nothing.
     void image(std::string_view material, const UiRect& rect, UiColor tint = {}, const UiRect& uv = {0, 0, 1, 1});
+    // A texture drawn as it is (a render target's: a model panel), alpha-blended.
+    void texture(const rhi::Texture& texture, const UiRect& rect);
     void fill(const UiRect& rect, UiColor color);
     // The colour times its alpha added to what is under it.
     void fill_additive(const UiRect& rect, UiColor color);

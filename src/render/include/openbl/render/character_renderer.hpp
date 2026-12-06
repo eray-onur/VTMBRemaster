@@ -213,6 +213,24 @@ public:
     // one. At most 50 on a body, the oldest going (r_maxmodeldecal). False
     // if there is no such body, it is not posed, or no triangle is within 8 units.
     bool add_decal(std::int32_t entity, const std::string& material, const formats::Vec3& origin);
+    // A model shown in a UI panel (client.dll's model panel, 0x1018b600:
+    // the inventory's infomodel, the character screen's body;
+    // docs/UI.md#model-panels): kept apart from the map's characters,
+    // playing `activity` again and again, turned `yaw` degrees about its
+    // up; empty hides it.
+    struct PanelModel {
+        std::string model, activity;
+        float yaw = 0;
+    };
+    void set_panel_model(const std::optional<PanelModel>& panel, float time);
+    // Its hull (the model's own box), what the panel fits its view to; none
+    // without a panel model.
+    std::optional<std::array<formats::Vec3, 2>> panel_bounds() const;
+    // Draws it with `view_projection` into whatever is being drawn to (the
+    // caller's render target), lit by `lighting` (its space is the world
+    // here: the model stands at the origin).
+    void draw_panel(rhi::CommandList& cmd, const std::array<float, 16>& view_projection, const ModelLighting& lighting,
+                    const CharacterDrawSettings& settings);
     static constexpr std::size_t kMaxModelDecals = 50;
     std::size_t decal_count(std::int32_t entity) const;
     // Where a bone of a map entity's character is now, in the world (the pose
@@ -523,6 +541,11 @@ private:
         formats::Vec3 lit_at{0, 0, -1e9f};
     };
     std::optional<ViewState> view_;
+    struct PanelState {
+        Instance inst;
+        std::string model, activity;
+    };
+    std::optional<PanelState> panel_;
     // The translucent pass under way (begin_translucent).
     std::array<float, 16> pass_view_projection_{};
     CharacterDrawSettings pass_settings_;

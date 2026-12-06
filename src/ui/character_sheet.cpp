@@ -372,6 +372,9 @@ void CharacterSheet::draw(const sim::Character& character) {
     } else {
         ui_.fill({0, 0, ui_.width(), ui_.height()}, UiColor{0, 0, 0, 0.93f});
     }
+    if (model_picture) {
+        ui_.texture(*model_picture, model_rect());
+    }
     draw_header(character);
     switch (tab) {
     case Tab::Sheet: draw_sheet(character); break;

@@ -406,6 +406,78 @@ bool CharacterRenderer::add_decal(std::int32_t entity, const std::string& materi
     return true;
 }
 
+void CharacterRenderer::set_panel_model(const std::optional<PanelModel>& panel, float time) {
+    if (!panel || panel->model.empty()) {
+        panel_.reset();
+        return;
+    }
+    const std::string path = formats::normalize_game_path(panel->model);
+    if (!panel_ || panel_->model != path) {
+        const Model* model = load_model(path);
+        if (!model) {
+            panel_.reset();
+            return;
+        }
+        PanelState state;
+        state.model = path;
+        state.inst.model = model;
+        state.inst.player.emplace(model->mdl->bones);
+        state.inst.skinning = formats::mdl_skinning_matrices(
+            model->mdl->bones, formats::mdl_world_transforms(model->mdl->bones, formats::mdl_bind_pose(model->mdl->bones)));
+        for (const Mesh& mesh : model->skins[state.inst.skin]) {
+            state.inst.has_translucent = state.inst.has_translucent || mesh.material->translucent;
+        }
+        state.inst.posed = true;
+        panel_ = std::move(state);
+    }
+    PanelState& state = *panel_;
+    Instance& inst = state.inst;
+    // Its activity, begun again each time it ends (SetSequence by activity,
+    // 0x1018bc30).
+    const auto play = [&]() {
+        const auto found = library_.find_sequence(state.model, [&](const formats::MdlSequence& s) {
+            return formats::iequals(s.activity_name, panel->activity);
+        });
+        if (found) {
+            inst.player->play(found->file, found->sequence, time);
+        }
+    };
+    if (state.activity != panel->activity) {
+        state.activity = panel->activity;
+        play();
+    } else if (inst.player->current() && inst.player->cycle(time) >= 1.0f) {
+        play();
+    }
+    const glm::mat4 m = glm::rotate(glm::mat4(1.0f), glm::radians(panel->yaw), glm::vec3(0, 0, 1));
+    std::memcpy(inst.transform.data(), glm::value_ptr(m), sizeof(inst.transform));
+    inst.map_transform = inst.transform;
+    try {
+        const auto& bones = inst.model->mdl->bones;
+        inst.skinning = formats::mdl_skinning_matrices(bones, formats::mdl_world_transforms(bones, inst.player->pose(time)));
+    } catch (const formats::FormatError& e) {
+        std::fprintf(stderr, "panel animation: %s\n", e.what());
+    }
+}
+
+std::optional<std::array<formats::Vec3, 2>> CharacterRenderer::panel_bounds() const {
+    if (!panel_) {
+        return std::nullopt;
+    }
+    const auto& mdl = *panel_->inst.model->mdl;
+    return std::array<formats::Vec3, 2>{formats::Vec3{mdl.hull_min[0], mdl.hull_min[1], mdl.hull_min[2]},
+                                        formats::Vec3{mdl.hull_max[0], mdl.hull_max[1], mdl.hull_max[2]}};
+}
+
+void CharacterRenderer::draw_panel(rhi::CommandList& cmd, const std::array<float, 16>& view_projection,
+                                   const ModelLighting& lighting, const CharacterDrawSettings& settings) {
+    if (!panel_) {
+        return;
+    }
+    panel_->inst.lighting = lighting;
+    draw_instance(cmd, view_projection, settings, panel_->inst, false);
+    draw_instance(cmd, view_projection, settings, panel_->inst, true);
+}
+
 std::size_t CharacterRenderer::decal_count(std::int32_t entity) const {
     const Instance* inst = instance_of(entity);
     return inst && inst->decals_model == inst->model ? inst->decals.size() : 0;

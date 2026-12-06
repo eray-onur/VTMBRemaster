@@ -57,6 +57,12 @@ public:
     // (sim::drink_blood_pack), Drop an item on the floor.
     enum class Request { Equip, Use, Drop };
     std::optional<std::pair<Request, std::string>> take_request() { return std::exchange(request_, std::nullopt); }
+    // The model panel (docs/UI.md#model-panels): the selected item's
+    // infomodel (empty: none), where it is shown (screen pixels), and the
+    // picture of it the game draws (null: the tile art stands in).
+    std::string info_model(const sim::Character& character) const;
+    render::UiRect picture_rect() const;
+    void set_picture(const rhi::Texture* picture) { picture_ = picture; }
 
     // The mouse is at (x, y): the arrow under it lights.
     void point(float x, float y) { mouse_ = {x, y}; }
@@ -108,6 +114,7 @@ private:
     std::pair<float, float> mouse_{-1.0f, -1.0f};
     std::size_t category_ = 0;
     std::size_t selected_ = 0;
+    const rhi::Texture* picture_ = nullptr;
     std::optional<Shop> shop_;
     sim::World* loot_world_ = nullptr;
     sim::EntityId loot_ = sim::kNoEntity;

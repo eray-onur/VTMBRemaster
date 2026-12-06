@@ -180,7 +180,7 @@ The original's "character editor": `C` opens it on its Sheet tab, `L` on its Que
 | Info tab | `infowindow2` at (30, 141); "Clan: <name>", then the clan's advantage and penalty (`clandoc000.txt`'s `ShortDescription`, `ShortPenaltyDescription`, on the clan's text-only template entry) |
 | Quest Log | the regions Santa Monica, Downtown, Hollywood, Chinatown (the one being played lit); Active Quests (`activequestwindow`), Completed and Failed boxes with scroll buttons (`cm_dropdownbutton_up`, turned over for the top ones); a quest is its journal name in green small caps and its state's text, wrapped |
 
-Overlaid on the footage the bubbles, leader lines, frames and titles land within a pixel or two; the Quest Log shows the Romero quest of a save word for word. The name is the original's `name` setting ("unnamed" in `default.cfg`; "Bailey" in the footage is a player's own). The quest boxes show the lines that fit; their arrow buttons scroll them a line at a time (how far the original's move per click is not measured). The viewer's `--python STATEMENT` runs a statement in `__main__` at the start, like the original console's `python` (screenshots: 14 Santa Monica quests given with `FindPlayer().SetQuest`, the Active box scrolled 5 lines). Not yet: the player's model in the background.
+Overlaid on the footage the bubbles, leader lines, frames and titles land within a pixel or two; the Quest Log shows the Romero quest of a save word for word. The name is the original's `name` setting ("unnamed" in `default.cfg`; "Bailey" in the footage is a player's own). The quest boxes show the lines that fit; their arrow buttons scroll them a line at a time (how far the original's move per click is not measured). The viewer's `--python STATEMENT` runs a statement in `__main__` at the start, like the original console's `python` (screenshots: 14 Santa Monica quests given with `FindPlayer().SetQuest`, the Active box scrolled 5 lines). The player's model stands behind it in a [model panel](#model-panels).
 
 ### Spending experience
 
@@ -205,8 +205,18 @@ On the Sheet tab a click on a bubble raises its stat to it, a dot at a time whil
 - **The count:** a label over the tile, in `HudFont` (`Vamp_Dialog_Base`, weight 900, 9 tall at 1280×720). It sits bottom-right in a box 95 by 58 of the tile's 100 by 64 frame from its corner. It is white under the mouse, else `LabelDimText` (160, 170, 149).
 - **What it says:** on the player's side, the count and the limit ("3/10", shown at 1 too); on the other side, the count ("3").
 
-Not yet: the item's `infomodel` turned in the panel's picture (its tile art stands in), a weapon's figures (Brawl Combat Requirement, Damage Potential, Lethality, Feat Adjustment, Base Damage, in yellow above its description), the wallet's picture by the money carried.
+The picture is the item's `infomodel` turned in a [model panel](#model-panels). Not yet: a weapon's figures (Brawl Combat Requirement, Damage Potential, Lethality, Feat Adjustment, Base Damage, in yellow above its description), the wallet's picture by the money carried.
 
+
+## Model panels
+
+`client.dll`'s model panel (paint `0x1018b600`) shows a model in a UI panel: the inventory's item (`infomodel`, or the ammunition's `ammoinfomodel`, playing `ACT_IDLE`: `0x10184c42`) and the character screen's body (the player's model playing `ACT_CHARSHEET_FIDGET`: `0x10174026`; the panel at 550, 133, 474 by 635 of the 1024x768 layout, `0x10173f8e`). Its cvars: `modelpanel_fov` 35 (20 to 120), `modelpanel_scalar` 1.2, `modelpanel_light_x`, `_y`, `_z` 60, 30, 60, `modelpanel_light_ang1`, `_ang2` 1. It is lit by one point light that far from the model's middle, colour (0.8, 0.8, 1.0), range 200, constant attenuation 1 (`0x1018ba96`). By default it fits the model's box (its diameter across, twice its farther side from the origin, and its height) into its view; the character screen sets the other mode (`0x1018bc90`: an offset of 32, -20, -190 and an angle of 8). Dragging across it with the left button turns the model 1440 degrees over the panel's width (`0x1018bdc0`); a new model starts unturned.
+
+OpenBL: `render::CharacterRenderer::set_panel_model`, `draw_panel` (the model posed and drawn into its own render target, `MapScene::draw_panel`), `UiRenderer::texture`; the inventory draws it in its picture box in place of the tile art (`ui::Inventory::set_picture`), the character screen behind its windows (`CharacterSheet::model_picture`). Screenshots: Unarmed's fists in the inventory, the Brujah standing in the Info tab's fog.
+
+*OpenBL's:* the projection: the inventory's a perspective of 35 degrees at the distance that fits the box times 1.2; the character screen's fitted to a screenshot of the original at 1280x720 (creation's Base tab: the 72-unit body from 36% to 96% of the screen's height, 73.5% across), seen square on, the original's two modes' matrix calls (`0x14c`, `0x150` of the render context) not being read to the end; the ambient light (0.35 on every side: the original sets four 1s, whose meaning is not settled).
+
+*Not yet:* creation's Base tab (no map is running to draw it with), `ammoinfomodel`.
 
 ## Main menu
 

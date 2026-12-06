@@ -229,7 +229,8 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] Barter (`npc.StartBarter`): the vendor's stock by story stage and vendor state, prices with Haggle, buying and selling ([UI.md](UI.md#barter))
 - [x] Inventory: Equip (weapons in hand, clothes remembered), Use (blood packs drunk), Drop (laid on the floor, a gun with its rounds) ([UI.md](UI.md#inventory), [scripting/feeding.md](scripting/feeding.md#blood-packs))
 - [x] Armour worn: F3 and the inventory's Equip, its trait effects (Armor_Rating in the soak feats, Dexterity), the player's body by its index, kept in saves and read from the original's ([scripting/characters.md](scripting/characters.md#armour))
-- [ ] Inventory: the info model in the panel, weapons' figures, the occult items' actions, Read
+- [x] Model panels: the inventory's infomodel and the character screen's body, posed, lit by the panel's light and turned by dragging ([UI.md](UI.md#model-panels))
+- [ ] Inventory: weapons' figures, the occult items' actions, Read
 - [x] Main menu: the turning skybox, the glow under the mouse, the title and buttons as `CVMainMenu` lays them out; Escape opens it over a game ([UI.md](UI.md#main-menu))
 - [x] Load menu: the saves with their name, map title, play time and date, loaded from the list ([UI.md](UI.md#load-game))
 - [x] Options menu: the six pages as the original lays them out; the mouse, volume and subtitles applied ([UI.md](UI.md#options))
@@ -241,7 +242,7 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] Character screen: spending experience at the original's costs (`client.dll`'s `CVStatCost_t`: from the base rating, `New` from nothing for abilities and disciplines), Accept and Cancel; experience awards paid in the table's hundredths, as `vampire.dll` pays them ([characters.md](scripting/characters.md#experience), [UI.md](UI.md#spending-experience))
 - [x] AutoLevel: the sheet's switch applied on Accept (`vautolvl` with the clan's `Default_AutoLevel_Template`, or -1), experience spent in the template's order at once and at each map entered ([characters.md](scripting/characters.md#autolevel))
 - [x] Character screen: the quest log's boxes scroll with their buttons
-- [ ] Character screen: the player's model (also on creation's Base tab)
+- [ ] Character screen: the player's model on creation's Base tab
 - [x] Disciplines: using the self powers as `stats.txt`'s active discipline stats run them (blood, every IncPredependency, Initial and Add durations, renewing), their trait effects on stats, feats and items while they last, ending them; the selected discipline, the HUD's status line and time bars (from `client.dll`'s table, checked on footage), saved with the game ([scripting/disciplines.md](scripting/disciplines.md))
 - [x] Feeding (F, pressed again to let go): the victim in front as `vampire.dll` finds it, the attempt (NoBiting; a full pool refuses nothing, the blood capped at 15; a Ventrue's Tramps and bad blood vomited after the feed; resisted with Hacking against Close_Combat_Brawl only in a fight), the pulses speeding up, blood and healing, the victim's health falling with its blood until it dies; the paired embrace from behind or in front, tall or short, on one origin; its sounds ([scripting/feeding.md](scripting/feeding.md))
 - [x] Feeding camera: circling up from the eyes as `client.dll`'s `camfeed_` ConVars move it, eased in and out ([scripting/feeding.md](scripting/feeding.md#the-feeding-camera))

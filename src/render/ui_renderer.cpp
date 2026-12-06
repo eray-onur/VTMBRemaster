@@ -256,6 +256,10 @@ void UiRenderer::image(std::string_view name, const UiRect& rect, UiColor tint, 
     push(texture, m.blend, rect, uv, tint);
 }
 
+void UiRenderer::texture(const rhi::Texture& texture, const UiRect& rect) {
+    push(&texture, Blend::Alpha, rect, {0, 0, 1, 1}, {});
+}
+
 std::optional<std::pair<float, float>> UiRenderer::image_size(std::string_view name) {
     const MaterialInfo& m = material(name);
     if (!m.texture) {

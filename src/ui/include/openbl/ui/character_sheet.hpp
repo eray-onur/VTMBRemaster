@@ -26,6 +26,14 @@ public:
     explicit CharacterSheet(render::UiRenderer& ui) : ui_(ui) {}
 
     Tab tab = Tab::Sheet;
+    // The player's body in its model panel (docs/UI.md#model-panels): the
+    // game's picture of it (null: none), drawn behind the windows at
+    // model_rect(): 550, 133, 474 by 635 of the 1024x768 layout (0x10173f8e).
+    const rhi::Texture* model_picture = nullptr;
+    render::UiRect model_rect() const {
+        return {550.0f * ui_.width() / 1024.0f, 133.0f * ui_.height() / 768.0f, 474.0f * ui_.width() / 1024.0f,
+                635.0f * ui_.height() / 768.0f};
+    }
     // The name in the header (the original's "name" setting; "unnamed" by
     // default).
     std::string name = "unnamed";

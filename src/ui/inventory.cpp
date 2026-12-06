@@ -331,6 +331,19 @@ std::vector<std::pair<float, float>> Inventory::column(const sim::Character& cha
     return spans;
 }
 
+std::string Inventory::info_model(const sim::Character& character) const {
+    const auto picked = selection(character);
+    if (!picked) {
+        return {};
+    }
+    const auto found = character.rules().item_defs.find(picked->first);
+    return found == character.rules().item_defs.end() ? std::string() : found->second.info_model;
+}
+
+render::UiRect Inventory::picture_rect() const {
+    return {X(kPicture.x), Y(kPicture.y), X(kPicture.w), Y(kPicture.h)};
+}
+
 void Inventory::draw(const sim::Character& character) {
     const auto cats = categories(character);
     const auto rect = [&](const UiRect& r) { return UiRect{X(r.x), Y(r.y), X(r.w), Y(r.h)}; };
@@ -411,9 +424,11 @@ void Inventory::draw(const sim::Character& character) {
     const formats::ItemDef& def = found->second;
     const bool vendors = picked->second;
     ui_.image("hud/infowindow", rect(kPanel));
-    {
-        // Its picture: the original turns its info model here; until that
-        // is drawn, its tile art, as large as fits.
+    if (picture_ && !def.info_model.empty()) {
+        // Its infomodel, turned in the model panel (client.dll 0x10184c42).
+        ui_.texture(*picture_, rect(kPicture));
+    } else {
+        // Without its model: its tile art, as large as fits.
         const std::string art = sprite(character, def, false);
         const auto size = ui_.image_size(art);
         const float tw = size ? size->first : 128, th = size ? size->second : 64;

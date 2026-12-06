@@ -572,6 +572,17 @@ bool command_pressed(const platform::Input& input, std::string_view command) {
     return false;
 }
 
+// A model shown in a UI panel (docs/UI.md#model-panels; client.dll's model
+// panel, 0x1018b600): its model and activity, its turn, the panel's size in
+// pixels, and the character screen's camera (offset and tilt, 0x1018bc90).
+struct PanelRequest {
+    std::string model, activity;
+    float yaw = 0;
+    std::uint32_t width = 0, height = 0;
+    std::optional<std::array<float, 3>> offset;
+    float tilt = 0;
+};
+
 class Scene {
 public:
     virtual ~Scene() = default;
@@ -627,6 +638,11 @@ public:
     virtual std::vector<game::BossBars::Bar> bosses() const { return {}; }
     // The damage numbers in the air now (docs/UI.md#damage-floaters).
     virtual std::vector<game::DamageFloaters::Drawn> floaters() const { return {}; }
+    // A model panel to draw this frame (none: none), and its picture once drawn.
+    virtual void set_panel(std::optional<PanelRequest>) {}
+    virtual const rhi::Texture* panel_texture() const { return nullptr; }
+    // The player's body model (the character screen's panel); empty: none.
+    virtual std::string body_model() const { return {}; }
     // The player frenzying (docs/scripting/frenzy.md): the HUD's red view.
     virtual bool frenzying() const { return false; }
     virtual bool red_vision() const { return false; }
@@ -2251,6 +2267,7 @@ public:
             draw_view(cmd, v);
             cmd.end_render_target();
         }
+        draw_panel(cmd, time); // A UI panel's model (the inventory's, the character screen's).
         settings_.water_targets = water_targets_ && draw_water_targets(cmd, projection, view, viewpoint);
         View main{projection, projection, view, viewpoint};
         // An eye under water sees everything through the water's fog.
@@ -4731,6 +4748,111 @@ public:
     }
     std::vector<sim::World::InfobarMessage> take_infobars() override { return std::exchange(infobars_, {}); }
     bool frenzying() const override { return simulation_ && simulation_->frenzy().frenzying(); }
+    void set_panel(std::optional<PanelRequest> panel) override { panel_ = std::move(panel); }
+    const rhi::Texture* panel_texture() const override {
+        return panel_ && panel_drawn_ && panel_target_ ? &panel_target_->texture() : nullptr;
+    }
+    std::string body_model() const override {
+        // (Before the first walk sets it: from the player's character.)
+        const sim::Player* p = simulation_ ? simulation_->player() : nullptr;
+        if (body_model_.empty() && p && p->character() && simulation_->rules()) {
+            return game::player_body_model(*simulation_->rules(), *p->character(), p->character()->armor_index());
+        }
+        return body_model_;
+    }
+    // The model panel: its model posed and drawn into its own target, before
+    // anything else this frame. The camera: the model's front toward it
+    // (its x axis into the view, as the panel's turns of -90 about x and z
+    // make it); the character screen's 190 units off, 32 right, 20 down,
+    // tilted 8 degrees; the inventory's at the distance that fits the
+    // model's box, its diameter across (twice the farther side from its
+    // origin) and its height, times modelpanel_scalar (1.2), into the view
+    // of modelpanel_fov (35). Lit by a point light 60, 30, 60 from its
+    // middle, (0.8, 0.8, 1.0), range 200, no falloff
+    // (modelpanel_light_x/y/z; 0x1018ba96).
+    // *OpenBL's:* the projection (the original's calls were not read to the
+    // end: its fit and its two modes' matrices), the ambient light.
+    void draw_panel(rhi::CommandList& cmd, float time) {
+        panel_drawn_ = false;
+        if (!characters_ || !panel_ || panel_->model.empty() || panel_->width == 0 || panel_->height == 0) {
+            if (characters_) {
+                characters_->set_panel_model(std::nullopt, time);
+            }
+            return;
+        }
+        characters_->set_panel_model(render::CharacterRenderer::PanelModel{panel_->model, panel_->activity, panel_->yaw},
+                                     time);
+        const auto bounds = characters_->panel_bounds();
+        if (!bounds) {
+            return;
+        }
+        if (!panel_target_ || panel_size_ != std::pair{panel_->width, panel_->height}) {
+            panel_target_ = device_.create_render_target(panel_->width, panel_->height);
+            panel_size_ = {panel_->width, panel_->height};
+        }
+        const auto& [lo, hi] = *bounds;
+        const glm::vec3 centre((lo[0] + hi[0]) * 0.5f, (lo[1] + hi[1]) * 0.5f, (lo[2] + hi[2]) * 0.5f);
+        const float aspect = static_cast<float>(panel_->width) / static_cast<float>(panel_->height);
+        constexpr float kFov = 35.0f, kScalar = 1.2f;
+        // Source's axes to the view's: x into it, y to the right... (the
+        // panel's turns of -90 about x and z): view = (y, z, x).
+        glm::mat4 axes(0.0f);
+        axes[0][2] = 1.0f;
+        axes[1][0] = 1.0f;
+        axes[2][1] = 1.0f;
+        axes[3][3] = 1.0f;
+        glm::mat4 view;
+        glm::mat4 projection = glm::perspective(glm::radians(kFov), aspect, 1.0f, 4096.0f);
+        if (panel_->offset) {
+            // The character screen: fitted to the original at 1280x720
+            // (creation's Base tab: the body's 72 units from 36% to 96% of
+            // the screen's height, its middle 73.5% across), so in the
+            // panel from 22.6% to 95.2% of its height, 42.8% across; seen
+            // square on through the panel's 35 degrees. *OpenBL's:* the
+            // original's camera (offset 32, -20, -190, tilt 8, 0x10174063)
+            // was not followed to its matrices.
+            const float span = 2.0f * std::tan(glm::radians(kFov) * 0.5f);
+            const float distance = std::max(hi[2] - lo[2], 1.0f) / ((0.952f - 0.226f) * span);
+            const float seen = span * distance; // The panel's height in units, at the model.
+            view = glm::translate(glm::mat4(1.0f),
+                                  glm::vec3(-0.072f * seen * aspect, -(0.952f - 0.5f) * seen - lo[2], -distance)) *
+                   axes;
+        } else {
+            const float ex = std::max(-lo[0], hi[0]), ey = std::max(-lo[1], hi[1]);
+            const float across = 2.0f * std::sqrt(ex * ex + ey * ey), tall = hi[2] - lo[2];
+            const float fit = std::max(tall, across / aspect) * kScalar;
+            const float distance = fit / (2.0f * std::tan(glm::radians(kFov) * 0.5f)) + across * 0.5f;
+            view = glm::translate(glm::mat4(1.0f), glm::vec3(0, 0, -distance)) * axes *
+                   glm::translate(glm::mat4(1.0f), -centre);
+        }
+        projection[1][1] *= -1.0f; // Vulkan clip space has +Y down.
+        const glm::mat4 vp = projection * view;
+        std::array<float, 16> m{};
+        std::memcpy(m.data(), glm::value_ptr(vp), sizeof(m));
+        render::ModelLighting lighting;
+        for (auto& face : lighting.cube.color) {
+            face = {0.35f, 0.35f, 0.35f};
+        }
+        lighting.folded = lighting.cube;
+        render::LocalLight& light = lighting.lights[0];
+        light.type = render::LocalLight::Type::Point;
+        light.position = {centre.x + 60.0f, centre.y + 30.0f, centre.z + 60.0f};
+        light.color = {0.8f, 0.8f, 1.0f};
+        light.attenuation = {1.0f, 0.0f, 0.0f};
+        light.range = 200.0f;
+        render::CharacterDrawSettings s{settings_.light_scale, false, &materials_->params()};
+        s.envmaps = settings_.envmaps;
+        s.bumpmaps = settings_.bumpmaps;
+        const float clear[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+        cmd.begin_render_target(*panel_target_, clear);
+        characters_->draw_panel(cmd, m, lighting, s);
+        cmd.end_render_target();
+        panel_drawn_ = true;
+    }
+    std::optional<PanelRequest> panel_;
+    std::unique_ptr<rhi::RenderTarget> panel_target_;
+    std::pair<std::uint32_t, std::uint32_t> panel_size_{};
+    bool panel_drawn_ = false;
     // The view goes red (CViewRender::DrawRedVision's test, 0x1019f559):
     // Protean active, the frenzy bar filled (a frenzy under way), or the
     // frenzy's embrace.
@@ -6383,6 +6505,10 @@ int run(const Options& options) {
         std::unique_ptr<ui::OptionsDialog> options_dialog;
         bool options_open = false;
         game::Settings settings;
+        // The model panel's turn by dragging, and the model it is for.
+        float panel_yaw = 0.0f;
+        bool panel_dragging = false;
+        std::string panel_model;
         // The key bindings and options (docs/UI.md#options): cfg/default.cfg's,
         // then the user's cfg/config.cfg (OpenBL keeps it in its user folder,
         // not the game's), written again by the options' OK.
@@ -8156,6 +8282,50 @@ int run(const Options& options) {
                 }
                 ui_renderer->draw(*cmd);
             } else {
+                // The model panel this frame (docs/UI.md#model-panels): the
+                // inventory's infomodel, ACT_IDLE (0x10184c42); the character
+                // screen's body, ACT_CHARSHEET_FIDGET, 190 units off and
+                // tilted 8 degrees (0x10174026). Dragging across it with the
+                // left button turns it 1440 degrees over its width
+                // (0x1018bdc0).
+                std::optional<PanelRequest> panel;
+                const sim::Character* panel_pc =
+                    session && session->world().player() ? session->world().player()->character() : nullptr;
+                std::optional<render::UiRect> panel_rect;
+                if (panel_pc && !menu_open && inventory && inventory_open) {
+                    panel_rect = inventory->picture_rect();
+                    panel = PanelRequest{inventory->info_model(*panel_pc), "ACT_IDLE"};
+                } else if (panel_pc && !menu_open && sheet && sheet_open) {
+                    panel_rect = sheet->model_rect();
+                    panel = PanelRequest{scene->body_model(), "ACT_CHARSHEET_FIDGET"};
+                    panel->offset = std::array<float, 3>{32.0f, -20.0f, -190.0f};
+                    panel->tilt = 8.0f;
+                }
+                if (panel && panel_rect) {
+                    if (panel->model != panel_model) {
+                        panel_model = panel->model;
+                        panel_yaw = 0.0f; // A new model: a new panel entity, unturned.
+                    }
+                    const auto [ww, wh] = window.size();
+                    const float sx = static_cast<float>(device->frame_width()) / static_cast<float>(std::max(ww, 1));
+                    const float px = input.mouse_x() * sx, py = input.mouse_y() * sx;
+                    const render::UiRect& r = *panel_rect;
+                    if (input.pressed(platform::MouseButton::Left)) {
+                        panel_dragging = px >= r.x && px <= r.x + r.w && py >= r.y && py <= r.y + r.h;
+                    } else if (!input.down(platform::MouseButton::Left)) {
+                        panel_dragging = false;
+                    }
+                    if (panel_dragging && r.w > 0) {
+                        panel_yaw = std::remainder(panel_yaw + input.mouse_dx() * sx * 1440.0f / r.w, 360.0f);
+                    }
+                    panel->yaw = panel_yaw;
+                    panel->width = static_cast<std::uint32_t>(std::max(1.0f, r.w));
+                    panel->height = static_cast<std::uint32_t>(std::max(1.0f, r.h));
+                } else {
+                    panel_model.clear();
+                    panel_dragging = false;
+                }
+                scene->set_panel(panel);
                 scene->draw(*cmd, camera.projection(aspect), camera.view(), camera, time);
             }
             if (!menu_open && !creating && session && hud && options.hud) {
@@ -8262,10 +8432,14 @@ int run(const Options& options) {
                                     : m.starts_with("hw_") ? "hollywood"
                                     : m.starts_with("ch_") ? "chinatown"
                                                            : "santamonica";
+                    sheet->model_picture = scene->panel_texture();
                     sheet->draw(*pc);
+                    sheet->model_picture = nullptr;
                     sheet_drawn = true;
                 } else if (inventory_open && pc) {
+                    inventory->set_picture(scene->panel_texture());
                     inventory->draw(*pc);
+                    inventory->set_picture(nullptr);
                 } else if (track_on) {
                     // Nothing of the HUD but its message lines; the centred
                     // notices wait their turn until it is back.
