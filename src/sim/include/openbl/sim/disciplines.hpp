@@ -103,6 +103,15 @@ std::vector<std::string> usable_disciplines(const Character& character);
 // usable discipline, around the ends, at its first power (going back: at
 // its last). Returns the discipline now selected, empty if there is none.
 std::string select_next_discipline(Character& character, bool previous = false);
+class World;
+// The blood ring dims the discipline shown (client.dll 0x1004bff0): a
+// power whose RecoveryTime since its last use is not up (PowerReady,
+// 0x100a54c0), or, with `allow_renewables` (vdiscipline_allow_renewables,
+// the options' Auto Renew Disciplines; 0 by default), a renewable
+// discipline (Is_Renewable) that is on (CVStatInfo_t::IsRenewable,
+// 0x1015bdb0, is the flag and the cvar).
+bool discipline_unready(const World& world, const Character& character, const DisciplinePower& shown,
+                        bool allow_renewables = false);
 // Activates the selected (shown) discipline, as the original's
 // vdiscipline_last; Unknown if there is none.
 Activation activate_selected_discipline(Character& character);

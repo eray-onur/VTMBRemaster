@@ -3,6 +3,8 @@
 #include "openbl/formats/keyvalues.hpp"
 #include "openbl/sim/creation.hpp"
 #include "openbl/sim/damage.hpp"
+#include "openbl/sim/discipline_targets.hpp"
+#include "openbl/sim/world.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -365,6 +367,20 @@ std::string select_next_discipline(Character& character, bool previous) {
     // Forward: its first power; back: its last (0 for one used whole).
     character.selected_level = previous ? character.power_count(picked) : character.has_powers(picked) ? 1 : 0;
     return picked;
+}
+
+bool discipline_unready(const World& world, const Character& character, const DisciplinePower& shown,
+                        bool allow_renewables) {
+    const formats::StatDef* def = character.rules().stat(shown.discipline);
+    if (allow_renewables && def && formats::vdata_field(def->fields, "Is_Renewable") == "1" &&
+        character.current("Active_" + shown.discipline) != 0) {
+        return true;
+    }
+    if (!character.has_powers(shown.discipline)) {
+        return false; // Used whole: no power of its own recovers.
+    }
+    const formats::DisciplineTarget* power = character.rules().discipline_power(shown.discipline, shown.level);
+    return power && world.discipline_hits().ready_at(power->internal_name) > world.time();
 }
 
 Activation activate_selected_discipline(Character& character) {

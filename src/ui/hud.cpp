@@ -138,7 +138,7 @@ struct BarPart {
 };
 
 void draw_bar(render::UiRenderer& ui, const BarArt& art, bool right, float fraction, UiColor tint,
-              const sim::DisciplinePower* power = nullptr, BarPart above = {}) {
+              const sim::DisciplinePower* power = nullptr, BarPart above = {}, bool power_dimmed = false) {
     const float h = ui.height();
     const float k = h * kFrameScale;
     const float x0 = right ? ui.width() - h * kTubeInset - art.tube_middle * k : h * kTubeInset - art.tube_middle * k;
@@ -170,9 +170,13 @@ void draw_bar(render::UiRenderer& ui, const BarArt& art, bool right, float fract
     if (power) {
         // The shown discipline's orb over the emblem (additive: the
         // emblem's dark disc is its backing).
+        // Not to be used now (its power recovering, or the discipline on
+        // and renewable): tinted (0, 170, 200) at 125 of 255
+        // (CHUDSprite::drawColorTint, client.dll 0x1004c0b7).
         const float cx = rx + kNudge * k, orb = kOrb * k;
         ui.image(orb_material(power->discipline),
-                 {cx - kOrbCircleX / 128.0f * orb, ry - kOrbCircleY / 128.0f * orb, orb, orb});
+                 {cx - kOrbCircleX / 128.0f * orb, ry - kOrbCircleY / 128.0f * orb, orb, orb},
+                 power_dimmed ? UiColor::rgba8(0, 170, 200, 125) : UiColor{});
     }
 
     ui.image(art.frame, {x0, y0, kFrameWidth * k, kFrameHeight * k});
@@ -401,7 +405,7 @@ void Hud::draw_bars(const sim::World& world, double now) {
     // over 150, whatever the character's maximum).
     const auto power = c->shown_discipline();
     draw_bar(ui_, kBlood, true, static_cast<float>(c->current("BloodPool")) / 15.0f, tint_of(kBlood),
-             power ? &*power : nullptr);
+             power ? &*power : nullptr, {}, power && sim::discipline_unready(world, *c, *power, allow_renewables_));
     draw_time_bars(ui_, *c);
     // The area the player is in, from the map's worldspawn.
     const auto world_spawn = world.find_by_class("worldspawn");

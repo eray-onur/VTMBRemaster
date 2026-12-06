@@ -62,6 +62,9 @@ public:
     // The melee weapon in hand (item_w_fists bare-handed), shown in the
     // emblem while no gun is readied.
     void set_wielded(std::string item) { wielded_ = std::move(item); }
+    // The options' Auto Renew Disciplines (vdiscipline_allow_renewables): a
+    // renewable discipline that is on dims in the blood ring.
+    void set_allow_renewables(bool on) { allow_renewables_ = on; }
     // Rounds in the guns' magazines, by class (a gun not in it: full).
     void set_magazines(std::map<std::string, int> rounds) { magazines_ = std::move(rounds); }
     // An NPC the player could stealth kill now (docs/scripting/stealth_kills.md):
@@ -146,6 +149,7 @@ private:
     std::string menu_icon_, menu_active_;
     std::map<std::string, int> magazines_;
     std::string gun_, wielded_;
+    bool allow_renewables_ = false;
     int gun_rounds_ = 0, gun_size_ = 0, gun_carried_ = 0;
     // The weapon in hand in the health bar's emblem: the readied gun with
     // its rounds, else the melee weapon or the fists.

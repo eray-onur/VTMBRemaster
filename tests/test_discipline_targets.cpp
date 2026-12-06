@@ -3,6 +3,7 @@
 #include "openbl/sim/character.hpp"
 #include "openbl/sim/damage.hpp"
 #include "openbl/sim/discipline_targets.hpp"
+#include "openbl/sim/disciplines.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/world.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
@@ -296,7 +297,19 @@ TEST_CASE("Discipline targets integration: Trance and Blood Strike on a pedestri
     CHECK(begun[0].target == victim);
     CHECK(hits.use(w, player, *trance, victim, rng) == sim::UseOutcome::Recovering);
     CHECK(hits.ready_at("Dominate_Trance") == doctest::Approx(w.time() + 4.0));
+    // The blood ring dims Trance while it recovers, not BrainWipe; and a
+    // renewable discipline that is on.
+    me.set("Dominate", 2);
+    CHECK(sim::discipline_unready(w, me, {"Dominate", 1, "Trance"}));
+    CHECK_FALSE(sim::discipline_unready(w, me, {"Dominate", 2, "BrainWipe"}));
+    me.set("Celerity", 1);
+    CHECK_FALSE(sim::discipline_unready(w, me, {"Celerity", 1, "Celerity"}, true));
+    me.set("Active_Celerity", 1);
+    CHECK(sim::discipline_unready(w, me, {"Celerity", 1, "Celerity"}, true));
+    CHECK_FALSE(sim::discipline_unready(w, me, {"Celerity", 1, "Celerity"})); // The cvar off, its default.
+    me.set("Active_Celerity", 0);
     w.advance(15.0);
+    CHECK_FALSE(sim::discipline_unready(w, me, {"Dominate", 1, "Trance"}));
     CHECK(hits.hits().empty());
     const auto ended = hits.take_ended();
     REQUIRE(ended.size() == 1);

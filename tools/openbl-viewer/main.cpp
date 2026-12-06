@@ -9011,6 +9011,7 @@ int run(const Options& options) {
                     }
                     hud->set_stealth_target(scene->stealth_target());
                     hud->set_wielded(scene->wielded());
+                    hud->set_allow_renewables(settings.auto_renew_disciplines);
                     {
                         std::vector<ui::Hud::BossBar> bars;
                         for (const game::BossBars::Bar& b : scene->bosses()) {
