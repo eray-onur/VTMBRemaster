@@ -25,6 +25,9 @@ struct BodyAnimation {
     float speed = 0.0f;
     // Changes when the sequence starts over (an attack again).
     std::uint32_t restart = 0;
+    // How fast a sequence that does not keep pace with `speed` plays, before
+    // Celerity (0: held, as a climb with the player still on the rungs).
+    float rate = 1.0f;
 };
 
 // Picks the body's sequence from how the player moves: standing (idle01),
@@ -33,13 +36,13 @@ struct BodyAnimation {
 class BodyAnimator {
 public:
     // `facing`: the body's yaw in degrees. `jumping`: off the ground by a
-    // jump. `walk_speed`, `run_speed`: the player's; it runs once clearly
-    // faster than halfway between them, and walks once clearly slower.
-    // `swimming`: waist-deep or more (swim moving, treadwater still).
-    // `ladder`: on a ladder: 1 climbing up, -1 down, 2 hanging (ladder_up,
-    // ladder_down, the climb's pace following the rise).
+    // jump. `walk_speed`: the player's forward walk; `wish_speed`: the speed
+    // the controls ask for (sim::Player::wish_speed). `water_level`: 0 dry
+    // to 3 under (swimming from 2). `ladder`: non-zero on a ladder.
+    // vampire.dll's choice (CVampirePlayer::SetAnimation, 0x10164870;
+    // docs/CAMERA.md).
     BodyAnimation update(const formats::Vec3& velocity, float facing, bool on_ground, bool jumping, bool crouched,
-                         float walk_speed, float run_speed, float seconds, bool swimming = false, int ladder = 0);
+                         float walk_speed, float wish_speed, float seconds, int water_level = 0, int ladder = 0);
 
 private:
     // In the air, as vampire.dll's m_VAirMovement tells it: a leap (a
@@ -50,7 +53,6 @@ private:
     float fall_speed_ = 0.0f;  // Downwards, as it lands.
     bool hard_ = false;        // The landing is a hard one.
     bool moving_ = false;
-    bool running_ = false;
     float move_yaw_ = 0.0f;
     float landing_ = 0.0f;  // Seconds of "land" left to play.
 };

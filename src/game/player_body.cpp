@@ -13,7 +13,6 @@ constexpr float kDegrees = 57.29577951308232f;
 constexpr float kStill = 5.0f;       // Slower than this (units/s) stands,
 constexpr float kMoving = 15.0f;     // and faster than this moves (pushing against a wall jitters between).
 constexpr float kFallDelay = 0.25f;  // Off the ground this long without a jump: falling (not a bump or a step down).
-constexpr float kRunMargin = 15.0f;  // Units/s past halfway between walk and run speeds before switching.
 constexpr float kLeapSpeed = 10.0f;  // Faster than this over the ground, a jump is a leap; slower, a hop (CheckJumpButton).
 constexpr float kLongAir = 1.0f;     // A leap or hop still in the air after this long is falling.
 // Landing faster than a jump comes down (units/s) is a landing to show; a
@@ -34,7 +33,7 @@ std::string player_body_model(const sim::Rules& rules, const sim::Character& cha
 }
 
 BodyAnimation BodyAnimator::update(const formats::Vec3& velocity, float facing, bool on_ground, bool jumping,
-                                   bool crouched, float walk_speed, float run_speed, float seconds, bool swimming,
+                                   bool crouched, float walk_speed, float wish_speed, float seconds, int water_level,
                                    int ladder) {
     BodyAnimation out;
     const float speed = std::sqrt(velocity[0] * velocity[0] + velocity[1] * velocity[1]);
@@ -110,18 +109,24 @@ BodyAnimation BodyAnimator::update(const formats::Vec3& velocity, float facing, 
         }
     }
     if (ladder != 0) {
-        // The climb's cycle (ladder_up, ladder_down: 29 frames at 30 fps)
-        // paced by the rise, as the run's is by the ground covered; still
-        // on the rungs it holds.
-        out.sequence = ladder < 0 ? "ladder_down" : "ladder_up";
-        out.speed = std::abs(velocity[2]);
+        // Down (ACT_CLIMB_DOWN) when sinking faster than 40 units a second,
+        // else up (ACT_CLIMB_UP), held while within 40 either way; at the
+        // usual rate, not paced by the climb (0x10164bb8).
+        out.sequence = velocity[2] < -40.0f ? "ladder_down" : "ladder_up";
+        out.rate = std::abs(velocity[2]) < 40.0f ? 0.0f : 1.0f;
+        out.speed = 0.0f;
         out.move_yaw = 0.0f;
         landing_ = 0.0f;
         return out;
     }
-    if (swimming) {
-        out.sequence = moving_ ? "swim" : "treadwater";
-        out.speed = moving_ ? speed : 0.0f;
+    if (water_level >= 2) {
+        // ACT_SWIM faster than 25 units a second under water, or faster than
+        // 75 off the bottom; ACT_TREADWATER otherwise (0x10164d1a). The
+        // original also asks for more than 20 units a second along the
+        // map's x (a slip, docs/ORIGINAL_ISSUES.md); OpenBL leaves that out.
+        const bool swim = (speed > 25.0f && water_level >= 3) || (speed > 75.0f && !on_ground);
+        out.sequence = swim ? "swim" : "treadwater";
+        out.speed = 0.0f;
         landing_ = 0.0f;
         return out;
     }
@@ -130,14 +135,11 @@ BodyAnimation BodyAnimator::update(const formats::Vec3& velocity, float facing, 
     } else if (!moving_) {
         out.sequence = "idle01";
     } else {
-        // Speed dips (turning, bumps) do not flicker between them.
-        const float middle = 0.5f * (walk_speed + run_speed);
-        if (speed > middle + kRunMargin) {
-            running_ = true;
-        } else if (speed < middle - kRunMargin) {
-            running_ = false;
-        }
-        out.sequence = running_ ? "run" : "walk";
+        // A walk while both how fast it goes and how fast the controls ask
+        // are within the forward walk's speed and a unit (the forward column
+        // of m_flWalkForwardSpeeds, +0x1bd4; 0x10164b49), else a run.
+        const bool walk = speed <= walk_speed + 1.0f && wish_speed <= walk_speed + 1.0f;
+        out.sequence = walk ? "walk" : "run";
     }
     return out;
 }

@@ -1438,9 +1438,9 @@ void CharacterRenderer::set_player_body(const std::optional<PlayerBody>& body, f
     // blend steps now (the forward walk's, not the backward one that comes
     // first in the blend: that made the walk play 2.6 times too fast).
     const float ground = state.moving ? inst.player->ground_speed() : 0.0f;
-    inst.player->set_rate(time, state.moving && ground > 0.0f && body->speed > 0.0f
-                                    ? std::clamp(body->speed / ground, 0.25f, 4.0f)
-                                    : body->rate);
+    // (vampire.dll 0x10164637: the speed over the sequence's own, not
+    // clamped.)
+    inst.player->set_rate(time, state.moving && ground > 0.0f && body->speed > 0.0f ? body->speed / ground : body->rate);
 }
 
 void CharacterRenderer::create_shadow(Instance& inst, const formats::BspFile& bsp, const formats::Vec3& origin) {

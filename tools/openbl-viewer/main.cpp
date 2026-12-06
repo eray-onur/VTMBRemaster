@@ -1748,14 +1748,9 @@ public:
         }
         // The body, while the view is not wholly at the eyes: an attack under
         // way, else how it moves.
-        // On a ladder: climbing up, down, or hanging; waist-deep: swimming.
-        const int ladder = !player.on_ladder()           ? 0
-                           : player.velocity()[2] > 5.0f  ? 1
-                           : player.velocity()[2] < -5.0f ? -1
-                                                          : 2;
         game::BodyAnimation animation = body_animator_.update(
             player.velocity(), player.facing(), player.on_ground(), player.jumping(), player.crouched(),
-            player.settings.walk_speed, player.settings.run_speed, dt, player.water_level() >= 2 && ladder == 0, ladder);
+            player.settings.walk_speed, player.wish_speed(), dt, player.water_level(), player.on_ladder() ? 1 : 0);
         // Feeding: the body plays the embrace; a victim drained falls limp.
         const auto fed = feed_animation_.update(
             *simulation_, npc_actions_, feed_animation_.zombie() ? player.held() : player.feeding() != sim::kNoEntity,
@@ -1855,7 +1850,7 @@ public:
                                        animation.move_yaw,
                                        animation.speed * celerity, // Per second of the world's, which it is drawn on.
                                        animation.restart,
-                                       celerity};
+                                       celerity * animation.rate};
         }
         // A screen shake (a Potence killing blow's) moves the view.
         const game::ShakeOffset shake = shake_.update(fight_clock_, dt);

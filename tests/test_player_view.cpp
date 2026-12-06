@@ -268,9 +268,14 @@ TEST_CASE("Camera classes: togglecamera and weapon switches") {
 TEST_CASE("Player body: sequences from movement") {
     game::BodyAnimator body;
     const float dt = 0.016f;
-    // velocity, facing, on the ground, jumping, crouched.
-    auto step = [&](const formats::Vec3& v, float facing, bool ground, bool jumping, bool crouched, float seconds) {
-        return body.update(v, facing, ground, jumping, crouched, 90, 190, seconds);
+    // velocity, facing, on the ground, jumping, crouched; the speed the
+    // controls ask for (by default the walk's up to it, else the run's).
+    auto step = [&](const formats::Vec3& v, float facing, bool ground, bool jumping, bool crouched, float seconds,
+                    float wish = -1.0f) {
+        if (wish < 0.0f) {
+            wish = std::hypot(v[0], v[1]) <= 91.0f ? 90.0f : 190.0f;
+        }
+        return body.update(v, facing, ground, jumping, crouched, 90, wish, seconds);
     };
     CHECK(step({0, 0, 0}, 0, true, false, false, dt).sequence == "idle01");
     CHECK(step({90, 0, 0}, 0, true, false, false, dt).sequence == "walk");
@@ -284,11 +289,14 @@ TEST_CASE("Player body: sequences from movement") {
     run = step({0, 190, 0}, 0, true, false, false, 0.2f);
     CHECK(run.move_yaw == doctest::Approx(-90));
     CHECK(step({0, -190, 0}, 0, true, false, false, 0.5f).move_yaw == doctest::Approx(90));
-    // A dip in speed while turning keeps it running; slowing right down walks.
-    CHECK(step({137, 0, 0}, 0, true, false, false, dt).sequence == "run");
-    CHECK(step({120, 0, 0}, 0, true, false, false, dt).sequence == "walk");
-    CHECK(step({150, 0, 0}, 0, true, false, false, dt).sequence == "walk");
-    CHECK(step({160, 0, 0}, 0, true, false, false, dt).sequence == "run");
+    // vampire.dll's walk: going and asked to go no faster than the forward
+    // walk and a unit. Running, a dip in speed (turning, a bump) still runs;
+    // walking faster than a walk (pushed, sliding) runs.
+    CHECK(step({137, 0, 0}, 0, true, false, false, dt, 190).sequence == "run");
+    CHECK(step({60, 0, 0}, 0, true, false, false, dt, 190).sequence == "run");
+    CHECK(step({60, 0, 0}, 0, true, false, false, dt, 90).sequence == "walk");
+    CHECK(step({91, 0, 0}, 0, true, false, false, dt, 90).sequence == "walk");
+    CHECK(step({120, 0, 0}, 0, true, false, false, dt, 90).sequence == "run");
     CHECK(std::abs(step({-100, 0, 0}, 0, true, false, false, 0.5f).move_yaw) == doctest::Approx(180));
     CHECK(std::abs(step({0, -100, 0}, 90, true, false, false, 0.5f).move_yaw) == doctest::Approx(180));
     // Pushed against a wall the speed jitters; it stays standing until it moves off.
@@ -328,6 +336,27 @@ TEST_CASE("Player body: sequences from movement") {
     // Landing on the run goes straight on running, even from a fall.
     CHECK(step({190, 0, -400}, 0, false, false, false, 0.5f).sequence == "falling");
     CHECK(step({190, 0, 0}, 0, true, false, false, dt).sequence == "run");
+
+    // On a ladder: down when sinking faster than 40 units a second, else up,
+    // held while within 40; not paced by the climb.
+    game::BodyAnimation climb = body.update({0, 0, 100}, 0, false, false, false, 90, 0, dt, 0, 1);
+    CHECK(climb.sequence == "ladder_up");
+    CHECK(climb.rate == 1.0f);
+    CHECK(climb.speed == 0.0f);
+    climb = body.update({0, 0, -100}, 0, false, false, false, 90, 0, dt, 0, 1);
+    CHECK(climb.sequence == "ladder_down");
+    climb = body.update({0, 0, -30}, 0, false, false, false, 90, 0, dt, 0, 1);
+    CHECK(climb.sequence == "ladder_up");
+    CHECK(climb.rate == 0.0f);
+    // In water: swimming past 25 units a second under, or past 75 off the
+    // bottom; else treading water.
+    CHECK(body.update({30, 0, 0}, 0, false, false, false, 90, 190, dt, 3).sequence == "swim");
+    CHECK(body.update({20, 0, 0}, 0, false, false, false, 90, 190, dt, 3).sequence == "treadwater");
+    CHECK(body.update({50, 0, 0}, 0, false, false, false, 90, 190, dt, 2).sequence == "treadwater");
+    CHECK(body.update({80, 0, 0}, 0, false, false, false, 90, 190, dt, 2).sequence == "swim");
+    CHECK(body.update({80, 0, 0}, 0, true, false, false, 90, 190, dt, 2).sequence == "treadwater");
+    // Along y as well as x (the original's slip asks for x).
+    CHECK(body.update({0, 80, 0}, 0, false, false, false, 90, 190, dt, 2).sequence == "swim");
 }
 
 TEST_CASE("Player body integration: the clan's model, its sequences' speeds and playback rate") {

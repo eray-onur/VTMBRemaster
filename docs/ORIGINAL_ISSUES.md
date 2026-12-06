@@ -28,6 +28,7 @@ Whole features the game holds but never shows (cut content) are in [CUT_CONTENT.
 | Melee blood | `DMG_FIST` is no flag `StrToDMGFlags` knows, so the zombie fists (and one other weapon) leave no wall blood ([damage.md](scripting/damage.md#original-oddities) 1) | Not built (wall blood) |
 | Melee blood | `TraceBleed` counts the `Dmg`'s dice where HL2 used the damage dealt, so it nearly always puts one decal (2, *inferred*) | Not built (wall blood) |
 | Melee impact | A blow's impact kind is loaded from the attacker's field at +0xa8 and overwritten with 1 at once (3) | Harmless |
+| Player's swim | `SetAnimation` (`0x10164d36`, `0x10164d68`) plays `ACT_SWIM` only while the player moves more than 20 units a second along the map's x (`fabs` of the velocity's first component): swimming north or south treads water ([CAMERA.md](CAMERA.md#the-players-body), *inferred*: the vertical speed was likely meant) | Fixed (left out) |
 | Melee impact | The client plays the flesh effect a second time when its own re-trace *misses* (4) | Not copied (one effect) |
 | Impacts | Shots into the world count as soaked: default's `bullet_soak_impact1.wav`, never the surfaces' own `bullet_norm_impact` (5, *code only*) | Not copied (the surface's own) |
 | Impacts | A blow on a prop gets a trace whose point, normal and surface are never filled (6) | Not copied (a real line) |

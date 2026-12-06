@@ -569,6 +569,7 @@ void Player::move(World& world, const UserCommand& given, float dt) {
         const float sm = pace.side[static_cast<std::size_t>(column)] * amount;
         wish = {forward[0] * fm + right[0] * sm, forward[1] * fm + right[1] * sm, 0};
         wish_speed = std::min(std::sqrt(dot(wish, wish)), s.paces->max);
+        wish_speed_ = std::hypot(fm, sm);
         if (const float len = std::sqrt(dot(wish, wish)); len > 0) {
             wish = {wish[0] / len, wish[1] / len, 0};
         } else {
@@ -584,6 +585,9 @@ void Player::move(World& world, const UserCommand& given, float dt) {
         }
         const float max_speed = crouched_ ? s.crouch_speed : cmd.walk ? s.walk_speed : s.run_speed;
         wish_speed = max_speed * amount;
+        wish_speed_ = wish_speed;
+    } else {
+        wish_speed_ = 0.0f;
     }
 
     // Carrying something heavy slows the player (rules.txt's encumbranceMod).

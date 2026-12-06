@@ -155,6 +155,10 @@ public:
     // The way the view points: the last command's yaw and pitch, as a unit vector.
     formats::Vec3 view_direction() const;
     bool crouched() const { return crouched_; }
+    // The speed the controls ask for on the ground: the command's forward
+    // and side moves together (vampire.dll +0x19ec, 0x10186446), which the
+    // body's walk or run goes by (0 without movement keys).
+    float wish_speed() const { return wish_speed_; }
     formats::Vec3 mins() const { return {-16, -16, 0}; }
     formats::Vec3 maxs() const { return {16, 16, crouched_ ? 36.0f : 72.0f}; }
 
@@ -324,6 +328,7 @@ private:
     formats::Vec3 velocity_{};
     bool on_ground_ = false;
     bool crouched_ = false;
+    float wish_speed_ = 0.0f;
     bool jump_held_ = false;
     float jump_time_ = 0;      // Seconds since the jump.
     bool jump_sustain_ = false; // The button still held since the jump.
