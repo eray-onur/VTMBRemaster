@@ -47,7 +47,7 @@ Whole features the game holds but never shows (cut content) are in [CUT_CONTENT.
 | Voices | Idle_Agitated cannot play for any NPC but the zombies: the idle gate takes Idle and Combat, whose masks lack its bit, and refuses Alert, whose has it (2) | Kept |
 | Voices | One stray numbered file silences a whole table's plain voice files; a pick can fall past the last file (3) | Not copied |
 | Voices | Dead voice slots and methods (5); female-player override folders none ship (6); misnamed files and sound groups (7) | Kept (data) |
-| Feeding bar | A victim with 15 blood or more never shows it (`SetFeed` hides at 15, whatever the victim's full blood; [UI.md](UI.md#the-feeding-bar)) | Kept |
+| Feeding bar | A victim with 15 blood or more never shows it (`SetFeed` hides at 15, `cmp edi, 0xf` at `0x10050463`, whatever the victim's full blood `+0x14cc` it has just read; [UI.md](UI.md#the-feeding-bar)) | Fixed (shown for any blood, at most full) |
 | Purge | The strata 2 and 4 hits likely end before the event 4020 deals their damage (*inferred*); the 35% entry names `Hit_Supernatural`, which Purge lacks ([disciplines.md](scripting/disciplines.md#callbacks)) | Kept |
 | Decals | A breakable's unbreakable glass names `decals/bproof1`, which does not ship: no mark ([damage.md](scripting/damage.md#impact-effects)) | Kept (data) |
 | Voices | `Scream_Start` and `Scream_End` name the activity `Activity`, which does not exist: never played ([voices.md](scripting/voices.md#the-originals-slips) 7) | Kept (data) |
