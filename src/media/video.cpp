@@ -13,6 +13,7 @@ extern "C" {
 #include <algorithm>
 #include <cstring>
 #include <stdexcept>
+#include <utility>
 
 namespace openbl::media {
 
