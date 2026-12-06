@@ -4638,9 +4638,12 @@ private:
         }
         // Its impact on the hitbox it meets (RangedDamage, 0x10268330): norm
         // with damage done, soak with none.
-        show_impact(character_hit(id, static_cast<std::int32_t>(id), std::string(e->value("model")),
-                                  hit_at ? *hit_at : t.end, {-aim[0], -aim[1], -aim[2]}, hit_bone),
-                    readied_gun_, points > 0 ? sim::ImpactOutcome::Norm : sim::ImpactOutcome::Soak);
+        {
+            const ImpactHit hit = character_hit(id, static_cast<std::int32_t>(id), std::string(e->value("model")),
+                                                hit_at ? *hit_at : t.end, {-aim[0], -aim[1], -aim[2]}, hit_bone);
+            show_impact(hit, readied_gun_, points > 0 ? sim::ImpactOutcome::Norm : sim::ImpactOutcome::Soak);
+            body_mark(hit, static_cast<std::int32_t>(id), readied_gun_, points <= 0);
+        }
         // Blood behind it, by the attack value; none for less than a point,
         // nor for a shot in the head that kills (the NPC's TraceAttack,
         // 0x10266780).
@@ -5600,6 +5603,9 @@ private:
         const bool killed = simulation_->hurt_npc(blow.victim, points, weapon->damage.bits, blow.attacker);
         show_impact(hit, item,
                     points <= 0 ? sim::ImpactOutcome::Soak : blow.attack ? sim::ImpactOutcome::Crit : sim::ImpactOutcome::Norm);
+        if (blow.shot) {
+            body_mark(hit, static_cast<std::int32_t>(blow.victim), item, points <= 0);
+        }
         if (points >= 1.0f) {
             bleed(hit.point, unit({at[0] - from[0], at[1] - from[1], 0.0f}),
                   blow.shot ? gun_bleed_bits(item) : weapon->damage.bits,
@@ -5640,6 +5646,16 @@ private:
     // on the world and on brush entities (riding on those that move, gone
     // with a breakable; a breakable's glass takes its break marks), and on
     // props, by their $surfaceprop's material (riding on them).
+    // A bullet's mark on a character's body (docs/scripting/damage.md#impact-effects):
+    // the decal for its surface's material on its model (flesh: blood1 to
+    // 5, soak1 to 5 when soaked), riding on its bones; only the bullet
+    // impact group leaves one.
+    void body_mark(const ImpactHit& hit, std::int32_t body, std::string_view item, bool soaked) {
+        if (!characters_ || sim::impact_group(*simulation_, std::string(item)) != "bullet") {
+            return;
+        }
+        characters_->add_decal(body, sim::bullet_decal(hit.material ? hit.material : 'F', soaked, melee_rng_), hit.point);
+    }
     void bullet_hole(const sim::Trace& t, const std::string& item) {
         if (!world_ || t.fraction >= 1.0f || sim::impact_group(*simulation_, item) != "bullet") {
             return;
@@ -5741,6 +5757,7 @@ private:
                                         {dx / d, dy / d, dz / d}, hit_bone);
                 }
                 show_impact(hit, e->value("additionalequipment"), taken > 0 ? sim::ImpactOutcome::Norm : sim::ImpactOutcome::Soak);
+                body_mark(hit, render::CharacterRenderer::kPlayerBody, e->value("additionalequipment"), taken <= 0);
                 if (points >= 1.0f && blow.shot) {
                     // Blood behind the player, by the NPC's attack value.
                     const auto& [s0, s1] = *blow.shot;

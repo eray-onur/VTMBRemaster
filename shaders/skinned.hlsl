@@ -39,6 +39,7 @@ static const uint kShadowBuild = 16384; // The silhouette for the character's sh
 static const uint kFade = 32768;        // Fading out (the player near the camera): alpha from the colour's alpha.
 static const uint kIrisProjected = 65536; // Eyes: the iris's u and v rows over model space in material params 4 and 5.
 static const uint kOverlay = 131072;      // The body again in one colour (a discipline's highlight), blended over itself.
+static const uint kModulate = 262144;     // A DecalModulate decal on the body: the blend makes 2 x texture x what is there.
 
 // Iris size as a fraction of the eye mesh's UV square, measured on the
 // original (the iris spans about 0.58 of the eye opening; docs/RENDERING.md).
@@ -189,6 +190,11 @@ float4 ps_main(VSOutput input) : SV_Target {
     }
     if (pc.flags & kShadowBuild) {
         return float4(0.0, 0.0, 0.0, 1.0);
+    }
+    if (pc.flags & kModulate) {
+        // As the world's modulating decals; fog takes it to neutral (0.5).
+        const float fog_m = fog_amount(input.depth_z.x, input.depth_z.y, shader_data[kFogStart], shader_data[kFogStart + 1]);
+        return float4(lerp(base.rgb, float3(0.5, 0.5, 0.5), fog_m), 1.0);
     }
     float3 light = input.light;
     float4 bump = float4(0.0, 0.0, 1.0, 1.0);

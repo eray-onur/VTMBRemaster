@@ -5,6 +5,7 @@
 #include "openbl/formats/error.hpp"
 #include "openbl/formats/keyvalues.hpp"
 #include "openbl/formats/path.hpp"
+#include "openbl/formats/mesh_decal.hpp"
 #include "openbl/formats/vtx.hpp"
 
 #include "mesh_util.hpp"
@@ -301,6 +302,115 @@ std::optional<std::array<float, 3>> CharacterRenderer::attachment_position(std::
     return std::nullopt;
 }
 
+bool CharacterRenderer::add_decal(std::int32_t entity, const std::string& material, const formats::Vec3& origin) {
+    auto* inst = const_cast<Instance*>(instance_of(entity));
+    if (!inst || !inst->posed || inst->model->cpu_vertices.empty() || inst->model->decal_indices.empty()) {
+        return false;
+    }
+    const RenderMaterial& mat = materials_.material(material);
+    if (mat.missing || mat.skip || !mat.base) {
+        return false;
+    }
+    // Models use the decal's $modelmaterial variant when it has one.
+    const RenderMaterial& draw_mat = mat.model_material.empty() ? mat : materials_.material(mat.model_material);
+    if (draw_mat.missing || !draw_mat.base) {
+        return false;
+    }
+    const auto* bind = reinterpret_cast<const Vertex*>(inst->model->cpu_vertices.data());
+    const std::size_t count = inst->model->cpu_vertices.size() / sizeof(Vertex);
+    // The mesh as posed now, in model space.
+    std::vector<formats::Vec3> posed(count);
+    for (std::size_t v = 0; v < count; ++v) {
+        const Vertex& b = bind[v];
+        formats::Vec3 out{};
+        for (std::size_t k = 0; k < 3; ++k) {
+            if (b.weights[k] == 0 || b.bones[k] >= inst->skinning.size()) {
+                continue;
+            }
+            const auto& m = inst->skinning[b.bones[k]];
+            const float w = static_cast<float>(b.weights[k]) / 255.0f;
+            for (std::size_t r = 0; r < 3; ++r) {
+                out[r] += w * (m[r][0] * b.position[0] + m[r][1] * b.position[1] + m[r][2] * b.position[2] + m[r][3]);
+            }
+        }
+        posed[v] = out;
+    }
+    const glm::mat4 world = glm::make_mat4(inst->transform.data());
+    const glm::mat4 inv = glm::inverse(world);
+    const glm::vec3 local(inv * glm::vec4(origin[0], origin[1], origin[2], 1.0f));
+    const glm::vec3 z = glm::normalize(glm::vec3(inv * glm::vec4(0, 0, 1, 0)));
+    const glm::vec3 y = glm::normalize(glm::vec3(inv * glm::vec4(0, 1, 0, 0)));
+    const auto& size = mat.base->desc();
+    const auto projected = formats::project_mesh_decal(
+        posed, inst->model->decal_indices, {local.x, local.y, local.z}, static_cast<float>(size.width) * mat.decal_scale,
+        static_cast<float>(size.height) * mat.decal_scale, {z.x, z.y, z.z}, {y.x, y.y, y.z}, 8.0f);
+    if (!projected || projected->indices.empty()) {
+        return false;
+    }
+    // Each vertex back in the bind pose, on the triangle it came from,
+    // lifted a little along its normal, carried by the bones of that
+    // triangle's nearest corner.
+    constexpr float kLift = 0.15f;
+    std::vector<Vertex> vertices;
+    for (std::size_t i = 0; i < projected->positions.size(); ++i) {
+        const std::size_t t = projected->source_triangles[i];
+        const auto& w = projected->barycentrics[i];
+        const Vertex* corner[3] = {&bind[inst->model->decal_indices[t]], &bind[inst->model->decal_indices[t + 1]],
+                                   &bind[inst->model->decal_indices[t + 2]]};
+        Vertex out{};
+        out.flex_slot = -1.0f;
+        float normal[3] = {};
+        for (std::size_t c = 0; c < 3; ++c) {
+            for (std::size_t k = 0; k < 3; ++k) {
+                out.position[k] += w[c] * corner[c]->position[k];
+                normal[k] += w[c] * corner[c]->normal[k];
+            }
+        }
+        const float nl = std::max(std::sqrt(normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]), 1e-6f);
+        for (std::size_t k = 0; k < 3; ++k) {
+            out.normal[k] = normal[k] / nl;
+            out.position[k] += out.normal[k] * kLift;
+        }
+        out.uv[0] = projected->uvs[i][0];
+        out.uv[1] = projected->uvs[i][1];
+        const std::size_t main = w[0] >= w[1] && w[0] >= w[2] ? 0 : w[1] >= w[2] ? 1 : 2;
+        for (std::size_t k = 0; k < 4; ++k) {
+            out.bones[k] = corner[main]->bones[k];
+            out.weights[k] = corner[main]->weights[k];
+        }
+        vertices.push_back(out);
+    }
+    if (inst->decals_model != inst->model) {
+        for (BodyDecal& d : inst->decals) {
+            retired_decals_.emplace_back(std::move(d), draws_);
+        }
+        inst->decals.clear();
+        inst->decals_model = inst->model;
+    }
+    BodyDecal decal;
+    decal.vertices = device_.create_buffer({vertices.size() * sizeof(Vertex), rhi::BufferUsage::Vertex},
+                                           std::as_bytes(std::span(vertices)));
+    decal.indices = device_.create_buffer({projected->indices.size() * sizeof(std::uint32_t), rhi::BufferUsage::Index},
+                                          std::as_bytes(std::span(projected->indices)));
+    decal.index_count = static_cast<std::uint32_t>(projected->indices.size());
+    decal.material = &draw_mat;
+    const rhi::Texture* textures[] = {draw_mat.base,     draw_mat.base2 ? draw_mat.base2 : draw_mat.base,
+                                      materials_.black_cube(), materials_.white(),
+                                      materials_.white(), materials_.white()};
+    decal.bind_group = device_.create_bind_group(*pipelines_[0][0], *sampler_, textures);
+    inst->decals.push_back(std::move(decal));
+    if (inst->decals.size() > kMaxModelDecals) {
+        retired_decals_.emplace_back(std::move(inst->decals.front()), draws_);
+        inst->decals.erase(inst->decals.begin());
+    }
+    return true;
+}
+
+std::size_t CharacterRenderer::decal_count(std::int32_t entity) const {
+    const Instance* inst = instance_of(entity);
+    return inst && inst->decals_model == inst->model ? inst->decals.size() : 0;
+}
+
 std::optional<CharacterRenderer::AttachmentFrame> CharacterRenderer::attachment_frame(std::int32_t entity,
                                                                                         std::size_t number) const {
     const Instance* inst = instance_of(entity);
@@ -551,6 +661,7 @@ constexpr std::uint32_t kShadowBuild = 16384;
 constexpr std::uint32_t kFade = 32768;
 constexpr std::uint32_t kIrisProjected = 65536; // Eyes: the iris from MaterialParams::transform2_u/v.
 constexpr std::uint32_t kOverlay = 131072;      // One colour, whatever the material (set_overlay).
+constexpr std::uint32_t kModulate = 262144;     // A DecalModulate decal (skinned.hlsl).
 
 // Height above an NPC's origin at which its lighting is sampled (roughly chest height).
 constexpr float kLightingHeight = 40.0f;
@@ -1396,6 +1507,7 @@ const CharacterRenderer::Model* CharacterRenderer::load_model(const std::string&
             }
             std::vector<Vertex> vertices;
             std::vector<std::uint32_t> indices;
+            std::vector<std::uint32_t> decal_indices;
             struct MeshRange {
                 std::uint32_t first, count;
                 std::int32_t material;
@@ -1510,6 +1622,9 @@ const CharacterRenderer::Model* CharacterRenderer::load_model(const std::string&
                                       eye ? &mo.eyeballs[static_cast<std::size_t>(mm.material_param)] : nullptr});
                     for (std::uint32_t t : tris) {
                         indices.push_back(base + mo.meshes[me].vertex_offset + t);
+                        if (!eye) {
+                            decal_indices.push_back(base + mo.meshes[me].vertex_offset + t);
+                        }
                     }
                 }
             }
@@ -1535,6 +1650,9 @@ const CharacterRenderer::Model* CharacterRenderer::load_model(const std::string&
                                                         std::as_bytes(std::span(vertices)));
                 model->indices = device_.create_buffer({indices.size() * sizeof(std::uint32_t), rhi::BufferUsage::Index},
                                                        std::as_bytes(std::span(indices)));
+                model->cpu_vertices.resize(vertices.size() * sizeof(Vertex));
+                std::memcpy(model->cpu_vertices.data(), vertices.data(), model->cpu_vertices.size());
+                model->decal_indices = std::move(decal_indices);
                 const std::size_t families = std::max<std::size_t>(1, mdl->skin_families.size());
                 model->skins.resize(families);
                 for (std::size_t f = 0; f < families; ++f) {
@@ -1863,6 +1981,21 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
             const auto* f = reinterpret_cast<const float*>(&p);
             data.insert(data.end(), f, f + sizeof(p) / sizeof(float));
         }
+        // The body's decals (opaque pass): their material params rows too.
+        const bool decals = !translucent && !shadow_build && !overlay && !inst.decals.empty() &&
+                            inst.decals_model == inst.model;
+        std::vector<std::uint32_t> decal_rows;
+        if (decals) {
+            for (const BodyDecal& d : inst.decals) {
+                const std::uint32_t index = d.material->params_index;
+                const MaterialParams p = settings.material_params && index < settings.material_params->size()
+                                             ? (*settings.material_params)[index]
+                                             : MaterialParams{};
+                decal_rows.push_back(static_cast<std::uint32_t>(data.size() / 4));
+                const auto* f = reinterpret_cast<const float*>(&p);
+                data.insert(data.end(), f, f + sizeof(p) / sizeof(float));
+            }
+        }
         std::uint32_t flex_base = 0;
         if (!inst.flex_deltas.empty() &&
             (data.size() + inst.flex_deltas.size()) * sizeof(float) <= rhi::kMaxShaderDataSize) {
@@ -1967,11 +2100,31 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
             cmd.push_constants(&pc, sizeof(pc));
             cmd.draw_indexed(mesh.index_count, mesh.first_index);
         }
+        // Its decals over it: skinned as it is, alpha-blended or modulating.
+        for (std::size_t i = 0; decals && i < inst.decals.size(); ++i) {
+            const BodyDecal& d = inst.decals[i];
+            const RenderMaterial& m = *d.material;
+            cmd.set_pipeline(m.modulate ? *overlay_modulate_ : *pipelines_[1][0]);
+            cmd.set_vertex_buffer(*d.vertices);
+            cmd.set_index_buffer(*d.indices);
+            cmd.set_shader_data(data.data(), data.size() * sizeof(float));
+            pc.params_row = decal_rows[i];
+            pc.alpha_ref = m.alpha_ref;
+            pc.flags = (m.alpha_test ? kAlphaTest : 0) | ((m.unlit || settings.fullbright) ? kUnlit : 0) | kTranslucent |
+                       (m.modulate ? kModulate : 0) | (fading ? kFade : 0);
+            cmd.set_bind_group(*d.bind_group);
+            cmd.push_constants(&pc, sizeof(pc));
+            cmd.draw_indexed(d.index_count, 0);
+        }
     }
 }
 
 void CharacterRenderer::draw_opaque(rhi::CommandList& cmd, const std::array<float, 16>& view_projection,
                                     const CharacterDrawSettings& settings) {
+    ++draws_;
+    while (!retired_decals_.empty() && draws_ - retired_decals_.front().second > 64) {
+        retired_decals_.pop_front();
+    }
     draw_pass(cmd, view_projection, settings, false);
 }
 

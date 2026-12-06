@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <array>
+#include <deque>
 #include <map>
 #include <memory>
 #include <optional>
@@ -204,6 +205,16 @@ public:
         std::array<float, 3> origin{}, forward{}, left{}, up{};
     };
     std::optional<AttachmentFrame> attachment_frame(std::int32_t entity, std::size_t number) const;
+    // A decal on a character's model (a bullet's blood; docs/scripting/damage.md#impact-effects):
+    // on map entity `entity`'s body (kPlayerBody: the player's), projected
+    // where `origin` (world) lies onto its mesh as it is posed now, its
+    // vertices carried by the bones of the triangles they lie on, so that it
+    // moves with the body; the material's $modelmaterial variant when it has
+    // one. At most 50 on a body, the oldest going (r_maxmodeldecal). False
+    // if there is no such body, it is not posed, or no triangle is within 8 units.
+    bool add_decal(std::int32_t entity, const std::string& material, const formats::Vec3& origin);
+    static constexpr std::size_t kMaxModelDecals = 50;
+    std::size_t decal_count(std::int32_t entity) const;
     // Where a bone of a map entity's character is now, in the world (the pose
     // of the last update); nullopt if there is no such character or bone, or
     // it has not been posed yet.
@@ -331,6 +342,18 @@ private:
         std::unique_ptr<rhi::Buffer> vertices;
         std::unique_ptr<rhi::Buffer> indices;
         std::vector<std::vector<Mesh>> skins;
+        // For decals: the vertices (as the buffer has them) and the
+        // triangles of every mesh but the eyes'.
+        std::vector<std::uint8_t> cpu_vertices; // Vertex structs (character_renderer.cpp's).
+        std::vector<std::uint32_t> decal_indices;
+    };
+    // A decal on one body, its vertices in the bind pose, skinned as the body.
+    struct BodyDecal {
+        std::unique_ptr<rhi::Buffer> vertices;
+        std::unique_ptr<rhi::Buffer> indices;
+        std::uint32_t index_count = 0;
+        const RenderMaterial* material = nullptr;
+        std::unique_ptr<rhi::BindGroup> bind_group;
     };
     // A character's shadow: its silhouette seen from the light, projected
     // onto the world triangles around it.
@@ -415,6 +438,8 @@ private:
         const formats::MdlFile* event_file = nullptr;
         std::size_t event_sequence = 0;
         float event_cycle = 0;
+        std::vector<BodyDecal> decals; // add_decal's.
+        const Model* decals_model = nullptr; // The model they were made on.
     };
 
     const Model* load_model(const std::string& path);
@@ -469,6 +494,9 @@ private:
     std::unique_ptr<rhi::Sampler> shadow_sampler_;
     std::unordered_map<std::string, std::unique_ptr<Model>> models_;
     std::vector<Instance> instances_;
+    // Decals gone (past the cap, the model changed) kept for the frames still drawing them.
+    std::deque<std::pair<BodyDecal, std::uint64_t>> retired_decals_;
+    std::uint64_t draws_ = 0;
     // The player's body: its instance, and what it was last set to.
     struct PlayerState {
         std::size_t instance = 0;
