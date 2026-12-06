@@ -1278,7 +1278,7 @@ public:
         cmd.forward = (command_down(input, "+forward") ? 1.0f : 0.0f) - (command_down(input, "+back") ? 1.0f : 0.0f);
         cmd.side = (command_down(input, "+moveright") ? 1.0f : 0.0f) - (command_down(input, "+moveleft") ? 1.0f : 0.0f);
         cmd.yaw = camera.yaw;
-        cmd.pitch = camera.pitch;
+        cmd.pitch = -camera.pitch; // Source's pitch, down positive (the camera's is up positive).
         cmd.jump = command_down(input, "+jump");
         cmd.crouch = command_down(input, "+duck");
         cmd.walk = command_down(input, "+speed");
@@ -1473,7 +1473,7 @@ public:
             return npc_combat_.fighting(id) || talking(id);
         };
         const sim::StealthKillTarget stealth =
-            may_stealth ? sim::find_stealth_victim(*simulation_, player, camera.pitch, camera.yaw, !gun_ready_, busy)
+            may_stealth ? sim::find_stealth_victim(*simulation_, player, -camera.pitch, camera.yaw, !gun_ready_, busy)
                         : sim::StealthKillTarget{};
         stealth_target_ = stealth.refusal == sim::StealthKillRefusal::None ? stealth.victim : sim::kNoEntity;
         const auto try_stealth_kill = [&]() {
@@ -1590,7 +1590,7 @@ public:
         }
         if (!beast && command_down(input, "+feed") && !feed_refused_ && player.feeding() == sim::kNoEntity &&
             !feed_animation_.active() && !fighter_.current() && !knockdown_) {
-            const sim::EntityId victim = sim::find_feed_victim(*simulation_, player, camera.pitch, camera.yaw);
+            const sim::EntityId victim = sim::find_feed_victim(*simulation_, player, -camera.pitch, camera.yaw);
             if (victim != sim::kNoEntity && !begin_feed(player, victim, camera.yaw)) {
                 feed_refused_ = true;
             }
@@ -1667,6 +1667,18 @@ public:
             was_on_ladder_ = player.on_ladder();
             std::cout << "ladder: " << (was_on_ladder_ ? "on" : "off") << " at " << player.feet()[0] << " "
                       << player.feet()[1] << " " << player.feet()[2] << "\n";
+            // Climbing is done with empty hands: the weapon in hand is put
+            // away getting on, and taken back getting off, however (the
+            // original keeps it in m_hLastLadderItem and switches to
+            // item_w_unarmed, vampire.dll 0x101236fc; back at 0x10183330,
+            // from the leap off and from leaving the ladder, 0x101276ba).
+            if (was_on_ladder_) {
+                ladder_item_ = in_hand();
+                put_away();
+            } else if (ladder_item_.first != 0 && !beast) {
+                hold(ladder_item_.first, ladder_item_.second, player);
+                ladder_item_ = {0, {}};
+            }
         }
         // Thrown and down: the landing (and getting up) plays as a reaction.
         if (knockdown_ && fight_clock_ - knockdown_->started > 0.1f && player.on_ground()) {
@@ -2076,7 +2088,7 @@ public:
             const auto shown_now = c->shown_discipline();
             aim_power_ = shown_now ? targeted_power(shown_now->discipline, shown_now->level) : nullptr;
             aim_target_ = aim_power_ && !formats::iequals(aim_power_->affects, "Self")
-                              ? sim::find_discipline_target(*simulation_, player, camera.pitch, camera.yaw,
+                              ? sim::find_discipline_target(*simulation_, player, -camera.pitch, camera.yaw,
                                                             aim_power_->range)
                               : sim::kNoEntity;
             if (command_pressed(input, "vdiscipline_endall")) {
@@ -2120,6 +2132,7 @@ public:
             }
             if (auto a = e.find("angles"); a != e.end()) {
                 std::istringstream(a->second) >> camera.pitch >> camera.yaw;
+                camera.pitch = -camera.pitch; // Source's pitch is down positive.
             }
             return;
         }
@@ -4453,7 +4466,7 @@ private:
         }
         const sim::EntityId target = formats::iequals(power->affects, "Self")
                                          ? player.id()
-                                         : sim::find_discipline_target(*simulation_, player, camera.pitch,
+                                         : sim::find_discipline_target(*simulation_, player, -camera.pitch,
                                                                        camera.yaw, power->range);
         const sim::UseOutcome outcome =
             simulation_->discipline_hits().use(*simulation_, player, *power, target, melee_rng_);
@@ -5048,6 +5061,7 @@ public:
 private:
     std::string wielded_ = "item_w_fists";
     std::pair<int, std::string> last_held_{0, {}}; // What lastinv takes back (in_hand()'s).
+    std::pair<int, std::string> ladder_item_{0, {}}; // In hand before the ladder (in_hand()'s).
     // The last attack (a swing, a shot): the weapon is readied 5 s after it.
     float last_attack_ = -1e9f;
     std::string stance_shown_; // The stance last printed.
@@ -6776,7 +6790,7 @@ int run(const Options& options) {
             const bool own = text.substr(0, 12) == "\"OpenBLSave\"";
             const auto view = own ? session->load_game(text) : session->load_save(std::as_bytes(std::span(bytes)));
             begin_map(true);
-            camera.pitch = view[0];
+            camera.pitch = -view[0]; // Saves keep Source's pitch, down positive.
             camera.yaw = view[1];
             last_save = path;
             std::cout << "loaded " << path.filename().string() << ": " << session->map() << "\n";
@@ -6791,7 +6805,7 @@ int run(const Options& options) {
         auto write_save = [&](const std::filesystem::path& path, const std::string& title) {
             std::error_code ec;
             std::filesystem::create_directories(path.parent_path(), ec);
-            const std::string text = session->save_game({camera.pitch, camera.yaw}, title);
+            const std::string text = session->save_game({-camera.pitch, camera.yaw}, title);
             std::ofstream out(path, std::ios::binary);
             out << text;
             std::cout << (out ? "saved " : "could not save ") << path.string() << '\n';

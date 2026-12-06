@@ -29,7 +29,7 @@ struct UserCommand {
     float forward = 0; // -1..1
     float side = 0;    // -1..1, right positive.
     float yaw = 0;     // Degrees; where "forward" points.
-    float pitch = 0;   // Degrees, down positive; swimming follows it.
+    float pitch = 0;   // Degrees, down positive (Source's); swimming and ladders follow it.
     bool jump = false;
     bool crouch = false;
     bool walk = false; // Slow walk instead of running.
@@ -98,6 +98,13 @@ struct MoveSettings {
     float water_friction = 1;
     float swim_scale = 0.8f;
     float sink_speed = 60;
+    // rules.txt's Ladder: LadderClimbSpeedVertical (forward and back, and
+    // the push off at the foot) and LadderClimbSpeedHorizontal (left and
+    // right); vampire.dll reads them at 0x101e68f9 (its defaults, 150 and
+    // 75, are not the shipped file's). As for the jump, OpenBL takes the
+    // shipped values rather than reading the file.
+    float ladder_climb = 100;
+    float ladder_strafe = 50;
 };
 
 // The paces of a body model (and the models it includes): its ACT_WALK,

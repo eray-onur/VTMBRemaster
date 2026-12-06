@@ -659,7 +659,7 @@ TEST_CASE("Player: ladders: climbing a ladder brush, and leaping off it") {
                 }
             }
         }
-        if (hi[0] - lo[0] > 4096 || hi[1] - lo[1] > 4096 || hi[2] - lo[2] > 4096 || hi[2] - lo[2] < 80) {
+        if (hi[0] - lo[0] > 4096 || hi[1] - lo[1] > 4096 || hi[2] - lo[2] > 4096 || hi[2] - lo[2] < 192) {
             continue;
         }
         // Before each of its four sides in turn.
@@ -685,7 +685,7 @@ TEST_CASE("Player: ladders: climbing a ladder brush, and leaping off it") {
             for (int i = 0; i < 20; ++i) {
                 player.move(world, push, 0.05f);
             }
-            if (player.on_ladder() && player.feet()[2] > start + 40.0f) {
+            if (player.on_ladder() && player.feet()[2] > start + 80.0f) {
                 found = true;
                 stand = {t[0], t[1], lo[2]};
                 yaw = t[2];
@@ -711,6 +711,32 @@ TEST_CASE("Player: ladders: climbing a ladder brush, and leaping off it") {
         player.move(world, down, 0.05f);
     }
     CHECK(player.feet()[2] < hung - 20.0f);
+    // The view picks the way (vampire.dll 0x10123540: the pitched forward
+    // folded up the face): forward looking down past 45 degrees descends,
+    // looking up climbs; level, at rules.txt's 100 a second.
+    UserCommand look_down = hold;
+    look_down.forward = 1;
+    look_down.pitch = 60; // Down positive.
+    float before = player.feet()[2];
+    for (int i = 0; i < 6; ++i) {
+        player.move(world, look_down, 0.05f);
+    }
+    CHECK(player.on_ladder());
+    CHECK(player.feet()[2] < before - 5.0f);
+    UserCommand look_up = look_down;
+    look_up.pitch = -30;
+    before = player.feet()[2];
+    for (int i = 0; i < 6; ++i) {
+        player.move(world, look_up, 0.05f);
+    }
+    CHECK(player.feet()[2] > before + 20.0f);
+    UserCommand level = look_down;
+    level.pitch = 0;
+    before = player.feet()[2];
+    for (int i = 0; i < 4; ++i) {
+        player.move(world, level, 0.05f);
+    }
+    CHECK(player.feet()[2] - before == doctest::Approx(20.0f).epsilon(0.1));
     UserCommand leap = hold;
     leap.jump = true;
     player.move(world, leap, 0.05f);

@@ -143,17 +143,21 @@ void Player::check_water(World& world) {
     }
 }
 
-// Ladders (vampire.dll's CGameMovement::LadderMove, 0x10123500; docs/scripting/movement.md#ladders):
+// Ladders (vampire.dll's CGameMovement::LadderMove, 0x10123540; docs/scripting/movement.md#ladders):
 // the player's hull is traced two units the way the controls push (the
 // way into the ladder once on one); a ladder brush (CONTENTS_LADDER) hit
-// takes the controls. Forward and back climb at 200 units a second, left
-// and right move along the ladder: the controls' velocity along the view
-// has the part into the ladder's face turned up the face (perp = up x
-// normal, climb = normal x perp), the rest kept; on the floor and pushing
-// away, 200 more away from it; no gravity. Jump leaps off at 270 along
-// the face's normal.
+// takes the controls. Forward and back give rules.txt's vertical climb
+// speed along the view (pitched: AngleVectors of the view angles,
+// 0x10127552), left and right its horizontal one along the view's right;
+// the part of that into the ladder's face is turned up the face (perp =
+// up x normal, climb = normal x perp), the rest kept. So the view picks
+// the way: forward climbs looking level or up, and descends looking down
+// past 45 degrees; back the other way round. Solid just under the feet
+// and pushing away, the vertical speed more away from it; no gravity.
+// Jump leaps off at 270 along the face's normal.
 bool Player::ladder_move(World& world, const UserCommand& cmd, float dt) {
-    constexpr float kReach = 2.0f, kClimb = 200.0f, kLeap = 270.0f;
+    constexpr float kReach = 2.0f, kLeap = 270.0f;
+    const float climb_speed = settings.ladder_climb, strafe_speed = settings.ladder_strafe;
     const float yaw = cmd.yaw * 3.14159265f / 180.0f, pitch = cmd.pitch * 3.14159265f / 180.0f;
     const Vec3 forward{std::cos(pitch) * std::cos(yaw), std::cos(pitch) * std::sin(yaw), -std::sin(pitch)};
     const Vec3 right{std::sin(yaw), -std::cos(yaw), 0};
@@ -177,17 +181,21 @@ bool Player::ladder_move(World& world, const UserCommand& cmd, float dt) {
     on_ladder_ = true;
     ladder_normal_ = t.normal;
     const Vec3& n = ladder_normal_;
-    const bool on_floor = on_ground_;
+    // The original asks the map's contents one unit under the feet, solid
+    // and nothing else (GetPointContents == CONTENTS_SOLID, 0x1012376f).
+    const Vec3 below{feet_[0], feet_[1], feet_[2] + mins()[2] - 1.0f};
+    const bool on_floor = world.trace(below, below, {0, 0, 0}, {0, 0, 0}, contents::Solid | contents::SkipProps, id())
+                              .start_solid;
     float climb = 0, lateral = 0;
     if (cmd.forward > 0) {
-        climb += kClimb;
+        climb += climb_speed;
     } else if (cmd.forward < 0) {
-        climb -= kClimb;
+        climb -= climb_speed;
     }
     if (cmd.side > 0) {
-        lateral += kClimb;
+        lateral += strafe_speed;
     } else if (cmd.side < 0) {
-        lateral -= kClimb;
+        lateral -= strafe_speed;
     }
     if (cmd.jump && !jump_held_) {
         on_ladder_ = false;
@@ -207,7 +215,7 @@ bool Player::ladder_move(World& world, const UserCommand& cmd, float dt) {
         velocity_ = {along[0] - rise[0] * into, along[1] - rise[1] * into, along[2] - rise[2] * into};
         if (on_floor && into > 0) {
             for (int k = 0; k < 3; ++k) {
-                velocity_[k] += n[k] * kClimb;
+                velocity_[k] += n[k] * climb_speed;
             }
         }
     } else {
