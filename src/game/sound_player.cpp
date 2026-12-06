@@ -29,6 +29,53 @@ audio::Stereo sound_gains(const sim::World& world, const sim::Sound& sound, cons
     return {2.0f * s.left, 2.0f * s.right};
 }
 
+float obscured_target(const sim::World& world, const sim::Sound& sound, const Listener& listener) {
+    const sim::Player* player = world.player();
+    if ((player && sound.source == player->id()) || sound.soundlevel == 0) {
+        return 1.0f;
+    }
+    const formats::Vec3 at = world.sound_position(sound);
+    const formats::Vec3& from = listener.position;
+    constexpr std::int32_t kMask = sim::contents::Solid | sim::contents::Moveable;
+    const auto blocked = [&](const formats::Vec3& to) {
+        const sim::Trace t = world.trace(from, to, {0, 0, 0}, {0, 0, 0}, kMask, sound.source,
+                                         player ? player->id() : sim::kNoEntity);
+        return !t.start_solid && t.fraction < 0.99f;
+    };
+    if (!blocked(at)) {
+        return 1.0f;
+    }
+    // Across the line of sight: a horizontal axis and the one above it.
+    float dx = at[0] - from[0], dy = at[1] - from[1], dz = at[2] - from[2];
+    const float len = std::sqrt(dx * dx + dy * dy + dz * dz);
+    if (len < 1e-3f) {
+        return 1.0f;
+    }
+    dx /= len;
+    dy /= len;
+    dz /= len;
+    float sx = -dy, sy = dx, sz = 0.0f;
+    const float sl = std::sqrt(sx * sx + sy * sy);
+    if (sl < 1e-3f) {
+        sx = 1.0f;
+        sy = 0.0f;
+    } else {
+        sx /= sl;
+        sy /= sl;
+    }
+    const float ux = sy * dz - sz * dy, uy = sz * dx - sx * dz, uz = sx * dy - sy * dx;
+    constexpr float kRadius = 138.0f;
+    int count = 1;
+    for (const auto& [a, b] : {std::pair{1.0f, 0.0f}, std::pair{-1.0f, 0.0f}, std::pair{0.0f, 1.0f},
+                               std::pair{0.0f, -1.0f}}) {
+        const formats::Vec3 to{at[0] + kRadius * (a * sx + b * ux), at[1] + kRadius * (a * sy + b * uy),
+                               at[2] + kRadius * (a * sz + b * uz)};
+        count += blocked(to) ? 1 : 0;
+    }
+    constexpr float kObscuredDb = -2.7f; // snd_obscured_gain_dB.
+    return std::pow(10.0f, kObscuredDb * static_cast<float>(count - 1) / 20.0f);
+}
+
 SoundPlayer::~SoundPlayer() {
     stop_all();
 }
@@ -75,7 +122,8 @@ std::optional<float> SoundPlayer::position(sim::SoundId id) const {
     return mixer_.position(it->second.handle);
 }
 
-void SoundPlayer::update(const sim::World* world, const Listener& listener, bool paused) {
+void SoundPlayer::update(const sim::World* world, const Listener& listener, bool paused, float dt) {
+    clock_ += dt;
     if (world != world_) {
         // Another map (or none): its sounds are not these.
         stop_all();
@@ -99,7 +147,21 @@ void SoundPlayer::update(const sim::World* world, const Listener& listener, bool
         if (p.failed) {
             continue;
         }
-        const audio::Stereo gains = sound_gains(*world, sound, listener);
+        audio::Stereo gains = sound_gains(*world, sound, listener);
+        // Behind walls: traced again a few times a second (OpenBL's pace;
+        // the engine traces two channels a frame), easing over a quarter
+        // of a second; a new sound starts at its target.
+        if (dt > 0.0f && clock_ >= p.next_trace) {
+            p.obscured_target = obscured_target(*world, sound, listener);
+            p.next_trace = clock_ + 0.15;
+            if (!p.traced) {
+                p.obscured = p.obscured_target;
+                p.traced = true;
+            }
+        }
+        p.obscured += (p.obscured_target - p.obscured) * std::min(dt / 0.25f, 1.0f);
+        gains.left *= p.obscured;
+        gains.right *= p.obscured;
         if (p.handle) {
             mixer_.set_gains(p.handle, gains.left, gains.right);
             mixer_.set_pitch(p.handle, sound.pitch);

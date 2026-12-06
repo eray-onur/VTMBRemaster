@@ -29,6 +29,17 @@ struct Listener {
 // view entity's.
 audio::Stereo sound_gains(const sim::World& world, const sim::Sound& sound, const Listener& listener);
 
+// Occlusion (engine.dll 0x2011a6a8..0x2011aec1, docs/AUDIO.md#occlusion):
+// the gain a sound behind walls aims for. A trace from the listener to the
+// sound through the world's solid and moveable brushes and props (mask
+// 0x4091; not characters); clear, 1. Blocked, four more to points offset
+// around the sound across the line of sight by 138 units (the channel's
+// radius, which the engine computes from a level read as 0: (0 - 60) x 216
+// / 80 + 24), and each blocked trace past the first takes off
+// snd_obscured_gain_dB, -2.7 dB. Sounds on the player and those heard
+// everywhere are never obscured.
+float obscured_target(const sim::World& world, const sim::Sound& sound, const Listener& listener);
+
 class SoundPlayer {
 public:
     SoundPlayer(audio::Mixer& mixer, const vfs::GameFileSystem& files) : mixer_(mixer), files_(files) {}
@@ -41,7 +52,7 @@ public:
     // and sets each one's gains and pitch. `paused`: the game is stopped (a
     // menu); its sounds hold, except music marked NoPause. No world: nothing
     // plays.
-    void update(const sim::World* world, const Listener& listener, bool paused);
+    void update(const sim::World* world, const Listener& listener, bool paused, float dt = 0.0f);
     void stop_all();
     // Sounds playing now.
     std::size_t playing() const { return playing_.size(); }
@@ -60,7 +71,13 @@ private:
     struct Playing {
         audio::Mixer::Sound handle = 0; // 0: not started (decoding, or no file).
         bool failed = false;
+        // Its obscured gain, easing toward the last target (0x2011a460:
+        // a quarter of a second), and when to trace it again.
+        float obscured = 1.0f, obscured_target = 1.0f;
+        double next_trace = 0.0;
+        bool traced = false;
     };
+    double clock_ = 0.0; // Seconds of updates, for the traces' pace.
     std::map<sim::SoundId, Playing> playing_;
     std::map<std::string, std::shared_future<Clip>> clips_; // By normalised path.
 };

@@ -698,3 +698,52 @@ TEST_CASE("Sound integration: a turning door is heard from where it hangs") {
     const formats::Vec3 at = w.sound_position(*opening);
     CHECK(std::hypot(at[0] + 2008.5f, at[1] + 2584.0f, at[2] - 199.0f) < 40.0f);
 }
+
+TEST_CASE("Sound occlusion: clear in the open; behind walls 2.7 dB less for each blocked trace past the first") {
+    auto game = test::game_dir();
+    if (!game) {
+        return;
+    }
+    const vfs::GameFileSystem gfs(*game);
+    game::Session session(gfs, {});
+    session.start("sp_tutorial_1");
+    sim::World& w = session.world();
+    REQUIRE(w.player());
+    const formats::Vec3 eye = w.player()->eye();
+    const game::Listener listener{eye, {0, -1, 0}};
+    int open = 0, walled = 0;
+    for (int k = 0; k < 16; ++k) {
+        const float a = static_cast<float>(k) * 3.14159265f / 8.0f;
+        const formats::Vec3 dir{std::cos(a), std::sin(a), 0.0f};
+        const formats::Vec3 far{eye[0] + dir[0] * 300.0f, eye[1] + dir[1] * 300.0f, eye[2]};
+        const sim::Trace t = w.trace(eye, far, {0, 0, 0}, {0, 0, 0}, sim::contents::Solid | sim::contents::Moveable);
+        sim::Sound s;
+        s.soundlevel = 75;
+        if (t.fraction >= 1.0f) {
+            // In the open, a step ahead: heard whole.
+            s.origin = {eye[0] + dir[0] * 40.0f, eye[1] + dir[1] * 40.0f, eye[2]};
+            CHECK(game::obscured_target(w, s, listener) == doctest::Approx(1.0f));
+            ++open;
+            continue;
+        }
+        // Well behind the wall: the centre and some offsets blocked.
+        const float d = t.fraction * 300.0f + 400.0f;
+        s.origin = {eye[0] + dir[0] * d, eye[1] + dir[1] * d, eye[2]};
+        const float g = game::obscured_target(w, s, listener);
+        CHECK(g <= 1.0f);
+        if (g < 0.99f) {
+            ++walled;
+            // A whole number of 2.7 dB steps, at most four.
+            const float steps = -20.0f * std::log10(g) / 2.7f;
+            CHECK(std::abs(steps - std::round(steps)) < 1e-3f);
+            CHECK(steps <= 4.0f + 1e-3f);
+        }
+    }
+    MESSAGE(open << " open directions, " << walled << " walled");
+    CHECK(walled >= 1);
+    // Heard everywhere: never obscured.
+    sim::Sound everywhere;
+    everywhere.soundlevel = 0;
+    everywhere.origin = {eye[0] + 2000.0f, eye[1], eye[2]};
+    CHECK(game::obscured_target(w, everywhere, listener) == 1.0f);
+}

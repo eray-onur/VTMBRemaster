@@ -7814,7 +7814,7 @@ int run(const Options& options) {
                 const glm::vec3 at = camera.view_position();
                 world_sounds->update(session && scene ? &session->world() : nullptr,
                                      {{at.x, at.y, at.z}, {std::sin(yaw), -std::cos(yaw), 0.0f}},
-                                     menu_open || creating || paused);
+                                     menu_open || creating || paused, menu_open || creating || paused ? 0.0f : dt);
             }
             if (!talk) {
                 voiced_talk = nullptr;

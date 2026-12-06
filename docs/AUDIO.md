@@ -95,7 +95,19 @@ The gain at a distance is `engine.dll`'s (Source's `SND_GetGain`, with `snd_refd
 
 It is panned across two speakers as Source does: right = gain (1 + *d*) / 2, left = gain (1 − *d*) / 2, *d* being the listener's right axis dotted with the direction to the sound. Sounds heard everywhere, and sounds on the player itself (the scheme tracks), are in front. OpenBL plays everything at twice those levels, so that a sound in front is at its full volume, and clips the mix as the original's mixer does. The listener is where the view is drawn from (the third-person camera when it is behind the player).
 
-Not yet: room effects (`RoomDSP`, `dsp_room`, the dry flag), occlusion by walls, Source's widening of near sounds to both speakers, ducking under speech.
+### Occlusion
+
+A sound behind walls is quieter (`engine.dll` `0x2011a6a8`..`0x2011aec1`; `game::obscured_target`, applied by `game::SoundPlayer`):
+
+- A trace runs from the listener to the sound through solid and moveable brushes and props (mask `0x4091`; not characters). Clear (a fraction of 0.99 or more), the sound is heard whole.
+- Blocked, four more traces run to points offset from the sound across the line of sight, 138 units each way, sideways and up and down. That is the channel's radius when it has none of its own: the engine works it out from a sound level it reads as 0, (0 − 60) × 216 / 80 + 24.
+- Each blocked trace past the first takes off `snd_obscured_gain_dB`, −2.70 dB. A sound blocked only on the straight line is not lowered at all; with every trace blocked it is 10.8 dB down (0.29).
+- The gain eases toward that over a quarter of a second (`0x2011a460`). Sounds on the player and sounds heard everywhere are never obscured.
+- *OpenBL's:* each sound is traced again every 0.15 s (the engine traces two channels a frame), and a new sound starts at its target.
+
+**Ducking.** The engine's ducking (`snd_duckvolume` 0.4, `snd_duckattacktime` 0.25 s, `snd_duckreleasetime` 3.0 s; `0x20120560`) answers only voice-chat sources (the channels whose source says it is voice, its virtual at `+0x10`). The second kind it measures (`+0x44`) only drives the speakers' mouths (`0x20118880`). So nothing lowers the game's sounds under an NPC's speech in single player, and OpenBL lowers nothing either. `ambient_generic`'s `flag_no_voice_duck` has nothing to opt out of.
+
+Not yet: room effects (`RoomDSP`, `dsp_room`, the dry flag), Source's widening of near sounds to both speakers.
 
 ## The frenzy's filter
 
