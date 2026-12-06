@@ -587,7 +587,6 @@ void Hud::draw_crosshair(const sim::World& world, sim::EntityId use_target, doub
     if (world.player() && world.player()->dead()) {
         return; // The original's death shows none.
     }
-    const float s = ui_.height() / 720.0f;
     // Someone to talk to: no crosshair (the footage); their icon instead.
     if (const auto icon = world.use_icon(use_target); icon && icon->talk) {
         return;
@@ -599,8 +598,10 @@ void Hud::draw_crosshair(const sim::World& world, sim::EntityId use_target, doub
     if (!size) {
         return;
     }
-    // At its own size on a 720-line screen, scaled with the height.
-    const float w = std::round(size->first * s), h = std::round(size->second * s);
+    // Its size scaled as a 1024x768 layout's, across by the width and down
+    // by the height (20 by 15 at 1280x720), in the screen's very middle
+    // (client.dll 0x100648c0: x (W - w) / 2, y (H - h) / 2).
+    const float w = std::round(size->first * ui_.width() / 1024.0f), h = std::round(size->second * ui_.height() / 768.0f);
     ui_.image(cursor, {std::round((ui_.width() - w) * 0.5f), std::round((ui_.height() - h) * 0.5f), w, h});
 }
 
