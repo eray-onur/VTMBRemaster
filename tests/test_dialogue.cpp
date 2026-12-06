@@ -52,8 +52,9 @@ TEST_CASE("Dialogue: starting conditions, reply blocks, traits, links, auto-end"
         row("4", "Persuade.", "21", "Persuasion 2") +
         row("5", "Humble.", "11", "Humanity -5") +
         row("6", "Kind.", "11", "Humanity 7", "", "Malkavian words.") +
-        row("7", "", "") + // An empty row ends the replies:
-        row("8", "Never offered.", "0") +
+        row("7", "", "") + // An empty row is no line: the replies go on past it.
+        row("8", "After the gap.", "0") +
+        row("9", "", "", "", "", "Only a Malkavian's words.") + // Nor is one with no text in its first column.
         row("11", "Second line.", "#", "pc.SetCamera('Chunk2')") +
         row("12", "Random on.", "RandomLine([21, 21])") +
         row("13", "Female only.", "0", "F_Seduction 0") +
@@ -91,8 +92,9 @@ TEST_CASE("Dialogue: starting conditions, reply blocks, traits, links, auto-end"
     CHECK(d.npc_text() == "What'll it be?"); // Acting direction left out.
     CHECK(host.eval("G.Opened") == "1");
     // Malkavian text where the record has one; the trait and Python conditions
-    // filter; nothing after the empty row.
-    CHECK(texts(d) == std::vector<std::string>{"Plain reply.", "Malkavian words."});
+    // filter; the reply after the empty row is offered, the rows with no
+    // text of their own are not.
+    CHECK(texts(d) == std::vector<std::string>{"Plain reply.", "Malkavian words.", "After the gap."});
     CHECK(d.replies()[0].kind == game::ReplyKind::Normal);
 
     CHECK_FALSE(world.take_camera_request());
@@ -120,6 +122,36 @@ TEST_CASE("Dialogue: starting conditions, reply blocks, traits, links, auto-end"
     CHECK(world.entity(1)->value("times_talked") == "2");
 }
 
+// CDialog's line table and its replies (vampire.dll 0x100e5f38, 0x100e82d0).
+TEST_CASE("Dialogue: replies run to the next NPC line, by their numbers, four at most") {
+    const std::string dlg =
+        row("1", "Well?", "#") +
+        row("5", "Fifth.", "0") + // Out of its place in the file: by its number, the fourth line after 1.
+        row("2", "Second.", "0") +
+        row("3", "Third.", "0", "0") + // Its condition fails: passed over, and not counted.
+        row("4", "Fourth.", "0") +
+        row("6", "", "") +
+        row("7", "Seventh.", "0") +
+        row("8", "Eighth.", "0") + // The fifth that holds: one too many.
+        row("11", "Next.", "#") +
+        row("12", "Beyond.", "0");
+    script::PythonHost host([](std::string_view) -> std::optional<std::string> { return std::nullopt; },
+                            [](std::string_view) {});
+    const sim::Rules rules = test::character_rules();
+    formats::BspFile bsp;
+    bsp.entity_pairs = formats::parse_bsp_entity_pairs(
+        R"({ "classname" "worldspawn" } { "classname" "npc_VPedestrian" "targetname" "doris" "dialogname" "x.dlg" })");
+    sim::World world(bsp, &host);
+    world.set_rules(&rules);
+    world.set_player_character(sim::Character::from_template(rules, "Player_Malkavian", 1));
+    host.bind(&world);
+    world.start();
+    world.spawn_player();
+    game::Dialogue d(formats::parse_dlg(dlg), world, host, 1);
+    REQUIRE(d.active());
+    CHECK(texts(d) == std::vector<std::string>{"Second.", "Fourth.", "Fifth.", "Seventh."});
+}
+
 TEST_CASE("Dialogue: the Santa Monica diner as the original shows it to a Gangrel") {
     const auto dir = test::game_dir();
     if (!dir) {
@@ -131,11 +163,14 @@ TEST_CASE("Dialogue: the Santa Monica diner as the original shows it to a Gangre
     session.advance(0.1);
     sim::World& world = session.world();
 
-    // Doris: her opening, the one reply a Gangrel gets, and the next line.
+    // Doris: her opening, a Gangrel's reply and the goodbye (her line 6,
+    // after the empty row 5: footage of the original shows it as reply 2),
+    // and the next line.
     REQUIRE(session.start_dialogue(world.find_by_name("Doris").front()));
     game::Dialogue* d = session.dialogue();
     CHECK(d->npc_text() == "What'll it be?");
-    CHECK(texts(*d) == std::vector<std::string>{"Your walls are crawling with rats. Did you know that?"});
+    CHECK(texts(*d) == std::vector<std::string>{"Your walls are crawling with rats. Did you know that?",
+                                                "My guess, you don't serve my kind here. Goodbye."});
     // Her voice: the first of the line's files the game has (a male player: column e).
     const auto voices = d->voice_files();
     REQUIRE_FALSE(voices.empty());
@@ -209,24 +244,27 @@ TEST_CASE("Dialogue: a female player hears Doris's other recording") {
 // else '&', a side a stat test by its first word (the rest ignored) or
 // Python; a ';' in a condition fails.
 TEST_CASE("Dialogue: compound conditions, joined statements, curly quotes, OneOfSet") {
-    const std::string dlg =
+    // The line, and its replies in three lots (a line offers four at most).
+    const std::string line =
         row("1", "Line.", "#", "",
-            "G.A = 1; G.B = 2 & G.C = 3; G.Q = \x93yes\x94 & pc.BumpStat(\x93" "Computer\x94, 9)") +
+            "G.A = 1; G.B = 2 & G.C = 3; G.Q = \x93yes\x94 & pc.BumpStat(\x93" "Computer\x94, 9)");
+    const std::string start = row("41", "(Starting Condition)", "1", "1");
+    const std::string dlg = line +
         row("2", "Both.", "0", "Humanity 1 & G.A == 1") +
         row("3", "Either.", "0", "G.A == 5 | G.A == 1") +
         row("4", "Neither.", "0", "G.A == 5 | G.B == 5 & G.A == 1") +
-        row("5", "Curly.", "0", "G.Q == \x93yes\x94") +
+        row("5", "Curly.", "0", "G.Q == \x93yes\x94") + start;
+    const std::string second = line +
         row("6", "One.", "0", "OneOfSet(1, 3)") +
         row("7", "Two.", "0", "OneOfSet(2, 3)") +
         row("8", "Three.", "0", "OneOfSet(3, 3)") +
         row("9", "Feat.", "0", "pc.CalcFeat(\"Strength\") >= 0") +
-        row("10", "Bad feat.", "0", "pc.CalcFeat(\"Nonsense\") >= 0") +
+        row("10", "Bad feat.", "0", "pc.CalcFeat(\"Nonsense\") >= 0") + start;
+    const std::string third = line +
         row("12", "Tail ignored.", "0", "Humanity 1 and G.A == 9") +
         row("13", "Semicolon.", "0", "G.A == 1; G.Q == 'yes'") +
         row("14", "At most.", "0", "Humanity -1") +
-        row("15", "No number.", "0", "Humanity >= 99") +
-        row("11", "", "") +
-        row("41", "(Starting Condition)", "1", "1");
+        row("15", "No number.", "0", "Humanity >= 99") + start;
     std::map<std::string, std::string, std::less<>> files{{"python/vamputil.py", "import __main__\n"}};
     script::PythonHost host([&](std::string_view p) -> std::optional<std::string> {
         const auto it = files.find(p);
@@ -249,15 +287,22 @@ TEST_CASE("Dialogue: compound conditions, joined statements, curly quotes, OneOf
     CHECK(host.eval("G.C") == "0");
     CHECK(host.eval("G.Q") == "yes");
     CHECK(world.player()->character()->current("Computer") == 5); // Raised a point a step, up to 5.
-    const auto shown = texts(d);
-    REQUIRE(shown.size() == 7);
-    CHECK(shown[0] == "Both.");
-    CHECK(shown[1] == "Either.");
-    CHECK(shown[2] == "Curly.");
-    CHECK((shown[3] == "One." || shown[3] == "Two." || shown[3] == "Three.")); // One of the set.
-    CHECK(shown[4] == "Feat.");
-    CHECK(shown[5] == "Tail ignored.");
-    CHECK(shown[6] == "No number."); // atoi(">=") is 0: at least 0.
+    CHECK(texts(d) == std::vector<std::string>{"Both.", "Either.", "Curly."});
+    d.end();
+    {
+        game::Dialogue next(formats::parse_dlg(second), world, host, 1);
+        REQUIRE(next.active());
+        const auto shown = texts(next);
+        REQUIRE(shown.size() == 2);
+        CHECK((shown[0] == "One." || shown[0] == "Two." || shown[0] == "Three.")); // One of the set.
+        CHECK(shown[1] == "Feat.");
+    }
+    {
+        game::Dialogue last(formats::parse_dlg(third), world, host, 1);
+        REQUIRE(last.active());
+        // "No number.": atoi(">=") is 0, at least 0.
+        CHECK(texts(last) == std::vector<std::string>{"Tail ignored.", "No number."});
+    }
 }
 
 // The diner's talkers: the phone silenced on load (WillTalk 0), Doris's

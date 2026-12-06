@@ -58,7 +58,7 @@ The stat parser keeps the first two tokens and throws the rest away, so only the
 | `santa monica/vandal.dlg` 72 | field is `"Haggle 3; pc.CurrentMoney() >= 100⏎"` (CSV quotes plus `;`) | The haggle option to buy blood for $100 never appears. UP fixes. |
 | `santa monica/vandal.dlg` 163 (row 164) | `G.Vandal_Please < = 5 & G. Vandal_Please >= 3` | The left side is a syntax error. With `Vandal_Please` at 3-5, none of the three Auto-Links after line 161 is valid: 162 needs `==6`, 164 needs `<3`. The intended 181 branch is unreachable and the talk has no exit. UP fixes. |
 | `giovanni/mira.dlg` 262 | `Persuasion 10 & G.Mira_Hidden = 1` (an assignment) | Never offered. UP: `==`. |
-| `downtown la/boris.dlg` 75 | `Seduction 4 & Not IsMale(pc)` (capital `Not`), and the row has **no text** | Never offered. It would show as an empty option. |
+| `downtown la/boris.dlg` 75 | `Seduction 4 & Not IsMale(pc)` (capital `Not`), and the row has **no text** | Never offered: a row with no text is no line to the original at all ([dialogue.md](formats/dialogue.md)), whatever its condition. The same goes for the 97 rows left with only a Malkavian text when their lines were cut (`main characters/jack.dlg` 335 "May I mine your gray matter?", 336 "I am no longer here."). |
 | `santa monica/trip.dlg` 140 | `... or IsClan(pc,"Nosferatu") or Trip_Name == 0` | `Trip_Name` lacks `G.`. For a female, non-Nosferatu PC with Seduction ≥3, every earlier test is false, so NameError makes the "Forget it" exit disappear. Likely. |
 
 ### 1.4 G-flag names spelled differently where they are set and tested. Confirmed (UP renames all but the last two)

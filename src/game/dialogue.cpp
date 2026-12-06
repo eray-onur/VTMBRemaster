@@ -100,6 +100,14 @@ Dialogue::Dialogue(formats::DlgFile file, sim::World& world, script::PythonHost&
     e->set_value("times_talked", std::to_string(std::atoi(std::string(e->value("times_talked")).c_str()) + 1));
     scripts_.set_entity("npc", npc_);
     scripts_.set_entity("pc", world_.player() ? world_.player()->id() : sim::kNoEntity);
+    for (std::size_t i = 0; i < file_.lines.size(); ++i) {
+        if (!file_.lines[i].male_text.empty()) {
+            lines_.push_back(i);
+        }
+    }
+    std::stable_sort(lines_.begin(), lines_.end(), [&](std::size_t a, std::size_t b) {
+        return file_.lines[a].number().value_or(0) < file_.lines[b].number().value_or(0);
+    });
     for (const formats::DlgLine& line : file_.lines) {
         if (is_starting_condition(line) && holds(line.condition, nullptr)) {
             if (const auto next = line.next_number()) {
@@ -127,7 +135,9 @@ Dialogue::~Dialogue() {
 }
 
 std::optional<std::size_t> Dialogue::find_npc_line(int line) const {
-    for (std::size_t i = 0; i < file_.lines.size(); ++i) {
+    // Among the lines there are: a row marked as an NPC's but with no text
+    // (113 of the files have such rows) is none.
+    for (const std::size_t i : lines_) {
         if (file_.lines[i].is_npc() && file_.lines[i].number() == line) {
             return i;
         }
@@ -302,13 +312,18 @@ void Dialogue::say(int line) {
         p->play_held_whisper(world_, seconds);
     }
     npc_text_ = without_directions(text_of(npc));
-    for (std::size_t i = *at + 1; i < file_.lines.size(); ++i) {
+    // Its replies (0x100e82d0): the lines after it, by number, as far as the
+    // next NPC line or a starting condition; those whose conditions fail are
+    // passed over, and the fourth that holds is the last (the packet sent
+    // to the client has room for four). Rows without a text are not among
+    // the lines, so a gap in the numbers ends nothing: Doris's "Goodbye."
+    // (6, after the empty 5) is offered with her 2 to 4.
+    int held = 0;
+    for (auto it = std::find(lines_.begin(), lines_.end(), *at); it != lines_.end() && ++it != lines_.end();) {
+        const std::size_t i = *it;
         const formats::DlgLine& r = file_.lines[i];
-        if (r.is_npc() || r.is_placeholder()) {
-            break; // The replies end at the first empty row.
-        }
-        if (is_starting_condition(r)) {
-            continue;
+        if (r.is_npc() || is_starting_condition(r)) {
+            break;
         }
         ReplyKind kind = ReplyKind::Normal;
         if (!holds(r.condition, &kind)) {
@@ -318,9 +333,12 @@ void Dialogue::say(int line) {
             if (!pending_) {
                 pending_ = i;
             }
-            continue;
+        } else {
+            replies_.push_back({without_directions(text_of(r)), kind, i});
         }
-        replies_.push_back({without_directions(text_of(r)), kind, i});
+        if (++held == 4) {
+            break;
+        }
     }
     if (!replies_.empty()) {
         pending_.reset();

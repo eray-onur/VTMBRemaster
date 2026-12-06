@@ -16,13 +16,15 @@ Each line is a record of 13 fields. Every field is wrapped in braces, and fields
 | 0 | Index. Normally equal to the record's 1-based position in the file. |
 | 1 | Text for a male player. On an NPC line, what the NPC says to a male player; on a reply, what the male player says. NPC text may start with an acting direction in `[brackets]`. |
 | 2 | Text for a female player (same rules). |
-| 3 | `#` marks an NPC line. On a player reply: the index of the NPC line it leads to, `0` to end the conversation, or occasionally a script expression (`RandomLine([571, 561])`). Empty on placeholder rows. |
+| 3 | `#` marks an NPC line. On a player reply: the index of the NPC line it leads to, `0` to end the conversation, or occasionally a script expression (`RandomLine([571, 561])`). Empty reads as 0. |
 | 4 | Condition. On replies, a Python expression deciding whether the reply is offered, with some extra forms: `Humanity -5`, `IsClan(pc,"Nosferatu")`, `Haggle 3; pc.CurrentMoney() >= 100`. On NPC lines it mostly holds statements such as `npc.SetDisposition("Anger", 3)` or `pc.SetCamera("tTherese")` (a [camera shot](camera_shots.md)). |
 | 5 | Action: Python statements run when the line is chosen or spoken. |
 | 6–11 | Unused. Empty in shipped files apart from one designer note. |
 | 12 | Malkavian variant of the text. Used on replies (8,585) and some NPC lines (68). Empty means the normal text is used. |
 
-Which replies belong to an NPC line is not stored. Replies are the unbroken run of records after an NPC line, up to the first empty row (or the next NPC line): Doris's opening offers its replies 2–4 but never 6, which follows an empty row 5, as footage of the original confirms. Indices are usually laid out in blocks of ten (NPC line 11, replies 12–15), with empty placeholder rows in between.
+Which replies belong to an NPC line is not stored. `vampire.dll` builds a table of lines as it reads the file (`CDialog::read_dialog_data`, `0x100e5f38`): a row whose first text column (1) is empty is **no line at all** (`read_line_data`, `0x100e61fd`, returns 0 for it and the row is dropped, whatever its other columns hold), and the lines kept are sorted by their numbers. An NPC line's replies (`0x100e82d0`) are then the lines after it in that table, as far as the next NPC line (or a starting condition's row); a line whose condition fails is passed over, and the fourth that holds is the last, since the packet sent to the client has room for four. So a gap in the numbers ends nothing: Doris's opening offers its replies 2 to 4 and then 6, "My guess, you don't serve my kind here. Goodbye.", past the empty row 5, as footage of the original shows (`dialogue_capture.mp4`: it is a Gangrel's reply 2). And a row with nothing but a Malkavian text (Jack's 335 and 336, left behind when their lines were cut) is not offered, even to a Malkavian. Indices are usually laid out in blocks of ten (NPC line 11, replies 12–15), with empty rows in between.
+
+Until 2026-12-06 OpenBL ended the replies at the first wholly empty row and took any other row for a line. That left out replies after a gap (most often the way out of a conversation: 1,601 reply rows in the shipped files follow a wholly empty row within their NPC line's block) and showed the Malkavian-only rows as blank replies. 636 rows in 113 files have no text in column 1 but something elsewhere: 97 only a Malkavian text, most of the rest only the `#` of an NPC line never written.
 
 ## How the original runs a conversation
 

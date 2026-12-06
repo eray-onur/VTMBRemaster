@@ -100,6 +100,11 @@ private:
     static std::string script_text(std::string text);
 
     formats::DlgFile file_;
+    // The file's lines as the original keeps them (CDialog::read_dialog_data,
+    // vampire.dll 0x100e5f38): the rows with a text in their first text
+    // column (a row without is no line at all), by their numbers. Each is a
+    // row of file_.lines.
+    std::vector<std::size_t> lines_;
     sim::World& world_;
     script::PythonHost& scripts_;
     sim::EntityId npc_;
