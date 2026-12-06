@@ -238,6 +238,30 @@ bool Player::ladder_move(World& world, const UserCommand& cmd, float dt) {
         } else {
             ladder_key_ = 0;
         }
+        // OpenBL's: the sides stop at the ladder's edge. The original keeps
+        // the climber on while any of the hull touches the ladder brush, so
+        // the side keys carry the body up to half its width past the edge,
+        // hanging beside the rungs, and then off (its first person shows
+        // only the drop). Here the middle of the hull, a hand's width (8)
+        // further along, must still be before the brush, at the feet or at
+        // the head.
+        if (const float sideways = dot(velocity_, perp); sideways != 0.0f && plen > 1e-4f) {
+            constexpr float kHand = 8.0f;
+            const float reach = std::abs(n[0]) * maxs()[0] + std::abs(n[1]) * maxs()[1] + kReach + 2.0f;
+            const float ahead = sideways * dt + (sideways > 0 ? kHand : -kHand);
+            bool over = false;
+            for (const float z : {mins()[2] + kHand, maxs()[2] - kHand}) {
+                const Vec3 from{feet_[0] + perp[0] * ahead, feet_[1] + perp[1] * ahead, feet_[2] + z};
+                const Vec3 to{from[0] - n[0] * reach, from[1] - n[1] * reach, from[2] - n[2] * reach};
+                const Trace edge = world.trace(from, to, {0, 0, 0}, {0, 0, 0}, contents::PlayerSolid, id());
+                over = over || (edge.fraction < 1.0f && (edge.contents & contents::Ladder));
+            }
+            if (!over) {
+                for (int k = 0; k < 3; ++k) {
+                    velocity_[k] -= perp[k] * sideways;
+                }
+            }
+        }
         if (on_floor && into > 0) {
             for (int k = 0; k < 3; ++k) {
                 velocity_[k] += n[k] * climb_speed;

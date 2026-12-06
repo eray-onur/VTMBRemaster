@@ -741,6 +741,22 @@ TEST_CASE("Player: ladders: climbing a ladder brush, and leaping off it") {
     CHECK(climbs(near, 4) == doctest::Approx(20.0f).epsilon(0.1));
     climbs(hold, 1);
     CHECK(climbs(near, 4) == doctest::Approx(-20.0f).epsilon(0.1));
+    // The side keys slide along it but stop at its edge, not off it (OpenBL's).
+    for (const float side : {1.0f, -1.0f}) {
+        UserCommand sideways = hold;
+        sideways.side = side;
+        const float at = player.feet()[2];
+        float moved = 0;
+        for (int i = 0; i < 80; ++i) {
+            const formats::Vec3 was = player.feet();
+            player.move(world, sideways, 0.05f);
+            moved += std::hypot(player.feet()[0] - was[0], player.feet()[1] - was[1]);
+        }
+        CHECK(player.on_ladder());
+        CHECK(player.feet()[2] == doctest::Approx(at).epsilon(0.01));
+        CHECK(moved > 2.0f);
+        CHECK(moved < 150.0f); // Not 4 seconds of it: stopped at the edge.
+    }
     UserCommand leap = hold;
     leap.jump = true;
     player.move(world, leap, 0.05f);
