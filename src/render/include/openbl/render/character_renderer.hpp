@@ -197,6 +197,13 @@ public:
     // not been posed yet.
     std::optional<std::array<float, 3>> attachment_position(std::int32_t entity, std::string_view attachment,
                                                             bool weapon = false) const;
+    // An attachment by its number (1 the model's first, as Source's
+    // GetAttachment counts) of the entity's own model: where it is and its
+    // axes (x forward, y left, z up) in the world; nullopt as above.
+    struct AttachmentFrame {
+        std::array<float, 3> origin{}, forward{}, left{}, up{};
+    };
+    std::optional<AttachmentFrame> attachment_frame(std::int32_t entity, std::size_t number) const;
     // Where a bone of a map entity's character is now, in the world (the pose
     // of the last update); nullopt if there is no such character or bone, or
     // it has not been posed yet.

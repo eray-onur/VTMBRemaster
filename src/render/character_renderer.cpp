@@ -301,6 +301,32 @@ std::optional<std::array<float, 3>> CharacterRenderer::attachment_position(std::
     return std::nullopt;
 }
 
+std::optional<CharacterRenderer::AttachmentFrame> CharacterRenderer::attachment_frame(std::int32_t entity,
+                                                                                        std::size_t number) const {
+    const Instance* inst = instance_of(entity);
+    if (!inst || !inst->posed || number == 0 || number > inst->model->mdl->attachments.size()) {
+        return std::nullopt;
+    }
+    const formats::MdlAttachment& at = inst->model->mdl->attachments[number - 1];
+    if (at.bone < 0 || static_cast<std::size_t>(at.bone) >= inst->model->mdl->bones.size()) {
+        return std::nullopt;
+    }
+    const auto bone = static_cast<std::size_t>(at.bone);
+    const std::array<float, 3> o{at.local[0][3], at.local[1][3], at.local[2][3]};
+    AttachmentFrame f;
+    f.origin = point_at(*inst, bone, o);
+    // Its axes: the ends of its matrix's columns, less its origin.
+    std::array<float, 3>* axes[] = {&f.forward, &f.left, &f.up};
+    for (std::size_t c = 0; c < 3; ++c) {
+        const std::array<float, 3> end =
+            point_at(*inst, bone, {o[0] + at.local[0][c], o[1] + at.local[1][c], o[2] + at.local[2][c]});
+        for (std::size_t k = 0; k < 3; ++k) {
+            (*axes[c])[k] = end[k] - f.origin[k];
+        }
+    }
+    return f;
+}
+
 std::optional<std::array<float, 3>> CharacterRenderer::bone_position(std::int32_t entity, std::string_view bone) const {
     const Instance* inst = instance_of(entity);
     if (!inst || !inst->posed) {

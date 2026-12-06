@@ -3209,6 +3209,9 @@ private:
                 if (a.kind == game::AnimEventAction::Kind::MuzzleFlash) {
                     muzzle_flash(ev.entity, readied_gun_, a, true, time);
                 }
+                if (const auto ej = game::ejection(ev.id, ev.options)) {
+                    eject(*ej);
+                }
                 continue;
             }
             // The werewolf's own events (CNPC_VWerewolf::HandleAnimEvent,
@@ -3278,6 +3281,54 @@ private:
     // muzzleflash_particle (viewmuzzleflash_particle in first person), else
     // MuzzleFlash_Emitter, at the weapon's attachment, and its smoke when the
     // event asks; each a second.
+    // Shells and clips out of the first-person weapon (docs/formats/models.md#shells-and-clips;
+    // CTempEnts::EjectBrass, 0x1003ca30): from its attachment (its origin if
+    // it has none), along the attachment's forward at 150 to 200 units a
+    // second plus the player's own speed, a shell scattered by up to 64
+    // across and 64 up; turning up to 256 degrees a second about each axis;
+    // falling, striking the world with its sound; gone after 5 to 6 s. A
+    // shell starts turned as the view is, a clip as the attachment.
+    // *OpenBL's:* every event throws (the original's first-person guard,
+    // 0x100ab53d, lets almost none through: a slip); the bounce is the
+    // point gibs' (half the speed into the surface back, friction on the ground).
+    void eject(const game::Ejection& ej) {
+        const sim::Player* p = simulation_->player();
+        if (!characters_ || !p) {
+            return;
+        }
+        render::CharacterRenderer::AttachmentFrame f;
+        if (const auto at = characters_->attachment_frame(render::CharacterRenderer::kViewModel, ej.attachment)) {
+            f = *at;
+        } else {
+            // "weapon does not have attachment for shell/clip ejection!": the eyes, along the view.
+            const formats::Vec3 eye = p->eye();
+            const float yaw = p->facing() / 57.29577951f;
+            f.origin = {eye[0], eye[1], eye[2]};
+            f.forward = {std::cos(yaw), std::sin(yaw), 0.0f};
+        }
+        const float fl = std::max(std::sqrt(f.forward[0] * f.forward[0] + f.forward[1] * f.forward[1] +
+                                            f.forward[2] * f.forward[2]),
+                                  1e-3f);
+        auto uniform = [&](float a, float b) { return std::uniform_real_distribution<float>(a, b)(melee_rng_); };
+        const std::string model = game::ejection_model(ej.type);
+        for (int i = 0; i < ej.count; ++i) {
+            const float speed = uniform(150.0f, 200.0f);
+            formats::Vec3 v{f.forward[0] / fl * speed, f.forward[1] / fl * speed, f.forward[2] / fl * speed};
+            const formats::Vec3& own = p->velocity();
+            for (int k = 0; k < 3; ++k) {
+                v[k] += own[k];
+            }
+            if (!ej.clip()) {
+                v[0] += uniform(-64.0f, 64.0f);
+                v[1] += uniform(-64.0f, 64.0f);
+                v[2] += uniform(0.0f, 64.0f);
+            }
+            const formats::Vec3 spin{uniform(-256.0f, 255.0f), uniform(-256.0f, 255.0f), uniform(-256.0f, 255.0f)};
+            const sim::EntityId gib = sim::throw_point_gib(*simulation_, model, {f.origin[0], f.origin[1], f.origin[2]},
+                                                           v, spin, 5.0f + uniform(0.0f, 1.0f));
+            sim::set_gib_sounds(*simulation_, gib, game::ejection_sounds(ej.type), game::ejection_volume(ej.type));
+        }
+    }
     void muzzle_flash(std::int32_t entity, const std::string& item, const game::AnimEventAction& a, bool view,
                       float time) {
         if (!particles_ || !characters_ || !simulation_->rules()) {

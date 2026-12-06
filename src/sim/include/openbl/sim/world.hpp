@@ -958,6 +958,11 @@ EntityId spawn_from_maker(World& world, EntityId maker, bool force);
 // pitch and yaw), fading out after `life` seconds.
 EntityId throw_point_gib(World& world, std::string_view model, const formats::Vec3& origin,
                          const formats::Vec3& velocity, const formats::Vec3& spin, float life);
+// What a thrown gib sounds like as it strikes (an ejected shell's or clip's,
+// the client's CTempEnts::PlaySound 0x1003cfe0): one of `files` at
+// `volume` times its speed into the surface over 350 (1 at most), 75 dB,
+// every time at 200 units a second or more, else one time in four.
+void set_gib_sounds(World& world, EntityId gib, std::vector<std::string> files, float volume);
 // An NPC a maker made has been killed: the maker's OnNPCDied (hurt_npc calls it).
 void maker_child_died(World& world, EntityId child);
 

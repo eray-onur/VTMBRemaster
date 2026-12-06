@@ -293,7 +293,30 @@ Blend grids step evenly from the start to the end value. Andrei's `run` blends `
 | 1003 | 26 | `1`..`3` | fires the entity's numbered animation output (a monster class's table at `0x730`; not built); 1005 (1 use) `MX_CHARGE_ROAR` a sound |
 | 2022, 2060, 2100, 2101, 2006, 2021, 2040, 3001–3200 | 180 | `-22`, `Exhale 1.0 0.25 0.75` | knockback and breathing details, monsters' attack frames (OpenBL's melee uses the hit windows instead) |
 | 5001, 5003, 5011, 5013, 5021, 5023 | 146 | `4`, `0` | a gun's muzzle flash (`client.dll` `0x1009c970`, the weapon's model; `0x10099c00`, the view model's): at the weapon model's attachment `0` (5001, 5013), `1` (5003, 5021) or `2` (5011, 5023), with smoke for the first three. The emitters are the item's `muzzleflash_particle` and `muzzlesmoke_particle` (the view model's `viewmuzzleflash_particle`, `viewmuzzlesmoke_particle`; 7 items name them: `W_ThirtyEight_Emitter`, `W_SuperShotgun_Emitter`...), else `MuzzleFlash_Emitter`. The options (`4`) are not read. `CharacterRenderer::attachment_position`; the viewer's `muzzle_flash` |
-| 6001–6004, 6011–6014, 5101, 5102, 5105 | 65 | `0 6`, `3`, `ACT_VM_IDLE2` | guns' shells (`<type> <count>` ejected by the effects manager; the shell model is not known), reload details by attachment, the view model's next activity; not built |
+| 6001–6004, 6011–6014 | 57 | `0`, `2 3`, `4` | a weapon's shells and clips thrown out ([below](#shells-and-clips)); 6003, 6004, 6011, 6012 and 6014 are handled but never used |
+| 5101, 5102, 5105 | 8 | `ACT_VM_IDLE2` | reload details by attachment, the view model's next activity; not built |
+
+### Shells and clips
+
+The client throws them out on the events 6001 to 6004 and 6011 to 6014 (`C_BaseViewModel::FireEvent`, `0x100ab530`, for the first-person weapon; `C_BaseCombatWeapon::OnFireEvent`, `0x1009c970`, for a weapon in someone's hands, by its own attachments, when its owner is not the player or the view is third person). Characters' models have no case for them, so the 12 on the shared `move_and_ranged.mdl` (the Anaconda's and the Glock's reloads, the shotguns') do nothing.
+
+- **The event:** 6001 to 6004, options `"<type> <count>"` (1 and 1 if not given), at the attachment numbered id − 6000 (1 the model's first); 6011 to 6014, one of type `options`, at attachment id − 6010. No such attachment: the entity's origin and angles, with the console's "weapon does not have attachment for shell/clip ejection!".
+- **The models** (`CTempEnts::EjectBrass`, `0x1003ca30`; nothing with `cl_ejectbrass` or `cl_v_combat_effects` 0), by type, from `models/weapons/ejection/`: 0 `shell`, 1 `shell_rifle`, 2 `shell_shotgun`, 3 `clip_uzi`, 4 `clip_mac10`, 5 `clip_supershotgun`; any other type nothing.
+- **The flight:** along the attachment's forward at 150 to 200 units a second plus the entity's own speed; a shell scattered by up to 64 either way across and 0 to 64 up, a clip not. A shell starts turned as the gun is, a clip as the attachment; turning −256 to 255 degrees a second about each axis; falling, striking the world, fading out after 5 to 6 s.
+- **The sounds** as it strikes (`0x1003cfe0`): `weapons/ejection/drop_shell_1` to `3` at 0.8, `drop_shotgun_shell_` at 0.5, `drop_clip_` at 0.8, times its speed into the surface over 350 (1 at most); every time at 200 units a second or more, else one time in four; 75 dB.
+
+| Model | Event | Throws |
+|---|---|---|
+| Desert Eagle, Glock, Remington, Steyr AUG | 6001 on firing | a shell (the rifles a rifle shell) |
+| Ithaca M37 | 6001 at 0.73 of the pump | a shotgun shell |
+| Uzi, Mac-10 | 6002 at 0.33 of firing; 6013 on reloading | a shell; a clip |
+| Super shotgun | 6002 on firing; 6013 on reloading | shotgun shells; its clip |
+
+OpenBL: `game::ejection`, `game::ejection_model`; the viewer's `eject` throws point gibs (`sim::throw_point_gib`, `sim::set_gib_sounds`) from the view model's attachment (`CharacterRenderer::attachment_frame`). Others' weapons throw none (OpenBL draws no events of weapon models in hands). Test: `tests/test_anim_events.cpp`.
+
+*OpenBL's:* every event throws: the original's first-person guard (`0x100ab53d`) lets the code run only on the first pass after a sequence starts, with the carried-over cycle at 0.9 or more, so almost nothing is thrown in first person (*read from code; to compare with the game*); the bounce is the point gibs' (half the speed into the surface back, friction on the ground; the original's temp entity's was not read).
+
+*Slips, kept:* the Mac-10's reload throws the Uzi's clip and the Uzi's the Mac-10's (types 3 and 4 swapped); the Glock's reload names type 6 (`clip_glock.mdl`, loaded), which `EjectBrass` refuses, so it throws nothing (and its view model has no attachment 3); `v_rem700_bach` and `v_holylight` have no attachments at all, and the Remington and the Steyr throw from their `muzzleflash` attachment.
 
 OpenBL collects the events every character's sequence crosses each frame (`CharacterRenderer::take_anim_events`, `anim::events_between`) and `game::anim_event_action` says what each asks: the viewer starts the emitters, holds the ornaments and plays the sounds. Tests: `tests/test_anim_events.cpp`.
 

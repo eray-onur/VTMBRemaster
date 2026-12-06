@@ -20,6 +20,7 @@ add_library(openbl_game
     npc_places.cpp
     followers.cpp
     npc_voices.cpp
+    anim_events.cpp
     chang_brothers.cpp
     npc_walk.cpp
     choreo_scenes.cpp

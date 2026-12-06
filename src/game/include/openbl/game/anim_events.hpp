@@ -13,8 +13,27 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace openbl::game {
+
+// A shell or a clip a weapon throws out (docs/formats/models.md#shells-and-clips):
+// the client's events 6001-6004 and 6011-6014 (C_BaseViewModel::FireEvent,
+// 0x100ab530), CTempEnts::EjectBrass's models and sounds (0x1003ca30).
+struct Ejection {
+    std::size_t attachment = 1; // The model's attachment by number (1 its first).
+    int type = 1;               // 0 shell, 1 rifle shell, 2 shotgun shell, 3 Uzi clip, 4 Mac-10 clip, 5 super shotgun clip.
+    int count = 1;
+    bool clip() const { return type >= 3; }
+};
+// 6001-6004: "type count" (both 1 if not given) at attachment id - 6000;
+// 6011-6014: one of type `options` at attachment id - 6010. A type out of
+// 0 to 5 throws nothing (EjectBrass refuses it: the Glock's clip, 6).
+std::optional<Ejection> ejection(std::int32_t id, std::string_view options);
+// Its model (models/weapons/ejection/...), its bounce sounds and their volume.
+std::string ejection_model(int type);
+std::vector<std::string> ejection_sounds(int type);
+float ejection_volume(int type);
 
 struct AnimEventAction {
     enum class Kind {

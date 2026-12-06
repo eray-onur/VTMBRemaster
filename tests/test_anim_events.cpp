@@ -153,3 +153,35 @@ TEST_CASE("Animation events integration: the shipped models' events, by sequence
     CHECK(gfs.exists("particles/W_ThirtyEight_Emitter.txt"));
     CHECK(gfs.exists("particles/MuzzleFlash_Emitter.txt"));
 }
+
+TEST_CASE("Animation events: shells and clips (6001-6004, 6011-6014)") {
+    using openbl::game::ejection;
+    // 6001-6004: "type count" at attachment id - 6000 (1 the first).
+    auto e = ejection(6001, "0");
+    REQUIRE(e);
+    CHECK(e->attachment == 1);
+    CHECK(e->type == 0);
+    CHECK(e->count == 1);
+    CHECK_FALSE(e->clip());
+    e = ejection(6002, "2 3");
+    REQUIRE(e);
+    CHECK(e->attachment == 2);
+    CHECK(e->type == 2);
+    CHECK(e->count == 3);
+    e = ejection(6003, "");
+    REQUIRE(e);
+    CHECK(e->type == 1); // Both 1 if not given.
+    // 6011-6014: one of type `options` at attachment id - 6010.
+    e = ejection(6013, "4");
+    REQUIRE(e);
+    CHECK(e->attachment == 3);
+    CHECK(e->type == 4);
+    CHECK(e->clip());
+    // The Glock's clip (6) is refused, as EjectBrass refuses it; other ids are none.
+    CHECK_FALSE(ejection(6013, "6"));
+    CHECK_FALSE(ejection(6005, "0"));
+    CHECK(openbl::game::ejection_model(3) == "models/weapons/ejection/clip_uzi.mdl");
+    CHECK(openbl::game::ejection_sounds(2).front() == "weapons/ejection/drop_shotgun_shell_1.wav");
+    CHECK(openbl::game::ejection_volume(2) == doctest::Approx(0.5f));
+    CHECK(openbl::game::ejection_volume(4) == doctest::Approx(0.8f));
+}
