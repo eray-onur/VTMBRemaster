@@ -29,11 +29,36 @@ Only in the idle state, and first: `SelectFollowerSchedule` (`0x102b93c0`) comes
 - **Otherwise:** it waits 2 to 3 s, facing the boss, and chooses again; sooner if the boss comes within the back-away distance or goes beyond walk + 10.
 - **No way there:** it stands 2 to 3 s, facing the boss, and tries again. It never teleports.
 
-**Its relationships** (`IRelationType`, `0x10299da0`): a follower likes its boss, hates whatever the boss hates, the boss's enemy and anyone who hates the boss or targets it, and else takes the boss's relationship; others hate the followers of those they hate.
-
 **Level changes:** a follower never goes with the player (the transition list, `0x101c7ff0`, takes only the player, what the player holds and global entities); the scripts disband the prostitutes at every hub's level change (`resetHos`), and the cemetery shows a prostitute of its own (`ProstituteCem`). Pedestrians coming back into a map by a level change are put back where they spawned and lose their boss (`0x103a25a0`) unless their `level_reset_type` is 2 (Samantha).
 
-**Dominate's Possession** (`DoPossession`, `0x102c51a0`) is built on it: the caster becomes the victim's boss, type Combat.
+## Their relationships
+
+`IRelationType` (`0x10299da0`): a follower likes its boss, hates whatever the boss hates, the boss's enemy and anyone who hates the boss or targets it, and else takes the boss's relationship; others hate the followers of those they hate. So a follower fights its boss's enemies, and they fight it: `SCHED_TROIKA_FOLLOW` breaks off on `COND_NEW_ENEMY` and `COND_SEE_ENEMY`, and the fight's schedules have it. Once no one it hates is left, it follows again.
+
+OpenBL (`game::NpcCombat::hates`, `hates_player`): an NPC hates the player when its `player_reaction` is `D_HT` or the player struck it, never when the player is its boss; it hates the NPC it fights. A follower hates whoever hates its boss or fights it, and whomever an NPC boss fights; any NPC hates the followers of those it hates. A fighter's foe is the player or an NPC (`game::Foe`): the NPCs' fights (melee, guns, cover, kicked props) are the same against either, and a blow names whom it lands on (`NpcBlow::victim`). The viewer resolves a blow on an NPC as on the player, the victim's sheet defending (`resolve_blow_on_npc`): it may dodge or block a blow with its weapon, the attacker recoiling; it cannot dodge a shot; struck, it is knocked back and turns on the attacker (unarmed, it flees), and its death is the attacker's kill, not the player's. The console says `combat: man turns on thug_outback`.
+
+*OpenBL's:*
+- whom it fights: the nearest it sees of those it hates, looked over twice a second (Source's `GetBestEnemy` weighs the relationships' priorities first; not read);
+- an NPC sees another as its senses see a place (`Perception::sees_place`: its look distance, its view cone, a clear line to the eyes), touching counts, light and stealth play no part;
+- followers' fights are looked for five times a second: a follower that sees one it hates, or one that sees a follower it hates, joins;
+- the melee keeps two places round each NPC foe as round the player; a shot on an NPC meets its hull, not its hitboxes; the Chang brothers throw their energy balls only at the player.
+
+## Possession
+
+Dominate 4 (`Dominate_Possession`, 3 blood): "The victim will desperately attack anyone who means you harm, until the victim eventually dies of cardiac arrest." Its human hit (`Hit_Human`, 20 to 35 s; 10 to 15 s for `DisciplineStrata` partial resisters, 1 to 2 s for `Strata_Kill`) runs `SCHED_TROIKA_D_POSSESSION` (`NO_DIALOG_PERSISTENT`, `D_AUTO_FEEDABLE`, then `SCHED_TROIKA_FOLLOW`) with `DoPossession` set; its `OnEnd` runs `SCHED_TROIKA_D_SUICIDE`, the death sequence and death as the player's kill.
+
+`DoPossession` (`0x102c51a0`, called by the hit at `0x101dfd74`):
+- the victim forgets its enemy when it hated it, and the caster when it hated them;
+- fists when it holds no weapon (the troika's vtable slot `0x4c0`, `0x102b5b20`: `item_w_fists`);
+- `player D_LI 99` when the caster is the player;
+- the caster its follower boss (`0x102c4470`: `!player`, else the caster's name), type `Combat`;
+- its state idle, the caster kept at `+0x60ac`.
+
+Nothing clears the boss afterwards (only the constructor and `ResolveFollowerBoss` write it); the death at the end makes that moot.
+
+OpenBL: `game::possess`, run by `game::DisciplineVictims` on the hit, which keeps the victim out of the reactions while it lasts (`possessed`); the end's suicide is the hit's `OnEnd` schedule, as for Berserk and Bedlam ([disciplines.md](disciplines.md#powers-aimed-at-others)). Test: "Followers: a possessed NPC and its boss's enemy fight each other" in `tests/test_followers.cpp` (`sm_warehouse_1`'s `thug_outback`).
+
+*OpenBL's:* no more talking is `will_talk` 0; `D_AUTO_FEEDABLE` is not read (the victim is feedable as anyone is).
 
 ## The scripts' tests
 
@@ -42,14 +67,14 @@ Only in the idle state, and first: `SelectFollowerSchedule` (`0x102b93c0`) comes
 
 ## OpenBL
 
-`sim::Npc::follower_boss`, `follower_type` and the inputs; `sim::FollowerRules`, `sim::resolve_follower_boss` (`openbl/sim/follower.hpp`); `game::Followers` walks them, its owner `NpcOwner::Following` ranked before patrols and places; the scripts' `IsFollowerOf` and `HasWeaponEquipped` (on the player and on NPCs), the player's item in hand kept by the viewer (`sim::Player::active_weapon`). The console says `follower: NAME walks to its boss` and the like. Tests: `tests/test_followers.cpp` (Ash in `hw_ash_sewer_1`), `tests/test_script.cpp`.
+`sim::Npc::follower_boss`, `follower_type` and the inputs; `sim::FollowerRules`, `sim::resolve_follower_boss` (`openbl/sim/follower.hpp`); `game::Followers` walks them, its owner `NpcOwner::Following` ranked before patrols and places; their fights are `game::NpcCombat`'s ([above](#their-relationships)); the scripts' `IsFollowerOf` and `HasWeaponEquipped` (on the player and on NPCs), the player's item in hand kept by the viewer (`sim::Player::active_weapon`). The console says `follower: NAME walks to its boss` and the like. Tests: `tests/test_followers.cpp` (Ash in `hw_ash_sewer_1`), `tests/test_script.cpp`.
 
 *OpenBL's:*
 - `!enemy` names no one (the sim keeps no NPC's enemy), so it disbands;
 - an NPC's item in hand is its `additionalequipment`;
 - SetFollowerBoss's other effects are left out: forgetting its enemy and memory, the flags `0x3008` at `+0x5b84` (meaning unknown), and the refusal of an NPC in a squad (OpenBL has no squads).
 
-*Not built yet:* the relationships (a follower fights or flees by its own reactions), the pedestrians' reset on coming back into a map, Possession's following, the warnings the original prints.
+*Not built yet:* the pedestrians' reset on coming back into a map, the warnings the original prints.
 
 ## The original's slips
 

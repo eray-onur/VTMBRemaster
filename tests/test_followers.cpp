@@ -1,6 +1,9 @@
+#include "openbl/formats/bsp.hpp"
+#include "openbl/game/discipline_victims.hpp"
 #include "openbl/game/followers.hpp"
 #include "openbl/game/nav.hpp"
 #include "openbl/game/npc_actions.hpp"
+#include "openbl/game/npc_combat.hpp"
 #include "openbl/game/session.hpp"
 #include "openbl/sim/npc.hpp"
 #include "openbl/sim/player.hpp"
@@ -114,4 +117,97 @@ TEST_CASE("Followers: Ash follows the player through the sewer, and backs away w
     CHECK(followers.doing(ash) == game::Followers::Doing::BackAway);
     run(4.0f);
     CHECK(distance(w.entity(ash)->position(), player.feet()) > 64.0f);
+}
+
+TEST_CASE("Followers: a possessed NPC and its boss's enemy fight each other") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/sm_warehouse_1.bsp"));
+    sim::World world(bsp);
+    world.set_rules(&rules);
+    world.set_player_character(sim::Character::from_template(rules, "Player_Brujah", 1));
+    world.start();
+    sim::Player& player = world.spawn_player();
+    world.advance(0.1);
+    game::NpcCombat combat(fs);
+    game::NpcActions actions(fs);
+    std::mt19937 rng(7);
+    const auto thugs = world.find_by_name("thug_outback");
+    REQUIRE(thugs.size() == 1);
+    const sim::EntityId thug = thugs[0];
+    world.fire_input(thug, "ScriptUnhide", {}, sim::kNoEntity, sim::kNoEntity);
+    REQUIRE(world.entity(thug)->hates_player());
+    // Another man of the map, neither hating the player nor following.
+    sim::EntityId man = sim::kNoEntity, other = sim::kNoEntity;
+    for (sim::EntityId id = 0; id < world.entity_count(); ++id) {
+        const sim::Entity* e = world.entity(id);
+        if (id == thug || !e || !world.character(id) || !sim::npc_character_class(e->classname()) ||
+            e->hates_player() || std::string_view(e->classname()).find("Rat") != std::string_view::npos) {
+            continue;
+        }
+        (man == sim::kNoEntity ? man : other) = id;
+        if (other != sim::kNoEntity) {
+            break;
+        }
+    }
+    REQUIRE(man != sim::kNoEntity);
+    CHECK_FALSE(combat.hates(world, man, thug));
+    CHECK(combat.hates(world, thug, player.id()));
+
+    // Possessed by the player: the player its boss (Combat), liked; the
+    // thug hates it as a follower of the player, and it hates the thug.
+    game::possess(world, combat, man, player.id());
+    auto* npc = dynamic_cast<sim::Npc*>(world.entity(man));
+    REQUIRE(npc);
+    CHECK(npc->follower_boss(world) == player.id());
+    CHECK(npc->value("follower_type") == "Combat");
+    CHECK_FALSE(combat.hates_player(world, man));
+    CHECK(combat.hates(world, man, thug));
+    CHECK(combat.hates(world, thug, man));
+    CHECK_FALSE(combat.hates(world, man, player.id()));
+    if (other != sim::kNoEntity) {
+        CHECK_FALSE(combat.hates(world, man, other));
+    }
+    REQUIRE(combat.armed(world, man)); // Its weapon, or the fists it was given.
+    // Struck by the player, it does not turn on them.
+    combat.provoke(world, man);
+    CHECK_FALSE(combat.fighting(man));
+
+    // Put 150 units in front of the thug, the player far off: they fight.
+    world.entity(thug)->set_value("angles", "0 0 0");
+    const formats::Vec3 at = world.entity(thug)->position();
+    bool placed = false;
+    for (const float yaw : {0.0f, 90.0f, 180.0f, 270.0f}) {
+        const float r = yaw / 57.29578f;
+        const formats::Vec3 to{at[0] + 150.0f * std::cos(r), at[1] + 150.0f * std::sin(r), at[2]};
+        const sim::Trace clear = world.trace({at[0], at[1], at[2] + 64}, {to[0], to[1], to[2] + 64}, {0, 0, 0},
+                                             {0, 0, 0}, sim::contents::Solid, thug);
+        if (clear.fraction == 1.0f) {
+            world.entity(man)->place(world, to, yaw + 180.0f);
+            world.entity(thug)->set_value("angles", "0 " + std::to_string(yaw) + " 0");
+            placed = true;
+            break;
+        }
+    }
+    REQUIRE(placed);
+    int on_man = 0, on_thug = 0, on_player = 0;
+    for (int i = 1; i <= 60 * 15; ++i) {
+        const float t = i / 60.0f;
+        world.advance(1.0 / 60.0);
+        for (const game::NpcBlow& b : combat.update(world, actions, player, t, rng)) {
+            (b.victim == man ? on_man : b.victim == thug ? on_thug : on_player) += 1;
+        }
+        actions.update(world, t);
+    }
+    CHECK(combat.fighting(man));
+    CHECK(combat.foe(man) == thug);
+    CHECK(combat.fighting(thug));
+    CHECK(combat.foe(thug) == man);
+    CHECK(on_thug >= 1);
+    CHECK(on_man >= 1);
+    CHECK(on_player == 0);
 }

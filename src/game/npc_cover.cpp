@@ -316,7 +316,7 @@ void NpcCombat::leave_cover(sim::World& world, sim::EntityId id, Fighter& f, flo
     f.aiming = false; // In the open it aims anew before its first shot.
 }
 
-bool NpcCombat::cover_think(sim::World& world, NpcActions& actions, const sim::Player& player, sim::EntityId id,
+bool NpcCombat::cover_think(sim::World& world, NpcActions& actions, const Foe& player, sim::EntityId id,
                             Fighter& f, sim::Entity& e, bool sees, bool knows, bool can_shoot, const formats::Vec3& aim,
                             float time, float dt, std::mt19937& rng, std::vector<NpcBlow>& blows) {
     using Cover = Fighter::Cover;
@@ -577,7 +577,7 @@ bool NpcCombat::cover_think(sim::World& world, NpcActions& actions, const sim::P
     const bool after_wait = std::exchange(c.after_wait, false);
     if (can_shoot) {
         c.peeks = std::max(c.peeks - 2, 0);
-        if (!player_gun_) {
+        if (!(player.player ? player_gun_ : shoots(player.id()))) {
             // A fighter without a gun: out, aiming, then firing from there
             // (_HINT_VS_MELEE, then _VS_MELEE_ATK while out).
             c.plan = Cover::Plan::Melee;

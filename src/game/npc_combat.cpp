@@ -1,5 +1,6 @@
 #include "openbl/game/npc_combat.hpp"
 
+#include "openbl/sim/npc.hpp"
 #include "openbl/sim/zombie.hpp"
 
 #include "openbl/formats/keyvalues.hpp"
@@ -61,6 +62,23 @@ constexpr float kStepSize = 18.0f;   // As the player's.
 constexpr std::int32_t kMask = sim::contents::Solid | sim::contents::Window | sim::contents::Grate |
                                sim::contents::Moveable | sim::contents::MonsterClip | sim::contents::Monster;
 
+// OpenBL's: how often a fighter looks over whom it hates for the nearest,
+// and how often followers' fights are looked for.
+constexpr float kChooseEvery = 0.5f, kJoinEvery = 0.2f;
+
+// An NPC's follower boss (kNoEntity: none).
+sim::EntityId boss_of(const sim::World& world, sim::EntityId id) {
+    const auto* n = dynamic_cast<const sim::Npc*>(world.entity(id));
+    return n ? n->follower_boss(world) : sim::kNoEntity;
+}
+
+// A character NPC alive and about.
+bool alive_npc(sim::World& world, sim::EntityId id) {
+    const sim::Entity* e = world.entity(id);
+    const sim::Character* c = world.character(id);
+    return e && !e->hidden() && !e->removed() && sim::npc_character_class(e->classname()) && c && !sim::dead(*c);
+}
+
 std::string upper(std::string s) {
     for (char& c : s) {
         c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
@@ -79,6 +97,180 @@ std::string NpcCombat::weapon_suffix(const sim::Rules& rules, std::string_view i
         return upper(def->second.anim_prefix);
     }
     return gun_class(def->first, def->second.anim_prefix);
+}
+
+Foe Foe::of(const sim::Player& player) {
+    return {player.id(), true, player.feet(), player.eye(), player.mins(), player.maxs()};
+}
+
+Foe Foe::of(const sim::Entity& npc) {
+    const sim::NpcHull hull = sim::npc_hull(npc);
+    const formats::Vec3 at = npc.position();
+    return {npc.id(), false, at, {at[0], at[1], at[2] + 64.0f}, hull.mins, hull.maxs};
+}
+
+bool NpcCombat::hates_player(const sim::World& world, sim::EntityId id) const {
+    const sim::Entity* e = world.entity(id);
+    const sim::Player* p = world.player();
+    if (!e || !p || id == p->id() || boss_of(world, id) == p->id()) {
+        return false; // A follower likes its boss.
+    }
+    if (e->hates_player()) {
+        return true;
+    }
+    const auto it = fighters_.find(id);
+    return it != fighters_.end() && it->second.player_enemy;
+}
+
+bool NpcCombat::hates(const sim::World& world, sim::EntityId a, sim::EntityId b) const {
+    if (a == b) {
+        return false;
+    }
+    const sim::Player* p = world.player();
+    const sim::EntityId player = p ? p->id() : sim::kNoEntity;
+    // Without the followers' rules: x hates the player as above; an NPC
+    // the one it fights. (The player's own hatred is never asked.)
+    const auto plain = [&](sim::EntityId x, sim::EntityId y) {
+        if (x == sim::kNoEntity || y == sim::kNoEntity || x == player) {
+            return false;
+        }
+        if (y == player) {
+            return hates_player(world, x);
+        }
+        const auto it = fighters_.find(x);
+        return it != fighters_.end() && it->second.hostile && it->second.foe == y;
+    };
+    // A follower: its boss liked; who hates the boss, or whom the boss fights, hated.
+    if (const sim::EntityId boss = boss_of(world, a); boss != sim::kNoEntity) {
+        if (b == boss) {
+            return false;
+        }
+        if (plain(b, boss) || plain(boss, b)) {
+            return true;
+        }
+    }
+    // The followers of those it hates.
+    if (const sim::EntityId boss = boss_of(world, b); boss != sim::kNoEntity && boss != a && plain(a, boss)) {
+        return true;
+    }
+    return plain(a, b);
+}
+
+bool NpcCombat::sees_npc(sim::World& world, sim::EntityId id, const sim::Entity& e, const Foe& foe) const {
+    const formats::Vec3 at = e.position(), to = foe.feet();
+    if (std::hypot(at[0] - to[0], at[1] - to[1]) < 48.0f && std::abs(at[2] - to[2]) < 72.0f) {
+        return true;
+    }
+    return world.perception().sees_place(world, id, foe.eye());
+}
+
+bool NpcCombat::choose_foe(sim::World& world, sim::EntityId id, Fighter& f, const sim::Entity& e, float time) {
+    const sim::Player* p = world.player();
+    const bool player_hated = p && !p->dead() && hates_player(world, id);
+    const bool valid = f.foe == sim::kNoEntity ? player_hated : alive_npc(world, f.foe) && hates(world, id, f.foe);
+    if (valid && time < f.next_choose) {
+        return true;
+    }
+    f.next_choose = time + kChooseEvery;
+    const formats::Vec3 at = e.position();
+    std::optional<sim::EntityId> best; // kNoEntity: the player.
+    float nearest = 1e30f;
+    if (player_hated) {
+        const sim::Awareness* a = world.perception().awareness(id);
+        if (!a || a->sees || f.foe == sim::kNoEntity) {
+            best = sim::kNoEntity;
+            nearest = std::hypot(p->feet()[0] - at[0], p->feet()[1] - at[1]);
+        }
+    }
+    if (any_followers_ || f.foe != sim::kNoEntity) {
+        for (sim::EntityId x = 0; x < world.entity_count(); ++x) {
+            if (x == id || !alive_npc(world, x) || !hates(world, id, x)) {
+                continue;
+            }
+            const sim::Entity& o = *world.entity(x);
+            const formats::Vec3 to = o.position();
+            const float d = std::hypot(to[0] - at[0], to[1] - at[1]);
+            if (d < nearest && d <= kSight && sees_npc(world, id, e, Foe::of(o))) {
+                nearest = d;
+                best = x;
+            }
+        }
+    }
+    sim::EntityId next = f.foe;
+    if (best) {
+        next = *best;
+    } else if (!valid) {
+        if (!player_hated) {
+            return false;
+        }
+        next = sim::kNoEntity;
+    }
+    if (next != f.foe) {
+        // A new foe: its hunt and its place in the melee start over.
+        brawl_leave(id, f);
+        f.foe = next;
+        f.lost_at = -1;
+        f.hunt = Fighter::Hunt::None;
+        f.path.clear();
+        f.fighter.stop();
+        if (next != sim::kNoEntity) {
+            f.next_look = -1;
+        }
+        log_.push_back(name_of(e) + " turns on " +
+                       (next == sim::kNoEntity ? std::string("the player") : name_of(*world.entity(next))));
+    }
+    return true;
+}
+
+void NpcCombat::join_followers_fights(sim::World& world, float time) {
+    if (time < next_join_) {
+        return;
+    }
+    next_join_ = time + kJoinEvery;
+    std::vector<sim::EntityId> followers;
+    for (sim::EntityId id = 0; id < world.entity_count(); ++id) {
+        if (alive_npc(world, id) && boss_of(world, id) != sim::kNoEntity) {
+            followers.push_back(id);
+        }
+    }
+    any_followers_ = !followers.empty();
+    const auto join = [&](sim::EntityId a, sim::EntityId b) {
+        if (fighting(a) || (busy_ && busy_(a)) || (handled_ && handled_(a))) {
+            return;
+        }
+        const sim::Entity* e = world.entity(a);
+        Fighter* f = fighter(world, a);
+        if (!f || !e || !sees_npc(world, a, *e, Foe::of(*world.entity(b)))) {
+            return;
+        }
+        if (!f->hostile) {
+            ++sightings_[a];
+        }
+        brawl_leave(a, *f);
+        f->hostile = true;
+        f->foe = b;
+        f->next_look = -1;
+        f->lost_at = -1;
+        f->hunt = Fighter::Hunt::None;
+        f->path.clear();
+        f->next_choose = time + kChooseEvery;
+        world.perception().set_alert(a, true);
+        cues_.push_back({a, Cue::Spotted});
+        log_.push_back(name_of(*e) + " turns on " + name_of(*world.entity(b)));
+    };
+    for (const sim::EntityId follower : followers) {
+        for (sim::EntityId x = 0; x < world.entity_count(); ++x) {
+            if (x == follower || !alive_npc(world, x)) {
+                continue;
+            }
+            if (hates(world, follower, x)) {
+                join(follower, x);
+            }
+            if (hates(world, x, follower)) {
+                join(x, follower);
+            }
+        }
+    }
 }
 
 NpcCombat::Fighter* NpcCombat::fighter(sim::World& world, sim::EntityId id) {
@@ -190,6 +382,9 @@ void NpcCombat::refit(sim::World& world, sim::EntityId id) {
 
 void NpcCombat::reset(std::optional<NavGraph> graph) {
     places_.clear();
+    npc_places_.clear();
+    any_followers_ = false;
+    next_join_ = 0;
     no_attack_until_ = 0;
     fighters_.clear();
     unarmed_.clear();
@@ -294,6 +489,10 @@ bool NpcCombat::armed(sim::World& world, sim::EntityId id) {
 }
 
 void NpcCombat::provoke(sim::World& world, sim::EntityId id) {
+    const sim::Player* p = world.player();
+    if (p && boss_of(world, id) == p->id()) {
+        return; // A follower never turns on its boss.
+    }
     if (Fighter* f = fighter(world, id)) {
         if (!f->hostile) {
             ++sightings_[id];
@@ -301,11 +500,51 @@ void NpcCombat::provoke(sim::World& world, sim::EntityId id) {
         if (!f->hostile || f->next_look >= 0) {
             cues_.push_back({id, Cue::Spotted});
         }
+        if (f->foe != sim::kNoEntity) {
+            brawl_leave(id, *f);
+            f->foe = sim::kNoEntity;
+            f->lost_at = -1;
+            f->hunt = Fighter::Hunt::None;
+            f->path.clear();
+        }
+        f->player_enemy = true;
         f->hostile = true;
         f->next_look = -1; // Struck: it knows where the player is.
         f->struck_at = world.time();
         world.perception().set_alert(id, true); // Fighting, it sees as far as it looks.
     }
+}
+
+void NpcCombat::provoke(sim::World& world, sim::EntityId id, sim::EntityId by) {
+    const sim::Player* p = world.player();
+    if (p && by == p->id()) {
+        provoke(world, id);
+        return;
+    }
+    if (by == id || by == sim::kNoEntity || boss_of(world, id) == by || !alive_npc(world, by)) {
+        return;
+    }
+    Fighter* f = fighter(world, id);
+    if (!f) {
+        return;
+    }
+    if (!f->hostile) {
+        ++sightings_[id];
+    }
+    if (!f->hostile || f->next_look >= 0 || f->foe != by) {
+        cues_.push_back({id, Cue::Spotted});
+    }
+    if (f->foe != by) {
+        brawl_leave(id, *f);
+        f->foe = by;
+        f->lost_at = -1;
+        f->hunt = Fighter::Hunt::None;
+        f->path.clear();
+    }
+    f->hostile = true;
+    f->next_look = -1;
+    f->struck_at = world.time();
+    world.perception().set_alert(id, true);
 }
 
 bool NpcCombat::fighting(sim::EntityId id) const {
@@ -437,7 +676,7 @@ namespace {
 // Whether an NPC's way to the player is clear (0x102a11d0, before it runs
 // up in a melee): a box twice its hull across and 12 units tall, from its
 // eyes to the player's, meets nothing on the way but them.
-bool way_clear(sim::World& world, sim::EntityId id, const formats::Vec3& at, const sim::Player& player) {
+bool way_clear(sim::World& world, sim::EntityId id, const formats::Vec3& at, const Foe& player) {
     const formats::Vec3 eye{at[0], at[1], at[2] + 64.0f};
     const formats::Vec3 lo{sim::kNpcHullMins[0] * 2.0f, sim::kNpcHullMins[1] * 2.0f, -6.0f};
     const formats::Vec3 hi{sim::kNpcHullMaxs[0] * 2.0f, sim::kNpcHullMaxs[1] * 2.0f, 6.0f};
@@ -452,7 +691,7 @@ constexpr float kKickGiveUp = 6.0f;   // OpenBL's: seconds it tries to get behin
 
 } // namespace
 
-sim::EntityId kick_prop_for(const sim::World& world, sim::EntityId npc, const formats::Vec3& at, const sim::Player& player) {
+sim::EntityId kick_prop_for(const sim::World& world, sim::EntityId npc, const formats::Vec3& at, const Foe& player) {
     sim::EntityId best = sim::kNoEntity;
     float nearest = 3.4e38f;
     const formats::Vec3 target = player.feet();
@@ -516,7 +755,7 @@ void kick_prop(sim::World& world, const sim::Entity& kicker, sim::EntityId prop,
     world.physics().note_pushed(world, prop, kicker.id()); // It does not hurt its kicker.
 }
 
-bool NpcCombat::kick_think(sim::World& world, NpcActions& actions, const sim::Player& player, sim::EntityId id,
+bool NpcCombat::kick_think(sim::World& world, NpcActions& actions, const Foe& player, sim::EntityId id,
                            Fighter& f, sim::Entity& e, float time, float dt, bool may_look) {
     // The prop it went for, gone (COND_KICK_PROP_INVALID), or too long a way.
     if (f.kick_prop != sim::kNoEntity) {
@@ -545,7 +784,7 @@ bool NpcCombat::kick_think(sim::World& world, NpcActions& actions, const sim::Pl
         f.kick_walk = {};
         f.kick_until = time + kKickGiveUp;
         brawl_leave(id, f);
-        log_.push_back(name_of(e) + " goes to kick a prop at the player");
+        log_.push_back(name_of(e) + " goes to kick a prop at " + (player.player ? std::string("the player") : name_of(*world.entity(player.id()))));
     }
     // Running there (its relaxed run: FORCE_RELAXED_ANIMS).
     const auto there = npc_walk_to(world, actions, graph_ ? &*graph_ : nullptr, e, f.kick_walk, f.kick_spot, "ACT_RUN",
@@ -566,7 +805,7 @@ bool NpcCombat::kick_think(sim::World& world, NpcActions& actions, const sim::Pl
         }
     }
     kick_prop(world, e, f.kick_prop, player.feet());
-    log_.push_back(name_of(e) + " kicks a prop at the player");
+    log_.push_back(name_of(e) + " kicks a prop at " + (player.player ? std::string("the player") : name_of(*world.entity(player.id()))));
     f.kick_prop = sim::kNoEntity;
     return true;
 }
@@ -576,20 +815,31 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
     std::vector<NpcBlow> blows;
     const float dt = last_ ? std::clamp(time - *last_, 0.0f, 0.1f) : 0.0f;
     last_ = time;
-    const formats::Vec3 target = player.feet();
-    const formats::Vec3 box_lo{target[0] - 16, target[1] - 16, target[2]}, box_hi{target[0] + 16, target[1] + 16, target[2] + 72};
-    // Bullets in flight: on along their line; one that crosses the player's
-    // box before the world hits.
+    const formats::Vec3 player_feet = player.feet();
+    const formats::Vec3 box_lo{player_feet[0] - 16, player_feet[1] - 16, player_feet[2]}, box_hi{player_feet[0] + 16, player_feet[1] + 16, player_feet[2] + 72};
+    // Bullets in flight: on along their line; one that crosses its
+    // victim's box (the player's, or an NPC's hull) before the world hits.
     for (auto it = bullets_.begin(); it != bullets_.end();) {
         Bullet& b = *it;
+        formats::Vec3 lo = box_lo, hi = box_hi;
+        if (b.victim != sim::kNoEntity) {
+            if (!alive_npc(world, b.victim)) {
+                lo = hi = {1e9f, 1e9f, 1e9f}; // Gone: it meets the world alone.
+            } else {
+                const Foe v = Foe::of(*world.entity(b.victim));
+                lo = {v.feet()[0] + v.mins()[0], v.feet()[1] + v.mins()[1], v.feet()[2] + v.mins()[2]};
+                hi = {v.feet()[0] + v.maxs()[0], v.feet()[1] + v.maxs()[1], v.feet()[2] + v.maxs()[2]};
+            }
+        }
         const float step = std::min(b.speed * dt, b.left);
         const formats::Vec3 to{b.position[0] + b.direction[0] * step, b.position[1] + b.direction[1] * step,
                                b.position[2] + b.direction[2] * step};
         const sim::Trace wall = world.trace(b.position, to, {0, 0, 0}, {0, 0, 0},
                                             sim::contents::Solid | sim::contents::Moveable, b.attacker);
-        const auto t = segment_box(b.position, b.direction, step, box_lo, box_hi);
+        const auto t = segment_box(b.position, b.direction, step, lo, hi);
         if (t && *t <= wall.fraction * step) {
-            blows.push_back({b.attacker, nullptr, nullptr, std::nullopt, std::array<formats::Vec3, 2>{b.position, to}});
+            blows.push_back({b.attacker, nullptr, nullptr, std::nullopt, std::array<formats::Vec3, 2>{b.position, to},
+                             b.victim});
             it = bullets_.erase(it);
             continue;
         }
@@ -614,7 +864,7 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
         if (b.touched || time - b.launched > kBallLife) {
             if (!b.touched || time >= b.next_think) {
                 bursts_.push_back(b.position);
-                const formats::Vec3 centre{target[0], target[1], target[2] + 36.0f};
+                const formats::Vec3 centre{player_feet[0], player_feet[1], player_feet[2] + 36.0f};
                 const float reach = std::sqrt((centre[0] - b.position[0]) * (centre[0] - b.position[0]) +
                                               (centre[1] - b.position[1]) * (centre[1] - b.position[1]) +
                                               (centre[2] - b.position[2]) * (centre[2] - b.position[2]));
@@ -636,8 +886,8 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
             b.last_think = time;
             b.next_think = time + kBallThink;
             if (time - b.launched <= kBallSteerFor) {
-                const formats::Vec3 to{target[0] - b.position[0], target[1] - b.position[1],
-                                       target[2] + kBallAimUp - b.position[2]};
+                const formats::Vec3 to{player_feet[0] - b.position[0], player_feet[1] - b.position[1],
+                                       player_feet[2] + kBallAimUp - b.position[2]};
                 const float len = std::sqrt(to[0] * to[0] + to[1] * to[1] + to[2] * to[2]);
                 if (len > 1e-6f) {
                     for (int k = 0; k < 3; ++k) {
@@ -689,7 +939,7 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
             continue;
         }
         const formats::Vec3 at = e->position();
-        if (std::hypot(at[0] - target[0], at[1] - target[1]) > kSight) {
+        if (std::hypot(at[0] - player_feet[0], at[1] - player_feet[1]) > kSight) {
             continue;
         }
         // Armed or not, it is looked at once; armed, it fights once it sees
@@ -698,6 +948,7 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
             f->hostile = true;
         }
     }
+    join_followers_fights(world, time);
     for (auto& [id, f] : fighters_) {
         sim::Entity* e = world.entity(id);
         const sim::Character* c = world.character(id);
@@ -710,12 +961,30 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
             f.brain.doing = Brawl::None; // A move of its own: it chooses anew after.
             continue;
         }
+        if (!choose_foe(world, id, f, *e, time)) {
+            // No one left it hates: it stops (a follower follows again).
+            log_.push_back(name_of(*e) + " stops fighting");
+            brawl_leave(id, f);
+            f.cover = {};
+            f.hostile = false;
+            f.foe = sim::kNoEntity;
+            f.next_look = 0;
+            f.lost_at = -1;
+            f.hunt = Fighter::Hunt::None;
+            f.fighter.stop();
+            actions.stop(world, id);
+            world.perception().set_alert(id, false);
+            continue;
+        }
+        const Foe foe = f.foe == sim::kNoEntity ? Foe::of(player) : Foe::of(*world.entity(f.foe));
+        const formats::Vec3 target = foe.feet();
+        const std::string foe_name = foe.player ? std::string("the player") : name_of(*world.entity(f.foe));
         const formats::Vec3 at = e->position();
         // A hater fights once it sees the player (struck, it fights at once):
         // as its senses have it (docs/scripting/perception.md), within its
         // sight and view cone, in clear sight, not Obfuscated from it. One
         // that hears the player turns to where the noise was.
-        if (f.next_look >= 0) {
+        if (f.next_look >= 0 && foe.player) {
             if (time < f.next_look) {
                 continue;
             }
@@ -741,12 +1010,12 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
         // (One touching the player knows where they are, whichever way it
         // faces: an attack's own movement can carry it past them.)
         const bool touching = std::hypot(at[0] - target[0], at[1] - target[1]) < 48.0f && std::abs(at[2] - target[2]) < 72.0f;
-        const bool sees = !a || a->sees || touching ||
+        const bool sees = (foe.player ? !a || a->sees : sees_npc(world, id, *e, foe)) || touching ||
                           (f.struck_at >= 0 && world.time() - f.struck_at < kStruckKnowledge);
         if (sees) {
             f.known = target;
             if (f.lost_at >= 0) {
-                log_.push_back(name_of(*e) + " sees the player again");
+                log_.push_back(name_of(*e) + " sees " + foe_name + " again");
                 cues_.push_back({id, Cue::Reacquired});
             }
             f.lost_at = -1;
@@ -759,10 +1028,10 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
                 f.path.clear();
                 f.stood = at;
                 f.moved_at = time;
-                log_.push_back(name_of(*e) + " loses sight of the player");
+                log_.push_back(name_of(*e) + " loses sight of " + foe_name);
             } else if (time - f.lost_at < kFreeKnowledge) {
                 f.known = target;
-            } else if (a && a->heard_player_at >= 0 && world.time() - a->heard_player_at < 0.5) {
+            } else if (foe.player && a && a->heard_player_at >= 0 && world.time() - a->heard_player_at < 0.5) {
                 f.known = a->heard_from; // A noise of theirs places them anew.
                 if (f.hunt != Fighter::Hunt::Chase) {
                     f.hunt = Fighter::Hunt::Chase;
@@ -774,6 +1043,13 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
             if (time - f.lost_at >= kDiscard) {
                 f.cover = {};
                 log_.push_back(name_of(*e) + " gives up the hunt");
+                if (!foe.player) {
+                    // An NPC forgotten: the next choice finds another, or it stops.
+                    f.foe = sim::kNoEntity;
+                    f.next_choose = 0;
+                    f.lost_at = -1;
+                    brawl_leave(id, f);
+                }
                 cues_.push_back({id, Cue::Lost});
                 f.next_look = time;
                 f.hunt = Fighter::Hunt::None;
@@ -796,12 +1072,13 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
             // Its points' rays through the player's hull (their collision
             // box), each record striking once a stretch
             // (docs/scripting/melee.md#what-a-swing-strikes).
-            const formats::Vec3 lo{target[0] + player.mins()[0], target[1] + player.mins()[1], target[2] + player.mins()[2]};
-            const formats::Vec3 hi{target[0] + player.maxs()[0], target[1] + player.maxs()[1], target[2] + player.maxs()[2]};
+            const formats::Vec3 lo{target[0] + foe.mins()[0], target[1] + foe.mins()[1], target[2] + foe.mins()[2]};
+            const formats::Vec3 hi{target[0] + foe.maxs()[0], target[1] + foe.maxs()[1], target[2] + foe.maxs()[2]};
             for (const MeleeStrike& s : f.fighter.update(f.moves, time, at, e->yaw())) {
-                if (!f.fighter.struck(s, player.id()) && strike_meets_box(s, lo, hi)) {
-                    f.fighter.mark_struck(s, player.id());
-                    blows.push_back({id, f.fighter.current(), s.hit});
+                if (!f.fighter.struck(s, foe.id()) && strike_meets_box(s, lo, hi)) {
+                    f.fighter.mark_struck(s, foe.id());
+                    blows.push_back({id, f.fighter.current(), s.hit, std::nullopt, std::nullopt,
+                                     foe.player ? sim::kNoEntity : foe.id()});
                 }
             }
             continue;
@@ -831,13 +1108,13 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
         // others close in to reach.
         bool shooting = false;
         if (sees && f.ranged && distance <= f.range) {
-            const sim::Trace line = world.trace({at[0], at[1], at[2] + 56.0f}, player.eye(), {0, 0, 0}, {0, 0, 0},
+            const sim::Trace line = world.trace({at[0], at[1], at[2] + 56.0f}, foe.eye(), {0, 0, 0}, {0, 0, 0},
                                                 sim::contents::Solid | sim::contents::Moveable, id);
-            shooting = line.fraction >= 1.0f;
+            shooting = line.fraction >= 1.0f || (!foe.player && line.entity == static_cast<std::int32_t>(foe.id()));
         }
         // A thrower stands to throw from afar (and through the throw).
         const bool throwing = f.throws && f.throw_started >= 0;
-        const bool may_throw = f.throws && !throws_elsewhere_ && sees && distance > kThrowRange && time >= f.next_throw &&
+        const bool may_throw = f.throws && foe.player && !throws_elsewhere_ && sees && distance > kThrowRange && time >= f.next_throw &&
                                !actions.reacting(id);
         // Hand to hand with the player in sight: the melee
         // (npc_brawl.cpp), which runs it up to some distance or does
@@ -853,19 +1130,19 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
                                    !may_throw && !(f.ranged && (f.reload_due || f.reloading)) &&
                                    e->value("allow_kick_hint_use") == "1" &&
                                    (f.ranged ? !shooting
-                                             : distance > kReach + 8.0f && !way_clear(world, id, at, player));
-        if (kick_think(world, actions, player, id, f, *e, time, dt, kick_may_look)) {
+                                             : distance > kReach + 8.0f && !way_clear(world, id, at, foe));
+        if (kick_think(world, actions, foe, id, f, *e, time, dt, kick_may_look)) {
             continue;
         }
         const bool knows = sees || (f.lost_at >= 0 && time - f.lost_at < kFreeKnowledge);
         // A gunman takes cover (npc_cover.cpp).
-        if (f.ranged && cover_think(world, actions, player, id, f, *e, sees, knows, shooting, aim, time, dt, rng, blows)) {
+        if (f.ranged && cover_think(world, actions, foe, id, f, *e, sees, knows, shooting, aim, time, dt, rng, blows)) {
             continue;
         }
         const bool brawls = knows && !f.ranged && !throwing && !may_throw;
         std::optional<float> run_to;
         if (brawls) {
-            run_to = brawl_think(world, actions, player, id, f, *e, time, rng);
+            run_to = brawl_think(world, actions, foe, id, f, *e, time, rng);
         } else {
             brawl_leave(id, f);
         }
@@ -957,7 +1234,7 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
             f.throws = false; // Its model has no throw.
         }
         if (brawls && !run_to) {
-            brawl_act(world, actions, player, id, f, *e, time, dt);
+            brawl_act(world, actions, foe, id, f, *e, time, dt);
             continue;
         }
         // A gunman fired empty reloads where he stands (Source's
@@ -1010,7 +1287,7 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
             if (f.hunt != Fighter::Hunt::Look && f.hunt != Fighter::Hunt::Wait) {
                 f.hunt = Fighter::Hunt::Look;
                 f.hunt_until = time + kLookMin + std::uniform_real_distribution<float>(0, kLookRandom)(rng);
-                log_.push_back(name_of(*e) + " looks about where the player was");
+                log_.push_back(name_of(*e) + " looks about where " + foe_name + " was");
             }
             if (f.hunt == Fighter::Hunt::Look) {
                 if (!actions.loop(world, id, "ACT_ALERT_FIDGET_AGRO_LOOKAROUND_" + f.suffix, time) &&
@@ -1049,19 +1326,25 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
             if (!shooting || time < f.next_attack || std::abs(off) > 10.0f) {
                 continue;
             }
-            shoot(world, actions, player, id, f, *e, {"ACT_RANGE_ATTACK_" + f.suffix}, time, rng, blows);
+            shoot(world, actions, foe, id, f, *e, {"ACT_RANGE_ATTACK_" + f.suffix}, time, rng, blows);
             continue;
         }
     }
     return blows;
 }
 
-void NpcCombat::shoot(sim::World& world, NpcActions& actions, const sim::Player& player, sim::EntityId id, Fighter& f,
+void NpcCombat::shoot(sim::World& world, NpcActions& actions, const Foe& foe, sim::EntityId id, Fighter& f,
                       sim::Entity& e, const std::vector<std::string>& activities, float time, std::mt19937& rng,
                       std::vector<NpcBlow>& blows) {
-    const formats::Vec3 at = e.position(), target = player.feet();
-    const formats::Vec3 box_lo{target[0] - 16, target[1] - 16, target[2]};
-    const formats::Vec3 box_hi{target[0] + 16, target[1] + 16, target[2] + 72};
+    const formats::Vec3 at = e.position(), target = foe.feet();
+    // The player's box as before (16 across, 72 tall); an NPC's its hull.
+    const formats::Vec3 box_lo = foe.player ? formats::Vec3{target[0] - 16, target[1] - 16, target[2]}
+                                            : formats::Vec3{target[0] + foe.mins()[0], target[1] + foe.mins()[1],
+                                                            target[2] + foe.mins()[2]};
+    const formats::Vec3 box_hi = foe.player ? formats::Vec3{target[0] + 16, target[1] + 16, target[2] + 72}
+                                            : formats::Vec3{target[0] + foe.maxs()[0], target[1] + foe.maxs()[1],
+                                                            target[2] + foe.maxs()[2]};
+    const sim::EntityId victim = foe.player ? sim::kNoEntity : foe.id();
     const float distance = std::hypot(target[0] - at[0], target[1] - at[1]);
     actions.play(world, id, activities, time, std::nullopt, false);
     sim::play_item_sound(world, e.value("additionalequipment"), "attack_npc", id);
@@ -1091,7 +1374,7 @@ void NpcCombat::shoot(sim::World& world, NpcActions& actions, const sim::Player&
     if (f.fires_projectile || slow_bullets_ > 0) {
         const float divisor = f.fires_projectile ? 1.0f : slow_bullets_;
         bullets_.push_back({++bullet_number_, id, muzzle, dir, f.projectile_velocity / divisor,
-                            std::max(f.range, len * 2 + 64), f.projectile_particles});
+                            std::max(f.range, len * 2 + 64), f.projectile_particles, victim});
         return;
     }
     // Against the player's box, unless the world is in the way first (the
@@ -1111,10 +1394,10 @@ void NpcCombat::shoot(sim::World& world, NpcActions& actions, const sim::Player&
     }
     const formats::Vec3 hit{muzzle[0] + dir[0] * *t0, muzzle[1] + dir[1] * *t0, muzzle[2] + dir[2] * *t0};
     const sim::Trace wall = world.trace(muzzle, hit, {0, 0, 0}, {0, 0, 0}, sim::contents::Solid | sim::contents::Moveable, id);
-    if (wall.fraction >= 1.0f) {
+    if (wall.fraction >= 1.0f || (victim != sim::kNoEntity && wall.entity == static_cast<std::int32_t>(victim))) {
         const float far = len * 2 + 64;
         const formats::Vec3 end{muzzle[0] + dir[0] * far, muzzle[1] + dir[1] * far, muzzle[2] + dir[2] * far};
-        blows.push_back({id, nullptr, nullptr, std::nullopt, std::array<formats::Vec3, 2>{muzzle, end}});
+        blows.push_back({id, nullptr, nullptr, std::nullopt, std::array<formats::Vec3, 2>{muzzle, end}, victim});
     }
 }
 

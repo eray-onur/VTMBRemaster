@@ -7,12 +7,16 @@
 // then SCHED_TROIKA_DISORIENTED (ACT_DISORIENTED once), its death as the
 // player's kill, or nothing. The rest: a knockback (the blood shot, the
 // beetle), flight (afraid), a turn on the player (berserk), forgetting
-// (brainwipe).
+// (brainwipe), following the caster (possession). A hit's OnEnd schedule
+// follows when it ends by its time (the suicides after possession,
+// berserk and Bedlam; the ravens' disoriented end).
 
 #include "openbl/sim/discipline_targets.hpp"
+
 #include "openbl/sim/entity.hpp"
 
 #include <map>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -27,23 +31,34 @@ class NpcActions;
 class NpcCombat;
 class NpcReactions;
 
+// Dominate's Possession on `victim` (DoPossession, vampire.dll 0x102c51a0;
+// docs/scripting/followers.md#possession): its fight forgotten, fists
+// given when it holds no weapon (the troika's 0x102b5b20), the player
+// liked ("player D_LI 99") when the caster is the player, the caster its
+// follower boss of type Combat, and no more talking (NO_DIALOG_PERSISTENT).
+// It then fights whoever hates the caster, as a follower does.
+void possess(sim::World& world, NpcCombat& combat, sim::EntityId victim, sim::EntityId caster);
+
 class DisciplineVictims {
 public:
     // A hit begun: its schedule starts on the victim at `time`.
     void begin(sim::World& world, NpcActions& actions, NpcCombat& combat, NpcReactions& reactions,
                const sim::DisciplineHit& hit, float time);
     // A hit over, by its time or broken: the way out and the end's schedule.
-    void end(sim::World& world, NpcActions& actions, const sim::DisciplineHit& hit, float time);
+    void end(sim::World& world, NpcActions& actions, NpcCombat& combat, const sim::DisciplineHit& hit, float time);
     // To `time`: the chains' phases and ends.
-    void update(sim::World& world, NpcActions& actions, float time);
+    void update(sim::World& world, NpcActions& actions, NpcCombat& combat, float time);
     // Held by a power: oblivious, neither fighting nor reacting.
     bool held(sim::EntityId id) const;
+    // Possessed (its hit still on): it follows and fights for the caster,
+    // and fears nothing.
+    bool possessed(sim::EntityId id) const { return possessed_.count(id) != 0; }
     std::vector<std::string> take_log() { return std::exchange(log_, {}); }
 
 private:
     // What follows the chain: nothing, the disoriented end, or death as the
     // player's kill (TASK_DIE_DUE_TO_PLAYER).
-    enum class After { None, Disoriented, Die };
+    enum class After { None, Disoriented, Die, Then };
     enum class Phase { Into, Loop, GetOut, Disoriented, Dying };
     struct Victim {
         std::string name; // The power's.
@@ -53,10 +68,15 @@ private:
         bool oblivious = false;
         bool ended = false; // The hit is over: the way out is playing or due.
         float until = -1;   // The disoriented end's or the death's cap, when playing them.
+        std::string then;   // After::Then: the OnEnd's schedule, a chain of its own.
     };
-    void leave(sim::World& world, NpcActions& actions, sim::EntityId id, Victim& v, float time);
-    void finish(sim::World& world, NpcActions& actions, sim::EntityId id, Victim& v, float time);
+    // The chain of `schedule` on `target` begun; false if it names none.
+    bool start_chain(sim::World& world, NpcActions& actions, NpcCombat& combat, sim::EntityId target,
+                     const std::string& schedule, const std::string& name, float time);
+    void leave(sim::World& world, NpcActions& actions, NpcCombat& combat, sim::EntityId id, Victim& v, float time);
+    void finish(sim::World& world, NpcActions& actions, NpcCombat& combat, sim::EntityId id, Victim& v, float time);
     std::map<sim::EntityId, Victim> victims_;
+    std::set<sim::EntityId> possessed_;
     std::vector<std::string> log_;
 };
 

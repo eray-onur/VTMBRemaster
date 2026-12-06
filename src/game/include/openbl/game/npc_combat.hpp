@@ -9,6 +9,9 @@
 // the same dice as the player's blows, the other way round. Losing sight
 // of the player it hunts where it last knew them, and gives up after a
 // minute unseen (docs/scripting/melee.md#losing-the-player).
+// Followers fight too (docs/scripting/followers.md#their-relationships):
+// a follower hates its boss's enemies and they hate it, so a fighter's foe
+// is the player or another NPC (Foe), and a blow names whom it lands on.
 
 #include "openbl/game/melee.hpp"
 #include "openbl/game/melee_places.hpp"
@@ -37,6 +40,23 @@ namespace openbl::game {
 // then the shared one- or two-handed ones), plainest last (npc_brawl.cpp).
 std::vector<std::string> activity_chain(std::string_view activity, std::string_view suffix);
 
+// Whom a fighting NPC fights: the player, or another NPC (a follower and
+// its boss's enemies). Its feet, eyes and hull, as the fight reads them.
+struct Foe {
+    sim::EntityId who = sim::kNoEntity;
+    bool player = true;
+    formats::Vec3 at{}, eyes{}, lo{}, hi{};
+    sim::EntityId id() const { return who; }
+    const formats::Vec3& feet() const { return at; }
+    const formats::Vec3& eye() const { return eyes; }
+    const formats::Vec3& mins() const { return lo; }
+    const formats::Vec3& maxs() const { return hi; }
+    static Foe of(const sim::Player& player);
+    // An NPC: its class's hull, its eyes 64 units over its feet (as the
+    // senses have them, openbl/sim/perception.hpp).
+    static Foe of(const sim::Entity& npc);
+};
+
 // The kickable prop (npc_kickable) an NPC at `at` would kick at the player
 // (CAI_BaseNPCTroika, 0x102b6650 and 0x102b62e0; docs/scripting/melee.md#kicking-props):
 // the nearest across the ground of the physics props within 512 units across
@@ -44,7 +64,11 @@ std::vector<std::string> activity_chain(std::string_view activity, std::string_v
 // to the prop and from the prop to the player, in the ground plane, within
 // 10 degrees of each other) with a clear line from 8 units over its origin
 // to the player's eyes. kNoEntity if none.
-sim::EntityId kick_prop_for(const sim::World& world, sim::EntityId npc, const formats::Vec3& at, const sim::Player& player);
+sim::EntityId kick_prop_for(const sim::World& world, sim::EntityId npc, const formats::Vec3& at, const Foe& foe);
+inline sim::EntityId kick_prop_for(const sim::World& world, sim::EntityId npc, const formats::Vec3& at,
+                                   const sim::Player& player) {
+    return kick_prop_for(world, npc, at, Foe::of(player));
+}
 // The kick (KickObject, 0x102b6890): the prop flies at the player's feet
 // raised 16 units, the way turned to within 20 degrees of the kicker's
 // facing, at its mass times 100 (at most 1000) units a second plus 150 up,
@@ -62,6 +86,9 @@ struct NpcBlow {
     // A shot's line through the player's box (from the muzzle on past them,
     // or a bullet's last stretch): the player's hitboxes it meets decide it.
     std::optional<std::array<formats::Vec3, 2>> shot;
+    // Whom it lands on: kNoEntity the player, else an NPC (a follower's
+    // fight, docs/scripting/followers.md#their-relationships).
+    sim::EntityId victim = sim::kNoEntity;
 };
 
 // The weapon class NPC models name a gun's activities by
@@ -127,8 +154,25 @@ public:
     // ("additionalequipment", a sim::melee_item) whose attacks
     // its model has (by the item's anim_prefix: ACT_MELEE_ATTACK_TIREIRON).
     bool armed(sim::World& world, sim::EntityId id);
-    // NPC `id` fights the player from now on (struck by them), if armed.
+    // NPC `id` fights the player from now on (struck by them), if armed;
+    // not a follower of theirs (a follower never turns on its boss).
     void provoke(sim::World& world, sim::EntityId id);
+    // NPC `id` fights `by` from now on (struck by it), if armed: the
+    // player's provoke when `by` is the player; never its boss.
+    void provoke(sim::World& world, sim::EntityId id, sim::EntityId by);
+    // Whom it fights: an NPC, or kNoEntity for the player (or no one).
+    sim::EntityId foe(sim::EntityId id) const {
+        const auto it = fighters_.find(id);
+        return it == fighters_.end() ? sim::kNoEntity : it->second.foe;
+    }
+    // The followers' relationships (docs/scripting/followers.md#their-relationships,
+    // IRelationType 0x10299da0), between characters (the player among
+    // them). A follower likes its boss; it hates whoever hates its boss or
+    // fights it, and whomever an NPC boss fights; others hate the followers
+    // of those they hate. Beyond that an NPC hates the player when its
+    // player_reaction is D_HT or the player struck it, and the one it fights.
+    bool hates(const sim::World& world, sim::EntityId a, sim::EntityId b) const;
+    bool hates_player(const sim::World& world, sim::EntityId id) const;
     // How many times it has turned on an enemy (m_iEnemySightings): the more,
     // the likelier it looks around when idle.
     int enemy_sightings(sim::EntityId id) const {
@@ -184,6 +228,7 @@ public:
         float speed = 0; // Units a second.
         float left = 0;  // How much further it flies.
         std::string particles; // Its trail (projectile_particles).
+        sim::EntityId victim = sim::kNoEntity; // Whom it was fired at (kNoEntity: the player).
     };
     const std::vector<Bullet>& bullets() const { return bullets_; }
     // While the player's Celerity is 3 or more, others' bullets fly as
@@ -286,7 +331,13 @@ public:
     // Struck: its attack under way is cut short (its knockback plays).
     void interrupt(sim::EntityId id);
     // It forgets its fight and the player (Brainwipe): as if never provoked.
-    void forget(sim::EntityId id) { fighters_.erase(id); }
+    void forget(sim::EntityId id) {
+        places_.remove(id);
+        for (auto& [foe, places] : npc_places_) {
+            places.remove(id);
+        }
+        fighters_.erase(id);
+    }
     // Its model changed (a script's SetModel: the serial killer's beast
     // form): its moves read from the new model, its fight kept.
     void refit(sim::World& world, sim::EntityId id);
@@ -372,6 +423,12 @@ private:
     struct Fighter {
         Brain brain;
         bool hostile = false;
+        // Whom it fights (kNoEntity: the player), whether the player struck
+        // it (it hates them from then on), and when it next looks over whom
+        // it hates for the nearest.
+        sim::EntityId foe = sim::kNoEntity;
+        bool player_enemy = false;
+        float next_choose = 0;
         MeleeMoves moves;
         MeleeFighter fighter;
         sim::MeleeWeapon weapon;
@@ -458,21 +515,21 @@ private:
     // what it does and its next choice; returns how near the player it
     // runs up to, when running is what it does (the chase does the
     // running). brawl_act: what it does otherwise, this frame.
-    std::optional<float> brawl_think(sim::World& world, NpcActions& actions, const sim::Player& player, sim::EntityId id,
+    std::optional<float> brawl_think(sim::World& world, NpcActions& actions, const Foe& foe, sim::EntityId id,
                                      Fighter& f, sim::Entity& e, float time, std::mt19937& rng);
-    void brawl_act(sim::World& world, NpcActions& actions, const sim::Player& player, sim::EntityId id, Fighter& f,
+    void brawl_act(sim::World& world, NpcActions& actions, const Foe& foe, sim::EntityId id, Fighter& f,
                    sim::Entity& e, float time, float dt);
     void brawl_leave(sim::EntityId id, Fighter& f);
     // Kicking a prop at the player: looking for one in the way (every 2 s,
     // when `may_look`), running behind it, kicking it. True while the
     // frame is the kick's.
-    bool kick_think(sim::World& world, NpcActions& actions, const sim::Player& player, sim::EntityId id, Fighter& f,
+    bool kick_think(sim::World& world, NpcActions& actions, const Foe& foe, sim::EntityId id, Fighter& f,
                     sim::Entity& e, float time, float dt, bool may_look);
     // Taking cover (npc_cover.cpp): looking for a hint (when it may),
     // getting there and fighting from it. True while the frame is the
     // cover's. `sees`: the player; `knows`: where they are; `can_shoot`: a
     // clear shot at them; `aim`: where it believes them to be.
-    bool cover_think(sim::World& world, NpcActions& actions, const sim::Player& player, sim::EntityId id, Fighter& f,
+    bool cover_think(sim::World& world, NpcActions& actions, const Foe& foe, sim::EntityId id, Fighter& f,
                      sim::Entity& e, bool sees, bool knows, bool can_shoot, const formats::Vec3& aim, float time,
                      float dt, std::mt19937& rng, std::vector<NpcBlow>& blows);
     // The hint it would take now; kNoEntity if none.
@@ -484,7 +541,7 @@ private:
     const formats::Vec3& hint_floor(const sim::World& world, sim::EntityId id, const sim::CoverHint& hint);
     // A shot at the player: `activities` played, the gun's sound, the
     // magazine, the pause to the next, and the bullet's way.
-    void shoot(sim::World& world, NpcActions& actions, const sim::Player& player, sim::EntityId id, Fighter& f,
+    void shoot(sim::World& world, NpcActions& actions, const Foe& foe, sim::EntityId id, Fighter& f,
                sim::Entity& e, const std::vector<std::string>& activities, float time, std::mt19937& rng,
                std::vector<NpcBlow>& blows);
     const MeleeAttack* pick_attack(sim::World& world, sim::EntityId id, const Fighter& f, const sim::Entity& e,
@@ -492,6 +549,19 @@ private:
     // Another fighter between `e` and `target`, within `length` of `e`.
     bool friend_between(sim::World& world, sim::EntityId id, const sim::Entity& e, const formats::Vec3& target,
                         float length) const;
+    // Its foe now (docs/scripting/followers.md#their-relationships): the
+    // nearest it sees of those it hates, looked over twice a second; none
+    // seen, the one it has while that one lives and is hated; else the
+    // player if it hates them. False: no one left to fight.
+    bool choose_foe(sim::World& world, sim::EntityId id, Fighter& f, const sim::Entity& e, float time);
+    // A follower or one that hates a follower sees whom it hates: it
+    // joins the fight (SCHED_TROIKA_FOLLOW's COND_SEE_ENEMY), five times a second.
+    void join_followers_fights(sim::World& world, float time);
+    // Whether NPC `id` sees `foe` (its senses' sight of a place; touching
+    // counts).
+    bool sees_npc(sim::World& world, sim::EntityId id, const sim::Entity& e, const Foe& foe) const;
+    // The melee's places round its foe.
+    MeleePlaces& places_of(const Fighter& f) { return f.foe == sim::kNoEntity ? places_ : npc_places_[f.foe]; }
     // Walks `e` by (dx, dy) as a hull: sliding, up steps, down to the floor.
     void walk(sim::World& world, sim::Entity& e, float dx, float dy) const { npc_step(world, e, dx, dy); }
     // An energy ball leaves `e`'s hand (40 ahead, 10 to the left, 50 up of
@@ -501,6 +571,9 @@ private:
     const vfs::GameFileSystem& files_;
     std::map<sim::EntityId, Fighter> fighters_;
     MeleePlaces places_;
+    std::map<sim::EntityId, MeleePlaces> npc_places_; // Round NPC foes.
+    bool any_followers_ = false; // Some NPC has a boss (its fights are looked for).
+    float next_join_ = 0;
     float no_attack_until_ = 0;
     std::map<sim::EntityId, int> sightings_;
     std::function<bool(sim::EntityId)> handled_;

@@ -821,15 +821,17 @@ public:
         npc_combat_.set_handled([this](sim::EntityId id) {
             return npc_reactions_.handling(id) || discipline_victims_.held(id) || scripted_.shielded(id);
         });
-        npc_combat_.set_busy(
-            [this](sim::EntityId id) { return chang_.busy(id) || still_speaking_ == id; });
+        // Held by a power (entranced, choking), it does not fight either.
+        npc_combat_.set_busy([this](sim::EntityId id) {
+            return chang_.busy(id) || still_speaking_ == id || discipline_victims_.held(id);
+        });
         // Nor does the NPC talked to, one held, or one in a script react to
         // what it hears.
         npc_reactions_.set_skip([this](sim::EntityId id) {
             const sim::Player* p = simulation_->player();
             return talking(id) || (p && p->feeding() == id) || feed_animation_.victim() == id ||
-                   stealth_kill_.victim() == id || discipline_victims_.held(id) || scripted_.possessed(id) ||
-                   choreo_.held(id);
+                   stealth_kill_.victim() == id || discipline_victims_.held(id) || discipline_victims_.possessed(id) ||
+                   scripted_.possessed(id) || choreo_.held(id);
         });
         // NPCs fighting, talking, fed on, being killed or held by a power do
         // not react to the player's acts; nor those in a script that cannot
@@ -838,7 +840,7 @@ public:
             const sim::Player* p = simulation_->player();
             return npc_combat_.fighting(id) || talking(id) || (p && p->feeding() == id) ||
                    feed_animation_.victim() == id || stealth_kill_.victim() == id || discipline_victims_.held(id) ||
-                   scripted_.shielded(id);
+                   discipline_victims_.possessed(id) || scripted_.shielded(id);
         });
         // A scripted_sequence that does not override takes no NPC that
         // fights, flees, talks or is held (CanPlaySequence).
@@ -3701,7 +3703,7 @@ private:
             }
         }
         for (const sim::DisciplineHit& h : simulation_->discipline_hits().take_ended()) {
-            discipline_victims_.end(*simulation_, npc_actions_, h, fight_clock_);
+            discipline_victims_.end(*simulation_, npc_actions_, npc_combat_, h, fight_clock_);
             // Dead of it (a suicide, the vision of death): limp where it stands.
             if (const sim::Character* c = simulation_->character(h.target); c && sim::dead(*c) && !dying_.contains(h.target)) {
                 dying_[h.target] = {0.0f, 0.0f, 0.0f};
@@ -3713,7 +3715,7 @@ private:
                 }
             }
         }
-        discipline_victims_.update(*simulation_, npc_actions_, fight_clock_);
+        discipline_victims_.update(*simulation_, npc_actions_, npc_combat_, fight_clock_);
         for (const std::string& line : discipline_victims_.take_log()) {
             std::cout << "discipline: " << line << "\n";
         }
@@ -4926,7 +4928,11 @@ private:
             npc_combat_.set_slow_bullets(kSlowBullets[level]);
             npc_combat_.set_player_gun(gun_ready_ && !readied_gun_.empty());
             for (const game::NpcBlow& blow : npc_combat_.update(*simulation_, npc_actions_, *player, time, melee_rng_)) {
-                resolve_npc_blow(*player, blow);
+                if (blow.victim != sim::kNoEntity) {
+                    resolve_blow_on_npc(blow);
+                } else {
+                    resolve_npc_blow(*player, blow);
+                }
             }
             if (npc_combat_.fighting_anyone(*simulation_)) {
                 simulation_->note_combat(); // The schemes' combat music.
@@ -5475,6 +5481,125 @@ private:
     // An NPC's blow landing on the player: the same dice the other way
     // round. Guarding and facing it, the player may block or dodge (and the
     // NPC recoils); else the damage, and a knockback by the side struck.
+    // A blow one NPC lands on another (a follower's fight,
+    // docs/scripting/followers.md#their-relationships): the same dice as on
+    // the player, the victim's sheet defending. A blow it may dodge or block
+    // with the weapon it holds (the attacker recoiling); a shot it may not.
+    // Struck, it is knocked back, turns on the attacker (or flees, unarmed),
+    // and dies the attacker's kill, not the player's.
+    void resolve_blow_on_npc(const game::NpcBlow& blow) {
+        const sim::Entity* e = simulation_->entity(blow.attacker);
+        const sim::Entity* v = simulation_->entity(blow.victim);
+        const sim::Character* attacker = simulation_->character(blow.attacker);
+        sim::Character* victim = simulation_->character(blow.victim);
+        const sim::MeleeWeapon* weapon = npc_combat_.weapon(blow.attacker);
+        if (!e || !v || !attacker || !victim || !weapon || sim::dead(*victim) || blow.blast) {
+            return;
+        }
+        simulation_->note_combat();
+        const auto name = [](const sim::Entity& x) { return x.targetname().empty() ? x.classname() : x.targetname(); };
+        const std::string item(e->value("additionalequipment"));
+        const formats::Vec3 from = e->position(), at = v->position();
+        const bool zombie = sim::zombie_class(v->classname()) || sim::werewolf_class(v->classname());
+        const float raw_attack = static_cast<float>(attacker->trait(weapon->feat).value_or(0));
+        const sim::NpcHull hull = sim::npc_hull(*v);
+        const formats::Vec3 lo{at[0] + hull.mins[0], at[1] + hull.mins[1], at[2] + hull.mins[2]};
+        const formats::Vec3 hi{at[0] + hull.maxs[0], at[1] + hull.maxs[1], at[2] + hull.maxs[2]};
+        sim::MeleeRoll roll = sim::roll_melee(*attacker, *victim, *weapon, melee_rng_);
+        std::cout << name(*e) << (blow.attack ? " hits " : " shoots ") << name(*v);
+        formats::Vec3 point{at[0], at[1], at[2] + 48.0f};
+        ImpactHit hit;
+        if (blow.shot) {
+            // Where its line enters the hull; no dodging a shot.
+            roll.defense = 0;
+            const auto& [s0, s1] = *blow.shot;
+            const formats::Vec3 d = unit({s1[0] - s0[0], s1[1] - s0[1], s1[2] - s0[2]});
+            float t0 = 0, t1 = 1e9f;
+            for (int k = 0; k < 3; ++k) {
+                if (std::abs(d[k]) < 1e-6f) {
+                    continue;
+                }
+                float a = (lo[k] - s0[k]) / d[k], b = (hi[k] - s0[k]) / d[k];
+                if (a > b) {
+                    std::swap(a, b);
+                }
+                t0 = std::max(t0, a);
+                t1 = std::min(t1, b);
+            }
+            if (t0 <= t1) {
+                point = {s0[0] + d[0] * t0, s0[1] + d[1] * t0, s0[2] + d[2] * t0};
+            }
+            hit = character_hit(blow.victim, static_cast<std::int32_t>(blow.victim), std::string(v->value("model")), point,
+                                {-d[0], -d[1], -d[2]});
+        } else {
+            // The side of its hull that faces the attacker, chest high.
+            const formats::Vec3 toward = unit({from[0] - at[0], from[1] - at[1], 0.0f});
+            point = {at[0] + toward[0] * hull.maxs[0], at[1] + toward[1] * hull.maxs[1], at[2] + 48.0f};
+            hit = character_hit(blow.victim, static_cast<std::int32_t>(blow.victim), std::string(v->value("model")), point,
+                                box_face_normal(point, lo, hi));
+        }
+        std::cout << ": attack " << roll.attack << " - defence " << roll.defense << " - soak " << roll.soak << " = "
+                  << roll.margin();
+        const auto* reactions = blow.hit ? &blow.hit->reactions : nullptr;
+        if (blow.attack && !zombie) {
+            const sim::DefenderReaction reaction = sim::defender_reaction(victim->rules().health, roll.margin());
+            if (sim::avoids(reaction) && simulation_->can_block(blow.victim, from)) {
+                const auto def = victim->rules().item_defs.find(std::string(v->value("additionalequipment")));
+                const std::string held = def != victim->rules().item_defs.end() ? def->second.anim_prefix : std::string();
+                const std::string played = npc_actions_.react(*simulation_, blow.victim, from, reaction, reactions, held,
+                                                              false, raw_attack, fight_clock_, melee_rng_);
+                static constexpr const char* kReactions[] = {"dodges and counters", "dodges", "blocks",
+                                                             "blocks, staggered", "is hit"};
+                std::cout << ", " << kReactions[static_cast<int>(reaction)] << (played.empty() ? "" : " (" + played + ")");
+                if (sim::attacker_reaction(victim->rules().health, roll.margin()) != sim::AttackerReaction::Hit) {
+                    npc_combat_.recoil(*simulation_, npc_actions_, blow.attacker, fight_clock_);
+                    std::cout << "; it recoils";
+                }
+                std::cout << "\n";
+                show_impact(hit, item, sim::ImpactOutcome::Soak);
+                npc_combat_.provoke(*simulation_, blow.victim, blow.attacker);
+                return;
+            }
+        }
+        const float points = sim::melee_damage(*victim, roll, weapon->damage);
+        const bool killed = simulation_->hurt_npc(blow.victim, points, weapon->damage.bits, blow.attacker);
+        show_impact(hit, item,
+                    points <= 0 ? sim::ImpactOutcome::Soak : blow.attack ? sim::ImpactOutcome::Crit : sim::ImpactOutcome::Norm);
+        if (points >= 1.0f) {
+            bleed(hit.point, unit({at[0] - from[0], at[1] - from[1], 0.0f}),
+                  blow.shot ? gun_bleed_bits(item) : weapon->damage.bits,
+                  static_cast<float>(blow.shot ? roll.attack : weapon->damage.dice), blow.victim);
+        }
+        if (!killed) {
+            npc_combat_.provoke(*simulation_, blow.victim, blow.attacker);
+            zombies_.provoke(blow.victim);
+            if (!zombie && !npc_combat_.armed(*simulation_, blow.victim)) {
+                npc_reactions_.struck(*simulation_, npc_actions_, blow.victim, fight_clock_);
+            }
+        }
+        npc_combat_.interrupt(blow.victim);
+        const std::string played =
+            zombie ? std::string()
+                   : npc_actions_.react(*simulation_, blow.victim, from, sim::DefenderReaction::Hit, reactions, {}, killed,
+                                        raw_attack, fight_clock_, melee_rng_);
+        if (killed && characters_ && simulation_->entity(blow.victim)->number("cantdropweapons") == 0) {
+            characters_->set_weapon(static_cast<std::int32_t>(blow.victim), {}); // Dropped.
+        }
+        if (killed && !sim::werewolf_class(v->classname()) &&
+            (!zombie || game::Zombies::ragdolls(*simulation_->entity(blow.victim)))) {
+            float dx = at[0] - from[0], dy = at[1] - from[1];
+            const float d = std::max(std::hypot(dx, dy), 1.0f);
+            dx /= d;
+            dy /= d;
+            const bool flying = played.find("flying") != std::string::npos;
+            const float t = raw_attack * 0.1f;
+            const float out = flying ? 220.0f + 180.0f * t : 120.0f, up = flying ? 200.0f + 110.0f * t : 40.0f;
+            dying_[blow.victim] = {dx * out, dy * out, up};
+        }
+        std::cout << ", " << static_cast<int>(points) << " damage, " << sim::hit_points(*victim) << " of "
+                  << victim->current("Max_Health") << " left" << (killed ? ": dead" : "")
+                  << (played.empty() ? "" : " (" + played + ")") << "\n";
+    }
     void resolve_npc_blow(sim::Player& player, const game::NpcBlow& blow) {
         simulation_->note_combat();
         const sim::Entity* e = simulation_->entity(blow.attacker);

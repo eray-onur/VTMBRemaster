@@ -4,6 +4,7 @@
 #include "openbl/game/npc_actions.hpp"
 #include "openbl/game/npc_combat.hpp"
 #include "openbl/game/npc_reactions.hpp"
+#include "openbl/sim/npc.hpp"
 #include "openbl/sim/reactions.hpp"
 #include "openbl/sim/world.hpp"
 
@@ -49,11 +50,44 @@ constexpr Chain kChains[] = {
     {"SCHED_TROIKA_D_BLOODBOIL_EXPLODE", "ACT_CAULDRON_DEATH", "", "", true, false, 2, "boils"},
     {"SCHED_TROIKA_D_SUICIDE", "ACT_CHOKING", "", "", true, false, 2, "chokes"},
     {"SCHED_TROIKA_D_VISION_OF_DEATH", "ACT_VISION_OF_DEATH", "", "", true, false, 0, "sees death"},
-    {"SCHED_TROIKA_D_POSSESSION", "", "ACT_IDLE", "", false, false, 0, "possessed (follows not yet)"},
     {"SCHED_TROIKA_D_MASS_HALLUCINATION", "", "ACT_IDLE", "", false, false, 0, "hallucinates"},
 };
 
+const Chain* chain_of(std::string_view schedule) {
+    for (const Chain& chain : kChains) {
+        if (formats::iequals(schedule, chain.schedule)) {
+            return &chain;
+        }
+    }
+    return nullptr;
+}
+
 } // namespace
+
+void possess(sim::World& world, NpcCombat& combat, sim::EntityId victim, sim::EntityId caster) {
+    auto* npc = dynamic_cast<sim::Npc*>(world.entity(victim));
+    const sim::Entity* by = world.entity(caster);
+    if (!npc || !by) {
+        return;
+    }
+    // Its enemy, when it hated it, and the caster no longer its enemies
+    // (0x102c51b0 to 0x102c5200): its fight forgotten.
+    combat.forget(victim);
+    // Fists, when it holds no weapon (the troika's vtable slot 0x4c0).
+    if (!combat.armed(world, victim)) {
+        npc->set_value("additionalequipment", "item_w_fists");
+        combat.refit(world, victim);
+    }
+    const sim::Player* p = world.player();
+    const bool player = p && caster == p->id();
+    if (player) {
+        npc->set_value("player_reaction", "D_LI 99");
+    }
+    npc->input(world, "SetFollowerBoss", player ? std::string("!player") : std::string(by->targetname()), caster,
+               caster);
+    npc->input(world, "SetFollowerType", "Combat", caster, caster);
+    npc->set_value("will_talk", "0");
+}
 
 void DisciplineVictims::begin(sim::World& world, NpcActions& actions, NpcCombat& combat, NpcReactions& reactions,
                               const sim::DisciplineHit& hit, float time) {
@@ -63,7 +97,6 @@ void DisciplineVictims::begin(sim::World& world, NpcActions& actions, NpcCombat&
     if (s.empty() || !e) {
         return;
     }
-    const sim::Player* p = world.player();
     // The ones that are no chain.
     if (formats::iequals(s, "SCHED_TROIKA_D_BLOODSHOT_KNOCKBACK") ||
         formats::iequals(s, "SCHED_TROIKA_D_BURROWING_BEETLE")) {
@@ -92,10 +125,34 @@ void DisciplineVictims::begin(sim::World& world, NpcActions& actions, NpcCombat&
         log_.push_back(who + " forgets (" + hit.name + ")");
         return;
     }
-    for (const Chain& chain : kChains) {
-        if (!formats::iequals(s, chain.schedule)) {
-            continue;
-        }
+    if (formats::iequals(s, "SCHED_TROIKA_D_POSSESSION")) {
+        // The hit's DoPossession, then SCHED_TROIKA_FOLLOW: following the
+        // caster, broken off for the enemies it sees.
+        possess(world, combat, hit.target, hit.caster);
+        possessed_.insert(hit.target);
+        actions.stop(world, hit.target);
+        log_.push_back(who + " possessed, follows " + name_of(world, hit.caster) + " (" + hit.name + ")");
+        return;
+    }
+    if (!start_chain(world, actions, combat, hit.target, s, hit.name, time)) {
+        log_.push_back(who + ": " + s + " not built (" + hit.name + ")");
+    }
+}
+
+bool DisciplineVictims::start_chain(sim::World& world, NpcActions& actions, NpcCombat& combat, sim::EntityId target,
+                                    const std::string& schedule, const std::string& name, float time) {
+    const std::string who = name_of(world, target);
+    const sim::Entity* e = world.entity(target);
+    const sim::Player* p = world.player();
+    const Chain* found = chain_of(schedule);
+    if (!e || !found) {
+        return false;
+    }
+    sim::DisciplineHit hit;
+    hit.target = target;
+    hit.name = name;
+    {
+        const Chain& chain = *found;
         Victim v;
         v.name = hit.name;
         v.oblivious = true;
@@ -127,14 +184,37 @@ void DisciplineVictims::begin(sim::World& world, NpcActions& actions, NpcCombat&
         }
         log_.push_back(who + " " + chain.said + " (" + hit.name + ")");
         victims_[hit.target] = std::move(v);
-        return;
     }
-    log_.push_back(who + ": " + s + " not built (" + hit.name + ")");
+    return true;
 }
 
-void DisciplineVictims::end(sim::World& world, NpcActions& actions, const sim::DisciplineHit& hit, float time) {
+void DisciplineVictims::end(sim::World& world, NpcActions& actions, NpcCombat& combat, const sim::DisciplineHit& hit,
+                            float time) {
+    const bool was_possessed = possessed_.erase(hit.target) != 0;
+    const sim::Character* c = world.character(hit.target);
+    if (!c || sim::dead(*c)) {
+        victims_.erase(hit.target);
+        return;
+    }
     const auto it = victims_.find(hit.target);
     if (it == victims_.end()) {
+        // No chain of its own (possession, berserk): the OnEnd's schedule,
+        // when the hit ran its time.
+        if (was_possessed) {
+            log_.push_back(name_of(world, hit.target) + (hit.interrupted ? " broken out of " : " out of ") + hit.name);
+        }
+        if (!hit.interrupted && !hit.end_schedule.empty()) {
+            if (formats::iequals(hit.end_schedule, "SCHED_TROIKA_DISORIENTED")) {
+                Victim v;
+                v.name = hit.name;
+                v.after = After::Disoriented;
+                victims_[hit.target] = std::move(v);
+                finish(world, actions, combat, hit.target, victims_[hit.target], time);
+            } else {
+                combat.interrupt(hit.target);
+                start_chain(world, actions, combat, hit.target, hit.end_schedule, hit.name, time);
+            }
+        }
         return;
     }
     Victim& v = it->second;
@@ -146,18 +226,26 @@ void DisciplineVictims::end(sim::World& world, NpcActions& actions, const sim::D
         // Broken by a blow or a bump: no way out, the interrupt's end at once.
         v.after = formats::iequals(hit.interrupt_schedule, "SCHED_TROIKA_DISORIENTED") ? After::Disoriented
                                                                                        : After::None;
-        finish(world, actions, hit.target, v, time);
+        finish(world, actions, combat, hit.target, v, time);
         return;
+    }
+    // Its OnEnd's schedule, when it names one, follows the way out.
+    if (formats::iequals(hit.end_schedule, "SCHED_TROIKA_DISORIENTED")) {
+        v.after = After::Disoriented;
+    } else if (chain_of(hit.end_schedule) && v.after != After::Die) {
+        v.after = After::Then;
+        v.then = hit.end_schedule;
     }
     v.ended = true;
     if (v.phase == Phase::Loop) {
-        leave(world, actions, hit.target, v, time);
+        leave(world, actions, combat, hit.target, v, time);
     }
     // In the way in still: it leaves once that is over.
 }
 
 // The way out, then what follows.
-void DisciplineVictims::leave(sim::World& world, NpcActions& actions, sim::EntityId id, Victim& v, float time) {
+void DisciplineVictims::leave(sim::World& world, NpcActions& actions, NpcCombat& combat, sim::EntityId id, Victim& v,
+                              float time) {
     if (!v.getout_activity.empty() &&
         actions.play(world, id, {v.getout_activity}, time, v.after == After::Die ? std::optional<float>(1.0f) : std::nullopt)) {
         v.phase = Phase::GetOut;
@@ -165,12 +253,19 @@ void DisciplineVictims::leave(sim::World& world, NpcActions& actions, sim::Entit
         v.until = time + 6.0f;
         return;
     }
-    finish(world, actions, id, v, time);
+    finish(world, actions, combat, id, v, time);
 }
 
 // What follows the chain.
-void DisciplineVictims::finish(sim::World& world, NpcActions& actions, sim::EntityId id, Victim& v, float time) {
+void DisciplineVictims::finish(sim::World& world, NpcActions& actions, NpcCombat& combat, sim::EntityId id, Victim& v,
+                               float time) {
     switch (v.after) {
+    case After::Then: {
+        const std::string then = v.then, name = v.name;
+        victims_.erase(id);
+        start_chain(world, actions, combat, id, then, name, time);
+        return;
+    }
     case After::Die: {
         const sim::Player* p = world.player();
         world.hurt_npc(id, 1.0e6f, 0, p ? p->id() : sim::kNoEntity);
@@ -190,7 +285,7 @@ void DisciplineVictims::finish(sim::World& world, NpcActions& actions, sim::Enti
     }
 }
 
-void DisciplineVictims::update(sim::World& world, NpcActions& actions, float time) {
+void DisciplineVictims::update(sim::World& world, NpcActions& actions, NpcCombat& combat, float time) {
     for (auto it = victims_.begin(); it != victims_.end();) {
         Victim& v = it->second;
         const sim::EntityId id = it->first;
@@ -209,7 +304,7 @@ void DisciplineVictims::update(sim::World& world, NpcActions& actions, float tim
                     v.phase = Phase::Loop;
                     actions.stop(world, id);
                 } else if (v.ended || v.after == After::Die) {
-                    leave(world, actions, id, v, time);
+                    leave(world, actions, combat, id, v, time);
                 }
             }
             break;
@@ -217,7 +312,7 @@ void DisciplineVictims::update(sim::World& world, NpcActions& actions, float tim
             break;
         case Phase::GetOut:
             if (!actions.reacting(id) || time >= v.until) {
-                finish(world, actions, id, v, time);
+                finish(world, actions, combat, id, v, time);
             }
             break;
         case Phase::Disoriented:

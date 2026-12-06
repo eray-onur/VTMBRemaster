@@ -94,6 +94,9 @@ std::vector<std::string> activity_chain(std::string_view activity, std::string_v
 
 void NpcCombat::brawl_leave(sim::EntityId id, Fighter& f) {
     places_.remove(id);
+    for (auto& [foe, places] : npc_places_) {
+        places.remove(id);
+    }
     f.brain.placed = false;
     f.brain.doing = Brawl::None;
 }
@@ -102,7 +105,10 @@ bool NpcCombat::friend_between(sim::World& world, sim::EntityId id, const sim::E
                                float length) const {
     // The original sweeps a box twice the hull's width from its middle to
     // the player's and asks whether it meets a character it does not hate
-    // (0x102a11d0): here, the other fighters by where they stand.
+    // (0x102a11d0): here, the other fighters by where they stand, but its
+    // own foe and those it hates.
+    const auto mine = fighters_.find(id);
+    const sim::EntityId foe = mine == fighters_.end() ? sim::kNoEntity : mine->second.foe;
     const formats::Vec3 at = e.position();
     const float dx = target[0] - at[0], dy = target[1] - at[1];
     const float flat = std::hypot(dx, dy);
@@ -112,7 +118,8 @@ bool NpcCombat::friend_between(sim::World& world, sim::EntityId id, const sim::E
     for (const auto& [other, of] : fighters_) {
         const sim::Entity* o = world.entity(other);
         const sim::Character* c = world.character(other);
-        if (other == id || !of.hostile || !o || o->hidden() || o->removed() || !c || sim::dead(*c)) {
+        if (other == id || other == foe || !of.hostile || !o || o->hidden() || o->removed() || !c || sim::dead(*c) ||
+            hates(world, id, other)) {
             continue;
         }
         const formats::Vec3 p = o->position();
@@ -192,7 +199,7 @@ const MeleeAttack* NpcCombat::pick_attack(sim::World& world, sim::EntityId id, c
     return fit.back();
 }
 
-std::optional<float> NpcCombat::brawl_think(sim::World& world, NpcActions& actions, const sim::Player& player,
+std::optional<float> NpcCombat::brawl_think(sim::World& world, NpcActions& actions, const Foe& player,
                                             sim::EntityId id, Fighter& f, sim::Entity& e, float time, std::mt19937& rng) {
     Brain& b = f.brain;
     const auto& ground = f.moves.ground();
@@ -242,7 +249,7 @@ std::optional<float> NpcCombat::brawl_think(sim::World& world, NpcActions& actio
     // no distances are made from within reach, as before.
     enum class Cond { None, CanAttack, TooFarForMelee, TooFarToAttack, NotFacing, TooClose } cond = Cond::None;
     const MeleeAttack* attack = nullptr;
-    if (time < no_attack_until_) {
+    if (player.player && time < no_attack_until_) {
         // The player is knocked back, or just up again: no attack begins.
     } else if (b.attacks.empty()) {
         b.most = kReach + 16.0f;
@@ -318,7 +325,7 @@ std::optional<float> NpcCombat::brawl_think(sim::World& world, NpcActions& actio
     // side, 0x1025df40), 80 to 120 degrees off the facing; the other way if
     // there is no room.
     const auto melee_move = [&] {
-        int side = places_.spread(id, target, [&](sim::EntityId m) {
+        int side = places_of(f).spread(id, target, [&](sim::EntityId m) {
             const sim::Entity* o = world.entity(m);
             return o ? o->position() : formats::Vec3{};
         });
@@ -462,24 +469,24 @@ std::optional<float> NpcCombat::brawl_think(sim::World& world, NpcActions& actio
     if (!b.placed) {
         // CanEnterMelee (0x10385ab0): a place of its own, a free one, or
         // that of one farther from the player.
-        const std::vector<sim::EntityId> before = places_.members();
-        b.placed = places_.add(id, distance_of);
+        const std::vector<sim::EntityId> before = places_of(f).members();
+        b.placed = places_of(f).add(id, distance_of);
         if (!b.placed) {
             wait_out();
             return running();
         }
         log_.push_back(name_of(e) + " takes a place in the melee");
         for (const sim::EntityId m : before) {
-            if (!places_.member(m)) {
+            if (!places_of(f).member(m)) {
                 if (const sim::Entity* o = world.entity(m)) {
                     log_.push_back(name_of(*o) + " loses its place in the melee");
                 }
             }
         }
-    } else if (!brother && ((distance >= kCombatMove * 2.0f && !places_.has_room()) || !places_.member(id))) {
+    } else if (!brother && ((distance >= kCombatMove * 2.0f && !places_of(f).has_room()) || !places_of(f).member(id))) {
         // MustLeaveMelee (0x10385d70), for one with no gun to turn to: 200
         // units off with the places full, or its place taken.
-        places_.remove(id);
+        places_of(f).remove(id);
         b.placed = false;
         log_.push_back(name_of(e) + " leaves the melee");
         if (distance >= kCombatMove * 2.0f) {
@@ -566,7 +573,7 @@ std::optional<float> NpcCombat::brawl_think(sim::World& world, NpcActions& actio
     return running();
 }
 
-void NpcCombat::brawl_act(sim::World& world, NpcActions& actions, const sim::Player& player, sim::EntityId id, Fighter& f,
+void NpcCombat::brawl_act(sim::World& world, NpcActions& actions, const Foe& player, sim::EntityId id, Fighter& f,
                           sim::Entity& e, float time, float dt) {
     Brain& b = f.brain;
     {

@@ -41,6 +41,7 @@ Whole features the game holds but never shows (cut content) are in [CUT_CONTENT.
 | Followers | Vanilla `vamputil.py`'s `fleeingHos` uses `G` undefined: a NameError, the prostitute neither let go nor afraid (5) | Kept (vanilla script) |
 | Followers | `hw_hub_1`'s `prostitute_filter` is among the prostitutes `resetHos` and `IsFollowerOf` go through (6) | Kept (vanilla script) |
 | Followers | `unfinishedHo` leaves `G.Whore_Follower` set; `endRomero` only prints (7) | Kept (vanilla script) |
+| Followers | Possession's boss is never cleared (only the constructor and `ResolveFollowerBoss` write it); the victim's death at the hit's end makes it moot ([followers.md](scripting/followers.md#possession)) | Kept (moot) |
 | Voices | `floatfreq` 8 turns floats off, yet 49 hub makers and the pier cops set it; X gives 1 in X + 1 ([voices.md](scripting/voices.md#the-originals-slips) 1) | Kept |
 | Voices | Idle_Agitated cannot play for any NPC but the zombies (2) | Kept |
 | Voices | One stray numbered file silences a whole table's plain voice files; a pick can fall past the last file (3) | Not copied |
