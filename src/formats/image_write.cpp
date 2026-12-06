@@ -28,6 +28,35 @@ void chunk(std::vector<std::uint8_t>& out, const char type[4], const std::vector
 
 } // namespace
 
+void write_tga(const std::filesystem::path& file, std::span<const std::uint8_t> rgba, std::uint32_t width,
+               std::uint32_t height) {
+    const std::size_t row = std::size_t{width} * 4;
+    if (rgba.size() < row * height || width > 0xffff || height > 0xffff) {
+        throw std::runtime_error("write_tga: bad image");
+    }
+    std::vector<std::uint8_t> out(18, 0);
+    out[2] = 2; // Uncompressed true colour.
+    out[12] = static_cast<std::uint8_t>(width & 0xff);
+    out[13] = static_cast<std::uint8_t>(width >> 8);
+    out[14] = static_cast<std::uint8_t>(height & 0xff);
+    out[15] = static_cast<std::uint8_t>(height >> 8);
+    out[16] = 24; // Bits a pixel; descriptor 0: the bottom row first.
+    out.reserve(18 + std::size_t{width} * height * 3);
+    for (std::uint32_t y = height; y-- > 0;) {
+        for (std::uint32_t x = 0; x < width; ++x) {
+            const std::size_t at = y * row + std::size_t{x} * 4;
+            out.push_back(rgba[at + 2]);
+            out.push_back(rgba[at + 1]);
+            out.push_back(rgba[at]);
+        }
+    }
+    std::ofstream f(file, std::ios::binary);
+    f.write(reinterpret_cast<const char*>(out.data()), static_cast<std::streamsize>(out.size()));
+    if (!f) {
+        throw std::runtime_error("write_tga: cannot write " + file.string());
+    }
+}
+
 void write_png(const std::filesystem::path& file, std::span<const std::uint8_t> rgba, std::uint32_t width,
                std::uint32_t height) {
     const std::size_t row = std::size_t{width} * 4;

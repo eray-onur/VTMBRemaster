@@ -6509,6 +6509,8 @@ int run(const Options& options) {
             }
         }
         bool frenzy_dsp = false; // dsp_player set for the frenzy.
+        bool snapshot_pending = false; // snapshot pressed: the next frame is written.
+        int snapshot_count = 0;        // The engine's count, from 0 at the start.
         // The voice of the NPC line being said, and which line it is.
         audio::Mixer::Sound voice = 0;
         std::uint64_t voiced = 0;
@@ -8387,6 +8389,13 @@ int run(const Options& options) {
                     }
                 }
             }
+            // snapshot (F10): the frame as screenshots/<map>NNNN.tga, the first
+            // number free from a count kept since the start ("Snapshot"
+            // without a map; engine.dll 0x20027260). OpenBL's: in its user
+            // folder (beside its quick saves), not the game's.
+            if (command_pressed(input, "snapshot")) {
+                snapshot_pending = true;
+            }
             // Quick save and load (the original's F9 "save quick", F12 "load
             // quick"), as OpenBL's own saves in the user folder.
             if (session && !creating && !menu_open && !session->dialogue() &&
@@ -8434,7 +8443,8 @@ int run(const Options& options) {
                 (options.screenshot && (in_sequence || (options.sequence == 0 && !options.capture_at && frame == options.frames) ||
                                         (options.capture_at && run_time >= *options.capture_at))) ||
                 shot_capture;
-            if (capture) {
+            const bool snapshot = snapshot_pending && !capture;
+            if (capture || snapshot) {
                 device->request_capture();
             }
             rhi::CommandList* cmd = device->begin_frame({});
@@ -8762,6 +8772,27 @@ int run(const Options& options) {
             }
             device->end_frame();
 
+            if (snapshot) {
+                snapshot_pending = false;
+                if (const auto image = device->take_capture()) {
+                    const std::filesystem::path dir = user_saves.parent_path() / "screenshots";
+                    std::error_code ec;
+                    std::filesystem::create_directories(dir, ec);
+                    const std::string base = session ? session->map() : std::string("Snapshot");
+                    std::filesystem::path out;
+                    do {
+                        char name[64];
+                        std::snprintf(name, sizeof(name), "%04d.tga", snapshot_count++);
+                        out = dir / (base + name);
+                    } while (std::filesystem::exists(out) && snapshot_count < 10000);
+                    try {
+                        formats::write_tga(out, image->rgba, image->width, image->height);
+                        std::cout << "snapshot: " << out.string() << "\n";
+                    } catch (const std::exception& e) {
+                        std::cout << "snapshot: " << e.what() << "\n";
+                    }
+                }
+            }
             if (capture) {
                 const auto image = device->take_capture();
                 if (!image) {

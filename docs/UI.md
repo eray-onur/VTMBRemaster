@@ -309,7 +309,9 @@ The `.res` files also place controls the footage does not show (Video's Lighting
 
 Also: `+left` and `+right` turn the view at `cl_yawspeed` (210 degrees a second), times `cl_anglespeedkey` (0.67) while `+speed` is held (`CL_AdjustAngles`, `0x101025f0`); `+moveup` and `+movedown` swim straight up or down at `cl_upspeed` (320 units a second, added to the water move's wish as Source's upmove); `holster` puts the weapon away for the hands (`inven_holster`: `vampire.dll` `0x100d5f10` switches to `item_w_unarmed`; it does not take the weapon back); `dropitem` drops the weapon in hand (`inven_drop_curr`, `0x100d5e30`); `lastinv` takes back the weapon held before. The viewer's `--hold` takes these keys by the original's names (`h`, `LEFTARROW`, `\`, `BACKSPACE`).
 
-*Not yet:* `+strafe`, `+mlook` (the mouse always looks), `showhotkeys` and the hotkeys (`vhotkey #N`), `snapshot`, the dialogue history's keys, `+moveup` and `+movedown` on ladders.
+`snapshot` (F10) writes the frame, HUD and all, as `screenshots/<map>NNNN.tga` (24-bit, the bottom row first; "Snapshot" without a map), the first number free from a count that starts at 0 with the game (`engine.dll` `0x20027260`, written by `0x200877e0`); *OpenBL's:* in its user folder, not the game's `Vampire/screenshots`.
+
+*Not yet:* `+strafe`, `+mlook` (the mouse always looks), `showhotkeys` and the hotkeys (`vhotkey #N`), the dialogue history's keys, `+moveup` and `+movedown` on ladders.
 
 ## Character creation
 
