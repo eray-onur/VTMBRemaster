@@ -9,7 +9,8 @@
 // and Wits up, the claws out), the Frenzy message, OnFrenzyBegin on the
 // map's events_player, and the game driving the player at whoever is near
 // (CheckForPlayerFrenzy 0x10161fc0: the npc_VFrenzyShadow controller,
-// which wants someone alive within 1024 units to turn on).
+// which wants someone alive within a box 1024 units across each way and
+// 128 up and down to turn on).
 
 #include "openbl/sim/entity.hpp"
 
@@ -28,7 +29,8 @@ public:
     static constexpr int kCount = 10;        // FrenzyUpdates a frenzy lasts.
     static constexpr double kUpdate = 1.0;   // Seconds between them (one over the character's speed scale, 1).
     static constexpr int kForced = 1000;     // A difficulty from here on is neither waited for nor resisted.
-    static constexpr float kReach = 1024.0f; // The box about the player searched for someone to turn on.
+    static constexpr float kReach = 1024.0f; // The box about the player searched for someone to turn on,
+    static constexpr float kReachUp = 128.0f; // its half-height (0x10376d46).
     static constexpr int kNeedBlood = 4;     // A check resisted with less blood than this tells Need_Blood.
 
     // FrenzyCheck at `difficulty`: nothing while frenzying, in a no-frenzy
@@ -50,6 +52,14 @@ public:
     // blood), the frenzy's seconds counted down, its end.
     void advance(World& world);
     void end(World& world);
+    // A feed the frenzy began (the shadow's TASK_VFRENZYSHADOW_ATTEMPT_FEED,
+    // the player's Replenish(1) succeeding): the frenzy ends at once
+    // (FrenzyEnd) and the embrace is the frenzy's (m_bIsFrenzyGrapple): the
+    // player cannot let it go (m_bCantBreakGrapple), and the view stays red,
+    // until it ends (grapple_over).
+    void fed(World& world);
+    bool grapple() const { return grapple_; }
+    void grapple_over() { grapple_ = false; }
 
     bool frenzying() const { return count_ > 0; }
     bool hunger() const { return hunger_; }
@@ -64,6 +74,7 @@ private:
 
     int count_ = 0;
     bool hunger_ = false;
+    bool grapple_ = false;
     double next_check_ = -1, next_update_ = -1;
     std::string effect_; // The clan's FrenzyEffect while it is on.
     std::optional<bool> change_;

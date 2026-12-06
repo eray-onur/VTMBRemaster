@@ -167,3 +167,42 @@ TEST_CASE("Frenzy integration: blows, hunger, a script's trigger, and a no-frenz
         CHECK(h.w->frenzy().check(*h.w, 99999) == sim::Frenzy::Outcome::Frenzied);
     }
 }
+
+TEST_CASE("Frenzy integration: a feed ends it, the embrace the frenzy's; someone 128 units below is not near") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    Hub h(*dir);
+    sim::World& w = *h.w;
+    sim::Frenzy& frenzy = w.frenzy();
+    const int strength = h.me->current("Strength");
+    REQUIRE(frenzy.check(w, 99999) == sim::Frenzy::Outcome::Frenzied);
+    frenzy.take_change();
+    // The feed (the shadow's TASK_VFRENZYSHADOW_ATTEMPT_FEED): the frenzy
+    // over at once, its effect off, and the embrace the frenzy's.
+    frenzy.fed(w);
+    CHECK_FALSE(frenzy.frenzying());
+    CHECK(frenzy.grapple());
+    CHECK(h.me->current("Strength") == strength);
+    CHECK(frenzy.take_change() == std::optional(false));
+    frenzy.grapple_over();
+    CHECK_FALSE(frenzy.grapple());
+    // Not frenzying, a feed changes nothing.
+    frenzy.fed(w);
+    CHECK_FALSE(frenzy.grapple());
+    // The box about the player is 128 units up and down (0x10376d46): every
+    // NPC out of it, the frenzy has no one to turn on.
+    const formats::Vec3 at = h.player->feet();
+    for (sim::EntityId id = 0; id < w.entity_count(); ++id) {
+        sim::Entity* e = w.entity(id);
+        if (e && sim::npc_character_class(e->classname())) {
+            const formats::Vec3 o = e->position();
+            if (std::abs(o[0] - at[0]) <= sim::Frenzy::kReach && std::abs(o[1] - at[1]) <= sim::Frenzy::kReach) {
+                e->place(w, {o[0], o[1], at[2] - 200.0f}, e->yaw());
+            }
+        }
+    }
+    CHECK(frenzy.check(w, 99999) == sim::Frenzy::Outcome::Resisted);
+}

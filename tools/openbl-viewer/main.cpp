@@ -604,6 +604,8 @@ public:
     virtual std::vector<game::DamageFloaters::Drawn> floaters() const { return {}; }
     // The player frenzying (docs/scripting/frenzy.md): the HUD's red view.
     virtual bool frenzying() const { return false; }
+    virtual bool red_vision() const { return false; }
+    virtual int frenzy_count() const { return 0; }
     // Held by a zombie: how much of the hold is left, 0 to 1.
     virtual std::optional<float> grab_left() const { return std::nullopt; }
     // An NPC the player could stealth kill now (the HUD's icon); kNoEntity: none.
@@ -1233,7 +1235,7 @@ public:
                 frenzy_tried_ = -10;
             } else {
                 std::cout << "frenzy: ends\n";
-                if (player.feeding() != sim::kNoEntity) {
+                if (player.feeding() != sim::kNoEntity && !simulation_->frenzy().grapple()) {
                     player.stop_feeding(*simulation_);
                 }
             }
@@ -1406,7 +1408,11 @@ public:
                 feed_refused_ = true;
             }
         }
-        if (player.feeding() != sim::kNoEntity && !beast && fight_clock_ - feed_started_ >= 1.0f &&
+        if (simulation_->frenzy().grapple() && player.feeding() == sim::kNoEntity) {
+            simulation_->frenzy().grapple_over(); // (FeedInterrupt clears its flags.)
+        }
+        if (player.feeding() != sim::kNoEntity && !beast && !simulation_->frenzy().grapple() &&
+            fight_clock_ - feed_started_ >= 1.0f &&
             (input.pressed(Key::F) || input.pressed(platform::MouseButton::Left) || input.pressed(Key::Enter) ||
              input.pressed(Key::Space) || input.pressed(Key::W) || input.pressed(Key::S) || input.pressed(Key::A) ||
              input.pressed(Key::D))) {
@@ -4028,6 +4034,10 @@ private:
         if (dist <= 44.0f && fight_clock_ - frenzy_tried_ >= 1.0f) {
             frenzy_tried_ = fight_clock_;
             if (begin_feed(player, sim::find_feed_victim(*simulation_, player, 0.0f, yaw), yaw)) {
+                // The feed ends the frenzy at once, and is the frenzy's: it
+                // cannot be let go (docs/scripting/frenzy.md#the-feed).
+                simulation_->frenzy().fed(*simulation_);
+                std::cout << "frenzy: feeds, and ends\n";
                 return;
             }
             frenzy_strikes_ = true;
@@ -4593,6 +4603,20 @@ public:
     }
     std::vector<sim::World::InfobarMessage> take_infobars() override { return std::exchange(infobars_, {}); }
     bool frenzying() const override { return simulation_ && simulation_->frenzy().frenzying(); }
+    // The view goes red (CViewRender::DrawRedVision's test, 0x1019f559):
+    // Protean active, the frenzy bar filled (a frenzy under way), or the
+    // frenzy's embrace.
+    bool red_vision() const override {
+        if (!simulation_) {
+            return false;
+        }
+        const sim::Player* p = simulation_->player();
+        const sim::Character* c = p ? p->character() : nullptr;
+        return simulation_->frenzy().frenzying() || simulation_->frenzy().grapple() ||
+               (c && c->current("Active_Protean") >= 1);
+    }
+    // The frenzy's counter, as the FrenzyBar message sends it (10 to 0).
+    int frenzy_count() const override { return simulation_ ? simulation_->frenzy().count() : 0; }
     std::optional<float> grab_left() const override {
         const sim::Player* p = simulation_ ? simulation_->player() : nullptr;
         return p ? p->grab_left(*simulation_) : std::nullopt;
@@ -7924,7 +7948,8 @@ int run(const Options& options) {
                         }
                         hud->set_bosses(std::move(bars), time);
                     }
-                    hud->set_frenzy(scene->frenzying());
+                    hud->set_frenzy(scene->red_vision());
+                    hud->set_frenzy_count(scene->frenzy_count(), time);
                     hud->set_grab(scene->grab_left());
                     // At a computer the view is its screen's: nothing to aim at or use.
                     const bool at_computer = terminal && terminal_font.has_value();

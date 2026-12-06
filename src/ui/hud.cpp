@@ -887,8 +887,45 @@ void Hud::draw_boss_bars(double now) {
     }
 }
 
+// The frenzy bar (client.dll's CFrenzyBar): each FrenzyBar message
+// (SetFrenzy, 0x10050ba0) with 1 to 10 fills it to the count x 100 / 11
+// percent (whole numbers: 90 at 10, 9 at 1) and shows it until 3 s after;
+// 0, 11 or more, or the player dead, empties and hides it.
+void Hud::set_frenzy_count(int count, double now) {
+    if (count == frenzy_count_) {
+        return;
+    }
+    frenzy_count_ = count;
+    if (count >= 1 && count <= 10) {
+        frenzy_fill_ = count * 100 / 11;
+        frenzy_bar_until_ = now + 3.0;
+    } else {
+        frenzy_fill_ = 0;
+        frenzy_bar_until_ = -1;
+    }
+}
+
+// Drawn (its Paint, 0x10050ce0) half the screen wide and 64 of 768 tall,
+// centred, its top 564 of 768 down: hud/FrenzyBar_Empty whole, and over it
+// the right-hand part of hud/FrenzyBar_Full that is its fill, so the fill
+// keeps to the right end and shrinks toward it as the frenzy runs out.
+// (OpenBL's: shown at once; the original steps its alpha 5 a paint.)
+void Hud::draw_frenzy_bar(double now) {
+    if (frenzy_fill_ <= 0 || now >= frenzy_bar_until_) {
+        return;
+    }
+    const float sw = ui_.width(), sh = ui_.height();
+    const float w = std::floor(sw * 0.5f), h = std::floor(sh * 64.0f / 768.0f);
+    const float x = std::floor((sw - w) * 0.5f), y = std::floor(sh * 564.0f / 768.0f);
+    ui_.image("hud/FrenzyBar_Empty", {x, y, w, h}, {1, 1, 1, 1});
+    const float filled = 512.0f * static_cast<float>(frenzy_fill_) / 100.0f;
+    const float from = (512.0f - filled) / 512.0f;
+    ui_.image("hud/FrenzyBar_Full", {x + w * from, y, w * (1.0f - from), h}, {1, 1, 1, 1}, {from, 0.0f, 1.0f - from, 1.0f});
+}
+
 void Hud::draw(const sim::World* world, sim::EntityId use_target, double now, bool crosshair) {
     draw_frenzy(now);
+    draw_frenzy_bar(now);
     if (world) {
         draw_bars(*world, now);
         draw_use_icon(*world, use_target, now);

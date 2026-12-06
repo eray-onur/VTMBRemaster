@@ -86,6 +86,9 @@ public:
     }
     // The player frenzying (docs/scripting/frenzy.md): the screen seen red.
     void set_frenzy(bool on) { frenzy_ = on; }
+    // The frenzy's counter (10 as it begins, down to 0 as it ends), as the
+    // FrenzyBar message carries it whenever it changes (docs/UI.md#the-frenzy-bar).
+    void set_frenzy_count(int count, double now);
     // In a zombie's grapple (docs/scripting/zombies.md#the-grab): the hold's
     // time left, 0 to 1 (0 once broken free, until the release is over), as
     // the server's ProgBar message carries it each frame; nullopt: the
@@ -167,6 +170,11 @@ private:
     double bar_time_ = -1;
     float frenzy_alpha_ = 0; // The red's fade, 0..1.
     double frenzy_clock_ = 0;
+    // CFrenzyBar's state (client.dll 0x10050ba0): the last counter sent, the
+    // fill in percent, and when it hides (3 s after the last message).
+    int frenzy_count_ = 0, frenzy_fill_ = 0;
+    double frenzy_bar_until_ = -1;
+    void draw_frenzy_bar(double now);
 };
 
 } // namespace openbl::ui

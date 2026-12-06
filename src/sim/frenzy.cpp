@@ -24,8 +24,8 @@ bool no_frenzy_area(World& world) {
 }
 
 // Someone alive within the box about the player (the frenzy shadow's
-// enemy list, 0x10376d00: UTIL_EntitiesInBox over 1024 units, the dead and
-// the unconscious left out).
+// enemy list, 0x10376d00: UTIL_EntitiesInBox 1024 units each way across
+// and 128 up and down, the dead and the unconscious left out).
 bool anyone_near(World& world, const Player& p) {
     const formats::Vec3 at = p.feet();
     for (EntityId id = 0; id < world.entity_count(); ++id) {
@@ -37,9 +37,9 @@ bool anyone_near(World& world, const Player& p) {
         if (!c || dead(*c)) {
             continue;
         }
-        const formats::Vec3 o = e->origin();
+        const formats::Vec3 o = e->position(); // Where it is now.
         if (std::abs(o[0] - at[0]) <= Frenzy::kReach && std::abs(o[1] - at[1]) <= Frenzy::kReach &&
-            std::abs(o[2] - at[2]) <= Frenzy::kReach) {
+            std::abs(o[2] - at[2]) <= Frenzy::kReachUp) {
             return true;
         }
     }
@@ -162,6 +162,14 @@ void Frenzy::advance(World& world) {
     if (blood < r.frenzy_blood_min_for_hunger) {
         hunger_check(world, r.frenzy_hunger_difficulty - blood);
     }
+}
+
+void Frenzy::fed(World& world) {
+    if (count_ <= 0) {
+        return;
+    }
+    grapple_ = true;
+    end(world);
 }
 
 void Frenzy::end(World& world) {
