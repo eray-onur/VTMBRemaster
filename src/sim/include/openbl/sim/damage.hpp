@@ -164,6 +164,11 @@ int heal_amount(const Character& c);
 // flesh (F) flesh/blood (soak1 to 5 when `soaked`), anything else
 // concrete/shot; the variant at random.
 std::string bullet_decal(char material, bool soaked, std::mt19937& rng);
+// A func_breakable's own decal (CBreakable::DamageDecal, Source's): its
+// glass (material 0) takes decals/break1 to 3, its unbreakable glass (7)
+// decals/bproof1 (which does not ship); empty for the rest, whose surface's
+// decal it takes (bullet_decal).
+std::string breakable_decal(int material, std::mt19937& rng);
 // The blood a hit puts on the walls behind its victim (TraceBleed,
 // 0x10268ef0): for damage of `bits` with crush, bullet, slash, blast or
 // club, by `amount` (a blow's Dmg dice, a shot's attack value): under 10, 1

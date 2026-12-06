@@ -347,6 +347,13 @@ std::string bullet_decal(char material, bool soaked, std::mt19937& rng) {
     return "decals/hits/" + kind + std::to_string(variant);
 }
 
+std::string breakable_decal(int material, std::mt19937& rng) {
+    if (material == 0) {
+        return "decals/break" + std::to_string(std::uniform_int_distribution<int>(1, 3)(rng));
+    }
+    return material == 7 ? "decals/bproof1" : std::string();
+}
+
 Bleed trace_bleed(int bits, float amount) {
     using namespace damage_bits;
     constexpr int kCrush = 1;

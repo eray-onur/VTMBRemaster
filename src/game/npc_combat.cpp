@@ -392,6 +392,7 @@ void NpcCombat::reset(std::optional<NavGraph> graph) {
     balls_.clear();
     bursts_.clear();
     tracers_.clear();
+    world_hits_.clear();
     cues_.clear();
     last_.reset();
     hints_.reset();
@@ -845,6 +846,9 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
         }
         b.left -= step;
         if (wall.fraction < 1.0f || b.left <= 0) {
+            if (wall.fraction < 1.0f && !wall.start_solid) {
+                world_hits_.push_back({b.attacker, wall});
+            }
             it = bullets_.erase(it);
             continue;
         }
@@ -1385,9 +1389,13 @@ void NpcCombat::shoot(sim::World& world, NpcActions& actions, const Foe& foe, si
         constexpr float kFar = 8192.0f;
         const sim::Trace line = world.trace(muzzle, {muzzle[0] + dir[0] * kFar, muzzle[1] + dir[1] * kFar, muzzle[2] + dir[2] * kFar},
                                             {0, 0, 0}, {0, 0, 0}, sim::contents::Solid | sim::contents::Moveable, id);
-        const float reach = t0 && *t0 < line.fraction * kFar ? *t0 : line.fraction * kFar;
+        const bool on_foe = t0 && *t0 < line.fraction * kFar;
+        const float reach = on_foe ? *t0 : line.fraction * kFar;
         tracers_.push_back({muzzle, formats::Vec3{muzzle[0] + dir[0] * reach, muzzle[1] + dir[1] * reach,
                                                   muzzle[2] + dir[2] * reach}});
+        if (!on_foe && line.fraction < 1.0f && !line.start_solid) {
+            world_hits_.push_back({id, line});
+        }
     }
     if (!t0) {
         return; // Missed.

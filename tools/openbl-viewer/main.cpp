@@ -3851,6 +3851,14 @@ private:
         for (const auto& [from, to] : npc_combat_.take_tracers()) {
             add_tracer(from, to, false, time);
         }
+        // Where NPCs' shots met the world or a prop: the surface's impact
+        // (norm, as the player's on the world: OpenBL's) and the bullet's hole.
+        for (const game::NpcCombat::WorldHit& h : npc_combat_.take_world_hits()) {
+            const sim::Entity* shooter = simulation_->entity(h.attacker);
+            const std::string item = shooter ? std::string(shooter->value("additionalequipment")) : std::string();
+            show_impact(surface_hit(h.trace), item, sim::ImpactOutcome::Norm);
+            bullet_hole(h.trace, item);
+        }
         for (const formats::Vec3& at : npc_combat_.take_bursts()) {
             if (const auto index = particles_->add("grenade_frag_emitter", at)) {
                 timed_effects_.push_back(CharacterEffect{*index, 0, {}, false, CharacterEffect::Screen::No,
@@ -4589,14 +4597,7 @@ private:
                 const bool world = t.entity <= 0;
                 const bool took = !world && e && strike_prop(player, id, gun_weapon_);
                 show_impact(surface_hit(t), readied_gun_, world || took ? sim::ImpactOutcome::Norm : sim::ImpactOutcome::Soak);
-                // A bullet's leaves its hole, by the surface's own material
-                // (only the bullet impact group leaves a decal), on the world
-                // and the brush entities that never move. *Not yet:* on props.
-                const bool brush = e && std::string_view(e->value("model")).starts_with("*");
-                if ((world || brush) && world_ && sim::impact_group(*simulation_, readied_gun_) == "bullet") {
-                    world_->add_decal(sim::bullet_decal(simulation_->surface(t.texinfo).game_material, false, melee_rng_),
-                                      t.end, 4.0f, t.normal);
-                }
+                bullet_hole(t, readied_gun_);
                 if (took) {
                     std::cout << ": hits " << e->classname() << "\n";
                     return;
@@ -5634,6 +5635,29 @@ private:
                   << victim->current("Max_Health") << " left" << (killed ? ": dead" : "")
                   << (played.empty() ? "" : " (" + played + ")") << "\n";
     }
+    // A bullet's hole where a shot met a surface (docs/scripting/damage.md#impacts):
+    // only the bullet impact group leaves one, by the surface's own material,
+    // on the world and on brush entities (riding on those that move, gone
+    // with a breakable; a breakable's glass takes its break marks).
+    // *Not yet:* on props.
+    void bullet_hole(const sim::Trace& t, const std::string& item) {
+        if (!world_ || t.fraction >= 1.0f || sim::impact_group(*simulation_, item) != "bullet") {
+            return;
+        }
+        const sim::Entity* e = t.entity > 0 ? simulation_->entity(static_cast<sim::EntityId>(t.entity)) : nullptr;
+        const bool brush = e && std::string_view(e->value("model")).starts_with("*");
+        if (t.entity > 0 && !brush) {
+            return;
+        }
+        std::string decal;
+        if (brush && e->classname().starts_with("func_breakable")) {
+            decal = sim::breakable_decal(static_cast<int>(e->number("material", 1.0f)), melee_rng_);
+        }
+        if (decal.empty()) {
+            decal = sim::bullet_decal(simulation_->surface(t.texinfo).game_material, false, melee_rng_);
+        }
+        world_->add_decal(decal, t.end, 4.0f, t.normal, brush ? t.entity : -1);
+    }
     void resolve_npc_blow(sim::Player& player, const game::NpcBlow& blow) {
         simulation_->note_combat();
         const sim::Entity* e = simulation_->entity(blow.attacker);
@@ -5679,6 +5703,15 @@ private:
                     if (!hit) {
                         std::cout << (e->targetname().empty() ? e->classname() : e->targetname())
                                   << "'s shot passes you by\n";
+                        // On past the player, to what it meets: its impact and hole.
+                        const sim::Trace on = simulation_->trace((*blow.shot)[0], (*blow.shot)[1], {0, 0, 0}, {0, 0, 0},
+                                                                 sim::contents::Solid | sim::contents::Moveable,
+                                                                 blow.attacker);
+                        if (on.fraction < 1.0f && !on.start_solid) {
+                            const std::string item(e->value("additionalequipment"));
+                            show_impact(surface_hit(on), item, sim::ImpactOutcome::Norm);
+                            bullet_hole(on, item);
+                        }
                         return;
                     }
                     group = hit->group;

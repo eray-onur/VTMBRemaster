@@ -220,9 +220,11 @@ struct WorldRenderer::DynamicDecals {
     const BspFile* bsp = nullptr;
     std::vector<std::array<float, 2>> lightmap_offsets;
     std::vector<char> fixed_faces; // Faces that never move (made on the first decal).
+    std::vector<std::int32_t> face_entity; // The moving brush entity a face is of (-1: none).
     std::function<void(Vertex&, std::size_t, const std::array<float, 2>&)> light;
     struct Decal {
         const RenderMaterial* material = nullptr;
+        std::int32_t entity = -1; // On a moving brush entity's faces: drawn with it.
         std::vector<Vertex> vertices;
         std::vector<std::uint32_t> indices; // Into its own vertices.
     };
@@ -868,7 +870,7 @@ constexpr std::uint64_t kRetireAfter = 64;      // Opaque draws (several a frame
 } // namespace
 
 bool WorldRenderer::add_decal(const std::string& material, const formats::Vec3& origin, float reach,
-                              const std::optional<formats::Vec3>& facing) {
+                              const std::optional<formats::Vec3>& facing, std::int32_t entity) {
     DynamicDecals& d = *dynamic_;
     if (!d.bsp || !materials_ || !d.light) {
         return false;
@@ -877,14 +879,11 @@ bool WorldRenderer::add_decal(const std::string& material, const formats::Vec3& 
     if (mat.missing || mat.skip || !mat.base) {
         return false;
     }
-    const auto& size = mat.base->desc();
-    const auto pieces = formats::project_decal(*d.bsp, origin, static_cast<float>(size.width) * mat.decal_scale,
-                                               static_cast<float>(size.height) * mat.decal_scale, reach,
-                                               facing ? &*facing : nullptr);
     const BspFile& bsp = *d.bsp;
     if (d.fixed_faces.empty()) {
         // Every face but those of brush entities that move or go.
         d.fixed_faces.assign(bsp.faces.size(), 1);
+        d.face_entity.assign(bsp.faces.size(), -1);
         static constexpr std::string_view kMoving[] = {"func_door", "func_movelinear", "func_rotating", "func_train",
                                                        "func_tracktrain", "func_breakable", "func_physbox",
                                                        "func_button", "func_rot_button", "func_plat", "func_pushable",
@@ -905,15 +904,41 @@ bool WorldRenderer::add_decal(const std::string& material, const formats::Vec3& 
                 const auto f = static_cast<std::size_t>(m.first_face + i);
                 if (f < d.fixed_faces.size()) {
                     d.fixed_faces[f] = 0;
+                    d.face_entity[f] = static_cast<std::int32_t>(&e - bsp.entities.data());
                 }
             }
         }
     }
+    // A moving brush entity struck: its faces, where they were in the map
+    // (the point and the facing taken back by how far it has moved).
+    const bool moving = entity >= 0 &&
+                        std::find(d.face_entity.begin(), d.face_entity.end(), entity) != d.face_entity.end();
+    formats::Vec3 at = origin;
+    std::optional<formats::Vec3> towards = facing;
+    if (moving && static_cast<std::size_t>(entity) < entity_transforms_.size() &&
+        entity_transforms_[static_cast<std::size_t>(entity)]) {
+        const std::array<float, 12>& t = *entity_transforms_[static_cast<std::size_t>(entity)];
+        const formats::Vec3 p{origin[0] - t[3], origin[1] - t[7], origin[2] - t[11]};
+        for (int k = 0; k < 3; ++k) {
+            at[k] = t[k] * p[0] + t[4 + k] * p[1] + t[8 + k] * p[2];
+        }
+        if (facing) {
+            for (int k = 0; k < 3; ++k) {
+                (*towards)[k] = t[k] * (*facing)[0] + t[4 + k] * (*facing)[1] + t[8 + k] * (*facing)[2];
+            }
+        }
+    }
+    const auto& size = mat.base->desc();
+    const auto pieces = formats::project_decal(bsp, at, static_cast<float>(size.width) * mat.decal_scale,
+                                               static_cast<float>(size.height) * mat.decal_scale, reach,
+                                               towards ? &*towards : nullptr);
     constexpr float kLift = 0.1f; // As the infodecals.
     DynamicDecals::Decal decal;
     decal.material = &mat;
+    decal.entity = moving ? entity : -1;
     for (const auto& piece : pieces) {
-        if (piece.face >= d.fixed_faces.size() || !d.fixed_faces[piece.face]) {
+        if (piece.face >= d.fixed_faces.size() ||
+            (moving ? d.face_entity[piece.face] != entity : !d.fixed_faces[piece.face])) {
             continue;
         }
         const auto base = static_cast<std::uint32_t>(decal.vertices.size());
@@ -962,20 +987,23 @@ void WorldRenderer::draw_dynamic_decals(rhi::CommandList& cmd, const std::array<
         d.batches.clear();
         std::vector<Vertex> vertices;
         std::vector<std::uint32_t> indices;
-        // Grouped by material, each its own draw, in the order first made.
-        std::vector<const RenderMaterial*> order;
+        // Grouped by material (and the brush entity they ride on), each its
+        // own draw, in the order first made.
+        std::vector<std::pair<const RenderMaterial*, std::int32_t>> order;
         for (const auto& decal : d.decals) {
-            if (std::find(order.begin(), order.end(), decal.material) == order.end()) {
-                order.push_back(decal.material);
+            const std::pair key{decal.material, decal.entity};
+            if (std::find(order.begin(), order.end(), key) == order.end()) {
+                order.push_back(key);
             }
         }
-        for (const RenderMaterial* m : order) {
+        for (const auto& [m, entity] : order) {
             Batch batch;
             batch.material = m;
             batch.decal = true;
+            batch.entity_index = entity;
             batch.first_index = static_cast<std::uint32_t>(indices.size());
             for (const auto& decal : d.decals) {
-                if (decal.material != m) {
+                if (decal.material != m || decal.entity != entity) {
                     continue;
                 }
                 const auto base = static_cast<std::uint32_t>(vertices.size());

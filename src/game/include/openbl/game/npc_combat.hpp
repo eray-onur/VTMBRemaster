@@ -286,6 +286,14 @@ public:
     // where it meets the world or the player (or 8192 units on): their
     // tracers (MakeTracer, 0x10267260, a tracer every shot).
     std::vector<std::array<formats::Vec3, 2>> take_tracers() { return std::exchange(tracers_, {}); }
+    // Where the NPCs' shots (hitscan or flying) met the world or a prop
+    // since the last call: their impacts and bullet holes (UTIL_ImpactTrace,
+    // every shot's end; docs/scripting/damage.md#impacts).
+    struct WorldHit {
+        sim::EntityId attacker = sim::kNoEntity;
+        sim::Trace trace;
+    };
+    std::vector<WorldHit> take_world_hits() { return std::exchange(world_hits_, {}); }
     // What its fight gives an NPC to say, since the last call
     // (docs/scripting/voices.md#barks): Spotted, it has a new enemy
     // (COND_NEW_ENEMY: seen or struck); Lost, it gave up its hunt (its
@@ -583,6 +591,7 @@ private:
     std::vector<EnergyBall> balls_;
     std::vector<formats::Vec3> bursts_;
     std::vector<std::array<formats::Vec3, 2>> tracers_;
+    std::vector<WorldHit> world_hits_;
     std::vector<std::pair<sim::EntityId, Cue>> cues_;
     std::uint32_t ball_number_ = 0;
     float slow_bullets_ = 0;

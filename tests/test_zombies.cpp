@@ -977,6 +977,15 @@ TEST_CASE("Impact effects: a zombie's blow on the player's flesh is Impact_Flesh
     CHECK(bullet_decal('Y', false, rng).starts_with("decals/hits/glass/shot"));
     CHECK(bullet_decal('F', true, rng).starts_with("decals/hits/flesh/soak"));
     CHECK(bullet_decal('T', false, rng).starts_with("decals/hits/concrete/shot"));
+    // A breakable's glass: its break marks; unbreakable glass a decal that
+    // does not ship; the rest their surface's.
+    for (int i = 0; i < 10; ++i) {
+        const std::string mark = breakable_decal(0, rng);
+        CHECK_MESSAGE(fs.exists("materials/" + mark + ".vmt"), mark);
+    }
+    CHECK(breakable_decal(7, rng) == "decals/bproof1");
+    CHECK_FALSE(fs.exists("materials/decals/bproof1.vmt"));
+    CHECK(breakable_decal(1, rng).empty());
     for (int i = 0; i < 20; ++i) {
         const std::string decal = bullet_decal('C', false, rng);
         CHECK_MESSAGE(fs.exists("materials/" + decal + ".vmt"), decal);

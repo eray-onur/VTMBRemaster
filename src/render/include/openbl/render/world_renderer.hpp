@@ -137,12 +137,14 @@ public:
     // `facing` (the struck surface's normal), only onto faces that look the
     // same way (not the back of a thin wall). The world's faces,
     // displacements and brush entities that never move, not doors, movers,
-    // trains, breakables or buttons (it would not follow them). Past 4096
-    // the oldest goes (r_decals). False if it lies on none or the material
-    // is missing. Drawn with the opaque world, after the infodecals. (The
-    // BSP given to the constructor must outlive this.)
+    // trains, breakables or buttons (it would not follow them), unless
+    // `entity` names the one struck (a map entity's index): then on its own
+    // faces, following it as it moves and gone when it is hidden (a
+    // breakable broken). Past 4096 the oldest goes (r_decals). False if it
+    // lies on none or the material is missing. Drawn with the opaque world,
+    // after the infodecals. (The BSP given to the constructor must outlive this.)
     bool add_decal(const std::string& material, const formats::Vec3& origin, float reach = 4.0f,
-                   const std::optional<formats::Vec3>& facing = std::nullopt);
+                   const std::optional<formats::Vec3>& facing = std::nullopt, std::int32_t entity = -1);
     std::size_t decal_count() const;
 
     void collect_translucent(const formats::BspDrawOrder& order, const WorldDrawSettings& settings,

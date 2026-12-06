@@ -1542,6 +1542,7 @@ TEST_CASE("Melee integration: under Celerity, bullets fly slowly enough to step 
         }
         // Let the bullet arrive.
         const std::uint32_t first = combat.bullets()[0].number;
+        int walls = 0;
         for (int i = 1; i <= 60; ++i) {
             const float t = ++step / 60.0f;
             const bool flying = std::any_of(combat.bullets().begin(), combat.bullets().end(),
@@ -1553,9 +1554,16 @@ TEST_CASE("Melee integration: under Celerity, bullets fly slowly enough to step 
             for (const game::NpcBlow& b : combat.update(world, actions, player, t, rng)) {
                 hits += b.attack == nullptr ? 1 : 0;
             }
+            for (const game::NpcCombat::WorldHit& h : combat.take_world_hits()) {
+                CHECK(h.attacker == gun); // Past the player, into the wall: its impact and hole.
+                ++walls;
+            }
         }
         MESSAGE(std::string(dodge ? "dodging: " : "standing: ") << hits << " hit");
         CHECK(hits == (dodge ? 0 : 1));
+        if (dodge) {
+            CHECK(walls == 1);
+        }
     }
 }
 
