@@ -274,7 +274,7 @@ std::vector<DisciplineParticle> discipline_particles(const Character& character)
             for (const auto& a : s.actions) {
                 if (a.triggers.empty() && value_holds(a.value, level)) {
                     for (const auto& p : a.particles) {
-                        out.push_back({s.internal_name.substr(7), p});
+                        out.push_back({s.internal_name.substr(7), p, a.value});
                     }
                 }
             }

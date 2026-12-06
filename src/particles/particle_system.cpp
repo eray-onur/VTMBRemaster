@@ -148,6 +148,36 @@ void ParticleSystem::set_placement(const SystemPlacement& placement, const Parti
     world_ = world;
 }
 
+void ParticleSystem::stop_emitting() {
+    // Each looping node's loop flag (4) becomes the stopped flag (0x200),
+    // which keeps it from spawning (0x200cd91c); not looping, it ends at its
+    // frames.
+    stopped_ = true;
+    for (Particle& p : particles_) {
+        if (p.loop) {
+            p.loop = false;
+            p.stopped = true;
+            p.lifetime = p.key_frames;
+        }
+    }
+}
+
+Vec3 ParticleSystem::along_segments(float distance) const {
+    // As client.dll's spawn callback walks them (0x100b15c0): the last
+    // segment takes what is left.
+    const auto& segs = placement_.segments;
+    for (std::size_t i = 0; i < segs.size(); ++i) {
+        const auto& [a, b] = segs[i];
+        const float length = std::hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+        if (distance <= length || i + 1 == segs.size()) {
+            const float t = length > 0 ? std::min(distance / length, 1.0f) : 0.0f;
+            return {a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t};
+        }
+        distance -= length;
+    }
+    return origin_;
+}
+
 void ParticleSystem::move_to(const Vec3& origin) {
     origin_ = origin;
     for (Particle& p : particles_) {
@@ -170,6 +200,7 @@ ParticleSystem::Particle* ParticleSystem::spawn(const Definition& def, const Par
     // Where the root's children start: anywhere in a func_particle's volume,
     // or, for precipitation, under open sky in a box around the viewer.
     std::optional<Vec3> start;
+    std::optional<float> along;
     float floor_z = -std::numeric_limits<float>::infinity();
     if (spawn && parent && parent->parent_id == 0) {
         if (placement_.volume) {
@@ -185,17 +216,8 @@ ParticleSystem::Particle* ParticleSystem::spawn(const Definition& def, const Par
             for (const auto& [a, b] : placement_.segments) {
                 total += std::hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
             }
-            float pick = uniform(0.0f, total);
-            for (std::size_t i = 0; i < placement_.segments.size(); ++i) {
-                const auto& [a, b] = placement_.segments[i];
-                const float length = std::hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
-                if (pick <= length || i + 1 == placement_.segments.size()) {
-                    const float t = length > 0 ? std::min(pick / length, 1.0f) : 0.0f;
-                    start = Vec3{a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t};
-                    break;
-                }
-                pick -= length;
-            }
+            along = uniform(0.0f, total);
+            start = along_segments(*along);
         } else if (placement_.precipitation_bounds > 0 && def.precipitation) {
             const float b = placement_.precipitation_bounds;
             start = Vec3{viewer_[0] + uniform(-b, b), viewer_[1] + uniform(-b, b), viewer_[2] + uniform(0.0f, b)};
@@ -235,6 +257,8 @@ ParticleSystem::Particle* ParticleSystem::spawn(const Definition& def, const Par
         p.lifetime = kForever;
     }
     p.anchor = start ? *start : parent ? parent->position : origin_;
+    p.along = along;
+    p.along_last = p.anchor;
     p.floor_z = floor_z;
     if (parent) {
         p.parent_id = parent->id;
@@ -260,6 +284,10 @@ ParticleSystem::Particle* ParticleSystem::spawn(const Definition& def, const Par
         }
         p.mask_scale = spawn_value(*parent, *spawn, SpawnKey::Mask, 255) / 255 * parent->mask_scale;
         p.size_scale = spawn_value(*parent, *spawn, SpawnKey::Size, 1) * parent->size_scale;
+        if (parent->parent_id == 0) {
+            p.mask_scale *= placement_.mask_scale;
+            p.size_scale *= placement_.size_scale;
+        }
         p.width_scale = spawn_value(*parent, *spawn, SpawnKey::Width, 1) * parent->width_scale;
         p.height_scale = spawn_value(*parent, *spawn, SpawnKey::Height, 1) * parent->height_scale;
         p.rotation_add = spawn_value(*parent, *spawn, SpawnKey::Rotation, 0) + parent->rotation_add;
@@ -334,11 +362,21 @@ void ParticleSystem::step(float dt) {
         if (!p.parent_id && placement_.precipitation_bounds > 0) {
             p.anchor = viewer_;
         }
-        // Follow the parent by `parent_speed` of its motion.
-        if (p.parent_id) {
+        // Follow the parent by `parent_speed` of its motion (1 unless
+        // given: the engine's key table, engine.dll 0x201a849c, read into
+        // each new node at 0x200ce2c1); a child of the root on the segments
+        // follows its own point on them instead, whether the root lives or not.
+        if (p.along && !placement_.segments.empty()) {
+            const Vec3 now = along_segments(*p.along);
+            const float follow = value(p, Key::ParentSpeed, 1.0f);
+            for (std::size_t k = 0; k < 3; ++k) {
+                p.anchor[k] += (now[k] - p.along_last[k]) * follow;
+            }
+            p.along_last = now;
+        } else if (p.parent_id) {
             if (auto it = index_.find(p.parent_id); it != index_.end() && particles_[it->second].alive) {
                 const Vec3& now = particles_[it->second].position;
-                const float follow = value(p, Key::ParentSpeed, 0.0f);
+                const float follow = value(p, Key::ParentSpeed, 1.0f);
                 for (std::size_t k = 0; k < 3; ++k) {
                     p.anchor[k] += (now[k] - p.parent_last[k]) * follow;
                 }
@@ -389,7 +427,7 @@ void ParticleSystem::step(float dt) {
 
         // Children: a burst once, then `rate` per second while this particle lives.
         const Definition& def = *particles_[i].def;
-        for (std::size_t e = 0; e < def.spawns.size(); ++e) {
+        for (std::size_t e = 0; e < def.spawns.size() && !particles_[i].stopped; ++e) {
             const SpawnDefinition& sd = def.spawns[e];
             if (!sd.particle) {
                 continue;

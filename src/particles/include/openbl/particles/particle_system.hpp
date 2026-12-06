@@ -123,13 +123,22 @@ struct SystemPlacement {
     // The main menu's effects: the root's children start at random points of
     // this parallelogram (a corner and its two edges), set each frame.
     std::optional<std::array<Vec3, 3>> area;
-    // A character's bones (attach type Tree): the root's children start at
-    // random points along these segments (each bone from its parent's
-    // place), picked by their length; set each frame.
+    // A character's bones (attach types Tree and HitBox): the root's
+    // children start at random points along these segments, picked by their
+    // length, set each frame. Each child keeps its distance along them and
+    // follows that point as the body moves, by its parent_speed, instead of
+    // following the root (client.dll's spawn callback, 0x100b15c0, which the
+    // engine calls every frame for the emitter's children, 0x200ccc41).
     std::vector<std::array<Vec3, 2>> segments;
     // Scales the colour of the root's children as they start (the main
-    // menu's glow fades in and dims with its label's size).
+    // menu's glow fades in and dims with its label's size; a discipline's
+    // effect by its level).
     float color_scale = 1.0f;
+    // Scale the alpha and size of the root's children as they start (a
+    // discipline's effect by its level: C_EnvParticle's mask and size
+    // scales, applied by the spawn callbacks, client.dll 0x100b1a4f).
+    float mask_scale = 1.0f;
+    float size_scale = 1.0f;
     // env_particle attached to the player ("attach_type" 11) with "bounds":
     // the root follows the viewer, and its precipitation children start at
     // random points under open sky up to this far from it horizontally and
@@ -152,6 +161,11 @@ public:
     void set_viewer(const Vec3& eye) { viewer_ = eye; }
     // Moves the system (its root; children follow by their parent_speed).
     void move_to(const Vec3& origin);
+    // Stops it (the engine's StopEmitting, engine.dll 0x200cee60): every
+    // looping particle stops looping and spawning, so the effect ends as its
+    // live particles finish their lives.
+    void stop_emitting();
+    bool stopped() const { return stopped_; }
     // Advances by `dt` seconds (internally in steps of at most 1/30 s).
     void advance(float dt);
     float time() const { return time_; }
@@ -183,6 +197,11 @@ private:
         float radius = 0, theta = 0, phi = 0; // Spherical position around the anchor (degrees).
         Vec3 position{}, velocity{};
         Vec3 parent_last{};   // Parent position at the previous step.
+        // A child of the root placed on the segments: its distance along
+        // them, and that point at the previous step.
+        std::optional<float> along;
+        Vec3 along_last{};
+        bool stopped = false; // Spawns nothing more (stop_emitting).
         std::vector<Emitter> emitters; // One per Definition::spawns entry.
         float floor_z = -std::numeric_limits<float>::infinity(); // Precipitation ends here.
         Vec3 flat_normal{}; // Collision decals lie flat on the surface.
@@ -197,6 +216,7 @@ private:
     float spawn_value(const Particle& parent, const SpawnDefinition& spawn, SpawnKey key, float fallback) const;
     float initial(const SpawnDefinition& spawn, SpawnKey key, float fallback);
     Vec3 to_world(const Vec3& system) const; // System axes to world.
+    Vec3 along_segments(float distance) const; // The point that far along the placement's segments.
     void step(float dt);
 
     ParticleLibrary& library_;
@@ -211,6 +231,7 @@ private:
     SystemPlacement placement_;
     const ParticleWorld* world_ = nullptr;
     Vec3 viewer_{};
+    bool stopped_ = false;
 };
 
 // Upper bound on live particles per system, against runaway definitions.

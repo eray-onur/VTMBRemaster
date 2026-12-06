@@ -172,6 +172,9 @@ void ParticleRenderer::set_view_frame(std::size_t index, const std::optional<Vie
 }
 
 void ParticleRenderer::collect_quads(Emitter& em) {
+    if (em.hidden) {
+        return;
+    }
     em.system->collect(em.quads);
     if (!em.frame) {
         return;
@@ -207,10 +210,22 @@ void ParticleRenderer::remove(std::size_t index) {
     em.definition.clear();
     em.placement = {};
     em.removed = true;
+    em.stopped = false;
+    em.hidden = false;
     em.frame.reset();
     em.quads.clear();
     // No definition: an effect with nothing in it, should time restart it.
     em.system = std::make_unique<particles::ParticleSystem>(library_, em.definition, em.origin, em.seed, em.angles);
+}
+
+void ParticleRenderer::stop(std::size_t index) {
+    Emitter& em = emitters_.at(index);
+    em.stopped = true;
+    em.system->stop_emitting();
+}
+
+void ParticleRenderer::set_hidden(std::size_t index, bool hidden) {
+    emitters_.at(index).hidden = hidden;
 }
 
 void ParticleRenderer::place(std::size_t index, const particles::Vec3& origin,
@@ -325,6 +340,9 @@ void ParticleRenderer::update(float time, const std::array<float, 3>& eye) {
         for (Emitter& em : emitters_) {
             em.system = std::make_unique<particles::ParticleSystem>(library_, em.definition, em.origin, em.seed, em.angles);
             em.system->set_placement(em.placement, &world_);
+            if (em.stopped) {
+                em.system->stop_emitting();
+            }
         }
         time_ = 0;
     }

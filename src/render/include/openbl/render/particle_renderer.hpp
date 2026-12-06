@@ -48,6 +48,12 @@ public:
     // Ends an effect added with add() at once (its particles gone); its index
     // may be given to a later add().
     void remove(std::size_t index);
+    // Stops an effect emitting (ParticleSystem::stop_emitting): its live
+    // particles finish their lives; remove() it later.
+    void stop(std::size_t index);
+    // Keeps an effect running but undrawn (the player's own effects in the
+    // view they are not drawn in: C_EnvParticle::ShouldDraw, client.dll 0x100aef40).
+    void set_hidden(std::size_t index, bool hidden);
     // An effect drawn in the view (attach types ScreenCenter and
     // ScreenBorder): it runs in view space (x ahead, y left, z up, units as
     // the original's view model's), and is drawn at `origin` + x `ahead` +
@@ -90,6 +96,8 @@ private:
         particles::SystemPlacement placement;
         bool skybox = false; // In the 3D skybox's area.
         bool removed = false; // Ended (remove()); its slot free.
+        bool stopped = false; // stop(): kept when time restarts it.
+        bool hidden = false;  // set_hidden().
         std::optional<ViewFrame> frame; // Drawn in the view (set_view_frame).
         std::unique_ptr<particles::ParticleSystem> system;
         std::vector<particles::ParticleQuad> quads; // This view's particles (collect_translucent).

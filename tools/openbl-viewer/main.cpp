@@ -168,7 +168,7 @@ struct Options {
     std::vector<std::string> shown; // Targetnames of StartHidden brush entities to draw anyway.
     std::vector<std::string> inputs; // "target,Input,param,delay" sent to the map's entities at the start.
     std::vector<std::string> gives;  // Items put in the player's inventory at the start.
-    std::vector<std::string> disciplines; // --discipline NAME[,LEVEL]: activated on the player at the start.
+    std::vector<std::string> disciplines; // --discipline NAME[,LEVEL]: activated on the player at the start (the rating raised to LEVEL if below).
     std::vector<std::string> hurts; // --hurt AMOUNT[,BITS]: plain damage to the player at the start (Source's hurtme).
     // --hurt-npc NAME,AMOUNT[,SECONDS]: plain damage to the NPCs of that name at that scene time (screenshot runs).
     std::vector<std::string> npc_hurts;
@@ -1159,6 +1159,11 @@ public:
             const auto comma = spec.find(',');
             const std::string name = spec.substr(0, comma);
             const int level = comma == std::string::npos ? 0 : std::atoi(spec.c_str() + comma + 1);
+            // A level above the character's rating raises the rating first
+            // (the viewer's, to look at any level).
+            if (c && level > c->current(name)) {
+                c->set(name, level);
+            }
             const auto a = c ? sim::activate_discipline(*c, name, level) : sim::Activation::Unknown;
             std::cout << "discipline " << name << ": "
                       << (sim::activation_message(a).empty() ? std::string_view("on") : sim::activation_message(a)) << "\n";
@@ -3537,7 +3542,7 @@ private:
         std::size_t index = 0;   // In particles_.
         std::int32_t entity = 0; // The character renderer's: an NPC's entity, or kPlayerBody.
         std::string bone;        // Empty: `offset` from the entity's place.
-        bool tree = false;       // Its particles start along the bone and every bone under it.
+        bool tree = false;       // Its particles start along the body's hitbox skeleton (attach type Tree).
         // Drawn in the view: its children start at the middle of the screen
         // (ScreenCenter) or along its edges (ScreenBorder).
         enum class Screen { No, Center, Border, BottomAndSides } screen = Screen::No;
@@ -3552,8 +3557,22 @@ private:
             float start = 0, end = 0;
         };
         std::optional<Flight> flight;
+        // With a bone, how it is placed: at the bone (OpenBL's, for
+        // animation events and blows), or as client.dll's C_EnvParticle
+        // places attach types Bone (the centre of the bone's hitbox) and
+        // HitBox (along its hitboxes); Origin: the entity's place, the
+        // player's eyes (attach type Origin, 0x100b19a0: the origin plus
+        // the player's view offset).
+        enum class Fit { BoneOrigin, Bone, HitBox, Origin } fit = Fit::BoneOrigin;
+        // A discipline's: its rate, colour (and alpha) and size by its level
+        // (CDisciplineParticle::Update, vampire.dll 0x100511e0).
+        float rate = 1, colour = 1, size = 1;
     };
-    std::map<std::string, CharacterEffect> discipline_effects_; // By discipline, definition and bone.
+    std::map<std::string, CharacterEffect> discipline_effects_; // By discipline, value, definition and bone.
+    // Discipline effects that have ended: no longer emitting, their live
+    // particles finishing, removed at `until` (TurnOff, then SUB_Remove in
+    // 10 s: vampire.dll 0x1022f3db).
+    std::vector<CharacterEffect> ending_effects_;
     std::vector<CharacterEffect> timed_effects_;
     std::map<std::uint32_t, std::size_t> bullet_trails_; // Bullets in flight: their trail effects.
     std::map<std::uint32_t, std::size_t> ball_trails_;   // Energy balls in flight: theirs.
@@ -3740,7 +3759,8 @@ private:
     }
     std::optional<CharacterEffect> start_effect(const std::string& definition, std::int32_t entity, std::string bone,
                                                 bool tree, const formats::Vec3& offset, float until,
-                                                CharacterEffect::Screen screen = CharacterEffect::Screen::No) {
+                                                CharacterEffect::Screen screen = CharacterEffect::Screen::No,
+                                                CharacterEffect::Fit fit = CharacterEffect::Fit::BoneOrigin) {
         if (!particles_) {
             return std::nullopt;
         }
@@ -3749,6 +3769,7 @@ private:
             return std::nullopt;
         }
         CharacterEffect fx{*index, entity, std::move(bone), tree, screen, offset, until};
+        fx.fit = fit;
         place_effect(fx);
         return fx;
     }
@@ -3757,6 +3778,10 @@ private:
             return;
         }
         particles::SystemPlacement placement;
+        placement.rate_scale = fx.rate;
+        placement.color_scale = fx.colour;
+        placement.mask_scale = fx.colour;
+        placement.size_scale = fx.size;
         if (fx.screen != CharacterEffect::Screen::No) {
             // client.dll (0x100af150, by attach type): in the view model's
             // space, its children starting two of its near distances (1)
@@ -3783,14 +3808,30 @@ private:
             return;
         }
         std::optional<std::array<float, 3>> at;
-        if (!fx.bone.empty() && characters_) {
-            if (fx.tree) {
-                const auto segments = characters_->bone_tree(fx.entity, fx.bone);
-                if (!segments.empty()) {
-                    at = segments.front()[0];
-                    placement.segments.assign(segments.begin(), segments.end());
-                }
-            } else if ((at = characters_->bone_position(fx.entity, fx.bone))) {
+        if (fx.tree && characters_) {
+            // Over the whole hitbox skeleton, whatever bone is named (the
+            // tree's attach point is -1).
+            const auto segments = characters_->hitbox_tree(fx.entity);
+            if (!segments.empty()) {
+                at = segments.front()[0];
+                placement.segments.assign(segments.begin(), segments.end());
+            }
+        } else if (fx.fit == CharacterEffect::Fit::HitBox && characters_) {
+            // None on the bone (Protean's "Bip01 Footsteps", a bone the
+            // models lack): the entity's place.
+            const auto segments = characters_->hitbox_axes(fx.entity, fx.bone);
+            if (!segments.empty()) {
+                at = segments.front()[0];
+                placement.segments.assign(segments.begin(), segments.end());
+            }
+        } else if (fx.fit == CharacterEffect::Fit::Bone && characters_) {
+            at = characters_->hitbox_point(fx.entity, fx.bone);
+        } else if (fx.fit == CharacterEffect::Fit::Origin && fx.entity == render::CharacterRenderer::kPlayerBody &&
+                   simulation_->player()) {
+            const formats::Vec3 eye = simulation_->player()->eye();
+            at = std::array<float, 3>{eye[0], eye[1], eye[2]};
+        } else if (!fx.bone.empty() && characters_) {
+            if ((at = characters_->bone_position(fx.entity, fx.bone))) {
                 for (int i = 0; i < 3; ++i) {
                     (*at)[i] += fx.offset[i];
                 }
@@ -3836,6 +3877,11 @@ private:
         std::set<std::string> wanted;
         const sim::Player* player = simulation_->player();
         if (walking_ && player && player->character()) {
+            // stats.txt's Particle actions (CVStatAction_t Apply and Remove,
+            // vampire.dll 0x1022ee50, 0x1022f140): one starts as the level
+            // enters the action's Value and ends as it leaves, so Potence's
+            // per-level effects start anew at each level (its flash again).
+            std::set<std::string> with_particles; // Disciplines with one: no hard-coded visuals.
             for (const sim::DisciplineParticle& d : sim::discipline_particles(*player->character())) {
                 std::string type = d.particle.attach_type;
                 std::transform(type.begin(), type.end(), type.begin(),
@@ -3844,50 +3890,80 @@ private:
                 const auto screen = type == "screencenter"   ? CharacterEffect::Screen::Center
                                     : type == "screenborder" ? CharacterEffect::Screen::Border
                                                              : CharacterEffect::Screen::No;
-                if (!tree && screen == CharacterEffect::Screen::No && type != "bone" && type != "bonesinglepoint" &&
-                    type != "hitbox") {
+                const auto fit = type == "bone" || type == "bonesinglepoint" ? CharacterEffect::Fit::Bone
+                                 : type == "hitbox" || type == "hitboxvolumes" || type == "bonehitbox" ||
+                                         type == "bonehitboxvolumes"
+                                     ? CharacterEffect::Fit::HitBox
+                                 : type == "origin" || type == "followorigin" ? CharacterEffect::Fit::Origin
+                                                                              : CharacterEffect::Fit::BoneOrigin;
+                if (!tree && screen == CharacterEffect::Screen::No && fit == CharacterEffect::Fit::BoneOrigin) {
                     continue;
                 }
-                const std::string key = d.discipline + "|" + d.particle.definition + "|" + d.particle.bone;
+                with_particles.insert(d.discipline);
+                const std::string key =
+                    d.discipline + "|" + d.value + "|" + d.particle.definition + "|" + d.particle.bone + "|" + type;
                 wanted.insert(key);
                 if (!discipline_effects_.contains(key)) {
                     if (auto fx = start_effect(d.particle.definition, render::CharacterRenderer::kPlayerBody,
-                                               d.particle.bone, tree, {}, -1.0f, screen)) {
+                                               d.particle.bone, tree, {}, -1.0f, screen, fit)) {
                         discipline_effects_.emplace(key, std::move(*fx));
                     }
                 }
             }
             // The disciplines' own visuals (CBaseCombatCharacter::
-            // UpdateDisciplineVisuals, 0x100521e0): Auspex's at the head and
-            // on the screen's edges, Potence's at the hands and on the
-            // screen's edges, each a CDisciplineParticle kept while the
-            // discipline is in force (its Update, 0x100511e0).
+            // UpdateDisciplineVisuals, vampire.dll 0x100521e0), for a
+            // discipline in force with no stats.txt particle (so never
+            // Potence's in vanilla): each a CDisciplineParticle whose rate,
+            // colour and size grow from the given share at level 1 to the
+            // whole at 5 (its Update, 0x100511e0).
             struct Visual {
                 const char* discipline;
                 const char* definition;
-                const char* bone; // Empty: on the screen's edges.
+                const char* bone;
+                enum Kind { Tree, Bone, Origin, Border } kind;
+                float rate, colour, size;
             };
             static constexpr Visual kVisuals[] = {
-                {"Auspex", "D_AuspexCast_Emitter", "Bip01 Head"},
-                {"Auspex", "D_AuspexView_Emitter", ""},
-                {"Potence", "D_Potence_Emitter", "Bip01 L Hand"},
-                {"Potence", "D_Potence_Emitter", "Bip01 R Hand"},
-                {"Potence", "D_PotenceView_Emitter", ""},
+                {"Animalism", "D_Animalisim_BodySmoke_Emitter", "", Visual::Tree, 1.0f, 0.2f, 1.0f},
+                {"Animalism", "D_Animalisim_Ground_Emitter", "", Visual::Origin, 0.1f, 1.0f, 1.0f},
+                {"Auspex", "D_AuspexCast_Emitter", "Bip01 Head", Visual::Bone, 1.0f, 0.4f, 1.0f},
+                {"Auspex", "D_AuspexView_Emitter", "", Visual::Border, 1.0f, 0.3f, 0.5f},
+                {"Potence", "D_Potence_Emitter", "Bip01 L Hand", Visual::Bone, 0.5f, 0.1f, 1.0f},
+                {"Potence", "D_Potence_Emitter", "Bip01 R Hand", Visual::Bone, 0.5f, 0.1f, 1.0f},
+                {"Potence", "D_PotenceView_Emitter", "1", Visual::Border, 0.5f, 0.1f, 1.0f}, // Made twice.
+                {"Potence", "D_PotenceView_Emitter", "2", Visual::Border, 0.5f, 0.1f, 1.0f},
+                {"Thaumaturgy", "D_ThaumaturgyCast_Emitter", "Bip01 R Hand", Visual::Bone, 0.5f, 0.1f, 1.0f},
+                {"Shield_of_Faith", "N_ShieldOfFaith_Emitter", "Bip01 Spine1", Visual::Bone, 1.0f, 0.2f, 1.0f},
+                {"Divine_Vision", "N_DivineSight_Emitter", "Bip01 Head", Visual::Bone, 0.5f, 0.2f, 1.0f},
+                {"Divine_Vision", "N_DivineSightView_Emitter", "", Visual::Border, 1.0f, 0.3f, 0.5f},
+                {"Holy_Light", "N_HolyLight_Emitter", "Bip01 R Hand", Visual::Bone, 0.5f, 0.2f, 1.0f},
+                {"Mind_Shield", "N_MindShield_Emitter", "Bip01 Head", Visual::Bone, 0.5f, 0.2f, 1.0f},
             };
             for (const Visual& v : kVisuals) {
-                if (player->character()->current(std::string("Active_") + v.discipline) <= 0) {
+                const int level = player->character()->current(std::string("Active_") + v.discipline);
+                if (level <= 0 || with_particles.contains(v.discipline)) {
                     continue;
                 }
                 const std::string key = std::string("visual|") + v.definition + "|" + v.bone;
                 wanted.insert(key);
-                if (!discipline_effects_.contains(key)) {
-                    const bool screen = *v.bone == 0;
-                    if (auto fx = start_effect(v.definition, render::CharacterRenderer::kPlayerBody, v.bone, false, {},
-                                               -1.0f,
-                                               screen ? CharacterEffect::Screen::Border : CharacterEffect::Screen::No)) {
-                        discipline_effects_.emplace(key, std::move(*fx));
+                auto it = discipline_effects_.find(key);
+                if (it == discipline_effects_.end()) {
+                    const bool border = v.kind == Visual::Border;
+                    auto fx = start_effect(v.definition, render::CharacterRenderer::kPlayerBody, border ? "" : v.bone,
+                                           v.kind == Visual::Tree, {}, -1.0f,
+                                           border ? CharacterEffect::Screen::Border : CharacterEffect::Screen::No,
+                                           v.kind == Visual::Bone     ? CharacterEffect::Fit::Bone
+                                           : v.kind == Visual::Origin ? CharacterEffect::Fit::Origin
+                                                                      : CharacterEffect::Fit::BoneOrigin);
+                    if (!fx) {
+                        continue;
                     }
+                    it = discipline_effects_.emplace(key, std::move(*fx)).first;
                 }
+                const float t = static_cast<float>(std::min(level, 5) - 1) * 0.25f;
+                it->second.rate = v.rate + (1.0f - v.rate) * t;
+                it->second.colour = v.colour + (1.0f - v.colour) * t;
+                it->second.size = v.size + (1.0f - v.size) * t;
             }
             // The highlight (TgtHightlightParticle) on whom a power aimed at
             // others is aimed at, kept while the view stays on them.
@@ -3903,13 +3979,37 @@ private:
                 }
             }
         }
+        // The player's own are drawn only in the view they belong to
+        // (C_EnvParticle::ShouldDraw, client.dll 0x100aef40: one on the
+        // body while the camera is third person or turning to it; and
+        // CViewRender::DrawViewModel, 0x10198fa0: one on the screen while it
+        // is not, m_bHUDDrawThird being 0), running all the while.
+        const bool third = third_person_.body_visible();
+        const auto show = [&](const CharacterEffect& fx) {
+            if (fx.entity == render::CharacterRenderer::kPlayerBody) {
+                particles_->set_hidden(fx.index, (fx.screen != CharacterEffect::Screen::No) == third);
+            }
+        };
         for (auto it = discipline_effects_.begin(); it != discipline_effects_.end();) {
             if (!wanted.contains(it->first)) {
-                particles_->remove(it->second.index);
+                particles_->stop(it->second.index);
+                it->second.until = time + 10.0f;
+                ending_effects_.push_back(std::move(it->second));
                 it = discipline_effects_.erase(it);
                 continue;
             }
             place_effect(it->second);
+            show(it->second);
+            ++it;
+        }
+        for (auto it = ending_effects_.begin(); it != ending_effects_.end();) {
+            if (time > it->until) {
+                particles_->remove(it->index);
+                it = ending_effects_.erase(it);
+                continue;
+            }
+            place_effect(*it);
+            show(*it);
             ++it;
         }
         // Auspex (docs/scripting/disciplines.md#auspex): an aura on everyone

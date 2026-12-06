@@ -54,6 +54,7 @@ std::vector<ActiveDiscipline> active_disciplines(const Character& character);
 struct DisciplineParticle {
     std::string discipline; // "Potence".
     formats::StatParticle particle;
+    std::string value; // The action's Value ("3", ">0"): a level leaving it ends the effect, one entering starts it anew.
 };
 std::vector<DisciplineParticle> discipline_particles(const Character& character);
 

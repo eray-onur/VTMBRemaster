@@ -190,7 +190,7 @@ public:
     // original's light levels are; nullopt without a body.
     std::optional<float> player_light_level() const;
     // The entity number for the player's body (set_player_body) in
-    // bone_position and bone_tree.
+    // bone_position and the hitbox queries.
     static constexpr std::int32_t kPlayerBody = -2;
     // The entity number for the first-person weapon (set_view_model) in
     // take_anim_events and attachment_position.
@@ -243,10 +243,22 @@ public:
     // of the last update); nullopt if there is no such character or bone, or
     // it has not been posed yet.
     std::optional<std::array<float, 3>> bone_position(std::int32_t entity, std::string_view bone) const;
-    // A bone and every bone under it, each as the segment from its parent's
-    // place to its own, in the world (particles attached as a "Tree"); one
-    // point for a bone with none under it, nothing as bone_position.
-    std::vector<std::array<std::array<float, 3>, 2>> bone_tree(std::int32_t entity, std::string_view bone) const;
+    // Where particles attached to a character start, in the world, as
+    // client.dll's C_EnvParticle builds them from the model's first hitbox
+    // set (0x100b0540; docs/PARTICLES.md#on-characters). Nothing if there is
+    // no such character, it has not been posed, or the model gives none.
+    using Segment = std::array<std::array<float, 3>, 2>;
+    // Attach type Tree (and BoneTree; any bone named is ignored): from each
+    // bone that has a hitbox to each of its children further than 2 units
+    // away.
+    std::vector<Segment> hitbox_tree(std::int32_t entity) const;
+    // Attach type Bone: the centre of the first hitbox on the bone or a bone
+    // under it, taken in the bone's own space; the bone itself when it has
+    // none. A name the model lacks is its root bone, as the original's.
+    std::optional<std::array<float, 3>> hitbox_point(std::int32_t entity, std::string_view bone) const;
+    // Attach type HitBox: for each hitbox on exactly the bone, the segment
+    // through its centre along its longest side.
+    std::vector<Segment> hitbox_axes(std::int32_t entity, std::string_view bone) const;
     // Every bone of a map entity's character in the world (3x4, the pose of
     // the last update); nullopt if there is no such character or it has not
     // been posed yet.

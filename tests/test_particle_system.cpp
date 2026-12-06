@@ -227,6 +227,73 @@ TEST_CASE("Particle placement for the main menu: an area, a colour scale and mov
     }
 }
 
+TEST_CASE("Particle following: parent_speed 1 unless given, a body's points, stopping") {
+    auto lib = library({
+        {"particles/aura.txt", R"(Particle { loop "1" frames "30" spawn { particle "mote" rate "300" } spawn { particle "still" rate "300" } })"},
+        // No parent_speed: the engine's default, 1 (engine.dll 0x201a849c).
+        {"particles/mote.txt", R"(Particle { frames "300" sprite "mote" red "255" })"},
+        {"particles/still.txt", R"(Particle { frames "300" sprite "still" red "0" parent_speed "0" })"},
+    });
+    SUBCASE("children follow the root unless their parent_speed is 0") {
+        ParticleSystem s(lib, "aura", {0, 0, 0});
+        s.advance(0.2f);
+        s.move_to({0, 0, 100});
+        s.advance(0.05f);
+        int moved = 0, stayed = 0;
+        for (const auto& d : quads(s)) {
+            if (d.color[0] > 0.5f) {
+                CHECK(d.position[2] == doctest::Approx(100));
+                ++moved;
+            } else if (d.position[2] < 50) {
+                ++stayed; // Born before the move.
+            }
+        }
+        CHECK(moved > 10);
+        CHECK(stayed > 10);
+    }
+    SUBCASE("on a body, each child keeps its point along the bones as they move") {
+        ParticleSystem s(lib, "aura", {0, 0, 0});
+        particles::SystemPlacement placement;
+        placement.segments = {{{{0, 0, 0}, {30, 0, 0}}}};
+        s.set_placement(placement, nullptr);
+        s.advance(0.2f);
+        std::vector<float> before;
+        for (const auto& d : quads(s)) {
+            if (d.color[0] > 0.5f) {
+                before.push_back(d.position[0]);
+            }
+        }
+        REQUIRE(before.size() > 10);
+        // The bone turns to stand up z from the origin: a point x along it
+        // is now x up.
+        placement.segments = {{{{0, 0, 0}, {0, 0, 30}}}};
+        s.set_placement(placement, nullptr);
+        s.advance(1.0f / 30.0f);
+        std::size_t i = 0;
+        for (const auto& d : quads(s)) {
+            if (d.color[0] > 0.5f && i < before.size()) {
+                CHECK(d.position[0] == doctest::Approx(0).epsilon(0.001));
+                CHECK(d.position[2] == doctest::Approx(before[i]).epsilon(0.001));
+                ++i;
+            }
+        }
+        CHECK(i == before.size());
+    }
+    SUBCASE("stopped, nothing more comes and the live ones finish") {
+        ParticleSystem s(lib, "aura", {0, 0, 0});
+        s.advance(0.5f);
+        const std::size_t live = quads(s).size();
+        REQUIRE(live > 100);
+        s.stop_emitting();
+        CHECK(s.stopped());
+        s.advance(1.0f / 30.0f);
+        CHECK(quads(s).size() <= live);
+        CHECK(quads(s).size() > 100);
+        s.advance(12.0f); // Their 10-second lives.
+        CHECK(s.particle_count() == 0);
+    }
+}
+
 TEST_CASE("Particle integration: every effect in the real install runs") {
     auto game = test::game_dir();
     if (!game) {

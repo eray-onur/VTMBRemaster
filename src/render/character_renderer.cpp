@@ -544,31 +544,90 @@ std::optional<std::array<float, 3>> CharacterRenderer::bone_position(std::int32_
     return b ? std::optional(bone_at(*inst, *b)) : std::nullopt;
 }
 
-std::vector<std::array<std::array<float, 3>, 2>> CharacterRenderer::bone_tree(std::int32_t entity,
-                                                                              std::string_view bone) const {
-    std::vector<std::array<std::array<float, 3>, 2>> out;
+std::vector<CharacterRenderer::Segment> CharacterRenderer::hitbox_tree(std::int32_t entity) const {
+    std::vector<Segment> out;
     const Instance* inst = instance_of(entity);
-    if (!inst || !inst->posed) {
+    if (!inst || !inst->posed || inst->model->mdl->hitbox_sets.empty()) {
         return out;
     }
-    const auto root = bone_index(*inst, bone);
-    if (!root) {
-        return out;
-    }
-    // Bones come after their parents: those under the root, each from its parent.
+    // The tree's attach point is -1 (the server's AttachPoint, vampire.dll
+    // 0x100fafa0), so every bone with a hitbox is marked; then a segment
+    // from each marked bone to each child, kept only when longer than 2
+    // (client.dll 0x100b0540, the constant at 0x1022559c).
     const auto& bones = inst->model->mdl->bones;
-    std::vector<bool> under(bones.size(), false);
-    under[*root] = true;
-    for (std::size_t b = *root + 1; b < bones.size(); ++b) {
-        const std::int32_t parent = bones[b].parent;
-        if (parent >= 0 && under[static_cast<std::size_t>(parent)]) {
-            under[b] = true;
-            out.push_back({bone_at(*inst, static_cast<std::size_t>(parent)), bone_at(*inst, b)});
+    std::vector<bool> marked(bones.size(), false);
+    for (const formats::MdlHitbox& h : inst->model->mdl->hitbox_sets.front().hitboxes) {
+        if (h.bone >= 0 && static_cast<std::size_t>(h.bone) < bones.size()) {
+            marked[static_cast<std::size_t>(h.bone)] = true;
         }
     }
-    if (out.empty()) {
-        const auto p = bone_at(*inst, *root);
-        out.push_back({p, p});
+    for (std::size_t b = 0; b < bones.size(); ++b) {
+        const std::int32_t parent = bones[b].parent;
+        if (parent < 0 || !marked[static_cast<std::size_t>(parent)]) {
+            continue;
+        }
+        const auto from = bone_at(*inst, static_cast<std::size_t>(parent));
+        const auto to = bone_at(*inst, b);
+        if (std::hypot(to[0] - from[0], to[1] - from[1], to[2] - from[2]) > 2.0f) {
+            out.push_back({from, to});
+        }
+    }
+    return out;
+}
+
+std::optional<std::array<float, 3>> CharacterRenderer::hitbox_point(std::int32_t entity, std::string_view bone) const {
+    const Instance* inst = instance_of(entity);
+    if (!inst || !inst->posed || inst->model->mdl->bones.empty()) {
+        return std::nullopt;
+    }
+    const auto& mdl = *inst->model->mdl;
+    const std::size_t b = bone_index(*inst, bone).value_or(0);
+    // The first hitbox on the bone or under it (the parent chain walked up);
+    // its centre is taken in the named bone's space, not its own bone's, as
+    // the original does (so the root's "point" is the pelvis box's centre
+    // put in the root's space).
+    if (!mdl.hitbox_sets.empty()) {
+        for (const formats::MdlHitbox& h : mdl.hitbox_sets.front().hitboxes) {
+            for (std::int32_t at = h.bone; at >= 0 && static_cast<std::size_t>(at) < mdl.bones.size();
+                 at = mdl.bones[static_cast<std::size_t>(at)].parent) {
+                if (static_cast<std::size_t>(at) == b) {
+                    return point_at(*inst, b,
+                                    {(h.min[0] + h.max[0]) * 0.5f, (h.min[1] + h.max[1]) * 0.5f,
+                                     (h.min[2] + h.max[2]) * 0.5f});
+                }
+            }
+        }
+    }
+    // None: the bone. *OpenBL's:* the original moves to the bone's parent
+    // from the second frame on (its update takes a hitbox-less segment as a
+    // bone from its parent); no vanilla Bone effect is on such a bone.
+    return bone_at(*inst, b);
+}
+
+std::vector<CharacterRenderer::Segment> CharacterRenderer::hitbox_axes(std::int32_t entity,
+                                                                       std::string_view bone) const {
+    std::vector<Segment> out;
+    const Instance* inst = instance_of(entity);
+    if (!inst || !inst->posed || inst->model->mdl->bones.empty() || inst->model->mdl->hitbox_sets.empty()) {
+        return out;
+    }
+    const std::size_t b = bone_index(*inst, bone).value_or(0);
+    for (const formats::MdlHitbox& h : inst->model->mdl->hitbox_sets.front().hitboxes) {
+        if (h.bone < 0 || static_cast<std::size_t>(h.bone) != b) {
+            continue;
+        }
+        std::size_t axis = 0;
+        for (std::size_t k = 1; k < 3; ++k) {
+            if (h.max[k] - h.min[k] > h.max[axis] - h.min[axis]) {
+                axis = k;
+            }
+        }
+        std::array<float, 3> from{(h.min[0] + h.max[0]) * 0.5f, (h.min[1] + h.max[1]) * 0.5f,
+                                  (h.min[2] + h.max[2]) * 0.5f};
+        std::array<float, 3> to = from;
+        from[axis] = h.min[axis];
+        to[axis] = h.max[axis];
+        out.push_back({point_at(*inst, b, from), point_at(*inst, b, to)});
     }
     return out;
 }
