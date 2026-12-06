@@ -212,6 +212,9 @@ public:
     void begin_feeding(World& world, EntityId victim, int bonus = 0, bool seductive = false);
     // The feed under way is the seductive embrace.
     bool feeding_seductively() const { return feeding_ && feeding_->seductive; }
+    // Seconds from one pulse of the feed under way to the next
+    // (m_flNextFeedDuration; the feeding bar drains a point over them); 0: none.
+    float feed_interval() const { return feeding_ ? feeding_->interval : 0.0f; }
     // Let go (the feed key released), or the victim gone: the sounds' ends,
     // and what the blood drunk costs (FeedEnd, 0x10169660;
     // docs/scripting/feeding.md#after-the-feed): a Ventrue who drank a

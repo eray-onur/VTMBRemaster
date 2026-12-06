@@ -89,6 +89,15 @@ public:
     // The frenzy's counter (10 as it begins, down to 0 as it ends), as the
     // FrenzyBar message carries it whenever it changes (docs/UI.md#the-frenzy-bar).
     void set_frenzy_count(int count, double now);
+    // The feeding bar (docs/UI.md#the-feeding-bar): the victim of the feed
+    // under way, its blood and its blood when full, and the seconds from
+    // one pulse to the next; nullopt: no feed (no message, so the bar
+    // hides 3 s after the last).
+    struct FeedReading {
+        int blood = 0, full = 0;
+        float interval = 0;
+    };
+    void set_feed(const std::optional<FeedReading>& feed, double now);
     // In a zombie's grapple (docs/scripting/zombies.md#the-grab): the hold's
     // time left, 0 to 1 (0 once broken free, until the release is over), as
     // the server's ProgBar message carries it each frame; nullopt: the
@@ -175,6 +184,13 @@ private:
     int frenzy_count_ = 0, frenzy_fill_ = 0;
     double frenzy_bar_until_ = -1;
     void draw_frenzy_bar(double now);
+    // CFeedBar's state (client.dll 0x100503d0): the last blood sent, the
+    // fill in percent, the full blood it is a part of, when the last
+    // message came and when it hides; the feed's pulse time while one runs.
+    int feed_sent_ = -1, feed_fill_ = 0, feed_full_ = 15;
+    double feed_at_ = 0, feed_until_ = -1;
+    float feed_interval_ = 0;
+    void draw_feed_bar(double now);
 };
 
 } // namespace openbl::ui

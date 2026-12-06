@@ -25,6 +25,8 @@ A resisting victim rolls its Hacking feat (Wits + Computer; the original's log c
 
 Feeding goes on while the victim lives and has blood, until the player lets go ([the feed key](#the-feed-key)). The original also calls the AI's hearing (`PLAYER_AGGRESSIVE_FEED` in `sound_volume_table.txt`) on each pulse; OpenBL's NPCs do not listen yet. Taking hold is a criminal act of level 1 and each pulse a criminal 3 and supernatural 2: onlookers flee, and a feed seen in a safearea is a Masquerade violation ([reactions.md](reactions.md)).
 
+The HUD shows the victim's blood draining, the feeding bar ([UI.md](../UI.md#the-feeding-bar)).
+
 ## The feed key
 
 The feed key is a toggle. While it is down and the player is in no grapple, a feed is tried on whoever is in front, every frame (`CBasePlayer`'s post-frame, `0x101728f0`: `m_nButtons & IN_FEED`, 0x400000, calls `Replenish`); so holding it before the victim is in reach takes them as soon as they are. Once fed, the feed goes on by itself (`m_bFeeding`, `+0x14a8`; nothing reads the key's release). The player lets go by pressing the key again, or attack, jump or a movement key: any button of 0x400f9b newly pressed (`m_afButtonPressed`), which with `default.cfg`'s binds is F, the left button or Enter, Space, W, A, S, D, the arrow keys and `,` and `.`; but not within the first second (`0x10169960`: the time since the feed began must be at least 1.0). The victim running dry or dying ends it too (below). *OpenBL's:* a feed refused (a victim that resists, or one that cannot be fed on) is not tried again while the key stays down, where the original's refused grab (`ACT_FEEDING_ENGAGE_FAILURE`) plays out before the next try; OpenBL has no arrow-key or `,`/`.` binds.

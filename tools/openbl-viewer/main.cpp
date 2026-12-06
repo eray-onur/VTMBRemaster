@@ -605,6 +605,7 @@ public:
     // The player frenzying (docs/scripting/frenzy.md): the HUD's red view.
     virtual bool frenzying() const { return false; }
     virtual bool red_vision() const { return false; }
+    virtual std::optional<ui::Hud::FeedReading> feed_reading() const { return std::nullopt; }
     virtual int frenzy_count() const { return 0; }
     // Held by a zombie: how much of the hold is left, 0 to 1.
     virtual std::optional<float> grab_left() const { return std::nullopt; }
@@ -4615,6 +4616,19 @@ public:
         return simulation_->frenzy().frenzying() || simulation_->frenzy().grapple() ||
                (c && c->current("Active_Protean") >= 1);
     }
+    // The feed under way, for the feeding bar: its victim's blood, its blood
+    // when full (m_iClientFeedMaxBloodPool), the time between pulses.
+    std::optional<ui::Hud::FeedReading> feed_reading() const override {
+        const sim::Player* p = simulation_ ? simulation_->player() : nullptr;
+        if (!p || p->feeding() == sim::kNoEntity) {
+            return std::nullopt;
+        }
+        const sim::Character* victim = simulation_->character(p->feeding());
+        if (!victim) {
+            return std::nullopt;
+        }
+        return ui::Hud::FeedReading{victim->current("BloodPool"), victim->current("BloodPool_Max"), p->feed_interval()};
+    }
     // The frenzy's counter, as the FrenzyBar message sends it (10 to 0).
     int frenzy_count() const override { return simulation_ ? simulation_->frenzy().count() : 0; }
     std::optional<float> grab_left() const override {
@@ -7950,6 +7964,7 @@ int run(const Options& options) {
                     }
                     hud->set_frenzy(scene->red_vision());
                     hud->set_frenzy_count(scene->frenzy_count(), time);
+                    hud->set_feed(scene->feed_reading(), time);
                     hud->set_grab(scene->grab_left());
                     // At a computer the view is its screen's: nothing to aim at or use.
                     const bool at_computer = terminal && terminal_font.has_value();

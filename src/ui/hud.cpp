@@ -923,9 +923,73 @@ void Hud::draw_frenzy_bar(double now) {
     ui_.image("hud/FrenzyBar_Full", {x + w * from, y, w * (1.0f - from), h}, {1, 1, 1, 1}, {from, 0.0f, 1.0f - from, 1.0f});
 }
 
+// The feeding bar (client.dll's CFeedBar): the server sends the user
+// message FeedBar (one byte) with the feed's victim's BloodPool, never
+// below 0, whenever it changes while the player holds someone
+// (0x10175bd4); nothing once the feed is over. Each one (SetFeed,
+// 0x100503d0) fills the bar to the blood x 100 / its full blood
+// (m_iClientFeedMaxBloodPool; 15 without one) and shows it until 3 s
+// after; 0, or 15 and more, empties and hides it.
+void Hud::set_feed(const std::optional<FeedReading>& feed, double now) {
+    feed_interval_ = feed ? feed->interval : 0.0f;
+    if (!feed) {
+        return;
+    }
+    const int blood = std::max(feed->blood, 0);
+    if (blood == feed_sent_) {
+        return;
+    }
+    feed_sent_ = blood;
+    feed_full_ = feed->full > 0 ? feed->full : 15;
+    feed_at_ = now;
+    if (blood > 0 && blood < 15) {
+        feed_fill_ = blood * 100 / feed_full_;
+        feed_until_ = now + 3.0;
+    } else {
+        feed_fill_ = 0;
+        feed_until_ = -1;
+    }
+}
+
+// Drawn (its Paint, 0x10050610) as the boss bars are: hud/BloodBar_Empty
+// half the screen wide and 64 of 768 tall, centred, its top 47 of 768
+// down; over it the part of hud/BloodBar_Full that is its fill, the
+// texture's columns from 75 + 360 - 3.6 x the percent to 435, drawn from 77
+// units into the frame (its layout, 0x10050270, scales across by the
+// screen's width over 1024). While the feed runs, the fill drains a point's
+// worth over the time to the next pulse (m_flClientFeedTime), so it goes
+// down smoothly. With the frenzy bar filled it is drawn its own height
+// higher. (OpenBL's: shown at once, not faded in 5 a paint; the original
+// also drops it a bar's height under a HUD flag, 0x100000, not read.)
+void Hud::draw_feed_bar(double now) {
+    if (feed_fill_ <= 0 || now >= feed_until_) {
+        return;
+    }
+    int fill = feed_fill_;
+    if (feed_interval_ > 0) {
+        const double t = std::min((now - feed_at_) / feed_interval_, 1.0);
+        fill -= static_cast<int>(std::lround(t * (100.0 / feed_full_)));
+    }
+    fill = std::clamp(fill, 0, 100);
+    const float sw = ui_.width(), sh = ui_.height();
+    const float sx = sw / 1024.0f;
+    const float w = std::floor(512.0f * sx), h = std::floor(64.0f * sh / 768.0f);
+    const float x0 = std::floor((sw - w) * 0.5f);
+    float y = std::floor(47.0f * sh / 768.0f);
+    if (frenzy_fill_ > 0) {
+        y -= h;
+    }
+    const float fill_off = std::floor(77.0f * sx);
+    ui_.image("hud/BloodBar_Empty", {x0, y, w, h}, {1, 1, 1, 1});
+    const float left = static_cast<float>(75 + 360 - fill * 360 / 100);
+    ui_.image("hud/BloodBar_Full", {x0 + fill_off, y, (w - fill_off) - sx * left, h}, {1, 1, 1, 1},
+              {left / 512.0f, 0.0f, (435.0f - left) / 512.0f, 1.0f});
+}
+
 void Hud::draw(const sim::World* world, sim::EntityId use_target, double now, bool crosshair) {
     draw_frenzy(now);
     draw_frenzy_bar(now);
+    draw_feed_bar(now);
     if (world) {
         draw_bars(*world, now);
         draw_use_icon(*world, use_target, now);

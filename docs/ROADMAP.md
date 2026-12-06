@@ -156,6 +156,7 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] Death: the body a ragdoll, the death camera circling it (the original has no red flash on a hit)
 - [x] Damage effects: burning, freezing and shocks on the body and the player's screen
 - [x] Frenzy: the checks (big hits, hunger, scripts' inputs) against Humanity with the blood's and `Frenzy_Check_Mod`'s weight, the cooldowns, the clan's effect and the messages for ten seconds, the no-frenzy areas; the viewer's Beast runs the player at the nearest NPC along the nav graph, feeds or strikes, the view red ([scripting/frenzy.md](scripting/frenzy.md))
+- [x] Feeding: the feeding bar, the victim's blood draining between pulses ([UI.md](UI.md#the-feeding-bar))
 - [x] Frenzy: the frenzy bar, the red as the original's three-way test, the feed that ends the frenzy and cannot be let go, the 128-unit height of the box it looks in for prey ([scripting/frenzy.md](scripting/frenzy.md))
 - [ ] Frenzy: the frenzy's run and attack animations, its sound filter, turning to noises once the prey is gone, the RedVision post effect proper (the shadow's patrol-point hunt is unreachable in the original: not to build) ([scripting/frenzy.md](scripting/frenzy.md))
 - [x] Damage: blasts' throw of the player (`DMG_BLAST`: away from the attacker at the damage × 50, 200 to 1000, played as a flying knockback; `la_ventruetower_2`'s explosion trigger); `trigger_hurt`'s `damagevelocitymag` moves physics objects only, never the player ([scripting/damage.md](scripting/damage.md#trigger_hurt))

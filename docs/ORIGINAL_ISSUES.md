@@ -45,6 +45,7 @@ Whole features the game holds but never shows (cut content) are in [CUT_CONTENT.
 | Voices | Idle_Agitated cannot play for any NPC but the zombies (2) | Kept |
 | Voices | One stray numbered file silences a whole table's plain voice files; a pick can fall past the last file (3) | Not copied |
 | Voices | Dead voice slots and methods (5); female-player override folders none ship (6); misnamed files and sound groups (7) | Kept (data) |
+| Feeding bar | A victim with 15 blood or more never shows it (`SetFeed` hides at 15, whatever the victim's full blood; [UI.md](UI.md#the-feeding-bar)) | Kept |
 | Tracers | The near miss's whiz is silent: its game sound is only in the unloaded `sounds.txt`, its files not shipped ([damage.md](scripting/damage.md#tracers)) | Kept (silent) |
 | Rats | The threat-rescan timer is never set, so the rat looks every think ([animals.md](scripting/animals.md#original-oddities) 1) | Kept |
 | Rats | The evade point's jitter leans toward the threat (2, *inferred*) | Kept |

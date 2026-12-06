@@ -54,6 +54,16 @@ The other `new_ui` bar textures (`healthbarfill`, a teal-to-red scale; `bloodbar
 
 **Frenzy** ([scripting/frenzy.md](scripting/frenzy.md); `ui::Hud::draw_frenzy`): while the player frenzies the original's view goes through its `RedVision` shader (`materials/effects/redvision`, `client.dll`'s `CViewRender::DrawRedVision` at `0x1019f480`: the frame drawn again red-tinted and a little blurred, `cl_overlay_redvision_intensity` 1.0, `cl_overlay_redvision_blur_radius` 0.005, `_expand` 0), drawn while Protean is active, the frenzy bar has a fill, or the frenzy's embrace holds (its test at `0x1019f559`). OpenBL's HUD has no copy of the frame to tint, so it washes the view red (0.6, 0.03, 0.03 at 0.32), fading half a second in and out.
 
+#### The feeding bar
+
+`CFeedBar` (`client.dll`; `SetFeed` `0x100503d0`, its layout `0x10050270`, its Paint `0x10050610`; `ui::Hud::set_feed`): the victim's blood while the player feeds.
+
+- **The message:** the server sends the user message `FeedBar`, one byte, with the feed's victim's `BloodPool` (stat 12, never below 0) whenever it changes while the player holds someone (`0x10175bd4`); nothing once the feed is over.
+- **The fill:** the blood × 100 / the victim's full blood (`m_iClientFeedMaxBloodPool`; 15 when that is 0), shown until 3 s after the last message; 0, or 15 and more, empties and hides it. While the feed runs, the fill drains a point's worth over the time to the next pulse (`m_flClientFeedTime`), so it goes down smoothly.
+- **Drawn** as the boss bars are: `hud/BloodBar_Empty` half the screen wide (512 of 1024 across) and 64 of 768 tall, centred, its top 47 of 768 down; over it the part of `hud/BloodBar_Full` that is its fill, the texture's columns from 75 + 360 − 3.6 × the percent to 435, drawn from 77 units into the frame. With the frenzy bar filled it is drawn its own height higher.
+
+*OpenBL's:* shown at once (the original's alpha steps 5 a paint); the original also drops it a bar's height under a HUD flag (`0x100000`), not read. *Slip, kept:* a victim with 15 blood or more never shows the bar.
+
 #### The frenzy bar
 
 `CFrenzyBar` (`client.dll` `0x10050ba0`, its Paint `0x10050ce0`; `ui::Hud::set_frenzy_count`): the `FrenzyBar` message's count, sent whenever the frenzy's counter changes, 1 to 10 filling it to the count × 100 / 11 percent and showing it until 3 s after, 0 hiding it. Half the screen wide, 64 of 768 tall, centred, its top 564 of 768 down: `hud/FrenzyBar_Empty` whole, and over it the right-hand part of `hud/FrenzyBar_Full` that is its fill, keeping to the right end and shrinking toward it ([scripting/frenzy.md](scripting/frenzy.md#the-frenzy-bar-and-the-red)). *OpenBL's:* shown at once (the original's alpha steps 5 a paint).
