@@ -479,8 +479,19 @@ std::optional<std::array<formats::Vec3, 2>> CharacterRenderer::panel_bounds() co
         return std::nullopt;
     }
     const auto& mdl = *panel_->inst.model->mdl;
-    return std::array<formats::Vec3, 2>{formats::Vec3{mdl.hull_min[0], mdl.hull_min[1], mdl.hull_min[2]},
-                                        formats::Vec3{mdl.hull_max[0], mdl.hull_max[1], mdl.hull_max[2]}};
+    const bool no_view = mdl.view_min == std::array<float, 3>{} && mdl.view_max == std::array<float, 3>{};
+    std::array<float, 3> lo = no_view ? mdl.hull_min : mdl.view_min, hi = no_view ? mdl.hull_max : mdl.view_max;
+    if (panel_->inst.player) {
+        if (const auto current = panel_->inst.player->current();
+            current && current->file && current->sequence < current->file->sequences.size()) {
+            const auto& seq = current->file->sequences[current->sequence];
+            for (std::size_t k = 0; k < 3; ++k) {
+                lo[k] = std::min(lo[k], seq.bbmin[k]);
+                hi[k] = std::max(hi[k], seq.bbmax[k]);
+            }
+        }
+    }
+    return std::array<formats::Vec3, 2>{formats::Vec3{lo[0], lo[1], lo[2]}, formats::Vec3{hi[0], hi[1], hi[2]}};
 }
 
 void CharacterRenderer::draw_panel(rhi::CommandList& cmd, const std::array<float, 16>& view_projection,

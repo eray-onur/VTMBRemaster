@@ -102,6 +102,7 @@ struct MdlSequence {
     std::int32_t flags = 0;
     std::int32_t activity = -1;
     std::int32_t activity_weight = 0;
+    std::array<float, 3> bbmin{}, bbmax{}; // The sequence's box (+0x1c, +0x28).
     std::int32_t blend_count = 1;
     // First animation played (16-bit index in the file), or -1 if the shipped
     // data references an animation that does not exist.
@@ -346,6 +347,10 @@ struct MdlFile {
     std::string name;
     std::array<float, 3> hull_min{};
     std::array<float, 3> hull_max{};
+    // The view box (0xcc..0xe3; zero in models without one), which the
+    // engine's render bounds take before the hull.
+    std::array<float, 3> view_min{};
+    std::array<float, 3> view_max{};
     std::uint32_t flags = 0;
     // Lip-sync: each phoneme is blended over its own length, held between
     // these (seconds; 0.065 and 0.1 on most characters).

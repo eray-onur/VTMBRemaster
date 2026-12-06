@@ -227,8 +227,10 @@ public:
         float yaw = 0;
     };
     void set_panel_model(const std::optional<PanelModel>& panel, float time);
-    // Its hull (the model's own box), what the panel fits its view to; none
-    // without a panel model.
+    // Its render bounds, as the engine gives a model panel them
+    // (GetModelRenderBounds, engine.dll 0x200b5970): the model's view box,
+    // or its hull where the view box is all zero, grown to hold the box of
+    // the sequence playing; none without a panel model.
     std::optional<std::array<formats::Vec3, 2>> panel_bounds() const;
     // Draws it with `view_projection` into whatever is being drawn to (the
     // caller's render target), lit by `lighting` (its space is the world

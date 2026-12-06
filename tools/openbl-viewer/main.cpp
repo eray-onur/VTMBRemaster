@@ -582,6 +582,10 @@ struct PanelRequest {
     std::string model, activity;
     float yaw = 0;
     std::uint32_t width = 0, height = 0;
+    // Where it sits on the screen (pixels) and the screen's size: the offset
+    // camera is a full-screen view cut to the panel.
+    float x = 0, y = 0;
+    int screen_width = 0, screen_height = 0;
     std::optional<std::array<float, 3>> offset;
     float tilt = 0;
 };
@@ -693,43 +697,90 @@ render::CharacterRenderer* characters_ = &characters;
     }
     const auto& [lo, hi] = *bounds;
     const glm::vec3 centre((lo[0] + hi[0]) * 0.5f, (lo[1] + hi[1]) * 0.5f, (lo[2] + hi[2]) * 0.5f);
-    const float aspect = static_cast<float>(panel_->width) / static_cast<float>(panel_->height);
-    constexpr float kFov = 35.0f, kScalar = 1.2f;
-    // Source's axes to the view's: x into it, y to the right... (the
-    // panel's turns of -90 about x and z): view = (y, z, x).
-    glm::mat4 axes(0.0f);
-    axes[0][2] = 1.0f;
-    axes[1][0] = 1.0f;
-    axes[2][1] = 1.0f;
-    axes[3][3] = 1.0f;
-    glm::mat4 view;
-    glm::mat4 projection = glm::perspective(glm::radians(kFov), aspect, 1.0f, 4096.0f);
+    // client.dll's CStudiomodelPanel::Paint (0x1018b5c0): the render bounds'
+    // horizontal reach around the origin, r (twice the length of the larger
+    // x and y extents; ties keep -min).
+    const float ex = std::max(hi[0], -lo[0]), ey = std::max(hi[1], -lo[1]);
+    const float r = 2.0f * std::sqrt(ex * ex + ey * ey);
+    const auto wide = static_cast<int>(panel_->width), tall = static_cast<int>(panel_->height);
+    // The D3DX matrices the material system builds (right-handed, looking
+    // down -z, depth 0..1; column vectors, glm's [column][row]).
+    const auto perspective_rh = [](float w, float h, float zn, float zf) {
+        glm::mat4 m(0.0f);
+        m[0][0] = 2.0f * zn / w;
+        m[1][1] = 2.0f * zn / h;
+        m[2][2] = zf / (zn - zf);
+        m[2][3] = -1.0f;
+        m[3][2] = zn * zf / (zn - zf);
+        return m;
+    };
+    const auto off_centre_rh = [](float l, float rr, float b, float t, float zn, float zf) {
+        glm::mat4 m(0.0f);
+        m[0][0] = 2.0f * zn / (rr - l);
+        m[1][1] = 2.0f * zn / (t - b);
+        m[2][0] = (l + rr) / (rr - l);
+        m[2][1] = (t + b) / (t - b);
+        m[2][2] = zf / (zn - zf);
+        m[2][3] = -1.0f;
+        m[3][2] = zn * zf / (zn - zf);
+        return m;
+    };
+    // glRotate's turns (the material system's Rotate: degrees, counter-clockwise).
+    const auto rot = [](float degrees, float x, float y, float z) {
+        return glm::rotate(glm::mat4(1.0f), glm::radians(degrees), glm::vec3(x, y, z));
+    };
+    glm::mat4 view(1.0f), projection;
     if (panel_->offset) {
-        // The character screen: fitted to the original at 1280x720
-        // (creation's Base tab: the body's 72 units from 36% to 96% of
-        // the screen's height, its middle 73.5% across), so in the
-        // panel from 22.6% to 95.2% of its height, 42.8% across; seen
-        // square on through the panel's 35 degrees. *OpenBL's:* the
-        // original's camera (offset 32, -20, -190, tilt 8, 0x10174063)
-        // was not followed to its matrices.
-        // A standing body's 72 units on the model's origin, whatever its
-        // hull (some bodies' hulls are their poses' boxes: the male
-        // Gangrel's runs from -52 to 68, which sat it in the air, far off).
-        constexpr float kBody = 72.0f;
-        const float span = 2.0f * std::tan(glm::radians(kFov) * 0.5f);
-        const float distance = kBody / ((0.952f - 0.226f) * span);
-        const float seen = span * distance; // The panel's height in units, at the model.
-        view = glm::translate(glm::mat4(1.0f), glm::vec3(-0.072f * seen * aspect, -(0.952f - 0.5f) * seen, -distance)) *
-               axes;
+        // The offset camera (0x1018b848; the character screen's
+        // SetOffsetCamera(8, (32, -20, -190)), 0x10174063): a full-screen
+        // view 40 degrees across (tan 20 over half the screen's width a
+        // pixel), cut to the panel's rectangle, from (190, -32, 20) in the
+        // model's space looking down -x, pitched up by the tilt; the box
+        // sets only the near and far planes.
+        const auto& o = *panel_->offset;
+        const float a = glm::radians(panel_->tilt), sa = std::sin(a), ca = std::cos(a);
+        float n, f;
+        if (panel_->tilt > 0.0f) {
+            n = -0.5f * r * ca - o[2] + sa * lo[2];
+            f = 0.5f * r * ca - o[2] + sa * hi[2];
+        } else {
+            n = -0.5f * r * ca - o[2] - sa * hi[2];
+            f = 0.5f * r * ca - o[2] - sa * lo[2];
+        }
+        const int hsw = std::max(panel_->screen_width / 2, 1), hsh = panel_->screen_height / 2;
+        const float k = 0.3639702343f / static_cast<float>(hsw) * n; // tan 20 degrees.
+        const float left = (static_cast<float>(static_cast<int>(panel_->x)) - static_cast<float>(hsw)) * k;
+        const float bottom = static_cast<float>(hsh - static_cast<int>(panel_->y) - tall) * k;
+        const float right = static_cast<float>(wide) * k + left;
+        const float top = static_cast<float>(tall) * k + bottom;
+        projection = off_centre_rh(left, right, bottom, top, n, f);
+        view = rot(-panel_->tilt, 1, 0, 0) * glm::translate(glm::mat4(1.0f), glm::vec3(o[0], o[1], o[2])) *
+               rot(-90.0f, 0, 1, 0) * rot(-90.0f, 1, 0, 0);
     } else {
-        const float ex = std::max(-lo[0], hi[0]), ey = std::max(-lo[1], hi[1]);
-        const float across = 2.0f * std::sqrt(ex * ex + ey * ey), tall = hi[2] - lo[2];
-        const float fit = std::max(tall, across / aspect) * kScalar;
-        const float distance = fit / (2.0f * std::tan(glm::radians(kFov) * 0.5f)) + across * 0.5f;
-        view = glm::translate(glm::mat4(1.0f), glm::vec3(0, 0, -distance)) * axes *
-               glm::translate(glm::mat4(1.0f), -centre);
+        // The automatic framing (0x1018b6e6; the inventory's infomodel):
+        // r, or the box's height stretched to the panel's shape where the
+        // height is the limit, times modelpanel_scalar (1.2), seen through
+        // modelpanel_fov (35) across from (D, 0, 0) at the model's origin.
+        constexpr float kFov = 35.0f, kScalar = 1.2f;
+        const float dz = hi[2] - lo[2];
+        float w = r;
+        if (r > 0.0f && dz > 0.0f && static_cast<float>(tall) / dz < static_cast<float>(wide) / r) {
+            w = r * ((static_cast<float>(wide) / r) / (static_cast<float>(tall) / dz));
+        }
+        w *= kScalar;
+        const float d = w / (2.0f * std::tan(glm::radians(kFov) * 0.5f));
+        // The aspect is the panel's width over its height in whole
+        // numbers, as the original divides them. *OpenBL's:* at least 1
+        // (a panel taller than wide would give the original no picture).
+        const float aspect = static_cast<float>(std::max(wide / std::max(tall, 1), 1));
+        const float zn = std::max(d - r * 0.5f, 1.0f), zf = std::max(d + r * 0.5f, zn + 1.0f);
+        const float pw = 2.0f * zn * std::tan(glm::radians(kFov) * 0.5f);
+        projection = perspective_rh(pw, pw / aspect, zn, zf) * rot(-90.0f, 1, 0, 0) * rot(-90.0f, 0, 0, 1) *
+                     glm::translate(glm::mat4(1.0f), glm::vec3(-d, 0, 0));
     }
-    projection[1][1] *= -1.0f; // Vulkan clip space has +Y down.
+    for (int c = 0; c < 4; ++c) {
+        projection[c][1] = -projection[c][1]; // Vulkan clip space has +Y down.
+    }
     const glm::mat4 vp = projection * view;
     std::array<float, 16> m{};
     std::memcpy(m.data(), glm::value_ptr(vp), sizeof(m));
@@ -8492,8 +8543,12 @@ int run(const Options& options) {
                     panel->tilt = 8.0f;
                     panel->width = static_cast<std::uint32_t>(std::max(1.0f, r.w));
                     panel->height = static_cast<std::uint32_t>(std::max(1.0f, r.h));
+                    panel->x = r.x;
+                    panel->y = r.y;
+                    panel->screen_width = static_cast<int>(device->frame_width());
+                    panel->screen_height = static_cast<int>(device->frame_height());
                     // Dragged across with the left button it turns, 1440
-                    // degrees over the panel's width (0x1018bdc0), as on the
+                    // degrees over the screen's width (0x1018bdc0), as on the
                     // character screen; a new body starts unturned.
                     if (panel->model != panel_model) {
                         panel_model = panel->model;
@@ -8508,7 +8563,7 @@ int run(const Options& options) {
                         panel_dragging = false;
                     }
                     if (panel_dragging && r.w > 0) {
-                        panel_yaw = std::remainder(panel_yaw + input.mouse_dx() * sx * 1440.0f / r.w, 360.0f);
+                        panel_yaw = std::remainder(panel_yaw + input.mouse_dx() * sx * 1440.0f / static_cast<float>(device->frame_width()), 360.0f);
                     }
                     panel->yaw = panel_yaw;
                 } else {
@@ -8532,7 +8587,7 @@ int run(const Options& options) {
                 // inventory's infomodel, ACT_IDLE (0x10184c42); the character
                 // screen's body, ACT_CHARSHEET_FIDGET, 190 units off and
                 // tilted 8 degrees (0x10174026). Dragging across it with the
-                // left button turns it 1440 degrees over its width
+                // left button turns it 1440 degrees over the screen's width
                 // (0x1018bdc0).
                 std::optional<PanelRequest> panel;
                 const sim::Character* panel_pc =
@@ -8562,11 +8617,15 @@ int run(const Options& options) {
                         panel_dragging = false;
                     }
                     if (panel_dragging && r.w > 0) {
-                        panel_yaw = std::remainder(panel_yaw + input.mouse_dx() * sx * 1440.0f / r.w, 360.0f);
+                        panel_yaw = std::remainder(panel_yaw + input.mouse_dx() * sx * 1440.0f / static_cast<float>(device->frame_width()), 360.0f);
                     }
                     panel->yaw = panel_yaw;
                     panel->width = static_cast<std::uint32_t>(std::max(1.0f, r.w));
                     panel->height = static_cast<std::uint32_t>(std::max(1.0f, r.h));
+                    panel->x = r.x;
+                    panel->y = r.y;
+                    panel->screen_width = static_cast<int>(device->frame_width());
+                    panel->screen_height = static_cast<int>(device->frame_height());
                 } else {
                     panel_model.clear();
                     panel_dragging = false;

@@ -97,6 +97,8 @@ public:
         }
         mdl.hull_min = vec3(kHullOffset);
         mdl.hull_max = vec3(kHullOffset + 12);
+        mdl.view_min = vec3(kHullOffset + 24);
+        mdl.view_max = vec3(kHullOffset + 36);
         mdl.flags = u32(kFlagsOffset);
         mdl.phoneme_filter_min = f32(kPhonemeFilterOffset);
         mdl.phoneme_filter_max = f32(kPhonemeFilterOffset + 4);
@@ -299,6 +301,8 @@ private:
             s.flags = i32(at + 8);
             s.activity = i32(at + 12);
             s.activity_weight = i32(at + 16);
+            s.bbmin = vec3(at + 0x1c);
+            s.bbmax = vec3(at + 0x28);
             s.blend_count = i32(at + 52);
             auto animation_index = [&](std::int32_t i, std::int32_t j) {
                 const auto a = static_cast<std::int16_t>(u16(at + 56 + 2 * std::size_t(i * kBlendGridSize + j)));
