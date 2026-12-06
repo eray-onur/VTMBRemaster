@@ -145,7 +145,7 @@ public:
     ~CharacterRenderer();
 
     // The player's body as it is at `time` (call before update()); empty
-    // hides it. It casts no shadow yet.
+    // hides it. It casts a shadow as the NPCs do, built again as it moves.
     void set_player_body(const std::optional<PlayerBody>& body, float time);
     // The first-person weapon (call before update()); empty hides it.
     void set_view_model(const std::optional<ViewModel>& view, float time);
@@ -397,6 +397,7 @@ private:
         std::int32_t entity = -1;               // Its map entity.
         bool hidden = false;
         float alpha = 1.0f; // Below 1: drawn see-through (the player's body fading out).
+        formats::Vec3 shadow_at{0.0f, 0.0f, -1e9f}; // Where its shadow was built (none yet: far below).
         std::optional<anim::AnimationPlayer> player; // Empty: bind pose.
         bool posed = false; // The skinning holds its pose (no animation, or updated once).
         std::vector<float> flex_deltas; // Per flex slot: position and normal offsets (2 float4); empty when no flex is active.
@@ -514,6 +515,12 @@ private:
     std::vector<Instance> instances_;
     // Decals gone (past the cap, the model changed) kept for the frames still drawing them.
     std::deque<std::pair<BodyDecal, std::uint64_t>> retired_decals_;
+    // Shadows built again for characters that moved, kept until the frames
+    // that drew them are done; and the map's displacement faces (receivers
+    // wherever a shadow falls), found once.
+    std::deque<std::pair<std::unique_ptr<Shadow>, std::uint64_t>> retired_shadows_;
+    std::vector<std::size_t> disp_faces_;
+    bool disp_scanned_ = false;
     std::uint64_t draws_ = 0;
     // The player's body: its instance, and what it was last set to.
     struct PlayerState {

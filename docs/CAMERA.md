@@ -35,7 +35,7 @@ Not yet: the leap's distance (in the footage a running jump carries the player w
 
 ## The player's body
 
-The model comes from the clan's template in `clandoc000.txt` (`Player_<clan>`): `M_Body0` to `M_Body5` for a man, `F_Body0` to `F_Body5` for a woman, by the armour worn (the armour items' inventory images name the index). OpenBL takes the body for the armour worn (`sim::Character::armor_index`). Its lighting is sampled as an NPC's is, again whenever it has moved 4 units or turned 5°. It casts no shadow yet.
+The model comes from the clan's template in `clandoc000.txt` (`Player_<clan>`): `M_Body0` to `M_Body5` for a man, `F_Body0` to `F_Body5` for a woman, by the armour worn (the armour items' inventory images name the index). OpenBL takes the body for the armour worn (`sim::Character::armor_index`). Its lighting is sampled as an NPC's is, again whenever it has moved 4 units or turned 5°. It casts a shadow as the NPCs do ([RENDERING.md](RENDERING.md#character-shadows)), built again every 16 units.
 
 It faces where the player looks and plays, by label (the models' include files have them all; a clan's own `run` comes first, e.g. `runbrujah_pcidles_allsequences.mdl`):
 

@@ -766,7 +766,8 @@ float luminance(const std::array<float, 3>& c) {
 // opaque and face against `direction`. Lifted off their surfaces so they draw
 // over them.
 std::vector<float> shadow_receivers(const formats::BspFile& bsp, MaterialSystem& materials, const formats::Vec3& mins,
-                                    const formats::Vec3& maxs, const formats::Vec3& direction) {
+                                    const formats::Vec3& maxs, const formats::Vec3& direction,
+                                    const std::vector<std::size_t>& disp_faces) {
     constexpr std::int32_t kSurfSky = 0x4, kSurfWarp = 0x8, kSurfTrans = 0x10, kSurfNoDraw = 0x80;
     std::vector<std::size_t> faces;
     for (const std::uint32_t leaf : formats::leaves_in_box(bsp, mins, maxs)) {
@@ -778,11 +779,7 @@ std::vector<float> shadow_receivers(const formats::BspFile& bsp, MaterialSystem&
             }
         }
     }
-    for (std::size_t f = 0; f < bsp.faces.size(); ++f) {
-        if (bsp.faces[f].dispinfo >= 0) {
-            faces.push_back(f);
-        }
-    }
+    faces.insert(faces.end(), disp_faces.begin(), disp_faces.end());
     std::sort(faces.begin(), faces.end());
     faces.erase(std::unique(faces.begin(), faces.end()), faces.end());
     std::vector<float> out;
@@ -1410,6 +1407,12 @@ void CharacterRenderer::set_player_body(const std::optional<PlayerBody>& body, f
             inst.cubemap = materials_.nearest_cubemap({feet[0], feet[1], feet[2] + kLightingHeight});
         }
     }
+    // Its shadow, as an NPC's (the original's player casts one in third
+    // person), built again every 16 units from the light it has there.
+    const float sx = feet[0] - inst.shadow_at[0], sy = feet[1] - inst.shadow_at[1], sz = feet[2] - inst.shadow_at[2];
+    if (options_.shadows && !inst.hidden && sx * sx + sy * sy + sz * sz > 256.0f) {
+        create_shadow(inst, bsp_, feet);
+    }
     if (body->sequence != state.sequence || body->restart != state.restart) {
         const auto found = library_.find_sequence(body->model, [&](const formats::MdlSequence& s) {
             return formats::iequals(s.label, body->sequence) || formats::iequals(s.activity_name, body->sequence);
@@ -1441,6 +1444,27 @@ void CharacterRenderer::set_player_body(const std::optional<PlayerBody>& body, f
 }
 
 void CharacterRenderer::create_shadow(Instance& inst, const formats::BspFile& bsp, const formats::Vec3& origin) {
+    // Built again (the character moved): the old one's buffers kept until
+    // the frames drawing them are done, its silhouette target reused.
+    std::unique_ptr<Shadow> old = std::move(inst.shadow);
+    inst.shadow_at = origin;
+    struct Retire {
+        CharacterRenderer& self;
+        std::unique_ptr<Shadow>& old;
+        ~Retire() {
+            if (old) {
+                self.retired_shadows_.emplace_back(std::move(old), self.draws_);
+            }
+        }
+    } retire{*this, old};
+    if (!disp_scanned_) {
+        for (std::size_t f = 0; f < bsp.faces.size(); ++f) {
+            if (bsp.faces[f].dispinfo >= 0) {
+                disp_faces_.push_back(f);
+            }
+        }
+        disp_scanned_ = true;
+    }
     // The local light that brings the most to the character.
     const std::size_t brightest =
         luminance(inst.lighting.arriving[1]) > luminance(inst.lighting.arriving[0]) ? 1 : 0;
@@ -1492,7 +1516,8 @@ void CharacterRenderer::create_shadow(Instance& inst, const formats::BspFile& bs
         shadow->mins[k] = std::min(centre[i], end[i]) - kShadowRadius;
         shadow->maxs[k] = std::max(centre[i], end[i]) + kShadowRadius;
     }
-    const std::vector<float> receivers = shadow_receivers(bsp, materials_, shadow->mins, shadow->maxs, {d.x, d.y, d.z});
+    const std::vector<float> receivers =
+        shadow_receivers(bsp, materials_, shadow->mins, shadow->maxs, {d.x, d.y, d.z}, disp_faces_);
     if (receivers.empty()) {
         return;
     }
@@ -1506,9 +1531,14 @@ void CharacterRenderer::create_shadow(Instance& inst, const formats::BspFile& bs
     shadow->indices = device_.create_buffer({indices.size() * sizeof(std::uint32_t), rhi::BufferUsage::Index},
                                             std::as_bytes(std::span(indices)));
     shadow->leaves = formats::leaves_in_box(bsp, shadow->mins, shadow->maxs);
-    shadow->target = device_.create_render_target(kShadowSize, kShadowSize);
-    const rhi::Texture* textures[] = {&shadow->target->texture()};
-    shadow->bind_group = device_.create_bind_group(*shadow_pipeline_, *shadow_sampler_, textures);
+    if (old && old->target && old->bind_group) {
+        shadow->target = std::move(old->target);
+        shadow->bind_group = std::move(old->bind_group);
+    } else {
+        shadow->target = device_.create_render_target(kShadowSize, kShadowSize);
+        const rhi::Texture* textures[] = {&shadow->target->texture()};
+        shadow->bind_group = device_.create_bind_group(*shadow_pipeline_, *shadow_sampler_, textures);
+    }
     inst.shadow = std::move(shadow);
 }
 
@@ -1797,6 +1827,12 @@ void CharacterRenderer::set_entity_states(const std::vector<EntityState>& states
             inst.leaves = formats::leaves_in_box(bsp_, {at[0] - 16, at[1] - 16, at[2]}, {at[0] + 16, at[1] + 16, at[2] + 72});
             inst.mins = {at[0] - 48, at[1] - 48, at[2] - 16};
             inst.maxs = {at[0] + 48, at[1] + 48, at[2] + 96};
+        }
+        // Its shadow follows it, built again every 16 units (from its light
+        // as sampled in the map pose, as its lighting is).
+        const float sx = at[0] - inst.shadow_at[0], sy = at[1] - inst.shadow_at[1], sz = at[2] - inst.shadow_at[2];
+        if (options_.shadows && !inst.hidden && sx * sx + sy * sy + sz * sz > 256.0f) {
+            create_shadow(inst, bsp_, at);
         }
     }
 }
@@ -2196,6 +2232,9 @@ void CharacterRenderer::draw_opaque(rhi::CommandList& cmd, const std::array<floa
     ++draws_;
     while (!retired_decals_.empty() && draws_ - retired_decals_.front().second > 64) {
         retired_decals_.pop_front();
+    }
+    while (!retired_shadows_.empty() && draws_ - retired_shadows_.front().second > 64) {
+        retired_shadows_.pop_front();
     }
     draw_pass(cmd, view_projection, settings, false);
 }
