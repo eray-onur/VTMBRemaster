@@ -40,6 +40,7 @@
 #include "openbl/game/melee.hpp"
 #include "openbl/game/npc_actions.hpp"
 #include "openbl/game/npc_bodies.hpp"
+#include "openbl/game/weapon_stances.hpp"
 #include "openbl/game/npc_owner.hpp"
 #include "openbl/game/npc_places.hpp"
 #include "openbl/game/followers.hpp"
@@ -1410,6 +1411,7 @@ public:
             held |= command_down(input, "+moveright") ? game::buttons::MoveRight : 0;
             held |= command_down(input, "+jump") ? game::buttons::Jump : 0;
             fighter_.attack(melee_moves_, held, !player.on_ground(), player_clock_);
+            last_attack_ = fight_clock_; // Readied for 5 s (0x1015fdf0).
             simulation_->perception().note_player_action(sim::kObfuscateAttacking);
         }
         // Committed to an attack, the controls do nothing until it is over
@@ -1751,6 +1753,45 @@ public:
         game::BodyAnimation animation = body_animator_.update(
             player.velocity(), player.facing(), player.on_ground(), player.jumping(), player.crouched(),
             player.settings.walk_speed, player.wish_speed(), dt, player.water_level(), player.on_ladder() ? 1 : 0);
+        // The weapon's stance (docs/CAMERA.md#weapon-stances): SetAnimation's
+        // activity, ACT_AIM standing and the plain walk and run while the
+        // weapon is readied (5 s after an attack: 0x1015ff40), else ACT_IDLE
+        // and the relaxed walk and run; through the weapon's table and the
+        // player's, the first the body has. Standing with none of its own,
+        // the idles as ever.
+        {
+            const std::string item = gun_ready_ ? readied_gun_ : fists_ ? wielded_ : std::string("item_w_unarmed");
+            const bool readied = item != "item_w_unarmed" && fight_clock_ - last_attack_ < game::kWeaponReadySeconds;
+            std::string base;
+            if (animation.sequence == "idle01") {
+                base = readied ? "ACT_AIM" : "ACT_IDLE";
+            } else if (animation.sequence == "walk") {
+                base = readied ? "ACT_WALK" : "ACT_WALK_RELAXED";
+            } else if (animation.sequence == "run") {
+                base = readied ? "ACT_RUN" : "ACT_RUN_RELAXED";
+            } else if (animation.sequence == "sneak") {
+                base = "ACT_SNEAK";
+            } else if (animation.sequence == "crouch") {
+                base = "ACT_CROUCH";
+            }
+            if (!base.empty() && !body_model_.empty()) {
+                if (body_activities_model_ != body_model_) {
+                    body_activities_ = game::model_activities(gfs_, body_model_);
+                    body_activities_model_ = body_model_;
+                }
+                const std::string chosen =
+                    game::first_present(game::player_weapon_activities(item, base), body_activities_);
+                if (!chosen.empty() && !formats::iequals(chosen, "ACT_IDLE") && !formats::iequals(chosen, "ACT_AIM") &&
+                    !formats::iequals(chosen, "ACT_WALK") && !formats::iequals(chosen, "ACT_RUN") &&
+                    !formats::iequals(chosen, "ACT_SNEAK") && !formats::iequals(chosen, "ACT_CROUCH")) {
+                    animation.sequence = chosen; // Else the plain one, as the animator names it.
+                }
+                if (const std::string shown = chosen.empty() ? base : chosen; shown != stance_shown_) {
+                    stance_shown_ = shown;
+                    std::cout << "stance: " << item << " " << base << " -> " << shown << '\n';
+                }
+            }
+        }
         // Feeding: the body plays the embrace; a victim drained falls limp.
         const auto fed = feed_animation_.update(
             *simulation_, npc_actions_, feed_animation_.zombie() ? player.held() : player.feeding() != sim::kNoEntity,
@@ -1815,10 +1856,6 @@ public:
             // The shadow's run, copied (ACT_RUN_FRENZY; the first of its three).
             animation.sequence = "frenzy_aggressive_run";
             animation.move_yaw = 0.0f;
-        } else if (fists_ && animation.sequence == "idle01") {
-            // Fists readied, standing: the fighting stance (ACT_READY_FISTS),
-            // as footage of the original shows.
-            animation.sequence = "fists_ready";
         }
         // A scene (docs/scripting/camera_tracks.md): a controller NPC stands
         // in for the player, or a camera track has the view. The body is
@@ -4558,6 +4595,7 @@ private:
         // often as ever as the player sees it, the world slowed.
         const sim::Character* shooter = player.character();
         next_shot_ = fight_clock_ + gun_rate_ / (shooter ? sim::celerity_rate(*shooter) : 1.0f);
+        last_attack_ = fight_clock_; // Readied for 5 s (0x1015fdf0).
         simulation_->note_combat();
         int& rounds = magazine(readied_gun_);
         if (rounds <= 0) {
@@ -4908,6 +4946,12 @@ public:
 
 private:
     std::string wielded_ = "item_w_fists";
+    // The last attack (a swing, a shot): the weapon is readied 5 s after it.
+    float last_attack_ = -1e9f;
+    std::string stance_shown_; // The stance last printed.
+    // The activities the player's body model carries (its weapon stances').
+    game::ActivitySet body_activities_;
+    std::string body_activities_model_;
     bool was_on_ladder_ = false;         // For the console's ladder lines.
     std::vector<std::string> item_menu_; // The weapon menu open: what it offers (empty: closed).
     int menu_kind_ = 0;                  // Which: 1 melee (F1), 2 ranged (F2), 3 armour (F3).

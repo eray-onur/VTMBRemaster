@@ -192,7 +192,8 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] Melee: armed NPCs' activities through all their weapon's tables (the bat's on the shared one-handed set and the katana's, the pistols' on PISTOL, the long guns' on TWOHANDED); the ragdolls' fade and explosions' push as the original has them: no fade, and no shipped explosion pushes them ([scripting/melee.md](scripting/melee.md#ragdolls), [ANIMATION.md](ANIMATION.md#armed-npcs))
 - [x] Melee blows as the original strikes: each hit record a segment on its bone, its points' rays swept a hundred times a second through the victims' hulls, props by the swing's box, once a stretch, the player's swing bouncing off a wall met head on ([scripting/melee.md](scripting/melee.md#what-a-swing-strikes))
 - [x] Third person: the camera's spring (`cdamp_*`), where the crosshair goes, the player's shadow, the armour's body, melee holstering on Z, how `vampire.dll` picks the player's activities ([CAMERA.md](CAMERA.md))
-- [ ] Third person: the body's weapon stances (relaxed and aiming, translated per weapon), the air states' Maintain and Descent
+- [x] Third person: the body's weapon stances, relaxed and readied, through the weapons' tables ([CAMERA.md](CAMERA.md#weapon-stances))
+- [ ] Third person: the stances' sequence layers; the air states' Maintain and Descent
 - [x] Static props solid: their `.phy` hulls (or model boxes) in the world's traces ([formats/physics.md](formats/physics.md#static-props))
 - [x] Physics: `prop_physics` as rigid bodies that fall, tumble, stack and sleep; asleep or awake, mass, materials and damping as the original has them, OpenBL's solver ([scripting/physics.md](scripting/physics.md))
 - [x] Physics: the physics hand (use takes hold by Strength, carrying slows, attack throws, the lift, drag and throw acts) and the player pushing props ([scripting/physics.md](scripting/physics.md#the-physics-hand))

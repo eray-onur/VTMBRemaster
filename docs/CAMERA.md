@@ -59,6 +59,32 @@ The jumps are `vampire.dll`'s: its movement keeps an air state, `m_VAirMovement`
 
 `move_yaw` is the direction of travel against the facing as `vampire.dll`'s player animation sets it (`0x10164870`): the body's yaw less the velocity's, so right is positive (the models' `run_90` and `walk_90` step to the right, `run_270` to the left), eased towards it at 720° a second (the frame time × 4 × 180) while it keeps changing. OpenBL first had it left positive, which played every strafe mirrored (footage of the original running with strafes showed it). With it, the moving sequences' blend grids give the strafes and backwards steps. Moving sequences play at the player's ground speed over their own (`walk` 35 units a second, the shared `run` 123, Brujah's `run` 205, `sneak` 27), between a quarter and four times as fast, so the feet keep to the ground; switching between them keeps the step they were on. How the original's `vampire.dll` picks the player's activities and playback rate has not been read yet; these choices are OpenBL's.
 
+### Weapon stances
+
+What the body plays depends on what is in hand. `SetAnimation` (above) picks the activity, then `SetNormalAnimation` (`0x101644f0`) passes it through the weapon (`CBaseCombatCharacter::Weapon_TranslateActivity`, `0x10327ec0`, which asks the weapon's `ActivityOverride`, `0x1024f210`) and then through the player (`CBasePlayer::NPC_TranslateActivity`, `0x101647a0`, which makes `ACT_WALK_RELAXED` and `ACT_RUN_RELAXED` plain `ACT_WALK` and `ACT_RUN`), and plays the result.
+
+- **Readied or relaxed.** A weapon other than the hands (`item_w_unarmed`) is readied for 5 s after an attack (`0x1015ff40`: the time `0x1015fdf0` stamps as a swing or a shot starts). Readied, standing is `ACT_AIM`, and the walk and run are the plain ones; else standing is `ACT_IDLE` and the walk and run are `ACT_WALK_RELAXED` and `ACT_RUN_RELAXED`.
+- **The weapon's table.** Each weapon class has a list of rows {activity, the weapon's activity, required} (its virtuals at `+0x5a8` and `+0x5ac`; 100 to 333 rows). For the activity, the rows are tried in order; each one's activity, through the player's translation, is taken if the body's model has a sequence for it; with none, the activity stays. The rows come in tiers: the weapon's own suffix (`ACT_RUN_KATANA`; for standing readied a melee weapon's `ACT_READY_<suffix>`, a gun's `ACT_AIM_<suffix>`), then a shared one, then sometimes a third:
+
+| Items | Tiers |
+| --- | --- |
+| katana, occult blade | `KATANA`, `MELEESHARED_ONEHAND`, `BASEBALLBAT` |
+| baseball bat | `BASEBALLBAT`, `MELEESHARED_ONEHAND`, `KATANA` |
+| sledgehammer, fire axe | `SLEDGEHAMMER`, `MELEESHARED_TWOHAND`, `BUSHHOOK` |
+| bush hook | `BUSHHOOK`, `MELEESHARED_TWOHAND`, `SLEDGEHAMMER` |
+| knife | `KNIFE`, `MELEESHARED_ONEHAND` |
+| tire iron, baton, torch | `TIREIRON`, `MELEESHARED_ONEHAND` |
+| severed arm | `TIREIRON`, `BASEBALLBAT`, `MELEESHARED_ONEHAND` |
+| fists | `FISTS`, `MELEESHARED_ONEHAND`, after three rows of their own: relaxed walk, relaxed run and sneak are the plain ones |
+| claws (all four) | `CLAWS`, `MELEESHARED_ONEHAND`, after two rows: relaxed walk and run are `ACT_WALK_CLAWS` and `ACT_RUN_CLAWS` |
+| .38, Glock, Desert Eagle, Anaconda | `SMITH`, `GLOCK`, `DESERTEAGLE`, `ANACONDA`; then `PISTOL` |
+| Ithaca, Remingtons, Steyr, super shotgun, crossbows | `M37`, `REM700`, `STEYR`, `SUPERSHOTGUN`, `CROSSBOW`; then `TWOHANDED` |
+| Uzi, Mac-10 | `SUBMACHINEGUN` alone |
+| flamethrower, grenade | `FLAMETHROWER`, `GRENADE` alone |
+| hands (`item_w_unarmed`) | relaxed walk and run: the plain ones |
+
+The models have most of these (`allsequences.mdl` and the clans' includes): the katana stands in `katana_idle`, readies into `katana_ready`, runs `katana_aggressive_run` and relaxes into `katana_relaxed_run`. The fists have only `ACT_READY_FISTS` of their own, so relaxed they stand, walk and run plainly. OpenBL takes the classes behind the items by their names (`game::player_weapon_activities`, `src/game/weapon_stances.cpp`; the tables' tiers as read from `vampire.dll`, the item to class matching OpenBL's), and the viewer prints each change (`stance: item_w_katana ACT_AIM -> ACT_READY_KATANA`). *Not yet:* the sequences' layers (`katana_relaxed_move_layer` and the like), the run speeds of the weapons' own runs (the paces come from the plain ones), the other activities the tables translate (dodges, kicks, the alert turns, the sneak attacks').
+
 ## Frame times
 
 The viewer steps the game by a smoothed frame time (code: `FramePacer` in `tools/openbl-viewer/main.cpp`), not by the clock's interval since the last frame. With vsync on a 144 Hz display those intervals measured 5.8 to 11.3 ms, though a frame is shown every 6.9 ms: a game stepped by them moves a different distance each frame across evenly shown frames, and the world judders as the player runs (the player's own movement is even: 190 units a second every frame, whatever the step).

@@ -15,6 +15,7 @@ add_library(openbl_game
     ragdoll.cpp
     hitboxes.cpp
     npc_actions.cpp
+    weapon_stances.cpp
     npc_bodies.cpp
     npc_patrols.cpp
     npc_places.cpp

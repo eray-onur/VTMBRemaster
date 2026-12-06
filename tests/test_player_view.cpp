@@ -4,6 +4,7 @@
 #include "openbl/game/player_body.hpp"
 #include "openbl/game/player_view.hpp"
 #include "openbl/game/screen_shake.hpp"
+#include "openbl/game/weapon_stances.hpp"
 #include "openbl/render/dynamic_light.hpp"
 #include "openbl/sim/character.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
@@ -472,4 +473,41 @@ TEST_CASE("Dynamic lights: decaying, dying, the nearest four, packed") {
     CHECK(packed[3] == doctest::Approx(64));
     CHECK(packed[4] == doctest::Approx(2));
     CHECK(packed[11] == 0); // The second slot unused: radius 0.
+}
+
+TEST_CASE("Weapon stances: vampire.dll's tables, in order, then the player's translation") {
+    using V = std::vector<std::string>;
+    // The katana's own, then the shared one-hand table's, then the bat's.
+    CHECK(game::player_weapon_activities("item_w_katana", "ACT_RUN_RELAXED") ==
+          V{"ACT_RUN_RELAXED_KATANA", "ACT_RUN_RELAXED_MELEESHARED_ONEHAND", "ACT_RUN_RELAXED_BASEBALLBAT", "ACT_RUN"});
+    // A melee weapon readied stands ready; a gun aims.
+    CHECK(game::player_weapon_activities("item_w_fists", "ACT_AIM") ==
+          V{"ACT_READY_FISTS", "ACT_READY_MELEESHARED_ONEHAND", "ACT_AIM"});
+    CHECK(game::player_weapon_activities("item_w_glock_17c", "ACT_AIM") == V{"ACT_AIM_GLOCK", "ACT_AIM_PISTOL", "ACT_AIM"});
+    // The fists relaxed walk and run plainly; the claws relaxed run their combat run.
+    CHECK(game::player_weapon_activities("item_w_fists", "ACT_RUN_RELAXED").front() == "ACT_RUN");
+    CHECK(game::player_weapon_activities("item_w_claws", "ACT_RUN_RELAXED").front() == "ACT_RUN_CLAWS");
+    // The SMGs share one table with nothing behind it; the severed arm falls
+    // on the bat's before the shared one.
+    CHECK(game::player_weapon_activities("item_w_uzi", "ACT_IDLE") == V{"ACT_IDLE_SUBMACHINEGUN", "ACT_IDLE"});
+    CHECK(game::player_weapon_activities("item_w_severed_arm", "ACT_IDLE") ==
+          V{"ACT_IDLE_TIREIRON", "ACT_IDLE_BASEBALLBAT", "ACT_IDLE_MELEESHARED_ONEHAND", "ACT_IDLE"});
+    // Hands: the plain walk.
+    CHECK(game::player_weapon_activities("item_w_unarmed", "ACT_WALK_RELAXED") == V{"ACT_WALK"});
+
+    // With a body's sequences: the first the model has.
+    auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const game::ActivitySet have =
+        game::model_activities(fs, "models/character/pc/male/brujah/armor0/brujah_male_armor_0.mdl");
+    REQUIRE(have.contains("ACT_RUN"));
+    CHECK(game::first_present(game::player_weapon_activities("item_w_katana", "ACT_RUN_RELAXED"), have) ==
+          "ACT_RUN_RELAXED_KATANA");
+    CHECK(game::first_present(game::player_weapon_activities("item_w_katana", "ACT_AIM"), have) == "ACT_READY_KATANA");
+    CHECK(game::first_present(game::player_weapon_activities("item_w_thirtyeight", "ACT_IDLE"), have) == "ACT_IDLE_SMITH");
+    // The fists have no idle of their own: the plain one.
+    CHECK(game::first_present(game::player_weapon_activities("item_w_fists", "ACT_IDLE"), have) == "ACT_IDLE");
 }
