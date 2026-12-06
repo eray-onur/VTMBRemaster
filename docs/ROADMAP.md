@@ -104,7 +104,7 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] Ropes and cables (`keyframe_rope`, `move_rope`): chains at rest drawn as camera-facing strips with the `Cable` shader's lighting and normal-map shading; sag fitted against an `sm_hub_1` capture ([RENDERING.md](RENDERING.md#ropes-and-cables)); viewer `--no-ropes`
 - [ ] Ropes: compare a single-span rope with the running game (whole-chain slack or a fixed fraction); `Type`, ropes moving between keyframes
 - [x] Character shadows, as observed in the original (`cl_v_shadows` on and off): one per character away from its brightest light when strong enough, a silhouette drawn into a render target and projected onto the world only, bluish shadow colour and falloff measured on `sm_hub_1` ([RENDERING.md](RENDERING.md#character-shadows)); viewer `--no-shadows`
-- [ ] Character shadows: how the original picks the light and tilts the shadow (fitted on two scenes), shadows of moving characters
+- [ ] Character shadows: how the original picks the light and tilts the shadow (fitted on two scenes)
 - [ ] Cheap water: compare with the original (the open sea around `la_dane_1`)
 - [x] Parity tooling: viewer shot lists (`--shots`, `--fov`, `--size`), `openbl-cli image compare` (see docs/PARITY.md)
 - [x] Lightmap brightness measured against original-game captures: base × luxel in linear terms (scale 1.0, was 2.3); capture method verified; `--fov` follows the game's 4:3-horizontal convention ([PARITY.md](PARITY.md))
@@ -169,7 +169,7 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] Damage: impact effects from `particleimpacttable.txt` and the surfaces' impact sounds, by material, weapon and how the hit went (the soak materials, Blood Shield's sound): blows and shots on characters both ways, the player's on props, walls and the world ([scripting/damage.md](scripting/damage.md#impact-effects))
 - [x] Damage: decals made in play: the player's bullet holes on the world, `TraceBleed`'s wall blood behind every character struck ([scripting/damage.md](scripting/damage.md#impact-effects))
 - [x] Damage: tracers, Half-Life 2's, on every shot ([scripting/damage.md](scripting/damage.md#tracers))
-- [ ] Damage: decals on props and characters' models, a breakable's glass marks, NPCs' bullet holes
+- [x] Damage: decals on props and characters' models, a breakable's glass marks, NPCs' bullet holes
 - [x] Filters and map logic: the six filter classes (triggers and buttons naming one, `TestActivator`), `logic_case`, `logic_pythoncheck`, `logic_npc_condition` ([scripting/triggers.md](scripting/triggers.md))
 - [ ] Triggers: the Bloodlines-specific ones (stealth, werewolf zones, discipline context)
 - [x] Player: the jump as `rules.txt` and `vampire.dll` make it (BaseJumpVelocity 185, kept while the button is held for JumpHoldTime 0.2 s: 28 units tapped, 65 held), checked on footage
@@ -357,7 +357,6 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] Load original saves: classes' own state (counters, case toggles, buttons, switches), the dead laid dead with their loot, the journal's order ([formats/saves.md](formats/saves.md#loading-a-save))
 - [ ] Load original saves: NPCs' and props' sequences, spare rounds on a save that carries them
 - [x] Load original saves: quests at their saved states (`idxState`), the guns' magazines (spare rounds written, untried), the entities made while playing made again (loose items, makers' NPCs, physics props), the event queue, and the other maps the save holds as level changes enter them ([formats/saves.md](formats/saves.md#loading-a-save))
-- [ ] Load original saves: other classes' own state (buttons, counters, NPCs' sequences, the dead), the journal's order
 - [x] Mods: the Unofficial Patch's re-encoded textures (the range table trusted only at its end, the cubemaps' resident count clamped; [formats/textures.md](formats/textures.md#tth-layout)), its Python (`import nt` finds a module that refuses the file system; packages and their relative imports for `zvtool`; [scripting/README.md](scripting/README.md#modules)); its character creation and the tutorial run over it
 - [ ] Parity test suite passes for every map
 
