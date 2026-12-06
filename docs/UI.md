@@ -274,7 +274,7 @@ The main menu's Options opens `gameui.dll`'s `COptionsDialog` over it: a tab per
 
 | Page | Controls |
 |---|---|
-| Keyboard | `scripts/kb_act.lst`'s 39 actions in a list with each one's key and alternate from `cfg/default.cfg`, the higher key number first (`scripts/kb_keys.lst`: UPARROW before w, a before the comma, as the footage shows); Use Defaults, Set New Key and Clear Key (dim) |
+| Keyboard | `scripts/kb_act.lst`'s 39 actions in a list with each one's key and alternate from the bindings, the higher key number first (`scripts/kb_keys.lst`: UPARROW before w, a before the comma, as the footage shows); Use Defaults, Set New Key and Clear Key (dim until a row is picked) |
 | Mouse | Reverse mouse, Mouse look, Mouse filter; Mouse sensitivity 1 to 20 (default 3: the view turns 0.022° × 3 a pixel) |
 | Audio | Volume (made in code, not in its `.res`: placed as in the footage), View Subtitles (`cl_captions`, default off), Environmental Effects, High Quality Audio |
 | Video | the note `#GameUI_NotifyVideo`; Resolution; Bump Mapping |
@@ -283,7 +283,15 @@ The main menu's Options opens `gameui.dll`'s `COptionsDialog` over it: a tab per
 
 The `.res` files also place controls the footage does not show (Video's Lighting and Image Quality, Visual's Shadow Count); they are left out. The first tab is "Keyboard" (`#GameUI_Keyboard`, Steam's text); the footage's "Controls" is from GOG's copy of `gameui_english.txt`, which differs there.
 
-**What OK changes in OpenBL.** The mouse (sensitivity and Reverse mouse turn the view), the volume (every sound) and View Subtitles (the NPC's line stays in the dialogue box, as `--dialogue-npc-lines` makes it). The rest is kept but not used yet: Mouse look and filter, the audio quality and effects, the resolution and bump mapping, the visual settings and the gameplay options. Settings last for the run: they are not saved yet.
+**What OK changes in OpenBL.** The mouse (sensitivity and Reverse mouse turn the view), the volume (every sound), View Subtitles (the NPC's line stays in the dialogue box, as `--dialogue-npc-lines` makes it) and the keys. The rest is kept but not used yet: Mouse look and filter, the audio quality and effects, the resolution and bump mapping, the visual settings and the gameplay options.
+
+**Keys.** The Keyboard page edits a copy of the bindings: Set New Key (`#GameUI_SetNewKey`) waits for the next key or mouse button (the row's key column shows `???`; Escape gives up), which then runs the picked action and no other; an action that had two keys keeps its first and takes the new one in place of its alternate (OpenBL's: the list shows two). Clear Key unbinds the action's keys; Use Defaults brings back `cfg/default.cfg`'s. `gameui.dll` sends them to the console as `bind "%s" "%s"`, `unbind "%s"` and `unbindall`. Keys are known by the original's names (`scripts/kb_keys.lst`: `w`, `UPARROW`, `SHIFT`, `MOUSE1`, `MWHEELUP`...), without case; the list names no keypad keys, so the keypad's digits are the number row's. The game's controls go by the bindings (`game::Bindings`; the viewer's `command_down`, `command_pressed`): `+forward`, `+back`, `+moveleft`, `+moveright`, `+jump`, `+duck`, `+speed`, `+attack`, `+reload`, `+use`, `+feed`, `+wpn_secondaryatk` (the guard), `vdiscipline_last`, `vdiscipline_endall`, `slot2`, `slot3`, `slot5` (the weapon menus), `slot6` (the inventory), `invnext` and `invprev` (the menus' highlight and the discipline), `+chareditor`, `+questlog`, `togglecamera`, `save quick` and `load quick`. The dialogue's number keys, the menus' Escape, Enter and Backspace, the free camera and the viewer's own P, V and F8 keep their keys.
+
+**Saved.** OK writes the bindings and the options to `cfg/config.cfg` as the original's `host_writeconfig` does (`unbindall`, a `bind` per key, then the cvars), read back over `cfg/default.cfg` at the start (`game::config_text`, `Bindings::run`). The cvars are the names `gameui.dll`'s pages give their controls: `sensitivity`, `m_pitch` (negative when reversed), `m_filter`, `volume`, `cl_captions`, `dsp_on`, `hisound`, `cl_v_bump_mapping`, `cl_v_shadows`, `cl_v_geometric_detail`, `cl_v_combat_effects`, `cl_v_gamma`, `particle_scale`, `vdiscipline_allow_renewables`, `damage_floaters`. Tests: "Options: the key bindings, and config.cfg written and read back" in `tests/test_session.cpp`.
+
+*OpenBL's:* `config.cfg` is in OpenBL's user folder (`--user-dir`, else the system's), not the game's; Mouse look is saved as `in_mlook` (the original holds `+mlook`); the resolution is not saved.
+
+*Not yet:* `+left` and `+right` (turning by keys), `+moveup` and `+movedown`, `+strafe`, `+mlook`, `lastinv`, `dropitem`, `holster`, `showhotkeys` and the hotkeys (`vhotkey #N`), `snapshot`, the dialogue history's keys.
 
 ## Character creation
 

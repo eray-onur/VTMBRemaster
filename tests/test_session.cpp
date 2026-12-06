@@ -444,6 +444,58 @@ TEST_CASE("Options: the keys as the Keyboard page lists them") {
     CHECK(game::degrees_per_pixel(game::Settings{}) == doctest::Approx(0.066));
 }
 
+TEST_CASE("Options: the key bindings, and config.cfg written and read back") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    // cfg/default.cfg's binds, by key, without case.
+    game::Bindings b = game::Bindings::defaults(fs);
+    CHECK(b.command("w") == "+forward");
+    CHECK(b.command("W") == "+forward");
+    CHECK(b.command("MOUSE1") == "+attack");
+    CHECK(b.command("MWHEELDOWN") == "invnext");
+    CHECK(b.command("F9") == "save quick");
+    const auto forward = b.keys("+forward");
+    CHECK(std::find(forward.begin(), forward.end(), "UPARROW") != forward.end());
+    CHECK(std::find(forward.begin(), forward.end(), "w") != forward.end());
+    // A key moved to another command leaves the first.
+    b.bind("w", "+jump");
+    CHECK(b.command("w") == "+jump");
+    CHECK(b.keys("+forward") == std::vector<std::string>{"UPARROW"});
+    b.unbind("UPARROW");
+    CHECK(b.keys("+forward").empty());
+    // The Keyboard page's rows follow the bindings.
+    const auto rows = game::key_bindings(game::KeyTable::load(fs), b);
+    const auto row = std::find_if(rows.begin(), rows.end(), [](const auto& k) { return k.command == "+jump"; });
+    REQUIRE(row != rows.end());
+    CHECK(row->key == "w"); // Above SPACE in kb_keys.lst.
+    CHECK(row->alternate == "SPACE");
+
+    // config.cfg: the binds and the options' cvars, read back the same.
+    game::Settings s;
+    s.reverse_mouse = true;
+    s.sensitivity = 7.5f;
+    s.volume = 0.25f;
+    s.subtitles = true;
+    s.shadows = 2;
+    s.gamma = 2.0f;
+    s.damage_floaters = false;
+    s.auto_renew_disciplines = true;
+    const std::string text = game::config_text(b, s);
+    CHECK(text.find("unbindall") != std::string::npos);
+    CHECK(text.find("bind \"w\" \"+jump\"") != std::string::npos);
+    CHECK(text.find("m_pitch \"-0.022\"") != std::string::npos);
+    CHECK(text.find("damage_floaters \"0\"") != std::string::npos);
+    game::Bindings back = game::Bindings::defaults(fs);
+    game::Settings read;
+    back.run(text, &read);
+    CHECK(back == b);
+    CHECK(read == s);
+}
+
 TEST_CASE("Saves as the load menu lists them") {
     const auto dir = test::game_dir();
     if (!dir) {

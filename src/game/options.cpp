@@ -42,6 +42,30 @@ std::vector<std::string> words(const std::string& line) {
     return out;
 }
 
+std::vector<std::vector<std::string>> lines_of(std::string_view text) {
+    std::vector<std::vector<std::string>> out;
+    std::istringstream in{std::string(text)};
+    std::string line;
+    while (std::getline(in, line)) {
+        if (auto w = words(line); !w.empty()) {
+            out.push_back(std::move(w));
+        }
+    }
+    return out;
+}
+
+bool same(std::string_view a, std::string_view b) {
+    return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](char x, char y) {
+               return std::tolower(static_cast<unsigned char>(x)) == std::tolower(static_cast<unsigned char>(y));
+           });
+}
+
+std::string number(float v) {
+    std::ostringstream o;
+    o << v;
+    return o.str();
+}
+
 std::vector<std::vector<std::string>> lines_of(const vfs::GameFileSystem& files, const std::string& path) {
     std::vector<std::vector<std::string>> out;
     const auto data = files.read(path);
@@ -60,32 +84,157 @@ std::vector<std::vector<std::string>> lines_of(const vfs::GameFileSystem& files,
 
 } // namespace
 
-std::vector<KeyBinding> key_bindings(const vfs::GameFileSystem& files) {
-    std::vector<KeyBinding> out;
-    for (const auto& w : lines_of(files, "scripts/kb_act.lst")) {
-        if (w.size() >= 2) {
-            out.push_back({w[0], w[1], {}, {}});
+Bindings Bindings::defaults(const vfs::GameFileSystem& files) {
+    Bindings b;
+    if (const auto data = files.read("cfg/default.cfg")) {
+        b.run(std::string_view(reinterpret_cast<const char*>(data->data()), data->size()), nullptr);
+    }
+    return b;
+}
+
+void Bindings::run(std::string_view text, Settings* settings) {
+    for (const auto& w : lines_of(text)) {
+        if (w[0] == "unbindall") {
+            unbind_all();
+        } else if (w[0] == "bind" && w.size() >= 3) {
+            bind(w[1], w[2]);
+        } else if (w[0] == "unbind" && w.size() >= 2) {
+            unbind(w[1]);
+        } else if (settings && w.size() >= 2) {
+            const float v = static_cast<float>(std::atof(w[1].c_str()));
+            const bool on = v != 0.0f;
+            Settings& s = *settings;
+            if (w[0] == "sensitivity") {
+                s.sensitivity = std::clamp(v, 1.0f, 20.0f);
+            } else if (w[0] == "m_pitch") {
+                s.reverse_mouse = v < 0.0f;
+            } else if (w[0] == "m_filter") {
+                s.mouse_filter = on;
+            } else if (w[0] == "in_mlook") {
+                s.mouse_look = on;
+            } else if (w[0] == "volume") {
+                s.volume = std::clamp(v, 0.0f, 1.0f);
+            } else if (w[0] == "cl_captions") {
+                s.subtitles = on;
+            } else if (w[0] == "dsp_on") {
+                s.environmental_effects = on;
+            } else if (w[0] == "hisound") {
+                s.high_quality_audio = on;
+            } else if (w[0] == "cl_v_bump_mapping") {
+                s.bump_mapping = on;
+            } else if (w[0] == "cl_v_shadows") {
+                s.shadows = std::clamp(static_cast<int>(v), 0, 3);
+            } else if (w[0] == "cl_v_geometric_detail") {
+                s.geometric_detail = std::clamp(v, 0.0f, 1.0f);
+            } else if (w[0] == "cl_v_combat_effects") {
+                s.combat_effects = on;
+            } else if (w[0] == "cl_v_gamma") {
+                s.gamma = std::clamp(v, 1.0f, 3.0f);
+            } else if (w[0] == "particle_scale") {
+                s.particles = std::clamp(v, 0.0f, 1.0f);
+            } else if (w[0] == "vdiscipline_allow_renewables") {
+                s.auto_renew_disciplines = on;
+            } else if (w[0] == "damage_floaters") {
+                s.damage_floaters = on;
+            }
         }
     }
+}
+
+std::string Bindings::command(std::string_view key) const {
+    for (const auto& [k, c] : binds_) {
+        if (same(k, key)) {
+            return c;
+        }
+    }
+    return {};
+}
+
+std::vector<std::string> Bindings::keys(std::string_view command) const {
+    std::vector<std::string> out;
+    for (const auto& [k, c] : binds_) {
+        if (same(c, command)) {
+            out.push_back(k);
+        }
+    }
+    return out;
+}
+
+void Bindings::bind(std::string_view key, std::string_view command) {
+    for (auto& [k, c] : binds_) {
+        if (same(k, key)) {
+            c = std::string(command);
+            return;
+        }
+    }
+    binds_.emplace_back(std::string(key), std::string(command));
+}
+
+void Bindings::unbind(std::string_view key) {
+    std::erase_if(binds_, [&](const auto& b) { return same(b.first, key); });
+}
+
+std::string config_text(const Bindings& bindings, const Settings& s) {
+    std::string out = "// OpenBL's config.cfg: the key bindings and the options (docs/UI.md#options).\nunbindall\n";
+    for (const auto& [k, c] : bindings.all()) {
+        out += "bind \"" + k + "\" \"" + c + "\"\n";
+    }
+    const auto cvar = [&](const char* name, const std::string& v) { out += std::string(name) + " \"" + v + "\"\n"; };
+    cvar("sensitivity", number(s.sensitivity));
+    cvar("m_pitch", s.reverse_mouse ? "-0.022" : "0.022");
+    cvar("m_filter", s.mouse_filter ? "1" : "0");
+    cvar("in_mlook", s.mouse_look ? "1" : "0");
+    cvar("volume", number(s.volume));
+    cvar("cl_captions", s.subtitles ? "1" : "0");
+    cvar("dsp_on", s.environmental_effects ? "1" : "0");
+    cvar("hisound", s.high_quality_audio ? "1" : "0");
+    cvar("cl_v_bump_mapping", s.bump_mapping ? "1" : "0");
+    cvar("cl_v_shadows", std::to_string(s.shadows));
+    cvar("cl_v_geometric_detail", number(s.geometric_detail));
+    cvar("cl_v_combat_effects", s.combat_effects ? "1" : "0");
+    cvar("cl_v_gamma", number(s.gamma));
+    cvar("particle_scale", number(s.particles));
+    cvar("vdiscipline_allow_renewables", s.auto_renew_disciplines ? "1" : "0");
+    cvar("damage_floaters", s.damage_floaters ? "1" : "0");
+    return out;
+}
+
+KeyTable KeyTable::load(const vfs::GameFileSystem& files) {
+    KeyTable t;
+    for (const auto& w : lines_of(files, "scripts/kb_act.lst")) {
+        if (w.size() >= 2) {
+            t.actions.emplace_back(w[0], w[1]);
+        }
+    }
+    for (const auto& w : lines_of(files, "scripts/kb_keys.lst")) {
+        if (w.size() >= 2) {
+            t.numbers.emplace_back(lower(w[1]), std::atoi(w[0].c_str()));
+        }
+    }
+    return t;
+}
+
+std::vector<KeyBinding> key_bindings(const KeyTable& table, const Bindings& bindings) {
     // Key numbers (scripts/kb_keys.lst: number, name, ...): the menu lists an
     // action's keys from the highest number down (UPARROW before w, a
     // before the comma), as if each key it meets in order pushed the one
     // before it to Alternate.
-    std::map<std::string, int, std::less<>> numbers;
-    for (const auto& w : lines_of(files, "scripts/kb_keys.lst")) {
-        if (w.size() >= 2) {
-            numbers.emplace(lower(w[1]), std::atoi(w[0].c_str()));
+    const auto number_of = [&](const std::string& key) {
+        const std::string l = lower(key);
+        for (const auto& [name, n] : table.numbers) {
+            if (name == l) {
+                return n;
+            }
         }
-    }
-    std::map<std::string, std::vector<std::pair<int, std::string>>> keys;
-    for (const auto& w : lines_of(files, "cfg/default.cfg")) {
-        if (w.size() >= 3 && w[0] == "bind") {
-            const auto n = numbers.find(lower(w[1]));
-            keys[w[2]].emplace_back(n == numbers.end() ? 0 : n->second, w[1]);
+        return 0;
+    };
+    std::vector<KeyBinding> out;
+    for (const auto& [command, action] : table.actions) {
+        KeyBinding b{command, action, {}, {}};
+        std::vector<std::pair<int, std::string>> k;
+        for (const std::string& key : bindings.keys(command)) {
+            k.emplace_back(number_of(key), key);
         }
-    }
-    for (KeyBinding& b : out) {
-        auto& k = keys[b.command];
         std::stable_sort(k.begin(), k.end(), [](const auto& x, const auto& y) { return x.first > y.first; });
         if (!k.empty()) {
             b.key = k[0].second;
@@ -93,8 +242,13 @@ std::vector<KeyBinding> key_bindings(const vfs::GameFileSystem& files) {
         if (k.size() > 1) {
             b.alternate = k[1].second;
         }
+        out.push_back(std::move(b));
     }
     return out;
+}
+
+std::vector<KeyBinding> key_bindings(const vfs::GameFileSystem& files) {
+    return key_bindings(KeyTable::load(files), Bindings::defaults(files));
 }
 
 } // namespace openbl::game

@@ -547,6 +547,31 @@ struct Conversation {
 
 };
 
+// The player's controls by their commands (docs/UI.md#options): held or
+// pressed through any key bound to them (cfg/default.cfg's binds, then the
+// user's config.cfg's). Set by main.
+const game::Bindings* g_bindings = nullptr;
+bool command_down(const platform::Input& input, std::string_view command) {
+    if (g_bindings) {
+        for (const std::string& k : g_bindings->keys(command)) {
+            if (input.down(k)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+bool command_pressed(const platform::Input& input, std::string_view command) {
+    if (g_bindings) {
+        for (const std::string& k : g_bindings->keys(command)) {
+            if (input.pressed(k)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 class Scene {
 public:
     virtual ~Scene() = default;
@@ -1115,13 +1140,13 @@ public:
     void walk(const platform::Input& input, viewer::Camera& camera, float dt) override {
         using platform::Key;
         sim::UserCommand cmd;
-        cmd.forward = (input.down(Key::W) ? 1.0f : 0.0f) - (input.down(Key::S) ? 1.0f : 0.0f);
-        cmd.side = (input.down(Key::D) ? 1.0f : 0.0f) - (input.down(Key::A) ? 1.0f : 0.0f);
+        cmd.forward = (command_down(input, "+forward") ? 1.0f : 0.0f) - (command_down(input, "+back") ? 1.0f : 0.0f);
+        cmd.side = (command_down(input, "+moveright") ? 1.0f : 0.0f) - (command_down(input, "+moveleft") ? 1.0f : 0.0f);
         cmd.yaw = camera.yaw;
         cmd.pitch = camera.pitch;
-        cmd.jump = input.down(Key::Space);
-        cmd.crouch = input.down(Key::Ctrl);
-        cmd.walk = input.down(Key::Shift);
+        cmd.jump = command_down(input, "+jump");
+        cmd.crouch = command_down(input, "+duck");
+        cmd.walk = command_down(input, "+speed");
         sim::Player& player = simulation_->spawn_player();
         // A teleport that turns the view (point_teleport): level, along its facing.
         if (const auto yaw = player.take_view_yaw()) {
@@ -1151,7 +1176,10 @@ public:
             // wielded highlighted. The wheel moves the highlight; the left
             // button wields the highlighted one and closes the menu; F1 again
             // closes it.
-            const int asked = input.pressed(Key::F1) ? 1 : input.pressed(Key::F2) ? 2 : input.pressed(Key::F3) ? 3 : 0;
+            const int asked = command_pressed(input, "slot2")   ? 1
+                              : command_pressed(input, "slot3") ? 2
+                              : command_pressed(input, "slot5") ? 3
+                                                                : 0;
             if (asked != 0 && !knockdown_ && !beast) {
                 if (asked == menu_kind_) {
                     item_menu_.clear(); // Its key again: closed.
@@ -1196,11 +1224,13 @@ public:
                               << item_menu_.size() << " items\n";
                 }
             } else if (!item_menu_.empty()) {
-                menu_wheel = input.wheel() != 0;
+                const bool next = command_pressed(input, "invnext"), previous = command_pressed(input, "invprev");
+                menu_wheel = next || previous;
                 if (menu_wheel) {
-                    // Down: the next; up: the one before; the selection's
-                    // sound at half volume (0x100a8040, 0x100a8420).
-                    menu_pick_ = (menu_pick_ + (input.wheel() > 0 ? item_menu_.size() - 1 : 1)) % item_menu_.size();
+                    // invnext: the next; invprev: the one before (the wheel's
+                    // down and up); the selection's sound at half volume
+                    // (0x100a8040, 0x100a8420).
+                    menu_pick_ = (menu_pick_ + (previous ? item_menu_.size() - 1 : 1)) % item_menu_.size();
                     simulation_->play_sound(player.id(), "player/ui/selectionframe.wav", 0.5f);
                 }
                 if (input.pressed(platform::MouseButton::Left)) {
@@ -1262,7 +1292,7 @@ public:
         // The item in hand, for the scripts' HasWeaponEquipped: the readied
         // gun, the fists or melee weapon readied, else unarmed (holstered).
         player.set_active_weapon(gun_ready_ ? readied_gun_ : fists_ ? wielded_ : std::string("item_w_unarmed"));
-        if (gun_ready_ && input.pressed(Key::R)) {
+        if (gun_ready_ && command_pressed(input, "+reload")) {
             reload(player);
         }
         // The gun in first person: at the eyes, facing the view.
@@ -1339,7 +1369,7 @@ public:
             frenzy_drive(player, camera, cmd, dt);
         }
         // (In the embrace a click lets the victim go, below, and does nothing else.)
-        const bool click = !beast && input.pressed(platform::MouseButton::Left) && !knockdown_ && !menu_click &&
+        const bool click = !beast && command_pressed(input, "+attack") && !knockdown_ && !menu_click &&
                            player.feeding() == sim::kNoEntity && !feed_animation_.active();
         if (click && simulation_->physics().carried()) {
             // The physics hand: attack throws what it holds (docs/scripting/physics.md#the-physics-hand).
@@ -1358,11 +1388,11 @@ public:
                 }
             }
             std::uint32_t held = 0;
-            held |= input.down(Key::W) ? game::buttons::Forward : 0;
-            held |= input.down(Key::S) ? game::buttons::Back : 0;
-            held |= input.down(Key::A) ? game::buttons::MoveLeft : 0;
-            held |= input.down(Key::D) ? game::buttons::MoveRight : 0;
-            held |= input.down(Key::Space) ? game::buttons::Jump : 0;
+            held |= command_down(input, "+forward") ? game::buttons::Forward : 0;
+            held |= command_down(input, "+back") ? game::buttons::Back : 0;
+            held |= command_down(input, "+moveleft") ? game::buttons::MoveLeft : 0;
+            held |= command_down(input, "+moveright") ? game::buttons::MoveRight : 0;
+            held |= command_down(input, "+jump") ? game::buttons::Jump : 0;
             fighter_.attack(melee_moves_, held, !player.on_ground(), player_clock_);
             simulation_->perception().note_player_action(sim::kObfuscateAttacking);
         }
@@ -1397,7 +1427,7 @@ public:
         // is dry. A feed refused is not tried again before F is pressed anew
         // (OpenBL's: the original's refused grab plays out instead). While
         // the embrace lasts the player stands still, seen from behind.
-        if (!input.down(Key::F)) {
+        if (!command_down(input, "+feed")) {
             feed_refused_ = false;
         }
         // The seductive embrace a script began (pc.SeductiveFeed, a
@@ -1413,7 +1443,7 @@ public:
                 player.stop_feeding(*simulation_); // No embrace in the models.
             }
         }
-        if (!beast && input.down(Key::F) && !feed_refused_ && player.feeding() == sim::kNoEntity &&
+        if (!beast && command_down(input, "+feed") && !feed_refused_ && player.feeding() == sim::kNoEntity &&
             !feed_animation_.active() && !fighter_.current() && !knockdown_) {
             const sim::EntityId victim = sim::find_feed_victim(*simulation_, player, camera.pitch, camera.yaw);
             if (victim != sim::kNoEntity && !begin_feed(player, victim, camera.yaw)) {
@@ -1425,9 +1455,9 @@ public:
         }
         if (player.feeding() != sim::kNoEntity && !beast && !simulation_->frenzy().grapple() &&
             fight_clock_ - feed_started_ >= 1.0f &&
-            (input.pressed(Key::F) || input.pressed(platform::MouseButton::Left) || input.pressed(Key::Enter) ||
-             input.pressed(Key::Space) || input.pressed(Key::W) || input.pressed(Key::S) || input.pressed(Key::A) ||
-             input.pressed(Key::D))) {
+            (command_pressed(input, "+feed") || command_pressed(input, "+attack") || command_pressed(input, "+jump") ||
+             command_pressed(input, "+forward") || command_pressed(input, "+back") ||
+             command_pressed(input, "+moveleft") || command_pressed(input, "+moveright"))) {
             std::cout << "feed: let go after " << fight_clock_ - feed_started_ << " s\n";
             player.stop_feeding(*simulation_);
         }
@@ -1435,10 +1465,10 @@ public:
         // press of attack, jump, a movement key or feed shortens the hold.
         // (The hold itself moves on with the NPCs, each frame: update_npcs.)
         if (player.grabbed_by() != sim::kNoEntity) {
-            grab_pressed_ = grab_pressed_ || input.pressed(Key::F) || input.pressed(platform::MouseButton::Left) ||
-                            input.pressed(platform::MouseButton::Right) || input.pressed(Key::Enter) ||
-                            input.pressed(Key::Space) || input.pressed(Key::W) || input.pressed(Key::S) ||
-                            input.pressed(Key::A) || input.pressed(Key::D);
+            grab_pressed_ = grab_pressed_ || command_pressed(input, "+feed") || command_pressed(input, "+attack") ||
+                            command_pressed(input, "vdiscipline_last") || command_pressed(input, "+jump") ||
+                            command_pressed(input, "+forward") || command_pressed(input, "+back") ||
+                            command_pressed(input, "+moveleft") || command_pressed(input, "+moveright");
         }
         if (player.feeding() != sim::kNoEntity || feed_animation_.active()) {
             cmd.forward = 0;
@@ -1476,7 +1506,7 @@ public:
         }
         // TAB (+wpn_secondaryatk) with a melee weapon readied: the guard,
         // which blocks or dodges blows it faces (docs/scripting/melee.md).
-        guarding_ = fists_ && !beast && input.down(Key::Tab) && !fighter_.current() && !knockdown_;
+        guarding_ = fists_ && !beast && command_down(input, "+wpn_secondaryatk") && !fighter_.current() && !knockdown_;
         // A swing beginning warns the NPCs it is aimed at
         // (MeleeRollAndSendNotice): their rolls are made now, and one that
         // will dodge or block starts to.
@@ -1504,7 +1534,7 @@ public:
         camera.position = {eye[0], eye[1], eye[2]};
         // The view: at the eyes, or the third-person camera behind them.
         // Unarmed (camera class noswitch), togglecamera (Z) flips it.
-        if (input.pressed(Key::Z) && !beast) {
+        if (command_pressed(input, "togglecamera") && !beast) {
             if (gun_ready_) {
                 gun_ready_ = false; // Holstered.
                 if (characters_) {
@@ -1809,15 +1839,16 @@ public:
         // F8 ends them all (vdiscipline_endall). The left button is for
         // attacking.
         if (sim::Character* c = player.character()) {
-            if (input.wheel() != 0 && !menu_wheel) {
+            const bool next = command_pressed(input, "invnext"), previous = command_pressed(input, "invprev");
+            if ((next || previous) && !menu_wheel) {
                 // Down: the next; up: the previous. No panel opens: with none
                 // open, client.dll's invnext and invprev (0x100aa720) only
                 // send VLastDiscipline_Next or _Prev; the selected one shows
                 // in the blood ring.
-                const std::string picked = sim::select_next_discipline(*c, input.wheel() > 0);
+                const std::string picked = sim::select_next_discipline(*c, previous);
                 std::cout << "discipline: " << (picked.empty() ? "none" : picked) << "\n";
             }
-            if (input.pressed(platform::MouseButton::Right) && !beast) {
+            if (command_pressed(input, "vdiscipline_last") && !beast) {
                 const auto shown = c->shown_discipline();
                 const sim::Activation a = sim::activate_selected_discipline(*c);
                 if ((a == sim::Activation::Activated || a == sim::Activation::Renewed) && shown) {
@@ -1840,14 +1871,14 @@ public:
                               ? sim::find_discipline_target(*simulation_, player, camera.pitch, camera.yaw,
                                                             aim_power_->range)
                               : sim::kNoEntity;
-            if (input.pressed(Key::F8)) {
+            if (command_pressed(input, "vdiscipline_endall")) {
                 sim::end_all_disciplines(*c);
             }
         }
-        if (input.pressed(Key::E) && stealth_target_ != sim::kNoEntity && !stealth_kill_.active() && !menu_click) {
+        if (command_pressed(input, "+use") && stealth_target_ != sim::kNoEntity && !stealth_kill_.active() && !menu_click) {
             // The use key tries the stealth kill first (CBasePlayer::PlayerUse).
             try_stealth_kill();
-        } else if (input.pressed(Key::E)) {
+        } else if (command_pressed(input, "+use")) {
             const glm::vec3 f = camera.forward();
             const sim::EntityId target = simulation_->use_target(player.id(), eye, {f.x, f.y, f.z});
             const sim::Character* sheet = simulation_->character(target);
@@ -6349,6 +6380,30 @@ int run(const Options& options) {
         std::unique_ptr<ui::OptionsDialog> options_dialog;
         bool options_open = false;
         game::Settings settings;
+        // The key bindings and options (docs/UI.md#options): cfg/default.cfg's,
+        // then the user's cfg/config.cfg (OpenBL keeps it in its user folder,
+        // not the game's), written again by the options' OK.
+        game::Bindings bindings;
+        const std::filesystem::path config_path =
+            (options.user_dir ? *options.user_dir : platform::user_data_dir()) / "cfg" / "config.cfg";
+        if (gfs) {
+            bindings = game::Bindings::defaults(*gfs);
+            if (std::ifstream in{config_path}) {
+                const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+                bindings.run(text, &settings);
+                std::cout << "options: " << config_path.string() << "\n";
+            }
+        }
+        g_bindings = &bindings;
+        auto save_config = [&]() {
+            std::error_code ec;
+            std::filesystem::create_directories(config_path.parent_path(), ec);
+            if (std::ofstream out{config_path}) {
+                out << game::config_text(bindings, settings);
+            } else {
+                std::cout << "options: cannot write " << config_path.string() << "\n";
+            }
+        };
         const std::vector<std::pair<int, int>> sizes = {{640, 480},   {800, 600},   {1024, 768}, {1280, 720},
                                                         {1280, 1024}, {1600, 1200}, {1920, 1080}};
         for (std::size_t i = 0; i < sizes.size(); ++i) {
@@ -6565,7 +6620,8 @@ int run(const Options& options) {
                 resolutions.push_back(std::to_string(w) + " x " + std::to_string(h));
             }
             options_dialog =
-                std::make_unique<ui::OptionsDialog>(*ui_renderer, ui_strings, game::key_bindings(*gfs), resolutions);
+                std::make_unique<ui::OptionsDialog>(*ui_renderer, ui_strings, game::KeyTable::load(*gfs),
+                                                    game::Bindings::defaults(*gfs), resolutions);
             map_titles = game::map_titles(*gfs);
             if (const auto data = gfs->read("vdata/system/charcreatewizard.txt")) {
                 wizard_doc = formats::parse_keyvalues(
@@ -6632,7 +6688,8 @@ int run(const Options& options) {
             const auto at = std::find(std::begin(names), std::end(names), *options.options_menu);
             menu_open = true;
             options_open = true;
-            options_dialog->open(settings, static_cast<ui::OptionsDialog::Tab>(at == std::end(names) ? 0 : at - names));
+            options_dialog->open(settings, bindings,
+                                 static_cast<ui::OptionsDialog::Tab>(at == std::end(names) ? 0 : at - names));
         }
         if (gfs && options.load_menu) {
             menu_open = true;
@@ -6762,6 +6819,8 @@ int run(const Options& options) {
                 if (confirm_dialog && confirm_dialog->is_open()) {
                     confirm_dialog->close();
                     on_confirm = {};
+                } else if (options_open && options_dialog && options_dialog->capturing()) {
+                    options_dialog->key("ESCAPE"); // Set New Key given up, the options still open.
                 } else if (load_open || options_open) {
                     load_open = options_open = false;
                 } else if (terminal) {
@@ -6858,7 +6917,13 @@ int run(const Options& options) {
                     confirm_dialog->open(token, fallback);
                 };
                 // The options over it: OK keeps what they edited.
-                if (options_open && !asking) {
+                if (options_open && !asking && options_dialog->capturing()) {
+                    // Set New Key: the next key or button is the action's.
+                    for (const std::string& name : input.pressed_names()) {
+                        options_dialog->key(name);
+                        break;
+                    }
+                } else if (options_open && !asking) {
                     main_menu->point(-1, -1);
                     options_dialog->point(mx, my, input.down(platform::MouseButton::Left));
                     if (input.wheel() != 0) {
@@ -6868,7 +6933,9 @@ int run(const Options& options) {
                         switch (options_dialog->click(mx, my)) {
                         case ui::OptionsDialog::Action::Ok:
                             settings = options_dialog->settings();
+                            bindings = options_dialog->bindings();
                             apply_settings();
+                            save_config();
                             options_open = false;
                             break;
                         case ui::OptionsDialog::Action::Cancel:
@@ -7008,7 +7075,7 @@ int run(const Options& options) {
                         load_open = true;
                         break;
                     case B::Options:
-                        options_dialog->open(settings);
+                        options_dialog->open(settings, bindings);
                         options_open = true;
                         break;
                     case B::LoadGame:
@@ -7397,7 +7464,7 @@ int run(const Options& options) {
             if (inventory && session && !menu_open && !terminal && (!session->dialogue() || inventory->shopping()) &&
                 session->world().player() &&
                 session->world().player()->character()) {
-                if (input.pressed(platform::Key::I) && !inventory->shopping()) {
+                if (command_pressed(input, "slot6") && !inventory->shopping()) {
                     inventory_open = !inventory_open;
                     sheet_open = false;
                 }
@@ -7418,13 +7485,14 @@ int run(const Options& options) {
             // The character screen: C opens and closes it, L opens its quest
             // log; the mouse picks its tabs.
             if (sheet && session && !menu_open && !session->dialogue() && !terminal) {
-                if (input.pressed(platform::Key::C) || input.pressed(platform::Key::L)) {
+                const bool editor = command_pressed(input, "+chareditor"), log = command_pressed(input, "+questlog");
+                if (editor || log) {
                     inventory_open = false;
                 }
-                if (input.pressed(platform::Key::C)) {
+                if (editor) {
                     sheet_open = !sheet_open || sheet->tab != ui::CharacterSheet::Tab::Sheet;
                     sheet->tab = ui::CharacterSheet::Tab::Sheet;
-                } else if (input.pressed(platform::Key::L)) {
+                } else if (log) {
                     sheet_open = !sheet_open || sheet->tab != ui::CharacterSheet::Tab::QuestLog;
                     sheet->tab = ui::CharacterSheet::Tab::QuestLog;
                 }
@@ -7996,9 +8064,9 @@ int run(const Options& options) {
             // Quick save and load (the original's F9 "save quick", F12 "load
             // quick"), as OpenBL's own saves in the user folder.
             if (session && !creating && !menu_open && !session->dialogue() &&
-                (input.pressed(platform::Key::F9) || input.pressed(platform::Key::F12))) {
+                (command_pressed(input, "save quick") || command_pressed(input, "load quick"))) {
                 const std::filesystem::path quick = user_saves / "quick.oblsave";
-                if (input.pressed(platform::Key::F9)) {
+                if (command_pressed(input, "save quick")) {
                     const auto it = ui_strings.tokens.find("GameUI_QuickSave");
                     write_save(quick, it != ui_strings.tokens.end() ? it->second : "Quick Save");
                 } else if (std::filesystem::exists(quick)) {

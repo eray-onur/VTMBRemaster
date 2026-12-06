@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -43,23 +44,45 @@ public:
     float mouse_y() const { return mouse_y_; }
     // Text typed since the previous poll (UTF-8), while text input is on.
     const std::string& text() const { return text_; }
+    // Keys and buttons by the original's names (scripts/kb_keys.lst: "w",
+    // "UPARROW", "SHIFT", "MOUSE1", "MWHEELUP"...), compared without case,
+    // for the key bindings: held now, and gone down since the previous poll
+    // (the wheel's two only that).
+    bool down(std::string_view name) const;
+    bool pressed(std::string_view name) const;
+    const std::vector<std::string>& pressed_names() const { return pressed_names_; }
+    static std::string_view name_of(Key k);
+    static std::string_view name_of(MouseButton b);
     // Holds a key down as if it were (scripted runs).
-    void hold(Key k) { keys_[static_cast<std::size_t>(k)] = true; }
+    void hold(Key k) {
+        keys_[static_cast<std::size_t>(k)] = true;
+        name_down(name_of(k), false);
+    }
     // Presses a key as if it went down this frame (scripted runs).
     void press(Key k) {
         keys_[static_cast<std::size_t>(k)] = true;
         pressed_[static_cast<std::size_t>(k)] = true;
+        name_down(name_of(k), true);
     }
     // Turns the mouse wheel this frame (scripted runs; positive: up).
-    void scroll(float amount) { wheel_ += amount; }
+    void scroll(float amount) {
+        wheel_ += amount;
+        if (amount != 0) {
+            pressed_names_.emplace_back(amount > 0 ? "MWHEELUP" : "MWHEELDOWN");
+        }
+    }
     // Presses a mouse button as if it went down this frame (scripted runs).
     void press(MouseButton b) {
         buttons_[static_cast<std::size_t>(b)] = true;
         buttons_pressed_[static_cast<std::size_t>(b)] = true;
+        name_down(name_of(b), true);
     }
 
 private:
     friend class Window;
+    void name_down(std::string_view name, bool pressed);
+    void name_up(std::string_view name);
+    std::vector<std::string> down_names_, pressed_names_;
     std::array<bool, static_cast<std::size_t>(Key::Count)> keys_{};
     std::array<bool, static_cast<std::size_t>(Key::Count)> pressed_{};
     std::array<bool, static_cast<std::size_t>(MouseButton::Count)> buttons_{};

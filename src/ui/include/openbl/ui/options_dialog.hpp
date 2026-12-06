@@ -4,7 +4,8 @@
 // the main menu, a tab per page (Keyboard, Mouse, Audio, Video, Visual,
 // Gameplay) laid out by resource/OptionsSub*.res, then OK and Cancel. The
 // pages' check boxes, sliders and drop-down lists edit a copy of the
-// settings, which OK keeps and Cancel drops.
+// settings, and the Keyboard page a copy of the key bindings (Set New Key,
+// Clear Key, Use Defaults), which OK keeps and Cancel drops.
 
 #include "openbl/formats/localization.hpp"
 #include "openbl/game/options.hpp"
@@ -18,14 +19,20 @@ namespace openbl::ui {
 
 class OptionsDialog {
 public:
-    // `resolutions`: the Video page's screen sizes ("1280 x 720").
-    OptionsDialog(render::UiRenderer& ui, const formats::Localization& strings, std::vector<game::KeyBinding> keys,
-                  std::vector<std::string> resolutions);
+    // `resolutions`: the Video page's screen sizes ("1280 x 720");
+    // `defaults`: cfg/default.cfg's bindings (Use Defaults).
+    OptionsDialog(render::UiRenderer& ui, const formats::Localization& strings, game::KeyTable keys,
+                  game::Bindings defaults, std::vector<std::string> resolutions);
 
     enum class Tab { Keyboard, Mouse, Audio, Video, Visual, Gameplay };
-    void open(const game::Settings& settings, Tab tab = Tab::Keyboard);
+    void open(const game::Settings& settings, const game::Bindings& bindings, Tab tab = Tab::Keyboard);
     const game::Settings& settings() const { return edited_; }
+    const game::Bindings& bindings() const { return bindings_; }
     Tab tab() const { return tab_; }
+    // Set New Key was clicked: the next key or button pressed (by its name,
+    // platform::Input's) is bound to the selected action; Escape gives up.
+    bool capturing() const { return capturing_; }
+    void key(std::string_view name);
 
     enum class Action { None, Ok, Cancel };
     // The mouse at (x, y), the left button `held` (a slider follows it).
@@ -59,9 +66,12 @@ private:
 
     render::UiRenderer& ui_;
     const formats::Localization& strings_;
-    std::vector<game::KeyBinding> keys_;
+    game::KeyTable table_;
+    game::Bindings defaults_, bindings_;
+    std::vector<game::KeyBinding> keys_; // The rows, from bindings_.
     std::vector<std::string> resolutions_;
     game::Settings edited_;
+    bool capturing_ = false;
     Tab tab_ = Tab::Keyboard;
     std::optional<std::size_t> dragging_; // A slider, by its index in controls().
     std::optional<std::size_t> dropped_;  // An open drop-down list.

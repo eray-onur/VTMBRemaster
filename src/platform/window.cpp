@@ -3,6 +3,9 @@
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_vulkan.h>
 
+#include <algorithm>
+#include <cctype>
+#include <iterator>
 #include <stdexcept>
 
 namespace openbl::platform {
@@ -52,6 +55,65 @@ int key_index(SDL_Scancode code) {
     }
 }
 
+// A key's name as the original's (scripts/kb_keys.lst); null: none it names.
+const char* key_name(SDL_Scancode code) {
+    static constexpr const char* kLetters[] = {"a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m",
+                                               "n", "o", "p", "q", "r", "s", "t", "u", "v", "w", "x", "y", "z"};
+    static constexpr const char* kDigits[] = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "0"};
+    static constexpr const char* kFunction[] = {"F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12"};
+    if (code >= SDL_SCANCODE_A && code <= SDL_SCANCODE_Z) {
+        return kLetters[code - SDL_SCANCODE_A];
+    }
+    if (code >= SDL_SCANCODE_1 && code <= SDL_SCANCODE_0) {
+        return kDigits[code - SDL_SCANCODE_1];
+    }
+    if (code >= SDL_SCANCODE_KP_1 && code <= SDL_SCANCODE_KP_0) {
+        return kDigits[code - SDL_SCANCODE_KP_1]; // (The list names no keypad keys.)
+    }
+    if (code >= SDL_SCANCODE_F1 && code <= SDL_SCANCODE_F12) {
+        return kFunction[code - SDL_SCANCODE_F1];
+    }
+    switch (code) {
+    case SDL_SCANCODE_RETURN: case SDL_SCANCODE_KP_ENTER: return "ENTER";
+    case SDL_SCANCODE_ESCAPE: return "ESCAPE";
+    case SDL_SCANCODE_BACKSPACE: return "BACKSPACE";
+    case SDL_SCANCODE_TAB: return "TAB";
+    case SDL_SCANCODE_SPACE: return "SPACE";
+    case SDL_SCANCODE_MINUS: return "-";
+    case SDL_SCANCODE_EQUALS: return "=";
+    case SDL_SCANCODE_LEFTBRACKET: return "[";
+    case SDL_SCANCODE_RIGHTBRACKET: return "]";
+    case SDL_SCANCODE_BACKSLASH: return "\\";
+    case SDL_SCANCODE_SEMICOLON: return ";";
+    case SDL_SCANCODE_APOSTROPHE: return "'";
+    case SDL_SCANCODE_GRAVE: return "`";
+    case SDL_SCANCODE_COMMA: return ",";
+    case SDL_SCANCODE_PERIOD: return ".";
+    case SDL_SCANCODE_SLASH: return "/";
+    case SDL_SCANCODE_PAUSE: return "PAUSE";
+    case SDL_SCANCODE_INSERT: return "INS";
+    case SDL_SCANCODE_DELETE: return "DEL";
+    case SDL_SCANCODE_HOME: return "HOME";
+    case SDL_SCANCODE_END: return "END";
+    case SDL_SCANCODE_PAGEUP: return "PGUP";
+    case SDL_SCANCODE_PAGEDOWN: return "PGDN";
+    case SDL_SCANCODE_UP: return "UPARROW";
+    case SDL_SCANCODE_DOWN: return "DOWNARROW";
+    case SDL_SCANCODE_LEFT: return "LEFTARROW";
+    case SDL_SCANCODE_RIGHT: return "RIGHTARROW";
+    case SDL_SCANCODE_LALT: case SDL_SCANCODE_RALT: return "ALT";
+    case SDL_SCANCODE_LCTRL: case SDL_SCANCODE_RCTRL: return "CTRL";
+    case SDL_SCANCODE_LSHIFT: case SDL_SCANCODE_RSHIFT: return "SHIFT";
+    default: return nullptr;
+    }
+}
+
+bool same(std::string_view a, std::string_view b) {
+    return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](char x, char y) {
+               return std::tolower(static_cast<unsigned char>(x)) == std::tolower(static_cast<unsigned char>(y));
+           });
+}
+
 int button_index(Uint8 button) {
     switch (button) {
     case SDL_BUTTON_LEFT: return static_cast<int>(MouseButton::Left);
@@ -62,6 +124,44 @@ int button_index(Uint8 button) {
 }
 
 } // namespace
+
+bool Input::down(std::string_view name) const {
+    return std::any_of(down_names_.begin(), down_names_.end(), [&](const std::string& n) { return same(n, name); });
+}
+
+bool Input::pressed(std::string_view name) const {
+    return std::any_of(pressed_names_.begin(), pressed_names_.end(), [&](const std::string& n) { return same(n, name); });
+}
+
+void Input::name_down(std::string_view name, bool pressed) {
+    if (name.empty()) {
+        return;
+    }
+    if (!down(name)) {
+        down_names_.emplace_back(name);
+    }
+    if (pressed) {
+        pressed_names_.emplace_back(name);
+    }
+}
+
+void Input::name_up(std::string_view name) {
+    std::erase_if(down_names_, [&](const std::string& n) { return same(n, name); });
+}
+
+std::string_view Input::name_of(Key k) {
+    static constexpr const char* kNames[] = {"w", "a", "s", "d", "q", "e", "c", "f", "i", "l", "p", "r", "v", "z",
+                                             "SPACE", "CTRL", "SHIFT", "ESCAPE", "TAB", "F1", "F2", "F3", "F4", "F8",
+                                             "F9", "F12", "BACKSPACE", "ENTER", "1", "2", "3", "4", "5", "6", "7",
+                                             "8", "9"};
+    static_assert(std::size(kNames) == static_cast<std::size_t>(Key::Count));
+    return kNames[static_cast<std::size_t>(k)];
+}
+
+std::string_view Input::name_of(MouseButton b) {
+    static constexpr const char* kNames[] = {"MOUSE1", "MOUSE2", "MOUSE3"};
+    return kNames[static_cast<std::size_t>(b)];
+}
 
 std::filesystem::path user_data_dir() {
     char* path = SDL_GetPrefPath("OpenBL", "OpenBL");
@@ -98,6 +198,7 @@ bool Window::poll_events() {
     input_.mouse_dy_ = 0;
     input_.wheel_ = 0;
     input_.text_.clear();
+    input_.pressed_names_.clear();
     bool keep_running = true;
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
@@ -108,6 +209,13 @@ bool Window::poll_events() {
             break;
         case SDL_EVENT_KEY_DOWN:
         case SDL_EVENT_KEY_UP: {
+            if (const char* name = key_name(event.key.scancode)) {
+                if (event.type == SDL_EVENT_KEY_DOWN) {
+                    input_.name_down(name, !event.key.repeat);
+                } else {
+                    input_.name_up(name);
+                }
+            }
             const int k = key_index(event.key.scancode);
             if (k >= 0) {
                 const bool down = event.type == SDL_EVENT_KEY_DOWN;
@@ -123,8 +231,12 @@ bool Window::poll_events() {
             const int b = button_index(event.button.button);
             if (b >= 0) {
                 input_.buttons_[static_cast<std::size_t>(b)] = event.type == SDL_EVENT_MOUSE_BUTTON_DOWN;
+                const std::string_view name = Input::name_of(static_cast<MouseButton>(b));
                 if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
                     input_.buttons_pressed_[static_cast<std::size_t>(b)] = true;
+                    input_.name_down(name, true);
+                } else {
+                    input_.name_up(name);
                 }
             }
             break;
@@ -137,6 +249,9 @@ bool Window::poll_events() {
             break;
         case SDL_EVENT_MOUSE_WHEEL:
             input_.wheel_ += event.wheel.y;
+            if (event.wheel.y != 0) {
+                input_.pressed_names_.emplace_back(event.wheel.y > 0 ? "MWHEELUP" : "MWHEELDOWN");
+            }
             break;
         case SDL_EVENT_TEXT_INPUT:
             input_.text_ += event.text.text;
@@ -144,6 +259,7 @@ bool Window::poll_events() {
         case SDL_EVENT_WINDOW_FOCUS_LOST:
             input_.keys_.fill(false);
             input_.buttons_.fill(false);
+            input_.down_names_.clear();
             break;
         default:
             break;

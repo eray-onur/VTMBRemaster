@@ -42,12 +42,16 @@ const char* const kTabTokens[][2] = {{"GameUI_Keyboard", "Keyboard"}, {"GameUI_M
 
 } // namespace
 
-OptionsDialog::OptionsDialog(render::UiRenderer& ui, const formats::Localization& strings,
-                             std::vector<game::KeyBinding> keys, std::vector<std::string> resolutions)
-    : ui_(ui), strings_(strings), keys_(std::move(keys)), resolutions_(std::move(resolutions)) {}
+OptionsDialog::OptionsDialog(render::UiRenderer& ui, const formats::Localization& strings, game::KeyTable keys,
+                             game::Bindings defaults, std::vector<std::string> resolutions)
+    : ui_(ui), strings_(strings), table_(std::move(keys)), defaults_(std::move(defaults)), bindings_(defaults_),
+      keys_(game::key_bindings(table_, bindings_)), resolutions_(std::move(resolutions)) {}
 
-void OptionsDialog::open(const game::Settings& settings, Tab tab) {
+void OptionsDialog::open(const game::Settings& settings, const game::Bindings& bindings, Tab tab) {
     edited_ = settings;
+    bindings_ = bindings;
+    keys_ = game::key_bindings(table_, bindings_);
+    capturing_ = false;
     tab_ = tab;
     dragging_.reset();
     dropped_.reset();
@@ -178,6 +182,27 @@ void OptionsDialog::scroll(int rows) {
     key_first_ = static_cast<std::size_t>(std::clamp<long long>(first, 0, static_cast<long long>(last)));
 }
 
+void OptionsDialog::key(std::string_view name) {
+    if (!capturing_ || name.empty()) {
+        return;
+    }
+    capturing_ = false;
+    if (name == "ESCAPE" || !key_selected_ || *key_selected_ >= keys_.size()) {
+        return;
+    }
+    // The key now runs the selected action (taken from any it ran); an
+    // action that had two keys keeps the first and the new one (OpenBL's:
+    // the list shows two).
+    const std::string command = keys_[*key_selected_].command;
+    const std::vector<std::string> had = bindings_.keys(command);
+    bindings_.unbind(name);
+    if (had.size() >= 2 && std::find(had.begin(), had.end(), std::string(name)) == had.end()) {
+        bindings_.unbind(keys_[*key_selected_].alternate.empty() ? had.back() : keys_[*key_selected_].alternate);
+    }
+    bindings_.bind(name, command);
+    keys_ = game::key_bindings(table_, bindings_);
+}
+
 OptionsDialog::Action OptionsDialog::click(float x, float y) {
     auto list = controls();
     // An open drop-down list takes the click: a choice, or closing it.
@@ -237,6 +262,26 @@ OptionsDialog::Action OptionsDialog::click(float x, float y) {
         }
     }
     if (tab_ == Tab::Keyboard) {
+        // Its buttons: the defaults back; the next key for the selected
+        // action; the action's keys cleared.
+        if (inside(page(kDefaults.x, kDefaults.y, kDefaults.w, kDefaults.h), x, y)) {
+            bindings_ = defaults_;
+            keys_ = game::key_bindings(table_, bindings_);
+            return Action::None;
+        }
+        if (key_selected_ && *key_selected_ < keys_.size()) {
+            if (inside(page(kSetKey.x, kSetKey.y, kSetKey.w, kSetKey.h), x, y)) {
+                capturing_ = true;
+                return Action::None;
+            }
+            if (inside(page(kClearKey.x, kClearKey.y, kClearKey.w, kClearKey.h), x, y)) {
+                for (const std::string& k : bindings_.keys(keys_[*key_selected_].command)) {
+                    bindings_.unbind(k);
+                }
+                keys_ = game::key_bindings(table_, bindings_);
+                return Action::None;
+            }
+        }
         const UiRect lr = page(kKeyList.x, kKeyList.y, kKeyList.w, kKeyList.h);
         const UiRect scroll_w = px(0, 0, kScrollW, kScrollW);
         if (inside({lr.x + lr.w - scroll_w.w, lr.y, scroll_w.w, scroll_w.h}, x, y)) {
@@ -300,7 +345,9 @@ void OptionsDialog::draw_keyboard() {
         if (!rows) {
             continue;
         }
-        const std::string* cells[] = {&k.action, &k.key, &k.alternate};
+        // Waiting for its new key: the key column asks for it.
+        static const std::string kWaiting = "???";
+        const std::string* cells[] = {&k.action, selected && capturing_ ? &kWaiting : &k.key, &k.alternate};
         for (std::size_t c = 0; c < 3; ++c) {
             const auto [cx, cy] = at(kKeyColumns[c] + 3, kRowsTop + kRowPitch * static_cast<float>(i) + kRowBaseline);
             ui_.text(*rows, cx, cy, *cells[c], selected ? kBright : kRowText);
@@ -313,7 +360,7 @@ void OptionsDialog::draw_keyboard() {
         box(ui_, {b.x + 1, b.y + 1, b.w - 2, b.h - 2});
         arrow(ui_, b.x + b.w / 2, b.y + b.h / 2, std::floor(b.w / 4), up, kDim);
     }
-    // Its buttons: the defaults are what is shown; setting keys is not there yet.
+    // Its buttons; setting and clearing a key want a row selected.
     auto button = [&](const UiRect& r, const std::string& label, bool enabled) {
         const UiRect b = page(r.x, r.y, r.w, r.h);
         box(ui_, b);
@@ -323,8 +370,9 @@ void OptionsDialog::draw_keyboard() {
         }
     };
     button(kDefaults, text("GameUI_UseDefaults", "Use Defaults"), true);
-    button(kSetKey, text("GameUI_SetNewKey", "Set New Key"), false);
-    button(kClearKey, text("GameUI_ClearKey", "Clear Key"), false);
+    const bool chosen = key_selected_ && *key_selected_ < keys_.size();
+    button(kSetKey, text("GameUI_SetNewKey", "Set New Key"), chosen);
+    button(kClearKey, text("GameUI_ClearKey", "Clear Key"), chosen);
 }
 
 void OptionsDialog::draw() {
