@@ -7678,6 +7678,14 @@ int run(const Options& options) {
                         case ui::CharacterSheet::Action::ResetStats:
                             open_wizard("Misc_Popup_WarnResetStats");
                             break;
+                        case ui::CharacterSheet::Action::AutoSpend:
+                            // The clan's CharGen_AutoLevel_Template spends the
+                            // points (the original's "vautolvl <template> -1",
+                            // client.dll 0x101812f5).
+                            if (const formats::LevelingTemplate* t = creation->chargen_template()) {
+                                creation->auto_level(*t);
+                            }
+                            break;
                         case ui::CharacterSheet::Action::AutoLevel:
                         case ui::CharacterSheet::Action::None:
                             break;

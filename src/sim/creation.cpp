@@ -111,8 +111,17 @@ void Creation::set_template(std::string template_name, int gender) {
     reset();
 }
 
+int Creation::points_left() const {
+    int left = 0;
+    for (const int p : points_) {
+        left += p;
+    }
+    return left;
+}
+
 void Creation::reset() {
     character_ = start_;
+    spent_ = 0;
     const int clan = character_.current("Clan");
     for (std::size_t p = 0; p < kPoolCount; ++p) {
         points_[p] = static_cast<int>(rules_->table(kPoolTables[p], clan, 0.0f));
@@ -153,6 +162,7 @@ bool Creation::raise(std::string_view stat) {
     }
     character_.set(stat, now + 1);
     --points_[static_cast<std::size_t>(*pool)];
+    ++spent_;
     return true;
 }
 
@@ -164,6 +174,7 @@ bool Creation::lower(std::string_view stat) {
     }
     character_.set(stat, now - 1);
     ++points_[static_cast<std::size_t>(*pool)];
+    --spent_;
     return true;
 }
 

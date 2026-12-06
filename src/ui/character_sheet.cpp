@@ -30,6 +30,8 @@ const UiColor kLeader = UiColor::rgba8(150, 146, 136); // The line from a name t
 const UiColor kButton = UiColor::rgba8(140, 140, 140);
 const UiColor kQuest = UiColor::rgba8(70, 230, 70);    // The journal's entries.
 const UiColor kText = UiColor::rgba8(236, 236, 236);
+// What a stat lights and what lights a stat (the scheme's VReferencedText).
+const UiColor kReferenced = UiColor::rgba8(255, 210, 50);
 
 // The tabs: their names' left edges and baseline.
 struct TabPlace {
@@ -203,11 +205,11 @@ CharacterSheet::Action CharacterSheet::click(float x, float y) {
     if (tab != Tab::Sheet) {
         return Action::None;
     }
-    if (in(kButtonsX0, kAutoLevelY, kButtonsX1, kAutoLevelY + kButtonH)) {
+    if (creation->points_left() <= 0 && in(kButtonsX0, kAutoLevelY, kButtonsX1, kAutoLevelY + kButtonH)) {
         return Action::AutoLevel;
     }
     if (in(kButtonsX0, kResetY, kButtonsX1, kResetY + kButtonH)) {
-        return Action::ResetStats;
+        return creation->spent() > 0 ? Action::ResetStats : Action::AutoSpend;
     }
     if (in(kButtonsX0, kAcceptY, kAcceptX1, kAcceptY + kButtonH)) {
         return Action::Accept;
@@ -267,21 +269,51 @@ void CharacterSheet::type(std::string_view text, bool backspace, bool enter) {
 
 void CharacterSheet::point(float x, float y) {
     if (tab != Tab::Sheet) {
+        hovered_.reset();
         return;
     }
+    std::optional<Hovered> now;
     // As the row's buttons do when the pointer enters them (VHButton,
     // client.dll 0x1017c9e0): a dot describes its row at that dot; the name
     // describes its row, unless the row is the one described already, which
     // then keeps the dot it told of.
     for (const Row& r : rows_) {
         if (x >= r.x0 && x <= r.x1 && y >= r.y0 && y <= r.y1) {
+            now = Hovered{Described::Kind::Stat, r.stat, r.group};
             const int level = dot_at(r, x);
-            if (level < 0 && described_ && described_->stat == r.stat) {
+            if (level < 0 && described_ && described_->kind == Described::Kind::Stat && described_->stat == r.stat) {
                 continue;
             }
             described_ = Described{r.stat, r.group, level};
         }
     }
+    // A feat ("f N", 0x10180e9f), Humanity and the Masquerade ("H ", "M ",
+    // 0x10181960, 0x10181a30) and the buttons (VRButton, 0x1017b2d0), as the
+    // pointer comes onto them.
+    for (const Spot& s : spots_) {
+        if (now || x < s.x0 || x > s.x1 || y < s.y0 || y > s.y1) {
+            continue;
+        }
+        now = Hovered{s.kind, s.name};
+        if (!hovered_ || hovered_->kind != s.kind || hovered_->name != s.name) {
+            Described d;
+            d.kind = s.kind;
+            d.stat = s.name;
+            d.help = s.help;
+            described_ = d;
+        }
+    }
+    hovered_ = now;
+}
+
+bool CharacterSheet::feeds(const sim::Character& character, std::string_view feat, std::string_view stat) const {
+    for (const formats::FeatDef& f : character.rules().feats) {
+        if (formats::iequals(f.internal_name, feat)) {
+            return std::any_of(f.bases.begin(), f.bases.end(),
+                               [&](const std::string& b) { return formats::iequals(b, stat); });
+        }
+    }
+    return false;
 }
 
 int CharacterSheet::dot_at(const Row& row, float x) const {
@@ -319,7 +351,33 @@ void CharacterSheet::draw_description(const sim::Character& character) {
     // <Clan>StatCategoryLine2), then the stat's name and help.
     const formats::StatDef* def = rules.stat(stat);
     std::string top_title, top_text, low_title, low_text;
-    if (group >= 6 && level >= 1 && def) {
+    using Kind = Described::Kind;
+    const Kind kind = described_->kind;
+    // A feat: its name and help, nothing more (0x10180e9f). Humanity and the
+    // Masquerade: their names and help above; the cost of Humanity's next
+    // point in the game (0x10181960, 0x10181a30). A button: its help alone
+    // (0x10181ad0).
+    std::optional<std::string> cost;
+    if (kind == Kind::Feat) {
+        for (const formats::FeatDef& f : rules.feats) {
+            if (formats::iequals(f.internal_name, stat)) {
+                top_title = f.name;
+                top_text = f.help_text;
+            }
+        }
+    } else if (kind == Kind::Humanity || kind == Kind::Masquerade) {
+        if (const formats::StatDef* s = rules.stat(kind == Kind::Humanity ? "Humanity" : "Masquerade")) {
+            top_title = s->name;
+            top_text = s->help_text;
+        }
+        if (kind == Kind::Humanity && !creation) {
+            const auto value = character.stat("Humanity");
+            const auto c = sim::experience_cost(character, "Humanity");
+            cost = !c ? "Cost: --" : std::string(value && value->base > 0 ? "Cost" : "Initial Cost") + ": " + std::to_string(*c);
+        }
+    } else if (kind == Kind::Help) {
+        top_text = name_of("UIMiscStrs", described_->help);
+    } else if (group >= 6 && level >= 1 && def) {
         const auto at = [&](const std::vector<std::string>& texts) {
             return static_cast<std::size_t>(level) <= texts.size() ? texts[static_cast<std::size_t>(level - 1)] : std::string();
         };
@@ -337,28 +395,33 @@ void CharacterSheet::draw_description(const sim::Character& character) {
             low_text = def->help_text;
         }
     }
-    // The texts wrap at their boxes' width (734 of the 1024 across).
-    const float wrap = X(912);
+    if (kind == Kind::Stat) {
+        if (creation) {
+            // In creation, the points the stat's group has left.
+            const std::optional<sim::Pool> pool = sim::pool_of(character, stat);
+            cost = "Remaining Points: " + std::to_string(pool ? creation->points(*pool) : 0);
+        } else {
+            // What the next dot costs (client.dll's "%s: %d" with strings.txt's
+            // CostStrings): "Initial Cost" from nothing, "Cost: --" at the top.
+            const auto value = character.stat(stat);
+            const int rating = value ? value->base : 0;
+            const auto c = sim::experience_cost(character, stat);
+            cost = !c ? "Cost: --" : std::string(rating > 0 ? "Cost" : "Initial Cost") + ": " + std::to_string(*c);
+        }
+    }
+    if (cost) {
+        ui_.text(*head, std::round(X(946) - ui_.text_width(*head, *cost)), Y(521), *cost, kTitle);
+    }
+    // The texts wrap inside their boxes (734 of the 1024 across, less the
+    // text box's own margins): fitted between a screenshot of the original,
+    // which keeps a line ending 892 pixels in (at 1280 across), and the
+    // box's frame, which a line ending 909 in would cross.
+    const float wrap = X(900);
     ui_.text(*head, X(47), Y(521), top_title, kTitle);
     float y = 541;
     for (const std::string& line : ui_.wrap(*body, top_text, wrap)) {
         ui_.text(*body, X(48), Y(y), line, kText);
         y += 17;
-    }
-    if (creation) {
-        // In creation, the points the stat's group has left.
-        const std::optional<sim::Pool> pool = sim::pool_of(character, stat);
-        const std::string text = "Remaining Points: " + std::to_string(pool ? creation->points(*pool) : 0);
-        ui_.text(*head, std::round(X(946) - ui_.text_width(*head, text)), Y(521), text, kTitle);
-    } else {
-        // What the next dot costs (client.dll's "%s: %d" with strings.txt's
-        // CostStrings): "Initial Cost" from nothing, "Cost: --" at the top.
-        const auto value = character.stat(stat);
-        const int rating = value ? value->base : 0;
-        const auto cost = sim::experience_cost(character, stat);
-        const std::string text = !cost ? "Cost: --"
-                                 : std::string(rating > 0 ? "Cost" : "Initial Cost") + ": " + std::to_string(*cost);
-        ui_.text(*head, std::round(X(946) - ui_.text_width(*head, text)), Y(521), text, kTitle);
     }
     ui_.text(*head, X(47), Y(602), low_title, kTitle);
     y = 621;
@@ -415,6 +478,7 @@ void CharacterSheet::draw(const sim::Character& character) {
     if (model_picture) {
         ui_.texture(*model_picture, model_rect());
     }
+    spots_.clear();
     draw_header(character);
     switch (tab) {
     case Tab::Sheet: draw_sheet(character); break;
@@ -448,6 +512,14 @@ void CharacterSheet::draw_header(const sim::Character& character) {
                 continue; // Not in creation (footage).
             }
             ui_.text(*f, std::round(X(cx) - ui_.text_width(*f, label) * 0.5f), Y(29), label, kTitle);
+        }
+    }
+    if (tab == Tab::Sheet) {
+        // Pointed at, they tell of themselves (OpenBL's areas: the title and
+        // the bubbles or masks under it).
+        spots_.push_back({X(627), Y(14), X(849), Y(56), Described::Kind::Humanity, {}});
+        if (!creation) {
+            spots_.push_back({X(990), Y(14), X(1245), Y(74), Described::Kind::Masquerade, {}});
         }
     }
     // Humanity: ten bubbles; the Masquerade: the bar's five masks, struck
@@ -484,7 +556,8 @@ void CharacterSheet::draw_sheet(const sim::Character& character) {
         const std::string text = def ? def->name : std::string(stat);
         const float x = X(col);
         const float w = ui_.text_width(*label, text);
-        ui_.text(*label, x, Y(y + 8), text, kLabel);
+        const bool lit = hovered_ && hovered_->kind == Described::Kind::Feat && feeds(character, hovered_->name, stat);
+        ui_.text(*label, x, Y(y + 8), text, lit ? kReferenced : kLabel);
         // The leader: a grey line from the name to the bubbles.
         ui_.fill({x + w + X(2), Y(y + 7), X(col + kLeaderEnd) - (x + w + X(2)), std::max(1.0f, Y(1))}, kLeader);
         const auto value = character.stat(stat);
@@ -507,7 +580,10 @@ void CharacterSheet::draw_sheet(const sim::Character& character) {
             current_group = (&groups[0] == &kAttributes[0] ? 0 : 3) + c;
             const std::string heading = with_points(groups[c].title, current_group, 1);
             const float w = ui_.text_width(*column, heading);
-            ui_.text(*column, std::round(X(kColumns[c] + 152) - w * 0.5f), Y(columns_y), heading, kTitle);
+            // Lit while one of its stats is pointed at (SetHoverCategory, 0x10182100).
+            const bool lit = hovered_ && hovered_->kind == Described::Kind::Stat && hovered_->group == current_group;
+            ui_.text(*column, std::round(X(kColumns[c] + 152) - w * 0.5f), Y(columns_y), heading,
+                     lit ? kReferenced : kTitle);
             for (int r = 0; r < 4 && groups[c].stats[r]; ++r) {
                 row(kColumns[c], first_row + 27.0f * static_cast<float>(r), groups[c].stats[r]);
             }
@@ -557,17 +633,30 @@ void CharacterSheet::draw_sheet(const sim::Character& character) {
         for (std::size_t i = 0; i < kFeats[g].feats.size(); ++i) {
             const auto& [shown, internal] = kFeats[g].feats[i];
             const std::string text = std::string(shown) + " ~ " + std::to_string(character.trait(internal).value_or(0));
-            ui_.text(*label, std::round(X(1117) - ui_.text_width(*label, text) * 0.5f),
-                     Y(ty + 20 + kFeatStep * static_cast<float>(i)), text, kLabel);
+            const float w = ui_.text_width(*label, text), baseline = ty + 20 + kFeatStep * static_cast<float>(i);
+            // Lit while a stat it is made of is pointed at (0x1017cc04).
+            const bool lit = hovered_ && hovered_->kind == Described::Kind::Stat && feeds(character, internal, hovered_->name);
+            ui_.text(*label, std::round(X(1117) - w * 0.5f), Y(baseline), text, lit ? kReferenced : kLabel);
+            spots_.push_back({std::round(X(1117) - w * 0.5f) - X(4), Y(baseline - 13), std::round(X(1117) + w * 0.5f) + X(4),
+                              Y(baseline + 4), Described::Kind::Feat, internal});
         }
     }
 
     if (creation) {
-        // Creation's buttons; no experience yet.
-        button(kButtonsX0, kAutoLevelY, kButtonsX1, kAutoLevelY + kButtonH, "Turn AutoLevel On");
-        button(kButtonsX0, kResetY, kButtonsX1, kResetY + kButtonH, "Reset Stats");
-        button(kButtonsX0, kAcceptY, kAcceptX1, kAcceptY + kButtonH, "Accept");
-        button(kCancelX0, kAcceptY, kButtonsX1, kAcceptY + kButtonH, "Cancel");
+        // Creation's buttons (CharEditStatsPanel, 0x1017ef00, 0x1017f290,
+        // 0x1017f1d0; no experience yet): Auto-Spend Points until a point is
+        // spent, Reset Stats in its place after; Turn AutoLevel On above them
+        // once every point is spent. The numbers are UIMiscStrs' help texts.
+        if (creation->points_left() <= 0) {
+            button(kButtonsX0, kAutoLevelY, kButtonsX1, kAutoLevelY + kButtonH, "Turn AutoLevel On", 24);
+        }
+        if (creation->spent() > 0) {
+            button(kButtonsX0, kResetY, kButtonsX1, kResetY + kButtonH, "Reset Stats", 26);
+        } else {
+            button(kButtonsX0, kResetY, kButtonsX1, kResetY + kButtonH, "Auto-Spend Points", 25);
+        }
+        button(kButtonsX0, kAcceptY, kAcceptX1, kAcceptY + kButtonH, "Accept", 29);
+        button(kCancelX0, kAcceptY, kButtonsX1, kAcceptY + kButtonH, "Cancel", 28);
         return;
     }
     // Experience and the buttons.
@@ -581,12 +670,16 @@ void CharacterSheet::draw_sheet(const sim::Character& character) {
         ui_.text(*f, std::round(X(1129) - ui_.text_width(*f, xp) * 0.5f), Y(628), xp, kTitle);
     }
     // strings.txt UIMiscStrs 20 and 21, by the switch.
-    button(1000, 650, 1259, 673, advancement && advancement->autolevel ? "Turn AutoLevel Off" : "Turn AutoLevel On");
-    button(1000, 680, 1122, 703, "Accept");
-    button(1136, 680, 1259, 703, "Cancel");
+    const bool autolevel = advancement && advancement->autolevel;
+    button(1000, 650, 1259, 673, autolevel ? "Turn AutoLevel Off" : "Turn AutoLevel On", autolevel ? 23 : 24);
+    button(1000, 680, 1122, 703, "Accept", 29);
+    button(1136, 680, 1259, 703, "Cancel", 27);
 }
 
-void CharacterSheet::button(float x0, float y0, float x1, float y1, std::string_view text) {
+void CharacterSheet::button(float x0, float y0, float x1, float y1, std::string_view text, int help) {
+    if (help >= 0) {
+        spots_.push_back({X(x0), Y(y0), X(x1), Y(y1), Described::Kind::Help, std::string(text), help});
+    }
     const render::UiFont* label = font("Vamp_Small", 14);
     const UiColor edge = UiColor::rgba8(96, 96, 96);
     ui_.fill({X(x0), Y(y0), X(x1) - X(x0), 1}, edge);

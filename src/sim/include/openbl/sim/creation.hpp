@@ -56,6 +56,12 @@ public:
     const std::string& template_name() const { return template_; }
 
     int points(Pool pool) const { return points_[static_cast<std::size_t>(pool)]; }
+    // Every pool's points left (CharEditStatsPanel's 0x1017dc00).
+    int points_left() const;
+    // Points spent since the start or the last reset, less those given back
+    // (the panel's +0x2e4, counted by its buy and sell, 0x10180af2 and
+    // 0x10180ba0): the sheet offers Reset Stats once it is above 0.
+    int spent() const { return spent_; }
     // Raises a stat by one with a point of its pool; false if it cannot.
     bool raise(std::string_view stat);
     // Lowers it by one and gives the point back; false below the template's value.
@@ -79,6 +85,7 @@ private:
     Character character_;
     Character start_; // As the template made it.
     std::array<int, kPoolCount> points_{};
+    int spent_ = 0;
 };
 
 } // namespace openbl::sim

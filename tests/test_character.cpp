@@ -376,11 +376,15 @@ TEST_CASE("Creation: a new character's points, spent as the wizard spends them")
     CHECK(c.points(Pool::Skills) == 2);
     CHECK(c.points(Pool::Knowledges) == 1);
     CHECK(c.points(Pool::Disciplines) == 1);
+    CHECK(c.points_left() == 10);
+    CHECK(c.spent() == 0); // The sheet offers Auto-Spend Points, not Reset Stats.
     // Raising and lowering, not below the template.
     CHECK_FALSE(c.lower("Strength"));
     CHECK(c.raise("Strength"));
     CHECK(c.points(Pool::Physical) == 1);
+    CHECK(c.spent() == 1);
     CHECK(c.lower("Strength"));
+    CHECK(c.spent() == 0);
     CHECK_FALSE(c.raise("Charisma")); // No social points.
     CHECK_FALSE(c.raise("Corpus_Vampirus"));
     // The wizard: Brujah_CharGen. Footage of the original's sheet after it,
@@ -402,7 +406,10 @@ TEST_CASE("Creation: a new character's points, spent as the wizard spends them")
     for (std::size_t pool = 0; pool < kPoolCount; ++pool) {
         CHECK(c.points(static_cast<Pool>(pool)) == 0);
     }
+    CHECK(c.points_left() == 0); // Turn AutoLevel On shows.
+    CHECK(c.spent() == 10);
     c.reset();
+    CHECK(c.spent() == 0);
     CHECK(c.character().current("Strength") == 1);
     CHECK(c.points(Pool::Physical) == 2);
 }

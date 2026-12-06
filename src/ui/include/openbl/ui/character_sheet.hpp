@@ -58,13 +58,16 @@ public:
     // and Next, the bubbles, and the buttons (which the caller acts on). In
     // the game: the tabs, the quest log's scroll buttons and, with an
     // advancement, the bubbles and buttons.
-    enum class Action { None, Accept, Cancel, ResetStats, AutoLevel };
+    enum class Action { None, Accept, Cancel, ResetStats, AutoLevel, AutoSpend };
     Action click(float x, float y);
     // Typing into the name field.
     void type(std::string_view text, bool backspace, bool enter);
     // The mouse is at (x, y) on the screen: a stat under it fills the
     // description box, which keeps the last one pointed at. A discipline's
     // dot under it tells of that level's power; its name, of the discipline.
+    // A feat, Humanity, the Masquerade or a button tells of itself. While a
+    // stat is under it the feats it feeds are lit, and its group's heading;
+    // while a feat is, the stats it is made of.
     void point(float x, float y);
 
     void draw(const sim::Character& character);
@@ -75,7 +78,9 @@ private:
     void draw_info(const sim::Character& character);
     void draw_quests(const sim::Character& character);
     void draw_base(const sim::Character& character);
-    void button(float x0, float y0, float x1, float y1, std::string_view text);
+    // A button; `help`: strings.txt's UIMiscStrs entry the box shows while
+    // it is under the pointer (-1: none).
+    void button(float x0, float y0, float x1, float y1, std::string_view text, int help = -1);
     // A section title over a divider, centred on `cx`, the divider from x0 to x1.
     void title(float cx, float x0, float x1, float y, std::string_view text);
     void bubbles(float x, float y, int count, int filled, int base);
@@ -106,12 +111,36 @@ private:
     // What the description box tells of: a stat, its group, and the dot
     // that was pointed at (1 to 5; -1: the name). The original's selected
     // row and its m_iHoverLevel (client.dll, CharEditStatsPanel +0xbc).
+    // Or a feat (its internal name), Humanity, the Masquerade, or a
+    // button's help (UIMiscStrs `help`).
     struct Described {
+        enum class Kind { Stat, Feat, Humanity, Masquerade, Help };
         std::string stat;
         int group = 0;
         int level = -1;
+        Kind kind = Kind::Stat;
+        int help = -1;
     };
     std::optional<Described> described_;
+    // The other things the pointer can describe, as last drawn.
+    struct Spot {
+        float x0, y0, x1, y1;
+        Described::Kind kind;
+        std::string name; // A feat's internal name.
+        int help = -1;
+    };
+    std::vector<Spot> spots_;
+    // What is under the pointer now: a stat (and its group) or a feat, for
+    // the names lit while it is (cleared as the pointer leaves it, as
+    // VHButton::OnCursorExited does).
+    struct Hovered {
+        Described::Kind kind;
+        std::string name;
+        int group = -1;
+    };
+    std::optional<Hovered> hovered_;
+    // A feat (internal name) made of the stat (its Base0, Base1).
+    bool feeds(const sim::Character& character, std::string_view feat, std::string_view stat) const;
     std::optional<int> open_list_; // The Base tab's open drop-down: 0 clan, 1 gender.
     // The quest log's boxes (Active, Completed, Failed): the first line
     // shown, and whether lines are left below the box.
