@@ -67,7 +67,7 @@ Whole features the game holds but never shows (cut content) are in [CUT_CONTENT.
 | Werewolf | `CAN_TELEPORT`'s "player farther than 800" test is a dead store | To come with its teleports |
 | Werewolf | `SCHED_VWEREWOLF_DO_OBS_DOOR_HINT` opens with the death hint's wind-up (`death_into`), looks copied (*inferred*) | To come with its hints |
 | Werewolf | The move-hint test takes the death hint only with the doors fully open, the others "open enough"; harmless, the imperative test runs first | To come with its hints |
-| Dialogue | `IsDead("Werewolf")` in Nines' and Damsel's dialogue can never be true: the crush never marks it dead, and the morgue would hold `werewolf` in lower case | Kept for now |
+| Dialogue | `IsDead("Werewolf")` in Nines' and Damsel's dialogue can never be true: nothing marks it dead. `IsDead` and `MarkAsDead` are `vamputil.py`'s, over `G.morgue`, which `vampire.dll` never writes, and `sp_observatory_2` has no `MarkAsDead` (the morgue would hold `werewolf` in lower case besides) | Kept (content: the Unofficial Patch's `nines.dlg` adds `or G.Werewolf_Dead == 1`, which its map sets) |
 | Werewolf zones | Leaving a platform or underground zone sets the werewolf's bit instead of clearing it; the platform one sticks until it clears its word | Kept |
 | Observatory map | The stairs' damage filter names `npc_VWerwolf` (misspelt), so no damage breaks them: only the werewolf's stairs hint does | Fixed: `npc_VWerewolf` (`game::apply_map_fixes`); with OpenBL honouring `SetDamageable`, the werewolf's blows break them only while the player is on them ([werewolf.md](scripting/werewolf.md#the-stairs)) |
 | Observatory map | `breakable_stairs_trigger_1` sends `SetDamageable 0` on entry, the others on leaving | Fixed: on leaving (`game::apply_map_fixes`) |
@@ -86,7 +86,7 @@ Whole features the game holds but never shows (cut content) are in [CUT_CONTENT.
 | func_breakable | Spawnflag 1 does not stop impact damage (*medium*) | Not built (impact on brushes) |
 | func_breakable | Standing on one (spawnflag 4) breaks it after `PressureDelay` whatever its health: `sm_warehouse_1`'s 10000-health crush boxes break as soon as they are stood on | Not built (pressure) |
 
-| Stacks | Ten stackable items give their limit as `stacklimit` 100, a key neither DLL reads: their limit is the default 10 ([containers.md](scripting/containers.md#stacks)) | Kept |
+| Stacks | Ten stackable items give their limit as `stacklimit` 100 (`// maximum number in the stack`), a key neither DLL reads (both read `stack_limit`, `GetInt("stack_limit", 10)` at `vampire.dll` `0x1025a395`): their limit is the default 10, as players of the original know it ([containers.md](scripting/containers.md#stacks)) | Kept (the game as shipped) |
 | Stacks | A container's or vendor's item the player already carries is not shown unless it has `ammo` art, so the ten stackables without it (drugs, rings, watches, stereo) cannot be taken once one is carried, though they would merge (`0x1016dfa4`; *to confirm in the game*) | Fixed: a stackable carried is shown by its own art and can be taken |
 | Stacks | Buying what is carried already charges its `ammo_worth` (123 by default); no effect with the shipped data | Kept |
 | Stacks | `GiveAmmo` ignores the limit; merging adds 1, not the incoming item's count | Kept (not built) |
