@@ -15,7 +15,7 @@ Every voice slot (`CAI_BaseNPCTroika`'s vtable from `0x7a0`) looks its name up i
 Each think (`CAI_BaseNPC::GatherConditions`, `0x1026ec30`), an NPC in the Idle or Alert state, not gagged (spawnflag 2), not talking, not held by a power, may say something (`ShouldPlayIdleSound`, `0x1027a420`):
 
 - **A float first** (`ShouldFloat`, `0x10294070`, and `0x1027a530`): the player within 50 units (`Float_Sound_Info`) and not in a conversation, the NPC's `floatfreq` neither 0 nor 8, 5 s since its last float, and one chance in `floatfreq` + 1. That think it says nothing else. About 90 map NPCs set a `floatfreq`; no map or script fires the input `PlayFloat`.
-- **Else one time in a thousand**, `Idle_Calm`: `Comfort` instead under Presence's calm (`D_CALM`), `Upset` while being comforted (`SCHED_TROIKA_COMFORT`, then one think in 21).
+- **Else one time in a thousand**, `Idle_Calm`: `Comfort` instead under Presence's calm (`D_CALM`), `Upset` while being comforted (`SCHED_TROIKA_COMFORT`, then one think in 21). Only Presence's mesmerize hits set `D_CALM` (`Hit_Human_Mesmerized`'s `AI_NPCFlag`), and their schedule holds the victim oblivious, which the gate refuses: the calm's `Comfort` never plays as an idle line.
 - **The think** (`CalcNextNormalThink`, `0x10290b60`) comes every 0.1 s while the NPC is in the player's sight; else, by its distance from them, every 0.1 to 3 s from 2,048 units on (up to 0.3 s more at 3), three times that (6 at most) in their PVS but out of sight, ten times (16 at most) out of it. So an idle NPC in sight says a line about every 100 s.
 
 ## Barks
@@ -27,20 +27,41 @@ Each think (`CAI_BaseNPC::GatherConditions`, `0x1026ec30`), an NPC in the Idle o
 - **Target_Suspect** and **Suspect_Giveup:** when it investigates and gives up ([reactions.md](reactions.md)).
 - **Flee:** once a flight begun at a crime or a supernatural act (the `INITIAL_FLEE` flag).
 - **Fear_Start:** in a fight, fearing its enemy and struck by it; and catching fire.
-- **Scream_Death:** one think in a hundred while frenzied by Dementation (Berserk, Bedlam).
-- **Activities:** the scheme's sounds with an `Activity` play as the activity starts and stop as it changes: `Fear_Loop` cowering, `PanicRun_Loop`, crying, snoring, `Comfort`...
+- **Scream_Death:** one think in a hundred while frenzied by Dementation (`D_INSANE`, which Berserk's schedule sets: Berserk, Bedlam), whatever the NPC does (`0x102931c9`).
+
+## Activities
+
+Every NPC's activity change (its `SetActivity`, `0x10272564`, when the new activity differs from the old) goes to the Character scheme's activity hook (`0x101f6010`): the sounds the old activity names are stopped on the voice channel, those the new one names are played there (volume 1, attenuation 1.25). A byte at `+0x5cd8` mutes it around a few of the troika's own activity swaps. The scheme maps its `Activity` keys when it loads (`0x101f4d1b`).
+
+| Sound | Activities |
+|---|---|
+| `Fear_Loop` | `ACT_COWER`, `_COWER2`, `_COWER3` (fleeing NPCs cowering) |
+| `PanicRun_Loop` | `ACT_PANIC_RUN` and its trip and looks |
+| `Laugh_Insane_Start`, `_Loop`, `_End` | `ACT_LAUGH_INTO`, `_IDLE`, `_GETOUT` (Hysteria) |
+| `Vomit_Start`, `_Loop`, `_End` | `ACT_VOMIT_INTO`, `_IDLE`, `_GETOUT` (Purge) |
+| `Disorientated` | `ACT_DISORIENTED` (a power's end) |
+| `Scream_Loop`, `Scream_Death` | `ACT_CAULDRON_PAIN`; `ACT_CAULDRON_DEATH`, `ACT_MADNESS_DEATH` (Blood Boil) |
+| `Crying_*`, `Snore_*`, `Comatose_*`, `EyeBleed_*`, `Madness_*` | the sobbing, sleep, nightmare, bleeding eyes and madness schedules' activities |
+| `Comfort` | `ACT_COMFORT_INTO`, `2`, `3` (comforting a friend) |
+| `Lost`, `Animal_Kened`, `Warning_Loop` | `ACT_LOST`, `ACT_SIT`, `ACT_SNARL` |
+| `Fed_Upon_*`, `Feed_On_*`, `Feed_On_Animal_*` | the feeding's activities |
+
+A file that marks a loop (the `_Loop` sounds) plays until the activity changes.
+
+OpenBL: `game::NpcActions::take_activity_changes` tells each NPC's change of the activity its sequence was found by; `game::NpcVoices` stops the sound the old one started (if it is still the NPC's voice) and plays the new one's (`NpcVoices::activity_sounds`), every NPC's. The feeding's are left to the feed, which plays them itself ([feeding.md](feeding.md)). The console says `voice: NAME: Fear_Loop`.
 
 The zombies' idle and float are their own ([zombies.md](zombies.md)); the bosses say none.
 
 ## OpenBL
 
-`sim::play_character_sound` (variants to `MaxRange`, on the voice channel through `World::say`, 66 dB; `World::character_sounds` reads the scheme); `game::NpcVoices` runs the idle lines, floats and barks at the original's rates, the barks from `game::NpcCombat::take_cues` and `game::NpcReactions::take_cues`. The console says `voice: NAME: idle_calm` and the like. Tests: `tests/test_npc_voices.cpp`.
+`sim::play_character_sound` (variants to `MaxRange`, on the voice channel through `World::say`, 66 dB; `World::character_sounds` reads the scheme); `game::NpcVoices` runs the idle lines, floats and barks at the original's rates, the barks from `game::NpcCombat::take_cues` and `game::NpcReactions::take_cues`, the activities' sounds ([above](#activities)), and Scream_Death for the victims of a Berserk hit (the viewer's `Senses::insane`). The console says `voice: NAME: idle_calm` and the like. Tests: `tests/test_npc_voices.cpp`.
 
 *OpenBL's:*
 - the Idle state is an NPC that is idle, at an interesting place, patrolling or following; the Alert state's idle lines are left out;
-- "in sight" is in the player's PVS with a clear line from their eyes to its head.
+- "in sight" is in the player's PVS with a clear line from their eyes to its head;
+- the activity sounds are never muted (the `+0x5cd8` byte is not copied); an activity that lasts less than a frame says nothing.
 
-*Not built yet:* Comfort and Upset, Scream_Death, Fear_Start on catching fire, the activities' sounds.
+*Not built yet:* comforting (the comfort list Berserk's and Suicide's victims join, `AddToComfort`, and the friends who come to them: `SCHED_TROIKA_COMFORT`, its `Comfort` and the comforted's `Upset`), Fear_Start on catching fire (nothing burns yet).
 
 ## The original's slips
 
@@ -50,4 +71,6 @@ The zombies' idle and float are their own ([zombies.md](zombies.md)); the bosses
 4. **MaxRange 3** keeps most folders' fourth to fifteenth lines silent. Kept (it is the scheme's).
 5. **Dead slots:** `Target_Acquired`'s slot, `Exert_Light`, `Riled` and `Target_GiveUp` have no caller (their files never play); one slot looks up the name `???` and plays nothing; another is a copy of `Target_Reacquired` that nothing calls; `Alarmed_Loop`, `Animal_Kened` and `Warning_Loop` are never called.
 6. **The female player's override folders** (`Female_PC_Override`) are supported, but none ship.
-7. **Misnamed files never load:** `suprised_*`, `target_aqquired`, `target_give_up`, `maddness_*`, names with spaces. One map sets `soundgroup "Unqiue/nurse"`, and nine entities name `Young_Thug/Tong`, a folder that does not exist.
+7. **`Scream_Start` and `Scream_End` name the activity `Activity`**, which does not exist, so they never play. Kept (data).
+8. **The calm's `Comfort` idle line cannot play:** only the mesmerize hits set `D_CALM`, and they hold the victim oblivious ([above](#idle-lines)). Kept (dead).
+9. **Misnamed files never load:** `suprised_*`, `target_aqquired`, `target_give_up`, `maddness_*`, names with spaces. One map sets `soundgroup "Unqiue/nurse"`, and nine entities name `Young_Thug/Tong`, a folder that does not exist.

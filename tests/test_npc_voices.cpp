@@ -1,4 +1,5 @@
 #include "openbl/formats/path.hpp"
+#include "openbl/game/npc_actions.hpp"
 #include "openbl/game/npc_voices.hpp"
 #include "openbl/game/session.hpp"
 #include "openbl/sim/player.hpp"
@@ -116,4 +117,68 @@ TEST_CASE("NPC voices: variants up to MaxRange, the voice channel, floats, idle 
         }
     }
     CHECK(acquired >= 1);
+}
+
+TEST_CASE("NPC voices: the activities' sounds start with the activity and stop as it changes; the berserk scream") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {});
+    session.start("sm_hub_1");
+    sim::World& w = session.world();
+    const auto bums = w.find_by_name("haven_bum_male");
+    REQUIRE_FALSE(bums.empty());
+    const sim::EntityId bum = bums.front();
+    // The scheme's: cowering is Fear_Loop, the panic run PanicRun_Loop, the
+    // laugh's three; the feed's are the feed's own.
+    using game::NpcVoices;
+    CHECK(NpcVoices::activity_sounds(w, "ACT_COWER") == std::vector<std::string>{"Fear_Loop"});
+    CHECK(NpcVoices::activity_sounds(w, "act_panic_run_lookleft") == std::vector<std::string>{"PanicRun_Loop"});
+    CHECK(NpcVoices::activity_sounds(w, "ACT_LAUGH_INTO") == std::vector<std::string>{"Laugh_Insane_Start"});
+    CHECK(NpcVoices::activity_sounds(w, "ACT_CAULDRON_DEATH") == std::vector<std::string>{"Scream_Death"});
+    CHECK(NpcVoices::activity_sounds(w, "ACT_FEEDING_FEED_LOOP_VICTIM_SHORTATTACKER_FRONT").empty());
+    CHECK(NpcVoices::activity_sounds(w, "ACT_IDLE").empty());
+
+    // The actions tell each change once.
+    game::NpcActions actions(fs);
+    REQUIRE(actions.loop(w, bum, "ACT_COWER", 0.0f));
+    auto changes = actions.take_activity_changes();
+    REQUIRE(changes.size() == 1);
+    CHECK(changes[0].id == bum);
+    CHECK(changes[0].from.empty());
+    CHECK(changes[0].to == "ACT_COWER");
+    CHECK(actions.take_activity_changes().empty());
+
+    // Cowering, he says his fear loop on the voice channel; up again, it stops.
+    game::NpcVoices voices;
+    std::mt19937 rng(1);
+    game::NpcVoices::Senses senses;
+    senses.owner = [](sim::EntityId) { return game::NpcOwner::Reacting; };
+    voices.update(w, 0.1f, rng, senses, {}, {}, changes);
+    const sim::SoundId fear = w.voice(bum);
+    REQUIRE(fear);
+    CHECK(formats::normalize_game_path(w.sounds().at(fear).path).find("fear_loop") != std::string::npos);
+    actions.stop(w, bum);
+    changes = actions.take_activity_changes();
+    REQUIRE(changes.size() == 1);
+    CHECK(changes[0].to.empty());
+    voices.update(w, 0.2f, rng, senses, {}, {}, changes);
+    CHECK_FALSE(w.sound_playing(fear));
+
+    // Frenzied by Dementation: Scream_Death about one think in a hundred.
+    senses.insane = [&](sim::EntityId id) { return id == bum; };
+    senses.in_sight = [](sim::EntityId) { return true; };
+    int screams = 0;
+    float t = 1.0f;
+    for (int i = 0; i < 3000; ++i) {
+        t += 0.1f;
+        voices.update(w, t, rng, senses, {}, {});
+        for (const std::string& line : voices.take_log()) {
+            screams += line.ends_with("scream_death") ? 1 : 0;
+        }
+    }
+    CHECK(screams >= 10);
+    CHECK(screams <= 60);
 }

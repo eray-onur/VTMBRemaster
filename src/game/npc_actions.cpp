@@ -498,6 +498,32 @@ void NpcActions::stop(sim::World& world, sim::EntityId id) {
     }
 }
 
+std::vector<NpcActions::ActivityChange> NpcActions::take_activity_changes() {
+    std::vector<ActivityChange> out;
+    for (auto it = told_activity_.begin(); it != told_activity_.end();) {
+        const auto a = actors_.find(it->first);
+        const std::string now = a == actors_.end() ? std::string() : a->second.playing.activity;
+        if (formats::iequals(now, it->second)) {
+            ++it;
+            continue;
+        }
+        out.push_back({it->first, it->second, now});
+        if (now.empty()) {
+            it = told_activity_.erase(it);
+            continue;
+        }
+        it->second = now;
+        ++it;
+    }
+    for (const auto& [id, a] : actors_) {
+        if (!a.playing.activity.empty() && !told_activity_.count(id)) {
+            out.push_back({id, {}, a.playing.activity});
+            told_activity_[id] = a.playing.activity;
+        }
+    }
+    return out;
+}
+
 bool NpcActions::reacting(sim::EntityId id) const {
     const auto it = actors_.find(id);
     return it != actors_.end() && it->second.looping.empty();

@@ -5105,7 +5105,12 @@ private:
                 return t.fraction >= 1.0f;
             };
             senses.player_talking = session_.dialogue() != nullptr;
-            npc_voices_.update(*simulation_, time, melee_rng_, senses, npc_combat_.take_cues(), npc_reactions_.take_cues());
+            senses.insane = [this](sim::EntityId id) {
+                const sim::DisciplineHit* h = simulation_->discipline_hits().on(id);
+                return h && formats::iequals(h->schedule, "SCHED_TROIKA_D_BERSERK");
+            };
+            npc_voices_.update(*simulation_, time, melee_rng_, senses, npc_combat_.take_cues(), npc_reactions_.take_cues(),
+                               npc_actions_.take_activity_changes());
             for (const std::string& line : npc_voices_.take_log()) {
                 std::cout << "voice: " << line << "\n";
             }

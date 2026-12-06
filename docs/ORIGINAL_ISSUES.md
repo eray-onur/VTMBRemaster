@@ -48,6 +48,8 @@ Whole features the game holds but never shows (cut content) are in [CUT_CONTENT.
 | Voices | Dead voice slots and methods (5); female-player override folders none ship (6); misnamed files and sound groups (7) | Kept (data) |
 | Feeding bar | A victim with 15 blood or more never shows it (`SetFeed` hides at 15, whatever the victim's full blood; [UI.md](UI.md#the-feeding-bar)) | Kept |
 | Purge | The strata 2 and 4 hits likely end before the event 4020 deals their damage (*inferred*); the 35% entry names `Hit_Supernatural`, which Purge lacks ([disciplines.md](scripting/disciplines.md#callbacks)) | Kept |
+| Voices | `Scream_Start` and `Scream_End` name the activity `Activity`, which does not exist: never played ([voices.md](scripting/voices.md#the-originals-slips) 7) | Kept (data) |
+| Voices | The calm's `Comfort` idle line: only the mesmerize hits set `D_CALM`, and they hold the victim oblivious, which the idle gate refuses (8) | Kept (dead) |
 | Shells | The first-person guard lets the shell code run only on the first pass after a sequence starts, with the carried-over cycle at 0.9 or more: almost nothing thrown (`0x100ab53d`; [models.md](formats/models.md#shells-and-clips)) | Not copied (every event throws) |
 | Shells | The 12 shell and clip events on the characters' `move_and_ranged.mdl` are handled by no class | Kept (dead) |
 | Shells | The Mac-10's and the Uzi's reloads throw each other's clip; the Glock's names a type `EjectBrass` refuses; two view models have no attachments | Kept (data) |

@@ -1,5 +1,6 @@
 #include "openbl/game/npc_voices.hpp"
 
+#include "openbl/formats/keyvalues.hpp"
 #include "openbl/game/npc_bodies.hpp"
 #include "openbl/sim/character.hpp"
 #include "openbl/sim/player.hpp"
@@ -54,10 +55,55 @@ void NpcVoices::say(sim::World& world, sim::EntityId id, std::string_view name, 
     }
 }
 
+std::vector<std::string> NpcVoices::activity_sounds(const sim::World& world, std::string_view activity) {
+    std::vector<std::string> out;
+    if (activity.empty()) {
+        return out;
+    }
+    for (const auto& [name, sound] : world.character_sounds()) {
+        // (The feed plays its own: sim::Player's feeding.)
+        if (formats::iequals(std::string_view(name).substr(0, 8), "fed_upon") ||
+            formats::iequals(std::string_view(name).substr(0, 7), "feed_on")) {
+            continue;
+        }
+        for (const std::string& a : sound.activities) {
+            if (formats::iequals(a, activity)) {
+                out.push_back(name);
+                break;
+            }
+        }
+    }
+    return out;
+}
+
 void NpcVoices::update(sim::World& world, float time, std::mt19937& rng, const Senses& senses,
                        const std::vector<std::pair<sim::EntityId, NpcCombat::Cue>>& fight,
-                       const std::vector<std::pair<sim::EntityId, NpcReactions::Cue>>& fright) {
+                       const std::vector<std::pair<sim::EntityId, NpcReactions::Cue>>& fright,
+                       const std::vector<NpcActions::ActivityChange>& activities) {
     const auto roll = [&](int below, int of) { return std::uniform_int_distribution<int>(0, of - 1)(rng) < below; };
+    // The activities' sounds (the scheme's activity hook, 0x101f6010, from
+    // the NPC's SetActivity at 0x10272564): the old activity's stopped on
+    // the voice channel, the new one's played there (volume 1, attenuation
+    // 1.25), every NPC's.
+    for (const NpcActions::ActivityChange& c : activities) {
+        const sim::Entity* e = world.entity(c.id);
+        if (!e || e->removed() || !sim::npc_character_class(e->classname())) {
+            continue;
+        }
+        Npc& n = npcs_[c.id];
+        if (n.activity_sound != 0) {
+            if (world.voice(c.id) == n.activity_sound) {
+                world.stop_sound(n.activity_sound);
+            }
+            n.activity_sound = 0;
+        }
+        for (const std::string& name : activity_sounds(world, c.to)) {
+            if (const sim::SoundId s = sim::play_character_sound(world, c.id, name)) {
+                n.activity_sound = s;
+                log_.push_back(name_of(*e) + ": " + name);
+            }
+        }
+    }
     const auto alive = [&](sim::EntityId id) {
         const sim::Entity* e = world.entity(id);
         const sim::Character* c = e ? world.character(id) : nullptr;
@@ -110,6 +156,22 @@ void NpcVoices::update(sim::World& world, float time, std::mt19937& rng, const S
         }
         if (!player || !alive(id)) {
             continue;
+        }
+        // Frenzied by Dementation (D_INSANE, 0x8000 of m_bfAINPCFlags):
+        // Scream_Death one think in a hundred (0x102931c9), whatever it does.
+        if (senses.insane && senses.insane(id)) {
+            Npc& n = npcs_[id];
+            if (time >= n.next_insane) {
+                const formats::Vec3 at = world.entity(id)->position(), f = player->feet();
+                const float distance = std::hypot(at[0] - f[0], at[1] - f[1]);
+                const bool pvs = !senses.in_pvs || senses.in_pvs(id);
+                const bool sight = senses.in_sight && senses.in_sight(id);
+                n.next_insane =
+                    time + think_interval(distance, pvs, sight, std::uniform_real_distribution<float>(0, 1)(rng));
+                if (roll(1, 100)) {
+                    say(world, id, "scream_death");
+                }
+            }
         }
         // Idle lines (GatherConditions, 0x1026ec30, each think): idle (at a
         // place, patrolling, following: the Idle state), not gagged

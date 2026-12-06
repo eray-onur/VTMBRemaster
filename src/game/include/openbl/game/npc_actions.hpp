@@ -140,6 +140,16 @@ public:
 
     // What an NPC plays now, for the renderer: the sequence's label, a number
     // new with each sequence started, and the cycle it holds at.
+    // NPCs whose activity changed since the last call: the one its
+    // sequence was found by before and now (empty: none, its idle standing
+    // in). The original's SetActivity tells the character sound scheme of
+    // each change (docs/scripting/voices.md#activities).
+    struct ActivityChange {
+        sim::EntityId id = sim::kNoEntity;
+        std::string from, to;
+    };
+    std::vector<ActivityChange> take_activity_changes();
+
     struct Playing {
         std::string sequence; // Its label.
         // Its activity, when it was asked for by one: what to draw it by,
@@ -223,6 +233,7 @@ private:
     std::map<sim::EntityId, std::string> armed_; // By NPC: its weapon's suffix.
     std::map<sim::EntityId, std::vector<std::string>> extra_models_; // By NPC.
     std::uint32_t number_ = 0;
+    std::map<sim::EntityId, std::string> told_activity_; // take_activity_changes's last.
 };
 
 } // namespace openbl::game
