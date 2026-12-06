@@ -683,7 +683,15 @@ void CharacterSheet::draw_quests(const sim::Character& character) {
         float advance; // To the next line.
     };
     std::array<std::vector<Line>, 3> lines;
-    for (const auto& [title_text, state] : character.quests) {
+    // Newest first: by the journal's order, highest first (0x10189890).
+    std::vector<std::pair<std::string, int>> listed(character.quests.begin(), character.quests.end());
+    const auto order_of = [&](const std::string& t) {
+        const auto it = character.quest_order.find(t);
+        return it == character.quest_order.end() ? 0 : it->second;
+    };
+    std::stable_sort(listed.begin(), listed.end(),
+                     [&](const auto& a, const auto& b) { return order_of(a.first) > order_of(b.first); });
+    for (const auto& [title_text, state] : listed) {
         const formats::Quest* q = character.rules().quest(title_text);
         if (!q || q->region != region) {
             continue;

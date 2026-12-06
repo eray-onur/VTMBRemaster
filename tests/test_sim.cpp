@@ -1574,6 +1574,34 @@ TEST_CASE("Logic: logic_case's values and random picks") {
     CHECK(picked.size() == 3);
 }
 
+TEST_CASE("Character: the journal's order, given at a quest's first state") {
+    auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const Rules rules = Rules::load(fs);
+    Character c = Character::from_template(rules, "Player_Brujah", 1);
+    c.order_quest("Tutorial");
+    c.order_quest("Mercurio");
+    c.order_quest("Tutorial"); // A later state keeps its place.
+    c.order_quest("Strauss");
+    CHECK(c.quest_order.at("Tutorial") == 1);
+    CHECK(c.quest_order.at("Mercurio") == 2);
+    CHECK(c.quest_order.at("Strauss") == 3);
+    // Kept in OpenBL's saves.
+    c.quests["Tutorial"] = 1;
+    c.quests["Mercurio"] = 1;
+    c.quests["Strauss"] = 1;
+    formats::KvNode node;
+    c.save_state(node);
+    Character back = Character::from_template(rules, "Player_Brujah", 1);
+    back.load_state(node);
+    CHECK(back.quest_order.at("Mercurio") == 2);
+    CHECK(back.quest_order.at("Strauss") == 3);
+}
+
 TEST_CASE("Logic: logic_case_toggle keeps its case and steps through those set") {
     RecordingScriptHost scripts;
     // The tutorial's lift (case_elev): Case01 "1", Case02 "2", InitialCase 1.

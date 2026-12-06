@@ -581,6 +581,7 @@ TEST_CASE("Session: loading the original's saves") {
         int money = 0;
         bool has_quests = false;
         std::vector<std::pair<std::string, int>> quests; // Titles with their idxState.
+        std::map<std::string, int> quest_orders;          // Titles with their iOrder.
         std::map<std::string, int> magazines;             // The player's guns' rounds.
         std::int32_t player_id = -1;
         std::size_t events = 0;      // PEvents with a target and input, or a statement.
@@ -655,6 +656,10 @@ TEST_CASE("Session: loading the original's saves") {
                                         title = text_of(value);
                                     } else if (field == "idxState" && value.size() == 4) {
                                         std::memcpy(&index, value.data(), 4);
+                                    } else if (field == "iOrder" && value.size() == 4) {
+                                        std::int32_t order = 0;
+                                        std::memcpy(&order, value.data(), 4);
+                                        quest_orders[title] = order;
                                     }
                                 }
                                 quests.emplace_back(title, index);
@@ -703,6 +708,12 @@ TEST_CASE("Session: loading the original's saves") {
             const auto it = player->character()->quests.find(title);
             REQUIRE(it != player->character()->quests.end());
             CHECK(it->second == quest->states[std::min<std::size_t>(static_cast<std::size_t>(index), quest->states.size() - 1)].id);
+            // And at its place in the journal (iOrder).
+            if (const auto o = quest_orders.find(title); o != quest_orders.end() && o->second > 0) {
+                const auto order = player->character()->quest_order.find(quest->title);
+                REQUIRE(order != player->character()->quest_order.end());
+                CHECK(order->second == o->second);
+            }
         }
         // The guns' magazines as saved.
         for (const auto& [gun, rounds] : magazines) {

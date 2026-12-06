@@ -15,6 +15,7 @@
 #include "openbl/sim/follower.hpp"
 #include "openbl/sim/zombie.hpp"
 
+#include <algorithm>
 #include <array>
 #include <functional>
 #include <map>
@@ -257,6 +258,21 @@ public:
     int money = 0;
     // Quest states by quest title.
     std::map<std::string, int, ILess> quests;
+    // The journal's order (ASSIGNED_QUEST's iOrder): given when a quest is
+    // first assigned, one more than the highest yet (vampire.dll 0x1017cc65),
+    // kept through its later states. The journal lists each box highest
+    // first, the newest quest at the top (client.dll's sort, 0x10189890).
+    std::map<std::string, int, ILess> quest_order;
+    void order_quest(const std::string& title) {
+        if (quest_order.contains(title)) {
+            return;
+        }
+        int highest = 0;
+        for (const auto& [t, order] : quest_order) {
+            highest = std::max(highest, order);
+        }
+        quest_order[title] = highest + 1;
+    }
     // Whether one more of `item` may be carried (Inventory_Can_Insert,
     // vampire.dll 0x10334c20): a stackable one only while its stack is under
     // its stack_limit; at the limit it is refused, silently (no second

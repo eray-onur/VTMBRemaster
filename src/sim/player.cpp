@@ -1131,6 +1131,7 @@ bool Player::set_quest(World& world, std::string_view title, int state) {
         return false;
     }
     c->quests[quest->title] = state;
+    c->order_quest(quest->title);
     bool done = false;
     for (const formats::QuestState& s : quest->states) {
         done = done || (s.id == state && formats::iequals(s.type, "success"));

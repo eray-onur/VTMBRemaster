@@ -390,6 +390,10 @@ void Character::save_state(formats::KvNode& out) const {
     for (const auto& [title, state] : quests) {
         formats::add_number(q, title, state);
     }
+    formats::KvNode& qo = formats::add_block(out, "quest_order");
+    for (const auto& [title, order] : quest_order) {
+        formats::add_number(qo, title, order);
+    }
     formats::KvNode& it = formats::add_block(out, "items");
     for (const auto& [item, count] : items) {
         formats::add_number(it, item, count);
@@ -450,6 +454,10 @@ void Character::load_state(const formats::KvNode& in) {
         }
     };
     counts("quests", quests);
+    counts("quest_order", quest_order);
+    for (const auto& [title, state] : quests) {
+        order_quest(title); // (A save from before the order was kept: after the rest.)
+    }
     counts("items", items);
     counts("ammo", ammo);
     counts("magazines", magazines);

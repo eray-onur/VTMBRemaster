@@ -630,6 +630,9 @@ std::array<float, 2> Session::load_save(std::span<const std::byte> data) {
                     const std::size_t index =
                         std::min(static_cast<std::size_t>(std::max(q.state_index, 0)), quest->states.size() - 1);
                     character.quests[quest->title] = quest->states[index].id;
+                    if (q.order > 0) {
+                        character.quest_order[quest->title] = q.order;
+                    }
                     for (std::size_t i = 0; i <= index; ++i) {
                         character.awarded.insert(quest->title + "/" + std::to_string(quest->states[i].id));
                     }
