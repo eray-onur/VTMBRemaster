@@ -1048,8 +1048,10 @@ bool Session::advance(double seconds) {
         if (!e || !p) {
             return true;
         }
+        // (A unit's slack: a walker stops within half a unit past its reach,
+        // game::npc_walk_to.)
         const formats::Vec3 a = e->position(), b = p->feet();
-        return std::hypot(a[0] - b[0], a[1] - b[1]) <= reach && std::abs(a[2] - b[2]) < 72.0f;
+        return std::hypot(a[0] - b[0], a[1] - b[1]) <= reach + 1.0f && std::abs(a[2] - b[2]) < 72.0f;
     };
     if (const auto request = w.take_dialogue_request(); request && !dialogue()) {
         if (walk_ups_ && request->approach &&

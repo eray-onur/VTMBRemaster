@@ -929,6 +929,58 @@ TEST_CASE("Level changes: refusing Jack's help leaves the tutorial for Santa Mon
     CHECK(session.map() == "sm_pawnshop_1");
 }
 
+// The tutorial's office (sp_tutorial_1): the door's OnOpen hides the whole
+// window and shows the broken one, sends Jack in (TeleportToEntity) and sets
+// G.Tut_Officedoor; an unnamed trigger_once across the room then has him start
+// the conversation, at "Uhh...shortcut." (jack_tutorial.dlg 341, for
+// G.Tut_Jack 4 and G.Tut_Officedoor 1).
+TEST_CASE("Tutorial integration: the office door breaks the window, and Jack talks once the player is in") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {});
+    session.start("sp_tutorial_1", sim::Character::from_template(session.rules(), "Player_Malkavian", 0));
+    World& world = session.world();
+    Player* player = world.player();
+    REQUIRE(player);
+    const EntityId jack = world.find_by_name("Jack").at(0);
+    const EntityId solid = world.find_by_name("chopwndwsolid").at(0);
+    const EntityId broken = world.find_by_name("chopwndwbroken").at(0);
+    // As the tutorial leaves it after "Dumb frenzied Sabbat bastards..."
+    // (G.Tut_Jack 4), Jack talking again since the porch (WillTalk 1).
+    REQUIRE(session.scripts().exec("G.Tut_Jack = 4"));
+    for (int i = 0; i < 20; ++i) {
+        session.advance(0.1);
+    }
+    world.fire_input(jack, "WillTalk", "1", kNoEntity, kNoEntity);
+    CHECK_FALSE(world.entity(solid)->hidden());
+    CHECK(world.entity(broken)->hidden());
+    const EntityId door = world.find_by_name("tutchopdoorc").at(0);
+    world.fire_input(door, "Unlock", "", kNoEntity, kNoEntity);
+    world.fire_input(door, "Open", "", player->id(), kNoEntity);
+    for (int i = 0; i < 10; ++i) {
+        session.advance(0.1);
+    }
+    CHECK(world.entity(solid)->hidden());
+    CHECK_FALSE(world.entity(broken)->hidden());
+    CHECK(world.entity(jack)->position()[0] == doctest::Approx(136));
+    CHECK(world.entity(jack)->position()[1] == doctest::Approx(184));
+    CHECK_FALSE(session.dialogue());
+    // Walked south across the room (the trigger: y 243.5, x 112 to 352).
+    for (float y = 300; y > 200; y -= 5) {
+        REQUIRE(player->teleport(world, {232, y, 113}));
+        world.update_touches();
+        session.advance(0.05);
+        if (y > 260) {
+            CHECK_FALSE(session.dialogue());
+        }
+    }
+    REQUIRE(session.dialogue());
+    CHECK(session.dialogue()->npc_text().starts_with("Uhh...shortcut."));
+}
+
 // The Embrace (sp_theatre, theatre.py's courtroomSire): the sire and the
 // two stakers are dressed by the player's clan and sex, SetModel by SetModel;
 // a model the game does not have changes nothing (PrecacheModel fails).

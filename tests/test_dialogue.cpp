@@ -497,13 +497,19 @@ TEST_CASE("Dialogue integration: an NPC starting a conversation walks up to the 
     CHECK(session.approach_reach() == doctest::Approx(game::Session::kApproachContact));
     game::NpcActions actions(fs);
     game::NpcWalk walk;
-    float t = 0.0f;
+    // As the viewer drives it: no way there, or there, and the conversation
+    // begins (not seconds later, by the stall: the walk stops within half a
+    // unit past the reach).
+    float t = 0.0f, arrived = -1.0f;
     for (int i = 0; i < 60 * 20 && !session.dialogue(); ++i) {
         t += 1.0f / 60.0f;
         if (session.approach()) {
             const auto there = game::npc_walk_to(world, actions, &*graph, e, walk, player.feet(),
                                                  "ACT_RUN_RELAXED", session.approach_reach(), t, 1.0f / 60.0f);
-            if (!there) {
+            if (!there || *there) {
+                if (there && arrived < 0) {
+                    arrived = t;
+                }
                 session.end_approach();
             }
         }
@@ -511,6 +517,7 @@ TEST_CASE("Dialogue integration: an NPC starting a conversation walks up to the 
         session.advance(1.0 / 60.0);
     }
     REQUIRE(session.dialogue());
+    CHECK((arrived < 0 || std::abs(arrived - t) < 1e-4f)); // No later than it got there.
     CHECK(session.dialogue()->npc() == doris);
     const formats::Vec3 now = e.position(), feet = player.feet();
     MESSAGE("set off " << far << " units away, talked from " << std::hypot(now[0] - feet[0], now[1] - feet[1]) << " after "

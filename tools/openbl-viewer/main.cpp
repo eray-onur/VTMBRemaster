@@ -6225,8 +6225,13 @@ private:
                     approach_walk_ = {};
                     session_.end_approach();
                 } else if (*there) {
+                    // Arrived: the conversation begins (TASK_WALK_RUN_PATH_FOR_DIALOG
+                    // done). (The session's own reach test alone came up short
+                    // by the walk's half-unit slack, and Jack stood before the
+                    // player until the stall gave up on him.)
                     approach_walk_ = {};
                     npc_actions_.stop(*simulation_, approach->npc);
+                    session_.end_approach();
                 }
             }
         } else if (!approach_walk_.path.empty() || approach_walk_.next) {
