@@ -518,4 +518,8 @@ std::vector<std::string> usable_disciplines(const Character& character) {
     return out;
 }
 
+bool action_value_holds(std::string_view condition, int value) {
+    return value_holds(condition, value);
+}
+
 } // namespace openbl::sim

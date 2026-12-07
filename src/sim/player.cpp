@@ -1144,6 +1144,17 @@ void Player::discipline_sounds(World& world) {
     if (!c) {
         return;
     }
+    // The stats' functions: BloodPoolEmptyFunc (vampire.dll 0x1022ead0), the
+    // blood pool emptied, has events_world fire OnPlayerHasNoBlood, the
+    // player the activator (the tutorial's logic_noblood). The original
+    // skips it while a global flag (0x1074f028) is set, which is not read.
+    for (const std::string& f : std::exchange(c->stat_functions, {})) {
+        if (iequals(f, "BloodPoolEmptyFunc")) {
+            for (const EntityId e : world.find_by_class("events_world")) {
+                world.entity(e)->fire_output(world, "OnPlayerHasNoBlood", id());
+            }
+        }
+    }
     // The keys are on the discipline's own stat ("Celerity"), not its
     // active one ("Active_Celerity").
     auto sound = [&](std::string_view power, std::string_view key) {

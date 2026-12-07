@@ -790,3 +790,53 @@ TEST_CASE("Tutorial integration: the sneaking lesson's thug fires its maker's On
     w.advance(0.1);
     CHECK_FALSE(trigger->active());
 }
+
+TEST_CASE("Tutorial integration: the blood pool emptied, events_world fires OnPlayerHasNoBlood") {
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem gfs(*game);
+    game::Session session(gfs, {});
+    session.start("sp_tutorial_1");
+    sim::World& w = session.world();
+    sim::Character& me = *w.player()->character();
+    // "world" (events_world): OnPlayerHasNoBlood triggers logic_noblood. To
+    // see it fire, it also enables trig_diversion.
+    const sim::EntityId events = w.find("world").front();
+    CHECK(w.entity(events)->output_connections("OnPlayerHasNoBlood") == 2);
+    const sim::EntityId diversion = w.find("trig_diversion").front();
+    auto* trigger = dynamic_cast<sim::Trigger*>(w.entity(diversion));
+    REQUIRE(trigger);
+    w.fire_input(events, "AddOutput", "OnPlayerHasNoBlood trig_diversion:Enable::0:-1", sim::kNoEntity, sim::kNoEntity);
+    const auto reset = [&] {
+        w.fire_input(diversion, "Disable", "", sim::kNoEntity, sim::kNoEntity);
+        w.advance(0.1);
+        REQUIRE_FALSE(trigger->active());
+    };
+    const auto fired = [&] {
+        // (Taken on the player's tick, after that tick's inputs: one more.)
+        w.advance(0.1);
+        w.advance(0.1);
+        return trigger->active();
+    };
+    // Lowered but not to 0: nothing.
+    me.set("BloodPool", 3);
+    reset();
+    me.add("BloodPool", -2);
+    CHECK_FALSE(fired());
+    // Lowered to 0: it fires.
+    reset();
+    me.add("BloodPool", -1);
+    CHECK(fired());
+    // Already empty, set to 0 again: not lowered, nothing.
+    reset();
+    me.set("BloodPool", 0);
+    CHECK_FALSE(fired());
+    // Refilled and spent at once: again.
+    me.set("BloodPool", 2);
+    reset();
+    me.set("BloodPool", 0);
+    CHECK(fired());
+}

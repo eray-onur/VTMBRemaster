@@ -772,11 +772,35 @@ int Character::current(std::string_view internal_name) const {
     return v ? v->current : 0;
 }
 
+namespace {
+
+// `stat` lowered to `value`: its Dec actions' functions whose Value that
+// meets, noted once each until taken.
+void note_lowered(Character& c, std::string_view stat, int value) {
+    const formats::StatDef* def = c.rules().stat(stat);
+    if (!def) {
+        return;
+    }
+    for (const auto& a : def->actions) {
+        if (formats::iequals(a.triggers, "Dec") && !a.function.empty() && action_value_holds(a.value, value) &&
+            std::find(c.stat_functions.begin(), c.stat_functions.end(), a.function) == c.stat_functions.end()) {
+            c.stat_functions.push_back(a.function);
+        }
+    }
+}
+
+} // namespace
+
 void Character::set(std::string_view internal_name, int value) {
     if (const formats::StatDef* s = rules_->stat(internal_name); s && s->max > s->min) {
         value = std::clamp(value, s->min, s->max);
     }
+    const auto had = stats_.find(internal_name);
+    const bool lowered = had != stats_.end() && value < had->second.current;
     stats_[std::string(internal_name)] = {value, value};
+    if (lowered) {
+        note_lowered(*this, internal_name, value);
+    }
 }
 
 int Character::add(std::string_view internal_name, int amount) {
@@ -796,8 +820,12 @@ int Character::add(std::string_view internal_name, int amount) {
     // (BloodPool too: up to its own Max, 15, as vampire.dll's IncBase and
     // IncBloodPool have it; BloodPool_Max, 10, is the blood a character
     // starts with, which nothing caps by.)
+    const int was = it->second.current;
     it->second.current = std::clamp(it->second.current + amount, lo, hi);
     it->second.base = std::clamp(it->second.base + amount, lo, hi);
+    if (it->second.current < was) {
+        note_lowered(*this, internal_name, it->second.current);
+    }
     return it->second.current;
 }
 

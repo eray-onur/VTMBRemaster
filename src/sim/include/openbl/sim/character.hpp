@@ -403,6 +403,11 @@ public:
     std::vector<std::string> discipline_activations;
     // Powers that restarted themselves (Auto Renew), for OnActivate<X> alone.
     std::vector<std::string> discipline_restarts;
+    // The "Function"s of stat actions run since the player last took them:
+    // a "Dec" action's as its stat is lowered to its "Value" (CVStatAction_t,
+    // its Triggers read at vampire.dll 0x101fca58: Dec 1, Inc 2, Set 4).
+    // The one in vanilla is BloodPool's BloodPoolEmptyFunc, at 0.
+    std::vector<std::string> stat_functions;
 
     const Rules& rules() const { return *rules_; }
 

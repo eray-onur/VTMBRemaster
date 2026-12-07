@@ -130,5 +130,8 @@ Activation activate_selected_discipline(Character& character, bool allow_renewab
 std::string discipline_feedback(const Character& character, std::string_view discipline, int level, bool lowered);
 // What an activation's outcome tells the player, empty when it worked.
 std::string_view activation_message(Activation a);
+// Whether `value` meets a stat action's "Value": ">0", "<3", ">=2", "==1",
+// "!=0" or a number (equal).
+bool action_value_holds(std::string_view condition, int value);
 
 } // namespace openbl::sim
