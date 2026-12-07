@@ -35,13 +35,18 @@ VSOutput vs_main(VSInput input) {
     const float half_w = d0.w * 0.5, half_h = d1.x * 0.5;
     float3 world;
     const float s = sin(radians(d1.y)), c = cos(radians(d1.y));
-    const float2 r = float2(c * input.corner.x - s * input.corner.y, s * input.corner.x + c * input.corner.y);
+    // Width and height are the sprite's own (scaled, then rolled): a flame
+    // turned upright by its rotation stretches upward by its width
+    // (Dominate's trance flame: rotation 90, width 1 to 3, height 1 to -1).
+    // Rolling first and scaling along the view's axes made it a wide blob.
+    const float2 local = float2(input.corner.x * half_w, input.corner.y * half_h);
+    const float2 r = float2(c * local.x - s * local.y, s * local.x + c * local.y);
     if (d1.z > 1.5) {
         // Flat on the surface the particle landed on, rolled about its normal.
         const float3 n = normalize(d3.xyz);
         const float3 t = normalize(cross(n, abs(n.z) < 0.9 ? float3(0, 0, 1) : float3(1, 0, 0)));
         const float3 b = cross(n, t);
-        world = center + t * (r.x * half_w) + b * (r.y * half_h);
+        world = center + t * r.x + b * r.y;
     } else if (d1.z > 0.5 && dot(d3.xyz, d3.xyz) > 1e-6) {
         // movealign: the quad's height runs along the motion, its width across the view.
         const float3 axis = normalize(d3.xyz);
@@ -49,7 +54,7 @@ VSOutput vs_main(VSInput input) {
         side = dot(side, side) > 1e-8 ? normalize(side) : pc.right.xyz;
         world = center + side * (input.corner.x * half_w) + axis * (input.corner.y * half_h);
     } else {
-        world = center + pc.right.xyz * (r.x * half_w) + pc.up.xyz * (r.y * half_h);
+        world = center + pc.right.xyz * r.x + pc.up.xyz * r.y;
     }
     VSOutput output;
     output.position = mul(pc.view_projection, float4(world, 1.0));
