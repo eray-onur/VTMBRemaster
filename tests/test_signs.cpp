@@ -155,3 +155,39 @@ TEST_CASE("Signs integration: a newspaper prop_sign shows the story's paper and 
     CHECK_FALSE(requests[0].show);
     CHECK_FALSE(w.entity(paper)->removed()); // A prop_sign stays.
 }
+
+TEST_CASE("Tutorial integration: the lockpicks' camera shot gives the camera back as it ends, then opens popup_9") {
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem gfs(*game);
+    game::Session session(gfs, {});
+    session.start("sp_tutorial_1");
+    sim::World& w = session.world();
+    w.advance(0.1);
+    w.stop_sign_use(); // popup_1, the map's first.
+    w.advance(0.1);
+    while (w.sign_in_use() != sim::kNoEntity) {
+        w.stop_sign_use();
+        w.advance(0.1);
+    }
+    w.take_sign_requests();
+    // trigger_3 plays focusc1 as the camera's target and trackc1 as its place.
+    w.fire_input(w.find("focusc1").front(), "PlayAsCameraTarget", "", sim::kNoEntity, sim::kNoEntity);
+    w.fire_input(w.find("trackc1").front(), "PlayAsCameraPosition", "", sim::kNoEntity, sim::kNoEntity);
+    const sim::EntityId popup = w.find("popup_9").front();
+    w.advance(0.5);
+    CHECK(w.camera_override().has_value());
+    // focusc1, the target track, is not held at its end (trackc1 is): its
+    // end gives the camera back (0x100cc98c), and popup_9 opens 0.5 s on.
+    // (The map's RestoreCameraToPlayerControl to focusc1 does nothing: it
+    // is not the position track.)
+    for (double t = 0; t < 10 && w.sign_in_use() != popup; t += 0.05) {
+        w.advance(0.05);
+    }
+    REQUIRE(w.sign_in_use() == popup);
+    CHECK_FALSE(w.camera_override().has_value());
+    CHECK(w.entity(w.find("lockpicks_brush").front())->hidden());
+}

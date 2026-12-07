@@ -201,8 +201,11 @@ void CameraKey::think(World& world) {
             const Step step = play.steps[play.fired++];
             if (step.kind == 2) {
                 fire_output(world, "OnAnimationCompleted", id());
-                // Not held at its end, the position track gives the camera back.
-                if (role == 0 && number("HoldAtEnd") == 0) {
+                // Not held at its end, a track gives the camera back, in
+                // either role (0x100cc98c: the player's position track, or
+                // its target track, being this one): the tutorial's
+                // lockpicks shot ends so, its position track held.
+                if (number("HoldAtEnd") == 0) {
                     world.restore_camera(0.0f);
                 }
             } else if (Entity* key = world.entity(step.key); key && !key->removed()) {

@@ -83,7 +83,7 @@ Each fires once per play, and only while the camera still has the track in that 
 
 ## Back to the player
 
-`RestoreCameraToPlayerControl` works on the position track only. The camera goes back over the longest of its parameter and the tracks' `ToPlayerTime`; with none, at once. A position track that is not held at its end does the same when its chain ends.
+`RestoreCameraToPlayerControl` works on the position track only. The camera goes back over the longest of its parameter and the tracks' `ToPlayerTime`; with none, at once. A track that is not held at its end does the same when its chain ends, in either role: the position track or the target track the camera is playing (`0x100cc98c`). The tutorial's lockpicks shot (`trigger_3`) ends this way: its position track `trackc1` is held, its target track `focusc1` is not, and the `RestoreCameraToPlayerControl` the map sends to `focusc1` does nothing.
 
 While blending in or out the view is between the eyes' and the tracks', by a weight `w` smoothed as `w²(3 − 2w)`: the place between the eye and the camera, the look point between 240 units ahead of the eye and the target.
 
