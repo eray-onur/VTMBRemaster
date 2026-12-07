@@ -248,7 +248,17 @@ TEST_CASE("War form integration: the change into the beast and back, no frenzy m
     CHECK(w.frenzy().check(w, 99999) == sim::Frenzy::Outcome::Skipped);
     CHECK_FALSE(w.frenzy().frenzying());
     CHECK(w.frenzy().next_check() == doctest::Approx(w.time() + 120.0));
-    w.advance(1.0);
+    // Nor does the player move while the change lasts.
+    const formats::Vec3 stood = p.feet();
+    sim::UserCommand run;
+    run.forward = 1.0f;
+    run.yaw = p.body_yaw();
+    for (int i = 0; i < 10; ++i) {
+        p.move(w, run, 0.05f);
+        w.advance(0.05);
+    }
+    CHECK(std::hypot(p.feet()[0] - stood[0], p.feet()[1] - stood[1]) < 1.0f);
+    w.advance(0.5);
     CHECK(p.wolf_morph_start() == began);
     CHECK_FALSE(p.wolf_body());
     // Two seconds on: the beast.
@@ -257,6 +267,12 @@ TEST_CASE("War form integration: the change into the beast and back, no frenzy m
     CHECK(p.wolf());
     CHECK(p.wolf_body());
     CHECK(w.frenzy().check(w, 99999) == sim::Frenzy::Outcome::Skipped);
+    // And moves again once it is over.
+    for (int i = 0; i < 10; ++i) {
+        p.move(w, run, 0.05f);
+        w.advance(0.05);
+    }
+    CHECK(std::hypot(p.feet()[0] - stood[0], p.feet()[1] - stood[1]) > 20.0f);
     // Ended: the change back, still a wolf and the beast's body until it is over.
     sim::end_discipline(me, "Protean");
     CHECK(me.fx("Fx_Model_Wolf") == 0);

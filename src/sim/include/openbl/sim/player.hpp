@@ -229,9 +229,9 @@ public:
     // double of what it changes into fades in over it, their skeletons
     // changing one into the other; at its end the body is the double's
     // model (the player's update, 0x1016be10). The world calls wolf_tick
-    // each tick. The map's events_player get OnWolfMorphBegin as each
-    // change starts, and (OpenBL's: the original fires it nowhere)
-    // OnWolfMorphEnd as it ends.
+    // each tick. The player does not move meanwhile (move()). The map's
+    // events_player get OnWolfMorphBegin as each change starts, and
+    // (OpenBL's: the original fires it nowhere) OnWolfMorphEnd as it ends.
     static constexpr double kWolfMorph = 2.0;
     static constexpr const char* kWolfModel =
         "models/character/monster/animalism_beastform/animalism_beastform.mdl";

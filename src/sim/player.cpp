@@ -595,6 +595,14 @@ void Player::move(World& world, const UserCommand& given, float dt) {
         cmd.forward = cmd.side = 0;
         cmd.jump = false;
     }
+    if (wolf_morph_start_ >= 0) {
+        // The war form's change, either way: the player stands still while
+        // it lasts, looking about (as the original plays; the code that
+        // holds it there was not found: docs/scripting/disciplines.md#the-war-form).
+        cmd.forward = cmd.side = 0;
+        cmd.jump = cmd.crouch = false;
+        cmd.driven.reset();
+    }
     if (grab_) {
         // In a zombie's hold (MOVETYPE_NONE while the grapple lasts).
         cmd.forward = cmd.side = 0;

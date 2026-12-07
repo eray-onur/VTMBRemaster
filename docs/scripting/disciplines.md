@@ -214,14 +214,16 @@ Level 5's `Fx_Model_Wolf` turns a player into the beast, `models/character/monst
 
 A change taken back before it is done starts another from the body as it is: the double gets the kept model, so the player changes into themselves for two seconds.
 
+The player cannot move while a change lasts, either way (seen in the original; the code that holds them was not found: the movement code's reads of `m_bWolf` are all the hull getters' ignored argument, and no movement code looks at render fx 30). OpenBL holds them there, looking about, until the change is over.
+
 **While `m_bWolf` is set** the view is third person (the same check a melee weapon in hand passes, the player's vtable `+0x66c`, `0x1015ff40`; [CAMERA.md](../CAMERA.md)), the body never stands readied (`SetAnimation` leaves a wolf out, `0x10164b06`), and no frenzy is checked for ([frenzy.md](frenzy.md)). The hull is the player's own: the hull getters take a wolf argument and ignore it (`0x1011e2b0`, `0x1011e2e0`).
 
 **Protean's time** does not run out while its bearer is in a pair with another: a timer's expiry first asks the character (its vtable `+0x4a0`, `0x10348ba0`: the pair state at `+0x1538` and `+0x153c` set, and the stat `Active_Protean`) and, told so, starts another second instead (`0x10230a2c`). This is at every level of Protean, not the war form's alone. Which acts set the pair state was not traced; OpenBL holds it while the player feeds.
 
-The same change, by the same render fx, is started for three NPC classes (`0x103832bd`, `0x1039a84a`, `0x103c61c1`); those are not read yet.
+The same change, by the same render fx 30 and 31 and so drawn by the same client code, is how three boss classes change shape: `npc_VHengeyokai` (Zygaena in `ch_fishmarket_1`, into `monster/Hengeyokai/hengeyokai.mdl`, `0x103831c0`), `npc_VMingXiao` (Ming Xiao in `ch_temple_4`, into `monster/MingXiao/MingXiao.mdl`, with `Ming_xiao_transform_emitter` and `_emitter2`, `0x1039a750`) and `npc_VVampireBoss` (`TransformationStart`, `0x103c60a0`, into the model its `TransformModel` input gives; placed as Ming Xiao in `la_hub_1` and as Beckett in `sm_warehouse_1`). Those fights are not built yet; when they are, `anim::morph_skeletons` serves them.
 
 Code: `sim::Player::wolf_tick` (the state: `wolf`, `wolf_body`, `wolf_morph_start`, `wolf_morph_to_beast`), `anim::morph_skeletons` (step 2), `render::PlayerBody::morph_model` and `morph` (the double, the fades), the viewer (the beast as the body, its moves and stances, the burst, the view). Tests: `tests/test_frenzy.cpp` (the war form), `tests/test_animation.cpp` (two skeletons changing).
 
-*OpenBL's:* `OnWolfMorphEnd` fires as a change ends (the original fires it nowhere, and no map connects either output: [ORIGINAL_ISSUES.md](../ORIGINAL_ISSUES.md)). A game loaded in the form is found in it, with no change shown. The player moves freely during the change, the body playing `ACT_WOLF_MORPH` meanwhile; whether the original holds the player still then was not traced. Not built: the double as an entity of its own (the viewer draws it), and a female character's own gender kept apart from the male set the beast moves with.
+*OpenBL's:* `OnWolfMorphEnd` fires as a change ends (the original fires it nowhere, and no map connects either output: [ORIGINAL_ISSUES.md](../ORIGINAL_ISSUES.md)). A game loaded in the form is found in it, with no change shown. Not built: the double as an entity of its own (the viewer draws it).
 
 Not yet: what the effects do beyond the numbers (NPCs' moods for Auspex), Numina. (The powers aimed at others are [below](#powers-aimed-at-others); the sounds play.)
