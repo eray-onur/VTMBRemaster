@@ -54,6 +54,10 @@ struct Definition {
     // "Depth_offset": for effects drawn in the view, how far nearer the
     // eye (negative: farther) its particles sit (OpenBL's reading).
     float depth_offset = 0;
+    // "flat": lying in the effect's own horizontal plane (facing its up
+    // axis) instead of facing the eye: Dominate's crown under a victim, Blood
+    // Boil's ground ring.
+    bool flat = false;
     // "collide": the particle ends where it meets the world, starting its
     // `spawn` particle there and its `decal` particle lying flat on the surface.
     bool collides = false;

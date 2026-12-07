@@ -92,6 +92,7 @@ const Definition* ParticleLibrary::find(std::string_view name) {
     def.sprite = text_ptr(block, "sprite");
     def.precipitation = at0(block.curve("precipitation"), 0.0f) != 0;
     def.depth_offset = at0(block.curve("depth_offset"), 0.0f);
+    def.flat = at0(block.curve("flat"), 0.0f) != 0;
     for (const auto& child : block.children) {
         if (!formats::iequals(child.name, "spawn")) {
             continue;
@@ -497,6 +498,9 @@ void ParticleSystem::collect(std::vector<ParticleQuad>& out) const {
         q.align = value(p, Key::MoveAlign, 0.0f) != 0.0f;
         q.velocity = p.velocity;
         q.normal = p.flat_normal;
+        if (p.def->flat && q.normal == Vec3{}) {
+            q.normal = to_world({0.0f, 0.0f, 1.0f});
+        }
         q.sprite = sprite;
         q.depth_offset = p.def->depth_offset;
         out.push_back(q);

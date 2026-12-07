@@ -385,6 +385,41 @@ TEST_CASE("Particle integration: Blood Boil's burst leaves its stains about a ro
     CHECK(floor + walls > 100);
 }
 
+TEST_CASE("Particle integration: Dominate's crown lies flat under its victim's head") {
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem gfs(*game);
+    ParticleLibrary lib([&](const std::string& path) -> std::optional<std::string> {
+        auto data = gfs.read(path);
+        if (!data) {
+            return std::nullopt;
+        }
+        return std::string(reinterpret_cast<const char*>(data->data()), data->size());
+    });
+    // At a head 100 units up: the crown (100 across, flat) 62 below it.
+    ParticleSystem s(lib, "D_Dominate_Trance_Emitter", {50, 20, 100}, 3);
+    REQUIRE(s.valid());
+    for (int i = 0; i < 6; ++i) {
+        s.advance(1.0f / 30.0f);
+    }
+    std::vector<ParticleQuad> q;
+    s.collect(q);
+    int flat = 0;
+    for (const auto& d : q) {
+        if (d.normal[2] > 0.9f && d.width > 50.0f) {
+            ++flat;
+            MESSAGE("crown at " << d.position[0] << " " << d.position[1] << " " << d.position[2] << " size " << d.width);
+            CHECK(d.position[0] == doctest::Approx(49.5f).epsilon(0.02));
+            CHECK(d.position[1] == doctest::Approx(20.0f).epsilon(0.02));
+            CHECK(d.position[2] == doctest::Approx(38.0f).epsilon(0.02));
+        }
+    }
+    CHECK(flat == 1);
+}
+
 TEST_CASE("Particle integration: a projectile's emitter flown along a line leaves its trail") {
     auto game = test::game_dir();
     if (!game) {

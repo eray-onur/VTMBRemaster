@@ -4611,7 +4611,16 @@ private:
                 charge_effects_.emplace(id, std::move(*fx));
             }
         }
+        // The player's own timed ones (a cast's Effect_Src_Instant: its
+        // first-person particle in the view, its third-person one on the
+        // body) in the view they belong to too, as the lasting ones are
+        // (update_character_effects); not those set in the world (a flight,
+        // a muzzle flash), which every view shows.
+        const bool third_view = third_person_.body_visible();
         for (auto it = timed_effects_.begin(); it != timed_effects_.end();) {
+            if (it->entity == render::CharacterRenderer::kPlayerBody && !it->fixed && !it->flight) {
+                particles_->set_hidden(it->index, (it->screen != CharacterEffect::Screen::No) == third_view);
+            }
             if (time > it->until && it->flight && !it->flight->dies_on_hit) {
                 // Arrived, its particle not dying on the hit: it stops where
                 // it is and what it gave off finishes (ending_effects_).
@@ -5098,8 +5107,14 @@ private:
                                 : type == "screenborder" ? CharacterEffect::Screen::Border
                                                          : CharacterEffect::Screen::No;
             const bool one_shot = formats::iequals(part.entity, "env_particle");
+            // Placed as the lasting ones are (update_character_effects): a
+            // bone's at the centre of its hitbox (attach type Bone,
+            // client.dll 0x100af150), not at the bone's origin, which put
+            // Trance's crown, 62 below the head, under the floor.
+            const auto fit = tree || screen != CharacterEffect::Screen::No ? CharacterEffect::Fit::BoneOrigin
+                                                                           : CharacterEffect::Fit::Bone;
             if (auto e = start_effect(part.name, body, tree ? std::string("Bip01") : part.attach_name, tree, {},
-                                      one_shot ? time + 4.0f : until, screen)) {
+                                      one_shot ? time + 4.0f : until, screen, fit)) {
                 timed_effects_.push_back(std::move(*e));
             }
         }
