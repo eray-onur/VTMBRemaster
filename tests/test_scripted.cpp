@@ -687,3 +687,32 @@ TEST_CASE("Choreographed scenes integration: a cinematic's actors play its model
     const formats::Vec3 after = world.entity(muddy)->position();
     MESSAGE("Muddy moved " << std::hypot(after[0] - before[0], after[1] - before[1]) << " units");
 }
+
+TEST_CASE("Tutorial integration: TeleportToEntity puts Jack at the destination, facing as it faces") {
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem gfs(*game);
+    game::Session session(gfs, {});
+    session.start("sp_tutorial_1");
+    sim::World& world = session.world();
+    world.advance(0.1);
+    const sim::EntityId jack = world.find("Jack").front();
+    // logic_jackflash_chopshop_door: Jack to teleport_1 (293 65 113, yaw 241),
+    // by the chopshop's upstairs windows.
+    world.fire_input(world.find("logic_jackflash_chopshop_door").front(), "Trigger", "", sim::kNoEntity,
+                     sim::kNoEntity);
+    world.advance(0.05);
+    const formats::Vec3 at = world.entity(jack)->position();
+    CHECK(at[0] == doctest::Approx(293.0f));
+    CHECK(at[1] == doctest::Approx(65.0f));
+    CHECK(at[2] == doctest::Approx(113.0f).epsilon(0.05));
+    const float yaw = std::fmod(world.entity(jack)->yaw() + 720.0f, 360.0f);
+    CHECK(yaw == doctest::Approx(241.0f));
+    // A name that finds nobody leaves it where it is.
+    world.fire_input(jack, "TeleportToEntity", "no_such_place", sim::kNoEntity, sim::kNoEntity);
+    world.advance(0.05);
+    CHECK(world.entity(jack)->position()[0] == doctest::Approx(293.0f));
+}

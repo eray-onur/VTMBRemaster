@@ -186,6 +186,15 @@ These are case-insensitive misses, checked against every map whose `levelscript`
 
 ---
 
+### 2.6 The player's yaw tested as -180 to 180. Confirmed (UP keeps the test)
+The player's `GetAngles()` yaw is 0 to 360: client.dll's `AdjustYaw` (`0x101025f0`) puts it through anglemod every frame, and the server's `CPlayerMove::FinishMove` (`0x10186c10`) and `SetAngles` (`0x100b2d00`) keep it as sent. `GetAngles` (`0x10197360`) returns it unchanged.
+
+| Where | Test | Effect |
+|---|---|---|
+| `python/tutorial/tutorial.py:312` `jackflashChopshopDoor()`, run each second by `sp_tutorial_1` `trig_port_chopshop_door` | `int(FindPlayer().GetAngles()[1]) in range(-135, 45)` | Meant as "facing away from Jack" (south-west round to east). Only 0 to 44 can match, so walking straight away from him (about 322) never flashes him to `teleport_1`. The map covers for it: `trig_popup_jump`, inside, triggers `logic_jackflash_chopshop_door` with `popup_8`. |
+
+`jackflashChopshopOffice()` (`range(45, 135)`) is in range and works.
+
 ## 3. Maps: entity I/O sent to names that do not exist
 
 Method: for every output (`target,input,…`), the target was checked case-insensitively against the map's targetnames, classnames, `!`-names, `world`, wildcards, maker `NPCTargetname`s and every `SetName("…")` in the scripts. The result is **810 sends to missing targets**, 301 distinct (map, target) pairs once the known `sp_observatory_2` set and the copied street-light prefab are taken out. The street-light relays in la_hub_1 send ~72 times to `streetlight_*` lights that the map lacks. Most are invisible leftovers (renamed patrols, cover nodes, a removed elevator in the Ventrue tower, teleports in the unused `sm_hub_2`). The ones a player could notice:

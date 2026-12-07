@@ -189,6 +189,20 @@ bool Npc::input(World& world, std::string_view name, std::string_view parameter,
     // name is kept whether it names anyone or not. SetFollowerType: its
     // distances by name (an unknown one gives the first type's).
     // (docs/scripting/followers.md.)
+    // TeleportToEntity (InputTeleportToEntity, 0x102c24a0): to the first
+    // entity of that name, standing and facing as it does (its origin and
+    // angles taken over, then relinked); a name that finds nobody does
+    // nothing. Nothing else about it changes: it carries on with what it
+    // was doing from there. The tutorial moves Jack so, 8 times.
+    if (formats::iequals(name, "TeleportToEntity")) {
+        for (const EntityId target : world.find_by_name(parameter)) {
+            if (const Entity* to = world.entity(target); to && !to->removed()) {
+                place(world, to->position(), to->yaw());
+            }
+            break;
+        }
+        return true;
+    }
     if (formats::iequals(name, "SetFollowerBoss")) {
         set_value("follower_boss", std::string(parameter));
         boss_ = resolve_follower_boss(world, id(), parameter);

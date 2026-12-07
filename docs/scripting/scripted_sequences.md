@@ -70,7 +70,9 @@ Where OpenBL differs:
 - The player is lifted clear of the floor when the controller is removed. `sp_giovanni_5`'s mark is a hair inside it.
 - Whether the original forces a third-person view while a controller has the player was not determined; OpenBL keeps the view as it is and draws the body whenever the view is away from the eyes.
 
-Not built: the controller's `LookAtEntityEye`, `LookAtEntityCenter` and `LookAtEntityDefault` inputs (18 connections), `TeleportToEntity`, and the Protean wolf, which is a controller NPC of another class.
+Not built: the controller's `LookAtEntityEye`, `LookAtEntityCenter` and `LookAtEntityDefault` inputs (18 connections), and the Protean wolf, which is a controller NPC of another class.
+
+**`TeleportToEntity`** (an NPC's, `InputTeleportToEntity`, `0x102c24a0`) puts it where the first entity of that name stands, facing as it faces: its origin and angles are taken over and it is relinked. Nothing else changes; it carries on with what it was doing from there. A name that finds nobody does nothing. The tutorial moves Jack ahead of the player so, 8 times, to `info_teleport_destination`s.
 
 ## Interruptions
 

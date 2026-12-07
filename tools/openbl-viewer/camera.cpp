@@ -41,6 +41,12 @@ glm::mat4 Camera::projection(float aspect) const {
 }
 
 void Camera::look(const platform::Input& input, bool always) {
+    // client.dll's AdjustYaw (0x101025f0) puts the view's yaw through
+    // anglemod every frame, before the mouse turns it: 0 to 360 in steps of
+    // 360/65536 (the truncation to int at 0x101d0ed4). The server takes the
+    // yaw as sent, so scripts reading the player's GetAngles see that range
+    // (the tutorial's jackflashChopshopDoor and jackflashChopshopOffice).
+    yaw = 360.0f / 65536.0f * static_cast<float>(static_cast<int>(yaw * (65536.0f / 360.0f)) & 0xffff);
     if (always || input.down(platform::MouseButton::Right)) {
         yaw -= input.mouse_dx() * degrees_per_pixel;
         pitch = std::clamp(pitch - input.mouse_dy() * degrees_per_pixel * (reverse ? -1.0f : 1.0f), -89.0f, 89.0f);
