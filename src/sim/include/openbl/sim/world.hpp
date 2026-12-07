@@ -983,6 +983,7 @@ private:
         std::vector<std::pair<std::string, ModelSequence>> sequences;
         std::vector<std::string> includes;
         std::vector<std::pair<std::string, formats::Vec3>> attachments; // In the model, bind pose.
+        formats::Vec3 hull_min{}, hull_max{}; // Its bounds (the header's hull).
     };
     mutable std::map<std::string, std::shared_ptr<const ModelFile>, std::less<>> model_files_;
     std::shared_ptr<const ModelFile> model_file(const std::string& path) const;

@@ -2479,6 +2479,10 @@ public:
                 formats::Vec3 angles{};
                 std::sscanf(std::string(e->value("angles")).c_str(), "%f %f %f", &angles[0], &angles[1], &angles[2]);
                 props_->add_entity_model(static_cast<std::int32_t>(items_drawn_), model, e->position(), angles);
+                if (items_drawn_ >= bsp_.entities.size() && e->classname().starts_with("item_")) {
+                    std::cout << "laid " << e->classname() << " at " << e->position()[0] << " " << e->position()[1]
+                              << " " << e->position()[2] << "\n";
+                }
             }
             std::vector<render::EntityState> states(simulation_->entity_count());
             animated_props_.clear();

@@ -890,3 +890,35 @@ TEST_CASE("Tutorial integration: the lift's doors, closing on the player between
     CHECK(open_by(a) > least);
     CHECK(open_by(b) > 1.0f);
 }
+
+// The unarmed lesson's shovelhead (thug_maker's thug_1, additionalequipment
+// item_w_tire_iron) drops his tire iron as he dies, for Jack's "Go get the
+// tire iron that shovelhead dropped": lying on the ground, its shaft (5.5
+// units under the model's origin) not sunk into it.
+TEST_CASE("Tutorial integration: the shovelhead drops his tire iron on the ground as he dies") {
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem gfs(*game);
+    game::Session session(gfs, {});
+    session.start("sp_tutorial_1");
+    sim::World& w = session.world();
+    const sim::EntityId maker = w.find("thug_maker").front();
+    w.fire_input(maker, "Enable", "", sim::kNoEntity, sim::kNoEntity);
+    w.fire_input(maker, "Spawn", "", sim::kNoEntity, sim::kNoEntity);
+    w.advance(0.1);
+    REQUIRE_FALSE(w.find("thug_1").empty());
+    const sim::EntityId thug = w.find("thug_1").front();
+    CHECK(w.entity(thug)->value("additionalequipment") == "item_w_tire_iron");
+    CHECK(w.find_by_class("item_w_tire_iron").empty());
+    const formats::Vec3 feet = w.entity(thug)->position();
+    REQUIRE(w.hurt_npc(thug, 10000.0f, 0, w.player()->id()));
+    const auto dropped = w.find_by_class("item_w_tire_iron");
+    REQUIRE(dropped.size() == 1);
+    const formats::Vec3 at = w.entity(dropped.front())->origin();
+    // g_tireiron.mdl's hull: z from -5.46 to 5.46.
+    CHECK(at[2] == doctest::Approx(feet[2] + 5.46f + 0.5f).epsilon(0.01));
+    CHECK(std::hypot(at[0] - feet[0], at[1] - feet[1]) == doctest::Approx(16.0f).epsilon(0.05));
+}

@@ -1161,8 +1161,16 @@ EntityId World::lay_item(std::string_view item, const formats::Vec3& at, float y
     const Trace fall =
         trace(above, {above[0], above[1], above[2] - 128.0f}, {-2, -2, 0}, {2, 2, 2}, contents::Solid, ignore);
     const formats::Vec3 to = fall.start_solid ? at : fall.end;
+    // Resting on its lowest point: a model's origin need not be at its
+    // bottom (the tire iron's shaft lies 5.5 units under it, and sank into
+    // the ground with only its socket showing). (OpenBL's: the original's
+    // dropped weapon is a physics object, settling on its collision hull.)
+    float lift = 1.0f;
+    if (const auto file = model_file(formats::normalize_game_path(def->second.world_model))) {
+        lift = std::max(-file->hull_min[2], 0.0f) + 0.5f;
+    }
     char origin[96], angles[64];
-    std::snprintf(origin, sizeof origin, "%g %g %g", to[0], to[1], to[2] + 1.0f);
+    std::snprintf(origin, sizeof origin, "%g %g %g", to[0], to[1], to[2] + lift);
     std::snprintf(angles, sizeof angles, "0 %g 0", yaw);
     formats::BspEntityPairs kv{
         {"classname", std::string(item)}, {"origin", origin}, {"angles", angles}, {"model", def->second.world_model}};
@@ -2344,6 +2352,10 @@ std::shared_ptr<const World::ModelFile> World::model_file(const std::string& pat
             }
             for (const std::string& include : mdl.include_models) {
                 file->includes.push_back(formats::normalize_game_path(include));
+            }
+            for (int k = 0; k < 3; ++k) {
+                file->hull_min[k] = mdl.hull_min[k];
+                file->hull_max[k] = mdl.hull_max[k];
             }
             // Attachments where the bind pose has them: the bone's rest
             // place (the inverse of its pose-to-bone matrix, R^T (x - t))
