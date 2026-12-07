@@ -306,6 +306,10 @@ public:
     // `material` is relative to materials/, without extension; empty takes
     // it away. kPlayerBody for the player's. What it holds is not drawn so.
     void set_material_override(std::int32_t entity, const std::string& material);
+    // Blood Boil's throbbing on map entity `entity`'s body (render fx 29:
+    // anim::make_throb, apply_throb), from `start` (the scene time it began);
+    // nullopt stops it.
+    void set_throb(std::int32_t entity, std::optional<float> start);
 
     // An ornament a character holds besides its weapon (a cigarette, a
     // bottle: the animation events 4100-4102, docs/formats/models.md#events),
@@ -489,6 +493,8 @@ private:
         bool ornament = false; // Held as an ornament (set_ornament), not the weapon.
         std::optional<Overlay> overlay; // set_overlay.
         const RenderMaterial* forced = nullptr; // set_material_override.
+        std::optional<float> throb_start;       // set_throb.
+        std::optional<anim::Throb> throb;       // Made for its model when it starts.
         // Its animation events: the sequence last looked at and the cycle
         // reached, so that each event fires once as it is crossed.
         const formats::MdlFile* event_file = nullptr;

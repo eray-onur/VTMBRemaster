@@ -7,6 +7,7 @@
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/reactions.hpp"
 #include "openbl/sim/world.hpp"
+#include "openbl/sim/zombie.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -378,6 +379,12 @@ void DisciplineHits::land(World& world, const formats::DisciplineTarget& power, 
             std::atoi(std::string(hit->field("Health_Buffer_Block_Percent")).c_str());
         h.buffer = victim->current("HealthBuffer") > 0;
     }
+    // GibOnDeath: one it kills is blown apart (Blood Boil's inner blast).
+    if (victim && dead(*victim) && (!player || id != player->id()) &&
+        std::atoi(std::string(hit->field("GibOnDeath")).c_str()) != 0) {
+        gib_corpse(world, id);
+        return;
+    }
     if (!h.effect.empty() && victim && !dead(*victim)) {
         victim->add_effect(h.effect);
     }
@@ -413,13 +420,7 @@ void DisciplineHits::cast_back(World& world, const formats::DisciplineBlock& cas
         const Entity* source = world.entity(from);
         formats::Vec3 at = source ? source->position() : formats::Vec3{};
         if (formats::iequals(p.affects, "Radius") || formats::iequals(p.affects, "Cone")) {
-            float radius = p.range;
-            if (radius <= 0) {
-                radius = static_cast<float>(std::atof(std::string(formats::vdata_field(p.aoe, "MaxRadius")).c_str()));
-            }
-            for (const EntityId id : characters_within(world, at, radius)) {
-                land(world, p, from, id, false);
-            }
+            cast_spread(world, p, from);
             return;
         }
         at[2] += 48.0f;
@@ -430,6 +431,51 @@ void DisciplineHits::cast_back(World& world, const formats::DisciplineBlock& cas
         }
         return;
     }
+}
+
+void DisciplineHits::cast_spread(World& world, const formats::DisciplineTarget& power, EntityId from) {
+    const Entity* source = world.entity(from);
+    if (!source) {
+        return;
+    }
+    const formats::Vec3 at = source->position();
+    float radius = power.range;
+    if (radius <= 0) {
+        radius = static_cast<float>(std::atof(std::string(formats::vdata_field(power.aoe, "MaxRadius")).c_str()));
+    }
+    const float nearest =
+        static_cast<float>(std::atof(std::string(formats::vdata_field(power.aoe, "MinRadius")).c_str()));
+    for (const EntityId id : characters_within(world, at, radius)) {
+        const Entity* e = world.entity(id);
+        if (!e || e->removed()) {
+            continue;
+        }
+        const formats::Vec3 o = e->position();
+        if (nearest > 0 && std::hypot(o[0] - at[0], o[1] - at[1], o[2] - at[2]) < nearest) {
+            continue;
+        }
+        land(world, power, from, id, false);
+    }
+}
+
+void DisciplineHits::blood_explode(World& world, EntityId victim, EntityId killer) {
+    const Entity* e = world.entity(victim);
+    if (!e || e->removed()) {
+        return;
+    }
+    if (!target_kind(world, victim).boss && world.rules()) {
+        bursts_.push_back({victim, e->position(), "Thaumaturgy_Bloodboil_Explode_Inner"});
+        for (const char* name : {"Thaumaturgy_Bloodboil_Explode_Inner", "Thaumaturgy_Bloodboil_Explode_Outer"}) {
+            for (const formats::DisciplineTarget& p : world.rules()->discipline_targets) {
+                if (formats::iequals(p.internal_name, name)) {
+                    cast_spread(world, p, victim);
+                    break;
+                }
+            }
+        }
+    }
+    world.hurt_npc(victim, 1.0e6f, 0, killer);
+    gib_corpse(world, victim);
 }
 
 void DisciplineHits::update_presence(World& world) {

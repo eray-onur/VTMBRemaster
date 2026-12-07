@@ -367,6 +367,80 @@ TEST_CASE("Discipline targets integration: Trance and Blood Strike on a pedestri
     CHECK(hits.use(w, player, *trance, victim, rng) == sim::UseOutcome::NoBlood);
 }
 
+TEST_CASE("Discipline targets integration: Blood Boil's victim throbs, then bursts on those about it") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    vfs::GameFileSystem gfs(*dir);
+    game::Session session(gfs, {});
+    session.start("sm_hub_1");
+    sim::World& w = session.world();
+    sim::Player& player = *w.player();
+    sim::Character& me = *player.character();
+    // Three pedestrians standing in the map, alive (the map's spawners hide
+    // and show some as it runs: those shown after it has run a moment).
+    w.advance(0.5);
+    std::vector<sim::EntityId> folk;
+    for (const sim::EntityId id : w.find_by_class("npc_VPedestrian")) {
+        const sim::Entity* e = w.entity(id);
+        const sim::Character* c = w.character(id);
+        if (e && !e->hidden() && !e->removed() && c && !sim::dead(*c)) {
+            folk.push_back(id);
+        }
+    }
+    REQUIRE(folk.size() >= 3);
+    const sim::EntityId victim = folk[0], near = folk[1], far = folk[2];
+    const formats::Vec3 at = player.feet();
+    // The victim 600 units off; one 100 units beyond it, one 400.
+    const auto place = [&](sim::EntityId id, float x) { w.entity(id)->place(w, {at[0] + x, at[1], at[2]}, 180.0f); };
+    place(victim, 600.0f);
+    place(near, 700.0f);
+    place(far, 1000.0f);
+    w.advance(0.1);
+    for (const sim::EntityId id : {victim, near, far}) {
+        REQUIRE_FALSE(w.entity(id)->hidden());
+    }
+    me.set("Thaumaturgy", 5);
+    me.set("BloodPool", 15);
+    const formats::DisciplineTarget* boil = power(w.rules()->discipline_targets, "Blood Boil");
+    REQUIRE(boil);
+    sim::DisciplineHits& hits = w.discipline_hits();
+    std::mt19937 rng{9};
+    REQUIRE(hits.use(w, player, *boil, victim, rng) == sim::UseOutcome::Used);
+    // Its hit: no time of its own, the explode schedule, Fx_Bloodthrob on it.
+    REQUIRE(hits.hits().size() == 1);
+    CHECK(hits.hits()[0].schedule == "SCHED_TROIKA_D_BLOODBOIL_EXPLODE");
+    CHECK(hits.hits()[0].until < 0);
+    CHECK(w.character(victim)->fx("Fx_Bloodthrob") == 1);
+    // The schedule's end (TASK_DIE_EXPLODE_GIB): the burst. The one 100 units
+    // off takes 150% and is blown apart; the one 400 off takes 120%, killed
+    // but whole; the victim is gone, the player's kill.
+    hits.take_bursts();
+    hits.blood_explode(w, victim, player.id());
+    const auto bursts = hits.take_bursts();
+    REQUIRE(bursts.size() == 1);
+    CHECK(bursts[0].victim == victim);
+    CHECK(bursts[0].power == "Thaumaturgy_Bloodboil_Explode_Inner");
+    CHECK(w.entity(victim)->removed());
+    CHECK(w.entity(near)->removed());
+    REQUIRE(w.character(far));
+    CHECK(sim::dead(*w.character(far)));
+    CHECK_FALSE(w.entity(far)->removed());
+    w.advance(0.1);
+    // Its corpse broken into pieces where it stood (the DeathGib's .phy).
+    int pieces = 0;
+    for (sim::EntityId id = 0; id < w.entity_count(); ++id) {
+        if (const sim::Entity* e = w.entity(id); e && !e->removed() &&
+                                                 (e->classname() == "prop_physics" || e->classname() == "gib")) {
+            const formats::Vec3 o = e->position();
+            pieces += std::hypot(o[0] - (at[0] + 600.0f), o[1] - at[1]) < 300.0f;
+        }
+    }
+    CHECK(pieces > 0);
+}
+
 TEST_CASE("Discipline targets integration: a projectile's particle dies on its hit or lingers, as its block says") {
     const auto dir = test::game_dir();
     if (!dir) {

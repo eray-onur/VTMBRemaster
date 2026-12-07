@@ -57,12 +57,13 @@ enum class ZombieAi : int {
 // None, as the original warns and takes it ("Invalid Zombie AI Type").
 int zombie_ai_from_name(std::string_view name);
 
-// A zombie blown apart as it dies (CBaseCombatCharacter::CorpseGib,
-// 0x10327a90, from the zombie's CreateCorpse, 0x103dfbb0): a chunk of flesh
-// thrown from its head (25 s), its template's DeathGib model
+// A character blown apart as it dies (CBaseCombatCharacter::CorpseGib,
+// 0x10327a90: from a zombie's CreateCorpse, 0x103dfbb0, and from
+// Event_Gibbed, 0x1032af40, as Blood Boil's victim bursts): a chunk of
+// flesh thrown from its head (25 s), its template's DeathGib model
 // (models/gibs/hgibs.mdl) broken at once into the pieces its .phy lists
 // (jaw, arms, leg, skull, torso), one time in twenty a severed arm to pick
-// up; the zombie itself removed.
-void gib_zombie(World& world, std::uint32_t zombie);
+// up; the character itself removed.
+void gib_corpse(World& world, std::uint32_t id);
 
 } // namespace openbl::sim

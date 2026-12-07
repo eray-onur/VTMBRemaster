@@ -96,7 +96,7 @@ void Zombies::die(sim::World& world, NpcActions& actions, sim::EntityId id, Zomb
     if (e->value("zombie_gib") == "1") {
         say(*e, "is blown apart");
         actions.stop(world, id);
-        sim::gib_zombie(world, id);
+        sim::gib_corpse(world, id);
         return;
     }
     if (e->value("should_ragdoll") == "1") {

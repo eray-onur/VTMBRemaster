@@ -29,6 +29,9 @@ struct Chain {
     bool disoriented; // SCHED_TROIKA_DISORIENTED after.
     int act;
     const char* said;
+    // TASK_DIE_EXPLODE_GIB instead of the plain death: the victim bursts
+    // (sim::DisciplineHits::blood_explode).
+    bool explode = false;
 };
 constexpr Chain kChains[] = {
     {"SCHED_TROIKA_D_TRANCE", "", "ACT_DISPOSITION_MESMERIZED", "", false, true, 0, "entranced"},
@@ -47,7 +50,7 @@ constexpr Chain kChains[] = {
      0, "swats at insects"},
     {"SCHED_TROIKA_D_PESTILENCE", "ACT_PESTILENCE_INTO", "ACT_PESTILENCE_IDLE", "ACT_PESTILENCE_OUTOF", true, false,
      0, "eaten by the pestilence"},
-    {"SCHED_TROIKA_D_BLOODBOIL_EXPLODE", "ACT_CAULDRON_DEATH", "", "", true, false, 2, "boils"},
+    {"SCHED_TROIKA_D_BLOODBOIL_EXPLODE", "ACT_CAULDRON_DEATH", "", "", true, false, 2, "boils", true},
     {"SCHED_TROIKA_D_SUICIDE", "ACT_CHOKING", "", "", true, false, 2, "chokes"},
     {"SCHED_TROIKA_D_VISION_OF_DEATH", "ACT_VISION_OF_DEATH", "", "", true, false, 0, "sees death"},
     {"SCHED_TROIKA_D_MASS_HALLUCINATION", "", "ACT_IDLE", "", false, false, 0, "hallucinates"},
@@ -160,6 +163,7 @@ bool DisciplineVictims::start_chain(sim::World& world, NpcActions& actions, NpcC
         v.name = hit.name;
         v.oblivious = true;
         v.after = chain.die ? After::Die : chain.disoriented ? After::Disoriented : After::None;
+        v.explode = chain.explode;
         v.loop_activity = chain.loop;
         v.getout_activity = chain.getout;
         combat.interrupt(hit.target);
@@ -167,13 +171,19 @@ bool DisciplineVictims::start_chain(sim::World& world, NpcActions& actions, NpcC
             world.reactions().add_static_act(
                 {true, e->position(), chain.act, world.time() + 2.0, p->id(), hit.target});
         }
-        // The way in, held at its end when it is the whole and a death.
+        // The way in, held at its end when it is the whole and a death
+        // (TASK_PLAY_DEATH_SEQUENCE). Blood Boil's is a plain
+        // TASK_PLAY_SEQUENCE played through (ACT_CAULDRON_DEATH, 6.2 s), the
+        // burst when it is over.
         const bool whole = *chain.loop == 0 && *chain.getout == 0;
+        const bool held = whole && chain.die && !chain.explode;
         if (*chain.into != 0 &&
-            actions.play(world, hit.target, {chain.into}, time, whole && chain.die ? std::optional<float>(1.0f) : std::nullopt)) {
+            actions.play(world, hit.target, {chain.into}, time, held ? std::optional<float>(1.0f) : std::nullopt)) {
             v.phase = Phase::Into;
-            if (whole && chain.die) {
+            if (held) {
                 v.until = time + 4.0f; // Held at its end: death by then.
+            } else if (chain.explode) {
+                v.until = time + 10.0f; // (Over by then whatever it plays.)
             }
         } else if (*chain.loop != 0) {
             v.phase = Phase::Loop;
@@ -271,6 +281,13 @@ void DisciplineVictims::finish(sim::World& world, NpcActions& actions, NpcCombat
     }
     case After::Die: {
         const sim::Player* p = world.player();
+        if (v.explode) {
+            const std::string who = name_of(world, id);
+            world.discipline_hits().blood_explode(world, id, p ? p->id() : sim::kNoEntity);
+            log_.push_back(who + " bursts");
+            victims_.erase(id);
+            return;
+        }
         world.hurt_npc(id, 1.0e6f, 0, p ? p->id() : sim::kNoEntity);
         log_.push_back(name_of(world, id) + " dies");
         victims_.erase(id);

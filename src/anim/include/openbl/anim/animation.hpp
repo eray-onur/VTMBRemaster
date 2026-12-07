@@ -105,6 +105,23 @@ std::array<float, 3> sequence_root_motion(const formats::MdlFile& file, const fo
 struct SkeletonMorph {
     std::vector<formats::MdlMatrix> from, to;
 };
+// Blood Boil's throbbing (render fx 29, which Fx_Bloodthrob gives;
+// client.dll 0x1008fb30 sets it up, 0x10090563 applies it;
+// docs/scripting/disciplines.md#blood-boil). Each bone has a frequency
+// (8 to 12, at random) and a bulge: 1.5 times across the line to its last
+// child (its own child's bind position), unchanged along it; a bone with no
+// child, or one nearer than 2 units, none.
+struct Throb {
+    std::vector<float> frequency;
+    std::vector<formats::MdlMatrix> bulge; // In the bone's own space; identity for none.
+};
+Throb make_throb(const std::vector<formats::MdlBone>& bones, std::uint32_t seed);
+// At `seconds` since it began, `world` (each bone in model space, as posed)
+// throbbed: each bone by identity + (bulge - identity) * max(sin(seconds *
+// frequency), 0) in its own space. Its children are not moved: the
+// original throbs the bones after they are set up.
+void apply_throb(const Throb& throb, float seconds, std::vector<formats::MdlMatrix>& world);
+
 SkeletonMorph morph_skeletons(const std::vector<formats::MdlBone>& from_bones,
                               const std::vector<formats::MdlMatrix>& from_world,
                               const std::vector<formats::MdlBone>& to_bones,

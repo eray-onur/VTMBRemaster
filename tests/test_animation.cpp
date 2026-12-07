@@ -346,6 +346,49 @@ TEST_CASE("Flex integration: every model's rules evaluate to finite weights") {
     CHECK(non_finite == 0);
 }
 
+TEST_CASE("Animation: Blood Boil's throb, each bone swelling across itself on its own beat") {
+    const auto bone = [](const char* name, int parent, float x) {
+        MdlBone b;
+        b.name = name;
+        b.parent = parent;
+        b.position = {x, 0, 0};
+        return b;
+    };
+    // A forearm whose hand lies 10 units along its x; the hand's own child
+    // (a finger) only 1 unit off: too near for a bulge.
+    const std::vector<MdlBone> bones{bone("Forearm", -1, 0), bone("Hand", 0, 10), bone("Finger", 1, 1)};
+    const anim::Throb t = anim::make_throb(bones, 3);
+    REQUIRE(t.frequency.size() == 3);
+    for (float f : t.frequency) {
+        CHECK(f >= 8.0f);
+        CHECK(f <= 12.0f);
+    }
+    // The forearm: 1.5 across its x (y and z), unchanged along it.
+    CHECK(t.bulge[0][0][0] == doctest::Approx(1.0f));
+    CHECK(t.bulge[0][1][1] == doctest::Approx(1.5f));
+    CHECK(t.bulge[0][2][2] == doctest::Approx(1.5f));
+    CHECK(t.bulge[0][0][3] == doctest::Approx(0.0f));
+    // The hand (its child 1 unit off) and the finger (none): no bulge.
+    for (std::size_t b : {std::size_t{1}, std::size_t{2}}) {
+        CHECK(t.bulge[b][1][1] == doctest::Approx(1.0f));
+        CHECK(t.bulge[b][2][2] == doctest::Approx(1.0f));
+    }
+    const MdlMatrix identity{{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}}};
+    // At its sine's top the forearm is all its bulge; the hand, placed at
+    // 10 units, is not moved.
+    std::vector<MdlMatrix> world{identity, identity, identity};
+    world[1][0][3] = 10.0f;
+    const float top = 3.14159265f / 2.0f / t.frequency[0];
+    anim::apply_throb(t, top, world);
+    CHECK(world[0][1][1] == doctest::Approx(1.5f).epsilon(0.001));
+    CHECK(world[0][0][0] == doctest::Approx(1.0f));
+    CHECK(world[1][0][3] == doctest::Approx(10.0f));
+    // Where its sine is below nothing, nothing: held at 0, not shrunk.
+    std::vector<MdlMatrix> low{identity, identity, identity};
+    anim::apply_throb(t, 3.0f * top, low);
+    CHECK(low[0][1][1] == doctest::Approx(1.0f));
+}
+
 TEST_CASE("Animation: two skeletons changing one into the other") {
     // A spine of two bones and an arm on one; the other has the spine twice
     // as long, turned a quarter about z at its root, and a tail instead.

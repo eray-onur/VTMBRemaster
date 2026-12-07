@@ -4115,6 +4115,58 @@ private:
                 }
             }
         };
+        // Blood Boil (docs/scripting/disciplines.md#blood-boil): its victims
+        // throb while Fx_Bloodthrob is on them (render fx 29, its start
+        // marked: 0x101f8b8e), and one bursts with the inner blast's
+        // Effect_Src_Hit, the nova, left where it was (Detach) at its spine.
+        if (walking_ && characters_) {
+            std::set<sim::EntityId> throbbing;
+            for (const sim::DisciplineHit& h : simulation_->discipline_hits().hits()) {
+                if (const sim::Character* c = simulation_->character(h.target); c && c->fx("Fx_Bloodthrob") > 0) {
+                    throbbing.insert(h.target);
+                }
+            }
+            for (const sim::EntityId id : throbbing) {
+                if (!throb_started_.contains(id)) {
+                    throb_started_[id] = time;
+                    characters_->set_throb(static_cast<std::int32_t>(id), time);
+                }
+            }
+            for (auto it = throb_started_.begin(); it != throb_started_.end();) {
+                if (!throbbing.contains(it->first)) {
+                    characters_->set_throb(static_cast<std::int32_t>(it->first), std::nullopt);
+                    it = throb_started_.erase(it);
+                } else {
+                    ++it;
+                }
+            }
+        }
+        for (const sim::DisciplineHits::Burst& b : simulation_->discipline_hits().take_bursts()) {
+            std::cout << "discipline: " << b.victim << " bursts\n";
+            const formats::DisciplineTarget* inner = nullptr;
+            for (const formats::DisciplineTarget& p : simulation_->rules()->discipline_targets) {
+                if (formats::iequals(p.internal_name, b.power)) {
+                    inner = &p;
+                    break;
+                }
+            }
+            if (!inner || !particles_) {
+                continue;
+            }
+            for (const formats::DisciplineTargetParticle& part : inner->source_hit.particles) {
+                std::array<float, 3> at{b.at[0], b.at[1], b.at[2] + 40.0f};
+                if (characters_ && !part.attach_name.empty()) {
+                    if (const auto bone = characters_->bone_position(static_cast<std::int32_t>(b.victim), part.attach_name)) {
+                        at = *bone;
+                    }
+                }
+                if (const auto index = particles_->add(part.name, at)) {
+                    timed_effects_.push_back(CharacterEffect{*index, static_cast<std::int32_t>(b.victim), {}, false,
+                                                             CharacterEffect::Screen::No, {0, 0, 0}, time + 10.0f});
+                    timed_effects_.back().fixed = at;
+                }
+            }
+        }
         // The war form's change (docs/scripting/disciplines.md#the-war-form):
         // as each starts, the burst at the spine (vampire.dll 0x101f8a8d:
         // D_ProteanTransform_Emitter at "Bip01 Spine2").
@@ -6415,6 +6467,7 @@ private:
     // it), whose moves and stances it has.
     bool wolf_view_held_ = false, wolf_in_third_person_ = false;
     double wolf_morph_seen_ = -1;
+    std::map<sim::EntityId, float> throb_started_; // Blood Boil's victims throbbing, since when.
     std::string shape_model_;
     const std::string& moves_model() const { return shape_model_.empty() ? body_model_ : shape_model_; }
     bool vomit_view_held_ = false, vomit_in_third_person_ = false; // The view held while vomiting, and as it was.

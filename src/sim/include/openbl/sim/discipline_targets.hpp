@@ -113,6 +113,21 @@ public:
     // arrival.
     UseOutcome use(World& world, Player& player, const formats::DisciplineTarget& power, EntityId target,
                    std::mt19937& rng);
+    // Blood Boil's end on its victim (TASK_DIE_EXPLODE_GIB, vampire.dll
+    // 0x102abb89; docs/scripting/disciplines.md#blood-boil): it bursts
+    // unless it is a boss (BloodExplode, 0x1033d4b0: it casts
+    // Thaumaturgy_Bloodboil_Explode_Inner and _Outer from itself, on whoever
+    // stands within 250 units and 250 to 500), then dies as `killer`'s kill
+    // and its corpse is blown apart (Event_Gibbed, CorpseGib: gib_corpse).
+    void blood_explode(World& world, EntityId victim, EntityId killer);
+    // The bursts since the last call: where, and the inner blast's power
+    // (its Effect_Src_Hit, the nova, is the game's to show).
+    struct Burst {
+        EntityId victim = kNoEntity;
+        formats::Vec3 at{};
+        std::string power;
+    };
+    std::vector<Burst> take_bursts() { return std::exchange(bursts_, {}); }
     // Ends the hits whose time is up, lands the flights that have arrived,
     // and keeps Presence (update_presence).
     void advance(World& world);
@@ -169,6 +184,10 @@ private:
     std::vector<DisciplineHit> hits_, begun_, ended_;
     std::vector<DisciplineFlight> flights_, flights_begun_;
     std::map<std::string, double> ready_;
+    // A power's spread (Affects Radius or Cone) from `from`: everyone
+    // within its Range (else MaxRadius) and not nearer than MinRadius.
+    void cast_spread(World& world, const formats::DisciplineTarget& power, EntityId from);
+    std::vector<Burst> bursts_;
     std::map<EntityId, double> presence_next_; // When each character next looks at the Presence about it.
     std::set<EntityId> presence_marked_;       // Those with a penalty or a benefit of it now.
     bool presence_on_ = false;

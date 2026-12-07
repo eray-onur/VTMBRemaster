@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <random>
 
 namespace openbl::anim {
 
@@ -705,6 +706,59 @@ std::vector<MdlBonePose> AnimationPlayer::pose(float time) {
         }
     }
     return out;
+}
+
+Throb make_throb(const std::vector<formats::MdlBone>& bones, std::uint32_t seed) {
+    Throb t;
+    std::mt19937 rng(seed);
+    std::uniform_real_distribution<float> frequency(8.0f, 12.0f);
+    const formats::MdlMatrix identity{{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}}};
+    t.frequency.resize(bones.size());
+    t.bulge.assign(bones.size(), identity);
+    for (std::size_t b = 0; b < bones.size(); ++b) {
+        t.frequency[b] = frequency(rng);
+        // The last child's place in this bone's space.
+        std::optional<std::array<float, 3>> d;
+        for (std::size_t k = 0; k < bones.size(); ++k) {
+            if (bones[k].parent == static_cast<std::int32_t>(b)) {
+                d = bones[k].position;
+            }
+        }
+        if (!d) {
+            continue;
+        }
+        const float length = std::sqrt((*d)[0] * (*d)[0] + (*d)[1] * (*d)[1] + (*d)[2] * (*d)[2]);
+        if (length < 2.0f) {
+            continue;
+        }
+        // R diag(1, 1.5, 1.5) R^T with R's first axis along d: 1.5 I - 0.5 u u^T.
+        const std::array<float, 3> u{(*d)[0] / length, (*d)[1] / length, (*d)[2] / length};
+        formats::MdlMatrix m{};
+        for (std::size_t r = 0; r < 3; ++r) {
+            for (std::size_t c = 0; c < 3; ++c) {
+                m[r][c] = (r == c ? 1.5f : 0.0f) - 0.5f * u[r] * u[c];
+            }
+        }
+        t.bulge[b] = m;
+    }
+    return t;
+}
+
+void apply_throb(const Throb& throb, float seconds, std::vector<formats::MdlMatrix>& world) {
+    for (std::size_t b = 0; b < world.size() && b < throb.bulge.size(); ++b) {
+        const float s = std::max(std::sin(seconds * throb.frequency[b]), 0.0f);
+        if (s <= 0.0f) {
+            continue;
+        }
+        formats::MdlMatrix m{};
+        for (std::size_t r = 0; r < 3; ++r) {
+            for (std::size_t c = 0; c < 4; ++c) {
+                const float i = (r == c) ? 1.0f : 0.0f;
+                m[r][c] = i + (throb.bulge[b][r][c] - i) * s;
+            }
+        }
+        world[b] = concat(world[b], m);
+    }
 }
 
 SkeletonMorph morph_skeletons(const std::vector<formats::MdlBone>& from_bones,

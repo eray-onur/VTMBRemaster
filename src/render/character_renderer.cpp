@@ -138,6 +138,17 @@ void CharacterRenderer::set_overlay(std::int32_t entity, const std::optional<Ove
     }
 }
 
+void CharacterRenderer::set_throb(std::int32_t entity, std::optional<float> start) {
+    for (Instance& inst : instances_) {
+        if (inst.entity == entity && !inst.owner) {
+            inst.throb_start = start;
+            if (!start) {
+                inst.throb.reset();
+            }
+        }
+    }
+}
+
 void CharacterRenderer::set_material_override(std::int32_t entity, const std::string& material) {
     const RenderMaterial* forced = material.empty() ? nullptr : &materials_.material(material);
     if (forced && (forced->missing || forced->skip)) {
@@ -2128,8 +2139,15 @@ void CharacterRenderer::update(float time, const formats::ViewVisibility* visibl
         } else if (inst.player) {
             const auto& bones = inst.model->mdl->bones;
             try {
-                inst.skinning =
-                    formats::mdl_skinning_matrices(bones, formats::mdl_world_transforms(bones, inst.player->pose(time)));
+                std::vector<formats::MdlMatrix> world = formats::mdl_world_transforms(bones, inst.player->pose(time));
+                if (inst.throb_start) {
+                    // Blood Boil: each bone swelling on its own beat.
+                    if (!inst.throb || inst.throb->bulge.size() != bones.size()) {
+                        inst.throb = anim::make_throb(bones, static_cast<std::uint32_t>(inst.entity) * 7919u + 1u);
+                    }
+                    anim::apply_throb(*inst.throb, time - *inst.throb_start, world);
+                }
+                inst.skinning = formats::mdl_skinning_matrices(bones, world);
                 inst.posed = true;
             } catch (const formats::FormatError& e) {
                 std::fprintf(stderr, "animation: %s\n", e.what());

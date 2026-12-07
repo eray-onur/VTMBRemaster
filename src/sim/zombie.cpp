@@ -30,7 +30,7 @@ int zombie_ai_from_name(std::string_view name) {
     return 0;
 }
 
-void gib_zombie(World& world, std::uint32_t zombie) {
+void gib_corpse(World& world, std::uint32_t zombie) {
     Entity* e = world.entity(zombie);
     if (!e || e->removed()) {
         return;

@@ -74,6 +74,7 @@ private:
         bool ended = false; // The hit is over: the way out is playing or due.
         float until = -1;   // The disoriented end's or the death's cap, when playing them.
         std::string then;   // After::Then: the OnEnd's schedule, a chain of its own.
+        bool explode = false; // After::Die by bursting (Blood Boil).
     };
     // The chain of `schedule` on `target` begun; false if it names none.
     bool start_chain(sim::World& world, NpcActions& actions, NpcCombat& combat, sim::EntityId target,
