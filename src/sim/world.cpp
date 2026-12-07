@@ -1901,6 +1901,17 @@ constexpr std::array<std::uint32_t, 3> kBoxTriangles[] = {{0, 1, 3}, {0, 3, 2}, 
                                                           {0, 4, 5}, {0, 5, 1}, {2, 3, 7}, {2, 7, 6},
                                                           {0, 2, 6}, {0, 6, 4}, {1, 5, 7}, {1, 7, 3}};
 
+// A prop entity made SOLID_VPHYSICS ("solid" 6) whose model has no .phy is
+// hit by nothing in the original: the engine's ClipRayToCollideable
+// (engine.dll 0x20069730) tries its VPhysics model (0x20069390, none: no
+// hit) and falls back to a box only for SOLID_OBB, and it has no physics
+// object either. So it is not given the model's box, as a static prop is
+// (CStaticProp, 0x200e8234: "SOLID_VPHYSICS static prop with no vphysics
+// model!", made SOLID_BBOX). Character models' hulls can be far off: the
+// tutorial's wolves (Wolf_Form.mdl, 670 units across) would wall off the
+// alley the Sabbat charge down.
+bool solid_vphysics(const Entity& e) { return e.value("solid") == "6"; }
+
 PropShape read_prop_shape(const vfs::GameFileSystem& files, const std::string& path, bool vphysics) {
     PropShape shape;
     shape.loaded = true;
@@ -2007,7 +2018,7 @@ std::size_t World::load_prop_collision(const vfs::GameFileSystem& files) {
         }
         // Solid 2: its box; otherwise (6, VPhysics, and prop_physics) its .phy.
         const Shape& shape = shape_of(model, container || e.value("solid") != "2");
-        if (shape.pieces.empty() && !shape.box) {
+        if (shape.pieces.empty() && (!shape.box || solid_vphysics(e))) {
             continue;
         }
         const std::size_t group = collision_->add_group();
@@ -2079,7 +2090,7 @@ bool World::add_prop_collision(EntityId id) {
     if (!shape.loaded) {
         shape = read_prop_shape(*files_, model, vphysics);
     }
-    if (shape.pieces.empty() && !shape.box) {
+    if (shape.pieces.empty() && (!shape.box || solid_vphysics(*e))) {
         return false;
     }
     const std::size_t group = collision_->add_group();

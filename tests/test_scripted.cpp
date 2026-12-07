@@ -716,3 +716,32 @@ TEST_CASE("Tutorial integration: TeleportToEntity puts Jack at the destination, 
     world.advance(0.05);
     CHECK(world.entity(jack)->position()[0] == doctest::Approx(293.0f));
 }
+
+TEST_CASE("Tutorial integration: the raid's wolves, solid 6 without a .phy, stand in nobody's way") {
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem gfs(*game);
+    game::Session session(gfs, {});
+    session.start("sp_tutorial_1");
+    sim::World& world = session.world();
+    world.advance(0.1);
+    // logic_shot_7 shows wolf1 (prop_dynamic, solid 6, Wolf_Form.mdl: no
+    // .phy, a hull 670 units across) on sabbat_redshirt_1's mark; then
+    // sSabbat3_9 sends sabbat_redshirt_3 charging past it, from its mark
+    // (142 -145) to (-61 -117). The original's traces hit nothing there.
+    const sim::EntityId sabbat = world.find("sabbat_redshirt_3").front();
+    for (const char* name : {"wolf1", "wolf2", "sabbat_redshirt_3"}) {
+        world.fire_input(world.find(name).front(), "ScriptUnhide", "", sim::kNoEntity, sim::kNoEntity);
+    }
+    world.advance(0.05);
+    REQUIRE_FALSE(world.entity(world.find("wolf1").front())->hidden());
+    CHECK(game::NavGraph::clear(world, sabbat, {142, -145, -40}, {-61, -117, -40}));
+    // An NPC's hull, a unit off the floor.
+    const sim::Trace t = world.trace({142, -145, -39}, {-61, -117, -39}, {-16, -16, 0}, {16, 16, 72},
+                                     sim::contents::Solid, sabbat);
+    CHECK_FALSE(t.start_solid);
+    CHECK(t.fraction == doctest::Approx(1.0f));
+}

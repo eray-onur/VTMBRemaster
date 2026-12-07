@@ -1,4 +1,5 @@
 #include "openbl/formats/bsp.hpp"
+#include "openbl/formats/path.hpp"
 #include "openbl/formats/entity_io.hpp"
 #include "openbl/sim/beam.hpp"
 #include "openbl/sim/character.hpp"
@@ -1031,14 +1032,13 @@ TEST_CASE("Collision: static props and prop entities stand in the way") {
     // Prop entities (prop_physics, prop_dynamic...) too, where they stand:
     // a drop onto one stops sooner than in a world without props.
     World bare(bsp);
-    std::size_t entities = 0, sooner = 0;
+    std::size_t entities = 0, sooner = 0, walked_through = 0;
     for (EntityId id = 0; id < world.entity_count(); ++id) {
         const Entity* e = world.entity(id);
         if (!e->classname().starts_with("prop_") || e->classname().starts_with("prop_doorknob") ||
             e->value("solid") == "0" || !std::string(e->value("model")).ends_with(".mdl") || e->hidden()) {
             continue;
         }
-        ++entities;
         const formats::Vec3 o = e->origin();
         // From under whatever is above it (a ceiling, a shelf).
         const Trace up = bare.trace({o[0], o[1], o[2] + 4}, {o[0], o[1], o[2] + 300}, {0, 0, 0}, {0, 0, 0},
@@ -1046,10 +1046,23 @@ TEST_CASE("Collision: static props and prop entities stand in the way") {
         const formats::Vec3 above{o[0], o[1], up.end[2] - 1}, below{o[0], o[1], o[2] - 8};
         const Trace with = world.trace(above, below, {0, 0, 0}, {0, 0, 0}, contents::Solid);
         const Trace without = bare.trace(above, below, {0, 0, 0}, {0, 0, 0}, contents::Solid);
-        sooner += with.fraction < without.fraction - 1e-3f ? 1 : 0;
+        const bool stops = with.fraction < without.fraction - 1e-3f;
+        // Solid 6 and no .phy: hit by nothing, as in the original (the
+        // ceiling lights, the knobs placed as prop_dynamic, the wolves).
+        std::string phy = formats::normalize_game_path(std::string(e->value("model")));
+        phy.replace(phy.size() - 4, 4, ".phy");
+        if (e->value("solid") == "6" && !fs.read(phy)) {
+            ++walked_through;
+            CHECK(with.entity != static_cast<std::int32_t>(id)); // (A static prop above may stop it.)
+            continue;
+        }
+        ++entities;
+        sooner += stops ? 1 : 0;
     }
-    MESSAGE(entities << " solid prop entities shown; a drop stopped sooner on " << sooner);
+    MESSAGE(entities << " solid prop entities shown; a drop stopped sooner on " << sooner << "; " << walked_through
+                     << " solid 6 without a .phy passed through");
     CHECK(entities > 0);
+    CHECK(walked_through > 0);
     CHECK(sooner > entities * 2 / 3);
 }
 
