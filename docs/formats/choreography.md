@@ -66,7 +66,7 @@ How vampire.dll plays them, when a dialogue line's `.vcd` runs as a `scripted_sc
 - **`gesture` (6)** layers its sequence over the body, stretched to the event, with eased blends over the first and last fifth.
 - **`sequence` (7)** replaces the body's sequence until it finishes, at its own pace.
 - **`expression` (2)** pulls the model's expression named by `param2` (the `param` set name is not read) onto the face, weighted along its ramp by a normalised Catmull-Rom spline ([ANIMATION.md](../ANIMATION.md#faces)).
-- **`python` (15)** runs `param2` formatted with `param`.
+- **`python` (15)** runs `param2` formatted with `param`. The game has two, both in dialogue lines: `jack_tutorial` 191's `OnPreRaidSounds()` 0.68 s in (the Sabbat's blast Jack breaks off at, and the fire behind the gate) and Tourette's 921 `touretteMuzzleFlash()` at 3.667 s. OpenBL runs a conversation line's as its voice reaches the event; a line cut short, or a conversation that ends, runs the rest at once (OpenBL's choice, so a skipped line still sets off what its script does).
 - **`firetrigger` (9)** fires the scene's `OnTrigger1`–`4`.
 - `fixedlength` and `sequenceduration` are only used by the authoring tool.
 

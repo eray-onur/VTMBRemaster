@@ -5868,6 +5868,9 @@ private:
     bool conversation_begins_ = false;
     std::uint64_t conversed_line_ = 0;
     float voice_mark_ = -1.0f; // The line's events up to here have been seen.
+    // The line's python events, and the voice time up to which they have run.
+    std::shared_ptr<const std::vector<formats::VcdEvent>> python_events_;
+    float python_mark_ = -1.0f;
     bool line_interrupted_ = false;
     // Seconds a gesture takes to fade when its line is cut short or another
     // begins (OpenBL's; the original drops it in one frame).
@@ -6273,10 +6276,14 @@ private:
             conversation_begins_ = true;
             conversed_line_ = 0;
             voice_mark_ = -1.0f;
+            if (conversing_ != sim::kNoEntity) {
+                stand_still();
+            }
             if (conversing_ != sim::kNoEntity && !scripted_.shielded(conversing_)) {
                 npc_actions_.stop(*simulation_, conversing_); // Its body shows.
             }
         }
+        run_line_python(c);
         if (conversing_ == sim::kNoEntity || !simulation_->entity(conversing_)) {
             return;
         }
@@ -6338,6 +6345,67 @@ private:
             talk_shown_ = body.number();
             std::cout << "body " << body.label() << " (stance " << body.stance() + 1 << ")" << std::endl;
         }
+    }
+
+    // A line's python events (its .vcd's Scripts channel), each run as the
+    // voice reaches it, as the original's scene runs it: jack_tutorial's
+    // line 191 calls OnPreRaidSounds() 0.68 s in, the blast Jack breaks off
+    // at. A line cut short, or the conversation over, runs the rest at once
+    // (OpenBL's: the original's scene stops with its line, losing them).
+    void run_line_python(const Conversation& c) {
+        const sim::Player* p = simulation_->player();
+        const sim::ScriptContext context{c.npc, p ? p->id() : sim::kNoEntity};
+        const auto run = [&](float upto) {
+            for (const formats::VcdEvent& ev : *python_events_) {
+                if (ev.type != "python" || ev.start <= python_mark_ || ev.start > upto) {
+                    continue;
+                }
+                // param2 formatted with param (CSceneEntity::StartEvent,
+                // 0x10082ee0); the game's two carry the statement in both.
+                std::string statement = ev.param2;
+                if (const std::size_t at = statement.find("%s"); at != std::string::npos) {
+                    statement.replace(at, 2, ev.param);
+                }
+                if (!statement.empty()) {
+                    std::cout << "line script " << statement << std::endl;
+                    simulation_->queue_script(statement, 0.0, context);
+                }
+            }
+            python_mark_ = std::max(python_mark_, upto);
+        };
+        if (c.events != python_events_) {
+            if (python_events_) {
+                run(std::numeric_limits<float>::infinity());
+            }
+            python_events_ = c.events;
+            python_mark_ = -1.0f;
+        }
+        if (python_events_ && c.speaking) {
+            run(c.voice_time);
+        }
+    }
+
+    // A conversation beginning: the player stops where it stands and the
+    // body stands at its idle, rather than running on in place as the view
+    // goes to the eyes (OpenBL's; the controls do nothing while talking).
+    void stand_still() {
+        if (sim::Player* p = simulation_->player()) {
+            p->stop();
+        }
+        if (!body_) {
+            return;
+        }
+        std::string idle = "idle01";
+        const std::string item = gun_ready_ ? readied_gun_ : fists_ ? wielded_ : std::string("item_w_unarmed");
+        if (body_activities_model_ == moves_model() && !moves_model().empty()) {
+            const std::string chosen = game::first_present(game::player_weapon_activities(item, "ACT_IDLE"), body_activities_);
+            if (!chosen.empty() && !formats::iequals(chosen, "ACT_IDLE")) {
+                idle = chosen;
+            }
+        }
+        body_->sequence = idle;
+        body_->move_yaw = 0.0f;
+        body_->speed = 0.0f;
     }
 
     // Whether NPC `id` stands in the player's potentially visible set (all
@@ -7193,7 +7261,8 @@ VoiceLine voice_line(const vfs::GameFileSystem& gfs, const std::string& voice) {
                         line.loud.emplace_back(event.start, event.end);
                     } else if (event.type == "expression") {
                         line.expressions.push_back({event.param2, event.start, event.end, event.ramp});
-                    } else if (event.type == "silence" || event.type == "sequence" || event.type == "gesture") {
+                    } else if (event.type == "silence" || event.type == "sequence" || event.type == "gesture" ||
+                               event.type == "python") {
                         events->push_back(event);
                     }
                 }

@@ -148,6 +148,12 @@ public:
 
     const formats::Vec3& feet() const { return feet_; }
     const formats::Vec3& velocity() const { return velocity_; }
+    // Stopped where it stands: no speed over the ground (a conversation
+    // beginning; OpenBL's).
+    void stop() {
+        velocity_[0] = 0;
+        velocity_[1] = 0;
+    }
     // Thrown (a flying knockback): off the ground at this velocity.
     void launch(const formats::Vec3& velocity) {
         velocity_ = velocity;
