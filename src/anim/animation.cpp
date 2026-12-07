@@ -200,9 +200,13 @@ std::array<float, 3> sequence_root_motion(const MdlFile& file, const MdlSequence
     for (const auto& m : a.movements) {
         const auto end = static_cast<float>(m.end_frame);
         if (frame <= end || &m == &a.movements.back()) {
-            const float t = end > from_frame ? std::clamp((frame - from_frame) / (end - from_frame), 0.0f, 1.0f) : 1.0f;
-            return {from[0] + (m.displacement[0] - from[0]) * t, from[1] + (m.displacement[1] - from[1]) * t,
-                    from[2] + (m.displacement[2] - from[2]) * t};
+            // Within a piece the speed runs from its start speed to its end
+            // speed (Studio_AnimPosition, vampire.dll 0x100c57e0): along
+            // its direction, v0 f + (v1 - v0) f^2 / 2, which at its end is
+            // the piece's length, (v0 + v1) / 2.
+            const float f = end > from_frame ? std::clamp((frame - from_frame) / (end - from_frame), 0.0f, 1.0f) : 1.0f;
+            const float d = m.start_speed * f + 0.5f * (m.end_speed - m.start_speed) * f * f;
+            return {from[0] + m.direction[0] * d, from[1] + m.direction[1] * d, from[2] + m.direction[2] * d};
         }
         from = m.displacement;
         from_frame = end;

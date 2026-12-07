@@ -18,7 +18,20 @@ Then the one sharing forward or back, else the one sharing a strafe, else the fa
 
 For 5 seconds after an attack, standing, the body takes the weapon's fighting stance (the fists' `fists_ready`, ACT_READY_FISTS), as footage of the original shows (a sewer fight, fists raised between attacks); then it relaxes ([CAMERA.md](../CAMERA.md#weapon-stances)).
 
-Committed to an attack, the controls do nothing until it is over: the movement keys and jump are ignored, and the attack's own root motion carries the player instead (turned to the facing, colliding as walking does, also when a lunge leaves the ground for a moment). `Fists_attack_W1` lunges 94 units in its first 0.27 s (up to about 490 units a second, 172 over the attack), `W2` and the jabs step in at 66 to 79 a second, the long right steps in and back. Each attack faces where the view looks as it starts (`cl_meleefaceattack` 1; a combo's next attack too) and keeps that facing, its motion with it, while the camera turns freely around the player, as footage of the original shows (the camera swung right round during a chain of attacks, the body holding each attack's direction). Footage of the original (Chinatown, running into a chain of attacks) also shows the stop: the street scrolls on after the attack starts and slows over about a second, rather than stopping dead.
+Committed to an attack, the controls do nothing until it is over: the movement keys and jump are ignored, and the attack's own root motion carries the player instead (turned to the facing, colliding as walking does, also when a lunge leaves the ground for a moment).
+
+<a id="the-lunge"></a>**It carries a player no faster than their fastest pace.** The original moves a player by a sequence's motion through the player's own movement code, not by the animation directly: while the player is under an animation's motion (the flag byte at +0x1ed8, bit 7), `CPlayerMove::SetupMove` (`0x10186120`) asks `Studio_SeqMovement` for the motion from the sequence's cycle to its cycle a frame on (`0x101863c9`) and makes that, over the frame's time, the command's forward, side and up moves; `CGameMovement::CheckParameters` (`0x1011f140`) scales the three so that together they are within `maxspeed`, which for the player is the fastest of the body's walk, run and sneak paces (208 units a second on the male bodies: [movement.md](movement.md#speeds)); and the walk (`0x1012150b`) takes the result as the velocity outright, with no acceleration or friction. So an attack whose animation leaps is held to a run:
+
+| Attack | Its animation | A player |
+|---|---|---|
+| `Fists_attack_W1` | 94 units in its first 0.27 s, at up to 570 units a second | 48 units |
+| `claws_attack_med` (the claws' swipe) | 100 units in 0.27 s, at up to 580 a second | 56 |
+| `claws_attack_far` (the claws' leap) | 227 units, 200 of them in 0.13 s at up to 1,900 a second | 41 |
+| `W2`, the jabs (66 to 79 units a second), the long right (in and back), `claws_attack_heavy` (46 units) | | whole |
+
+An NPC's attack is not held back: its motion is applied as it is (`AutoMovement`; [The attack an NPC makes](#the-attack-an-npc-makes)), which is why the leap, made by an NPC from 210 to 268 units away, covers the ground for it and stays close for a player. Until 2026-12-07 OpenBL moved the player by the whole of the animation's motion, so the claws' second strike flew 227 units; the user's account of the original (the player does not lunge that far) is what sent the reading back to the movement code. Code: `sim::UserCommand::driven` with `driven_up` (`Player::move` scales them), `game::MeleeFighter::root_motion`; a frenzy's blows and run are the shadow's, an NPC's, and are not held. Tests: `tests/test_melee.cpp` (the claws' attacks), `tests/test_sim.cpp` (the paces).
+
+Each attack faces where the view looks as it starts (`cl_meleefaceattack` 1; a combo's next attack too) and keeps that facing, its motion with it, while the camera turns freely around the player, as footage of the original shows (the camera swung right round during a chain of attacks, the body holding each attack's direction). Footage of the original (Chinatown, running into a chain of attacks) also shows the stop: the street scrolls on after the attack starts and slows over about a second, rather than stopping dead.
 
 ## Combos
 

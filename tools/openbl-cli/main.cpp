@@ -84,6 +84,7 @@ void usage() {
                  "  openbl-cli mdl info <model> [game-dir]\n"
                  "  openbl-cli mdl export <model> <out.obj> [--flex name=weight ...] [game-dir]\n"
                  "  openbl-cli mdl sequences <model> [game-dir]\n"
+                 "  openbl-cli mdl movement <model> <sequence> [game-dir]   a sequence's root motion, piece by piece\n"
                  "  openbl-cli mdl pose <model> <sequence> <frame> <out.obj> [game-dir]\n"
                  "  openbl-cli bsp info <map> [game-dir]\n"
                  "  openbl-cli bsp pak <map> [game-dir]\n"
@@ -681,6 +682,10 @@ void list_sequences(const vfs::GameFileSystem& gfs, const std::string& path, int
             std::cout << inner << "dodge " << s.dodge_activity << "  blocked " << s.blocked_activity << "  follow-up "
                       << s.follow_up << "\n";
         }
+        if (!s.combo_next.empty()) {
+            std::cout << inner << "combo next " << s.combo_next << " window " << s.combo_window[0] << " "
+                      << s.combo_window[1] << " " << s.combo_window[2] << "\n";
+        }
         for (const auto& e : s.events) {
             std::cout << inner << "event " << e.id << " at " << e.cycle << (e.options.empty() ? "" : " : ") << e.options
                       << "\n";
@@ -845,6 +850,38 @@ int cmd_mdl(const std::vector<std::string_view>& args) {
                 }
                 std::cout << "\n";
             }
+        }
+        return 0;
+    }
+    if (args.size() >= 4 && args[1] == "movement") {
+        // A sequence's root motion, piece by piece (docs/formats/models.md).
+        const vfs::GameFileSystem gfs(game_dir_arg(args, 4), game_mods());
+        const auto found = find_sequence(gfs, model_path(args[2]), args[3]);
+        if (!found || found->sequence.animation < 0) {
+            std::cerr << "sequence not found: " << args[3] << "\n";
+            return 1;
+        }
+        const auto& a = found->file->animations[static_cast<std::size_t>(found->sequence.animation)];
+        std::cout << found->sequence.label << ": " << a.frame_count << " frames @ " << a.fps << " fps, "
+                  << a.movements.size() << " movement pieces\n";
+        std::array<float, 3> from{};
+        std::int32_t from_frame = 0;
+        for (const auto& m : a.movements) {
+            const float dx = m.displacement[0] - from[0], dy = m.displacement[1] - from[1],
+                        dz = m.displacement[2] - from[2];
+            const float length = std::sqrt(dx * dx + dy * dy + dz * dz);
+            const float seconds = a.fps > 0 ? static_cast<float>(m.end_frame - from_frame) / a.fps : 0.0f;
+            std::cout << "  to frame " << m.end_frame << " flags 0x" << std::hex << m.flags << std::dec << " speeds "
+                      << m.start_speed << " -> " << m.end_speed << " yaw " << m.yaw << " along (" << m.direction[0]
+                      << " " << m.direction[1] << " " << m.direction[2] << ") to (" << m.displacement[0] << " "
+                      << m.displacement[1] << " " << m.displacement[2] << "): " << length << " units in " << seconds
+                      << " s";
+            if (seconds > 0) {
+                std::cout << ", " << length / seconds << " units/s";
+            }
+            std::cout << "\n";
+            from = m.displacement;
+            from_frame = m.end_frame;
         }
         return 0;
     }

@@ -37,9 +37,21 @@ struct UserCommand {
     // cl_upspeed, 320 units a second, as Source's water move adds the
     // command's upmove (client.dll's cl_upspeed, 0x101018b0).
     float up = 0;
-    // An animation moving the player (a melee attack's root motion): its
-    // velocity over the ground is this, whatever the controls.
+    // An animation moving the player: its velocity over the ground is
+    // this, whatever the controls.
     std::optional<std::array<float, 2>> driven;
+    // With it, the motion's speed upward: `driven` is then a sequence's root
+    // motion as the original moves a player by one (a melee attack, a
+    // blocked blow's recoil), which is no faster than the player's fastest
+    // pace. CPlayerMove::SetupMove (vampire.dll 0x10186120) makes the
+    // motion over the frame the command's forward, side and up moves;
+    // CGameMovement::CheckParameters (0x1011f140) scales the three so that
+    // together they are within maxspeed (the fastest of the walk, run and
+    // sneak paces); the walk (0x1012150b) takes the result as the velocity,
+    // with no acceleration. So a lunge whose animation leaps at 1,500 units
+    // a second carries the player at about 208. Unset: `driven` as it is
+    // (the frenzy's run, which copies the shadow's own place).
+    std::optional<float> driven_up;
 };
 
 // The player's speeds the way vampire.dll has them (docs/scripting/movement.md#speeds;

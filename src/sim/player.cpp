@@ -607,8 +607,18 @@ void Player::move(World& world, const UserCommand& given, float dt) {
     // Driven by an animation: its velocity over the ground, no friction or
     // acceleration (also when a lunge leaves the ground for a moment).
     if (cmd.driven) {
-        velocity_[0] = (*cmd.driven)[0];
-        velocity_[1] = (*cmd.driven)[1];
+        float scale = 1.0f;
+        if (cmd.driven_up) {
+            // A sequence's root motion: within the fastest pace (maxspeed).
+            const float max = s.paces ? s.paces->max : s.run_speed;
+            const float speed = std::sqrt((*cmd.driven)[0] * (*cmd.driven)[0] + (*cmd.driven)[1] * (*cmd.driven)[1] +
+                                          *cmd.driven_up * *cmd.driven_up);
+            if (max > 0 && speed > max) {
+                scale = max / speed;
+            }
+        }
+        velocity_[0] = (*cmd.driven)[0] * scale;
+        velocity_[1] = (*cmd.driven)[1] * scale;
     }
     // Friction on the ground.
     if (on_ground_ && !cmd.driven) {

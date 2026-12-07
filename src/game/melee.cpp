@@ -262,6 +262,23 @@ std::array<float, 2> MeleeFighter::root_velocity(float time, float yaw) const {
     return {c * x - s * y, s * x + c * y};
 }
 
+std::array<float, 3> MeleeFighter::root_motion(float from, float to, float yaw) const {
+    if (!current_ || current_->duration <= 0) {
+        return {};
+    }
+    const formats::MdlSequence& seq = current_->file->sequences[current_->sequence];
+    const float a = std::clamp((from - started_) / current_->duration, 0.0f, 1.0f);
+    const float b = std::clamp((to - started_) / current_->duration, 0.0f, 1.0f);
+    if (b <= a) {
+        return {};
+    }
+    const auto p = anim::sequence_root_motion(*current_->file, seq, a);
+    const auto q = anim::sequence_root_motion(*current_->file, seq, b);
+    const float x = q[0] - p[0], y = q[1] - p[1];
+    const float r = yaw / kDegrees, c = std::cos(r), s = std::sin(r);
+    return {c * x - s * y, s * x + c * y, q[2] - p[2]};
+}
+
 namespace {
 
 // Each record's segment (a, b) in the world, the attack posed at `cycle`

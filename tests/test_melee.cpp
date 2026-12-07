@@ -195,6 +195,124 @@ TEST_CASE("Melee integration: the fists' attacks, as the movement keys pick them
     CHECK(quick.count() == (w1->duration + 0.02f >= 0.5f ? 2u : 1u));
 }
 
+TEST_CASE("Melee integration: the claws' attacks, and how far an attack's motion carries a player") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const std::string body = "models/character/pc/male/gangrel/armor_0/gangrel_male_armor_0.mdl";
+    const game::MeleeMoves moves = game::MeleeMoves::load(fs, body, "CLAWS");
+    REQUIRE_FALSE(moves.empty());
+    auto pick = [&](std::uint32_t held, bool air = false) {
+        const game::MeleeAttack* a = moves.choose(held, air);
+        return a ? a->label : std::string("none");
+    };
+    // The claws (item_w_claws' anim_prefix "claw": ACT_MELEE_ATTACK_CLAWS):
+    // a swipe with no keys, its mirror strafing right, the pounce backing;
+    // nothing of their own forward or to the left.
+    CHECK(pick(0) == "claws_attack_med");
+    CHECK(pick(buttons::MoveRight) == "claws_attack_med_right");
+    CHECK(pick(buttons::Back) == "claws_attack_jump");
+    CHECK(pick(buttons::Forward) == "claws_attack_med");
+    CHECK(pick(buttons::MoveLeft) == "claws_attack_med");
+    CHECK(pick(0, true) == "Claws_air");
+    // The combos: the swipe, the leap, the heavy blow.
+    const game::MeleeAttack* med = moves.find("claws_attack_med");
+    const game::MeleeAttack* far = moves.find("claws_attack_far");
+    const game::MeleeAttack* heavy = moves.find("claws_attack_heavy");
+    REQUIRE(med);
+    REQUIRE(far);
+    REQUIRE(heavy);
+    CHECK(med->next == "claws_attack_far");
+    CHECK(med->window[0] == doctest::Approx(0.5f));
+    CHECK(med->window[2] == doctest::Approx(0.91f));
+    CHECK(far->next == "claws_attack_heavy");
+    CHECK(heavy->next.empty());
+    REQUIRE(moves.find("claws_attack_med_right"));
+    CHECK(moves.find("claws_attack_med_right")->next == "claws_attack_far_left");
+    REQUIRE(moves.find("claws_attack_jump"));
+    CHECK(moves.find("claws_attack_jump")->next == "claws_attack_heavy");
+    // Their root motion: the swipe steps in 100 units, the leap 227 (an NPC
+    // makes it from 210 to 268 units away).
+    CHECK(med->travel == doctest::Approx(100.78f).epsilon(0.001));
+    CHECK(far->travel == doctest::Approx(226.85f).epsilon(0.001));
+    CHECK(far->range[0] == doctest::Approx(210.26f).epsilon(0.001));
+
+    // The motion between two moments, facing +y: the whole of the leap is
+    // its travel; its first two frames (the first movement piece, 88.8
+    // units, its speed rising from 53.7 to 124 units a piece) are covered
+    // unevenly, as Studio_AnimPosition has it: v0 f + (v1 - v0) f^2 / 2.
+    game::MeleeFighter leap;
+    leap.start(*far, 10.0f);
+    const auto whole = leap.root_motion(10.0f, 10.0f + far->duration, 90);
+    CHECK(whole[1] == doctest::Approx(226.85f).epsilon(0.001));
+    CHECK(std::abs(whole[0]) < 0.01f);
+    CHECK(whole[2] == doctest::Approx(0.0f));
+    const float frame = far->duration / 20.0f; // 21 frames.
+    CHECK(leap.root_motion(10.0f, 10.0f + 2 * frame, 90)[1] == doctest::Approx(88.84f).epsilon(0.001));
+    CHECK(leap.root_motion(10.0f, 10.0f + frame, 90)[1] ==
+          doctest::Approx(53.7205f * 0.5f + 0.5f * (123.952f - 53.7205f) * 0.25f).epsilon(0.001));
+    // Before it began and after it ended: nothing; and none under way.
+    CHECK(leap.root_motion(9.0f, 10.0f, 90)[1] == doctest::Approx(0.0f));
+    CHECK(leap.root_motion(10.0f + far->duration, 12.0f, 90)[1] == doctest::Approx(0.0f));
+    CHECK(game::MeleeFighter().root_motion(0.0f, 1.0f, 0)[0] == 0.0f);
+
+    // A player is carried by it no faster than their fastest pace (the
+    // original moves a player by an attack's motion through the player's
+    // movement, which keeps it within maxspeed): the leap, which an NPC
+    // makes whole, is some 41 units for a player, the swipe 56 of its 100,
+    // the fists' lunge about half of its 94.
+    const auto bsp = formats::parse_bsp(*fs.read("maps/sm_hub_1.bsp"));
+    sim::World world(bsp);
+    world.set_files(&fs);
+    world.start();
+    sim::Player& player = world.spawn_player();
+    player.set_value("model", body);
+    const auto carried = [&](const game::MeleeAttack& attack, bool as_player) {
+        // The street by the pier's gate, facing down it (400 units clear).
+        REQUIRE(player.teleport(world, {300, -2300, -100}));
+        for (int i = 0; i < 30; ++i) {
+            player.move(world, {}, 1.0f / 60.0f);
+        }
+        const formats::Vec3 from = player.feet();
+        game::MeleeFighter f;
+        f.start(attack, 0.0f);
+        const float dt = 1.0f / 60.0f;
+        for (float t = dt; t < attack.duration + dt; t += dt) {
+            const auto step = f.root_motion(t - dt, t, 270);
+            sim::UserCommand cmd;
+            cmd.yaw = 270;
+            cmd.driven = std::array<float, 2>{step[0] / dt, step[1] / dt};
+            if (as_player) {
+                cmd.driven_up = step[2] / dt;
+            }
+            player.move(world, cmd, dt);
+        }
+        return std::hypot(player.feet()[0] - from[0], player.feet()[1] - from[1]);
+    };
+    REQUIRE(player.teleport(world, {300, -2300, -100}));
+    player.move(world, {}, 1.0f / 60.0f);
+    REQUIRE(player.settings.paces);
+    const float pace = player.settings.paces->max;
+    CHECK(pace == doctest::Approx(207.99f).epsilon(0.001));
+    CHECK(carried(*far, false) == doctest::Approx(226.85f).epsilon(0.01));
+    const float leapt = carried(*far, true);
+    MESSAGE("a player's claws_attack_far: " << leapt << " units; claws_attack_med: " << carried(*med, true));
+    CHECK(leapt == doctest::Approx(41.0f).epsilon(0.03));
+    CHECK(carried(*med, true) == doctest::Approx(56.4f).epsilon(0.03));
+    const game::MeleeMoves fists = game::MeleeMoves::load(fs, body, "FISTS");
+    const game::MeleeAttack* w1 = fists.find("Fists_attack_W1");
+    REQUIRE(w1);
+    CHECK(w1->travel == doctest::Approx(91.6f).epsilon(0.01));
+    const float lunged = carried(*w1, true);
+    MESSAGE("a player's Fists_attack_W1: " << lunged << " units");
+    CHECK(lunged == doctest::Approx(47.8f).epsilon(0.03));
+    // The heavy blow's slow step is all there.
+    CHECK(carried(*heavy, true) == doctest::Approx(heavy->travel).epsilon(0.02));
+}
+
 TEST_CASE("Melee: the side a blow comes from") {
     const formats::Vec3 at{0, 0, 0};
     // Facing +x: in front, at its right (-y), behind, at its left.

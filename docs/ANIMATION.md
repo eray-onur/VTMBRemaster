@@ -22,7 +22,7 @@ Checked on Andrei's `run` (9 cells across `move_yaw` −180…180): both ends gi
 
 Sequences can come from the model's include files (e.g. `models/character/shared/male/*.mdl`); poses are mapped to the model's bones by name.
 
-`set_rate` changes how fast the current sequence plays from a moment on, keeping its cycle there. A sequence's **ground speed** (`sequence_ground_speed`, Source's `GetSequenceGroundSpeed`) is its first animation's root motion over its duration; each movement piece's displacement is from the start of the animation, so the last piece's is the whole. The player's body plays moving sequences at its speed over theirs ([CAMERA.md](CAMERA.md#the-players-body)).
+`set_rate` changes how fast the current sequence plays from a moment on, keeping its cycle there. A sequence's **ground speed** (`sequence_ground_speed`, Source's `GetSequenceGroundSpeed`) is its first animation's root motion over its duration; each movement piece's displacement is from the start of the animation, so the last piece's is the whole. Within a piece the speed runs from its start speed to its end speed ([formats/models.md](formats/models.md#animation): `sequence_root_motion`), which is what a lunge's first frames look like and what the player's movement holds to its fastest pace ([scripting/melee.md](scripting/melee.md#the-lunge)). The player's body plays moving sequences at its speed over theirs ([CAMERA.md](CAMERA.md#the-players-body)).
 
 ## In the viewer
 

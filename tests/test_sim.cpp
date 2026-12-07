@@ -1982,6 +1982,17 @@ TEST_CASE("Player: walks, runs and creeps at its body's paces, as vampire.dll re
     walk.yaw = 270; // Along the street by the pier's gate: 400 units clear each way but north.
     CHECK(speed_after(walk, 1.0f) == doctest::Approx(90.0f).epsilon(0.01));
     CHECK_FALSE(player.settings.paces);
+    // (A sequence's root motion is then within the run speed.)
+    {
+        REQUIRE(player.teleport(world, {300, -2300, -100}));
+        speed_after({}, 0.5f);
+        UserCommand lunge;
+        lunge.yaw = 270;
+        lunge.driven = std::array<float, 2>{0.0f, -1500.0f};
+        lunge.driven_up = 0.0f;
+        player.move(world, lunge, 1.0f / 60.0f);
+        CHECK(player.velocity()[1] == doctest::Approx(-190.0f));
+    }
 
     // The male Brujah's body: its walk is move_and_ranged's, its run its own.
     player.set_value("model", "models/character/pc/male/brujah/armor0/brujah_male_armor_0.mdl");
@@ -2026,6 +2037,39 @@ TEST_CASE("Player: walks, runs and creeps at its body's paces, as vampire.dll re
     REQUIRE(player.teleport(world, {300, -2300, -100}));
     speed_after({}, 1.0f);
     CHECK(speed_after(creep, 2.0f) == doctest::Approx(28.41f * 2.3f).epsilon(0.01));
+
+    // An animation moving the player. A velocity alone is taken as it is; a
+    // sequence's root motion (with its speed upward) is kept within the
+    // fastest pace, the three ways together, its direction kept (the
+    // original's maxspeed: vampire.dll's CheckParameters, 0x1011f140).
+    REQUIRE(player.teleport(world, {300, -2300, -100}));
+    speed_after({}, 1.0f);
+    UserCommand lunge;
+    lunge.yaw = 270;
+    lunge.driven = std::array<float, 2>{0.0f, -1500.0f};
+    player.move(world, lunge, 1.0f / 60.0f);
+    CHECK(player.velocity()[0] == doctest::Approx(0.0f));
+    CHECK(player.velocity()[1] == doctest::Approx(-1500.0f));
+    lunge.driven_up = 0.0f;
+    player.move(world, lunge, 1.0f / 60.0f);
+    CHECK(player.velocity()[0] == doctest::Approx(0.0f));
+    CHECK(player.velocity()[1] == doctest::Approx(-paces.max));
+    lunge.driven = std::array<float, 2>{-900.0f, -1200.0f}; // As fast, aslant.
+    player.move(world, lunge, 1.0f / 60.0f);
+    CHECK(player.velocity()[0] == doctest::Approx(-0.6f * paces.max));
+    CHECK(player.velocity()[1] == doctest::Approx(-0.8f * paces.max));
+    // The speed upward counts, though it moves nothing: as much up as along
+    // leaves the ground 1/sqrt(2) of the pace.
+    lunge.driven = std::array<float, 2>{0.0f, -1500.0f};
+    lunge.driven_up = 1500.0f;
+    player.move(world, lunge, 1.0f / 60.0f);
+    CHECK(player.velocity()[1] == doctest::Approx(-paces.max / std::sqrt(2.0f)));
+    CHECK(player.on_ground());
+    // A slow one is as it is.
+    lunge.driven = std::array<float, 2>{0.0f, -100.0f};
+    lunge.driven_up = 0.0f;
+    player.move(world, lunge, 1.0f / 60.0f);
+    CHECK(player.velocity()[1] == doctest::Approx(-100.0f));
 }
 
 TEST_CASE("Pushers: hw_warrens_4's fan carries the player, and they slip through it to the bottom of the shaft") {

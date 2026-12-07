@@ -1631,8 +1631,9 @@ public:
             simulation_->perception().note_player_action(sim::kObfuscateAttacking);
         }
         // Committed to an attack, the controls do nothing until it is over
-        // (as in the original): the attack's own motion carries the player
-        // (W1 lunges on at about the run's speed, the jabs step in slower).
+        // (as in the original): the attack's own motion carries the player,
+        // no faster than the fastest pace (docs/scripting/melee.md#the-lunge:
+        // W1's lunge and the claws' leap are held to it, the jabs step in whole).
         // Each attack faces where the view looks as it starts
         // (cl_meleefaceattack 1) and keeps that facing while the camera
         // turns freely around the player.
@@ -1646,12 +1647,22 @@ public:
             if (fighter_.count() != faced_attack_) {
                 faced_attack_ = fighter_.count();
                 attack_yaw_ = camera.yaw;
+                std::cout << "attack: " << fighter_.current()->label << "\n";
             }
             cmd.forward = 0;
             cmd.side = 0;
             cmd.jump = false;
             cmd.yaw = attack_yaw_;
-            cmd.driven = fighter_.root_velocity(player_clock_, attack_yaw_);
+            // Its root motion over this frame, as a velocity (the player's
+            // move keeps it within the fastest pace, as the original's does).
+            if (dt > 0) {
+                const auto step = fighter_.root_motion(player_clock_ - dt, player_clock_, attack_yaw_);
+                cmd.driven = std::array<float, 2>{step[0] / dt, step[1] / dt};
+                // (A frenzy's blows are the shadow's, an NPC's: its motion whole.)
+                if (!beast) {
+                    cmd.driven_up = step[2] / dt;
+                }
+            }
         }
         // Feeding (+feed, F; docs/scripting/feeding.md#the-feed-key): while F
         // is down and the player is in no embrace, a feed is tried on whoever

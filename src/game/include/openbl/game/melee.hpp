@@ -160,6 +160,11 @@ public:
     // How fast the attack under way carries the body at `time` (its root
     // motion), over the ground, facing `yaw`; zero when none is.
     std::array<float, 2> root_velocity(float time, float yaw) const;
+    // How far it carries the body between two moments (seconds; its root
+    // motion from the one's cycle to the other's, as CPlayerMove::SetupMove
+    // asks Studio_SeqMovement each frame, vampire.dll 0x101863c9), facing
+    // `yaw`: over the ground, and up. Zero when none is.
+    std::array<float, 3> root_motion(float from, float to, float yaw) const;
     float started() const { return started_; }
     // Counts the attacks started: a new number is a new attack (the same
     // sequence again restarts).

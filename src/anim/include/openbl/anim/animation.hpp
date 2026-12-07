@@ -84,7 +84,8 @@ float sequence_ground_speed(const formats::MdlFile& file, const formats::MdlSequ
 std::size_t pick_weighted(std::span<const int> weights, std::uint32_t& seed);
 // How far its first animation's root motion has carried it by `cycle` (0 to
 // 1), in model space (x forward, y left): along its movement pieces, each
-// linear over its frames.
+// from its start speed to its end speed over its frames (Source's
+// Studio_AnimPosition).
 std::array<float, 3> sequence_root_motion(const formats::MdlFile& file, const formats::MdlSequence& sequence,
                                           float cycle);
 
