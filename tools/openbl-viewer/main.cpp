@@ -4068,14 +4068,17 @@ private:
                 it->second.size = v.size + (1.0f - v.size) * t;
             }
             // The highlight (TgtHightlightParticle) on whom a power aimed at
-            // others is aimed at, kept while the view stays on them.
+            // others is aimed at, kept while the view stays on them: at their
+            // head, as one point (client.dll 0x100a62f6: the target's "Bip01
+            // Head", attach type 2, Bone; it was spread along the whole body).
             if (aim_power_ && aim_target_ != sim::kNoEntity && !aim_power_->highlight_particle.empty()) {
                 const std::string key =
                     "aim|" + aim_power_->highlight_particle + "|" + std::to_string(aim_target_);
                 wanted.insert(key);
                 if (!discipline_effects_.contains(key)) {
                     if (auto fx = start_effect(aim_power_->highlight_particle, static_cast<std::int32_t>(aim_target_),
-                                               "Bip01", true, {}, -1.0f)) {
+                                               "Bip01 Head", false, {}, -1.0f, CharacterEffect::Screen::No,
+                                               CharacterEffect::Fit::Bone)) {
                         discipline_effects_.emplace(key, std::move(*fx));
                     }
                 }
@@ -4542,6 +4545,9 @@ private:
                 const float t = f.end > f.start ? std::clamp((time - f.start) / (f.end - f.start), 0.0f, 1.0f) : 1.0f;
                 it->fixed = {f.from[0] + (to[0] - f.from[0]) * t, f.from[1] + (to[1] - f.from[1]) * t,
                              f.from[2] + (to[2] - f.from[2]) * t};
+                // (place_effect leaves a fixed one where it is: this one moves.
+                // Unplaced, it stayed at the map's origin, where it was made.)
+                particles_->place(it->index, *it->fixed, particles::SystemPlacement{});
             }
             place_effect(*it);
             ++it;
