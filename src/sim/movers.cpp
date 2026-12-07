@@ -5,6 +5,7 @@
 #include "openbl/sim/player.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -958,6 +959,181 @@ private:
     int portal() const { return static_cast<int>(number("portalnumber")); }
 };
 
+// func_elevator (CFuncElevator, vampire.dll; docs/scripting/elevators.md):
+// a brush moved straight up or down between up to eight floors, "floor1" to
+// "floor8" the world heights of its origin at each, "numfloors" of them used,
+// at "speed". It spawns at floor 1, unlocked (0x1020f220: the "locked" key
+// is overwritten there). GotoFloor N (0x1020f3f0), unless it is moving or
+// locked: at floor N already, that floor's outputs again; else it sets off,
+// OnMoveStart (the input's activator) and "startsound", and as it arrives
+// "stopsound", then OnReachFloorAny and OnReachFloorN, itself the activator
+// (0x1020f6c0, 0x1020f700). OnPassFloorAny and OnPassFloorN as it goes by a
+// floor between (its think, 0x1020f5d0). SnapToFloor N puts it there at
+// once, no outputs (0x1020f330); Lock and Unlock (0x1020f2c0, 0x1020f2e0);
+// CallCurrentFloorOutputs, not while moving (0x1020f300).
+class FuncElevator final : public Entity {
+public:
+    FuncElevator(EntityId id, formats::BspEntityPairs kv) : Entity(id, std::move(kv)) {
+        speed_ = std::max(number("speed", 100.0f), 1e-3f);
+        floors_ = std::clamp(static_cast<int>(number("numfloors", 0.0f)), 0, 8);
+        for (int i = 0; i < 8; ++i) {
+            height_[static_cast<std::size_t>(i)] = number("floor" + std::to_string(i + 1), 0.0f);
+        }
+    }
+
+    void spawn(World& world) override {
+        z_ = origin()[2];
+        current_ = 0;
+        target_ = 0;
+        locked_ = false;
+        update_motion(world);
+    }
+
+    bool input(World& world, std::string_view name, std::string_view parameter, EntityId activator,
+               EntityId) override {
+        const int floor = std::atoi(std::string(parameter).c_str()) - 1;
+        if (iequals(name, "GotoFloor")) {
+            go_to(world, floor, activator);
+        } else if (iequals(name, "SnapToFloor")) {
+            if (valid(floor) && floor != current_) {
+                set_next_think(std::nullopt);
+                current_ = target_ = floor;
+                z_ = height(floor);
+                update_motion(world);
+            }
+        } else if (iequals(name, "Lock")) {
+            locked_ = true;
+        } else if (iequals(name, "Unlock")) {
+            locked_ = false;
+        } else if (iequals(name, "CallCurrentFloorOutputs")) {
+            if (current_ >= 0) {
+                reach(world, current_);
+            }
+        } else {
+            return false;
+        }
+        return true;
+    }
+
+    void think(World& world) override {
+        if (current_ >= 0) {
+            return;
+        }
+        const double goal = height(target_);
+        const double step = kMoveStep * speed_;
+        const bool up = goal > z_;
+        z_ = up ? std::min(z_ + step, goal) : std::max(z_ - step, goal);
+        update_motion(world);
+        // The floors gone by (OpenBL: only those strictly between where it
+        // set off and where it goes; the original's think also fires them
+        // for unused floors, heights left at 0, below a lift going up).
+        for (int i = 1; i < floors_; ++i) {
+            auto& passed = passed_[static_cast<std::size_t>(i)];
+            if (!passed && (up ? z_ > height(i) : z_ < height(i))) {
+                passed = true;
+                fire_output(world, "OnPassFloorAny", id());
+                fire_output(world, "OnPassFloor" + std::to_string(i + 1), id());
+            }
+        }
+        if (z_ != goal) {
+            set_next_think(world.time() + kMoveStep);
+            return;
+        }
+        if (const std::string_view s = value("stopsound"); !s.empty()) {
+            world.play_sound(id(), std::string(s));
+        }
+        reach(world, target_);
+    }
+
+    bool is_locked(const World&) const override { return locked_; }
+
+    // OpenBL's saves: where it is, the floor it is at (-1 moving) and is
+    // going to, locked.
+    void save_state(formats::KvNode& out) const override {
+        Entity::save_state(out);
+        formats::add_number(out, "z", z_);
+        formats::add_number(out, "current", current_);
+        formats::add_number(out, "target", target_);
+        formats::add_value(out, "locked", locked_ ? "1" : "0");
+    }
+    void load_state(World& world, const formats::KvNode& in) override {
+        Entity::load_state(world, in);
+        z_ = formats::number_of(in, "z", origin()[2]);
+        current_ = static_cast<int>(formats::number_of(in, "current"));
+        target_ = static_cast<int>(formats::number_of(in, "target"));
+        locked_ = formats::value_of(in, "locked") == "1";
+        update_motion(world);
+        set_next_think(current_ < 0 ? std::optional<double>(world.time() + kMoveStep) : std::nullopt);
+    }
+    // The original's saves: m_nCurrFloor, m_nTargetFloor, m_bLocked, and
+    // where it stood.
+    void restore(World& world, const SavedFields& saved) override {
+        Entity::restore(world, saved);
+        current_ = saved_int(saved, "m_nCurrFloor", 0);
+        target_ = saved_int(saved, "m_nTargetFloor", current_ < 0 ? 0 : current_);
+        locked_ = saved_int(saved, "m_bLocked") != 0;
+        if (const auto at = saved_vec3(saved, "m_vecAbsOrigin")) {
+            z_ = (*at)[2];
+        } else if (current_ >= 0) {
+            z_ = height(current_);
+        }
+        update_motion(world);
+        set_next_think(current_ < 0 ? std::optional<double>(world.time() + kMoveStep) : std::nullopt);
+    }
+
+private:
+    // Floors past numfloors are refused (OpenBL; the original lets one more
+    // through, to whatever height that unused floor has, 0 if unset).
+    bool valid(int floor) const { return floor >= 0 && floor < floors_; }
+    double height(int floor) const { return height_[static_cast<std::size_t>(std::clamp(floor, 0, 7))]; }
+
+    void go_to(World& world, int floor, EntityId activator) {
+        if (current_ < 0 || locked_) {
+            return;
+        }
+        if (floor == current_) {
+            reach(world, floor);
+            return;
+        }
+        if (!valid(floor)) {
+            std::fprintf(stderr, "Elevator asked to go to invalid floor %d\n", floor);
+            return;
+        }
+        const double from = z_, goal = height(floor);
+        for (int i = 0; i < 8; ++i) {
+            const double h = height(i);
+            passed_[static_cast<std::size_t>(i)] = !(std::min(from, goal) < h && h < std::max(from, goal));
+        }
+        target_ = floor;
+        current_ = -1;
+        fire_output(world, "OnMoveStart", activator);
+        if (const std::string_view s = value("startsound"); !s.empty()) {
+            world.play_sound(id(), std::string(s));
+        }
+        set_next_think(world.time() + kMoveStep);
+    }
+
+    void reach(World& world, int floor) {
+        fire_output(world, "OnReachFloorAny", id());
+        fire_output(world, "OnReachFloor" + std::to_string(floor + 1), id());
+        current_ = floor;
+    }
+
+    void update_motion(World& world) {
+        const float dz = static_cast<float>(z_ - origin()[2]);
+        set_motion(world, dz != 0.0f ? std::optional<Transform>(Transform::translate({0.0f, 0.0f, dz})) : std::nullopt);
+    }
+
+    double speed_ = 100.0;
+    int floors_ = 0;
+    std::array<float, 8> height_{};
+    std::array<bool, 8> passed_{};
+    double z_ = 0.0;
+    int current_ = 0; // -1 while moving.
+    int target_ = 0;
+    bool locked_ = false;
+};
+
 } // namespace
 
 void add_mover_classes(EntityClasses& classes) {
@@ -968,6 +1144,7 @@ void add_mover_classes(EntityClasses& classes) {
     classes["prop_mover"] = make<PropMover>();
     classes["func_areaportal"] = make<FuncAreaPortal>();
     classes["func_keyframed_mover"] = make<FuncKeyframedMover>();
+    classes["func_elevator"] = make<FuncElevator>();
     classes["mover_keyframe"] = make<MoverKeyframe>();
     classes["prop_clockhand"] = make<PropClockHand>();
     classes["prop_largehull_ignore"] = make<PropLargeHullIgnore>();

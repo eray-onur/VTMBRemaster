@@ -690,3 +690,27 @@ TEST_CASE("Feeding integration: the victim's OnFedUponBegin and OnFedUponEnd (th
     CHECK(session.scripts().eval("G.Tutorial_Blueblood") == "1");
     CHECK_FALSE(sim::dead(*w.character(victim)));
 }
+
+TEST_CASE("Tutorial integration: the warehouse elevator's button takes it up, its doors and G.Tut_Elev with it") {
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem gfs(*game);
+    game::Session session(gfs, {});
+    session.start("sp_tutorial_1");
+    sim::World& w = session.world();
+    const sim::EntityId lift = w.find("tutelev").front();
+    CHECK(session.scripts().eval("G.Tut_Elev") == "0");
+    // The car's "2" button: the doors close, then the case sends it up the
+    // 199 units from floor 1 (-135) to floor 2 (64) at 100 a second.
+    REQUIRE(w.entity(w.find("elev_button_2").front())->use(w, w.player()->id()));
+    for (int i = 0; i < 150 && session.scripts().eval("G.Tut_Elev") != "1"; ++i) {
+        w.advance(0.1);
+    }
+    CHECK(session.scripts().eval("G.Tut_Elev") == "1");
+    const auto t = w.render_transform(lift);
+    REQUIRE(t);
+    CHECK(t->translation[2] == doctest::Approx(199.0));
+}

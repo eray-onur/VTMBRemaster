@@ -2224,3 +2224,51 @@ TEST_CASE("Beams integration: the Malkavian mansion's beams shine; the Fu lab's 
         CHECK(player.character()->current("Health") > before);
     }
 }
+
+TEST_CASE("Movers: a func_elevator goes floor to floor, passing those between") {
+    RecordingScriptHost scripts;
+    World world(map_from(R"(
+{ "classname" "worldspawn" }
+{ "classname" "func_elevator" "targetname" "lift" "origin" "0 0 -100" "speed" "100" "numfloors" "3"
+  "floor1" "-100" "floor2" "0" "floor3" "100" "locked" "1"
+  "OnMoveStart" ",,,0,-1,start()," "OnReachFloorAny" ",,,0,-1,any()," "OnReachFloor3" ",,,0,-1,third(),"
+  "OnPassFloor2" ",,,0,-1,pass2()," "OnPassFloorAny" ",,,0,-1,passany()," }
+)"),
+                &scripts);
+    world.start();
+    const EntityId lift = named(world, "lift");
+    // At floor 1 and unlocked to begin with, whatever "locked" says.
+    CHECK_FALSE(world.render_transform(lift));
+    world.queue_input("lift", "GotoFloor", "3", 0, kNoEntity, kNoEntity);
+    world.advance(1.5); // 150 of the 200 units: past floor 2.
+    auto t = world.render_transform(lift);
+    REQUIRE(t);
+    CHECK(t->translation[2] > 100.0);
+    CHECK(t->translation[2] < 200.0);
+    std::vector<std::string> said;
+    for (const auto& c : scripts.calls) {
+        said.push_back(c.statement);
+    }
+    CHECK(said == std::vector<std::string>{"start()", "passany()", "pass2()"});
+    // Asked again while moving: nothing.
+    world.queue_input("lift", "GotoFloor", "1", 0, kNoEntity, kNoEntity);
+    world.advance(1.0);
+    CHECK(world.render_transform(lift)->translation[2] == doctest::Approx(200.0));
+    REQUIRE(scripts.calls.size() == 5);
+    CHECK(scripts.calls[3].statement == "any()");
+    CHECK(scripts.calls[4].statement == "third()");
+    // At floor 3, asked for floor 3: its outputs again, no move.
+    world.queue_input("lift", "GotoFloor", "3", 0, kNoEntity, kNoEntity);
+    world.advance(0.1);
+    REQUIRE(scripts.calls.size() == 7);
+    CHECK(scripts.calls[6].statement == "third()");
+    // Locked: it stays; SnapToFloor puts it at floor 1 at once, silently.
+    world.queue_input("lift", "Lock", "", 0, kNoEntity, kNoEntity);
+    world.queue_input("lift", "GotoFloor", "2", 0, kNoEntity, kNoEntity);
+    world.advance(0.5);
+    CHECK(world.render_transform(lift)->translation[2] == doctest::Approx(200.0));
+    world.queue_input("lift", "SnapToFloor", "1", 0, kNoEntity, kNoEntity);
+    world.advance(0.1);
+    CHECK_FALSE(world.render_transform(lift));
+    CHECK(scripts.calls.size() == 7);
+}
