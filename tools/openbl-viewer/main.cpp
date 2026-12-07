@@ -1571,12 +1571,8 @@ public:
             vm.activity = vm_activity_;
             vm.restart = vm_restart_;
             vm.idle = magazine(readied_gun_) > 0 ? "ACT_VM_IDLE" : "ACT_VM_IDLE_EMPTY";
-            // Nosferatu hands for the Nosferatu, else the shared ones.
             const sim::Character* c = player.character();
-            const bool nosferatu = c && sim::clan_name(c->current("Clan")) == "Nosferatu";
-            vm.hands = std::string("models/hands/") + (player_female_ ? "female/" : "male/") +
-                       (nosferatu ? std::string("nosferatu/v_nosferatu_") : std::string("shared/v_shared_")) +
-                       (player_female_ ? "fem_hands.mdl" : "male_hands.mdl");
+            vm.hands = view_hands(c);
             // The game's fovs are horizontal at 4:3: default_fov 75, viewmodel_fov 54.
             // (The camera's fov is vertical: tan(h / 2) = tan(v / 2) * 4 / 3.)
             vm.lateral_scale = std::tan(glm::radians(camera.fov) * 0.5f) * (4.0f / 3.0f) / std::tan(glm::radians(27.0f));
@@ -1609,10 +1605,7 @@ public:
                 vm.alpha = player.character() ? obfuscate_alpha(*player.character()) : 1.0f;
                 vm.activity = vm.idle = "ACT_VM_PRIMARYATTACK";
                 const sim::Character* c = player.character();
-                const bool nosferatu = c && sim::clan_name(c->current("Clan")) == "Nosferatu";
-                vm.hands = std::string("models/hands/") + (player_female_ ? "female/" : "male/") +
-                           (nosferatu ? std::string("nosferatu/v_nosferatu_") : std::string("shared/v_shared_")) +
-                           (player_female_ ? "fem_hands.mdl" : "male_hands.mdl");
+                vm.hands = view_hands(c);
                 vm.lateral_scale = std::tan(glm::radians(camera.fov) * 0.5f) * (4.0f / 3.0f) / std::tan(glm::radians(27.0f));
                 vm.rate = c ? sim::celerity_rate(*c) : 1.0f;
                 view_model_ = vm;
@@ -5472,6 +5465,19 @@ private:
         gun_ready_ = true;
         view_activity("ACT_VM_DRAW");
         return true;
+    }
+    // The hands under a view model: the Nosferatu's for the Nosferatu, else
+    // the shared ones, by sex. The files are named unevenly (the shared
+    // female's "female_hands", as client.dll names it at 0x102c6674; the
+    // Nosferatu female's "fem_hands").
+    std::string view_hands(const sim::Character* c) const {
+        const bool nosferatu = c && sim::clan_name(c->current("Clan")) == "Nosferatu";
+        if (nosferatu) {
+            return player_female_ ? "models/hands/female/nosferatu/v_nosferatu_fem_hands.mdl"
+                                  : "models/hands/male/nosferatu/v_nosferatu_male_hands.mdl";
+        }
+        return player_female_ ? "models/hands/female/shared/v_shared_female_hands.mdl"
+                              : "models/hands/male/shared/v_shared_male_hands.mdl";
     }
     void view_activity(const char* activity) {
         vm_activity_ = activity;
