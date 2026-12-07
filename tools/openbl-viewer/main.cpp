@@ -4041,6 +4041,62 @@ private:
                 }
             }
         }
+        // A power's particles kept as long as what they belong to: `block`'s
+        // on `on`, one each by `prefix` (the one-shot env_particles are
+        // played as a hit begins: play_discipline_fx).
+        const auto lasting = [&](const std::string& prefix, const formats::DisciplineBlock& block, sim::EntityId on) {
+            const bool mine = player && on == player->id();
+            const std::int32_t body = mine ? render::CharacterRenderer::kPlayerBody : static_cast<std::int32_t>(on);
+            for (const formats::DisciplineTargetParticle& part : block.particles) {
+                if ((part.first_person && !mine) || formats::iequals(part.entity, "env_particle")) {
+                    continue;
+                }
+                std::string type = part.attach_type;
+                std::transform(type.begin(), type.end(), type.begin(),
+                               [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                const bool tree = type.starts_with("bonetree");
+                const auto screen = type == "screencenter"   ? CharacterEffect::Screen::Center
+                                    : type == "screenborder" ? CharacterEffect::Screen::Border
+                                                             : CharacterEffect::Screen::No;
+                const std::string key = prefix + "|" + part.name + "|" + part.attach_name + "|" + type;
+                wanted.insert(key);
+                if (!discipline_effects_.contains(key)) {
+                    if (auto fx = start_effect(part.name, body, tree ? std::string("Bip01") : part.attach_name, tree, {},
+                                               -1.0f, screen,
+                                               tree || screen != CharacterEffect::Screen::No
+                                                   ? CharacterEffect::Fit::BoneOrigin
+                                                   : CharacterEffect::Fit::Bone)) {
+                        discipline_effects_.emplace(key, std::move(*fx));
+                    }
+                }
+            }
+        };
+        // Presence about the player (docs/scripting/disciplines.md#presence):
+        // Fx_Presence going on starts the power of the rating's level on
+        // its bearer (vampire.dll 0x101f8ac0: its Effect_Src_Instant, the
+        // waves along the body, the nova at the spine, the rings in the
+        // view), and its coming off ends it (0x101e40b0).
+        if (walking_ && player && player->character() && player->character()->fx("Fx_Presence") > 0) {
+            const int rating = std::clamp(player->character()->current("Presence"), 1, 5);
+            for (const formats::DisciplineTarget& p : simulation_->rules()->discipline_targets) {
+                if (formats::iequals(p.discipline, "Presence") && p.level == rating) {
+                    lasting("presence", p.source_instant, player->id());
+                    break;
+                }
+            }
+        }
+        // A hit with no time of its own (Duration -1: Presence's daze and
+        // mesmerizing, Blood Shield's): its Effect_Tgt_Hit while it lasts.
+        for (const sim::DisciplineHit& h : simulation_->discipline_hits().hits()) {
+            if (h.until >= 0) {
+                continue;
+            }
+            if (const formats::DisciplineBlock* table = hit_table(h)) {
+                if (const formats::DisciplineBlock* fx = table->block("Effect_Tgt_Hit")) {
+                    lasting("hit|" + std::to_string(h.target) + "|" + h.power + "|" + h.table, *fx, h.target);
+                }
+            }
+        }
         // The player's own are drawn only in the view they belong to
         // (C_EnvParticle::ShouldDraw, client.dll 0x100aef40: one on the
         // body while the camera is third person or turning to it; and
@@ -4234,8 +4290,13 @@ private:
             discipline_victims_.begin(*simulation_, npc_actions_, npc_combat_, npc_reactions_, h, fight_clock_);
             if (const formats::DisciplineBlock* table = hit_table(h)) {
                 if (const formats::DisciplineBlock* fx = table->block("Effect_Tgt_Hit")) {
-                    play_discipline_fx(*fx, h.target, h.until, time);
+                    // (One with no time of its own keeps its particles
+                    // while it lasts, above: here its sounds and one-shots.)
+                    play_discipline_fx(*fx, h.target, h.until, time, h.until < 0);
                 }
+            }
+            if (h.aura) {
+                std::cout << "discipline: " << h.name << " on " << h.target << " (" << h.table << ")\n";
             }
         }
         for (const sim::DisciplineHit& h : simulation_->discipline_hits().take_ended()) {
@@ -4861,7 +4922,10 @@ private:
     // Effect_Tgt_Hit and the ends') on `on`: a bone's, the bone tree's or
     // the screen's (the caster's only), kept to the hit's end (world time
     // `world_until`; below 0, a few seconds), an env_particle's a few seconds.
-    void play_discipline_fx(const formats::DisciplineBlock& fx, sim::EntityId on, double world_until, float time) {
+    // `kept`: its lasting particles are shown elsewhere while what they
+    // belong to lasts (update_character_effects): only the one-shots here.
+    void play_discipline_fx(const formats::DisciplineBlock& fx, sim::EntityId on, double world_until, float time,
+                            bool kept = false) {
         const sim::Player* p = simulation_->player();
         const bool mine = p && on == p->id();
         const std::int32_t body = mine ? render::CharacterRenderer::kPlayerBody : static_cast<std::int32_t>(on);
@@ -4869,6 +4933,9 @@ private:
             world_until < 0 ? time + 4.0f : time + static_cast<float>(std::max(0.0, world_until - simulation_->time()));
         for (const formats::DisciplineTargetParticle& part : fx.particles) {
             if (part.first_person && !mine) {
+                continue;
+            }
+            if (kept && !formats::iequals(part.entity, "env_particle")) {
                 continue;
             }
             std::string type = part.attach_type;

@@ -322,6 +322,15 @@ public:
     bool can_carry_one_more(std::string_view item) const;
     // Items carried, by classname, with how many.
     std::map<std::string, int, ILess> items;
+    // Presence about it (CBaseCombatCharacter::UpdatePresenceEffect,
+    // vampire.dll 0x10322b40; docs/scripting/disciplines.md#presence):
+    // `presence_penalty`, the highest level of Presence at work on someone
+    // not its friend whose effect radius it stands in (its "shaky hands",
+    // 0x103232b0), and `presence_benefit`, what a friend's gives it by how
+    // near it stands (0x10323210). Close_Combat_Brawl, Close_Combat_Melee
+    // and Ranged_Combat take the benefit less the penalty (0x101e589d).
+    // DisciplineHits::update_presence keeps them.
+    int presence_penalty = 0, presence_benefit = 0;
     // Whether it may wield `item` (Inventory_Can_Wield, vampire.dll
     // 0x10335a70): its Excluded_Equipment stat names a table of items.txt
     // (ExcludedEquipTables), which the item's equip_mask must pass. With

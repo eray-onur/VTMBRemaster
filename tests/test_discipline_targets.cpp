@@ -367,6 +367,190 @@ TEST_CASE("Discipline targets integration: Trance and Blood Strike on a pedestri
     CHECK(hits.use(w, player, *trance, victim, rng) == sim::UseOutcome::NoBlood);
 }
 
+TEST_CASE("Discipline targets integration: Presence about the player, its hits by nearness and its numbers") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    vfs::GameFileSystem gfs(*dir);
+    game::Session session(gfs, {});
+    session.start("sm_hub_1");
+    sim::World& w = session.world();
+    sim::Player& player = *w.player();
+    sim::Character& me = *player.character();
+    const auto folk = w.find("pedestrian_male");
+    REQUIRE_FALSE(folk.empty());
+    const sim::EntityId victim = folk.front();
+    const formats::Vec3 at = player.feet();
+    // Set `away` units before the player, then every character has looked
+    // (each does every 0.2 to 0.4 s).
+    const auto stand = [&](float away) {
+        for (int i = 0; i < 5; ++i) {
+            w.entity(victim)->place(w, {at[0] + away, at[1], at[2]}, 180.0f);
+            w.advance(0.1);
+        }
+        w.entity(victim)->place(w, {at[0] + away, at[1], at[2]}, 180.0f);
+    };
+    sim::DisciplineHits& hits = w.discipline_hits();
+    sim::Character& them = *w.character(victim);
+    const auto under = [&]() -> const sim::DisciplineHit* {
+        for (const sim::DisciplineHit& h : hits.hits()) {
+            if (h.aura && h.target == victim) {
+                return &h;
+            }
+        }
+        return nullptr;
+    };
+    const auto dazed = [&](const char* group) {
+        return std::count(them.effects().begin(), them.effects().end(), std::string(group)) == 1;
+    };
+    // The data: the five powers' reaches, the discipline's effect radii.
+    const std::vector<formats::DisciplineTarget>& all = w.rules()->discipline_targets;
+    const float reach[5] = {150, 250, 350, 500, 700};
+    for (int level = 1; level <= 5; ++level) {
+        const formats::DisciplineTarget* p = power(all, "Presence-" + std::to_string(level));
+        REQUIRE(p);
+        CHECK(p->discipline == "Presence");
+        CHECK(p->level == level);
+        CHECK(p->range == reach[level - 1]);
+    }
+    const formats::StatDef* presence = w.rules()->stat("Presence");
+    REQUIRE(presence);
+    CHECK(presence->tables.at("Presence_Effect_Radius") == std::vector<int>{0, 512, 640, 768, 896, 1024});
+    CHECK(presence->tables.at("Presence_Combat_Benefit") == std::vector<int>{0, 3, 3, 3, 2, 2, 2, 2, 1, 1, 1});
+
+    // Without it, nothing.
+    stand(100.0f);
+    CHECK(under() == nullptr);
+    CHECK(them.presence_penalty == 0);
+
+    // Presence 1: its group raises Fx_Presence, which is what has the
+    // player's Presence about them. The pedestrian 100 units off is within
+    // the power's 150: under its hit (the human one: no time of its own,
+    // the level's group on it), and within the effect radius, its attack
+    // feats down by the level.
+    me.set("Presence", 1);
+    me.set("BloodPool", 10);
+    REQUIRE(sim::activate_discipline(me, "Presence") == sim::Activation::Activated);
+    CHECK(me.fx("Fx_Presence") == 1);
+    CHECK(me.current("BloodPool") == 9);
+    const int brawl = *them.trait("Close_Combat_Brawl");
+    const int soak = *them.trait("Soak_vs_Bashing");
+    hits.take_begun();
+    stand(100.0f);
+    const sim::DisciplineHit* h = under();
+    REQUIRE(h);
+    CHECK(h->power == "Presence_Level1");
+    CHECK(h->table == "Hit_Human");
+    CHECK(h->caster == player.id());
+    CHECK(h->until < 0);
+    CHECK(h->effect == "Discipline (Presence-Level1)");
+    CHECK(h->schedule.empty());
+    CHECK(dazed("Discipline (Presence-Level1)"));
+    CHECK(hits.take_begun().size() == 1); // Once: not again while it lasts.
+    CHECK(them.presence_penalty == 1);
+    CHECK(them.presence_benefit == 0);
+    CHECK(*them.trait("Close_Combat_Brawl") < brawl);
+    CHECK(*them.trait("Soak_vs_Bashing") == soak); // The three attack feats only.
+    CHECK(me.current("BloodPool") == 9);           // The power's own BloodCost is not paid.
+    // Out of the power's reach but within the radius (512): the hit ends,
+    // unbroken, its group off; the penalty stays.
+    hits.take_ended();
+    stand(300.0f);
+    CHECK(under() == nullptr);
+    CHECK_FALSE(dazed("Discipline (Presence-Level1)"));
+    {
+        const auto ended = hits.take_ended();
+        REQUIRE(ended.size() == 1);
+        CHECK(ended[0].aura);
+        CHECK_FALSE(ended[0].interrupted);
+    }
+    CHECK(them.presence_penalty == 1);
+    CHECK(*them.trait("Close_Combat_Brawl") == std::max(brawl - 1, 0));
+    // Out of the radius: nothing of it.
+    stand(600.0f);
+    CHECK(them.presence_penalty == 0);
+    CHECK(*them.trait("Close_Combat_Brawl") == brawl);
+    // Near again: the hit anew.
+    stand(100.0f);
+    CHECK(under() != nullptr);
+    // A Trance cast on it lies beside Presence's hit, neither ending the other.
+    me.set("Dominate", 1);
+    const formats::DisciplineTarget* trance = power(all, "Trance");
+    REQUIRE(trance);
+    std::mt19937 rng{3};
+    REQUIRE(hits.use(w, player, *trance, victim, rng) == sim::UseOutcome::Used);
+    CHECK(hits.hits().size() == 2);
+    CHECK(under() != nullptr);
+    // Presence over: every hit of it ends and the numbers go; the Trance stays.
+    sim::end_discipline(me, "Presence");
+    CHECK(me.fx("Fx_Presence") == 0);
+    w.advance(0.05);
+    CHECK(under() == nullptr);
+    CHECK(them.presence_penalty == 0);
+    REQUIRE(hits.hits().size() == 1);
+    CHECK(hits.hits()[0].name == "Trance");
+    w.advance(20.0);
+    CHECK(hits.hits().empty());
+
+    // A follower of the player is a friend: no hit (the power's
+    // No_Friends), and a benefit by how near it stands, of the radius' ten
+    // bands (51.2 units each at level 1): 3, 2, 1.
+    w.entity(victim)->input(w, "SetFollowerBoss", "!player", player.id(), player.id());
+    me.set("BloodPool", 10);
+    REQUIRE(sim::activate_discipline(me, "Presence") == sim::Activation::Activated);
+    stand(100.0f);
+    CHECK(under() == nullptr);
+    CHECK(them.presence_penalty == 0);
+    CHECK(them.presence_benefit == 3);
+    CHECK(*them.trait("Close_Combat_Brawl") == brawl + 3);
+    stand(300.0f);
+    CHECK(them.presence_benefit == 2);
+    stand(450.0f);
+    CHECK(them.presence_benefit == 1);
+    stand(600.0f);
+    CHECK(them.presence_benefit == 0);
+    sim::end_discipline(me, "Presence");
+    w.advance(0.05);
+    w.entity(victim)->input(w, "SetFollowerBoss", "", player.id(), player.id());
+
+    // Presence 3: 350 units' reach, and one in five of those who come
+    // within it is mesmerized: rolled once each time, not while it lasts.
+    me.set("Presence", 3);
+    me.set("BloodPool", 10);
+    REQUIRE(sim::activate_discipline(me, "Presence") == sim::Activation::Activated);
+    CHECK(me.current("Active_Presence") == 3);
+    int mesmerized = 0, plain = 0;
+    for (int i = 0; i < 40; ++i) {
+        me.set("BloodPool", 10);
+        if (me.current("Active_Presence") < 3) {
+            REQUIRE(sim::activate_discipline(me, "Presence") == sim::Activation::Activated);
+        }
+        stand(100.0f); // (In plain sight; farther along, the street's furniture is in the way.)
+        const sim::DisciplineHit* now = under();
+        REQUIRE(now);
+        CHECK(now->power == "Presence_Level3");
+        CHECK(them.presence_penalty == 3);
+        if (now->table == "Hit_Human_Mesmerized") {
+            ++mesmerized;
+            CHECK(now->schedule == "SCHED_TROIKA_D_MESMERIZE");
+            CHECK(now->npc_flag == "D_CALM");
+            CHECK(now->effect == "Discipline (Presence-Level3)"); // Inherited from Hit_Human.
+        } else {
+            ++plain;
+            CHECK(now->table == "Hit_Human");
+        }
+        stand(400.0f);
+        CHECK(under() == nullptr);
+        CHECK(them.presence_penalty == 3); // 768 units' radius.
+    }
+    MESSAGE("Presence 3 on forty who came near: " << mesmerized << " mesmerized, " << plain << " dazed");
+    CHECK(mesmerized >= 3);
+    CHECK(mesmerized <= 14);
+    CHECK(plain >= 26);
+}
+
 TEST_CASE("Discipline targets integration: Blood Shield takes half of each damage until its buffer is spent") {
     const auto dir = test::game_dir();
     if (!dir) {

@@ -11,6 +11,7 @@
 
 #include <map>
 #include <random>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -70,6 +71,11 @@ struct DisciplineHit {
     bool interrupted = false; // Ended by damage or a bump rather than its time.
     // It gave a HealthBuffer (Blood Shield): it ends when that is spent.
     bool buffer = false;
+    // Presence's: laid on whoever stands near its bearer, not cast
+    // (update_presence). It lies beside whatever other hit holds the
+    // target, and ends when the target is out of the power's Range or the
+    // Presence is over.
+    bool aura = false;
 };
 
 enum class UseOutcome {
@@ -102,8 +108,28 @@ public:
     // arrival.
     UseOutcome use(World& world, Player& player, const formats::DisciplineTarget& power, EntityId target,
                    std::mt19937& rng);
-    // Ends the hits whose time is up, lands the flights that have arrived.
+    // Ends the hits whose time is up, lands the flights that have arrived,
+    // and keeps Presence (update_presence).
     void advance(World& world);
+    // Presence about its bearer (docs/scripting/disciplines.md#presence).
+    // Fx_Presence, which Discipline (Presence-Awe) raises while
+    // Active_Presence is up, has a character on the list of those with
+    // Presence about them (AddToPresenceList, vampire.dll 0x10323370); here
+    // the player, the NPCs using no disciplines yet. Every other character
+    // looks at that list every 0.2 to 0.4 seconds
+    // (CBaseCombatCharacter::UpdatePresenceEffect, 0x10322b40):
+    // - the level's power (Presence_Level1 to 5) lands its hit on it while
+    //   it stands within the power's Range (150 to 700) in sight of the
+    //   bearer, is no friend of theirs and is not under that hit already
+    //   (0x101e34c0, CanAffect 0x101e1a60); out of the Range, the hit ends.
+    //   So the chance to be mesmerized is rolled once each time it comes
+    //   within reach;
+    // - within the discipline's Presence_Effect_Radius (512 to 1024), one
+    //   who is no friend has the level as its presence_penalty, a friend
+    //   its presence_benefit by Presence_Combat_Benefit (3 near to 1 far,
+    //   over Presence_Combat_Ranges' ten bands).
+    // With no one on the list every Presence hit ends and the numbers go.
+    void update_presence(World& world);
     const std::vector<DisciplineFlight>& flights() const { return flights_; }
     std::vector<DisciplineFlight> take_flights() { return std::exchange(flights_begun_, {}); }
     // ShouldRemove_OnTakeDamage and _OnWasBumped: the hits on `victim` so marked end.
@@ -138,6 +164,9 @@ private:
     std::vector<DisciplineHit> hits_, begun_, ended_;
     std::vector<DisciplineFlight> flights_, flights_begun_;
     std::map<std::string, double> ready_;
+    std::map<EntityId, double> presence_next_; // When each character next looks at the Presence about it.
+    std::set<EntityId> presence_marked_;       // Those with a penalty or a benefit of it now.
+    bool presence_on_ = false;
     std::mt19937 rng_{20041116};
 };
 

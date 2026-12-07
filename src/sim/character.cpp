@@ -1017,7 +1017,14 @@ std::optional<int> Character::trait(std::string_view name) const {
                 const int divisor = slash == std::string::npos ? 1 : std::atoi(base.c_str() + slash + 1);
                 sum += std::max(0, current(stat)) / std::max(divisor, 1);
             }
-            return sum;
+            // Presence about it, on the three feats blows and shots are
+            // made with; and no feat is less than nothing (the original
+            // holds each within 0 and its most, 0x101e5a08).
+            if (iequals(name, "Close_Combat_Brawl") || iequals(name, "Close_Combat_Melee") ||
+                iequals(name, "Ranged_Combat")) {
+                sum += presence_benefit - presence_penalty;
+            }
+            return std::max(sum, 0);
         }
     }
     const auto v = stat(name);

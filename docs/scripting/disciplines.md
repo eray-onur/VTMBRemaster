@@ -33,7 +33,7 @@ Using one is the matching stat in **ActiveDisciplines** (`Active_Celerity`, the 
 | 3 | `Fx_Mild_Shake` | `Discipline (Thaumaturgy)` | a screen shake at the character: amplitude 5, frequency 5, 0.3 s, radius 750 | |
 | 4 | `Fx_Motion_Trail` | `Discipline (Celerity1)` to `5`: 1 to 5 | added to the character's motion-trail count (+0x1484), kept within 0 and 5 ([Celerity](#celerity)) | taken off it |
 | 5 | `Fx_Model_Wolf` | `Discipline (Protean-Wolf_Form)` | the war form: an `npc_VWolfMorph` (`0x101f88cd`; not built yet) | the form back (`0x101f9177`) |
-| 6 | `Fx_Presence` | `Discipline (Presence-Awe)` | the character joins the list of those with Presence about them and its power starts (`0x101f8ac0`; not built yet) | leaves it (`0x101f927a`) |
+| 6 | `Fx_Presence` | `Discipline (Presence-Awe)` | the character joins the list of those with Presence about them and the power of its rating starts on it (`0x101f8ac0`; [Presence](#presence)) | leaves it, the power ended (`0x101f927a`) |
 | 7 | `Fx_Supernatural_Level` | nothing | a call with the character, its place and the value (`0x101f8b46`; not read further) | |
 | 8 | `Fx_Fortitude` | `Discipline (FortitudeFX)` | | render fx 0x19 or 0x1a cleared ([Fortitude](#fortitude)) |
 | 9 | `Fx_Bloodshield` | `Discipline (Thaumaturgy-Bloodshield)` | render fx 0x24, the shield's look on the body ([Blood Shield](#blood-shield)) | 0x24 or 0x25 cleared |
@@ -154,6 +154,39 @@ What it shows:
 - **A killing blow** (`Event_TookLife` on the killer, `0x1017fb30`): `D_Potence_DeathBlow_Emitter` at the victim's `Bip01 Spine2` and `D_Potence_DeathBlow2_Emitter` at its feet, and a screen shake from `rules.txt`'s `Discipline_Info/Potence_ScreenShake` (amplitude 10, frequency 200, 0.5 s, radius 750; `vampire.dll`'s defaults 25, 150, 1, 750), started at the player (`game::ScreenShake`, Source's client shake: a new random offset up to the amplitude and roll up to a quarter of it every 1 / frequency seconds, scaled by the time left squared and a sine quickening as it ends).
 
 
+## Presence
+
+"The dread Presence of the vampire can strike mortal fear into the hearts of his opponents." Sixteen seconds and a blood point at every level. It is an instant discipline like Celerity, but what it does to others is one of the powers of `disciplinetgt_003.txt` (`Presence_Level1` to `5`), laid on whoever stands near rather than cast.
+
+**Its bearer.** `Active_Presence`'s first action puts `Discipline (Presence-Awe)` in force, which raises `Fx_Presence` (and a reaction, below). That group going on (`vampire.dll` `0x101f8ac0`) adds the character to a list of those with Presence about them (`AddToPresenceList`, `0x10323370`) and starts the power of its rating's level on it (`0x101e3560`): the power's `Effect_Src_Instant`, golden waves along the body (`D_Presence_Cast_EmitterN`), a nova at the spine (`D_Presence_Nova_EmitterN`), and for a player in first person rings in the view (`D_Presence_Hud_EmitterN`). Coming off, it leaves the list and the power ends on it (`0x101f927a`, `0x101e40b0`).
+
+**Everyone else** looks at that list every 0.2 to 0.4 seconds (`CBaseCombatCharacter::UpdatePresenceEffect`, `0x10322b40`), and for each bearer on it that is not itself:
+
+- **The power's hit** (`0x101e34c0`, with the bearer's `Active_Presence` as the level). If `CanAffect` holds (`0x101e1a60`: alive; no friend of the bearer, by the power's `No_Friends`: the two have the same boss, one is the other's, or they share a squad; within the power's `Range` of it; not under this power's hit already; nothing solid on the line between the two's middles), the hit lands as a cast one does, by the power's tables. If it fails for the distance alone, the hit it has ends. So a hit lasts while its victim stays within reach, and its chance is rolled once each time the victim comes within it.
+
+  | Level | `Range` | A human's hit | Mesmerized instead |
+  |---|---|---|---|
+  | 1 | 150 | `Discipline (Presence-Level1)`: Strength, Wits and Perception -1 | |
+  | 2 | 250 | -2 | 10% |
+  | 3 | 350 | -3 | 20% |
+  | 4 | 500 | -4, and Stamina -2 | 25% (the help text's 20% is a later table's, which no human reaches) |
+  | 5 | 700 | -5, and Stamina -4 | 25% |
+
+  Each hit has `Duration` -1 (it lasts until taken off), `Flinch` 50% and a daze about the head (`D_Presence_Daze_Emitter`). `Hit_Human_Mesmerized` is the same hit with `SCHED_TROIKA_D_MESMERIZE` (the victim stands entranced: `ACT_DISPOSITION_MESMERIZED`), the NPC flag `D_CALM` ([voices.md](voices.md)) and `D_Presence_Mezmerize_Emitter`. The tables go by the victim's `DisciplineStrata` first: strata 1 to 6 take the human hit (at levels 4 and 5 the first two can be mesmerized too, 10% and 25%), stratum 7 and bosses nothing. A supernatural without a stratum's table shrugs it off below level 4 (`Hit_Supernatural_NoEffect`, three seconds of the resist effect, again and again while it stays) and from there takes a weaker hit (`Hit_Supernatural`: the group of two levels lower) with 10% and 20% to be mesmerized. The power's own `BloodCost` is not paid: the discipline's blood point is.
+- **The numbers**, strictly within the discipline's `Presence_Effect_Radius` (512, 640, 768, 896, 1024 by level, wider than the hits). One who is neither the bearer's friend nor liked by it (the relation `D_LI`) is an enemy: its "shaky hands" become the highest such level about it (+0xe88). A friend gets a benefit (+0xe80): the radius is cut in `Presence_Combat_Ranges` bands (10), and `Presence_Combat_Benefit` gives 3 in the nearest three, 2 in the next four, 1 in the last three. The feats blows and shots are made with, `Close_Combat_Brawl`, `Close_Combat_Melee` and `Ranged_Combat`, take the benefit less the penalty (`GetPresenceBenefit` and `GetShakyHandsPenalty` in the feat's reckoning, `0x101e589d`), before the feat is held within 0 and its most. A player among the enemies also gets a screen shake and a view punch by how deep in the radius they stand (`Presence_Jitter_Scalar` and `_Speed`).
+
+So Presence 3 about the player: a thug 300 units off has Strength, Wits and Perception down 3 and its three attack feats down 3 more, and one in five is mesmerized instead of fighting; one 600 units off keeps its stats and still has the feats down 3.
+
+With no one left on the list, each character's next look takes its Presence hit off and its numbers back to nothing (`0x10322bec`, `0x101e3ff0`).
+
+**Reactions.** `Discipline (Presence-Awe)` also adds `Reaction (Presence-Awe)`, and each level above the first `Reaction (Presence-General)`: others' disposition to the bearer +20, and +10 a level (`reactions000.txt`). Not built: OpenBL has no dispositions yet.
+
+Code: `sim::DisciplineHits::update_presence` (the list is the player: OpenBL's NPCs use no disciplines yet), `DisciplineHit::aura`, `sim::Character::presence_penalty` and `presence_benefit`, read by `Character::trait`. A Presence hit lies beside whatever cast hit holds the same victim; OpenBL's cast hits still replace one another. The viewer shows the bearer's effects while `Fx_Presence` lasts and a lasting hit's particles while the hit does (which Blood Shield's now do too: they stopped after four seconds). Test: `tests/test_discipline_targets.cpp`.
+
+*OpenBL's:* a friend, for the hits, is a follower of the bearer (its `follower_boss`); for the numbers also an NPC whose `player_reaction` is `D_LI`. An enemy that leaves the radius loses the penalty at its next look; the original's keeps it until no one has Presence on ([ORIGINAL_ISSUES.md](../ORIGINAL_ISSUES.md)). When Presence ends the hits end at once, not at each victim's next look.
+
+Not built: a hit's `Flinch` and `Knockback` chances (no power's are); the shake and punch of a player under an NPC's Presence; the help text's "reduced rate of attack", for which no code of its own was found.
+
 ## Protean
 
 `Active_Protean`'s actions, each level keeping those below it (their conditions are `">0"`, `">1"`, ...; 25 seconds and a blood point at every level):
@@ -170,4 +203,4 @@ What it shows:
 
 Not yet: the war form's wolf (`Fx_Model_Wolf`), and Protean's time not running out while in it.
 
-Not yet: what the effects do beyond the numbers (NPCs' moods for Auspex, Presence's awe: they need movement, combat, NPCs and their rendering), Numina. (The powers aimed at others are [below](#powers-aimed-at-others); the sounds play.)
+Not yet: what the effects do beyond the numbers (NPCs' moods for Auspex), Numina. (The powers aimed at others are [below](#powers-aimed-at-others); the sounds play.)
