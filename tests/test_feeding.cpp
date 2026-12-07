@@ -659,3 +659,34 @@ TEST_CASE("Feeding integration: a victim with its back to a wall throws the play
     MESSAGE("thrown from " << held[0] << "," << held[1] << " to " << after[0] << "," << after[1]);
     CHECK(std::abs(after[0] - held[0]) + std::abs(after[1] - held[1]) > 8.0f);
 }
+
+TEST_CASE("Feeding integration: the victim's OnFedUponBegin and OnFedUponEnd (the tutorial's civilian)") {
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem gfs(*game);
+    game::Session session(gfs, {});
+    session.start("sp_tutorial_1");
+    sim::World& w = session.world();
+    sim::Player& player = *w.player();
+    // The civilian Jack has the player feed on: blueblood_maker's child,
+    // whose OnFedUponEnd sets G.Tutorial_Blueblood = 1 (the line he says
+    // next asks for it) and enables trig_dialog_outside_chopshop.
+    if (w.find("blueblood").empty()) {
+        w.fire_input(w.find("blueblood_maker").front(), "Spawn", "", sim::kNoEntity, sim::kNoEntity);
+        w.advance(0.1);
+    }
+    REQUIRE_FALSE(w.find("blueblood").empty());
+    const sim::EntityId victim = w.find("blueblood").front();
+    CHECK(session.scripts().eval("G.Tutorial_Blueblood") == "0");
+    player.begin_feeding(w, victim, 0, false);
+    REQUIRE(player.feeding() == victim);
+    w.advance(0.1);
+    CHECK(session.scripts().eval("G.Tutorial_Blueblood") == "0");
+    player.stop_feeding(w);
+    w.advance(0.1);
+    CHECK(session.scripts().eval("G.Tutorial_Blueblood") == "1");
+    CHECK_FALSE(sim::dead(*w.character(victim)));
+}

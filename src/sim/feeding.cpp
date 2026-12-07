@@ -266,6 +266,12 @@ void Player::begin_feeding(World& world, EntityId victim, int bonus, bool seduct
     f.loop = loop(id(), world.scheme_sound(mine, on + "loop"), 75);
     f.victim_loop = loop(victim, world.scheme_sound(character_sound_folder(world, victim), "fed_upon_loop"), 75);
     feeding_ = f;
+    // The victim's OnFedUponBegin, the feeder its activator (vampire.dll
+    // 0x1026cf3d; not for a zombie's feed, grapple type 8). The tutorial's
+    // civilian sets G.Tutorial_Blueblood with its OnFedUponEnd.
+    if (Entity* e = world.entity(victim)) {
+        e->fire_output(world, "OnFedUponBegin", id());
+    }
 }
 
 void Player::stop_feeding(World& world) {
@@ -282,6 +288,11 @@ void Player::stop_feeding(World& world) {
     }
     const Feeding f = *feeding_;
     feeding_.reset();
+    // The victim's OnFedUponEnd as the feed ends, drained or let go
+    // (vampire.dll 0x1026d00c), the feeder its activator.
+    if (Entity* e = world.entity(f.victim)) {
+        e->fire_output(world, "OnFedUponEnd", id());
+    }
     // FeedEnd (0x10169660): a Ventrue (the player's template Is_Blueblood,
     // FeedsOnBlueBloodsOnly) who drank a commoner: of a Tramp, sick one time
     // in two; of anyone else, nothing (nor the checks below). Then bad
