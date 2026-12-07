@@ -223,6 +223,29 @@ public:
     // Disciplines' sounds (stats.txt's Snd_ActivateUI, Snd_MaintainUI,
     // Snd_DeactivateUI): played as powers start, last and end (the world calls it each tick).
     void discipline_sounds(World& world);
+    // The war form (Protean 5; docs/scripting/disciplines.md#the-war-form).
+    // Fx_Model_Wolf going on or coming off starts a change of kWolfMorph
+    // seconds (vampire.dll 0x101f88cd, 0x101f9177): the body fades out as a
+    // double of what it changes into fades in over it, their skeletons
+    // changing one into the other; at its end the body is the double's
+    // model (the player's update, 0x1016be10). The world calls wolf_tick
+    // each tick. The map's events_player get OnWolfMorphBegin as each
+    // change starts, and (OpenBL's: the original fires it nowhere)
+    // OnWolfMorphEnd as it ends.
+    static constexpr double kWolfMorph = 2.0;
+    static constexpr const char* kWolfModel =
+        "models/character/monster/animalism_beastform/animalism_beastform.mdl";
+    void wolf_tick(World& world);
+    // m_bWolf: from the start of the change into the beast until the end of
+    // the change back. The view is third person meanwhile (0x1015ff40) and
+    // no frenzy is checked for (0x1033ed64: sim::Frenzy::check).
+    bool wolf() const { return wolf_; }
+    // Its body is the beast's (kWolfModel), not its own.
+    bool wolf_body() const { return wolf_body_; }
+    // The change under way: when it started (the world's time; below 0:
+    // none) and whether what it changes into is the beast.
+    double wolf_morph_start() const { return wolf_morph_start_; }
+    bool wolf_morph_to_beast() const { return wolf_want_; }
     // The slow healing: a point every few seconds (UpdateVampHeal_HOT).
     void think(World& world) override;
 
@@ -329,6 +352,9 @@ public:
     void whisper_tick(World& world);
 
 private:
+    bool wolf_ = false, wolf_body_ = false, wolf_want_ = false;
+    bool wolf_known_ = true; // False once loaded from a save: the form it is found in is taken with no change shown.
+    double wolf_morph_start_ = -1;
     void categorize(World& world);
     void check_water(World& world);                                // The water level and its material.
     void swim(World& world, const UserCommand& cmd, float dt);     // Waist-deep or more.

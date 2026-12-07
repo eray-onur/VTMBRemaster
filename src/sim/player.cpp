@@ -91,6 +91,40 @@ void Player::load_state(World& world, const formats::KvNode& in) {
     if (const formats::KvNode* c = formats::block_of(in, "character"); c && character_) {
         character_->load_state(*c);
     }
+    // The form it is found in, without a change shown.
+    wolf_known_ = false;
+    wolf_morph_start_ = -1;
+}
+
+void Player::wolf_tick(World& world) {
+    const Character* c = character();
+    const bool want = c && c->fx("Fx_Model_Wolf") > 0;
+    const double now = world.time();
+    if (!wolf_known_) {
+        wolf_known_ = true;
+        wolf_ = wolf_body_ = wolf_want_ = want;
+        return;
+    }
+    const auto tell = [&](const char* output) {
+        for (const EntityId e : world.find_by_class("events_player")) {
+            world.entity(e)->fire_output(world, output, id());
+        }
+    };
+    if (want != wolf_want_) {
+        // Either way a change starts over from the body it has now: one
+        // taken back half way changes the body into itself (the double
+        // takes the model kept as m_szWolfBackupName, 0x101f919e).
+        wolf_want_ = want;
+        wolf_morph_start_ = now;
+        wolf_ = true;
+        tell("OnWolfMorphBegin");
+    }
+    if (wolf_morph_start_ >= 0 && now - wolf_morph_start_ > kWolfMorph) {
+        wolf_morph_start_ = -1;
+        wolf_body_ = wolf_want_;
+        wolf_ = wolf_want_;
+        tell("OnWolfMorphEnd");
+    }
 }
 
 bool Player::teleport(World& world, const Vec3& feet) {

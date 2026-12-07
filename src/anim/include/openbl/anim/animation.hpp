@@ -89,6 +89,27 @@ std::size_t pick_weighted(std::span<const int> weights, std::uint32_t& seed);
 std::array<float, 3> sequence_root_motion(const formats::MdlFile& file, const formats::MdlSequence& sequence,
                                           float cycle);
 
+// Two skeletons changing one into the other (the wolf form's change:
+// client.dll's C_BaseAnimating does it for a body of render fx 30 and its
+// double of 31, 0x10090237; docs/scripting/disciplines.md#the-war-form).
+// `from_world` and `to_world` are the two's bones in model space as each
+// stands; `t` is how far the change is, held within 0.0001 and 0.9999. Bones
+// are matched by name. A matched bone of `from` takes its place and turn
+// against its parent `t` of the way to its match's (and `to`'s 1 - t of the
+// way back, so both stand alike), and is scaled toward the other's length
+// (a bone's length: how far its farthest child lies): 1 + t (theirs / its
+// own - 1), and the other way 1 + (1 - t) (its own / theirs - 1). A bone of
+// `from` with no match shrinks to nothing (1 - t), one of `to` grows from it
+// (t). Each bone's scale is of its own axes only, its children placed as if
+// it had none.
+struct SkeletonMorph {
+    std::vector<formats::MdlMatrix> from, to;
+};
+SkeletonMorph morph_skeletons(const std::vector<formats::MdlBone>& from_bones,
+                              const std::vector<formats::MdlMatrix>& from_world,
+                              const std::vector<formats::MdlBone>& to_bones,
+                              const std::vector<formats::MdlMatrix>& to_world, float t);
+
 // Local pose of every bone of `file` at `cycle` (0 to 1) of `sequence`,
 // interpolating between frames and across the blend grid. Throws
 // formats::FormatError on corrupt animation data.

@@ -259,6 +259,14 @@ void run_disciplines(Character& character, double seconds, bool allow_renewables
             character.discipline_restarts.push_back(name);
             continue;
         }
+        // Protean's does not run out while its bearer is in a paired act:
+        // the expiry asks the character (its vtbl 0x4a0, 0x10348ba0: the
+        // pair state set and the stat Active_Protean) and, told so, tries
+        // again a second later (0x10230a2c).
+        if (character.paired && formats::iequals(name, "Active_Protean")) {
+            time.remaining = 1.0;
+            continue;
+        }
         ended.push_back(name.substr(7)); // After "Active_".
     }
     for (const std::string& d : ended) {

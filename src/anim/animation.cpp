@@ -284,6 +284,117 @@ Quat quat_slerp(const Quat& p, const Quat& qin, float t) {
     return out;
 }
 
+// a x b for 3x4 affine matrices.
+formats::MdlMatrix concat(const formats::MdlMatrix& a, const formats::MdlMatrix& b) {
+    formats::MdlMatrix out{};
+    for (int r = 0; r < 3; ++r) {
+        for (int c = 0; c < 4; ++c) {
+            out[r][c] = a[r][0] * b[0][c] + a[r][1] * b[1][c] + a[r][2] * b[2][c] + (c == 3 ? a[r][3] : 0.0f);
+        }
+    }
+    return out;
+}
+// The inverse of a rotation and translation.
+formats::MdlMatrix invert(const formats::MdlMatrix& m) {
+    formats::MdlMatrix out{};
+    for (int r = 0; r < 3; ++r) {
+        for (int c = 0; c < 3; ++c) {
+            out[r][c] = m[c][r];
+        }
+        out[r][3] = -(m[0][r] * m[0][3] + m[1][r] * m[1][3] + m[2][r] * m[2][3]);
+    }
+    return out;
+}
+// A rotation matrix's quaternion.
+Quat quat_of(const formats::MdlMatrix& m) {
+    const float trace = m[0][0] + m[1][1] + m[2][2];
+    Quat q;
+    if (trace > 0.0f) {
+        const float s = std::sqrt(trace + 1.0f) * 2.0f;
+        q = {(m[2][1] - m[1][2]) / s, (m[0][2] - m[2][0]) / s, (m[1][0] - m[0][1]) / s, 0.25f * s};
+    } else if (m[0][0] > m[1][1] && m[0][0] > m[2][2]) {
+        const float s = std::sqrt(1.0f + m[0][0] - m[1][1] - m[2][2]) * 2.0f;
+        q = {0.25f * s, (m[0][1] + m[1][0]) / s, (m[0][2] + m[2][0]) / s, (m[2][1] - m[1][2]) / s};
+    } else if (m[1][1] > m[2][2]) {
+        const float s = std::sqrt(1.0f + m[1][1] - m[0][0] - m[2][2]) * 2.0f;
+        q = {(m[0][1] + m[1][0]) / s, 0.25f * s, (m[1][2] + m[2][1]) / s, (m[0][2] - m[2][0]) / s};
+    } else {
+        const float s = std::sqrt(1.0f + m[2][2] - m[0][0] - m[1][1]) * 2.0f;
+        q = {(m[0][2] + m[2][0]) / s, (m[1][2] + m[2][1]) / s, 0.25f * s, (m[1][0] - m[0][1]) / s};
+    }
+    return quat_normalize(q);
+}
+// A quaternion's and a place's matrix.
+formats::MdlMatrix matrix_of(const Quat& q, const std::array<float, 3>& at) {
+    const float x = q[0], y = q[1], z = q[2], w = q[3];
+    return {{{1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y), at[0]},
+             {2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x), at[1]},
+             {2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y), at[2]}}};
+}
+
+// One skeleton of a morph (morph_skeletons): each bone against its parent,
+// how long it is, how it is scaled and which bone of the other is its match.
+struct MorphBone {
+    float length = 0.0f;
+    std::array<float, 3> at{};
+    Quat turn{0, 0, 0, 1};
+    float scale = 1.0f;
+    int match = -1;
+};
+// (client.dll 0x100907f0: a bone's length is its farthest child's distance.)
+std::vector<MorphBone> morph_bones(const std::vector<formats::MdlBone>& bones,
+                                   const std::vector<formats::MdlMatrix>& world) {
+    std::vector<MorphBone> out(bones.size());
+    for (std::size_t b = 0; b < bones.size() && b < world.size(); ++b) {
+        const std::int32_t parent = bones[b].parent;
+        const bool child = parent >= 0 && static_cast<std::size_t>(parent) < b;
+        const formats::MdlMatrix local =
+            child ? concat(invert(world[static_cast<std::size_t>(parent)]), world[b]) : world[b];
+        out[b].at = {local[0][3], local[1][3], local[2][3]};
+        out[b].turn = quat_of(local);
+        if (child) {
+            const float far = out[b].at[0] * out[b].at[0] + out[b].at[1] * out[b].at[1] + out[b].at[2] * out[b].at[2];
+            MorphBone& p = out[static_cast<std::size_t>(parent)];
+            p.length = std::max(p.length, far);
+        }
+    }
+    for (MorphBone& b : out) {
+        b.length = b.length > 0.0f ? std::sqrt(b.length) : 0.0f;
+    }
+    return out;
+}
+// (client.dll 0x10090950.)
+std::vector<formats::MdlMatrix> morph_world(const std::vector<formats::MdlBone>& bones,
+                                            const std::vector<MorphBone>& own, const std::vector<MorphBone>& other,
+                                            float weight) {
+    std::vector<formats::MdlMatrix> world(bones.size());
+    for (std::size_t b = 0; b < bones.size(); ++b) {
+        std::array<float, 3> at = own[b].at;
+        Quat turn = own[b].turn;
+        if (own[b].match >= 0) {
+            const MorphBone& o = other[static_cast<std::size_t>(own[b].match)];
+            for (std::size_t i = 0; i < 3; ++i) {
+                at[i] += (o.at[i] - at[i]) * weight;
+            }
+            turn = quat_slerp(own[b].turn, o.turn, weight);
+        }
+        const std::int32_t parent = bones[b].parent;
+        const formats::MdlMatrix local = matrix_of(turn, at);
+        world[b] = parent >= 0 && static_cast<std::size_t>(parent) < b
+                       ? concat(world[static_cast<std::size_t>(parent)], local)
+                       : local;
+    }
+    // Scaled after all are placed: a bone's scale is of its own axes.
+    for (std::size_t b = 0; b < bones.size(); ++b) {
+        for (int r = 0; r < 3; ++r) {
+            for (int c = 0; c < 3; ++c) {
+                world[b][static_cast<std::size_t>(r)][static_cast<std::size_t>(c)] *= own[b].scale;
+            }
+        }
+    }
+    return world;
+}
+
 // One bone of SlerpBones: `in`, of sequence `seq`, over `out` at s2.
 void overlay_bone(MdlBonePose& out, const MdlBonePose& in, const MdlSequence& seq, float s2) {
     if (!(s2 > 0.0f)) {
@@ -593,6 +704,45 @@ std::vector<MdlBonePose> AnimationPlayer::pose(float time) {
             }
         }
     }
+    return out;
+}
+
+SkeletonMorph morph_skeletons(const std::vector<formats::MdlBone>& from_bones,
+                              const std::vector<formats::MdlMatrix>& from_world,
+                              const std::vector<formats::MdlBone>& to_bones,
+                              const std::vector<formats::MdlMatrix>& to_world, float t) {
+    t = std::clamp(t, 0.0001f, 0.9999f);
+    std::vector<MorphBone> from = morph_bones(from_bones, from_world);
+    std::vector<MorphBone> to = morph_bones(to_bones, to_world);
+    for (MorphBone& b : to) {
+        b.scale = t; // One with no match grows from nothing.
+    }
+    for (std::size_t i = 0; i < from.size(); ++i) {
+        int j = -1;
+        for (std::size_t k = 0; k < to_bones.size(); ++k) {
+            if (formats::iequals(from_bones[i].name, to_bones[k].name)) {
+                j = static_cast<int>(k);
+                break;
+            }
+        }
+        if (j < 0) {
+            from[i].scale = 1.0f - t; // And one with none here shrinks to it.
+            continue;
+        }
+        MorphBone& o = to[static_cast<std::size_t>(j)];
+        from[i].match = j;
+        o.match = static_cast<int>(i);
+        if (from[i].length > 0.0f && o.length > 0.0f) {
+            from[i].scale = (o.length / from[i].length - 1.0f) * t + 1.0f;
+            o.scale = (from[i].length / o.length - 1.0f) * (1.0f - t) + 1.0f;
+        } else {
+            from[i].scale = 1.0f;
+            o.scale = 1.0f;
+        }
+    }
+    SkeletonMorph out;
+    out.from = morph_world(from_bones, from, to, t);
+    out.to = morph_world(to_bones, to, from, 1.0f - t);
     return out;
 }
 

@@ -1,6 +1,7 @@
 #include "openbl/game/melee.hpp"
 #include "openbl/game/session.hpp"
 #include "openbl/sim/damage.hpp"
+#include "openbl/sim/disciplines.hpp"
 #include "openbl/sim/frenzy.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/world.hpp"
@@ -214,6 +215,94 @@ TEST_CASE("Frenzy integration: a feed ends it, the embrace the frenzy's; someone
         }
     }
     CHECK(frenzy.check(w, 99999) == sim::Frenzy::Outcome::Resisted);
+}
+
+TEST_CASE("War form integration: the change into the beast and back, no frenzy meanwhile, Protean's time held in a pair") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    Hub h(*dir);
+    sim::World& w = *h.w;
+    sim::Player& p = *h.player;
+    sim::Character& me = *h.me;
+    CHECK_FALSE(p.wolf());
+    CHECK_FALSE(p.wolf_body());
+    CHECK(p.wolf_morph_start() < 0);
+    // Protean 5: its group raises Fx_Model_Wolf and gives the claws of 16.
+    me.set("Protean", 5);
+    REQUIRE(sim::activate_discipline(me, "Protean") == sim::Activation::Activated);
+    CHECK(me.fx("Fx_Model_Wolf") == 1);
+    CHECK(me.next_best_weapon() == "item_w_claws_protean5");
+    // The next tick sees it: the change starts, a wolf from now, the body
+    // its own until the change is over.
+    w.advance(0.05);
+    CHECK(p.wolf());
+    CHECK_FALSE(p.wolf_body());
+    CHECK(p.wolf_morph_to_beast());
+    const double began = p.wolf_morph_start();
+    CHECK(began >= 0);
+    // No frenzy is checked for meanwhile, not even one that cannot be
+    // resisted, and the next is put off as after one resisted.
+    CHECK(w.frenzy().check(w, 99999) == sim::Frenzy::Outcome::Skipped);
+    CHECK_FALSE(w.frenzy().frenzying());
+    CHECK(w.frenzy().next_check() == doctest::Approx(w.time() + 120.0));
+    w.advance(1.0);
+    CHECK(p.wolf_morph_start() == began);
+    CHECK_FALSE(p.wolf_body());
+    // Two seconds on: the beast.
+    w.advance(1.1);
+    CHECK(p.wolf_morph_start() < 0);
+    CHECK(p.wolf());
+    CHECK(p.wolf_body());
+    CHECK(w.frenzy().check(w, 99999) == sim::Frenzy::Outcome::Skipped);
+    // Ended: the change back, still a wolf and the beast's body until it is over.
+    sim::end_discipline(me, "Protean");
+    CHECK(me.fx("Fx_Model_Wolf") == 0);
+    w.advance(0.05);
+    CHECK(p.wolf());
+    CHECK(p.wolf_body());
+    CHECK_FALSE(p.wolf_morph_to_beast());
+    CHECK(p.wolf_morph_start() >= 0);
+    w.advance(2.1);
+    CHECK_FALSE(p.wolf());
+    CHECK_FALSE(p.wolf_body());
+    CHECK(p.wolf_morph_start() < 0);
+
+    // Taken back half way: a change starts over, of the body into itself.
+    REQUIRE(sim::activate_discipline(me, "Protean") == sim::Activation::Activated);
+    w.advance(1.0);
+    CHECK(p.wolf_morph_to_beast());
+    const double first = p.wolf_morph_start();
+    sim::end_discipline(me, "Protean");
+    w.advance(0.05);
+    CHECK(p.wolf_morph_start() > first);
+    CHECK_FALSE(p.wolf_morph_to_beast());
+    CHECK_FALSE(p.wolf_body());
+    CHECK(p.wolf());
+    w.advance(2.1);
+    CHECK_FALSE(p.wolf());
+    CHECK_FALSE(p.wolf_body());
+
+    // Protean's time does not run out while its bearer is in a pair with
+    // another (feeding): put off a second at a time. Another's is not held.
+    REQUIRE(sim::activate_discipline(me, "Protean") == sim::Activation::Activated);
+    me.set("Fortitude", 1);
+    REQUIRE(sim::activate_discipline(me, "Fortitude") == sim::Activation::Activated);
+    me.paired = true;
+    sim::run_disciplines(me, 60.0);
+    CHECK(me.current("Active_Protean") == 5);
+    CHECK(me.current("Active_Fortitude") == 0);
+    CHECK(me.discipline_time.at("Active_Protean").remaining == doctest::Approx(1.0));
+    sim::run_disciplines(me, 5.0);
+    CHECK(me.current("Active_Protean") == 5);
+    me.paired = false;
+    sim::run_disciplines(me, 0.5);
+    CHECK(me.current("Active_Protean") == 5);
+    sim::run_disciplines(me, 0.6);
+    CHECK(me.current("Active_Protean") == 0);
+    CHECK(me.fx("Fx_Model_Wolf") == 0);
 }
 
 TEST_CASE("Frenzy: the shadow's attacks and run on the player's body") {

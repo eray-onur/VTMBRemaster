@@ -1479,6 +1479,10 @@ void CharacterRenderer::set_player_body(const std::optional<PlayerBody>& body, f
         state.model = body->model;
         if (player_) {
             state.instance = player_->instance;
+            state.twin = player_->twin;
+            state.twin_model = player_->twin_model;
+            state.twin_sequence = player_->twin_sequence;
+            state.twin_restart = player_->twin_restart;
             instances_[state.instance] = std::move(inst);
         } else {
             state.instance = instances_.size();
@@ -1547,6 +1551,70 @@ void CharacterRenderer::set_player_body(const std::optional<PlayerBody>& body, f
     // (vampire.dll 0x10164637: the speed over the sequence's own, not
     // clamped.)
     inst.player->set_rate(time, state.moving && ground > 0.0f && body->speed > 0.0f ? body->speed / ground : body->rate);
+
+    // The double of a change of shape: where the body is, lit as it is,
+    // playing the same sequence of its own model; the body fading out as it
+    // fades in (client.dll's render fx 30 and 31: 255 to 0 and 0 to 255
+    // over the change, 0x100a17a5 and 0x100a17e4).
+    state.morphing = false;
+    if (!body->morph_model.empty()) {
+        if (!state.twin || state.twin_model != body->morph_model) {
+            if (const Model* model = load_model(body->morph_model)) {
+                Instance twin;
+                twin.model = model;
+                twin.player.emplace(model->mdl->bones);
+                twin.skinning = formats::mdl_skinning_matrices(
+                    model->mdl->bones,
+                    formats::mdl_world_transforms(model->mdl->bones, formats::mdl_bind_pose(model->mdl->bones)));
+                start_cloth(twin);
+                for (const Mesh& mesh : model->skins[twin.skin]) {
+                    twin.envmapped = twin.envmapped || mesh.material->envmap;
+                    twin.has_translucent = twin.has_translucent || mesh.material->translucent;
+                }
+                if (state.twin) {
+                    instances_[*state.twin] = std::move(twin);
+                } else {
+                    state.twin = instances_.size();
+                    instances_.push_back(std::move(twin)); // (Moves the instances: none is held here past it.)
+                }
+                state.twin_model = body->morph_model;
+                state.twin_sequence.clear();
+            }
+        }
+        if (state.twin && state.twin_model == body->morph_model) {
+            const float morph = std::clamp(body->morph, 0.0f, 1.0f);
+            Instance& own = instances_[state.instance];
+            Instance& twin = instances_[*state.twin];
+            twin.transform = own.transform;
+            twin.map_transform = own.map_transform;
+            twin.leaves = own.leaves;
+            twin.mins = own.mins;
+            twin.maxs = own.maxs;
+            twin.lighting = own.lighting;
+            twin.cubemap = twin.envmapped ? materials_.nearest_cubemap({feet[0], feet[1], feet[2] + kLightingHeight})
+                                          : nullptr;
+            twin.alpha = body->alpha * morph;
+            twin.hidden = twin.alpha <= 0.0f;
+            own.alpha = body->alpha * (1.0f - morph);
+            own.hidden = own.alpha <= 0.0f;
+            if (body->sequence != state.twin_sequence || body->restart != state.twin_restart) {
+                const auto found = library_.find_sequence(body->morph_model, [&](const formats::MdlSequence& s) {
+                    return formats::iequals(s.label, body->sequence) || formats::iequals(s.activity_name, body->sequence);
+                });
+                if (found) {
+                    twin.player->play(found->file, found->sequence, time, 0.0f);
+                }
+                state.twin_sequence = body->sequence;
+                state.twin_restart = body->restart;
+            }
+            twin.player->set_rate(time, body->rate);
+            state.morphing = true;
+            state.morph = morph;
+        }
+    }
+    if (!state.morphing && state.twin) {
+        instances_[*state.twin].hidden = true;
+    }
 }
 
 void CharacterRenderer::create_shadow(Instance& inst, const formats::BspFile& bsp, const formats::Vec3& origin) {
@@ -2071,7 +2139,28 @@ void CharacterRenderer::update(float time, const formats::ViewVisibility* visibl
                 const std::size_t index = static_cast<std::size_t>(&inst - instances_.data());
                 const bool body = player_ && index == player_->instance;
                 const bool view = view_ && index == view_->instance;
-                collect_events(inst, body ? kPlayerBody : view ? kViewModel : inst.entity, time);
+                // The double of the body's change of shape (it comes after
+                // the body, so both are posed by now): the two skeletons
+                // changed one into the other.
+                if (player_ && player_->morphing && player_->twin == index && inst.posed) {
+                    Instance& own = instances_[player_->instance];
+                    if (own.posed && own.model && own.skinning.size() == own.model->mdl->bones.size() &&
+                        inst.skinning.size() == bones.size()) {
+                        const auto& theirs = own.model->mdl->bones;
+                        std::vector<formats::MdlMatrix> from(theirs.size()), to(bones.size());
+                        for (std::size_t b = 0; b < theirs.size(); ++b) {
+                            from[b] = concat(own.skinning[b], invert(theirs[b].pose_to_bone));
+                        }
+                        for (std::size_t b = 0; b < bones.size(); ++b) {
+                            to[b] = concat(inst.skinning[b], invert(bones[b].pose_to_bone));
+                        }
+                        const anim::SkeletonMorph m = anim::morph_skeletons(theirs, from, bones, to, player_->morph);
+                        own.skinning = formats::mdl_skinning_matrices(theirs, m.from);
+                        inst.skinning = formats::mdl_skinning_matrices(bones, m.to);
+                    }
+                } else {
+                    collect_events(inst, body ? kPlayerBody : view ? kViewModel : inst.entity, time);
+                }
             }
         }
         update_gaze(inst);

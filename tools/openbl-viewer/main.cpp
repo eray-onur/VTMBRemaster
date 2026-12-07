@@ -1409,6 +1409,16 @@ public:
                     wield("item_w_fists");
                 }
             }
+            // The body's shape: the beast's in the war form
+            // (docs/scripting/disciplines.md#the-war-form), whose moves are
+            // the shared male ones its model includes.
+            if (const std::string shape = player.wolf_body() ? std::string(sim::Player::kWolfModel) : body_model_;
+                shape != shape_model_) {
+                shape_model_ = shape;
+                if (fists_) {
+                    wield(wielded_);
+                }
+            }
             wield_update(player);
             // The melee menu (F1, slot2): the weapons on offer, fists and
             // each melee weapon carried whose attacks the body has, the one
@@ -1509,7 +1519,7 @@ public:
                 // The shadow's attacks, which the player copies: ACT_ATTACK_FRENZY
                 // (frenzy_attack_01 to 03 of shared/<gender>/frenzy.mdl), with
                 // the dice of what is in hand (the claws the effect gave).
-                if (game::MeleeMoves frenzy = game::MeleeMoves::load(gfs_, body_model_, "FRENZY");
+                if (game::MeleeMoves frenzy = game::MeleeMoves::load(gfs_, moves_model(), "FRENZY");
                     !frenzy.of_activity("ACT_ATTACK_FRENZY").empty()) {
                     melee_moves_ = std::move(frenzy);
                 }
@@ -1999,6 +2009,21 @@ public:
             stealth_view_held_ = false;
             camera_mode_.set_third_person(stealth_in_third_person_);
         }
+        // The war form: seen in third person from the start of the change
+        // into it to the end of the change back (the player's m_bWolf has
+        // the same say as a melee weapon in hand, vampire.dll 0x1015ff40).
+        if (player.wolf()) {
+            if (!wolf_view_held_) {
+                wolf_view_held_ = true;
+                wolf_in_third_person_ = camera_mode_.third_person();
+            }
+            if (!camera_mode_.third_person()) {
+                camera_mode_.set_third_person(true);
+            }
+        } else if (wolf_view_held_) {
+            wolf_view_held_ = false;
+            camera_mode_.set_third_person(wolf_in_third_person_);
+        }
         // Dead (docs/scripting/damage.md#death): the body falls limp
         // (ACT_DIERAGDOLL: a ragdoll), seen in third person by the death
         // camera, the feeding camera's circling drawn back faster, eased in
@@ -2039,7 +2064,10 @@ public:
         // the idles as ever.
         {
             const std::string item = gun_ready_ ? readied_gun_ : fists_ ? wielded_ : std::string("item_w_unarmed");
-            const bool readied = item != "item_w_unarmed" && fight_clock_ - last_attack_ < game::kWeaponReadySeconds;
+            // (The war form never stands readied: SetAnimation leaves a
+            // wolf its plain stance, vampire.dll 0x10164b06.)
+            const bool readied = item != "item_w_unarmed" && !player.wolf() &&
+                                 fight_clock_ - last_attack_ < game::kWeaponReadySeconds;
             std::string base;
             if (animation.sequence == "idle01") {
                 base = readied ? "ACT_AIM" : "ACT_IDLE";
@@ -2052,10 +2080,10 @@ public:
             } else if (animation.sequence == "crouch") {
                 base = "ACT_CROUCH";
             }
-            if (!base.empty() && !body_model_.empty()) {
-                if (body_activities_model_ != body_model_) {
-                    body_activities_ = game::model_activities(gfs_, body_model_);
-                    body_activities_model_ = body_model_;
+            if (!base.empty() && !moves_model().empty()) {
+                if (body_activities_model_ != moves_model()) {
+                    body_activities_ = game::model_activities(gfs_, moves_model());
+                    body_activities_model_ = moves_model();
                 }
                 const std::string chosen =
                     game::first_present(game::player_weapon_activities(item, base), body_activities_);
@@ -2155,7 +2183,7 @@ public:
         const float seen = player.character() ? obfuscate_alpha(*player.character()) : 1.0f;
         if ((third_person_.body_visible() || glowing || staged_) && !body_model_.empty()) {
             const float celerity = player.character() ? sim::celerity_rate(*player.character()) : 1.0f;
-            body_ = render::PlayerBody{body_model_,
+            body_ = render::PlayerBody{moves_model(),
                                        player.feet(),
                                        player.body_yaw(),
                                        third_person_.body_visible() ? third_person_.body_alpha() * seen : 0.0f,
@@ -2166,6 +2194,18 @@ public:
                                        celerity * animation.rate,
                                        // Source's pitch, held within -180..180 (0x10164a71).
                                        -camera.pitch};
+            // The war form's change: a double of what the body changes into
+            // over it, both playing ACT_WOLF_MORPH (0x101f8935, 0x101f8a2c),
+            // for kWolfMorph seconds.
+            if (const double start = player.wolf_morph_start(); start >= 0) {
+                body_->morph_model = player.wolf_morph_to_beast() ? std::string(sim::Player::kWolfModel) : body_model_;
+                body_->morph = static_cast<float>((simulation_->time() - start) / sim::Player::kWolfMorph);
+                body_->sequence = "ACT_WOLF_MORPH";
+                body_->restart = static_cast<std::uint32_t>(start * 1000.0);
+                body_->move_yaw = 0.0f;
+                body_->speed = 0.0f;
+                body_->rate = 1.0f;
+            }
         }
         // A screen shake (a Potence killing blow's) moves the view.
         const game::ShakeOffset shake = shake_.update(fight_clock_, dt);
@@ -4071,6 +4111,17 @@ private:
                 }
             }
         };
+        // The war form's change (docs/scripting/disciplines.md#the-war-form):
+        // as each starts, the burst at the spine (vampire.dll 0x101f8a8d:
+        // D_ProteanTransform_Emitter at "Bip01 Spine2").
+        if (walking_ && player && player->wolf_morph_start() >= 0 && player->wolf_morph_start() != wolf_morph_seen_) {
+            wolf_morph_seen_ = player->wolf_morph_start();
+            if (auto fx = start_effect("D_ProteanTransform_Emitter", render::CharacterRenderer::kPlayerBody,
+                                       "Bip01 Spine2", false, {}, time + 10.0f)) {
+                timed_effects_.push_back(std::move(*fx));
+            }
+            std::cout << "war form: changing " << (player->wolf_morph_to_beast() ? "into the beast" : "back") << "\n";
+        }
         // Presence about the player (docs/scripting/disciplines.md#presence):
         // Fx_Presence going on starts the power of the rating's level on
         // its bearer (vampire.dll 0x101f8ac0: its Effect_Src_Instant, the
@@ -4657,7 +4708,7 @@ private:
             ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
         }
         for (const std::string& suffix : {prefix, prefix + "S"}) {
-            game::MeleeMoves moves = game::MeleeMoves::load(gfs_, body_model_, suffix);
+            game::MeleeMoves moves = game::MeleeMoves::load(gfs_, moves_model(), suffix);
             if (moves.ground().empty()) {
                 continue;
             }
@@ -6342,6 +6393,13 @@ private:
     game::StealthKillAnimation stealth_kill_{npc_actions_};
     sim::EntityId stealth_target_ = sim::kNoEntity;
     bool stealth_view_held_ = false, stealth_in_third_person_ = false;
+    // The war form: the view held in third person, the last change whose
+    // burst was shown, and the model the body is shown with (the beast's in
+    // it), whose moves and stances it has.
+    bool wolf_view_held_ = false, wolf_in_third_person_ = false;
+    double wolf_morph_seen_ = -1;
+    std::string shape_model_;
+    const std::string& moves_model() const { return shape_model_.empty() ? body_model_ : shape_model_; }
     bool vomit_view_held_ = false, vomit_in_third_person_ = false; // The view held while vomiting, and as it was.
     std::string stealth_shot_; // The camera shot this kill plays (one of stealth_kill.txt's at random).
     bool fed_in_third_person_ = false;

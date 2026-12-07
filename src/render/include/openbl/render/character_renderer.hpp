@@ -119,6 +119,14 @@ struct PlayerBody {
     // stances' aim layers follow; aim_yaw is always 0 (vampire.dll's
     // SetAnimation, 0x10164a5c).
     float aim_pitch = 0.0f;
+    // A change of shape under way (the war form's,
+    // docs/scripting/disciplines.md#the-war-form): `morph_model` stands as a
+    // double in the body's place playing the same sequence, drawn `morph`
+    // (0 to 1) of what the body would be while the body is drawn the rest,
+    // their skeletons changing one into the other (anim::morph_skeletons).
+    // Empty: none.
+    std::string morph_model;
+    float morph = 0.0f;
 };
 
 // The weapon in first person (its item's viewmodel), drawn at the eyes
@@ -565,6 +573,13 @@ private:
         bool moving = false;       // The sequence loops with root motion (walk, run, sneak).
         formats::Vec3 lit_at{};    // Where its lighting was sampled, and facing which way.
         float lit_yaw = 0.0f;
+        // PlayerBody::morph_model's double: its instance once there was one,
+        // what it was last set to, and whether a change is under way.
+        std::optional<std::size_t> twin;
+        std::string twin_model, twin_sequence;
+        std::uint32_t twin_restart = 0;
+        bool morphing = false;
+        float morph = 0.0f;
     };
     std::optional<PlayerState> player_;
     // A map entity's character (kPlayerBody: the player's body), or null.

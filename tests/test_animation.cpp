@@ -346,6 +346,74 @@ TEST_CASE("Flex integration: every model's rules evaluate to finite weights") {
     CHECK(non_finite == 0);
 }
 
+TEST_CASE("Animation: two skeletons changing one into the other") {
+    // A spine of two bones and an arm on one; the other has the spine twice
+    // as long, turned a quarter about z at its root, and a tail instead.
+    const auto bone = [](const char* name, int parent) {
+        MdlBone b;
+        b.name = name;
+        b.parent = parent;
+        return b;
+    };
+    const auto at = [](float x, float y, float z) { return MdlMatrix{{{1, 0, 0, x}, {0, 1, 0, y}, {0, 0, 1, z}}}; };
+    const std::vector<MdlBone> man{bone("Root", -1), bone("Spine", 0), bone("Arm", 1)};
+    const std::vector<MdlMatrix> man_world{at(0, 0, 10), at(0, 0, 20), at(5, 0, 20)};
+    const std::vector<MdlBone> beast{bone("root", -1), bone("spine", 0), bone("Tail", 0)};
+    // Turned a quarter about z: x to y, y to -x.
+    const MdlMatrix turned{{{0, -1, 0, 0}, {1, 0, 0, 0}, {0, 0, 1, 10}}};
+    MdlMatrix spine = turned;
+    spine[2][3] = 30;
+    MdlMatrix tail = turned;
+    tail[1][3] = -8; // Eight units behind, along the root's own -x... its y in the world.
+    const std::vector<MdlMatrix> beast_world{turned, spine, tail};
+    const auto length = [](const MdlMatrix& m, int column) {
+        return std::sqrt(m[0][column] * m[0][column] + m[1][column] * m[1][column] + m[2][column] * m[2][column]);
+    };
+
+    // At the start the man stands as he does and the beast stands as the
+    // man: its spine at his height, its root scaled to his (10 for its 20).
+    anim::SkeletonMorph m = anim::morph_skeletons(man, man_world, beast, beast_world, 0.0f);
+    REQUIRE(m.from.size() == 3);
+    REQUIRE(m.to.size() == 3);
+    CHECK(m.from[1][2][3] == doctest::Approx(20).epsilon(0.001));
+    CHECK(m.to[1][2][3] == doctest::Approx(20).epsilon(0.001));
+    CHECK(length(m.to[0], 0) == doctest::Approx(0.5).epsilon(0.001));
+    CHECK(m.to[0][0][0] == doctest::Approx(0.5).epsilon(0.001)); // Not turned yet.
+    CHECK(length(m.from[0], 0) == doctest::Approx(1).epsilon(0.001));
+    // The man's arm, which the beast has none of, whole; the beast's tail,
+    // which the man has none of, nothing.
+    CHECK(length(m.from[2], 0) == doctest::Approx(1).epsilon(0.001));
+    CHECK(length(m.to[2], 0) == doctest::Approx(0).epsilon(0.001));
+
+    // At the end the other way round: the man as the beast (his spine at
+    // 30, turned, his root twice its length), his arm gone, the tail whole.
+    m = anim::morph_skeletons(man, man_world, beast, beast_world, 1.0f);
+    CHECK(m.from[1][2][3] == doctest::Approx(30).epsilon(0.001));
+    CHECK(m.to[1][2][3] == doctest::Approx(30).epsilon(0.001));
+    CHECK(length(m.from[0], 0) == doctest::Approx(2).epsilon(0.001));
+    CHECK(m.from[0][1][0] == doctest::Approx(2).epsilon(0.001)); // Its x axis along y: turned.
+    CHECK(length(m.to[0], 0) == doctest::Approx(1).epsilon(0.001));
+    CHECK(length(m.from[2], 0) == doctest::Approx(0).epsilon(0.001));
+    CHECK(length(m.to[2], 0) == doctest::Approx(1).epsilon(0.001));
+    CHECK(m.to[2][1][3] == doctest::Approx(-8).epsilon(0.001));
+
+    // Half way both stand alike: the spine at 25, the root turned an eighth,
+    // the man's 1.5 times its length and the beast's three quarters.
+    m = anim::morph_skeletons(man, man_world, beast, beast_world, 0.5f);
+    CHECK(m.from[1][2][3] == doctest::Approx(25));
+    CHECK(m.to[1][2][3] == doctest::Approx(25));
+    CHECK(length(m.from[0], 0) == doctest::Approx(1.5));
+    CHECK(length(m.to[0], 0) == doctest::Approx(0.75));
+    CHECK(m.from[0][0][0] / 1.5f == doctest::Approx(std::sqrt(0.5f)));
+    CHECK(m.to[0][0][0] / 0.75f == doctest::Approx(std::sqrt(0.5f)));
+    CHECK(length(m.from[2], 0) == doctest::Approx(0.5));
+    CHECK(length(m.to[2], 0) == doctest::Approx(0.5));
+    // The arm keeps its place on the spine, which is not scaled into it:
+    // five units along the spine's own x, the spine an eighth turned.
+    CHECK(m.from[2][2][3] == doctest::Approx(25));
+    CHECK(std::hypot(m.from[2][0][3], m.from[2][1][3]) == doctest::Approx(5));
+}
+
 TEST_CASE("Animation integration: a move blend's pace is the way it steps, not its first column's") {
     auto game = test::game_dir();
     if (!game) {

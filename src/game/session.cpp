@@ -1030,6 +1030,7 @@ bool Session::advance(double seconds) {
     // The player's disciplines run out as the player's time passes: under
     // Celerity faster than the world's.
     if (sim::Player* p = current_->world->player(); p && p->character()) {
+        p->character()->paired = p->feeding() != sim::kNoEntity;
         sim::run_disciplines(*p->character(), std::max(seconds, 0.0) * sim::celerity_rate(*p->character()),
                              current_->world->allow_renewables());
     }

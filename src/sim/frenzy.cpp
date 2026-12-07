@@ -65,6 +65,12 @@ Frenzy::Outcome Frenzy::check(World& world, int difficulty) {
         return Outcome::Skipped;
     }
     const double now = world.time();
+    // Changing into the war form or in it (render fx 30, or m_bWolf:
+    // 0x1033ed64): none, and the next no sooner than after one resisted.
+    if (p->wolf() || p->wolf_morph_start() >= 0) {
+        next_check_ = now + world.rules()->health.frenzy_failure_cooldown;
+        return Outcome::Skipped;
+    }
     if (now < next_check_ && difficulty < kForced) {
         return Outcome::Skipped;
     }

@@ -239,6 +239,10 @@ public:
     // (perception.hpp's kObfuscateTimerRuns); run_disciplines leaves its
     // time alone.
     bool lurking = false;
+    // In a paired act with another (the pair state at vampire.dll's
+    // character +0x1538, +0x153c): here, feeding. Active_Protean's time
+    // does not run out meanwhile (run_disciplines). The game keeps it.
+    bool paired = false;
     // The template's DamageFilterBashing, ...Lethal, ...Aggravated and
     // ...Flame: what part of each kind of damage it takes (1: all).
     std::array<float, 4> damage_filter{1.0f, 1.0f, 1.0f, 1.0f};
