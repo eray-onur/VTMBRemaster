@@ -956,9 +956,12 @@ TEST_CASE("Use: the player opens a door away from where they stand, and not a lo
     vfs::GameFileSystem fs(*dir);
     const auto bsp = formats::parse_bsp(*fs.read("maps/sp_tutorial_1.bsp"));
     // tutchopdoord: hinged at (116.5, 579.5), its knob at x = 160; a wall along y = 579.5.
+    // Its knob (difficulty 1, the stairs key's) locks it until unlocked.
     for (const float side : {-1.0f, 1.0f}) {
         World world(bsp);
         world.start();
+        world.queue_input("tutdoordknob", "Unlock", "", 0, kNoEntity, kNoEntity);
+        world.advance(0.05);
         Player& player = world.spawn_player();
         REQUIRE(player.teleport(world, {140, 579.5f + side * 40, 150}));
         for (int i = 0; i < 60; ++i) {
@@ -983,6 +986,16 @@ TEST_CASE("Use: the player opens a door away from where they stand, and not a lo
     CHECK(world.entity(locked)->use(world, player.id())); // Answers (locked)...
     world.advance(1.5);
     CHECK_FALSE(world.render_transform(locked)); // ...and stays shut.
+    // Its knob open (picked), the door the map locked (2048) opens: a door
+    // with a knob goes by the knob (0x100eec70). The player stands outside
+    // the office, nearer office_knob than the inside one.
+    REQUIRE(player.teleport(world, {380, 420, 120}));
+    world.queue_input("office_knob", "Unlock", "", 0, kNoEntity, kNoEntity);
+    world.advance(0.05);
+    CHECK_FALSE(world.entity(locked)->is_locked(world));
+    CHECK(world.entity(locked)->use(world, player.id()));
+    world.advance(1.5);
+    CHECK(world.render_transform(locked));
 }
 
 
@@ -1079,7 +1092,7 @@ TEST_CASE("Use icons: what the map gives, locked or not; computers; someone to t
     formats::BspFile bsp = map_from(R"(
 { "classname" "worldspawn" }
 { "classname" "func_door_rotating" "targetname" "door" "model" "*1" "spawnflags" "2304" "use_icon" "10" "locked_icon" "3" }
-{ "classname" "prop_doorknob" "targetname" "knob" "parentname" "door" "origin" "0 0 40" "use_icon" "10" "locked_icon" "3" "key_icon" "4" }
+{ "classname" "prop_doorknob" "targetname" "knob" "parentname" "door" "origin" "0 0 40" "difficulty" "1" "use_icon" "10" "locked_icon" "3" "key_icon" "4" }
 { "classname" "prop_hacking" "targetname" "computer" "origin" "100 0 0" }
 { "classname" "npc_VPedestrian" "targetname" "bum" "origin" "200 0 0" "dialogname" "dlg/test.dlg" }
 { "classname" "func_button" "targetname" "plain" "model" "*1" "use_icon" "0" }
@@ -1095,7 +1108,12 @@ TEST_CASE("Use icons: what the map gives, locked or not; computers; someone to t
     CHECK(icon->highlight == "hud/LockHighlight_LOCKED"); // Knobs glow by their lock.
     CHECK_FALSE(icon->talk);
     CHECK(world.use_icon(named(world, "door"))->material == "hud/context_icons/Intrusion");
+    // The knob's lock is its own: the door unlocked leaves it locked
+    // (0x10224100), and the door goes by the knob (0x100eec70).
     world.queue_input("door", "Unlock", "", 0, kNoEntity, kNoEntity);
+    world.advance(0.1);
+    CHECK(world.use_icon(named(world, "knob"))->material == "hud/context_icons/Intrusion");
+    world.queue_input("knob", "Unlock", "", 0, kNoEntity, kNoEntity);
     world.advance(0.1);
     CHECK(world.use_icon(named(world, "knob"))->material == "hud/context_icons/Portal");
     CHECK(world.use_icon(named(world, "knob"))->highlight == "hud/LockHighlight_OPEN");

@@ -95,7 +95,23 @@ public:
     }
 
     bool locked() const { return locked_; }
-    bool is_locked(const World&) const override { return locked_; }
+    // To the player (the use icon, the knob's glow).
+    bool is_locked(const World& world) const override {
+        return locked_for(world, world.player() ? world.player()->id() : kNoEntity);
+    }
+    // Locked to whoever would open it (CBaseDoor's, 0x100eec70): a door
+    // with a knob is as locked as its knob, the nearer of its two to them
+    // (0x100ee950: the knobs parented to it, two at most, 0x100ee630, by
+    // the distance along each axis); its own lock (spawnflag 2048, Lock and
+    // Unlock) counts only without one, or with nobody asking. So a picked
+    // knob opens a door the map locked (the tutorial's office door).
+    // Not done: the police pursuit's lock, and spawnflag 512's against NPCs.
+    bool locked_for(const World& world, EntityId activator) const {
+        if (const Entity* knob = knob_for(world, activator)) {
+            return knob->is_locked(world);
+        }
+        return locked_;
+    }
 
     // Moving into the player and unable to push them clear. As a blocking
     // begins (CBaseDoor::StartBlocked, vampire.dll 0x100f1340):
@@ -167,7 +183,7 @@ public:
         if (!(spawnflags() & kUseOpens)) {
             return false;
         }
-        if (locked_) {
+        if (locked_for(world, activator)) {
             fire_output(world, "OnLockedUse", activator);
             door_sound(world, "locked");
             return true;
@@ -177,7 +193,7 @@ public:
     }
 
     bool open_for(World& world, EntityId activator) override {
-        if (!(spawnflags() & kUseOpens) || locked_) {
+        if (!(spawnflags() & kUseOpens) || locked_for(world, activator)) {
             return false;
         }
         if (target_ < 0.5) {
@@ -187,6 +203,40 @@ public:
     }
 
 protected:
+    // Its knob that answers for `activator` (none for nobody).
+    const Entity* knob_for(const World& world, EntityId activator) const {
+        if (activator == kNoEntity) {
+            return nullptr;
+        }
+        const Entity* knobs[2] = {};
+        int count = 0;
+        for (EntityId e = 0; e < world.entity_count() && count < 2; ++e) {
+            const Entity* k = const_cast<World&>(world).entity(e);
+            if (k && !k->removed() && k->parent() == id() && k->classname().starts_with("prop_doorknob")) {
+                knobs[count++] = k;
+            }
+        }
+        if (count < 2) {
+            return knobs[0];
+        }
+        formats::Vec3 from{};
+        if (const Player* p = world.player(); p && p->id() == activator) {
+            from = p->eye();
+        } else if (const Entity* a = const_cast<World&>(world).entity(activator)) {
+            from = a->position();
+        } else {
+            return knobs[0];
+        }
+        const auto apart = [&](const Entity* k) {
+            formats::Vec3 at = k->origin();
+            if (const auto moved = world.render_transform(k->id())) {
+                at = moved->apply(at);
+            }
+            return std::abs(from[0] - at[0]) + std::abs(from[1] - at[1]) + std::abs(from[2] - at[2]);
+        };
+        return apart(knobs[1]) <= apart(knobs[0]) ? knobs[1] : knobs[0]; // A tie: the second.
+    }
+
     static constexpr int kStartsOpen = 1;
     static constexpr int kOneWay = 16;
     static constexpr int kUseOpens = 256;

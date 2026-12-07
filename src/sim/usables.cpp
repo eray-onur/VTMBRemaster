@@ -38,13 +38,9 @@ public:
     }
     float use_radius() const override { return kPropUseRadius; }
     bool can_use() const override { return !door_knob() || parent() != kNoEntity; }
-    bool is_locked(const World& world) const override {
-        if (state_ < kOpen) {
-            return true;
-        }
-        const Entity* door = door_knob() ? world.entity(parent()) : nullptr;
-        return door && door->is_locked(world);
-    }
+    // Its own state (0x10224100: m_LastRoll under 3); the door it is on goes
+    // by this one, not the other way round (CBaseDoor's, 0x100eec70).
+    bool is_locked(const World&) const override { return state_ < kOpen; }
     bool use(World& world, EntityId activator) override {
         Player* player = world.player();
         if (!player || activator != player->id() || !player->character()) {
