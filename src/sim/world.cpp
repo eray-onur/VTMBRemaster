@@ -1415,6 +1415,7 @@ void World::push_player(double seconds) {
         }
         return true;
     };
+    std::vector<EntityId> blocked;
     for (const auto& [id, model] : solid_brushes_) {
         const Entity& e = *entities_[id];
         const Transform now = render_transform(id).value_or(Transform{});
@@ -1455,7 +1456,13 @@ void World::push_player(double seconds) {
         // Source pusher would stall).
         if (inside(now)) {
             player_->pass_through(id);
+            blocked.push_back(id);
         }
+    }
+    // Blocked by the player it pins (Source's pusher calls the pusher's
+    // Blocked as a push fails): a door fires OnBlockedClosing and goes back.
+    for (const EntityId id : blocked) {
+        entities_[id]->blocked(*this, player_->id());
     }
 }
 

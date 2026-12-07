@@ -48,7 +48,9 @@ The push is swept, past the brush and everything parented with it (`World::famil
 
 **Pinned** (the push held back, the player still inside the brush): *OpenBL's*, the player slips through. Their own moves pass that brush and its family until they are clear of it (`Player::pass_through`). So a player who drops onto the fan in `hw_warrens_4` lands on a blade, is carried round into the clip bar across the shaft, slips through and falls to the bottom, as footage of the original shows. A Source pusher held back stalls instead (a door going back, a fan stopping); what lets the original's player through there was not read.
 
-Tested (`tests/test_sim.cpp`, "Pushers"): dropped onto that fan, the player is carried round, slips through and lands at the bottom of the shaft. Not built: NPCs and props pushed by moving brushes; a pusher's own `Blocked` (doors reversing, `dmg`).
+Tested (`tests/test_sim.cpp`, "Pushers"): dropped onto that fan, the player is carried round, slips through and lands at the bottom of the shaft. Not built: NPCs and props pushed by moving brushes; a door's `dmg` to what blocks it; the doors that share a blocked door's name going back with it.
+
+**Blocked.** A pinned player blocks the brush that pins them: the brush's `Entity::blocked` runs on each step while it lasts, as Source's pusher calls `Blocked`. A door (`func_door`, `func_door_rotating`; not `func_movelinear`, whose own `Blocked` is not read), as a blocking begins, fires `OnBlockedClosing` while it closes and `OnBlockedOpening` otherwise, the player the activator (`CBaseDoor::StartBlocked`, `vampire.dll` `0x100f1340`, by `m_toggle_state`). Then, each step, a door with a `wait` of 0 or more that is closing goes back open (`CBaseDoor::Blocked`, `0x100f14b0`: not while opening, and only with a flag at `+0x654` that its constructor sets). The tutorial's warehouse lift relies on it: its doorway's halves close toward each other, and each one's `OnBlockedClosing` opens all four. OpenBL had no blocking until 2026-12-07, so the doors closed through the player (`Door::blocked` in `src/sim/movers.cpp`, `World::push_player`; test in `tests/test_feeding.cpp`).
 
 ## Water
 

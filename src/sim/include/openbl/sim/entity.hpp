@@ -132,6 +132,10 @@ public:
                        EntityId caller);
     // Called when the world's clock reaches next_think().
     virtual void think(World& world);
+    // A solid brush entity moved into `other` and could not push it clear
+    // (Source's Blocked: World::push_player, the player pinned), each step
+    // while that lasts.
+    virtual void blocked(World&, EntityId /*other*/) {}
     // The player pressed use on it; false if this class cannot be used.
     virtual bool use(World& world, EntityId activator);
     // An NPC (`activator`) in its way opens it: doors that open on use and

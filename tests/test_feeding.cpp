@@ -840,3 +840,49 @@ TEST_CASE("Tutorial integration: the blood pool emptied, events_world fires OnPl
     me.set("BloodPool", 0);
     CHECK(fired());
 }
+
+TEST_CASE("Tutorial integration: the lift's doors, closing on the player between them, reopen (OnBlockedClosing)") {
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem gfs(*game);
+    game::Session session(gfs, {});
+    session.start("sp_tutorial_1");
+    sim::World& w = session.world();
+    sim::Player& player = *w.player();
+    // The lower doorway's two halves, tutwareelevdra and _b, slide shut
+    // toward each other at x -1088; each one's OnBlockedClosing opens both.
+    const sim::EntityId a = w.find("tutwareelevdra").front();
+    const sim::EntityId b = w.find("tutwareelevdrb").front();
+    // (The car's own pair, _e and _f, 4 units in, open too: the doorway.)
+    for (const char* door : {"tutwareelevdra", "tutwareelevdrb", "tutwareelevdre", "tutwareelevdrf"}) {
+        w.fire_input(w.find(door).front(), "Open", "", sim::kNoEntity, sim::kNoEntity);
+    }
+    for (int i = 0; i < 40; ++i) {
+        w.advance(0.1);
+    }
+    const auto open_by = [&](sim::EntityId door) {
+        const auto t = w.render_transform(door);
+        return t ? std::abs(t->translation[0]) : 0.0f;
+    };
+    const float fully = open_by(a);
+    REQUIRE(fully > 10.0f);
+    // The player in the doorway, on the floor.
+    const formats::Vec3 above{-1088.0f, 171.5f, -150.0f};
+    const sim::Trace down = w.trace(above, {above[0], above[1], above[2] - 200.0f}, player.mins(), player.maxs());
+    REQUIRE(down.fraction < 1.0f);
+    REQUIRE(player.teleport(w, down.end));
+    w.fire_input(a, "Close", "", sim::kNoEntity, sim::kNoEntity);
+    w.fire_input(b, "Close", "", sim::kNoEntity, sim::kNoEntity);
+    float least = fully;
+    for (int i = 0; i < 80; ++i) {
+        w.advance(0.05);
+        least = std::min(least, open_by(a));
+    }
+    // They met the player, stopped short and went back open.
+    CHECK(least > 1.0f);
+    CHECK(open_by(a) > least);
+    CHECK(open_by(b) > 1.0f);
+}

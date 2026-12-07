@@ -97,6 +97,26 @@ public:
     bool locked() const { return locked_; }
     bool is_locked(const World&) const override { return locked_; }
 
+    // Moving into the player and unable to push them clear. As a blocking
+    // begins (CBaseDoor::StartBlocked, vampire.dll 0x100f1340):
+    // OnBlockedClosing while it closes (m_toggle_state 3), else
+    // OnBlockedOpening, the blocker the activator. Each time
+    // (CBaseDoor::Blocked, 0x100f14b0): one with a wait (m_flWait >= 0)
+    // that is not opening (state 2) goes back open (its virtual +0x3cc, read
+    // as that; a flag at +0x654, 1 from its constructor, also asks for it).
+    // Not done: Blocked's damage to the blocker ("dmg"), and the doors that
+    // share its name going back with it.
+    void blocked(World& world, EntityId other) override {
+        const bool closing = target_ == 0.0 && position_ > 0.0;
+        if (world.time() - blocked_at_ > 2.5 * kMoveStep) {
+            fire_output(world, closing ? "OnBlockedClosing" : "OnBlockedOpening", other);
+        }
+        blocked_at_ = world.time();
+        if (closing && wait_ >= 0) {
+            move(world, 1.0, activator_);
+        }
+    }
+
     // Where the save has it, and which way it was going (m_toggle_state:
     // Source's 0 open, 1 closed, 2 opening, 3 closing). How far open comes
     // from the saved origin or angles.
@@ -254,6 +274,7 @@ protected:
     double position_ = 0.0; // 0 closed, 1 open.
     double target_ = 0.0;
     EntityId activator_ = kNoEntity;
+    double blocked_at_ = -1e9; // When it was last blocked.
 };
 
 // func_door: slides along its "angles" direction by its size along that
@@ -317,6 +338,9 @@ public:
         locked_ = false;
         position_ = target_ = std::clamp(static_cast<double>(number("startposition", 0.0f)), 0.0, 1.0);
     }
+
+    // Not a door's: CFuncMoveLinear's own Blocked is not read, so nothing.
+    void blocked(World&, EntityId) override {}
 
     bool input(World& world, std::string_view name, std::string_view parameter, EntityId activator,
                EntityId caller) override {
