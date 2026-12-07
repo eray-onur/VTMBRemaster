@@ -1198,6 +1198,8 @@ TEST_CASE("Locks integration: lockpicks, the time it takes, skill against diffic
     CHECK(world.entity(easy)->is_locked(world));
     CHECK(infobar_texts(world) == std::vector<std::string>{"Need Lockpicks"});
     CHECK_FALSE(world.entity(easy)->lock_progress(world));
+    CHECK(world.lockpicking() == kNoEntity);
+    CHECK_FALSE(world.progress_bar());
 
     // With them: (5 - 4 / 4) = 4 seconds, then Lockpicking 4 against 3 opens it.
     c.items["item_g_lockpick"] = 1;
@@ -1206,9 +1208,22 @@ TEST_CASE("Locks integration: lockpicks, the time it takes, skill against diffic
     REQUIRE(world.entity(easy)->lock_progress(world));
     CHECK(*world.entity(easy)->lock_progress(world) == doctest::Approx(0.5f).epsilon(0.05));
     CHECK(world.entity(easy)->is_locked(world));
+    // The player's lockpick is on it; the bar shows how far, the lock's
+    // difficulty and the player's Lockpicking (the lock's ProgBar message).
+    CHECK(world.lockpicking() == easy);
+    REQUIRE(world.progress_bar());
+    CHECK(world.progress_bar()->flags == (World::kBarLockpick | World::kBarShown));
+    CHECK(world.progress_bar()->percent >= 45);
+    CHECK(world.progress_bar()->percent <= 50);
+    CHECK(world.progress_bar()->difficulty == 3);
+    CHECK(world.progress_bar()->skill == 4);
     world.advance(2.2);
     CHECK_FALSE(world.entity(easy)->lock_progress(world));
     CHECK_FALSE(world.entity(easy)->is_locked(world));
+    // Over: the bar told to go, as a success.
+    CHECK(world.lockpicking() == kNoEntity);
+    CHECK(world.progress_bar()->flags == (World::kBarLockpick | World::kBarHidden | World::kBarSuccess));
+    CHECK(world.progress_bar()->percent == 100);
     CHECK(infobar_texts(world) == std::vector<std::string>{"Lockpicking skill succeeded."});
     CHECK(world.use_icon(easy)->material == "hud/context_icons/Portal");
     CHECK(c.items["item_g_lockpick"] == 1); // Not used up.
@@ -1218,6 +1233,8 @@ TEST_CASE("Locks integration: lockpicks, the time it takes, skill against diffic
     world.advance(4.2);
     CHECK(world.entity(hard)->is_locked(world));
     CHECK(infobar_texts(world) == std::vector<std::string>{"Lockpicking skill below lock difficulty: 10"});
+    CHECK(world.progress_bar()->flags == (World::kBarLockpick | World::kBarHidden)); // "Failed".
+    CHECK(world.progress_bar()->difficulty == 10);
 
     // Its key opens it at once, and is gone after; carried, the icon says so.
     c.items["item_k_test_key"] = 1;
@@ -1231,6 +1248,60 @@ TEST_CASE("Locks integration: lockpicks, the time it takes, skill against diffic
     REQUIRE(said.size() == 2);
     CHECK(said[0].starts_with("Used Key: "));
     CHECK(said[1].starts_with("Lost Key: "));
+}
+
+TEST_CASE("Locks integration: picking the tutorial's office door puts the player in front of its knob") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    vfs::GameFileSystem fs(*dir);
+    const Rules rules = Rules::load(fs);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/sp_tutorial_1.bsp"));
+    World world(bsp);
+    world.set_files(&fs);
+    world.set_rules(&rules);
+    Character me = Character::from_template(rules, "Player_Brujah", 1);
+    me.set("Dexterity", 2);
+    me.set("Security", 2);
+    me.items["item_g_lockpick"] = 1;
+    world.set_player_character(std::move(me));
+    world.start();
+    Player& player = world.spawn_player();
+    // office_knob (388 459 148, yaw 270): doorknob_round_brass, its
+    // camera_position 20 units out from its lock and camera_target on it.
+    const EntityId knob = named(world, "office_knob");
+    const auto from = world.attachment_position(knob, "camera_position");
+    const auto to = world.attachment_position(knob, "camera_target");
+    REQUIRE(from);
+    REQUIRE(to);
+    CHECK((*from)[0] == doctest::Approx(388).epsilon(0.001));
+    CHECK((*from)[1] == doctest::Approx(439).epsilon(0.001));
+    CHECK((*to)[1] == doctest::Approx(459).epsilon(0.001));
+    CHECK((*from)[2] == doctest::Approx((*to)[2]));
+    // Used from off to one side, the player is swept to 31 units out in
+    // front of it, on the floor, and turned to it (0x10224440).
+    REQUIRE(player.teleport(world, {378, 405, 120}));
+    for (int i = 0; i < 60; ++i) {
+        player.move(world, {}, 1.0f / 60.0f);
+    }
+    const float floor = player.feet()[2];
+    CHECK(world.entity(knob)->use(world, player.id()));
+    CHECK(world.lockpicking() == knob);
+    CHECK(player.feet()[0] == doctest::Approx(388).epsilon(0.001));
+    CHECK(player.feet()[1] == doctest::Approx(428).epsilon(0.001));
+    CHECK(player.feet()[2] == doctest::Approx(floor).epsilon(0.01));
+    const auto yaw = player.take_view_yaw();
+    REQUIRE(yaw);
+    CHECK(*yaw == doctest::Approx(90.0f));
+    // Walked off, put back in front of it; picked (Lockpicking 4 against 1)
+    // in 4 seconds.
+    REQUIRE(player.teleport(world, {380, 330, floor}));
+    world.advance(0.2);
+    CHECK(player.feet()[1] == doctest::Approx(428).epsilon(0.001));
+    world.advance(4.0);
+    CHECK(world.lockpicking() == kNoEntity);
+    CHECK_FALSE(world.entity(knob)->is_locked(world));
 }
 
 TEST_CASE("Infobar messages: their types' colours, and which are centred") {

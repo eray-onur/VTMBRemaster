@@ -91,15 +91,28 @@ What the player can use within reach (`World::use_target`) shows in the original
 
 Where OpenBL differs: the original drops a boss when its entity is removed, which for the claw's brother came 12.7 s after his death in the footage; OpenBL keeps bodies, so it drops a dead boss after those 12.7 s. The original's fade is 5 of 255 a frame; OpenBL's is half a second whatever the frame rate.
 
-### The zombie's hold
+### The progress bar
 
-While a zombie holds the player ([scripting/zombies.md](scripting/zombies.md#the-lunge-and-the-grab)) a bar shows how much of the hold is left, emptying as it runs out and jumping down at each key press. The server sends a `ProgBar` message (`0x10175400`): byte 0x81 and the percent left, truncated, each frame while the player is held; 0x82 and 0 as they break free. (The original's per-frame update shows it again at 0 through the release, until the grapple ends: OpenBL leaves that out; see [zombies.md](scripting/zombies.md#original-bugs-openbl-leaves-out).) The client's `CProgBar` (`client.dll` `0x1005fa90`) shows it:
+One bar, the client's `CProgBar` (`client.dll` `0x1005fa90`), shows how far two things have gone: a zombie's hold on the player and a lock being picked. The server sends it a `ProgBar` message of four bytes (the handler `0x1005fe40`): flags, a percent, and two more the lock fills in. Byte 0's bit 1 shows it or hides it (`0x1005fdd0`).
 
-- **The art:** the lockpick bar's, `hud/Lockpick_ProgressBar` over `hud/Lockpick_ProgressLiquid`, 256 by 32 on a 1024-by-768 screen. It is centred across, its top 135 of 768 up from the bottom (`0x1005fb40`). The liquid fills as much of it as the percent, from the left, keeping the art's right part (its tip).
-- **Fading** (`0x1005ff70`): shown from hidden it fades in, hidden from shown it fades out, both at 170 of 255 a second (1.5 s). The liquid and the frame fade alike.
-- **The words** (strings.txt's `UI_Progress_Bar`): the zombie's flag (0x80) gives entry 7, "BRAINS!!!", while shown, and entry 8, "Escaped!", while it fades out. They are in `PercolatorSmall`, centred across the bar, 4 of 768 below its top, white over a black shadow 2 across and 2 down. (The same panel shows the lockpick's, the explosives' and the targeted disciplines' words by other flags.)
+- **A zombie's hold** ([scripting/zombies.md](scripting/zombies.md#the-lunge-and-the-grab)): 0x81 and the percent left, truncated, each frame while the player is held, emptying as the hold runs out and jumping down at each key press; 0x82 and 0 as they break free (`0x10175400`). (The original's per-frame update shows it again at 0 through the release, until the grapple ends: OpenBL leaves that out; see [zombies.md](scripting/zombies.md#original-bugs-openbl-leaves-out).)
+- **A lock being picked** ([scripting/locks.md](scripting/locks.md)): 4|1, the percent done (100 − 100 × the time left over the whole, truncated), the lock's difficulty and the player's Lockpicking, while the attempt runs (`vampire.dll` `0x102252f0`). As it ends: 4|2, with 8 added when the lock opened (`0x10225140`, then `0x102252f0`).
 
-*OpenBL's:* vanilla's code scales the bar across by the screen's width. Footage on a wide screen shows it 256 of a 4:3 screen as tall, so OpenBL scales it by the height, as the rest of its HUD. Code: `ui::Hud::draw_grab`.
+How it is drawn:
+
+- **The art:** `hud/Lockpick_ProgressBar` over `hud/Lockpick_ProgressLiquid`, 256 by 32 on a 1024-by-768 screen. It is centred across, its top 135 of 768 up from the bottom (`0x1005fb40`). The liquid fills as much of it as the percent, from the left, keeping the art's right part (its tip).
+- **Fading** (`0x1005ff70`): shown from hidden it fades in, hidden from shown it fades out, at 170 of 255 a second (1.5 s). It fades out at 51 a second (5 s) when the message's last byte is above 0: a lock's "Success" or "Failed" lingers. The liquid and the frame fade alike.
+- **The words** (strings.txt's `UI_Progress_Bar`), by the flags:
+
+| Flag | Shown | Fading out |
+|---|---|---|
+| 4 (a lock) | 9 "Lockpicking" | 2 "Success" with flag 8; else 3 "Failed" if the lock had a difficulty; else 4 "Not Attempted" |
+| 0x20 (an explosive; nothing sends it yet) | 5 "Arming Explosive" | 6 "Explosive Armed" with flag 0x40; else 4 |
+| 0x80 (a zombie) | 7 "BRAINS!!!" | 8 "Escaped!" |
+
+They are in `PercolatorSmall`, centred across the bar, 4 of 768 below its top, white over a black shadow 2 across and 2 down. (The client formats entry 9 with the last byte; "Lockpicking" has no place for it.) Footage of the original's tutorial shows "Lockpicking" over the filling bar and "Success" fading after.
+
+*OpenBL's:* vanilla's code scales the bar across by the screen's width. Footage on a wide screen shows it 256 of a 4:3 screen as tall, so OpenBL scales it by the height, as the rest of its HUD. Code: `sim::World::send_progress_bar`, `progress_bar`; `ui::Hud::draw_progress_bar`.
 
 ### The countdown
 

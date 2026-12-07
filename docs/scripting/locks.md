@@ -1,6 +1,6 @@
 # Locks and keys
 
-Door knobs, padlocks and locked containers: picking them, and keys. Code: `Lock` in `src/sim/usables.cpp` (`prop_doorknob`, `prop_doorknob_electronic`, `prop_padlock`, `item_container_lock`), `ui::Hud::draw_lockpick`; tests: `tests/test_sim.cpp` ("Locks integration ..."). The original's is `vampire.dll`'s `CBaseLockableEnt` (on `CBaseVampireSkillEntity`, shared with computers and keypads); the addresses below are its.
+Door knobs, padlocks and locked containers: picking them, and keys. Code: `Lock` in `src/sim/usables.cpp` (`prop_doorknob`, `prop_doorknob_electronic`, `prop_padlock`, `item_container_lock`), `ui::Hud::draw_progress_bar`, the viewer's lockpick view; tests: `tests/test_sim.cpp` ("Locks integration ..."). The original's is `vampire.dll`'s `CBaseLockableEnt` (on `CBaseVampireSkillEntity`, shared with computers and keypads); the addresses below are its.
 
 ## The map's keys
 
@@ -26,11 +26,30 @@ Outputs: `OnSkillAttemptBegin` (picking starts), `OnSkillSuccess` (picked open),
 1. Its key carried (`key_name`): it opens, "Used Key: " (infobar `Key_Used`, `strings.txt`'s `Infobar_Strings` 19) with the key's name; with `delete_key`, "Lost Key: " (20) and the key is gone; its door opens (`0x10224950`).
 2. Else, with `requires_key`, nothing (its `locksnd`).
 3. Else without lockpicks (`item_g_lockpick`): "Need Lockpicks" (15). They are not used up.
-4. Else the player picks it: `OnSkillAttemptBegin`, and the HUD's bar (`hud/lockpick_progressbar` filled with `lockpick_progressliquid`) fills over **(5 − Lockpicking / 4) / Celerity's rate** seconds (`0x1020aea0`: 4 s at Lockpicking 4; the player's Celerity, `0x1488`, quickens it). Then (`0x1020b090`, the rules' roll `0x101e7ea0` with no dice) **Lockpicking at least its difficulty** opens it: `OnSkillSuccess`, "Lockpicking skill succeeded." (75). Else it stays shut: `OnSkillAttemptCycle`, "Lockpicking skill below lock difficulty: " and the difficulty (24). Lockpicking is the `Intrusion` feat (Dexterity + Security). A pick that succeeds only opens the lock (`0x1020b270` fires `OnSkillSuccess`); the door opens when the knob is used again (`0x102241f0`: an open knob activates its door, `CRotDoor::DoorActivate`, `0x100f26b0`).
+4. Else the player picks it (see [The attempt](#the-attempt)): `OnSkillAttemptBegin`, and the HUD's bar fills over **(5 − Lockpicking / 4) / Celerity's rate** seconds (`0x1020aea0`: 4 s at Lockpicking 4; the player's Celerity, `0x1488`, quickens it). Then (`0x1020b090`, the rules' roll `0x101e7ea0` with no dice) **Lockpicking at least its difficulty** opens it: `OnSkillSuccess`, "Lockpicking skill succeeded." (75). Else it stays shut: `OnSkillAttemptCycle`, "Lockpicking skill below lock difficulty: " and the difficulty (24). Lockpicking is the `Intrusion` feat (Dexterity + Security). A pick that succeeds only opens the lock (`0x1020b270` fires `OnSkillSuccess`); the door opens when the knob is used again (`0x102241f0`: an open knob activates its door, `CRotDoor::DoorActivate`, `0x100f26b0`).
 
 While police chase the player (its door's flag), the original refuses with "Doors unusable while cops are in pursuit" (77) and shows `door_playerwanted`; there are no police yet.
 
-**What OpenBL does its own way:** the original deploys a lockpick weapon (`CWeaponLockpick`, first person) for the attempt; OpenBL keeps the player as they are and ends the attempt if they go farther than 80 units from the lock (the lock's use distance). Where the original draws the bar is not measured: OpenBL puts it over the use icon. A door to another map is reached through its knob: using the knob opens the door, whose `OnFullyOpen` sends its level change `ChangeNow`; so a locked one stays shut until picked or keyed.
+### The attempt
+
+The lock becomes the player's skill entity (`CBasePlayer` `0x10167d70`, its `0x1040`), and each frame the player's side runs it (`0x10167e00`):
+
+- **The lockpick in hand.** The lock names its item (`0x10224ca0`: `item_g_lockpick`); while another is in hand the player switches to it (`Weapon_Switch`). Its weapon script's `camera_class` is `force_1st`, so the view is first person while it is out. When the attempt ends the player takes back the item held before (`0x10167fd0`: `SwitchToLastWeapon`), and with it the view they had: back to third person if they were in it.
+- **The camera.** The attempt (`0x10225070`) makes a `camera_cinematic` (`0x10070470`) playing `vdata/camerashots/special-case.txt`'s **`Intrusion`** shot on the lock and gives it the player's view (`0x1017cef0`). The shot flies to the lock model's `camera_position` attachment (`doorknob_round_brass`: 20 units out from its lock, 3 up), looking at its `camera_target` (on the lock), at up to 300 units a second (`MoveAccel` 450), the view model drawn (`DrawViewmodel` 1). At the end (`0x10225140`) the view is taken back: a cut to the eyes, which look at the lock.
+- **The animation.** Each time the lockpick is ready the lock's think has it play `ACT_VM_PRIMARYATTACK` (`CWeaponLockpick` `0x103f4f40`): `v_lockpicks_ref`'s `v_lockpicks_atk`, the right arm working the pick into the lock, over and over. Its `ACT_VM_LOCKPICK_START`, `_PICK` and `_END` sequences are never asked for. The hands (`models/hands/.../v_shared_male_hands.mdl`) have their own `v_lockpicks_atk`, in which the left hand lies flat on the door, as footage of the original's tutorial shows it.
+- **Where the player stands** (`0x10224440`, as the attempt begins and whenever the player is farther than the lock's use distance, 80): 31 units out from the lock, along its `camera_position` less its `camera_target` (level), on ground found within 1024 units under that spot. The player is swept there from where they stand, with their box, and turned to the lock. A spot in something solid or over nothing leaves them where they are (the console says "too close to solid geometry to pick!" or "no solid ground over lockpick position!"). Walking away does not end the attempt: the player is put back.
+- **The attack does nothing** meanwhile (the player's `0x19f7`: `0x10253f20` clears the attack buttons).
+- **The bar** ([UI.md](../UI.md#the-progress-bar)): "Lockpicking" while it fills; "Success" or "Failed" as it fades out over five seconds.
+- **Silent.** The lockpick's script names `weapons/lockpicks/attempt.wav`, `success.wav` and `botch.wav`, which do not exist (the files are under `sound/items/lockpicks/`; [CONTENT_ISSUES.md](../CONTENT_ISSUES.md#5-sounds)), so picking makes no sound in vanilla either.
+- The player's body plays `ACT_TOOL_LOCKPICK` (`0x10224cc0`; `ACT_IDLE` with the key carried), seen only in third person, which the lockpick does not allow.
+
+**What OpenBL does its own way:**
+- The lockpick is drawn in the hand without being wielded: the gun or melee weapon readied stays readied underneath and is drawn again after.
+- The distance at which the player is put back is measured from their eyes to the lock.
+- The hands play their own copy of the view model's sequence and move the bones it has none of; how the original's client animates them is not read. They are set where the view model is by the root bone they share, as the hands' model lacks the view model's offset (the weapon script's `origin_z` 68).
+- As in Source, the view model is drawn in the nearest tenth of the depth (its depth range 0 to 0.1), so it is never hidden by the world: the left hand lies on the door's surface.
+
+A door to another map is reached through its knob: using the knob opens the door, whose `OnFullyOpen` sends its level change `ChangeNow`; so a locked one stays shut until picked or keyed.
 
 Infobar texts reach the HUD's lines (`World::infobar`, `take_infobars`); the original's infobar (a banner with an icon at the top) is not built.
 

@@ -1271,7 +1271,10 @@ public:
         case formats::ShotAnchor::GrappleVictim:
             id = stealth_kill_.victim();
             break;
-        default: // Named entities: not yet.
+        case formats::ShotAnchor::Named: // The entity the caller names: the lock picked.
+            id = npc;
+            break;
+        default:
             return std::nullopt;
         }
         const sim::Entity* e = simulation_->entity(id);
@@ -1323,6 +1326,8 @@ public:
             }
             if (const auto p = characters_ ? characters_->attachment_position(drawn, name) : std::nullopt) {
                 at.position = *p;
+            } else if (const auto q = simulation_->attachment_position(id, name)) {
+                at.position = *q; // A prop's (a lock's camera_position), as its model rests.
             } else {
                 lift(64.0f); // None drawn: about the head.
             }
@@ -1580,6 +1585,43 @@ public:
         } else {
             view_model_.reset();
         }
+        view_model_at_view_ = false;
+        // Picking a lock (docs/scripting/locks.md): the lockpick in hand
+        // (CBasePlayer switches to the lock's item, 0x10167e00), whose
+        // camera_class is force_1st: first person until it is put away, then
+        // the view as it was, as the item held before comes back
+        // (SwitchToLastWeapon, 0x10167fd0). Its view model plays
+        // ACT_VM_PRIMARYATTACK over and over (CWeaponLockpick's 0x103f4f40,
+        // from the lock's think each time it is ready), drawn where the lock's
+        // camera is (the Intrusion shot draws it, DrawViewmodel 1); the attack
+        // does nothing meanwhile (0x10253f20).
+        if (simulation_->lockpicking() != sim::kNoEntity) {
+            if (!lockpick_view_held_) {
+                lockpick_view_held_ = true;
+                lockpick_in_third_person_ = camera_mode_.third_person();
+            }
+            camera_mode_.set_third_person(false);
+            player.set_active_weapon("item_g_lockpick");
+            const auto& items = simulation_->rules()->item_defs;
+            if (const auto item = items.find("item_g_lockpick"); item != items.end() && !item->second.view_model.empty()) {
+                render::ViewModel vm;
+                vm.model = item->second.view_model;
+                vm.alpha = player.character() ? obfuscate_alpha(*player.character()) : 1.0f;
+                vm.activity = vm.idle = "ACT_VM_PRIMARYATTACK";
+                const sim::Character* c = player.character();
+                const bool nosferatu = c && sim::clan_name(c->current("Clan")) == "Nosferatu";
+                vm.hands = std::string("models/hands/") + (player_female_ ? "female/" : "male/") +
+                           (nosferatu ? std::string("nosferatu/v_nosferatu_") : std::string("shared/v_shared_")) +
+                           (player_female_ ? "fem_hands.mdl" : "male_hands.mdl");
+                vm.lateral_scale = std::tan(glm::radians(camera.fov) * 0.5f) * (4.0f / 3.0f) / std::tan(glm::radians(27.0f));
+                vm.rate = c ? sim::celerity_rate(*c) : 1.0f;
+                view_model_ = vm;
+                view_model_at_view_ = true;
+            }
+        } else if (lockpick_view_held_) {
+            lockpick_view_held_ = false;
+            camera_mode_.set_third_person(lockpick_in_third_person_);
+        }
         // A stealth kill (docs/scripting/stealth_kills.md): sneaking up
         // behind an NPC that has not noticed the player, with a melee
         // weapon, the attack (or the use key) kills it in one move; the HUD
@@ -1631,6 +1673,7 @@ public:
         }
         // (In the embrace a click lets the victim go, below, and does nothing else.)
         const bool click = !beast && command_pressed(input, "+attack") && !knockdown_ && !menu_click &&
+                           simulation_->lockpicking() == sim::kNoEntity &&
                            player.feeding() == sim::kNoEntity && !feed_animation_.active();
         if (click && simulation_->physics().carried()) {
             // The physics hand: attack throws what it holds (docs/scripting/physics.md#the-physics-hand).
@@ -2349,8 +2392,10 @@ public:
         if (props_) {
             const sim::Player* p = simulation_->player();
             const glm::vec3 f = camera.forward();
+            // (Nothing while a lock is picked: the player's use is the lock's;
+            // footage of the original shows its knob unlit then.)
             const sim::EntityId target =
-                p && !at_computer_
+                p && !at_computer_ && simulation_->lockpicking() == sim::kNoEntity
                     ? simulation_->use_target(p->id(), {camera.position.x, camera.position.y, camera.position.z},
                                               {f.x, f.y, f.z})
                     : sim::kNoEntity;
@@ -2599,7 +2644,14 @@ public:
                 body_->alpha = std::clamp((gap - 16.0f) / 16.0f, 0.0f, 1.0f);
             }
             characters_->set_player_body(walking_ ? body_ : std::nullopt, time);
-            characters_->set_view_model(walking_ && !staged_ ? view_model_ : std::nullopt, time);
+            std::optional<render::ViewModel> view_model = view_model_;
+            if (view_model && view_model_at_view_) {
+                // The lockpick's: at the view as drawn this frame (the lock's camera).
+                view_model->eye = {camera.position.x, camera.position.y, camera.position.z};
+                view_model->yaw = camera.yaw;
+                view_model->pitch = -camera.pitch;
+            }
+            characters_->set_view_model(walking_ && !staged_ ? view_model : std::nullopt, time);
             lap("draw: characters before update");
             characters_->update(time, main_visibility_.get());
             lap("draw: characters update");
@@ -6605,6 +6657,8 @@ private:
     game::StealthKillAnimation stealth_kill_{npc_actions_};
     sim::EntityId stealth_target_ = sim::kNoEntity;
     bool stealth_view_held_ = false, stealth_in_third_person_ = false;
+    bool lockpick_view_held_ = false, lockpick_in_third_person_ = false;
+    bool view_model_at_view_ = false; // The view model is drawn at the view (the lockpick's), not the eyes.
     // The war form: the view held in third person, the last change whose
     // burst was shown, and the model the body is shown with (the beast's in
     // it), whose moves and stances it has.
@@ -7409,6 +7463,7 @@ int run(const Options& options) {
         // player's eyes; and the view it left.
         std::optional<game::ShotCamera> shot_camera;
         bool shot_talk = false; // The shot is a conversation's: it cuts back at the end.
+        bool shot_cut = false;  // It cuts back at the end (a conversation's, a lock's).
         sim::EntityId shot_npc = sim::kNoEntity;
         game::CameraView player_view;
         // A camera track has the view (docs/scripting/camera_tracks.md): the
@@ -9131,8 +9186,14 @@ int run(const Options& options) {
                 }
             }
             // A stealth kill's camera shot wanted now (the player keeps moving
-            // under it, unlike a conversation's).
-            const std::string stealth_shot = session && scene ? scene->stealth_shot() : std::string();
+            // under it, unlike a conversation's); or a lock's being picked:
+            // special-case.txt's Intrusion, which the lock's camera_cinematic
+            // plays on it (vampire.dll 0x10225070; docs/scripting/locks.md).
+            const sim::EntityId picking = session && scene ? session->world().lockpicking() : sim::kNoEntity;
+            std::string stealth_shot = session && scene ? scene->stealth_shot() : std::string();
+            if (stealth_shot.empty() && picking != sim::kNoEntity) {
+                stealth_shot = "Intrusion";
+            }
             if (menu_open || creating) {
                 // The game waits.
             } else if (talk && (speaking || (line_pending && !talk->waits()))) {
@@ -9236,7 +9297,8 @@ int run(const Options& options) {
                 wanted = session->camera_shot(name.empty() ? "DialogDefault" : name);
             } else if (!talk && !stealth_shot.empty() && !shot_camera) {
                 // A stealth kill's shot (docs/scripting/stealth_kills.md),
-                // while its events ask for it; it flies back after.
+                // while its events ask for it; it flies back after. A lock's,
+                // while it is picked; cut back from after.
                 wanted = session->camera_shot(stealth_shot);
             }
             if (wanted) {
@@ -9255,12 +9317,15 @@ int run(const Options& options) {
                     if (!shot_camera) {
                         player_view = eyes;
                     }
-                    shot_npc = talk ? talk->npc() : sim::kNoEntity;
+                    shot_npc = talk ? talk->npc() : picking;
                     // The shot's field of view is the game's: horizontal at 4:3.
                     const float fov = glm::degrees(2.0f * std::atan(std::tan(glm::radians(shot->fov) * 0.5f) * 0.75f));
                     const bool reached = shot_camera && shot_camera->reached();
                     shot_camera.emplace(*shot, here, fov);
                     shot_talk = talk != nullptr;
+                    // A conversation's camera is gone at its end, and so is a
+                    // lock's (0x10225140 takes the player's view back).
+                    shot_cut = talk != nullptr || picking != sim::kNoEntity;
                     if (reached) {
                         shot_camera->keep_reached();
                     }
@@ -9280,9 +9345,13 @@ int run(const Options& options) {
                         back.pitch = drawn->pitch;
                         back.yaw = drawn->yaw;
                     }
+                    if (shot_cut && !shot_talk) {
+                        back.pitch = shot_camera->view().pitch; // Looking at the lock.
+                        back.yaw = shot_camera->view().yaw;
+                    }
                     // A conversation's camera is gone at its end: a cut
                     // (vampire.dll 0x10178400); a stealth kill's flies back.
-                    shot_camera->leave(back, shot_talk);
+                    shot_camera->leave(back, shot_cut);
                 }
                 shot_camera->update(std::min(dt, 0.1f), [&](const formats::ShotPoint& p) {
                     return scene->shot_point(p, shot_npc);
@@ -9299,6 +9368,12 @@ int run(const Options& options) {
                     // footage, twice: the yaw kept, the pitch 0).
                     camera.pitch = shot_talk ? 0.0f : player_view.pitch;
                     camera.yaw = player_view.yaw;
+                    if (shot_cut && !shot_talk) {
+                        // From a lock: looking at it, as the original turns
+                        // the player to it (0x10224440's last call).
+                        camera.pitch = v.pitch;
+                        camera.yaw = v.yaw;
+                    }
                     if (const sim::Player* player = session->world().player()) {
                         const auto eye = player->eye();
                         camera.position = {eye[0], eye[1], eye[2]};
@@ -9605,7 +9680,8 @@ int run(const Options& options) {
                 sim::World& world = session->world();
                 const glm::vec3 f = camera.forward();
                 const sim::EntityId target =
-                    world.player() ? world.use_target(world.player()->id(), {camera.position.x, camera.position.y,
+                    world.player() && world.lockpicking() == sim::kNoEntity
+                                   ? world.use_target(world.player()->id(), {camera.position.x, camera.position.y,
                                                                              camera.position.z},
                                                       {f.x, f.y, f.z})
                                    : sim::kNoEntity;

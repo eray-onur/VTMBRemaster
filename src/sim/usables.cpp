@@ -9,6 +9,7 @@
 #include "openbl/sim/terminal_state.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <array>
@@ -71,23 +72,25 @@ public:
     void think(World& world) override {
         Player* player = world.player();
         if (!picking_ || !player || !player->character()) {
-            picking_.reset();
+            end_picking(world, false);
             return;
         }
-        // Gone from it: the attempt ends.
+        // Gone from it: put back in front of it (the player's skill use,
+        // 0x10167e00, asks the lock to place them again, 0x10224440, when
+        // farther than its use distance, 80; OpenBL measures from the eyes).
         const formats::Vec3 at = position(), eye = player->eye();
         const float dx = at[0] - eye[0], dy = at[1] - eye[1], dz = at[2] - eye[2];
         if (dx * dx + dy * dy + dz * dz > kReach * kReach) {
-            picking_.reset();
-            return;
+            place_player(world, *player);
         }
+        const Character& c = *player->character();
+        const int skill = c.trait("Intrusion").value_or(0), difficulty = static_cast<int>(number("difficulty"));
         if (world.time() < picking_->until) {
+            send_bar(world, World::kBarLockpick | World::kBarShown, skill);
             set_next_think(world.time() + 0.05);
             return;
         }
-        picking_.reset();
-        const Character& c = *player->character();
-        const int skill = c.trait("Intrusion").value_or(0), difficulty = static_cast<int>(number("difficulty"));
+        // The roll (0x10224fa0).
         if (skill >= difficulty) {
             state_ = kOpen;
             fire_output(world, "OnSkillSuccess", player->id());
@@ -97,6 +100,7 @@ public:
             fire_output(world, "OnSkillAttemptCycle", player->id());
             world.infobar("Lockpicking_Skill_Too_Low", 24, std::to_string(difficulty));
         }
+        end_picking(world, true);
     }
     std::optional<float> lock_progress(const World& world) const override {
         if (!picking_) {
@@ -168,8 +172,80 @@ private:
         const float rate = std::max(celerity_rate(c), 0.01f);
         const double seconds = std::max(0.0, (5.0 - 0.25 * c.trait("Intrusion").value_or(0)) / rate);
         picking_ = Picking{world.time(), world.time() + seconds};
+        world.set_lockpicking(id());
         fire_output(world, "OnSkillAttemptBegin", player.id());
+        place_player(world, player);
+        send_bar(world, World::kBarLockpick | World::kBarShown, c.trait("Intrusion").value_or(0));
         set_next_think(world.time() + 0.05);
+    }
+    // The attempt over (CBasePlayer's 0x10167fd0 asking the lock, 0x10225140;
+    // then the lock's own message, 0x102252f0): the bar told to go, "Success"
+    // on it if the lock is now open; the lockpick put away.
+    void end_picking(World& world, bool rolled) {
+        if (!picking_) {
+            return;
+        }
+        const Player* player = world.player();
+        const int skill = player && player->character() ? player->character()->trait("Intrusion").value_or(0) : 0;
+        picking_.reset();
+        if (world.lockpicking() == id()) {
+            world.set_lockpicking(kNoEntity);
+        }
+        int flags = World::kBarLockpick | World::kBarHidden;
+        if (rolled && state_ >= kOpen) {
+            flags |= World::kBarSuccess;
+        }
+        send_bar(world, flags, skill);
+    }
+    // The bar's message (0x102252f0): its flags, how far the attempt is
+    // (100 - 100 x the time left over the whole, truncated), the lock's
+    // difficulty and the player's Lockpicking.
+    void send_bar(World& world, int flags, int skill) const {
+        World::ProgressBarMessage m;
+        m.flags = flags;
+        if (picking_) {
+            const double total = picking_->until - picking_->from;
+            const double left = std::max(picking_->until - world.time(), 0.0);
+            m.percent = total <= 0 ? 100 : static_cast<int>(std::clamp(100.0 - 100.0 * left / total, 0.0, 100.0));
+        } else {
+            m.percent = 100;
+        }
+        m.difficulty = static_cast<int>(number("difficulty"));
+        m.skill = skill;
+        world.send_progress_bar(m);
+    }
+    // The player put in front of the lock to pick it (0x10224440): the spot
+    // 31 units out from the lock along its model's camera_position less its
+    // camera_target (level), ground found under it within 1024 units, and
+    // the player swept there from where they stand, facing the lock. A lock
+    // whose model has no such attachments, or a spot in something solid or
+    // over nothing, leaves the player where they are (the original says so
+    // on the console).
+    void place_player(World& world, Player& player) const {
+        const auto from = world.attachment_position(id(), "camera_position");
+        const auto to = world.attachment_position(id(), "camera_target");
+        if (!from || !to) {
+            return;
+        }
+        float ax = (*from)[0] - (*to)[0], ay = (*from)[1] - (*to)[1];
+        const float len = std::sqrt(ax * ax + ay * ay);
+        if (len <= 0.0f) {
+            return;
+        }
+        ax /= len;
+        ay /= len;
+        const formats::Vec3 at = position();
+        const formats::Vec3 spot{at[0] + 31.0f * ax, at[1] + 31.0f * ay, at[2]};
+        const Trace down = world.trace(spot, {spot[0], spot[1], spot[2] - 1024.0f}, {}, {}, contents::PlayerSolid,
+                                       player.id());
+        if (down.start_solid || down.fraction >= 1.0f) {
+            return;
+        }
+        const Trace sweep =
+            world.trace(player.feet(), down.end, player.mins(), player.maxs(), contents::PlayerSolid, player.id());
+        player.teleport(world, sweep.end);
+        player.stop();
+        player.turn_view(std::atan2(at[1] - player.feet()[1], at[0] - player.feet()[0]) * 57.2957795f);
     }
 
     struct Picking {

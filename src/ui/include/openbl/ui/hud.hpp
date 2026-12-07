@@ -128,10 +128,9 @@ private:
     // The use icon (client.dll's CHudUseIcon): what the player can use, in
     // its frame at the foot of the screen, fading in and out.
     void draw_use_icon(const sim::World& world, sim::EntityId use_target, double now);
-    // A lock being picked: hud/lockpick_progressbar, filled with
-    // lockpick_progressliquid as far as it is picked.
-    void draw_lockpick(const sim::World& world);
-    void draw_grab(const sim::World& world, double now);
+    // CProgBar (client.dll): the bar a zombie's grab and a lock being
+    // picked fill (docs/UI.md#the-progress-bar).
+    void draw_progress_bar(const sim::World& world, double now);
     // The hud_timers' countdown (client.dll's C_HudTimer): MM:SS:hh at the
     // top of the screen, fading in as shown and out as hidden.
     void draw_timers(const sim::World& world, double now);
@@ -175,11 +174,13 @@ private:
     bool frenzy_ = false;
     std::optional<float> grab_;
     // CProgBar's state (client.dll 0x1005fa90): shown, fading in or out, its
-    // alpha (0 to 255), the percent the last message carried, and whether
-    // that was the zombie's (byte 0's bit 0x80).
-    bool bar_shown_ = false, bar_in_ = false, bar_out_ = false, bar_zombie_ = false;
+    // alpha (0 to 255), and the last message's four bytes (the flags, the
+    // percent, then the lock's difficulty and the player's Lockpicking);
+    // the world's last lock message, to tell a new one.
+    bool bar_shown_ = false, bar_in_ = false, bar_out_ = false;
     float bar_alpha_ = 0;
-    int bar_percent_ = 0;
+    int bar_flags_ = 0, bar_percent_ = 0, bar_difficulty_ = 0, bar_skill_ = 0;
+    std::optional<sim::World::ProgressBarMessage> bar_lock_;
     double bar_time_ = -1;
     float frenzy_alpha_ = 0; // The red's fade, 0..1.
     double frenzy_clock_ = 0;

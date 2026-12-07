@@ -2345,12 +2345,48 @@ std::shared_ptr<const World::ModelFile> World::model_file(const std::string& pat
             for (const std::string& include : mdl.include_models) {
                 file->includes.push_back(formats::normalize_game_path(include));
             }
+            // Attachments where the bind pose has them: the bone's rest
+            // place (the inverse of its pose-to-bone matrix, R^T (x - t))
+            // applied to the attachment's offset from it.
+            for (const formats::MdlAttachment& at : mdl.attachments) {
+                if (at.bone < 0 || static_cast<std::size_t>(at.bone) >= mdl.bones.size()) {
+                    continue;
+                }
+                const auto& inv = mdl.bones[static_cast<std::size_t>(at.bone)].pose_to_bone;
+                const formats::Vec3 local{at.local[0][3], at.local[1][3], at.local[2][3]};
+                formats::Vec3 p{};
+                for (int r = 0; r < 3; ++r) {
+                    p[r] = inv[0][r] * (local[0] - inv[0][3]) + inv[1][r] * (local[1] - inv[1][3]) +
+                           inv[2][r] * (local[2] - inv[2][3]);
+                }
+                file->attachments.emplace_back(lower(at.name), p);
+            }
         } catch (const std::exception&) {
             file.reset();
         }
     }
     model_files_.emplace(path, file);
     return file;
+}
+
+std::optional<formats::Vec3> World::attachment_position(EntityId id, std::string_view name) const {
+    const Entity* e = entity(id);
+    const auto file = e ? model_file(formats::normalize_game_path(std::string(e->value("model")))) : nullptr;
+    if (!file) {
+        return std::nullopt;
+    }
+    for (const auto& [label, at] : file->attachments) {
+        if (formats::iequals(label, name)) {
+            formats::Vec3 angles{};
+            std::sscanf(std::string(e->value("angles")).c_str(), "%f %f %f", &angles[0], &angles[1], &angles[2]);
+            Transform pose = angle_pose(e->origin(), angles);
+            if (const auto moved = render_transform(id)) {
+                pose = moved->after(pose);
+            }
+            return pose.apply(at);
+        }
+    }
+    return std::nullopt;
 }
 
 const World::ModelSequence* World::model_sequence(std::string_view model, std::string_view label) const {

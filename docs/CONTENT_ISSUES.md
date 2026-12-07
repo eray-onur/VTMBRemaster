@@ -294,6 +294,9 @@ An odd number of `"` makes the KeyValues reader pair the rest of the block wrong
 ### 5.4 `scripts/game_sounds_surfaceproperties.txt`
 16 `wave` entries name HL2 files that do not ship: `ambient/areas/d1_town/wood_creak1-6.wav`, `impact/physics/flesh/heavy/hit_hard1.wav`, `impact/physics/metal/hit_hard1.wav`, `impact/physics/glass/bottle/hit_hard1.wav`, and others. Those surface impacts are silent. Confirmed (data).
 
+### 5.5 The lockpick's sounds. Confirmed (data), effect: picking a lock is silent
+`vdata/items/item_g_lockpick.txt` names `weapons/lockpicks/attempt.wav`, `success.wav` and `botch.wav`. No `sound/weapons/lockpicks/` folder ships; the lockpick's sounds are under `sound/items/lockpicks/` (`attempt.wav`, `success.wav`, `botch.wav`, `pick_loop.wav` and others).
+
 ## 6. Models referenced by maps
 - `hw_warrens_3` prop_ragdoll (entity #289): `models/character/npc/common/corpse/security_guard/sg_head.mdl` does not exist, so an error model or nothing is shown. Likely.
 - `sm_junkyard_1` "Night Watchman": `models/character/npc/doppleganger/doppleganger.mdl` (see 1.9).

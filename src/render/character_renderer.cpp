@@ -1458,9 +1458,42 @@ void CharacterRenderer::set_view_model(const std::optional<ViewModel>& view, flo
         play(view->idle);
         started = true;
     }
+    // The hands (models/hands/...) hold a copy of each view model's
+    // sequences under the same names (v_lockpicks_atk, v_glock_fire...): the
+    // copy plays along, and moves the bones the view model has none of (the
+    // lockpick's has the right arm only; the left hand lies flat on the door
+    // in footage of the original). *Inferred* from the files: how the
+    // original's client animates the hands is not read.
+    Instance* hands = nullptr;
+    for (Instance& h : instances_) {
+        if (h.owner && *h.owner == state.instance && !h.ornament && h.model && h.model->mdl) {
+            hands = &h;
+            break;
+        }
+    }
+    if (hands && started) {
+        std::optional<ModelLibrary::SequenceRef> copy;
+        if (const auto now = inst.player->current(); now && now->file && now->sequence < now->file->sequences.size()) {
+            const std::string& label = now->file->sequences[now->sequence].label;
+            copy = library_.find_sequence(hands->path, [&](const formats::MdlSequence& s) {
+                return formats::iequals(s.label, label);
+            });
+        }
+        if (copy) {
+            if (!hands->player) {
+                hands->player.emplace(hands->model->mdl->bones);
+            }
+            hands->player->play(copy->file, copy->sequence, time);
+        } else {
+            hands->player.reset();
+        }
+    }
     if (started || state.rate != view->rate) {
         state.rate = view->rate;
         inst.player->set_rate(time, view->rate);
+        if (hands && hands->player) {
+            hands->player->set_rate(time, view->rate);
+        }
     }
 }
 
@@ -2135,12 +2168,35 @@ void CharacterRenderer::update(float time, const formats::ViewVisibility* visibl
             const auto& bones = inst.model->mdl->bones;
             const auto& theirs = owner.model->mdl->bones;
             std::vector<formats::MdlMatrix> world(bones.size());
+            // The view model's hands playing their own copy of its sequence:
+            // the bones it lacks as that copy poses them.
+            std::vector<formats::MdlMatrix> own;
+            if (inst.player && inst.player->playing()) {
+                own = formats::mdl_world_transforms(bones, inst.player->pose(time));
+                // Set where the view model is by their shared root bone (the
+                // hands lack the view model's origin offset: the weapon
+                // script's origin_z 68, "should match the viewmodel QC").
+                for (std::size_t b = 0; b < bones.size(); ++b) {
+                    const std::int32_t o = inst.owner_bone[b];
+                    if (bones[b].parent < 0 && o >= 0 && static_cast<std::size_t>(o) < owner.skinning.size()) {
+                        const formats::MdlMatrix theirs_world = concat(
+                            owner.skinning[static_cast<std::size_t>(o)], invert(theirs[static_cast<std::size_t>(o)].pose_to_bone));
+                        const formats::MdlMatrix align = concat(theirs_world, invert(own[b]));
+                        for (formats::MdlMatrix& m : own) {
+                            m = concat(align, m);
+                        }
+                        break;
+                    }
+                }
+            }
             for (std::size_t b = 0; b < bones.size(); ++b) {
                 const std::int32_t o = inst.owner_bone[b];
                 const std::int32_t parent = bones[b].parent;
                 if (o >= 0 && static_cast<std::size_t>(o) < owner.skinning.size()) {
                     world[b] = concat(owner.skinning[static_cast<std::size_t>(o)],
                                       invert(theirs[static_cast<std::size_t>(o)].pose_to_bone));
+                } else if (b < own.size()) {
+                    world[b] = own[b];
                 } else if (parent >= 0) {
                     world[b] = concat(world[static_cast<std::size_t>(parent)], inst.carried[b]);
                 } else {
@@ -2404,7 +2460,16 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
             tint_row = static_cast<std::uint32_t>(data.size() / 4);
             data.insert(data.end(), {forced->refract_tint[0], forced->refract_tint[1], forced->refract_tint[2], 1.0f});
         }
-        const glm::mat4 mvp = view_projection * glm::make_mat4(inst.transform.data());
+        glm::mat4 mvp = view_projection * glm::make_mat4(inst.transform.data());
+        if (view_ && (&inst == &instances_[view_->instance] || (inst.owner && *inst.owner == view_->instance))) {
+            // The view model and its hands in the nearest tenth of the depth,
+            // as Source draws view models (its depth range 0 to 0.1): over
+            // the world, never into a wall (the lockpick's left hand lies
+            // flat on the door, as footage of the original shows it).
+            for (int c = 0; c < 4; ++c) {
+                mvp[c][2] *= 0.1f;
+            }
+        }
         std::memcpy(pc.mvp, glm::value_ptr(mvp), sizeof(pc.mvp));
         for (std::size_t k = 0; k < 4; ++k) {
             pc.model_z[k] = inst.transform[k * 4 + 2]; // Column-major: row 2.

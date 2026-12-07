@@ -463,56 +463,55 @@ void Hud::draw_use_icon(const sim::World& world, sim::EntityId use_target, doubl
     }
 }
 
-void Hud::draw_lockpick(const sim::World& world) {
-    std::optional<float> progress;
-    for (sim::EntityId id = 0; id < world.entity_count() && !progress; ++id) {
-        if (const sim::Entity* e = world.entity(id); e && !e->removed()) {
-            progress = e->lock_progress(world);
-        }
-    }
-    if (!progress) {
-        return;
-    }
-    // The bar's art: 256x32, its liquid from 44 to 212 across. Placed by
-    // OpenBL above the use icon (the original's place is not measured).
-    const float s = ui_.height() / 720.0f;
-    const float w = std::round(256.0f * s), h = std::round(32.0f * s);
-    const float x = std::round((ui_.width() - w) * 0.5f), y = std::round(ui_.height() * 0.894f - 50.0f * s - h - 8.0f * s);
-    const float u = (44.0f + 168.0f * *progress) / 256.0f;
-    ui_.image("hud/lockpick_progressliquid", {x, y, std::round(w * u), h}, {}, {0, 0, u, 1});
-    ui_.image("hud/lockpick_progressbar", {x, y, w, h});
-}
-
-void Hud::draw_grab(const sim::World& world, double now) {
+void Hud::draw_progress_bar(const sim::World& world, double now) {
     const float dt = bar_time_ < 0 ? 0.0f : static_cast<float>(std::max(now - bar_time_, 0.0));
     bar_time_ = now;
-    // The message (0x10175400; its handler 0x1005fe40, SetVisible
-    // 0x1005fdd0): 0x81 and the percent left (truncated) every frame of a
-    // zombie's grapple; 0x82 and 0 as it ends. Shown from hidden it fades
-    // in; hidden from shown it fades out.
+    // The messages (handler 0x1005fe40; SetVisible 0x1005fdd0 by byte 0's
+    // bit 1): a zombie's grapple sends 0x81 and the percent left (truncated)
+    // every frame, 0x82 and 0 as it ends (0x10175400); a lock being picked,
+    // 4|1, the percent done, its difficulty and the player's Lockpicking,
+    // then 4|2 as the attempt ends, with 8 if it opened (vampire.dll
+    // 0x102252f0, 0x10225140). Shown from hidden it fades in; hidden from
+    // shown it fades out.
+    std::optional<sim::World::ProgressBarMessage> message;
     if (grab_) {
-        if (!bar_shown_) {
+        message = sim::World::ProgressBarMessage{0x81, static_cast<int>(std::clamp(*grab_ * 100.0f, 0.0f, 100.0f)), 0, 0};
+    } else if ((bar_flags_ & 0x80) && bar_shown_) {
+        message = sim::World::ProgressBarMessage{0x82, 0, 0, 0};
+    }
+    if (const auto& lock = world.progress_bar(); !grab_ && lock) {
+        const bool changed = !bar_lock_ || bar_lock_->flags != lock->flags || bar_lock_->percent != lock->percent ||
+                             bar_lock_->difficulty != lock->difficulty || bar_lock_->skill != lock->skill;
+        if (changed) {
+            message = *lock;
+        }
+        bar_lock_ = *lock;
+    }
+    if (message) {
+        bar_flags_ = message->flags;
+        bar_percent_ = message->percent;
+        bar_difficulty_ = message->difficulty;
+        bar_skill_ = message->skill;
+        const bool show = (message->flags & 1) != 0;
+        if (show && !bar_shown_) {
             bar_in_ = true;
             bar_out_ = false;
+        } else if (!show && bar_shown_) {
+            bar_out_ = true;
+            bar_in_ = false;
         }
-        bar_shown_ = true;
-        bar_zombie_ = true;
-        bar_percent_ = static_cast<int>(std::clamp(*grab_ * 100.0f, 0.0f, 100.0f));
-    } else if (bar_shown_) {
-        bar_shown_ = false;
-        bar_out_ = true;
-        bar_in_ = false;
-        bar_percent_ = 0;
+        bar_shown_ = show;
     }
     // Its alpha (the paint, 0x1005ff70): in at 170 a second to 255, out at
-    // 170 (51 when the message's last byte is set: never for the zombie's).
+    // 170, or 51 when the message's last byte (the player's Lockpicking) is
+    // above 0: a lock's "Success" or "Failed" lingers five seconds.
     const auto approach = [](float from, float to, float step) {
         return from < to ? std::min(from + step, to) : std::max(from - step, to);
     };
     if (bar_in_ && bar_alpha_ < 255.0f) {
         bar_alpha_ = approach(bar_alpha_, 255.0f, dt * 170.0f);
     } else if (bar_out_ && bar_alpha_ > 0.0f) {
-        bar_alpha_ = approach(bar_alpha_, 0.0f, dt * 170.0f);
+        bar_alpha_ = approach(bar_alpha_, 0.0f, dt * (bar_skill_ > 0 ? 51.0f : 170.0f));
     } else {
         bar_in_ = bar_out_ = false;
     }
@@ -531,24 +530,37 @@ void Hud::draw_grab(const sim::World& world, double now) {
     const float a = std::round(bar_alpha_) / 255.0f;
     // The liquid: as much of it as the percent, from the left, the art's
     // right part (its tip) kept.
-    const int left = 256 - 256 * bar_percent_ / 100;
+    const int left = 256 - 256 * std::clamp(bar_percent_, 0, 100) / 100;
     const float liquid = std::round(w - sx * static_cast<float>(left));
     if (liquid > 0) {
         ui_.image("hud/Lockpick_ProgressLiquid", {x, y, liquid, h}, {1, 1, 1, a},
                   {static_cast<float>(left) / 256.0f, 0.0f, 1.0f - static_cast<float>(left) / 256.0f, 1.0f});
     }
     ui_.image("hud/Lockpick_ProgressBar", {x, y, w, h}, {1, 1, 1, a});
-    // Its words: UI_Progress_Bar's 7 while shown ("BRAINS!!!"), 8 as it
-    // fades out ("Escaped!"), in PercolatorSmall, centred across the bar,
-    // 4 of 768 below its top, over a black shadow 2 across and down.
-    if (!bar_zombie_) {
+    // Its words, UI_Progress_Bar's: a lock's (flag 4) 9 "Lockpicking" while
+    // shown; fading, 2 "Success" (flag 8), else 3 "Failed" if the lock had a
+    // difficulty, else 4 "Not Attempted". The explosive's (flag 0x20: 5, 6,
+    // 4) has no sender yet. The zombie's (0x80) 7 "BRAINS!!!" while shown, 8
+    // "Escaped!" fading. Others none. In PercolatorSmall, centred across the
+    // bar, 4 of 768 below its top, over a black shadow 2 across and down.
+    int entry = -1;
+    if (bar_flags_ & 4) {
+        entry = bar_shown_ ? 9 : (bar_flags_ & 8) ? 2 : bar_difficulty_ > 0 ? 3 : 4;
+    } else if (bar_flags_ & 0x20) {
+        entry = bar_shown_ ? 5 : (bar_flags_ & 0x40) ? 6 : 4;
+    } else if (bar_flags_ & 0x80) {
+        entry = bar_shown_ ? 7 : 8;
+    }
+    if (entry < 0) {
         return;
     }
-    std::string words = bar_shown_ ? "BRAINS!!!" : "Escaped!";
+    static const char* const kWords[] = {"Attempt:", "Difficulty:",  "Success",   "Failed",   "Not Attempted",
+                                         "Arming Explosive", "Explosive Armed", "BRAINS!!!", "Escaped!", "Lockpicking"};
+    std::string words = kWords[entry];
     if (const sim::Rules* rules = world.rules()) {
         if (const auto it = rules->name_tables.find("UI_Progress_Bar");
-            it != rules->name_tables.end() && it->second.size() > 8) {
-            words = it->second[bar_shown_ ? 7 : 8];
+            it != rules->name_tables.end() && it->second.size() > static_cast<std::size_t>(entry)) {
+            words = it->second[static_cast<std::size_t>(entry)];
         }
     }
     const render::UiFont* font = ui_.font("PercolatorSmall");
@@ -1001,8 +1013,7 @@ void Hud::draw(const sim::World* world, sim::EntityId use_target, double now, bo
     if (world) {
         draw_bars(*world, now);
         draw_use_icon(*world, use_target, now);
-        draw_lockpick(*world);
-        draw_grab(*world, now);
+        draw_progress_bar(*world, now);
         draw_timers(*world, now);
         draw_sneak(*world, now);
         if (crosshair) {

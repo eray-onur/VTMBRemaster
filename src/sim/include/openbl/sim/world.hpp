@@ -732,6 +732,31 @@ public:
     // The player begins to read `sign`, stopping the one read before.
     void begin_sign_use(EntityId sign, EntityId player);
     std::vector<InfobarMessage> take_infobars() { return std::exchange(infobars_, {}); }
+    // The HUD's progress bar as the last of the original's ProgBar messages
+    // left it (docs/UI.md#the-progress-bar; vampire.dll's lock sends it at
+    // 0x102252f0 and 0x10225140, client.dll's handler 0x1005fe40): its flags
+    // (kBarShown while it shows, kBarHidden as it goes, kBarLockpick for a
+    // lock's, kBarSuccess for a lock picked), the percent done, the lock's
+    // difficulty and the player's Lockpicking. Nullopt before any.
+    struct ProgressBarMessage {
+        int flags = 0;
+        int percent = 0;
+        int difficulty = 0;
+        int skill = 0;
+    };
+    static constexpr int kBarShown = 1, kBarHidden = 2, kBarLockpick = 4, kBarSuccess = 8;
+    void send_progress_bar(const ProgressBarMessage& m) { progress_bar_ = m; }
+    const std::optional<ProgressBarMessage>& progress_bar() const { return progress_bar_; }
+    // The lock the player is picking (docs/scripting/locks.md: the player's
+    // skill entity, 0x1040 on CBasePlayer, while the lockpick is in hand),
+    // or kNoEntity.
+    EntityId lockpicking() const { return lockpicking_; }
+    void set_lockpicking(EntityId lock) { lockpicking_ = lock; }
+    // Where an entity's model attachment ("camera_position") is now, in the
+    // world: where the model's bind pose has it, placed as the entity is (its
+    // origin and "angles", then its and its parents' motion); nullopt if its
+    // model has no such attachment.
+    std::optional<formats::Vec3> attachment_position(EntityId id, std::string_view name) const;
 
     // Area portals by portalnumber: open or closed (func_areaportal, and the
     // doors they name as their target).
@@ -957,6 +982,7 @@ private:
     struct ModelFile {
         std::vector<std::pair<std::string, ModelSequence>> sequences;
         std::vector<std::string> includes;
+        std::vector<std::pair<std::string, formats::Vec3>> attachments; // In the model, bind pose.
     };
     mutable std::map<std::string, std::shared_ptr<const ModelFile>, std::less<>> model_files_;
     std::shared_ptr<const ModelFile> model_file(const std::string& path) const;
@@ -975,6 +1001,8 @@ private:
     DisciplineHits discipline_hits_;
     double masquerade_grace_until_ = -1;
     std::vector<InfobarMessage> infobars_;
+    std::optional<ProgressBarMessage> progress_bar_;
+    EntityId lockpicking_ = kNoEntity;
     std::optional<EntityId> terminal_request_;
     std::vector<SignRequest> sign_requests_;
     EntityId sign_in_use_ = kNoEntity;

@@ -127,7 +127,7 @@ Ten times a second (`RunAI`, `0x103df850`), a zombie of type 0 or 1 that sees it
 - **Held** (`0x10169960`): the hold lasts 9 seconds. Each frame with a new press of attack, jump, a movement key or feed takes 0.3 seconds off it. From 1.3 seconds in, the player takes 1 point of claw damage every 0.2 seconds, not soaked. With no key pressed that is 39 points.
 - **Free:** when the hold is over the release plays as the loop's round ends. The zombie never lets go by itself; it dying or being removed ends the hold too.
 - **Meanwhile:** the player cannot move, is seen in third person, puts their weapon away, and makes no frenzy check. The player does not feed on the zombie. No grapple sounds play. Each bite washes the screen red ([damage.md](damage.md#the-damage-fade)), so it stays red from the first bite until 0.4 s after the last.
-- **The bar** ([UI.md](../UI.md#the-zombies-hold)): "BRAINS!!!" with the hold's time left while the player is held. Broken free, it says "Escaped!" at once as it fades out. Code: `sim::Player::begin_zombie_grab`, `grab_tick`, `grab_left`; `game::FeedAnimation::start_zombie`; `ui::Hud::draw_grab`.
+- **The bar** ([UI.md](../UI.md#the-progress-bar)): "BRAINS!!!" with the hold's time left while the player is held. Broken free, it says "Escaped!" at once as it fades out. Code: `sim::Player::begin_zombie_grab`, `grab_tick`, `grab_left`; `game::FeedAnimation::start_zombie`; `ui::Hud::draw_progress_bar`.
 
 No other NPC grabs the player: every other grapple in `vampire.dll` has the player as the attacker.
 
