@@ -294,6 +294,97 @@ TEST_CASE("Particle following: parent_speed 1 unless given, a body's points, sto
     }
 }
 
+TEST_CASE("Particle decals: a vdecal range, and a colliding particle's real decal where it lands") {
+    CHECK(particles::decal_range("decals/stains/blooda", "decals/stains/bloodg") ==
+          std::vector<std::string>{"decals/stains/blooda", "decals/stains/bloodb", "decals/stains/bloodc",
+                                   "decals/stains/bloodd", "decals/stains/bloode", "decals/stains/bloodf",
+                                   "decals/stains/bloodg"});
+    CHECK(particles::decal_range("decals/stains/blooddripa", "decals/stains/blooddripd").size() == 4);
+    CHECK(particles::decal_range("decals/a", "decals/a") == std::vector<std::string>{"decals/a"});
+    CHECK(particles::decal_range("x/one", "y/two") == std::vector<std::string>{"x/one", "y/two"});
+    auto lib = library({
+        {"particles/burst.txt", R"(Particle { frames "30" spawn { particle "drop" burst "50" phi "-90" } })"},
+        {"particles/drop.txt",
+         R"(Particle { frames "30" z_speed "-300" collide { decal { vdecal_first "decals/stains/blooda" vdecal_last "decals/stains/bloodc" } } })"},
+    });
+    // A floor at z 0.
+    particles::ParticleWorld world;
+    world.trace = [](const particles::Vec3& from, const particles::Vec3& to) -> std::optional<particles::ParticleHit> {
+        if (from[2] >= 0.0f && to[2] < 0.0f) {
+            const float t = from[2] / (from[2] - to[2]);
+            return particles::ParticleHit{{from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t, 0.0f},
+                                          {0.0f, 0.0f, 1.0f}};
+        }
+        return std::nullopt;
+    };
+    std::vector<std::string> laid;
+    world.decal = [&](const std::string& material, const particles::Vec3& at, const particles::Vec3& normal) {
+        CHECK(at[2] == doctest::Approx(0.0f));
+        CHECK(normal[2] == doctest::Approx(1.0f));
+        laid.push_back(material);
+    };
+    ParticleSystem s(lib, "burst", {0, 0, 50});
+    s.set_placement({}, &world);
+    s.advance(1.0f);
+    CHECK(laid.size() == 50); // One for each drop that landed.
+    for (const std::string& m : laid) {
+        CHECK((m == "decals/stains/blooda" || m == "decals/stains/bloodb" || m == "decals/stains/bloodc"));
+    }
+}
+
+TEST_CASE("Particle integration: Blood Boil's burst leaves its stains about a room") {
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem gfs(*game);
+    ParticleLibrary lib([&](const std::string& path) -> std::optional<std::string> {
+        auto data = gfs.read(path);
+        if (!data) {
+            return std::nullopt;
+        }
+        return std::string(reinterpret_cast<const char*>(data->data()), data->size());
+    });
+    // A room 300 units across, floor at 0, ceiling at 200; the burst 40 up in its middle.
+    particles::ParticleWorld world;
+    world.trace = [](const particles::Vec3& from, const particles::Vec3& to) -> std::optional<particles::ParticleHit> {
+        float best = 2.0f;
+        particles::Vec3 normal{};
+        for (int axis = 0; axis < 3; ++axis) {
+            const float lo = axis == 2 ? 0.0f : -150.0f, hi = axis == 2 ? 200.0f : 150.0f;
+            const float d = to[axis] - from[axis];
+            if (d == 0.0f) {
+                continue;
+            }
+            for (const float plane : {lo, hi}) {
+                const float t = (plane - from[axis]) / d;
+                if (t >= 0.0f && t <= 1.0f && t < best && ((plane == lo && d < 0) || (plane == hi && d > 0))) {
+                    best = t;
+                    normal = {};
+                    normal[axis] = plane == lo ? 1.0f : -1.0f;
+                }
+            }
+        }
+        if (best > 1.0f) {
+            return std::nullopt;
+        }
+        return particles::ParticleHit{
+            {from[0] + (to[0] - from[0]) * best, from[1] + (to[1] - from[1]) * best, from[2] + (to[2] - from[2]) * best},
+            normal};
+    };
+    int floor = 0, walls = 0;
+    world.decal = [&](const std::string&, const particles::Vec3&, const particles::Vec3& normal) { (normal[2] > 0.5f ? floor : walls) += 1; };
+    ParticleSystem s(lib, "D_Thaum_Bld_Cauldron_Explode_Tgt_Emitter", {0, 0, 40}, 11);
+    REQUIRE(s.valid());
+    s.set_placement({}, &world);
+    for (int i = 0; i < 120; ++i) {
+        s.advance(1.0f / 60.0f);
+    }
+    MESSAGE("Blood Boil's burst in a room 300 across: " << floor << " stains on the floor, " << walls << " on the walls");
+    CHECK(floor + walls > 100);
+}
+
 TEST_CASE("Particle integration: a projectile's emitter flown along a line leaves its trail") {
     auto game = test::game_dir();
     if (!game) {

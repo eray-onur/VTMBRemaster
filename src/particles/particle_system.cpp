@@ -113,6 +113,17 @@ const Definition* ParticleLibrary::find(std::string_view name) {
             // decals (vdecal_first/last) are not handled yet.
             def.collides = true;
             for (const auto& c : child.children) {
+                // A real decal instead of a particle (one or the other in a
+                // declaration: "Can't load a particle and a vdecal in the
+                // same decal declaration", 0x200c88a1).
+                if (formats::iequals(c.name, "decal")) {
+                    const std::string first(c.text("vdecal_first"));
+                    if (!first.empty()) {
+                        const std::string last(c.text("vdecal_last"));
+                        def.collide_vdecals = decal_range(first, last.empty() ? first : last);
+                        continue;
+                    }
+                }
                 const std::string_view particle = c.text("particle");
                 if (particle.empty()) {
                     continue;
@@ -411,6 +422,11 @@ void ParticleSystem::step(float dt) {
                 if (landed.def->collide_spawn) {
                     spawn(*landed.def->collide_spawn, &landed, nullptr);
                 }
+                if (!landed.def->collide_vdecals.empty() && world_->decal) {
+                    const auto& names = landed.def->collide_vdecals;
+                    const std::size_t pick = std::uniform_int_distribution<std::size_t>(0, names.size() - 1)(rng_);
+                    world_->decal(names[pick], hit->point, hit->normal);
+                }
                 if (landed.def->collide_decal) {
                     // Lifted off the surface, against z-fighting.
                     for (std::size_t k = 0; k < 3; ++k) {
@@ -485,6 +501,26 @@ void ParticleSystem::collect(std::vector<ParticleQuad>& out) const {
         q.depth_offset = p.def->depth_offset;
         out.push_back(q);
     }
+}
+
+std::vector<std::string> decal_range(const std::string& first, const std::string& last) {
+    if (first.size() == last.size() && !first.empty() &&
+        formats::iequals(std::string_view(first).substr(0, first.size() - 1),
+                         std::string_view(last).substr(0, last.size() - 1))) {
+        const auto lo = static_cast<unsigned char>(std::tolower(static_cast<unsigned char>(first.back())));
+        const auto hi = static_cast<unsigned char>(std::tolower(static_cast<unsigned char>(last.back())));
+        if (std::isalpha(lo) && std::isalpha(hi) && lo <= hi) {
+            std::vector<std::string> out;
+            for (unsigned char c = lo; c <= hi; ++c) {
+                out.push_back(first.substr(0, first.size() - 1) + static_cast<char>(c));
+            }
+            return out;
+        }
+    }
+    if (formats::iequals(first, last)) {
+        return {first};
+    }
+    return {first, last};
 }
 
 } // namespace openbl::particles

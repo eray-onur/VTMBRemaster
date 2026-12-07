@@ -66,6 +66,13 @@ The most common keys, with their probable meaning from names and values. All unc
 | `collide`/`self`: `bounce`, `gravity`, `friction` | 54 | physics on collision |
 | `collide`/`decal`: `vdecal_first`, `vdecal_last` | 81 | decals left where particles hit |
 
+<a id="decals"></a>
+## Decals
+
+A `collide` block's `decal` declaration is either a `particle` (a sprite started on the surface where the particle lands, which lives and fades as its own keys say) or a real decal, `vdecal_first` and `vdecal_last` (and `vdecal_angle_spread`), never both: `engine.dll` warns "Can't load a particle and a vdecal in the same decal declaration" (`0x200c8859`). The two names are registered in the engine's decal list (`0x2004ac10`) and one decal between their places is put on the surface; it stays as the map's other decals do, until the map is loaded again (4,096 at most, the oldest giving way: `r_decals`). Four effects use them: `ImpactFX_BloodSpatter_Back` (`decals/stains/blooddripa` to `d`; four invisible drops thrown back from a gun's hit on flesh, by `ImpactFX_BloodSpatter_Base`, the MAC-10's and the shotguns' flesh impacts), `BloodExplosion_Spatter` (`decals/stains/blooda` to `g`: 400 drops in `D_Thaum_Bld_Cauldron_Explode_Tgt_Emitter`, [Blood Boil's burst](../scripting/disciplines.md#blood-boil)), `VomitBlood_Spatters` (`blooda` to `g`) and a test effect. Every other blood drop's decal is a particle: the blows' `ImpactFX_BloodSpatter_Out` lays `D_thaum_bloodtrail`, a stain that fades over 60 frames.
+
+OpenBL: `particles::Definition::collide_vdecals`, `particles::decal_range` (*inferred:* the names from one's last letter to the other's, the stains having been registered in order: `blooda` to `bloodg` is seven), `particles::ParticleWorld::decal` (the viewer's puts them with `render::WorldRenderer::add_decal`). `vdecal_angle_spread` is read nowhere yet. Until 2026-12-07 an effect started at a point and never placed again (an impact, a burst) was given no map to collide with, so its drops went through the world: no splash and no stain, the blows' fading ones included. Tests: `tests/test_particle_system.cpp`.
+
 ## Still open
 
 - **Simulation and rendering** in OpenBL: done, see [PARTICLES.md](../PARTICLES.md).

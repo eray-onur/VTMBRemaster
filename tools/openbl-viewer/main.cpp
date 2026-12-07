@@ -981,6 +981,14 @@ public:
                       << " with shadows, " << c.styled_lighting << " lit by styled lights\n";
         }
         particles_ = std::make_unique<render::ParticleRenderer>(device, *assets_, bsp_, options.shown);
+        // Particles' blood stains (vdecal) on the world, staying until the
+        // map is loaded again as its other decals do.
+        particles_->set_decal_handler([this](const std::string& material, const particles::Vec3& at,
+                                             const particles::Vec3& normal) {
+            if (world_) {
+                world_->add_decal(material, {at[0], at[1], at[2]}, 4.0f, formats::Vec3{normal[0], normal[1], normal[2]});
+            }
+        });
         sprites_ = std::make_unique<render::SpriteRenderer>(device, *materials_, bsp_, options.shown);
         draw_sprites_ = options.sprites;
         if (options.detail_props) {
@@ -4152,6 +4160,21 @@ private:
             }
             if (!inner || !particles_) {
                 continue;
+            }
+            // And the victim template's DeathGibParticle
+            // (D_Thaum_Bld_Cauldron_Explode_Tgt_Emitter for all: the
+            // templates' default, 0x101d42a0): its 400 drops leave the stains
+            // the original's footage shows on the walls and the floor
+            // (inferred: what plays it was not found).
+            {
+                const std::array<float, 3> at{b.at[0], b.at[1], b.at[2] + 40.0f};
+                if (const auto index = particles_->add(b.gib_particle.empty() ? std::string("D_Thaum_Bld_Cauldron_Explode_Tgt_Emitter")
+                                                                             : b.gib_particle,
+                                                       at)) {
+                    timed_effects_.push_back(CharacterEffect{*index, static_cast<std::int32_t>(b.victim), {}, false,
+                                                             CharacterEffect::Screen::No, {0, 0, 0}, time + 10.0f});
+                    timed_effects_.back().fixed = at;
+                }
             }
             for (const formats::DisciplineTargetParticle& part : inner->source_hit.particles) {
                 std::array<float, 3> at{b.at[0], b.at[1], b.at[2] + 40.0f};

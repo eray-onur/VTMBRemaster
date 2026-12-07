@@ -59,6 +59,10 @@ struct Definition {
     bool collides = false;
     const Definition* collide_spawn = nullptr;
     const Definition* collide_decal = nullptr;
+    // A `decal` block's real decals (vdecal_first, vdecal_last: engine.dll
+    // 0x200c8859): one of these put on the surface where it lands, to stay
+    // as the map's decals do (blood stains: docs/formats/particles.md#decals).
+    std::vector<std::string> collide_vdecals;
 
     const Curve& curve(Key k) const { return curves[static_cast<std::size_t>(k)]; }
 };
@@ -111,7 +115,17 @@ struct ParticleWorld {
     std::function<std::optional<ParticleHit>(const Vec3& from, const Vec3& to)> trace;
     // True if open sky lies straight above `point`.
     std::function<bool(const Vec3& point)> open_sky;
+    // Puts the decal `material` on the surface at `point` facing `normal`
+    // (a colliding particle's vdecal); unset: none.
+    std::function<void(const std::string& material, const Vec3& point, const Vec3& normal)> decal;
 };
+
+// The decals a particle's vdecal_first and vdecal_last name: the engine
+// registers decal names in a list (0x2004ac10) and picks one between the
+// two places; the stains being registered in order, the names from one's
+// last letter to the other's ("decals/stains/blooda" to "...bloodg": seven).
+// Two that are not of that kind are themselves.
+std::vector<std::string> decal_range(const std::string& first, const std::string& last);
 
 // How an entity places and scales its effect.
 struct SystemPlacement {

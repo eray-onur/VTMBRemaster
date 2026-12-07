@@ -464,7 +464,13 @@ void DisciplineHits::blood_explode(World& world, EntityId victim, EntityId kille
         return;
     }
     if (!target_kind(world, victim).boss && world.rules()) {
-        bursts_.push_back({victim, e->position(), "Thaumaturgy_Bloodboil_Explode_Inner"});
+        std::string gib_particle;
+        if (const Rules* rules = world.rules()) {
+            const std::string name(e->value("stattemplate"));
+            const auto t = formats::resolve_char_template(rules->templates, name.empty() ? "NPCGeneric" : name);
+            gib_particle = std::string(formats::vdata_field(t.general, "DeathGibParticle"));
+        }
+        bursts_.push_back({victim, e->position(), "Thaumaturgy_Bloodboil_Explode_Inner", gib_particle});
         for (const char* name : {"Thaumaturgy_Bloodboil_Explode_Inner", "Thaumaturgy_Bloodboil_Explode_Outer"}) {
             for (const formats::DisciplineTarget& p : world.rules()->discipline_targets) {
                 if (formats::iequals(p.internal_name, name)) {

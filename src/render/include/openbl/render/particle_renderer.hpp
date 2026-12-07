@@ -51,6 +51,10 @@ public:
     // Stops an effect emitting (ParticleSystem::stop_emitting): its live
     // particles finish their lives; remove() it later.
     void stop(std::size_t index);
+    // Where colliding particles' real decals go (ParticleWorld::decal).
+    void set_decal_handler(std::function<void(const std::string&, const particles::Vec3&, const particles::Vec3&)> handler) {
+        world_.decal = std::move(handler);
+    }
     // Keeps an effect running but undrawn (the player's own effects in the
     // view they are not drawn in: C_EnvParticle::ShouldDraw, client.dll 0x100aef40).
     void set_hidden(std::size_t index, bool hidden);

@@ -126,6 +126,7 @@ public:
         EntityId victim = kNoEntity;
         formats::Vec3 at{};
         std::string power;
+        std::string gib_particle; // Its template's DeathGibParticle (empty: the default).
     };
     std::vector<Burst> take_bursts() { return std::exchange(bursts_, {}); }
     // Ends the hits whose time is up, lands the flights that have arrived,

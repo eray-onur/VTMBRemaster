@@ -155,6 +155,10 @@ std::optional<std::size_t> ParticleRenderer::add(const std::string& definition, 
         ++stats_.missing_definitions;
         return std::nullopt;
     }
+    // The map from the start, for its colliding particles: an effect put at
+    // a point and never placed again (an impact, a burst) had none, so its
+    // drops went through the world, leaving no splash and no stain.
+    em.system->set_placement(em.placement, &world_);
     // A slot remove() freed first.
     for (std::size_t i = 0; i < emitters_.size(); ++i) {
         if (emitters_[i].removed) {
