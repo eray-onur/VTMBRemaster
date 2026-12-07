@@ -296,6 +296,7 @@ void DisciplineHits::launch(World& world, const formats::DisciplineTarget& power
     f.arrives = world.time() + distance / speed;
     f.particle = power.projectile->field("Particle");
     f.model = power.projectile->field("Model");
+    f.particle_dies_on_hit = std::atoi(std::string(power.projectile->field("ParticleDiesOnHit")).c_str()) != 0;
     f.sound = power.projectile->sounds.empty() ? std::string() : power.projectile->sounds.front();
     f.primary = primary;
     flights_.push_back(f);

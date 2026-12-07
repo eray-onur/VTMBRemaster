@@ -294,6 +294,49 @@ TEST_CASE("Particle following: parent_speed 1 unless given, a body's points, sto
     }
 }
 
+TEST_CASE("Particle integration: a projectile's emitter flown along a line leaves its trail") {
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem gfs(*game);
+    ParticleLibrary lib([&](const std::string& path) -> std::optional<std::string> {
+        auto data = gfs.read(path);
+        if (!data) {
+            return std::nullopt;
+        }
+        return std::string(reinterpret_cast<const char*>(data->data()), data->size());
+    });
+    for (const char* name : {"D_Thaumaturgy_Bloodshot_Emitter", "D_Thaumaturgy_Bloodshot_Return_Emitter"}) {
+        // 650 units a second along x for 250 units, frame by frame at 60.
+        ParticleSystem s(lib, name, {0, 0, 0}, 7);
+        REQUIRE(s.valid());
+        const float dt = 1.0f / 60.0f;
+        float x = 0;
+        while (x < 250.0f) {
+            x += 650.0f * dt;
+            s.move_to({x, 0, 0});
+            s.advance(dt);
+        }
+        std::vector<ParticleQuad> q;
+        s.collect(q);
+        float lo = 1e9f, hi = -1e9f, biggest = 0;
+        int behind = 0;
+        for (const auto& d : q) {
+            lo = std::min(lo, d.position[0]);
+            hi = std::max(hi, d.position[0]);
+            biggest = std::max(biggest, std::max(d.width, d.height));
+            behind += d.position[0] < x - 30.0f;
+        }
+        // Its children with parent_speed 0 stay where they were given off:
+        // a trail back along the way, most of it behind the emitter.
+        INFO(name << ": " << q.size() << " quads, x from " << lo << " to " << hi << ", biggest " << biggest);
+        CHECK(behind * 2 > static_cast<int>(q.size()));
+        CHECK(lo < 100.0f);
+    }
+}
+
 TEST_CASE("Particle integration: every effect in the real install runs") {
     auto game = test::game_dir();
     if (!game) {

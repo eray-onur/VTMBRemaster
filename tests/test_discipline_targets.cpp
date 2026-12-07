@@ -367,6 +367,50 @@ TEST_CASE("Discipline targets integration: Trance and Blood Strike on a pedestri
     CHECK(hits.use(w, player, *trance, victim, rng) == sim::UseOutcome::NoBlood);
 }
 
+TEST_CASE("Discipline targets integration: a projectile's particle dies on its hit or lingers, as its block says") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    vfs::GameFileSystem gfs(*dir);
+    game::Session session(gfs, {});
+    session.start("sm_hub_1");
+    sim::World& w = session.world();
+    sim::Player& player = *w.player();
+    sim::Character& me = *player.character();
+    const auto folk = w.find("pedestrian_male");
+    REQUIRE_FALSE(folk.empty());
+    const sim::EntityId victim = folk.front();
+    const formats::Vec3 at = player.feet();
+    w.entity(victim)->place(w, {at[0] + 150.0f, at[1], at[2]}, 180.0f);
+    w.advance(0.1);
+    me.set("Thaumaturgy", 1);
+    me.set("BloodPool", 10);
+    const formats::DisciplineTarget* strike = power(w.rules()->discipline_targets, "Blood Strike");
+    REQUIRE(strike);
+    sim::DisciplineHits& hits = w.discipline_hits();
+    std::mt19937 rng{5};
+    REQUIRE(hits.use(w, player, *strike, victim, rng) == sim::UseOutcome::Used);
+    auto flights = hits.take_flights();
+    REQUIRE(flights.size() == 1);
+    CHECK(flights[0].particle == "D_Thaumaturgy_Bloodshot_Emitter");
+    CHECK(flights[0].particle_dies_on_hit); // "ParticleDiesOnHit" "1".
+    // Its hit's two seconds over, the blood comes back, its trail lingering.
+    for (int i = 0; i < 60 && flights.empty() == false; ++i) {
+        w.advance(0.1);
+        for (const sim::DisciplineFlight& f : hits.take_flights()) {
+            if (f.power == "Thaumaturgy_BloodShot_Return") {
+                CHECK(f.particle == "D_Thaumaturgy_Bloodshot_Return_Emitter");
+                CHECK_FALSE(f.particle_dies_on_hit); // "ParticleDiesOnHit" "0".
+                CHECK(f.target == player.id());
+                flights.clear();
+            }
+        }
+    }
+    CHECK(flights.empty());
+}
+
 TEST_CASE("Discipline targets integration: Presence about the player, its hits by nearness and its numbers") {
     const auto dir = test::game_dir();
     if (!dir) {

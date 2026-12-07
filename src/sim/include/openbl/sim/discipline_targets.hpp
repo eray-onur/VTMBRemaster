@@ -93,6 +93,11 @@ struct DisciplineFlight {
     formats::Vec3 from{};    // Where it left.
     double started = 0, arrives = 0; // World times.
     std::string particle, model, sound; // The Projectile block's.
+    // ParticleDiesOnHit: the particle goes as it arrives; else it stops and
+    // its live particles finish where it landed (Blood Strike's return:
+    // its trail lies on the caster a moment). The original reads it with 0
+    // for a block without it (vampire.dll 0x101dd573).
+    bool particle_dies_on_hit = false;
     bool primary = true;
 };
 

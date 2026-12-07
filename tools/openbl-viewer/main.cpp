@@ -3657,6 +3657,7 @@ private:
             formats::Vec3 from{};
             sim::EntityId target = sim::kNoEntity;
             float start = 0, end = 0;
+            bool dies_on_hit = false; // DisciplineFlight::particle_dies_on_hit.
         };
         std::optional<Flight> flight;
         // With a bone, how it is placed: at the bone (OpenBL's, for
@@ -4331,7 +4332,7 @@ private:
             if (!f.particle.empty()) {
                 if (auto fx = start_effect(f.particle, render::CharacterRenderer::kPlayerBody, "", false, {}, end)) {
                     fx->fixed = {f.from[0], f.from[1], f.from[2]};
-                    fx->flight = CharacterEffect::Flight{f.from, f.target, time, end};
+                    fx->flight = CharacterEffect::Flight{f.from, f.target, time, end, f.particle_dies_on_hit};
                     timed_effects_.push_back(std::move(*fx));
                 }
             }
@@ -4527,6 +4528,16 @@ private:
             }
         }
         for (auto it = timed_effects_.begin(); it != timed_effects_.end();) {
+            if (time > it->until && it->flight && !it->flight->dies_on_hit) {
+                // Arrived, its particle not dying on the hit: it stops where
+                // it is and what it gave off finishes (ending_effects_).
+                particles_->stop(it->index);
+                it->flight.reset();
+                it->until = time + 10.0f;
+                ending_effects_.push_back(std::move(*it));
+                it = timed_effects_.erase(it);
+                continue;
+            }
             if (time > it->until) {
                 particles_->remove(it->index);
                 it = timed_effects_.erase(it);
