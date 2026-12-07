@@ -98,6 +98,7 @@ Whole features the game holds but never shows (cut content) are in [CUT_CONTENT.
 | Sound DSP | The spatial pass pushes two equal sides apart by moving the right one, so in the open the right ear hears everything 25 ms after the left ([AUDIO.md](AUDIO.md#room-effects)) | Kept |
 | Auto Renew | A discipline restarting itself (`AutoRenew`, `vampire.dll` `0x100d94a0`) passes its level to `PostRaise` as both the levels added and those there, so its new time is `Initial_N` at twice its level (Auspex 1 gets 24 s, not 20) ([disciplines.md](scripting/disciplines.md#using-one)) | Kept |
 | Discipline durations | `Initial_N` and `Add_N` are read as `(int)` of the float, so Blood Healing's 0.1 s is 0 (its timer runs out at once) | Kept |
+| Trait effects' items | A group going on takes an item its modifier gives as `-N` N + 1 times (`vampire.dll` `0x101f856a`: the loop counts from N + 1; a reaction's the same, `0x101f8598`), where its coming off gives N back; unseen while a character holds one of each ([disciplines.md](scripting/disciplines.md#effects)) | Fixed (N) |
 
 ## A limit kept on record
 

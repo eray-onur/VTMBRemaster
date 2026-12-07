@@ -322,6 +322,19 @@ public:
     bool can_carry_one_more(std::string_view item) const;
     // Items carried, by classname, with how many.
     std::map<std::string, int, ILess> items;
+    // Whether it may wield `item` (Inventory_Can_Wield, vampire.dll
+    // 0x10335a70): its Excluded_Equipment stat names a table of items.txt
+    // (ExcludedEquipTables), which the item's equip_mask must pass. With
+    // the Default table everything but the claws and the wolf's; with
+    // Clawed_Form (Protean 2 and up, a frenzy) only the claws, not even the
+    // empty hands (item_w_unarmed). True without a table; false for what
+    // is no item.
+    bool can_wield(std::string_view item) const;
+    // The weapon taken when the one in hand may no longer be held
+    // (GetNextBestWeapon, 0x101413e0): the heaviest (its item's `weight`)
+    // it carries and may wield; the first by name among equals (the
+    // original's: by its inventory's slots). Empty with none.
+    std::string next_best_weapon() const;
     // The armour worn (docs/scripting/characters.md#armour): an item_type
     // "armor" carried, empty for none (the light clothing of the starting
     // kit, item_a_lt_cloth, is worn as none is: no effect, the first body).

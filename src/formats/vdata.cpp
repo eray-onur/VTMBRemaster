@@ -231,10 +231,51 @@ const std::vector<std::string>* ItemDef::sound(std::string_view name, std::size_
     return nullptr;
 }
 
+std::uint32_t equip_flag(std::string_view name) {
+    static constexpr std::string_view kNames[] = {"never",       "blueblood",  "no_blueblood",  "wolfform", "no_wolfform",
+                                                  "clawedform", "no_clawedform", "npc",      "no_npc"};
+    if (iequals(name, "normal")) {
+        return equip::kNoWolfForm | equip::kNoClawedForm;
+    }
+    for (std::size_t i = 0; i < std::size(kNames); ++i) {
+        if (iequals(name, kNames[i])) {
+            return 1u << i;
+        }
+    }
+    return 0;
+}
+
+std::uint32_t add_equip_flags(std::uint32_t mask, std::string_view text) {
+    std::size_t at = 0;
+    while (at < text.size()) {
+        const std::size_t end = std::min(text.find(' ', at), text.size());
+        if (const std::uint32_t flag = end > at ? equip_flag(text.substr(at, end - at)) : 0; flag != 0) {
+            if (flag != equip::kNever) {
+                mask &= ~equip::kNever;
+            }
+            mask |= flag;
+        }
+        at = end + 1;
+    }
+    return mask;
+}
+
+std::uint32_t equip_mask(std::string_view item_name, std::string_view text) {
+    const auto starts = [&](std::string_view prefix) {
+        return item_name.size() >= prefix.size() && iequals(item_name.substr(0, prefix.size()), prefix);
+    };
+    const std::uint32_t mask =
+        starts("item_w_") || starts("item_a_") ? equip::kNoWolfForm | equip::kNoClawedForm : equip::kNever;
+    return add_equip_flags(mask, text);
+}
+
 ItemDef parse_item_def(const KvDocument& doc) {
     ItemDef d;
     each_root(doc, "WeaponData", [&](const KvNode& root) {
         d.print_name = text(root, "printname");
+        d.equip_mask_text = text(root, "equip_mask");
+        d.weight = static_cast<int>(number(root, "weight"));
+        d.visible_in_hud = !root.find("is_visible_in_hud") || number(root, "is_visible_in_hud") != 0;
         d.description = text(root, "description");
         d.type = text(root, "item_type");
         d.droppable = !root.find("is_droppable") || number(root, "is_droppable") != 0;
@@ -557,6 +598,22 @@ ItemTables parse_item_tables(const KvDocument& doc) {
                     }
                 }
                 out.starting_equipment.push_back(std::move(s));
+            });
+        });
+        each_block(root, "ExcludedEquipTables", [&](const KvNode& list) {
+            each_block(list, "ExcludedEquip", [&](const KvNode& e) {
+                ExcludedEquipment x{text(e, "Name"), text(e, "InternalName"), 0, 0};
+                for (const KvNode& k : e.children) {
+                    if (k.is_block) {
+                        continue;
+                    }
+                    if (iequals(k.key, "ExcludedFlag")) {
+                        x.excluded = add_equip_flags(x.excluded, k.value);
+                    } else if (iequals(k.key, "RequiredFlag")) {
+                        x.required = add_equip_flags(x.required, k.value);
+                    }
+                }
+                out.excluded_equipment.push_back(std::move(x));
             });
         });
         each_block(root, "BotchTypes", [&](const KvNode& list) {

@@ -282,7 +282,10 @@ Rules Rules::load(const vfs::GameFileSystem& files) {
     for (const std::string& path : files.list_files()) {
         if (path.starts_with("vdata/items/") && path.ends_with(".txt")) {
             r.item_names.insert(path.substr(12, path.size() - 16));
-            r.item_defs.emplace(path.substr(12, path.size() - 16), formats::parse_item_def(doc(path)));
+            const std::string name = path.substr(12, path.size() - 16);
+            formats::ItemDef def = formats::parse_item_def(doc(path));
+            def.equip_mask = formats::equip_mask(name, def.equip_mask_text);
+            r.item_defs.emplace(name, std::move(def));
         }
         if (!path.starts_with("vdata/system/") || !path.ends_with(".txt")) {
             continue;
@@ -657,7 +660,16 @@ std::optional<int> Rules::value_of_name(const formats::StatDef& s, std::string_v
             }
         }
     }
-    // Starting_Equipment and Excluded_Equipment name a kit in items.txt.
+    // Excluded_Equipment names one of items.txt's ExcludedEquip tables
+    // (its NameFunc, ExcludedEquipFunc), Starting_Equipment a kit there.
+    if (iequals(s.internal_name, "Excluded_Equipment")) {
+        for (std::size_t i = 0; i < items.excluded_equipment.size(); ++i) {
+            if (iequals(items.excluded_equipment[i].internal_name, name)) {
+                return static_cast<int>(i);
+            }
+        }
+        return std::nullopt;
+    }
     if (s.internal_name.find("Equipment") != std::string::npos) {
         for (std::size_t i = 0; i < items.starting_equipment.size(); ++i) {
             if (iequals(items.starting_equipment[i].internal_name, name)) {
@@ -818,6 +830,24 @@ int modified(int value, std::string_view modifier) {
     return value + number(0); // "+1", "-2".
 }
 
+// The name a "Value" modifier gives in place of a number ("Value
+// Clawed_Form": one of the stat's names); empty for a number.
+std::string_view value_name(std::string_view modifier) {
+    if (modifier.size() < 7 || !formats::iequals(modifier.substr(0, 5), "Value")) {
+        return {};
+    }
+    std::string_view rest = modifier.substr(5);
+    while (!rest.empty() && (rest.front() == ' ' || rest.front() == '\t')) {
+        rest.remove_prefix(1);
+    }
+    while (!rest.empty() && (rest.back() == ' ' || rest.back() == '\t')) {
+        rest.remove_suffix(1);
+    }
+    const bool number =
+        !rest.empty() && (std::isdigit(static_cast<unsigned char>(rest.front())) || rest.front() == '-' || rest.front() == '+');
+    return number ? std::string_view() : rest;
+}
+
 } // namespace
 
 bool Character::wear(std::string_view item) {
@@ -837,6 +867,34 @@ bool Character::wear(std::string_view item) {
         add_effect(def->second.wield_effect);
     }
     return true;
+}
+
+bool Character::can_wield(std::string_view item) const {
+    const auto def = rules_->item_defs.find(std::string(item));
+    if (def == rules_->item_defs.end()) {
+        return false;
+    }
+    const int table = current("Excluded_Equipment");
+    const auto& tables = rules_->items.excluded_equipment;
+    if (table < 0 || table >= static_cast<int>(tables.size())) {
+        return true;
+    }
+    return tables[static_cast<std::size_t>(table)].allows(def->second.equip_mask);
+}
+
+std::string Character::next_best_weapon() const {
+    std::string best;
+    int weight = -1;
+    for (const auto& [name, count] : items) {
+        const auto def = rules_->item_defs.find(name);
+        if (count <= 0 || def == rules_->item_defs.end() || def->second.activations.empty() ||
+            def->second.weight <= weight || !can_wield(name)) {
+            continue;
+        }
+        best = name;
+        weight = def->second.weight;
+    }
+    return best;
 }
 
 int Character::armor_index() const {
@@ -923,7 +981,13 @@ void Character::apply_effects() {
             }
             if (const auto it = stats_.find(e.trait); it != stats_.end()) {
                 int v = modified(it->second.current, e.modifier);
-                if (const formats::StatDef* d = rules_->stat(e.trait); d && d->max > d->min) {
+                const formats::StatDef* d = rules_->stat(e.trait);
+                // A value by name: Excluded_Equipment's "Value Clawed_Form",
+                // the table only the claws pass (Protean 2, a frenzy).
+                if (const std::string_view named = value_name(e.modifier); d && !named.empty()) {
+                    v = rules_->value_of_name(*d, named).value_or(it->second.current);
+                }
+                if (d && d->max > d->min) {
                     v = std::clamp(v, d->min, d->max);
                 }
                 it->second.current = v;

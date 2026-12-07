@@ -106,6 +106,41 @@ TEST_CASE("vdata: quests, vendors and items") {
     CHECK(items.starting_equipment[0].money == 20);
 }
 
+TEST_CASE("vdata: an item's equip mask and the tables that refuse it") {
+    // vampire.dll's names (0x105c7638), a bit each; "normal" is two of them.
+    CHECK(equip_flag("never") == equip::kNever);
+    CHECK(equip_flag("ClawedForm") == equip::kClawedForm);
+    CHECK(equip_flag("no_npc") == equip::kNoNpc);
+    CHECK(equip_flag("Normal") == (equip::kNoWolfForm | equip::kNoClawedForm));
+    CHECK(equip_flag("claws") == 0);
+    // A weapon or an armour that says nothing is normal, any other item
+    // never wielded; a name given takes "never" off.
+    const std::uint32_t normal = equip::kNoWolfForm | equip::kNoClawedForm;
+    CHECK(equip_mask("item_w_knife", "") == normal);
+    CHECK(equip_mask("item_a_lt_cloth", "Normal") == normal);
+    CHECK(equip_mask("item_g_astrolite", "") == equip::kNever);
+    CHECK(equip_mask("item_g_wallet", "Never") == equip::kNever);
+    CHECK(equip_mask("item_s_physicshand", "Normal") == normal);
+    CHECK(equip_mask("item_g_lockpick", "Normal No_Npc") == (normal | equip::kNoNpc));
+    CHECK(equip_mask("item_w_claws", "ClawedForm") == (normal | equip::kClawedForm));
+    CHECK(equip_mask("item_w_wolf_head", "WolfForm") == (normal | equip::kWolfForm));
+
+    const auto items = parse_item_tables(kv(R"(ItemTypeData {
+        ExcludedEquipTables {
+            ExcludedEquip { "InternalName" "Default" "ExcludedFlag" "ClawedForm" "ExcludedFlag" "WolfForm" }
+            ExcludedEquip { "InternalName" "Clawed_Form" "RequiredFlag" "ClawedForm" "ExcludedFlag" "WolfForm" }
+        }
+    })"));
+    REQUIRE(items.excluded_equipment.size() == 2);
+    const std::uint32_t knife = equip_mask("item_w_knife", ""), claws = equip_mask("item_w_claws", "ClawedForm");
+    CHECK(items.excluded_equipment[0].allows(knife));
+    CHECK_FALSE(items.excluded_equipment[0].allows(claws));
+    CHECK_FALSE(items.excluded_equipment[1].allows(knife));
+    CHECK(items.excluded_equipment[1].allows(claws));
+    CHECK_FALSE(items.excluded_equipment[0].allows(equip::kNever));
+    CHECK_FALSE(items.excluded_equipment[0].allows(equip_mask("item_w_wolf_head", "WolfForm")));
+}
+
 TEST_CASE("vdata integration: the rule tables load and cross-reference") {
     auto game = test::game_dir();
     if (!game) {
@@ -183,6 +218,29 @@ TEST_CASE("vdata integration: the rule tables load and cross-reference") {
                       << powers.size() << " discipline powers; " << leveling.size() << " leveling templates; "
                       << histories.size() << " histories; " << items.item_types.size() << " item types, "
                       << items.starting_equipment.size() << " starting kits");
+    // Who may wield what: the Default table refuses the claws and the
+    // wolf's, Clawed_Form everything but the claws.
+    REQUIRE(items.excluded_equipment.size() >= 5);
+    CHECK(items.excluded_equipment[0].internal_name == "Default");
+    CHECK(items.excluded_equipment[0].excluded == (equip::kClawedForm | equip::kWolfForm));
+    CHECK(items.excluded_equipment[0].required == 0);
+    const auto clawed = std::find_if(items.excluded_equipment.begin(), items.excluded_equipment.end(),
+                                     [](const ExcludedEquipment& x) { return x.internal_name == "Clawed_Form"; });
+    REQUIRE(clawed != items.excluded_equipment.end());
+    CHECK(clawed - items.excluded_equipment.begin() == 2);
+    CHECK(clawed->required == equip::kClawedForm);
+    CHECK(clawed->excluded == equip::kWolfForm);
+    const ItemDef claws = parse_item_def(doc("vdata/items/item_w_claws.txt"));
+    CHECK(claws.equip_mask_text == "ClawedForm");
+    CHECK(claws.weight == 10);
+    CHECK_FALSE(claws.visible_in_hud);
+    const ItemDef fists = parse_item_def(doc("vdata/items/item_w_fists.txt"));
+    CHECK(fists.equip_mask_text.empty());
+    CHECK(fists.weight == 1);
+    CHECK(fists.visible_in_hud);
+    CHECK(parse_item_def(doc("vdata/items/item_w_thirtyeight.txt")).weight == 3);
+    CHECK(parse_item_def(doc("vdata/items/item_g_lockpick.txt")).equip_mask_text == "Normal No_Npc");
+    CHECK(parse_item_def(doc("vdata/items/item_g_wallet.txt")).equip_mask_text == "Never");
     CHECK(stat_count == 82);
     CHECK(feats.size() == 23);
     CHECK(templates.size() == 160);

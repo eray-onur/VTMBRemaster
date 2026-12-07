@@ -88,6 +88,10 @@ TEST_CASE("Frenzy integration: a check lost gives the Beast ten seconds, then th
     CHECK(frenzy.count() == sim::Frenzy::kCount);
     CHECK_FALSE(frenzy.hunger());
     CHECK(h.me->current("Strength") == strength + 5);
+    // And the clawed form: the fists gone, the claws the only weapon.
+    CHECK(h.me->next_best_weapon() == "item_w_claws");
+    CHECK_FALSE(h.me->can_wield("item_w_unarmed"));
+    CHECK_FALSE(h.me->can_wield("item_w_fists"));
     CHECK(h.told("Frenzy"));
     CHECK(frenzy.take_change() == std::optional(true));
     CHECK(frenzy.next_check() == doctest::Approx(w.time() + 190.0));
@@ -99,6 +103,9 @@ TEST_CASE("Frenzy integration: a check lost gives the Beast ten seconds, then th
     w.advance(1.0);
     CHECK_FALSE(frenzy.frenzying());
     CHECK(h.me->current("Strength") == strength);
+    CHECK(h.me->can_wield("item_w_fists"));
+    CHECK(h.me->can_wield("item_w_unarmed"));
+    CHECK_FALSE(h.me->items.contains("item_w_claws"));
     CHECK(frenzy.take_change() == std::optional(false));
     // Within the cooldown an ordinary check waits; a forced one does not.
     CHECK(frenzy.check(w, 5) == sim::Frenzy::Outcome::Skipped);

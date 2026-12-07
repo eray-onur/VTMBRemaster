@@ -22,6 +22,8 @@ Using one is the matching stat in **ActiveDisciplines** (`Active_Celerity`, the 
 
 `traiteffects000.txt`'s **Discipline** groups say what a power does to traits while it is in force, each a `Trait` and a `Modifier`: `+N`/`-N`, `Min N` (at least), `Max N` (at most), `Value N`, `*N`, `/N`. Auspex 1–5 raise Wits and Perception (1 to 2 points over the levels); Blood Buff sets Strength, Dexterity and Stamina to at least 5; Celerity sets `Fx_Motion_Trail` 1–5; Obfuscate `Fx_Translucency` 10–90; Protean gives claws (`item_w_claws` +1, `item_w_fists` -1). OpenBL keeps the groups in force on the character (`Character::add_effect`): stats' current values are recomputed from their base through every modifier in force (the character sheet shows the difference in blue bubbles), feats get their modifiers on top of their sums, items named are given and taken, and other traits (`Fx_*`, `default_fov` in `UNUSED_` entries) are kept as numbers for the effects that will read them. Histories' and items' groups use the same mechanism but are not applied yet.
 
+**The order they go on and come off in.** A character keeps the groups in force in a list of up to 32 (+0x13dc; `0x101f96b0` adds one and refuses a 33rd with an error, `0x101f9830` takes one out). A stat's change takes off the effects of its actions that no longer hold from its last action back to its first, then puts on those that newly hold from the first on (the update the stat system calls for a character's stat, `vampire.dll` `0x1022ec20`: `CVStatAction_t::Remove` in a loop counting down, `CVStatAction_t::Apply` in one counting up). A group going on first takes the items its negative modifiers name (`0x101f8510`), then applies the rest and gives the items of its positive ones (`0x101f8620`); coming off, it first takes back what it gave (`0x101f8e20`), then undoes the rest and gives back what it took (`0x101f8f30`). Either way `CBaseCombatCharacter::Inventory_Wield_Update` runs at the end ([melee.md](melee.md#claws)). The order matters where one level's group swaps what a lower one gave: [Protean](#protean)'s claws. `sim::Character::add_effect` and `remove_effect` give and take as the modifiers say; `sim::end_discipline` takes a discipline's groups off last-first (first-to-last until 2026-12-07, which left Protean 4 and 5 a stray pair of plain claws).
+
 ## Using one
 
 `sim::activate_discipline` does what the original's `vdiscipline` command does (`UseDiscipline`, `vampire.dll` `0x100d8830`): a power aimed at others waits for targeting; otherwise the level must be within the rating.
@@ -116,5 +118,21 @@ What it shows:
 - **A blow** with a melee weapon (`CBaseCombatCharacter::OnTakeDamage` on the victim, while the attacker's `Active_Potence` is above 0; `CreatePotenceHitEffect`, `0x1032ec90`): a living victim gets `D_Potence_Hit-1_Emitter` for a blow of 1 point or less, `-2` up to 5, `-3` past 5, a dead one `-4`, where it was struck, for 10 seconds; with `disciplines/potence/melee_hit.wav` (`melee_hit_deathblow.wav` for `-4`) at volume 1, attenuation 0.8 (75 dB); and a flash of light there (`te->DynamicLight`: 200, 200, 255, radius 500, half a second, losing 100 a second; [RENDERING.md](../RENDERING.md#dynamic-lights)).
 - **A killing blow** (`Event_TookLife` on the killer, `0x1017fb30`): `D_Potence_DeathBlow_Emitter` at the victim's `Bip01 Spine2` and `D_Potence_DeathBlow2_Emitter` at its feet, and a screen shake from `rules.txt`'s `Discipline_Info/Potence_ScreenShake` (amplitude 10, frequency 200, 0.5 s, radius 750; `vampire.dll`'s defaults 25, 150, 1, 750), started at the player (`game::ScreenShake`, Source's client shake: a new random offset up to the amplitude and roll up to a quarter of it every 1 / frequency seconds, scaled by the time left squared and a sine quickening as it ends).
 
+
+## Protean
+
+`Active_Protean`'s actions, each level keeping those below it (their conditions are `">0"`, `">1"`, ...; 25 seconds and a blood point at every level):
+
+| Level | Its group | What it does |
+|---|---|---|
+| 1, Gleam of Red Eyes | `Discipline (Protean-Eyes_of_the_Beast)` | Wits +1; the red veins round the view and the heat auras ([Auspex](#auspex)) |
+| 2, Feral Claws | `Discipline (Protean-Feral_Claws)`; a Toreador's `Discipline (Protean-Feral_Claws-Toreador)`, by the actions' `Predependency` | `Excluded_Equipment` `Value Clawed_Form` (the Toreador's `Clawed_Form_Toreador`), `item_w_fists` -1, `item_w_claws` +1: the clawed form, in which nothing but the claws may be held ([melee.md](melee.md#claws)) |
+| 3, Will of the Wolf | `Discipline (Protean-Will_of_the_Wolf)` | Stamina +2 |
+| 4, Hunter of Night | `Discipline (Protean-Hunter_of_Night)` | Strength +2; `item_w_claws` -1, `item_w_claws_protean4` +1: claws of a lethality of 12 for 8 |
+| 5, War Form | `Discipline (Protean-Wolf_Form)` | `item_w_claws_protean4` -1, `item_w_claws_protean5` +1 (16); `Fx_Model_Wolf` +1 |
+
+`Value Clawed_Form` is a value by name: `Excluded_Equipment`'s names are `items.txt`'s `ExcludedEquipTables` (its `NameFunc`, `ExcludedEquipFunc`), so the modifier sets the stat to that table's place in the list, 2 (`sim::Rules::value_of_name`; OpenBL read it as the number 0 until 2026-12-07, which is the Default table: no clawed form at all). Level 4's and 5's groups swap the claws a lower level gave, so they must come off before it does ([the order](#effects)). A frenzy gives the same form ([frenzy.md](frenzy.md)).
+
+Not yet: the war form's wolf (`Fx_Model_Wolf`), and Protean's time not running out while in it.
 
 Not yet: what the effects do beyond the numbers (NPCs' moods for Auspex, Presence's awe: they need movement, combat, NPCs and their rendering), Numina. (The powers aimed at others are [below](#powers-aimed-at-others); the sounds play.)

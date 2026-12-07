@@ -213,6 +213,22 @@ std::vector<HistoryDef> parse_histories(const KvDocument& doc);
 // --- vdata/items/<class>.txt ---------------------------------------------------
 
 // An item's own file ("WeaponData"): what the inventory shows of it.
+// An item's equip_mask and an excluded-equipment table's flags
+// (vampire.dll's names at 0x105c7638, a bit each in that order).
+namespace equip {
+inline constexpr std::uint32_t kNever = 1, kBlueBlood = 2, kNoBlueBlood = 4, kWolfForm = 8, kNoWolfForm = 0x10,
+                               kClawedForm = 0x20, kNoClawedForm = 0x40, kNpc = 0x80, kNoNpc = 0x100;
+} // namespace equip
+// One name's flag (0x1025b740): "normal" is no_wolfform and no_clawedform;
+// 0 for a name that is none.
+std::uint32_t equip_flag(std::string_view name);
+// `mask` with the names in `text` (space-separated) added, as the original
+// adds each (a flag other than "never" takes "never" off).
+std::uint32_t add_equip_flags(std::uint32_t mask, std::string_view text);
+// An item's flags (0x1025b630): a weapon's or an armour's (item_w_, item_a_)
+// start as "normal", any other item's as "never"; then its equip_mask's names.
+std::uint32_t equip_mask(std::string_view item_name, std::string_view text);
+
 struct ItemDef {
     std::string print_name, description;
     std::string type; // item_type: "weapon_melee", "weapon_firearm", "weapon_thrown", "armor", "generic", "hidden", ...
@@ -266,6 +282,18 @@ struct ItemDef {
     std::string projectile_particles = "BulletTrail_Emitter";
     // anim_prefix: what wielding it is called in activities (ACT_BLOCK_BASEBALLBAT).
     std::string anim_prefix;
+    // equip_mask ("ClawedForm", "Normal No_Npc", "Never"): who may wield it,
+    // as written; and its flags (equip_mask(): sim::Rules::load sets them,
+    // the item's name deciding what an item that says nothing gets). An
+    // ItemDef made by hand is a normal weapon's.
+    std::string equip_mask_text;
+    std::uint32_t equip_mask = equip::kNoWolfForm | equip::kNoClawedForm;
+    // weight: which weapon is taken when the one in hand goes (the
+    // heaviest that may be wielded: GetNextBestWeapon, vampire.dll
+    // 0x101413e0): fists and unarmed 1, melee weapons 2, guns 3, claws 10.
+    int weight = 0;
+    // is_visible_in_hud: listed in the weapon menus (the claws are not).
+    bool visible_in_hud = true;
     // CriminalLevel: what attacking with it is to onlookers (docs/scripting/reactions.md).
     int criminal_level = 0;
     // Guns: the particle emitters of a shot's muzzle flash and smoke on the
@@ -301,10 +329,25 @@ struct StartingEquipment {
     std::vector<std::string> items;
 };
 
+// An ExcludedEquip table ("equipment that is *not* wieldable by a
+// particular critter"): an item whose equip_mask has any of `excluded`, or
+// none of `required` when there are any, cannot be wielded (the check,
+// vampire.dll 0x10220460). A character's Excluded_Equipment stat is its
+// table's place in the list: Default (no claws, no wolf's), Clawed_Form
+// (only the claws: Protean 2 and up, a frenzy), ...
+struct ExcludedEquipment {
+    std::string name, internal_name;
+    std::uint32_t excluded = 0, required = 0;
+    bool allows(std::uint32_t item_mask) const {
+        return !(item_mask & equip::kNever) && !(item_mask & excluded) && (required == 0 || (item_mask & required));
+    }
+};
+
 struct ItemTables {
     std::vector<std::pair<std::string, bool>> inventory_sections; // Internal name, displayed.
     std::vector<ItemTypeDef> item_types;
     std::vector<StartingEquipment> starting_equipment;
+    std::vector<ExcludedEquipment> excluded_equipment;
     std::vector<VdataFields> botch_types;
     std::vector<VdataFields> activation_types;
 };

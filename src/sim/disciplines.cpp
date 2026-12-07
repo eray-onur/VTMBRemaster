@@ -56,7 +56,8 @@ bool action_allowed(const Character& character, const formats::StatAction& a) {
                        [&](const std::string& d) { return dependency_holds(character, d); });
 }
 
-// The trait effect groups the active stat's Effect actions put in force at `value`.
+// The trait effect groups the active stat's Effect actions put in force at
+// `value`, in the actions' order.
 std::vector<std::string> effects_at(const Character& character, const formats::StatDef& active, int value) {
     std::vector<std::string> out;
     for (const auto& a : active.actions) {
@@ -65,6 +66,19 @@ std::vector<std::string> effects_at(const Character& character, const formats::S
         }
     }
     return out;
+}
+
+// Takes them off, the last action's first: a stat's change removes what no
+// longer holds from its last action back to its first, then applies what
+// newly holds from the first on (vampire.dll 0x1022ec20). The order is what
+// keeps Protean's claws straight: its level 4 swaps the claws level 2 gave
+// for stronger ones, and undone the other way round the swap would give the
+// plain claws back after level 2's group had already taken them away.
+void remove_effects_at(Character& character, const formats::StatDef& active, int value) {
+    const std::vector<std::string> in_force = effects_at(character, active, value);
+    for (auto e = in_force.rbegin(); e != in_force.rend(); ++e) {
+        character.remove_effect(*e);
+    }
 }
 
 // Its Inc actions at the value it was raised to: "BloodPool -1" changes a
@@ -174,9 +188,7 @@ Activation activate_discipline(Character& character, std::string_view discipline
         }
     }
     auto& time = character.discipline_time[name];
-    for (const std::string& e : effects_at(character, *active, now)) {
-        character.remove_effect(e);
-    }
+    remove_effects_at(character, *active, now);
     character.set(name, level);
     run_inc_actions(character, *active, level);
     for (const std::string& e : effects_at(character, *active, level)) {
@@ -200,9 +212,7 @@ void end_discipline(Character& character, std::string_view discipline) {
         character.discipline_time.erase(name);
         return;
     }
-    for (const std::string& e : effects_at(character, *active, now)) {
-        character.remove_effect(e);
-    }
+    remove_effects_at(character, *active, now);
     for (const auto& a : active->actions) {
         if (formats::iequals(a.triggers, "Inc") && !a.effect.empty()) {
             character.remove_effect(a.effect);

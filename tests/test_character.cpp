@@ -803,8 +803,55 @@ TEST_CASE("Disciplines: Auspex's auras, how far, and Protean's heat above it") {
     };
     CHECK(in_force("Discipline (Protean-Feral_Claws)") == 1);
     CHECK(in_force("Discipline (Protean-Feral_Claws-Toreador)") == 0);
+    // The clawed form (Excluded_Equipment's "Value Clawed_Form"): the fists
+    // taken, the claws given, and nothing else to be wielded, not even the
+    // empty hands; the claws are what comes to hand.
+    CHECK(gangrel.current("Excluded_Equipment") ==
+          *rules.value_of_name(*rules.stat("Excluded_Equipment"), "Clawed_Form"));
+    CHECK(gangrel.current("Excluded_Equipment") == 2);
+    CHECK_FALSE(gangrel.items.contains("item_w_fists"));
+    CHECK(gangrel.items.at("item_w_claws") == 1);
+    CHECK(gangrel.can_wield("item_w_claws"));
+    CHECK_FALSE(gangrel.can_wield("item_w_fists"));
+    CHECK_FALSE(gangrel.can_wield("item_w_unarmed"));
+    CHECK_FALSE(gangrel.can_wield("item_w_thirtyeight"));
+    gangrel.items["item_w_thirtyeight"] = 1;
+    CHECK(gangrel.next_best_weapon() == "item_w_claws");
     end_all_disciplines(gangrel);
     CHECK(in_force("Discipline (Protean-Feral_Claws)") == 0);
+    // Over: the Default table again, the fists back, the claws gone; the
+    // heaviest weapon carried is then the gun (3; the fists 1).
+    CHECK(gangrel.current("Excluded_Equipment") == 0);
+    CHECK(gangrel.items.at("item_w_fists") == 1);
+    CHECK_FALSE(gangrel.items.contains("item_w_claws"));
+    CHECK(gangrel.can_wield("item_w_fists"));
+    CHECK(gangrel.can_wield("item_w_unarmed"));
+    CHECK(gangrel.can_wield("item_w_thirtyeight"));
+    CHECK(gangrel.can_wield("item_g_lockpick")); // "Normal No_Npc".
+    CHECK_FALSE(gangrel.can_wield("item_w_claws"));
+    CHECK_FALSE(gangrel.can_wield("item_g_wallet"));    // "Never".
+    CHECK_FALSE(gangrel.can_wield("item_g_astrolite")); // Nothing said, and no weapon.
+    CHECK_FALSE(gangrel.can_wield("no_such_item"));
+    CHECK(gangrel.next_best_weapon() == "item_w_thirtyeight");
+    // Protean 4's claws are stronger ones (a lethality of 12; 5's 16).
+    gangrel.set("Protean", 5);
+    gangrel.set("BloodPool", 10);
+    REQUIRE(activate_discipline(gangrel, "Protean", 4) == Activation::Activated);
+    CHECK(gangrel.next_best_weapon() == "item_w_claws_protean4");
+    CHECK_FALSE(gangrel.items.contains("item_w_claws"));
+    const auto lethality = [&](const char* item) {
+        return formats::vdata_field(rules.item_defs.at(item).activations.at(0), "BaseLethality");
+    };
+    CHECK(lethality("item_w_claws") == "8");
+    CHECK(lethality("item_w_claws_protean4") == "12");
+    CHECK(lethality("item_w_claws_protean5") == "16");
+    end_all_disciplines(gangrel);
+    gangrel.set("BloodPool", 10);
+    REQUIRE(activate_discipline(gangrel, "Protean", 5) == Activation::Activated);
+    CHECK(gangrel.next_best_weapon() == "item_w_claws_protean5");
+    end_all_disciplines(gangrel);
+    CHECK(gangrel.items.at("item_w_fists") == 1);
+    CHECK(gangrel.current("Excluded_Equipment") == 0);
     CHECK(aura_effect("Calm", false) == "D_AuspexAura_Calm_Emitter");
     CHECK(aura_effect("Angry", true) == "D_AuspexAura_Angry_Kindred_Emitter");
     CHECK(aura_effect("Afraid", true, true) == "D_AuspexAura_Afraid_Diablerist_Emitter");

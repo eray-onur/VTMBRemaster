@@ -1404,11 +1404,13 @@ public:
                     wield("item_w_fists");
                 }
             }
+            wield_update(player);
             // The melee menu (F1, slot2): the weapons on offer, fists and
             // each melee weapon carried whose attacks the body has, the one
             // wielded highlighted. The wheel moves the highlight; the left
             // button wields the highlighted one and closes the menu; F1 again
-            // closes it.
+            // closes it. (The claws are no menu's: is_visible_in_hud 0; and
+            // while they are out the fists are not carried.)
             const int asked = command_pressed(input, "slot2")   ? 1
                               : command_pressed(input, "slot3") ? 2
                               : command_pressed(input, "slot5") ? 3
@@ -1421,12 +1423,13 @@ public:
                     // F1: the fists and melee weapons; F2: guns; F3: armour.
                     const auto& defs = simulation_->rules()->item_defs;
                     item_menu_.clear();
-                    if (asked == 1) {
+                    if (asked == 1 && c.can_wield("item_w_fists")) {
                         item_menu_.push_back("item_w_fists");
                     }
                     for (const auto& [name, count] : c.items) {
                         const auto item = defs.find(name);
-                        if (count <= 0 || item == defs.end() || formats::iequals(name, "item_w_fists")) {
+                        if (count <= 0 || item == defs.end() || formats::iequals(name, "item_w_fists") ||
+                            !item->second.visible_in_hud) {
                             continue;
                         }
                         const bool fits = asked == 1   ? sim::melee_item(item->second)
@@ -1474,10 +1477,10 @@ public:
                 }
             }
         }
-        // Frenzy (docs/scripting/frenzy.md): begun, the weapon in hand drops
-        // to the fists (the clan's effect gives them their clawed form) and
-        // the Beast takes the controls; over, they are the player's again
-        // and the embrace it was in is let go.
+        // Frenzy (docs/scripting/frenzy.md): begun, the claws are out (the
+        // clan's effect takes the fists and gives them, and nothing else may
+        // be held) and the Beast takes the controls; over, they are the
+        // player's again and the embrace it was in is let go.
         if (const auto change = simulation_->frenzy().take_change()) {
             if (*change) {
                 std::cout << "frenzy: begins\n";
@@ -1485,13 +1488,14 @@ public:
                 menu_kind_ = 0;
                 fighter_.stop();
                 gun_ready_ = false;
-                if (!formats::iequals(wielded_, "item_w_fists")) {
-                    // The moves change under a knockdown's animations: it ends.
-                    knockdown_.reset();
-                    if (!wield("item_w_fists")) {
-                        std::cout << "frenzy: no fists to wield\n";
-                    }
+                // The clan's effect has taken the fists and given the claws
+                // (wield_update, above, has them out); without it, the fists.
+                if (const std::string hands = player.character() ? player.character()->next_best_weapon() : std::string();
+                    !bare_hands(wielded_) && !wield(bare_hands(hands) ? hands : std::string("item_w_fists"))) {
+                    std::cout << "frenzy: no fists to wield\n";
                 }
+                // The moves change under a knockdown's animations: it ends.
+                knockdown_.reset();
                 fists_ = true;
                 camera_mode_.wield(game::CameraClass::Melee);
                 if (characters_) {
@@ -1499,7 +1503,7 @@ public:
                 }
                 // The shadow's attacks, which the player copies: ACT_ATTACK_FRENZY
                 // (frenzy_attack_01 to 03 of shared/<gender>/frenzy.mdl), with
-                // the fists' dice.
+                // the dice of what is in hand (the claws the effect gave).
                 if (game::MeleeMoves frenzy = game::MeleeMoves::load(gfs_, body_model_, "FRENZY");
                     !frenzy.of_activity("ACT_ATTACK_FRENZY").empty()) {
                     melee_moves_ = std::move(frenzy);
@@ -4437,6 +4441,101 @@ private:
     // its attacks for the body (by its anim_prefix in capitals, or that
     // plural), its dice and rate, and its wield model. False if the body
     // has none of its attacks.
+    // The bare hands' weapons: the fists and the claws that take their place.
+    static bool bare_hands(std::string_view item) {
+        return formats::iequals(item, "item_w_fists") || formats::iequals(item, "item_w_claws") ||
+               formats::iequals(item, "item_w_claws_protean4") || formats::iequals(item, "item_w_claws_protean5");
+    }
+    // What is in hand follows what the character may wield
+    // (CBaseCombatCharacter::Inventory_Wield_Update, vampire.dll 0x10335b80,
+    // run as trait effects come and go; docs/scripting/melee.md#claws).
+    // Protean 2 and up and a frenzy take the fists, give the claws and set
+    // the Clawed_Form table, which nothing else passes, not even the empty
+    // hands: whatever was held, the claws come out (the heaviest weapon that
+    // may be wielded). When they go, what was held before comes back.
+    // *OpenBL's:* the original asks its last-weapon slot then, and failing
+    // that takes the heaviest weapon carried (a gun before a blade before
+    // the fists); what the slot holds by then is not traced.
+    void wield_update(sim::Player& player) {
+        const sim::Character* c = player.character();
+        if (!c || fighter_.current()) {
+            return; // A blow under way keeps its weapon to its end.
+        }
+        const auto usable = [&](const std::string& item) {
+            const auto had = c->items.find(item);
+            return had != c->items.end() && had->second > 0 && c->can_wield(item);
+        };
+        const bool hands_ok = c->can_wield("item_w_unarmed");
+        const bool gun_ok = !gun_ready_ || usable(readied_gun_);
+        const bool melee_ok = usable(wielded_);
+        const bool empty_ok = gun_ready_ || fists_ || hands_ok;
+        if (gun_ok && melee_ok && empty_ok) {
+            return;
+        }
+        const auto restore = std::exchange(held_before_, std::nullopt);
+        if (restore && usable(restore->melee) && (restore->kind != 2 || usable(restore->gun)) &&
+            (restore->kind != 0 || hands_ok)) {
+            // Back as it was: the melee weapon chosen, and what was in hand.
+            wield(restore->melee);
+            gun_ready_ = false;
+            fists_ = restore->kind == 1;
+            if (restore->kind == 2 && ready_gun(restore->gun)) {
+                readied_gun_ = restore->gun;
+            }
+            camera_mode_.wield(gun_ready_ ? game::CameraClass::Ranged : game::CameraClass::Melee);
+            if (!gun_ready_ && !fists_) {
+                camera_mode_.set_third_person(false);
+            }
+            if (characters_) {
+                characters_->set_player_weapon(gun_ready_ ? gun_model_ : fists_ ? wield_model_ : std::string());
+            }
+            std::cout << "wield: back to " << (gun_ready_ ? readied_gun_ : fists_ ? wielded_ : std::string("empty hands"))
+                      << "\n";
+            return;
+        }
+        if (hands_ok && gun_ok) {
+            // Only the melee weapon chosen is gone (sold, taken by a
+            // script): the fists in its place, the hand as it was.
+            if (wield(usable("item_w_fists") ? std::string("item_w_fists") : c->next_best_weapon()) && characters_ && fists_) {
+                characters_->set_player_weapon(wield_model_);
+            }
+            return;
+        }
+        const std::string best = c->next_best_weapon();
+        const auto def = simulation_->rules()->item_defs.find(best);
+        if (best.empty() || def == simulation_->rules()->item_defs.end()) {
+            return;
+        }
+        if (!restore) {
+            held_before_ = HeldBefore{gun_ready_ ? 2 : fists_ ? 1 : 0, wielded_, gun_ready_ ? readied_gun_ : std::string()};
+        } else {
+            held_before_ = restore; // Still not to be had back: kept.
+        }
+        knockdown_.reset(); // The moves change under a knockdown's animations: it ends.
+        if (def->second.type.starts_with("weapon_firearm") && ready_gun(best)) {
+            readied_gun_ = best;
+            fists_ = false;
+            camera_mode_.wield(game::CameraClass::Ranged);
+            if (characters_) {
+                characters_->set_player_weapon(gun_model_);
+            }
+        } else if (wield(best)) {
+            gun_ready_ = false;
+            // The claws come out whatever was held; a weapon lost from an
+            // empty or a readied hand leaves the hand as it was.
+            fists_ = fists_ || !hands_ok || !gun_ok;
+            if (fists_) {
+                camera_mode_.wield(game::CameraClass::Melee);
+            }
+            if (characters_) {
+                characters_->set_player_weapon(fists_ ? wield_model_ : std::string());
+            }
+            if (fists_) {
+                sim::play_item_sound(*simulation_, best, "deploy", player.id());
+            }
+        }
+        std::cout << "wield: " << best << (hands_ok ? "" : " (nothing else may be held)") << "\n";
+    }
     bool wield(const std::string& name) {
         const auto& items = simulation_->rules()->item_defs;
         const auto item = items.find(name);
@@ -4763,6 +4862,11 @@ private:
         if (!gun_ready_ && !fists_) {
             return;
         }
+        // The empty hands are an item too (item_w_unarmed), which the clawed
+        // form cannot hold: the claws stay out.
+        if (const sim::Player* p = simulation_->player(); p && p->character() && !p->character()->can_wield("item_w_unarmed")) {
+            return;
+        }
         last_held_ = in_hand();
         if (fists_) {
             camera_mode_.set_third_person(false);
@@ -4777,6 +4881,11 @@ private:
     // Takes `picked` in hand as its menu's pick does (1 melee, F1: wielded;
     // 2 a gun, F2: readied; 3 clothes, F3: worn).
     void hold(int kind, const std::string& picked, sim::Player& player) {
+        // What the character may not wield is not taken (CBasePlayer::
+        // SelectItem, vampire.dll 0x100b80b1: with the claws out, nothing else).
+        if ((kind == 1 || kind == 2) && player.character() && !player.character()->can_wield(picked)) {
+            return;
+        }
         if (kind == 1 || kind == 2) {
             last_held_ = in_hand(); // For lastinv.
         }
@@ -4822,7 +4931,8 @@ public:
         }
         for (const auto& [name, count] : c.items) {
             const auto item = defs.find(name);
-            if (count <= 0 || item == defs.end() || formats::iequals(name, "item_w_fists")) {
+            if (count <= 0 || item == defs.end() || formats::iequals(name, "item_w_fists") ||
+                !item->second.visible_in_hud) {
                 continue;
             }
             if (kind == 1 ? sim::melee_item(item->second) : item->second.type.starts_with("weapon_firearm")) {
@@ -5383,6 +5493,14 @@ public:
 private:
     std::string wielded_ = "item_w_fists";
     std::pair<int, std::string> last_held_{0, {}}; // What lastinv takes back (in_hand()'s).
+    // What was held when the claws came out, for when they go (wield_update):
+    // 0 the empty hands, 1 the melee weapon readied, 2 a gun; the melee
+    // weapon chosen either way, and the gun.
+    struct HeldBefore {
+        int kind = 0;
+        std::string melee, gun;
+    };
+    std::optional<HeldBefore> held_before_;
     std::pair<int, std::string> ladder_item_{0, {}}; // In hand before the ladder (in_hand()'s).
     // The last attack (a swing, a shot): the weapon is readied 5 s after it.
     float last_attack_ = -1e9f;
