@@ -197,6 +197,9 @@ private:
     std::string map_dir_; // materials/maps/<map>/
     std::vector<formats::BspCubemap> cubemaps_;
     std::unordered_map<std::string, std::unique_ptr<rhi::Texture>> textures_; // Null entries cache misses.
+    // The textures loaded that have an alpha channel (VTF flags ONEBITALPHA
+    // or EIGHTBITALPHA: Source's ITexture::IsTranslucent).
+    std::unordered_map<std::string, bool> texture_alpha_;
     std::unordered_map<std::string, std::vector<const rhi::Texture*>> frames_;
     std::unordered_map<std::string, RenderMaterial> materials_;
     std::vector<Dynamic> dynamic_;

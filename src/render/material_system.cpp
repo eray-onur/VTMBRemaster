@@ -198,6 +198,7 @@ const rhi::Texture* MaterialSystem::texture(const std::string& path) {
     try {
         if (auto vtf = read_vtf(path)) {
             tex = upload_vtf(device_, *vtf);
+            texture_alpha_[key] = (vtf->header().flags & (0x1000u | 0x2000u)) != 0; // ONEBITALPHA, EIGHTBITALPHA.
         }
     } catch (const formats::FormatError& e) {
         std::fprintf(stderr, "texture %s: %s\n", path.c_str(), e.what());
@@ -459,6 +460,23 @@ RenderMaterial MaterialSystem::load(const std::string& name, std::optional<forma
     out.additive = flag(*mat, "$additive");
     out.translucent = flag(*mat, "$translucent") || out.additive;
     out.self_illum = flag(*mat, "$selfillum");
+    // LightmappedGeneric and VertexLitGeneric drop $selfillum and
+    // $basealphaenvmapmask when the base texture has no alpha
+    // (stdshader_dx8.dll's instance init, 0x100069f1 for
+    // LightmappedGeneric_NoBump_DX8 and 0x10011bb3 for VertexLitGeneric_DX8:
+    // !IsTranslucent() clears flags 0x40 and 0x100000). Read as alpha 1, the
+    // whole surface glowed at full brightness: hw_hub_1's jeweller's front
+    // (stone/jewwlla, DXT1) shone white whatever the light.
+    const bool alpha_masks = out.shader.starts_with("lightmappedgeneric") || out.shader.starts_with("vertexlitgeneric");
+    bool base_alpha = true;
+    if (auto path = mat->texture_path("$basetexture"); path && alpha_masks) {
+        if (auto it = texture_alpha_.find(*path); it != texture_alpha_.end()) {
+            base_alpha = it->second;
+        }
+    }
+    if (!base_alpha) {
+        out.self_illum = false;
+    }
     out.no_cull = flag(*mat, "$nocull");
     out.decal = flag(*mat, "$decal");
     out.unlit = out.shader.starts_with("unlitgeneric") || out.shader == "sprite" || out.shader == "unlittwotexture";
@@ -506,7 +524,7 @@ RenderMaterial MaterialSystem::load(const std::string& name, std::optional<forma
     }
     if (out.envmap) {
         out.envmap_mask = white_.get();
-        if (flag(*mat, "$basealphaenvmapmask")) {
+        if (flag(*mat, "$basealphaenvmapmask") && base_alpha) {
             out.envmap_mask_mode = RenderMaterial::EnvmapMask::BaseAlpha;
         } else if (flag(*mat, "$normalmapalphaenvmapmask") || flag(*mat, "$normalalphaenvmapmask")) {
             if (auto path = mat->texture_path("$bumpmap"); path && texture(*path)) {
