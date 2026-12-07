@@ -47,6 +47,21 @@ std::vector<EntityId> characters_within(World& world, const formats::Vec3& at, f
     return out;
 }
 
+// How far a spread power reaches from where it spreads: a Radius power's
+// MaxRadius (vampire.dll 0x101e1d72; the AoE block read at 0x101dbb20 puts
+// Range at +0, MaxRadius at +0x10). Range is how far the target may be from
+// the caster (0x101e1c79), not the spread: Mass Suicide and Bedlam (Range
+// 900, MaxRadius 450) reached twice as far. A Cone's reach is not read
+// (Range, else MaxRadius, as before).
+float spread_radius(const formats::DisciplineTarget& power) {
+    const float max_radius =
+        static_cast<float>(std::atof(std::string(formats::vdata_field(power.aoe, "MaxRadius")).c_str()));
+    if (formats::iequals(power.affects, "Radius") && max_radius > 0) {
+        return max_radius;
+    }
+    return power.range > 0 ? power.range : max_radius;
+}
+
 // Whether `id` is a friend of `user` as a power's No_Friends has it
 // (CanAffect, vampire.dll 0x101e1b9e: the two have the same boss, one is
 // the other's, or they share a squad): here, a follower of theirs.
@@ -251,11 +266,7 @@ UseOutcome DisciplineHits::use(World& world, Player& player, const formats::Disc
                 at = e->position();
             }
         }
-        float radius = power.range;
-        if (radius <= 0) {
-            radius = static_cast<float>(std::atof(std::string(formats::vdata_field(power.aoe, "MaxRadius")).c_str()));
-        }
-        affected = characters_within(world, at, radius);
+        affected = characters_within(world, at, spread_radius(power));
         if (target != kNoEntity && std::find(affected.begin(), affected.end(), target) == affected.end()) {
             affected.push_back(target);
         }
@@ -439,10 +450,7 @@ void DisciplineHits::cast_spread(World& world, const formats::DisciplineTarget& 
         return;
     }
     const formats::Vec3 at = source->position();
-    float radius = power.range;
-    if (radius <= 0) {
-        radius = static_cast<float>(std::atof(std::string(formats::vdata_field(power.aoe, "MaxRadius")).c_str()));
-    }
+    const float radius = spread_radius(power);
     const float nearest =
         static_cast<float>(std::atof(std::string(formats::vdata_field(power.aoe, "MinRadius")).c_str()));
     for (const EntityId id : characters_within(world, at, radius)) {
