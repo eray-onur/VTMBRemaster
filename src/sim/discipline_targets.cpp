@@ -273,6 +273,21 @@ UseOutcome DisciplineHits::use(World& world, Player& player, const formats::Disc
     } else {
         affected.push_back(target);
     }
+    // events_player's OnActivate<X>Lvl1 and Lvl2, the caster the activator:
+    // only for the first two levels of the four targeted disciplines with
+    // lessons in the tutorial (CVTgt_DisciplineFXMgr_t's ActivateEffect_
+    // Trigger, vampire.dll 0x101e3125: player events 15 to 22). The original
+    // fires them once it has found whom the power reaches.
+    if (!affected.empty() && (power.level == 1 || power.level == 2)) {
+        for (const char* discipline : {"Animalism", "Dementation", "Dominate", "Thaumaturgy"}) {
+            if (formats::iequals(power.discipline, discipline)) {
+                const std::string output = "OnActivate" + std::string(discipline) + "Lvl" + std::to_string(power.level);
+                for (const EntityId e : world.find_by_class("events_player")) {
+                    world.entity(e)->fire_output(world, output, player.id());
+                }
+            }
+        }
+    }
     rng_.seed(rng());
     for (const EntityId id : affected) {
         if (power.projectile) {

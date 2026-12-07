@@ -761,3 +761,42 @@ TEST_CASE("Discipline targets integration: Purge's damage lands on its callback,
     w.advance(60.0);
     CHECK(hits.callback(w, victim, "Thaumaturgy_Purge") == 0.0f);
 }
+
+TEST_CASE("Tutorial integration: a level 1 Dominate sets the lesson's flag through OnActivateDominateLvl1") {
+    auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    vfs::GameFileSystem gfs(*dir);
+    game::Session session(gfs, {});
+    session.start("sp_tutorial_1");
+    sim::World& w = session.world();
+    sim::Player& player = *w.player();
+    player.character()->set("BloodPool", 10);
+    // pc_0 (events_player): OnActivateDominateLvl1 ors cDominate1 into
+    // G.Tutorial_Discflags, the lesson's check.
+    if (w.find("blueblood").empty()) {
+        w.fire_input(w.find("blueblood_maker").front(), "Spawn", "", sim::kNoEntity, sim::kNoEntity);
+        w.advance(0.1);
+    }
+    REQUIRE_FALSE(w.find("blueblood").empty());
+    const sim::EntityId victim = w.find("blueblood").front();
+    const formats::Vec3 at = player.feet();
+    w.entity(victim)->place(w, {at[0] + 100.0f, at[1], at[2]}, 180.0f);
+    w.advance(0.1);
+    const formats::DisciplineTarget* trance = power(w.rules()->discipline_targets, "Trance");
+    REQUIRE(trance);
+    REQUIRE(trance->level == 1);
+    auto flag = [&](const char* name) {
+        const auto v = session.scripts().eval(std::string("(G.Tutorial_Discflags & ") + name + ") != 0");
+        return v.value_or("<none>");
+    };
+    CHECK(flag("cDominate1") == "0");
+    std::mt19937 rng{3};
+    REQUIRE(w.discipline_hits().use(w, player, *trance, victim, rng) == sim::UseOutcome::Used);
+    w.advance(0.1);
+    CHECK(flag("cDominate1") == "1");
+    CHECK(flag("cDominate2") == "0");
+    CHECK(flag("cThaumaturgy1") == "0");
+}
