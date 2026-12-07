@@ -192,10 +192,16 @@ void ParticleRenderer::collect_quads(Emitter& em) {
         return out;
     };
     for (particles::ParticleQuad& q : em.quads) {
-        // (Depth_offset moves nothing: it only orders the effect's
-        // particles, draw_translucent_item. OpenBL set in-view particles
-        // that much farther ahead until 2026-12-07, which made Blood
-        // Shield's screen-filling slime a dot in the middle.)
+        // Depth_offset, in the view's units: a negative offset sets the
+        // particle that much farther ahead, at the same size (smaller on
+        // screen). Measured on the original's footage
+        // (docs/gameplay_footages/dominate_1_original.mp4,
+        // bloodstrike_1_original.mp4): Dominate's crown, 15 across at -10,
+        // spans 0.87 of the view, as at 12 units ahead; Blood Strike's rings,
+        // 39 at -20, as at 22; at 2 neither would show at all. What in
+        // client.dll does it is not found; the engine also takes it off the
+        // sorting depth (draw_translucent_item).
+        q.position[0] -= q.depth_offset;
         q.position = carry(q.position, true);
         q.velocity = carry(q.velocity, false);
         if (q.normal != particles::Vec3{}) {
