@@ -1202,6 +1202,8 @@ void CharacterRenderer::add_character(std::int32_t entity, const formats::BspEnt
     std::memcpy(inst.transform.data(), glm::value_ptr(m), sizeof(inst.transform));
     inst.map_transform = inst.transform;
     light_instance(inst, origin, angles[1]);
+    inst.lit_at = origin;
+    inst.lit_yaw = angles[1];
     stats_.styled_lighting += inst.styled != nullptr;
 
     // The requested sequence, else an idle picked by weight (pick_idle).
@@ -1988,6 +1990,15 @@ const CharacterRenderer::Model* CharacterRenderer::load_model(const std::string&
 }
 
 void CharacterRenderer::set_entity_states(const std::vector<EntityState>& states) {
+    // NPCs are lit again where they are as they move or turn, as the
+    // player's body is (Source lights a model from where it stands; the
+    // original's own code for it is not read): until 2026-12-07 an NPC kept the light of the
+    // place it spawned, so a pedestrian walking from a lamp into the dark,
+    // or a body falling into the light, was lit as where it began. A few a
+    // frame (sampling traces rays), every 16 units or 10 degrees; the rest
+    // wait their turn.
+    constexpr int kRelightsPerFrame = 8;
+    int relights = 0;
     for (Instance& inst : instances_) {
         if (inst.entity < 0 || static_cast<std::size_t>(inst.entity) >= states.size()) {
             continue;
@@ -1998,6 +2009,20 @@ void CharacterRenderer::set_entity_states(const std::vector<EntityState>& states
         // map pose. Its lighting stays as sampled in the map pose.
         inst.transform = state.transform ? multiply(transform_matrix(*state.transform), inst.map_transform)
                                          : inst.map_transform;
+        if (state.transform && !inst.owner && relights < kRelightsPerFrame) {
+            const formats::Vec3 at{inst.transform[12], inst.transform[13], inst.transform[14]};
+            const float yaw = glm::degrees(std::atan2(inst.transform[1], inst.transform[0]));
+            const float dx = at[0] - inst.lit_at[0], dy = at[1] - inst.lit_at[1], dz = at[2] - inst.lit_at[2];
+            if (dx * dx + dy * dy + dz * dz > 256.0f || std::abs(std::remainder(yaw - inst.lit_yaw, 360.0f)) > 10.0f) {
+                light_instance(inst, at, yaw);
+                inst.lit_at = at;
+                inst.lit_yaw = yaw;
+                if (inst.envmapped) {
+                    inst.cubemap = materials_.nearest_cubemap({at[0], at[1], at[2] + kLightingHeight});
+                }
+                ++relights;
+            }
+        }
         inst.wanted = state.sequence;
         inst.extra_models = state.extra_models;
         inst.rename_from = state.rename_from;

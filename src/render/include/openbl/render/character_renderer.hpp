@@ -445,6 +445,8 @@ private:
         std::array<float, 16> map_transform{}; // Its pose in the map; transform adds the entity's motion.
         ModelLighting lighting;
         std::unique_ptr<StyledLighting> styled; // Set when styled lights reach it.
+        formats::Vec3 lit_at{};                 // Where (its feet) and facing what its lighting was sampled.
+        float lit_yaw = 0.0f;
         std::int32_t entity = -1;               // Its map entity.
         bool hidden = false;
         float alpha = 1.0f; // Below 1: drawn see-through (the player's body fading out).
