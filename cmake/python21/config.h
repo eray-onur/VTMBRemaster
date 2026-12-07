@@ -98,6 +98,10 @@ typedef int pid_t;
 #define HAVE_FSEEKO 1
 #define HAVE_FTELLO 1
 #define HAVE_STRDUP 1
+/* The x86-64 System V ABI defines va_list as a one-element array. */
+#if defined(__x86_64__)
+#define VA_LIST_IS_ARRAY 1
+#endif
 
 #endif
 
