@@ -130,6 +130,8 @@ Whole features the game holds but never shows (cut content) are in [CUT_CONTENT.
 | Werewolf zones | The zone_type 0 "location markers" (point_targets hidden and shown, read by nothing) | 〃 |
 | Observatory map | `float691()` in griffith.py, never called; `debug_switch`, which skips the intro, ships in the map | 〃 |
 | Feeding | `camfeed_pitch_min` and `camfeed_yaw_end`: registered, never read | [feeding.md](scripting/feeding.md) |
+| Fortitude's looks | Render fx 0x19, the steady `highlights/Fortitude_character`, and 0x18, `models/character/fortitudeskin` over the body fading out over a second: the client draws both (`client.dll` `0x10092f7d`, `0x100930c3`), the server sets neither (it only clears 0x19 as `Fx_Fortitude` comes off). `models/hands/FortMHandTop` and `FortMHandBottom` are loaded beside them and no use of them was found | [disciplines.md](scripting/disciplines.md#fortitude) |
+| Fx traits | `Fx_Red_Filter` (a red screen fade that stays), `Fx_Supernatural_Level` and `Fx_Model_Protean4` (which does nothing): handled or named in `vampire.dll`, set by no trait effect group. `gangrel_male_beastial.mdl` ships beside the Gangrel's body | [disciplines.md](scripting/disciplines.md#the-fx-traits) |
 | Physics | `prop_physics` flag 8: only Source's unused gravity gun reads what it withholds | [physics.md](scripting/physics.md) |
 
 ## Mistakes in the shipped data

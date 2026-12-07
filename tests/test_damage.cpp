@@ -1,6 +1,8 @@
 #include "openbl/game/damage_floaters.hpp"
 #include "openbl/formats/bsp.hpp"
+#include "openbl/formats/path.hpp"
 #include "openbl/sim/damage.hpp"
+#include "openbl/sim/disciplines.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/triggers.hpp"
 #include "openbl/sim/world.hpp"
@@ -189,6 +191,83 @@ TEST_CASE("Damage: the tutorial's fire, healing after it, and falling") {
     world.advance(22.1);
     CHECK(c.current("Health") == burnt - 5);
 
+}
+
+TEST_CASE("Damage: a blow on Fortitude shows and sounds, a Blood Shield struck shows brighter") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    vfs::GameFileSystem fs(*dir);
+    const Rules rules = Rules::load(fs);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/sp_tutorial_1.bsp"));
+    World world(bsp);
+    world.set_rules(&rules);
+    world.set_files(&fs);
+    world.set_player_character(Character::from_template(rules, "Player_Ventrue", 1));
+    world.start();
+    Player& player = world.spawn_player();
+    world.advance(0.1);
+    Character& c = *player.character();
+    using Flash = World::StruckFlash;
+    const auto soaks = [&] {
+        std::size_t n = 0;
+        for (const auto& [id, s] : world.sounds()) {
+            const std::string path = formats::normalize_game_path(s.path);
+            n += path.find("disciplines/fortitude/soak_") != std::string::npos;
+        }
+        return n;
+    };
+    // Without Fortitude a blow shows nothing of it.
+    player.hurt(world, 1.0f, 0);
+    CHECK(world.struck_flash(player.id()) == Flash::None);
+    CHECK(soaks() == 0);
+    CHECK(world.struck_flashing().empty());
+
+    // With it: the body hard for a fifth of a second, and one of the
+    // discipline's three soak sounds, at the body (75 dB: attenuation 0.8).
+    c.set("Fortitude", 2);
+    c.set("BloodPool", 10);
+    REQUIRE(activate_discipline(c, "Fortitude") == Activation::Activated);
+    REQUIRE(impact_fortitude_soak(c));
+    player.hurt(world, 1.0f, 0);
+    CHECK(world.struck_flash(player.id()) == Flash::Fortitude);
+    CHECK(world.struck_flashing() == std::vector<EntityId>{player.id()});
+    REQUIRE(soaks() == 1);
+    for (const auto& [id, s] : world.sounds()) {
+        if (formats::normalize_game_path(s.path).find("soak_") != std::string::npos) {
+            CHECK(s.source == player.id());
+            CHECK(s.soundlevel == 75);
+            CHECK(s.volume == doctest::Approx(1.0f));
+        }
+    }
+    world.advance(0.15);
+    CHECK(world.struck_flash(player.id()) == Flash::Fortitude);
+    world.advance(0.1);
+    CHECK(world.struck_flash(player.id()) == Flash::None);
+    CHECK(world.struck_flashing().empty());
+    // A blow of dice shows and sounds whatever the dice come to; no dice, nothing.
+    const std::size_t before = soaks();
+    player.hurt(world, DiceDamage{DamageKind::Bashing, 0, 0});
+    CHECK(world.struck_flash(player.id()) == Flash::None);
+    player.hurt(world, DiceDamage{DamageKind::Bashing, 1, 0});
+    CHECK(world.struck_flash(player.id()) == Flash::Fortitude);
+    CHECK(soaks() >= before); // (An earlier one may have ended.)
+    // Fortitude ending takes the look with it at once.
+    end_all_disciplines(c);
+    CHECK(world.struck_flash(player.id()) == Flash::None);
+
+    // A Blood Shield (a kindred's HealthBuffer): struck, brighter for as
+    // long; Fortitude's goes before it.
+    c.set("HealthBuffer", 80);
+    player.hurt(world, 1.0f, 0);
+    CHECK(world.struck_flash(player.id()) == Flash::BloodShield);
+    world.advance(0.25);
+    CHECK(world.struck_flash(player.id()) == Flash::None);
+    c.set("BloodPool", 10);
+    REQUIRE(activate_discipline(c, "Fortitude") == Activation::Activated);
+    player.hurt(world, 1.0f, 0);
+    CHECK(world.struck_flash(player.id()) == Flash::Fortitude);
 }
 
 TEST_CASE("Damage: falling onto a map's floor") {

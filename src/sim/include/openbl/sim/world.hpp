@@ -419,6 +419,24 @@ public:
         discipline_hits_.on_damage(*this, event.victim); // ShouldRemove_OnTakeDamage.
     }
     std::vector<DamageEvent> take_damage_events() { return std::exchange(damage_events_, {}); }
+    // A living character about to take damage, whatever it will come to
+    // (the top of CBaseCombatCharacter::OnTakeDamage_Alive, vampire.dll
+    // 0x103302e0; docs/scripting/disciplines.md#fortitude). With Fortitude
+    // at work (impact_fortitude_soak: a kindred's Active_Fortitude, anyone
+    // else's Active_Shield_of_Faith, 0x103300c0) its body shows hard for a
+    // fifth of a second (render fx 0x1a, which UpdateCharacter takes off 0.2 s
+    // on, 0x1032487e) and one of Fortitude's three soak sounds plays
+    // (stats.txt's Snd_Extra1UI to 3UI, picked evenly; volume 1,
+    // attenuation 0.8). Else, with a Blood Shield up, the shield shows
+    // brighter for as long (render fx 0x25, back to 0x24).
+    enum class StruckFlash { None, Fortitude, BloodShield };
+    static constexpr double kStruckFlash = 0.2;
+    void note_struck(EntityId victim);
+    // How the body of `id` shows a blow just taken: nothing once the fifth
+    // of a second is over, or what gave it has ended meanwhile.
+    StruckFlash struck_flash(EntityId id) const;
+    // Those showing one now.
+    std::vector<EntityId> struck_flashing() const;
     std::optional<double> last_combat() const { return last_combat_; }
     // Surfaces (scripts/surfaceproperties.txt): what a trace's texinfo is
     // made of, by its material's "$surfaceprop" ("default" if it has none,
@@ -939,6 +957,7 @@ private:
     mutable std::map<std::string, std::optional<SoundFile>, std::less<>> sound_files_;
     std::optional<double> last_combat_;
     std::vector<DamageEvent> damage_events_;
+    std::map<EntityId, std::pair<double, StruckFlash>> struck_; // When, and how (note_struck).
     mutable std::optional<formats::SurfaceProperties> surface_properties_;
     mutable std::optional<formats::ParticleImpactTable> particle_impact_table_;
     mutable std::optional<std::map<std::string, GameSound, std::less<>>> game_sounds_; // By lowercase name.

@@ -138,6 +138,24 @@ void CharacterRenderer::set_overlay(std::int32_t entity, const std::optional<Ove
     }
 }
 
+void CharacterRenderer::set_material_override(std::int32_t entity, const std::string& material) {
+    const RenderMaterial* forced = material.empty() ? nullptr : &materials_.material(material);
+    if (forced && (forced->missing || forced->skip)) {
+        forced = nullptr;
+    }
+    if (entity == kPlayerBody) {
+        if (player_) {
+            instances_[player_->instance].forced = forced;
+        }
+        return;
+    }
+    for (Instance& inst : instances_) {
+        if (inst.entity == entity && !inst.owner) {
+            inst.forced = forced;
+        }
+    }
+}
+
 void CharacterRenderer::set_ornament(std::int32_t entity, const std::string& path) {
     std::optional<std::size_t> owner;
     if (entity == kPlayerBody) {
@@ -1387,6 +1405,7 @@ void CharacterRenderer::set_view_model(const std::optional<ViewModel>& view, flo
     ViewState& state = *view_;
     Instance& inst = instances_[state.instance];
     inst.hidden = false;
+    inst.alpha = view->alpha;
     const formats::Vec3& eye = view->eye;
     glm::mat4 m = glm::translate(glm::mat4(1.0f), glm::vec3(eye[0], eye[1], eye[2]));
     m = glm::rotate(m, glm::radians(view->yaw), glm::vec3(0, 0, 1));
@@ -2003,6 +2022,7 @@ void CharacterRenderer::update(float time, const formats::ViewVisibility* visibl
             const Instance& owner = instances_[*inst.owner];
             inst.transform = owner.transform;
             inst.hidden = owner.hidden;
+            inst.alpha = owner.alpha; // Seen through as its holder is.
             inst.lighting = owner.lighting;
             inst.leaves = owner.leaves;
             inst.mins = owner.mins;
@@ -2133,11 +2153,11 @@ void CharacterRenderer::draw_pass(rhi::CommandList& cmd, const std::array<float,
 void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<float, 16>& vp,
                                       const CharacterDrawSettings& settings, const Instance& inst, bool translucent,
                                       bool shadow_build, const std::array<float, 4>* overlay,
-                                      const rhi::Pipeline* overlay_pipeline) {
+                                      const rhi::Pipeline* overlay_pipeline, const RenderMaterial* forced) {
     const glm::mat4 view_projection = glm::make_mat4(vp.data());
     std::vector<float> data;
     {
-        bool any = false;
+        bool any = forced != nullptr;
         for (const Mesh& mesh : inst.model->skins[inst.skin]) {
             any = any || mesh.material->translucent == translucent;
         }
@@ -2166,7 +2186,8 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
             target = glm::vec3(t[0], t[1], t[2]);
         }
         for (const Mesh& mesh : inst.model->skins[inst.skin]) {
-            const std::uint32_t index = mesh.material->params_index;
+            const RenderMaterial& material = forced ? *forced : *mesh.material;
+            const std::uint32_t index = material.params_index;
             MaterialParams p = settings.material_params && index < settings.material_params->size()
                                    ? (*settings.material_params)[index]
                                    : MaterialParams{};
@@ -2175,7 +2196,7 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
             }
             // An eye: its iris turned to where it looks, in the rows of the
             // second texture's transform (which the eyes shader has not).
-            const auto pose = mesh.eyeball && mesh.material->eyes
+            const auto pose = mesh.eyeball && material.eyes
                                   ? eyeball_pose(inst.skinning, inst.model->mdl->bones, *mesh.eyeball)
                                   : std::nullopt;
             if (pose) {
@@ -2187,7 +2208,7 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
             data.insert(data.end(), f, f + sizeof(p) / sizeof(float));
         }
         // The body's decals (opaque pass): their material params rows too.
-        const bool decals = !translucent && !shadow_build && !overlay && !inst.decals.empty() &&
+        const bool decals = !translucent && !shadow_build && !overlay && !forced && !inst.decals.empty() &&
                             inst.decals_model == inst.model;
         std::vector<std::uint32_t> decal_rows;
         if (decals) {
@@ -2233,7 +2254,8 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
             pc.cloth_count = inst.model->cloth_particles;
             data.insert(data.end(), inst.cloth_data.begin(), inst.cloth_data.end());
         }
-        if (settings.envmaps && inst.envmapped && (data.size() + 16) * sizeof(float) <= rhi::kMaxShaderDataSize) {
+        if (settings.envmaps && (inst.envmapped || (forced && forced->envmap)) &&
+            (data.size() + 16) * sizeof(float) <= rhi::kMaxShaderDataSize) {
             pc.envmap_block = static_cast<std::uint32_t>(data.size() / 4);
             data.insert(data.end(), {settings.eye[0], settings.eye[1], settings.eye[2], 0.0f});
             for (std::size_t r = 0; r < 3; ++r) {
@@ -2251,10 +2273,10 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
         const rhi::Pipeline* bound = nullptr;
         std::size_t mesh_index = 0;
         for (const Mesh& mesh : inst.model->skins[inst.skin]) {
-            const RenderMaterial& m = *mesh.material;
+            const RenderMaterial& m = forced ? *forced : *mesh.material;
             const bool projected = iris_projected[mesh_index];
             pc.params_row = params_rows[mesh_index++];
-            if (m.translucent != translucent) {
+            if (!forced && m.translucent != translucent) {
                 continue;
             }
             const std::size_t blend_mode = !m.translucent ? (fading ? 1 : 0) : (m.additive ? 2 : 1);
@@ -2288,7 +2310,29 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
             const rhi::BindGroup* group = mesh.frame_bind_groups.empty()
                                               ? mesh.bind_group.get()
                                               : mesh.frame_bind_groups[m.base_frame % mesh.frame_bind_groups.size()].get();
-            if (m.envmap && pc.envmap_block != 0) {
+            if (forced) {
+                // Its own textures, reflecting the cube map nearest the body.
+                const rhi::Texture* cube = !m.envmap           ? nullptr
+                                           : !m.envmap_nearest ? m.envmap
+                                           : inst.cubemap      ? inst.cubemap
+                                                               : materials_.nearest_cubemap(
+                                                                     {inst.transform[12], inst.transform[13],
+                                                                      inst.transform[14] + kLightingHeight});
+                auto& g = forced_groups_[{forced, cube}];
+                if (!g) {
+                    const rhi::Texture* textures[] = {m.base,
+                                                      m.base2,
+                                                      cube ? cube : materials_.black_cube(),
+                                                      m.envmap_mask ? m.envmap_mask : materials_.white(),
+                                                      m.bumpmap ? m.bumpmap : materials_.white(),
+                                                      m.detail ? m.detail : materials_.white()};
+                    g = device_.create_bind_group(*pipelines_[0][0], *sampler_, textures);
+                }
+                group = g.get();
+                if (m.envmap && pc.envmap_block != 0) {
+                    pc.flags |= kEnvmap | (static_cast<std::uint32_t>(m.envmap_mask_mode) << kEnvmapMaskShift);
+                }
+            } else if (m.envmap && pc.envmap_block != 0) {
                 pc.flags |= kEnvmap | (static_cast<std::uint32_t>(m.envmap_mask_mode) << kEnvmapMaskShift);
                 if (m.envmap_nearest && inst.cubemap && inst.cubemap != m.envmap) {
                     auto& g = mesh.cubemap_groups[inst.cubemap];
@@ -2340,7 +2384,7 @@ void CharacterRenderer::collect_translucent(const formats::BspDrawOrder& order, 
                                             std::uint32_t source, std::vector<TranslucentItem>& out) const {
     for (std::size_t i = 0; i < instances_.size(); ++i) {
         const Instance& inst = instances_[i];
-        if (inst.hidden || !(inst.has_translucent || inst.overlay) ||
+        if (inst.hidden || !(inst.has_translucent || inst.overlay || inst.forced) ||
             (settings.visibility && !settings.visibility->object(inst.leaves, inst.mins, inst.maxs))) {
             continue;
         }
@@ -2376,6 +2420,11 @@ void CharacterRenderer::draw_translucent_item(rhi::CommandList& cmd, std::uint32
                 draw_instance(cmd, pass_view_projection_, pass_settings_, inst, false, false, &sheen,
                               pipelines_[2][0].get());
             }
+        }
+        // A forced material over all of it (a translucent one blends).
+        if (inst.forced) {
+            draw_instance(cmd, pass_view_projection_, pass_settings_, inst, inst.forced->translucent, false, nullptr,
+                          nullptr, inst.forced);
         }
         if (inst.has_translucent) {
             draw_instance(cmd, pass_view_projection_, pass_settings_, inst, true);

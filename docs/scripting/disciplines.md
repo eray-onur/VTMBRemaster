@@ -24,6 +24,25 @@ Using one is the matching stat in **ActiveDisciplines** (`Active_Celerity`, the 
 
 **The order they go on and come off in.** A character keeps the groups in force in a list of up to 32 (+0x13dc; `0x101f96b0` adds one and refuses a 33rd with an error, `0x101f9830` takes one out). A stat's change takes off the effects of its actions that no longer hold from its last action back to its first, then puts on those that newly hold from the first on (the update the stat system calls for a character's stat, `vampire.dll` `0x1022ec20`: `CVStatAction_t::Remove` in a loop counting down, `CVStatAction_t::Apply` in one counting up). A group going on first takes the items its negative modifiers name (`0x101f8510`), then applies the rest and gives the items of its positive ones (`0x101f8620`); coming off, it first takes back what it gave (`0x101f8e20`), then undoes the rest and gives back what it took (`0x101f8f30`). Either way `CBaseCombatCharacter::Inventory_Wield_Update` runs at the end ([melee.md](melee.md#claws)). The order matters where one level's group swaps what a lower one gave: [Protean](#protean)'s claws. `sim::Character::add_effect` and `remove_effect` give and take as the modifiers say; `sim::end_discipline` takes a discipline's groups off last-first (first-to-last until 2026-12-07, which left Protean 4 and 5 a stray pair of plain claws).
 
+<a id="the-fx-traits"></a>**The `Fx_` traits** are not numbers a rule reads but switches the server acts on as their group goes on (`0x101f8620`, a jump table at `0x101f8c30`) and comes off (`0x101f8f30`, `0x101f93cc`). `strings_internal.txt`'s `TraitFxStrs` numbers them:
+
+| # | Trait | Set by | Going on | Coming off |
+|---|---|---|---|---|
+| 1 | `Fx_Translucency` | `Discipline (Obfuscate1)` to `5`: 10, 30, 50, 70, 90 | the character, the weapon in its hand and both view models drawn texture-translucent (render mode 2) at an alpha of 128 less the value, of 255 ([Obfuscate](#obfuscate)) | render mode 0 again |
+| 2 | `Fx_Red_Filter` | nothing | a player's screen fades to (255, 120, 120) at alpha 120 over 0.4 s and stays (`UTIL_ScreenFade`, flags 0xb) | fades back (flags 0x11) |
+| 3 | `Fx_Mild_Shake` | `Discipline (Thaumaturgy)` | a screen shake at the character: amplitude 5, frequency 5, 0.3 s, radius 750 | |
+| 4 | `Fx_Motion_Trail` | `Discipline (Celerity1)` to `5`: 1 to 5 | added to the character's motion-trail count (+0x1484), kept within 0 and 5 ([Celerity](#celerity)) | taken off it |
+| 5 | `Fx_Model_Wolf` | `Discipline (Protean-Wolf_Form)` | the war form: an `npc_VWolfMorph` (`0x101f88cd`; not built yet) | the form back (`0x101f9177`) |
+| 6 | `Fx_Presence` | `Discipline (Presence-Awe)` | the character joins the list of those with Presence about them and its power starts (`0x101f8ac0`; not built yet) | leaves it (`0x101f927a`) |
+| 7 | `Fx_Supernatural_Level` | nothing | a call with the character, its place and the value (`0x101f8b46`; not read further) | |
+| 8 | `Fx_Fortitude` | `Discipline (FortitudeFX)` | | render fx 0x19 or 0x1a cleared ([Fortitude](#fortitude)) |
+| 9 | `Fx_Bloodshield` | `Discipline (Thaumaturgy-Bloodshield)` | render fx 0x24, the shield's look on the body ([Blood Shield](#blood-shield)) | 0x24 or 0x25 cleared |
+| 10 | `Fx_Bloodthrob` | `Discipline (Thaumaturgy-BloodBoil)` | render fx 0x1d, its start marked | cleared |
+| 11 | `Fx_Model_Protean4` | nothing | | |
+| 12 to 17 | `Fx_Humanity_Mods_Doubled` (the Toreador's), `FX_Increased_Rat_Feed` (the Nosferatu's), `Fx_Feed_Bonus_Opp_Gender`, `Fx_Feed_Bonus_Tramps` (histories'), `Fx_Cannot_Rat_Feed` (the Ventrue's), `Fx_No_Resist_Feeding` (Berserk's and Possession's victims) | their clans', histories' and powers' groups | a bit of the character's misc flags flipped (`CBaseCombatCharacter::ToggleMiscFlag`, `0x1033c830`: 0x1000, 0x8000, 0x2000, 0x4000, 0x10000, 0x40000) | flipped again |
+
+A render fx is the number the client draws a character by (the server's +0x168): after the model itself, `client.dll` (`0x10092970`) draws it again in a material of `materials/highlights` for 0x19 (`Fortitude_character`), 0x1a (`Fortitude_Hit_character`), 0x24 (`Bloodshield_character`) and 0x25 (`Bloodshield_Hit_character`) ([RENDERING.md](../RENDERING.md#highlights-on-characters)).
+
 ## Using one
 
 `sim::activate_discipline` does what the original's `vdiscipline` command does (`UseDiscipline`, `vampire.dll` `0x100d8830`): a power aimed at others waits for targeting; otherwise the level must be within the rating.
@@ -40,7 +59,7 @@ When its time runs out (`run_disciplines`, as the game's time passes) or `vdisci
 
 Active disciplines, their seconds left and the selection are kept in OpenBL's saves.
 
-Fortitude's soak works: its `Automatic_Soak_Successes` take whole hits off dice damage, aggravated too ([damage.md](damage.md#dice-damage)).
+Fortitude's soak works: its `Automatic_Soak_Successes` take whole hits off dice damage, aggravated too ([damage.md](damage.md#dice-damage)); what it shows and sounds like is [below](#fortitude).
 
 ## Powers aimed at others
 
@@ -101,11 +120,27 @@ Wits and Perception rise with the levels (the effects above); the `default_fov` 
 
 Not yet: the player's motion trail (`m_nMotionTrail`); a moving player at level 2 or more raises "Celerity N" for those who see it (`0x1017e760`, a Masquerade violation; NPCs do not see yet).
 
+## Fortitude
+
+`Discipline (Fortitude)` is `Automatic_Soak_Successes` +1, in force once for each level's action, so Fortitude N takes N hits off every dice damage, aggravated too, for 25 seconds and a blood point ([damage.md](damage.md#dice-damage)). `Discipline (FortitudeFX)` rides with it and only raises `Fx_Fortitude`, whose one job is to clear the body's look when the power ends.
+
+What it shows:
+
+- **The glow** while it lasts: `D_Fortitude_Aura_Emitter` along the whole body and `D_FortitudeView_Emitter`, the cyan haze in the view ([Particles](#particles)).
+- **A blow taken** (the top of `CBaseCombatCharacter::OnTakeDamage_Alive`, `vampire.dll` `0x103302e0`, before the damage is reckoned, so whatever it comes to): while Fortitude is at work (`0x103300c0`: a kindred's `Active_Fortitude` above 0; anyone else's `Active_Shield_of_Faith`, the hunters') the character's render fx becomes 0x1a and its start is marked, unless it is mid-morph into a wolf (0x1e, 0x1f); and one of the discipline's three soak sounds plays at the body (`Snd_Extra1UI` to `3UI`: `Disciplines/Fortitude/Soak_1.wav` to `3`, picked evenly, one left empty being the first; volume 1, attenuation 0.8). `UpdateCharacter` takes the render fx off a fifth of a second later (`0x1032487e`, the 0.2 at `0x10449198`) if Fortitude is still on; if it has ended meanwhile, `Fx_Fortitude` coming off has cleared it already (`0x101f92fe`). For that fifth of a second the client draws the body again in `highlights/Fortitude_Hit_character`: a grey, self-lit skin (`highlights/Fortitude_Hit`) mirroring the nearest cube map tinted (0.5, 0.9, 1), over all of it. The body looks cast in steel for an instant.
+- **The screen** of a player struck fades from grey, not red ([damage.md](damage.md#damage-effects)).
+
+A Blood Shield struck shows the same way: render fx 0x25 for a fifth of a second (`highlights/Bloodshield_Hit_character`: the shield's `Refract` material with a tint of 1.3 0 0 for 0.6 0 0 and a reflection of 3 0 0 for 1 0 0), then 0x24 again; Fortitude's goes before it when both are up.
+
+Code: `sim::World::note_struck` (called as `Player::hurt` and `World::hurt_npc` begin), `struck_flash`, `struck_flashing`; the viewer sets the body's material (`render::CharacterRenderer::set_material_override`) or the shield's brighter overlay for as long. Test: `tests/test_damage.cpp`. The viewer's `--hurt AMOUNT,BITS,SECONDS` hurts the player at a scene time (`--third-person --clan Ventrue --discipline Fortitude,3 --hurt 2,0,2 --capture-at 2.08` shows it).
+
+*Not built:* render fx 0x19, the steady `highlights/Fortitude_character`, which nothing in `vampire.dll` sets ([ORIGINAL_ISSUES.md](../ORIGINAL_ISSUES.md)).
+
 ## Obfuscate
 
 What it does to others, who sees through it and what breaks its cover, is in [perception.md](perception.md#obfuscate). What it looks like:
 
-- **The body seen through:** `Discipline (ObfuscateN)` sets `Fx_Translucency` 10 to 90; OpenBL draws the player's body that much see-through in third person (its alpha times 1 − Fx_Translucency / 100). How the original's renderer reads it is not looked at.
+- **The body seen through:** `Discipline (ObfuscateN)` sets `Fx_Translucency` 10, 30, 50, 70 and 90. Its group going on makes the character, the weapon in its hand and both view models texture-translucent (render mode 2) at an alpha of 128 less the value, of 255 (`vampire.dll` `0x101f8785`): 118, 98, 78, 58 and 38, so under half from the first level and 15 per cent at the fifth. OpenBL draws the player's body, what it holds, and the first-person gun and hands at that alpha (times the third-person camera's own fade). Until 2026-12-07 it took the value as a percentage of see-through (90 per cent opaque at level 1 for the original's 46).
 - **The overlay** (`client.dll`'s `CViewRender::DrawObfuscateOverlay`, `0x1019fea0`): `effects/Obfuscate_overlay`, a `ScreenFeedback` overlay with `$blur`, `$contrast` .9 and a `$masktexture` (a cloudy green, darker and more opaque at the edges; [RENDERING.md](../RENDERING.md#screen-feedback)), blurred by `cl_overlay_obfuscate_blur` (0.002) and drawn at `cl_overlay_obfuscate_scale` (0.6) × how hidden the player is (`0x10099ac0`): 1 − clamp((L − low) / (255 − low)), L the light where the player stands (0–255) and low 16 × (12 − the level of `Active_Obfuscate`), 176 at level 1 to 112 at level 5. So it is strongest in the dark, and higher levels hide in more light. OpenBL takes L from the light on the player's body (its lighting over every side, gamma-encoded); how the original measures it (`0x10099880`) is not read. With Celerity's motion blur at once, OpenBL draws Obfuscate's alone.
 
 ## Potence

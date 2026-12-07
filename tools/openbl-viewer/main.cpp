@@ -138,7 +138,7 @@ namespace {
 constexpr const char* kUsage =
     "usage: openbl-viewer [--game DIR] [--mod NAME]... [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH]\n"
     "                     [--light-scale F] [--fullbright] [--no-fog] [--no-water] [--no-envmap] [--no-bump] [--no-sprites] [--no-ropes] [--no-detail-props] [--no-cull] [--no-area-portals] [--no-prop-fade] [--no-cloth] [--no-shadows] [--no-light-styles] [--no-props] [--no-characters] [--screenshot out.png [--frames N | --capture-at SECONDS] [--hold KEY[@SECONDS[-UNTIL]],...] [--click SECONDS,...] [--wheel SECONDS,...] [--turn DEG/S]] [--time T] [--sequence N [--fps F]] [--shots FILE --out DIR]\n"
-    "                     [--validation] [--no-vsync] [--no-hud] [--dialogue-npc-lines] [--talk NAME [--pick N,...]] [--load SAVE] [--give ITEM]... [--hurt-npc NAME,AMOUNT[,SECONDS]]... [--zombie-grab SECONDS]";
+    "                     [--validation] [--no-vsync] [--no-hud] [--dialogue-npc-lines] [--talk NAME [--pick N,...]] [--load SAVE] [--give ITEM]... [--hurt AMOUNT[,BITS[,SECONDS]]]... [--hurt-npc NAME,AMOUNT[,SECONDS]]... [--zombie-grab SECONDS]";
 
 // A rough profile of the frame: the time each named part of it took,
 // summed over the run and printed with a capture ("frames: ..."), for
@@ -169,7 +169,9 @@ struct Options {
     std::vector<std::string> inputs; // "target,Input,param,delay" sent to the map's entities at the start.
     std::vector<std::string> gives;  // Items put in the player's inventory at the start.
     std::vector<std::string> disciplines; // --discipline NAME[,LEVEL]: activated on the player at the start (the rating raised to LEVEL if below).
-    std::vector<std::string> hurts; // --hurt AMOUNT[,BITS]: plain damage to the player at the start (Source's hurtme).
+    // --hurt AMOUNT[,BITS[,SECONDS]]: plain damage to the player (Source's
+    // hurtme) at the start, or at that scene time (screenshot runs).
+    std::vector<std::string> hurts;
     // --hurt-npc NAME,AMOUNT[,SECONDS]: plain damage to the NPCs of that name at that scene time (screenshot runs).
     std::vector<std::string> npc_hurts;
     // --zombie-grab SECONDS: at that scene time the nearest zombie out of the
@@ -1172,9 +1174,12 @@ public:
         }
         npc_hurts_ = first ? options.npc_hurts : std::vector<std::string>{};
         zombie_grab_at_ = first ? options.zombie_grab : -1.0f;
+        player_hurts_.clear();
         for (const std::string& spec : first ? options.hurts : std::vector<std::string>{}) {
-            if (sim::Player* player = simulation_->player()) {
-                const auto comma = spec.find(',');
+            const auto comma = spec.find(',');
+            if (comma != std::string::npos && spec.find(',', comma + 1) != std::string::npos) {
+                player_hurts_.push_back(spec); // At its time (update_npcs).
+            } else if (sim::Player* player = simulation_->player()) {
                 const int bits = comma == std::string::npos ? 0 : std::atoi(spec.c_str() + comma + 1);
                 const int taken = player->hurt(*simulation_, static_cast<float>(std::atof(spec.c_str())), bits);
                 std::cout << "hurt: " << taken << " taken\n";
@@ -1536,6 +1541,7 @@ public:
         if (gun_ready_ && !gun_view_model_.empty() && !camera_mode_.third_person()) {
             render::ViewModel vm;
             vm.model = gun_view_model_;
+            vm.alpha = player.character() ? obfuscate_alpha(*player.character()) : 1.0f;
             vm.eye = player.eye();
             vm.yaw = camera.yaw;
             vm.pitch = -camera.pitch;
@@ -2145,10 +2151,8 @@ public:
         // Unseen in first person, the body still moves while disciplines
         // show particles on it (their glow at its bones).
         const bool glowing = player.character() && !sim::discipline_particles(*player.character()).empty();
-        // Obfuscate: the body seen through, by its Fx_Translucency (10 to 90
-        // per cent; docs/scripting/disciplines.md#obfuscate).
-        const float seen =
-            player.character() ? 1.0f - std::clamp(player.character()->fx("Fx_Translucency"), 0, 100) / 100.0f : 1.0f;
+        // Obfuscate: the body seen through (docs/scripting/disciplines.md#obfuscate).
+        const float seen = player.character() ? obfuscate_alpha(*player.character()) : 1.0f;
         if ((third_person_.body_visible() || glowing || staged_) && !body_model_.empty()) {
             const float celerity = player.character() ? sim::celerity_rate(*player.character()) : 1.0f;
             body_ = render::PlayerBody{body_model_,
@@ -2639,12 +2643,47 @@ public:
         // And its body's highlight (highlights/Bloodshield_character: a
         // Refract material, tint 0.6 0 0 with a red reflection): the body
         // multiplied by that tint, its own lit red added back as the sheen.
-        if (characters_ && shielded != body_shielded_) {
-            body_shielded_ = shielded;
+        // Struck, it shows brighter for a fifth of a second
+        // (highlights/Bloodshield_Hit_character: tint 1.3 0 0, reflection
+        // 3 0 0; render fx 0x25, back to 0x24: sim::World::note_struck).
+        using Flash = sim::World::StruckFlash;
+        const Flash flash = sheet ? simulation_->struck_flash(player->id()) : Flash::None;
+        const int shield_look = !shielded ? 0 : flash == Flash::BloodShield ? 2 : 1;
+        if (characters_ && shield_look != body_shielded_) {
+            body_shielded_ = shield_look;
+            const render::CharacterRenderer::Overlay steady{{0.6f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f}};
+            const render::CharacterRenderer::Overlay struck{{1.3f, 0.0f, 0.0f}, {3.0f, 0.0f, 0.0f}};
             characters_->set_overlay(render::CharacterRenderer::kPlayerBody,
-                                     shielded ? std::optional(render::CharacterRenderer::Overlay{{0.6f, 0.0f, 0.0f},
-                                                                                                 {1.0f, 0.0f, 0.0f}})
-                                              : std::nullopt);
+                                     shield_look == 2   ? std::optional(struck)
+                                     : shield_look == 1 ? std::optional(steady)
+                                                        : std::nullopt);
+        }
+        // Fortitude's (docs/scripting/disciplines.md#fortitude): a character
+        // struck while it is at work is drawn again in
+        // highlights/Fortitude_Hit_character for that fifth of a second
+        // (render fx 0x1a; client.dll 0x10093058): the player's body and
+        // any NPC's.
+        if (characters_) {
+            std::set<sim::EntityId> hard;
+            for (const sim::EntityId id : simulation_->struck_flashing()) {
+                if (simulation_->struck_flash(id) == Flash::Fortitude) {
+                    hard.insert(id);
+                }
+            }
+            const auto body = [&](sim::EntityId id) {
+                return player && id == player->id() ? render::CharacterRenderer::kPlayerBody : static_cast<std::int32_t>(id);
+            };
+            for (const sim::EntityId id : fortitude_struck_) {
+                if (!hard.contains(id)) {
+                    characters_->set_material_override(body(id), {});
+                }
+            }
+            for (const sim::EntityId id : hard) {
+                if (!fortitude_struck_.contains(id)) {
+                    characters_->set_material_override(body(id), "highlights/fortitude_hit_character");
+                }
+            }
+            fortitude_struck_ = std::move(hard);
         }
         if (trail > 0 || obfuscate > 0 || shielded) {
             if (!feedback_) {
@@ -3027,6 +3066,7 @@ private:
     game::DamageFloaters floaters_;
     sim::EntityId still_speaking_ = sim::kNoEntity;
     std::vector<std::string> npc_hurts_; // --hurt-npc, not yet due.
+    std::vector<std::string> player_hurts_; // --hurt with a time, not yet due.
     float zombie_grab_at_ = -1.0f;       // --zombie-grab, not yet due (-1: none).
     std::vector<game::DamageFloaters::Drawn> floaters_drawn_;
     // The player's view and body (docs/CAMERA.md).
@@ -4442,6 +4482,15 @@ private:
     // plural), its dice and rate, and its wield model. False if the body
     // has none of its attacks.
     // The bare hands' weapons: the fists and the claws that take their place.
+    // How opaque Fx_Translucency leaves a character: its group going on
+    // makes the character, the weapon in its hand and both view models
+    // texture-translucent (render mode 2) at an alpha of 128 less the
+    // trait's value, of 255 (vampire.dll 0x101f8785): 118, 98, 78, 58 and
+    // 38 for Obfuscate's 10 to 90, under half from the first level.
+    static float obfuscate_alpha(const sim::Character& c) {
+        const int fx = c.fx("Fx_Translucency");
+        return fx > 0 ? static_cast<float>(std::clamp(128 - fx, 0, 255)) / 255.0f : 1.0f;
+    }
     static bool bare_hands(std::string_view item) {
         return formats::iequals(item, "item_w_fists") || formats::iequals(item, "item_w_claws") ||
                formats::iequals(item, "item_w_claws_protean4") || formats::iequals(item, "item_w_claws_protean5");
@@ -5553,7 +5602,8 @@ private:
     std::map<std::size_t, std::pair<std::uint64_t, std::uint32_t>> sequence_stamps_;
     std::vector<sim::EntityId> animated_props_;           // Entities with a sequence to pose them by.
     std::vector<sim::EntityId> armed_npcs_;               // NPCs holding a weapon (arm_npc).
-    bool body_shielded_ = false;                          // The player's body shows Blood Shield's highlight.
+    int body_shielded_ = 0; // The player's body shows Blood Shield's highlight (1), or its brighter one, struck (2).
+    std::set<sim::EntityId> fortitude_struck_; // Bodies drawn in Fortitude's blow material now.
     std::map<sim::EntityId, std::string> worn_ornaments_; // By wearer: the ornament's model.
     std::uint32_t sequence_stamp_ = 0;
     Conversation conversation_;
@@ -5674,6 +5724,20 @@ private:
                 const bool died = simulation_->hurt_npc(id, static_cast<float>(std::atof(spec.c_str() + c1 + 1)), 0,
                                                         by ? by->id() : sim::kNoEntity);
                 std::cout << "hurt-npc: " << spec.substr(0, c1) << (died ? " dies" : " hurt") << std::endl;
+            }
+        }
+        // --hurt AMOUNT,BITS,SECONDS: the player's, as its time comes.
+        for (const std::string& spec : player_hurts_) {
+            const auto c1 = spec.find(',');
+            const auto c2 = spec.find(',', c1 + 1);
+            const float at = static_cast<float>(std::atof(spec.c_str() + c2 + 1));
+            if (!(at <= time && (npc_time_ < 0.0f || at > npc_time_))) {
+                continue;
+            }
+            if (sim::Player* player = simulation_->player()) {
+                const int taken = player->hurt(*simulation_, static_cast<float>(std::atof(spec.c_str())),
+                                               std::atoi(spec.c_str() + c1 + 1));
+                std::cout << "hurt: " << taken << " taken" << std::endl;
             }
         }
         // --zombie-grab: the nearest zombie out of the ground, alive, set

@@ -140,6 +140,9 @@ struct ViewModel {
     // view model's playback rate to m_flSpeedScale (0x1007c0a1); on the
     // world's clock, slowed by as much, it plays at its own speed.
     float rate = 1.0f;
+    // How opaque it and the hands are drawn (Obfuscate's translucency is
+    // the view models' too).
+    float alpha = 1.0f;
 };
 
 class CharacterRenderer {
@@ -288,6 +291,13 @@ public:
         std::array<float, 3> sheen{0, 0, 0};
     };
     void set_overlay(std::int32_t entity, const std::optional<Overlay>& overlay);
+    // A character's body drawn again over itself in one material, whatever
+    // its own: the original's ForcedMaterialOverride, as client.dll draws a
+    // character's render effects after the model itself (0x10092970:
+    // Fortitude's blow, render fx 0x1a, is highlights/Fortitude_Hit_character).
+    // `material` is relative to materials/, without extension; empty takes
+    // it away. kPlayerBody for the player's. What it holds is not drawn so.
+    void set_material_override(std::int32_t entity, const std::string& material);
 
     // An ornament a character holds besides its weapon (a cigarette, a
     // bottle: the animation events 4100-4102, docs/formats/models.md#events),
@@ -470,6 +480,7 @@ private:
         std::vector<formats::MdlMatrix> carried;
         bool ornament = false; // Held as an ornament (set_ornament), not the weapon.
         std::optional<Overlay> overlay; // set_overlay.
+        const RenderMaterial* forced = nullptr; // set_material_override.
         // Its animation events: the sequence last looked at and the cycle
         // reached, so that each event fires once as it is crossed.
         const formats::MdlFile* event_file = nullptr;
@@ -504,9 +515,14 @@ private:
     // `overlay`: its opaque meshes through `overlay_pipeline` (set_overlay's
     // passes): in that one colour (its fourth component 1), or in their own
     // lit colour times it (0).
+    // `forced`: every mesh in that material instead of its own
+    // (set_material_override), over what is there.
     void draw_instance(rhi::CommandList& cmd, const std::array<float, 16>& vp, const CharacterDrawSettings& settings,
                        const Instance& inst, bool translucent, bool shadow_build = false,
-                       const std::array<float, 4>* overlay = nullptr, const rhi::Pipeline* overlay_pipeline = nullptr);
+                       const std::array<float, 4>* overlay = nullptr, const rhi::Pipeline* overlay_pipeline = nullptr,
+                       const RenderMaterial* forced = nullptr);
+    // A forced material's textures, by the cube map it reflects.
+    std::map<std::pair<const RenderMaterial*, const rhi::Texture*>, std::unique_ptr<rhi::BindGroup>> forced_groups_;
     void create_shadow(Instance& inst, const formats::BspFile& bsp, const formats::Vec3& origin);
     // Its lighting at `origin` facing `yaw` (sampled at chest height).
     void light_instance(Instance& inst, const formats::Vec3& origin, float yaw);

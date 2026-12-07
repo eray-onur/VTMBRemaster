@@ -1011,12 +1011,72 @@ Character* World::character(EntityId id) {
     return &npc_characters_.emplace(id, std::move(c)).first->second;
 }
 
+void World::note_struck(EntityId victim) {
+    Entity* e = entity(victim);
+    const Character* c = e ? e->character() : nullptr;
+    if (!c) {
+        c = character(victim);
+    }
+    if (!c || dead(*c)) {
+        return;
+    }
+    if (impact_fortitude_soak(*c)) {
+        struck_[victim] = {time_, StruckFlash::Fortitude};
+        // One of the discipline's three, evenly; one left empty is the first.
+        static constexpr std::string_view kKeys[] = {"Snd_Extra1UI", "Snd_Extra2UI", "Snd_Extra3UI"};
+        if (const formats::StatDef* fortitude = rules_ ? rules_->stat("Fortitude") : nullptr) {
+            std::string_view sound =
+                formats::vdata_field(fortitude->fields, kKeys[std::uniform_int_distribution<int>(0, 2)(sound_rng_)]);
+            if (sound.empty()) {
+                sound = formats::vdata_field(fortitude->fields, kKeys[0]);
+            }
+            if (!sound.empty()) {
+                play_sound(victim, std::string(sound), 1.0f, 75);
+            }
+        }
+    } else if (impact_blood_shield(*c)) {
+        struck_[victim] = {time_, StruckFlash::BloodShield};
+    }
+}
+
+World::StruckFlash World::struck_flash(EntityId id) const {
+    const auto it = struck_.find(id);
+    if (it == struck_.end() || time_ - it->second.first > kStruckFlash) {
+        return StruckFlash::None;
+    }
+    const Entity* e = entity(id);
+    const Character* c = e ? e->character() : nullptr;
+    if (!c) {
+        if (const auto npc = npc_characters_.find(id); npc != npc_characters_.end()) {
+            c = &npc->second;
+        }
+    }
+    if (!c || dead(*c)) {
+        return StruckFlash::None;
+    }
+    // What gave it, gone meanwhile, takes it along (Fx_Fortitude coming off
+    // clears the render fx, 0x101f92fe; Fx_Bloodshield's, 0x101f931d).
+    const bool still = it->second.second == StruckFlash::Fortitude ? impact_fortitude_soak(*c) : impact_blood_shield(*c);
+    return still ? it->second.second : StruckFlash::None;
+}
+
+std::vector<EntityId> World::struck_flashing() const {
+    std::vector<EntityId> out;
+    for (const auto& [id, when] : struck_) {
+        if (struck_flash(id) != StruckFlash::None) {
+            out.push_back(id);
+        }
+    }
+    return out;
+}
+
 bool World::hurt_npc(EntityId id, float points, int bits, EntityId attacker) {
     Character* c = character(id);
     Entity* e = entity(id);
     if (!c || !e || dead(*c)) {
         return false;
     }
+    note_struck(id);
     if (points > 0) {
         note_damage({id, points, bits, attacker});
         make_noise(NoiseType::NpcTakeDamage, e->origin(), id);

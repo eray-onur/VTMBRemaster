@@ -795,6 +795,7 @@ int Player::hurt(World& world, float amount, int bits, EntityId attacker) {
         return 0;
     }
     if (amount > 0) {
+        world.note_struck(id());
         world.note_damage({id(), amount, bits, attacker});
     }
     const int taken = sim::take_damage(*c, amount, bits, unkillable);
@@ -812,7 +813,11 @@ int Player::hurt(World& world, const DiceDamage& damage, EntityId attacker) {
         return 0;
     }
     // The dice's points go on as plain damage (OnTakeDamage_Alive), with the
-    // damage's bits.
+    // damage's bits. Fortitude shows and sounds before they are rolled,
+    // whatever they come to (the soak sounds are for blows soaked whole too).
+    if (damage.dice > 0) {
+        world.note_struck(id());
+    }
     const int points = roll_damage(*c, damage, rng_);
     if (points > 0) {
         world.note_damage({id(), static_cast<float>(points), damage.bits, attacker});
