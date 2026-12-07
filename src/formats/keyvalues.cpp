@@ -92,8 +92,8 @@ public:
             return tok;
         }
         const std::size_t start = pos_;
-        while (pos_ < text_.size() && !is_space(text_[pos_]) && text_[pos_] != '"' && text_[pos_] != '{' &&
-               text_[pos_] != '}') {
+        while (pos_ < text_.size() && !is_space(text_[pos_]) && (options_.quotes_in_words || text_[pos_] != '"') &&
+               text_[pos_] != '{' && text_[pos_] != '}') {
             ++pos_;
         }
         tok.text = text_.substr(start, pos_ - start);

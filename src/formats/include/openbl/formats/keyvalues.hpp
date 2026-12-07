@@ -35,8 +35,14 @@ struct KvOptions {
     // materials must not, as their paths contain backslashes.
     bool escaped_quotes = false;
     // Two backslashes where a token would start comment the line out, as
-    // the "//" they were typed for (materials: parse_vmt).
+    // the "//" they were typed for.
     bool backslash_comments = false;
+    // An unquoted token runs on through quotes, ending only at whitespace or
+    // a brace: the materials' tokenizer (COM_Parse, MaterialSystem.dll
+    // 0x100164e0 and engine.dll 0x20115210, whose words end at a character
+    // of "{}()'" or one at or below space, never at a quote). So
+    // `\\"$envmap" "env_cubemap"` is one junk key and its value (parse_vmt).
+    bool quotes_in_words = false;
 };
 
 // Never throws on malformed input: problems are recovered from and reported
