@@ -103,6 +103,11 @@ void DisciplineVictims::begin(sim::World& world, NpcActions& actions, NpcCombat&
     if (s.empty() || !e) {
         return;
     }
+    // Killed by what struck it (Blood Strike's bolt): no schedule for the
+    // dead; it falls (the viewer's ragdoll).
+    if (const sim::Character* c = world.character(hit.target); c && sim::dead(*c)) {
+        return;
+    }
     // The ones that are no chain.
     if (formats::iequals(s, "SCHED_TROIKA_D_BLOODSHOT_KNOCKBACK") ||
         formats::iequals(s, "SCHED_TROIKA_D_BURROWING_BEETLE")) {

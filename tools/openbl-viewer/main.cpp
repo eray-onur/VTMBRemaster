@@ -172,7 +172,7 @@ struct Options {
     // --hurt AMOUNT[,BITS[,SECONDS]]: plain damage to the player (Source's
     // hurtme) at the start, or at that scene time (screenshot runs).
     std::vector<std::string> hurts;
-    // --hurt-npc NAME,AMOUNT[,SECONDS]: plain damage to the NPCs of that name at that scene time (screenshot runs).
+    // --hurt-npc NAME,AMOUNT[,SECONDS]: plain damage to the NPCs of that name (else class) at that scene time (screenshot runs).
     std::vector<std::string> npc_hurts;
     // --zombie-grab SECONDS: at that scene time the nearest zombie out of the
     // ground is put before the player and grabs them (screenshot runs).
@@ -4427,6 +4427,29 @@ private:
         }
         for (const sim::DisciplineHit& h : simulation_->discipline_hits().take_begun()) {
             discipline_victims_.begin(*simulation_, npc_actions_, npc_combat_, npc_reactions_, h, fight_clock_);
+            // Killed as it lands (Blood Strike's bolt): such a hit never
+            // ends, so it falls now, knocked back from the caster as a
+            // fist's killing blow knocks it (OpenBL's push; the original's
+            // ragdoll force is not read).
+            if (const sim::Character* c = simulation_->character(h.target);
+                c && sim::dead(*c) && !dying_.contains(h.target) && !ragdolls_.contains(h.target)) {
+                const sim::Entity* victim = simulation_->entity(h.target);
+                const sim::Entity* caster = simulation_->entity(h.caster);
+                if (victim && !victim->removed()) {
+                    float dx = 0, dy = 0;
+                    if (caster) {
+                        dx = victim->position()[0] - caster->position()[0];
+                        dy = victim->position()[1] - caster->position()[1];
+                        const float d = std::max(std::hypot(dx, dy), 1.0f);
+                        dx /= d;
+                        dy /= d;
+                    }
+                    if (characters_ && victim->number("cantdropweapons") == 0) {
+                        characters_->set_weapon(static_cast<std::int32_t>(h.target), {}); // Dropped.
+                    }
+                    dying_[h.target] = {dx * 120.0f, dy * 120.0f, 40.0f};
+                }
+            }
             if (const formats::DisciplineBlock* table = hit_table(h)) {
                 if (const formats::DisciplineBlock* fx = table->block("Effect_Tgt_Hit")) {
                     // (One with no time of its own keeps its particles
@@ -5954,7 +5977,12 @@ private:
                 continue;
             }
             const sim::Player* by = simulation_->player();
-            for (const sim::EntityId id : simulation_->find_by_name(spec.substr(0, c1))) {
+            // By name, else by class (the unnamed pedestrians: npc_VPedestrian).
+            std::vector<sim::EntityId> named = simulation_->find_by_name(spec.substr(0, c1));
+            if (named.empty()) {
+                named = simulation_->find_by_class(spec.substr(0, c1));
+            }
+            for (const sim::EntityId id : named) {
                 const bool died = simulation_->hurt_npc(id, static_cast<float>(std::atof(spec.c_str() + c1 + 1)), 0,
                                                         by ? by->id() : sim::kNoEntity);
                 std::cout << "hurt-npc: " << spec.substr(0, c1) << (died ? " dies" : " hurt") << std::endl;
