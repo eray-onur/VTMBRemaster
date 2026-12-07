@@ -34,6 +34,10 @@ NPCs touch the triggers whose spawnflag 2 lets them, as Source's `PassesTriggerF
 
 Not built: the triggers for pushables and physics props (spawnflag 8: 15 or so), `trigger_small_hull`, `trigger_push`, `trigger_discipline_context`.
 
+## Carrying something (`trigger_inventory_check`)
+
+Bloodlines' `CTriggerInventory`. Its StartTouch (`vampire.dll` `0x10216d60`) fires `OnStartTouch` for whoever passes its filters. Then, if what touched it has an inventory holding its `itemname` (looked for by name, then among the weapons), it fires `OnPlayerHasItem`, the toucher its activator. That second check is not behind the filters. The tutorial's `trig_popup_tireiron_check` asks for `item_w_tire_iron`: the overlapping `trig_popup_tireiron`, enabled once the thug is dead, keeps enabling it, and the player carrying the tire iron gets `popup_35`. OpenBL had no such class until 2026-12-07, so the popup never came. Code: `TriggerInventoryCheck` in `src/sim/triggers.cpp`; test in `tests/test_feeding.cpp`.
+
 ## Looking (`trigger_look`)
 
 47 in the maps (Source's `CTriggerLook`). `OnTrigger` fires once the player, inside the volume, has looked at its `target` for `LookTime` seconds on end. Looking means the view is within `FieldOfView` of the line from the eyes to the target, as the cosine of the angle between them (0.9 is about 26 degrees). Looking away starts the count again. Spawnflag 128 fires once and removes it. The Ocean House's dryer, its axe-throwing ghost and its sconces are these.

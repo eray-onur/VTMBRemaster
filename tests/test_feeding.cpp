@@ -6,6 +6,7 @@
 #include "openbl/sim/damage.hpp"
 #include "openbl/sim/feeding.hpp"
 #include "openbl/sim/player.hpp"
+#include "openbl/sim/triggers.hpp"
 #include "openbl/sim/world.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
 #include "test_support.hpp"
@@ -713,4 +714,39 @@ TEST_CASE("Tutorial integration: the warehouse elevator's button takes it up, it
     const auto t = w.render_transform(lift);
     REQUIRE(t);
     CHECK(t->translation[2] == doctest::Approx(199.0));
+}
+
+TEST_CASE("Tutorial integration: the tire iron check fires OnPlayerHasItem only for one carrying it") {
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem gfs(*game);
+    game::Session session(gfs, {});
+    session.start("sp_tutorial_1");
+    sim::World& w = session.world();
+    sim::Player& player = *w.player();
+    // trig_popup_tireiron_check (trigger_inventory_check, itemname
+    // item_w_tire_iron): its OnPlayerHasItem disables it and, half a second
+    // on, trig_popup_tireiron, and opens popup_35.
+    const sim::EntityId check = w.find("trig_popup_tireiron_check").front();
+    const sim::EntityId outer = w.find("trig_popup_tireiron").front();
+    w.fire_input(check, "Enable", "", sim::kNoEntity, sim::kNoEntity);
+    w.fire_input(outer, "Enable", "", sim::kNoEntity, sim::kNoEntity);
+    w.advance(0.1);
+    auto* trigger = dynamic_cast<sim::Trigger*>(w.entity(check));
+    REQUIRE(trigger);
+    REQUIRE(trigger->active());
+    player.character()->items.erase("item_w_tire_iron");
+    trigger->start_touch(w, player.id());
+    w.advance(1.0);
+    CHECK(trigger->active());
+    CHECK(dynamic_cast<sim::Trigger*>(w.entity(outer))->active());
+    trigger->end_touch(w, player.id());
+    ++player.character()->items["item_w_tire_iron"];
+    trigger->start_touch(w, player.id());
+    w.advance(1.0);
+    CHECK_FALSE(trigger->active());
+    CHECK_FALSE(dynamic_cast<sim::Trigger*>(w.entity(outer))->active());
 }

@@ -119,6 +119,28 @@ public:
     }
 };
 
+// trigger_inventory_check (CTriggerInventory, vampire.dll): as one touches
+// it, OnStartTouch, then OnPlayerHasItem (the toucher its activator) if what
+// touches it has an inventory holding its "itemname" (its StartTouch,
+// 0x10216d60: the item looked for by name, then among the weapons). The
+// tutorial's asks for the tire iron (trig_popup_tireiron_check).
+class TriggerInventoryCheck final : public Trigger {
+public:
+    using Trigger::Trigger;
+    void start_touch(World& world, EntityId activator) override {
+        Trigger::start_touch(world, activator);
+        Player* player = world.player();
+        const Character* c = player && activator == player->id() ? player->character() : world.character(activator);
+        if (!c) {
+            return;
+        }
+        const auto it = c->items.find(std::string(value("itemname")));
+        if (it != c->items.end() && it->second > 0) {
+            fire_output(world, "OnPlayerHasItem", activator);
+        }
+    }
+};
+
 // trigger_player_activity_level (CTriggerPlayerActivityLevel, 0x102108e0):
 // a zone where being is an act: its criminal_level, supernatural_level and
 // investigate_level (-1: none) are the player's while it is inside, cleared
@@ -345,6 +367,7 @@ private:
 void add_trigger_classes(EntityClasses& classes) {
     classes["trigger_changelevel"] = make<TriggerChangeLevel>();
     classes["trigger_hurt"] = make<TriggerHurt>();
+    classes["trigger_inventory_check"] = make<TriggerInventoryCheck>();
     classes["trigger_look"] = make<TriggerLook>();
     classes["trigger_multiple"] = make<TriggerMultiple>();
     classes["trigger_once"] = make<TriggerOnce>();
