@@ -707,6 +707,30 @@ public:
     // A computer used: the game opens its terminal (docs/scripting/computers.md).
     void request_terminal(EntityId computer) { terminal_request_ = computer; }
     std::optional<EntityId> take_terminal_request() { return std::exchange(terminal_request_, std::nullopt); }
+    // Signs (game_sign, prop_sign: docs/scripting/signs.md): the one the
+    // player reads, opened or closed; the game shows or hides its window
+    // (vampire.dll's SignUI message: shown, the fade, the sign; shown, also
+    // whether it pauses the game and its file).
+    struct SignRequest {
+        EntityId sign = kNoEntity;
+        bool show = false;
+        std::string file;  // vdata/signs/..., a NewspaperData's pick made.
+        float fade = 0.5f; // Seconds, in or out.
+        bool pause = false;
+        // While the game runs: a game_sign with spawnflag 1 closes on the
+        // attack button from this long after it opened; a prop_sign on any
+        // button pressed.
+        std::optional<float> close_on_attack_after;
+        bool close_on_press = false;
+    };
+    void request_sign(SignRequest r) { sign_requests_.push_back(std::move(r)); }
+    std::vector<SignRequest> take_sign_requests() { return std::exchange(sign_requests_, {}); }
+    // The sign the player is using (the player's use entity), if any.
+    EntityId sign_in_use() const { return sign_in_use_; }
+    // The player stops reading it (player_stopuse, or CloseWindow): its use ends.
+    void stop_sign_use();
+    // The player begins to read `sign`, stopping the one read before.
+    void begin_sign_use(EntityId sign, EntityId player);
     std::vector<InfobarMessage> take_infobars() { return std::exchange(infobars_, {}); }
 
     // Area portals by portalnumber: open or closed (func_areaportal, and the
@@ -952,6 +976,8 @@ private:
     double masquerade_grace_until_ = -1;
     std::vector<InfobarMessage> infobars_;
     std::optional<EntityId> terminal_request_;
+    std::vector<SignRequest> sign_requests_;
+    EntityId sign_in_use_ = kNoEntity;
     std::optional<EntityId> loot_request_;
     SoundSchemes sound_schemes_;
     mutable std::map<std::string, std::optional<SoundFile>, std::less<>> sound_files_;

@@ -7351,6 +7351,14 @@ int run(const Options& options) {
         // once clicked away ("disconnect"), the main menu with Reload, Load
         // Game and Main Menu. `death_shown`: this death has had its sign.
         std::unique_ptr<ui::Sign> death_sign;
+        // The signs the player reads (game_sign, prop_sign;
+        // docs/scripting/signs.md): the window, the sign shown, how it
+        // closes while the game runs, and whether it paused the game.
+        std::unique_ptr<ui::Sign> sign_window;
+        sim::EntityId sign_entity = sim::kNoEntity;
+        std::optional<float> sign_attack_after;
+        bool sign_any_press = false;
+        bool sign_paused = false;
         // Travel (docs/scripting/travel.md): the cab's and the sewers' maps,
         // and the loading screen shown as a level loads (drawn for a frame,
         // then the next map is loaded).
@@ -7699,6 +7707,7 @@ int run(const Options& options) {
             ui_renderer = std::make_unique<render::UiRenderer>(*device, *gfs);
             hud = std::make_unique<ui::Hud>(*ui_renderer);
             death_sign = std::make_unique<ui::Sign>(*ui_renderer);
+            sign_window = std::make_unique<ui::Sign>(*ui_renderer);
             travel_map = std::make_unique<ui::TravelMap>(*ui_renderer);
             terminal_screen = std::make_unique<ui::TerminalScreen>(*ui_renderer);
             loading_screen = std::make_unique<ui::LoadingScreen>(*ui_renderer);
@@ -8284,6 +8293,67 @@ int run(const Options& options) {
                 mixer.stop(music);
                 music = 0;
             }
+            // Signs (docs/scripting/signs.md): the window opens and closes
+            // as the world asks (SignUI's message), pausing the game if the
+            // sign says. A left click closes one that pauses the game (or
+            // whose Rules say so) once shown its MinShowTime, swallowed
+            // (client.dll's Key_Event, 0x10061450); while the game runs, a
+            // game_sign with spawnflag 1 closes on attack, a prop_sign on any
+            // button (OpenBL's: any key or mouse button but Escape and the
+            // wheel, for the original's bound buttons). Closing unpauses and
+            // ends the player's use of the sign (player_stopuse).
+            if (sign_window && !session) {
+                sign_window->close();
+                sign_entity = sim::kNoEntity;
+            }
+            if (sign_window && session && !menu_open) {
+                sim::World& world = session->world();
+                for (sim::World::SignRequest& r : world.take_sign_requests()) {
+                    if (r.show) {
+                        ui::SignData data;
+                        if (const auto bytes = gfs->read(formats::normalize_game_path(r.file))) {
+                            data = ui::SignData::parse(formats::parse_keyvalues(
+                                std::string_view(reinterpret_cast<const char*>(bytes->data()), bytes->size())));
+                        } else {
+                            std::cout << "sign " << r.file << ": not found\n";
+                        }
+                        sign_window->open(std::move(data), wall_clock, r.fade, 0.5f, r.pause);
+                        sign_entity = r.sign;
+                        sign_attack_after = r.close_on_attack_after;
+                        sign_any_press = r.close_on_press;
+                        if (r.pause && !paused) {
+                            paused = sign_paused = true; // setpause.
+                        }
+                    } else if (r.sign == sign_entity) {
+                        sign_window->close(wall_clock, r.fade);
+                        sign_entity = sim::kNoEntity;
+                        if (sign_paused) {
+                            paused = sign_paused = false; // unpause.
+                        }
+                    }
+                }
+                if (sign_window->is_open()) {
+                    bool closing = input.pressed(platform::MouseButton::Left) && sign_window->click(wall_clock);
+                    if (!closing && !paused) {
+                        const double shown = wall_clock - sign_window->opened_at();
+                        closing = sign_attack_after && shown >= *sign_attack_after &&
+                                  input.pressed(platform::MouseButton::Left);
+                        for (const std::string& name : input.pressed_names()) {
+                            closing = closing || (sign_any_press && name != "ESCAPE" && !name.starts_with("MWHEEL"));
+                        }
+                    }
+                    if (closing) {
+                        sign_window->close(wall_clock);
+                        if (sign_paused) {
+                            paused = sign_paused = false; // unpause.
+                        }
+                        world.stop_sign_use();
+                        if (const std::string& command = sign_window->data().client_command; !command.empty()) {
+                            std::cout << "sign command not run: " << command << "\n";
+                        }
+                    }
+                }
+            }
             // The inventory: I opens and closes it; the mouse works its
             // arrows, tiles and Exit.
             // Barter a dialogue line opened (npc.StartBarter): the vendor named
@@ -8610,7 +8680,7 @@ int run(const Options& options) {
                     if (hotkeys_window->is_open()) {
                         hotkeys_window->close();
                         paused = false;
-                    } else if (!death_sign->is_open()) {
+                    } else if (!death_sign->is_open() && !(sign_window && sign_window->is_open())) {
                         inventory_open = sheet_open = false;
                         if (travel_map) {
                             travel_map->close();
@@ -8760,6 +8830,13 @@ int run(const Options& options) {
                 loading_screen->set_progress(0.5f);
             } else if (scene->map_changed()) {
                 loading_shown = false;
+                if (sign_window) {
+                    sign_window->close();
+                    sign_entity = sim::kNoEntity;
+                    if (sign_paused) {
+                        paused = sign_paused = false;
+                    }
+                }
                 if (loading_screen) {
                     loading_screen->close();
                 }
@@ -9046,8 +9123,12 @@ int run(const Options& options) {
                     dialogue_box->show_npc_line = !dialogue_box->show_npc_line;
                 }
             } else if (sheet_open || inventory_open || (travel_map && travel_map->is_open()) || terminal ||
-                       (hotkeys_window && hotkeys_window->is_open())) {
-                // A screen is up: the player stands still.
+                       (hotkeys_window && hotkeys_window->is_open()) ||
+                       (sign_window && sign_window->visible(wall_clock))) {
+                // A screen is up: the player stands still. (A sign: the
+                // original holds the player, 0x10212810; OpenBL's, until its
+                // window has faded out, so the click that closed it does not
+                // also attack.)
             } else if (shot_camera && stealth_shot.empty()) {
                 // Flying back to the player's eyes.
             } else if (scene->walking() && session && session->world().player_controller() != sim::kNoEntity) {
@@ -9620,8 +9701,11 @@ int run(const Options& options) {
                     ui_renderer->set_opacity(1.0f);
                     hud->draw_notices(time);
                 }
+                if (sign_window) {
+                    sign_window->draw(wall_clock);
+                }
                 if (death_sign) {
-                    death_sign->draw();
+                    death_sign->draw(wall_clock);
                 }
                 if (travel_map) {
                     travel_map->draw();

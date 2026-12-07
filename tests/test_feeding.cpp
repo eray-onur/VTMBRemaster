@@ -810,6 +810,10 @@ TEST_CASE("Tutorial integration: the blood pool emptied, events_world fires OnPl
     auto* trigger = dynamic_cast<sim::Trigger*>(w.entity(diversion));
     REQUIRE(trigger);
     w.fire_input(events, "AddOutput", "OnPlayerHasNoBlood trig_diversion:Enable::0:-1", sim::kNoEntity, sim::kNoEntity);
+    // The lesson itself stays out of it: logic_noblood opens popup_7 twice
+    // in a tick (directly and through case_noblood), and the second opening
+    // ends the first, whose OnUseEnd runs resetState(), refilling the pool.
+    w.fire_input(w.find("logic_noblood").front(), "Disable", "", sim::kNoEntity, sim::kNoEntity);
     const auto reset = [&] {
         w.fire_input(diversion, "Disable", "", sim::kNoEntity, sim::kNoEntity);
         w.advance(0.1);

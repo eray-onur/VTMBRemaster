@@ -262,7 +262,44 @@ When the player dies, the death sign comes first ([signs](#signs)); clicking it 
 
 ## Signs
 
-`client.dll`'s `SignUI` shows `vdata/signs/*.txt`: a `BackgroundImage` (material, `Wide`, `Tall`, optional `XPos`/`YPos`), `TextBlock`s (text, a font per screen width as `Font_640` … `Font_1600` or else `Font`, position, size, `TextRGBA`) and `Rules`: `CloseOnLeftClick`, `MinShowTime` seconds before a click may close it, and `ClientCommand`, run on closing. Code: `openbl/ui/sign.hpp`. Only the death sign is shown so far (`death.txt`: "You've suffered a Final Death." in `ParagraphText` at (134, 50) of a 512×128 background; on closing, `disconnect`, then the [main menu](#main-menu)). Captured in the original at 1280×720, the sign is laid out in 1024×768 units scaled by the screen's height and centred: its frame spans x 452–832, y 333–385, and the text sits where `XPos`/`YPos` put it (here within 2 pixels). `ParagraphText` is not in the shipped schemes, so the text falls back to `HudFont`, which draws it 194 pixels wide against the original's 192. The sign shows at once on death and the crosshair goes. Meanwhile the camera pulls back to third person and circles the body as it burns away to a skeleton, and the screen fades to black under the sign; not yet. Clicking it away runs `disconnect`: the game ends and the main menu is as before a game (New Game, Load Game, Options, Quit), as the capture shows. The viewer's `--hurt AMOUNT[,BITS[,SECONDS]]` hurts the player at the start, or at that scene time (Source's `hurtme`): `--hurt 100` shows the death sign.
+`client.dll`'s `SignUI` shows `vdata/signs/*.txt`. The death sign shows them, and so do the signs the player reads: the tutorial's pop-ups, notes, newspapers and maps (`game_sign`, `prop_sign`: [scripting/signs.md](scripting/signs.md)). Code: `openbl/ui/sign.hpp`. The file's parts, as the client reads them (`0x10061520`):
+
+- **BackgroundImage:** the sign's own panel and its image (`Name`, a material).
+  - `Wide` and `Tall` default to the whole screen. If `XPos` and `YPos` are both 0, the panel is centred.
+  - The tutorial's pop-ups use `interface/Pop_Ups/general`, 1024×1024 placed at (1, 1). That image is a black layer at alpha 97 that dims the game, with an opaque box for the text and a smaller one under it.
+- **TextBlock:** word-wrapped text, a vgui `RichText` (`0x10061cc0`).
+  - Keys: `Text` (its line breaks kept), position and size (50, 50, 200×200 unless given), `TextRGBA` (`[0,0,0,0]` unless given), `BackgroundRGBA` (`[255,255,255,0]`), `Columns` (divides `Wide`).
+  - The font is `Font_<screen width>` (`Font_640` … `Font_1600`), else `Font`, else the HUD's.
+  - Text past the block's foot carries on in a copy of the block to its right, at `XPos` + `Wide` + 1 (the paint's overflow, `0x10061aa0`).
+- **Label:** one line of text, a vgui `Label` (`0x10061f60`).
+  - Placed by `Alignment` (the nine of `north-west` … `south-east`, `center` unless given; one sign writes `southeast`). Same defaults as a text block.
+  - An `Image` (a material, e.g. `hud\Inventory_Images\Weapons_Melee\Tire_Iron`) replaces the text. OpenBL draws it at the label's size; vgui draws an image at its own.
+- **Rules:**
+  - `CloseOnLeftClick`. Unset, a sign that pauses the game closes on a click and one that does not, does not (the message handler, `0x100612a0`).
+  - `MinShowTime`, the seconds before a click may close it (0 unless given).
+  - `ClientCommand`, run on closing. Only `death.txt` has Rules. The viewer runs only the death sign's `disconnect` and prints any other command.
+- **HideHUD:** read, but no shipped sign sets it.
+
+**Opening and closing.**
+- **Fades.** The server's message gives the fade. The sign fades in from nothing and, closed, fades out and goes. Its alpha moves at 1/fade per second and scales everything drawn.
+- **The click** (`Key_Event`, `0x10061450`). The left button let go closes a sign that closes on a click, once it has been shown `MinShowTime` seconds. The click is swallowed.
+- **Closing.** It unpauses the game, ends the player's use of the sign (`player_stopuse`), then runs the command. A sign that pauses the game (`setpause`) unpauses it as it closes, or as the server closes it.
+- **While the game runs,** it closes as the sign says: a `game_sign` with spawnflag 1 on attack; a `prop_sign` on any key or mouse button (OpenBL's: all but Escape and the wheel).
+- **The player.** The original holds the player while a sign is open. OpenBL's version: the player stands still until the window has faded out, so the click that closed it does not also attack.
+
+**Layout.** OpenBL lays signs out in 1024×768 units scaled by the screen's height, on a 4:3 canvas centred on the screen. Captured in the original at 1280×720, the death sign's frame spans x 452–832, y 333–385, and its text sits where `XPos`/`YPos` put it, within 2 pixels.
+
+The original instead stretches the units to the screen's width (x·W/1024, y·H/768; the constants are at `0x10227ec8` and `0x10227eb8`), so on a wide screen its pop-ups are stretched sideways. OpenBL keeps them 4:3; its text blocks wrap to the same 4:3 widths. A background as wide as the canvas has its outermost columns drawn out to the screen's edges, so the pop-ups' dimming covers a wide screen too (OpenBL's choice).
+
+Text blocks use the scheme's fonts at the screen's size: `ParagraphText` is `Vamp_Dialog_Base` 15 at 720 lines.
+
+**The death sign.**
+- `death.txt`: "You've suffered a Final Death." in `ParagraphText` at (134, 50) of a 512×128 background. On closing, `disconnect`, then the [main menu](#main-menu).
+- It shows at once on death and the crosshair goes. Meanwhile the camera pulls back to third person and circles the body as it burns away to a skeleton, and the screen fades to black under the sign; OpenBL does not do this yet.
+- Clicking it away runs `disconnect`: the game ends and the main menu is as before a game (New Game, Load Game, Options, Quit), as the capture shows.
+- The viewer's `--hurt AMOUNT[,BITS[,SECONDS]]` hurts the player at the start, or at that scene time (Source's `hurtme`): `--hurt 100` shows the death sign.
+
+`--input popup_35,OpenWindow` on `sp_tutorial_1` shows a pop-up at the start.
 
 ## Load game
 

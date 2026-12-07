@@ -43,6 +43,7 @@ add_executable(openbl_tests
     test_rope.cpp
     test_sav.cpp
     test_session.cpp
+    test_signs.cpp
     test_script.cpp
     test_sim.cpp
     test_sound.cpp
