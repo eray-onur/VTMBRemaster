@@ -601,6 +601,22 @@ RenderMaterial MaterialSystem::load(const std::string& name, std::optional<forma
         out.base = out.base2 = black_.get();
         out.translucent = out.additive = true;
         out.skip = out.skip || !out.envmap;
+        // What a real refraction needs (the characters' Blood Shield draws
+        // one: CharacterRenderer::draw_refraction): its $dudvmap (biased
+        // offsets, 0.5 none), $refracttint and $refractamount.
+        out.refract = true;
+        out.dudv = flat_normal_.get();
+        if (auto path = mat->texture_path("$dudvmap")) {
+            if (const auto* t = texture(*path)) {
+                out.dudv = t;
+            }
+        }
+        if (auto c = mat->param("$refracttint"); c && parse_vmt_color(*c)) {
+            out.refract_tint = *parse_vmt_color(*c);
+        }
+        if (const auto v = mat->param("$refractamount")) {
+            out.refract_amount = static_cast<float>(std::atof(std::string(*v).c_str()));
+        }
     } else if (out.base == checker_.get() && !mat->param("$basetexture")) {
         // No $basetexture named at all: lit, and otherwise plain. (The
         // checkerboard is for a texture that is named and not there.)

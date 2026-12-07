@@ -256,12 +256,15 @@ OpenBL follows this with one queue per view (`render/translucent.hpp`, `formats/
 
 A material that names no `$basetexture` at all (`shadertest/lightmap`) is drawn lit and otherwise plain, as Source draws it. The purple checkerboard is for a texture that is named and missing.
 
+<a id="refract"></a>
 ## Refract glass
 
 Five scenery materials use the `Refract` shader: glass that bends what is behind it by a dudv map (`$refractamount`), tints it (`$refracttint`) and adds a reflection (`$envmap`, `$envmaptint`). None has a base texture. OpenBL does not bend or tint yet:
 
 - **The rain on Santa Monica's windows** (`santamonica/rain_refract_dudv`: amount 0.01, no reflection) is clear glass, and not drawn.
 - **The others** (the fish market's ice, the Malkavian mansion's life tube, the Ventrue tower's plastic wall) are drawn as their reflection alone, added to what is behind them.
+
+**On a character** (Blood Shield's `highlights/Bloodshield_character` and `_Hit_character`, drawn over the body as render fx 0x24 and 0x25): OpenBL bends and tints. While the view is drawn into the screen feedback's target (as it is for the shield's screen overlay), it is copied once drawn (`ScreenFeedback::begin_refracted`: a second target starting as the copy) and the body drawn again over the copy (`CharacterRenderer::draw_refraction`; `skinned.hlsl`'s `kRefract`): the copy sampled where the pixel is, moved by the `$dudvmap` (0.5 none) times `$refractamount` (*OpenBL's:* pixels of offset for a full value), times `$refracttint`, the `$envmap` reflection tinted `$envmaptint` added. The second target then stands for the view. The scenery's glass could use the same copy; it does not yet.
 
 ## Decal materials on brush faces
 

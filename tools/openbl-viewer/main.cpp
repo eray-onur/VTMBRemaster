@@ -2697,15 +2697,10 @@ public:
         using Flash = sim::World::StruckFlash;
         const Flash flash = sheet ? simulation_->struck_flash(player->id()) : Flash::None;
         const int shield_look = !shielded ? 0 : flash == Flash::BloodShield ? 2 : 1;
-        if (characters_ && shield_look != body_shielded_) {
-            body_shielded_ = shield_look;
-            const render::CharacterRenderer::Overlay steady{{0.6f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f}};
-            const render::CharacterRenderer::Overlay struck{{1.3f, 0.0f, 0.0f}, {3.0f, 0.0f, 0.0f}};
-            characters_->set_overlay(render::CharacterRenderer::kPlayerBody,
-                                     shield_look == 2   ? std::optional(struck)
-                                     : shield_look == 1 ? std::optional(steady)
-                                                        : std::nullopt);
-        }
+        // (Drawn as the original does, refracting what is behind the body,
+        // in the pass below; until 2026-12-07 OpenBL tinted the body red in
+        // its place.)
+        body_shielded_ = shield_look;
         // Fortitude's (docs/scripting/disciplines.md#fortitude): a character
         // struck while it is at work is drawn again in
         // highlights/Fortitude_Hit_character for that fifth of a second
@@ -2741,6 +2736,20 @@ public:
             cmd.begin_render_target(feedback_->scene(), black);
             draw_view(cmd, main);
             cmd.end_render_target();
+            // Blood Shield's highlight over the body: a Refract material, so
+            // the frame is copied and the body drawn again over the copy,
+            // bending what lies behind it (render fx 0x24; struck, 0x25's
+            // brighter highlights/Bloodshield_Hit_character).
+            if (body_shielded_ != 0 && characters_) {
+                const rhi::Texture& behind = feedback_->scene().texture();
+                feedback_->begin_refracted(cmd);
+                characters_->draw_refraction(cmd, render::CharacterRenderer::kPlayerBody,
+                                             body_shielded_ == 2 ? "highlights/Bloodshield_Hit_character"
+                                                                 : "highlights/Bloodshield_character",
+                                             behind, static_cast<float>(behind.desc().width),
+                                             static_cast<float>(behind.desc().height));
+                cmd.end_render_target();
+            }
             if (obfuscate > 0) {
                 const float low = 16.0f * static_cast<float>(12 - obfuscate);
                 const float light = characters_ ? characters_->player_light_level().value_or(0.0f) : 0.0f;

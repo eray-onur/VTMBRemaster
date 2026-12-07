@@ -310,6 +310,17 @@ public:
     // anim::make_throb, apply_throb), from `start` (the scene time it began);
     // nullopt stops it.
     void set_throb(std::int32_t entity, std::optional<float> start);
+    // A Refract material (`material`, Blood Shield's
+    // highlights/Bloodshield_character) drawn over map entity `entity`'s
+    // body (kPlayerBody: the player's), in the last view drawn: what lies
+    // behind it, `behind` (a copy of that view's frame, `width` by `height`),
+    // bent by the material's dudv map at $refractamount pixels, times its
+    // $refracttint, its reflection added (client.dll's render fx 0x24, the
+    // body drawn again in it: docs/RENDERING.md#refract). Into whatever is
+    // being drawn to, which should start as that copy. Nothing if the body
+    // is not drawn.
+    void draw_refraction(rhi::CommandList& cmd, std::int32_t entity, const std::string& material,
+                         const rhi::Texture& behind, float width, float height);
 
     // An ornament a character holds besides its weapon (a cigarette, a
     // bottle: the animation events 4100-4102, docs/formats/models.md#events),
@@ -531,10 +542,16 @@ private:
     // lit colour times it (0).
     // `forced`: every mesh in that material instead of its own
     // (set_material_override), over what is there.
+    // draw_refraction's: the bind group with the frame behind, and its size.
+    struct Refraction {
+        const rhi::BindGroup* group = nullptr;
+        float width = 0, height = 0;
+    };
+    std::map<std::array<const rhi::Texture*, 3>, std::unique_ptr<rhi::BindGroup>> refract_groups_;
     void draw_instance(rhi::CommandList& cmd, const std::array<float, 16>& vp, const CharacterDrawSettings& settings,
                        const Instance& inst, bool translucent, bool shadow_build = false,
                        const std::array<float, 4>* overlay = nullptr, const rhi::Pipeline* overlay_pipeline = nullptr,
-                       const RenderMaterial* forced = nullptr);
+                       const RenderMaterial* forced = nullptr, const Refraction* refraction = nullptr);
     // A forced material's textures, by the cube map it reflects.
     std::map<std::pair<const RenderMaterial*, const rhi::Texture*>, std::unique_ptr<rhi::BindGroup>> forced_groups_;
     void create_shadow(Instance& inst, const formats::BspFile& bsp, const formats::Vec3& origin);

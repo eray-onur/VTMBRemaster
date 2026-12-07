@@ -192,13 +192,10 @@ void ParticleRenderer::collect_quads(Emitter& em) {
         return out;
     };
     for (particles::ParticleQuad& q : em.quads) {
-        // Depth_offset, in the view's units: a negative offset sets the
-        // particle that much farther ahead, at the same size (smaller on
-        // screen). The in-view sprites' sizes follow it (Fortitude's 0.6 at
-        // 0, Presence's 3 at 0, Dominate's cast 15 at -10, Blood Shot's 39 at
-        // -20, the shock's 10 to 80 and Blood Shield's 10 to 20 at -100), so
-        // OpenBL reads it as a depth; client.dll's use of it is not read.
-        q.position[0] -= q.depth_offset;
+        // (Depth_offset moves nothing: it only orders the effect's
+        // particles, draw_translucent_item. OpenBL set in-view particles
+        // that much farther ahead until 2026-12-07, which made Blood
+        // Shield's screen-filling slime a dot in the middle.)
         q.position = carry(q.position, true);
         q.velocity = carry(q.velocity, false);
         if (q.normal != particles::Vec3{}) {
@@ -439,11 +436,14 @@ void ParticleRenderer::draw_translucent_item(rhi::CommandList& cmd, std::uint32_
         return;
     }
     auto& quads = emitters_[index].quads;
-    // Back to front within the effect.
+    // Back to front within the effect, each particle's distance less its
+    // Depth_offset (the engine's sort key: its depth along the view less the
+    // offset, engine.dll 0x200cf244; a negative offset draws it sooner,
+    // behind the rest).
     const auto& eye = pass_eye_;
     auto distance = [&](const particles::ParticleQuad& q) {
         const float dx = q.position[0] - eye[0], dy = q.position[1] - eye[1], dz = q.position[2] - eye[2];
-        return dx * dx + dy * dy + dz * dz;
+        return std::sqrt(dx * dx + dy * dy + dz * dz) - q.depth_offset;
     };
     std::sort(quads.begin(), quads.end(), [&](const auto& a, const auto& b) { return distance(a) > distance(b); });
 

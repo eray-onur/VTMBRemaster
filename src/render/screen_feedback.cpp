@@ -48,6 +48,7 @@ const rhi::RenderTarget& ScreenFeedback::scene() {
     if (!scene_ || scene_->texture().desc().width != w || scene_->texture().desc().height != h) {
         groups_.clear();
         scene_ = device_.create_render_target(w, h);
+        refracted_ = device_.create_render_target(w, h);
         for (auto& c : combined_) {
             c = device_.create_render_target(w, h);
         }
@@ -72,13 +73,21 @@ void ScreenFeedback::draw(rhi::CommandList& cmd, const rhi::Texture& frame, cons
     cmd.draw_indexed(6);
 }
 
+void ScreenFeedback::begin_refracted(rhi::CommandList& cmd) {
+    const float black[4] = {0, 0, 0, 1};
+    cmd.begin_render_target(*refracted_, black);
+    draw(cmd, scene_->texture(), scene_->texture(), *white_, 0.0f, 0.0f, 0.0f);
+    use_refracted_ = true;
+}
+
 void ScreenFeedback::combine(rhi::CommandList& cmd, float inset, float alpha, float blur, const rhi::Texture* mask) {
     const std::size_t next = 1 - current_;
     const float black[4] = {0, 0, 0, 1};
+    const rhi::Texture& view = use_refracted_ ? refracted_->texture() : scene_->texture();
+    use_refracted_ = false;
     cmd.begin_render_target(*combined_[next], black);
     // Starting clean: the frame alone.
-    draw(cmd, scene_->texture(), combined_[current_]->texture(), mask ? *mask : *white_, inset, fresh_ ? 0.0f : alpha,
-         blur);
+    draw(cmd, view, combined_[current_]->texture(), mask ? *mask : *white_, inset, fresh_ ? 0.0f : alpha, blur);
     cmd.end_render_target();
     current_ = next;
     fresh_ = false;

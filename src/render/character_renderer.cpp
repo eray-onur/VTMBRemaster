@@ -848,6 +848,7 @@ constexpr std::uint32_t kFade = 32768;
 constexpr std::uint32_t kIrisProjected = 65536; // Eyes: the iris from MaterialParams::transform2_u/v.
 constexpr std::uint32_t kOverlay = 131072;      // One colour, whatever the material (set_overlay).
 constexpr std::uint32_t kModulate = 262144;     // A DecalModulate decal (skinned.hlsl).
+constexpr std::uint32_t kRefract = 524288;      // A Refract material over the body (skinned.hlsl; draw_refraction).
 
 // Height above an NPC's origin at which its lighting is sampled (roughly chest height).
 constexpr float kLightingHeight = 40.0f;
@@ -2260,7 +2261,8 @@ void CharacterRenderer::draw_pass(rhi::CommandList& cmd, const std::array<float,
 void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<float, 16>& vp,
                                       const CharacterDrawSettings& settings, const Instance& inst, bool translucent,
                                       bool shadow_build, const std::array<float, 4>* overlay,
-                                      const rhi::Pipeline* overlay_pipeline, const RenderMaterial* forced) {
+                                      const rhi::Pipeline* overlay_pipeline, const RenderMaterial* forced,
+                                      const Refraction* refraction) {
     const glm::mat4 view_projection = glm::make_mat4(vp.data());
     std::vector<float> data;
     {
@@ -2371,6 +2373,12 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
                 }
             }
         }
+        // A refraction's tint, its own row.
+        std::uint32_t tint_row = 0;
+        if (refraction && forced) {
+            tint_row = static_cast<std::uint32_t>(data.size() / 4);
+            data.insert(data.end(), {forced->refract_tint[0], forced->refract_tint[1], forced->refract_tint[2], 1.0f});
+        }
         const glm::mat4 mvp = view_projection * glm::make_mat4(inst.transform.data());
         std::memcpy(pc.mvp, glm::value_ptr(mvp), sizeof(pc.mvp));
         for (std::size_t k = 0; k < 4; ++k) {
@@ -2390,6 +2398,7 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
             // Silhouettes: opaque and two-sided (the original's ShadowBuild material is $nocull).
             const rhi::Pipeline& pipeline = overlay        ? *overlay_pipeline
                                             : shadow_build ? *pipelines_[0][1]
+                                            : refraction   ? *pipelines_[0][m.no_cull ? 1 : 0]
                                                            : *pipelines_[blend_mode][m.no_cull ? 1 : 0];
             if (&pipeline != bound) {
                 cmd.set_pipeline(pipeline);
@@ -2452,6 +2461,16 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
                     group = g.get();
                 }
             }
+            if (refraction && forced) {
+                // What is behind it bent, tinted, its reflection added: the
+                // eyes too (the original draws the whole body again).
+                group = refraction->group;
+                pc.flags = kRefract | (pc.envmap_block != 0 && m.envmap ? kEnvmap : 0);
+                pc.overlay[0] = 1.0f / std::max(refraction->width, 1.0f);
+                pc.overlay[1] = 1.0f / std::max(refraction->height, 1.0f);
+                pc.overlay[2] = m.refract_amount;
+                pc.overlay[3] = static_cast<float>(tint_row);
+            }
             cmd.set_bind_group(*group);
             cmd.push_constants(&pc, sizeof(pc));
             cmd.draw_indexed(mesh.index_count, mesh.first_index);
@@ -2473,6 +2492,32 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
             cmd.draw_indexed(d.index_count, 0);
         }
     }
+}
+
+void CharacterRenderer::draw_refraction(rhi::CommandList& cmd, std::int32_t entity, const std::string& material,
+                                        const rhi::Texture& behind, float width, float height) {
+    const Instance* inst = instance_of(entity);
+    if (!inst || inst->hidden || !inst->posed || !inst->model || inst->alpha <= 0.0f) {
+        return;
+    }
+    const RenderMaterial& m = materials_.material(material);
+    if (m.missing || !m.refract) {
+        return;
+    }
+    const rhi::Texture* cube = !m.envmap           ? materials_.black_cube()
+                               : !m.envmap_nearest ? m.envmap
+                               : inst->cubemap     ? inst->cubemap
+                                                   : materials_.nearest_cubemap({inst->transform[12], inst->transform[13],
+                                                                                 inst->transform[14] + kLightingHeight});
+    auto& group = refract_groups_[{m.dudv, &behind, cube}];
+    if (!group) {
+        // The dudv map in the base slot, the frame behind in the iris slot.
+        const rhi::Texture* textures[] = {m.dudv ? m.dudv : materials_.white(), &behind, cube, materials_.white(),
+                                          materials_.white(), materials_.white()};
+        group = device_.create_bind_group(*pipelines_[0][0], *sampler_, textures);
+    }
+    const Refraction r{group.get(), width, height};
+    draw_instance(cmd, pass_view_projection_, pass_settings_, *inst, false, false, nullptr, nullptr, &m, &r);
 }
 
 void CharacterRenderer::draw_opaque(rhi::CommandList& cmd, const std::array<float, 16>& view_projection,

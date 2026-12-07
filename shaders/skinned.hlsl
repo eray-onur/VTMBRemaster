@@ -40,6 +40,11 @@ static const uint kFade = 32768;        // Fading out (the player near the camer
 static const uint kIrisProjected = 65536; // Eyes: the iris's u and v rows over model space in material params 4 and 5.
 static const uint kOverlay = 131072;      // The body again in one colour (a discipline's highlight), blended over itself.
 static const uint kModulate = 262144;     // A DecalModulate decal on the body: the blend makes 2 x texture x what is there.
+// A Refract material over the body (Blood Shield): what is behind, a copy of
+// the frame in the iris slot, bent by the dudv map in the base slot (overlay:
+// 1 / width, 1 / height, the offset in pixels for a full dudv, the element of
+// the tint row), times the tint, the reflection added.
+static const uint kRefract = 524288;
 
 // Iris size as a fraction of the eye mesh's UV square, measured on the
 // original (the iris spans about 0.58 of the eye opening; docs/RENDERING.md).
@@ -181,6 +186,17 @@ float4 ps_main(VSOutput input) : SV_Target {
         const float4 iris = iris_texture.Sample(texture_sampler, iris_uv);
         const float inside = all(iris_uv >= 0.0) && all(iris_uv <= 1.0) ? 1.0 : 0.0; // The sampler repeats.
         base.rgb = lerp(base.rgb, iris.rgb, iris.a * inside);
+    }
+    if (pc.flags & kRefract) {
+        const float2 bend = base.rg * 2.0 - 1.0;
+        const float2 screen = (input.position.xy + bend * pc.overlay.z) * pc.overlay.xy;
+        float3 refracted = iris_texture.Sample(texture_sampler, screen).rgb * shader_data[(uint)pc.overlay.w].rgb;
+        if ((pc.flags & kEnvmap) && pc.envmap_block != 0) {
+            refracted = add_envmap(refracted, input.world_normal, shader_data[pc.envmap_block].xyz - input.world,
+                                   envmap, envmap_mask, texture_sampler, input.uv, 1.0, 0,
+                                   shader_data[pc.params_row + 6], shader_data[pc.params_row + 7].x);
+        }
+        return float4(refracted, 1.0);
     }
     if (pc.flags & kAlphaTest) {
         clip(base.a - pc.alpha_ref);

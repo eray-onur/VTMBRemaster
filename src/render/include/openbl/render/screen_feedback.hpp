@@ -30,6 +30,12 @@ public:
     // window's pass.
     void combine(rhi::CommandList& cmd, float inset, float alpha, float blur = 0,
                  const rhi::Texture* mask = nullptr);
+    // The mid-pass copy (docs/RENDERING.md#refract): begins drawing into a
+    // second target, starting as a copy of the scene, for what refracts the
+    // scene behind it to be drawn over (CharacterRenderer::draw_refraction,
+    // sampling scene()). The caller ends it; combine() then takes it in the
+    // scene's place, this frame.
+    void begin_refracted(rhi::CommandList& cmd);
     // Draws the combined frame onto the window, before anything over it.
     void present(rhi::CommandList& cmd);
     // Forgets the trails (the effect stopped): the next frame starts clean.
@@ -44,7 +50,8 @@ private:
     std::unique_ptr<rhi::Sampler> sampler_;
     std::unique_ptr<rhi::Buffer> corners_, indices_;
     std::unique_ptr<rhi::Texture> white_; // The mask when there is none.
-    std::unique_ptr<rhi::RenderTarget> scene_;
+    std::unique_ptr<rhi::RenderTarget> scene_, refracted_;
+    bool use_refracted_ = false; // This frame's view is refracted_, not scene_.
     std::array<std::unique_ptr<rhi::RenderTarget>, 2> combined_;
     std::size_t current_ = 0; // The target combined into last.
     bool fresh_ = true;
