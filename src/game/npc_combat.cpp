@@ -14,6 +14,22 @@
 namespace openbl::game {
 namespace {
 
+// A new enemy (CAI_BaseNPC::GatherEnemyConditions, vampire.dll 0x10270d24,
+// on COND_NEW_ENEMY): OnFoundPlayer if it is the player (`foe` none), then
+// OnFoundEnemy, the NPC itself the activator. An npc_maker's child carries
+// the maker's (the tutorial's thug: logic_failed_thug). The original skips
+// both for an NPC with its flag 0x20000 (+0x5d8c), which is not read.
+void found_enemy(sim::World& world, sim::EntityId id, sim::EntityId foe) {
+    sim::Entity* e = world.entity(id);
+    if (!e) {
+        return;
+    }
+    if (foe == sim::kNoEntity) {
+        e->fire_output(world, "OnFoundPlayer", id);
+    }
+    e->fire_output(world, "OnFoundEnemy", id);
+}
+
 // Where along `dir` (a unit vector) from `from`, within `length`, the
 // segment enters the box [lo, hi]; nothing if it misses.
 std::optional<float> segment_box(const formats::Vec3& from, const formats::Vec3& dir, float length,
@@ -216,6 +232,9 @@ bool NpcCombat::choose_foe(sim::World& world, sim::EntityId id, Fighter& f, cons
         if (next != sim::kNoEntity) {
             f.next_look = -1;
         }
+        if (f.next_look < 0) {
+            found_enemy(world, id, next);
+        }
         log_.push_back(name_of(e) + " turns on " +
                        (next == sim::kNoEntity ? std::string("the player") : name_of(*world.entity(next))));
     }
@@ -256,6 +275,7 @@ void NpcCombat::join_followers_fights(sim::World& world, float time) {
         f->next_choose = time + kChooseEvery;
         world.perception().set_alert(a, true);
         cues_.push_back({a, Cue::Spotted});
+        found_enemy(world, a, b);
         log_.push_back(name_of(*e) + " turns on " + name_of(*world.entity(b)));
     };
     for (const sim::EntityId follower : followers) {
@@ -501,6 +521,7 @@ void NpcCombat::provoke(sim::World& world, sim::EntityId id) {
         if (!f->hostile || f->next_look >= 0) {
             cues_.push_back({id, Cue::Spotted});
         }
+        const bool found = !f->hostile || f->next_look >= 0 || f->foe != sim::kNoEntity;
         if (f->foe != sim::kNoEntity) {
             brawl_leave(id, *f);
             f->foe = sim::kNoEntity;
@@ -513,6 +534,9 @@ void NpcCombat::provoke(sim::World& world, sim::EntityId id) {
         f->next_look = -1; // Struck: it knows where the player is.
         f->struck_at = world.time();
         world.perception().set_alert(id, true); // Fighting, it sees as far as it looks.
+        if (found) {
+            found_enemy(world, id, sim::kNoEntity);
+        }
     }
 }
 
@@ -532,7 +556,8 @@ void NpcCombat::provoke(sim::World& world, sim::EntityId id, sim::EntityId by) {
     if (!f->hostile) {
         ++sightings_[id];
     }
-    if (!f->hostile || f->next_look >= 0 || f->foe != by) {
+    const bool found = !f->hostile || f->next_look >= 0 || f->foe != by;
+    if (found) {
         cues_.push_back({id, Cue::Spotted});
     }
     if (f->foe != by) {
@@ -546,6 +571,9 @@ void NpcCombat::provoke(sim::World& world, sim::EntityId id, sim::EntityId by) {
     f->next_look = -1;
     f->struck_at = world.time();
     world.perception().set_alert(id, true);
+    if (found) {
+        found_enemy(world, id, by);
+    }
 }
 
 bool NpcCombat::fighting(sim::EntityId id) const {
@@ -1005,6 +1033,7 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
             f.next_look = -1; // Seen: no more looking.
             world.perception().set_alert(id, true);
             cues_.push_back({id, Cue::Spotted});
+            found_enemy(world, id, sim::kNoEntity);
         }
         // Its memory of the player: seen, it knows where they are; lost, it
         // keeps the place it last saw or heard them (their true place 2.5 s

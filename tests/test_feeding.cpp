@@ -1,5 +1,6 @@
 #include "openbl/formats/keyvalues.hpp"
 #include "openbl/game/feed_animation.hpp"
+#include "openbl/game/npc_combat.hpp"
 #include "openbl/game/npc_actions.hpp"
 #include "openbl/game/player_body.hpp"
 #include "openbl/game/session.hpp"
@@ -749,4 +750,43 @@ TEST_CASE("Tutorial integration: the tire iron check fires OnPlayerHasItem only 
     w.advance(1.0);
     CHECK_FALSE(trigger->active());
     CHECK_FALSE(dynamic_cast<sim::Trigger*>(w.entity(outer))->active());
+}
+
+TEST_CASE("Tutorial integration: the sneaking lesson's thug fires its maker's OnFoundPlayer as he finds the player") {
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem gfs(*game);
+    game::Session session(gfs, {});
+    session.start("sp_tutorial_1");
+    sim::World& w = session.world();
+    // thug_maker's child, thug_1, carries "OnFoundPlayer logic_failed_thug"
+    // (the lesson failed). To see it fire, it also enables trig_diversion.
+    const sim::EntityId maker = w.find("thug_maker").front();
+    w.fire_input(maker, "Enable", "", sim::kNoEntity, sim::kNoEntity);
+    w.fire_input(maker, "Spawn", "", sim::kNoEntity, sim::kNoEntity);
+    w.advance(0.1);
+    REQUIRE_FALSE(w.find("thug_1").empty());
+    const sim::EntityId thug = w.find("thug_1").front();
+    CHECK(w.entity(thug)->output_connections("OnFoundPlayer") == 1);
+    const sim::EntityId diversion = w.find("trig_diversion").front();
+    w.fire_input(diversion, "Disable", "", sim::kNoEntity, sim::kNoEntity);
+    w.fire_input(thug, "AddOutput", "OnFoundPlayer trig_diversion:Enable::0:-1", sim::kNoEntity, sim::kNoEntity);
+    w.advance(0.1);
+    auto* trigger = dynamic_cast<sim::Trigger*>(w.entity(diversion));
+    REQUIRE(trigger);
+    REQUIRE_FALSE(trigger->active());
+    game::NpcCombat combat(gfs);
+    REQUIRE(combat.armed(w, thug));
+    combat.provoke(w, thug);
+    w.advance(0.1);
+    CHECK(trigger->active());
+    // Already on the player, struck again: no new enemy, no output.
+    w.fire_input(diversion, "Disable", "", sim::kNoEntity, sim::kNoEntity);
+    w.advance(0.1);
+    combat.provoke(w, thug);
+    w.advance(0.1);
+    CHECK_FALSE(trigger->active());
 }
