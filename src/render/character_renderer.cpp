@@ -2162,7 +2162,9 @@ void CharacterRenderer::update(float time, const formats::ViewVisibility* visibl
         if (inst.burn_start) {
             inst.burn_fade = burn_fade(time - *inst.burn_start);
         }
-        inst.in_view = !visible || visible->any_leaf(inst.leaves);
+        // A choreographed scene's actor is always posed: its sequence may
+        // carry it into sight from where it was last seen.
+        inst.in_view = !visible || visible->any_leaf(inst.leaves) || !inst.extra_models.empty();
         if (!inst.in_view) {
             continue;
         }
@@ -2196,7 +2198,7 @@ void CharacterRenderer::update(float time, const formats::ViewVisibility* visibl
                 // (LookupSequence, 0x1008f7b0), its skeleton renamed there.
                 for (std::size_t m = 0; !found && m < inst.extra_models.size(); ++m) {
                     found = library_.find_sequence(inst.extra_models[m], accept);
-                    if (found && !inst.rename_to.empty()) {
+                    if (found) {
                         inst.player->rename_bones(found->file.get(), inst.rename_from, inst.rename_to);
                     }
                 }
@@ -2336,6 +2338,9 @@ void CharacterRenderer::update(float time, const formats::ViewVisibility* visibl
                 }
             }
         }
+        if (inst.player && inst.posed && inst.entity >= 0) {
+            fit_to_pose(inst);
+        }
         update_gaze(inst);
         update_blink(inst, time);
         if (!inst.cloth.empty()) {
@@ -2343,6 +2348,40 @@ void CharacterRenderer::update(float time, const formats::ViewVisibility* visibl
             update_cloth(inst, inst.cloth_time ? std::min(time - *inst.cloth_time, kClothSettleTime) : kClothSettleTime);
             inst.cloth_time = time;
         }
+    }
+}
+
+void CharacterRenderer::fit_to_pose(Instance& inst) {
+    const auto& bones = inst.model->mdl->bones;
+    if (bones.empty() || inst.skinning.size() < bones.size()) {
+        return;
+    }
+    formats::Vec3 lo{1e30f, 1e30f, 1e30f}, hi{-1e30f, -1e30f, -1e30f};
+    for (std::size_t b = 0; b < bones.size(); ++b) {
+        const auto p = bone_at(inst, b);
+        for (int k = 0; k < 3; ++k) {
+            lo[k] = std::min(lo[k], p[k]);
+            hi[k] = std::max(hi[k], p[k]);
+        }
+    }
+    // The flesh round the bones, and the feet below the lowest of them.
+    constexpr float kPad = 24.0f;
+    for (int k = 0; k < 3; ++k) {
+        lo[k] -= kPad;
+        hi[k] += kPad;
+    }
+    inst.mins = lo;
+    inst.maxs = hi;
+    // Its leaves again only once it has moved a good way: a walk through
+    // the tree each frame for every idle sway would be waste.
+    bool moved = false;
+    for (int k = 0; k < 3; ++k) {
+        moved = moved || std::abs(lo[k] - inst.fitted_mins[k]) > 16.0f || std::abs(hi[k] - inst.fitted_maxs[k]) > 16.0f;
+    }
+    if (moved) {
+        inst.fitted_mins = lo;
+        inst.fitted_maxs = hi;
+        inst.leaves = formats::leaves_in_box(bsp_, lo, hi);
     }
 }
 

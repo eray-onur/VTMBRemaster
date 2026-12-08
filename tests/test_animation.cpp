@@ -663,3 +663,38 @@ TEST_CASE("Animation integration: a bigger skeleton keeps its size in the shared
     CHECK(foot > 0.0f);
     CHECK(foot < 10.0f);
 }
+
+// A choreographed scene's own model is posed from its own header
+// (CalcBonePosition adds the values to that file's bind), so its root
+// positions stand as they are: the tutorial's alley fight puts Jack's
+// skeleton (the cinematic's Bip02) 771 units up at its start and on the
+// ground by a fifth of the way in. Laid on Jack's own bind instead (as an
+// included shared move is), he sank 760 units under the alley.
+TEST_CASE("Animation integration: a scene's model places each actor's renamed root where the scene has it") {
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem gfs(*game);
+    const auto scene_data = gfs.read("models/cinematic/tutorial/jack_VS_sabbat.mdl");
+    const auto jack_data = gfs.read("models/character/npc/unique/Downtown/Smiling_Jack/Smiling_Jack.mdl");
+    REQUIRE(scene_data);
+    REQUIRE(jack_data);
+    const auto scene = std::make_shared<MdlFile>(parse_mdl(*scene_data));
+    const MdlFile jack = parse_mdl(*jack_data);
+    REQUIRE(scene->sequences.size() == 1);
+    std::size_t root = jack.bones.size();
+    for (std::size_t b = 0; b < jack.bones.size(); ++b) {
+        root = jack.bones[b].name == "Bip01" ? b : root;
+    }
+    REQUIRE(root < jack.bones.size());
+    const float duration = anim::sequence_duration(*scene, scene->sequences[0]);
+    anim::AnimationPlayer player(jack.bones);
+    player.rename_bones(scene.get(), "Bip02", "Bip01");
+    player.play(scene, 0, 0.0f);
+    const auto at = [&](float cycle) { return mdl_world_transforms(jack.bones, player.pose(cycle * duration))[root][2][3]; };
+    CHECK(at(0.0f) == doctest::Approx(771.8f).epsilon(0.01));
+    CHECK(at(0.2f) == doctest::Approx(12.75f).epsilon(0.05));
+    CHECK(at(0.5f) == doctest::Approx(34.0f).epsilon(0.05));
+}

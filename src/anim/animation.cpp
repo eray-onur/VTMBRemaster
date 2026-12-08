@@ -683,10 +683,13 @@ std::vector<MdlBonePose> AnimationPlayer::pose(float time) {
         const auto sampled = sample_sequence(file, track.sequence, track_cycle(track, time), pose_values(file));
         const float weight = first || track.fade_in <= 0 ? 1.0f : std::clamp((time - track.start) / track.fade_in, 0.0f, 1.0f);
         const auto& map = bone_map(file);
+        // A scene's own model (rename_bones) is posed from its header: its
+        // positions stand as they are, the actor where the scene puts it.
+        const bool scene = renames_.count(&file) != 0;
         for (std::size_t b = 0; b < bones_.size(); ++b) {
             if (map[b] >= 0) {
                 const auto fb = static_cast<std::size_t>(map[b]);
-                out[b] = blend(out[b], on_own_bone(sampled[fb], file.bones[fb], bones_[b]), weight);
+                out[b] = blend(out[b], scene ? sampled[fb] : on_own_bone(sampled[fb], file.bones[fb], bones_[b]), weight);
             }
         }
         first = false;
@@ -711,7 +714,7 @@ std::vector<MdlBonePose> AnimationPlayer::pose(float time) {
                     const float w = seq.animation < 0 ? 0.0f : g.file->bone_weight(static_cast<std::size_t>(seq.animation), fb);
                     // (A delta gesture's positions are added as they are.)
                     const bool delta = (seq.flags & formats::sequence_flags::Delta) != 0;
-                    overlay_bone(out[b], delta ? sampled[fb] : on_own_bone(sampled[fb], g.file->bones[fb], bones_[b]), seq,
+                    overlay_bone(out[b], delta || renames_.count(g.file.get()) ? sampled[fb] : on_own_bone(sampled[fb], g.file->bones[fb], bones_[b]), seq,
                                  weight * w);
                 }
             }

@@ -158,7 +158,11 @@ public:
     // animation model and its actor's bonerename, CBaseAnimating 0x100c7be0):
     // the model's bone named `to`... takes the file's named `from`... (the
     // Embrace's Sire: "Bip01 Spine" from "Bip02 Spine"); the file's bones
-    // without the prefix animate nothing.
+    // without the prefix animate nothing. Empty prefixes: bones matched by
+    // name. Either way the file is a scene's own model, posed from its own
+    // header (CalcBonePosition adds the values to that header's bind), so
+    // its positions are taken as they stand, not laid on the model's bind
+    // (on_own_bone): a cinematic places each actor's root in the scene.
     void rename_bones(const formats::MdlFile* file, std::string from, std::string to);
     // The current sequence plays `rate` times as fast from `time` on (1: as authored).
     void set_rate(float time, float rate);

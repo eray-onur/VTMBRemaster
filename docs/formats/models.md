@@ -237,6 +237,7 @@ Characters keep almost no animation of their own. The cop, for example, has only
 - Laid on the shared file's bind instead, the Sheriff took the male's size: 82 units tall with his feet 17 units under the ground. His over-the-shoulder shot in the raid then showed only the top of his hood. Footage of the original shows him at his full height there.
 - *OpenBL's reading:* the original's pose routine (`0x10089b20`) takes its bones from the header passed to it, and how the engine hands it an included sequence (the include search is `engine.dll` `0x2000ca60`) was not followed to the end. The rule above is the one that matches the footage.
 - An ordinary male's bind is the shared file's, so nothing changes for it. A delta gesture's positions are added as they are.
+- A choreographed scene's own model (its `BaseAnim`, `MaleAnim` or `FemaleAnim`) is not an include: it is posed from its own header, so its positions are taken as they stand ([choreographed_scenes.md](../scripting/choreographed_scenes.md#the-cinematics-animation-models)).
 
 Test: `tests/test_animation.cpp`.
 

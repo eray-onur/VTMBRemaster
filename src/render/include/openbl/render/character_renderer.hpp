@@ -521,6 +521,8 @@ private:
         float idle_cycle = 0.0f;       // Its cycle last update, to see a loop wrap.
         std::uint32_t idle_seed = 0;   // Its picks' random numbers.
         formats::Vec3 placed{}; // Where its leaves and box were taken.
+        // The box its leaves were last taken from by its pose (fit_to_pose).
+        formats::Vec3 fitted_mins{}, fitted_maxs{};
         // A weapon (set_weapon): the instance it is held by, and per bone of
         // its own the owner's bone of that name (-1: carried by its parent,
         // `carried` from it).
@@ -644,6 +646,10 @@ private:
     // A point given in bone `b`'s space, in the world (bone_at: its origin).
     static std::array<float, 3> point_at(const Instance& inst, std::size_t b, const std::array<float, 3>& local);
     static std::array<float, 3> bone_at(const Instance& inst, std::size_t b);
+    // An NPC's box and leaves where its posed bones are, not only where its
+    // entity stands: a choreographed scene's sequence carries the body far
+    // from its origin (OpenBL's: the original's render bounds not read).
+    void fit_to_pose(Instance& inst);
     struct ViewState {
         std::size_t instance = 0;
         std::string model, activity, hands;
