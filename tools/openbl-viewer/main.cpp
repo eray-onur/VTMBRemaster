@@ -119,6 +119,7 @@
 #include <array>
 #include <chrono>
 #include <cstdio>
+#include <deque>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -1835,6 +1836,9 @@ public:
             cmd.jump = false;
             cmd.crouch = false;
             cmd.yaw = stealth_kill_.yaw();
+        }
+        if (!retired_moves_.empty() && !fighter_.current() && !knockdown_) {
+            retired_moves_.clear();
         }
         // TAB (+wpn_secondaryatk) with a melee weapon readied: the guard,
         // which blocks or dodges blows it faces (docs/scripting/melee.md).
@@ -5133,6 +5137,9 @@ private:
             if (moves.ground().empty()) {
                 continue;
             }
+            if (fighter_.current() || knockdown_) {
+                retired_moves_.push_back(std::move(melee_moves_));
+            }
             melee_moves_ = std::move(moves);
             const auto& activation = item->second.activations.front();
             melee_weapon_ = sim::MeleeWeapon::from_activation(activation);
@@ -6175,6 +6182,10 @@ private:
     std::string wield_model_;
     bool player_female_ = false;
     game::MeleeMoves melee_moves_;
+    // Moves replaced while the fighter or a knockdown still plays one of
+    // theirs (a weapon wielded mid-knockback): kept until both are done,
+    // as those hold pointers into them. A deque: its elements never move.
+    std::deque<game::MeleeMoves> retired_moves_;
     game::MeleeFighter fighter_;
     game::NpcActions npc_actions_{gfs_};
     // The NPCs' bodies in their dispositions' stances, idle and talking

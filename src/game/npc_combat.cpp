@@ -396,6 +396,8 @@ void NpcCombat::refit(sim::World& world, sim::EntityId id) {
     }
     MeleeMoves moves = MeleeMoves::load(files_, formats::normalize_game_path(e->value("model")), it->second.suffix);
     if (!moves.ground().empty()) {
+        // The swing under way is one of the old moves': it ends with them.
+        it->second.fighter.stop();
         it->second.moves = std::move(moves);
     }
 }
