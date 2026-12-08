@@ -1008,28 +1008,40 @@ std::vector<MdlBonePose> mdl_bind_pose(const std::vector<MdlBone>& bones) {
     return pose;
 }
 
-std::vector<MdlMatrix> mdl_world_transforms(const std::vector<MdlBone>& bones, const std::vector<MdlBonePose>& pose) {
+namespace {
+
+std::vector<MdlMatrix> chain(const std::vector<MdlBone>& bones, const std::vector<MdlBonePose>& pose, bool flags) {
     if (pose.size() != bones.size()) {
         throw FormatError("MDL: pose does not match the skeleton");
     }
     std::vector<MdlMatrix> world(bones.size());
     std::vector<Quat> world_rotation(bones.size());
-    std::vector<std::size_t> top(bones.size());
     for (std::size_t b = 0; b < bones.size(); ++b) {
         const std::int32_t parent = bones[b].parent; // Always lower than b (checked when parsing).
         if (parent < 0) {
-            top[b] = b;
             world_rotation[b] = pose[b].rotation;
             world[b] = matrix_from(pose[b].rotation, pose[b].position);
             continue;
         }
         const auto p = static_cast<std::size_t>(parent);
-        top[b] = top[p];
-        const std::size_t rotation_parent = (bones[b].flags & bone_flags::RotationRelativeToRoot) ? top[b] : p;
-        world_rotation[b] = quat_mul(world_rotation[rotation_parent], pose[b].rotation);
+        // A flagged bone's rotation is the model's own (client.dll 0x1008a4d0:
+        // the root transform times the bone's), not its parent's or Bip01's.
+        world_rotation[b] = flags && (bones[b].flags & bone_flags::RotationRelativeToRoot)
+                                ? pose[b].rotation
+                                : quat_mul(world_rotation[p], pose[b].rotation);
         world[b] = matrix_from(world_rotation[b], transform_point(world[p], pose[b].position));
     }
     return world;
+}
+
+} // namespace
+
+std::vector<MdlMatrix> mdl_world_transforms(const std::vector<MdlBone>& bones, const std::vector<MdlBonePose>& pose) {
+    return chain(bones, pose, true);
+}
+
+std::vector<MdlMatrix> mdl_bind_transforms(const std::vector<MdlBone>& bones) {
+    return chain(bones, mdl_bind_pose(bones), false);
 }
 
 std::vector<MdlMatrix> mdl_skinning_matrices(const std::vector<MdlBone>& bones, const std::vector<MdlMatrix>& world) {

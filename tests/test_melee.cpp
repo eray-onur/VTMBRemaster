@@ -946,7 +946,7 @@ TEST_CASE("Melee integration: a dead thug falls limp as a ragdoll") {
 
     // Standing where he stands, in his bind pose, pushed back.
     const formats::Vec3 at = world.entity(id)->position();
-    auto pose = formats::mdl_world_transforms(mdl.bones, formats::mdl_bind_pose(mdl.bones));
+    auto pose = formats::mdl_bind_transforms(mdl.bones);
     for (auto& m : pose) {
         m[0][3] += at[0];
         m[1][3] += at[1];
@@ -962,7 +962,7 @@ TEST_CASE("Melee integration: a dead thug falls limp as a ragdoll") {
     // Down on the floor, every bone above it, and in one piece: no bone
     // further from its parent than in the bind pose (a little give).
     const auto lying = ragdoll->pose();
-    const auto bind = formats::mdl_world_transforms(mdl.bones, formats::mdl_bind_pose(mdl.bones));
+    const auto bind = formats::mdl_bind_transforms(mdl.bones);
     CHECK(ragdoll->centre()[2] < floor + 16.0f);
     int below = 0, stretched = 0;
     for (std::size_t b = 0; b < lying.size(); ++b) {
@@ -1021,7 +1021,7 @@ TEST_CASE("Melee integration: a map's ragdoll falls limp from where it is placed
     // On the floor: close below its pelvis.
     CHECK(world.trace(c, {c[0], c[1], c[2] - 48.0f}, {0, 0, 0}, {0, 0, 0}, sim::contents::Solid).fraction < 1.0f);
     const auto lying = ragdoll->pose();
-    const auto bind = formats::mdl_world_transforms(mdl.bones, formats::mdl_bind_pose(mdl.bones));
+    const auto bind = formats::mdl_bind_transforms(mdl.bones);
     int stretched = 0;
     for (std::size_t b = 0; b < lying.size(); ++b) {
         if (const std::int32_t p = mdl.bones[b].parent; p >= 0) {
@@ -1057,7 +1057,7 @@ TEST_CASE("Melee integration: shots meet the hitboxes, the head's damage doubled
     const vfs::GameFileSystem fs(*dir);
     const auto mdl = formats::parse_mdl(*fs.read("models/character/npc/common/gangmember_male_2/gangmember_male_2.mdl"));
     REQUIRE_FALSE(mdl.hitbox_sets.empty());
-    const auto bones = formats::mdl_world_transforms(mdl.bones, formats::mdl_bind_pose(mdl.bones));
+    const auto bones = formats::mdl_bind_transforms(mdl.bones);
     const formats::MdlHitbox* head = nullptr;
     for (const auto& box : mdl.hitbox_sets.front().hitboxes) {
         head = box.group == 1 ? &box : head;

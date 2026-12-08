@@ -201,7 +201,7 @@ void ChoreoScenes::match_root(sim::World& world, NpcActions& actions, const sim:
     try {
         const std::vector<float> params(file.pose_parameters.size(), 0.0f);
         posed = formats::mdl_world_transforms(file.bones, anim::sample_sequence(file, found->index, cycle, params));
-        bind = formats::mdl_world_transforms(file.bones, formats::mdl_bind_pose(file.bones));
+        bind = formats::mdl_bind_transforms(file.bones);
     } catch (const formats::FormatError&) {
         return;
     }

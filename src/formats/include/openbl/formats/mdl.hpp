@@ -16,9 +16,9 @@ namespace openbl::formats {
 constexpr std::int32_t kMdlVersion = 2531;
 
 namespace bone_flags {
-// The bone's animated rotation is relative to the top of its hierarchy (e.g.
-// "Bip01"), not to its parent. Set on every "BipNN Spine1" bone; verified on
-// the male stances (median 7 degrees from bind vs 120 degrees in parent space).
+// The bone's rotation is in the model's own space (the entity's transform),
+// not its parent's; its position still follows the parent (client.dll
+// 0x1008a4d0, the bone chain). Set on every "BipNN Spine1" bone.
 constexpr std::int32_t RotationRelativeToRoot = 0x2;
 } // namespace bone_flags
 
@@ -400,9 +400,13 @@ struct MdlFile {
 // Throws FormatError.
 MdlFile parse_mdl(std::span<const std::byte> data);
 
-// Model-space transform of every bone for a local pose (one entry per bone),
-// honouring bone_flags::RotationRelativeToRoot.
+// Model-space transform of every bone for an animated local pose (one entry
+// per bone), honouring bone_flags::RotationRelativeToRoot.
 std::vector<MdlMatrix> mdl_world_transforms(const std::vector<MdlBone>& bones, const std::vector<MdlBonePose>& pose);
+// The bind pose's: every bone chained through its parent, the flagged ones
+// too, whose bind rotations (unlike their animated ones) are their parent's
+// (the file's inverse bind matrices are this chain's).
+std::vector<MdlMatrix> mdl_bind_transforms(const std::vector<MdlBone>& bones);
 
 // Matrices that move bind-pose vertices into the posed model space:
 // world transform * inverse bind pose, per bone.

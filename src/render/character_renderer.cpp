@@ -204,7 +204,7 @@ void CharacterRenderer::attach_weapon(std::optional<std::size_t> owner, const st
     inst.ornament = ornament;
     inst.owner_bone.assign(bones.size(), -1);
     inst.carried.resize(bones.size());
-    const auto bind = formats::mdl_world_transforms(bones, formats::mdl_bind_pose(bones));
+    const auto bind = formats::mdl_bind_transforms(bones);
     for (std::size_t b = 0; b < bones.size(); ++b) {
         for (std::size_t o = 0; o < theirs.size(); ++o) {
             if (formats::iequals(bones[b].name, theirs[o].name)) {
@@ -457,7 +457,7 @@ void CharacterRenderer::set_panel_model(const std::optional<PanelModel>& panel, 
         state.inst.model = model;
         state.inst.player.emplace(model->mdl->bones);
         state.inst.skinning = formats::mdl_skinning_matrices(
-            model->mdl->bones, formats::mdl_world_transforms(model->mdl->bones, formats::mdl_bind_pose(model->mdl->bones)));
+            model->mdl->bones, formats::mdl_bind_transforms(model->mdl->bones));
         for (const Mesh& mesh : model->skins[state.inst.skin]) {
             state.inst.has_translucent = state.inst.has_translucent || mesh.material->translucent;
         }
@@ -1262,7 +1262,7 @@ void CharacterRenderer::add_character(std::int32_t entity, const formats::BspEnt
         ++stats_.without_sequence;
     }
     inst.skinning = formats::mdl_skinning_matrices(
-        model->mdl->bones, formats::mdl_world_transforms(model->mdl->bones, formats::mdl_bind_pose(model->mdl->bones)));
+        model->mdl->bones, formats::mdl_bind_transforms(model->mdl->bones));
     inst.posed = !inst.player;
     start_cloth(inst);
     stats_.with_cloth += !inst.cloth.empty();
@@ -1336,7 +1336,7 @@ void CharacterRenderer::set_model(std::int32_t entity, const std::string& model_
         inst.held = false;
         inst.ragdoll.clear();
         inst.skinning = formats::mdl_skinning_matrices(
-            model->mdl->bones, formats::mdl_world_transforms(model->mdl->bones, formats::mdl_bind_pose(model->mdl->bones)));
+            model->mdl->bones, formats::mdl_bind_transforms(model->mdl->bones));
         inst.posed = !inst.player;
         inst.cloth_time.reset();
         start_cloth(inst);
@@ -1418,7 +1418,7 @@ void CharacterRenderer::set_view_model(const std::optional<ViewModel>& view, flo
         inst.model = model;
         inst.player.emplace(model->mdl->bones);
         inst.skinning = formats::mdl_skinning_matrices(
-            model->mdl->bones, formats::mdl_world_transforms(model->mdl->bones, formats::mdl_bind_pose(model->mdl->bones)));
+            model->mdl->bones, formats::mdl_bind_transforms(model->mdl->bones));
         for (const Mesh& mesh : model->skins[inst.skin]) {
             inst.envmapped = inst.envmapped || mesh.material->envmap;
             inst.has_translucent = inst.has_translucent || mesh.material->translucent;
@@ -1538,7 +1538,7 @@ void CharacterRenderer::set_player_body(const std::optional<PlayerBody>& body, f
         inst.model = model;
         inst.player.emplace(model->mdl->bones);
         inst.skinning = formats::mdl_skinning_matrices(
-            model->mdl->bones, formats::mdl_world_transforms(model->mdl->bones, formats::mdl_bind_pose(model->mdl->bones)));
+            model->mdl->bones, formats::mdl_bind_transforms(model->mdl->bones));
         start_cloth(inst);
         for (const Mesh& mesh : model->skins[inst.skin]) {
             inst.envmapped = inst.envmapped || mesh.material->envmap;
@@ -1634,7 +1634,7 @@ void CharacterRenderer::set_player_body(const std::optional<PlayerBody>& body, f
                 twin.player.emplace(model->mdl->bones);
                 twin.skinning = formats::mdl_skinning_matrices(
                     model->mdl->bones,
-                    formats::mdl_world_transforms(model->mdl->bones, formats::mdl_bind_pose(model->mdl->bones)));
+                    formats::mdl_bind_transforms(model->mdl->bones));
                 start_cloth(twin);
                 for (const Mesh& mesh : model->skins[twin.skin]) {
                     twin.envmapped = twin.envmapped || mesh.material->envmap;

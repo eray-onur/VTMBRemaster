@@ -363,7 +363,19 @@ std::vector<MeleeStrike> MeleeFighter::update(const MeleeMoves&, float time, con
             ++r;
         }
         struck_.assign(current_->hits.size(), {});
+        forget_.clear();
     }
+    // A record past its stretch in the last update forgets whom it struck
+    // only now: the caller weighed that update's strikes, made at its steps
+    // before, against whom it had struck then (the original strikes at each
+    // step, MeleeSwingUpdate; forgetting at once let a swing's last steps
+    // in its stretch land a second blow).
+    for (const std::size_t r : forget_) {
+        if (r < struck_.size()) {
+            struck_[r].clear();
+        }
+    }
+    forget_.clear();
     // From the last step to now, a step each 10 ms at most (ceil(dt x
     // 100)): the cycle, the feet and the facing in between. A record in
     // its stretch over the step (its start at most the step's cycle, its
@@ -389,7 +401,13 @@ std::vector<MeleeStrike> MeleeFighter::update(const MeleeMoves&, float time, con
             const std::array<formats::Vec3, 2> was = ends_[r], is = *at[r];
             ends_[r] = is;
             if (!(h.start <= c && h.end >= last)) {
-                struck_[r].clear();
+                if (last > h.end) {
+                    if (std::find(forget_.begin(), forget_.end(), r) == forget_.end()) {
+                        forget_.push_back(r);
+                    }
+                } else {
+                    struck_[r].clear();
+                }
                 continue;
             }
             MeleeStrike s;

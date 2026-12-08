@@ -195,6 +195,7 @@ private:
     formats::Vec3 swing_feet_{};
     std::vector<std::array<formats::Vec3, 2>> ends_;
     std::vector<std::vector<std::uint32_t>> struck_;
+    std::vector<std::size_t> forget_; // Records past their stretch, to forget at the next update.
 };
 
 } // namespace openbl::game

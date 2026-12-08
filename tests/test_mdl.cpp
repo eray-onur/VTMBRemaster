@@ -1,3 +1,4 @@
+#include "openbl/anim/animation.hpp"
 #include "openbl/formats/error.hpp"
 #include "openbl/formats/keyvalues.hpp"
 #include "openbl/formats/mdl.hpp"
@@ -7,6 +8,8 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <map>
@@ -577,10 +580,86 @@ TEST_CASE("MDL world and skinning transforms") {
     world = mdl_world_transforms(bones, mdl_bind_pose(bones));
     CHECK(world[2][1][3] == doctest::Approx(5.0f)); // position still follows the parent
     CHECK(world[2][0][0] == doctest::Approx(1.0f)); // rotation ignores the parent's turn
+    // And the root's: a flagged bone's rotation is the model's own, not
+    // Bip01's (the root turned 90 degrees about z leaves it unturned).
+    bones[0].quaternion = {0, 0, s, s};
+    world = mdl_world_transforms(bones, mdl_bind_pose(bones));
+    CHECK(world[2][0][0] == doctest::Approx(1.0f));
+    CHECK(world[2][1][0] == doctest::Approx(0.0f).epsilon(1e-6));
+    CHECK(world[2][0][3] == doctest::Approx(-5.0f)); // Placed by both turns: (0, 10) + (-5, 0).
+    CHECK(world[2][1][3] == doctest::Approx(10.0f));
+    bones[0].quaternion = {0, 0, 0, 1};
+    world = mdl_world_transforms(bones, mdl_bind_pose(bones));
 
     const auto skin = mdl_skinning_matrices(bones, world);
     CHECK(skin[1][0][3] == doctest::Approx(10.0f));
     CHECK_THROWS_AS(mdl_world_transforms(bones, {}), FormatError);
+}
+
+TEST_CASE("MDL integration: a flagged spine's animated rotation is the model's own") {
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem gfs(*game);
+    // Spine1's rotation is the model's own (client.dll 0x1008a9f9, the bone
+    // chain), not laid over Bip01's. The claws' heavy attack, which every
+    // claw combo ends on (the war form's), spins Bip01 about 160 degrees:
+    // laid over that too, the spine turned 175 degrees from the pelvis, the
+    // upper body wrung round; taken as the model's own, at most about 72.
+    const auto angle = [](const MdlMatrix& a, const MdlMatrix& b) {
+        float trace = 0.0f;
+        for (std::size_t i = 0; i < 3; ++i) {
+            for (std::size_t k = 0; k < 3; ++k) {
+                trace += a[k][i] * b[k][i];
+            }
+        }
+        return std::acos(std::clamp((trace - 1.0f) / 2.0f, -1.0f, 1.0f)) * 57.29578f;
+    };
+    const MdlFile mdl = parse_mdl(*gfs.read("models/character/shared/male/claws.mdl"));
+    std::size_t pelvis = 0, spine1 = 0, heavy = mdl.sequences.size();
+    for (std::size_t b = 0; b < mdl.bones.size(); ++b) {
+        pelvis = iequals(mdl.bones[b].name, "Bip01 Pelvis") ? b : pelvis;
+        spine1 = iequals(mdl.bones[b].name, "Bip01 Spine1") ? b : spine1;
+    }
+    for (std::size_t s = 0; s < mdl.sequences.size(); ++s) {
+        heavy = iequals(mdl.sequences[s].label, "claws_attack_heavy") ? s : heavy;
+    }
+    REQUIRE(spine1 > 0);
+    REQUIRE(heavy < mdl.sequences.size());
+    CHECK((mdl.bones[spine1].flags & bone_flags::RotationRelativeToRoot) != 0);
+    const MdlMatrix identity{{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}}};
+    float spin = 0.0f, twist = 0.0f;
+    for (int k = 0; k <= 20; ++k) {
+        const auto pose = anim::sample_sequence(mdl, heavy, static_cast<float>(k) / 20.0f, {});
+        const auto world = mdl_world_transforms(mdl.bones, pose);
+        spin = std::max(spin, angle(world[0], identity));
+        twist = std::max(twist, angle(world[pelvis], world[spine1]));
+    }
+    CHECK(spin > 150.0f);
+    CHECK(twist < 80.0f);
+
+    // The bind pose chains every bone through its parent: the flagged
+    // spine's bind rotation is its parent's (the file's inverse bind
+    // matrices are that chain's), unlike its animated ones.
+    for (const char* path : {"models/character/npc/unique/Downtown/Sheriff/Sheriff.mdl",
+                             "models/character/npc/common/shovelhead/shovelhead.mdl",
+                             "models/character/pc/male/gangrel/armor_0/gangrel_male_armor_0.mdl"}) {
+        INFO(std::string(path));
+        const MdlFile model = parse_mdl(*gfs.read(path));
+        const auto skin = mdl_skinning_matrices(model.bones, mdl_bind_transforms(model.bones));
+        float worst = 0.0f;
+        for (const MdlMatrix& m : skin) {
+            for (std::size_t r = 0; r < 3; ++r) {
+                for (std::size_t c = 0; c < 3; ++c) {
+                    worst = std::max(worst, std::abs(m[r][c] - (r == c ? 1.0f : 0.0f)));
+                }
+                worst = std::max(worst, std::abs(m[r][3]) / 100.0f);
+            }
+        }
+        CHECK(worst < 0.01f);
+    }
 }
 
 TEST_CASE("MDL rejects malformed files") {

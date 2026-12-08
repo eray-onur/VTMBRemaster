@@ -132,10 +132,9 @@ std::vector<formats::MdlMatrix> Ragdoll::placed_pose(const formats::MdlFile& mdl
             local.clear();
         }
     }
-    if (local.size() != mdl.bones.size()) {
-        local = formats::mdl_bind_pose(mdl.bones);
-    }
-    std::vector<formats::MdlMatrix> world = formats::mdl_world_transforms(mdl.bones, local);
+    std::vector<formats::MdlMatrix> world = local.size() == mdl.bones.size()
+                                                ? formats::mdl_world_transforms(mdl.bones, local)
+                                                : formats::mdl_bind_transforms(mdl.bones);
     const sim::Transform place = sim::angle_pose(origin, angles);
     for (formats::MdlMatrix& m : world) {
         formats::MdlMatrix out{};
@@ -161,7 +160,7 @@ std::optional<Ragdoll> Ragdoll::make(const formats::MdlFile& mdl, const formats:
     Ragdoll r;
     r.bones_ = mdl.bones;
     r.body_of_bone_.assign(mdl.bones.size(), -1);
-    const auto bind = formats::mdl_world_transforms(mdl.bones, formats::mdl_bind_pose(mdl.bones));
+    const auto bind = formats::mdl_bind_transforms(mdl.bones);
     for (const formats::PhySolidInfo& info : phy.solid_info) {
         if (info.index < 0 || static_cast<std::size_t>(info.index) >= phy.solids.size()) {
             continue;

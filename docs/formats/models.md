@@ -329,7 +329,16 @@ OpenBL collects the events every character's sequence crosses each frame (`Chara
 - **Position** components are **offsets from the bind position**: `bone.position[c] + value × bone.position_scale[c]` (bone +0x3c, 1/256 on characters).
 - A channel that is not stored keeps the bind value.
 
-**Bone flags** (bone +0x88). Bit `0x2` is set on every `BipNN Spine1` bone (525 bones in all) and means **the rotation is relative to the top of the hierarchy (`Bip01`), not to the parent**. The position still chains through the parent. Treating it as parent-relative bends characters 120° at the waist. Root-relative gives a median of 7° from bind across all 67 male stances.
+**Bone flags** (bone +0x88). The word is mostly a usage mask: bits `0x4`–`0x8000` mark what uses the bone, and the client's bone cache tests them (`0xfffc`, `client.dll` `0x1008b770`). Typical values are `0xfffc` for the spine and arms, `0x7fc` for a head, and `0x70` or `0x10` for fingers. Bit `0x2` is set on every `BipNN Spine1` bone (525 bones in all) and on nothing else.
+
+**Bit `0x2`: the rotation is the model's own.** The bone chain (`client.dll` `0x1008a8e0`, the test at `0x1008a9f9`) builds a flagged bone's rotation as the root transform times the bone's local rotation. The root transform is the matrix it also uses for bones with no parent: `AngleMatrix` of the entity's angles and origin. The flagged bone's position still chains through its parent. A second copy of the chain at `0x1008a4d0` (reached only from itself) does the same.
+
+- So `Spine1`'s animated rotation is in the model's space. Neither its parent's rotation nor `Bip01`'s is laid under it.
+- Until 2026-12-08 OpenBL laid `Bip01`'s rotation under it (a guess from statistics). Any animation that turns `Bip01` then twisted the spine twice. The claws' heavy attack, the last move of every claw combo and so of the war form's, spins `Bip01` about 160°. Under the old rule that put the spine 175° from the pelvis, wringing the upper body round. The model-space rule gives at most about 72°.
+- The *bind* rotation stored for `Spine1` is parent-relative, as for every other bone. The file's inverse bind matrices are the plain parent chain's. So the bind pose must be chained without the flag (`formats::mdl_bind_transforms`); animated poses use it (`formats::mdl_world_transforms`).
+- *Kept as the original has it:* a sequence with no `Spine1` rotation channel would put the parent-relative bind value in model space. No shipped character animation lacks the channel.
+
+Test: `tests/test_mdl.cpp`.
 
 **Shipped data issues:** 8 sequences reference animations that the file does not contain. These are models compiled with their animations stripped (`throwtaxi`, `woodbox/lid`, `drknobantique*_static`). OpenBL marks them invalid (`animation = -1`).
 
