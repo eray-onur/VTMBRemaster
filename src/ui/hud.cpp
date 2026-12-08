@@ -836,13 +836,19 @@ void Hud::draw_sneak(const sim::World& world, double now) {
                                                                         : "hud/new_ui/stealth_green";
             ui_.image(orb, at(31, 187, 64, 64), tint);
             if (!sneak_.spotted) {
-                // The percent, centred on (52, 204): over the orb's upper left.
+                // The percent in black (client.dll DrawColoredText with 1, 1, 1 of 255),
+                // centred on (52, 204) of the panel. The panel sits at (10, 10)
+                // (0x10062610, SetPos at 0x100623b9) and the surface draws text from
+                // it, while the orb sprite is drawn to the screen: so the number's
+                // centre is (62, 214), on the orb.
                 if (const render::UiFont* font = ui_.font("Copperplate")) {
                     const std::string text = std::to_string(sneak_.reading.percent);
                     const float w = ui_.text_width(*font, text);
                     const float tall = font->ascent() + font->descent();
-                    ui_.text(*font, std::round(52.0f * sx - w * 0.5f),
-                             std::round(204.0f * sy - tall * 0.5f + font->ascent()), text, {1, 1, 1, tint.a});
+                    constexpr float black = 1.0f / 255.0f;
+                    ui_.text(*font, std::round(62.0f * sx - w * 0.5f),
+                             std::round(214.0f * sy - tall * 0.5f + font->ascent()), text,
+                             {black, black, black, tint.a});
                 }
             }
         }
