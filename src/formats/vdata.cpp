@@ -342,6 +342,19 @@ ItemDef parse_item_def(const KvDocument& doc) {
                 d.sprite_width = static_cast<float>(number(*size, "width"));
                 d.sprite_height = static_cast<float>(number(*size, "height"));
             }
+            for (int i = 0; i < 4; ++i) {
+                const std::string key = "status" + std::to_string(i);
+                const KvNode* s = sprites->find(key);
+                const KvNode* u = sprites->find(key + "_s");
+                const KvNode* size = s ? s->find("640") : nullptr;
+                const KvNode* size_s = u ? u->find("640") : nullptr;
+                if (!size) {
+                    break;
+                }
+                d.status_sprites.emplace_back(text(*size, "file"), size_s ? text(*size_s, "file") : text(*size, "file"));
+                d.sprite_width = static_cast<float>(number(*size, "width"));
+                d.sprite_height = static_cast<float>(number(*size, "height"));
+            }
             for (const char* key : {"ammo", "ammo2"}) {
                 const KvNode* s = sprites->find(key);
                 const KvNode* size = s ? s->find("640") : nullptr;

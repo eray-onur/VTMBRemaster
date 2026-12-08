@@ -164,8 +164,28 @@ std::pair<std::string, bool> Inventory::action(const sim::Character& character, 
     return {equips ? "Equip" : "Can't Equip", equips};
 }
 
+namespace {
+
+// The wallet's step: the last of four whose Wallet_Scale amount (0, 1, 250,
+// 750) the money reaches (client.dll 0x1016ead0).
+std::size_t wallet_step(const sim::Character& character) {
+    std::size_t step = 0;
+    for (std::size_t i = 0; i < 4; ++i) {
+        if (static_cast<float>(character.money) >= character.rules().table("Wallet_Scale", static_cast<int>(i))) {
+            step = i;
+        }
+    }
+    return step;
+}
+
+} // namespace
+
 std::string Inventory::sprite(const sim::Character& character, const formats::ItemDef& item, bool selected) {
     std::string file = selected || item.sprite_unselected.empty() ? item.sprite : item.sprite_unselected;
+    if (!item.status_sprites.empty()) {
+        const auto& pair = item.status_sprites[std::min(wallet_step(character), item.status_sprites.size() - 1)];
+        file = selected ? pair.first : pair.second;
+    }
     std::replace(file.begin(), file.end(), '\\', '/');
     std::string lower = file;
     std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
@@ -449,9 +469,25 @@ void Inventory::draw(const sim::Character& character) {
             ui_.text(*f, X(kTextX), Y(ty), "Value: $" + std::to_string(price), kText);
             ty += kLineStep;
         }
-        for (const std::string& line : ui_.wrap(*f, def.description, X(kTextWidth))) {
-            ui_.text(*f, X(kTextX), Y(ty), line, kText);
-            ty += kLineStep;
+        // The wallet's: "Your Cash: $N", a blank line, and its step's line
+        // (UI_Wallet_Strings' Name1, then Name2 to Name5: 0x1016eb51).
+        std::vector<std::string> paragraphs{def.description};
+        if (!def.status_sprites.empty()) {
+            const auto table = character.rules().name_tables.find("UI_Wallet_Strings");
+            const auto name = [&](std::size_t i) {
+                return table != character.rules().name_tables.end() && i < table->second.size() ? table->second[i]
+                                                                                               : std::string();
+            };
+            paragraphs = {name(1) + " $" + std::to_string(character.money), "", name(wallet_step(character) + 2)};
+        }
+        for (const std::string& paragraph : paragraphs) {
+            if (paragraph.empty()) {
+                ty += kLineStep;
+            }
+            for (const std::string& line : ui_.wrap(*f, paragraph, X(kTextWidth))) {
+                ui_.text(*f, X(kTextX), Y(ty), line, kText);
+                ty += kLineStep;
+            }
         }
     }
 

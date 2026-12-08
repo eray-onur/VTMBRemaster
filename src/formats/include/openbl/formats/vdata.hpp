@@ -261,6 +261,9 @@ struct ItemDef {
     // SpriteData: the inventory tile when selected ("weapon") and not
     // ("weapon_s"), with their size in a 640x480 layout.
     std::string sprite, sprite_unselected;
+    // SpriteData's status0..status3 and their _s (the wallet's, Money_0 to
+    // Money_3): chosen by the money carried (client.dll 0x1016ead0).
+    std::vector<std::pair<std::string, std::string>> status_sprites;
     // "ammo" and "ammo2": shown, selected and not, in a container's or a
     // vendor's column for a class the player carries already (guns, blood packs).
     std::string sprite_ammo, sprite_ammo_unselected;

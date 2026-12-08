@@ -283,6 +283,16 @@ TEST_CASE("Item definitions: what the inventory shows of an item") {
     CHECK(cloth.print_name == "Light Clothing");
     CHECK(cloth.type == "armor");
     CHECK(cloth.sprite == "hud/Inventory_Images/Armors/BrujahF/Brujah_F_A0");
+    // The wallet's pictures by the money carried: status0..3 (selected) and
+    // their _s, from Wallet_Scale's 0, 1, 250, 750 (client.dll 0x1016ead0).
+    const auto& wallet = rules.item_defs.at("item_g_wallet");
+    CHECK(wallet.sprite.empty());
+    REQUIRE(wallet.status_sprites.size() == 4);
+    CHECK(wallet.status_sprites[0].first == "hud/Inventory_Images/General_Items/Money_0_SEL");
+    CHECK(wallet.status_sprites[3].second == "hud/Inventory_Images/General_Items/Money_3");
+    CHECK(rules.table("Wallet_Scale", 2) == 250.0f);
+    CHECK(rules.table("Wallet_Scale", 3) == 750.0f);
+    CHECK(rules.name_tables.at("UI_Wallet_Strings").at(2) == "Your wallet is empty, baby.");
 }
 
 TEST_CASE("Armour: worn, its Armor_Rating and Dexterity, its body; kept in saves") {
