@@ -828,6 +828,14 @@ TEST_CASE("Melee integration: an NPC finds its way to the player by the node gra
     const sim::EntityId thug = world.find_by_name("thug_outback").at(0);
     world.fire_input(thug, "ScriptUnhide", {}, sim::kNoEntity, sim::kNoEntity);
     const formats::Vec3 at = world.entity(thug)->position();
+    // The doors' knobs unlocked: a door is as locked to an NPC as its nearer
+    // knob, as to the player (CBaseDoor's lock test, 0x100eec70, from the
+    // NPC's door handling and its move probe), and some here are locked
+    // (officedoor3's difficulty 1 and 4, halfdoor's 3), which would hold
+    // him where the original's would be held too.
+    for (const sim::EntityId knob : world.find_by_class("prop_doorknob")) {
+        world.fire_input(knob, "Unlock", {}, sim::kNoEntity, sim::kNoEntity);
+    }
 
     // The player at a node 150 to 1000 units off that the thug cannot go
     // to in a straight line, the way there a detour (half again as long):
