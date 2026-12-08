@@ -567,3 +567,54 @@ TEST_CASE("Perception integration: the light at a point, as the engine has it: t
     CHECK(across(pallet, 3, sim::contents::Solid | sim::contents::SkipShadowless) == 1);
     CHECK(across(post, 30, sim::contents::Solid | sim::contents::SkipShadowless) < 1);
 }
+
+TEST_CASE("Perception integration: the tutorial's sneaking yard adds 2 to Sneaking while the player is in it") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/sp_tutorial_1.bsp"));
+    sim::World world(bsp);
+    world.set_rules(&rules);
+    world.set_player_character(sim::Character::from_template(rules, "Player_Brujah", 1));
+    world.start();
+    sim::Player& player = world.spawn_player();
+    world.advance(0.1);
+    const int sneaking = player.character()->shown_trait("Sneaking").value_or(-1);
+    REQUIRE(sneaking >= 0);
+    // The yard (trigger_stealth_mod *58, stealth_modifier 2) spans the alley
+    // crates to the back door; the alley to its north is outside it.
+    const auto at = [&](float x, float y) {
+        REQUIRE(player.teleport(world, {x, y, -40}));
+        world.update_touches();
+    };
+    at(-807, 737);
+    CHECK(player.character()->stealth_bonus == 0);
+    CHECK(player.character()->trait("Sneaking") == sneaking);
+    at(-701, 145); // Behind the crates.
+    CHECK(player.character()->stealth_bonus == 2);
+    CHECK(player.character()->trait("Sneaking") == sneaking + 2);
+    CHECK(player.character()->shown_trait("Sneaking") == sneaking); // The sheet's, as the client's.
+    // Crouched, the stealth tables read that column.
+    sim::UserCommand duck;
+    duck.crouch = true;
+    for (int i = 0; i < 20; ++i) {
+        player.move(world, duck, 1.0f / 60.0f);
+        world.advance(1.0 / 60.0);
+    }
+    CHECK(world.perception().stealth().sneaking == sneaking + 2);
+    at(-888, -47); // The back door: still in it, counted once.
+    CHECK(player.character()->stealth_bonus == 2);
+    // Kept in OpenBL's saves, as the world keeps the volume touched.
+    formats::KvNode node;
+    player.character()->save_state(node);
+    sim::Character back = sim::Character::from_template(rules, "Player_Brujah", 1);
+    back.load_state(node);
+    CHECK(back.stealth_bonus == 2);
+    at(-807, 737); // Out again.
+    CHECK(player.character()->stealth_bonus == 0);
+    CHECK(player.character()->trait("Sneaking") == sneaking);
+}

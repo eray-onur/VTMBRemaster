@@ -506,6 +506,9 @@ void Character::save_state(formats::KvNode& out) const {
     }
     formats::add_number(out, "money", money);
     formats::add_number(out, "experience_hundredths", experience_hundredths);
+    // With the world's record of the volumes it stands in, so a load inside
+    // one neither loses the bonus nor adds it again (docs/ORIGINAL_ISSUES.md).
+    formats::add_number(out, "stealth_bonus", stealth_bonus);
     formats::KvNode& q = formats::add_block(out, "quests");
     for (const auto& [title, state] : quests) {
         formats::add_number(q, title, state);
@@ -572,6 +575,7 @@ void Character::load_state(const formats::KvNode& in) {
     }
     money = static_cast<int>(formats::number_of(in, "money"));
     experience_hundredths = static_cast<int>(formats::number_of(in, "experience_hundredths"));
+    stealth_bonus = static_cast<int>(formats::number_of(in, "stealth_bonus"));
     auto counts = [&](std::string_view block, std::map<std::string, int, ILess>& out) {
         out.clear();
         if (const formats::KvNode* b = formats::block_of(in, block)) {
@@ -1036,7 +1040,7 @@ void Character::apply_effects() {
     }
 }
 
-std::optional<int> Character::trait(std::string_view name) const {
+std::optional<int> Character::feat_or_stat(std::string_view name, bool stealth_volumes) const {
     for (const auto& feat : rules_->feats) {
         if (iequals(feat.internal_name, name)) {
             int sum = 0;
@@ -1058,11 +1062,23 @@ std::optional<int> Character::trait(std::string_view name) const {
                 iequals(name, "Ranged_Combat")) {
                 sum += presence_benefit - presence_penalty;
             }
+            // The stealth volumes' bonus, on Sneaking alone (feat 1: 0x101e5892).
+            if (stealth_volumes && iequals(name, "Sneaking")) {
+                sum += std::clamp(stealth_bonus, -10, 10);
+            }
             return std::max(sum, 0);
         }
     }
     const auto v = stat(name);
     return v ? std::optional<int>(v->current) : std::nullopt;
+}
+
+std::optional<int> Character::trait(std::string_view name) const {
+    return feat_or_stat(name, true);
+}
+
+std::optional<int> Character::shown_trait(std::string_view name) const {
+    return feat_or_stat(name, false);
 }
 
 std::optional<int> Character::field(std::string_view name) const {

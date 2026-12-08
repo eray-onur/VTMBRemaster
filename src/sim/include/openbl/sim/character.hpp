@@ -279,6 +279,9 @@ public:
     // value (the sum of its base stats' current values) or a stat's current
     // value, by name without case; nullopt if neither exists.
     std::optional<int> trait(std::string_view name) const;
+    // A feat as the character sheet shows it (the client's Feats::FeatValue):
+    // as trait, less the stealth volumes' bonus on Sneaking.
+    std::optional<int> shown_trait(std::string_view name) const;
 
     // The hotkeys, keys 1 to 9 and 0 (docs/UI.md#hotkeys; the player's
     // m_iHotkeyTypes and m_iHotkeyData, vampire.dll): what each runs. The
@@ -341,6 +344,14 @@ public:
     // and Ranged_Combat take the benefit less the penalty (0x101e589d).
     // DisciplineHits::update_presence keeps them.
     int presence_penalty = 0, presence_benefit = 0;
+    // What the trigger_stealth_mod volumes it stands in give its sneaking
+    // (CBaseCombatCharacter's m_nStealthBonus, +0x1084: each one's
+    // "stealth_modifier" added as it comes in, 0x1032f930, and taken as it
+    // leaves, 0x1032f9f0). The Sneaking feat adds it, held within -10 and
+    // 10 (GetStealthModifier, 0x1032fab0; 0x101e5892), so the stealth
+    // tables read it; the character sheet, worked out on the client, does
+    // not (docs/scripting/perception.md#stealth).
+    int stealth_bonus = 0;
     // Whether it may wield `item` (Inventory_Can_Wield, vampire.dll
     // 0x10335a70): its Excluded_Equipment stat names a table of items.txt
     // (ExcludedEquipTables), which the item's equip_mask must pass. With
@@ -427,6 +438,9 @@ private:
     // Stats' current values, feats and Fx_ traits from the effects in force
     // (items are given and taken as groups come and go).
     void apply_effects();
+    // trait and shown_trait: `stealth_volumes`, whether Sneaking takes
+    // stealth_bonus.
+    std::optional<int> feat_or_stat(std::string_view name, bool stealth_volumes) const;
 
     const Rules* rules_;
     std::map<std::string, Value, ILess> stats_;

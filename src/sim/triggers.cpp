@@ -181,6 +181,39 @@ public:
     }
 };
 
+// trigger_stealth_mod (CStealthModifier, vampire.dll): a volume that makes
+// whoever is in it harder to see. Its StartTouch (0x101cba00) passes the
+// touch to the base trigger's, then adds its "stealth_modifier" (its
+// m_nStealthMod) to the character's stealth bonus; its EndTouch
+// (0x101cba40) takes it off again. The Sneaking feat counts the bonus, so
+// the stealth tables read a higher column inside (sp_tutorial_1's sneaking
+// yard: 2; docs/scripting/perception.md#stealth). The original adds it for
+// any character touching, past the trigger's filters; OpenBL gives it to
+// those its spawnflags let touch (the tutorial's: the player).
+class TriggerStealthMod final : public Trigger {
+public:
+    using Trigger::Trigger;
+    void start_touch(World& world, EntityId activator) override {
+        Trigger::start_touch(world, activator);
+        if (Character* c = character_of(world, activator)) {
+            c->stealth_bonus += modifier();
+        }
+    }
+    void end_touch(World& world, EntityId activator) override {
+        Trigger::end_touch(world, activator);
+        if (Character* c = character_of(world, activator)) {
+            c->stealth_bonus -= modifier();
+        }
+    }
+
+private:
+    int modifier() const { return static_cast<int>(number("stealth_modifier")); }
+    static Character* character_of(World& world, EntityId id) {
+        Player* player = world.player();
+        return player && id == player->id() ? player->character() : world.character(id);
+    }
+};
+
 // trigger_teleport: moves the player to its target's origin (an
 // info_teleport_destination), an NPC there facing as the target does. The
 // landmark offset and the destination's angles for the player wait for the
@@ -372,6 +405,7 @@ void add_trigger_classes(EntityClasses& classes) {
     classes["trigger_multiple"] = make<TriggerMultiple>();
     classes["trigger_once"] = make<TriggerOnce>();
     classes["trigger_player_activity_level"] = make<TriggerPlayerActivityLevel>();
+    classes["trigger_stealth_mod"] = make<TriggerStealthMod>();
     classes["trigger_teleport"] = make<TriggerTeleport>();
 }
 

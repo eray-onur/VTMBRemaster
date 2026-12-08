@@ -632,7 +632,7 @@ void CharacterSheet::draw_sheet(const sim::Character& character) {
                  kTitle);
         for (std::size_t i = 0; i < kFeats[g].feats.size(); ++i) {
             const auto& [shown, internal] = kFeats[g].feats[i];
-            const std::string text = std::string(shown) + " ~ " + std::to_string(character.trait(internal).value_or(0));
+            const std::string text = std::string(shown) + " ~ " + std::to_string(character.shown_trait(internal).value_or(0));
             const float w = ui_.text_width(*label, text), baseline = ty + 20 + kFeatStep * static_cast<float>(i);
             // Lit while a stat it is made of is pointed at (0x1017cc04).
             const bool lit = hovered_ && hovered_->kind == Described::Kind::Stat && feeds(character, internal, hovered_->name);

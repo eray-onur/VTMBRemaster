@@ -1324,6 +1324,9 @@ Player& World::arrive(const LevelChange& change, Character character) {
     player.set_character(std::move(character));
     if (Character* c = player.character()) {
         auto_level(*c); // As at a spawn: the original spawns the player in every map.
+        // The last map's stealth volumes are left behind (OpenBL's: the
+        // original carries the bonus over; no map ends inside one).
+        c->stealth_bonus = 0;
     }
     if (const auto mark = landmark(change.landmark)) {
         player.teleport(*this, {(*mark)[0] + change.offset[0], (*mark)[1] + change.offset[1],
