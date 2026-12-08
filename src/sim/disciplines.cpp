@@ -222,6 +222,41 @@ void end_discipline(Character& character, std::string_view discipline) {
     character.discipline_time.erase(name);
 }
 
+bool set_scripted_discipline(Character& character, std::string_view discipline, int level) {
+    static constexpr std::pair<std::string_view, std::string_view> kNames[] = {
+        {"auspex", "Auspex"},       {"celerity", "Celerity"},        {"corpus_vampirus", "Corpus_Vampirus"},
+        {"fortitude", "Fortitude"}, {"obfuscate", "Obfuscate"},      {"potence", "Potence"},
+        {"presence", "Presence"},   {"shield_of_faith", "Shield_Of_Faith"}, {"divine_vision", "Divine_Vision"},
+        {"mind_shield", "Mind_Shield"},
+    };
+    if (level < 0 || level > 5) {
+        return false;
+    }
+    std::string_view internal;
+    for (const auto& [key, stat] : kNames) {
+        if (formats::iequals(key, discipline)) {
+            internal = stat;
+        }
+    }
+    const formats::StatDef* def = internal.empty() ? nullptr : discipline_def(character.rules(), internal);
+    const std::string name = active_name(def ? std::string_view(def->internal_name) : internal);
+    const formats::StatDef* active = character.rules().stat(name);
+    if (!def || !active) {
+        return false;
+    }
+    if (level == 0) {
+        end_discipline(character, def->internal_name);
+        return true;
+    }
+    remove_effects_at(character, *active, character.current(name));
+    character.set(name, level);
+    for (const std::string& e : effects_at(character, *active, level)) {
+        character.add_effect(e);
+    }
+    character.discipline_time.erase(name); // No end of its own.
+    return true;
+}
+
 void end_all_disciplines(Character& character) {
     for (const auto& a : active_disciplines(character)) {
         end_discipline(character, a.discipline);

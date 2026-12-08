@@ -748,6 +748,38 @@ TEST_CASE("Disciplines: Potence's strength, its glow and its blows") {
     CHECK(discipline_particles(brujah).empty());
 }
 
+// SetScriptedDiscipline (0x102c2c50, then the vtable's 0x934): a level in
+// force straight off, its effects and glow with it, without blood, rating
+// or end; the alley fight's Jack takes "potence 5" for his blow, then 0.
+TEST_CASE("Disciplines: a scripted discipline, in force until set again") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const Rules rules = Rules::load(fs);
+    Character npc = Character::from_template(rules, "TutorialShovelhead", 1);
+    const int strength = npc.current("Strength");
+    const int blood = npc.current("BloodPool");
+    REQUIRE(set_scripted_discipline(npc, "potence", 5));
+    CHECK(npc.current("Active_Potence") == 5);
+    CHECK(npc.current("Strength") == strength + 5);
+    CHECK(npc.current("BloodPool") == blood);
+    CHECK(discipline_particles(npc).size() == 4);
+    run_disciplines(npc, 100.0);
+    CHECK(npc.current("Active_Potence") == 5); // No end of its own.
+    REQUIRE(set_scripted_discipline(npc, "potence", 2));
+    CHECK(npc.current("Strength") == strength + 2);
+    REQUIRE(set_scripted_discipline(npc, "potence", 0));
+    CHECK(npc.current("Active_Potence") == 0);
+    CHECK(npc.current("Strength") == strength);
+    CHECK(discipline_particles(npc).empty());
+    // Names and levels the input does not take.
+    CHECK_FALSE(set_scripted_discipline(npc, "dominate", 3));
+    CHECK_FALSE(set_scripted_discipline(npc, "potence", 6));
+    CHECK(npc.current("Active_Potence") == 0);
+}
+
 TEST_CASE("Disciplines: Celerity, the player's time against the world's") {
     const auto dir = test::game_dir();
     if (!dir) {

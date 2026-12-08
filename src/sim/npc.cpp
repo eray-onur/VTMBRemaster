@@ -3,6 +3,7 @@
 #include "openbl/formats/keyvalues.hpp"
 #include "openbl/sim/character.hpp"
 #include "openbl/sim/damage.hpp"
+#include "openbl/sim/disciplines.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/world.hpp"
 #include "openbl/sim/zombie.hpp"
@@ -200,6 +201,15 @@ bool Npc::input(World& world, std::string_view name, std::string_view parameter,
                 place(world, to->position(), to->yaw());
             }
             break;
+        }
+        return true;
+    }
+    // SetScriptedDiscipline ("potence 5"): sim::set_scripted_discipline.
+    // The alley fight's Jack takes Potence 5 for his blow, then 0.
+    if (formats::iequals(name, "SetScriptedDiscipline")) {
+        const auto space = parameter.find(' ');
+        if (Character* c = world.character(id()); c && space != std::string_view::npos) {
+            set_scripted_discipline(*c, parameter.substr(0, space), std::atoi(std::string(parameter.substr(space + 1)).c_str()));
         }
         return true;
     }

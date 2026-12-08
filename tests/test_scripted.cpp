@@ -803,3 +803,22 @@ TEST_CASE("Tutorial integration: the raid's effects, env_particles the scripts t
     world.fire_input(world.find("sheriff_hand").front(), "SetParent", "!player", sim::kNoEntity, sim::kNoEntity);
     CHECK(hand.attached() == world.player()->id());
 }
+
+TEST_CASE("Tutorial integration: the alley fight gives Jack Potence 5 for his blow, by SetScriptedDiscipline") {
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem gfs(*game);
+    game::Session session(gfs, {});
+    session.start("sp_tutorial_1");
+    sim::World& world = session.world();
+    world.advance(0.1);
+    const sim::EntityId jack = world.find("Jack").front();
+    // logic_jack_vs_sabbat's OnTrigger1 and OnTrigger2.
+    world.fire_input(jack, "SetScriptedDiscipline", "potence 5", sim::kNoEntity, sim::kNoEntity);
+    CHECK(world.character(jack)->current("Active_Potence") == 5);
+    world.fire_input(jack, "SetScriptedDiscipline", "potence 0", sim::kNoEntity, sim::kNoEntity);
+    CHECK(world.character(jack)->current("Active_Potence") == 0);
+}

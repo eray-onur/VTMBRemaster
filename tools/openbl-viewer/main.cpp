@@ -4199,13 +4199,16 @@ private:
         // The player's disciplines.
         std::set<std::string> wanted;
         const sim::Player* player = simulation_->player();
-        if (walking_ && player && player->character()) {
-            // stats.txt's Particle actions (CVStatAction_t Apply and Remove,
-            // vampire.dll 0x1022ee50, 0x1022f140): one starts as the level
-            // enters the action's Value and ends as it leaves, so Potence's
-            // per-level effects start anew at each level (its flash again).
-            std::set<std::string> with_particles; // Disciplines with one: no hard-coded visuals.
-            for (const sim::DisciplineParticle& d : sim::discipline_particles(*player->character())) {
+        // stats.txt's Particle actions (CVStatAction_t Apply and Remove,
+        // vampire.dll 0x1022ee50, 0x1022f140): one starts as the level
+        // enters the action's Value and ends as it leaves, so Potence's
+        // per-level effects start anew at each level (its flash again). On
+        // the player, and on an NPC a script gives a discipline
+        // (SetScriptedDiscipline: the alley fight's Jack, Potence 5), whose
+        // screen effects are nobody's to see.
+        const auto stat_particles = [&](const sim::Character& who, std::int32_t body, const std::string& prefix,
+                                        std::set<std::string>& with_particles) {
+            for (const sim::DisciplineParticle& d : sim::discipline_particles(who)) {
                 std::string type = d.particle.attach_type;
                 std::transform(type.begin(), type.end(), type.begin(),
                                [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
@@ -4219,20 +4222,34 @@ private:
                                      ? CharacterEffect::Fit::HitBox
                                  : type == "origin" || type == "followorigin" ? CharacterEffect::Fit::Origin
                                                                               : CharacterEffect::Fit::BoneOrigin;
-                if (!tree && screen == CharacterEffect::Screen::No && fit == CharacterEffect::Fit::BoneOrigin) {
+                if ((!tree && screen == CharacterEffect::Screen::No && fit == CharacterEffect::Fit::BoneOrigin) ||
+                    (screen != CharacterEffect::Screen::No && body != render::CharacterRenderer::kPlayerBody)) {
                     continue;
                 }
                 with_particles.insert(d.discipline);
-                const std::string key =
-                    d.discipline + "|" + d.value + "|" + d.particle.definition + "|" + d.particle.bone + "|" + type;
+                const std::string key = prefix + d.discipline + "|" + d.value + "|" + d.particle.definition + "|" +
+                                        d.particle.bone + "|" + type;
                 wanted.insert(key);
                 if (!discipline_effects_.contains(key)) {
-                    if (auto fx = start_effect(d.particle.definition, render::CharacterRenderer::kPlayerBody,
-                                               d.particle.bone, tree, {}, -1.0f, screen, fit)) {
+                    if (auto fx = start_effect(d.particle.definition, body, d.particle.bone, tree, {}, -1.0f, screen, fit)) {
                         discipline_effects_.emplace(key, std::move(*fx));
                     }
                 }
             }
+        };
+        for (sim::EntityId id = 0; id < simulation_->entity_count(); ++id) {
+            const sim::Entity* e = simulation_->entity(id);
+            const sim::Character* c = simulation_->character(id);
+            if (!e || !c || e->removed() || e->hidden() || (player && id == player->id()) || sim::dead(*c) ||
+                !dynamic_cast<const sim::Npc*>(e)) {
+                continue;
+            }
+            std::set<std::string> unused;
+            stat_particles(*c, static_cast<std::int32_t>(id), "npc" + std::to_string(id) + "|", unused);
+        }
+        if (walking_ && player && player->character()) {
+            std::set<std::string> with_particles; // Disciplines with one: no hard-coded visuals.
+            stat_particles(*player->character(), render::CharacterRenderer::kPlayerBody, "", with_particles);
             // The disciplines' own visuals (CBaseCombatCharacter::
             // UpdateDisciplineVisuals, vampire.dll 0x100521e0), for a
             // discipline in force with no stats.txt particle (so never

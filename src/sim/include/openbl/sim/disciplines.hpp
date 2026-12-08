@@ -37,6 +37,14 @@ Activation activate_discipline(Character& character, std::string_view discipline
                                bool allow_renewables = false);
 // Ends one (its effects come off); the original's vdiscipline_endall ends all.
 void end_discipline(Character& character, std::string_view discipline);
+// An NPC's SetScriptedDiscipline ("potence 5"; CAI_BaseNPCTroika's input,
+// vampire.dll 0x102c2c50, then its vtable's 0x934, 0x102c2ec0): the
+// discipline in force at `level` (0 to 5) straight off, its level's effects
+// and particles with it; no blood, no rating needed, no end but another
+// level. The input knows auspex, celerity, corpus_vampirus, fortitude,
+// obfuscate, potence, presence, shield_of_faith, divine_vision and
+// mind_shield; false (nothing done) for another name or level.
+bool set_scripted_discipline(Character& character, std::string_view discipline, int level);
 void end_all_disciplines(Character& character);
 // Runs their durations `seconds` on, ending those that run out; with
 // `allow_renewables`, a renewable one restarts instead while there is
