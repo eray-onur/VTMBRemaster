@@ -1,5 +1,6 @@
 // openbl-cli: inspection and extraction tool for Bloodlines game data.
 
+#include "openbl/anim/animation.hpp"
 #include "openbl/formats/bsp.hpp"
 #include "openbl/formats/error.hpp"
 #include "openbl/formats/zip.hpp"
@@ -904,7 +905,7 @@ int cmd_mdl(const std::vector<std::string_view>& args) {
         for (std::size_t b = 0; b < bones.size(); ++b) {
             for (std::size_t a = 0; a < anim_file.bones.size(); ++a) {
                 if (formats::iequals(anim_file.bones[a].name, bones[b].name)) {
-                    local[b] = anim_pose[a];
+                    local[b] = anim::on_own_bone(anim_pose[a], anim_file.bones[a], bones[b]);
                     ++mapped;
                     break;
                 }

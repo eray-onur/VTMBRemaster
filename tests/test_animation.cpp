@@ -624,3 +624,42 @@ TEST_CASE("Animation integration: a sequence's layers, the aim layer following a
     REQUIRE(bob < file.sequences.size());
     CHECK(file.sequences[bob].flags == 0x14);
 }
+
+TEST_CASE("Animation integration: a bigger skeleton keeps its size in the shared moves") {
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem gfs(*game);
+    // The Sheriff's skeleton is a male one 1.385 times as big; the raid
+    // has him in d_thaum_idle, which the shared male moves hold. Their
+    // positions are offsets from the shared file's bind, laid on his own:
+    // on the file's he took the male's size, 82 units tall with his feet
+    // 17 units under the ground (his over-the-shoulder shot sat low).
+    const auto sheriff = std::make_shared<const formats::MdlFile>(
+        formats::parse_mdl(*gfs.read("models/character/npc/unique/Downtown/Sheriff/Sheriff.mdl")));
+    const auto shared = std::make_shared<const formats::MdlFile>(
+        formats::parse_mdl(*gfs.read("models/character/shared/male/move_and_ranged.mdl")));
+    std::size_t idle = shared->sequences.size();
+    for (std::size_t s = 0; s < shared->sequences.size(); ++s) {
+        idle = formats::iequals(shared->sequences[s].label, "d_thaum_idle") ? s : idle;
+    }
+    REQUIRE(idle < shared->sequences.size());
+    anim::AnimationPlayer player(sheriff->bones);
+    player.play(shared, idle, 0.0f);
+    const auto world = formats::mdl_world_transforms(sheriff->bones, player.pose(0.5f));
+    float head = 0.0f, foot = 1e9f;
+    for (std::size_t b = 0; b < sheriff->bones.size(); ++b) {
+        const std::string& name = sheriff->bones[b].name;
+        if (name == "Bip01 Head") {
+            head = world[b][2][3];
+        } else if (name == "Bip01 L Foot" || name == "Bip01 R Foot") {
+            foot = std::min(foot, world[b][2][3]);
+        }
+    }
+    MESSAGE("head " << head << ", lower foot " << foot);
+    CHECK(head > 85.0f);
+    CHECK(foot > 0.0f);
+    CHECK(foot < 10.0f);
+}

@@ -133,6 +133,15 @@ SkeletonMorph morph_skeletons(const std::vector<formats::MdlBone>& from_bones,
 std::vector<formats::MdlBonePose> sample_sequence(const formats::MdlFile& file, std::size_t sequence, float cycle,
                                                   std::span<const float> params);
 
+// A bone's pose from another file's animation (a shared one an include
+// brings) on the model's own bone of that name: its position the same
+// offset from the model's bind as from that file's. A bigger skeleton
+// (the Sheriff's, a male one 1.385 times as big) keeps its size in the
+// shared moves, as footage of the original shows; laid on the file's bind
+// positions it took the male's and sank 17 units into the ground.
+formats::MdlBonePose on_own_bone(const formats::MdlBonePose& pose, const formats::MdlBone& theirs,
+                                 const formats::MdlBone& ours);
+
 // Plays sequences on one model, fading from the previous sequence over the
 // new one's fade-in time. Sequences may come from the model's include files;
 // poses are mapped to the model's bones by name.

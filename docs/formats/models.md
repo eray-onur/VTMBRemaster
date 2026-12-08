@@ -231,6 +231,15 @@ Verified on every model in the Steam release: 11,039 animations and 10,739 seque
 
 Characters keep almost no animation of their own. The cop, for example, has only `ragdoll`, and includes `models/character/shared/male/npc_allsequences.mdl`. That file in turn includes `stances.mdl`, `conversations.mdl` and `allsequences.mdl`, which hold the shared animations. Animation bones are matched to model bones by name; across the male skeleton the 53 shared bones have identical names, parents and bind poses.
 
+**A bigger skeleton in the shared moves.** Some characters are a male skeleton scaled up. The Sheriff's is 1.385 times as big: `Bip01` at 53.98 against 38.97, `Spine1` 7.15 against 5.17, the head 5.39 against 3.90. The raid plays the shared `d_thaum_idle` on him.
+
+- A shared animation's positions are offsets from the shared file's bind positions (`CalcBonePosition`, `client.dll` `0x10088ba0`: the bone's +0x20, plus value × scale). OpenBL lays each such offset on the model's own bind position of that bone (`anim::on_own_bone`). Rotations are absolute and taken as they are.
+- Laid on the shared file's bind instead, the Sheriff took the male's size: 82 units tall with his feet 17 units under the ground. His over-the-shoulder shot in the raid then showed only the top of his hood. Footage of the original shows him at his full height there.
+- *OpenBL's reading:* the original's pose routine (`0x10089b20`) takes its bones from the header passed to it, and how the engine hands it an included sequence (the include search is `engine.dll` `0x2000ca60`) was not followed to the end. The rule above is the one that matches the footage.
+- An ordinary male's bind is the shared file's, so nothing changes for it. A delta gesture's positions are added as they are.
+
+Test: `tests/test_animation.cpp`.
+
 ### Structures
 
 **Animation description** (72 bytes): `i32 name (rel)` (e.g. `@Stance_Anger_Idle_1`), `f32 fps`, `i32 flags`, `i32 frame count`, `i32 movement count`, `i32 movement offset (rel)`, `f32 bounds[6]`, `i32 data offset (rel)` at +48. The last 20 bytes are zero apart from two animations.

@@ -439,6 +439,14 @@ std::vector<MdlBonePose> sample_layered(const MdlFile& file, std::size_t sequenc
 
 } // namespace
 
+MdlBonePose on_own_bone(const MdlBonePose& pose, const formats::MdlBone& theirs, const formats::MdlBone& ours) {
+    MdlBonePose out = pose;
+    for (std::size_t k = 0; k < 3; ++k) {
+        out.position[k] = ours.position[k] + (pose.position[k] - theirs.position[k]);
+    }
+    return out;
+}
+
 std::vector<MdlBonePose> sample_sequence(const MdlFile& file, std::size_t sequence, float cycle,
                                          std::span<const float> params) {
     return sample_layered(file, sequence, cycle, params, 0);
@@ -677,7 +685,8 @@ std::vector<MdlBonePose> AnimationPlayer::pose(float time) {
         const auto& map = bone_map(file);
         for (std::size_t b = 0; b < bones_.size(); ++b) {
             if (map[b] >= 0) {
-                out[b] = blend(out[b], sampled[static_cast<std::size_t>(map[b])], weight);
+                const auto fb = static_cast<std::size_t>(map[b]);
+                out[b] = blend(out[b], on_own_bone(sampled[fb], file.bones[fb], bones_[b]), weight);
             }
         }
         first = false;
@@ -700,7 +709,10 @@ std::vector<MdlBonePose> AnimationPlayer::pose(float time) {
                 if (map[b] >= 0) {
                     const auto fb = static_cast<std::size_t>(map[b]);
                     const float w = seq.animation < 0 ? 0.0f : g.file->bone_weight(static_cast<std::size_t>(seq.animation), fb);
-                    overlay_bone(out[b], sampled[fb], seq, weight * w);
+                    // (A delta gesture's positions are added as they are.)
+                    const bool delta = (seq.flags & formats::sequence_flags::Delta) != 0;
+                    overlay_bone(out[b], delta ? sampled[fb] : on_own_bone(sampled[fb], g.file->bones[fb], bones_[b]), seq,
+                                 weight * w);
                 }
             }
         }
