@@ -284,3 +284,41 @@ TEST_CASE("Shots: a gun's damage, as RangedDamage reckons it") {
     CHECK(formats::vdata_field(rules.item_defs.at("item_w_ithaca_m_37").activations.front(), "Ammo_Fired") == "8");
     CHECK(formats::vdata_field(rules.item_defs.at("item_w_glock_17c").activations.front(), "Ammo_Cost") == "1");
 }
+
+TEST_CASE("Shots: knocked back by how near they came from, as the template allows") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    const auto distances = [&](const char* item) {
+        return sim::KnockbackDistances::from_activation(rules.item_defs.at(item).activations.front());
+    };
+    // The Ithaca: flying within 105 units, small within 250, none beyond.
+    const sim::KnockbackDistances ithaca = distances("item_w_ithaca_m_37");
+    CHECK(ithaca.major == doctest::Approx(105.0f));
+    CHECK(ithaca.minor == doctest::Approx(250.0f));
+    CHECK(ithaca.at(80.0f) == sim::ShotKnockback::Flying);
+    CHECK(ithaca.at(200.0f) == sim::ShotKnockback::Small);
+    CHECK(ithaca.at(300.0f) == sim::ShotKnockback::None);
+    // The Anaconda, a small one within 400; the Glock, none at any distance.
+    CHECK(distances("item_w_colt_anaconda").at(380.0f) == sim::ShotKnockback::Small);
+    CHECK(distances("item_w_colt_anaconda").at(80.0f) == sim::ShotKnockback::Small);
+    CHECK(distances("item_w_glock_17c").at(40.0f) == sim::ShotKnockback::None);
+    // The Remington, only in its second activation (the scope's): small
+    // within 1500.
+    const formats::ItemDef& remington = rules.item_defs.at("item_w_remington_m_700");
+    CHECK(distances("item_w_remington_m_700").at(40.0f) == sim::ShotKnockback::None);
+    REQUIRE(remington.activations.size() >= 2);
+    CHECK(sim::KnockbackDistances::from_activation(remington.activations[1]).minor == doctest::Approx(1500.0f));
+    CHECK(sim::knockback_activity(sim::ShotKnockback::Flying) == "ACT_KNOCKBACK_FLYING_INTO_");
+    CHECK(sim::knockback_activity(sim::ShotKnockback::Small) == "ACT_KNOCKBACK_SMALL_HIGH_");
+    CHECK(sim::knockback_activity(sim::ShotKnockback::None).empty());
+    // Disallow_Knockbacks: Jack never; KnockbackRangedPlayer: the werewolf
+    // knocks back a player with a gun in hand, a thug does not.
+    CHECK_FALSE(sim::Character::from_template(rules, "Tutorial_Jack", 1).knockbacks);
+    CHECK(sim::Character::from_template(rules, "TutorialThug", 1).knockbacks);
+    CHECK(sim::Character::from_template(rules, "Werewolf", 1).knockback_ranged_player);
+    CHECK_FALSE(sim::Character::from_template(rules, "TutorialThug", 1).knockback_ranged_player);
+}

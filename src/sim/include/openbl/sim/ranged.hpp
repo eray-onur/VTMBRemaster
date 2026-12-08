@@ -10,6 +10,7 @@
 #include "openbl/formats/vdata.hpp"
 
 #include <array>
+#include <string_view>
 #include <random>
 
 namespace openbl::sim {
@@ -91,6 +92,22 @@ public:
 private:
     std::array<float, 3> angle_{}, velocity_{};
 };
+
+// A shot's knockback on the NPC it strikes (the NPCs' slot 0x528,
+// vampire.dll 0x1029fbe0, before the damage is taken), by the distance from
+// the shot's source to the NPC's middle: within the activation's
+// MajorKnockbackDist a flying one, within MinorKnockbackDist a small one
+// (both 0 by default: none). The struck side picks the direction
+// (0x1013d900's table: ACT_KNOCKBACK_FLYING_INTO_BACK ..., the high row).
+enum class ShotKnockback { None, Small, Flying };
+struct KnockbackDistances {
+    float major = 0, minor = 0;
+    static KnockbackDistances from_activation(const formats::VdataFields& activation);
+    ShotKnockback at(float distance) const;
+};
+// The activity's name without its side (BACK, LEFT, FORWARD, RIGHT); empty
+// for none.
+std::string_view knockback_activity(ShotKnockback k);
 
 // A shot's direction (0x10268170): `forward` off by up to `spread` (a
 // tangent) towards `right` and `up`, by x and y each the sum of two uniform

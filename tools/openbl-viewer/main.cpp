@@ -5739,6 +5739,7 @@ private:
         gun_weapon_ = sim::MeleeWeapon::from_activation(a);
         gun_sizes_ = sim::CrosshairSizes::from_activation(a);
         gun_kick_ = sim::GunKick::from_activation(a);
+        gun_knockback_ = sim::KnockbackDistances::from_activation(a);
         gun_rate_ = number("Attack_Rate", 0.5f);
         // The activation's reader (0x1025935b): Ammo_Cost 0 by default,
         // Ammo_Fired as many as it costs, at least 1.
@@ -6151,10 +6152,34 @@ private:
                 bleed(last.at ? *last.at : last.t.end, last.dir, gun_bleed_bits(readied_gun_),
                       static_cast<float>(h.lethality), id);
             }
-            npc_combat_.interrupt(id);
-            if (!zombie && !werewolf) {
-                npc_actions_.react(*simulation_, id, player.feet(), sim::DefenderReaction::Hit, nullptr, {}, killed,
-                                   0.0f, fight_clock_, melee_rng_);
+            // Knocked back by how near the shot came from (0x1029fbe0, on
+            // its way in, before the damage): within the gun's
+            // MajorKnockbackDist flying, within MinorKnockbackDist a small
+            // one, else not at all; never a template with
+            // Disallow_Knockbacks (Tutorial_Jack, the zombies, the bosses).
+            const sim::NpcHull hull = sim::npc_hull(*e);
+            const formats::Vec3 at = e->position();
+            const float far = std::hypot(at[0] + (hull.mins[0] + hull.maxs[0]) * 0.5f - eye[0],
+                                         at[1] + (hull.mins[1] + hull.maxs[1]) * 0.5f - eye[1],
+                                         at[2] + (hull.mins[2] + hull.maxs[2]) * 0.5f - eye[2]);
+            const sim::ShotKnockback knockback = victim->knockbacks ? gun_knockback_.at(far) : sim::ShotKnockback::None;
+            if (knockback != sim::ShotKnockback::None || killed) {
+                npc_combat_.interrupt(id);
+            }
+            if (!zombie && !werewolf && (knockback != sim::ShotKnockback::None || killed)) {
+                std::array<std::vector<std::string>, 4> kinds;
+                if (knockback != sim::ShotKnockback::None) {
+                    static constexpr const char* kSides[] = {"BACK", "LEFT", "FORWARD", "RIGHT"};
+                    for (std::size_t s = 0; s < kinds.size(); ++s) {
+                        kinds[s] = {std::string(sim::knockback_activity(knockback)) + kSides[s]};
+                    }
+                }
+                // (A flying one is thrown as a blow's is, by the weapon feat:
+                // OpenBL's.)
+                npc_actions_.react(*simulation_, id, player.feet(), sim::DefenderReaction::Hit,
+                                   knockback != sim::ShotKnockback::None ? &kinds : nullptr, {}, killed,
+                                   knockback == sim::ShotKnockback::Flying ? skill : 0.0f,
+                                   fight_clock_, melee_rng_);
             }
             if (killed && !werewolf && (!zombie || game::Zombies::ragdolls(*e))) {
                 if (characters_) {
@@ -6183,6 +6208,7 @@ private:
     // The readied gun's Ammo_Cost (rounds a shot takes) and Ammo_Fired
     // (pellets a shot fires).
     int gun_cost_ = 1, gun_pellets_ = 1;
+    sim::KnockbackDistances gun_knockback_; // Its Major/MinorKnockbackDist.
     // The reload under way (docs/scripting/melee.md#reloading): when its
     // animation ends (the world's clock); a round-at-a-time gun's
     // (reload_single), whether the animation was ACT_VM_RELOAD_BEGIN, and
@@ -7320,7 +7346,7 @@ private:
             std::cout << ": attack " << roll.attack << " - defence " << roll.defense << " - soak " << roll.soak << " = "
                       << roll.margin();
         }
-        const auto* reactions = blow.hit ? &blow.hit->reactions : nullptr;
+        const std::array<std::vector<std::string>, 4>* reactions = blow.hit ? &blow.hit->reactions : nullptr;
         if (blow.attack && !zombie) {
             const sim::DefenderReaction reaction = sim::defender_reaction(victim->rules().health, roll.margin());
             if (sim::avoids(reaction) && simulation_->can_block(blow.victim, from)) {
@@ -7360,11 +7386,39 @@ private:
                 npc_reactions_.struck(*simulation_, npc_actions_, blow.victim, fight_clock_);
             }
         }
-        npc_combat_.interrupt(blow.victim);
+        // A shot knocks it back only as near as the gun's knockback
+        // distances (0x1029fbe0, from the shot's source to its middle), and
+        // never one whose template has Disallow_Knockbacks; a blow, always.
+        sim::ShotKnockback knockback = sim::ShotKnockback::Small;
+        std::array<std::vector<std::string>, 4> kinds;
+        if (blow.shot) {
+            knockback = sim::ShotKnockback::None;
+            const auto def = simulation_->rules()->item_defs.find(item);
+            if (victim->knockbacks && def != simulation_->rules()->item_defs.end() && !def->second.activations.empty()) {
+                const formats::Vec3& s0 = (*blow.shot)[0];
+                const float far = std::hypot(at[0] + (hull.mins[0] + hull.maxs[0]) * 0.5f - s0[0],
+                                             at[1] + (hull.mins[1] + hull.maxs[1]) * 0.5f - s0[1],
+                                             at[2] + (hull.mins[2] + hull.maxs[2]) * 0.5f - s0[2]);
+                knockback = sim::KnockbackDistances::from_activation(def->second.activations.front()).at(far);
+            }
+            if (knockback != sim::ShotKnockback::None) {
+                static constexpr const char* kSides[] = {"BACK", "LEFT", "FORWARD", "RIGHT"};
+                for (std::size_t s = 0; s < kinds.size(); ++s) {
+                    kinds[s] = {std::string(sim::knockback_activity(knockback)) + kSides[s]};
+                }
+                reactions = &kinds;
+            }
+        }
+        const bool knocked = knockback != sim::ShotKnockback::None || killed;
+        if (knocked) {
+            npc_combat_.interrupt(blow.victim);
+        }
         const std::string played =
-            zombie ? std::string()
-                   : npc_actions_.react(*simulation_, blow.victim, from, sim::DefenderReaction::Hit, reactions, {}, killed,
-                                        raw_attack, fight_clock_, melee_rng_);
+            zombie || !knocked
+                ? std::string()
+                : npc_actions_.react(*simulation_, blow.victim, from, sim::DefenderReaction::Hit, reactions, {}, killed,
+                                     blow.shot && knockback != sim::ShotKnockback::Flying ? 0.0f : raw_attack,
+                                     fight_clock_, melee_rng_);
         if (killed && characters_ && simulation_->entity(blow.victim)->number("cantdropweapons") == 0) {
             characters_->set_weapon(static_cast<std::int32_t>(blow.victim), {}); // Dropped.
         }
@@ -7577,8 +7631,12 @@ private:
         }
         // Knocked back by the side struck (a flying knockback knocks the
         // player down, and up again).
+        // A gun in hand, only an attacker whose template has
+        // KnockbackRangedPlayer knocks the player back (the werewolf, the
+        // gargoyle, the Sheriff ...: the player's CanBeKnockedBack,
+        // 0x1016eb20, by the held weapon's ranged flags 0x6000).
         std::string knockback;
-        if (blow.hit) {
+        if (blow.hit && (!gun_ready_ || attacker->knockback_ranged_player)) {
             const auto& slots = blow.hit->reactions;
             const auto& slot = slots[static_cast<std::size_t>(side)].empty() ? slots[0] : slots[static_cast<std::size_t>(side)];
             if (!slot.empty()) {

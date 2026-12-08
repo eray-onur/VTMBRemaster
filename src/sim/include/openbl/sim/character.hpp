@@ -236,6 +236,12 @@ public:
     // lethal on it (the template's bytes +0x8f, +0x9f; sim::ranged_damage).
     bool supernatural = false;
     bool firearms_to_bashing = true;
+    // Knocked back at all (not the template's "Disallow_Knockbacks",
+    // CanBeKnockedBack, 0x103482e0), and whether its blows knock back the
+    // player with a gun in hand ("KnockbackRangedPlayer"; the player's
+    // CanBeKnockedBack, 0x1016eb20). The template's bytes +0x9e, +0xa0.
+    bool knockbacks = true;
+    bool knockback_ranged_player = false;
     // Burns to ash as it dies (docs/scripting/damage.md#burning-death): the
     // template's General "Has_Burning_Death", or a kindred without
     // "Disallow_Kindred_Death" (vampire.dll 0x10207df0, which CreateCorpse

@@ -168,6 +168,36 @@ void ViewPunch::update(float seconds) {
     angle_[2] = std::clamp(angle_[2], -89.0f, 89.0f);
 }
 
+KnockbackDistances KnockbackDistances::from_activation(const formats::VdataFields& activation) {
+    KnockbackDistances d;
+    const auto read = [&](std::string_view key, float& out) {
+        if (const std::string_view v = formats::vdata_field(activation, key); !v.empty()) {
+            out = static_cast<float>(std::atof(std::string(v).c_str()));
+        }
+    };
+    read("MajorKnockbackDist", d.major);
+    read("MinorKnockbackDist", d.minor);
+    return d;
+}
+
+ShotKnockback KnockbackDistances::at(float distance) const {
+    if (distance <= major) {
+        return ShotKnockback::Flying;
+    }
+    return distance <= minor ? ShotKnockback::Small : ShotKnockback::None;
+}
+
+std::string_view knockback_activity(ShotKnockback k) {
+    switch (k) {
+    case ShotKnockback::Flying:
+        return "ACT_KNOCKBACK_FLYING_INTO_";
+    case ShotKnockback::Small:
+        return "ACT_KNOCKBACK_SMALL_HIGH_";
+    default:
+        return {};
+    }
+}
+
 std::array<float, 3> spread_direction(const std::array<float, 3>& forward, const std::array<float, 3>& right,
                                       const std::array<float, 3>& up, float spread, std::mt19937& rng) {
     std::uniform_real_distribution<float> half(-0.5f, 0.5f);
