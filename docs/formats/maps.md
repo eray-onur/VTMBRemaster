@@ -205,6 +205,7 @@ This places 4,513 of 4,609 decals on the world (97.9%) at a test size of 32 × 3
 **Rendering** (`WorldRenderer`):
 
 - Decals are drawn after the opaque world, lit by the lightmap of the face under them, alpha-blended and lifted 0.1 units off the face.
+- The pieces on a brush entity with batches of its own (named, or with a parent) are drawn in a batch of that entity, moved and hidden with it: the blood on `sm_apartment_1`'s `door1` swings with the door. (Drawn with the world, they stayed where the closed door was.)
 - `DecalModulate` multiplies what is behind it by 2 × the texture in gamma space. In linear space that is `dst × 2^2.2 × base`, done as a `2 × src × dst` blend with the shader outputting `2^1.2 × base`.
 
 ## Brush collision

@@ -662,8 +662,29 @@ WorldRenderer::WorldRenderer(rhi::Device& device, MaterialSystem& materials, con
 
     // infodecals: the base texture's size times $decalscale, projected onto
     // nearby brush faces and lifted slightly off them to avoid z-fighting.
+    // One laid on a brush entity with batches of its own (named, or with a
+    // parent: a door) is drawn with it, so it moves with it as Source's
+    // decals do on the brush model they hit.
     constexpr float kDecalLift = 0.1f;
-    std::map<std::pair<const RenderMaterial*, bool>, std::vector<formats::BspDecalPiece>> decal_pieces;
+    std::vector<std::int32_t> decal_face_entity(bsp.faces.size(), -1);
+    for (const ModelInstance& inst : model_instances(bsp)) {
+        if (!inst.entity || (entity_value(*inst.entity, "targetname").empty() &&
+                             entity_value(*inst.entity, "parentname").empty())) {
+            continue;
+        }
+        const std::string model = entity_value(*inst.entity, "model");
+        const std::size_t index = model.size() > 1 && model[0] == '*' ? std::strtoul(model.c_str() + 1, nullptr, 10) : 0;
+        if (index == 0 || index >= bsp.models.size()) {
+            continue;
+        }
+        const auto& m = bsp.models[index];
+        for (std::int32_t i = 0; i < m.num_faces; ++i) {
+            if (const auto f = static_cast<std::size_t>(m.first_face + i); f < decal_face_entity.size()) {
+                decal_face_entity[f] = static_cast<std::int32_t>(inst.entity - bsp.entities.data());
+            }
+        }
+    }
+    std::map<std::tuple<const RenderMaterial*, bool, std::int32_t>, std::vector<formats::BspDecalPiece>> decal_pieces;
     for (const auto& e : bsp.entities) {
         const auto cls = e.find("classname");
         const auto texture = e.find("texture");
@@ -683,13 +704,17 @@ WorldRenderer::WorldRenderer(rhi::Device& device, MaterialSystem& materials, con
                                              static_cast<float>(size.height) * mat.decal_scale);
         (pieces.empty() ? stats_.unplaced_decals : stats_.decals) += 1;
         const bool decal_in_skybox = sky_camera_ && bsp.leafs[bsp.leaf_at(at)].area == sky_camera_->area;
-        auto& list = decal_pieces[{&mat, decal_in_skybox}];
-        list.insert(list.end(), std::make_move_iterator(pieces.begin()), std::make_move_iterator(pieces.end()));
+        for (formats::BspDecalPiece& piece : pieces) {
+            const std::int32_t on = piece.face < decal_face_entity.size() ? decal_face_entity[piece.face] : -1;
+            decal_pieces[{&mat, decal_in_skybox, on}].push_back(std::move(piece));
+        }
     }
     for (const auto& [key, pieces] : decal_pieces) {
         Batch batch;
-        batch.material = key.first;
-        batch.skybox = key.second;
+        batch.material = std::get<0>(key);
+        batch.skybox = std::get<1>(key);
+        batch.entity_index = std::get<2>(key);
+        batch.entity = batch.entity_index >= 0;
         batch.decal = true;
         batch.first_index = static_cast<std::uint32_t>(indices.size());
         // Culled like opaque faces: grouped by the clusters of the faces they

@@ -1174,3 +1174,24 @@ TEST_CASE("BSP integration: every map in the real install loads") {
                             << " whose area differs from the polygon");
     CHECK(bad_primitive_area == 0);
 }
+
+TEST_CASE("BSP integration: the blood on Mercurio's door lies on the door's faces, so it moves with it") {
+    auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const auto bsp = parse_bsp(*fs.read("maps/sm_apartment_1.bsp"));
+    // door1, func_door_rotating *4; the infodecal decals/stains/bloodbgb on
+    // it. The world renderer draws decal pieces on a named brush entity's
+    // faces in that entity's batch, moved with it.
+    const auto& door = bsp.models.at(4);
+    const auto pieces = project_decal(bsp, {77.0f, 641.855f, 91.8301f}, 64, 64);
+    REQUIRE_FALSE(pieces.empty());
+    const bool on_door = std::any_of(pieces.begin(), pieces.end(), [&](const BspDecalPiece& p) {
+        return p.face >= static_cast<std::size_t>(door.first_face) &&
+               p.face < static_cast<std::size_t>(door.first_face + door.num_faces);
+    });
+    CHECK(on_door);
+}
