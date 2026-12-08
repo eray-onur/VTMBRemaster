@@ -424,7 +424,7 @@ public:
         // its pickup gives it.
         if (index < cash_.size() && cash_[index] > 0) {
             c->money += cash_[index];
-            player->infobar(world, "money_gained");
+            player->infobar(world, "money_gained", std::to_string(cash_[index]));
             items_.erase(items_.begin() + static_cast<std::ptrdiff_t>(index));
             cash_.erase(cash_.begin() + static_cast<std::ptrdiff_t>(index));
             fire_output(world, "OnItemRemove", taker);
@@ -634,7 +634,7 @@ public:
                                        : decltype(world.rules()->item_defs.end()){};
         if (classname().starts_with("item_m_") && number("starting_money") > 0) {
             c->money += static_cast<int>(number("starting_money"));
-            player->infobar(world, "money_gained");
+            player->infobar(world, "money_gained", std::to_string(static_cast<int>(number("starting_money"))));
         } else if (world.rules() && def != world.rules()->item_defs.end() && keeps_rounds(def->second)) {
             // A gun, with its rounds: full, unless an NPC dropped it
             // ("rounds"). One the player has already gives them to their
