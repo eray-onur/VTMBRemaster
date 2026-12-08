@@ -1328,7 +1328,24 @@ Player& World::arrive(const LevelChange& change, Character character) {
         // original carries the bonus over; no map ends inside one).
         c->stealth_bonus = 0;
     }
-    if (const auto mark = landmark(change.landmark)) {
+    // A landmark with spawnflag 1 (314 of the 347) takes the player to
+    // itself, facing its angles; others keep where the player stood
+    // relative to the last map's. *Inferred, not disassembled* (the move is
+    // engine.dll's): the tutorial's "newgame" landmark is 1100 units from
+    // its warehouse exit, yet the original puts the player in the flat, on
+    // sm_pawnshop_1's "newgame" landmark (beside its info_player_start);
+    // the tutorial's own landmark stands on its start, at its angles.
+    const Entity* mark_entity = nullptr;
+    for (EntityId id : find_by_name(change.landmark)) {
+        if (entities_[id]->classname() == "info_landmark") {
+            mark_entity = entities_[id].get();
+            break;
+        }
+    }
+    if (mark_entity && (mark_entity->spawnflags() & 1) != 0) {
+        player.teleport(*this, mark_entity->origin());
+        player.turn_view(mark_entity->yaw());
+    } else if (const auto mark = landmark(change.landmark)) {
         player.teleport(*this, {(*mark)[0] + change.offset[0], (*mark)[1] + change.offset[1],
                                 (*mark)[2] + change.offset[2]});
     }

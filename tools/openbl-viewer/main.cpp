@@ -6895,6 +6895,15 @@ private:
                     body.silence(std::strtof(ev.param.c_str(), nullptr), time);
                 } else if (ev.type == "sequence") {
                     body.sequence(ev.param, time);
+                } else if (ev.type == "bodysound") {
+                    // A sound beside the line (Bloodlines' bodysound: the
+                    // taxi's horn before Jack's "guess you got a cab to
+                    // catch", jack_tutorial line 871), from the speaker.
+                    // (Played as a plain sound from it: OpenBL's.)
+                    std::string path = ev.param;
+                    std::replace(path.begin(), path.end(), '\\', '/');
+                    simulation_->play_sound(conversing_, path);
+                    std::cout << "body sound " << path << std::endl;
                 } else if (ev.type == "gesture" && characters_) {
                     // Over the stance, stretched to the event, from its start.
                     const bool played = characters_->play_gesture(static_cast<std::int32_t>(conversing_), ev.param,
@@ -7900,7 +7909,7 @@ VoiceLine voice_line(const vfs::GameFileSystem& gfs, const std::string& voice) {
                     } else if (event.type == "expression") {
                         line.expressions.push_back({event.param2, event.start, event.end, event.ramp});
                     } else if (event.type == "silence" || event.type == "sequence" || event.type == "gesture" ||
-                               event.type == "python") {
+                               event.type == "python" || event.type == "bodysound") {
                         events->push_back(event);
                     }
                 }

@@ -419,7 +419,10 @@ void Player::feed_tick(World& world) {
         const int blood = them->add("BloodPool", -1);
         const int max_health = them->current("Max_Health");
         const int drained = feeding_->victim_full - std::max(blood, 0);
-        const int damage = static_cast<int>(static_cast<float>(max_health) / feeding_->victim_full * drained);
+        // (Alive until it is dry: the last drop's blow kills it, so its
+        // OnDeath fires: the tutorial's warehouse counts its thugs by it.)
+        const int damage = std::min(static_cast<int>(static_cast<float>(max_health) / feeding_->victim_full * drained),
+                                    max_health - 1);
         if (them->current("Health") < damage) {
             them->set("Health", damage);
         }
