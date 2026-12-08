@@ -16,7 +16,8 @@ glm::vec3 Camera::forward() const {
 }
 
 glm::mat4 Camera::view() const {
-    glm::vec3 f = forward();
+    const float py = glm::radians(yaw + punch_yaw), pp = glm::radians(pitch + punch_pitch);
+    glm::vec3 f{std::cos(pp) * std::cos(py), std::cos(pp) * std::sin(py), std::sin(pp)};
     if (render_from) {
         const float y = glm::radians(render_from->yaw);
         const float p = glm::radians(render_from->pitch);

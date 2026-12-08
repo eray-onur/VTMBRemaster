@@ -32,6 +32,10 @@ struct Camera {
     // rolls it about the view's direction (degrees).
     glm::vec3 shake{0.0f};
     float shake_roll = 0.0f;
+    // The player's view punch (sim::ViewPunch; pitch up positive), added to
+    // the view drawn from the camera itself (client.dll's normal view adds
+    // it, 0x10191427), not to forward().
+    float punch_pitch = 0.0f, punch_yaw = 0.0f;
 
     glm::vec3 forward() const;
     // The view drawn: from render_from when set.

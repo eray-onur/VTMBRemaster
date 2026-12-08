@@ -112,6 +112,62 @@ void RangedAccuracy::fired(const CrosshairSizes& s, float skill) {
     value_ = std::clamp(value_ + (shot - s.min) * s.fire_percent, 0.0f, kMax);
 }
 
+GunKick GunKick::from_activation(const formats::VdataFields& activation) {
+    GunKick k;
+    const auto read = [&](std::string_view key, float& out) {
+        if (const std::string_view v = formats::vdata_field(activation, key); !v.empty()) {
+            out = static_cast<float>(std::atof(std::string(v).c_str()));
+        }
+    };
+    read("KickPitchMin", k.pitch_min);
+    read("KickPitchMax", k.pitch_max);
+    read("KickPitchDeviationMin", k.pitch_deviation_min);
+    read("KickPitchDeviationMax", k.pitch_deviation_max);
+    read("KickYawMin", k.yaw_min);
+    read("KickYawMax", k.yaw_max);
+    read("KickYawDeviationMin", k.yaw_deviation_min);
+    read("KickYawDeviationMax", k.yaw_deviation_max);
+    return k;
+}
+
+std::array<float, 2> GunKick::roll(float skill, std::mt19937& rng) const {
+    const float t = std::clamp(skill, 0.0f, 10.0f) / 10.0f;
+    const float s = t * t;
+    const float pitch_deviation = (pitch_deviation_min - pitch_deviation_max) * s + pitch_deviation_max;
+    const float yaw_deviation = (yaw_deviation_min - yaw_deviation_max) * s + yaw_deviation_max;
+    const auto uniform = [&](float most) {
+        return most > 0.0f ? std::uniform_real_distribution<float>(-most, most)(rng) : 0.0f;
+    };
+    const float pitch_off = uniform(pitch_deviation);
+    const float yaw_off = uniform(yaw_deviation);
+    return {(pitch_min - pitch_max) * s + pitch_max + pitch_off, (yaw_min - yaw_max) * s + yaw_max + yaw_off};
+}
+
+void ViewPunch::kick(float pitch, float yaw) {
+    velocity_[0] += pitch * 20.0f;
+    velocity_[1] += yaw * 20.0f;
+}
+
+void ViewPunch::update(float seconds) {
+    const auto square = [](const std::array<float, 3>& v) { return v[0] * v[0] + v[1] * v[1] + v[2] * v[2]; };
+    if (square(angle_) <= 0.001f && square(velocity_) <= 0.001f) {
+        angle_ = {};
+        velocity_ = {};
+        return;
+    }
+    for (std::size_t k = 0; k < 3; ++k) {
+        angle_[k] += velocity_[k] * seconds;
+    }
+    const float damping = std::max(1.0f - 9.0f * seconds, 0.0f);
+    const float spring = std::clamp(65.0f * seconds, 0.0f, 2.0f);
+    for (std::size_t k = 0; k < 3; ++k) {
+        velocity_[k] = velocity_[k] * damping - angle_[k] * spring;
+    }
+    angle_[0] = std::clamp(angle_[0], -89.0f, 89.0f);
+    angle_[1] = std::clamp(angle_[1], -179.0f, 179.0f);
+    angle_[2] = std::clamp(angle_[2], -89.0f, 89.0f);
+}
+
 std::array<float, 3> spread_direction(const std::array<float, 3>& forward, const std::array<float, 3>& right,
                                       const std::array<float, 3>& up, float spread, std::mt19937& rng) {
     std::uniform_real_distribution<float> half(-0.5f, 0.5f);

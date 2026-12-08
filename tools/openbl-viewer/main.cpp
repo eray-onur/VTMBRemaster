@@ -1373,6 +1373,8 @@ public:
             camera.render_from.reset();
             camera.shake = glm::vec3(0.0f);
             camera.shake_roll = 0.0f;
+            camera.punch_pitch = camera.punch_yaw = 0.0f;
+            punch_.reset();
             return;
         }
         // Down to where the camera is: feet 64 units below the eye.
@@ -1568,9 +1570,15 @@ public:
         // vampire.dll 0x101600a0): another item in hand starts it at the
         // most; with a gun it drifts to what the movement and the turning
         // of the view ask, faster the better the weapon feat.
+        // The view punch springs back on the player's clock (DecayPunchAngle,
+        // 0x1011f720); the view and the shots' aim are the view's angles and
+        // it, as is the turning the accuracy notes (0x10160222).
+        punch_.update(dt);
+        camera.punch_pitch = -punch_.pitch(); // Source's pitch is down positive.
+        camera.punch_yaw = punch_.yaw();
         if (!formats::iequals(accuracy_item_, player.active_weapon())) {
             accuracy_item_ = player.active_weapon();
-            accuracy_.reset(camera.pitch, camera.yaw);
+            accuracy_.reset(camera.pitch + camera.punch_pitch, camera.yaw + camera.punch_yaw);
         }
         if (gun_ready_) {
             const sim::Character* c = player.character();
@@ -1579,7 +1587,8 @@ public:
                                 command_down(input, "+moveleft") || command_down(input, "+moveright") ||
                                 command_down(input, "+jump");
             accuracy_.update(gun_sizes_, c ? static_cast<float>(c->trait(gun_weapon_.feat).value_or(0)) : 0.0f,
-                             std::hypot(v[0], v[1], v[2]), moving, camera.pitch, camera.yaw, dt);
+                             std::hypot(v[0], v[1], v[2]), moving, camera.pitch + camera.punch_pitch,
+                             camera.yaw + camera.punch_yaw, dt);
         }
         if (gun_ready_ && command_pressed(input, "+reload")) {
             reload(player);
@@ -1590,8 +1599,10 @@ public:
             vm.model = gun_view_model_;
             vm.alpha = player.character() ? obfuscate_alpha(*player.character()) : 1.0f;
             vm.eye = player.eye();
-            vm.yaw = camera.yaw;
-            vm.pitch = -camera.pitch;
+            // Turned with the punch, as the view (CalcViewModelView takes the
+            // punched angles, client.dll 0x1019145d).
+            vm.yaw = camera.yaw + camera.punch_yaw;
+            vm.pitch = -(camera.pitch + camera.punch_pitch);
             vm.activity = vm_activity_;
             vm.restart = vm_restart_;
             vm.idle = magazine(readied_gun_) > 0 ? "ACT_VM_IDLE" : "ACT_VM_IDLE_EMPTY";
@@ -1696,8 +1707,10 @@ public:
             // The physics hand: attack throws what it holds (docs/scripting/physics.md#the-physics-hand).
             simulation_->physics().throw_carried(*simulation_);
         } else if (gun_ready_ && click) {
-            const glm::vec3 f = camera.forward();
-            fire(player, {f.x, f.y, f.z});
+            // Along the view and its punch (0x10176520).
+            const float y = glm::radians(camera.yaw + camera.punch_yaw);
+            const float p = glm::radians(camera.pitch + camera.punch_pitch);
+            fire(player, {std::cos(p) * std::cos(y), std::cos(p) * std::sin(y), std::sin(p)});
         } else if (click && try_stealth_kill()) {
             // Killed instead of swinging (CWeaponMelee's attack, 0x103eaca0).
         } else if (click) {
@@ -5705,6 +5718,7 @@ private:
         };
         gun_weapon_ = sim::MeleeWeapon::from_activation(a);
         gun_sizes_ = sim::CrosshairSizes::from_activation(a);
+        gun_kick_ = sim::GunKick::from_activation(a);
         gun_rate_ = number("Attack_Rate", 0.5f);
         gun_size_ = std::max(item->second.magazine, 1);
         magazine(name); // Given loaded, unless a save says otherwise.
@@ -5859,7 +5873,12 @@ private:
         aim = sim::spread_direction(aim, side, up, accuracy_.spread(), melee_rng_);
         const float al = std::max(std::hypot(aim[0], aim[1], aim[2]), 1e-6f);
         aim = {aim[0] / al, aim[1] / al, aim[2] / al};
-        accuracy_.fired(gun_sizes_, shooter ? static_cast<float>(shooter->trait(gun_weapon_.feat).value_or(0)) : 0.0f);
+        const float skill = shooter ? static_cast<float>(shooter->trait(gun_weapon_.feat).value_or(0)) : 0.0f;
+        accuracy_.fired(gun_sizes_, skill);
+        // The kick (0x102397b0, after the shot, 0x10255ad5): the view
+        // punched up and aside, less the better the weapon feat.
+        const auto [kick_pitch, kick_yaw] = gun_kick_.roll(skill, melee_rng_);
+        punch_.kick(kick_pitch, kick_yaw);
         const formats::Vec3 eye = player.eye();
         const formats::Vec3 end{eye[0] + aim[0] * 8192, eye[1] + aim[1] * 8192, eye[2] + aim[2] * 8192};
         // An NPC's box is met first, then its hitboxes, posed as it is drawn
@@ -6009,6 +6028,10 @@ private:
     sim::RangedAccuracy accuracy_;
     sim::CrosshairSizes gun_sizes_;
     std::string accuracy_item_;
+    // The readied gun's Kick* keys, and the player's view punch they kick
+    // (docs/scripting/melee.md#recoil).
+    sim::GunKick gun_kick_;
+    sim::ViewPunch punch_;
     int gun_size_ = 1;
     std::string gun_model_;
     int no_magazine_ = 0; // Without a character to keep them.
@@ -9639,6 +9662,7 @@ int run(const Options& options) {
             }
             if (shot_camera) {
                 camera.render_from.reset(); // The shot is drawn from the camera.
+                camera.punch_pitch = camera.punch_yaw = 0.0f; // Its own angles alone.
                 if (!talk && stealth_shot.empty() && !shot_camera->returning()) {
                     // Back to the view drawn before (the eyes, or behind the player).
                     game::CameraView back = player_view;

@@ -55,6 +55,43 @@ private:
     float pitch_ = 0, yaw_ = 0;
 };
 
+// An activation's Kick* keys, with vampire.dll's defaults (0x1025944f):
+// degrees, pitch negative up and yaw negative right; *Min at feat 10,
+// *Max at feat 0. KickTime is read by neither DLL.
+struct GunKick {
+    float pitch_min = -0.75f, pitch_max = -10.0f;
+    float pitch_deviation_min = 0.2f, pitch_deviation_max = 3.0f;
+    float yaw_min = -0.2f, yaw_max = -1.5f;
+    float yaw_deviation_min = 0.1f, yaw_deviation_max = 1.0f;
+
+    static GunKick from_activation(const formats::VdataFields& activation);
+    // A shot's kick (CWeaponRanged, 0x102397b0): by t², t the feat's value
+    // over 10 (0 to 1), from the Max keys to the Min ones, each off by a
+    // uniform number within its deviation (pitch drawn first); no roll.
+    std::array<float, 2> roll(float skill, std::mt19937& rng) const;
+};
+
+// The player's punch angle (m_vecPunchangle, player +0x1efc, and its
+// velocity, +0x1f08): Source's spring. The view (client.dll's normal view,
+// 0x10191427) and the aim of the shots (0x10176520) are the view's angles
+// plus it.
+class ViewPunch {
+public:
+    // CBasePlayer::ViewPunch (0x101710b0): 20 times the kick onto the velocity.
+    void kick(float pitch, float yaw);
+    // DecayPunchAngle (0x1011f720), each step: on by the velocity, the
+    // velocity damped by 9 a second and pulled back by 65 a second (at
+    // most twice the angle a step); clamped to ±89 pitch, ±179 yaw. Both
+    // squared lengths under 0.001: back to rest.
+    void update(float seconds);
+    float pitch() const { return angle_[0]; }
+    float yaw() const { return angle_[1]; }
+    void reset() { *this = {}; }
+
+private:
+    std::array<float, 3> angle_{}, velocity_{};
+};
+
 // A shot's direction (0x10268170): `forward` off by up to `spread` (a
 // tangent) towards `right` and `up`, by x and y each the sum of two uniform
 // numbers in [-0.5, 0.5], drawn again until x² + y² <= 1. Not normalised,

@@ -136,3 +136,58 @@ TEST_CASE("Ranged accuracy: the crosshairs the items name") {
     CHECK(s.min == 12.0f);
     CHECK(s.fire_percent == doctest::Approx(0.65f));
 }
+
+TEST_CASE("Recoil: an activation's kick, with vampire.dll's defaults, less with the feat") {
+    const sim::GunKick none = sim::GunKick::from_activation({});
+    CHECK(none.pitch_min == doctest::Approx(-0.75f));
+    CHECK(none.pitch_max == doctest::Approx(-10.0f));
+    CHECK(none.pitch_deviation_max == doctest::Approx(3.0f));
+    CHECK(none.yaw_deviation_min == doctest::Approx(0.1f));
+    // The Brokk's, without its deviations: feat 0 kicks by the Max keys,
+    // feat 10 by the Min ones, feat 5 a quarter of the way (t²).
+    sim::GunKick g = sim::GunKick::from_activation(
+        {{"KickPitchMax", "-7.50"}, {"KickPitchMin", "-1.75"}, {"KickYawMax", "-0.75"}, {"KickYawMin", "-0.0"}});
+    g.pitch_deviation_min = g.pitch_deviation_max = g.yaw_deviation_min = g.yaw_deviation_max = 0.0f;
+    std::mt19937 rng(3);
+    CHECK(g.roll(0.0f, rng)[0] == doctest::Approx(-7.5f));
+    CHECK(g.roll(0.0f, rng)[1] == doctest::Approx(-0.75f));
+    CHECK(g.roll(10.0f, rng)[0] == doctest::Approx(-1.75f));
+    CHECK(g.roll(15.0f, rng)[0] == doctest::Approx(-1.75f));
+    CHECK(g.roll(5.0f, rng)[0] == doctest::Approx(-7.5f + 5.75f * 0.25f));
+    // The deviations: within them, either way.
+    float low = 0, high = 0;
+    for (int i = 0; i < 500; ++i) {
+        const float p = none.roll(0.0f, rng)[0];
+        CHECK(p >= -13.0f);
+        CHECK(p <= -7.0f);
+        low = std::min(low, p);
+        high = std::max(high, p);
+    }
+    CHECK(low < -12.0f);
+}
+
+TEST_CASE("Recoil: the view punch springs up and back to rest") {
+    sim::ViewPunch punch;
+    punch.kick(-7.5f, -0.75f);
+    float most = 0;
+    for (int i = 0; i < 6; ++i) {
+        punch.update(1.0f / 60.0f);
+        most = std::min(most, punch.pitch());
+    }
+    CHECK(most < -1.0f);         // Up (Source's pitch: down positive).
+    CHECK(punch.yaw() < 0.0f);   // And to the right.
+    for (int i = 0; i < 120; ++i) {
+        punch.update(1.0f / 60.0f);
+    }
+    CHECK(punch.pitch() == 0.0f); // At rest within two seconds.
+    CHECK(punch.yaw() == 0.0f);
+    // A step of 0.1 s: velocity 20 x -10 = -200 a second moves it -20,
+    // then the damping (1 - 0.9) leaves -20 a second and the spring (6.5,
+    // at most 2, x -20) adds 40.
+    sim::ViewPunch big;
+    big.kick(-10.0f, 0.0f);
+    big.update(0.1f);
+    CHECK(big.pitch() == doctest::Approx(-20.0f));
+    big.update(0.1f);
+    CHECK(big.pitch() == doctest::Approx(-20.0f + (-200.0f * 0.1f + 20.0f * 2.0f) * 0.1f));
+}
