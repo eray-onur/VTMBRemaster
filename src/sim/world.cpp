@@ -1328,14 +1328,13 @@ Player& World::arrive(const LevelChange& change, Character character) {
         // original carries the bonus over; no map ends inside one).
         c->stealth_bonus = 0;
     }
-    // A landmark with spawnflag 1 (314 of the 347) takes the player to
-    // itself, facing its angles; others keep where the player stood
-    // relative to the last map's. *Inferred, not disassembled* (the move is
-    // engine.dll's): the tutorial's "newgame" landmark is 1100 units from
-    // its warehouse exit, yet the original puts the player in the flat, on
-    // sm_pawnshop_1's "newgame" landmark (beside its info_player_start);
-    // the tutorial's own landmark stands on its start, at its angles.
-    const Entity* mark_entity = nullptr;
+    // The player's arrival (vampire.dll 0x101707c0, with the landmark's
+    // name): a landmark with spawnflag 1 (314 of the 347) takes the player
+    // to itself, facing its angles, the view too; with spawnflag 2 (14) to
+    // itself, facing as before; with neither, the player keeps where it
+    // stood relative to the last map's. Then the landmark's OnEnterMapHere
+    // fires, the player its activator (the haven's radio turned off).
+    Entity* mark_entity = nullptr;
     for (EntityId id : find_by_name(change.landmark)) {
         if (entities_[id]->classname() == "info_landmark") {
             mark_entity = entities_[id].get();
@@ -1345,9 +1344,14 @@ Player& World::arrive(const LevelChange& change, Character character) {
     if (mark_entity && (mark_entity->spawnflags() & 1) != 0) {
         player.teleport(*this, mark_entity->origin());
         player.turn_view(mark_entity->yaw());
+    } else if (mark_entity && (mark_entity->spawnflags() & 2) != 0) {
+        player.teleport(*this, mark_entity->origin());
     } else if (const auto mark = landmark(change.landmark)) {
         player.teleport(*this, {(*mark)[0] + change.offset[0], (*mark)[1] + change.offset[1],
                                 (*mark)[2] + change.offset[2]});
+    }
+    if (mark_entity) {
+        mark_entity->fire_output(*this, "OnEnterMapHere", player.id());
     }
     // Arriving in the next map's door back must not take the player back.
     touch_volumes(false);
