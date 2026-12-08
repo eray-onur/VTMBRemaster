@@ -1,13 +1,16 @@
 #include "openbl/anim/animation.hpp"
 #include "openbl/formats/mdl.hpp"
 #include "openbl/sim/character.hpp"
+#include "openbl/sim/damage.hpp"
 #include "openbl/sim/ranged.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
 #include "test_support.hpp"
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cmath>
+#include <random>
 
 using namespace openbl;
 
@@ -225,4 +228,59 @@ TEST_CASE("Reloading: the guns' keys, and how long their view models reload") {
     CHECK(seconds(ithaca.view_model, "ACT_VM_RELOAD_BEGIN") > 0.0f);
     CHECK(seconds(ithaca.view_model, "ACT_VM_RELOAD") > 0.0f);
     CHECK(seconds(ithaca.view_model, "ACT_VM_RELOAD_COMPLETE") > 0.0f);
+}
+
+TEST_CASE("Shots: a gun's damage, as RangedDamage reckons it") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    const sim::Character player = sim::Character::from_template(rules, "Player_Brujah", 1);
+    sim::Character thug = sim::Character::from_template(rules, "TutorialThug", 1);
+    thug.npc = true;
+    const sim::MeleeWeapon glock = sim::MeleeWeapon::from_activation(rules.item_defs.at("item_w_glock_17c").activations.front());
+    CHECK(glock.damage.dice == 2); // "2 Lethal Ranged_Combat DMG_BULLET": the base damage.
+    CHECK(glock.base_lethality == 9);
+    CHECK(glock.skill_requirement == 5);
+    const int lethality = std::max(1, sim::melee_attack_value(player, glock));
+    // The thug: a mortal (no defence roll) with nothing to soak a lethal hit.
+    REQUIRE_FALSE(thug.kindred);
+    REQUIRE(thug.trait(sim::soak_feat(sim::DamageKind::Lethal, glock.damage.bits, false)).value_or(0) == 0);
+    REQUIRE(thug.current("Automatic_Soak_Successes") == 0);
+    std::mt19937 rng(7);
+    const float lethal_filter = sim::damage_filter(thug, sim::DamageKind::Lethal, glock.damage.bits);
+    const sim::RangedHit h = sim::ranged_damage(player, thug, glock, 1.0f, rng);
+    MESSAGE("lethality " << h.lethality << ", damage " << h.damage);
+    CHECK(h.kind == sim::DamageKind::Lethal);
+    CHECK(h.lethality == lethality);
+    CHECK(h.soak == 0);
+    CHECK(h.defense == 0);
+    CHECK(h.through == lethality);
+    // Lethality that went through × BaseDamage × Multiplier.
+    CHECK(h.damage == doctest::Approx(static_cast<float>(lethality * 2) * lethal_filter));
+    // A volley's share: 3 of 8 pellets.
+    CHECK(sim::ranged_damage(player, thug, glock, 3.0f / 8.0f, rng).damage == doctest::Approx(h.damage * 3.0f / 8.0f));
+    // A kindred takes a gun's lethal damage as bashing, soaks it so, and
+    // rolls its defence; a template may disallow the change.
+    const sim::Character kindred = sim::Character::from_template(rules, "Player_Brujah", 1);
+    for (int n = 0; n < 20; ++n) {
+        const sim::RangedHit k = sim::ranged_damage(player, kindred, glock, 1.0f, rng);
+        CHECK(k.kind == sim::DamageKind::Bashing);
+        CHECK(k.soak <= k.lethality);
+        CHECK(k.defense >= 0);
+        CHECK(k.through == std::max(0, k.lethality - k.soak - k.defense));
+        CHECK(k.damage == doctest::Approx(static_cast<float>(k.through * 2) *
+                                          sim::damage_filter(kindred, sim::DamageKind::Bashing, glock.damage.bits)));
+    }
+    sim::Character gargoyle = sim::Character::from_template(rules, "Gargoyle", 1);
+    gargoyle.npc = true;
+    CHECK_FALSE(gargoyle.firearms_to_bashing);
+    CHECK(sim::ranged_damage(player, gargoyle, glock, 1.0f, rng).kind == sim::DamageKind::Lethal);
+    // A prop: the lethality times the base damage, by the share.
+    CHECK(sim::ranged_damage(player, glock, 0.5f) == doctest::Approx(static_cast<float>(lethality)));
+    // The shotguns fire 8 pellets a shot; the other guns one, at a round each.
+    CHECK(formats::vdata_field(rules.item_defs.at("item_w_ithaca_m_37").activations.front(), "Ammo_Fired") == "8");
+    CHECK(formats::vdata_field(rules.item_defs.at("item_w_glock_17c").activations.front(), "Ammo_Cost") == "1");
 }

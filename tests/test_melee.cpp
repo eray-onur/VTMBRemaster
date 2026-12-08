@@ -1048,7 +1048,7 @@ TEST_CASE("Melee integration: a map's ragdoll falls limp from where it is placed
 // the gang member's head meets his head's hitbox (group 1), one above him
 // nothing; the head doubles a shot's hits before the soak (vampire.dll's
 // TraceAttack, 0x10266780: sk_npc_head 2), gear makes them a hundredth.
-TEST_CASE("Melee integration: shots meet the hitboxes, the head's damage doubled") {
+TEST_CASE("Melee integration: shots meet the hitboxes and their groups") {
     const auto dir = test::game_dir();
     if (!dir) {
         MESSAGE("OPENBL_GAME_DIR not set; skipping");
@@ -1084,19 +1084,8 @@ TEST_CASE("Melee integration: shots meet the hitboxes, the head's damage doubled
     CHECK(game::player_hit_group_scale(1) == 2.0f);
     CHECK(game::player_hit_group_scale(2) == 1.0f);
     CHECK(game::player_hit_group_scale(10) == 1.0f);
-    // The hits doubled before the soak is taken: a margin of 2 (an attack
-    // of 3, 1 soaked) less the soak again is 1; in the head, 4 less 1.
-    const sim::Rules rules = sim::Rules::load(fs);
-    const sim::Character thug = sim::Character::from_template(rules, "Player_Brujah", 1);
-    sim::MeleeRoll roll;
-    roll.attack = 3;
-    roll.soak = 1;
-    const sim::DiceDamage shot{sim::DamageKind::Lethal, 2, 0};
-    const float body = sim::melee_damage(thug, roll, shot);
-    const float headshot = sim::melee_damage(thug, roll, shot, 2.0f);
-    MESSAGE("body " << body << ", head " << headshot);
-    CHECK(body == doctest::Approx(1.0f * sim::damage_filter(thug, shot.kind, shot.bits)));
-    CHECK(headshot == doctest::Approx(3.0f * sim::damage_filter(thug, shot.kind, shot.bits)));
+    // (The scales do not reach a gun's damage: sim::ranged_damage,
+    // tests/test_ranged.cpp.)
 }
 
 TEST_CASE("Melee integration: an NPC with a gun shoots the player from where he sees them") {

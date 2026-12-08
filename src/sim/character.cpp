@@ -746,6 +746,8 @@ Character Character::from_template(const Rules& rules, std::string_view template
             return parse_int(formats::vdata_field(t.general, key)).value_or(0) != 0;
         };
         c.burning_death = flag("Has_Burning_Death") || (c.kindred && !flag("Disallow_Kindred_Death"));
+        c.supernatural = flag("Supernatural");
+        c.firearms_to_bashing = !flag("Disallow_FirearmsToBashing");
     }
     static constexpr std::array<std::string_view, 4> kFilters{"DamageFilterBashing", "DamageFilterLethal",
                                                               "DamageFilterAggravated", "DamageFilterFlame"};

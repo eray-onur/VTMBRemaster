@@ -3404,11 +3404,14 @@ private:
     // A blow or a shot at something that is not a character (a physics
     // prop): the weapon's dice as the points, with its damage bits, from the
     // player's middle (docs/scripting/physics.md#damage). False if it takes none.
-    bool strike_prop(const sim::Player& player, sim::EntityId id, const sim::MeleeWeapon& weapon) {
+    // `shot_points`: a gun's damage (sim::ranged_damage); a blow's is its
+    // dice.
+    bool strike_prop(const sim::Player& player, sim::EntityId id, const sim::MeleeWeapon& weapon,
+                     std::optional<float> shot_points = std::nullopt) {
         const formats::Vec3 f = player.feet(), lo = player.mins(), hi = player.maxs();
         const formats::Vec3 middle{f[0] + (lo[0] + hi[0]) * 0.5f, f[1] + (lo[1] + hi[1]) * 0.5f,
                                    f[2] + (lo[2] + hi[2]) * 0.5f};
-        const float points = static_cast<float>(weapon.damage.dice);
+        const float points = shot_points.value_or(static_cast<float>(weapon.damage.dice));
         if (!simulation_->damage(id, {points, weapon.damage.bits, middle, player.id()})) {
             return false;
         }
@@ -5737,6 +5740,10 @@ private:
         gun_sizes_ = sim::CrosshairSizes::from_activation(a);
         gun_kick_ = sim::GunKick::from_activation(a);
         gun_rate_ = number("Attack_Rate", 0.5f);
+        // The activation's reader (0x1025935b): Ammo_Cost 0 by default,
+        // Ammo_Fired as many as it costs, at least 1.
+        gun_cost_ = std::max(0, static_cast<int>(number("Ammo_Cost", 0.0f)));
+        gun_pellets_ = std::max(1, static_cast<int>(number("Ammo_Fired", static_cast<float>(std::max(gun_cost_, 1)))));
         gun_size_ = std::max(item->second.magazine, 1);
         magazine(name); // Given loaded, unless a save says otherwise.
         gun_model_ = player_female_ && !item->second.wield_model_f.empty() ? item->second.wield_model_f
@@ -5915,9 +5922,9 @@ private:
         struck->push(at, {dir[0] / len * 4000.0f, dir[1] / len * 4000.0f, dir[2] / len * 4000.0f});
         std::cout << "(a ragdoll pushed) ";
     }
-    // A shot along `aim` from the eyes, scattered by the ranged accuracy;
-    // what it meets first, an NPC is hit: the attack value
-    // (Ranged_Combat) against soak, no defence, scaled by the hit group.
+    // A shot along `aim` from the eyes: its pellets scattered by the ranged
+    // accuracy; each thing they meet is struck once, by the share of them
+    // that met it (docs/scripting/melee.md#a-shots-damage).
     void fire(sim::Player& player, formats::Vec3 aim) {
         if (fight_clock_ < next_shot_) {
             return;
@@ -5939,24 +5946,26 @@ private:
             next_shot_ = fight_clock_ + view_seconds("ACT_VM_DRYFIRE", shooter);
             return;
         }
-        --rounds;
+        // Its Ammo_Cost, at most what is in (the bullet function, 0x102387b0;
+        // every gun's is 1).
+        rounds -= std::min(gun_cost_, rounds);
         sim::play_item_sound(*simulation_, readied_gun_, "attack", player.id());
         // Heard far off, through walls (docs/scripting/perception.md); and
         // Obfuscate's cover broken below level 3.
         simulation_->make_noise(sim::NoiseType::PlayerGunshotBase, player.eye(), player.id());
         simulation_->perception().note_player_action(sim::kObfuscateAttacking);
         view_activity(rounds > 0 ? "ACT_VM_PRIMARYATTACK" : "ACT_VM_EMPTIED");
-        // Scattered by the player's ranged accuracy (0x10268170 takes the
-        // player's for the shot, not the gun's SpreadAngle, an NPC's), as it
-        // was before the shot; the shot then blooms it (0x10160560).
+        // Each of its Ammo_Fired pellets (FireBullets, 0x10268900; 8 for the
+        // shotguns) scattered on its own by the player's ranged accuracy
+        // (0x10268170 takes the player's for the shot, not the gun's
+        // SpreadAngle, an NPC's), as it was before the shot; the shot then
+        // blooms it (0x10160560).
         formats::Vec3 side{-aim[1], aim[0], 0};
         const float sl = std::max(std::hypot(side[0], side[1]), 1e-3f);
         side = {side[0] / sl, side[1] / sl, 0};
         const formats::Vec3 up{aim[1] * side[2] - aim[2] * side[1], aim[2] * side[0] - aim[0] * side[2],
                                aim[0] * side[1] - aim[1] * side[0]};
-        aim = sim::spread_direction(aim, side, up, accuracy_.spread(), melee_rng_);
-        const float al = std::max(std::hypot(aim[0], aim[1], aim[2]), 1e-6f);
-        aim = {aim[0] / al, aim[1] / al, aim[2] / al};
+        const float spread = accuracy_.spread();
         const float skill = shooter ? static_cast<float>(shooter->trait(gun_weapon_.feat).value_or(0)) : 0.0f;
         accuracy_.fired(gun_sizes_, skill);
         // The kick (0x102397b0, after the shot, 0x10255ad5): the view
@@ -5964,141 +5973,206 @@ private:
         const auto [kick_pitch, kick_yaw] = gun_kick_.roll(skill, melee_rng_);
         punch_.kick(kick_pitch, kick_yaw);
         const formats::Vec3 eye = player.eye();
-        const formats::Vec3 end{eye[0] + aim[0] * 8192, eye[1] + aim[1] * 8192, eye[2] + aim[2] * 8192};
-        // An NPC's box is met first, then its hitboxes, posed as it is drawn
-        // (the original traces them, MASK_SHOT): through the box between its
-        // limbs, the shot goes on past it; the group struck scales the
-        // damage (docs/scripting/damage.md#hit-groups).
-        formats::Vec3 from = eye;
-        sim::Trace t;
-        sim::EntityId id = sim::kNoEntity;
-        const sim::Entity* e = nullptr;
-        sim::Character* victim = nullptr;
-        std::int32_t group = 0;
-        std::int32_t hit_bone = -1;          // The hitbox's bone it meets.
-        std::optional<formats::Vec3> hit_at; // Where.
-        for (int pass = 0; pass < 4; ++pass) {
-            t = simulation_->trace(from, end, {0, 0, 0}, {0, 0, 0},
-                                   sim::contents::Solid | sim::contents::Moveable | sim::contents::Window |
-                                       sim::contents::Monster | sim::contents::Debris,
-                                   player.id());
-            id = static_cast<sim::EntityId>(t.entity);
-            e = t.entity >= 0 ? simulation_->entity(id) : nullptr;
-            victim = e && sim::npc_character_class(e->classname()) ? simulation_->character(id) : nullptr;
-            if (!victim || sim::dead(*victim)) {
-                break;
+        struct Pellet {
+            formats::Vec3 dir{}, end{};
+            sim::Trace t;
+            sim::EntityId id = sim::kNoEntity;
+            const sim::Entity* e = nullptr;
+            sim::Character* victim = nullptr;
+            std::int32_t group = 0;          // The hit group it meets.
+            std::int32_t bone = -1;          // The hitbox's bone.
+            std::optional<formats::Vec3> at; // Where.
+        };
+        std::vector<Pellet> pellets;
+        for (int n = 0; n < gun_pellets_; ++n) {
+            Pellet p;
+            p.dir = sim::spread_direction(aim, side, up, spread, melee_rng_);
+            const float pl = std::max(std::hypot(p.dir[0], p.dir[1], p.dir[2]), 1e-6f);
+            p.dir = {p.dir[0] / pl, p.dir[1] / pl, p.dir[2] / pl};
+            // As far as the original's shots reach (the bullet function's
+            // distance, 56755.84 units).
+            constexpr float kReach = 56755.84f;
+            p.end = {eye[0] + p.dir[0] * kReach, eye[1] + p.dir[1] * kReach, eye[2] + p.dir[2] * kReach};
+            // An NPC's box is met first, then its hitboxes, posed as it is
+            // drawn (the original traces them, MASK_SHOT): through the box
+            // between its limbs, the pellet goes on past it.
+            formats::Vec3 from = eye;
+            for (int pass = 0; pass < 4; ++pass) {
+                p.t = simulation_->trace(from, p.end, {0, 0, 0}, {0, 0, 0},
+                                         sim::contents::Solid | sim::contents::Moveable | sim::contents::Window |
+                                             sim::contents::Monster | sim::contents::Debris,
+                                         player.id());
+                p.id = static_cast<sim::EntityId>(p.t.entity);
+                p.e = p.t.entity >= 0 ? simulation_->entity(p.id) : nullptr;
+                p.victim = p.e && sim::npc_character_class(p.e->classname()) ? simulation_->character(p.id) : nullptr;
+                if (!p.victim || sim::dead(*p.victim)) {
+                    break;
+                }
+                const auto bones = characters_ ? characters_->bone_pose(static_cast<std::int32_t>(p.id)) : std::nullopt;
+                const formats::MdlFile* mdl = hitbox_model(std::string(p.e->value("model")));
+                if (!bones || !mdl || mdl->hitbox_sets.empty()) {
+                    break; // (Not posed yet: its box.)
+                }
+                if (const auto hit = game::trace_hitboxes(*mdl, *bones, from, p.end)) {
+                    p.group = hit->group;
+                    p.bone = hit->bone;
+                    p.at = formats::Vec3{from[0] + (p.end[0] - from[0]) * hit->fraction,
+                                         from[1] + (p.end[1] - from[1]) * hit->fraction,
+                                         from[2] + (p.end[2] - from[2]) * hit->fraction};
+                    break;
+                }
+                const float out = leaves_npc_box(from, p.end, p.e->position());
+                for (int k = 0; k < 3; ++k) {
+                    from[k] = from[k] + (p.end[k] - from[k]) * out + p.dir[k] * 0.5f;
+                }
+                p.victim = nullptr;
+                p.e = nullptr;
+                p.t = {};
             }
-            const auto bones = characters_ ? characters_->bone_pose(static_cast<std::int32_t>(id)) : std::nullopt;
-            const formats::MdlFile* mdl = hitbox_model(std::string(e->value("model")));
-            if (!bones || !mdl || mdl->hitbox_sets.empty()) {
-                break; // (Not posed yet: its box.)
-            }
-            if (const auto hit = game::trace_hitboxes(*mdl, *bones, from, end)) {
-                group = hit->group;
-                hit_bone = hit->bone;
-                hit_at = formats::Vec3{from[0] + (end[0] - from[0]) * hit->fraction,
-                                       from[1] + (end[1] - from[1]) * hit->fraction,
-                                       from[2] + (end[2] - from[2]) * hit->fraction};
-                break;
-            }
-            const float out = leaves_npc_box(from, end, e->position());
-            for (int k = 0; k < 3; ++k) {
-                from[k] = from[k] + (end[k] - from[k]) * out + aim[k] * 0.5f;
-            }
-            victim = nullptr;
-            e = nullptr;
-            t = {};
-        }
-        push_ragdoll(player, eye, t.fraction < 1.0f ? t.end : end);
-        {
-            // Its tracer, from a little ahead of the eyes (FX_PlayerTracer's
-            // start: the source plus 4 along the view, half a unit down).
-            const formats::Vec3 source{eye[0] + aim[0] * 4.0f, eye[1] + aim[1] * 4.0f, eye[2] + aim[2] * 4.0f - 0.5f};
-            add_tracer(source, hit_at ? *hit_at : (t.fraction < 1.0f ? t.end : end), true, settings_.time);
+            pellets.push_back(p);
         }
         const sim::Character* me = player.character();
         std::cout << "shot (" << rounds << " left)";
-        if (victim && !sim::dead(*victim)) {
+        // What the pellets met, counted: each thing struck is struck once,
+        // by the share of the pellets that met it (FireBullets gathers them,
+        // 0x10268b9a, then RangedDamage for each with hits / pellets).
+        std::map<sim::EntityId, int> struck;            // Living NPCs and props, by pellets.
+        std::map<sim::EntityId, const Pellet*> last_on; // The last pellet on each.
+        for (const Pellet& p : pellets) {
+            push_ragdoll(player, eye, p.t.fraction < 1.0f ? p.t.end : p.end);
+            // Its tracer, from a little ahead of the eyes (FX_PlayerTracer's
+            // start: the source plus 4 along the view, half a unit down).
+            const formats::Vec3 source{eye[0] + p.dir[0] * 4.0f, eye[1] + p.dir[1] * 4.0f,
+                                       eye[2] + p.dir[2] * 4.0f - 0.5f};
+            add_tracer(source, p.at ? *p.at : (p.t.fraction < 1.0f ? p.t.end : p.end), true, settings_.time);
+            const bool living = p.victim && !sim::dead(*p.victim);
+            if (living || (!p.victim && p.t.fraction < 1.0f && p.t.entity > 0 && p.e)) {
+                ++struck[p.id];
+                last_on[p.id] = &p;
+            }
+        }
+        const float pellet_count = static_cast<float>(pellets.size());
+        // The props struck: the lethality times the Dmg's number, by the
+        // share of the pellets (CBaseEntity::TraceAttack, 0x100a7de0, has no
+        // soak; sim::ranged_damage).
+        std::map<sim::EntityId, bool> prop_took;
+        for (const auto& [id, hits] : struck) {
+            const Pellet& p = *last_on[id];
+            if (p.victim) {
+                continue;
+            }
+            const float share = static_cast<float>(hits) / pellet_count;
+            const float points = me ? sim::ranged_damage(*me, gun_weapon_, share)
+                                    : static_cast<float>(gun_weapon_.damage.dice) * share;
+            prop_took[id] = strike_prop(player, id, gun_weapon_, points);
+        }
+        // Each pellet's impact where it met the world or a prop. A prop that
+        // takes the damage, norm; one that takes none, soak. The world:
+        // *OpenBL's* norm, the surface's own bullet_norm_impact (the
+        // original's world takes no damage, so its shots count as soaked and
+        // play default's bullet_soak_impact1.wav). *OpenBL's:* every pellet
+        // makes its impact and hole; the original's volley makes one for each
+        // thing struck, on the last pellet's line (docs/scripting/damage.md,
+        // oddity 7).
+        bool world_hit = false;
+        for (const Pellet& p : pellets) {
+            if (p.victim || p.t.fraction >= 1.0f) {
+                continue;
+            }
+            const bool world = p.t.entity <= 0 || !p.e;
+            const auto took = prop_took.find(p.id);
+            const bool norm = world || (took != prop_took.end() && took->second);
+            world_hit = world_hit || world;
+            show_impact(surface_hit(p.t), readied_gun_, norm ? sim::ImpactOutcome::Norm : sim::ImpactOutcome::Soak);
+            bullet_hole(p.t, readied_gun_);
+        }
+        for (const auto& [id, took] : prop_took) {
+            if (took) {
+                std::cout << ": hits " << simulation_->entity(id)->classname();
+            }
+        }
+        bool npc_hit = false;
+        for (const auto& [id, hits] : struck) {
+            const Pellet& last = *last_on[id];
+            sim::Character* victim = last.victim;
+            const sim::Entity* e = last.e;
+            if (!victim || !me || !e) {
+                continue;
+            }
+            npc_hit = true;
             simulation_->perception().note_player_action(sim::kObfuscateAttackingNotStealth);
-        }
-        if (!victim || !me || sim::dead(*victim)) {
-            if (t.fraction < 1.0f && !victim) {
-                // The surface struck: its impact. A prop that takes the
-                // damage, norm; one that takes none, soak. The world:
-                // *OpenBL's* norm, the surface's own bullet_norm_impact (the
-                // original's world takes no damage, so its shots count as
-                // soaked and play default's bullet_soak_impact1.wav).
-                const bool world = t.entity <= 0;
-                const bool took = !world && e && strike_prop(player, id, gun_weapon_);
-                show_impact(surface_hit(t), readied_gun_, world || took ? sim::ImpactOutcome::Norm : sim::ImpactOutcome::Soak);
-                bullet_hole(t, readied_gun_);
-                if (took) {
-                    std::cout << ": hits " << e->classname() << "\n";
-                    return;
+            npc_combat_.provoke(*simulation_, id);
+            zombies_.provoke(id);
+            const bool zombie = sim::zombie_class(e->classname());
+            const bool werewolf = sim::werewolf_class(e->classname());
+            // The share of the pellets that met it (the damage info's scale).
+            // A zombie's head replaces it with zombie_headshot_mod (10)
+            // (CNPC_VZombie::TraceAttack, 0x103e0430), and blood bursts from
+            // its head. *OpenBL's:* the head is the last pellet's on it (the
+            // original's, the volley's last pellet's line).
+            float multiplier = static_cast<float>(hits) / pellet_count;
+            if (zombie && last.group == 1) {
+                multiplier = sim::kZombieHeadshotMod;
+                const formats::Vec3 zat = e->position();
+                sim::World::ExplosionEffect fx;
+                fx.origin = {zat[0], zat[1], zat[2] + 64.0f};
+                fx.particle = "zombie_headshot_dmg_emitter";
+                fx.particle_seconds = 2.0f;
+                simulation_->request_explosion_effect(std::move(fx));
+            }
+            const sim::RangedHit h = sim::ranged_damage(*me, *victim, gun_weapon_, multiplier, melee_rng_);
+            const float points = h.damage;
+            static const char* const kGroups[] = {"", " in the head", " in the chest", " in the stomach", " in the left arm",
+                                                  " in the right arm", " in the left leg", " in the right leg"};
+            std::cout << ": hits " << (e->targetname().empty() ? e->classname() : e->targetname());
+            if (last.group > 0 && last.group < 8) {
+                std::cout << kGroups[last.group];
+            }
+            const bool killed = simulation_->hurt_npc(id, points, gun_weapon_.damage.bits, player.id());
+            criminal_attack(readied_gun_);
+            if (!killed && !zombie && !werewolf && !npc_combat_.armed(*simulation_, id)) {
+                npc_reactions_.struck(*simulation_, npc_actions_, id, fight_clock_);
+            }
+            // Each pellet's impact on the hitbox it met (RangedDamage,
+            // 0x10268330): norm with damage done, soak with none.
+            for (const Pellet& p : pellets) {
+                if (p.id != id || p.victim != victim) {
+                    continue;
                 }
+                const ImpactHit hit = character_hit(id, static_cast<std::int32_t>(id), std::string(e->value("model")),
+                                                    p.at ? *p.at : p.t.end, {-p.dir[0], -p.dir[1], -p.dir[2]}, p.bone);
+                show_impact(hit, readied_gun_, points > 0 ? sim::ImpactOutcome::Norm : sim::ImpactOutcome::Soak);
+                body_mark(hit, static_cast<std::int32_t>(id), readied_gun_, points <= 0);
             }
-            std::cout << (t.fraction < 1.0f ? ": hits the world\n" : ": misses\n");
-            return;
-        }
-        npc_combat_.provoke(*simulation_, id);
-        zombies_.provoke(id);
-        const bool zombie = sim::zombie_class(e->classname());
-        const bool werewolf = sim::werewolf_class(e->classname());
-        sim::MeleeRoll roll = sim::roll_melee(*me, *victim, gun_weapon_, melee_rng_);
-        roll.defense = 0;
-        // A zombie shot in the head (CNPC_VZombie::TraceAttack, 0x103e0430):
-        // the shot's multiplier is zombie_headshot_mod (10), over the head's
-        // own scale; blood bursts from its head.
-        float scale = game::npc_hit_group_scale(group);
-        if (zombie && group == 1) {
-            scale *= sim::kZombieHeadshotMod;
-            const formats::Vec3 zat = e->position();
-            sim::World::ExplosionEffect fx;
-            fx.origin = {zat[0], zat[1], zat[2] + 64.0f};
-            fx.particle = "zombie_headshot_dmg_emitter";
-            fx.particle_seconds = 2.0f;
-            simulation_->request_explosion_effect(std::move(fx));
-        }
-        const float points = sim::melee_damage(*victim, roll, gun_weapon_.damage, scale);
-        static const char* const kGroups[] = {"", " in the head", " in the chest", " in the stomach", " in the left arm",
-                                              " in the right arm", " in the left leg", " in the right leg"};
-        if (group > 0 && group < 8) {
-            std::cout << kGroups[group];
-        }
-        const bool killed = simulation_->hurt_npc(id, points, gun_weapon_.damage.bits, player.id());
-        criminal_attack(readied_gun_);
-        if (!killed && !zombie && !werewolf && !npc_combat_.armed(*simulation_, id)) {
-            npc_reactions_.struck(*simulation_, npc_actions_, id, fight_clock_);
-        }
-        // Its impact on the hitbox it meets (RangedDamage, 0x10268330): norm
-        // with damage done, soak with none.
-        {
-            const ImpactHit hit = character_hit(id, static_cast<std::int32_t>(id), std::string(e->value("model")),
-                                                hit_at ? *hit_at : t.end, {-aim[0], -aim[1], -aim[2]}, hit_bone);
-            show_impact(hit, readied_gun_, points > 0 ? sim::ImpactOutcome::Norm : sim::ImpactOutcome::Soak);
-            body_mark(hit, static_cast<std::int32_t>(id), readied_gun_, points <= 0);
-        }
-        // Blood behind it, by the attack value; none for less than a point,
-        // nor for a shot in the head that kills (the NPC's TraceAttack,
-        // 0x10266780).
-        if (points >= 1.0f && !(group == 1 && killed)) {
-            bleed(hit_at ? *hit_at : t.end, unit(aim), gun_bleed_bits(readied_gun_), static_cast<float>(roll.attack), id);
-        }
-        npc_combat_.interrupt(id);
-        if (!zombie && !werewolf) {
-            npc_actions_.react(*simulation_, id, player.feet(), sim::DefenderReaction::Hit, nullptr, {}, killed, 0.0f,
-                               fight_clock_, melee_rng_);
-        }
-        if (killed && !werewolf && (!zombie || game::Zombies::ragdolls(*e))) {
-            if (characters_) {
-                characters_->set_weapon(static_cast<std::int32_t>(id), {});
+            // Blood behind it, by the attack value; none for less than a
+            // point, nor for a shot in the head that kills (the NPC's
+            // TraceAttack, 0x10266780).
+            if (points >= 1.0f && !(last.group == 1 && killed)) {
+                bleed(last.at ? *last.at : last.t.end, last.dir, gun_bleed_bits(readied_gun_),
+                      static_cast<float>(h.lethality), id);
             }
-            dying_[id] = {aim[0] * 80.0f, aim[1] * 80.0f, 20.0f}; // Limp, pushed by the shot.
+            npc_combat_.interrupt(id);
+            if (!zombie && !werewolf) {
+                npc_actions_.react(*simulation_, id, player.feet(), sim::DefenderReaction::Hit, nullptr, {}, killed,
+                                   0.0f, fight_clock_, melee_rng_);
+            }
+            if (killed && !werewolf && (!zombie || game::Zombies::ragdolls(*e))) {
+                if (characters_) {
+                    characters_->set_weapon(static_cast<std::int32_t>(id), {});
+                }
+                dying_[id] = {last.dir[0] * 80.0f, last.dir[1] * 80.0f, 20.0f}; // Limp, pushed by the shot.
+            }
+            std::cout << (pellets.size() > 1 ? " (" + std::to_string(hits) + " of " + std::to_string(pellets.size()) +
+                                                   " pellets)"
+                                             : std::string())
+                      << ", lethality " << h.lethality << " - soak " << h.soak << " - defence " << h.defense << " = "
+                      << h.through << ", " << static_cast<int>(points) << " damage, " << sim::hit_points(*victim)
+                      << " of " << victim->current("Max_Health") << " left" << (killed ? ": dead" : "");
         }
-        std::cout << ": hits " << (e->targetname().empty() ? e->classname() : e->targetname()) << ", attack "
-                  << roll.attack << " - soak " << roll.soak << " = " << roll.margin() << ", "
-                  << static_cast<int>(points) << " damage, " << sim::hit_points(*victim) << " of "
-                  << victim->current("Max_Health") << " left" << (killed ? ": dead" : "") << "\n";
+        if (!npc_hit && prop_took.empty()) {
+            std::cout << (world_hit ? ": hits the world" : ": misses");
+        }
+        std::cout << "\n";
     }
     bool gun_ready_ = false;
     std::string gun_view_model_, vm_activity_;
@@ -6106,6 +6180,9 @@ private:
     std::optional<render::ViewModel> view_model_;
     sim::MeleeWeapon gun_weapon_;
     float gun_rate_ = 0.5f, next_shot_ = 0;
+    // The readied gun's Ammo_Cost (rounds a shot takes) and Ammo_Fired
+    // (pellets a shot fires).
+    int gun_cost_ = 1, gun_pellets_ = 1;
     // The reload under way (docs/scripting/melee.md#reloading): when its
     // animation ends (the world's clock); a round-at-a-time gun's
     // (reload_single), whether the animation was ACT_VM_RELOAD_BEGIN, and
@@ -7231,8 +7308,18 @@ private:
             hit = character_hit(blow.victim, static_cast<std::int32_t>(blow.victim), std::string(v->value("model")), point,
                                 box_face_normal(point, lo, hi));
         }
-        std::cout << ": attack " << roll.attack << " - defence " << roll.defense << " - soak " << roll.soak << " = "
-                  << roll.margin();
+        // A shot (docs/scripting/melee.md#a-shots-damage): the share of the
+        // volley's pellets through its hull.
+        std::optional<sim::RangedHit> shot_hit;
+        if (blow.shot) {
+            const float multiplier = blow.share * static_cast<float>(1 + blow.pellets.size());
+            shot_hit = sim::ranged_damage(*attacker, *victim, *weapon, multiplier, melee_rng_);
+            std::cout << ": lethality " << shot_hit->lethality << " - soak " << shot_hit->soak << " - defence "
+                      << shot_hit->defense << " = " << shot_hit->through;
+        } else {
+            std::cout << ": attack " << roll.attack << " - defence " << roll.defense << " - soak " << roll.soak << " = "
+                      << roll.margin();
+        }
         const auto* reactions = blow.hit ? &blow.hit->reactions : nullptr;
         if (blow.attack && !zombie) {
             const sim::DefenderReaction reaction = sim::defender_reaction(victim->rules().health, roll.margin());
@@ -7254,7 +7341,7 @@ private:
                 return;
             }
         }
-        const float points = sim::melee_damage(*victim, roll, weapon->damage);
+        const float points = shot_hit ? shot_hit->damage : sim::melee_damage(*victim, roll, weapon->damage);
         const bool killed = simulation_->hurt_npc(blow.victim, points, weapon->damage.bits, blow.attacker);
         show_impact(hit, item,
                     points <= 0 ? sim::ImpactOutcome::Soak : blow.attack ? sim::ImpactOutcome::Crit : sim::ImpactOutcome::Norm);
@@ -7264,7 +7351,7 @@ private:
         if (points >= 1.0f) {
             bleed(hit.point, unit({at[0] - from[0], at[1] - from[1], 0.0f}),
                   blow.shot ? gun_bleed_bits(item) : weapon->damage.bits,
-                  static_cast<float>(blow.shot ? roll.attack : weapon->damage.dice), blow.victim);
+                  static_cast<float>(shot_hit ? shot_hit->lethality : weapon->damage.dice), blow.victim);
         }
         if (!killed) {
             npc_combat_.provoke(*simulation_, blow.victim, blow.attacker);
@@ -7367,65 +7454,86 @@ private:
             return;
         }
         if (!blow.attack) {
-            // A shot: no dodging nor blocking it; the attack against soak,
-            // scaled by the group of the player's hitboxes it meets (the
-            // player's TraceAttack, 0x10162c60: the head doubled); through
-            // the box but none of them, it misses (docs/scripting/damage.md#hit-groups).
-            std::int32_t group = 0;
-            std::int32_t hit_bone = -1;
-            std::optional<formats::Vec3> hit_at;
-            if (blow.shot && characters_ && !body_model_.empty()) {
-                const auto bones = characters_->bone_pose(render::CharacterRenderer::kPlayerBody);
-                const formats::MdlFile* mdl = hitbox_model(body_model_);
-                if (bones && mdl && !mdl->hitbox_sets.empty()) {
-                    const auto hit = game::trace_hitboxes(*mdl, *bones, (*blow.shot)[0], (*blow.shot)[1]);
-                    if (!hit) {
-                        std::cout << (e->targetname().empty() ? e->classname() : e->targetname())
-                                  << "'s shot passes you by\n";
-                        // On past the player, to what it meets: its impact and hole.
-                        const sim::Trace on = simulation_->trace((*blow.shot)[0], (*blow.shot)[1], {0, 0, 0}, {0, 0, 0},
-                                                                 sim::contents::Solid | sim::contents::Moveable,
-                                                                 blow.attacker);
-                        if (on.fraction < 1.0f && !on.start_solid) {
-                            const std::string item(e->value("additionalequipment"));
-                            show_impact(surface_hit(on), item, sim::ImpactOutcome::Norm);
-                            bullet_hole(on, item);
-                        }
-                        return;
-                    }
-                    group = hit->group;
-                    hit_bone = hit->bone;
-                    const auto& [s0, s1] = *blow.shot;
-                    hit_at = formats::Vec3{s0[0] + (s1[0] - s0[0]) * hit->fraction, s0[1] + (s1[1] - s0[1]) * hit->fraction,
-                                           s0[2] + (s1[2] - s0[2]) * hit->fraction};
-                }
+            // A shot (docs/scripting/melee.md#a-shots-damage): no dodging nor
+            // blocking it. Each line of the volley through the player's box
+            // meets the player's hitboxes or passes them by, and the player
+            // is struck once, by the share of the pellets that met them. The
+            // group met does not scale it (the player's TraceAttack,
+            // 0x10162c60, scales a damage the dice damage overrides).
+            const std::string item(e->value("additionalequipment"));
+            std::vector<std::array<formats::Vec3, 2>> lines;
+            if (blow.shot) {
+                lines.push_back(*blow.shot);
             }
-            roll.defense = 0;
-            const float points = sim::melee_damage(*me, roll, weapon->damage, game::player_hit_group_scale(group));
-            const int taken = player.hurt(*simulation_, points, weapon->damage.bits);
-            {
-                // Its impact on the hitbox it meets: norm with damage, else soak.
+            lines.insert(lines.end(), blow.pellets.begin(), blow.pellets.end());
+            struct Met {
+                std::array<formats::Vec3, 2> line{};
+                std::int32_t group = 0, bone = -1;
+                std::optional<formats::Vec3> at;
+            };
+            std::vector<Met> met;
+            const auto bones = characters_ && !body_model_.empty()
+                                   ? characters_->bone_pose(render::CharacterRenderer::kPlayerBody)
+                                   : std::nullopt;
+            const formats::MdlFile* mdl = bones ? hitbox_model(body_model_) : nullptr;
+            const bool boxes = bones && mdl && !mdl->hitbox_sets.empty();
+            for (const auto& line : lines) {
+                if (!boxes) {
+                    met.push_back({line});
+                    continue;
+                }
+                const auto hit = game::trace_hitboxes(*mdl, *bones, line[0], line[1]);
+                if (!hit) {
+                    // On past the player, to what it meets: its impact and hole.
+                    const sim::Trace on = simulation_->trace(line[0], line[1], {0, 0, 0}, {0, 0, 0},
+                                                             sim::contents::Solid | sim::contents::Moveable, blow.attacker);
+                    if (on.fraction < 1.0f && !on.start_solid) {
+                        show_impact(surface_hit(on), item, sim::ImpactOutcome::Norm);
+                        bullet_hole(on, item);
+                    }
+                    continue;
+                }
+                const auto& [s0, s1] = line;
+                met.push_back({line, hit->group, hit->bone,
+                               formats::Vec3{s0[0] + (s1[0] - s0[0]) * hit->fraction, s0[1] + (s1[1] - s0[1]) * hit->fraction,
+                                             s0[2] + (s1[2] - s0[2]) * hit->fraction}});
+            }
+            const std::string who = e->targetname().empty() ? std::string(e->classname()) : std::string(e->targetname());
+            if (met.empty()) {
+                std::cout << who << "'s shot passes you by" << std::endl;
+                return;
+            }
+            const float multiplier = blow.share * static_cast<float>(met.size());
+            const sim::RangedHit h = sim::ranged_damage(*attacker, *me, *weapon, multiplier, melee_rng_);
+            const int taken = player.hurt(*simulation_, h.damage, weapon->damage.bits);
+            // Each line's impact on the hitbox it met: norm with damage, else soak.
+            ImpactHit last = player_blow_hit(player, e->position());
+            for (const Met& m : met) {
                 ImpactHit hit = player_blow_hit(player, e->position());
-                if (hit_at && blow.shot) {
-                    const auto& [s0, s1] = *blow.shot;
+                if (m.at) {
+                    const auto& [s0, s1] = m.line;
                     const float dx = s0[0] - s1[0], dy = s0[1] - s1[1], dz = s0[2] - s1[2];
                     const float d = std::max(std::sqrt(dx * dx + dy * dy + dz * dz), 1e-3f);
-                    hit = character_hit(player.id(), render::CharacterRenderer::kPlayerBody, body_model_, *hit_at,
-                                        {dx / d, dy / d, dz / d}, hit_bone);
+                    hit = character_hit(player.id(), render::CharacterRenderer::kPlayerBody, body_model_, *m.at,
+                                        {dx / d, dy / d, dz / d}, m.bone);
                 }
-                show_impact(hit, e->value("additionalequipment"), taken > 0 ? sim::ImpactOutcome::Norm : sim::ImpactOutcome::Soak);
-                body_mark(hit, render::CharacterRenderer::kPlayerBody, e->value("additionalequipment"), taken <= 0);
-                if (points >= 1.0f && blow.shot) {
-                    // Blood behind the player, by the NPC's attack value.
-                    const auto& [s0, s1] = *blow.shot;
-                    bleed(hit.point, unit({s1[0] - s0[0], s1[1] - s0[1], s1[2] - s0[2]}),
-                          gun_bleed_bits(e->value("additionalequipment")), static_cast<float>(roll.attack), player.id());
-                }
+                show_impact(hit, item, taken > 0 ? sim::ImpactOutcome::Norm : sim::ImpactOutcome::Soak);
+                body_mark(hit, render::CharacterRenderer::kPlayerBody, item, taken <= 0);
+                last = hit;
             }
-            std::cout << (e->targetname().empty() ? e->classname() : e->targetname())
-                      << (group == 1 ? " shoots you in the head: attack " : " shoots you: attack ") << roll.attack
-                      << " - soak " << roll.soak << " = " << roll.margin() << ", " << taken << " damage, "
-                      << sim::hit_points(*me) << " left\n";
+            if (h.damage >= 1.0f) {
+                // Blood behind the player, by the NPC's attack value.
+                const auto& [s0, s1] = met.back().line;
+                bleed(last.point, unit({s1[0] - s0[0], s1[1] - s0[1], s1[2] - s0[2]}), gun_bleed_bits(item),
+                      static_cast<float>(h.lethality), player.id());
+            }
+            std::cout << who << (met.back().group == 1 ? " shoots you in the head" : " shoots you")
+                      << (lines.size() > 1 || blow.share < 1.0f
+                              ? " (" + std::to_string(met.size()) + " of " +
+                                    std::to_string(static_cast<int>(std::lround(1.0f / blow.share))) + " pellets)"
+                              : std::string())
+                      << ": lethality " << h.lethality << " - soak " << h.soak << " - defence " << h.defense << " = "
+                      << h.through << ", " << taken << " damage, " << sim::hit_points(*me) << " left" << std::endl;
             return;
         }
         const sim::DefenderReaction reaction = sim::defender_reaction(me->rules().health, roll.margin());

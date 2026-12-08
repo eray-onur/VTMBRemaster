@@ -230,6 +230,12 @@ public:
     // The template's General "Kindred": vampires soak with the Kindred soak
     // feats (openbl/sim/damage.hpp).
     bool kindred = true;
+    // The template's General "Supernatural" (CBaseCombatCharacter::
+    // IsSupernatural, vampire.dll 0x10337ff0: a kindred, or this), and
+    // whether its "Disallow_FirearmsToBashing" leaves a gun's lethal damage
+    // lethal on it (the template's bytes +0x8f, +0x9f; sim::ranged_damage).
+    bool supernatural = false;
+    bool firearms_to_bashing = true;
     // Burns to ash as it dies (docs/scripting/damage.md#burning-death): the
     // template's General "Has_Burning_Death", or a kindred without
     // "Disallow_Kindred_Death" (vampire.dll 0x10207df0, which CreateCorpse

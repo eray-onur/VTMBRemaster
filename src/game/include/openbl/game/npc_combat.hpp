@@ -89,6 +89,12 @@ struct NpcBlow {
     // Whom it lands on: kNoEntity the player, else an NPC (a follower's
     // fight, docs/scripting/followers.md#their-relationships).
     sim::EntityId victim = sim::kNoEntity;
+    // A volley's other pellets through the box (a shotgun's Ammo_Fired 8),
+    // and what each line counts for: one over the pellets fired (the
+    // damage's multiplier is that times the lines that strike;
+    // sim::ranged_damage).
+    std::vector<std::array<formats::Vec3, 2>> pellets;
+    float share = 1.0f;
 };
 
 // The weapon class NPC models name a gun's activities by
@@ -229,6 +235,7 @@ public:
         float left = 0;  // How much further it flies.
         std::string particles; // Its trail (projectile_particles).
         sim::EntityId victim = sim::kNoEntity; // Whom it was fired at (kNoEntity: the player).
+        float share = 1.0f; // One over its volley's pellets (FireBullets' projectiles).
     };
     const std::vector<Bullet>& bullets() const { return bullets_; }
     // While the player's Celerity is 3 or more, others' bullets fly as
@@ -457,6 +464,7 @@ private:
         float spread = 0;      // SpreadAngle, degrees across.
         float range = 0;       // Range, in units (OpenBL: 40 a unit of Range).
         float attack_rate = 0; // Attack_Rate.
+        int pellets = 1;       // Ammo_Fired: pellets a shot fires.
         float npc_rate_min = 1, npc_rate_max = 2.5f, npc_rate_range = 120; // NPC_Attack_Rate_Min/Max/Base_Range.
         // Its magazine (the gun's Magazine Size; 0: none): fired empty, it
         // reloads once its last shot has played, and is full after.

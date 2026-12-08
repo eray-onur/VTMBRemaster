@@ -139,10 +139,31 @@ bool avoids(DefenderReaction reaction);
 // less the defender's Automatic_Soak_Successes and, unless aggravated, the
 // soak rolled (at most the hits; the soak counts against both the margin and
 // the damage, as in the original); times the defender's damage filter. The
-// hits are first scaled by `scale` (a shot's hit group: the head's doubled,
-// game::npc_hit_group_scale), before the soak, as the original's TraceAttack
-// scales the damage before it is taken.
+// hits are first scaled by `scale`, before the soak. (A gun's hit is
+// ranged_damage's.)
 float melee_damage(const Character& defender, const MeleeRoll& roll, const DiceDamage& damage, float scale = 1.0f);
+
+// A gun's hit on a character, as RangedDamage (vampire.dll 0x10268330) and
+// the damage callback (0x1022f640) reckon it (docs/scripting/melee.md#a-shots-damage):
+struct RangedHit {
+    int lethality = 0;  // The attack value (BaseLethality + feat - SkillRequirement), at least 1.
+    DamageKind kind{};  // The gun's, a lethal one bashing on a supernatural victim.
+    int soak = 0;       // Automatic_Soak_Successes and, unless aggravated, the soak roll; at most the lethality.
+    int defense = 0;    // A kindred victim's Defensive_Maneuvers roll, its successes less ones.
+    int through = 0;    // The lethality less both, not below 0.
+    float damage = 0;   // through × the Dmg's number × the multiplier × the damage filter.
+};
+// `multiplier` is the share of the volley's pellets that struck the victim
+// (1 for a single bullet), or what replaces it (a zombie's head:
+// zombie_headshot_mod). The hit groups' sk_npc_* and sk_player_* scales do
+// not enter it: the original's TraceAttacks scale a damage the dice damage
+// overrides. `firearm`: the attacker's weapon is a weapon_firearm.
+RangedHit ranged_damage(const Character& attacker, const Character& victim, const MeleeWeapon& gun, float multiplier,
+                        std::mt19937& rng, bool firearm = true);
+// A gun's hit on what is not a character (a prop, a breakable): no soak nor
+// defence, the lethality times the Dmg's number times the multiplier
+// (CBaseEntity::TraceAttack, 0x100a7de0, adds the lethality as it is).
+float ranged_damage(const Character& attacker, const MeleeWeapon& gun, float multiplier);
 
 // Landing at `speed` (units per second down) under `gravity`: how far that
 // fall was, past the safe distance, in dice (the game rules'

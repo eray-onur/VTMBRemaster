@@ -54,6 +54,8 @@ std::optional<float> segment_box(const formats::Vec3& from, const formats::Vec3&
 
 
 constexpr float kDegrees = 57.29577951308232f;
+// How far a shot reaches (vampire.dll's bullet function, 0x102387b0).
+constexpr float kShotReach = 56755.84f;
 constexpr float kTurnRate = 360.0f;  // Degrees a second, turning to face the player.
 // Losing the player (docs/scripting/melee.md#losing-the-player): Source's
 // enemy memory knows their true place 2.5 s more (its free knowledge) and
@@ -356,6 +358,7 @@ NpcCombat::Fighter* NpcCombat::fighter(sim::World& world, sim::EntityId id) {
         f.spread = number("SpreadAngle", 5.0f);
         f.range = number("Range", 30.0f) * 40.0f;
         f.attack_rate = number("Attack_Rate", 0.5f);
+        f.pellets = std::max(1, static_cast<int>(number("Ammo_Fired", std::max(number("Ammo_Cost", 0.0f), 1.0f))));
         f.npc_rate_min = number("NPC_Attack_Rate_Min", 1.0f);
         f.npc_rate_max = number("NPC_Attack_Rate_Max", 2.5f);
         f.npc_rate_range = std::max(number("NPC_Attack_Rate_Base_Range", 120.0f), 1.0f);
@@ -870,7 +873,7 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
         const auto t = segment_box(b.position, b.direction, step, lo, hi);
         if (t && *t <= wall.fraction * step) {
             blows.push_back({b.attacker, nullptr, nullptr, std::nullopt, std::array<formats::Vec3, 2>{b.position, to},
-                             b.victim});
+                             b.victim, {}, b.share});
             it = bullets_.erase(it);
             continue;
         }
@@ -1374,7 +1377,7 @@ void NpcCombat::stray_shot(sim::World& world, sim::EntityId id, const formats::V
         return;
     }
     sim::play_item_sound(world, e->value("additionalequipment"), "attack_npc", id);
-    constexpr float kFar = 8192.0f;
+    constexpr float kFar = kShotReach;
     const sim::Trace line = world.trace(muzzle, {muzzle[0] + dir[0] * kFar, muzzle[1] + dir[1] * kFar, muzzle[2] + dir[2] * kFar},
                                         {0, 0, 0}, {0, 0, 0}, sim::contents::Solid | sim::contents::Moveable, id);
     const float reach = line.fraction * kFar;
@@ -1404,55 +1407,69 @@ void NpcCombat::shoot(sim::World& world, NpcActions& actions, const Foe& foe, si
     }
     const float pause = std::uniform_real_distribution<float>(f.npc_rate_min, f.npc_rate_max)(rng);
     f.next_attack = time + std::max(f.attack_rate, f.attack_rate + (pause - f.attack_rate) * distance / f.npc_rate_range);
-    // The shot: at the player's chest, off by up to half the spread.
+    // The shot: at the player's chest, each of its Ammo_Fired pellets off
+    // by up to half the spread.
     const formats::Vec3 muzzle{at[0], at[1], at[2] + 56.0f};
     const formats::Vec3 chest{target[0], target[1], target[2] + 40.0f};
-    formats::Vec3 dir{chest[0] - muzzle[0], chest[1] - muzzle[1], chest[2] - muzzle[2]};
-    const float len = std::max(std::sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]), 1e-3f);
-    dir = {dir[0] / len, dir[1] / len, dir[2] / len};
-    const float cone = f.spread * 0.5f / kDegrees * std::sqrt(std::uniform_real_distribution<float>(0, 1)(rng));
-    const float around = std::uniform_real_distribution<float>(0, 6.2831853f)(rng);
-    formats::Vec3 side{-dir[1], dir[0], 0};
+    formats::Vec3 aim{chest[0] - muzzle[0], chest[1] - muzzle[1], chest[2] - muzzle[2]};
+    const float len = std::max(std::sqrt(aim[0] * aim[0] + aim[1] * aim[1] + aim[2] * aim[2]), 1e-3f);
+    aim = {aim[0] / len, aim[1] / len, aim[2] / len};
+    formats::Vec3 side{-aim[1], aim[0], 0};
     const float sl = std::max(std::hypot(side[0], side[1]), 1e-3f);
     side = {side[0] / sl, side[1] / sl, 0};
-    const formats::Vec3 up{dir[1] * side[2] - dir[2] * side[1], dir[2] * side[0] - dir[0] * side[2],
-                           dir[0] * side[1] - dir[1] * side[0]};
-    const float cc = std::cos(cone), sc = std::sin(cone);
-    for (int k = 0; k < 3; ++k) {
-        dir[k] = cc * dir[k] + sc * (std::cos(around) * side[k] + std::sin(around) * up[k]);
-    }
-    // A projectile: it flies, and hits what it meets on the way.
-    if (f.fires_projectile || slow_bullets_ > 0) {
-        const float divisor = f.fires_projectile ? 1.0f : slow_bullets_;
-        bullets_.push_back({++bullet_number_, id, muzzle, dir, f.projectile_velocity / divisor,
-                            std::max(f.range, len * 2 + 64), f.projectile_particles, victim});
-        return;
-    }
-    // Against the player's box, unless the world is in the way first (the
-    // player's hitboxes then decide it: NpcBlow::shot).
-    const auto t0 = segment_box(muzzle, dir, len * 2 + 64, box_lo, box_hi);
-    {
-        // Its tracer: to the world on its line, or the player's box first.
-        constexpr float kFar = 8192.0f;
-        const sim::Trace line = world.trace(muzzle, {muzzle[0] + dir[0] * kFar, muzzle[1] + dir[1] * kFar, muzzle[2] + dir[2] * kFar},
-                                            {0, 0, 0}, {0, 0, 0}, sim::contents::Solid | sim::contents::Moveable, id);
-        const bool on_foe = t0 && *t0 < line.fraction * kFar;
-        const float reach = on_foe ? *t0 : line.fraction * kFar;
-        tracers_.push_back({muzzle, formats::Vec3{muzzle[0] + dir[0] * reach, muzzle[1] + dir[1] * reach,
-                                                  muzzle[2] + dir[2] * reach}});
-        if (!on_foe && line.fraction < 1.0f && !line.start_solid) {
-            world_hits_.push_back({id, line});
+    const formats::Vec3 up{aim[1] * side[2] - aim[2] * side[1], aim[2] * side[0] - aim[0] * side[2],
+                           aim[0] * side[1] - aim[1] * side[0]};
+    const float share = 1.0f / static_cast<float>(f.pellets);
+    std::vector<std::array<formats::Vec3, 2>> lines; // The pellets that reach the foe.
+    for (int n = 0; n < f.pellets; ++n) {
+        const float cone = f.spread * 0.5f / kDegrees * std::sqrt(std::uniform_real_distribution<float>(0, 1)(rng));
+        const float around = std::uniform_real_distribution<float>(0, 6.2831853f)(rng);
+        const float cc = std::cos(cone), sc = std::sin(cone);
+        formats::Vec3 dir{};
+        for (int k = 0; k < 3; ++k) {
+            dir[k] = cc * aim[k] + sc * (std::cos(around) * side[k] + std::sin(around) * up[k]);
+        }
+        // A projectile: it flies, and hits what it meets on the way (each
+        // pellet its own, with its share: FireBullets' projectiles).
+        if (f.fires_projectile || slow_bullets_ > 0) {
+            const float divisor = f.fires_projectile ? 1.0f : slow_bullets_;
+            bullets_.push_back({++bullet_number_, id, muzzle, dir, f.projectile_velocity / divisor,
+                                std::max(f.range, len * 2 + 64), f.projectile_particles, victim, share});
+            continue;
+        }
+        // Against the player's box, unless the world is in the way first
+        // (the player's hitboxes then decide it: NpcBlow::shot).
+        const auto t0 = segment_box(muzzle, dir, len * 2 + 64, box_lo, box_hi);
+        {
+            // Its tracer: to the world on its line, or the player's box first.
+            const sim::Trace line = world.trace(muzzle, {muzzle[0] + dir[0] * kShotReach, muzzle[1] + dir[1] * kShotReach,
+                                                         muzzle[2] + dir[2] * kShotReach},
+                                                {0, 0, 0}, {0, 0, 0}, sim::contents::Solid | sim::contents::Moveable, id);
+            const bool on_foe = t0 && *t0 < line.fraction * kShotReach;
+            const float reach = on_foe ? *t0 : line.fraction * kShotReach;
+            tracers_.push_back({muzzle, formats::Vec3{muzzle[0] + dir[0] * reach, muzzle[1] + dir[1] * reach,
+                                                      muzzle[2] + dir[2] * reach}});
+            if (!on_foe && line.fraction < 1.0f && !line.start_solid) {
+                world_hits_.push_back({id, line});
+            }
+        }
+        if (!t0) {
+            continue; // Missed.
+        }
+        const formats::Vec3 hit{muzzle[0] + dir[0] * *t0, muzzle[1] + dir[1] * *t0, muzzle[2] + dir[2] * *t0};
+        const sim::Trace wall = world.trace(muzzle, hit, {0, 0, 0}, {0, 0, 0}, sim::contents::Solid | sim::contents::Moveable, id);
+        if (wall.fraction >= 1.0f || (victim != sim::kNoEntity && wall.entity == static_cast<std::int32_t>(victim))) {
+            const float far = len * 2 + 64;
+            lines.push_back({muzzle, formats::Vec3{muzzle[0] + dir[0] * far, muzzle[1] + dir[1] * far, muzzle[2] + dir[2] * far}});
         }
     }
-    if (!t0) {
-        return; // Missed.
-    }
-    const formats::Vec3 hit{muzzle[0] + dir[0] * *t0, muzzle[1] + dir[1] * *t0, muzzle[2] + dir[2] * *t0};
-    const sim::Trace wall = world.trace(muzzle, hit, {0, 0, 0}, {0, 0, 0}, sim::contents::Solid | sim::contents::Moveable, id);
-    if (wall.fraction >= 1.0f || (victim != sim::kNoEntity && wall.entity == static_cast<std::int32_t>(victim))) {
-        const float far = len * 2 + 64;
-        const formats::Vec3 end{muzzle[0] + dir[0] * far, muzzle[1] + dir[1] * far, muzzle[2] + dir[2] * far};
-        blows.push_back({id, nullptr, nullptr, std::nullopt, std::array<formats::Vec3, 2>{muzzle, end}, victim});
+    if (!lines.empty()) {
+        // One blow for the volley: the foe struck once, by the share of the
+        // pellets that strike (RangedDamage with hits / pellets).
+        NpcBlow blow{id, nullptr, nullptr, std::nullopt, lines.front(), victim};
+        blow.pellets.assign(lines.begin() + 1, lines.end());
+        blow.share = share;
+        blows.push_back(std::move(blow));
     }
 }
 

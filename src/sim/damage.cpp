@@ -297,6 +297,48 @@ float melee_damage(const Character& defender, const MeleeRoll& roll, const DiceD
     return (hits - soak) * damage_filter(defender, damage.kind, damage.bits);
 }
 
+RangedHit ranged_damage(const Character& attacker, const Character& victim, const MeleeWeapon& gun, float multiplier,
+                        std::mt19937& rng, bool firearm) {
+    RangedHit h;
+    // RangedDamage: the attack value as a CVDmg_t's hits, rolled ahead
+    // (flag 8), at least 1 (0x10268474).
+    h.lethality = std::max(1, melee_attack_value(attacker, gun));
+    // The callback (0x1022f7a5): a gun's lethal damage on a supernatural
+    // victim is bashing, unless its template disallows it.
+    h.kind = gun.damage.kind;
+    if (firearm && h.kind == DamageKind::Lethal && (victim.kindred || victim.supernatural) && victim.firearms_to_bashing) {
+        h.kind = DamageKind::Bashing;
+    }
+    // The soak as for any dice damage, by the kind it now is: the automatic
+    // successes, and unless aggravated a roll of the soak feat, at most the
+    // hits.
+    int soak = victim.current("Automatic_Soak_Successes");
+    if (!(gun.damage.bits & damage_bits::Aggravated)) {
+        const int pool = victim.trait(soak_feat(h.kind, gun.damage.bits, victim.kindred)).value_or(0);
+        soak = std::min(soak + roll_dice(pool, soak_difficulty(victim), rng).net(), h.lethality);
+    }
+    h.soak = soak;
+    const int left = std::max(0, h.lethality - soak);
+    // RangedDamage (0x10268568): a kindred victim then rolls its defence,
+    // Defensive_Maneuvers at Defense_Difficulty_PC or _NPC.
+    if (victim.kindred) {
+        const int pool = victim.trait("Defensive_Maneuvers").value_or(0);
+        h.defense = roll_dice(pool, defense_difficulty(victim), rng).net();
+    }
+    h.through = std::max(0, left - h.defense);
+    // "Final damage: Lethality that went through * BaseDamage * Multiplier"
+    // (0x10268706), the multiplier the damage info's scale times the
+    // CVDmg_t's, which the callback set to the victim's filter.
+    h.damage = static_cast<float>(h.through) * static_cast<float>(gun.damage.dice) * multiplier *
+               damage_filter(victim, h.kind, gun.damage.bits);
+    return h;
+}
+
+float ranged_damage(const Character& attacker, const MeleeWeapon& gun, float multiplier) {
+    return static_cast<float>(std::max(1, melee_attack_value(attacker, gun))) * static_cast<float>(gun.damage.dice) *
+           multiplier;
+}
+
 int fall_dice(const HealthRules& rules, float speed, float gravity) {
     if (gravity <= 0 || rules.fall_dist_per_dmg <= 0) {
         return 0;

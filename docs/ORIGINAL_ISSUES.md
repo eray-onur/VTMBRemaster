@@ -32,7 +32,10 @@ Whole features the game holds but never shows (cut content) are in [CUT_CONTENT.
 | Melee impact | The client plays the flesh effect a second time when its own re-trace *misses* (4) | Not copied (one effect) |
 | Impacts | Shots into the world count as soaked: default's `bullet_soak_impact1.wav`, never the surfaces' own `bullet_norm_impact` (5, *code only*) | Not copied (the surface's own) |
 | Impacts | A blow on a prop gets a trace whose point, normal and surface are never filled (6) | Not copied (a real line) |
-| Impacts | A shotgun volley strikes each thing once, on the last pellet's trace (7) | Not built (one pellet a shot) |
+| Impacts | A shotgun volley strikes each thing once, on the last pellet's trace (7) | Not copied (each pellet its impact; the damage once, by the share) |
+| Shots | The hit groups' `sk_npc_*` and `sk_player_*` scales (the head's 2) scale the damage info's plain float, which a gun's `CVDmg_t` overrides in `AddMultiDamage` (`0x101c2d20`): a headshot does a body shot's damage ([scripting/melee.md](scripting/melee.md#a-shots-damage)) | Kept |
+| Shots | `CVDmg_t::SetSrc` (`0x101fa960`) takes the new source's feat off the dice, then puts the same back: meant to swap the old source's for the new one's, it changes nothing | Harmless |
+| Shots | An activation's `Accuracy`, `WeaponRanges` and `GrossPointBlank` are parsed and never read ([scripting/melee.md](scripting/melee.md#a-shots-damage)) | Dead |
 | Impacts | A client ragdoll on the shot's line skips the struck surface's effect and sound (8) | Not copied |
 | Impacts | `particleimpacttable.txt`: supershotgun on concrete is an explosion; crossbow and wolf_head on flesh swapped-looking (9) | Kept (data) |
 | Followers | `SCHED_TROIKA_FOLLOWER_BACKAWAY_NODE` is never chosen; its task is dead ([followers.md](scripting/followers.md#the-originals-slips) 1) | Dead (not built) |
