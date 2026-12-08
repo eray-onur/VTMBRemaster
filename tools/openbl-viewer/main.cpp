@@ -3755,6 +3755,10 @@ private:
         // Its rate falling from 1 to nothing between these scene times
         // (SetRateScale with a ramp time).
         std::optional<std::array<float, 2>> ramp;
+        // A power's hit it lasts with (a disc_particle of its Effect_Tgt_Hit):
+        // the hit's power and planned end, so its ending early (the victim
+        // dead, the trance broken) ends it too.
+        std::optional<std::pair<std::string, double>> hit;
     };
     std::map<std::string, CharacterEffect> discipline_effects_; // By discipline, value, definition and bone.
     // Discipline effects that have ended: no longer emitting, their live
@@ -4704,7 +4708,7 @@ private:
                 if (const formats::DisciplineBlock* fx = table->block("Effect_Tgt_Hit")) {
                     // (One with no time of its own keeps its particles
                     // while it lasts, above: here its sounds and one-shots.)
-                    play_discipline_fx(*fx, h.target, h.until, time, h.until < 0);
+                    play_discipline_fx(*fx, h.target, h.until, time, h.until < 0, &h);
                 }
             }
             if (h.aura) {
@@ -4713,6 +4717,23 @@ private:
         }
         for (const sim::DisciplineHit& h : simulation_->discipline_hits().take_ended()) {
             discipline_victims_.end(*simulation_, npc_actions_, npc_combat_, h, fight_clock_);
+            // Its lasting particles (Mass Hallucination's swirl over the
+            // head, 20 s) end with it, early too (the victim dead): no longer
+            // emitting, what they gave off finishing (TurnOff, then SUB_Remove
+            // in 10 s, as a discipline's own effects end).
+            const std::int32_t body = player && h.target == player->id() ? render::CharacterRenderer::kPlayerBody
+                                                                         : static_cast<std::int32_t>(h.target);
+            for (auto it = timed_effects_.begin(); it != timed_effects_.end();) {
+                if (it->entity == body && it->hit && it->hit->first == h.power && it->hit->second == h.until) {
+                    particles_->stop(it->index);
+                    it->until = time + 10.0f;
+                    it->hit.reset();
+                    ending_effects_.push_back(std::move(*it));
+                    it = timed_effects_.erase(it);
+                } else {
+                    ++it;
+                }
+            }
             // Dead of it (a suicide, the vision of death): limp where it stands.
             if (const sim::Character* c = simulation_->character(h.target); c && sim::dead(*c) && !dying_.contains(h.target)) {
                 dying_[h.target] = {0.0f, 0.0f, 0.0f};
@@ -5355,8 +5376,10 @@ private:
     // `world_until`; below 0, a few seconds), an env_particle's a few seconds.
     // `kept`: its lasting particles are shown elsewhere while what they
     // belong to lasts (update_character_effects): only the one-shots here.
+    // `hit`: the hit whose Effect_Tgt_Hit this is; its lasting particles end
+    // with it.
     void play_discipline_fx(const formats::DisciplineBlock& fx, sim::EntityId on, double world_until, float time,
-                            bool kept = false) {
+                            bool kept = false, const sim::DisciplineHit* hit = nullptr) {
         const sim::Player* p = simulation_->player();
         const bool mine = p && on == p->id();
         const std::int32_t body = mine ? render::CharacterRenderer::kPlayerBody : static_cast<std::int32_t>(on);
@@ -5385,6 +5408,9 @@ private:
                                                                            : CharacterEffect::Fit::Bone;
             if (auto e = start_effect(part.name, body, tree ? std::string("Bip01") : part.attach_name, tree, {},
                                       one_shot ? time + 4.0f : until, screen, fit)) {
+                if (hit && !one_shot) {
+                    e->hit = std::pair{hit->power, hit->until};
+                }
                 timed_effects_.push_back(std::move(*e));
             }
         }
