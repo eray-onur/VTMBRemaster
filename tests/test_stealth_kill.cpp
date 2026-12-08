@@ -13,7 +13,10 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cmath>
+#include <string>
+#include <vector>
 
 using namespace openbl;
 
@@ -187,4 +190,43 @@ TEST_CASE("Stealth kill integration: NPCs do not hear the player sneaking in the
     REQUIRE(player.teleport(w, {at[0] + 30.0f, at[1], at[2]}));
     noise.origin = player.feet();
     CHECK(w.perception().hears(w, victim, noise));
+}
+
+// The kill itself (CBasePlayer 0x10165d90): Event_Killed and Event_Dying,
+// never TakeDamage. The tutorial's guard (guard_maker's guard_1) takes the
+// failed path on OnDamaged and OnFoundPlayer (popup_50, "detected") and the
+// way on on OnDeath (logic_on_stealth_dead), so a kill that hurt it would
+// lock the player in the tutorial.
+TEST_CASE("Stealth kill integration: the victim dies without being hurt") {
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem gfs(*game);
+    game::Session session(gfs, {});
+    session.start("sp_tutorial_1");
+    sim::World& w = session.world();
+    w.queue_input("guard_maker", "Spawn", "", 0.0, sim::kNoEntity, sim::kNoEntity);
+    w.advance(0.1);
+    const auto guards = w.find("guard_1");
+    REQUIRE(guards.size() == 1);
+    const sim::EntityId guard = guards.front();
+    (void)w.take_damage_events();
+    std::vector<std::string> inputs;
+    w.set_trace([&](const sim::TraceEntry& t) {
+        if (!t.script) {
+            inputs.push_back(std::string(t.target) + "," + std::string(t.input));
+        }
+    });
+    REQUIRE(w.kill_npc(guard, w.player()->id()));
+    CHECK(sim::dead(*w.character(guard)));
+    CHECK_FALSE(w.kill_npc(guard, w.player()->id())); // Dead already.
+    CHECK(w.take_damage_events().empty());
+    w.advance(1.0);
+    const auto has = [&](std::string_view s) { return std::find(inputs.begin(), inputs.end(), s) != inputs.end(); };
+    CHECK(has("logic_on_stealth_dead,Trigger"));
+    CHECK_FALSE(has("logic_on_stealth_dead,Disable"));
+    CHECK_FALSE(has("popup_50,OpenWindow"));
+    w.set_trace({});
 }

@@ -646,6 +646,13 @@ public:
     // and drops its weapon (drop_weapon).
     // Returns whether it died of it; nothing happens to an NPC already dead.
     bool hurt_npc(EntityId id, float points, int bits, EntityId attacker);
+    // An NPC killed outright, as the original's stealth kill kills
+    // (CBasePlayer 0x10165d90: Event_Killed, then Event_Dying, never
+    // TakeDamage): its death as hurt_npc's (OnDeath, the death sound, the
+    // body's act, the player's kill, its weapon dropped, its loot, a
+    // burning death), but no damage (no OnDamaged, no pain, no damage
+    // event, no noise of it). False for one already dead or not an NPC.
+    bool kill_npc(EntityId id, EntityId attacker);
     // An NPC dead: the weapon it held ("additionalequipment"), when one to
     // drop (droppable, a weapon not hidden, with a world model), made to lie
     // on the floor by it, an item_* the player picks up; a gun with 1 to its
@@ -814,6 +821,10 @@ public:
     void set_trace(std::function<void(const TraceEntry&)> trace) { trace_ = std::move(trace); }
 
 private:
+    // An NPC's death, once it is dead on its sheet: hurt_npc's and
+    // kill_npc's shared tail (Event_Killed's outputs, the body, the loot).
+    void die(EntityId id, Entity& entity, const Character& character, EntityId attacker);
+
     struct Event {
         double time;
         std::uint64_t order;  // Ties run in the order they were queued.

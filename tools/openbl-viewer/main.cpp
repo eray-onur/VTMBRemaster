@@ -1077,7 +1077,9 @@ public:
         });
         // Held by a power (entranced, choking), it does not fight either.
         npc_combat_.set_busy([this](sim::EntityId id) {
-            return chang_.busy(id) || still_speaking_ == id || discipline_victims_.held(id);
+            // The stealth kill's victim finds no one: it is already dying.
+            return chang_.busy(id) || still_speaking_ == id || discipline_victims_.held(id) ||
+                   stealth_kill_.victim() == id;
         });
         // Nor does the NPC talked to, one held, or one in a script react to
         // what it hears.
@@ -2165,10 +2167,9 @@ public:
         // and falls from where its own sequence left it.
         const auto stealth_body = stealth_kill_.update(*simulation_, fight_clock_);
         if (const sim::EntityId slain = stealth_kill_.take_killed(); slain != sim::kNoEntity) {
-            if (const sim::Character* them = simulation_->character(slain)) {
-                simulation_->hurt_npc(slain, static_cast<float>(sim::hit_points(*them)) + 1.0f,
-                                      melee_weapon_.damage.bits, player.id());
-            }
+            // Killed outright, as CBasePlayer 0x10165d90 kills (Event_Killed,
+            // never TakeDamage): OnDeath without OnDamaged, no pain, no floater.
+            simulation_->kill_npc(slain, player.id());
             if (characters_) {
                 characters_->set_weapon(static_cast<std::int32_t>(slain), {}); // Dropped.
             }

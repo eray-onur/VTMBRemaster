@@ -1104,6 +1104,24 @@ bool World::hurt_npc(EntityId id, float points, int bits, EntityId attacker) {
         }
         return false;
     }
+    die(id, *e, *c, attacker);
+    return true;
+}
+
+bool World::kill_npc(EntityId id, EntityId attacker) {
+    Character* c = character(id);
+    Entity* e = entity(id);
+    if (!c || !e || dead(*c)) {
+        return false;
+    }
+    // Dead on its sheet: its hit points taken as plain damage, no more.
+    take_damage(*c, static_cast<float>(hit_points(*c)) + 1.0f, 0);
+    die(id, *e, *c, attacker);
+    return true;
+}
+
+void World::die(EntityId id, Entity& entity, const Character& character, EntityId attacker) {
+    Entity* e = &entity;
     play_character_sound(*this, id, "death");
     e->fire_output(*this, "OnDeath", attacker);
     maker_child_died(*this, id);
@@ -1123,8 +1141,7 @@ bool World::hurt_npc(EntityId id, float points, int bits, EntityId attacker) {
     if (Npc* npc = dynamic_cast<Npc*>(e)) {
         npc->fill_loot(*this, dropped != kNoEntity); // What the body keeps (containers.md#bodies).
     }
-    burn_body(id, *c);
-    return true;
+    burn_body(id, character);
 }
 
 bool World::burn_body(EntityId id, const Character& character) {
