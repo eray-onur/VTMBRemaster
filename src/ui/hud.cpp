@@ -528,13 +528,17 @@ void Hud::draw_progress_bar(const sim::World& world, double now) {
     const float w = std::round(256.0f * sx), h = std::round(32.0f * sy);
     const float x = std::floor((ui_.width() - w) * 0.5f), y = std::round(ui_.height() - sy * 135.0f);
     const float a = std::round(bar_alpha_) / 255.0f;
-    // The liquid: as much of it as the percent, from the left, the art's
-    // right part (its tip) kept.
-    const int left = 256 - 256 * std::clamp(bar_percent_, 0, 100) / 100;
-    const float liquid = std::round(w - sx * static_cast<float>(left));
+    // The liquid: the art's left part, as much as the percent of its 256
+    // columns, in its place (0x100600cd, through CHUDSprite::drawClippedAlpha,
+    // 0x1005c430): its red, columns 44 to 213, starts inside the frame's
+    // left cap and ends in a straight cut, as footage of the original's
+    // tutorial shows. So nothing shows below 17%, and it meets the right cap
+    // at 83%.
+    const int fill = 256 * std::clamp(bar_percent_, 0, 100) / 100;
+    const float liquid = std::round(sx * static_cast<float>(fill));
     if (liquid > 0) {
         ui_.image("hud/Lockpick_ProgressLiquid", {x, y, liquid, h}, {1, 1, 1, a},
-                  {static_cast<float>(left) / 256.0f, 0.0f, 1.0f - static_cast<float>(left) / 256.0f, 1.0f});
+                  {0.0f, 0.0f, static_cast<float>(fill) / 256.0f, 1.0f});
     }
     ui_.image("hud/Lockpick_ProgressBar", {x, y, w, h}, {1, 1, 1, a});
     // Its words, UI_Progress_Bar's: a lock's (flag 4) 9 "Lockpicking" while

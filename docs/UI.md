@@ -100,7 +100,7 @@ One bar, the client's `CProgBar` (`client.dll` `0x1005fa90`), shows how far two 
 
 How it is drawn:
 
-- **The art:** `hud/Lockpick_ProgressBar` over `hud/Lockpick_ProgressLiquid`, 256 by 32 on a 1024-by-768 screen. It is centred across, its top 135 of 768 up from the bottom (`0x1005fb40`). The liquid fills as much of it as the percent, from the left, keeping the art's right part (its tip).
+- **The art:** `hud/Lockpick_ProgressBar` over `hud/Lockpick_ProgressLiquid`, 256 by 32 on a 1024-by-768 screen. It is centred across, its top 135 of 768 up from the bottom (`0x1005fb40`). The liquid is the art's left part, as much of its 256 columns as the percent, drawn in place (`0x100600cd`, through `CHUDSprite::drawClippedAlpha`, `0x1005c430`): its red (columns 44 to 213) starts inside the frame's left cap and ends in a straight cut, so it shows from 17% and meets the right cap at 83% (footage of the original's tutorial). OpenBL drew the art's right part from the left edge until 2026-12-08, putting the red over the left spike.
 - **Fading** (`0x1005ff70`): shown from hidden it fades in, hidden from shown it fades out, at 170 of 255 a second (1.5 s). It fades out at 51 a second (5 s) when the message's last byte is above 0: a lock's "Success" or "Failed" lingers. The liquid and the frame fade alike.
 - **The words** (strings.txt's `UI_Progress_Bar`), by the flags:
 
