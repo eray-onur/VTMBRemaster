@@ -218,6 +218,9 @@ Method: for every output (`target,input,…`), the target was checked case-insen
 | sm_warehouse_1 | `coward_soundevent`, `ambientcrickets` ×10 (PlaySound/StopSound); `forky_*`; `unhide_back_guards`, `unhide_n_office_thug`, `unhide_row1`, `unhide_trig_combat_main` (×17 Triggers) | Several guard-unhide relays and ambient sounds are dead. |
 | sp_soc_2 | 9× `sentry*` OnFoundEnemy → `ip_blind_monk_cower` (Enable) | |
 
+**Effects left out.** Confirmed (UP fixes):
+- `sp_tutorial_1`, the alley fight (`logic_alley_scene`, the cutscene after the raid): `sabbat_redshirt_5` aims his `item_w_mac_10` at the player while `sound_mac10` plays its bursts ("Cut Sabbat Burst.wav", 0 to 7 s and 9.1 to 9.6 s) and `trig_player_shot` hurts the player, but **no muzzle flash** shows. A gun's flash in a cutscene is map content. The raid does it so: `timer_muzzle_flash` turns on the `env_particle` `muzzle_flash` (`particles/MuzzleFlash_emitter.txt`) on the ornament `mac10_2`'s `flash` bone. The alley has no such particle or timer. Its cinematic (`jack_VS_sabbat.mdl`, `entire_scene`) carries no animation events, and `sSabbat_shoot_player`, a scripted sequence whose post-idle `submachinegun_attack` would fire the gun, is triggered by nothing. Footage of the original shows no flash there either. The Unofficial Patch adds an ornament `mac10_1` on him with `muzzle_flash_2` and `_3` (`MuzzleFlash_emitter_a`/`_b`), pulsed by `timer_muzzle_flash_3` for the first 2 s and by `timer_muzzle_flash_2` from the scene's `OnTrigger1` to `OnTrigger2`, and removes the gun at 11 s (`RemoveMac10()`, `mac10_1,Kill`).
+
 **Malformed outputs.** Confirmed, all harmless:
 - `hw_sinbin_1` `Chastity_go_hostile-trigger`: `OnStartTouchX = "note:,This trigger also enabled via python,…"`, a comment written as an output.
 - `sp_soc_2` `monk_upstairs_conversation`: `OnDamaged = ",TweakParam,vision 540,0,-1,,"` has an input but no target.
