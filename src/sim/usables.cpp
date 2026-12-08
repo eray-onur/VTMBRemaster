@@ -383,14 +383,17 @@ private:
 // soundgroup's "open", usable/openable/<group>, OnUseBegin) and the game
 // shows its loot screen; the animated kind's lid plays its "open" and
 // "close". The one-item kind (the temple's pedestals) holds at most one.
-// SpawnItemInContainer (an item's classname) and DeleteItems. One with
-// "health" breaks (docs/scripting/containers.md#breaking-them).
+// SpawnItemInContainer (an item's classname), AddEntityToContainer (the
+// items the parameter names, moved in: InputAddEntityToContainer,
+// 0x10208e50; money keeps its amount) and DeleteItems. One with "health"
+// breaks (docs/scripting/containers.md#breaking-them).
 class Container final : public Entity {
 public:
     Container(EntityId id, formats::BspEntityPairs kv) : Entity(id, std::move(kv)) {
         for (int i = 0; i < 12; ++i) {
             if (const auto item = value("equip" + std::to_string(i)); !item.empty() && !iequals(item, "None")) {
                 items_.emplace_back(item);
+                cash_.push_back(0);
             }
         }
     }
@@ -414,11 +417,27 @@ public:
     bool take_item(World& world, std::size_t index, EntityId taker) override {
         Player* player = world.player();
         Character* c = player ? player->character() : nullptr;
-        if (index >= items_.size() || !c || !c->can_carry_one_more(items_[index])) {
+        if (index >= items_.size() || !c) {
+            return false;
+        }
+        // Money moved in (the haven drawer's $100 envelope): its cash, as
+        // its pickup gives it.
+        if (index < cash_.size() && cash_[index] > 0) {
+            c->money += cash_[index];
+            player->infobar(world, "money_gained");
+            items_.erase(items_.begin() + static_cast<std::ptrdiff_t>(index));
+            cash_.erase(cash_.begin() + static_cast<std::ptrdiff_t>(index));
+            fire_output(world, "OnItemRemove", taker);
+            return true;
+        }
+        if (!c->can_carry_one_more(items_[index])) {
             return false;
         }
         const std::string item = items_[index];
         items_.erase(items_.begin() + static_cast<std::ptrdiff_t>(index));
+        if (index < cash_.size()) {
+            cash_.erase(cash_.begin() + static_cast<std::ptrdiff_t>(index));
+        }
         // A gun in it is full (CBaseCombatWeapon::Spawn, 0x10250ce0).
         int rounds = -1;
         if (const Rules* rules = world.rules()) {
@@ -441,6 +460,7 @@ public:
             c->items.erase(it);
         }
         items_.emplace_back(item);
+        cash_.push_back(0);
         fire_output(world, "OnItemInsert", giver);
         return true;
     }
@@ -473,9 +493,22 @@ public:
         if (iequals(name, "SpawnItemInContainer")) {
             if (!parameter.empty()) {
                 items_.emplace_back(parameter);
+                cash_.push_back(0);
             }
+        } else if (iequals(name, "AddEntityToContainer")) {
+            for (const EntityId id : world.find_by_name(parameter)) {
+                Entity* e = world.entity(id);
+                if (!e || e->removed() || !e->classname().starts_with("item_")) {
+                    continue;
+                }
+                items_.push_back(e->classname());
+                cash_.push_back(e->classname().starts_with("item_m_") ? static_cast<int>(e->number("starting_money")) : 0);
+                world.remove(id);
+            }
+            world.touch();
         } else if (iequals(name, "DeleteItems")) {
             items_.clear();
+            cash_.clear();
         } else if (iequals(name, "Use")) { // Source's InputUse, as if the player used it.
             return world.player() && use(world, world.player()->id());
         } else {
@@ -490,6 +523,11 @@ public:
             all += (all.empty() ? "" : " ") + i;
         }
         formats::add_value(out, "items", all);
+        std::string cash;
+        for (const int amount : cash_) {
+            cash += (cash.empty() ? "" : " ") + std::to_string(amount);
+        }
+        formats::add_value(out, "cash", cash);
         if (broken_) {
             formats::add_value(out, "broken", "1");
         }
@@ -507,6 +545,16 @@ public:
                     items_.push_back(all.substr(at, sp - at));
                 }
                 at = sp + 1;
+            }
+            cash_.assign(items_.size(), 0);
+            if (const formats::KvNode* m = in.find("cash")) {
+                std::size_t k = 0, from = 0;
+                const std::string& all = m->value;
+                while (from < all.size() && k < cash_.size()) {
+                    const std::size_t sp = std::min(all.find(' ', from), all.size());
+                    cash_[k++] = std::atoi(all.substr(from, sp - from).c_str());
+                    from = sp + 1;
+                }
             }
         }
     }
@@ -562,6 +610,7 @@ private:
         fire_output(world, "OnBreak", attacker);
     }
     std::vector<std::string> items_;
+    std::vector<int> cash_; // Parallel to items_: money moved in keeps its amount (0: none).
     bool broken_ = false;
 };
 

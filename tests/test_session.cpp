@@ -928,6 +928,24 @@ TEST_CASE("Level changes: refusing Jack's help leaves the tutorial for Santa Mon
         session.advance(0.1);
     }
     CHECK(session.map() == "sm_pawnshop_1");
+    // In the flat: on the "newgame" landmark (spawnflag 1), wherever the
+    // tutorial was left (the player's arrival, 0x101707c0).
+    sim::World& haven = session.world();
+    const formats::Vec3 feet = haven.player()->feet();
+    CHECK(feet[0] == doctest::Approx(-1970.0f).epsilon(0.001));
+    CHECK(feet[1] == doctest::Approx(-2586.0f).epsilon(0.001));
+    // The desk drawer holds the $100 envelope (a logic_auto's
+    // AddEntityToContainer as the map loads); taking it is cash.
+    session.advance(0.1);
+    const auto drawers = haven.find_by_name("haven_desk_drawer");
+    REQUIRE(drawers.size() == 1);
+    sim::Entity& drawer = *haven.entity(drawers.front());
+    REQUIRE(drawer.contents());
+    CHECK(*drawer.contents() == std::vector<std::string>{"item_m_money_envelope"});
+    const int before = haven.player()->character()->money;
+    CHECK(drawer.take_item(haven, 0, haven.player()->id()));
+    CHECK(haven.player()->character()->money == before + 100);
+    CHECK(drawer.contents()->empty());
 }
 
 // The tutorial's office (sp_tutorial_1): the door's OnOpen hides the whole

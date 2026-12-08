@@ -2,7 +2,7 @@
 
 Chests, lockers, safes and pedestals: `item_container` (1 in the maps), `item_container_animated` (70) and `item_container_one_item_filtered` (4, the temple's idol pedestals). Code: `Container` in `src/sim/usables.cpp`, the loot screen in `ui::Inventory` (`open_loot`); tests: `tests/test_sim.cpp` ("Containers integration ..."). The original's is `vampire.dll`'s `CItemContainer` (`0x10207f80` on: its fields) and its kinds; the loot screen is the barter screen, driven by the same server command (`0x100da230`: `Buy`, `Sell`, `Take`, `Give` and an item's index).
 
-**What it holds:** `equip0` to `equip11`, items' classnames (47 containers hold something; mostly shotguns, .38s and crossbows). Scripts add with `SpawnItemInContainer` (an item's classname) and empty with `DeleteItems`.
+**What it holds:** `equip0` to `equip11`, items' classnames (47 containers hold something; mostly shotguns, .38s and crossbows). Scripts add with `SpawnItemInContainer` (an item's classname) and empty with `DeleteItems`. `AddEntityToContainer` moves in the items the parameter names (`InputAddEntityToContainer`, `vampire.dll` `0x10208e50`: each named item not already held goes in through the container's add-item slot). Two maps use it: the haven's desk drawer gets its $100 envelope (`starting_money`) from a `logic_auto` as `sm_pawnshop_1` loads, and the Hollywood change machine gets its money. Money moved in keeps its amount, and taking it gives the cash as picking it up would.
 
 **Its lock:** an `item_container_lock` parented to it ([locks.md](locks.md); `m_hLockEnt`, 21 in the maps). While the lock holds, using the container uses the lock (picking it, or its key); the maps often kill the lock on its `OnSkillSuccess`.
 
