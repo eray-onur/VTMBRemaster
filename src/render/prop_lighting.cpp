@@ -163,14 +163,7 @@ ModelLighting PropLighting::sample(const Vec3& point, const std::array<std::arra
     return resolve(gather(point, rotation), default_styles_);
 }
 
-LightingInputs PropLighting::gather(const Vec3& point, const std::array<std::array<float, 3>, 3>& rotation) const {
-    LightingInputs out;
-    // Model-space axis k in world space is column k of the rotation.
-    for (std::size_t k = 0; k < 3; ++k) {
-        out.axes[k] = {rotation[0][k], rotation[1][k], rotation[2][k]};
-    }
-    const auto& axes = out.axes;
-
+std::array<float, 3> PropLighting::gather_direct(const Vec3& point, std::vector<LightingInputs::Candidate>& candidates) const {
     // Every light that can reach the point: what it brings there at full
     // brightness (after the spot cone, before n.l), and how bright it counts
     // when the local lights are chosen. Lights whose style starts dark are
@@ -208,7 +201,7 @@ LightingInputs PropLighting::gather(const Vec3& point, const std::array<std::arr
             c.light.direction = light.normal;
             c.arriving = c.light.color;
             c.brightness = luminance(c.light.color);
-            out.candidates.push_back(c);
+            candidates.push_back(c);
             continue;
         }
         if (light.type != BspLightType::Point && light.type != BspLightType::Spot &&
@@ -296,8 +289,35 @@ LightingInputs PropLighting::gather(const Vec3& point, const std::array<std::arr
                 c.light.range = disc > 0 ? std::max((std::sqrt(disc) - terms[1]) / (2.0f * terms[2]), 0.0f) : 0.0f;
             }
         }
-        out.candidates.push_back(c);
+        candidates.push_back(c);
     }
+    return sky_ambient;
+}
+
+float PropLighting::direct_light(const Vec3& point, const std::array<float, LightStyles::kCount>& styles) const {
+    std::vector<LightingInputs::Candidate> candidates;
+    gather_direct(point, candidates);
+    std::array<float, 3> sum{};
+    for (const auto& c : candidates) {
+        const float style = c.style >= 0 && static_cast<std::size_t>(c.style) < styles.size()
+                                ? styles[static_cast<std::size_t>(c.style)]
+                                : 0.0f;
+        for (std::size_t ch = 0; ch < 3; ++ch) {
+            sum[ch] += c.arriving[ch] * style;
+        }
+    }
+    // The engine's weights (0.3, 0.59, 0.11), not Rec. 601's.
+    return 0.3f * sum[0] + 0.59f * sum[1] + 0.11f * sum[2];
+}
+
+LightingInputs PropLighting::gather(const Vec3& point, const std::array<std::array<float, 3>, 3>& rotation) const {
+    LightingInputs out;
+    // Model-space axis k in world space is column k of the rotation.
+    for (std::size_t k = 0; k < 3; ++k) {
+        out.axes[k] = {rotation[0][k], rotation[1][k], rotation[2][k]};
+    }
+    const auto& axes = out.axes;
+    const std::array<float, 3> sky_ambient = gather_direct(point, out.candidates);
 
     // Indirect light: the lightmaps of the surfaces seen from the point, each
     // times its texture's reflectivity, averaged per cube direction with

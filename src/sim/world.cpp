@@ -1080,6 +1080,9 @@ bool World::hurt_npc(EntityId id, float points, int bits, EntityId attacker) {
     if (points > 0) {
         note_damage({id, points, bits, attacker});
         make_noise(NoiseType::NpcTakeDamage, e->origin(), id);
+        if (player_ && attacker == player_->id()) {
+            perception_.struck_by_player(*this, id);
+        }
     }
     if (Npc* npc = dynamic_cast<Npc*>(e)) {
         npc->note_hit(attacker);

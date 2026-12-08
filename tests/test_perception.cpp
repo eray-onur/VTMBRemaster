@@ -236,11 +236,13 @@ TEST_CASE("Perception integration: the sneak HUD's reading before the warehouse 
     if (0.7f * std::max(senses.seek * vision, 80.0f) < 140) {
         CHECK(r.reading.percent < 100);
     }
-    // A thug fighting (alert) is past the meter: the next hostile, if any
-    // (the warehouse has a dozen), is the threat.
+    // A thug fighting is past the meter: the next hostile, if any (the
+    // warehouse has a dozen), is the threat. Only alerted, it is not.
     world.perception().set_alert(thug, true);
+    CHECK(world.perception().sneak_reading(world).threat == thug);
+    world.perception().set_fighting(thug, true);
     CHECK(world.perception().sneak_reading(world).threat != thug);
-    world.perception().set_alert(thug, false);
+    world.perception().set_fighting(thug, false);
     // Obfuscate up, unseen: hidden, the mask; standing too.
     settle({}, 5.0f);
     REQUIRE(sim::activate_discipline(*player.character(), "Obfuscate", 4) == sim::Activation::Activated);
@@ -405,4 +407,93 @@ TEST_CASE("Perception integration: an NPC sees the player in front, hears it beh
     const auto walked = world.perception().take_cover_broken();
     REQUIRE(walked);
     CHECK(sim::cover_break_message(rules, *walked) == "Level Two Obfuscate Failed: Walking");
+}
+
+TEST_CASE("Perception integration: alerted, an NPC still sees by stealth; fighting, through it until the player slips away") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/sm_warehouse_1.bsp"));
+    sim::World world(bsp);
+    world.set_rules(&rules);
+    world.set_player_character(sim::Character::from_template(rules, "Player_Brujah", 1));
+    world.start();
+    sim::Player& player = world.spawn_player();
+    world.advance(0.1);
+    const sim::EntityId thug = world.find_by_name("thug_outback").at(0);
+    world.fire_input(thug, "ScriptUnhide", {}, sim::kNoEntity, sim::kNoEntity);
+    world.advance(0.1);
+    const sim::NpcSenses senses = sim::npc_senses(rules, *world.entity(thug));
+
+    // The player crouched in the dark, within the thug's seek distance but
+    // past what stealth leaves of it, in clear sight.
+    const formats::Vec3 at = world.entity(thug)->position();
+    const float off = 0.8f * senses.seek;
+    float toward = -1;
+    for (int k = 0; k < 16 && toward < 0; ++k) {
+        const float yaw = 22.5f * static_cast<float>(k), r = yaw / 57.29578f;
+        const formats::Vec3 to{at[0] + off * std::cos(r), at[1] + off * std::sin(r), at[2]};
+        const sim::Trace clear = world.trace({at[0], at[1], at[2] + 64}, {to[0], to[1], to[2] + 40}, {0, 0, 0},
+                                             {0, 0, 0}, sim::contents::Solid, thug);
+        if (clear.fraction == 1.0f && player.teleport(world, to)) {
+            toward = yaw;
+        }
+    }
+    REQUIRE(toward >= 0);
+    const auto face = [&](float yaw) {
+        char angles[64];
+        std::snprintf(angles, sizeof(angles), "0 %g 0", yaw);
+        world.entity(thug)->set_value("angles", angles);
+    };
+    sim::UserCommand duck;
+    duck.crouch = true;
+    const auto settle = [&](float seconds) {
+        for (int i = 0; i < static_cast<int>(seconds * 60); ++i) {
+            player.move(world, duck, 1.0f / 60.0f);
+            world.advance(1.0 / 60.0);
+        }
+    };
+    const auto sees = [&] { return world.perception().awareness(thug) && world.perception().awareness(thug)->sees; };
+    world.perception().set_player_light(0.0f);
+    face(toward);
+    settle(0.5f);
+    REQUIRE(senses.seek * world.perception().stealth().vision < off);
+    CHECK_FALSE(sees());
+    // Alerted (by a noise, say), it sees no further (QuerySeeEntity: only
+    // the Combat state looks past stealth).
+    world.perception().set_alert(thug, true);
+    settle(0.3f);
+    CHECK_FALSE(sees());
+    // Fighting, it does.
+    world.perception().set_fighting(thug, true);
+    settle(0.3f);
+    CHECK(sees());
+    // Out of its sight (turned away), the player crawls more than 64 units
+    // (towards it, still past what stealth leaves): slipped away, it sees by
+    // stealth again.
+    face(toward + 180);
+    settle(0.3f);
+    CHECK_FALSE(sees());
+    const float r = toward / 57.29578f;
+    REQUIRE(player.teleport(world, {at[0] + (off - 80) * std::cos(r), at[1] + (off - 80) * std::sin(r), at[2]}));
+    settle(0.3f);
+    const formats::Vec3 f = player.feet();
+    face(std::atan2(f[1] - at[1], f[0] - at[0]) * 57.29578f);
+    settle(0.3f);
+    if (std::hypot(f[0] - at[0], f[1] - at[1]) > senses.seek * world.perception().stealth().vision + 16) {
+        CHECK_FALSE(sees());
+    }
+    // Struck by the player, fighting or not: it sees through stealth for 5
+    // seconds (seen again meanwhile, a fight holds on to the player).
+    world.perception().set_fighting(thug, false);
+    CHECK_FALSE(world.perception().fighting(thug));
+    world.hurt_npc(thug, 1.0f, 0, player.id());
+    settle(0.3f);
+    CHECK(sees());
+    settle(5.0f);
+    CHECK_FALSE(sees());
 }

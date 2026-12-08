@@ -34,8 +34,17 @@ constexpr std::array<std::string_view, 34> kNoiseNames = {
 constexpr std::int32_t kSightMask = 0x2804091;
 constexpr std::int32_t kNoiseMask = contents::Solid | contents::Moveable;
 
-// How far a fighting or alert NPC looks (CAI_Senses' m_LookDist; Source's 2048).
-constexpr float kLookDistance = 2048;
+// How far an NPC looks (CAI_Senses' m_LookDist: 3072, set by its
+// constructor, 0x1027cc50).
+constexpr float kLookDistance = 3072;
+// A fighting NPC's enemy out of sight and this far from where it was last
+// seen has slipped away (SetEnemyOccluded, 0x10270180: 4096 squared).
+constexpr float kSlipDistance = 64;
+// Struck by its enemy, an NPC sees it through stealth this long; hearing its
+// gunfire, this long (m_flStealthVisionOverrideTime, 0x1028e8b0, from
+// 0x102bef8f and 0x102b3c7d).
+constexpr double kStruckSees = 5;
+constexpr double kGunfireSees = 1;
 // A player's noise falls this many units a second to a quieter one
 // (vampire.dll 0x1016b480).
 constexpr float kNoiseDecay = 250;
@@ -469,7 +478,7 @@ SneakReading Perception::sneak_reading(World& world) const {
     const formats::Vec3 me = player_centre(*p);
     float nearest = 0;
     for (EntityId id = 0; id < static_cast<EntityId>(world.entity_count()); ++id) {
-        if (!alive_npc(world, id) || alert(id)) {
+        if (!alive_npc(world, id) || fighting(id)) {
             continue;
         }
         const Entity& e = *world.entity(id);
@@ -496,6 +505,20 @@ void Perception::set_alert(EntityId npc, bool alert) {
     alert_[npc] = alert;
 }
 
+void Perception::set_fighting(EntityId npc, bool fighting) {
+    alert_[npc] = fighting;
+    if (!fighting) {
+        fights_.erase(npc);
+    } else if (!fights_.contains(npc)) {
+        fights_[npc] = {}; // Its enemy just found: in sight (SetEnemyOccluded false).
+    }
+}
+
+void Perception::struck_by_player(World& world, EntityId npc) {
+    double& until = sees_until_[npc];
+    until = std::max(until, world.time() + kStruckSees);
+}
+
 const NpcSenses& Perception::senses_of(World& world, EntityId npc) {
     if (const auto it = senses_.find(npc); it != senses_.end()) {
         return it->second;
@@ -513,15 +536,21 @@ bool Perception::sees_player(World& world, EntityId npc, bool line_of_sight) {
     const formats::Vec3 eye = npc_eye(e);
     const formats::Vec3 target = player_centre(*p);
     const float distance = length(sub(target, eye));
-    // How far it looks (CAI_Senses::Look), and, unless fighting or alert,
-    // its seek distance as stealth shrinks it (QuerySeeEntity, 0x102b4760).
-    const bool alert = alert_.contains(npc) && alert_.at(npc);
+    // How far it looks (CAI_Senses::Look), and its seek distance as stealth
+    // shrinks it (QuerySeeEntity, 0x102b4760), unless it fights an enemy
+    // that has not slipped out of sight (the Combat state, 2 in Troika's
+    // numbering, and not m_bEnemyWentOccluded) or was lately struck by it.
+    // Alert, it still sees by stealth.
     if (distance > kLookDistance) {
         return false;
     }
+    const auto fight = fights_.find(npc);
+    const auto lately = sees_until_.find(npc);
+    const bool through_stealth = (fight != fights_.end() && !fight->second.slipped) ||
+                                 (lately != sees_until_.end() && world.time() < lately->second);
     Awareness& a = awareness_[npc];
     a.close = false;
-    if (!alert) {
+    if (!through_stealth) {
         const float seek = s.seek * stealth_.vision;
         if (distance > seek) {
             return false;
@@ -600,6 +629,8 @@ void Perception::sense(World& world) {
     for (EntityId id = 0; id < static_cast<EntityId>(world.entity_count()); ++id) {
         if (!alive_npc(world, id)) {
             awareness_.erase(id);
+            fights_.erase(id);
+            sees_until_.erase(id);
             continue;
         }
         Awareness& a = awareness_[id];
@@ -607,8 +638,26 @@ void Perception::sense(World& world) {
         if (a.sees) {
             a.seen_at = now;
         }
+        // A fight's enemy (GatherEnemyConditions, 0x10270bf8): seen, where it
+        // is; out of sight and gone far enough from there, slipped away.
+        // (OpenBL's enemy here is the player, whoever the NPC fights.)
+        const auto fight = fights_.find(id);
+        if (p && fight != fights_.end()) {
+            const formats::Vec3 at = player_centre(*p);
+            if (a.sees || !fight->second.seen) {
+                fight->second.last_seen = at;
+                fight->second.seen = true;
+                fight->second.slipped = false;
+            } else if (length(sub(at, fight->second.last_seen)) > kSlipDistance) {
+                fight->second.slipped = true;
+            }
+        }
         for (const Noise& n : noises_) {
             if (!n.listened && hears(world, id, n)) {
+                if (n.player && fight != fights_.end() && noise_class(n.type) == NoiseClass::Combat) {
+                    double& until = sees_until_[id];
+                    until = std::max(until, now + kGunfireSees);
+                }
                 a.heard_at = now;
                 a.heard_from = n.origin;
                 a.heard = n.type;

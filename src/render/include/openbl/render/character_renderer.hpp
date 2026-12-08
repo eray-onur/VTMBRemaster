@@ -200,6 +200,9 @@ public:
     // (the local lights folded in) over every side, gamma-encoded as the
     // original's light levels are; nullopt without a body.
     std::optional<float> player_light_level() const;
+    // The direct light at a point (PropLighting::direct_light): what the
+    // stealth reads.
+    float direct_light(const formats::Vec3& point, const std::array<float, LightStyles::kCount>& styles) const;
     // The entity number for the player's body (set_player_body) in
     // bone_position and the hitbox queries.
     static constexpr std::int32_t kPlayerBody = -2;

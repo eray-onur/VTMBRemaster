@@ -2361,12 +2361,20 @@ public:
         // The server runs on the scene clock (it stops while paused).
         if (simulation_clock_ && time > *simulation_clock_ && !map_changed_) {
             // How lit the player is, for how well NPCs see it sneak
-            // (docs/scripting/perception.md#stealth): OpenBL's measure, the
-            // light on its body (0..255), as Obfuscate's overlay reads it.
-            if (characters_) {
-                if (const auto light = characters_->player_light_level()) {
-                    simulation_->perception().set_player_light(*light / 255.0f);
-                }
+            // (docs/scripting/perception.md#stealth; vampire.dll 0x103517e0):
+            // the direct light at one of three points of its box a frame, in
+            // turn (an eighth from the top, an eighth from the bottom, the
+            // middle), their sum over 12 (0.083325), within worldlight_min
+            // and _max (0, 1).
+            if (characters_ && simulation_->player()) {
+                const sim::Player& p = *simulation_->player();
+                const float height = p.maxs()[2];
+                static constexpr std::array<float, 3> kAt = {0.875f, 0.125f, 0.5f};
+                const formats::Vec3 point{p.feet()[0], p.feet()[1], p.feet()[2] + kAt[stealth_sample_] * height};
+                stealth_samples_[stealth_sample_] = characters_->direct_light(point, frame_styles_);
+                stealth_sample_ = (stealth_sample_ + 1) % kAt.size();
+                const float light = (stealth_samples_[0] + stealth_samples_[1] + stealth_samples_[2]) * 0.083325f;
+                simulation_->perception().set_player_light(std::clamp(light, 0.0f, 1.0f));
             }
             map_changed_ = session_.advance(time - *simulation_clock_);
         }
@@ -3161,6 +3169,9 @@ private:
     formats::BspDrawOrder draw_order_{bsp_};
     std::optional<render::LightStyles> light_styles_; // Set once the map is parsed.
     std::array<float, render::LightStyles::kCount> frame_styles_{};
+    // The stealth's light samples, one a frame in turn (set_player_light).
+    std::array<float, 3> stealth_samples_{};
+    std::size_t stealth_sample_ = 0;
     game::Session& session_;
     sim::World* simulation_ = nullptr; // The session's world for this map.
     bool map_changed_ = false;

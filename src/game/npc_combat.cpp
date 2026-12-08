@@ -73,7 +73,7 @@ constexpr double kStruckKnowledge = 0.5; // Seconds a blow tells it where the pl
 std::string name_of(const sim::Entity& e) {
     return e.targetname().empty() ? e.classname() : e.targetname();
 }
-constexpr float kSight = 2048.0f;    // How far a hater looks (whether it sees: openbl/sim/perception.hpp).
+constexpr float kSight = 3072.0f;    // How far a hater looks (m_LookDist; whether it sees: openbl/sim/perception.hpp).
 constexpr float kStepSize = 18.0f;   // As the player's.
 constexpr std::int32_t kMask = sim::contents::Solid | sim::contents::Window | sim::contents::Grate |
                                sim::contents::Moveable | sim::contents::MonsterClip | sim::contents::Monster;
@@ -273,7 +273,7 @@ void NpcCombat::join_followers_fights(sim::World& world, float time) {
         f->hunt = Fighter::Hunt::None;
         f->path.clear();
         f->next_choose = time + kChooseEvery;
-        world.perception().set_alert(a, true);
+        world.perception().set_fighting(a, true);
         cues_.push_back({a, Cue::Spotted});
         found_enemy(world, a, b);
         log_.push_back(name_of(*e) + " turns on " + name_of(*world.entity(b)));
@@ -533,7 +533,7 @@ void NpcCombat::provoke(sim::World& world, sim::EntityId id) {
         f->hostile = true;
         f->next_look = -1; // Struck: it knows where the player is.
         f->struck_at = world.time();
-        world.perception().set_alert(id, true); // Fighting, it sees as far as it looks.
+        world.perception().set_fighting(id, true); // Fighting, it sees as far as it looks.
         if (found) {
             found_enemy(world, id, sim::kNoEntity);
         }
@@ -570,7 +570,7 @@ void NpcCombat::provoke(sim::World& world, sim::EntityId id, sim::EntityId by) {
     f->hostile = true;
     f->next_look = -1;
     f->struck_at = world.time();
-    world.perception().set_alert(id, true);
+    world.perception().set_fighting(id, true);
     if (found) {
         found_enemy(world, id, by);
     }
@@ -1005,7 +1005,7 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
             f.hunt = Fighter::Hunt::None;
             f.fighter.stop();
             actions.stop(world, id);
-            world.perception().set_alert(id, false);
+            world.perception().set_fighting(id, false);
             continue;
         }
         const Foe foe = f.foe == sim::kNoEntity ? Foe::of(player) : Foe::of(*world.entity(f.foe));
@@ -1031,7 +1031,7 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
                 continue;
             }
             f.next_look = -1; // Seen: no more looking.
-            world.perception().set_alert(id, true);
+            world.perception().set_fighting(id, true);
             cues_.push_back({id, Cue::Spotted});
             found_enemy(world, id, sim::kNoEntity);
         }
@@ -1088,7 +1088,7 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
                 f.hunt = Fighter::Hunt::None;
                 f.fighter.stop();
                 actions.stop(world, id);
-                world.perception().set_alert(id, false);
+                world.perception().set_fighting(id, false);
                 continue;
             }
         }

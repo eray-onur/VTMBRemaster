@@ -252,6 +252,11 @@ std::optional<float> CharacterRenderer::player_light_level() const {
     return 255.0f * std::pow(std::clamp(sum / 6.0f, 0.0f, 1.0f), 1.0f / 2.2f);
 }
 
+float CharacterRenderer::direct_light(const formats::Vec3& point,
+                                     const std::array<float, LightStyles::kCount>& styles) const {
+    return lighting_->direct_light(point, styles);
+}
+
 const CharacterRenderer::Instance* CharacterRenderer::instance_of(std::int32_t entity) const {
     if (entity == kPlayerBody) {
         return player_ ? &instances_[player_->instance] : nullptr;

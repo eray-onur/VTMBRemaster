@@ -259,12 +259,12 @@ public:
     bool player_seen() const;
     // The sneak HUD's state now. Its threat is the server's stealth target
     // (0x101828b0): the nearest alive NPC hating the player whose enemy it
-    // is not yet (here, one the fighting has not put on alert).
+    // is not yet (here, one not fighting).
     SneakReading sneak_reading(World& world) const;
     const std::vector<Noise>& noises() const { return noises_; }
 
     // An NPC's look at the player now: within its seek distance (times the
-    // stealth's vision; unless it is fighting or alert), in its view cone,
+    // stealth's vision; unless it is fighting, set_fighting), in its view cone,
     // in clear sight, and not Obfuscated from it.
     // `line_of_sight` false: what is between is not asked (a zombie's look
     // at its enemy, CNPC_VZombie::FVisible, 0x103e0bc0).
@@ -278,13 +278,19 @@ public:
     // when occludable, nothing solid between.
     bool hears(World& world, EntityId npc, const Noise& noise);
 
-    // An NPC fighting (or alerted) sees as far as it looks, not just its seek
-    // distance (vampire.dll 0x102b4760).
+    // An NPC out of the idle state: alerted by a noise, or fighting.
     void set_alert(EntityId npc, bool alert);
     bool alert(EntityId npc) const {
         const auto it = alert_.find(npc);
         return it != alert_.end() && it->second;
     }
+    // An NPC fighting (alert too): it sees the player as far as it looks,
+    // not just its seek distance, until its enemy slips out of sight
+    // (vampire.dll 0x102b4760; docs/scripting/perception.md).
+    void set_fighting(EntityId npc, bool fighting);
+    bool fighting(EntityId npc) const { return fights_.contains(npc); }
+    // Struck by the player: the NPC sees it through stealth for 5 s.
+    void struck_by_player(World& world, EntityId npc);
 
 private:
     void update_player(World& world, double seconds);
@@ -299,6 +305,17 @@ private:
     std::map<EntityId, Awareness> awareness_;
     std::map<EntityId, NpcSenses> senses_;
     std::map<EntityId, bool> alert_;
+    // A fight's hold on its enemy (m_bEnemyWentOccluded and where it was
+    // last seen).
+    struct Fight {
+        formats::Vec3 last_seen{};
+        bool seen = false;
+        bool slipped = false;
+    };
+    std::map<EntityId, Fight> fights_;
+    // Until when each NPC sees the player through stealth, struck or shot at
+    // (m_flStealthVisionOverrideTime).
+    std::map<EntityId, double> sees_until_;
     double next_think_ = 0;
     std::uint32_t actions_ = 0;
     bool cover_ = true;
