@@ -1590,8 +1590,25 @@ public:
                              std::hypot(v[0], v[1], v[2]), moving, camera.pitch + camera.punch_pitch,
                              camera.yaw + camera.punch_yaw, dt);
         }
-        if (gun_ready_ && command_pressed(input, "+reload")) {
-            reload(player);
+        // Reloading (docs/scripting/melee.md#reloading): R, or by itself
+        // with the magazine empty and the fire buttons up (ItemPostFrame,
+        // 0x10254125); a reload is let go if the gun is put away.
+        if (!gun_ready_) {
+            reloading_ = false;
+        }
+        if (gun_ready_) {
+            const bool firing = command_down(input, "+attack") || command_down(input, "+wpn_secondaryatk");
+            if (reloading_ && gun_singly_ && firing && magazine(readied_gun_) > 0) {
+                reload_stop_ = true; // The shells in end it after this one (0x10239680).
+            }
+            check_reload(player);
+            const sim::Character* c = player.character();
+            if (command_pressed(input, "+reload") && !reloading_) {
+                start_reload(player);
+            } else if (gun_auto_reload_ && !reloading_ && !firing && magazine(readied_gun_) <= 0 && c &&
+                       c->ammo.contains(readied_gun_) && c->ammo.at(readied_gun_) > 0 && fight_clock_ >= next_shot_) {
+                start_reload(player);
+            }
         }
         // The gun in first person: at the eyes, facing the view.
         if (gun_ready_ && !gun_view_model_.empty() && !camera_mode_.third_person()) {
@@ -5731,6 +5748,9 @@ private:
         if (formats::normalize_game_path(gun_view_model_).ends_with("w_null.mdl")) {
             gun_view_model_.clear();
         }
+        gun_singly_ = item->second.reload_single;
+        gun_auto_reload_ = (item->second.item_flags & 2) == 0;
+        reloading_ = false; // (Another gun's reload is let go.)
         gun_ready_ = true;
         view_activity("ACT_VM_DRAW");
         return true;
@@ -5752,20 +5772,81 @@ private:
         vm_activity_ = activity;
         ++vm_restart_;
     }
-    void reload(sim::Player& player) {
-        sim::Character* c = player.character();
+    // How long the view model plays `activity` (its first sequence of it,
+    // as drawn), on the world's clock: over the Celerity rate, as the
+    // original divides by the player's time scale (0x10254de3); 1 s without
+    // one.
+    float view_seconds(const char* activity, const sim::Character* c) {
+        float seconds = 1.0f;
+        if (const formats::MdlFile* mdl = gun_view_model_.empty() ? nullptr : hitbox_model(gun_view_model_)) {
+            for (const formats::MdlSequence& seq : mdl->sequences) {
+                if (formats::iequals(seq.activity_name, activity)) {
+                    seconds = anim::sequence_duration(*mdl, seq);
+                    break;
+                }
+            }
+        }
+        return seconds / (c ? sim::celerity_rate(*c) : 1.0f);
+    }
+    // DefaultReload (0x10254b00), through Reload (0x10239570): with room in
+    // the magazine and rounds carried, the view model's reload
+    // (ACT_VM_RELOAD; a round-at-a-time gun's first, ACT_VM_RELOAD_BEGIN)
+    // and its sound; no shot until it ends.
+    bool start_reload(sim::Player& player) {
+        const sim::Character* c = player.character();
         if (!c) {
+            return false;
+        }
+        const auto carried = c->ammo.find(readied_gun_);
+        const int room = gun_size_ - magazine(readied_gun_);
+        if (room <= 0 || carried == c->ammo.end() || carried->second <= 0) {
+            return false;
+        }
+        reload_began_ = gun_singly_ && !reloading_;
+        if (!reloading_) {
+            reload_stop_ = false;
+        }
+        const char* activity = reload_began_ ? "ACT_VM_RELOAD_BEGIN" : "ACT_VM_RELOAD";
+        view_activity(activity);
+        sim::play_item_sound(*simulation_, readied_gun_, "reload", player.id());
+        next_shot_ = std::max(next_shot_, fight_clock_ + view_seconds(activity, c));
+        reload_until_ = next_shot_;
+        reloading_ = true;
+        return true;
+    }
+    // CheckReload (0x10255050), when the reload's animation is over. A
+    // magazine is filled with what it has room for of the rounds carried
+    // (FinishReload, 0x102552c0), and may fire at once. A round at a time,
+    // one is put in (not for ACT_VM_RELOAD_BEGIN) and the next started, until
+    // it is full, the rounds run out or fire was pressed with rounds in;
+    // then ACT_VM_RELOAD_COMPLETE plays, and the gun fires after it.
+    void check_reload(sim::Player& player) {
+        sim::Character* c = player.character();
+        if (!reloading_ || fight_clock_ < reload_until_ || !c) {
             return;
         }
         int& rounds = magazine(readied_gun_);
         int& carried = c->ammo[readied_gun_];
-        const int taken = std::min(gun_size_ - rounds, carried);
-        rounds += std::max(taken, 0);
-        carried -= std::max(taken, 0);
-        if (taken > 0) {
-            view_activity("ACT_VM_RELOAD");
-            sim::play_item_sound(*simulation_, readied_gun_, "reload", player.id());
+        if (!gun_singly_) {
+            const int taken = std::max(std::min(gun_size_ - rounds, carried), 0);
+            rounds += taken;
+            carried -= taken;
+            reloading_ = false;
+            std::cout << "reloaded: " << rounds << "/" << carried << "\n";
+            return;
         }
+        if (!reload_stop_ && carried > 0 && rounds < gun_size_) {
+            if (!reload_began_) {
+                ++rounds;
+                --carried;
+            }
+            if (start_reload(player)) {
+                return;
+            }
+        }
+        reloading_ = false;
+        view_activity("ACT_VM_RELOAD_COMPLETE");
+        next_shot_ = std::max(next_shot_, fight_clock_ + view_seconds("ACT_VM_RELOAD_COMPLETE", c));
         std::cout << "reloaded: " << rounds << "/" << carried << "\n";
     }
     // A model's hitboxes, read once a model.
@@ -5850,9 +5931,12 @@ private:
         simulation_->note_combat();
         int& rounds = magazine(readied_gun_);
         if (rounds <= 0) {
+            // Empty (CWeaponRanged's HandleFireOnEmpty, 0x10238230): the
+            // empty sound and the dry fire, the next try after it.
             sim::play_item_sound(*simulation_, readied_gun_, "empty", player.id());
             std::cout << "click: empty (R reloads)\n";
             view_activity("ACT_VM_DRYFIRE");
+            next_shot_ = fight_clock_ + view_seconds("ACT_VM_DRYFIRE", shooter);
             return;
         }
         --rounds;
@@ -6022,6 +6106,13 @@ private:
     std::optional<render::ViewModel> view_model_;
     sim::MeleeWeapon gun_weapon_;
     float gun_rate_ = 0.5f, next_shot_ = 0;
+    // The reload under way (docs/scripting/melee.md#reloading): when its
+    // animation ends (the world's clock); a round-at-a-time gun's
+    // (reload_single), whether the animation was ACT_VM_RELOAD_BEGIN, and
+    // whether fire was pressed with rounds in (it ends after this round).
+    bool reloading_ = false, reload_began_ = false, reload_stop_ = false;
+    float reload_until_ = 0;
+    bool gun_singly_ = false, gun_auto_reload_ = true;
     // The player's ranged accuracy (docs/scripting/melee.md#ranged-accuracy):
     // the readied gun's Crosshair* sizes, and the item in hand it was last
     // updated for (another restarts it).

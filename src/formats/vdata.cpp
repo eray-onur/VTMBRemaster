@@ -368,6 +368,10 @@ ItemDef parse_item_def(const KvDocument& doc) {
             name("Crosshair_Zero", d.crosshair_zero);
         }
         d.uses_accuracy_cursors = number(root, "uses_accuracycursors") != 0;
+        d.reload_single = number(root, "reload_single") != 0;
+        if (const KvNode* k = root.find("item_flags"); k && !k->is_block) {
+            d.item_flags = std::atoi(k->value.c_str());
+        }
         d.wield_effect = text(root, "wield_effect");
         if (d.type == "armor" || d.type.starts_with("armor ")) {
             // "hud/Inventory_Images/Armors/BrujahF/Brujah_F_A2": 2.

@@ -1,3 +1,5 @@
+#include "openbl/anim/animation.hpp"
+#include "openbl/formats/mdl.hpp"
 #include "openbl/sim/character.hpp"
 #include "openbl/sim/ranged.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
@@ -190,4 +192,37 @@ TEST_CASE("Recoil: the view punch springs up and back to rest") {
     CHECK(big.pitch() == doctest::Approx(-20.0f));
     big.update(0.1f);
     CHECK(big.pitch() == doctest::Approx(-20.0f + (-200.0f * 0.1f + 20.0f * 2.0f) * 0.1f));
+}
+
+TEST_CASE("Reloading: the guns' keys, and how long their view models reload") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    const formats::ItemDef& ithaca = rules.item_defs.at("item_w_ithaca_m_37");
+    const formats::ItemDef& glock = rules.item_defs.at("item_w_glock_17c");
+    CHECK(ithaca.reload_single);
+    CHECK_FALSE(glock.reload_single);
+    CHECK_FALSE(rules.item_defs.at("item_w_thirtyeight").reload_single); // "0"
+    CHECK(glock.item_flags == 0); // Reloads by itself when empty.
+    // The reload lasts the view model's sequence (ReloadTime, 3.5, only
+    // names it in the item's description): the Brokk's 70 frames at 30.
+    const auto seconds = [&](const std::string& model, std::string_view activity) {
+        const auto data = fs.read(model);
+        REQUIRE(data);
+        const formats::MdlFile mdl = formats::parse_mdl(*data);
+        for (const formats::MdlSequence& seq : mdl.sequences) {
+            if (formats::iequals(seq.activity_name, activity)) {
+                return anim::sequence_duration(mdl, seq);
+            }
+        }
+        return -1.0f;
+    };
+    CHECK(seconds(glock.view_model, "ACT_VM_RELOAD") == doctest::Approx(69.0f / 30.0f).epsilon(0.02));
+    // The Ithaca: begin, a shell each, complete.
+    CHECK(seconds(ithaca.view_model, "ACT_VM_RELOAD_BEGIN") > 0.0f);
+    CHECK(seconds(ithaca.view_model, "ACT_VM_RELOAD") > 0.0f);
+    CHECK(seconds(ithaca.view_model, "ACT_VM_RELOAD_COMPLETE") > 0.0f);
 }

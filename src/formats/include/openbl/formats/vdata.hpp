@@ -245,6 +245,11 @@ struct ItemDef {
     // with as it is given one: at least 1) and Dropped_Ammo (an NPC's gun it
     // drops holds 1 to this many rounds).
     int magazine_default = 0, dropped_ammo = 0;
+    // Guns: reload_single, a round at a time (the Ithaca's shells:
+    // m_bReloadsSingly); and item_flags (vampire.dll's default 8), whose 2
+    // keeps an empty gun from reloading by itself.
+    bool reload_single = false;
+    int item_flags = 8;
     // The first activation's Ammo_Type ("ThirtyeightRound"): the ammunition
     // it takes, whose most carried skill1.cfg sets (sim::Rules::ammo_caps).
     std::string ammo_type;
