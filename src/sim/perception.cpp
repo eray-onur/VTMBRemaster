@@ -540,8 +540,8 @@ ThreatReading threat_reading(float seek, float vision, float fudge_percent, floa
     if (seek <= 0) {
         return r; // Blind (the original would still read red within 56 units).
     }
-    // 0x1029c9f0 and 0x1029ca30: A' at least 80 units, B 0.7 of it.
-    const float left = std::max(seek * vision, 80.0f);
+    // 0x1029c9f0 and 0x1029ca30: A' (not below 0), B 0.7 of it.
+    const float left = std::max(seek * vision, 0.0f);
     const float close = 0.7f * left;
     if (distance <= close) {
         r.within = true;
@@ -554,7 +554,10 @@ ThreatReading threat_reading(float seek, float vision, float fudge_percent, floa
     }
     r.within = true;
     r.percent = std::clamp(static_cast<int>((seek - distance) * 100.0f / (seek - close)), 0, 100);
-    r.colour = distance < fudge_percent * 0.01f * left ? ThreatReading::Colour::Orange : ThreatReading::Colour::Green;
+    // Orange within (100 + the fudge) percent of A' (0x10182b7f; the 100
+    // added as rules.txt is read, 0x101e66e3).
+    r.colour = (100.0f + fudge_percent) * 0.01f * left > distance ? ThreatReading::Colour::Orange
+                                                                   : ThreatReading::Colour::Green;
     return r;
 }
 
@@ -572,9 +575,11 @@ SneakReading Perception::sneak_reading(World& world) const {
     const bool cloaked = c && c->current("Active_Obfuscate") >= 1;
     r.spotted = (r.sneaking || cloaked) && player_seen();
     r.hidden = cloaked && !r.spotted;
-    // The nearest threat (SetStealthTarget: by distance alone), then its reading.
+    // The nearest threat (SetStealthTarget: by distance alone, from each
+    // NPC's SetClosestPlayer, 0x10293a80: origin to origin), then its
+    // reading.
     const Rules& rules = *world.rules();
-    const formats::Vec3 me = player_centre(*p);
+    const formats::Vec3 me = p->feet();
     float nearest = 0;
     for (EntityId id = 0; id < static_cast<EntityId>(world.entity_count()); ++id) {
         if (!alive_npc(world, id) || fighting(id)) {
@@ -584,7 +589,7 @@ SneakReading Perception::sneak_reading(World& world) const {
         if (player_disposition(e) != Disposition::Hate) {
             continue;
         }
-        const float distance = length(sub(me, npc_eye(e)));
+        const float distance = length(sub(me, e.position()));
         if (r.threat == kNoEntity || distance < nearest) {
             r.threat = id;
             nearest = distance;

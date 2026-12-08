@@ -134,10 +134,12 @@ NpcSenses npc_senses(const Rules& rules, const Entity& npc);
 // The sneak HUD's reading of a threat (vampire.dll 0x10182a90, sent as the
 // player's m_tgtStealthInfo; docs/UI.md#sneaking). With A the NPC's seek
 // distance, A' what the player's stealth leaves of it (A times its vision
-// scalar, 80 units at least) and B 0.7 A': the player at `distance` reads
-// red at 100 percent within B, nothing beyond A, and between them
-// (A - distance) / (A - B) of 100 percent, orange within `fudge_percent`
-// of A' (never with the shipped 14, which lies inside B), else green.
+// scalar) and B 0.7 A': the player at `distance` (origin to origin)
+// reads red at 100 percent within B, nothing beyond A, and between them
+// (A - distance) / (A - B) of 100 percent, orange within 100 +
+// `fudge_percent` percent of A' (rules.txt's 14, which the original reads
+// plus 100: 1.14 A'), else green. So the orb turns orange, and its
+// percent jumps, as the player steps into more light.
 struct ThreatReading {
     enum class Colour { Green, Orange, Red };
     bool within = false; // Within A at all.

@@ -73,8 +73,9 @@ struct HealthRules {
     // breaks before it hides the player again (the shipped file: 2.5).
     float obfuscate_reset_delay = 2.5f;
     // Obfuscate_Info/StealthMeter_FudgePercent: the sneak HUD's orb turns
-    // orange within this percent of a threat's (stealth-shrunk) seek
-    // distance (the shipped file: 14; sim::threat_reading).
+    // orange within 100 plus this percent of a threat's (stealth-shrunk)
+    // seek distance (the shipped file: 14; vampire.dll adds the 100 as it
+    // reads it, 0x101e66d3; sim::threat_reading).
     float stealth_meter_fudge_percent = 14;
     // VampFrenzy_Info (openbl/sim/frenzy.hpp): the blow that calls for a
     // frenzy check (26 points, or 22 aggravated), the checks' difficulty

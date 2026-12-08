@@ -118,7 +118,7 @@ TEST_CASE("Perception: the sneak HUD's threat reading by distance") {
     using R = sim::ThreatReading;
     // Standing (vision 1) before an NPC seeing 440 units: red within 308
     // (0.7 of it), nothing beyond 440, between them the percent of the way
-    // in from 440 to 308.
+    // in from 440 to 308; orange all the way, within 1.14 of 440.
     CHECK_FALSE(sim::threat_reading(440, 1, 14, 500).within);
     R r = sim::threat_reading(440, 1, 14, 300);
     CHECK(r.within);
@@ -127,23 +127,35 @@ TEST_CASE("Perception: the sneak HUD's threat reading by distance") {
     r = sim::threat_reading(440, 1, 14, 374);
     CHECK(r.within);
     CHECK(r.percent == 50);
-    CHECK(r.colour == R::Colour::Green);
+    CHECK(r.colour == R::Colour::Orange);
     r = sim::threat_reading(440, 1, 14, 440);
     CHECK(r.within);
     CHECK(r.percent == 0);
-    // Sneaking in the dark (vision 0.25): what is left is 110, red within 77;
-    // 100 units off reads (440 - 100) / (440 - 77).
+    // Sneaking in the dark (vision 0.25): what is left is 110, red within
+    // 77, orange within 125.4; 100 units off reads (440 - 100) / (440 - 77),
+    // 130 green.
     r = sim::threat_reading(440, 0.25f, 14, 100);
     CHECK(r.percent == 93);
-    CHECK(r.colour == R::Colour::Green);
-    // What is left is 80 units at least: at vision 0.1 red within 56.
-    CHECK(sim::threat_reading(440, 0.1f, 14, 56).percent == 100);
-    CHECK(sim::threat_reading(440, 0.1f, 14, 57).percent < 100);
-    // Orange wants a fudge beyond 70 percent of what is left: 80 of 110.
-    r = sim::threat_reading(440, 0.25f, 80, 80);
-    CHECK(r.within);
     CHECK(r.colour == R::Colour::Orange);
-    CHECK(sim::threat_reading(440, 0.25f, 14, 80).colour == R::Colour::Green);
+    r = sim::threat_reading(440, 0.25f, 14, 130);
+    CHECK(r.percent == 85);
+    CHECK(r.colour == R::Colour::Green);
+    // The tutorial's alley: a thug seeing 540, the player in the dark
+    // (Sneaking 1: vision 0.5, so orange within 307.8) 320 units off reads
+    // green at 62, 304 off orange at 67; in light level 9 (vision 0.82)
+    // 330 units off, orange at 91.
+    r = sim::threat_reading(540, 0.5f, 14, 320);
+    CHECK(r.percent == 62);
+    CHECK(r.colour == R::Colour::Green);
+    r = sim::threat_reading(540, 0.5f, 14, 304);
+    CHECK(r.percent == 67);
+    CHECK(r.colour == R::Colour::Orange);
+    r = sim::threat_reading(540, 0.82f, 14, 330);
+    CHECK(r.percent == 91);
+    CHECK(r.colour == R::Colour::Orange);
+    // No floor on what is left: at vision 0.1, red within 30.8.
+    CHECK(sim::threat_reading(440, 0.1f, 14, 30).percent == 100);
+    CHECK(sim::threat_reading(440, 0.1f, 14, 31).percent < 100);
     // Blind: nothing.
     CHECK_FALSE(sim::threat_reading(0, 1, 14, 10).within);
 }
@@ -234,7 +246,7 @@ TEST_CASE("Perception integration: the sneak HUD's reading before the warehouse 
     CHECK(r.threat == thug);
     const float vision = world.perception().stealth().vision;
     CHECK(vision < 1);
-    if (0.7f * std::max(senses.seek * vision, 80.0f) < 140) {
+    if (0.7f * senses.seek * vision < 140) {
         CHECK(r.reading.percent < 100);
     }
     // A thug fighting is past the meter: the next hostile, if any (the
