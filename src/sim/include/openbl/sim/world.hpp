@@ -419,6 +419,21 @@ public:
         discipline_hits_.on_damage(*this, event.victim); // ShouldRemove_OnTakeDamage.
     }
     std::vector<DamageEvent> take_damage_events() { return std::exchange(damage_events_, {}); }
+    // A character that died burning to ash (Character::burning_death;
+    // CBaseCombatCharacter::CreateCorpse, vampire.dll 0x1032c0e0, and
+    // CBaseAnimating::BurnModel, 0x10090580; docs/scripting/damage.md#burning-death),
+    // for the client: whose body, and the skeleton that stands in it
+    // (GetSkeletonModelName, 0x103408e0: by its sex). Kept until taken.
+    struct Burning {
+        EntityId body = kNoEntity;
+        std::string skeleton;
+    };
+    std::vector<Burning> take_burnings() { return std::exchange(burnings_, {}); }
+    // `id` has just died: if it burns to ash, "vampire burning death.wav"
+    // plays on it (volume 1, attenuation 0.8, pitch 100) and the client is
+    // told; an NPC's body is removed 10 seconds later (the corpse's
+    // SUB_Remove). The player's stays for the death sign. True if it burns.
+    bool burn_body(EntityId id, const Character& character);
     // A living character about to take damage, whatever it will come to
     // (the top of CBaseCombatCharacter::OnTakeDamage_Alive, vampire.dll
     // 0x103302e0; docs/scripting/disciplines.md#fortitude). With Fortitude
@@ -1012,6 +1027,7 @@ private:
     mutable std::map<std::string, std::optional<SoundFile>, std::less<>> sound_files_;
     std::optional<double> last_combat_;
     std::vector<DamageEvent> damage_events_;
+    std::vector<Burning> burnings_;
     std::map<EntityId, std::pair<double, StruckFlash>> struck_; // When, and how (note_struck).
     mutable std::optional<formats::SurfaceProperties> surface_properties_;
     mutable std::optional<formats::ParticleImpactTable> particle_impact_table_;

@@ -229,6 +229,11 @@ public:
     // The template's General "Kindred": vampires soak with the Kindred soak
     // feats (openbl/sim/damage.hpp).
     bool kindred = true;
+    // Burns to ash as it dies (docs/scripting/damage.md#burning-death): the
+    // template's General "Has_Burning_Death", or a kindred without
+    // "Disallow_Kindred_Death" (vampire.dll 0x10207df0, which CreateCorpse
+    // asks; the template's bytes +0x98, +0x8c and +0x9d).
+    bool burning_death = false;
     // Not the player: NPCs roll their soak and defence at Damage_Info's NPC
     // difficulties.
     bool npc = false;

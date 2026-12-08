@@ -3751,6 +3751,9 @@ private:
         // A discipline's: its rate, colour (and alpha) and size by its level
         // (CDisciplineParticle::Update, vampire.dll 0x100511e0).
         float rate = 1, colour = 1, size = 1;
+        // Its rate falling from 1 to nothing between these scene times
+        // (SetRateScale with a ramp time).
+        std::optional<std::array<float, 2>> ramp;
     };
     std::map<std::string, CharacterEffect> discipline_effects_; // By discipline, value, definition and bone.
     // Discipline effects that have ended: no longer emitting, their live
@@ -4597,6 +4600,36 @@ private:
                 std::cout << "blast: thrown at " << speed << " (" << into << ")\n";
             }
         }
+        // Kindred burning to ash as they die (docs/scripting/damage.md#burning-death;
+        // CBaseAnimating::BurnModel, vampire.dll 0x10090580): the body in
+        // BurnPeel with its skeleton in it, and on each hitbox's bone
+        // DMGFX_vampire_death along its hitboxes (attach type 4), its rate
+        // ramped to nothing from 0.1 s over 1.5 s (SetRateScale 0,
+        // SetRampTime 1.5 at 0x100fbc50), gone 1.6 s after that.
+        for (const sim::World::Burning& b : simulation_->take_burnings()) {
+            if (!characters_) {
+                break;
+            }
+            const std::int32_t body = player && b.body == player->id() ? render::CharacterRenderer::kPlayerBody
+                                                                        : static_cast<std::int32_t>(b.body);
+            // The corpse keeps the pose it died in (the original burns a
+            // client ragdoll or a static copy of the body, SpawnStaticCorpse
+            // 0x1032be80): held there unless a ragdoll takes it.
+            if (!dying_.contains(b.body) && !ragdolls_.contains(b.body)) {
+                if (auto pose = characters_->bone_pose(body)) {
+                    characters_->set_ragdoll(body, std::move(*pose));
+                }
+            }
+            characters_->set_burn(body, time, b.skeleton);
+            for (const std::string& bone : characters_->hitbox_bones(body)) {
+                if (auto fx = start_effect("DMGFX_vampire_death", body, bone, false, {}, time + 1.7f,
+                                           CharacterEffect::Screen::No, CharacterEffect::Fit::HitBox)) {
+                    fx->ramp = {time + 0.1f, time + 1.6f};
+                    timed_effects_.push_back(std::move(*fx));
+                }
+            }
+            std::cout << "burning death: " << b.body << " at " << time << '\n';
+        }
         // Powers aimed at others (docs/scripting/disciplines.md#powers-aimed-at-others):
         // a cast's effects on the caster; the hits begun take their victims
         // (their schedules, the particles and sounds on them), those ended
@@ -4857,6 +4890,10 @@ private:
                 particles_->remove(it->index);
                 it = timed_effects_.erase(it);
                 continue;
+            }
+            if (it->ramp) {
+                const auto [from, to] = *it->ramp;
+                it->rate = 1.0f - std::clamp((time - from) / std::max(to - from, 1e-3f), 0.0f, 1.0f);
             }
             if (it->flight) {
                 // Along the straight line to where its target is now.

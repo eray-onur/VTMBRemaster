@@ -58,7 +58,7 @@ The player falls at 600 units/s², three quarters of `sv_gravity` (`cl_showpos` 
 
 ## Death
 
-Dead, the player stops moving. The client shows `vdata/signs/death.txt`: "You've suffered a Final Death." on `interface/Pop_Ups/death`. A left click closes it once it has shown for `MinShowTime` (3 s), and it runs `ClientCommand` `disconnect`: the game ends and the main menu is as before a game (captured; [UI.md](../UI.md#signs)). In the original the camera meanwhile pulls back to circle the body as it burns away; not yet.
+Dead, the player stops moving. The client shows `vdata/signs/death.txt`: "You've suffered a Final Death." on `interface/Pop_Ups/death`. A left click closes it once it has shown for `MinShowTime` (3 s), and it runs `ClientCommand` `disconnect`: the game ends and the main menu is as before a game (captured; [UI.md](../UI.md#signs)). Meanwhile the camera pulls back to circle the body ([below](#death-1)), which burns away to a skeleton ([burning death](#burning-death)).
 
 ## Not yet
 
@@ -85,6 +85,44 @@ Being hit washes the screen red: `CBasePlayer::OnTakeDamage` (`0x10163020`; the 
 Code: `sim::Player::damage_fade`, drawn with the screen's other fades (`World::screen_fade_view`).
 
 What else damage shows are its effects (below).
+
+## Burning death
+
+Kindred burn to ash as they die, the player too. `CBaseCombatCharacter::CreateCorpse` (`vampire.dll` `0x1032c0e0`) asks `0x10207df0`: the stat template's General `Has_Burning_Death`, or `Kindred` without `Disallow_Kindred_Death` (the template's bytes `+0x98`, `+0x8c`, `+0x9d`, read at `0x101d4855` and on). 31 NPC templates say `Has_Burning_Death` 1; nine (the "Smaller God" family's) `Disallow_Kindred_Death` 1. The tutorial's `TutorialShovelhead` is plain `Kindred` 1, so the raid's Sabbat burns as the Sheriff's pestilence kills him. For such a death it:
+
+- calls the corpse's `BurnModel` (`CBaseAnimating`, `0x10090580`, vtable slot `0x3cc`) with `GetSkeletonModelName` (`0x103408e0`): `models/character/npc/common/skeleton/skeleton_male.mdl`, or `skeleton_female.mdl` when `IsMale` says not;
+- removes the corpse 10 seconds later (`SUB_Remove`, think at curtime + 10);
+- plays `character/vampire burning death.wav` on the body (volume 1, attenuation 0.8, pitch 100).
+
+`BurnModel`:
+
+- sets the body's render fx to 27 and its burn start to now;
+- gives each hitbox of the model's first set its own `DMGFX_vampire_death` effect (`env_particle`, attach type 4 `HitBox`, on the hitbox's bone). 0.1 s later each gets rate scale 0 with a ramp time of 1.5 s (`0x100fbc50`), and each is removed 1.6 s after that. The effect gives off rising red ash (`_fx1`, 50 a second), a big orange glow (`_fx2`, `ember5` at size 70) and a burst of 25 sparks (`_fx3`);
+- makes a `dynamic_prop` of the skeleton, render fx 27 too, its burn start curtime + 0.5. It follows the body bone by bone (`SetAimEnt`, move type 11) and is removed 3 s after its start.
+
+**The look** (`client.dll`, C_BaseAnimating's draw at `0x10092ddb`):
+
+- **Fade.** A body of render fx 27 is drawn with blend 1 − (now − burn start) × 0.5, held within 0 and 1.
+- **Material.** Every material with a `$basetexture` is swapped for `effects/burnpeel` (a callback, `0x10192bf0`, copies the base texture and its transform across). `CViewRender::Init` loads that material (`0x1018f7fe`).
+- **Shader.** Its shader is `stdshader_dx8`'s `BurnPeel` (vertex-lit, alpha-tested at greater than 0.35, `$burntexture` `effects/burnpeel` by default). Its `ps_1_1` pixel shader (`shaders/psh/burnpeel.vcs`) does:
+
+  ```
+  alpha = blend × base.a + noise.a
+  rgb   = (alpha > 0.5 ? base : noise).rgb × light
+  ```
+
+- **The noise.** `materials/effects/burnpeel` is 128 × 128 noise: alpha 0 to 33/255, colour dark embers (at most 57, 40, 24).
+
+So as the blend falls, the skin turns to charred embers in a speckled band. It then breaks into holes and is gone once the blend is under 0.22, by 1.56 s. The skeleton within peels the same way from 0.5 s later, gone by about 2.06 s. Footage of the tutorial raid shows it: the body darkens under streaming red ash, glows orange from within as it peels, a pale skeleton stands, then crumbles away, about 2.5 s in all.
+
+**OpenBL:**
+- **Server side.** `sim::Character::burning_death` decides. On death `World::burn_body` plays the sound, tells the client (`World::take_burnings`: the body and its skeleton, by `npc_female` or the player's sex) and queues the NPC's `Kill` 10 s on (from `World::hurt_npc`, and `Player::hurt_events` for the player).
+- **Client side.** The viewer calls `render::CharacterRenderer::set_burn`: the body drawn in BurnPeel (`shaders/skinned.hlsl`'s `kBurn`, the noise in the detail slot), its shadow peeling with it, and the skeleton bone-merged into it with its start 0.5 s later. It also starts the ember effects with their rate ramped down (`CharacterEffect::ramp`).
+- **Lenient.** A peeled-away skeleton is not drawn (where the original removes it at 3.5 s). The body takes the pose OpenBL gives the dead: a ragdoll where a blow threw it, else held in the pose it died in (as the footage's Sabbat holds his crouch).
+- **Different.** The glow does not light the skeleton (OpenBL's particles light nothing), so it stands dark where the footage's looks pale.
+- **Not read.** The corpse the original burns depends on the death: a client ragdoll (`BecomeClientRagdoll`, `0x10090180`), or a static copy of the body in its last pose (`SpawnStaticCorpse`, `0x1032be80`) when the character's misc flag `0x80000` is set. The footage's Sabbat holds his crouch as he burns. Which deaths set that flag is not read.
+
+`openbl::render::burn_fade` and `burn_pixel` (`openbl/render/burn_peel.hpp`) are the rules above.
 
 ## Damage effects
 

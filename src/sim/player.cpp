@@ -921,6 +921,9 @@ void Player::hurt_events(World& world, int taken) {
             world.entity(e)->fire_output(world, "OnPlayerKilled", id());
         }
     }
+    if (dead()) {
+        world.burn_body(id(), *character()); // Event_Killed's corpse (docs/scripting/damage.md#burning-death).
+    }
 }
 
 bool Player::begin_zombie_grab(World& world, EntityId zombie) {

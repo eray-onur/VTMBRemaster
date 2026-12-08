@@ -7,6 +7,7 @@
 #include "openbl/sim/camera_track.hpp"
 #include "openbl/sim/damage.hpp"
 #include "openbl/sim/player.hpp"
+#include "openbl/sim/sound.hpp"
 #include "openbl/sim/triggers.hpp"
 #include "openbl/formats/error.hpp"
 #include "openbl/formats/mdl.hpp"
@@ -1121,6 +1122,25 @@ bool World::hurt_npc(EntityId id, float points, int bits, EntityId attacker) {
     const EntityId dropped = drop_weapon(id);
     if (Npc* npc = dynamic_cast<Npc*>(e)) {
         npc->fill_loot(*this, dropped != kNoEntity); // What the body keeps (containers.md#bodies).
+    }
+    burn_body(id, *c);
+    return true;
+}
+
+bool World::burn_body(EntityId id, const Character& character) {
+    if (!character.burning_death) {
+        return false;
+    }
+    // CreateCorpse (0x1032c3cf): EmitSound at volume 1, attenuation 0.8
+    // (sound level 50 + 20 / 0.8 = 75), pitch 100.
+    play_sound(id, "character/vampire burning death.wav", 1.0f, 75);
+    const bool mine = player_ && id == player_->id();
+    const bool female = mine ? !character.male() : npc_female(*this, id);
+    burnings_.push_back({id, female ? "models/character/npc/common/skeleton/skeleton_female.mdl"
+                                    : "models/character/npc/common/skeleton/skeleton_male.mdl"});
+    if (!mine) {
+        // The corpse's think: SUB_Remove at curtime + 10 (0x1032c33e).
+        queue_input("!self", "Kill", "", 10.0, kNoEntity, id);
     }
     return true;
 }

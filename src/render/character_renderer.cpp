@@ -180,13 +180,41 @@ void CharacterRenderer::set_ornament(std::int32_t entity, const std::string& pat
             }
         }
     }
-    attach_weapon(owner, path, true);
+    attach_weapon(owner, path, Instance::Slot::Ornament);
 }
 
-void CharacterRenderer::attach_weapon(std::optional<std::size_t> owner, const std::string& path, bool ornament) {
+void CharacterRenderer::set_burn(std::int32_t entity, float start, const std::string& skeleton) {
+    // The instance drawn for it, as the queries find it (instance_of).
+    const Instance* drawn = instance_of(entity);
+    if (!drawn) {
+        return;
+    }
+    const std::optional<std::size_t> owner = static_cast<std::size_t>(drawn - instances_.data());
+    if (!burn_texture_) {
+        // The material's $burntexture, also the shader's default.
+        burn_texture_ = materials_.texture("materials/effects/burnpeel");
+    }
+    instances_[*owner].burn_start = start;
+    instances_[*owner].burn_fade = 1.0f;
+    // What it holds burns with it (the original's weapons drop; an
+    // ornament is drawn as the body is).
+    for (Instance& inst : instances_) {
+        if (inst.owner && *inst.owner == *owner && inst.slot != Instance::Slot::Skeleton) {
+            inst.burn_start = start;
+        }
+    }
+    attach_weapon(owner, skeleton, Instance::Slot::Skeleton);
+    for (Instance& inst : instances_) {
+        if (inst.owner && *inst.owner == *owner && inst.slot == Instance::Slot::Skeleton) {
+            inst.burn_start = start + 0.5f; // BurnModel: the skeleton's burn start, curtime + 0.5.
+        }
+    }
+}
+
+void CharacterRenderer::attach_weapon(std::optional<std::size_t> owner, const std::string& path, Instance::Slot slot) {
     // The one it holds now goes.
     for (Instance& inst : instances_) {
-        if (inst.owner && owner && *inst.owner == *owner && inst.ornament == ornament) {
+        if (inst.owner && owner && *inst.owner == *owner && inst.slot == slot) {
             inst.owner.reset(); // Stays hidden: no longer updated.
             inst.hidden = true;
         }
@@ -201,7 +229,7 @@ void CharacterRenderer::attach_weapon(std::optional<std::size_t> owner, const st
     inst.model = model;
     inst.path = formats::normalize_game_path(path);
     inst.owner = owner;
-    inst.ornament = ornament;
+    inst.slot = slot;
     inst.owner_bone.assign(bones.size(), -1);
     inst.carried.resize(bones.size());
     const auto bind = formats::mdl_bind_transforms(bones);
@@ -318,7 +346,7 @@ std::optional<std::array<float, 3>> CharacterRenderer::attachment_position(std::
         const auto owner = static_cast<std::size_t>(inst - instances_.data());
         inst = nullptr;
         for (const Instance& w : instances_) {
-            if (w.owner && *w.owner == owner && !w.ornament && w.model && w.model->mdl) {
+            if (w.owner && *w.owner == owner && w.slot == Instance::Slot::Weapon && w.model && w.model->mdl) {
                 inst = &w;
                 break;
             }
@@ -683,6 +711,21 @@ std::vector<CharacterRenderer::Segment> CharacterRenderer::hitbox_axes(std::int3
     return out;
 }
 
+std::vector<std::string> CharacterRenderer::hitbox_bones(std::int32_t entity) const {
+    std::vector<std::string> out;
+    const Instance* inst = instance_of(entity);
+    if (!inst || !inst->model || !inst->model->mdl || inst->model->mdl->hitbox_sets.empty()) {
+        return out;
+    }
+    const auto& bones = inst->model->mdl->bones;
+    for (const formats::MdlHitbox& h : inst->model->mdl->hitbox_sets.front().hitboxes) {
+        if (h.bone >= 0 && static_cast<std::size_t>(h.bone) < bones.size()) {
+            out.push_back(bones[static_cast<std::size_t>(h.bone)].name);
+        }
+    }
+    return out;
+}
+
 void CharacterRenderer::apply_flex(Instance& inst, const std::map<std::string, float>& face) const {
     inst.flex_deltas.clear();
     const Model* model = inst.model;
@@ -871,6 +914,7 @@ constexpr std::uint32_t kIrisProjected = 65536; // Eyes: the iris from MaterialP
 constexpr std::uint32_t kOverlay = 131072;      // One colour, whatever the material (set_overlay).
 constexpr std::uint32_t kModulate = 262144;     // A DecalModulate decal (skinned.hlsl).
 constexpr std::uint32_t kRefract = 524288;      // A Refract material over the body (skinned.hlsl; draw_refraction).
+constexpr std::uint32_t kBurn = 1048576;        // Burning to ash (skinned.hlsl; set_burn): overlay.x the fade.
 
 // Height above an NPC's origin at which its lighting is sampled (roughly chest height).
 constexpr float kLightingHeight = 40.0f;
@@ -1352,14 +1396,18 @@ void CharacterRenderer::set_model(std::int32_t entity, const std::string& model_
         inst.event_sequence = 0;
         inst.event_cycle = 0;
         // What it holds, fitted to the new bones.
-        std::vector<std::pair<std::string, bool>> held;
+        std::vector<std::tuple<std::string, Instance::Slot, std::optional<float>>> held;
         for (const Instance& w : instances_) {
             if (w.owner && *w.owner == i) {
-                held.emplace_back(w.path, w.ornament);
+                held.emplace_back(w.path, w.slot, w.burn_start);
             }
         }
-        for (const auto& [weapon, ornament] : held) {
-            attach_weapon(i, weapon, ornament);
+        for (const auto& [weapon, slot, burn] : held) {
+            const std::size_t before = instances_.size();
+            attach_weapon(i, weapon, slot);
+            if (burn && instances_.size() > before) {
+                instances_.back().burn_start = burn;
+            }
         }
         return;
     }
@@ -1488,7 +1536,7 @@ void CharacterRenderer::set_view_model(const std::optional<ViewModel>& view, flo
     // original's client animates the hands is not read.
     Instance* hands = nullptr;
     for (Instance& h : instances_) {
-        if (h.owner && *h.owner == state.instance && !h.ornament && h.model && h.model->mdl) {
+        if (h.owner && *h.owner == state.instance && h.slot == Instance::Slot::Weapon && h.model && h.model->mdl) {
             hands = &h;
             break;
         }
@@ -2111,6 +2159,9 @@ void CharacterRenderer::update_lighting(const std::array<float, LightStyles::kCo
 
 void CharacterRenderer::update(float time, const formats::ViewVisibility* visible) {
     for (Instance& inst : instances_) {
+        if (inst.burn_start) {
+            inst.burn_fade = burn_fade(time - *inst.burn_start);
+        }
         inst.in_view = !visible || visible->any_leaf(inst.leaves);
         if (!inst.in_view) {
             continue;
@@ -2373,9 +2424,16 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
     const glm::mat4 view_projection = glm::make_mat4(vp.data());
     std::vector<float> data;
     {
+        // Burning (set_burn): every mesh in BurnPeel, opaque and alpha-tested
+        // (the material callback gives each one with a $basetexture the one
+        // material), nothing over it.
+        const bool burning = inst.burn_start.has_value() && !overlay && !forced && !refraction;
+        if (burning && inst.burn_fade <= 0.0f) {
+            return; // Wholly peeled: the noise's alpha (at most 33/255) is under the test's 0.35.
+        }
         bool any = forced != nullptr;
         for (const Mesh& mesh : inst.model->skins[inst.skin]) {
-            any = any || mesh.material->translucent == translucent;
+            any = any || (burning ? !translucent : mesh.material->translucent == translucent);
         }
         if (!any) {
             return;
@@ -2507,10 +2565,10 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
             const RenderMaterial& m = forced ? *forced : *mesh.material;
             const bool projected = iris_projected[mesh_index];
             pc.params_row = params_rows[mesh_index++];
-            if (!forced && m.translucent != translucent) {
+            if (!forced && (burning ? translucent : m.translucent != translucent)) {
                 continue;
             }
-            const std::size_t blend_mode = !m.translucent ? (fading ? 1 : 0) : (m.additive ? 2 : 1);
+            const std::size_t blend_mode = burning ? 0 : !m.translucent ? (fading ? 1 : 0) : (m.additive ? 2 : 1);
             // Silhouettes: opaque and two-sided (the original's ShadowBuild material is $nocull).
             const rhi::Pipeline& pipeline = overlay        ? *overlay_pipeline
                                             : shadow_build ? *pipelines_[0][1]
@@ -2586,6 +2644,20 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
                 pc.overlay[1] = 1.0f / std::max(refraction->height, 1.0f);
                 pc.overlay[2] = m.refract_amount;
                 pc.overlay[3] = static_cast<float>(tint_row);
+            }
+            if (burning) {
+                if (!mesh.burn_group) {
+                    const rhi::Texture* textures[] = {m.base,
+                                                      m.base,
+                                                      materials_.black_cube(),
+                                                      materials_.white(),
+                                                      materials_.white(),
+                                                      burn_texture_ ? burn_texture_ : materials_.white()};
+                    mesh.burn_group = device_.create_bind_group(*pipelines_[0][0], *sampler_, textures);
+                }
+                group = mesh.burn_group.get();
+                pc.flags = shadow_build ? (kShadowBuild | kBurn) : (kBurn | (settings.fullbright ? kUnlit : 0));
+                pc.overlay[0] = inst.burn_fade;
             }
             cmd.set_bind_group(*group);
             cmd.push_constants(&pc, sizeof(pc));
@@ -2676,6 +2748,9 @@ void CharacterRenderer::begin_translucent(const std::array<float, 16>& view_proj
 void CharacterRenderer::draw_translucent_item(rhi::CommandList& cmd, std::uint32_t index) {
     if (index < instances_.size()) {
         const Instance& inst = instances_[index];
+        if (inst.burn_start) {
+            return; // Render fx 27 draws it whole in BurnPeel, opaque (draw_instance).
+        }
         // A highlight goes over the body, under its own translucent parts.
         if (inst.overlay) {
             // The blend is Source's mod2x (twice the product): half the colour multiplies by it.

@@ -1,4 +1,6 @@
 #include "openbl/game/damage_floaters.hpp"
+#include "openbl/game/session.hpp"
+#include "openbl/render/burn_peel.hpp"
 #include "openbl/formats/bsp.hpp"
 #include "openbl/formats/path.hpp"
 #include "openbl/sim/damage.hpp"
@@ -525,4 +527,57 @@ TEST_CASE("Damage floaters: the queue, the colours, the rise and the fade") {
     CHECK(floaters.drawn(0.86).size() == 1);
     floaters.update(1.2, eyes, left, view);
     CHECK(floaters.drawn(1.2).empty());
+}
+
+// Kindred burn to ash as they die (docs/scripting/damage.md#burning-death):
+// the templates' Has_Burning_Death, or Kindred without Disallow_Kindred_Death
+// (vampire.dll 0x10207df0); the body is the client's to burn, with a
+// skeleton by its sex, the sound plays and the body goes 10 s later.
+TEST_CASE("Damage integration: a kindred burns to ash as it dies, its body gone 10 s later") {
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem gfs(*game);
+    const Rules rules = Rules::load(gfs);
+    CHECK(Character::from_template(rules, "TutorialShovelhead", 1).burning_death); // Kindred 1.
+    CHECK_FALSE(Character::from_template(rules, "TutorialThug", 1).burning_death);  // Kindred 0.
+    CHECK_FALSE(Character::from_template(rules, "NPCGeneric", 1).burning_death);
+    CHECK(Character::from_template(rules, "Player_Brujah", 1).burning_death);
+
+    game::Session session(gfs, {});
+    session.start("sp_tutorial_1");
+    World& w = session.world();
+    (void)w.take_burnings();
+    const EntityId sabbat = w.find("sabbat_redshirt_1").front();
+    REQUIRE(w.hurt_npc(sabbat, 10000.0f, 0, kNoEntity));
+    const auto burnings = w.take_burnings();
+    REQUIRE(burnings.size() == 1);
+    CHECK(burnings[0].body == sabbat);
+    CHECK(burnings[0].skeleton == "models/character/npc/common/skeleton/skeleton_male.mdl");
+    CHECK(w.take_burnings().empty());
+    w.advance(9.9);
+    CHECK_FALSE(w.entity(sabbat)->removed());
+    w.advance(0.2);
+    CHECK(w.entity(sabbat)->removed());
+}
+
+// BurnPeel's look as the body burns (render fx 27, client.dll 0x10092ddb;
+// stdshader_dx8's BurnPeel): the fade 1 - t/2 over 2 s; a pixel the skin
+// over alpha 0.5, the charred noise down to 0.35, nothing below.
+TEST_CASE("Damage: a burning body's fade and BurnPeel's pixels") {
+    CHECK(render::burn_fade(-1.0f) == 1.0f);
+    CHECK(render::burn_fade(0.0f) == 1.0f);
+    CHECK(render::burn_fade(1.0f) == doctest::Approx(0.5f));
+    CHECK(render::burn_fade(2.0f) == 0.0f);
+    CHECK(render::burn_fade(5.0f) == 0.0f);
+    using P = render::BurnPixel;
+    CHECK(render::burn_pixel(1.0f, 1.0f, 0.0f) == P::Skin);
+    CHECK(render::burn_pixel(0.45f, 1.0f, 0.0f) == P::Charred);
+    CHECK(render::burn_pixel(0.45f, 1.0f, 0.1f) == P::Skin);
+    CHECK(render::burn_pixel(0.3f, 1.0f, 0.0f) == P::Gone);
+    CHECK(render::burn_pixel(0.3f, 1.0f, 0.1f) == P::Charred);
+    // Wholly faded, the noise alone (at most 33/255) never shows.
+    CHECK(render::burn_pixel(0.0f, 1.0f, 33.0f / 255.0f) == P::Gone);
 }

@@ -45,6 +45,11 @@ static const uint kModulate = 262144;     // A DecalModulate decal on the body: 
 // 1 / width, 1 / height, the offset in pixels for a full dudv, the element of
 // the tint row), times the tint, the reflection added.
 static const uint kRefract = 524288;
+// Burning to ash (render fx 27; stdshader_dx8's BurnPeel, ps_1_1): overlay.x
+// the fade, the burn noise in the detail slot. alpha = fade x base alpha +
+// noise alpha; over 0.5 the skin, else the noise's charred colour; at 0.35
+// or less nothing (the shader's alpha test, greater than 0.35).
+static const uint kBurn = 1048576;
 
 // Iris size as a fraction of the eye mesh's UV square, measured on the
 // original (the iris spans about 0.58 of the eye opening; docs/RENDERING.md).
@@ -174,6 +179,20 @@ VSOutput vs_main(VSInput input) {
 
 float4 ps_main(VSOutput input) : SV_Target {
     float4 base = base_texture.Sample(texture_sampler, input.uv);
+    if (pc.flags & kBurn) {
+        const float4 burn = detail.Sample(texture_sampler, input.uv);
+        const float a = pc.overlay.x * base.a + burn.a;
+        if (a <= 0.35) {
+            discard;
+        }
+        if (pc.flags & kShadowBuild) {
+            return float4(0.0, 0.0, 0.0, 1.0);
+        }
+        const float3 burnt = to_linear(a > 0.5 ? base.rgb : burn.rgb) * ((pc.flags & kUnlit) ? float3(1, 1, 1) : input.light);
+        const float4 burn_fog_color = shader_data[kFogStart];
+        const float burn_fog = fog_amount(input.depth_z.x, input.depth_z.y, burn_fog_color, shader_data[kFogStart + 1]);
+        return float4(fogged(to_gamma(burnt), burn_fog_color, burn_fog), 1.0);
+    }
     if (pc.flags & kEyes) {
         // The iris turned to where the eye looks (Source's eyeball projection,
         // computed per eyeball on the CPU). Without one: the eye mesh's UVs are

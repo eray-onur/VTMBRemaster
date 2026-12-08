@@ -737,6 +737,12 @@ Character Character::from_template(const Rules& rules, std::string_view template
     if (const std::string_view k = formats::vdata_field(t.general, "Kindred"); !k.empty()) {
         c.kindred = parse_int(k).value_or(1) != 0;
     }
+    {
+        const auto flag = [&](std::string_view key) {
+            return parse_int(formats::vdata_field(t.general, key)).value_or(0) != 0;
+        };
+        c.burning_death = flag("Has_Burning_Death") || (c.kindred && !flag("Disallow_Kindred_Death"));
+    }
     static constexpr std::array<std::string_view, 4> kFilters{"DamageFilterBashing", "DamageFilterLethal",
                                                               "DamageFilterAggravated", "DamageFilterFlame"};
     for (std::size_t i = 0; i < kFilters.size(); ++i) {

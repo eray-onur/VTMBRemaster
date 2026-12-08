@@ -856,7 +856,7 @@ Value kinds: `texture` (resolves to a texture), `material` (resolves to another 
 
 | Parameter | Uses | Kinds | Example | OpenBL |
 |---|---|---|---|---|
-| `$burntexture` | 1 | texture | `effects/burnpeel` |  |
+| `$burntexture` | 1 | texture | `effects/burnpeel` | yes (fixed: the burning death's, [damage.md](../scripting/damage.md#burning-death)) |
 
 ### bumpmappedenvmap
 

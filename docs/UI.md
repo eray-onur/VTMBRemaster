@@ -309,7 +309,7 @@ Text blocks use the scheme's fonts at the screen's size: `ParagraphText` is `Vam
 
 **The death sign.**
 - `death.txt`: "You've suffered a Final Death." in `ParagraphText` at (134, 50) of a 512×128 background. On closing, `disconnect`, then the [main menu](#main-menu).
-- It shows at once on death and the crosshair goes. Meanwhile the camera pulls back to third person and circles the body as it burns away to a skeleton, and the screen fades to black under the sign; OpenBL does not do this yet.
+- It shows at once on death and the crosshair goes. Meanwhile the camera pulls back to third person and circles the body as it burns away to a skeleton, and the screen fades to black under the sign. OpenBL circles the body and burns it ([damage.md](scripting/damage.md#burning-death)); the fade to black is not done yet.
 - Clicking it away runs `disconnect`: the game ends and the main menu is as before a game (New Game, Load Game, Options, Quit), as the capture shows.
 - The viewer's `--hurt AMOUNT[,BITS[,SECONDS]]` hurts the player at the start, or at that scene time (Source's `hurtme`): `--hurt 100` shows the death sign.
 

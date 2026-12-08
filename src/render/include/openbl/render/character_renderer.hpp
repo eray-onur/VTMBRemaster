@@ -19,6 +19,8 @@
 #include "openbl/render/translucent.hpp"
 #include "openbl/rhi/rhi.hpp"
 
+#include "openbl/render/burn_peel.hpp"
+
 #include <algorithm>
 #include <array>
 #include <deque>
@@ -276,6 +278,9 @@ public:
     // Attach type HitBox: for each hitbox on exactly the bone, the segment
     // through its centre along its longest side.
     std::vector<Segment> hitbox_axes(std::int32_t entity, std::string_view bone) const;
+    // The bone of each hitbox of the model's first set, in order (BurnModel
+    // gives each its own ember effect); empty if there is no such character.
+    std::vector<std::string> hitbox_bones(std::int32_t entity) const;
     // Every bone of a map entity's character in the world (3x4, the pose of
     // the last update); nullopt if there is no such character or it has not
     // been posed yet.
@@ -316,6 +321,18 @@ public:
     // anim::make_throb, apply_throb), from `start` (the scene time it began);
     // nullopt stops it.
     void set_throb(std::int32_t entity, std::optional<float> start);
+    // A body burning to ash (render fx 27, CBaseAnimating::BurnModel;
+    // docs/scripting/damage.md#burning-death) from `start`, the scene time
+    // it died: every mesh drawn with the BurnPeel shader (client.dll
+    // 0x10092ddb and its material callback 0x10192bf0; stdshader_dx8's
+    // BurnPeel), its own base texture and materials/effects/burnpeel's
+    // noise: where burn_fade() x the base's alpha plus the noise's alpha
+    // is over 0.5 its skin, from 0.35 to 0.5 the noise's charred colour,
+    // and below 0.35 nothing (alpha test). `skeleton` (empty: none) stands in it,
+    // bone-merged to it, peeling likewise from 0.5 s later (BurnModel's
+    // dynamic_prop, its burn start curtime + 0.5, following the body by
+    // SetAimEnt). kPlayerBody for the player's. (openbl/render/burn_peel.hpp.)
+    void set_burn(std::int32_t entity, float start, const std::string& skeleton);
     // A Refract material (`material`, Blood Shield's
     // highlights/Bloodshield_character) drawn over map entity `entity`'s
     // body (kPlayerBody: the player's), in the last view drawn: what lies
@@ -386,6 +403,7 @@ private:
         std::vector<std::unique_ptr<rhi::BindGroup>> frame_bind_groups; // Animated base texture.
         // For "env_cubemap" materials: one bind group per cubemap an instance uses.
         mutable std::unordered_map<const rhi::Texture*, std::unique_ptr<rhi::BindGroup>> cubemap_groups;
+        mutable std::unique_ptr<rhi::BindGroup> burn_group; // Its base texture, the burn noise in the detail slot.
     };
     // One mesh flex: a morph of some vertices, by flex slot.
     struct ModelFlex {
@@ -509,7 +527,11 @@ private:
         std::optional<std::size_t> owner;
         std::vector<std::int32_t> owner_bone;
         std::vector<formats::MdlMatrix> carried;
-        bool ornament = false; // Held as an ornament (set_ornament), not the weapon.
+        // What it is to its owner: the weapon (set_weapon), an ornament
+        // (set_ornament), or the skeleton of a body burning (set_burn).
+        enum class Slot : std::uint8_t { Weapon, Ornament, Skeleton } slot = Slot::Weapon;
+        std::optional<float> burn_start; // set_burn.
+        float burn_fade = 1.0f;          // burn_fade() at the last update.
         std::optional<Overlay> overlay; // set_overlay.
         const RenderMaterial* forced = nullptr; // set_material_override.
         std::optional<float> throb_start;       // set_throb.
@@ -525,9 +547,10 @@ private:
     };
 
     const Model* load_model(const std::string& path);
-    // set_weapon for the instance `owner` (nothing: takes it away);
-    // `ornament`: set_ornament's slot instead of the weapon's.
-    void attach_weapon(std::optional<std::size_t> owner, const std::string& path, bool ornament = false);
+    // set_weapon for the instance `owner` (nothing: takes it away), or
+    // the other slots'.
+    void attach_weapon(std::optional<std::size_t> owner, const std::string& path,
+                       Instance::Slot slot = Instance::Slot::Weapon);
     // An idle for `inst`, picked as Source's SelectWeightedSequence picks
     // among a model's ACT_IDLE sequences: each in turn takes the place with
     // a chance of its activity weight over the weights seen so far (misc.mdl:
@@ -583,6 +606,7 @@ private:
     std::unique_ptr<rhi::Sampler> sampler_;
     std::array<std::array<std::unique_ptr<rhi::Pipeline>, 2>, 3> pipelines_; // [blend][cull]
     std::unique_ptr<rhi::Pipeline> shadow_pipeline_;
+    const rhi::Texture* burn_texture_ = nullptr; // materials/effects/burnpeel, loaded at the first set_burn.
     std::unique_ptr<rhi::Pipeline> overlay_modulate_; // set_overlay's first pass: what is there times a colour.
     std::unique_ptr<rhi::Sampler> shadow_sampler_;
     std::unordered_map<std::string, std::unique_ptr<Model>> models_;
