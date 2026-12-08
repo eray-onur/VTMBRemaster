@@ -1,4 +1,5 @@
 #include "openbl/formats/bsp.hpp"
+#include "openbl/game/session.hpp"
 #include "openbl/sim/disciplines.hpp"
 #include "openbl/sim/perception.hpp"
 #include "openbl/sim/player.hpp"
@@ -617,4 +618,53 @@ TEST_CASE("Perception integration: the tutorial's sneaking yard adds 2 to Sneaki
     at(-807, 737); // Out again.
     CHECK(player.character()->stealth_bonus == 0);
     CHECK(player.character()->trait("Sneaking") == sneaking);
+}
+
+TEST_CASE("Perception integration: Obfuscate 1 breaks as the player walks, and the HUD says why") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {"Malkavian", false, [](std::string_view) {}, {}});
+    session.start("sp_tutorial_1");
+    session.advance(0.5);
+    sim::World& world = session.world();
+    sim::Player& player = *world.player();
+    sim::Character& c = *player.character();
+    c.set("Obfuscate", 1);
+    c.set("BloodPool", c.current("BloodPool_Max"));
+    REQUIRE(player.teleport(world, {-807, 737, -40}));
+    world.update_touches();
+    session.advance(0.5);
+    world.take_infobars();
+    REQUIRE(sim::activate_discipline(c, "Obfuscate", 1) == sim::Activation::Activated);
+    const auto lines = [&] {
+        std::vector<std::string> out;
+        for (const auto& m : world.take_infobars()) {
+            if (m.hud) {
+                out.push_back(m.text);
+            }
+        }
+        return out;
+    };
+    // Standing still: hidden, the timer paused.
+    for (int i = 0; i < 30; ++i) {
+        session.advance(1.0 / 30.0);
+    }
+    CHECK(world.perception().obfuscated(world));
+    const auto still = lines();
+    CHECK(std::find(still.begin(), still.end(), "Lurking: Obfuscate Timer Paused") != still.end());
+    // Walking: broken at once, the line on the HUD (Obfuscate_Failed_Walking),
+    // and the timer running.
+    sim::UserCommand walk;
+    walk.forward = 1;
+    for (int i = 0; i < 30; ++i) {
+        player.move(world, walk, 1.0f / 60.0f);
+        session.advance(1.0 / 60.0);
+    }
+    CHECK_FALSE(world.perception().obfuscated(world));
+    const auto said = lines();
+    CHECK(std::find(said.begin(), said.end(), "Level One Obfuscate Failed: Walking") != said.end());
+    CHECK(std::find(said.begin(), said.end(), "Obfuscate Timer Running") != said.end());
 }

@@ -772,6 +772,14 @@ void World::infobar(std::string_view name, std::string_view detail) {
     infobar(name, index, detail);
 }
 
+void World::infobar_text(std::string_view name, std::string text) {
+    const std::size_t before = infobars_.size();
+    infobar(name);
+    if (infobars_.size() > before) {
+        infobars_.back().text = std::move(text);
+    }
+}
+
 void World::infobar(std::string_view name, int index, std::string_view detail) {
     const formats::InfobarType* type = rules_ ? rules_->infobar_type(name) : nullptr;
     if (type && type->disabled) {

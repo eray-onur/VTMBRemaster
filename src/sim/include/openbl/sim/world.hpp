@@ -722,6 +722,10 @@ public:
     // the text of a Passed_Str type, what follows the string of the others
     // (a Data type's number).
     void infobar(std::string_view name, std::string_view detail = {});
+    // The same, with `text` as its line: one the client builds itself
+    // (Obfuscate's failures, UIHudObfFeedbackStrs' "Level Two Obfuscate
+    // Failed: " before the type's string).
+    void infobar_text(std::string_view name, std::string text);
     // A prop entity's box in the world (the bounds of its collision hulls,
     // posed where it is now); nullopt for one without (load_prop_collision).
     std::optional<std::pair<formats::Vec3, formats::Vec3>> prop_box(EntityId id) const;

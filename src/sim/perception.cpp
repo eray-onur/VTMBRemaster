@@ -471,14 +471,28 @@ void Perception::update_cover(World& world, double seconds) {
     }
     // The timer runs while the player does any of 0x5fa; still, it lurks.
     const bool lurking = (bits & kObfuscateTimerRuns) == 0;
+    // Changing, the HUD says so: infobartypes.txt's Obfuscate_Paused ("Lurking:
+    // Obfuscate Timer Paused") or Obfuscate_Running, lines at the top left.
     if (lurking != c->lurking) {
         c->lurking = lurking;
         lurking_change_ = lurking;
+        world.infobar(lurking ? "Obfuscate_Paused" : "Obfuscate_Running");
     }
     // Broken while what breaks it goes on; back the reset delay after.
+    // Breaking, the HUD says why: the type Obfuscate_Failed_* for the lowest
+    // breaking bit (the 30th type on, in the bits' order), its string after
+    // the level's "Level One Obfuscate Failed: ".
     if (const std::uint32_t breaking = bits & obfuscate_breaking(level)) {
         if (cover_) {
             cover_broken_ = CoverBreak{level, breaking & (~breaking + 1)}; // The lowest bit.
+            int bit = 0;
+            while (bit < 31 && !(cover_broken_->reason & (1u << bit))) {
+                ++bit;
+            }
+            const auto& types = world.rules()->infobar_types;
+            if (const std::size_t t = 30 + static_cast<std::size_t>(bit); t < types.size()) {
+                world.infobar_text(types[t].internal_name, cover_break_message(*world.rules(), *cover_broken_));
+            }
         }
         cover_ = false;
         cover_back_at_ = now + world.rules()->health.obfuscate_reset_delay;

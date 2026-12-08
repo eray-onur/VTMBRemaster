@@ -4741,17 +4741,10 @@ private:
                 infobars_.push_back(std::move(m));
             }
             sim::Perception& senses = simulation_->perception();
-            // The HUD's lines (strings.txt): why it broke, and its timer.
-            if (const auto lurking = senses.take_lurking_change()) {
-                const auto t = simulation_->rules()->name_tables.find("Infobar_Strings");
-                if (t != simulation_->rules()->name_tables.end() && t->second.size() > 64) {
-                    session_.print(t->second[*lurking ? 63 : 64] + "\n");
-                }
-            }
-            if (const auto broke = senses.take_cover_broken()) {
-                if (const std::string why = sim::cover_break_message(*simulation_->rules(), *broke); !why.empty()) {
-                    session_.print(why + "\n");
-                }
+            // Obfuscate's cover: why it broke and its timer are infobar lines
+            // (sim::Perception sends them); here its effect and sounds.
+            senses.take_lurking_change();
+            if (senses.take_cover_broken()) {
                 if (auto fx = start_effect("D_ObfuscateBroke_Emitter", render::CharacterRenderer::kPlayerBody,
                                            "Bip01 Spine", false, {}, time + 10.0f)) {
                     timed_effects_.push_back(std::move(*fx));
