@@ -6223,18 +6223,17 @@ private:
         }
         // An NPC walking up to talk (SCHED_TROIKA_START_PLAYER_DIALOG;
         // docs/formats/dialogue.md#talkers-inputs-and-outputs): by the node
-        // graph's way, its relaxed run (FORCE_RELAXED_ANIMS; it walks once
-        // within its distance, TASK_WALK_RUN_PATH_FOR_DIALOG), to within
-        // the session's reach. No way there: the conversation begins where
-        // it stands (OpenBL's).
+        // graph's way, its relaxed run (FORCE_RELAXED_ANIMS; it walks if it
+        // set off within its distance, TASK_WALK_RUN_PATH_FOR_DIALOG), to
+        // within the session's reach. No way there: the conversation begins
+        // where it stands (OpenBL's).
         if (const auto& approach = session_.approach()) {
             sim::Entity* e = simulation_->entity(approach->npc);
             const sim::Player* pl = simulation_->player();
             if (e && pl) {
-                const formats::Vec3 at = e->position(), to = pl->feet();
-                const bool walk = std::hypot(to[0] - at[0], to[1] - at[1]) < approach->distance;
+                const formats::Vec3 to = pl->feet();
                 const auto there = game::npc_walk_to(*simulation_, npc_actions_, npc_combat_.graph(), *e, approach_walk_,
-                                                     to, walk ? "ACT_WALK" : "ACT_RUN_RELAXED", session_.approach_reach(),
+                                                     to, approach->walk ? "ACT_WALK" : "ACT_RUN_RELAXED", session_.approach_reach(),
                                                      time, dt);
                 if (!there) {
                     approach_walk_ = {};

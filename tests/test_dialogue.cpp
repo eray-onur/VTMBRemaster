@@ -479,7 +479,7 @@ TEST_CASE("Dialogue integration: an NPC starting a conversation walks up to the 
     REQUIRE(graph);
     float far = 0;
     for (const float yaw : {0.0f, 90.0f, 180.0f, 270.0f, 45.0f, 135.0f, 225.0f, 315.0f}) {
-        for (float r = 300.0f; r >= 150.0f; r -= 50.0f) {
+        for (float r = 450.0f; r >= 250.0f; r -= 50.0f) {
             const float a = yaw / 57.29578f;
             const formats::Vec3 to{at[0] + r * std::cos(a), at[1] + r * std::sin(a), at[2]};
             if (far == 0 && graph->path(world, doris, at, to).size() > 0 && player.teleport(world, to)) {
@@ -494,7 +494,9 @@ TEST_CASE("Dialogue integration: an NPC starting a conversation walks up to the 
     CHECK_FALSE(session.dialogue());
     REQUIRE(session.approach());
     CHECK(session.approach()->npc == doris);
-    CHECK(session.approach_reach() == doctest::Approx(game::Session::kApproachContact));
+    // Her path's tolerance: half a human hull (13) and DIST:DIALOG (160).
+    const float reach = session.approach_reach();
+    CHECK(reach == doctest::Approx(173.0f));
     game::NpcActions actions(fs);
     game::NpcWalk walk;
     // As the viewer drives it: no way there, or there, and the conversation
@@ -522,7 +524,7 @@ TEST_CASE("Dialogue integration: an NPC starting a conversation walks up to the 
     const formats::Vec3 now = e.position(), feet = player.feet();
     MESSAGE("set off " << far << " units away, talked from " << std::hypot(now[0] - feet[0], now[1] - feet[1]) << " after "
                        << t << " s");
-    CHECK(std::hypot(now[0] - feet[0], now[1] - feet[1]) <= game::Session::kApproachContact + 1.0f);
+    CHECK(std::hypot(now[0] - feet[0], now[1] - feet[1]) <= reach + 1.0f);
     CHECK(t > 0.5f);
     CHECK_FALSE(session.approach());
     session.dialogue()->end();

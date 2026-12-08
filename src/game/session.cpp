@@ -1054,9 +1054,12 @@ bool Session::advance(double seconds) {
         return std::hypot(a[0] - b[0], a[1] - b[1]) <= reach + 1.0f && std::abs(a[2] - b[2]) < 72.0f;
     };
     if (const auto request = w.take_dialogue_request(); request && !dialogue()) {
-        if (walk_ups_ && request->approach &&
-            !near(request->npc, std::max(request->distance, kApproachContact))) {
-            approach_ = Approach{request->npc, request->distance, w.time(), 1e30f, w.time()};
+        const sim::Entity* talker = w.entity(request->npc);
+        const float reach = talker ? dialog_reach(*talker) : 0.0f;
+        if (walk_ups_ && request->approach && !near(request->npc, reach)) {
+            const formats::Vec3 a = talker->position(), b = w.player()->feet();
+            const bool walk = std::hypot(a[0] - b[0], a[1] - b[1]) < request->distance;
+            approach_ = Approach{request->npc, request->distance, reach, walk, w.time(), 1e30f, w.time()};
         } else {
             approach_.reset();
             start_dialogue(request->npc);
@@ -1081,6 +1084,11 @@ bool Session::advance(double seconds) {
         }
     }
     return change_level();
+}
+
+float Session::dialog_reach(const sim::Entity& npc) {
+    const sim::NpcHull hull = sim::npc_hull(npc);
+    return 0.5f * (hull.maxs[0] - hull.mins[0]) + kDialogDistance;
 }
 
 void Session::end_approach() {
