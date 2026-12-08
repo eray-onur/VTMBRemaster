@@ -294,22 +294,6 @@ std::array<float, 3> PropLighting::gather_direct(const Vec3& point, std::vector<
     return sky_ambient;
 }
 
-float PropLighting::direct_light(const Vec3& point, const std::array<float, LightStyles::kCount>& styles) const {
-    std::vector<LightingInputs::Candidate> candidates;
-    gather_direct(point, candidates);
-    std::array<float, 3> sum{};
-    for (const auto& c : candidates) {
-        const float style = c.style >= 0 && static_cast<std::size_t>(c.style) < styles.size()
-                                ? styles[static_cast<std::size_t>(c.style)]
-                                : 0.0f;
-        for (std::size_t ch = 0; ch < 3; ++ch) {
-            sum[ch] += c.arriving[ch] * style;
-        }
-    }
-    // The engine's weights (0.3, 0.59, 0.11), not Rec. 601's.
-    return 0.3f * sum[0] + 0.59f * sum[1] + 0.11f * sum[2];
-}
-
 LightingInputs PropLighting::gather(const Vec3& point, const std::array<std::array<float, 3>, 3>& rotation) const {
     LightingInputs out;
     // Model-space axis k in world space is column k of the rotation.

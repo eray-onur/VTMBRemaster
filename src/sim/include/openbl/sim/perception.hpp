@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <span>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -101,6 +102,18 @@ struct PlayerStealth {
 int stealth_light_level(const formats::StealthTables& tables, float light);
 PlayerStealth player_stealth(const formats::StealthTables& tables, float light, int sneaking, bool sneak,
                              bool torch = false);
+
+// The light at a point as the engine reckons it for the player's stealth
+// (engine.dll 0x20108970, summing the world lights at 0x200a4e90): none
+// outside the map's visibility; else the map's world lights whose cluster
+// the point's sees, each at its falloff (1 / (constant + linear d +
+// quadratic d^2), within its radius; an emissive surface's 1 / d^2), its
+// style's brightness now (`styles`, 1 as lit) and its cone, if a line from
+// the point reaches the light itself past the world's brushes and the
+// static props that cast shadows; and the first sun, at its full
+// intensity, where a line against its direction meets the sky. Luminance
+// (0.3, 0.59, 0.11), linear, in lightmap units: no lightmaps, no bounce.
+float light_at(const World& world, const formats::Vec3& point, std::span<const float> styles);
 
 // An NPC's senses (CAI_BaseNPC, 0x1028fb70): its "npc_perception"
 // keyvalue (1..10, as nearly every shipped NPC sets it) picks its seek

@@ -248,6 +248,105 @@ bool in_view_cone(const formats::Vec3& eye, const formats::Vec3& forward, const 
     return dot(forward, d) * cone_scale > fov;
 }
 
+float light_at(const World& world, const formats::Vec3& point, std::span<const float> styles) {
+    using formats::BspLightType;
+    const formats::BspFile& bsp = world.bsp();
+    if (bsp.leafs.empty()) {
+        return 0;
+    }
+    const std::int32_t cluster = bsp.leafs[bsp.leaf_at(point)].cluster;
+    if (cluster < 0) {
+        return 0; // Outside the visible world.
+    }
+    const bool vis = cluster < bsp.visibility.clusters;
+    const std::vector<std::uint8_t> pvs = vis ? bsp.visibility.decompress(cluster) : std::vector<std::uint8_t>{};
+    // The trace's mask, 0x4191 (solid, slime, opaque, the fog test,
+    // moveable), and its filter (0x200a55d0): the world and the static props
+    // without STATIC_PROP_NO_SHADOW, no other entity.
+    constexpr std::int32_t kMask = contents::Solid | 0x10 | 0x80 | 0x100 | contents::Moveable | contents::SkipShadowless;
+    std::array<float, 3> sum{};
+    bool sun_tried = false;
+    for (const formats::BspWorldLight& light : bsp.world_lights) {
+        if (light.cluster < 0 || light.type == BspLightType::SkyAmbient) {
+            continue;
+        }
+        if (light.type == BspLightType::Sky) {
+            // Only the first sun is tried, seen or not.
+            if (sun_tried) {
+                continue;
+            }
+            sun_tried = true;
+            constexpr float kReach = 56755.84f; // 0xc75db3d7, negated.
+            const formats::Vec3 end{point[0] - light.normal[0] * kReach, point[1] - light.normal[1] * kReach,
+                                    point[2] - light.normal[2] * kReach};
+            const Trace t = world.collision().trace(0, point, end, {}, {}, kMask);
+            if (t.fraction < 1 && t.texinfo >= 0 && static_cast<std::size_t>(t.texinfo) < bsp.texinfos.size() &&
+                (bsp.texinfos[static_cast<std::size_t>(t.texinfo)].flags & formats::surf_flags::Sky)) {
+                for (std::size_t ch = 0; ch < 3; ++ch) {
+                    sum[ch] += light.intensity[ch];
+                }
+            }
+            continue;
+        }
+        if (vis && light.cluster < bsp.visibility.clusters &&
+            !(pvs[static_cast<std::size_t>(light.cluster) >> 3] & (1u << (light.cluster & 7)))) {
+            continue;
+        }
+        const formats::Vec3 delta = sub(light.origin, point);
+        const float dd = dot(delta, delta);
+        const float dist = std::sqrt(dd);
+        // The falloff (0x200a5620).
+        float scale = 0;
+        switch (light.type) {
+        case BspLightType::Surface:
+            scale = light.radius != 0 && dd > light.radius * light.radius ? 0.0f : 1.0f / std::max(dd, 1.0f);
+            break;
+        case BspLightType::Point:
+        case BspLightType::Spot:
+            if (light.radius <= 0 || dist <= light.radius) {
+                scale = 1.0f / (light.constant_attn + light.linear_attn * dist + light.quadratic_attn * dd);
+            }
+            break;
+        case BspLightType::QuakeLight:
+            scale = std::max(light.linear_attn - dist, 0.0f);
+            break;
+        default:
+            break;
+        }
+        const float style = light.style >= 0 && static_cast<std::size_t>(light.style) < styles.size()
+                                ? styles[static_cast<std::size_t>(light.style)]
+                                : 0.0f;
+        scale *= style;
+        if (!(scale > 0) || dist <= 0) {
+            continue;
+        }
+        // All the way to the light.
+        if (world.collision().trace(0, point, light.origin, {}, {}, kMask).fraction < 1) {
+            continue;
+        }
+        // Its cone (0x200a57e0): a spot's ramp, an emissive surface's facing.
+        const formats::Vec3 dir{delta[0] / dist, delta[1] / dist, delta[2] / dist};
+        const float facing = -dot(light.normal, dir);
+        float cone = 1;
+        if (light.type == BspLightType::Surface) {
+            cone = facing > 0.01f ? facing : 0.0f;
+        } else if (light.type == BspLightType::Spot) {
+            if (facing <= light.stopdot2) {
+                cone = 0;
+            } else if (facing < light.stopdot) {
+                cone = (facing - light.stopdot2) / (light.stopdot - light.stopdot2);
+                if (light.exponent != 0 && light.exponent != 1) {
+                    cone = std::pow(cone, light.exponent);
+                }
+            }
+        }
+        for (std::size_t ch = 0; ch < 3; ++ch) {
+            sum[ch] += light.intensity[ch] * scale * cone;
+        }
+    }
+    return 0.3f * sum[0] + 0.59f * sum[1] + 0.11f * sum[2];
+}
+
 std::uint32_t obfuscate_breaking(int level) {
     static constexpr std::array<std::uint32_t, 7> kMasks = {0xffffffff, 0xefa, 0xef8, 0xf78, 0xf40, 0xf00, 0};
     return kMasks[static_cast<std::size_t>(std::clamp(level, 0, 6))];

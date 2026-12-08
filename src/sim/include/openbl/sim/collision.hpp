@@ -39,6 +39,10 @@ constexpr std::int32_t SkipProps = 0x40000000;
 // prop's gibs): a mask without it passes through them, as the player, NPCs
 // and other debris do; no map brush has it.
 constexpr std::int32_t Debris = 0x4000000;
+// Not contents: a mask with it leaves out the static props that cast no
+// shadow (their flag 0x10, Source's STATIC_PROP_NO_SHADOW), as the
+// engine's light at a point traces (engine.dll 0x200a55d0).
+constexpr std::int32_t SkipShadowless = static_cast<std::int32_t>(0x80000000u);
 // Every brush, whatever its contents (trigger volumes).
 constexpr std::int32_t Any = -1;
 } // namespace contents
@@ -76,7 +80,9 @@ public:
     // hull), by its points and triangles in world space: traces of model 0
     // with contents::Solid in their mask stop at it as at a brush (its
     // faces' planes, with the axial planes of its bounds as bevels).
-    void add_hull(std::span<const formats::Vec3> points, std::span<const std::array<std::uint32_t, 3>> triangles);
+    // `shadow` false: one that casts no shadow (contents::SkipShadowless).
+    void add_hull(std::span<const formats::Vec3> points, std::span<const std::array<std::uint32_t, 3>> triangles,
+                  bool shadow = true);
     std::size_t hull_count() const { return hulls_.size(); }
 
     // Hull groups: the convex pieces of a model that moves (a prop entity's
@@ -153,6 +159,7 @@ private:
     struct Hull {
         std::vector<std::pair<formats::Vec3, float>> planes; // Outward normal, distance.
         formats::Vec3 mins, maxs;
+        bool shadow = true;
     };
     void trace_hull(Sweep& s, const Hull& hull) const;
     std::vector<Hull> hulls_;

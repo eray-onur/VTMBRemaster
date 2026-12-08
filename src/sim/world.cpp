@@ -2040,8 +2040,10 @@ std::size_t World::load_prop_collision(const vfs::GameFileSystem& files) {
         if (shape.pieces.empty() && !shape.box) {
             continue;
         }
+        // Flag 0x10, STATIC_PROP_NO_SHADOW: no shade on the light at a point.
+        const bool shadow = (prop.flags & 0x10) == 0;
         emit(shape, angle_pose(prop.origin, prop.angles), [&](const auto& points, const auto& triangles) {
-            collision_->add_hull(points, triangles);
+            collision_->add_hull(points, triangles, shadow);
         });
         ++solid;
     }

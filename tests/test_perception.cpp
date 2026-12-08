@@ -8,6 +8,7 @@
 
 #include <doctest/doctest.h>
 
+#include <array>
 #include <cmath>
 #include <cstdio>
 
@@ -496,4 +497,61 @@ TEST_CASE("Perception integration: alerted, an NPC still sees by stealth; fighti
     CHECK(sees());
     settle(5.0f);
     CHECK_FALSE(sees());
+}
+
+TEST_CASE("Perception integration: the light at a point, as the engine has it: the alley's crate shades the sneaking player") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/sp_tutorial_1.bsp"));
+    sim::World world(bsp);
+    world.set_rules(&rules);
+    world.load_prop_collision(fs);
+    world.start();
+    std::array<float, 64> styles{};
+    for (std::size_t s = 0; s < styles.size(); ++s) {
+        styles[s] = s < sim::kFirstSwitchableStyle ? 1.0f : world.light_style_value(s, 0);
+    }
+    // The stealth's reading where a crouched player stands (the viewer's:
+    // three points of its 36-unit box, summed over 12).
+    const auto reading = [&](float x, float y) {
+        const sim::Trace down = world.trace({x, y, 40}, {x, y, -200}, {0, 0, 0}, {0, 0, 0}, sim::contents::Solid);
+        const float z = down.end[2];
+        float sum = 0;
+        for (const float h : {31.5f, 4.5f, 18.0f}) {
+            sum += sim::light_at(world, {x, y, z + h}, styles);
+        }
+        return sum * 0.083325f;
+    };
+    // Behind the crate south of the yard: the pier's spotlight above is
+    // stopped by the crate, a detail brush (solid | 0x8000000), so the
+    // player is in the dark (level 10: half the seek distance for the
+    // tutorial's Sneaking 1). OpenBL's leaf test missed such brushes and
+    // read 0.3 here (level 6).
+    const float crate = reading(-701, 145);
+    CHECK(crate < 0.03f);
+    CHECK(sim::stealth_light_level(rules.stealth, crate) == 10);
+    const sim::Trace to_spot = world.collision().trace(0, {-701, 145, -22}, {-691.945f, 4, 189.933f}, {0, 0, 0},
+                                                       {0, 0, 0}, sim::contents::Solid);
+    CHECK(to_spot.fraction < 1);
+    CHECK((to_spot.contents & 0x8000000) != 0);
+    // Under the pier light by the steps: lit.
+    const float lit = reading(-797, -6);
+    CHECK(lit > 0.28f);
+    CHECK(sim::stealth_light_level(rules.stealth, lit) <= 6);
+    // A static prop casting no shadow (flag 0x10: the yard's small pallet)
+    // stops traces but not the light's; one casting shadows (a post) both.
+    const formats::Vec3 pallet{-614.982f, 320.053f, -33.8499f}, post{-795.231f, 156, -40.247f};
+    const auto across = [&](const formats::Vec3& at, float up, std::int32_t mask) {
+        return world.collision()
+            .trace(0, {at[0] - 40, at[1], at[2] + up}, {at[0] + 40, at[1], at[2] + up}, {0, 0, 0}, {0, 0, 0}, mask)
+            .fraction;
+    };
+    CHECK(across(pallet, 3, sim::contents::Solid) < 1);
+    CHECK(across(pallet, 3, sim::contents::Solid | sim::contents::SkipShadowless) == 1);
+    CHECK(across(post, 30, sim::contents::Solid | sim::contents::SkipShadowless) < 1);
 }

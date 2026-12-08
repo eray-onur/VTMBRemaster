@@ -121,12 +121,6 @@ public:
     // Gathered and resolved with every style at its default brightness.
     ModelLighting sample(const formats::Vec3& point, const std::array<std::array<float, 3>, 3>& rotation) const;
     const std::array<float, LightStyles::kCount>& default_styles() const { return default_styles_; }
-    // The direct light at a point, as the engine's light-at-a-point query
-    // that the original's stealth reads sums it (engine.dll 0x20108970,
-    // summing the world lights at 0x200a4e90): every light gathered above,
-    // at its style's brightness `styles`, and the sun; no indirect light.
-    // Luminance, linear (lightmap units).
-    float direct_light(const formats::Vec3& point, const std::array<float, LightStyles::kCount>& styles) const;
 
 private:
     // Every direct light reaching the point (the candidates); returns the

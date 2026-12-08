@@ -2364,16 +2364,16 @@ public:
         if (simulation_clock_ && time > *simulation_clock_ && !map_changed_) {
             // How lit the player is, for how well NPCs see it sneak
             // (docs/scripting/perception.md#stealth; vampire.dll 0x103517e0):
-            // the direct light at one of three points of its box a frame, in
-            // turn (an eighth from the top, an eighth from the bottom, the
-            // middle), their sum over 12 (0.083325), within worldlight_min
-            // and _max (0, 1).
-            if (characters_ && simulation_->player()) {
+            // the engine's light at one of three points of its box a frame,
+            // in turn (an eighth from the top, an eighth from the bottom, the
+            // middle; sim::light_at), their sum over 12 (0.083325), within
+            // worldlight_min and _max (0, 1).
+            if (simulation_->player()) {
                 const sim::Player& p = *simulation_->player();
                 const float height = p.maxs()[2];
                 static constexpr std::array<float, 3> kAt = {0.875f, 0.125f, 0.5f};
                 const formats::Vec3 point{p.feet()[0], p.feet()[1], p.feet()[2] + kAt[stealth_sample_] * height};
-                stealth_samples_[stealth_sample_] = characters_->direct_light(point, frame_styles_);
+                stealth_samples_[stealth_sample_] = sim::light_at(*simulation_, point, frame_styles_);
                 stealth_sample_ = (stealth_sample_ + 1) % kAt.size();
                 const float light = (stealth_samples_[0] + stealth_samples_[1] + stealth_samples_[2]) * 0.083325f;
                 simulation_->perception().set_player_light(std::clamp(light, 0.0f, 1.0f));
