@@ -14,6 +14,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -79,6 +80,9 @@ public:
     // `attack_value`: the attacker's raw attack value (the weapon feat's
     // value, sim::melee_attack_value without the lethality), which throws
     // harder. Returns what it plays first; empty if its model has none of it.
+    // NPCs no blow moves while they live (a Blood Boil victim's death
+    // played through): react() plays nothing for them unless killed.
+    void set_unmoved(std::function<bool(sim::EntityId)> unmoved) { unmoved_ = std::move(unmoved); }
     std::string react(sim::World& world, sim::EntityId id, const formats::Vec3& from, sim::DefenderReaction reaction,
                       const std::array<std::vector<std::string>, 4>* reactions, std::string_view weapon, bool killed,
                       float attack_value, float time, std::mt19937& rng);
@@ -233,6 +237,7 @@ private:
     std::map<sim::EntityId, std::string> armed_; // By NPC: its weapon's suffix.
     std::map<sim::EntityId, std::vector<std::string>> extra_models_; // By NPC.
     std::uint32_t number_ = 0;
+    std::function<bool(sim::EntityId)> unmoved_;
     std::map<sim::EntityId, std::string> told_activity_; // take_activity_changes's last.
 };
 

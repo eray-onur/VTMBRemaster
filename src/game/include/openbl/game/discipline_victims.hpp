@@ -50,6 +50,9 @@ public:
     void update(sim::World& world, NpcActions& actions, NpcCombat& combat, float time);
     // Held by a power: oblivious, neither fighting nor reacting.
     bool held(sim::EntityId id) const;
+    // On its way to a death the power deals (Blood Boil's burst, the
+    // suicides): no blow makes it dodge, block or flinch out of it.
+    bool doomed(sim::EntityId id) const;
     // Possessed (its hit still on): it follows and fights for the caster,
     // and fears nothing.
     bool possessed(sim::EntityId id) const { return possessed_.count(id) != 0; }
@@ -75,6 +78,7 @@ private:
         float until = -1;   // The disoriented end's or the death's cap, when playing them.
         std::string then;   // After::Then: the OnEnd's schedule, a chain of its own.
         bool explode = false; // After::Die by bursting (Blood Boil).
+        bool timed = false;   // The way in ends at `until` alone, not when nothing plays.
     };
     // The chain of `schedule` on `target` begun; false if it names none.
     bool start_chain(sim::World& world, NpcActions& actions, NpcCombat& combat, sim::EntityId target,

@@ -188,7 +188,13 @@ bool DisciplineVictims::start_chain(sim::World& world, NpcActions& actions, NpcC
             if (held) {
                 v.until = time + 4.0f; // Held at its end: death by then.
             } else if (chain.explode) {
-                v.until = time + 10.0f; // (Over by then whatever it plays.)
+                // Played through (ACT_CAULDRON_DEATH, 6.2 s), the burst at
+                // its end whatever else plays meanwhile (a frenzy's blows
+                // until 2026-12-09 cut it short: it burst as the flinch
+                // ended).
+                const auto info = actions.sequence(world, hit.target, chain.into);
+                v.until = time + (info && info->duration > 0 ? info->duration : 6.2f);
+                v.timed = true;
             }
         } else if (*chain.loop != 0) {
             v.phase = Phase::Loop;
@@ -315,9 +321,16 @@ void DisciplineVictims::update(sim::World& world, NpcActions& actions, NpcCombat
         Victim& v = it->second;
         const sim::EntityId id = it->first;
         const auto next = std::next(it);
+        // Killed meanwhile by something else (a frenzy's claws): its chain
+        // is over, no burst after.
+        if (const sim::Character* c = world.character(id); c && sim::dead(*c) && v.phase != Phase::Dying) {
+            victims_.erase(it);
+            it = next;
+            continue;
+        }
         switch (v.phase) {
         case Phase::Into:
-            if (!actions.reacting(id) || (v.until >= 0 && time >= v.until)) {
+            if ((!v.timed && !actions.reacting(id)) || (v.until >= 0 && time >= v.until)) {
                 if (!v.loop_activity.empty() && !v.ended) {
                     v.phase = Phase::Loop;
                     if (!actions.loop(world, id, v.loop_activity, time)) {
@@ -351,6 +364,11 @@ void DisciplineVictims::update(sim::World& world, NpcActions& actions, NpcCombat
         }
         it = next;
     }
+}
+
+bool DisciplineVictims::doomed(sim::EntityId id) const {
+    const auto it = victims_.find(id);
+    return it != victims_.end() && it->second.after == After::Die;
 }
 
 bool DisciplineVictims::held(sim::EntityId id) const {

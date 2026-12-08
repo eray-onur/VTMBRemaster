@@ -1079,6 +1079,9 @@ public:
         npc_combat_.set_handled([this](sim::EntityId id) {
             return npc_reactions_.handling(id) || discipline_victims_.held(id) || scripted_.shielded(id);
         });
+        // On its way to a power's death (Blood Boil's cauldron_death, the
+        // suicides): no blow makes it flinch, dodge or block out of it.
+        npc_actions_.set_unmoved([this](sim::EntityId id) { return discipline_victims_.doomed(id); });
         // Held by a power (entranced, choking), it does not fight either.
         npc_combat_.set_busy([this](sim::EntityId id) {
             // The stealth kill's victim finds no one: it is already dying.
@@ -3564,7 +3567,8 @@ private:
         const auto& reactions = strike.hit ? &strike.hit->reactions : nullptr;
         // GetRawAttackValue: the weapon feat's value, which throws harder.
         const float raw_attack = static_cast<float>(me->trait(melee_weapon_.feat).value_or(0));
-        if (!zombie && sim::avoids(reaction) && simulation_->can_block(id, player.feet())) {
+        if (!zombie && sim::avoids(reaction) && simulation_->can_block(id, player.feet()) &&
+            !discipline_victims_.doomed(id)) {
             // The NPC dodges or blocks with the weapon it holds; blocked, the
             // attacker recoils.
             const auto item = me->rules().item_defs.find(e->value("additionalequipment"));
@@ -7251,7 +7255,7 @@ private:
             const sim::MeleeRoll roll = sim::roll_melee(*me, *victim, melee_weapon_, melee_rng_);
             aimed_[id] = {noticed_, roll};
             const sim::DefenderReaction reaction = sim::defender_reaction(me->rules().health, roll.margin());
-            if (sim::avoids(reaction)) {
+            if (sim::avoids(reaction) && !discipline_victims_.doomed(id)) {
                 const auto item = me->rules().item_defs.find(e->value("additionalequipment"));
                 const std::string weapon = item != me->rules().item_defs.end() ? item->second.anim_prefix : std::string();
                 const float raw = static_cast<float>(me->trait(melee_weapon_.feat).value_or(0));
@@ -7358,7 +7362,8 @@ private:
         const std::array<std::vector<std::string>, 4>* reactions = blow.hit ? &blow.hit->reactions : nullptr;
         if (blow.attack && !zombie) {
             const sim::DefenderReaction reaction = sim::defender_reaction(victim->rules().health, roll.margin());
-            if (sim::avoids(reaction) && simulation_->can_block(blow.victim, from)) {
+            if (sim::avoids(reaction) && simulation_->can_block(blow.victim, from) &&
+                !discipline_victims_.doomed(blow.victim)) {
                 const auto def = victim->rules().item_defs.find(std::string(v->value("additionalequipment")));
                 const std::string held = def != victim->rules().item_defs.end() ? def->second.anim_prefix : std::string();
                 const std::string played = npc_actions_.react(*simulation_, blow.victim, from, reaction, reactions, held,

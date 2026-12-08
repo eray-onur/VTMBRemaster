@@ -651,7 +651,7 @@ std::string NpcActions::react(sim::World& world, sim::EntityId id, const formats
                               std::string_view weapon, bool killed, float attack_value, float time,
                               std::mt19937& rng) {
     sim::Entity* e = world.entity(id);
-    if (!e) {
+    if (!e || (!killed && unmoved_ && unmoved_(id))) {
         return {};
     }
     const formats::Vec3 at = e->position();

@@ -1,4 +1,8 @@
 #include "openbl/formats/vdata.hpp"
+#include "openbl/game/discipline_victims.hpp"
+#include "openbl/game/npc_actions.hpp"
+#include "openbl/game/npc_combat.hpp"
+#include "openbl/game/npc_reactions.hpp"
 #include "openbl/game/session.hpp"
 #include "openbl/sim/character.hpp"
 #include "openbl/sim/damage.hpp"
@@ -439,6 +443,62 @@ TEST_CASE("Discipline targets integration: Blood Boil's victim throbs, then burs
         }
     }
     CHECK(pieces > 0);
+}
+
+TEST_CASE("Discipline targets integration: Blood Boil's victim plays its death through, whatever cuts in") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    vfs::GameFileSystem gfs(*dir);
+    game::Session session(gfs, {});
+    session.start("sm_hub_1");
+    sim::World& w = session.world();
+    sim::Player& player = *w.player();
+    w.advance(0.5);
+    sim::EntityId victim = sim::kNoEntity;
+    for (const sim::EntityId id : w.find_by_class("npc_VPedestrian")) {
+        const sim::Entity* e = w.entity(id);
+        const sim::Character* c = w.character(id);
+        if (victim == sim::kNoEntity && e && !e->hidden() && !e->removed() && c && !sim::dead(*c)) {
+            victim = id;
+        }
+    }
+    REQUIRE(victim != sim::kNoEntity);
+    const formats::Vec3 at = player.feet();
+    w.entity(victim)->place(w, {at[0] + 300.0f, at[1], at[2]}, 180.0f);
+    w.advance(0.1);
+    player.character()->set("Thaumaturgy", 5);
+    player.character()->set("BloodPool", 15);
+    const formats::DisciplineTarget* boil = power(w.rules()->discipline_targets, "Blood Boil");
+    REQUIRE(boil);
+    std::mt19937 rng{3};
+    REQUIRE(w.discipline_hits().use(w, player, *boil, victim, rng) == sim::UseOutcome::Used);
+    game::NpcActions actions(gfs);
+    game::NpcCombat combat(gfs);
+    game::NpcReactions reactions;
+    game::DisciplineVictims victims;
+    actions.set_unmoved([&](sim::EntityId id) { return victims.doomed(id); });
+    const auto begun = w.discipline_hits().take_begun();
+    REQUIRE(begun.size() == 1);
+    victims.begin(w, actions, combat, reactions, begun[0], 0.0f);
+    CHECK(victims.doomed(victim));
+    REQUIRE(actions.playing(victim));
+    CHECK(actions.playing(victim)->sequence == "cauldron_death");
+    // A blow does not make it flinch out of it (a frenzy's claws, in the
+    // Sin Bin, cut it short: it burst as the flinch ended).
+    CHECK(actions.react(w, victim, at, sim::DefenderReaction::Hit, nullptr, {}, false, 0.0f, 0.5f, rng).empty());
+    CHECK(actions.playing(victim)->sequence == "cauldron_death");
+    // Even with it stopped, the burst waits for the death's end (187 frames
+    // at 30 fps).
+    actions.stop(w, victim);
+    victims.update(w, actions, combat, 1.0f);
+    CHECK_FALSE(w.entity(victim)->removed());
+    victims.update(w, actions, combat, 6.0f);
+    CHECK_FALSE(w.entity(victim)->removed());
+    victims.update(w, actions, combat, 6.3f);
+    CHECK(w.entity(victim)->removed()); // Burst.
 }
 
 TEST_CASE("Discipline targets integration: a projectile's particle dies on its hit or lingers, as its block says") {
