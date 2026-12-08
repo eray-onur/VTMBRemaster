@@ -261,13 +261,25 @@ void ScriptedSequences::drive(sim::World& world, NpcActions& actions, sim::Scrip
                     return;
                 }
                 log_.push_back(name_of(script) + ": no way to the mark for " + name_of(npc) + ", placed on it");
-                arrived = true;
+                // On the mark itself, its height too (TASK_PLANT_ON_SCRIPT
+                // takes the script's origin): Jack, teleported into the
+                // tutorial's lift shaft, comes up to the floor his mark is on.
+                npc.place(world, mark, npc.yaw());
+                p.planted = true;
+                p.walk = {};
+                if (!custom) {
+                    idle();
+                }
+                arrived = false;
             }
-            if (!*arrived) {
+            if (!*arrived && !p.planted) {
                 return;
             }
-            // Planted on the mark (TASK_PLANT_ON_SCRIPT), at the height it stands.
-            npc.place(world, {mark[0], mark[1], npc.position()[2]}, npc.yaw());
+            // Planted on the mark (TASK_PLANT_ON_SCRIPT), at the height it
+            // walked there at.
+            if (!p.planted) {
+                npc.place(world, {mark[0], mark[1], npc.position()[2]}, npc.yaw());
+            }
             p.planted = true;
             p.walk = {};
             if (!custom) {
