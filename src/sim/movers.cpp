@@ -286,8 +286,18 @@ protected:
         target_ = target;
         activator_ = activator;
         started(world, target == 1.0);
+        // The linked door: the first entity of that targetname
+        // (FindEntityByName, 0x100ef9ce, kept as one handle), never a
+        // classname. Mercurio's door in sm_hub_1 names "func_door_rotating",
+        // which so links nothing (as an I/O target it opened every rotating
+        // door in the hub, the gallery's with its level change).
         if (const std::string_view linked = value("linked_door"); !linked.empty()) {
-            world.queue_input(linked, target == 1.0 ? "Open" : "Close", "", 0.0, activator, id());
+            for (const EntityId other : world.find_by_name(linked)) {
+                if (other != id()) {
+                    world.fire_input(other, target == 1.0 ? "Open" : "Close", "", activator, id());
+                }
+                break;
+            }
         }
         set_next_think(world.time() + kMoveStep);
     }

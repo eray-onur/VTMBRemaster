@@ -1061,3 +1061,35 @@ TEST_CASE("OpenBL saves: a loaded game does not fire logic_auto's OnMapLoad agai
     CHECK(session.world().entity(jack.front())->talks());
     CHECK(session.start_dialogue(jack.front()));
 }
+
+// Mercurio's door (sm_hub_1's apartment_door_left) names its linked door
+// "func_door_rotating", a classname: the original's FindEntityByName finds
+// no door of that name and links none. Opened, it takes the player to
+// Mercurio's (sm_apartment_1), not through every rotating door in the hub.
+TEST_CASE("Session: Mercurio's door leads to his apartment, and back to the hub") {
+    auto game = test::game_dir();
+    if (!game) {
+        return;
+    }
+    const vfs::GameFileSystem gfs(*game);
+    game::Session session(gfs, {});
+    session.start("sm_hub_1");
+    session.advance(0.5);
+    sim::World& hub = session.world();
+    const sim::EntityId door = hub.find("apartment_door_left").front();
+    hub.fire_input(door, "Open", "", hub.player()->id(), hub.player()->id());
+    for (int i = 0; i < 60 && session.map() == "sm_hub_1"; ++i) {
+        session.advance(0.1);
+    }
+    CHECK(session.map() == "sm_apartment_1");
+    // Back out to the hub: it stays there (no door left swinging).
+    session.world().fire_input(session.world().find("ApartmentTeleport1").front(), "ChangeNow", "",
+                               session.world().player()->id(), sim::kNoEntity);
+    for (int i = 0; i < 60 && session.map() == "sm_apartment_1"; ++i) {
+        session.advance(0.1);
+    }
+    for (int i = 0; i < 40; ++i) {
+        session.advance(0.1);
+    }
+    CHECK(session.map() == "sm_hub_1");
+}

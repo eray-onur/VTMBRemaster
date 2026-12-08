@@ -225,6 +225,7 @@ Method: for every output (`target,input,…`), the target was checked case-insen
 - `hw_sinbin_1` `Chastity_go_hostile-trigger`: `OnStartTouchX = "note:,This trigger also enabled via python,…"`, a comment written as an output.
 - `sp_soc_2` `monk_upstairs_conversation`: `OnDamaged = ",TweakParam,vision 540,0,-1,,"` has an input but no target.
 - Target with no input: `la_confession_1` `dancer_female` OnDamaged → `dancer_female` (self, empty input); `sm_oceanhouse_2` `pendant` → `Return_Teleport_Trigger` (empty input, only its Python runs); `sp_soc_1` `boulder` → `boulder` (empty input).
+- `linked_door` naming no door (Confirmed, data): `sm_hub_1` and `sm_hub_2` `apartment_door_left` (Mercurio's) → `func_door_rotating`, a classname, where `apartment_door_right` was meant; also `hw_jewelry_1` `andrei_doora`/`andrei_doorb` → `doorb`/`doora`, `la_bradbury_2` `doubledoor2b` → `doubledoor2 a`, `la_ventruetower_1b` → `first_floor_e`/`_f`, `la_ventruetower_3` `ballroomelev1` → `ballroomelev2`. The original looks the key up by targetname only (`FindEntityByName`, `vampire.dll` `0x100ef9ce`), so these doors open alone. (OpenBL once sent it as an I/O target, which also matches classnames: Mercurio's door opened every rotating door in the hub, the gallery's and Shreknet's level changes with them.)
 
 ---
 
