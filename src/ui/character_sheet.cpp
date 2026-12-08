@@ -45,6 +45,11 @@ constexpr TabPlace kTabs[] = {{CharacterSheet::Tab::Sheet, "Sheet", 65},
 // In creation: Base and Sheet.
 constexpr TabPlace kCreationTabs[] = {{CharacterSheet::Tab::Base, "Base", 71}, {CharacterSheet::Tab::Sheet, "Sheet", 236}};
 constexpr float kTabBaseline = 85;
+// The quest log's regions (client.dll's buttons QB1 to QB4: a click picks
+// that region, 0x101892d0), their names 250 apart on the baseline 120.
+constexpr std::pair<const char*, const char*> kQuestRegions[] = {
+    {"santamonica", "Santa Monica"}, {"downtown", "Downtown"}, {"hollywood", "Hollywood"}, {"chinatown", "Chinatown"}};
+constexpr float kQuestRegionX = 54, kQuestRegionStep = 250, kQuestRegionBaseline = 120;
 const UiColor kNameLabel = UiColor::rgba8(248, 216, 56); // "Name:" in creation.
 // The Base tab's lists: OpenBL's darker take on the original's white
 // Windows-style lists, in the sheet's beige.
@@ -143,6 +148,20 @@ CharacterSheet::Action CharacterSheet::click(float x, float y) {
     }
     if (!creation) {
         if (tab == Tab::QuestLog) {
+            // A region's name: its quests, the boxes from their tops.
+            if (const render::UiFont* f = font("Vamp_Small", 14);
+                f && y >= Y(kQuestRegionBaseline - 14) && y <= Y(kQuestRegionBaseline + 4)) {
+                for (std::size_t i = 0; i < std::size(kQuestRegions); ++i) {
+                    const float x0 = X(kQuestRegionX + kQuestRegionStep * static_cast<float>(i));
+                    if (x >= x0 - 4 && x <= x0 + ui_.text_width(*f, kQuestRegions[i].second) + 4) {
+                        if (region != kQuestRegions[i].first) {
+                            region = kQuestRegions[i].first;
+                            quest_scroll_ = {};
+                        }
+                        return Action::None;
+                    }
+                }
+            }
             // A box's scroll buttons: a line up or down.
             for (std::size_t box = 0; box < std::size(kQuestBoxes); ++box) {
                 const QuestBox& b = kQuestBoxes[box];
@@ -794,11 +813,9 @@ void CharacterSheet::draw_quests(const sim::Character& character) {
         return;
     }
     // The regions, the one being played lit.
-    constexpr std::pair<const char*, const char*> regions[] = {
-        {"santamonica", "Santa Monica"}, {"downtown", "Downtown"}, {"hollywood", "Hollywood"}, {"chinatown", "Chinatown"}};
-    for (std::size_t i = 0; i < std::size(regions); ++i) {
-        ui_.text(*label, X(54 + 250.0f * static_cast<float>(i)), Y(120), regions[i].second,
-                 region == regions[i].first ? kTabOn : kTab);
+    for (std::size_t i = 0; i < std::size(kQuestRegions); ++i) {
+        ui_.text(*label, X(kQuestRegionX + kQuestRegionStep * static_cast<float>(i)), Y(kQuestRegionBaseline),
+                 kQuestRegions[i].second, region == kQuestRegions[i].first ? kTabOn : kTab);
     }
     title(403, 47, 780, 142, "Active Quests");
     title(1034, 815, 1270, 142, "Completed");

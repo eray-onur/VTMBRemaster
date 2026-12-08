@@ -7614,6 +7614,8 @@ int run(const Options& options) {
         // The character screen (C; L opens its quest log), and whether it is open.
         std::unique_ptr<ui::CharacterSheet> sheet;
         bool sheet_open = false;
+        // The quest log's region was set for this opening of the sheet.
+        bool sheet_region_picked = false;
         // Experience spent while the sheet is open; closing it keeps the raises.
         std::unique_ptr<sim::Advancement> advancement;
         bool sheet_drawn = false;
@@ -9991,13 +9993,20 @@ int run(const Options& options) {
                     box_seen = box_seen && (conversation || box_opacity > 0.0f);
                 }
                 const sim::Character* pc = world.player() ? world.player()->character() : nullptr;
+                sheet_region_picked = sheet_region_picked && sheet_open;
                 if (sheet_open && pc) {
-                    // The quest log lights the region being played.
-                    const std::string& m = session->map();
-                    sheet->region = m.starts_with("la_")   ? "downtown"
-                                    : m.starts_with("hw_") ? "hollywood"
-                                    : m.starts_with("ch_") ? "chinatown"
-                                                           : "santamonica";
+                    // The quest log opens on the region being played (OpenBL's:
+                    // the original's keeps the region last picked, Santa Monica
+                    // at first, on client.dll's player +0x15ec); its region
+                    // names switch it.
+                    if (!sheet_region_picked) {
+                        const std::string& m = session->map();
+                        sheet->region = m.starts_with("la_")   ? "downtown"
+                                        : m.starts_with("hw_") ? "hollywood"
+                                        : m.starts_with("ch_") ? "chinatown"
+                                                               : "santamonica";
+                        sheet_region_picked = true;
+                    }
                     sheet->model_picture = scene->panel_texture();
                     sheet->draw(*pc);
                     sheet->model_picture = nullptr;
