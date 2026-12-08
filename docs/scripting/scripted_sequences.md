@@ -72,7 +72,7 @@ Where OpenBL differs:
 
 Not built: the controller's `LookAtEntityEye`, `LookAtEntityCenter` and `LookAtEntityDefault` inputs (18 connections), and the Protean wolf, which is a controller NPC of another class.
 
-**`TeleportToEntity`** (an NPC's, `InputTeleportToEntity`, `0x102c24a0`) puts it where the first entity of that name stands, facing as it faces: its origin and angles are taken over and it is relinked. Nothing else changes; it carries on with what it was doing from there. A name that finds nobody does nothing. The tutorial moves Jack ahead of the player so, 8 times, to `info_teleport_destination`s.
+**`TeleportToEntity`** (an NPC's, `InputTeleportToEntity`, `0x102c24a0`) puts it where the first entity of that name stands, facing as it faces: its origin and angles are taken over and it is relinked. Nothing else changes; it carries on with what it was doing from there. A name that finds nobody does nothing. The tutorial moves Jack ahead of the player so, 8 times, to `info_teleport_destination`s. The input does not ground the NPC: a destination over the floor is left to its step physics, under which it falls (`teleport_3` hangs in the air over the yard by the chop shop). *OpenBL's:* it is put on the floor under its hull at once, from any height, as an NPC marked to fall at spawn is (`Npc::settle`). Until 2026-12-08 Jack stayed where the destination was, in the air.
 
 ## Interruptions
 

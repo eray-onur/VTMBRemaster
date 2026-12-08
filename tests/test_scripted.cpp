@@ -717,6 +717,66 @@ TEST_CASE("Tutorial integration: TeleportToEntity puts Jack at the destination, 
     world.fire_input(jack, "TeleportToEntity", "no_such_place", sim::kNoEntity, sim::kNoEntity);
     world.advance(0.05);
     CHECK(world.entity(jack)->position()[0] == doctest::Approx(293.0f));
+    // teleport_3 (-388 849 191) hangs in the air: the original's step
+    // physics drops him to what is under his hull; here he is put on it at
+    // once, not left floating.
+    world.fire_input(jack, "TeleportToEntity", "teleport_3", sim::kNoEntity, sim::kNoEntity);
+    world.advance(0.05);
+    const formats::Vec3 yard = world.entity(jack)->position();
+    CHECK(yard[0] == doctest::Approx(-388.0f));
+    CHECK(yard[1] == doctest::Approx(849.0f));
+    CHECK(yard[2] < 190.0f);
+    // Every destination the tutorial sends him to: on a floor under it.
+    for (const char* place : {"teleport_1", "teleport_2", "teleport_3", "teleport_5", "teleport_6", "teleport_7",
+                              "teleport_jack_after_physics"}) {
+        world.fire_input(jack, "TeleportToEntity", place, sim::kNoEntity, sim::kNoEntity);
+        world.advance(0.05);
+        const formats::Vec3 p = world.entity(jack)->position();
+        const auto floor = sim::Npc::floor_under(world, *world.entity(jack), 64.0f, true);
+        CAPTURE(place);
+        REQUIRE(floor);
+        CHECK(p[2] - *floor < 1.0f);
+    }
+}
+
+TEST_CASE("Tutorial integration: the alley fight ends with Jack on the alley's floor, not over it") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {"Gangrel", false, [](std::string_view) {}, {}});
+    session.start("sp_tutorial_1");
+    sim::World& world = session.world();
+    game::NpcActions actions(fs);
+    game::ChoreoScenes choreo;
+    const auto run = [&](double seconds) {
+        for (const double end = world.time() + seconds; world.time() < end - 1e-6;) {
+            session.advance(0.05);
+            const float t = static_cast<float>(world.time());
+            choreo.update(world, actions, t);
+            actions.update(world, t);
+        }
+    };
+    run(0.2);
+    // trigger_6's: Jack to teleport_3, then logic_alley_scene.
+    const sim::EntityId jack = world.find("Jack").front();
+    world.queue_input("Jack", "TeleportToEntity", "teleport_3", 0, sim::kNoEntity, sim::kNoEntity);
+    world.queue_input("logic_alley_scene", "Trigger", "", 0.05, sim::kNoEntity, sim::kNoEntity);
+    run(0.5);
+    const auto& scene = dynamic_cast<const sim::SceneEntity&>(*world.entity(world.find_by_name("logic_jack_vs_sabbat").front()));
+    REQUIRE(scene.playing());
+    run(scene.end_time() + 1.0);
+    REQUIRE_FALSE(scene.playing());
+    // Where the fight leaves his root, ~120 units from where it began, the
+    // alley is 9 units lower than the scene's spot: he stands on it.
+    const formats::Vec3 at = world.entity(jack)->position();
+    const formats::Vec3 spot = scene.position();
+    CHECK(std::hypot(at[0] - spot[0], at[1] - spot[1]) > 50.0f);
+    const auto floor = sim::Npc::floor_under(world, *world.entity(jack), 64.0f, true);
+    REQUIRE(floor);
+    CHECK(at[2] == doctest::Approx(*floor));
+    CHECK(at[2] < spot[2] - 4.0f);
 }
 
 TEST_CASE("Tutorial integration: the raid's wolves, solid 6 without a .phy, stand in nobody's way") {

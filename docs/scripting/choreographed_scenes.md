@@ -38,7 +38,7 @@ While its scene plays, an NPC actor is the scene's. Nothing else moves it: no pa
   - 0 leaves them where they are;
   - 1 puts them on the scene;
   - 2 puts them back where they stood at the start;
-  - 3 puts them where the animation leaves its root bone (`MatchOriginAnglesToAnimation("bip01")`, `0x1008eec0`), 30 of the scenes. The root is the actor's skeleton's `bip01` as named in the animation model (`Bip02` for an actor renamed from it). The new facing is the root's own −y axis, posed, against the same axis in the bind pose (the model faces +x). *OpenBL's:* the actor keeps its height; how the original settles the height was not read.
+  - 3 puts them where the animation leaves its root bone (`MatchOriginAnglesToAnimation("bip01")`, `0x1008eec0`), 30 of the scenes. The root is the actor's skeleton's `bip01` as named in the animation model (`Bip02` for an actor renamed from it). The new facing is the root's own −y axis, posed, against the same axis in the bind pose (the model faces +x). The original moves the actor only across; its height is left to the NPC's step physics, under which it falls, or steps up, to the floor. *OpenBL's:* an NPC is put on the floor under its hull at once (`Npc::floor_under`, up to 256 units down, from a step higher). The tutorial's alley fight ends Jack about 120 units from the scene's spot, where the alley is 9 units lower; until 2026-12-08 he stayed at the spot's height there, floating.
 - *OpenBL's:* a cancelled scene's actors are let go. The original leaves those of a `position_start` 1 scene frozen and not solid, because cancelling restores nothing.
 
 ## Events

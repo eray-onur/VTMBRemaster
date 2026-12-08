@@ -110,7 +110,9 @@ public:
     void load_state(World& world, const formats::KvNode& in) override;
 
 private:
-    void settle(World& world);
+    // To the floor under it (`teleported`: from any height, as one marked to
+    // fall at spawn is).
+    void settle(World& world, bool teleported = false);
 
     EntityId script_ = kNoEntity;
     ScriptState script_state_ = ScriptState::None;

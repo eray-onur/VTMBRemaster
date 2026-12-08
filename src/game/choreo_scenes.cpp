@@ -206,8 +206,11 @@ void ChoreoScenes::match_root(sim::World& world, NpcActions& actions, const sim:
         return;
     }
     // Its facing: the root's own -y, posed against as it binds (the model
-    // facing +x); its place: the root's, at the actor's height (OpenBL's:
-    // how the original settles the height was not read).
+    // facing +x); its place: the root's, then on the floor under it. The
+    // original moves only across and leaves the height to the NPC's step
+    // physics, under which it falls, or steps up, to the floor; here it is
+    // put there at once (OpenBL's, as Npc::settle). Jack's alley fight
+    // ends him 9 units over the alley, which falls away from where it began.
     const auto& m = posed[bone];
     const auto& b = bind[bone];
     const float yaw_posed = std::atan2(-m[1][1], -m[0][1]), yaw_bind = std::atan2(-b[1][1], -b[0][1]);
@@ -216,6 +219,12 @@ void ChoreoScenes::match_root(sim::World& world, NpcActions& actions, const sim:
     const float y = e->yaw() / 57.29577951308232f, c = std::cos(y), s = std::sin(y);
     const float x = m[0][3], ly = m[1][3];
     e->place(world, {at[0] + c * x - s * ly, at[1] + s * x + c * ly, at[2]}, e->yaw() + turn);
+    if (dynamic_cast<sim::Npc*>(e)) {
+        if (const auto floor = sim::Npc::floor_under(world, *e, 256.0f, true)) {
+            const formats::Vec3 p = e->position();
+            e->place(world, {p[0], p[1], *floor}, e->yaw());
+        }
+    }
     log_.push_back(name_of(*e) + " ends on its animation's root");
 }
 

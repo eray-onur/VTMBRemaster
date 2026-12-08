@@ -78,7 +78,7 @@ void Npc::activate(World& world) {
     settle(world);
 }
 
-void Npc::settle(World& world) {
+void Npc::settle(World& world, bool teleported) {
     // The original (vampire.dll 0x10273ae0, CAI_BaseNPC's start) looks for
     // the floor up to 256 units under an NPC and puts it there, unless its
     // spawnflag 4 is set; then it is let go and falls. 1,446 of the maps'
@@ -92,7 +92,7 @@ void Npc::settle(World& world) {
         std::any_of(std::begin(kNot), std::end(kNot), [&](std::string_view n) { return classname() == n; })) {
         return;
     }
-    const bool falls = (spawnflags() & 4) != 0;
+    const bool falls = teleported || (spawnflags() & 4) != 0;
     const formats::Vec3 p = position();
     if (const auto floor = floor_under(world, *this, falls ? 4096.0f : 256.0f, !falls); floor && *floor != p[2]) {
         place(world, {p[0], p[1], *floor}, yaw());
@@ -194,11 +194,15 @@ bool Npc::input(World& world, std::string_view name, std::string_view parameter,
     // entity of that name, standing and facing as it does (its origin and
     // angles taken over, then relinked); a name that finds nobody does
     // nothing. Nothing else about it changes: it carries on with what it
-    // was doing from there. The tutorial moves Jack so, 8 times.
+    // was doing from there. The tutorial moves Jack so, 8 times. A
+    // destination over the floor is left to its step physics, under which
+    // it falls (teleport_3 is 247 units over the yard); here it is put on
+    // the floor at once, as at spawn (OpenBL's: no fall, as settle).
     if (formats::iequals(name, "TeleportToEntity")) {
         for (const EntityId target : world.find_by_name(parameter)) {
             if (const Entity* to = world.entity(target); to && !to->removed()) {
                 place(world, to->position(), to->yaw());
+                settle(world, true);
             }
             break;
         }
