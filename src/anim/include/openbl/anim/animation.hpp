@@ -165,6 +165,7 @@ public:
         const formats::MdlFile* file = nullptr;
         std::size_t sequence = 0;
         bool looping = false;
+        float start = 0; // When it was played (a sequence played again starts anew).
     };
     std::optional<Current> current() const;
 

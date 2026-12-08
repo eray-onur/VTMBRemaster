@@ -4,7 +4,9 @@
 #include "openbl/game/npc_actions.hpp"
 #include "openbl/game/scripted_sequences.hpp"
 #include "openbl/game/session.hpp"
+#include "openbl/sim/env_particle.hpp"
 #include "openbl/sim/npc.hpp"
+#include "openbl/sim/player.hpp"
 #include "openbl/sim/scene.hpp"
 #include "openbl/sim/scripted.hpp"
 #include "openbl/sim/world.hpp"
@@ -744,4 +746,60 @@ TEST_CASE("Tutorial integration: the raid's wolves, solid 6 without a .phy, stan
                                      sim::contents::Solid, sabbat);
     CHECK_FALSE(t.start_solid);
     CHECK(t.fraction == doctest::Approx(1.0f));
+}
+
+TEST_CASE("Tutorial integration: the raid's effects, env_particles the scripts turn on, follow whom they are on") {
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem gfs(*game);
+    game::Session session(gfs, {});
+    session.start("sp_tutorial_1");
+    sim::World& world = session.world();
+    world.advance(0.1);
+    const auto particle = [&](std::string_view name) -> const sim::EnvParticle& {
+        return dynamic_cast<const sim::EnvParticle&>(*world.entity(world.find(name).front()));
+    };
+    // The Sabbat's pestilence (D_animalism_pestilence_emitter, attach type 1,
+    // Tree) on sabbat_redshirt_3: off until logic_shot_10 turns it on a
+    // second later.
+    const sim::EnvParticle& pests = particle("pestilence");
+    CHECK_FALSE(pests.on());
+    CHECK_FALSE(pests.from_start());
+    CHECK(pests.attached() == world.find("sabbat_redshirt_3").front());
+    CHECK(pests.attach_type() == 1);
+    world.fire_input(world.find("logic_shot_10").front(), "Trigger", "", sim::kNoEntity, sim::kNoEntity);
+    world.advance(0.5);
+    CHECK_FALSE(pests.on());
+    world.advance(0.6);
+    CHECK(pests.on());
+    CHECK(pests.starts() == 1);
+    // The gunman's muzzle flash, on the gun he holds (mac10_2, an ornament
+    // with only a parent: it stays, as COrnamentProp's Activate removes
+    // only one whose InitialOwner is missing), at its "flash" bone: turned on
+    // every 0.2 s by timer_muzzle_flash from logic_shot_4, never off.
+    const sim::EnvParticle& flash = particle("muzzle_flash");
+    const sim::EntityId gun = world.find("mac10_2").front();
+    CHECK(flash.attached() == gun);
+    CHECK(world.entity(gun)->parent() == world.find("sabbat_redshirt_2").front());
+    CHECK_FALSE(world.entity(gun)->removed());
+    world.fire_input(world.find("logic_shot_4").front(), "Trigger", "", sim::kNoEntity, sim::kNoEntity);
+    world.advance(1.05);
+    CHECK(flash.on());
+    CHECK(flash.starts() >= 4);
+    CHECK(flash.starts() <= 6);
+    // The sheriff's hand (D_Potence_1BP_Emitter_Hand, Bone "Bip01 R Hand"):
+    // logic_shot_7 turns it off; SetParent moves it.
+    const sim::EnvParticle& hand = particle("sheriff_hand");
+    world.fire_input(world.find("logic_shot_6").front(), "Trigger", "", sim::kNoEntity, sim::kNoEntity);
+    world.advance(0.05);
+    CHECK(hand.on());
+    CHECK(hand.attached() == world.find("sheriff").front());
+    world.fire_input(world.find("logic_shot_7").front(), "Trigger", "", sim::kNoEntity, sim::kNoEntity);
+    world.advance(0.05);
+    CHECK_FALSE(hand.on());
+    world.fire_input(world.find("sheriff_hand").front(), "SetParent", "!player", sim::kNoEntity, sim::kNoEntity);
+    CHECK(hand.attached() == world.player()->id());
 }

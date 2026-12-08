@@ -48,6 +48,7 @@
 #include "openbl/game/chang_brothers.hpp"
 #include "openbl/render/beam_renderer.hpp"
 #include "openbl/sim/beam.hpp"
+#include "openbl/sim/env_particle.hpp"
 #include "openbl/game/choreo_scenes.hpp"
 #include "openbl/game/npc_patrols.hpp"
 #include "openbl/game/scripted_sequences.hpp"
@@ -2665,6 +2666,7 @@ public:
             update_ragdolls(time);
             set_view_frame(camera, projection);
             update_character_effects(time);
+            update_scripted_particles(time);
             lap("draw: gaze, events, ragdolls, effects");
         }
         // Models lit by styled lights follow them (as the world's lightmaps do).
@@ -3743,7 +3745,9 @@ private:
         // HitBox (along its hitboxes); Origin: the entity's place, the
         // player's eyes (attach type Origin, 0x100b19a0: the origin plus
         // the player's view offset).
-        enum class Fit { BoneOrigin, Bone, HitBox, Origin } fit = Fit::BoneOrigin;
+        // Held: a bone of the model in its hands (a gun's "flash": the
+        // tutorial's muzzle flash, on the gun its gunman holds).
+        enum class Fit { BoneOrigin, Bone, HitBox, Origin, Held } fit = Fit::BoneOrigin;
         // A discipline's: its rate, colour (and alpha) and size by its level
         // (CDisciplineParticle::Update, vampire.dll 0x100511e0).
         float rate = 1, colour = 1, size = 1;
@@ -3758,6 +3762,14 @@ private:
     std::map<std::uint32_t, std::size_t> ball_trails_;   // Energy balls in flight: theirs.
     std::map<sim::EntityId, CharacterEffect> charge_effects_; // The ball charging in a thrower's hand.
     std::map<sim::EntityId, std::pair<std::string, CharacterEffect>> aura_effects_; // Auspex's, by character.
+    // env_particles the scripts turn on (sim::EnvParticle; docs/PARTICLES.md#scripted-effects):
+    // the start last seen and the effect running, by entity.
+    struct ScriptedParticle {
+        std::uint32_t seen = 0;
+        std::optional<CharacterEffect> fx;
+        bool stopping = false; // Turned off: its particles finishing.
+    };
+    std::map<sim::EntityId, ScriptedParticle> scripted_particles_;
     // The view as this frame draws it, for effects drawn in the view.
     std::optional<render::ParticleRenderer::ViewFrame> view_frame_;
     float view_aspect_ = 4.0f / 3.0f;
@@ -3845,6 +3857,20 @@ private:
                     muzzle_flash(ev.entity, std::string(e->value("additionalequipment")), a, false, time);
                 } else if (!view_model_) {
                     muzzle_flash(ev.entity, readied_gun_, a, false, time);
+                }
+                break;
+            case game::AnimEventAction::Kind::WeaponFire:
+                // A scripted gunman's shot (a fighter's are NpcCombat::shoot's,
+                // its attack's event aside): from its gun's muzzle (attachment
+                // "0"), straight ahead the way it faces (OpenBL's: the
+                // original's weapon aims at its enemy; these have none).
+                if (!mine && e && !npc_combat_.fighting(id)) {
+                    const auto muzzle = characters_->attachment_position(ev.entity, "0", true);
+                    const formats::Vec3 at = muzzle ? formats::Vec3{(*muzzle)[0], (*muzzle)[1], (*muzzle)[2]}
+                                                    : formats::Vec3{e->position()[0], e->position()[1], e->position()[2] + 56.0f};
+                    const float yaw = glm::radians(e->yaw());
+                    npc_combat_.stray_shot(*simulation_, id, at, {std::cos(yaw), std::sin(yaw), 0.0f});
+                    std::cout << "shot: " << e->targetname() << " fires (" << ev.sequence << ")\n";
                 }
                 break;
             case game::AnimEventAction::Kind::None:
@@ -4006,6 +4032,8 @@ private:
             }
         } else if (fx.fit == CharacterEffect::Fit::Bone && characters_) {
             at = characters_->hitbox_point(fx.entity, fx.bone);
+        } else if (fx.fit == CharacterEffect::Fit::Held && characters_) {
+            at = characters_->held_bone_position(fx.entity, fx.bone);
         } else if (fx.fit == CharacterEffect::Fit::Origin && fx.entity == render::CharacterRenderer::kPlayerBody &&
                    simulation_->player()) {
             const formats::Vec3 eye = simulation_->player()->eye();
@@ -4048,6 +4076,117 @@ private:
         const auto vec = [](const glm::vec3& x) { return particles::Vec3{x.x, x.y, x.z}; };
         view_frame_ = render::ParticleRenderer::ViewFrame{vec(eye), vec(-back * kOut), vec(-right * kOut * lateral),
                                                           vec(up * kOut * lateral), kOut * lateral};
+    }
+    // The env_particles the map's scripts turn on (docs/PARTICLES.md#scripted-effects;
+    // client.dll's C_EnvParticle, 0x100af2cb): on, with a start it has not
+    // made yet and no effect of it running, it starts one, so a TurnOn
+    // while its last runs takes effect once that has ended (the tutorial's
+    // muzzle flash, turned on every 0.2 s: a burst each time the last is
+    // over). Turned off, its effect stops emitting and its particles finish.
+    // Where: on whom it follows by its attach type (Tree over the body, Bone
+    // at a bone's hitbox, HitBox along it, Origin the entity's place; a
+    // held model's bone when the one it follows is a character's ornament or
+    // gun), else at its own place. Those on from the map's start are the
+    // map's particle renderer's.
+    void update_scripted_particles(float time) {
+        if (!particles_ || !simulation_) {
+            return;
+        }
+        for (sim::EntityId id = 0; id < simulation_->entity_count(); ++id) {
+            const auto* e = dynamic_cast<const sim::EnvParticle*>(simulation_->entity(id));
+            if (!e || e->from_start()) {
+                continue;
+            }
+            const bool removed = e->removed();
+            auto found = scripted_particles_.find(id);
+            if (found == scripted_particles_.end()) {
+                if (removed || e->starts() == 0) {
+                    continue;
+                }
+                found = scripted_particles_.emplace(id, ScriptedParticle{}).first;
+            }
+            ScriptedParticle& sp = found->second;
+            if (sp.fx && (particles_->ended(sp.fx->index) || (sp.stopping && time > sp.fx->until))) {
+                particles_->remove(sp.fx->index);
+                sp.fx.reset();
+                sp.stopping = false;
+            }
+            if (sp.fx && !sp.stopping && (removed || !e->on())) {
+                particles_->stop(sp.fx->index);
+                sp.stopping = true;
+                sp.fx->until = time + 10.0f;
+            }
+            if (!sp.fx && !removed && e->on() && e->starts() != sp.seen) {
+                sp.seen = e->starts();
+                sp.fx = start_scripted_particle(*e, time);
+            }
+            if (sp.fx) {
+                place_effect(*sp.fx);
+            } else if (removed) {
+                scripted_particles_.erase(found);
+            }
+        }
+    }
+    std::optional<CharacterEffect> start_scripted_particle(const sim::EnvParticle& e, float time) {
+        const std::string definition(e.value("particle_definition"));
+        std::string bone(e.value("bone"));
+        const int type = e.attach_type();
+        const sim::Player* player = simulation_->player();
+        std::int32_t on = -1;
+        bool held = false;
+        if (const sim::EntityId a = e.attached(); a != sim::kNoEntity) {
+            if (player && a == player->id()) {
+                on = render::CharacterRenderer::kPlayerBody;
+            } else if (const sim::Entity* t = simulation_->entity(a)) {
+                if (t->classname().starts_with("npc_")) {
+                    on = static_cast<std::int32_t>(a);
+                } else {
+                    // An ornament: the character wearing it, or its parent.
+                    const sim::EntityId owner = t->worn_by() != sim::kNoEntity ? t->worn_by() : t->parent();
+                    if (const sim::Entity* o = simulation_->entity(owner); o && o->classname().starts_with("npc_")) {
+                        on = static_cast<std::int32_t>(owner);
+                        held = true;
+                    }
+                }
+            }
+        }
+        std::optional<CharacterEffect> fx;
+        if (on != -1) {
+            const bool tree = type == 1 || type == 3;
+            const auto fit = held          ? CharacterEffect::Fit::Held
+                             : tree        ? CharacterEffect::Fit::BoneOrigin
+                             : type == 2   ? CharacterEffect::Fit::Bone
+                             : type == 4   ? CharacterEffect::Fit::HitBox
+                                           : CharacterEffect::Fit::Origin;
+            if (fit == CharacterEffect::Fit::Origin) {
+                bone.clear();
+            }
+            fx = start_effect(definition, on, tree ? std::string("Bip01") : bone, tree, {}, -1.0f,
+                              CharacterEffect::Screen::No, fit);
+        } else {
+            formats::Vec3 angles{};
+            std::sscanf(std::string(e.value("angles")).c_str(), "%f %f %f", &angles[0], &angles[1], &angles[2]);
+            const formats::Vec3 at = e.position();
+            if (const auto index = particles_->add(definition, {at[0], at[1], at[2]}, {angles[0], angles[1], angles[2]})) {
+                fx = CharacterEffect{*index, 0, {}, false, CharacterEffect::Screen::No, {0, 0, 0}, -1.0f};
+                fx->fixed = std::array<float, 3>{at[0], at[1], at[2]};
+            }
+        }
+        if (fx) {
+            fx->rate = e.rate_scale();
+            if (!fx->fixed) {
+                place_effect(*fx);
+            }
+        }
+        std::cout << "particle: " << e.targetname() << " (" << definition << ") on"
+                  << (on == -1 ? std::string(" its place") : " " + std::to_string(on) + (held ? " (held)" : ""))
+                  << (fx ? "" : ": missing") << " at " << time;
+        if (const auto where = fx && characters_ && on != -1 ? characters_->held_bone_position(on, bone) : std::nullopt;
+            held && where) {
+            std::cout << ", " << (*where)[0] << " " << (*where)[1] << " " << (*where)[2];
+        }
+        std::cout << "\n";
+        return fx;
     }
     void update_character_effects(float time) {
         if (!particles_) {

@@ -294,6 +294,14 @@ public:
         sim::Trace trace;
     };
     std::vector<WorldHit> take_world_hits() { return std::exchange(world_hits_, {}); }
+    // A shot its animation fires (events 3030-3044, game::AnimEventAction::
+    // WeaponFire) from an NPC this class does not fight with: a scripted
+    // gunman's (the tutorial's raid). Its gun's attack_npc sound, and a
+    // hitscan from `muzzle` along `dir` (unit) to the world: its tracer and
+    // impact as a fighter's shots (take_tracers, take_world_hits).
+    // *OpenBL's:* it hurts nobody (the original's weapon fires as in a fight,
+    // at its enemy; the raid's gunmen have none).
+    void stray_shot(sim::World& world, sim::EntityId id, const formats::Vec3& muzzle, const formats::Vec3& dir);
     // What its fight gives an NPC to say, since the last call
     // (docs/scripting/voices.md#barks): Spotted, it has a new enemy
     // (COND_NEW_ENEMY: seen or struck); Lost, it gave up its hunt (its

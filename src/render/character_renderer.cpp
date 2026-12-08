@@ -578,6 +578,23 @@ std::optional<std::array<float, 3>> CharacterRenderer::bone_position(std::int32_
     return b ? std::optional(bone_at(*inst, *b)) : std::nullopt;
 }
 
+std::optional<std::array<float, 3>> CharacterRenderer::held_bone_position(std::int32_t entity,
+                                                                         std::string_view bone) const {
+    const Instance* inst = instance_of(entity);
+    if (!inst) {
+        return std::nullopt;
+    }
+    const auto owner = static_cast<std::size_t>(inst - instances_.data());
+    for (const Instance& w : instances_) {
+        if (w.owner && *w.owner == owner && w.posed && w.model && w.model->mdl) {
+            if (const auto b = bone_index(w, bone)) {
+                return bone_at(w, *b);
+            }
+        }
+    }
+    return std::nullopt;
+}
+
 std::vector<CharacterRenderer::Segment> CharacterRenderer::hitbox_tree(std::int32_t entity) const {
     std::vector<Segment> out;
     const Instance* inst = instance_of(entity);
@@ -2284,11 +2301,15 @@ void CharacterRenderer::collect_events(Instance& inst, std::int32_t entity, floa
         return;
     }
     const float cycle = inst.player->cycle(time);
-    if (current->file != inst.event_file || current->sequence != inst.event_sequence) {
-        // A new sequence: from its start (a crowd's idle started part-way
-        // skips what it started past).
+    if (current->file != inst.event_file || current->sequence != inst.event_sequence ||
+        current->start != inst.event_start) {
+        // A new sequence, or the same played again (a scripted gunman's
+        // post-idle, submachinegun_attack, its shot's event 3031 at cycle 0):
+        // from its start (a crowd's idle started part-way skips what it
+        // started past).
         inst.event_file = current->file;
         inst.event_sequence = current->sequence;
+        inst.event_start = current->start;
         inst.event_cycle = cycle < 0.5f ? -1.0f : cycle; // Below 0: those at cycle 0 fire too.
     }
     const formats::MdlSequence& seq = current->file->sequences[current->sequence];

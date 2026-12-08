@@ -43,6 +43,7 @@ struct AnimEventAction {
         OrnamentOff, // Its ornament goes.
         Sound,       // `path`: a sound from it.
         MuzzleFlash, // A gun fired: its flash at the weapon's attachment `attachment` ("0"), `smoke` with it.
+        WeaponFire,  // Its weapon fires a shot (3030-3044).
     } kind = Kind::None;
     std::string name, bone, path;
     std::string attachment;
@@ -59,13 +60,17 @@ struct AnimEventAction {
 // - 4100: ornament <options>.mdl; 4102: <options>_<male|female>.mdl; 4101: off.
 // - 4150, 4151, 4154: Interesting_places/<sex>/<options>.wav, else
 //   Interesting_places/<options>.wav. 5005: the sound named.
+// - 3030-3044: the weapon in its hands fires (CBaseCombatCharacter::
+//   HandleAnimEvent, 0x1032e330, passes 3000-3999 to the weapon; the
+//   guns' Operator_HandleAnimEvent, 0x10238160, fires on these): a scripted
+//   gunman's shots (the tutorial's raid).
 // - 5001, 5003, 5011 (with smoke), 5013, 5021, 5023 (without): a gun's
 //   muzzle flash at its weapon model's attachment "0", "1" or "2"
 //   (client.dll 0x1009c970: 5001 and 5013 the first, 5003 and 5021 the
 //   second, 5011 and 5023 the third). The game picks the emitter by the
 //   item (muzzleflash_particle...).
 // Other ids (footsteps 2050-2053, the grapples' 4006 and 4007, the stealth
-// kill's 4050 and 4051, weapons' 3000s, 5000s and 6000s) are the game's
+// kill's 4050 and 4051, weapons' other 3000s, 5000s and 6000s) are the game's
 // elsewhere, or not built: None.
 template <typename Exists>
 AnimEventAction anim_event_action(std::int32_t id, std::string_view options, const formats::MdlFile* model,
@@ -154,6 +159,9 @@ AnimEventAction anim_event_action(std::int32_t id, std::string_view options, con
         a.smoke = id <= 5011;
         break;
     default:
+        if (id >= 3030 && id <= 3044) {
+            a.kind = AnimEventAction::Kind::WeaponFire;
+        }
         break;
     }
     return a;

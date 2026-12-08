@@ -51,6 +51,11 @@ public:
     // Stops an effect emitting (ParticleSystem::stop_emitting): its live
     // particles finish their lives; remove() it later.
     void stop(std::size_t index);
+    // It has run and no particle of it is left (a burst over).
+    bool ended(std::size_t index) const {
+        const Emitter& em = emitters_.at(index);
+        return em.system->time() > 0 && em.system->particle_count() == 0;
+    }
     // Where colliding particles' real decals go (ParticleWorld::decal).
     void set_decal_handler(std::function<void(const std::string&, const particles::Vec3&, const particles::Vec3&)> handler) {
         world_.decal = std::move(handler);

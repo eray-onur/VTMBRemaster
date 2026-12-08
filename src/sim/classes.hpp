@@ -29,6 +29,7 @@ void add_place_classes(EntityClasses& classes);    // interesting_place.cpp
 void add_cover_classes(EntityClasses& classes);    // cover_hint.cpp
 void add_scene_classes(EntityClasses& classes);    // scene.cpp
 void add_beam_classes(EntityClasses& classes);     // beam.cpp
+void add_particle_classes(EntityClasses& classes); // env_particle.cpp
 void add_werewolf_classes(EntityClasses& classes); // werewolf.cpp
 void add_sign_classes(EntityClasses& classes);     // signs.cpp
 // item_*: an item lying in the world, picked up by using it (usables.cpp).

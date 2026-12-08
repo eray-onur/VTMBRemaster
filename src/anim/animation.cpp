@@ -574,7 +574,7 @@ std::optional<AnimationPlayer::Current> AnimationPlayer::current() const {
     }
     const Track& t = tracks_.back();
     return Current{t.file.get(), t.sequence,
-                   (t.file->sequences[t.sequence].flags & formats::sequence_flags::Looping) != 0};
+                   (t.file->sequences[t.sequence].flags & formats::sequence_flags::Looping) != 0, t.start};
 }
 
 void AnimationPlayer::rename_bones(const MdlFile* file, std::string from, std::string to) {

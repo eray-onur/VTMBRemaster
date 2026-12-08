@@ -257,6 +257,9 @@ public:
     // of the last update); nullopt if there is no such character or bone, or
     // it has not been posed yet.
     std::optional<std::array<float, 3>> bone_position(std::int32_t entity, std::string_view bone) const;
+    // A bone of a model it holds (its weapon or ornament: a gun's "flash"),
+    // as bone_position; nullopt if none of them has the bone.
+    std::optional<std::array<float, 3>> held_bone_position(std::int32_t entity, std::string_view bone) const;
     // Where particles attached to a character start, in the world, as
     // client.dll's C_EnvParticle builds them from the model's first hitbox
     // set (0x100b0540; docs/PARTICLES.md#on-characters). Nothing if there is
@@ -515,6 +518,7 @@ private:
         // reached, so that each event fires once as it is crossed.
         const formats::MdlFile* event_file = nullptr;
         std::size_t event_sequence = 0;
+        float event_start = 0;
         float event_cycle = 0;
         std::vector<BodyDecal> decals; // add_decal's.
         const Model* decals_model = nullptr; // The model they were made on.

@@ -1366,6 +1366,22 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
     return blows;
 }
 
+void NpcCombat::stray_shot(sim::World& world, sim::EntityId id, const formats::Vec3& muzzle, const formats::Vec3& dir) {
+    const sim::Entity* e = world.entity(id);
+    if (!e) {
+        return;
+    }
+    sim::play_item_sound(world, e->value("additionalequipment"), "attack_npc", id);
+    constexpr float kFar = 8192.0f;
+    const sim::Trace line = world.trace(muzzle, {muzzle[0] + dir[0] * kFar, muzzle[1] + dir[1] * kFar, muzzle[2] + dir[2] * kFar},
+                                        {0, 0, 0}, {0, 0, 0}, sim::contents::Solid | sim::contents::Moveable, id);
+    const float reach = line.fraction * kFar;
+    tracers_.push_back({muzzle, formats::Vec3{muzzle[0] + dir[0] * reach, muzzle[1] + dir[1] * reach, muzzle[2] + dir[2] * reach}});
+    if (line.fraction < 1.0f && !line.start_solid) {
+        world_hits_.push_back({id, line});
+    }
+}
+
 void NpcCombat::shoot(sim::World& world, NpcActions& actions, const Foe& foe, sim::EntityId id, Fighter& f,
                       sim::Entity& e, const std::vector<std::string>& activities, float time, std::mt19937& rng,
                       std::vector<NpcBlow>& blows) {

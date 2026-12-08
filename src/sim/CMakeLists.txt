@@ -13,6 +13,7 @@ add_library(openbl_sim
     disciplines.cpp
     effects.cpp
     entity.cpp
+    env_particle.cpp
     feeding.cpp
     filters.cpp
     logic.cpp

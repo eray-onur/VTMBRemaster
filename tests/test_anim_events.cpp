@@ -87,6 +87,12 @@ TEST_CASE("Animation events: what each asks of the game") {
     CHECK(a.attachment == "0");
     CHECK_FALSE(a.smoke);
     CHECK(game::anim_event_action(5023, "", &model, false, none).attachment == "2");
+    // The weapon's fire: 3030 to 3044 (submachinegun_attack's 3031).
+    CHECK(game::anim_event_action(3031, "", &model, false, none).kind == Kind::WeaponFire);
+    CHECK(game::anim_event_action(3030, "", &model, false, none).kind == Kind::WeaponFire);
+    CHECK(game::anim_event_action(3044, "", &model, false, none).kind == Kind::WeaponFire);
+    CHECK(game::anim_event_action(3029, "", &model, false, none).kind == Kind::None);
+    CHECK(game::anim_event_action(3045, "", &model, false, none).kind == Kind::None);
 
     CHECK(game::anim_event_action(2050, "", &model, false, none).kind == Kind::None);
     CHECK(game::anim_event_action(4050, "Stealth_Kill", &model, false, none).kind == Kind::None);

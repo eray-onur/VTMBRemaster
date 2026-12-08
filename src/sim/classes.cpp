@@ -19,6 +19,7 @@ const EntityClasses& entity_classes() {
         add_cover_classes(c);
         add_scene_classes(c);
         add_beam_classes(c);
+        add_particle_classes(c);
         add_werewolf_classes(c);
         add_sign_classes(c);
         return c;
