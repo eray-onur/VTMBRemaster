@@ -793,7 +793,7 @@ public:
     }
     // Entering the map again: an enabled scheme fades in again, as the
     // original's does when the map is restored.
-    void revisit(World& world) override {
+    void revisit(World& world, bool) override {
         if (enabled_) {
             enabled_ = false;
             fade_in(world, 2.0f);

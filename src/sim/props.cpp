@@ -67,8 +67,12 @@ public:
             }
         }
     }
-    // Entered again: "reset_state" 1 puts it off, 2 on (0x1020e100).
-    void revisit(World& world) override {
+    // Entered again by a level change: "reset_state" 1 puts it off, 2 on
+    // (0x1020e100; a loaded game keeps it as saved).
+    void revisit(World& world, bool level_change) override {
+        if (!level_change) {
+            return;
+        }
         const int reset = static_cast<int>(number("reset_state"));
         if (reset == 1 || reset == 2) {
             active_ = reset == 2;

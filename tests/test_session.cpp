@@ -11,6 +11,7 @@
 #include "openbl/game/session.hpp"
 #include "openbl/game/travel.hpp"
 #include "openbl/sim/disciplines.hpp"
+#include "openbl/sim/npc.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/world.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
@@ -1008,4 +1009,37 @@ TEST_CASE("Scripts: the Embrace dresses the sire and the stakers by the player's
     REQUIRE(session.scripts().exec("Find('Sire2').SetModel('models/no/such/model.mdl')"));
     CHECK(model_of("Sire2") == "models/character/pc/female/brujah/armor3/brujah_female_armor_3.mdl");
     CHECK(world.take_model_changes().empty());
+}
+
+TEST_CASE("OpenBL saves: a loaded game does not fire logic_auto's OnMapLoad again") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    // The tutorial's logic_auto (spawnflags 0) silences Jack on OnMapLoad
+    // ("Jack,WillTalk,0"); the story lets him talk again. Saved and loaded,
+    // he still talks, as in the original (vampire.dll 0x10130d40: a loaded
+    // game fires it only with spawnflag 2).
+    std::string text;
+    {
+        game::Session session(fs, {"Malkavian", false, [](std::string_view) {}, {}});
+        session.start("sp_tutorial_1");
+        session.advance(0.5);
+        const auto jack = session.world().find_by_name("Jack");
+        REQUIRE(jack.size() == 1);
+        CHECK_FALSE(session.world().entity(jack.front())->talks());
+        REQUIRE(session.scripts().exec("G.Tut_Jack = 8"));
+        session.world().fire_input(jack.front(), "WillTalk", "1", kNoEntity, kNoEntity);
+        session.advance(0.1);
+        REQUIRE(session.world().entity(jack.front())->talks());
+        text = session.save_game({0.0f, 0.0f}, "Tutorial");
+    }
+    game::Session session(fs, {"Malkavian", false, [](std::string_view) {}, {}});
+    session.load_game(text);
+    session.advance(1.0);
+    const auto jack = session.world().find_by_name("Jack");
+    REQUIRE(jack.size() == 1);
+    CHECK(session.world().entity(jack.front())->talks());
+    CHECK(session.start_dialogue(jack.front()));
 }

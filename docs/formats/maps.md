@@ -142,7 +142,7 @@ A `trigger_changelevel` (331 in the shipped maps) takes the player to the map it
 
 Checked across every door: 18 lead to `taxi`, the cab ride over the world map, and 6 to maps that do not exist: `sewer_map` (the sewer travel screen) twice, and cut maps (`sp_lonewolf_1`, `la_chambers_1` twice, `temp_mingxiao_launcher`). 3 doors' own maps lack their landmark, and 5 name a landmark the next map lacks; the player then arrives at the player start. The DLL also names `taxi_landmark`, `sewer_map_landmark` and `masq_landmark`.
 
-Every `logic_auto` in the shipped maps uses `OnMapLoad` (438), which fires each time the map is entered, so a hub's scripts run again on each visit; spawnflag 1 removes a `logic_auto` after its first firing. A map the player returns to keeps its state (`game::Session` keeps each visited map's world; the original keeps them in its save).
+Every `logic_auto` in the shipped maps uses `OnMapLoad` (438), which fires when the map spawns and each time a level change enters it again, so a hub's scripts run again on each visit (a game loaded from a save fires it only with spawnflag 2: [openbl_saves.md](openbl_saves.md)); spawnflag 1 removes a `logic_auto` after its first firing. A map the player returns to keeps its state (`game::Session` keeps each visited map's world; the original keeps them in its save).
 
 ## Leafs (32 bytes)
 

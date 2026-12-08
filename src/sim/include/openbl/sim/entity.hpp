@@ -108,8 +108,9 @@ public:
     virtual void spawn(World& world);
     // Once the map has spawned and is running (logic_auto fires here).
     virtual void activate(World& world);
-    // Each time the map is entered again after a level change.
-    virtual void revisit(World&) {}
+    // Each time the map is restored: entered again after a level change
+    // (level_change), or loaded from a save (World::revisit).
+    virtual void revisit(World&, bool level_change) {}
     // Takes the state an original save holds for it (a loaded game): its
     // name, whether a script hid it, and where it is (props, NPCs and other
     // entities that move, unless their parent carries them); classes add

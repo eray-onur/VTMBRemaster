@@ -840,8 +840,9 @@ std::array<float, 2> Session::load_game(std::string_view text) {
         }
         scripts_->restore_globals(literals);
     }
-    // Entering it, as a level change would: OnMapLoad fires again.
-    now->world->revisit();
+    // Restored as a loaded game, not a level change: logic_auto fires
+    // OnMapLoad only with spawnflag 2, switches keep their state.
+    now->world->revisit(false);
     return {static_cast<float>(formats::number_of(*root, "pitch")), static_cast<float>(formats::number_of(*root, "yaw"))};
 }
 

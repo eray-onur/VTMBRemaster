@@ -1266,11 +1266,11 @@ bool World::can_block(EntityId id, const formats::Vec3& from) {
     return (from[0] - at[0]) * std::cos(yaw) + (from[1] - at[1]) * std::sin(yaw) > 0;
 }
 
-void World::revisit() {
+void World::revisit(bool level_change) {
     new_game_ = false;
     for (std::size_t i = 0; i < entities_.size(); ++i) { // Revisits may add entities.
         if (!entities_[i]->removed()) {
-            entities_[i]->revisit(*this);
+            entities_[i]->revisit(*this, level_change);
         }
     }
     touch();

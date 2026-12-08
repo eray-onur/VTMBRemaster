@@ -19,10 +19,13 @@ namespace openbl::sim {
 namespace {
 
 // logic_auto: fires when the map starts. OnMapLoad, the only output the
-// shipped maps use (438 times), fires every time the map is entered, so hub
-// scripts run again on each visit; OnMapSpawn when it first spawns, and
-// OnNewGame when it starts a game. Spawnflag 1 removes it after firing.
-// Loading a save (OnLoadGame) comes with saves (Phase 3).
+// shipped maps use (438 times; Bloodlines' CLogicAuto has no other), fires
+// when the map spawns (its Spawn, 0x10130d10, thinks in 0.2 s; the think,
+// 0x10130db0, fires it) and each time it is entered again by a level change,
+// so hub scripts run again on each visit. A game loaded from a save fires it
+// only with spawnflag 2 (the restore hook, 0x10130d40): the tutorial's,
+// without, would silence Jack again (its "Jack,WillTalk,0"). OnMapSpawn and
+// OnNewGame are Source's, kept by OpenBL. Spawnflag 1 removes it after firing.
 class LogicAuto final : public Entity {
 public:
     using Entity::Entity;
@@ -31,9 +34,12 @@ public:
         if (world.new_game()) {
             fire_output(world, "OnNewGame", id());
         }
-        revisit(world);
+        revisit(world, true);
     }
-    void revisit(World& world) override {
+    void revisit(World& world, bool level_change) override {
+        if (!level_change && !(spawnflags() & 2)) {
+            return;
+        }
         fire_output(world, "OnMapLoad", id());
         if (spawnflags() & 1) {
             world.remove(id());

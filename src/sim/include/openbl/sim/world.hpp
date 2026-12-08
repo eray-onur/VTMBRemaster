@@ -137,9 +137,11 @@ public:
     // the map starts a game rather than being reached by a level change.
     void start(bool new_game = true);
     bool new_game() const { return new_game_; }
-    // Entering a map again after a level change: what fires on every load
-    // (logic_auto's OnMapLoad).
-    void revisit();
+    // The map restored: entered again after a level change, or loaded from
+    // a save (level_change false). vampire.dll's LevelInit (0x1011a86d)
+    // restores the entities, then calls each one's restore hook (vtable
+    // 0x208, from 0x1011a681) with whether the load is a level change.
+    void revisit(bool level_change = true);
 
     // Level changes: an entity asks for one (the first request until it is
     // taken counts); the game takes it, keeps this world for a later visit,
