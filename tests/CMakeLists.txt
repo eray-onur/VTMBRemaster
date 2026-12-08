@@ -63,6 +63,7 @@ add_executable(openbl_tests
     test_melee.cpp
     test_places.cpp
     test_perception.cpp
+    test_ranged.cpp
     test_reactions.cpp
     test_cops.cpp
     test_frenzy.cpp

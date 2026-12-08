@@ -105,6 +105,7 @@
 #include "openbl/formats/wav.hpp"
 #include "openbl/script/python_host.hpp"
 #include "openbl/sim/player.hpp"
+#include "openbl/sim/ranged.hpp"
 #include "openbl/sim/world.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
 
@@ -676,6 +677,8 @@ public:
     }
     // The melee weapon in hand (item_w_fists bare-handed); empty: not walking.
     virtual std::string wielded() const { return {}; }
+    // The crosshair the item in hand shows (docs/UI.md#crosshair).
+    virtual ui::Hud::Crosshair crosshair() const { return {}; }
     // The bosses whose health the HUD shows (docs/UI.md#boss-health-bars).
     virtual std::vector<game::BossBars::Bar> bosses() const { return {}; }
     // The damage numbers in the air now (docs/UI.md#damage-floaters).
@@ -1560,6 +1563,23 @@ public:
         // The item in hand, for the scripts' HasWeaponEquipped: the readied
         // gun, the fists or melee weapon readied, else unarmed (holstered).
         player.set_active_weapon(gun_ready_ ? readied_gun_ : fists_ ? wielded_ : std::string("item_w_unarmed"));
+        // The ranged accuracy (docs/scripting/melee.md#ranged-accuracy;
+        // vampire.dll 0x101600a0): another item in hand starts it at the
+        // most; with a gun it drifts to what the movement and the turning
+        // of the view ask, faster the better the weapon feat.
+        if (!formats::iequals(accuracy_item_, player.active_weapon())) {
+            accuracy_item_ = player.active_weapon();
+            accuracy_.reset(camera.pitch, camera.yaw);
+        }
+        if (gun_ready_) {
+            const sim::Character* c = player.character();
+            const formats::Vec3& v = player.velocity();
+            const bool moving = command_down(input, "+forward") || command_down(input, "+back") ||
+                                command_down(input, "+moveleft") || command_down(input, "+moveright") ||
+                                command_down(input, "+jump");
+            accuracy_.update(gun_sizes_, c ? static_cast<float>(c->trait(gun_weapon_.feat).value_or(0)) : 0.0f,
+                             std::hypot(v[0], v[1], v[2]), moving, camera.pitch, camera.yaw, dt);
+        }
         if (gun_ready_ && command_pressed(input, "+reload")) {
             reload(player);
         }
@@ -5677,7 +5697,7 @@ private:
             return v.empty() ? fallback : static_cast<float>(std::atof(std::string(v).c_str()));
         };
         gun_weapon_ = sim::MeleeWeapon::from_activation(a);
-        gun_spread_ = number("SpreadAngle", 5.0f);
+        gun_sizes_ = sim::CrosshairSizes::from_activation(a);
         gun_rate_ = number("Attack_Rate", 0.5f);
         gun_size_ = std::max(item->second.magazine, 1);
         magazine(name); // Given loaded, unless a save says otherwise.
@@ -5793,8 +5813,8 @@ private:
         struck->push(at, {dir[0] / len * 4000.0f, dir[1] / len * 4000.0f, dir[2] / len * 4000.0f});
         std::cout << "(a ragdoll pushed) ";
     }
-    // A shot along `aim` from the eyes, off by up to half the gun's
-    // SpreadAngle; what it meets first, an NPC is hit: the attack value
+    // A shot along `aim` from the eyes, scattered by the ranged accuracy;
+    // what it meets first, an NPC is hit: the attack value
     // (Ranged_Combat) against soak, no defence, scaled by the hit group.
     void fire(sim::Player& player, formats::Vec3 aim) {
         if (fight_clock_ < next_shot_) {
@@ -5821,16 +5841,18 @@ private:
         simulation_->make_noise(sim::NoiseType::PlayerGunshotBase, player.eye(), player.id());
         simulation_->perception().note_player_action(sim::kObfuscateAttacking);
         view_activity(rounds > 0 ? "ACT_VM_PRIMARYATTACK" : "ACT_VM_EMPTIED");
-        const float cone = gun_spread_ * 0.5f / 57.29578f * std::sqrt(std::uniform_real_distribution<float>(0, 1)(melee_rng_));
-        const float around = std::uniform_real_distribution<float>(0, 6.2831853f)(melee_rng_);
+        // Scattered by the player's ranged accuracy (0x10268170 takes the
+        // player's for the shot, not the gun's SpreadAngle, an NPC's), as it
+        // was before the shot; the shot then blooms it (0x10160560).
         formats::Vec3 side{-aim[1], aim[0], 0};
         const float sl = std::max(std::hypot(side[0], side[1]), 1e-3f);
         side = {side[0] / sl, side[1] / sl, 0};
         const formats::Vec3 up{aim[1] * side[2] - aim[2] * side[1], aim[2] * side[0] - aim[0] * side[2],
                                aim[0] * side[1] - aim[1] * side[0]};
-        for (int k = 0; k < 3; ++k) {
-            aim[k] = std::cos(cone) * aim[k] + std::sin(cone) * (std::cos(around) * side[k] + std::sin(around) * up[k]);
-        }
+        aim = sim::spread_direction(aim, side, up, accuracy_.spread(), melee_rng_);
+        const float al = std::max(std::hypot(aim[0], aim[1], aim[2]), 1e-6f);
+        aim = {aim[0] / al, aim[1] / al, aim[2] / al};
+        accuracy_.fired(gun_sizes_, shooter ? static_cast<float>(shooter->trait(gun_weapon_.feat).value_or(0)) : 0.0f);
         const formats::Vec3 eye = player.eye();
         const formats::Vec3 end{eye[0] + aim[0] * 8192, eye[1] + aim[1] * 8192, eye[2] + aim[2] * 8192};
         // An NPC's box is met first, then its hitboxes, posed as it is drawn
@@ -5973,7 +5995,13 @@ private:
     std::uint32_t vm_restart_ = 0;
     std::optional<render::ViewModel> view_model_;
     sim::MeleeWeapon gun_weapon_;
-    float gun_spread_ = 0, gun_rate_ = 0.5f, next_shot_ = 0;
+    float gun_rate_ = 0.5f, next_shot_ = 0;
+    // The player's ranged accuracy (docs/scripting/melee.md#ranged-accuracy):
+    // the readied gun's Crosshair* sizes, and the item in hand it was last
+    // updated for (another restarts it).
+    sim::RangedAccuracy accuracy_;
+    sim::CrosshairSizes gun_sizes_;
+    std::string accuracy_item_;
     int gun_size_ = 1;
     std::string gun_model_;
     int no_magazine_ = 0; // Without a character to keep them.
@@ -6067,6 +6095,33 @@ public:
         return p ? p->grab_left(*simulation_) : std::nullopt;
     }
     std::string wielded() const override { return wielded_; }
+    // The item in hand's (C_BaseCombatWeapon::DrawCrosshair, client.dll
+    // 0x1009b9e0): a "crosshair" sprite (item_w_unarmed's ring) as it is;
+    // else, with uses_accuracycursors, the guns' accuracy crosshair; else
+    // none (the fists and melee weapons have their crosshairs commented out).
+    ui::Hud::Crosshair crosshair() const override {
+        const sim::Player* p = simulation_ ? simulation_->player() : nullptr;
+        if (!p || !simulation_->rules()) {
+            return {};
+        }
+        const auto& items = simulation_->rules()->item_defs;
+        const auto item = items.find(p->active_weapon());
+        if (item == items.end()) {
+            return {};
+        }
+        const formats::ItemDef& d = item->second;
+        ui::Hud::Crosshair c;
+        if (!d.sprite_crosshair.empty()) {
+            c.sprite = d.sprite_crosshair;
+        } else if (d.uses_accuracy_cursors) {
+            c.accuracy = true;
+            c.middle = d.crosshair_x;
+            c.piece = d.crosshair_up;
+            c.zero = d.crosshair_zero;
+            c.size = accuracy_.shown();
+        }
+        return c;
+    }
     std::vector<game::BossBars::Bar> bosses() const override { return boss_bars_.bars(); }
     std::vector<game::DamageFloaters::Drawn> floaters() const override { return floaters_drawn_; }
     sim::EntityId stealth_target() const override { return stealth_target_; }
@@ -10074,6 +10129,7 @@ int run(const Options& options) {
                     }
                     hud->set_stealth_target(scene->stealth_target());
                     hud->set_wielded(scene->wielded());
+                    hud->set_crosshair(scene->crosshair());
                     hud->set_allow_renewables(settings.auto_renew_disciplines);
                     scene->set_allow_renewables(settings.auto_renew_disciplines);
                     {

@@ -349,7 +349,25 @@ ItemDef parse_item_def(const KvDocument& doc) {
                     (std::string_view(key) == "ammo" ? d.sprite_ammo : d.sprite_ammo_unselected) = text(*size, "file");
                 }
             }
+            for (const char* key : {"crosshair", "crosshair2"}) {
+                const KvNode* s = sprites->find(key);
+                const KvNode* size = s && s->is_block ? s->find("640") : nullptr;
+                if (size) {
+                    (std::string_view(key) == "crosshair" ? d.sprite_crosshair : d.sprite_crosshair_lit) =
+                        text(*size, "file");
+                }
+            }
+            const auto name = [&](const char* key, std::string& out) {
+                if (const KvNode* k = sprites->find(key); k && !k->is_block && !k->value.empty()) {
+                    out = k->value;
+                }
+            };
+            name("Interactive_Crosshair", d.crosshair_interactive);
+            name("Crosshair_UP", d.crosshair_up);
+            name("Crosshair_X", d.crosshair_x);
+            name("Crosshair_Zero", d.crosshair_zero);
         }
+        d.uses_accuracy_cursors = number(root, "uses_accuracycursors") != 0;
         d.wield_effect = text(root, "wield_effect");
         if (d.type == "armor" || d.type.starts_with("armor ")) {
             // "hud/Inventory_Images/Armors/BrujahF/Brujah_F_A2": 2.

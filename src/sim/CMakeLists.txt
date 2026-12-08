@@ -24,6 +24,7 @@ add_library(openbl_sim
     physics.cpp
     player.cpp
     props.cpp
+    ranged.cpp
     reactions.cpp
     scene.cpp
     scripted.cpp

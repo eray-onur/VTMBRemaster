@@ -1,6 +1,7 @@
 #include "openbl/render/ui_renderer.hpp"
 
 #include "openbl/formats/error.hpp"
+#include "openbl/formats/image_decode.hpp"
 #include "openbl/formats/keyvalues.hpp"
 #include "openbl/formats/tth.hpp"
 #include "openbl/formats/vmt.hpp"
@@ -231,6 +232,7 @@ const UiRenderer::MaterialInfo& UiRenderer::material(std::string_view name) {
                         info.frames.push_back(frame.get());
                     }
                     info.texture = info.frames.empty() ? nullptr : info.frames.front();
+                    info.path = *path;
                 }
                 info.blend = m.param("$additive").value_or("0") == "1" ? Blend::Additive
                              : m.param("$translucent").value_or("") == "0" ? Blend::Opaque
@@ -246,7 +248,8 @@ const UiRenderer::MaterialInfo& UiRenderer::material(std::string_view name) {
         }
         if (!info.texture) {
             // A texture named directly ("hud/crosshairs/...") rather than a material.
-            info.texture = load_texture("materials/" + lower(name));
+            info.path = "materials/" + lower(name);
+            info.texture = load_texture(info.path);
         }
         it = materials_.emplace(std::string(name), info).first;
     }
@@ -264,6 +267,67 @@ void UiRenderer::image(std::string_view name, const UiRect& rect, UiColor tint, 
         texture = m.frames[frame];
     }
     push(texture, m.blend, rect, uv, tint);
+}
+
+void UiRenderer::image_turned(std::string_view name, const UiRect& rect, int quarter_turns, UiColor tint) {
+    const int turns = (quarter_turns % 4 + 4) % 4;
+    if (turns == 0) {
+        image(name, rect, tint);
+        return;
+    }
+    const MaterialInfo& m = material(name);
+    if (!m.texture || m.path.empty()) {
+        return;
+    }
+    const auto key = std::make_pair(m.path, turns);
+    auto it = turned_.find(key);
+    if (it == turned_.end()) {
+        // The first frame's largest mip, decoded and turned on the CPU (the
+        // quads' texture coordinates cannot swap their axes).
+        std::unique_ptr<rhi::Texture> turned;
+        try {
+            std::optional<formats::VtfTexture> vtf;
+            if (auto tth = files_.read(m.path + ".tth")) {
+                const auto ttz = files_.read(m.path + ".ttz");
+                auto assembled =
+                    formats::assemble_vtf(*tth, ttz ? std::optional(std::span<const std::byte>(*ttz)) : std::nullopt);
+                vtf = formats::VtfTexture::parse(std::move(assembled.data));
+            } else if (auto raw = files_.read(m.path + ".vtf")) {
+                vtf = formats::VtfTexture::parse(std::move(*raw));
+            }
+            if (vtf && formats::can_decode_to_rgba8(vtf->header().format)) {
+                const std::uint32_t mip = vtf->largest_available_mip();
+                const std::uint32_t w = vtf->mip_width(mip), h = vtf->mip_height(mip);
+                const auto rgba = formats::decode_to_rgba8(vtf->header().format, vtf->image(mip, 0), w, h);
+                const std::uint32_t tw = turns == 2 ? w : h, th = turns == 2 ? h : w;
+                std::vector<std::uint8_t> out(rgba.size());
+                for (std::uint32_t y = 0; y < h; ++y) {
+                    for (std::uint32_t x = 0; x < w; ++x) {
+                        // Clockwise: a quarter turn takes (x, y) to (h - 1 - y, x).
+                        std::uint32_t tx = x, ty = y;
+                        for (int k = 0; k < turns; ++k) {
+                            const std::uint32_t height = k % 2 == 0 ? h : w;
+                            const std::uint32_t nx = height - 1 - ty, ny = tx;
+                            tx = nx;
+                            ty = ny;
+                        }
+                        std::copy_n(&rgba[(y * w + x) * 4], 4, &out[(ty * tw + tx) * 4]);
+                    }
+                }
+                rhi::TextureDesc desc;
+                desc.width = tw;
+                desc.height = th;
+                const std::span<const std::byte> mips[] = {std::as_bytes(std::span(out))};
+                turned = device_.create_texture(desc, mips);
+            }
+        } catch (const formats::FormatError& e) {
+            std::fprintf(stderr, "ui texture %s: %s\n", m.path.c_str(), e.what());
+        }
+        it = turned_.emplace(key, std::move(turned)).first;
+    }
+    if (it->second) {
+        push(it->second.get(), m.blend, rect, {0, 0, 1, 1}, tint);
+    }
 }
 
 void UiRenderer::texture(const rhi::Texture& texture, const UiRect& rect) {

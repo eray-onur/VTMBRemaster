@@ -77,6 +77,10 @@ public:
     // A UI material ("hud/new_ui/healthbarframe", under materials/), stretched
     // over `rect`; `uv` picks part of its texture. Missing materials draw nothing.
     void image(std::string_view material, const UiRect& rect, UiColor tint = {}, const UiRect& uv = {0, 0, 1, 1});
+    // As image(), its art turned `quarter_turns` quarter turns clockwise
+    // (`rect` is the turned art's: across and down as drawn). Its first
+    // frame.
+    void image_turned(std::string_view material, const UiRect& rect, int quarter_turns, UiColor tint = {});
     // A texture drawn as it is (a render target's: a model panel), alpha-blended.
     void texture(const rhi::Texture& texture, const UiRect& rect);
     void fill(const UiRect& rect, UiColor color);
@@ -129,6 +133,7 @@ private:
         std::vector<const rhi::Texture*> frames;
         float frame_rate = 0; // AnimatedTexture's frames per second; 0: still.
         Blend blend = Blend::Alpha;
+        std::string path; // The texture's ("materials/hud/..."), without extension.
     };
     const MaterialInfo& material(std::string_view name);
     const rhi::Texture* load_texture(const std::string& path);
@@ -147,6 +152,9 @@ private:
     std::unique_ptr<rhi::Buffer> corners_, indices_;
     std::unique_ptr<rhi::Texture> white_;
     std::map<std::string, std::vector<std::unique_ptr<rhi::Texture>>> textures_; // Frames by texture path.
+    // Textures turned by quarter turns (image_turned), by path and turns;
+    // null if the texture would not decode.
+    std::map<std::pair<std::string, int>, std::unique_ptr<rhi::Texture>> turned_;
     std::map<std::string, MaterialInfo, std::less<>> materials_;
     std::map<std::pair<const rhi::Texture*, Blend>, std::unique_ptr<rhi::BindGroup>> bind_groups_;
     std::vector<const rhi::Texture*> borrowed_; // The caller's textures drawn this frame (texture()).

@@ -611,18 +611,61 @@ void Hud::draw_crosshair(const sim::World& world, sim::EntityId use_target, doub
     if (const auto icon = world.use_icon(use_target); icon && icon->talk) {
         return;
     }
-    // The fists' crosshair (item_w_unarmed's SpriteData "crosshair"; the
-    // red crosshair_interactive is the guns' Interactive_Crosshair).
-    const char* cursor = "hud/crosshairs/unarmed";
-    const auto size = ui_.image_size(cursor);
-    if (!size) {
+    // client.dll's ammo element draws it (0x100643e9). A sprite's size
+    // scaled as a 1024x768 layout's, across by the width and down by the
+    // height (the ring's 16 by 16: 20 by 15 at 1280x720), in the screen's
+    // very middle (0x10064a00: x (W - w) / 2, y (H - h) / 2, cut to whole
+    // pixels).
+    const float sw = ui_.width(), sh = ui_.height();
+    const auto scaled = [&](std::string_view name) -> std::optional<std::pair<float, float>> {
+        const auto size = ui_.image_size(name);
+        if (!size) {
+            return std::nullopt;
+        }
+        return std::pair{std::round(sw * size->first / 1024.0f), std::round(sh * size->second / 768.0f)};
+    };
+    const auto middle = [&](std::string_view name, render::UiColor tint) {
+        if (const auto size = scaled(name)) {
+            ui_.image(name, {std::trunc((sw - size->first) * 0.5f), std::trunc((sh - size->second) * 0.5f),
+                             size->first, size->second},
+                      tint);
+        }
+    };
+    if (!crosshair_.accuracy) {
+        if (!crosshair_.sprite.empty()) {
+            middle(crosshair_.sprite, {1, 1, 1, 1});
+        }
         return;
     }
-    // Its size scaled as a 1024x768 layout's, across by the width and down
-    // by the height (20 by 15 at 1280x720), in the screen's very middle
-    // (client.dll 0x100648c0: x (W - w) / 2, y (H - h) / 2).
-    const float w = std::round(size->first * ui_.width() / 1024.0f), h = std::round(size->second * ui_.height() / 768.0f);
-    ui_.image(cursor, {std::round((ui_.width() - w) * 0.5f), std::round((ui_.height() - h) * 0.5f), w, h});
+    // The guns' (0x10064df0): grey (0x10065050's third colour, 127 of 255;
+    // the art is additive). Zoomed, or spread 5 or less: Crosshair_Zero
+    // alone; else Crosshair_X with four Crosshair_UP about it, pushed out by
+    // the spread.
+    const float grey = 127.0f / 255.0f;
+    const render::UiColor tint{grey, grey, grey, 1.0f};
+    if (crosshair_.zoomed || crosshair_.size <= 5) {
+        middle(crosshair_.zero, tint);
+        return;
+    }
+    middle(crosshair_.middle, tint);
+    const auto piece = scaled(crosshair_.piece);
+    if (!piece) {
+        return;
+    }
+    // 0x10064700, for pieces 0 to 3: each a quarter turn on from the top
+    // (crosshair_rot, 0, turns them all), 200 layout pixels out at a
+    // spread of 99, centred there and turned with it.
+    const float out = std::round(200.0f * (static_cast<float>(crosshair_.size) * (1.0f / 99.0f)));
+    const float cx = std::trunc(sw * 0.5f), cy = std::trunc(sh * 0.5f);
+    for (int k = 0; k < 4; ++k) {
+        const float a = static_cast<float>(k) * 1.5707963f;
+        const float s = std::sin(a), c = std::cos(a);
+        const float x = std::round(cx - sw / 1024.0f * std::round(-s * out));
+        const float y = std::round(cy - sh / 768.0f * std::round(c * out));
+        // Turned a quarter turn the art's width and height swap places.
+        const float w = k % 2 == 0 ? piece->first : piece->second, h = k % 2 == 0 ? piece->second : piece->first;
+        ui_.image_turned(crosshair_.piece, {x - w * 0.5f, y - h * 0.5f, w, h}, k, tint);
+    }
 }
 
 void Hud::draw_messages(const sim::World* world, double now) {

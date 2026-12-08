@@ -260,6 +260,20 @@ struct ItemDef {
     // vendor's column for a class the player carries already (guns, blood packs).
     std::string sprite_ammo, sprite_ammo_unselected;
     float sprite_width = 100, sprite_height = 64;
+    // The crosshair (docs/UI.md#crosshair). "crosshair" and "crosshair2":
+    // a sprite one, its file (item_w_unarmed's ring; the guns and melee
+    // weapons have theirs commented out). uses_accuracycursors: the guns'
+    // accuracy crosshair instead, from these SpriteData names, with
+    // client.dll's defaults (its reader, 0x101a4a6a): Interactive_Crosshair,
+    // Crosshair_UP (the four pieces), Crosshair_X (the middle), Crosshair_Zero
+    // (the middle alone, Crosshair_09 by default). (Its Acc_Crosshair00..09
+    // are read too but drawn by nothing.)
+    std::string sprite_crosshair, sprite_crosshair_lit;
+    bool uses_accuracy_cursors = false;
+    std::string crosshair_interactive = "hud/Crosshairs/Crosshair_Interactive";
+    std::string crosshair_up = "hud/Crosshairs/Crosshair_UP";
+    std::string crosshair_x = "hud/Crosshairs/Crosshair_X";
+    std::string crosshair_zero = "hud/Crosshairs/Crosshair_09";
     // Armour: wield_effect, the trait effect group in force while it is worn
     // ("Item (Light Leather)": Armor_Rating +2, Dexterity -1); and its index,
     // the digit its sprite's name ends in ("..._A2": "these need to be here

@@ -106,7 +106,21 @@ public:
     // the server's ProgBar message carries it each frame; nullopt: the
     // grapple is over (the message's hide). The client's CProgBar shows it.
     void set_grab(std::optional<float> left) { grab_ = left; }
+    // The crosshair (docs/UI.md#crosshair), set each frame from the weapon
+    // in hand: a sprite one (item_w_unarmed's ring), a gun's accuracy
+    // crosshair, or none (the fists and melee weapons have none).
+    struct Crosshair {
+        std::string sprite;   // A sprite crosshair; empty: none (unless `accuracy`).
+        bool accuracy = false; // uses_accuracycursors: the guns'.
+        // Its sprites: Crosshair_X (the middle), Crosshair_UP (the four
+        // pieces), Crosshair_Zero (the middle alone).
+        std::string middle, piece, zero;
+        int size = 0;          // m_iCurrentRangedAccuracy, 0 to 99 (sim::RangedAccuracy::shown).
+        bool zoomed = false;   // The fov under default_fov: the middle alone.
+    };
+    void set_crosshair(Crosshair c) { crosshair_ = std::move(c); }
 private:
+    Crosshair crosshair_;
     struct Line {
         std::string text;
         double shown;
