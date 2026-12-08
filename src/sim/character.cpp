@@ -499,11 +499,19 @@ std::optional<int> Rules::experience_award(std::string_view title) const {
     return std::nullopt;
 }
 
+void Character::see_quests(std::string_view region) {
+    std::erase_if(quests_new, [&](const std::string& title) {
+        const formats::Quest* q = rules().quest(title);
+        return !q || formats::iequals(q->region, region);
+    });
+}
+
 void Character::save_state(formats::KvNode& out) const {
     formats::KvNode& stats = formats::add_block(out, "stats");
     for (const auto& [name, v] : stats_) {
         formats::add_value(stats, name, std::to_string(v.base) + " " + std::to_string(v.current));
     }
+    formats::add_value(out, "name", player_name);
     formats::add_number(out, "money", money);
     formats::add_number(out, "experience_hundredths", experience_hundredths);
     // With the world's record of the volumes it stands in, so a load inside
@@ -516,6 +524,10 @@ void Character::save_state(formats::KvNode& out) const {
     formats::KvNode& qo = formats::add_block(out, "quest_order");
     for (const auto& [title, order] : quest_order) {
         formats::add_number(qo, title, order);
+    }
+    formats::KvNode& qn = formats::add_block(out, "quests_new");
+    for (const std::string& title : quests_new) {
+        formats::add_value(qn, "quest", title);
     }
     formats::KvNode& it = formats::add_block(out, "items");
     for (const auto& [item, count] : items) {
@@ -573,6 +585,7 @@ void Character::load_state(const formats::KvNode& in) {
             }
         }
     }
+    player_name = std::string(formats::value_of(in, "name"));
     money = static_cast<int>(formats::number_of(in, "money"));
     experience_hundredths = static_cast<int>(formats::number_of(in, "experience_hundredths"));
     stealth_bonus = static_cast<int>(formats::number_of(in, "stealth_bonus"));
@@ -588,6 +601,12 @@ void Character::load_state(const formats::KvNode& in) {
     counts("quest_order", quest_order);
     for (const auto& [title, state] : quests) {
         order_quest(title); // (A save from before the order was kept: after the rest.)
+    }
+    quests_new.clear();
+    if (const formats::KvNode* b = formats::block_of(in, "quests_new")) {
+        for (const formats::KvNode& c : b->children) {
+            quests_new.insert(c.value);
+        }
     }
     counts("items", items);
     counts("ammo", ammo);

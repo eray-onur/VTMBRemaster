@@ -105,8 +105,13 @@ TEST_CASE("Characters: the player's inputs, quests and experience awards") {
     CHECK(player.set_quest(world, "Knox", 1));
     CHECK(player.quest_state("KNOX") == 1);
     CHECK(c.current("Experience") == 5);
+    CHECK(c.quests_new.contains("Knox")); // Green in the journal, until seen.
+    c.quests_new.clear();
     CHECK(player.set_quest(world, "Knox", 2));
+    CHECK(c.quests_new.contains("Knox")); // A new state: new again.
+    c.quests_new.clear();
     CHECK(player.set_quest(world, "Knox", 2));
+    CHECK_FALSE(c.quests_new.contains("Knox")); // The same state: not.
     CHECK(c.current("Experience") == 45);
     CHECK(c.experience_hundredths == 3); // The 1 over each award, kept.
     CHECK(c.money == 100);

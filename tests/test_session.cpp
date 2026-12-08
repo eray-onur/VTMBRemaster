@@ -580,6 +580,8 @@ TEST_CASE("Session: loading the original's saves") {
         std::vector<std::pair<std::string, std::int64_t>> globals;
         std::vector<std::pair<formats::Vec3, std::string>> props; // Saved prop_physics places and models.
         int money = 0;
+        std::string netname;                              // The player's name.
+        std::set<std::string> dirty;                      // Quests saved new (bIsDirty).
         bool has_quests = false;
         std::vector<std::pair<std::string, int>> quests; // Titles with their idxState.
         std::map<std::string, int> quest_orders;          // Titles with their iOrder.
@@ -643,6 +645,8 @@ TEST_CASE("Session: loading the original's saves") {
                             strength = *r.as_int();
                         } else if (r.name == "m_iMoney") {
                             money = *r.as_int();
+                        } else if (r.name == "netname") {
+                            netname = r.as_string();
                         } else if (r.name == "m_QuestList" && r.data.size() > 4) {
                             has_quests = true;
                             const std::span<const std::byte> list(r.data);
@@ -661,6 +665,9 @@ TEST_CASE("Session: loading the original's saves") {
                                         std::int32_t order = 0;
                                         std::memcpy(&order, value.data(), 4);
                                         quest_orders[title] = order;
+                                    } else if (field == "bIsDirty" && !value.empty() &&
+                                               std::to_integer<int>(value[0]) != 0) {
+                                        dirty.insert(title);
                                     }
                                 }
                                 quests.emplace_back(title, index);
@@ -698,6 +705,11 @@ TEST_CASE("Session: loading the original's saves") {
         REQUIRE(player->character());
         CHECK(player->character()->current("Strength") == strength);
         CHECK(player->character()->money == money);
+        CHECK(player->character()->player_name == netname);
+        for (const std::string& title : dirty) {
+            CAPTURE(title);
+            CHECK(player->character()->quests_new.contains(title));
+        }
         CHECK(player->character()->quests.empty() == !has_quests);
         // The hotkeys from m_Local (docs/UI.md#hotkeys): a weapon by its
         // classname's CRC32 (each found among the items), a discipline by its

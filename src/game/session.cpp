@@ -439,6 +439,7 @@ struct SavedQuest {
     std::string title;
     int state_index = 0;
     int order = 0;
+    bool dirty = false; // New: green in the journal until seen.
 };
 
 std::vector<SavedQuest> saved_quests(std::span<const std::byte> data, const std::vector<std::string>& tokens) {
@@ -458,6 +459,8 @@ std::vector<SavedQuest> saved_quests(std::span<const std::byte> data, const std:
                 q.state_index = int_of(value);
             } else if (field == "iOrder") {
                 q.order = int_of(value);
+            } else if (field == "bIsDirty") {
+                q.dirty = !value.empty() && std::to_integer<int>(value[0]) != 0;
             }
         }
         if (!q.title.empty()) {
@@ -658,6 +661,8 @@ std::array<float, 2> Session::load_save(std::span<const std::byte> data) {
                 if (any) {
                     character.set_saved_hotkeys(types, data);
                 }
+            } else if (r.name == "netname") {
+                character.player_name = r.as_string();
             } else if (r.name == "m_iMoney") {
                 character.money = r.as_int().value_or(0);
             } else if (r.name == "m_QuestList") {
@@ -671,6 +676,9 @@ std::array<float, 2> Session::load_save(std::span<const std::byte> data) {
                     character.quests[quest->title] = quest->states[index].id;
                     if (q.order > 0) {
                         character.quest_order[quest->title] = q.order;
+                    }
+                    if (q.dirty) {
+                        character.quests_new.insert(quest->title);
                     }
                     for (std::size_t i = 0; i <= index; ++i) {
                         character.awarded.insert(quest->title + "/" + std::to_string(quest->states[i].id));

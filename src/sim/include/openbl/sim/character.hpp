@@ -322,9 +322,18 @@ public:
     // by its index | (level << 16).
     void set_saved_hotkeys(const std::array<std::int32_t, 10>& types, const std::array<std::int32_t, 10>& data);
 
+    // The name given at character creation (the player's netname in an
+    // original save).
+    std::string player_name;
     int money = 0;
     // Quest states by quest title.
     std::map<std::string, int, ILess> quests;
+    // The quests the journal shows as new, in green, until the log is
+    // closed on their region (an entry's new byte, +0x3c, cleared by
+    // quest_log_close: vampire.dll 0x1017ce70). OpenBL sets it on every
+    // state given.
+    std::set<std::string, ILess> quests_new;
+    void see_quests(std::string_view region);
     // The journal's order (ASSIGNED_QUEST's iOrder): given when a quest is
     // first assigned, one more than the highest yet (vampire.dll 0x1017cc65),
     // kept through its later states. The journal lists each box highest

@@ -7988,6 +7988,9 @@ int run(const Options& options) {
         // The character screen (C; L opens its quest log), and whether it is open.
         std::unique_ptr<ui::CharacterSheet> sheet;
         bool sheet_open = false;
+        // The quest log's region on show, so leaving it (closed, another
+        // tab or region) sees the quests there (quest_log_close).
+        std::optional<std::string> quest_log_shown;
         // The quest log's region was set for this opening of the sheet.
         bool sheet_region_picked = false;
         // Experience spent while the sheet is open; closing it keeps the raises.
@@ -8284,7 +8287,12 @@ int run(const Options& options) {
             session = std::make_unique<game::Session>(*gfs, session_options);
         };
         auto begin_map = [&](bool from_save) {
-            // The player's name, as scripts read it (`cvar.name`).
+            // The player's name, as scripts read it (`cvar.name`): a save's
+            // own, kept on its character.
+            if (sim::Player* p = session->world().player(); from_save && sheet && p && p->character() &&
+                                                             !p->character()->player_name.empty()) {
+                sheet->name = p->character()->player_name;
+            }
             session->scripts().set_cvar("name", sheet ? sheet->name : "unnamed");
             auto map = std::make_unique<MapScene>(*device, *gfs, *session, options, first_map);
             first_map = false;
@@ -8409,6 +8417,7 @@ int run(const Options& options) {
                 return;
             }
             sim::Character made = creation->character();
+            made.player_name = sheet->name;
             made.init_hotkeys(); // Creation's Accept sends init_hotkeys (client.dll 0x101811f4).
             creation->accept_autolevel(made); // And the AutoLevel chosen (0x10174217).
             session = std::move(creation_session);
@@ -10366,6 +10375,19 @@ int run(const Options& options) {
                 } else {
                     box_opacity = std::max(box_opacity - ui_dt / ui::DialogueBox::kReplyFade, 0.0f);
                     box_seen = box_seen && (conversation || box_opacity > 0.0f);
+                }
+                // Leaving the quest log on a region sees its quests: their
+                // green turns white (quest_log_close, vampire.dll 0x1017ce70).
+                const bool quests_showing =
+                    sheet_open && sheet_region_picked && sheet->tab == ui::CharacterSheet::Tab::QuestLog;
+                if (quest_log_shown && (!quests_showing || *quest_log_shown != sheet->region)) {
+                    if (sim::Character* c = world.player() ? world.player()->character() : nullptr) {
+                        c->see_quests(*quest_log_shown);
+                    }
+                    quest_log_shown.reset();
+                }
+                if (quests_showing) {
+                    quest_log_shown = sheet->region;
                 }
                 const sim::Character* pc = world.player() ? world.player()->character() : nullptr;
                 sheet_region_picked = sheet_region_picked && sheet_open;

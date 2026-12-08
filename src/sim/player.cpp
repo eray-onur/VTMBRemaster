@@ -1301,6 +1301,10 @@ bool Player::set_quest(World& world, std::string_view title, int state) {
     if (!quest) {
         return false;
     }
+    const auto was = c->quests.find(quest->title);
+    if (was == c->quests.end() || was->second != state) {
+        c->quests_new.insert(quest->title); // Green in the journal until seen.
+    }
     c->quests[quest->title] = state;
     c->order_quest(quest->title);
     bool done = false;

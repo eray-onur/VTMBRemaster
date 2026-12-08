@@ -1818,6 +1818,37 @@ TEST_CASE("Character: the journal's order, given at a quest's first state") {
     CHECK(back.quest_order.at("Strauss") == 3);
 }
 
+TEST_CASE("Character: the name and the journal's new quests, kept in saves; the log closed sees its region's") {
+    auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const Rules rules = Rules::load(fs);
+    Character c = Character::from_template(rules, "Player_Brujah", 1);
+    c.player_name = "Elliot";
+    const formats::Quest* tutorial = rules.quest("Tutorial");
+    const formats::Quest* elsewhere = nullptr;
+    for (const formats::Quest& q : rules.quests) {
+        if (tutorial && !formats::iequals(q.region, tutorial->region)) {
+            elsewhere = &q;
+        }
+    }
+    REQUIRE(tutorial);
+    REQUIRE(elsewhere);
+    c.quests_new = {tutorial->title, elsewhere->title};
+    formats::KvNode node;
+    c.save_state(node);
+    Character back = Character::from_template(rules, "Player_Brujah", 1);
+    back.load_state(node);
+    CHECK(back.player_name == "Elliot");
+    CHECK(back.quests_new.size() == 2);
+    back.see_quests(tutorial->region);
+    CHECK_FALSE(back.quests_new.contains(tutorial->title));
+    CHECK(back.quests_new.contains(elsewhere->title));
+}
+
 TEST_CASE("Logic: logic_case_toggle keeps its case and steps through those set") {
     RecordingScriptHost scripts;
     // The tutorial's lift (case_elev): Case01 "1", Case02 "2", InitialCase 1.

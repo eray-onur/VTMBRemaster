@@ -87,6 +87,9 @@ private:
     // A texture at its own size in the 1024x768 layout (x1.25, x0.9375 at
     // 1280x720), its corner at (x, y).
     void art(std::string_view file, float x, float y);
+    // Only its top-left `w` x `h` texels, as client.dll's image panels take
+    // a size and the texture's (the quest log's boxes: 0x10188b05).
+    void art(std::string_view file, float x, float y, float w, float h);
 
     // Measured 1280x720 coordinates to the screen's.
     float X(float x) const { return x * ui_.width() / 1280.0f; }

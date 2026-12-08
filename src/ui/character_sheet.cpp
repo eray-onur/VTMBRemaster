@@ -28,7 +28,11 @@ const UiColor kTab = UiColor::rgba8(240, 240, 240);
 const UiColor kTabOn = UiColor::rgba8(110, 190, 236);  // The open tab.
 const UiColor kLeader = UiColor::rgba8(150, 146, 136); // The line from a name to its bubbles.
 const UiColor kButton = UiColor::rgba8(140, 140, 140);
-const UiColor kQuest = UiColor::rgba8(70, 230, 70);    // The journal's entries.
+// The journal's entries: a new quest's title and text in green, a seen
+// one's white (client.dll's formats, 0x102d39bc and 0x102d39dc).
+const UiColor kQuestNewTitle = UiColor::rgba8(95, 255, 95);
+const UiColor kQuestNewText = UiColor::rgba8(15, 255, 15);
+const UiColor kQuestSeen = UiColor::rgba8(255, 255, 255);
 const UiColor kText = UiColor::rgba8(236, 236, 236);
 // What a stat lights and what lights a stat (the scheme's VReferencedText).
 const UiColor kReferenced = UiColor::rgba8(255, 210, 50);
@@ -473,6 +477,16 @@ void CharacterSheet::art(std::string_view file, float x, float y) {
     ui_.image(material, {X(x), Y(y), X(static_cast<float>(size->first) * 1.25f), Y(static_cast<float>(size->second) * 0.9375f)});
 }
 
+void CharacterSheet::art(std::string_view file, float x, float y, float w, float h) {
+    const std::string material = std::string(kArt) + std::string(file);
+    const auto size = ui_.image_size(material);
+    if (!size || size->first <= 0 || size->second <= 0) {
+        return;
+    }
+    ui_.image(material, {X(x), Y(y), X(w * 1.25f), Y(h * 0.9375f)}, {},
+              {0, 0, w / static_cast<float>(size->first), h / static_cast<float>(size->second)});
+}
+
 void CharacterSheet::bubbles(float x, float y, int count, int filled, int base) {
     for (int i = 0; i < count; ++i) {
         // Filled to the base value, then the bonus (current over base) in blue.
@@ -820,9 +834,12 @@ void CharacterSheet::draw_quests(const sim::Character& character) {
     title(403, 47, 780, 142, "Active Quests");
     title(1034, 815, 1270, 142, "Completed");
     title(1034, 815, 1270, 431, "Failed");
-    art("activequestwindow", 33, 165);
-    art("completedquest", 808, 165);
-    art("failedquest", 808, 454);
+    // As the original sizes them (QuestLogPanel, client.dll 0x10188b05,
+    // 0x10188da7, 0x10189058): the failed box's last two rows of art, a
+    // magenta line, left out.
+    art("activequestwindow", 33, 165, 600, 562);
+    art("completedquest", 808, 165, 363, 256);
+    art("failedquest", 808, 454, 363, 254);
     // The boxes' scroll buttons: the art points down; the top ones are it
     // turned over ("_up" is the button not pressed).
     for (const QuestBox& b : kQuestBoxes) {
@@ -831,8 +848,9 @@ void CharacterSheet::draw_quests(const sim::Character& character) {
                       top ? UiRect{0, 1, 1, -1} : UiRect{0, 0, 1, 1});
         }
     }
-    // This region's quests: the active ones in the big box, title then the
-    // state's text; finished ones (success or failure) in the others. Each
+    // This region's quests, title then the state's text: the active ones in
+    // the big box, finished ones (success or failure) in the others (every
+    // box the same, 0x101898c0). Each
     // box shows the lines that fit from its scroll position.
     const render::UiFont* head = font("Vamp_Small", 16);
     const render::UiFont* body = font("Vamp_Dialog_Base", 15);
@@ -843,6 +861,7 @@ void CharacterSheet::draw_quests(const sim::Character& character) {
         const render::UiFont* font;
         std::string text;
         float advance; // To the next line.
+        UiColor colour;
     };
     std::array<std::vector<Line>, 3> lines;
     // Newest first: by the journal's order, highest first (0x10189890).
@@ -869,10 +888,11 @@ void CharacterSheet::draw_quests(const sim::Character& character) {
         const bool failed = s && formats::iequals(s->type, "failure");
         const std::size_t box = failed ? 2 : done ? 1 : 0;
         auto& out = lines[box];
-        out.push_back({head, heading, 18});
-        if (s && !done && !failed) {
+        const bool fresh = character.quests_new.contains(title_text);
+        out.push_back({head, heading, 18, fresh ? kQuestNewTitle : kQuestSeen});
+        if (s) {
             for (const std::string& line : ui_.wrap(*body, s->description, X(kQuestBoxes[box].width))) {
-                out.push_back({body, line, 17});
+                out.push_back({body, line, 17, fresh ? kQuestNewText : kQuestSeen});
             }
         }
         out.back().advance += 8;
@@ -883,7 +903,7 @@ void CharacterSheet::draw_quests(const sim::Character& character) {
         first = std::clamp(first, 0, std::max(0, static_cast<int>(lines[box].size()) - 1));
         float y = b.top;
         for (std::size_t i = static_cast<std::size_t>(first); i < lines[box].size() && y <= b.bottom; ++i) {
-            ui_.text(*lines[box][i].font, X(b.x), Y(y), lines[box][i].text, kQuest);
+            ui_.text(*lines[box][i].font, X(b.x), Y(y), lines[box][i].text, lines[box][i].colour);
             y += lines[box][i].advance;
         }
         quest_more_[box] = y > b.bottom;
