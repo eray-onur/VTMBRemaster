@@ -237,6 +237,13 @@ void Sign::draw(double now) {
                 for (std::string& line : ui_.wrap(*font, std::string_view(t.text).substr(at, end - at), w * k)) {
                     lines.push_back(std::move(line));
                 }
+                // A line break starts a paragraph after an empty line, as
+                // vgui's RichText lays the text out (the block's SetText,
+                // client.dll 0x1006057a; the tutorial's pop-ups in footage).
+                // No shipped sign breaks a line twice running.
+                if (end < t.text.size()) {
+                    lines.emplace_back();
+                }
                 at = end + 1;
             }
         }

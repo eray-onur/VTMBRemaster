@@ -283,6 +283,7 @@ When the player dies, the death sign comes first ([signs](#signs)); clicking it 
 - **TextBlock:** word-wrapped text, a vgui `RichText` (`0x10061cc0`).
   - Keys: `Text` (its line breaks kept), position and size (50, 50, 200×200 unless given), `TextRGBA` (`[0,0,0,0]` unless given), `BackgroundRGBA` (`[255,255,255,0]`), `Columns` (divides `Wide`).
   - The font is `Font_<screen width>` (`Font_640` … `Font_1600`), else `Font`, else the HUD's.
+  - A line break in the text starts a new paragraph after an empty line: the block hands its text to vgui's `RichText` unchanged (`SetText`, `0x1006057a`), and the tutorial's pop-ups in footage show each break as a blank line (`tutorial_popup_masquerade2`'s two paragraphs, `tutorial_popup_masquerade1`'s four lines). 177 shipped text blocks break lines; none breaks one twice running. Otherwise the wrapping matches footage word for word (`tutorial_popup_masquerade2` at 1280×720).
   - Text past the block's foot carries on in a copy of the block to its right, at `XPos` + `Wide` + 1 (the paint's overflow, `0x10061aa0`).
 - **Label:** one line of text, a vgui `Label` (`0x10061f60`).
   - Placed by `Alignment` (the nine of `north-west` … `south-east`, `center` unless given; one sign writes `southeast`). Same defaults as a text block.
