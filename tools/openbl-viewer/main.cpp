@@ -2706,6 +2706,18 @@ public:
                 const auto eye = staged->eye();
                 const float gap = glm::length(camera.view_position() - glm::vec3(eye[0], eye[1], eye[2]));
                 body_->alpha = std::clamp((gap - 16.0f) / 16.0f, 0.0f, 1.0f);
+            } else if (body_ && staged && feed_blend_ > 0.0f && third_person_.body_visible()) {
+                // The feeding camera has the view: the body fades as that
+                // camera nears the eyes (cam_fadestart, cam_fadeend), not as
+                // the third-person arm does, which a wall behind the player
+                // squeezes in to nothing while the feeding camera circles
+                // out (a feed in sm_beachhouse_1's back room left the player
+                // unseen).
+                const auto eye = staged->eye();
+                const float gap = glm::length(camera.view_position() - glm::vec3(eye[0], eye[1], eye[2]));
+                const game::ThirdPersonSettings& s = third_person_.settings();
+                const float near = std::clamp((gap - s.fade_end) / (s.fade_start - s.fade_end), 0.0f, 1.0f);
+                body_->alpha = near * (staged->character() ? obfuscate_alpha(*staged->character()) : 1.0f);
             }
             characters_->set_player_body(walking_ ? body_ : std::nullopt, time);
             std::optional<render::ViewModel> view_model = view_model_;
