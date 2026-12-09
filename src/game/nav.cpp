@@ -96,7 +96,14 @@ bool NavGraph::clear(const sim::World& world, sim::EntityId id, const formats::V
     const sim::Trace t = world.trace({from[0], from[1], z0 + lift}, {to[0], to[1], z1 + lift}, hull.mins, hull.maxs,
                                      kMask, id);
     if (t.start_solid || t.fraction < 1.0f) {
-        return false;
+        // Something low further on (the Ocean House basement's pipes, at a
+        // running ghost's head): along the floor itself. Source's probe
+        // steps up only where there is room at each step (TestGroundMove);
+        // *OpenBL's:* a level way either lifted or not.
+        const sim::Trace flat = world.trace({from[0], from[1], z0}, {to[0], to[1], z1}, hull.mins, hull.maxs, kMask, id);
+        if (flat.start_solid || flat.fraction < 1.0f) {
+            return false;
+        }
     }
     if (!start) {
         return true; // In the air: nothing to say.

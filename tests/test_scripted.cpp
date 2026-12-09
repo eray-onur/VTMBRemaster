@@ -882,3 +882,45 @@ TEST_CASE("Tutorial integration: the alley fight gives Jack Potence 5 for his bl
     world.fire_input(jack, "SetScriptedDiscipline", "potence 0", sim::kNoEntity, sim::kNoEntity);
     CHECK(world.character(jack)->current("Active_Potence") == 0);
 }
+
+TEST_CASE("Ocean House integration: the basement ghost runs under the pipes to her mark and is gone") {
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem gfs(*game);
+    game::Session session(gfs, {});
+    session.start("sm_oceanhouse_2");
+    sim::World& world = session.world();
+    game::NpcActions actions(gfs);
+    const auto graph = game::NavGraph::load(gfs, "sm_oceanhouse_2");
+    game::ScriptedSequences scripted;
+    scripted.reset(graph ? &*graph : nullptr);
+    const sim::EntityId ghost = world.find("ghost_stand-in_2").front();
+    // trigger_ghost_basement_1's logic_ghost_2: she is shown, and a second
+    // on ghost_move_2 sends her running (run_0) east along the corridor,
+    // under its low pipes, to its mark; trigger_ghosthideghost2 (touched
+    // by NPCs) on her way kills her.
+    world.fire_input(world.find("logic_ghost_2").front(), "Trigger", "", sim::kNoEntity, sim::kNoEntity);
+    bool placed = false, gone = false;
+    float furthest = world.entity(ghost)->position()[0];
+    for (int i = 0; i < 100 && !gone; ++i) {
+        session.advance(0.05);
+        const float t = static_cast<float>(world.time());
+        scripted.update(world, actions, t, 0.05f);
+        actions.update(world, t);
+        for (const std::string& line : scripted.take_log()) {
+            placed = placed || line.find("no way to the mark") != std::string::npos;
+        }
+        const sim::Entity* e = world.entity(ghost);
+        gone = !e || e->removed();
+        if (!gone) {
+            furthest = std::max(furthest, e->position()[0]);
+        }
+    }
+    MESSAGE("ghost reached x " << furthest);
+    CHECK_FALSE(placed);
+    CHECK(furthest > -500.0f); // Past the pipes.
+    CHECK(gone);
+}
