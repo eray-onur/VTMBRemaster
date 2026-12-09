@@ -48,4 +48,26 @@ private:
     float rate_scale_ = 1.0f;
 };
 
+// env_steam (vampire.dll's CSteamJet, Source's: its keys Rate, Speed,
+// SpreadSpeed, JetLength, Type, InitialState, StartSize, EndSize and
+// m_bEmit): a jet of steam the client draws (client.dll's C_SteamJet;
+// docs/PARTICLES.md#steam-jets). TurnOn, TurnOff and Toggle switch it; an
+// input named after one of its keys (Rate, Speed, SpreadSpeed, JetLength,
+// StartSize, EndSize) sets that key (*OpenBL's*: the Ocean House's
+// logic_steamy shortens its jet so).
+class EnvSteam final : public Entity {
+public:
+    EnvSteam(EntityId id, formats::BspEntityPairs kv);
+
+    bool input(World& world, std::string_view name, std::string_view parameter, EntityId activator,
+               EntityId caller) override;
+    void save_state(formats::KvNode& out) const override;
+    void load_state(World& world, const formats::KvNode& in) override;
+
+    bool on() const { return on_; } // m_bEmit: InitialState 1, then its inputs.
+
+private:
+    bool on_ = false;
+};
+
 } // namespace openbl::sim

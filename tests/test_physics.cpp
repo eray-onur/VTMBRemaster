@@ -1,6 +1,7 @@
 #include "openbl/game/session.hpp"
 #include "openbl/formats/bsp.hpp"
 #include "openbl/formats/state_tree.hpp"
+#include "openbl/sim/env_particle.hpp"
 #include "openbl/sim/character.hpp"
 #include "openbl/sim/damage.hpp"
 #include "openbl/sim/physics.hpp"
@@ -1404,4 +1405,61 @@ TEST_CASE("Haunted props integration: the Ocean House's ghost shakes, flings at 
         broke = !w.entity(vase) || w.entity(vase)->removed();
     }
     CHECK(broke);
+}
+
+TEST_CASE("Haunted props integration: the boiler room's breaker pops the rivets and lets the steam out") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {});
+    session.start("sm_oceanhouse_2");
+    World& w = session.world();
+    Player& player = *w.player();
+    // The breaker (BreakerBox, a prop_switch) shows the Boiler_Events_Trigger
+    // brushes; walking into the third pops RivetC (Boiler_Event_C), whose
+    // OnFling turns its steam on (Boiler_Steam1) and shows its hurt.
+    const EntityId breaker = w.find("BreakerBox").front();
+    player.teleport(w, {-1300.0f, 2498.0f, -340.0f});
+    w.advance(0.2);
+    REQUIRE(w.entity(breaker)->use(w, player.id()));
+    w.advance(0.2);
+    const EntityId steam = w.find("Boiler_Steam1").front();
+    CHECK_FALSE(dynamic_cast<EnvParticle&>(*w.entity(steam)).on());
+    const auto shown = w.find("Boiler_Events_Trigger");
+    REQUIRE(shown.size() == 6);
+    for (const EntityId t : shown) {
+        CHECK_FALSE(w.entity(t)->hidden());
+    }
+    player.teleport(w, {-1312.0f, 2192.0f, -340.0f});
+    bool on = false;
+    for (int i = 0; i < 80 && !on; ++i) {
+        w.update_touches(); // As the game does after the player moves.
+        w.advance(0.05);
+        on = dynamic_cast<EnvParticle&>(*w.entity(steam)).on();
+    }
+    CHECK(on);
+    CHECK_FALSE(w.entity(w.find("Boiler_Steam1_Trigger").front())->hidden());
+
+    // The breaker also enables trigger_steamevent, but nothing shows it
+    // (StartHidden; the Unofficial Patch's breaker does:
+    // docs/CONTENT_ISSUES.md), so in the shipped map it never fires.
+    // logic_steamy, as it would: the env_steam steamgout on, shortened to
+    // 80 and then 40 units, slowed, and puffed once more before it ends.
+    const auto& gout = dynamic_cast<const EnvSteam&>(*w.entity(w.find("steamgout").front()));
+    CHECK(w.entity(w.find("trigger_steamevent").front())->hidden());
+    CHECK_FALSE(gout.on());
+    w.fire_input(w.find("logic_steamy").front(), "Trigger", "", player.id(), kNoEntity);
+    w.advance(0.5);
+    CHECK(gout.on());
+    CHECK(gout.value("JetLength") == "120");
+    w.advance(4.0);
+    CHECK(gout.value("JetLength") == "80");
+    w.advance(2.0);
+    CHECK(gout.value("JetLength") == "40");
+    CHECK(gout.value("Speed") == "100");
+    w.advance(4.0);
+    CHECK_FALSE(gout.on());
 }

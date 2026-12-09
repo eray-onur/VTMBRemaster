@@ -76,8 +76,42 @@ void EnvParticle::load_state(World& world, const formats::KvNode& in) {
     rate_scale_ = static_cast<float>(formats::number_of(in, "rate_scale", rate_scale_));
 }
 
+EnvSteam::EnvSteam(EntityId id, formats::BspEntityPairs kv) : Entity(id, std::move(kv)) {
+    on_ = value("InitialState") == "1";
+}
+
+bool EnvSteam::input(World& world, std::string_view name, std::string_view parameter, EntityId activator,
+                     EntityId caller) {
+    if (iequals(name, "TurnOn") || iequals(name, "TurnOff") || iequals(name, "Toggle")) {
+        on_ = iequals(name, "TurnOn") ? true : iequals(name, "TurnOff") ? false : !on_;
+    } else if (iequals(name, "Rate") || iequals(name, "Speed") || iequals(name, "SpreadSpeed") ||
+               iequals(name, "JetLength") || iequals(name, "StartSize") || iequals(name, "EndSize")) {
+        for (const char* key : {"Rate", "Speed", "SpreadSpeed", "JetLength", "StartSize", "EndSize"}) {
+            if (iequals(name, key)) {
+                set_value(key, std::string(parameter));
+            }
+        }
+    } else {
+        return Entity::input(world, name, parameter, activator, caller);
+    }
+    world.touch();
+    return true;
+}
+
+void EnvSteam::save_state(formats::KvNode& out) const {
+    Entity::save_state(out);
+    formats::add_value(out, "on", on_ ? "1" : "0");
+}
+
+void EnvSteam::load_state(World& world, const formats::KvNode& in) {
+    Entity::load_state(world, in);
+    on_ = formats::value_of(in, "on") == "1";
+}
+
 void add_particle_classes(EntityClasses& classes) {
     classes["env_particle"] = make<EnvParticle>();
+    classes["env_steam"] = make<EnvSteam>();
+    classes["env_steamjet"] = make<EnvSteam>();
 }
 
 } // namespace openbl::sim

@@ -3859,6 +3859,7 @@ private:
         std::array<float, 3> last{}; // Where it was placed last.
     };
     std::map<std::uint32_t, AttachedEffect> attached_effects_;
+    std::map<sim::EntityId, std::pair<std::size_t, std::string>> steam_jets_; // env_steam: its effect, its keys.
     std::vector<CharacterEffect> timed_effects_;
     std::map<std::uint32_t, std::size_t> bullet_trails_; // Bullets in flight: their trail effects.
     std::map<std::uint32_t, std::size_t> ball_trails_;   // Energy balls in flight: theirs.
@@ -4195,6 +4196,10 @@ private:
             return;
         }
         for (sim::EntityId id = 0; id < simulation_->entity_count(); ++id) {
+            if (const auto* jet = dynamic_cast<const sim::EnvSteam*>(simulation_->entity(id))) {
+                update_steam_jet(*jet, time);
+                continue;
+            }
             const auto* e = dynamic_cast<const sim::EnvParticle*>(simulation_->entity(id));
             if (!e || e->from_start()) {
                 continue;
@@ -4227,6 +4232,65 @@ private:
             } else if (removed) {
                 scripted_particles_.erase(found);
             }
+        }
+    }
+    // An env_steam's jet (docs/PARTICLES.md#steam-jets), as client.dll's
+    // C_SteamJet draws it (Source's): puffs at Rate a second leave its place
+    // along its forward at Speed, spread up to SpreadSpeed across, live
+    // JetLength / Speed seconds, grow StartSize to EndSize and fade in and
+    // out, in its rendercolor at renderamt. Made as a particle definition of
+    // those keys; a change of key is a new jet, the old one's puffs
+    // finishing. *OpenBL's:* drawn with the furball sprite at
+    // SteamRelease_Constant's strength (the original's
+    // particle/particle_steamjet material is not a particle sprite here).
+    void update_steam_jet(const sim::EnvSteam& e, float time) {
+        const auto key = [&](std::string_view k, float fallback) {
+            const std::string_view v = e.value(k);
+            return v.empty() ? fallback : static_cast<float>(std::atof(std::string(v).c_str()));
+        };
+        const float rate = std::max(key("Rate", 26.0f), 0.0f), speed = std::max(key("Speed", 120.0f), 1.0f);
+        const float spread = key("SpreadSpeed", 15.0f), length = std::max(key("JetLength", 80.0f), 1.0f);
+        const float start = key("StartSize", 10.0f), end = key("EndSize", 25.0f);
+        int r = 255, g = 255, b = 255;
+        std::sscanf(std::string(e.value("rendercolor")).c_str(), "%d %d %d", &r, &g, &b);
+        const float amount = key("renderamt", 255.0f) / 255.0f;
+        const float life = length / speed;
+        char name[256];
+        std::snprintf(name, sizeof name, "_env_steam_%g_%g_%g_%g_%g_%g_%d_%d_%d_%g", rate, speed, spread, length, start, end,
+                      r, g, b, amount);
+        const bool wanted = e.on() && !e.removed();
+        auto it = steam_jets_.find(e.id());
+        if (it != steam_jets_.end() && (!wanted || it->second.second != name)) {
+            // Off, or changed: it stops, what it gave off finishing.
+            particles_->stop(it->second.first);
+            ending_effects_.push_back(CharacterEffect{it->second.first, 0, {}, false, CharacterEffect::Screen::No,
+                                                      {0, 0, 0}, time + life + 0.5f});
+            const formats::Vec3 at = e.position();
+            ending_effects_.back().fixed = std::array<float, 3>{at[0], at[1], at[2]};
+            steam_jets_.erase(it);
+            it = steam_jets_.end();
+        }
+        if (!wanted || it != steam_jets_.end()) {
+            return;
+        }
+        const float angle = std::atan2(std::abs(spread), speed) * 57.29578f;
+        const std::string puff = std::string(name) + "_puff";
+        char text[1024];
+        std::snprintf(text, sizeof text,
+                      "Particle { loop \"1\" frames \"30\" spawn { particle \"%s\" rate \"%g\" theta \"-%g~%g\" phi \"-%g~%g\" } }",
+                      puff.c_str(), rate, angle, angle, angle, angle);
+        particles_->define(name, text);
+        std::snprintf(text, sizeof text,
+                      "Particle { frames \"%g\" sprite \"furball\" size \"%g,%g\" rotation \"0~360\" radius_speed \"%g\" "
+                      "red \"%d\" green \"%d\" blue \"%d\" color \"0,%g,0\" mask \"0\" }",
+                      life * 30.0f, start, end, speed, r, g, b, 14.0f * amount);
+        particles_->define(puff, text);
+        formats::Vec3 angles{};
+        std::sscanf(std::string(e.value("angles")).c_str(), "%f %f %f", &angles[0], &angles[1], &angles[2]);
+        const formats::Vec3 at = e.position();
+        if (const auto index = particles_->add(name, {at[0], at[1], at[2]}, {angles[0], angles[1], angles[2]})) {
+            steam_jets_[e.id()] = {*index, name};
+            std::cout << "env_steam: " << e.value("targetname") << " on" << std::endl;
         }
     }
     std::optional<CharacterEffect> start_scripted_particle(const sim::EnvParticle& e, float time) {

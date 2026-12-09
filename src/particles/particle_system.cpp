@@ -65,6 +65,10 @@ std::string ParticleLibrary::path_of(std::string_view name) {
     return "particles/" + n + ".txt";
 }
 
+void ParticleLibrary::define(std::string_view name, std::string text) {
+    defined_.try_emplace(path_of(name), std::move(text));
+}
+
 const Definition* ParticleLibrary::find(std::string_view name) {
     const std::string path = path_of(name);
     if (auto it = entries_.find(path); it != entries_.end()) {
@@ -72,7 +76,8 @@ const Definition* ParticleLibrary::find(std::string_view name) {
     }
     // Insert first, so definitions that spawn themselves resolve to this entry.
     Entry& entry = entries_[path];
-    auto text = reader_(path);
+    const auto made = defined_.find(path);
+    auto text = made != defined_.end() ? std::optional<std::string>(made->second) : reader_(path);
     if (!text) {
         return nullptr;
     }
@@ -310,11 +315,11 @@ ParticleSystem::Particle* ParticleSystem::spawn(const Definition& def, const Par
         }
     }
     p.emitters.resize(def.spawns.size());
+    p.frame = axes_;
     // Position at spawn.
-    const float t = p.theta * kPi / 180.0f, ph = p.phi * kPi / 180.0f;
+    const Vec3 dir = spherical(p);
     for (std::size_t k = 0; k < 3; ++k) {
-        const float dir = k == 0 ? std::cos(ph) * std::cos(t) : k == 1 ? std::cos(ph) * std::sin(t) : std::sin(ph);
-        p.position[k] = p.anchor[k] + p.offset[k] + p.radius * dir;
+        p.position[k] = p.anchor[k] + p.offset[k] + p.radius * dir[k];
     }
     particles_.push_back(std::move(p));
     return &particles_.back();
@@ -338,6 +343,22 @@ float ParticleSystem::spawn_value(const Particle& parent, const SpawnDefinition&
     }
     const float age = parent.loop ? std::fmod(parent.age, parent.key_frames) : parent.age;
     return c->at(age, parent.key_frames, parent.pick);
+}
+
+// The way `theta` (azimuth from forward towards left) and `phi`
+// (elevation) point, in the particle's frame: cos(phi) (cos(theta) forward +
+// sin(theta) left) + sin(phi) up (engine.dll 0x200cc960). With no angles the
+// frame is the world's (the original's flag 0x1000, set by 0x200ceb40).
+// OpenBL measured them in world axes until 2026-12-09, so an effect turned
+// by its entity's yaw (the Ocean House's steam jets) pointed along world x.
+Vec3 ParticleSystem::spherical(const Particle& p) {
+    const float t = p.theta * kPi / 180.0f, ph = p.phi * kPi / 180.0f;
+    const float f = std::cos(ph) * std::cos(t), l = std::cos(ph) * std::sin(t), u = std::sin(ph);
+    Vec3 out{};
+    for (std::size_t k = 0; k < 3; ++k) {
+        out[k] = p.frame[0][k] * f + p.frame[1][k] * l + p.frame[2][k] * u;
+    }
+    return out;
 }
 
 Vec3 ParticleSystem::to_world(const Vec3& v) const {
@@ -403,8 +424,7 @@ void ParticleSystem::step(float dt) {
         p.radius += value(p, Key::RadiusSpeed, 0) * dt;
         p.theta += value(p, Key::ThetaSpeed, 0) * dt;
         p.phi += value(p, Key::PhiSpeed, 0) * dt;
-        const float t = p.theta * kPi / 180.0f, ph = p.phi * kPi / 180.0f;
-        const Vec3 dir{std::cos(ph) * std::cos(t), std::cos(ph) * std::sin(t), std::sin(ph)};
+        const Vec3 dir = spherical(p);
         Vec3 next{};
         for (std::size_t k = 0; k < 3; ++k) {
             next[k] = p.anchor[k] + p.offset[k] + p.radius * dir[k];

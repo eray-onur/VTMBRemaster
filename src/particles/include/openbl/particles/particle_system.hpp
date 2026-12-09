@@ -81,6 +81,9 @@ public:
 
     // Null if the definition is missing.
     const Definition* find(std::string_view name);
+    // A definition made while running (an env_steam's jet), found by
+    // `name` before the game's files; the first of a name stays.
+    void define(std::string_view name, std::string text);
     // Game path of a definition's name, e.g. "particles/smoke1.txt".
     static std::string path_of(std::string_view name);
 
@@ -91,6 +94,7 @@ private:
     };
     Reader reader_;
     std::unordered_map<std::string, Entry> entries_;
+    std::unordered_map<std::string, std::string> defined_; // By path.
 };
 
 // One particle ready to draw.
@@ -168,7 +172,8 @@ struct SystemPlacement {
 class ParticleSystem {
 public:
     // `angles`: the system's pitch, yaw and roll (Source order, degrees); its
-    // x/y/z axes rotate with it, while "elevation" is always world up.
+    // x/y/z axes and its particles' theta and phi rotate with it, while
+    // "elevation" is always world up.
     ParticleSystem(ParticleLibrary& library, std::string_view definition, const Vec3& origin, std::uint32_t seed = 1,
                    const Vec3& angles = {});
 
@@ -213,6 +218,10 @@ private:
         Vec3 anchor{};        // Spawn position (plus inherited parent motion).
         Vec3 offset{};        // Accumulated Cartesian motion.
         float radius = 0, theta = 0, phi = 0; // Spherical position around the anchor (degrees).
+        // The axes `theta` and `phi` are measured in: the system's at its
+        // spawn (engine.dll 0x200ceb40 gives each particle the forward,
+        // left and up of its angles; 0x200cc960 places it by them).
+        std::array<Vec3, 3> frame{{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
         Vec3 position{}, velocity{};
         Vec3 parent_last{};   // Parent position at the previous step.
         // A child of the root placed on the segments: its distance along
@@ -234,6 +243,7 @@ private:
     float spawn_value(const Particle& parent, const SpawnDefinition& spawn, SpawnKey key, float fallback) const;
     float initial(const SpawnDefinition& spawn, SpawnKey key, float fallback);
     Vec3 to_world(const Vec3& system) const; // System axes to world.
+    static Vec3 spherical(const Particle& p); // Its theta and phi's direction, in world space.
     Vec3 along_segments(float distance) const; // The point that far along the placement's segments.
     void step(float dt);
 

@@ -43,6 +43,8 @@ public:
     // index, or nothing if its definition is missing.
     std::optional<std::size_t> add(const std::string& definition, const particles::Vec3& origin,
                                    const particles::Vec3& angles = {});
+    // A definition made while running, for add() (ParticleLibrary::define).
+    void define(std::string_view name, std::string text) { library_.define(name, std::move(text)); }
     // Moves an effect and sets where its particles start and how fast they come.
     void place(std::size_t index, const particles::Vec3& origin, const particles::SystemPlacement& placement);
     // Ends an effect added with add() at once (its particles gone); its index

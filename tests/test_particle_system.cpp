@@ -76,6 +76,43 @@ TEST_CASE("Particle motion and placement") {
     CHECK(q[0].mask == doctest::Approx(0.2f));
 }
 
+TEST_CASE("Particle definitions made while running come before the files") {
+    auto lib = library({{"particles/jet.txt", R"(Particle { frames "30" sprite "dot" })"}});
+    lib.define("_made", R"(Particle { loop "1" spawn { particle "jet" burst "2" } })");
+    lib.define("jet", R"(Particle { frames "60" sprite "other" })");
+    ParticleSystem s(lib, "_made", {0, 0, 0});
+    REQUIRE(s.valid());
+    s.advance(1.0f / 30.0f);
+    const auto q = quads(s);
+    REQUIRE(q.size() == 2);
+    CHECK(*q[0].sprite == "other");
+}
+
+TEST_CASE("Particle theta and phi turn with the system's angles") {
+    // engine.dll 0x200cc960: the spherical way is measured from the
+    // system's forward towards its left, phi towards its up. The Ocean
+    // House's steam (SteamRelease_Constant: theta about 0, radius_speed)
+    // jets out along its env_particle's yaw.
+    auto lib = library({
+        {"particles/jet.txt", R"(Particle { spawn { particle "puff" burst "1" theta "0" phi "0" } })"},
+        {"particles/puff.txt", R"(Particle { frames "300" sprite "dot" radius_speed "100" })"},
+    });
+    ParticleSystem s(lib, "jet", {0, 0, 0}, 1, {0, 90, 0});
+    s.advance(1.0f / 30.0f);
+    s.advance(0.5f);
+    auto q = quads(s);
+    REQUIRE(q.size() == 1);
+    CHECK(std::abs(q[0].position[0]) < 1.0f);
+    CHECK(q[0].position[1] == doctest::Approx(50.0f).epsilon(0.05)); // Yaw 90: along +y.
+    // Pitched down 90 (Source's pitch is down): forward is world down.
+    ParticleSystem d(lib, "jet", {0, 0, 0}, 1, {90, 0, 0});
+    d.advance(1.0f / 30.0f);
+    d.advance(0.5f);
+    q = quads(d);
+    REQUIRE(q.size() == 1);
+    CHECK(q[0].position[2] == doctest::Approx(-50.0f).epsilon(0.05));
+}
+
 namespace {
 
 // A floor at z = 0 everywhere, open sky above it.
