@@ -3852,6 +3852,13 @@ private:
     // particles finishing, removed at `until` (TurnOff, then SUB_Remove in
     // 10 s: vampire.dll 0x1022f3db).
     std::vector<CharacterEffect> ending_effects_;
+    // Those following an entity (World::attach_particle), by their key.
+    struct AttachedEffect {
+        std::size_t index = 0; // In particles_.
+        sim::EntityId entity = sim::kNoEntity;
+        std::array<float, 3> last{}; // Where it was placed last.
+    };
+    std::map<std::uint32_t, AttachedEffect> attached_effects_;
     std::vector<CharacterEffect> timed_effects_;
     std::map<std::uint32_t, std::size_t> bullet_trails_; // Bullets in flight: their trail effects.
     std::map<std::uint32_t, std::size_t> ball_trails_;   // Energy balls in flight: theirs.
@@ -4943,6 +4950,59 @@ private:
             }
             if (fx.light) {
                 std::cout << "explosion at " << fx.origin[0] << " " << fx.origin[1] << " " << fx.origin[2] << "\n";
+            }
+        }
+        // Particles following an entity (World::attach_particle; a haunted
+        // prop's shake): at its middle (its body's) each frame; detached, or
+        // the entity gone, stopped where it is, what it gave off finishing
+        // (ending_effects_; *OpenBL's:* 5 s for one whose entity went).
+        const auto middle = [&](sim::EntityId id) -> std::optional<std::array<float, 3>> {
+            if (const sim::PhysicsProps::Body* b = simulation_->physics().body(id)) {
+                return std::array<float, 3>{b->x[0], b->x[1], b->x[2]};
+            }
+            if (const sim::Entity* e = simulation_->entity(id); e && !e->removed()) {
+                const formats::Vec3 p = e->position();
+                return std::array<float, 3>{p[0], p[1], p[2]};
+            }
+            return std::nullopt;
+        };
+        const auto let_finish = [&](const AttachedEffect& a, float linger) {
+            particles_->stop(a.index);
+            ending_effects_.push_back(CharacterEffect{a.index, 0, {}, false, CharacterEffect::Screen::No, {0, 0, 0},
+                                                      time + linger});
+            ending_effects_.back().fixed = a.last;
+        };
+        for (const sim::World::AttachedParticle& a : simulation_->take_attached_particles()) {
+            if (a.detach) {
+                if (const auto it = attached_effects_.find(a.key); it != attached_effects_.end()) {
+                    let_finish(it->second, a.linger);
+                    attached_effects_.erase(it);
+                }
+                continue;
+            }
+            const auto at = middle(a.entity);
+            if (!at) {
+                continue;
+            }
+            std::string name = formats::normalize_game_path(a.particle);
+            if (name.starts_with("particles/")) {
+                name = name.substr(10);
+            }
+            if (name.ends_with(".txt")) {
+                name.resize(name.size() - 4);
+            }
+            if (const auto index = particles_->add(name, {(*at)[0], (*at)[1], (*at)[2]})) {
+                attached_effects_[a.key] = AttachedEffect{*index, a.entity, *at};
+            }
+        }
+        for (auto it = attached_effects_.begin(); it != attached_effects_.end();) {
+            if (const auto at = middle(it->second.entity)) {
+                it->second.last = *at;
+                particles_->place(it->second.index, *at, particles::SystemPlacement{});
+                ++it;
+            } else {
+                let_finish(it->second, 5.0f);
+                it = attached_effects_.erase(it);
             }
         }
         for (const auto& [from, to] : npc_combat_.take_tracers()) {

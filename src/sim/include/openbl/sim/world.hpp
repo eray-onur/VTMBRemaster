@@ -393,6 +393,26 @@ public:
     };
     void request_explosion_effect(ExplosionEffect e) { explosion_effects_.push_back(std::move(e)); }
     std::vector<ExplosionEffect> take_explosion_effects() { return std::exchange(explosion_effects_, {}); }
+    // A particle effect that follows an entity (the original's SetParent and
+    // MOVETYPE_FOLLOW): the client plays it at the entity's middle (its
+    // body's, a physics prop's) wherever it moves, until detached or the
+    // entity is gone; then it stops emitting where it is, and what it gave
+    // off lingers for `linger` seconds. Changes for the client, until taken.
+    struct AttachedParticle {
+        std::uint32_t key = 0;
+        EntityId entity = kNoEntity;
+        std::string particle; // A particle definition (attach); empty on a detach.
+        bool detach = false;
+        float linger = 0;
+    };
+    std::uint32_t attach_particle(EntityId entity, std::string particle) {
+        attached_particles_.push_back({++attached_particle_key_, entity, std::move(particle), false, 0});
+        return attached_particle_key_;
+    }
+    void detach_particle(std::uint32_t key, float linger) {
+        attached_particles_.push_back({key, kNoEntity, {}, true, linger});
+    }
+    std::vector<AttachedParticle> take_attached_particles() { return std::exchange(attached_particles_, {}); }
     // A params_explosion set off at `origin` by `inflictor`
     // (docs/scripting/physics.md#params_explosion): its light, damage,
     // particles, shake and sound as its spawnflags choose. False if `params`
@@ -996,6 +1016,8 @@ private:
     std::function<bool(EntityId)> npc_busy_;
     std::vector<Shake> shakes_;
     std::vector<ExplosionEffect> explosion_effects_;
+    std::vector<AttachedParticle> attached_particles_;
+    std::uint32_t attached_particle_key_ = 0;
     std::vector<EntityId> model_changes_;
     // How its map pose turns it (none for a brush entity's model).
     static Transform map_turn(const Entity& e);

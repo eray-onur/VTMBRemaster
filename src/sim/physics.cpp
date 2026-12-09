@@ -1743,6 +1743,21 @@ void PhysicsProps::advance(World& world, double seconds) {
         check_constraints();
         impact_damage(world, before);
         impact_sounds(world, all_contacts);
+        // Each body that struck something this tick (VPhysicsCollision): its
+        // entity told what (kNoEntity: the world), and how fast it closed.
+        std::map<EntityId, std::pair<EntityId, float>> struck;
+        for (const Contact& c : all_contacts) {
+            auto& [other, speed] = struck.try_emplace(c.body, kNoEntity, 0.0f).first->second;
+            if (c.closing > speed) {
+                other = c.other == kNoBody ? kNoEntity : c.other;
+                speed = c.closing;
+            }
+        }
+        for (const auto& [id, hit] : struck) {
+            if (Entity* e = world.entity(id); e && hit.second > 0) {
+                e->struck(world, hit.first, hit.second);
+            }
+        }
     }
 }
 

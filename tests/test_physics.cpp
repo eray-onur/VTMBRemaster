@@ -1377,4 +1377,31 @@ TEST_CASE("Haunted props integration: the Ocean House's ghost shakes, flings at 
     const float moved = std::hypot(door_now[0] - door_at[0], door_now[1] - door_at[1]);
     MESSAGE("door moved " << moved);
     CHECK(moved > 10.0f);
+
+    // haunted_vase_1_1 (health 1, Ceramic/Break.wav): its shake particle
+    // follows it until the shake ends, then lingers 5 s; flung, it breaks
+    // on what it first strikes and is gone.
+    const EntityId vase = w.find("haunted_vase_1_1").front();
+    REQUIRE(physics.has(vase));
+    w.take_attached_particles();
+    w.fire_input(vase, "ShakeAndFling", "", kNoEntity, kNoEntity);
+    w.advance(0.1);
+    const auto attached = w.take_attached_particles();
+    REQUIRE(attached.size() == 1);
+    CHECK(attached[0].entity == vase);
+    CHECK(!attached[0].detach);
+    CHECK(attached[0].particle == "particles/Ethereal_Shake_Emitter.txt");
+    w.fire_input(vase, "FlingNow", "", kNoEntity, kNoEntity);
+    w.advance(0.1);
+    const auto detached = w.take_attached_particles();
+    REQUIRE(detached.size() == 1);
+    CHECK(detached[0].detach);
+    CHECK(detached[0].key == attached[0].key);
+    CHECK(detached[0].linger == doctest::Approx(5.0f));
+    bool broke = false;
+    for (double t = 0; t < 4.0 && !broke; t += 0.05) {
+        w.advance(0.05);
+        broke = !w.entity(vase) || w.entity(vase)->removed();
+    }
+    CHECK(broke);
 }

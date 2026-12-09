@@ -412,6 +412,71 @@ bool grab_with_hand(World& world, EntityId id, EntityId activator) {
 // send it. It is also a breakable prop (CBreakableProp, datadesc
 // 0x1058d20c): damage pushes it, and one with "health" loses it and breaks
 // into the gibs its model's .phy lists (docs/scripting/physics.md#breaking).
+// PropBreakableCreateAll (0x10192130): each "break" block of the model's
+// .phy a prop_physics of its model, at its offset in this prop's frame,
+// turned as this prop is, with the health it gives; moving as this
+// prop's body moved at that point, turning as it turned. Its collision
+// by "collideable_gibs" (m_CollideableGibs, 2 unless given): 0 debris,
+// 1 solid (and spawnflag 2), 2 debris if it fades, else solid. One with
+// a fadetime fades out after it (as FadeOutKill).
+void spawn_prop_gibs(World& world, const Entity& prop, EntityId breaker) {
+    const vfs::GameFileSystem* files = world.files();
+    if (!files) {
+        return;
+    }
+    const PhysicsShape* shape = world.physics_shape(prop.value("model"));
+    if (!shape || shape->breaks.empty()) {
+        return;
+    }
+    formats::Vec3 angles{};
+    std::sscanf(std::string(prop.value("angles")).c_str(), "%f %f %f", &angles[0], &angles[1], &angles[2]);
+    Transform pose = angle_pose(prop.origin(), angles);
+    if (const auto moved = world.render_transform(prop.id())) {
+        pose = moved->after(pose);
+    }
+    const formats::Vec3 turned = rotation_angles(pose.rotation);
+    int collideable = prop.value("collideable_gibs").empty() ? 2 : static_cast<int>(prop.number("collideable_gibs"));
+    if (collideable < 0 || collideable > 2) {
+        collideable = 2; // "Invalid collision type %d set on : %s"
+    }
+    PhysicsProps& physics = world.physics();
+    const PhysicsProps::Body* body = physics.body(prop.id());
+    const PhysicsProps::Vec3 spin = body ? body->w : PhysicsProps::Vec3{};
+    for (const formats::PhyBreak& brk : shape->breaks) {
+        std::string model = brk.model;
+        std::replace(model.begin(), model.end(), '\\', '/');
+        model = "models/" + model + ".mdl";
+        const formats::Vec3 at = pose.apply(brk.offset);
+        char origin_text[96], angles_text[96], health_text[32];
+        std::snprintf(origin_text, sizeof origin_text, "%g %g %g", at[0], at[1], at[2]);
+        std::snprintf(angles_text, sizeof angles_text, "%g %g %g", turned[0], turned[1], turned[2]);
+        std::snprintf(health_text, sizeof health_text, "%d", static_cast<int>(brk.health));
+        formats::BspEntityPairs pairs{{"classname", "prop_physics"},
+                                      {"model", model},
+                                      {"origin", origin_text},
+                                      {"angles", angles_text},
+                                      {"health", health_text},
+                                      {"physdamagescale", std::string(prop.value("physdamagescale"))}};
+        // Debris as spawnflag 4 (with an AddFlag2(1) not read); collision
+        // type 1 as spawnflag 2.
+        const bool debris = collideable == 0 || (collideable == 2 && brk.fade_time > 0);
+        if (debris || collideable == 1) {
+            pairs.emplace_back("spawnflags", debris ? "4" : "2");
+        }
+        const EntityId gib = world.create(std::move(pairs));
+        world.spawn(gib);
+        if (!physics.has(gib)) {
+            world.remove(gib); // No hull to stand on.
+            continue;
+        }
+        const formats::Vec3 v = physics.velocity_at(prop.id(), at);
+        physics.set_velocity(gib, {v[0], v[1], v[2]}, spin);
+        if (brk.fade_time > 0) {
+            world.fire_input(gib, "FadeOutKill", std::to_string(brk.fade_time), breaker, prop.id());
+        }
+    }
+}
+
 class PhysicsProp final : public Entity {
 public:
     using Entity::Entity;
@@ -595,70 +660,7 @@ private:
         world.remove(id());
     }
 
-    // PropBreakableCreateAll (0x10192130): each "break" block of the model's
-    // .phy a prop_physics of its model, at its offset in this prop's frame,
-    // turned as this prop is, with the health it gives; moving as this
-    // prop's body moved at that point, turning as it turned. Its collision
-    // by "collideable_gibs" (m_CollideableGibs, 2 unless given): 0 debris,
-    // 1 solid (and spawnflag 2), 2 debris if it fades, else solid. One with
-    // a fadetime fades out after it (as FadeOutKill).
-    void spawn_gibs(World& world) {
-        const vfs::GameFileSystem* files = world.files();
-        if (!files) {
-            return;
-        }
-        const PhysicsShape* shape = world.physics_shape(value("model"));
-        if (!shape || shape->breaks.empty()) {
-            return;
-        }
-        formats::Vec3 angles{};
-        std::sscanf(std::string(value("angles")).c_str(), "%f %f %f", &angles[0], &angles[1], &angles[2]);
-        Transform pose = angle_pose(origin(), angles);
-        if (const auto moved = world.render_transform(id())) {
-            pose = moved->after(pose);
-        }
-        const formats::Vec3 turned = rotation_angles(pose.rotation);
-        int collideable = value("collideable_gibs").empty() ? 2 : static_cast<int>(number("collideable_gibs"));
-        if (collideable < 0 || collideable > 2) {
-            collideable = 2; // "Invalid collision type %d set on : %s"
-        }
-        PhysicsProps& physics = world.physics();
-        const PhysicsProps::Body* body = physics.body(id());
-        const PhysicsProps::Vec3 spin = body ? body->w : PhysicsProps::Vec3{};
-        for (const formats::PhyBreak& brk : shape->breaks) {
-            std::string model = brk.model;
-            std::replace(model.begin(), model.end(), '\\', '/');
-            model = "models/" + model + ".mdl";
-            const formats::Vec3 at = pose.apply(brk.offset);
-            char origin_text[96], angles_text[96], health_text[32];
-            std::snprintf(origin_text, sizeof origin_text, "%g %g %g", at[0], at[1], at[2]);
-            std::snprintf(angles_text, sizeof angles_text, "%g %g %g", turned[0], turned[1], turned[2]);
-            std::snprintf(health_text, sizeof health_text, "%d", static_cast<int>(brk.health));
-            formats::BspEntityPairs pairs{{"classname", "prop_physics"},
-                                          {"model", model},
-                                          {"origin", origin_text},
-                                          {"angles", angles_text},
-                                          {"health", health_text},
-                                          {"physdamagescale", std::string(value("physdamagescale"))}};
-            // Debris as spawnflag 4 (with an AddFlag2(1) not read); collision
-            // type 1 as spawnflag 2.
-            const bool debris = collideable == 0 || (collideable == 2 && brk.fade_time > 0);
-            if (debris || collideable == 1) {
-                pairs.emplace_back("spawnflags", debris ? "4" : "2");
-            }
-            const EntityId gib = world.create(std::move(pairs));
-            world.spawn(gib);
-            if (!physics.has(gib)) {
-                world.remove(gib); // No hull to stand on.
-                continue;
-            }
-            const formats::Vec3 v = physics.velocity_at(id(), at);
-            physics.set_velocity(gib, {v[0], v[1], v[2]}, spin);
-            if (brk.fade_time > 0) {
-                world.fire_input(gib, "FadeOutKill", std::to_string(brk.fade_time), breaker_, id());
-            }
-        }
-    }
+    void spawn_gibs(World& world) { spawn_prop_gibs(world, *this, breaker_); }
 
     // 0x1018f9f0: drawn whole until `delay` from now, then fading out over
     // one to two seconds (RandomFloat(1, 2)), then removed.
@@ -1191,9 +1193,12 @@ namespace {
 // the player's (target_player) or "fling_dest" at "velocity", turning at a
 // random -180 to 180 degrees a second about each axis times spin_yaw_scale,
 // spin_pitch_scale and spin_roll_scale; OnFling (the player its activator),
-// "fling_sound", "fling_particle" for 10 s. Flying faster than
-// haunted_break_speed (150; FlyingThink, 0x10214300, a tenth of a second
-// apart) it hurts what it strikes by "damage" (DMG_CRUSH, 0x10213ef0).
+// "fling_sound", "fling_particle" for 10 s where it was flung from. Flying
+// faster than haunted_break_speed (150; FlyingThink, 0x10214300, a tenth of
+// a second apart) it hurts what it strikes by "damage" (DMG_CRUSH,
+// 0x10213ef0), and first breaks against it (Break, vtable 0x428): one with
+// "health" left (0x10214010) stops thinking and its shake sound, plays
+// "break_sound", and breaks as a breakable prop does (OnBreak, its gibs).
 class PropHaunted final : public Entity {
 public:
     using Entity::Entity;
@@ -1224,6 +1229,10 @@ public:
     }
     void think(World& world) override {
         const double now = world.time();
+        if (breaking_) {
+            break_apart(world);
+            return;
+        }
         if (shaking_ && fling_at_ && now >= *fling_at_) {
             end_shake(world);
             fling(world);
@@ -1262,6 +1271,16 @@ public:
         } else {
             world.hurt_npc(victim, points, 1, id());
         }
+        request_break(world, victim);
+    }
+    // VPhysicsCollision while it can hurt: it breaks against what it struck.
+    // (It hurts itself by "damage" too, which breaks nothing more: its Break
+    // asks for health left.) *OpenBL's:* a contact closing slower than
+    // 50 units a second is a resting one, not a collision.
+    void struck(World& world, EntityId other, float speed) override {
+        if (flying_ && speed >= 50.0f) {
+            request_break(world, other);
+        }
     }
     void save_state(formats::KvNode& out) const override {
         Entity::save_state(out);
@@ -1282,10 +1301,15 @@ public:
         if (shaking_ || flying_) {
             set_next_think(world.time());
         }
+        shake_fx_.reset();
+        if (shaking_ && !value("shake_particle").empty()) {
+            shake_fx_ = world.attach_particle(id(), std::string(value("shake_particle")));
+        }
     }
 
 private:
     float random(float lo, float hi) { return std::uniform_real_distribution<float>(lo, hi)(rng_); }
+    // A particle effect set where its body is now, for `seconds`.
     void particle(World& world, std::string_view definition, float seconds) {
         if (definition.empty()) {
             return;
@@ -1312,10 +1336,10 @@ private:
                 shake_sound_ = world.play_sound(id(), std::string(sound));
                 shake_stop_at_ = -1;
             }
-            // *OpenBL's:* the particle plays where the prop stands, for as
-            // long as the shake would (the original's follows it until the
-            // shake ends).
-            particle(world, value("shake_particle"), static_cast<float>(*fling_at_ - world.time()));
+            // Its particle, following it (0x10014c5e: parented, MOVETYPE_FOLLOW).
+            if (const std::string_view fx = value("shake_particle"); !fx.empty()) {
+                shake_fx_ = world.attach_particle(id(), std::string(fx));
+            }
         }
         set_next_think(world.time() + 0.1);
     }
@@ -1326,6 +1350,7 @@ private:
         shaking_ = false;
         set_animation(world, Animation{"idle", world.time(), 0.0f, {}, false});
         shake_stop_at_ = world.time(); // m_flStopShakeTime: its sound fades from now.
+        stop_shake_particle(world);
         set_next_think(world.time() + 0.1);
     }
     void fling(World& world) {
@@ -1377,9 +1402,50 @@ private:
         set_next_think(world.time() + 0.1);
     }
 
+    // Its shake particle turned off (vfunc 0x3c8, TurnOff), removed 5 s on
+    // (0x1000c93c): what it gave off finishes.
+    void stop_shake_particle(World& world) {
+        if (shake_fx_) {
+            world.detach_particle(*shake_fx_, 5.0f);
+            shake_fx_.reset();
+        }
+    }
+    void request_break(World& world, EntityId breaker) {
+        if (breaking_ || number("health") <= 0) {
+            return; // 0x10214010: nothing without health.
+        }
+        breaking_ = true;
+        breaker_ = breaker;
+        set_next_think(world.time()); // *OpenBL's:* at its think, out of the physics step.
+    }
+    // 0x10214010, then CBreakableProp's Break (0x1018fb90): OnBreak, its
+    // gibs, its explosion; gone, its particle let finish (UpdateOnRemove,
+    // 0x10213b70).
+    void break_apart(World& world) {
+        breaking_ = shaking_ = flying_ = false;
+        fling_at_.reset();
+        if (shake_sound_) {
+            world.stop_sound(*shake_sound_);
+            shake_sound_.reset();
+        }
+        if (const std::string_view sound = value("break_sound"); !sound.empty()) {
+            world.play_sound(id(), std::string(sound));
+        }
+        stop_shake_particle(world);
+        fire_output(world, "OnBreak", breaker_);
+        spawn_prop_gibs(world, *this, breaker_);
+        if (const std::string_view params = value("explosion_params"); !params.empty()) {
+            const PhysicsProps::Body* b = world.physics().body(id());
+            world.explode(params, b ? b->x : position(), id());
+        }
+        world.remove(id());
+    }
+
     std::mt19937 rng_;
     std::optional<double> fling_at_;
-    bool shaking_ = false, flying_ = false;
+    bool shaking_ = false, flying_ = false, breaking_ = false;
+    EntityId breaker_ = kNoEntity;
+    std::optional<std::uint32_t> shake_fx_;
     std::optional<SoundId> shake_sound_;
     double shake_stop_at_ = -1;
     std::set<EntityId> struck_;

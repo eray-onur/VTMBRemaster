@@ -201,6 +201,9 @@ public:
     // Its body struck a character (the player, an NPC) this tick, whatever
     // the impact damage (a haunted prop's own: CPropHaunted, 0x10213ef0).
     virtual void struck_character(World&, EntityId /*victim*/) {}
+    // Its body struck something this tick (VPhysicsCollision): `other`'s
+    // body (kNoEntity: the world), closing at `speed` units a second.
+    virtual void struck(World&, EntityId /*other*/, float /*speed*/) {}
     // How opaque it is drawn (a gib fading out): 1 solid, 0 gone.
     virtual float alpha(double /*time*/) const { return 1.0f; }
     // Characters' sheets (stats, money, quests, inventory); null for the rest.
