@@ -1312,3 +1312,69 @@ TEST_CASE("Gib shooters integration: point gibs fall, rest and fade; physics gib
         CHECK(count(world, "prop_physics") - before == 2);
     }
 }
+
+TEST_CASE("Haunted props integration: the Ocean House's ghost shakes, flings at the player, and the microwave crashes the pantry door") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {});
+    session.start("sm_oceanhouse_2");
+    World& w = session.world();
+    Player& player = *w.player();
+    PhysicsProps& physics = w.physics();
+
+    // goldplat1 (target_player 1, damage 5, min_shake 2 to max_shake 5):
+    // held still, then thrown at the player, who is hurt.
+    const EntityId plate = w.find("goldplat1").front();
+    REQUIRE(physics.has(plate));
+    REQUIRE(physics.body(plate)->frozen);
+    const formats::Vec3 at = physics.body(plate)->x;
+    player.teleport(w, {-960.0f, 811.0f, -150.0f}); // By the diary, as the player is.
+    w.advance(0.5);
+    const int before = hit_points(*player.character());
+    w.fire_input(plate, "ShakeAndFling", "", kNoEntity, kNoEntity);
+    w.advance(0.2);
+    REQUIRE(w.entity(plate)->animation());
+    CHECK(physics.body(plate)->frozen); // Shaking: still held.
+    w.advance(1.6);
+    CHECK(physics.body(plate)->frozen); // Not before min_shake.
+    double flung = -1;
+    for (double t = 0; t < 3.0 && flung < 0; t += 0.05) {
+        w.advance(0.05);
+        if (!physics.body(plate)->frozen) {
+            flung = t;
+        }
+    }
+    REQUIRE(flung >= 0);
+    w.advance(1.0);
+    MESSAGE("health " << before << " -> " << hit_points(*player.character()));
+    CHECK(hit_points(*player.character()) < before);
+
+    // The microwave (FlingNow, velocity 2000) flies at the pantry door,
+    // which phys_convert has made a body; its trigger (filtered to the
+    // microwave) sets off the impact that throws the door open.
+    const EntityId microwave = w.find("microwave").front();
+    const EntityId door = w.find("kitchentopantry").front();
+    REQUIRE(physics.has(microwave));
+    const formats::Vec3 start = physics.body(microwave)->x;
+    // (As trigger_microve_event does when the player looks: the brush
+    // shielding the microwave goes as it is flung.)
+    w.fire_input(w.find("microshield").front(), "Kill", "", kNoEntity, kNoEntity);
+    w.advance(0.05);
+    w.fire_input(microwave, "FlingNow", "", kNoEntity, kNoEntity);
+    w.fire_input(w.find("convert_microwave_doorcrash").front(), "ConvertTarget", "", kNoEntity, kNoEntity);
+    w.advance(0.1);
+    REQUIRE(physics.has(door));
+    const formats::Vec3 door_at = physics.body(door)->x;
+    w.advance(1.5);
+    const formats::Vec3 end = physics.body(microwave)->x;
+    MESSAGE("microwave " << start[0] << " " << start[1] << " -> " << end[0] << " " << end[1]);
+    CHECK(end[0] < start[0] - 100.0f); // Towards the door (fling_dest -1061 985).
+    const formats::Vec3 door_now = physics.body(door)->x;
+    const float moved = std::hypot(door_now[0] - door_at[0], door_now[1] - door_at[1]);
+    MESSAGE("door moved " << moved);
+    CHECK(moved > 10.0f);
+}

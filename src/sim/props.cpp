@@ -15,6 +15,7 @@
 #include <cstdlib>
 #include <optional>
 #include <random>
+#include <set>
 #include <string>
 #include <utility>
 
@@ -1175,7 +1176,219 @@ public:
 
 } // namespace
 
+namespace {
+
+// prop_haunted (vampire.dll's CPropHaunted, datadesc built at 0x102130a0;
+// docs/scripting/physics.md#haunted-props): the Ocean House's ghost throws
+// it. A physics prop held still (its Spawn, 0x10213ae0, makes its body with
+// motion disabled) until flung. Inputs: ShakeAndFling shakes it (its "spin"
+// sequence, looping; "shake_sound", "shake_particle") for min_shake to
+// max_shake seconds (0x10214780), then flings it (HauntedThink, 0x102143e0);
+// StartShaking shakes it until told otherwise; StopShaking stops (the
+// sequence back to "idle", the shake sound fading over stop_shake_fadeout
+// seconds, 0x10214480) and never flings; FlingNow stops and flings at once.
+// The fling (0x10214a20): the body's motion on, sent from its middle towards
+// the player's (target_player) or "fling_dest" at "velocity", turning at a
+// random -180 to 180 degrees a second about each axis times spin_yaw_scale,
+// spin_pitch_scale and spin_roll_scale; OnFling (the player its activator),
+// "fling_sound", "fling_particle" for 10 s. Flying faster than
+// haunted_break_speed (150; FlyingThink, 0x10214300, a tenth of a second
+// apart) it hurts what it strikes by "damage" (DMG_CRUSH, 0x10213ef0).
+class PropHaunted final : public Entity {
+public:
+    using Entity::Entity;
+
+    static constexpr float kBreakSpeed = 150.0f; // haunted_break_speed.
+
+    void activate(World& world) override {
+        Entity::activate(world);
+        rng_.seed(20031116u + id());
+    }
+    bool input(World& world, std::string_view name, std::string_view parameter, EntityId activator,
+               EntityId caller) override {
+        if (iequals(name, "ShakeAndFling")) {
+            begin_shake(world);
+        } else if (iequals(name, "StartShaking")) {
+            begin_shake(world);
+            fling_at_.reset();
+        } else if (iequals(name, "StopShaking")) {
+            end_shake(world);
+            fling_at_.reset();
+        } else if (iequals(name, "FlingNow")) {
+            end_shake(world);
+            fling(world);
+        } else {
+            return Entity::input(world, name, parameter, activator, caller);
+        }
+        return true;
+    }
+    void think(World& world) override {
+        const double now = world.time();
+        if (shaking_ && fling_at_ && now >= *fling_at_) {
+            end_shake(world);
+            fling(world);
+        }
+        if (shake_sound_ && shake_stop_at_ >= 0) {
+            // The fade-out (0x10214480): from full volume to none over
+            // stop_shake_fadeout seconds, then stopped.
+            const double fade = std::max(static_cast<double>(number("stop_shake_fadeout")), 0.0);
+            if (now >= shake_stop_at_ + fade) {
+                world.stop_sound(*shake_sound_);
+                shake_sound_.reset();
+                shake_stop_at_ = -1;
+            } else {
+                world.set_sound_volume(*shake_sound_, static_cast<float>(1.0 - (now - shake_stop_at_) / fade));
+            }
+        }
+        if (flying_) {
+            const PhysicsProps::Body* body = world.physics().body(id());
+            const float speed = body ? std::sqrt(body->v[0] * body->v[0] + body->v[1] * body->v[1] + body->v[2] * body->v[2])
+                                     : 0.0f;
+            if (speed <= kBreakSpeed) {
+                flying_ = false;
+            }
+        }
+        if (shaking_ || flying_ || shake_sound_) {
+            set_next_think(now + 0.1);
+        }
+    }
+    void struck_character(World& world, EntityId victim) override {
+        if (!flying_ || !struck_.insert(victim).second) {
+            return; // *OpenBL's:* once a flight each.
+        }
+        const auto points = static_cast<float>(number("damage"));
+        if (Player* player = world.player(); player && player->id() == victim) {
+            player->hurt(world, points, 1 /* DMG_CRUSH */, id());
+        } else {
+            world.hurt_npc(victim, points, 1, id());
+        }
+    }
+    void save_state(formats::KvNode& out) const override {
+        Entity::save_state(out);
+        if (fling_at_) {
+            formats::add_number(out, "fling_at", *fling_at_);
+        }
+        formats::add_number(out, "shaking", shaking_ ? 1 : 0);
+        formats::add_number(out, "flying", flying_ ? 1 : 0);
+    }
+    void load_state(World& world, const formats::KvNode& in) override {
+        Entity::load_state(world, in);
+        fling_at_.reset();
+        if (in.find("fling_at")) {
+            fling_at_ = formats::number_of(in, "fling_at");
+        }
+        shaking_ = formats::number_of(in, "shaking", 0) != 0;
+        flying_ = formats::number_of(in, "flying", 0) != 0;
+        if (shaking_ || flying_) {
+            set_next_think(world.time());
+        }
+    }
+
+private:
+    float random(float lo, float hi) { return std::uniform_real_distribution<float>(lo, hi)(rng_); }
+    void particle(World& world, std::string_view definition, float seconds) {
+        if (definition.empty()) {
+            return;
+        }
+        World::ExplosionEffect fx;
+        const PhysicsProps::Body* body = world.physics().body(id());
+        fx.origin = body ? body->x : position();
+        fx.particle = std::string(definition);
+        fx.particle_seconds = seconds;
+        world.request_explosion_effect(std::move(fx));
+    }
+    void begin_shake(World& world) {
+        const float lo = static_cast<float>(number("min_shake")), hi = static_cast<float>(number("max_shake"));
+        fling_at_ = world.time() + (hi > lo ? random(lo, hi) : lo);
+        if (!shaking_) {
+            shaking_ = true;
+            if (const auto seconds = world.sequence_seconds(value("model"), "spin")) {
+                set_animation(world, Animation{"spin", world.time(), *seconds, {}, true});
+            }
+            if (const std::string_view sound = value("shake_sound"); !sound.empty()) {
+                if (shake_sound_) {
+                    world.stop_sound(*shake_sound_);
+                }
+                shake_sound_ = world.play_sound(id(), std::string(sound));
+                shake_stop_at_ = -1;
+            }
+            // *OpenBL's:* the particle plays where the prop stands, for as
+            // long as the shake would (the original's follows it until the
+            // shake ends).
+            particle(world, value("shake_particle"), static_cast<float>(*fling_at_ - world.time()));
+        }
+        set_next_think(world.time() + 0.1);
+    }
+    void end_shake(World& world) {
+        if (!shaking_) {
+            return;
+        }
+        shaking_ = false;
+        set_animation(world, Animation{"idle", world.time(), 0.0f, {}, false});
+        shake_stop_at_ = world.time(); // m_flStopShakeTime: its sound fades from now.
+        set_next_think(world.time() + 0.1);
+    }
+    void fling(World& world) {
+        PhysicsProps& physics = world.physics();
+        const PhysicsProps::Body* body = physics.body(id());
+        if (!body) {
+            return; // No body (0x10214a46: nothing without one).
+        }
+        const formats::Vec3 from = body->x;
+        formats::Vec3 to{};
+        const Player* player = world.player();
+        if (number("target_player") != 0 && player) {
+            const formats::Vec3 f = player->feet();
+            to = {f[0] + (player->mins()[0] + player->maxs()[0]) * 0.5f, f[1] + (player->mins()[1] + player->maxs()[1]) * 0.5f,
+                  f[2] + (player->mins()[2] + player->maxs()[2]) * 0.5f};
+        } else {
+            std::sscanf(std::string(value("fling_dest")).c_str(), "%f %f %f", &to[0], &to[1], &to[2]);
+        }
+        formats::Vec3 d{to[0] - from[0], to[1] - from[1], to[2] - from[2]};
+        const float length = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+        const float speed = static_cast<float>(number("velocity"));
+        if (length > 1e-3f) {
+            d = {d[0] / length * speed, d[1] / length * speed, d[2] / length * speed};
+        } else {
+            d = {0, 0, 0};
+        }
+        // Its turning: Source's angular impulse (pitch, yaw, roll) as degrees
+        // a second about the y, z and x axes.
+        constexpr float kRadians = 0.017453292519943295f;
+        const float pitch = random(-180.0f, 180.0f) * static_cast<float>(number("spin_pitch_scale"));
+        const float yaw = random(-180.0f, 180.0f) * static_cast<float>(number("spin_yaw_scale"));
+        const float roll = random(-180.0f, 180.0f) * static_cast<float>(number("spin_roll_scale"));
+        set_animation(world, Animation{"idle", world.time(), 0.0f, {}, false});
+        physics.set_frozen(id(), false);
+        physics.set_velocity(id(), {d[0], d[1], d[2]}, {roll * kRadians, pitch * kRadians, yaw * kRadians});
+        fling_at_.reset();
+        flying_ = true;
+        struck_.clear();
+        fire_output(world, "OnFling", player ? player->id() : kNoEntity);
+        if (shake_sound_) {
+            world.stop_sound(*shake_sound_);
+            shake_sound_.reset();
+            shake_stop_at_ = -1;
+        }
+        if (const std::string_view sound = value("fling_sound"); !sound.empty()) {
+            world.play_sound(id(), std::string(sound));
+        }
+        particle(world, value("fling_particle"), 10.0f);
+        set_next_think(world.time() + 0.1);
+    }
+
+    std::mt19937 rng_;
+    std::optional<double> fling_at_;
+    bool shaking_ = false, flying_ = false;
+    std::optional<SoundId> shake_sound_;
+    double shake_stop_at_ = -1;
+    std::set<EntityId> struck_;
+};
+
+} // namespace
+
 void add_prop_classes(EntityClasses& classes) {
+    classes["prop_haunted"] = make<PropHaunted>();
     classes["prop_base"] = make<StaticCorpse>();
     classes["prop_switch"] = make<PropSwitch>();
     classes["prop_button"] = make<PropButton>();

@@ -1838,6 +1838,11 @@ void PhysicsProps::impact_damage(World& world, const std::map<EntityId, std::pai
     // *OpenBL's:* a character's own mass is the push mass (85 kg), its
     // velocity the player's (an NPC's, none), its scale 1.
     for (const auto& [by, victim] : touched_characters_) {
+        if (Entity* e = world.entity(by)) {
+            e->struck_character(world, victim);
+        }
+    }
+    for (const auto& [by, victim] : touched_characters_) {
         const Entity* be = world.entity(by);
         const auto bb = bodies_.find(by);
         Player* player = world.player();

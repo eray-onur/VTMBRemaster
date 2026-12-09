@@ -2131,6 +2131,13 @@ std::size_t World::load_prop_collision(const vfs::GameFileSystem& files) {
             if (const auto shape = PhysicsShape::load(files, e.value("model"))) {
                 physics_.add(*this, id, *shape, held.count(lower(e.targetname())) != 0);
             }
+        } else if (e.classname() == "prop_haunted") {
+            // Held still until flung (CPropHaunted's Spawn, 0x10213ae0:
+            // VPhysicsInitNormal, then EnableMotion(false)).
+            if (const auto shape = PhysicsShape::load(files, e.value("model"))) {
+                physics_.add(*this, id, *shape);
+                physics_.set_frozen(id, true);
+            }
         }
     }
     // func_physbox: brush entities with bodies, from the map's own

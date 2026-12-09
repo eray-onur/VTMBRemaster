@@ -285,6 +285,18 @@ A prop that strikes something plays its material's impact sound (`CBaseEntity::V
 
 **A fix that came with it:** the world now takes its files when the props' bodies are made (`World::load_prop_collision`). Until now the game gave them only afterwards, so every body had read the default material (friction 0.8, elasticity 0.25) rather than its own.
 
+## Haunted props
+
+`prop_haunted` (127 in `sm_oceanhouse_2`, the Ocean House's ghost; `vampire.dll`'s `CPropHaunted`, datadesc built at `0x102130a0`). Code: `PropHaunted` in `src/sim/props.cpp`; test: `tests/test_physics.cpp` ("Haunted props integration ..."). Its body is made with the props' and held still, motion disabled (its Spawn, `0x10213ae0`), until it is flung.
+
+- **Inputs.** `ShakeAndFling` shakes it (`0x10214780`): its model's `spin` sequence, looped (a model without one shakes unseen, as the original only warns), `shake_sound`, `shake_particle`, for a random `min_shake` to `max_shake` seconds, then the fling (HauntedThink, `0x102143e0`, a tenth of a second apart). `StartShaking` shakes it until told otherwise; `StopShaking` stops it and it is never flung; `FlingNow` stops any shaking and flings it at once. A stop (`0x102148f0`) puts the sequence back to `idle` and fades the shake sound out over `stop_shake_fadeout` seconds (`0x10214480`).
+- **The fling** (`0x10214a20`): the body's motion turned on, its mass centre sent towards the player's middle if `target_player`, else towards `fling_dest`, at `velocity`, turning at a random −180 to 180 degrees a second about each axis times `spin_pitch_scale`, `spin_yaw_scale` and `spin_roll_scale`; `OnFling` with the player its activator; the shake sound stopped, `fling_sound` played, `fling_particle` for 10 seconds.
+- **The flight** (`0x10214300`): while it moves faster than `haunted_break_speed` (150), what it strikes takes its `damage` as `DMG_CRUSH` (`0x10213ef0`); slower, it is a plain prop.
+
+The diary (`item_g_oh_diary`) sets the kitchen off from its `OnPlayerPickup` (`logic_rattlers`, then `logic_kitchenchaos` and its timers: pans, pots, platters, knives); looking at the microwave (`trigger_microve_event`) removes the brush in front of it, flings it at the pantry door with `FlingNow` and has `phys_convert` make the door a body, and the microwave in the door's trigger (`filter_activator_name` `microwave`) sets off the `env_physimpact` that throws the door open.
+
+*OpenBL's:* a flight hurts each character once; its particles play where the prop is as they begin, not following it; `break_sound` and `OnBreak` (one prop has them) are not done.
+
 ## Not built
 
 - Impact damage on characters (above).
