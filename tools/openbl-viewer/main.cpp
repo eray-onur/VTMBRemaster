@@ -55,6 +55,7 @@
 #include "openbl/sim/npc.hpp"
 #include "openbl/game/anim_events.hpp"
 #include "openbl/game/feed_animation.hpp"
+#include "openbl/game/payphone_call.hpp"
 #include "openbl/game/rats.hpp"
 #include "openbl/game/werewolf.hpp"
 #include "openbl/game/zombies.hpp"
@@ -1836,6 +1837,13 @@ public:
                             command_pressed(input, "+forward") || command_pressed(input, "+back") ||
                             command_pressed(input, "+moveleft") || command_pressed(input, "+moveright");
         }
+        if (payphone_.active()) {
+            cmd.forward = 0; // Hanging up.
+            cmd.side = 0;
+            cmd.jump = false;
+            cmd.crouch = false;
+            cmd.yaw = payphone_.yaw();
+        }
         if (player.feeding() != sim::kNoEntity || feed_animation_.active()) {
             cmd.forward = 0;
             cmd.side = 0;
@@ -2236,6 +2244,11 @@ public:
         if (stealth_body) {
             animation.sequence = stealth_body->sequence;
             animation.restart = stealth_body->restart;
+            animation.move_yaw = 0;
+            animation.speed = 0;
+        } else if (call_body_) {
+            animation.sequence = call_body_->sequence;
+            animation.restart = call_body_->restart;
             animation.move_yaw = 0;
             animation.speed = 0;
         } else if (fed) {
@@ -2692,6 +2705,7 @@ public:
                     {from.x, from.y, from.z});
                 floaters_drawn_ = floaters_.drawn(time);
             }
+            update_call();
             const sim::Player* staged = simulation_->player();
             staged_ = staged_ && (simulation_->player_controller() != sim::kNoEntity ||
                                   simulation_->camera_override().has_value());
@@ -6983,6 +6997,48 @@ private:
         }
     }
 
+    // A conversation with a payphone is a call (game::PayphoneCall): picked
+    // up as it begins, hung up as it ends. The conversation stops the walk,
+    // so the body is posed here, seen in third person as any grapple is
+    // (the shot, DialogDefault, looks back at the player from 40 units in
+    // front of the phone).
+    void update_call() {
+        sim::Player* caller = simulation_->player();
+        if (!caller) {
+            return;
+        }
+        const game::Dialogue* talk = session_.dialogue();
+        const sim::Entity* partner = talk ? simulation_->entity(talk->npc()) : nullptr;
+        const bool on_phone = partner && game::payphone_class(partner->classname());
+        const float now = static_cast<float>(simulation_->time());
+        if (on_phone && !payphone_.active() && !moves_model().empty() &&
+            payphone_.start(*simulation_, npc_actions_, *caller, moves_model(), talk->npc(), now)) {
+            std::cout << "payphone: " << partner->targetname() << " picked up" << std::endl;
+            call_in_third_person_ = camera_mode_.third_person();
+            camera_mode_.set_third_person(true);
+        }
+        const bool was = payphone_.active();
+        call_body_ = std::nullopt;
+        if (const auto call = payphone_.update(*simulation_, npc_actions_, on_phone && talk->npc() == payphone_.phone(), now)) {
+            call_body_ = *call;
+            if (!body_) {
+                body_ = render::PlayerBody{};
+                body_->model = moves_model();
+            }
+            body_->feet = caller->feet();
+            body_->yaw = payphone_.yaw();
+            body_->sequence = call->sequence;
+            body_->restart = call->restart;
+            body_->move_yaw = 0.0f;
+            body_->speed = 0.0f;
+            body_->rate = 1.0f;
+            body_->alpha = caller->character() ? obfuscate_alpha(*caller->character()) : 1.0f;
+        } else if (was) {
+            std::cout << "payphone: hung up" << std::endl;
+            camera_mode_.set_third_person(call_in_third_person_);
+        }
+    }
+
     // A conversation beginning: the player stops where it stands and the
     // body stands at its idle, rather than running on in place as the view
     // goes to the eyes (OpenBL's; the controls do nothing while talking).
@@ -7198,6 +7254,12 @@ private:
     const formats::DisciplineTarget* cast_fx_ = nullptr;
     // Feeding (F held): the paired animation, and the view before it.
     game::FeedAnimation feed_animation_{npc_actions_};
+    // A call on a payphone (docs/scripting/feeding.md#payphones): the grapple,
+    // what the body plays for it (set as the world is drawn, the
+    // conversation stopping the walk), and the view held in third person.
+    game::PayphoneCall payphone_{npc_actions_};
+    std::optional<game::PayphoneCall::Body> call_body_;
+    bool call_in_third_person_ = false;
     // A stealth kill under way (docs/scripting/stealth_kills.md), and the NPC
     // the player could kill now (the HUD's stealth_succeed icon).
     game::StealthKillAnimation stealth_kill_{npc_actions_};

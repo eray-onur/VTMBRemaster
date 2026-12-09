@@ -8,6 +8,7 @@ add_library(openbl_game
     eye_gaze.cpp
     face.cpp
     feed_animation.cpp
+    payphone_call.cpp
     stealth_kill.cpp
     map_fixes.cpp
     melee.cpp

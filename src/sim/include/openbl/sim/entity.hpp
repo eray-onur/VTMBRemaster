@@ -219,12 +219,14 @@ public:
     std::size_t output_count() const { return outputs_.size(); }
     // Connections of output `name` that can still fire.
     std::size_t output_connections(std::string_view name) const;
+    // The sequence it is posed by (a payphone's receiver in a call,
+    // game::PayphoneCall, as well as its own inputs).
+    void set_animation(World& world, Animation animation);
 
 protected:
     void set_next_think(std::optional<double> time) { next_think_ = time; }
     void set_hidden(bool hidden) { hidden_ = hidden; }
     void set_skin(World& world, std::int32_t skin);
-    void set_animation(World& world, Animation animation);
     void set_motion(World& world, std::optional<Transform> motion);
 
 private:

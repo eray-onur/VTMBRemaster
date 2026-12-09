@@ -1,5 +1,6 @@
 #include "openbl/formats/keyvalues.hpp"
 #include "openbl/game/feed_animation.hpp"
+#include "openbl/game/payphone_call.hpp"
 #include "openbl/game/npc_combat.hpp"
 #include "openbl/game/npc_actions.hpp"
 #include "openbl/game/player_body.hpp"
@@ -921,4 +922,49 @@ TEST_CASE("Tutorial integration: the shovelhead drops his tire iron on the groun
     // g_tireiron.mdl's hull: z from -5.46 to 5.46.
     CHECK(at[2] == doctest::Approx(feet[2] + 5.46f + 0.5f).epsilon(0.01));
     CHECK(std::hypot(at[0] - feet[0], at[1] - feet[1]) == doctest::Approx(16.0f).epsilon(0.05));
+}
+
+TEST_CASE("Payphone integration: a call picks up, talks while the conversation lasts, then hangs up") {
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem gfs(*game);
+    game::Session session(gfs, {});
+    session.start("sm_diner_1");
+    sim::World& w = session.world();
+    sim::Player& player = *w.player();
+    const sim::EntityId phone = w.find("SMphone").front();
+    REQUIRE(game::payphone_class(w.entity(phone)->classname()));
+    game::NpcActions actions(gfs);
+    game::PayphoneCall call(actions);
+    const std::string body = game::player_body_model(*w.rules(), *player.character());
+    REQUIRE(call.start(w, actions, player, body, phone, 0.0f));
+    // On the receiver's origin, facing along its yaw (45).
+    CHECK(std::abs(player.feet()[0] - w.entity(phone)->position()[0]) < 1.0f);
+    CHECK(std::abs(player.feet()[1] - w.entity(phone)->position()[1]) < 1.0f);
+    CHECK(call.yaw() == doctest::Approx(45.0f));
+    // The pickup (51 frames at 30 fps), then the idle while talking; the
+    // receiver plays its side.
+    auto b = call.update(w, actions, true, 0.1f);
+    REQUIRE(b);
+    CHECK(b->sequence == "ACT_PAYPHONE_PICKUP_ATTACKER_TALLVICTIM_FRONT");
+    REQUIRE(w.entity(phone)->animation());
+    CHECK(w.entity(phone)->animation()->sequence == "payphone_pickup_male");
+    b = call.update(w, actions, true, 1.8f);
+    REQUIRE(b);
+    CHECK(b->sequence == "ACT_PAYPHONE_IDLE_ATTACKER_TALLVICTIM_FRONT");
+    CHECK(w.entity(phone)->animation()->sequence == "payphone_idle_male");
+    CHECK(w.entity(phone)->animation()->loops);
+    CHECK(call.update(w, actions, true, 10.0f)); // Still talking.
+    // Over: the hangup (41 frames), the receiver back on its hook after.
+    b = call.update(w, actions, false, 10.1f);
+    REQUIRE(b);
+    CHECK(b->sequence == "ACT_PAYPHONE_HANGUP_ATTACKER_TALLVICTIM_FRONT");
+    CHECK(w.entity(phone)->animation()->sequence == "payphone_hangup_male");
+    CHECK(w.entity(phone)->animation()->then == "payphone_idle");
+    CHECK(call.update(w, actions, false, 11.0f));
+    CHECK_FALSE(call.update(w, actions, false, 11.6f));
+    CHECK_FALSE(call.active());
 }
