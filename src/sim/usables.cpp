@@ -26,7 +26,8 @@ constexpr float kPropUseRadius = 12.0f;
 // item_container_lock; vampire.dll's CBaseLockableEnt on CBaseVampireSkillEntity.
 // One with a "difficulty" starts locked (0x102259e0). Used locked: its key
 // ("key_name") carried opens it (Key_Used; "delete_key" takes the key,
-// Key_Removed); else, unless it "requires_key", with lockpicks carried
+// Key_Removed); else, unless it "requires_key" (every electronic knob
+// does), with lockpicks carried
 // (item_g_lockpick; else Need_Lockpicks) the player picks it for
 // (5 - Lockpicking / 4) / Celerity's rate seconds (0x1020aea0), then
 // Lockpicking at least its difficulty opens it (OnSkillSuccess,
@@ -57,7 +58,7 @@ public:
         } else if (has_key(c)) {
             use_key(world, *player);
             used = true;
-        } else if (number("requires_key") != 0) {
+        } else if (requires_key()) {
             world.play_sound(id(), std::string(value("locksnd")));
         } else if (c.items.find(std::string(kLockpick)) == c.items.end() || c.items[std::string(kLockpick)] <= 0) {
             world.play_sound(id(), std::string(value("locksnd")));
@@ -132,6 +133,11 @@ public:
 private:
     // The lock's states (m_LastRoll): open from 3.
     static constexpr int kLocked = 1, kOpen = 3;
+    // m_bRequiresKey (+0x815): an electronic knob's spawn sets it whatever
+    // the map says (0x102262f0), so only its key opens one.
+    bool requires_key() const {
+        return number("requires_key") != 0 || iequals(classname(), "prop_doorknob_electronic");
+    }
     static constexpr std::string_view kLockpick = "item_g_lockpick";
     // How far the player may stray while picking (the lock's use distance, 80).
     static constexpr float kReach = 80;

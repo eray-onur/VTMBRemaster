@@ -1174,6 +1174,7 @@ TEST_CASE("Locks integration: lockpicks, the time it takes, skill against diffic
 { "classname" "prop_doorknob" "targetname" "easy" "parentname" "door" "origin" "30 0 40" "difficulty" "3" "use_icon" "10" "locked_icon" "3" "key_icon" "4" "OnSkillSuccess" "picked,Trigger,,0,-1,," }
 { "classname" "prop_doorknob" "targetname" "hard" "origin" "30 10 40" "difficulty" "10" }
 { "classname" "prop_doorknob" "targetname" "keyed" "parentname" "door" "origin" "30 20 40" "difficulty" "10" "key_name" "item_k_test_key" "delete_key" "1" "locked_icon" "3" }
+{ "classname" "prop_doorknob_electronic" "targetname" "keypad" "origin" "30 30 40" "difficulty" "1" "key_name" "item_k_test_key" }
 { "classname" "logic_relay" "targetname" "picked" }
 )");
     bsp.models.resize(2);
@@ -1236,8 +1237,21 @@ TEST_CASE("Locks integration: lockpicks, the time it takes, skill against diffic
     CHECK(world.progress_bar()->flags == (World::kBarLockpick | World::kBarHidden)); // "Failed".
     CHECK(world.progress_bar()->difficulty == 10);
 
+    // An electronic knob takes only its key, whatever its difficulty
+    // (0x102262f0 sets its requires_key): no picking, and no message.
+    const EntityId keypad = named(world, "keypad");
+    world.entity(keypad)->use(world, player.id());
+    CHECK(world.lockpicking() == kNoEntity);
+    CHECK_FALSE(world.entity(keypad)->lock_progress(world));
+    CHECK(world.entity(keypad)->is_locked(world));
+    CHECK(infobar_texts(world).empty());
+
     // Its key opens it at once, and is gone after; carried, the icon says so.
     c.items["item_k_test_key"] = 1;
+    world.entity(keypad)->use(world, player.id());
+    CHECK_FALSE(world.entity(keypad)->is_locked(world));
+    CHECK(c.items["item_k_test_key"] == 1); // Kept: no delete_key.
+    world.take_infobars();
     CHECK(world.use_icon(keyed)->material == "hud/context_icons/Intrusion"); // No key_icon on it.
     world.entity(keyed)->set_value("key_icon", "4");
     CHECK(world.use_icon(keyed)->material == "hud/context_icons/Key");

@@ -10,7 +10,7 @@ Door knobs, padlocks and locked containers: picking them, and keys. Code: `Lock`
 | `skilltype` | 1 (all knobs): the skill picked with, Lockpicking; computers and keypads 2, hacking |
 | `key_name` | The item that opens it (`item_k_*`) |
 | `delete_key` | Using the key takes it |
-| `requires_key` | Only its key opens it (no picking) |
+| `requires_key` | Only its key opens it (no picking). Every `prop_doorknob_electronic` has it, whatever the map says: its spawn (`0x102262f0`) sets `m_bRequiresKey` (`+0x815`) after the knob's |
 | `locksnd` | Played when it will not open |
 | `diceroll` | (Kept by the original; its roll for locks passes no dice: see below) |
 | `use_icon`, `locked_icon`, `key_icon` | Its use icon ([UI.md](../UI.md#use-icons)) |
@@ -24,7 +24,7 @@ Outputs: `OnSkillAttemptBegin` (picking starts), `OnSkillSuccess` (picked open),
 **Using it locked** (`0x10224ae0`, `0x10225070`):
 
 1. Its key carried (`key_name`): it opens, "Used Key: " (infobar `Key_Used`, `strings.txt`'s `Infobar_Strings` 19) with the key's name; with `delete_key`, "Lost Key: " (20) and the key is gone; its door opens (`0x10224950`).
-2. Else, with `requires_key`, nothing (its `locksnd`).
+2. Else, with `requires_key` (any electronic knob), nothing (its `locksnd`).
 3. Else without lockpicks (`item_g_lockpick`): "Need Lockpicks" (15). They are not used up.
 4. Else the player picks it (see [The attempt](#the-attempt)): `OnSkillAttemptBegin`, and the HUD's bar fills over **(5 − Lockpicking / 4) / Celerity's rate** seconds (`0x1020aea0`: 4 s at Lockpicking 4; the player's Celerity, `0x1488`, quickens it). Then (`0x1020b090`, the rules' roll `0x101e7ea0` with no dice) **Lockpicking at least its difficulty** opens it: `OnSkillSuccess`, "Lockpicking skill succeeded." (75). Else it stays shut: `OnSkillAttemptCycle`, "Lockpicking skill below lock difficulty: " and the difficulty (24). Lockpicking is the `Intrusion` feat (Dexterity + Security). A pick that succeeds only opens the lock (`0x1020b270` fires `OnSkillSuccess`); the door opens when the knob is used again (`0x102241f0`: an open knob activates its door, `CRotDoor::DoorActivate`, `0x100f26b0`).
 
