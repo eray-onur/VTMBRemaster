@@ -7011,6 +7011,11 @@ private:
         const sim::Entity* partner = talk ? simulation_->entity(talk->npc()) : nullptr;
         const bool on_phone = partner && game::payphone_class(partner->classname());
         const float now = static_cast<float>(simulation_->time());
+        // The weapon put away first (0x10178280 wields item_w_unarmed
+        // before the grapple).
+        if (on_phone && !payphone_.active() && !moves_model().empty()) {
+            put_away();
+        }
         if (on_phone && !payphone_.active() && !moves_model().empty() &&
             payphone_.start(*simulation_, npc_actions_, *caller, moves_model(), talk->npc(), now)) {
             std::cout << "payphone: " << partner->targetname() << " picked up" << std::endl;
