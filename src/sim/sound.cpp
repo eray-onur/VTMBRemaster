@@ -85,7 +85,7 @@ bool impact_fortitude_soak(const Character& c) {
 }
 
 bool impact_blood_shield(const Character& c) {
-    return c.current("HealthBuffer") > 0;
+    return c.current("HealthBuffer") > 0 || (c.misc_flags & Character::kForcedBloodShield) != 0;
 }
 
 char impact_material(char material, ImpactOutcome outcome, const Character* victim) {

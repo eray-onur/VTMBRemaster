@@ -213,6 +213,23 @@ EntityId find_discipline_target(World& world, const Player& player, float pitch,
     return kNoEntity;
 }
 
+// A MiscFlag's bit by its name (vampire.dll's table, 0x10619ec8, in order).
+static std::uint32_t misc_flag_bit(std::string_view name) {
+    static constexpr std::string_view kNames[] = {
+        "Unconscious",          "D_Targeted",          "Allow_Fort_Soak",     "Allow_Thaum_Exp",
+        "Gave_Fighting_Wpns",   "Allow_Discipline_Fx", "Update_Auto_Leveling", "Picked_Up_Item",
+        "Obf_Bumped_Object",    "Has_Special_Dmg_Mod", "Has_Special_Hit_Mod", "Was_Hateful",
+        "Double_Humanity_Mods", "Feed_Bonus_Opp_Gender", "Feed_Bonus_Tramps", "Increased_Rat_Feed",
+        "Cannot_Rat_Feed",      "Forced_BloodShield",  "No_Resist_Feeding",   "No_Ragdoll_Death",
+        "Gain_Stealth_Atk_Bonus", "Fired_Gun"};
+    for (std::size_t i = 0; i < std::size(kNames); ++i) {
+        if (formats::iequals(kNames[i], name)) {
+            return 1u << i;
+        }
+    }
+    return 0;
+}
+
 float roll_range(std::string_view text, std::mt19937& rng) {
     std::string s(text);
     s.erase(std::remove(s.begin(), s.end(), '%'), s.end());
@@ -405,6 +422,12 @@ void DisciplineHits::land(World& world, const formats::DisciplineTarget& power, 
             std::atoi(std::string(hit->field("Health_Buffer_Block_Percent")).c_str());
         h.buffer = victim->current("HealthBuffer") > 0;
     }
+    // MiscFlag: a flag of the victim's set for good (0x101de6b5; the hit's
+    // end leaves it): the Blood Guardian's Forced_BloodShield, by which it
+    // looks shielded after its buffer is spent.
+    if (const std::string_view flag = hit->field("MiscFlag"); !flag.empty() && victim) {
+        victim->misc_flags |= misc_flag_bit(flag);
+    }
     // GibOnDeath: one it kills is blown apart (Blood Boil's inner blast).
     if (victim && dead(*victim) && (!player || id != player->id()) &&
         std::atoi(std::string(hit->field("GibOnDeath")).c_str()) != 0) {
@@ -456,6 +479,28 @@ void DisciplineHits::cast_back(World& world, const formats::DisciplineBlock& cas
             land(world, p, from, caster, true);
         }
         return;
+    }
+}
+
+bool DisciplineHits::cast_on_self(World& world, std::string_view power, EntityId caster) {
+    if (!world.rules()) {
+        return false;
+    }
+    for (const formats::DisciplineTarget& p : world.rules()->discipline_targets) {
+        if (formats::iequals(p.internal_name, power)) {
+            land(world, p, caster, caster, true);
+            return true;
+        }
+    }
+    return false;
+}
+
+void DisciplineHits::end_on(World& world, std::string_view power, EntityId target) {
+    for (std::size_t i = 0; i < hits_.size(); ++i) {
+        if (hits_[i].target == target && formats::iequals(hits_[i].power, power)) {
+            end(world, i, false);
+            return;
+        }
     }
 }
 

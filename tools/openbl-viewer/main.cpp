@@ -2844,6 +2844,20 @@ public:
         // in the pass below; until 2026-12-07 OpenBL tinted the body red in
         // its place.)
         body_shielded_ = shield_look;
+        // NPCs shielded show the same (render fx 0x24, 0x25 struck): the
+        // Blood Guardian's own Blood Shield, kept for good by its
+        // Forced_BloodShield (sim::impact_blood_shield).
+        shielded_npcs_.clear();
+        for (std::size_t i = 0; characters_ && i < simulation_->entity_count(); ++i) {
+            const auto id = static_cast<sim::EntityId>(i);
+            const sim::Entity* e = simulation_->entity(id);
+            const sim::Character* c = e && (!player || id != player->id()) && !e->hidden() && !e->removed()
+                                          ? simulation_->character(id)
+                                          : nullptr;
+            if (c && !sim::dead(*c) && sim::impact_blood_shield(*c)) {
+                shielded_npcs_.push_back({static_cast<std::int32_t>(id), simulation_->struck_flash(id) == Flash::BloodShield});
+            }
+        }
         // Fortitude's (docs/scripting/disciplines.md#fortitude): a character
         // struck while it is at work is drawn again in
         // highlights/Fortitude_Hit_character for that fifth of a second
@@ -2871,7 +2885,7 @@ public:
             }
             fortitude_struck_ = std::move(hard);
         }
-        if (trail > 0 || obfuscate > 0 || shielded) {
+        if (trail > 0 || obfuscate > 0 || shielded || !shielded_npcs_.empty()) {
             if (!feedback_) {
                 feedback_ = std::make_unique<render::ScreenFeedback>(device_);
             }
@@ -2883,14 +2897,21 @@ public:
             // the frame is copied and the body drawn again over the copy,
             // bending what lies behind it (render fx 0x24; struck, 0x25's
             // brighter highlights/Bloodshield_Hit_character).
-            if (body_shielded_ != 0 && characters_) {
+            if ((body_shielded_ != 0 || !shielded_npcs_.empty()) && characters_) {
                 const rhi::Texture& behind = feedback_->scene().texture();
+                const float w = static_cast<float>(behind.desc().width), h = static_cast<float>(behind.desc().height);
                 feedback_->begin_refracted(cmd);
-                characters_->draw_refraction(cmd, render::CharacterRenderer::kPlayerBody,
-                                             body_shielded_ == 2 ? "highlights/Bloodshield_Hit_character"
-                                                                 : "highlights/Bloodshield_character",
-                                             behind, static_cast<float>(behind.desc().width),
-                                             static_cast<float>(behind.desc().height));
+                if (body_shielded_ != 0) {
+                    characters_->draw_refraction(cmd, render::CharacterRenderer::kPlayerBody,
+                                                 body_shielded_ == 2 ? "highlights/Bloodshield_Hit_character"
+                                                                     : "highlights/Bloodshield_character",
+                                                 behind, w, h);
+                }
+                for (const auto& [body, hit] : shielded_npcs_) {
+                    characters_->draw_refraction(cmd, body,
+                                                 hit ? "highlights/Bloodshield_Hit_character" : "highlights/Bloodshield_character",
+                                                 behind, w, h);
+                }
                 cmd.end_render_target();
             }
             if (obfuscate > 0) {
@@ -2900,6 +2921,8 @@ public:
                 feedback_->combine(cmd, 0.0f, 0.6f * hidden, 0.002f, overlay_mask("obfuscate_overlay"));
             } else if (shielded) {
                 feedback_->combine(cmd, 0.0f, 0.6f, 0.002f, overlay_mask("bloodshield_overlay"));
+            } else if (trail == 0) {
+                feedback_->combine(cmd, 0.0f, 0.0f); // Only shielded NPCs: the view as it is.
             } else {
                 const float x = static_cast<float>(std::clamp(trail - 1, 0, 4)) * 0.125f;
                 feedback_->combine(cmd, (0.005f + 0.025f * x) * 0.5f, (0.5f + 0.2f * x) * 0.3f);
@@ -4862,6 +4885,17 @@ private:
                     dying_[h.target] = {dx * 120.0f, dy * 120.0f, 40.0f};
                 }
             }
+            // An NPC's cast on itself (SetBloodShieldDiscipline): its
+            // Effect_Src_Instant and _Hit on it, as the player's own cast's.
+            if (const sim::Player* me = simulation_->player(); h.caster == h.target && (!me || h.caster != me->id())) {
+                for (const formats::DisciplineTarget& t : simulation_->rules()->discipline_targets) {
+                    if (formats::iequals(t.internal_name, h.power)) {
+                        play_discipline_fx(t.source_instant, h.caster, -1.0, time);
+                        play_discipline_fx(t.source_hit, h.caster, -1.0, time);
+                        break;
+                    }
+                }
+            }
             if (const formats::DisciplineBlock* table = hit_table(h)) {
                 if (const formats::DisciplineBlock* fx = table->block("Effect_Tgt_Hit")) {
                     // (One with no time of its own keeps its particles
@@ -6583,6 +6617,7 @@ private:
     std::vector<sim::EntityId> animated_props_;           // Entities with a sequence to pose them by.
     std::vector<sim::EntityId> armed_npcs_;               // NPCs holding a weapon (arm_npc).
     int body_shielded_ = 0; // The player's body shows Blood Shield's highlight (1), or its brighter one, struck (2).
+    std::vector<std::pair<std::int32_t, bool>> shielded_npcs_; // NPC bodies under Blood Shield's highlight; struck.
     std::set<sim::EntityId> fortitude_struck_; // Bodies drawn in Fortitude's blow material now.
     std::map<sim::EntityId, std::string> worn_ornaments_; // By wearer: the ornament's model.
     std::uint32_t sequence_stamp_ = 0;

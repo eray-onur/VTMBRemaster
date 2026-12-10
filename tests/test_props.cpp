@@ -2,6 +2,7 @@
 #include "openbl/game/session.hpp"
 #include "openbl/sim/disciplines.hpp"
 #include "openbl/sim/player.hpp"
+#include "openbl/sim/sound.hpp"
 #include "openbl/sim/triggers.hpp"
 #include "openbl/sim/world.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
@@ -614,6 +615,26 @@ TEST_CASE("Props integration: Gallery Noir's paintings cut in order summon the g
     const sim::EntityId guardian = world.find_by_name("BloodGuardian").front();
     session.advance(11.0);
     CHECK_FALSE(world.entity(guardian)->hidden());
+    // SetBloodShieldDiscipline 1 (at 10.1 s): Blood Shield cast on itself,
+    // its own hit table's 300 buffer, half of each damage taken by it.
+    sim::Character& sheet = *world.character(guardian);
+    CHECK(sheet.current("HealthBuffer") == 300);
+    CHECK(sheet.health_buffer_block_percent == 50);
+    CHECK(sim::impact_blood_shield(sheet));
+    const int health = sim::hit_points(sheet);
+    world.hurt_npc(guardian, 100.0f, 0, player.id());
+    CHECK(sheet.current("HealthBuffer") == 250);
+    CHECK(sim::hit_points(sheet) == health - 50);
+    // Spent, it stops soaking but still shows the shield (Forced_BloodShield).
+    for (int i = 0; i < 5 && sheet.current("HealthBuffer") > 0; ++i) {
+        sim::heal(sheet, 10000);
+        world.hurt_npc(guardian, 200.0f, 0, player.id());
+    }
+    CHECK(sheet.current("HealthBuffer") <= 0);
+    session.advance(0.1); // The shield's hit ends with its buffer (its OnEnd).
+    CHECK(sheet.health_buffer_block_percent == 0);
+    CHECK_FALSE(world.discipline_hits().on(guardian));
+    CHECK(sim::impact_blood_shield(sheet));
     for (const auto& [input, count] : world.stats().unhandled_inputs) {
         MESSAGE("unhandled: " << input);
     }

@@ -414,6 +414,11 @@ public:
     // Blood Shield's Health_Buffer_Block_Percent: the part of each damage
     // its HealthBuffer takes while it lasts (docs/scripting/damage.md#taking-damage).
     int health_buffer_block_percent = 0;
+    // The character's MiscFlags (vampire.dll's names, 0x10619ec8: bit 0
+    // Unconscious ... bit 17 Forced_BloodShield), as a discipline hit's
+    // "MiscFlag" sets them (0x101de6b5); OpenBL keeps only those it reads.
+    std::uint32_t misc_flags = 0;
+    static constexpr std::uint32_t kForcedBloodShield = 1u << 17;
     // Experience awards and quest states already paid out ("Museum04",
     // "Quest/State"), so each pays once.
     std::set<std::string, ILess> awarded;

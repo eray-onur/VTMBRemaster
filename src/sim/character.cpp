@@ -555,6 +555,7 @@ void Character::save_state(formats::KvNode& out) const {
     formats::add_value(out, "selected_discipline", selected_discipline);
     formats::add_number(out, "selected_level", selected_level);
     formats::add_number(out, "health_buffer_block_percent", health_buffer_block_percent);
+    formats::add_number(out, "misc_flags", static_cast<double>(misc_flags));
     formats::add_value(out, "armor", armor_);
     formats::KvNode& ef = formats::add_block(out, "effects");
     for (const std::string& effect : effects_) {
@@ -630,6 +631,7 @@ void Character::load_state(const formats::KvNode& in) {
     selected_discipline = std::string(formats::value_of(in, "selected_discipline"));
     selected_level = static_cast<int>(formats::number_of(in, "selected_level"));
     health_buffer_block_percent = static_cast<int>(formats::number_of(in, "health_buffer_block_percent"));
+    misc_flags = static_cast<std::uint32_t>(formats::number_of(in, "misc_flags"));
     // The effects in force (the armour's among them): the saved current
     // values already hold them, and the items they gave are among the items.
     armor_ = std::string(formats::value_of(in, "armor"));

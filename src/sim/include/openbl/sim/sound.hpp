@@ -90,7 +90,8 @@ char impact_material(char material, ImpactOutcome outcome, const Character* vict
 // IsFortitudeSoak (0x103300c0): a Kindred with Fortitude active, anyone
 // else with Shield of Faith active (whether it soaked anything or not).
 bool impact_fortitude_soak(const Character& c);
-// IsBloodShield (0x10330220): its HealthBuffer (Blood Shield's) not spent.
+// IsBloodShield (0x10330220): its HealthBuffer (Blood Shield's) not spent,
+// or its MiscFlag Forced_BloodShield set (the Blood Guardian's, for good).
 bool impact_blood_shield(const Character& c);
 // The particle effect a hit plays where it strikes material `material` (a
 // letter, impact_material's) with `item`: particleimpacttable.txt's (the

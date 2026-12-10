@@ -217,6 +217,17 @@ bool Npc::input(World& world, std::string_view name, std::string_view parameter,
         }
         return true;
     }
+    // SetBloodShieldDiscipline (0x102c32d0): 1 casts Thaumaturgy's Blood
+    // Shield on itself, 0 ends it (Gallery Noir's Blood Guardian, as it
+    // appears).
+    if (formats::iequals(name, "SetBloodShieldDiscipline")) {
+        if (std::atoi(std::string(parameter).c_str()) != 0 || formats::iequals(parameter, "true")) {
+            world.discipline_hits().cast_on_self(world, "Thaumaturgy_Bloodshield", id());
+        } else {
+            world.discipline_hits().end_on(world, "Thaumaturgy_Bloodshield", id());
+        }
+        return true;
+    }
     if (formats::iequals(name, "SetFollowerBoss")) {
         set_value("follower_boss", std::string(parameter));
         boss_ = resolve_follower_boss(world, id(), parameter);
