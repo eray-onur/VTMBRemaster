@@ -334,6 +334,51 @@ private:
     bool playing_ = false;  // A sequence that ends plays: OnAnimationDone at its end.
 };
 
+// prop_slashable: a painting cut with a knife (CPropSlashable, datadesc
+// 0x1058dba8; Gallery Noir's four, sm_gallery_1). Only a blow from someone
+// whose weapon in hand is item_w_knife touches it (OnTakeDamage,
+// 0x10193390, GetActiveWeapon); it costs health, and at none it takes
+// "damaged_skin" and fires OnSlashed, the attacker its activator. Its
+// health is never given back, so every cut after fires again (the level
+// script's healer gives the skin back, not the health). Swings reach it as
+// they do breakables.
+class PropSlashable final : public PropDynamic {
+public:
+    using PropDynamic::PropDynamic;
+    bool breakable() const override { return true; }
+    bool take_damage(World& world, const Damage& damage) override {
+        const Entity* by = world.entity(damage.attacker);
+        // The player's weapon in hand; an NPC's is not known here (*OpenBL's*:
+        // no NPC cuts the paintings).
+        const auto* player = dynamic_cast<const Player*>(by);
+        if (!player || player->active_weapon() != "item_w_knife") {
+            return false;
+        }
+        health_ -= std::lround(damage.points);
+        if (health_ > 0) {
+            return false;
+        }
+        set_skin(world, static_cast<std::int32_t>(number("damaged_skin")));
+        fire_output(world, "OnSlashed", damage.attacker);
+        return true;
+    }
+    void spawn(World& world) override {
+        PropDynamic::spawn(world);
+        health_ = static_cast<long>(number("health"));
+    }
+    void save_state(formats::KvNode& out) const override {
+        PropDynamic::save_state(out);
+        formats::add_number(out, "slash_health", static_cast<double>(health_));
+    }
+    void load_state(World& world, const formats::KvNode& in) override {
+        PropDynamic::load_state(world, in);
+        health_ = static_cast<long>(formats::number_of(in, "slash_health", static_cast<double>(health_)));
+    }
+
+private:
+    long health_ = 0;
+};
+
 // prop_dynamic_ornament: a prop worn or held by someone (COrnamentProp,
 // datadesc 0x1058d7a4): Romero's shotgun, the prophet's sign. It is merged
 // onto its "InitialOwner" as the map starts (the first entity of that name;
@@ -1461,6 +1506,7 @@ void add_prop_classes(EntityClasses& classes) {
     classes["prop_dynamic"] = make<PropDynamic>();
     classes["dynamic_prop"] = make<PropDynamic>();
     classes["prop_dynamic_ornament"] = make<OrnamentProp>();
+    classes["prop_slashable"] = make<PropSlashable>();
     classes["prop_physics"] = make<PhysicsProp>();
     classes["env_physexplosion"] = make<PhysExplosion>();
     classes["func_physbox"] = make<PhysBox>();

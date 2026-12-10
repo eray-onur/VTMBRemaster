@@ -67,6 +67,12 @@ Code: `game::MeleeFighter::update`, `game::strike_meets_box`, `game::strike_over
 
 What was struck takes the weapon's dice: characters through the melee roll, props as damage, which pushes them and breaks the breakable ones ([physics.md](physics.md#damage)). The viewer prints what it hits. (The strings `BoneHitboxVolumes` and `HitboxVolumes` are particle emitters' placements, nothing of melee.)
 
+### Slashable paintings
+
+`prop_slashable` (`CPropSlashable`, datadesc `0x1058dba8`) is Gallery Noir's four paintings in `sm_gallery_1`. Swings reach it as they reach breakables. Its `OnTakeDamage` (`0x10193390`) takes a blow only from someone whose active weapon is `item_w_knife` (`GetActiveWeapon`): fists, other blades and guns do nothing. The blow costs health (`health` 1). At 0 or below it takes `damaged_skin` (the cut canvas) and fires `OnSlashed`, with the attacker as activator. The health never comes back, so every later cut fires again.
+
+The order lives in the level script (`gallery.py`, `paintingSlashed`). Each painting's `OnSlashed` passes its number: `painting_0` is 0, `painting_3` is 1, `painting_1` is 2 and `painting_2` is 3. A cut before the lower numbers are cut calls `healPaintings`, which resets the count, fires `painting_healer` (the skins back, the healing particles) and costs the player a blood point. The fourth in order fires `summon_relay`: the doors lock, the summoning camera runs and the Blood Guardian appears 10 s later. In OpenBL only the player's weapon is known, so an NPC's blow never cuts (*OpenBL's*). The guardian's `SetBloodShieldDiscipline` is not built yet. Code: `PropSlashable` in `props.cpp`.
+
 ## Resolution
 
 What a blow does, as `vampire.dll` works it out (read from its code; code: `sim::roll_melee` and the functions beside it in `openbl/sim/damage.hpp`, `World::character`, `World::hurt_npc`; tests: `tests/test_damage.cpp`).

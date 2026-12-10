@@ -571,3 +571,50 @@ TEST_CASE("Triggers integration: the Ocean House dryer pops when looked at; disc
     CHECK(world.fire_input(player.id(), "RemoveDisciplinesNow", "", sim::kNoEntity, sim::kNoEntity));
     CHECK(sim::active_disciplines(c).empty());
 }
+
+TEST_CASE("Props integration: Gallery Noir's paintings cut in order summon the guardian; out of order they heal") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {"Gangrel", false, [](std::string_view) {}, {}});
+    REQUIRE(session.scripts().exec("G.Jeanette_Quest = 1"));
+    session.start("sm_gallery_1");
+    sim::World& world = session.world();
+    sim::Player& player = world.spawn_player();
+    session.advance(0.5);
+    auto painting = [&](int i) { return world.find_by_name("painting_" + std::to_string(i)).front(); };
+    REQUIRE_FALSE(world.entity(painting(0))->hidden()); // Hung by paintingsInGallery.
+    auto cut = [&](int i) {
+        return world.damage(painting(i), {10.0f, 4 /* DMG_SLASH */, player.position(), player.id()});
+    };
+    // Fists do nothing to them.
+    player.set_active_weapon("item_w_unarmed");
+    CHECK_FALSE(cut(0));
+    CHECK(world.entity(painting(0))->skin() == 0);
+    player.set_active_weapon("item_w_knife");
+    // Out of order: painting 1 (the script's 2) before 0: they heal and the
+    // player loses blood.
+    const int blood = player.character()->current("BloodPool");
+    CHECK(cut(0));
+    CHECK(world.entity(painting(0))->skin() == 1); // Its damaged_skin.
+    CHECK(cut(1));
+    session.advance(0.1);
+    CHECK(world.entity(painting(0))->skin() == 0); // painting_healer.
+    CHECK(world.entity(painting(1))->skin() == 10);
+    CHECK(player.character()->current("BloodPool") == blood - 1);
+    // In order (the script's numbers: painting_0, _1 is 2, _2 is 3, _3 is 1).
+    for (const int i : {0, 3, 1, 2}) {
+        CHECK(cut(i));
+        session.advance(0.1);
+    }
+    CHECK(player.character()->current("BloodPool") == blood - 1);
+    // summon_relay: the guardian shows after 10 s.
+    const sim::EntityId guardian = world.find_by_name("BloodGuardian").front();
+    session.advance(11.0);
+    CHECK_FALSE(world.entity(guardian)->hidden());
+    for (const auto& [input, count] : world.stats().unhandled_inputs) {
+        MESSAGE("unhandled: " << input);
+    }
+}
