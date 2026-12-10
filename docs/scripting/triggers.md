@@ -52,6 +52,8 @@ The Bloodlines handler was not read; this is Source's.
 
 `SetPattern` on a `light` or `light_spot` (28 connections in 7 maps: the Ocean House's flames, the Fu Syndicate's lab) gives its switchable style a pattern: a letter of brightness every tenth of a second, `a` dark, `m` as lit, `z` just over twice as bright, round and round. A light's `pattern` key sets it from the start. Off is off whatever the pattern. Code: `World::light_pattern`, `light_style_value`.
 
+`SetPattern` also turns the light on (it clears spawnflag 1, `0x10130780`). `FadeToPattern` (`0x10130800`) fades instead: from the first letter of the light's pattern to the first letter of the new one, one letter every `fade_time` seconds (`CLightFadeThink`, `0x101308d0`), then plays the new pattern. It turns the light on at once. The Ocean House's Blackout Room (style 53, pattern `a`) is faded up to `m` when the map loads. Walking in sets it to `a`, and 2.5 s later it fades up into a flicker, just after the writing on the wall (`Get_Out`) shows. A light with no pattern fades from `m` if on, `a` if off (*OpenBL's*; the original starts from no letter). Without a `fade_time` the original steps every frame; OpenBL steps at least every 0.015 s. Code: `SwitchableLight` in `logic.cpp`.
+
 ## Map logic
 
 **`logic_case`** (15 maps): `InValue` fires `OnCaseNN` for the first `CaseNN` equal to the parameter (without case), else `OnDefault`. `PickRandom` (704 calls in 6 maps: creaking floors, random news, the Giovanni party's patrons) fires one of the sixteen `OnCaseNN` outputs that have a connection, at random (`CLogicCase`, `0x10134420`); with none it warns, as `vampire.dll` does.

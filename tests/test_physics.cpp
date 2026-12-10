@@ -1463,3 +1463,36 @@ TEST_CASE("Haunted props integration: the boiler room's breaker pops the rivets 
     w.advance(4.0);
     CHECK_FALSE(gout.on());
 }
+
+TEST_CASE("Haunted props integration: the Blackout Room goes dark, then flickers up on the writing") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {});
+    session.start("sm_oceanhouse_2");
+    World& w = session.world();
+    Player& player = *w.player();
+    // The room's lights (style 53) start at pattern "a"; the map's
+    // logic_auto fades them up to "m".
+    w.advance(1.0);
+    CHECK(w.light_style_on(53));
+    CHECK(w.light_pattern(53) == "m");
+    const EntityId writing = w.find("Get_Out").front();
+    CHECK(w.entity(writing)->hidden());
+    // In through the door: dark at once; the writing shows at 2 s and the
+    // lights fade up into a flicker from 2.5 s.
+    player.teleport(w, {1051.0f, 474.0f, 260.0f});
+    w.update_touches();
+    w.advance(0.05);
+    CHECK(w.light_pattern(53) == "a");
+    w.advance(2.1);
+    CHECK_FALSE(w.entity(writing)->hidden());
+    w.advance(1.5);
+    CHECK(w.light_pattern(53) == "mmnmmommommnonmmonqnmmo");
+    for (const auto& [input, count] : w.stats().unhandled_inputs) {
+        CHECK_MESSAGE(input.find("Pattern") == std::string::npos, input);
+    }
+}

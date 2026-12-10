@@ -203,20 +203,52 @@ private:
 // light, light_spot: TurnOn, TurnOff and Toggle switch the light style the map
 // compiler gave it (32 and up; lights without one cannot be switched).
 // SetPattern gives the style a pattern of brightness (World::light_pattern),
-// as the light's "pattern" key does from the start. Source's CLight.
+// as the light's "pattern" key does from the start, and turns it on
+// (0x10130780). FadeToPattern walks the brightness a letter at a time, one
+// every fade_time seconds, from the first letter of the light's pattern to
+// the first letter of the new one, then plays the new pattern
+// (0x10130800, CLightFadeThink 0x101308d0): the Ocean House's Blackout Room.
 class SwitchableLight final : public Entity {
 public:
     using Entity::Entity;
     void spawn(World& world) override {
         Entity::spawn(world);
-        if (const std::string_view pattern = value("pattern"); !pattern.empty()) {
-            world.set_light_pattern(static_cast<std::size_t>(number("style")), pattern);
+        pattern_ = std::string(value("pattern"));
+        if (!pattern_.empty()) {
+            world.set_light_pattern(static_cast<std::size_t>(number("style")), pattern_);
         }
+    }
+    void think(World& world) override {
+        const auto style = static_cast<std::size_t>(number("style"));
+        if (fade_ < target_) {
+            ++fade_;
+        } else if (fade_ > target_) {
+            --fade_;
+        }
+        if (fade_ == target_) {
+            world.set_light_pattern(style, pattern_);
+            set_next_think(std::nullopt);
+            return;
+        }
+        world.set_light_pattern(style, std::string(1, fade_));
+        // The original thinks again next frame without a fade_time; OpenBL's
+        // clock needs a step, a tick.
+        set_next_think(world.time() + std::max<double>(number("fade_time"), 0.015));
     }
     bool input(World& world, std::string_view name, std::string_view parameter, EntityId, EntityId) override {
         const auto style = static_cast<std::size_t>(number("style"));
         if (iequals(name, "SetPattern")) {
+            pattern_ = std::string(parameter);
             world.set_light_pattern(style, parameter);
+            world.set_light_style(style, true);
+        } else if (iequals(name, "FadeToPattern")) {
+            // A light without a pattern starts from steady: 'm' lit, 'a'
+            // dark (*OpenBL's*; the original starts from no letter at all).
+            fade_ = !pattern_.empty() ? pattern_[0] : world.light_style_on(style) ? 'm' : 'a';
+            target_ = !parameter.empty() ? parameter[0] : 'm';
+            pattern_ = std::string(parameter);
+            world.set_light_style(style, true);
+            set_next_think(world.time());
         } else if (iequals(name, "TurnOn")) {
             world.set_light_style(style, true);
         } else if (iequals(name, "TurnOff")) {
@@ -228,6 +260,25 @@ public:
         }
         return true;
     }
+    void save_state(formats::KvNode& out) const override {
+        Entity::save_state(out);
+        formats::add_value(out, "light_pattern", pattern_);
+        formats::add_value(out, "fade", std::string(1, fade_));
+        formats::add_value(out, "fade_target", std::string(1, target_));
+    }
+    void load_state(World& world, const formats::KvNode& in) override {
+        Entity::load_state(world, in);
+        pattern_ = std::string(formats::value_of(in, "light_pattern"));
+        const std::string_view fade = formats::value_of(in, "fade");
+        const std::string_view target = formats::value_of(in, "fade_target");
+        fade_ = fade.empty() ? 'm' : fade[0];
+        target_ = target.empty() ? 'm' : target[0];
+    }
+
+private:
+    std::string pattern_; // The light's pattern (m_iszPattern): a fade's end.
+    char fade_ = 'm';     // The letter a fade shows now, and its last.
+    char target_ = 'm';
 };
 
 // events_player: the player's events and a few orders for the player.

@@ -466,6 +466,40 @@ TEST_CASE("Lights: a switchable light's pattern") {
     CHECK(w.stats().unhandled_inputs.empty());
 }
 
+TEST_CASE("Lights: FadeToPattern walks a letter at a time, then plays the pattern") {
+    Stage s(R"MAP(
+{ "classname" "worldspawn" }
+{ "classname" "light" "targetname" "room" "style" "53" "spawnflags" "1" "pattern" "a" "fade_time" ".05" }
+)MAP");
+    sim::World& w = *s.world;
+    CHECK_FALSE(w.light_style_on(53)); // Starts dark.
+    CHECK(s.send("room", "FadeToPattern", "m"));
+    CHECK(w.light_style_on(53)); // On at once.
+    s.step(0.001);
+    CHECK(w.light_pattern(53) == "b"); // The first step comes straight away.
+    s.step(0.3);
+    const char mid = w.light_pattern(53).empty() ? '?' : w.light_pattern(53)[0];
+    CHECK(mid > 'b');
+    CHECK(mid < 'm');
+    s.step(0.5);
+    CHECK(w.light_pattern(53) == "m"); // Twelve steps, 0.6 s.
+    // Dark at once, then up again into a flicker.
+    CHECK(s.send("room", "SetPattern", "a"));
+    CHECK(w.light_pattern(53) == "a");
+    CHECK(s.send("room", "FadeToPattern", "mmnmmommommnonmmonqnmmo"));
+    // Saved halfway, the fade carries on after loading.
+    s.step(0.2);
+    formats::KvNode saved;
+    w.save_state(saved);
+    s.step(1.0);
+    CHECK(w.light_pattern(53) == "mmnmmommommnonmmonqnmmo");
+    w.load_state(saved);
+    CHECK(w.light_pattern(53).size() == 1);
+    s.step(1.0);
+    CHECK(w.light_pattern(53) == "mmnmmommommnonmmonqnmmo");
+    CHECK(w.stats().unhandled_inputs.empty());
+}
+
 TEST_CASE("Triggers integration: the Ocean House dryer pops when looked at; disciplines end for a scene") {
     const auto dir = test::game_dir();
     if (!dir) {
