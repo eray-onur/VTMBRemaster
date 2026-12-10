@@ -192,6 +192,17 @@ bool entity_drawn(const formats::BspEntity& e) {
     return !c.starts_with("trigger_") && c != "func_dustmotes" && c != "func_particle" && c != "inspection_brush";
 }
 
+// Brush entities that move or go while the map runs, named or not (a door
+// opened by use, a breakable that breaks): drawn by batches of their own,
+// which take their transforms and their hiding.
+bool moving_class(std::string_view cls) {
+    static constexpr std::string_view kMoving[] = {"func_door", "func_movelinear", "func_rotating", "func_train",
+                                                   "func_tracktrain", "func_breakable", "func_physbox",
+                                                   "func_button", "func_rot_button", "func_plat", "func_pushable",
+                                                   "func_keyframed", "func_water_analog", "momentary_"};
+    return std::any_of(std::begin(kMoving), std::end(kMoving), [&](std::string_view m) { return cls.starts_with(m); });
+}
+
 std::vector<ModelInstance> model_instances(const BspFile& bsp) {
     std::vector<ModelInstance> out{{0, {}, nullptr}};
     for (const auto& e : bsp.entities) {
@@ -352,12 +363,16 @@ WorldRenderer::WorldRenderer(rhi::Device& device, MaterialSystem& materials, con
     for (const ModelInstance& inst : model_instances(bsp)) {
         int monitor = -1;
         const std::int64_t entity_index = inst.entity ? inst.entity - bsp.entities.data() : -1;
-        // A brush entity with a name can be hidden or moved, and one with a
+        // A brush entity with a name can be hidden or moved, one with a
         // parent is carried by it (a door's room number, a func_illusionary
-        // with no name of its own): each has batches of its own.
+        // with no name of its own), and one of a moving class moves or goes
+        // unnamed (the Ocean House boiler room's chain-link gate, opened by
+        // use): each has batches of its own. Unnamed doors were drawn where
+        // the map put them until 2026-12-10, though they swung.
         const std::int64_t own_batches =
             inst.entity && (!entity_value(*inst.entity, "targetname").empty() ||
-                            !entity_value(*inst.entity, "parentname").empty())
+                            !entity_value(*inst.entity, "parentname").empty() ||
+                            moving_class(entity_value(*inst.entity, "classname")))
                 ? entity_index
                 : -1;
         if (inst.entity && entity_value(*inst.entity, "StartHidden") == "1" &&
@@ -909,15 +924,9 @@ bool WorldRenderer::add_decal(const std::string& material, const formats::Vec3& 
         // Every face but those of brush entities that move or go.
         d.fixed_faces.assign(bsp.faces.size(), 1);
         d.face_entity.assign(bsp.faces.size(), -1);
-        static constexpr std::string_view kMoving[] = {"func_door", "func_movelinear", "func_rotating", "func_train",
-                                                       "func_tracktrain", "func_breakable", "func_physbox",
-                                                       "func_button", "func_rot_button", "func_plat", "func_pushable",
-                                                       "func_keyframed", "func_water_analog", "momentary_"};
         for (const auto& e : bsp.entities) {
             const std::string model = entity_value(e, "model");
-            const std::string cls = entity_value(e, "classname");
-            if (model.size() < 2 || model[0] != '*' ||
-                std::none_of(std::begin(kMoving), std::end(kMoving), [&](std::string_view m) { return cls.starts_with(m); })) {
+            if (model.size() < 2 || model[0] != '*' || !moving_class(entity_value(e, "classname"))) {
                 continue;
             }
             const std::size_t index = std::strtoul(model.c_str() + 1, nullptr, 10);

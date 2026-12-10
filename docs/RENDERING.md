@@ -306,7 +306,7 @@ Not done: "Simple" blob shadows and more than one shadow per character (neither 
 
 ## Brush entities that move
 
-A brush entity is drawn in batches of its own, which the simulation's state can hide and move, if it has a name (`targetname`) or a parent (`parentname`). The rest are merged into the world's batches. A parent is enough: a door's room number is a `func_illusionary` with no name, parented to the door, and it swings with it (it stayed in the doorway before).
+A brush entity is drawn in batches of its own, which the simulation's state can hide and move, if it has a name (`targetname`), a parent (`parentname`), or a class that moves or goes by itself (doors, buttons, breakables, physboxes, pushables, trains...: `moving_class` in `src/render/world_renderer.cpp`). The rest are merged into the world's batches. A parent is enough: a door's room number is a `func_illusionary` with no name, parented to the door, and it swings with it (it stayed in the doorway before). So is the class: across the 101 maps, 271 unnamed ones (110 `func_door_rotating` opened by use, such as the Ocean House boiler room's chain-link gate, 11 `func_door`, 68 `func_breakable`, 33 `func_breakable_surf`, 39 `func_button`, 7 `func_physbox`, 3 `func_pushable`) were drawn where the map put them until 2026-12-10, while the simulation moved or broke them.
 
 **Culling.** A batch is culled by where its faces are in the map (their boxes and clusters). One whose entity has been moved is culled by its box moved with it, against the frustum alone. Culled as in the map, an open door vanished whenever its doorway was out of view, leaving its knobs in the air.
 
