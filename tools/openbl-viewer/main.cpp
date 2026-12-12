@@ -1661,7 +1661,7 @@ public:
             }
             check_reload(player);
             const sim::Character* c = player.character();
-            if (command_pressed(input, "+reload") && !reloading_) {
+            if (command_pressed(input, "+reload") && !reloading_ && fight_clock_ >= draw_until_) {
                 start_reload(player);
             } else if (gun_auto_reload_ && !reloading_ && !firing && magazine(readied_gun_) <= 0 && c &&
                        c->ammo.contains(readied_gun_) && c->ammo.at(readied_gun_) > 0 && fight_clock_ >= next_shot_) {
@@ -6093,7 +6093,14 @@ private:
         gun_auto_switch_ = (item->second.item_flags & 4) == 0;
         reloading_ = false; // (Another gun's reload is let go.)
         gun_ready_ = true;
+        // The draw (docs/scripting/melee.md#the-draw): nothing fires,
+        // zooms or reloads until it ends (the ranged WeaponIdle, 0x102394a4:
+        // the owner's next attack at the draw's end, the gun's own attacks
+        // now; CBasePlayer::ItemPostFrame, 0x10174ce0, runs only the busy
+        // frame until then).
         view_activity("ACT_VM_DRAW");
+        draw_until_ = fight_clock_ + view_seconds("ACT_VM_DRAW", c);
+        next_shot_ = next_secondary_ = draw_until_;
         return true;
     }
     // The readied gun's attack in its fire mode (gun_mode_): the block
@@ -6697,6 +6704,7 @@ private:
     // whether fire was pressed with rounds in (it ends after this round).
     bool reloading_ = false, reload_began_ = false, reload_stop_ = false;
     float reload_until_ = 0;
+    float draw_until_ = 0; // The readied gun's draw ends.
     bool gun_singly_ = false, gun_auto_reload_ = true, gun_auto_switch_ = true;
     // The player's ranged accuracy (docs/scripting/melee.md#ranged-accuracy):
     // the readied gun's Crosshair* sizes, and the item in hand it was last

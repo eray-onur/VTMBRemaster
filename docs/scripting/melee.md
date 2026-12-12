@@ -418,6 +418,12 @@ The item's `ReloadTime` is not the reload's length. Neither DLL times anything b
 
 A gun with `reload_single` (the Ithaca M37; `m_bReloadsSingly`) loads a round at a time (`CheckReload`, `0x10255050`). It first plays `ACT_VM_RELOAD_BEGIN`, which loads nothing, then `ACT_VM_RELOAD` once for each round, each with the sound. It stops when the magazine is full, when the rounds run out, or after the round under way if fire is pressed with rounds in (`0x10239680`). Then `ACT_VM_RELOAD_COMPLETE` plays, and the gun fires after it. Firing an empty gun plays the `empty` sound and `ACT_VM_DRYFIRE`, and the next try waits for that sequence to end (`0x10238230`).
 
+### The draw
+
+A gun taken in hand fires, zooms and reloads only once its view model's `ACT_VM_DRAW` has played out. Bloodlines' `DefaultDeploy` (`vampire.dll` `0x10253b70`) refuses a gun with no ammunition at all (`HasAnyAmmo`). It plays no animation: it keeps the draw activity on the weapon (+0x854) and the deploy sound. The ranged weapons' `WeaponIdle` (`0x10239350`; the base's is `0x10254eb0`) plays it once the idle time has passed. It then sets the owner's next attack (`m_flNextAttack`, +0x1564) to the draw's end (the weapon's idle time, which the animation sets) and the gun's own attacks to now. Until then `CBasePlayer::ItemPostFrame` (`0x10174ce0`) runs only the weapon's busy frame, so nothing fires or reloads. An owner without the player's +0xa8 object, presumably an NPC, waits 0.2 s after a deploy instead.
+
+*OpenBL's:* the draw plays as the gun is readied. The original holds it back until a frame with no fire button down (`WeaponIdle` runs only then), so a trigger held through the switch could fire first. The draw's length is the view model's sequence, at the [celerity](disciplines.md) rate as the other view model times are. Code: the viewer's `ready_gun` (`draw_until_`).
+
 ### Out of ammunition
 
 A gun with no rounds in it and none carried is put away for the next best weapon. This happens once its attack time has passed, with no attack, secondary or reload held (`ReloadOrSwitchWeapons`, inlined in `ItemPostFrame`, `vampire.dll` `0x102540d4`). An item with `item_flags` bit 4 (`ITEM_FLAG_NOAUTOSWITCHEMPTY`) would keep it in hand. Every weapon's `item_flags` is 0, so every gun goes.
