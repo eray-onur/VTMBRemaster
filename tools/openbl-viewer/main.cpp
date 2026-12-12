@@ -639,6 +639,11 @@ public:
     // The conversation now (before draw()): the NPC talked to moves as its
     // disposition and the line's choreography have it.
     virtual void converse(const Conversation&) {}
+    // inven_holster (vampire.dll 0x100d5f10), as the shop's and the loot
+    // window's opening ("dontunholster") and closing send it.
+    virtual void holster_command(bool /*dont_unholster*/) {}
+    // The zoom's fov let go once nothing zooms, walking or not.
+    virtual void settle_zoom(viewer::Camera&) {}
     // An NPC saying its last line after the conversation (the line pressed
     // through): it does not fight until it has said it (footage of the Chang
     // brothers: the speaker's health bar comes up as his line ends).
@@ -1263,7 +1268,82 @@ public:
         }
     }
 
-    void converse(const Conversation& c) override { conversation_ = c; }
+    void converse(const Conversation& c) override {
+        const bool was = conversation_.npc != sim::kNoEntity, is = c.npc != sim::kNoEntity;
+        conversation_ = c;
+        if (is && !was) {
+            talk_began();
+        } else if (was && !is) {
+            talk_ended();
+        }
+    }
+    // A conversation's start (the player's, vampire.dll 0x10178280, for
+    // every one, whoever begins it) takes the empty hands (SelectItem
+    // item_w_unarmed): the gun is holstered and its zoom let go (the ranged
+    // Holster, 0x10239d10). What was in hand comes back as it ends
+    // (0x10178400: SelectLastItem, 0x10170b50) when its class sets the
+    // weapon's +0x870: the guns' (0x10238070) and the melee weapons' and
+    // fists' (0x103e9ac0) do, the empty hands' (0x103f53f0) do not.
+    void talk_began() {
+        talk_take_back_ = in_hand().first != 0;
+        put_away();
+    }
+    void talk_ended() {
+        if (!std::exchange(talk_take_back_, false)) {
+            return;
+        }
+        if (sim::Player* p = simulation_->player()) {
+            select_last_item(*p);
+        }
+    }
+    // SelectLastItem (0x10170b50; lastinv): what was in hand before.
+    void select_last_item(sim::Player& player) {
+        const auto [kind, item] = last_held_;
+        if (kind == 0) {
+            put_away();
+            return;
+        }
+        const sim::Character* c = player.character();
+        if (const auto had = c ? c->items.find(item) : decltype(c->items.end()){}; !c || had == c->items.end() || had->second <= 0) {
+            return; // Gone meanwhile.
+        }
+        hold(kind, item, player);
+    }
+    // inven_holster (0x100d5f10): a weapon in hand is put away (SelectItem
+    // item_w_unarmed). With the empty hands, a flag left by an earlier
+    // "dontunholster" (0x106e7e90) is cleared and nothing more; else the
+    // command with no argument takes back the last weapon (SelectLastItem)
+    // unless the player is busy (0x101681a0, not traced in full: OpenBL
+    // never counts it busy), and "dontunholster" sets the flag. So a shop
+    // or a loot window opened with a weapon in hand puts it away and gives
+    // it back as it closes, and one opened with the empty hands leaves them.
+    void holster_command(bool dont_unholster) override {
+        sim::Player* player = simulation_->player();
+        if (!player) {
+            return;
+        }
+        if (in_hand().first != 0) {
+            put_away();
+            return;
+        }
+        if (std::exchange(holster_flag_, false)) {
+            return;
+        }
+        if (dont_unholster) {
+            holster_flag_ = true;
+            return;
+        }
+        select_last_item(*player);
+    }
+    // The zoom's fov let go once the gun no longer zooms (put away, or the
+    // zoom dropped), walking or not.
+    void settle_zoom(viewer::Camera& camera) override {
+        if (zoom_fov() == 0 && unzoomed_fov_ > 0.0f) {
+            camera.fov = unzoomed_fov_;
+            camera.degrees_per_pixel = unzoomed_dpp_;
+            unzoomed_fov_ = 0.0f;
+        }
+    }
     void set_still_speaking(sim::EntityId npc) override { still_speaking_ = npc; }
 
     std::optional<game::ShotPlacement> shot_point(const formats::ShotPoint& point, sim::EntityId npc) const override {
@@ -1601,10 +1681,8 @@ public:
             const auto [sway_pitch, sway_yaw] =
                 scope_sway_.offset(c ? static_cast<float>(c->trait(gun_weapon_.feat).value_or(0)) : 0.0f);
             punch_.at_least(sway_pitch, sway_yaw);
-        } else if (unzoomed_fov_ > 0.0f) {
-            camera.fov = unzoomed_fov_;
-            camera.degrees_per_pixel = unzoomed_dpp_;
-            unzoomed_fov_ = 0.0f;
+        } else {
+            settle_zoom(camera);
         }
         camera.punch_pitch = -punch_.pitch(); // Source's pitch is down positive.
         // The crosshair's IFF (docs/UI.md#crosshair; the player's target
@@ -2031,7 +2109,7 @@ public:
         // weapon in hand (inven_drop_curr, 0x100d5e30: Weapon_Drop);
         // lastinv (\) takes back the weapon held before.
         if (!beast && command_pressed(input, "holster")) {
-            put_away();
+            holster_command(false); // client.dll 0x101023d0 sends inven_holster.
         }
         if (!beast && command_pressed(input, "dropitem")) {
             const std::string item = gun_ready_ ? readied_gun_ : fists_ ? wielded_ : std::string();
@@ -2040,15 +2118,17 @@ public:
             }
         }
         if (!beast && command_pressed(input, "lastinv")) {
-            const auto [kind, item] = last_held_;
-            if (kind == 0) {
-                put_away();
-            } else {
-                hold(kind, item, player);
-            }
+            select_last_item(player);
         }
         if (command_pressed(input, "togglecamera") && !beast) {
             if (gun_ready_) {
+                // A gun with scope ranges lets its zoom go
+                // (force_sniper_third_person: client.dll 0x100ff86c,
+                // vampire.dll 0x100d60c0, the range back to the first
+                // unzoomed one, 0x1023a2a0).
+                if (!gun_scopes_.empty()) {
+                    drop_zoom();
+                }
                 camera_mode_.toggle(game::CameraClass::Ranged);
             } else if (fists_) {
                 fists_ = false;
@@ -2229,6 +2309,10 @@ public:
         // as the feeding camera is.
         if (player.dead()) {
             if (!died_at_) {
+                // Killed, the weapon is holstered and the fov reset
+                // (vampire.dll 0x10163af0, 0x10163db5): the zoom goes.
+                drop_zoom();
+                settle_zoom(camera);
                 died_at_ = fight_clock_;
                 death_eye_ = eye;
                 death_yaw_ = camera.yaw;
@@ -6065,13 +6149,7 @@ private:
                               ? secondary
                               : std::string_view::npos;
         gun_scopes_ = item->second.scope_ranges;
-        zoom_index_ = 0;
-        for (std::size_t i = 0; i < gun_scopes_.size(); ++i) {
-            if (gun_scopes_[i] == 0) {
-                zoom_index_ = static_cast<int>(i);
-                break;
-            }
-        }
+        drop_zoom();
         if (gun_zoom_block_ != std::string_view::npos) {
             const auto& z = item->second.activations[gun_zoom_block_];
             zoom_weapon_ = sim::MeleeWeapon::from_activation(z);
@@ -6165,6 +6243,16 @@ private:
         std::cout << (fov == 0 ? std::string("zoom off") : "zoom " + std::to_string(fov)) << "\n";
     }
     // The fov the scope narrows the view to (horizontal degrees), 0 none.
+    // The scope back at its first unzoomed range (0x1023a2a0; else the first).
+    void drop_zoom() {
+        zoom_index_ = 0;
+        for (std::size_t i = 0; i < gun_scopes_.size(); ++i) {
+            if (gun_scopes_[i] == 0) {
+                zoom_index_ = static_cast<int>(i);
+                break;
+            }
+        }
+    }
     int zoom_fov() const {
         return gun_ready_ && gun_zoom_block_ != std::string_view::npos && zoom_index_ >= 0 &&
                        zoom_index_ < static_cast<int>(gun_scopes_.size())
@@ -6399,15 +6487,12 @@ private:
         last_attack_ = fight_clock_; // Readied for 5 s (0x1015fdf0).
         simulation_->note_combat();
         int& rounds = magazine(readied_gun_);
-        // With the eyes under water no gun fires (ItemPostFrame, 0x10254001:
-        // water level 3 without m_bFiresUnderwater, which no item sets):
-        // it clicks as an empty one does.
-        const bool drowned = player.water_level() >= 3;
-        if (rounds <= 0 || drowned) {
+        // Under water too (docs/scripting/melee.md#under-water).
+        if (rounds <= 0) {
             // Empty (CWeaponRanged's HandleFireOnEmpty, 0x10238230): the
             // empty sound and the dry fire, the next try after it.
             sim::play_item_sound(*simulation_, readied_gun_, "empty", player.id(), gun_attack_);
-            std::cout << (drowned ? "click: under water\n" : "click: empty (R reloads)\n");
+            std::cout << "click: empty (R reloads)\n";
             view_activity("ACT_VM_DRYFIRE");
             next_shot_ = fight_clock_ + view_seconds("ACT_VM_DRYFIRE", shooter);
             return;
@@ -6709,6 +6794,8 @@ private:
     bool reloading_ = false, reload_began_ = false, reload_stop_ = false;
     float reload_until_ = 0;
     float draw_until_ = 0; // The readied gun's draw ends.
+    bool talk_take_back_ = false; // A conversation put a weapon away (player +0x1e01).
+    bool holster_flag_ = false;   // inven_holster's dontunholster flag (0x106e7e90).
     bool gun_singly_ = false, gun_auto_reload_ = true, gun_auto_switch_ = true;
     // The player's ranged accuracy (docs/scripting/melee.md#ranged-accuracy):
     // the readied gun's Crosshair* sizes, and the item in hand it was last
@@ -9910,6 +9997,9 @@ int run(const Options& options) {
                     const sim::Entity* npc = session->world().entity(barter->npc);
                     if (const formats::Vendor* v = npc ? session->rules().vendor(npc->targetname()) : nullptr) {
                         inventory->open_shop(*v, barter->stage, barter->vendor_state);
+                        if (scene) {
+                            scene->holster_command(true); // client.dll 0x1016ef73
+                        }
                         inventory_open = true;
                         sheet_open = false;
                     } else {
@@ -9919,10 +10009,18 @@ int run(const Options& options) {
                 // A container opened: its loot screen (docs/scripting/containers.md).
                 if (const auto box = session->world().take_loot_request()) {
                     inventory->open_loot(session->world(), *box);
+                    if (scene) {
+                        scene->holster_command(true); // client.dll 0x1016f0f5
+                    }
                     inventory_open = true;
                     sheet_open = false;
                 }
                 if (!inventory_open) {
+                    // Closed: the weapon the window put away given back
+                    // (client.dll 0x1016f302, inven_holster).
+                    if (scene && (inventory->shopping() || inventory->looting())) {
+                        scene->holster_command(false);
+                    }
                     inventory->close_shop();
                     if (inventory->looting()) {
                         sim::World& w = session->world();
@@ -10354,6 +10452,9 @@ int run(const Options& options) {
             std::string stealth_shot = session && scene ? scene->stealth_shot() : std::string();
             if (stealth_shot.empty() && picking != sim::kNoEntity) {
                 stealth_shot = "Intrusion";
+            }
+            if (scene) {
+                scene->settle_zoom(camera);
             }
             if (menu_open || creating) {
                 // The game waits.

@@ -362,6 +362,28 @@ A gun whose `Secondary` is `Zoom_Out_Loop` has a scope: the Remington M700 (`Sco
 
 Going in plays the zoom block's `zoom_out` sound and coming back plays `zoom_in`: the original's sound types 9 and 4, the other way round from their names. Both name `PLACEHOLDER/weapons/zoom_*.wav`, which does not exist, so zooming is silent ([CONTENT_ISSUES.md](../CONTENT_ISSUES.md#42-items-confirmed-unless-noted)). TAB waits for the last secondary's `Attack_Rate`, then holds both attacks for it (`0x102383b0`, the toggle's too). Putting the gun away ends the zoom. Reloading does not end it.
 
+**Letting go.** The zoom ends whenever the gun is put away. `CWeaponRanged`'s `Holster` (`0x10239d10`, slot 0x4f0) sets the player's `m_iFOV` (+0x1e78) back to 0 and the scope's range (+0x914) to −1, so it comes back unzoomed. The gun is put away:
+
+- by a switch to another weapon, or by its being dropped or taken away (`Weapon_Switch`, `Weapon_Equip`, `RemovePlayerItem`, `RemoveAllItems`);
+- at death (`0x10163af0`, which also zeroes the fov, `0x10163db5`);
+- in the claws or the beast's form;
+- when a physics object is picked up (`player_pickup`, `0x1040cfd0`);
+- for every conversation ([dialogue.md](../formats/dialogue.md#weapons));
+- while a shop or loot window is open (below).
+
+`togglecamera` (Z) with a gun that has `Scope_Ranges` sends `force_sniper_third_person` (`client.dll` `0x100ff86c`). On the server (`0x100d60c0`) that lets a zoomed scope go back to its first unzoomed range (`0x1023a2a0`), the gun staying out, whichever way the view flips. Nothing else ends it: the camera does not check the fov, so a scope can zoom in third person.
+
+A shop's and a loot window's opening sends `inven_holster dontunholster` (`client.dll` `0x1016ef73`, `0x1016f0f5`), and their closing `inven_holster` (`0x1016f302`). The plain inventory sends neither. `inven_holster` (`vampire.dll` `0x100d5f10`) toggles:
+
+- With a weapon in hand, it takes the empty hands.
+- With the empty hands, a flag (`0x106e7e90`) left by an earlier `dontunholster` is cleared and nothing more happens.
+- Otherwise, with no argument, it takes back the last weapon (`SelectLastItem`), unless the player is busy (`0x101681a0`: a handle at +0xfe8, +0x1040, +0x19c0 or +0x19cc, or +0x1eb8 set, among other checks).
+- With `dontunholster`, it sets the flag.
+
+So a window opened with a gun in hand puts it away and gives it back unzoomed. One opened with the empty hands leaves them. A shop opened from a conversation finds the hands empty already, and the conversation's end brings the weapon back. *OpenBL's:* the busy test is not traced through, so the player is never busy.
+
+Code: the viewer's `drop_zoom`, `settle_zoom` (the fov let go walking or not), `holster_command`, `talk_began` and `talk_ended`.
+
 **The sway.** While the gun is in hand, two phases turn (`0x10236130`), one for pitch and one for yaw. Each turns at a speed picked at random from the item's `ZoomSwayDeltaMagnitudeMin` to `Max`, in radians a second (defaults 0.6 and 3). The speed lasts for a stretch picked from `ZoomSwayTimerMin` to `Max` seconds (0.5 and 2), easing from the last speed to the new one over the stretch (`0x10235bf0`). Zoomed, the view's punch is held at least at sin(phase) × 6 (1 − t) degrees, t being the weapon feat's value over 10 (at most 1). A novice's scope wanders up to 6 degrees; at 10 it holds still. The kick still throws the view past it. `client.dll` reads the same keys but never uses them. Code: `sim::ScopeSway`, `sim::ViewPunch::at_least`. Tests: "Zoom: the scoped guns' ranges, and the sway by the weapon feat" in `tests/test_ranged.cpp`.
 
 ### Botches and jams
@@ -434,7 +456,7 @@ Code: `sim::Character::next_best_weapon`; the viewer's `switch_from_empty`. Test
 
 ### Under water
 
-No gun fires with the player's eyes under water (water level 3). `ItemPostFrame` (`vampire.dll` `0x10254001`) runs `HandleFireOnEmpty` in place of the attack unless the weapon has `m_bFiresUnderwater` (+0x8b4), and no item sets it. So the trigger only clicks as an empty gun's does. Code: the viewer's `fire`.
+Every gun fires under water. `ItemPostFrame` (`vampire.dll` `0x10254001`) would run `HandleFireOnEmpty` in place of the attack with the eyes under water (water level 3). It does that only for a weapon without `m_bFiresUnderwater` (+0x8b4, named in the data description). The base weapon's constructor (`0x101ee2e0`) clears that flag, but `CWeaponRanged`'s (`0x10238070`) sets it, and so do the melee weapons' (`0x103e9ac0`). No item turns it off, so the check never bites. (OpenBL briefly made guns click under water, in 3d7a19e, before this was found.)
 
 ### Recoil
 

@@ -52,6 +52,10 @@ From the shipped files, the names in `vampire.dll` (`CDialog::GetStartingLine`, 
   - The `vampire` module's `OneOfSet(i, n)` holds for one of n choices a frame: the engine's frame count modulo n against i − 1 (0x10196c50). Of the replies offered together, one of a set shows (589 conditions in `ji`, `doll1`–`doll4` and `clinic_guard`).
   - `pc.CalcFeat(name)` gives a feat's value. `pc.BumpStat(stat, n)` raises a stat a point a step while it is below 5.
 
+### Weapons
+
+The player talks with the empty hands, whoever begins the conversation. The player's start of a conversation (`vampire.dll` `0x10178280`) is reached from use (`CBasePlayer::PlayerUse`) and from the NPC's `TASK_START_PLAYER_DIALOG`. It notes whether the weapon in hand has its +0x870 set (player +0x1e01), then takes `item_w_unarmed` (`SelectItem`). That puts a gun away and lets its [zoom](../scripting/melee.md#zoom) go. As the conversation ends (`0x10178400`) the noted weapon comes back (`SelectLastItem`, `0x10170b50`). The guns' constructor (`0x10238070`) and the melee weapons' and fists' (`0x103e9ac0`) set +0x870; the empty hands' (`0x103f53f0`) do not. Code: the viewer's `talk_began` and `talk_ended`.
+
 ## Talkers' inputs and outputs
 
 Every NPC and payphone with a `dialogname` can be talked to, and maps and scripts steer that through these hooks (vampire.dll's CAI_BaseNPCTroika and CBaseCombatCharacter):
