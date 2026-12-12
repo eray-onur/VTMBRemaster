@@ -3140,7 +3140,10 @@ public:
             }
             fortitude_struck_ = std::move(hard);
         }
-        if (trail > 0 || hidden > 0.0f || shielded || !shielded_npcs_.empty()) {
+        // Refracting particles (Obfuscate's broken cover:
+        // docs/PARTICLES.md#refracting) need the frame's copy too; whether
+        // there are any is known once a view is drawn, so the frame after.
+        if (trail > 0 || hidden > 0.0f || shielded || !shielded_npcs_.empty() || particles_refracting_) {
             if (!feedback_) {
                 feedback_ = std::make_unique<render::ScreenFeedback>(device_);
             }
@@ -3148,24 +3151,35 @@ public:
             cmd.begin_render_target(feedback_->scene(), black);
             draw_view(cmd, main);
             cmd.end_render_target();
-            // Blood Shield's highlight over the body: a Refract material, so
-            // the frame is copied and the body drawn again over the copy,
-            // bending what lies behind it (render fx 0x24; struck, 0x25's
-            // brighter highlights/Bloodshield_Hit_character).
-            if ((body_shielded_ != 0 || !shielded_npcs_.empty() || hidden > 0.0f) && characters_) {
-                const rhi::Texture& behind = feedback_->scene().texture();
+            particles_refracting_ = particles_->has_refracting();
+            // What refracts the frame: it is copied, and they are drawn on
+            // into the scene (which keeps its depth) from the copy, in the
+            // original's order (CViewRender, client.dll 0x1019a31f): the
+            // particles, then Obfuscate's highlights. Blood Shield's
+            // highlight is a Refract material over the body the same way
+            // (render fx 0x24; struck, 0x25's brighter
+            // highlights/Bloodshield_Hit_character).
+            const bool bodies = (body_shielded_ != 0 || !shielded_npcs_.empty() || hidden > 0.0f) && characters_;
+            if (bodies || particles_refracting_) {
+                const rhi::Texture& behind = feedback_->copy_scene(cmd);
                 const float w = static_cast<float>(behind.desc().width), h = static_cast<float>(behind.desc().height);
-                feedback_->begin_refracted(cmd);
-                if (body_shielded_ != 0) {
+                cmd.resume_render_target(feedback_->scene());
+                if (particles_refracting_) {
+                    particles_->draw_refracting(cmd, behind);
+                }
+                if (bodies && body_shielded_ != 0) {
                     characters_->draw_refraction(cmd, render::CharacterRenderer::kPlayerBody,
                                                  body_shielded_ == 2 ? "highlights/Bloodshield_Hit_character"
                                                                      : "highlights/Bloodshield_character",
                                                  behind, w, h);
                 }
-                for (const auto& [body, hit] : shielded_npcs_) {
-                    characters_->draw_refraction(cmd, body,
-                                                 hit ? "highlights/Bloodshield_Hit_character" : "highlights/Bloodshield_character",
-                                                 behind, w, h);
+                if (bodies) {
+                    for (const auto& [body, hit] : shielded_npcs_) {
+                        characters_->draw_refraction(cmd, body,
+                                                     hit ? "highlights/Bloodshield_Hit_character"
+                                                         : "highlights/Bloodshield_character",
+                                                     behind, w, h);
+                    }
                 }
                 // Obfuscate's cover: highlights/Obfuscate_character (a
                 // Refract material: what is behind, rippled) over the
@@ -3173,7 +3187,7 @@ public:
                 // its hands, by how far under cover the player is
                 // (CViewRender::DrawObfuscatedEntities, 0x1019a560, and
                 // C_BaseViewModel::DrawModel, 0x100aba00).
-                if (hidden > 0.0f) {
+                if (bodies && hidden > 0.0f) {
                     if (body_cover_ > 0.0f) {
                         characters_->draw_refraction(cmd, render::CharacterRenderer::kPlayerBody,
                                                      "highlights/Obfuscate_character", behind, w, h, body_cover_, true);
@@ -3202,6 +3216,7 @@ public:
             feedback_->reset();
         }
         draw_view(cmd, main);
+        particles_refracting_ = particles_->has_refracting();
         lap("draw: main view");
     }
 
@@ -3573,6 +3588,8 @@ private:
     game::ObfuscateLook obfuscate_look_;
     float obfuscate_look_time_ = 0.0f;
     float body_cover_ = 0.0f;
+    // The main view last drawn held refracting particles.
+    bool particles_refracting_ = false;
     std::optional<game::CameraView> player_view_;
     formats::Vec3 player_view_feet_{}; // Where the player stood when it was placed.
     game::BodyAnimator body_animator_;

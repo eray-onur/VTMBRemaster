@@ -57,6 +57,22 @@ Blending happens in gamma space, as in the original (see [RENDERING.md](RENDERIN
 
 Particles are sorted back to front each frame and drawn in batches of up to 1,024 per sprite, with their data in the per-draw shader data.
 
+## Refracting
+
+A definition with a `normal` (`particles/<normal>.tga`; 33 of the 1,594) is a refracting particle: what is behind it shows through it bent, as through uneven glass. Obfuscate's broken cover is one (`d_obfuscate_broken_fx1`: `dominateember` with `bubbles_normal`, forty a second from the player's spine for ten seconds after a break, each following the body by four tenths of its motion, so a runner leaves them behind), as are Dominate's and Dementation's marks on their targets, Potence's body glow, the bullet trails' wake and the flamethrower's haze.
+
+The original (`stdshader_dx8.dll`'s `RefractParticle`, `0x1000ba20`, with `vsh/refractparticle.vcs`) draws it with the sprite, the normal map and a copy of the frame so far, blending one × its result + the frame × its alpha:
+
+- **bend**: the copy is read where the pixel is, moved along the quad's two axes on the screen (a unit of each through the view's projection) by the normal map's red and green, each −1 to 1, times the particle's `refract`. `refract` is 1 unless given (`engine.dll`'s key table, `0x201a849c`) and usually a curve (`"0,1,1,0"`: none, full, none over the particle's life).
+- **result** = the sprite's colour × the particle's colour, plus (1 − the sprite's alpha × `mask`) × the bent copy × the normal map's alpha; the frame as it is shows by the rest of the normal map's alpha. So where the normal map is clear the particle is an ordinary one, and where it is solid the frame is replaced by its bent copy.
+- **The normal map as the engine keeps it** (its atlas `engine/supertexture_dudv`, signed; the conversion at `engine.dll` `0x200cc239`): where a texel's blue is under 253, red and green less 127 are the bend and alpha is as drawn; where it is 253 or more (the flat blue of a normal map's border) there is no bend and no alpha.
+- **Least**: a particle refracts only while its `refract` is over 0.01 in size (`0x200cef5c`); under that it is drawn as an ordinary sprite.
+- **Order** (`client.dll`'s `CViewRender`, `0x1019a31f`): the frame is copied once the translucent pass is done, then the particles are drawn, then Obfuscate's highlights.
+
+OpenBL (`ParticleSystem::collect` gives each such quad its `normal_map` and `refract`; `ParticleRenderer::draw_refracting`; `particle_refract.hlsl`): the refracting quads are left out of the translucent pass. When the view last drawn held any, the viewer draws the view into the screen feedback's target, copies it (`ScreenFeedback::copy_scene`) and goes on drawing into it, with its depth (`CommandList::resume_render_target`): the refracting particles, then the highlights that refract the same copy ([RENDERING.md](RENDERING.md#refract)). Test: `tests/test_particle_system.cpp`. `--third-person --clan Nosferatu --discipline Obfuscate,2 --hold W@3.5 --capture-at 4.6` shows the broken cover's haze trailing the runner.
+
+*OpenBL's:* the quad's axes are taken as its own unit axes, rolled with it (where the engine fills the shader's tangent and binormal was not found). The refracting quads show a frame after their effect first has one, and in the main view only (not in water's reflection or a monitor's picture). A spawn block's own `refract` scale is not read.
+
 ## Calibration against the original
 
 Capture: the barrel fire among the bums in `sm_hub_1` (`BarrelFireEmitter`, camera 772.13 −2429.87 −53.9, pitch 11.19, yaw 89.05; clip in the git-ignored `docs/gameplay_footages/particle_captures/`). The time-averaged red brightness of a column above the barrel (rows 350 / 370 / 390 / 410 of a 1280 × 720 frame):
@@ -91,6 +107,6 @@ So `bounds` is the box's half-width, and the drops are thin because the sprite k
 - `width` and `height` scale the sprite along its own axes, before its `rotation` rolls it: Dominate's trance flame (rotation 90, width growing 1 to 3, height 1 to -1 at random) is a narrow flame stretching upward from the victim's head, as in the original's footage. OpenBL rolled first and scaled along the view's axes until 2026-12-07, which made it a wide blob over the face.
 - `flat` 1: the particle lies in its effect's own horizontal plane, facing the effect's up axis, instead of facing the eye (Dominate's crown 100 across under an entranced victim, Blood Boil's ground ring); OpenBL drew such particles facing the eye until 2026-12-07. Test: `tests/test_particle_system.cpp`.
 - `Depth_offset`: the engine reads it into the definition (`engine.dll` `0x200c8cb0`) and takes it off each particle's depth along the view when it sorts an effect's particles (`0x200cf244`, `0x200cf4e0`, `0x200cf560`), so a negative offset is drawn sooner, behind the rest; OpenBL sorts by the distance less the offset. Effects drawn in the view (`ScreenCenter`, `ScreenBorder`) are also set that much farther ahead, at the same size: measured on the original's footage (`docs/gameplay_footages/`), Dominate's cast crown (15 across at -10) spans 0.87 of the view, as it does 12 units ahead, and Blood Strike's rings (39 at -20) as at 22; two units ahead neither would show. What in `client.dll` does this was not found. (For a few hours on 2026-12-07 OpenBL took the sort for the whole of it and set them two units ahead: Dominate's crown went off the screen.) They draw over the world (no depth test, after every other translucent), as the original draws the view model's space after the world.
-- `collide`'s `self` (bounce, gravity, friction) and `vdecal` decals; collisions with displacements and props; `refract` and `normal` (refracting effects).
+- `collide`'s `self` (bounce, gravity, friction) and `vdecal` decals; collisions with displacements and props.
 - Rain: the 1.6× brighter streak peaks; the splashes and ripple rings not compared yet.
 - The light that fire effects cast (the original lights the bums around the barrel; probably a separate dynamic light).

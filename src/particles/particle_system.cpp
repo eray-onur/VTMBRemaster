@@ -17,7 +17,8 @@ constexpr float kMaxStep = 1.0f / 30.0f;
 
 constexpr std::array<const char*, static_cast<std::size_t>(Key::Count)> kKeyNames{
     "size", "width", "height", "rotation", "color", "red", "green", "blue", "mask", "movealign",
-    "x_speed", "y_speed", "z_speed", "elevation_speed", "radius_speed", "theta_speed", "phi_speed", "parent_speed"};
+    "x_speed", "y_speed", "z_speed", "elevation_speed", "radius_speed", "theta_speed", "phi_speed", "parent_speed",
+    "refract"};
 constexpr std::array<const char*, static_cast<std::size_t>(SpawnKey::Count)> kSpawnKeyNames{
     "x", "y", "z", "elevation", "radius", "theta", "phi", "red", "green", "blue", "color", "mask", "size", "width",
     "height", "rotation", "timescale", "rate", "burst"};
@@ -95,6 +96,7 @@ const Definition* ParticleLibrary::find(std::string_view name) {
     def.max_frames = block.curve("max_frames");
     def.loop = block.curve("loop");
     def.sprite = text_ptr(block, "sprite");
+    def.normal = text_ptr(block, "normal");
     def.precipitation = at0(block.curve("precipitation"), 0.0f) != 0;
     def.depth_offset = at0(block.curve("depth_offset"), 0.0f);
     def.flat = at0(block.curve("flat"), 0.0f) != 0;
@@ -522,6 +524,15 @@ void ParticleSystem::collect(std::vector<ParticleQuad>& out) const {
             q.normal = to_world({0.0f, 0.0f, 1.0f});
         }
         q.sprite = sprite;
+        // A particle refracts while its `refract` is over 0.01; under that
+        // it is an ordinary sprite (engine.dll 0x200cef5c).
+        if (p.def->normal && !p.def->normal->empty()) {
+            const float refract = value(p, Key::Refract, 1.0f);
+            if (std::fabs(refract) > Definition::kRefractLeast) {
+                q.normal_map = p.def->normal;
+                q.refract = refract;
+            }
+        }
         q.depth_offset = p.def->depth_offset;
         out.push_back(q);
     }

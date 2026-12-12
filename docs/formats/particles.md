@@ -61,7 +61,7 @@ The most common keys, with their probable meaning from names and values. All unc
 | `loop` | 427 | repeat the effect |
 | `depth_offset`, `sortfront`, `no_z_test` | 594, 191, 25 | draw order and depth testing |
 | `flat`, `movealign` | 108, 368 | orientation: lie flat, or align with motion |
-| `refract` | 34 | refraction strength (with `normal`) |
+| `refract` | 34 | how far a particle with a `normal` bends what is behind it: 1 unless given, none under 0.01 ([PARTICLES.md](../PARTICLES.md#refracting)) |
 | `spawn`: `particle`, `rate`, `burst`, `loop`, `x`/`y`/`z`, `radius`, `theta`, `phi`, `timescale` | | child emitter: which effect, emission rate and burst, position in Cartesian or spherical coordinates |
 | `collide`/`self`: `bounce`, `gravity`, `friction` | 54 | physics on collision |
 | `collide`/`decal`: `vdecal_first`, `vdecal_last` | 81 | decals left where particles hit |

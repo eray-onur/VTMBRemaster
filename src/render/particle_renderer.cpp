@@ -4,6 +4,7 @@
 #include "openbl/formats/image_read.hpp"
 
 #include "openbl_particle_ps.h"
+#include "openbl_particle_refract_ps.h"
 #include "openbl_particle_vs.h"
 
 #include <algorithm>
@@ -180,6 +181,7 @@ void ParticleRenderer::collect_quads(Emitter& em) {
         return;
     }
     em.system->collect(em.quads);
+    em.refracting = std::any_of(em.quads.begin(), em.quads.end(), [](const auto& q) { return q.normal_map != nullptr; });
     if (!em.frame) {
         return;
     }
@@ -260,6 +262,12 @@ void ParticleRenderer::create_pipeline() {
     // Effects drawn in the view: over the world, whatever stands in front.
     pd.depth_test = false;
     view_pipeline_ = device_.create_pipeline(pd);
+    // Refracting particles: the sprite, the normal map and the frame behind.
+    pd.depth_test = true;
+    pd.pixel.spirv = openbl_particle_refract_ps;
+    pd.pixel_entry = "ps_refract";
+    pd.texture_count = 3;
+    refract_pipeline_ = device_.create_pipeline(pd);
     rhi::SamplerDesc sd;
     sd.address = rhi::AddressMode::Clamp;
     sampler_ = device_.create_sampler(sd);
@@ -286,17 +294,36 @@ void ParticleRenderer::create_pipeline() {
 
 ParticleRenderer::~ParticleRenderer() = default;
 
-const rhi::Texture* ParticleRenderer::sprite(const std::string& name) {
+const rhi::Texture* ParticleRenderer::sprite(const std::string& name, bool normal) {
     if (auto it = sprite_by_definition_.find(&name); it != sprite_by_definition_.end()) {
         return it->second;
     }
-    const std::string key = lower(name);
+    const std::string file = lower(name);
+    const std::string key = normal ? "normal:" + file : file;
     auto it = sprites_.find(key);
     if (it == sprites_.end()) {
         std::unique_ptr<rhi::Texture> tex;
-        if (auto data = assets_.read("particles/" + key + ".tga")) {
+        if (auto data = assets_.read("particles/" + file + ".tga")) {
             try {
-                const auto image = formats::decode_tga(*data);
+                auto image = formats::decode_tga(*data);
+                if (normal) {
+                    // As the engine puts a normal map in its signed atlas
+                    // (engine.dll 0x200cc239): red and green less 127 as
+                    // signed bytes (kept here about 128), blue dropped,
+                    // alpha halved (the same share of its range); a pixel
+                    // whose blue is 253 or more is no normal at all.
+                    for (std::size_t p = 0; p + 3 < image.rgba.size(); p += 4) {
+                        std::uint8_t* px = &image.rgba[p];
+                        if (px[2] >= 0xfd) {
+                            px[0] = px[1] = 128;
+                            px[3] = 0;
+                        } else {
+                            px[0] = static_cast<std::uint8_t>(px[0] + 1);
+                            px[1] = static_cast<std::uint8_t>(px[1] + 1);
+                        }
+                        px[2] = 255;
+                    }
+                }
                 // A full mip chain (2 x 2 box filter on encoded values), as the
                 // engine builds: small, distant sprites such as the rain's thin
                 // droplet average down instead of sampling their bright core.
@@ -438,10 +465,37 @@ void ParticleRenderer::begin_translucent(const std::array<float, 16>& view_proje
 }
 
 void ParticleRenderer::draw_translucent_item(rhi::CommandList& cmd, std::uint32_t index) {
+    draw_quads(cmd, index, nullptr);
+}
+
+bool ParticleRenderer::has_refracting() const {
+    return std::any_of(emitters_.begin(), emitters_.end(),
+                       [](const Emitter& em) { return em.refracting && !em.quads.empty(); });
+}
+
+void ParticleRenderer::draw_refracting(rhi::CommandList& cmd, const rhi::Texture& behind) {
+    // Another copy (the window's size changed): the groups made for the last are of no use.
+    if (&behind != refract_behind_) {
+        refract_groups_.clear();
+        refract_behind_ = &behind;
+    }
+    for (std::size_t i = 0; i < emitters_.size(); ++i) {
+        if (emitters_[i].refracting) {
+            draw_quads(cmd, static_cast<std::uint32_t>(i), &behind);
+        }
+    }
+}
+
+void ParticleRenderer::draw_quads(rhi::CommandList& cmd, std::uint32_t index, const rhi::Texture* behind) {
     if (index >= emitters_.size() || emitters_[index].quads.empty()) {
         return;
     }
     auto& quads = emitters_[index].quads;
+    // The refracting ones wait for draw_refracting.
+    const auto mine = [&](const particles::ParticleQuad& q) { return (q.normal_map != nullptr) == (behind != nullptr); };
+    if (std::none_of(quads.begin(), quads.end(), mine)) {
+        return;
+    }
     // Back to front within the effect, each particle's distance less its
     // Depth_offset (the engine's sort key: its depth along the view less the
     // offset, engine.dll 0x200cf244; a negative offset draws it sooner,
@@ -463,7 +517,7 @@ void ParticleRenderer::draw_translucent_item(rhi::CommandList& cmd, std::uint32_
     std::copy(pass_fog_.color.begin(), pass_fog_.color.end(), pc.fog);
     pc.fog[3] = pass_fog_.mode();
     pc.eye[3] = pass_fog_.water_z;
-    cmd.set_pipeline(emitters_[index].frame ? *view_pipeline_ : *pipeline_);
+    cmd.set_pipeline(behind ? *refract_pipeline_ : emitters_[index].frame ? *view_pipeline_ : *pipeline_);
     cmd.set_vertex_buffer(*corners_);
     cmd.set_index_buffer(*indices_);
     cmd.push_constants(&pc, sizeof(pc));
@@ -471,30 +525,45 @@ void ParticleRenderer::draw_translucent_item(rhi::CommandList& cmd, std::uint32_
     // Consecutive particles with the same sprite share a draw.
     std::size_t start = 0;
     while (start < quads.size()) {
+        if (!mine(quads[start])) {
+            ++start;
+            continue;
+        }
         const rhi::Texture* tex = sprite(*quads[start].sprite);
+        const rhi::Texture* bumps = behind ? sprite(*quads[start].normal_map, true) : nullptr;
         std::size_t end = start;
         data_.clear();
         // Sprites keep their shape: the larger side spans the particle's size
         // (the rain's 5 x 25 droplet is a thin streak, as in the original).
         const float tw = static_cast<float>(tex->desc().width), th = static_cast<float>(tex->desc().height);
         const float aspect_w = tw < th ? tw / th : 1.0f, aspect_h = th < tw ? th / tw : 1.0f;
-        while (end < quads.size() && end - start < kMaxPerDraw && sprite(*quads[end].sprite) == tex) {
+        while (end < quads.size() && end - start < kMaxPerDraw && mine(quads[end]) && sprite(*quads[end].sprite) == tex &&
+               (!behind || sprite(*quads[end].normal_map, true) == bumps)) {
             const auto& q = quads[end];
             // Orientation: 0 facing the camera, 1 along the motion, 2 flat on a surface.
             const bool flat = q.normal[0] != 0 || q.normal[1] != 0 || q.normal[2] != 0;
             const auto& axis = flat ? q.normal : q.velocity;
             data_.insert(data_.end(), {q.position[0], q.position[1], q.position[2], q.width * aspect_w,
                                        q.height * aspect_h, q.rotation,
-                                       flat ? 2.0f : q.align ? 1.0f : 0.0f, 0.0f, q.color[0], q.color[1], q.color[2],
+                                       flat ? 2.0f : q.align ? 1.0f : 0.0f, q.refract, q.color[0], q.color[1], q.color[2],
                                        q.mask, axis[0], axis[1], axis[2], 0.0f});
             ++end;
         }
-        auto& group = bind_groups_[tex];
-        if (!group) {
-            const rhi::Texture* textures[] = {tex};
-            group = device_.create_bind_group(*pipeline_, *sampler_, textures);
+        if (behind) {
+            auto& group = refract_groups_[{tex, bumps, behind}];
+            if (!group) {
+                const rhi::Texture* textures[] = {tex, bumps, behind};
+                group = device_.create_bind_group(*refract_pipeline_, *sampler_, textures);
+            }
+            cmd.set_bind_group(*group);
+        } else {
+            auto& group = bind_groups_[tex];
+            if (!group) {
+                const rhi::Texture* textures[] = {tex};
+                group = device_.create_bind_group(*pipeline_, *sampler_, textures);
+            }
+            cmd.set_bind_group(*group);
         }
-        cmd.set_bind_group(*group);
         cmd.set_shader_data(data_.data(), data_.size() * sizeof(float));
         cmd.draw_indexed(static_cast<std::uint32_t>((end - start) * 6), 0);
         start = end;

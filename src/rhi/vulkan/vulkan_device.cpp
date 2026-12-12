@@ -248,6 +248,12 @@ public:
     }
 
     void begin_render_target(const RenderTarget& rt, const float clear_color[4]) override {
+        begin_target(rt, clear_color);
+    }
+    void resume_render_target(const RenderTarget& rt) override { begin_target(rt, nullptr); }
+
+    // `clear_color` null: what the target holds is kept (resume_render_target).
+    void begin_target(const RenderTarget& rt, const float* clear_color) {
         if (main_begun) {
             throw std::logic_error("render targets must be drawn before the window in a frame");
         }
@@ -259,7 +265,8 @@ public:
                          VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                          VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, 0, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
                          VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
-        image_barrier_fn(cmd, target->depth(), VK_IMAGE_ASPECT_DEPTH_BIT, 1, VK_IMAGE_LAYOUT_UNDEFINED,
+        image_barrier_fn(cmd, target->depth(), VK_IMAGE_ASPECT_DEPTH_BIT, 1,
+                         clear_color ? VK_IMAGE_LAYOUT_UNDEFINED : VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
                          VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
                          VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
                          VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
@@ -269,14 +276,16 @@ public:
         VkRenderingAttachmentInfo color_info{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
         color_info.imageView = target->attachment_view();
         color_info.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-        color_info.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+        color_info.loadOp = clear_color ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
         color_info.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-        std::memcpy(color_info.clearValue.color.float32, clear_color, 4 * sizeof(float));
+        if (clear_color) {
+            std::memcpy(color_info.clearValue.color.float32, clear_color, 4 * sizeof(float));
+        }
         VkRenderingAttachmentInfo depth_info{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
         depth_info.imageView = target->depth_view();
         depth_info.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
-        depth_info.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
-        depth_info.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+        depth_info.loadOp = clear_color ? VK_ATTACHMENT_LOAD_OP_CLEAR : VK_ATTACHMENT_LOAD_OP_LOAD;
+        depth_info.storeOp = VK_ATTACHMENT_STORE_OP_STORE; // Kept for resume_render_target.
         depth_info.clearValue.depthStencil = {1.0f, 0};
         VkRenderingInfo rendering{VK_STRUCTURE_TYPE_RENDERING_INFO};
         rendering.renderArea = {{0, 0}, extent};

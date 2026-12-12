@@ -14,6 +14,7 @@
 #include "openbl/rhi/rhi.hpp"
 
 #include <array>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -92,12 +93,24 @@ public:
     void begin_translucent(const std::array<float, 16>& view_projection, const std::array<float, 3>& right,
                            const std::array<float, 3>& up, const std::array<float, 3>& eye, const Fog& fog = {});
     void draw_translucent_item(rhi::CommandList& cmd, std::uint32_t index);
+    // Refracting particles (a definition with `normal`:
+    // docs/PARTICLES.md#refracting) are left out of the translucent pass,
+    // for they bend a copy of the frame: whether the view last collected
+    // holds any, and their draw, after everything else in that view, into
+    // the same target with `behind` a copy of it as it stands.
+    bool has_refracting() const;
+    void draw_refracting(rhi::CommandList& cmd, const rhi::Texture& behind);
 
     const ParticleStats& stats() const { return stats_; }
 
 private:
     void create_pipeline();
-    const rhi::Texture* sprite(const std::string& name);
+    // A sprite, or a refracting particle's normal map as the engine keeps
+    // it in its atlas.
+    const rhi::Texture* sprite(const std::string& name, bool normal = false);
+    // An effect's particles of the view last collected: the ordinary ones
+    // (`behind` null) or the refracting ones.
+    void draw_quads(rhi::CommandList& cmd, std::uint32_t index, const rhi::Texture* behind);
 
     struct Emitter {
         std::string definition;
@@ -112,6 +125,7 @@ private:
         std::optional<ViewFrame> frame; // Drawn in the view (set_view_frame).
         std::unique_ptr<particles::ParticleSystem> system;
         std::vector<particles::ParticleQuad> quads; // This view's particles (collect_translucent).
+        bool refracting = false; // Some of them refract.
     };
     // This view's particles of `em`, carried out of its view frame if it has one.
     static void collect_quads(Emitter& em);
@@ -126,6 +140,9 @@ private:
     float time_ = 0;
     std::unique_ptr<rhi::Pipeline> pipeline_;
     std::unique_ptr<rhi::Pipeline> view_pipeline_; // For effects drawn in the view: no depth test.
+    std::unique_ptr<rhi::Pipeline> refract_pipeline_; // Refracting particles.
+    std::map<std::array<const rhi::Texture*, 3>, std::unique_ptr<rhi::BindGroup>> refract_groups_;
+    const rhi::Texture* refract_behind_ = nullptr; // The copy those were made for.
     std::unique_ptr<rhi::Sampler> sampler_;
     std::unique_ptr<rhi::Buffer> corners_;
     std::unique_ptr<rhi::Buffer> indices_;

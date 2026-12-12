@@ -73,18 +73,18 @@ void ScreenFeedback::draw(rhi::CommandList& cmd, const rhi::Texture& frame, cons
     cmd.draw_indexed(6);
 }
 
-void ScreenFeedback::begin_refracted(rhi::CommandList& cmd) {
+const rhi::Texture& ScreenFeedback::copy_scene(rhi::CommandList& cmd) {
     const float black[4] = {0, 0, 0, 1};
     cmd.begin_render_target(*refracted_, black);
     draw(cmd, scene_->texture(), scene_->texture(), *white_, 0.0f, 0.0f, 0.0f);
-    use_refracted_ = true;
+    cmd.end_render_target();
+    return refracted_->texture();
 }
 
 void ScreenFeedback::combine(rhi::CommandList& cmd, float inset, float alpha, float blur, const rhi::Texture* mask) {
     const std::size_t next = 1 - current_;
     const float black[4] = {0, 0, 0, 1};
-    const rhi::Texture& view = use_refracted_ ? refracted_->texture() : scene_->texture();
-    use_refracted_ = false;
+    const rhi::Texture& view = scene_->texture();
     cmd.begin_render_target(*combined_[next], black);
     // Starting clean: the frame alone.
     draw(cmd, view, combined_[current_]->texture(), mask ? *mask : *white_, inset, fresh_ ? 0.0f : alpha, blur);

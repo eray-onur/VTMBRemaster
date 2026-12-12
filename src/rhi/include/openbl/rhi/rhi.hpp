@@ -178,6 +178,10 @@ public:
     // anything is drawn to the window.
     virtual void begin_render_target(const RenderTarget& target, const float clear_color[4]) = 0;
     virtual void end_render_target() = 0;
+    // Draws on into `target` as its last end_render_target() this frame
+    // left it, colour and depth: for a pass that samples a copy of what was
+    // drawn so far and still needs the scene's depth.
+    virtual void resume_render_target(const RenderTarget& target) = 0;
     // Clears the depth of whatever is being drawn to (e.g. after a 3D skybox).
     virtual void clear_depth() = 0;
 };

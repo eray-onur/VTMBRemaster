@@ -27,7 +27,7 @@ using Curve = std::optional<formats::ParticleCurve>;
 // Curves a particle definition can animate over its life.
 enum class Key : std::uint8_t {
     Size, Width, Height, Rotation, Color, Red, Green, Blue, Mask, MoveAlign,
-    XSpeed, YSpeed, ZSpeed, ElevationSpeed, RadiusSpeed, ThetaSpeed, PhiSpeed, ParentSpeed, Count
+    XSpeed, YSpeed, ZSpeed, ElevationSpeed, RadiusSpeed, ThetaSpeed, PhiSpeed, ParentSpeed, Refract, Count
 };
 // Values of a spawn block (placement, modulation of its children, emission).
 enum class SpawnKey : std::uint8_t {
@@ -48,6 +48,13 @@ struct Definition {
     std::array<Curve, static_cast<std::size_t>(Key::Count)> curves;
     Curve fps, frames, min_frames, max_frames, loop;
     const std::string* sprite = nullptr; // Null or empty: invisible (an emitter).
+    // "normal": a second texture that makes it a refracting particle (the
+    // engine's RefractParticle shader): what is behind shows bent through
+    // it where its alpha is high, by `refract`. Null or empty: none.
+    const std::string* normal = nullptr;
+    // A particle refracts only while its `refract` is over this; under it,
+    // it is an ordinary sprite (engine.dll 0x200cef5c).
+    static constexpr float kRefractLeast = 0.01f;
     std::vector<SpawnDefinition> spawns;
     // "precipitation": spawned in a box around the viewer by an effect that follows it.
     bool precipitation = false;
@@ -108,6 +115,8 @@ struct ParticleQuad {
     Vec3 velocity{};
     Vec3 normal{};                     // Non-zero: lies flat on a surface facing this way (collision decals).
     const std::string* sprite = nullptr; // Stable per definition, usable as a cache key.
+    const std::string* normal_map = nullptr; // A refracting particle's normal map (as `sprite`), or null.
+    float refract = 0;                 // Its `refract` now: how far it bends what is behind.
     float depth_offset = 0;            // Its definition's Depth_offset (in the view only).
 };
 

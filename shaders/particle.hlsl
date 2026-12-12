@@ -1,5 +1,5 @@
 // Particles: quads built from per-particle shader data (4 float4 per particle:
-// position and width; height, roll and orientation; additive colour and mask;
+// position and width; height, roll, orientation and refract; additive colour and mask;
 // velocity, or the surface normal of a collision decal). Orientation 0 faces
 // the camera, 1 stretches along the motion (movealign), 2 lies flat. Drawn with premultiplied blending, so a particle
 // both adds light (colour) and darkens what is behind it (mask).
@@ -26,6 +26,10 @@ struct VSOutput {
     [[vk::location(0)]] float2 uv : TEXCOORD0;
     [[vk::location(1)]] nointerpolation float4 color : COLOR0; // rgb additive, a mask.
     [[vk::location(2)]] float2 depth_z : TEXCOORD1; // View depth, world z (for fog).
+    // A refracting particle's: where a whole normal-map value along its
+    // texture's u (xy) and v (zw) moves the lookup of the frame behind.
+    [[vk::location(3)]] nointerpolation float4 bend : TEXCOORD2;
+    [[vk::location(4)]] float3 clip : TEXCOORD3; // Clip x, y and w: where on the frame the pixel is.
 };
 
 VSOutput vs_main(VSInput input) {
@@ -34,6 +38,7 @@ VSOutput vs_main(VSInput input) {
     const float3 center = d0.xyz;
     const float half_w = d0.w * 0.5, half_h = d1.x * 0.5;
     float3 world;
+    float3 along_u, along_v; // The quad's texture axes in the world, unit.
     const float s = sin(radians(d1.y)), c = cos(radians(d1.y));
     // Width and height are the sprite's own (scaled, then rolled): a flame
     // turned upright by its rotation stretches upward by its width
@@ -47,17 +52,29 @@ VSOutput vs_main(VSInput input) {
         const float3 t = normalize(cross(n, abs(n.z) < 0.9 ? float3(0, 0, 1) : float3(1, 0, 0)));
         const float3 b = cross(n, t);
         world = center + t * r.x + b * r.y;
+        along_u = t * c + b * s;
+        along_v = t * s - b * c;
     } else if (d1.z > 0.5 && dot(d3.xyz, d3.xyz) > 1e-6) {
         // movealign: the quad's height runs along the motion, its width across the view.
         const float3 axis = normalize(d3.xyz);
         float3 side = cross(axis, normalize(pc.eye.xyz - center));
         side = dot(side, side) > 1e-8 ? normalize(side) : pc.right.xyz;
         world = center + side * (input.corner.x * half_w) + axis * (input.corner.y * half_h);
+        along_u = side;
+        along_v = -axis;
     } else {
         world = center + pc.right.xyz * r.x + pc.up.xyz * r.y;
+        along_u = pc.right.xyz * c + pc.up.xyz * s;
+        along_v = pc.right.xyz * s - pc.up.xyz * c;
     }
     VSOutput output;
     output.position = mul(pc.view_projection, float4(world, 1.0));
+    // The engine's RefractParticle vertex shader (shaders/vsh/refractparticle.vcs):
+    // the tangent and binormal through the view-projection, over w, times
+    // the particle's refract; used as an offset in the frame's own size.
+    output.clip = output.position.xyw;
+    const float amount = d1.w / max(output.position.w, 1e-3);
+    output.bend = float4(mul(pc.view_projection, float4(along_u, 0.0)).xy, mul(pc.view_projection, float4(along_v, 0.0)).xy) * amount;
     output.uv = float2(input.corner.x * 0.5 + 0.5, 0.5 - input.corner.y * 0.5);
     output.color = d2;
     output.depth_z = float2(output.position.w, world.z);

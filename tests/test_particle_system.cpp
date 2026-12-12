@@ -52,6 +52,44 @@ TEST_CASE("Particle emission by rate and burst") {
     CHECK(n <= 32);
 }
 
+TEST_CASE("Refracting particles: a normal map, while refract is over the engine's least") {
+    auto lib = library({
+        {"particles/emitter.txt",
+         R"(Particle { spawn { particle "haze" burst "1" } spawn { particle "glass" burst "1" } spawn { particle "plain" burst "1" } })"},
+        // Obfuscate's broken cover (d_obfuscate_broken_fx1) in small.
+        {"particles/haze.txt", R"(Particle { frames "300" sprite "ember" normal "bubbles_normal" size "10" refract "0,1,1,0" })"},
+        {"particles/glass.txt", R"(Particle { frames "300" sprite "pane" normal "pane_normal" size "20" })"},
+        {"particles/plain.txt", R"(Particle { frames "300" sprite "dot" size "30" refract "1" })"},
+    });
+    ParticleSystem s(lib, "emitter", {0, 0, 0});
+    s.advance(1.0f / 30.0f);
+    const auto of = [&](float size) {
+        for (const auto& q : quads(s)) {
+            if (q.width == doctest::Approx(size)) {
+                return q;
+            }
+        }
+        FAIL("no quad of that size");
+        return ParticleQuad{};
+    };
+    REQUIRE(quads(s).size() == 3);
+    // Just spawned, its refract is still under 0.01: an ordinary sprite.
+    CHECK(of(10.0f).normal_map == nullptr);
+    // Without the key a particle with a normal map refracts in full (the
+    // key table's default, engine.dll 0x201a849c).
+    REQUIRE(of(20.0f).normal_map != nullptr);
+    CHECK(*of(20.0f).normal_map == "pane_normal");
+    CHECK(of(20.0f).refract == doctest::Approx(1.0f));
+    // Without a normal map there is nothing to refract through.
+    CHECK(of(30.0f).normal_map == nullptr);
+
+    s.advance(5.0f); // Half its ten seconds: the curve's flat top.
+    REQUIRE(of(10.0f).normal_map != nullptr);
+    CHECK(*of(10.0f).normal_map == "bubbles_normal");
+    CHECK(of(10.0f).refract == doctest::Approx(1.0f).epsilon(0.02));
+    CHECK(of(30.0f).normal_map == nullptr);
+}
+
 TEST_CASE("Particle motion and placement") {
     auto lib = library({
         {"particles/emitter.txt", R"(Particle { spawn { particle "riser" burst "1" radius "10" theta "90" phi "0" z "5" } })"},
