@@ -91,7 +91,7 @@ void usage() {
                  "  openbl-cli bsp pak <map> [game-dir]\n"
                  "  openbl-cli bsp pak-cat <map> <path> [game-dir]\n"
                  "  openbl-cli bsp export <map> <out.obj> [game-dir]\n"
-                 "  openbl-cli bsp trace <map> x0 y0 z0 x1 y1 z1 [player] [game-dir]   collision trace\n"
+                 "  openbl-cli bsp trace <map> x0 y0 z0 x1 y1 z1 [player|sneaking] [game-dir]   collision trace\n"
                  "  openbl-cli sim <map> [seconds] [game-dir] [--clan NAME] [--female] [--input TARGET,INPUT[,PARAM]]...\n"
                  "      run a map's entity I/O and scripts, printing each input and statement\n"
                  "  openbl-cli image compare <reference> <candidate> [x y w h]\n"
@@ -1118,10 +1118,12 @@ bool face_is_drawn(const formats::BspFile& bsp, const formats::BspFace& face) {
 
 int cmd_bsp(const std::vector<std::string_view>& args) {
     if (args.size() >= 9 && args[1] == "trace") {
-        // trace <map> x0 y0 z0 x1 y1 z1 [player] [game-dir]: a box (or point)
-        // trace through the world and its solid brush entities, next to the
-        // leaf-based line-of-sight test.
-        const bool player = args.size() >= 10 && args[9] == "player";
+        // trace <map> x0 y0 z0 x1 y1 z1 [player|sneaking] [game-dir]: a box (or
+        // point) trace through the world and its solid brush entities, next
+        // to the leaf-based line-of-sight test. The box is the player's hull,
+        // standing or in sneak mode.
+        const bool sneaking = args.size() >= 10 && args[9] == "sneaking";
+        const bool player = sneaking || (args.size() >= 10 && args[9] == "player");
         const vfs::GameFileSystem gfs(game_dir_arg(args, player ? 10 : 9), game_mods());
         const auto bsp = load_map(gfs, args[2]);
         sim::World world(bsp);
@@ -1129,7 +1131,7 @@ int cmd_bsp(const std::vector<std::string_view>& args) {
         auto num = [&](std::size_t i) { return std::strtof(std::string(args[i]).c_str(), nullptr); };
         const formats::Vec3 a{num(3), num(4), num(5)}, b{num(6), num(7), num(8)};
         const formats::Vec3 mins = player ? formats::Vec3{-16, -16, 0} : formats::Vec3{};
-        const formats::Vec3 maxs = player ? formats::Vec3{16, 16, 72} : formats::Vec3{};
+        const formats::Vec3 maxs = player ? formats::Vec3{16, 16, sneaking ? 36.0f : 72.0f} : formats::Vec3{};
         const sim::Trace t = world.trace(a, b, mins, maxs);
         std::cout << "fraction " << t.fraction << " end " << t.end[0] << " " << t.end[1] << " " << t.end[2] << " normal "
                   << t.normal[0] << " " << t.normal[1] << " " << t.normal[2] << " contents 0x" << std::hex << t.contents

@@ -158,12 +158,17 @@ void World::start(bool new_game) {
     }
     // Brush entities that block: everything with a brush model but the
     // volumes (triggers, illusions, particle and fog volumes, portals).
+    // A func_lod is solid (CFunc_LOD::Spawn, vampire.dll 0x10114ac0:
+    // SOLID_BSP) unless its Solid key is not zero (its KeyValue, 0x10114bf0,
+    // adds FSOLID_NOT_SOLID): 355 of the maps' 363 are, landings and steps
+    // among them.
     for (const auto& e : entities_) {
         const std::string_view model = e->value("model");
         const std::string& cls = e->classname();
         if (model.size() < 2 || model[0] != '*' || cls == "worldspawn" || cls.rfind("trigger_", 0) == 0 ||
             cls == "func_illusionary" || cls == "func_areaportal" || cls == "func_areaportalwindow" ||
-            cls == "func_particle" || cls == "func_dustmotes" || cls == "func_lod" || cls == "func_precipitation" ||
+            cls == "func_particle" || cls == "func_dustmotes" || cls == "func_precipitation" ||
+            (cls == "func_lod" && e->number("Solid", 0.0f) != 0.0f) ||
             cls == "func_ladder" || cls == "func_monitor" || cls == "func_occluder" ||
             (cls == "func_brush" && e->value("Solidity") == "1") ||
             (cls == "func_rotating" && (e->spawnflags() & 64))) {

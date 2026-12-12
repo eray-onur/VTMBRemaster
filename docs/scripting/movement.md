@@ -58,6 +58,10 @@ Nothing else changes the stance: the two `Finish` calls have no other caller, an
 
 *OpenBL's:* the viewer held the key to crouch, and the change was instant, until 2026-12-12.
 
+## Brush entities in the way
+
+A brush entity blocks unless it is a volume: triggers, `func_illusionary`, the area portals, `func_particle`, `func_dustmotes`, `func_precipitation`, `func_ladder`, `func_monitor`, `func_occluder`, a `func_brush` with `Solidity` 1, a `func_rotating` with spawnflag 64, or one that is hidden (`World::start`). A `func_lod` (brushes meant to fade out at their `DisappearDist`) blocks: `CFunc_LOD::Spawn` (`vampire.dll` `0x10114ac0`) makes it `SOLID_BSP`, and only a `Solid` key that is not zero takes that back (its `KeyValue`, `0x10114bf0`, adds `FSOLID_NOT_SOLID`). The maps hold 363 of them in 31 maps, 355 with `Solid` 0: landings, steps and ledges, such as the landing over the steps by `sm_warehouse_1`'s platform. OpenBL had left them all open until 2026-12-13: the thug posted on that landing stood chest deep in it, and the player fell through it. *OpenBL's:* they are drawn at any distance.
+
 ## Moving brushes
 
 Doors, lifts, trains and fans are solid brush entities that move (their own motion, or a parent's carrying them: the blades of `hw_warrens_4`'s fan are three `func_brush`es parented to the `func_rotating` hub). As Source's pushers do (`SV_Push`, `SV_PushRotate`), each one that moved over a step moves the player by its own motion over that step if the player stands on it, or if it moved into the player (clear of it before, inside it now): the player keeps its place against it, so a lift carries them and a blade sweeps them along its face. Code: `World::push_player`, after each step's thinks; `Player::ground_entity`. A player already inside it before it moved is left alone, so nothing carries a stuck player round.

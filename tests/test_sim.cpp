@@ -1000,6 +1000,46 @@ TEST_CASE("Use: the player opens a door away from where they stand, and not a lo
 }
 
 
+TEST_CASE("Collision: a func_lod is solid unless its Solid key says not") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    // sm_warehouse_1's landing over the steps by the platform (model *1,
+    // Solid 0): 32 units above the floor it lies on. A thug stood chest deep
+    // in it, and the player fell through.
+    const auto bsp = formats::parse_bsp(*fs.read("maps/sm_warehouse_1.bsp"));
+    World world(bsp);
+    world.start();
+    const Trace landing = world.trace({-680, -1500, -200}, {-680, -1500, -400}, {0, 0, 0}, {0, 0, 0}, contents::Solid);
+    CHECK(landing.end[2] == doctest::Approx(-256.0f).epsilon(0.001));
+    // The map's func_lod stop a drop through their middle (but the few
+    // whose brushes leave the middle of their box empty), or say they are
+    // not solid.
+    std::size_t solid = 0, open = 0, stopped = 0;
+    for (const EntityId id : world.find_by_class("func_lod")) {
+        const Entity* e = world.entity(id);
+        const std::string_view model = e->value("model");
+        const auto index = static_cast<std::size_t>(std::strtoul(std::string(model.substr(1)).c_str(), nullptr, 10));
+        REQUIRE(index < bsp.models.size());
+        const auto& m = bsp.models[index];
+        if (e->number("Solid", 0.0f) != 0.0f) {
+            ++open;
+            continue;
+        }
+        ++solid;
+        const formats::Vec3 middle{(m.mins[0] + m.maxs[0]) * 0.5f, (m.mins[1] + m.maxs[1]) * 0.5f, (m.mins[2] + m.maxs[2]) * 0.5f};
+        stopped += world.trace(middle, middle, {0, 0, 0}, {0, 0, 0}, contents::Solid).start_solid ||
+                   world.trace({middle[0], middle[1], m.maxs[2] + 1.0f}, {middle[0], middle[1], m.mins[2] - 1.0f}, {0, 0, 0},
+                               {0, 0, 0}, contents::Solid)
+                           .fraction < 1.0f;
+    }
+    MESSAGE(solid << " solid func_lod, " << open << " not solid; a drop stopped in " << stopped);
+    CHECK(solid == 47);
+    CHECK(stopped > solid * 9 / 10);
+}
+
 TEST_CASE("Collision: static props and prop entities stand in the way") {
     const auto dir = test::game_dir();
     if (!dir) {
