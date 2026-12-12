@@ -639,3 +639,29 @@ TEST_CASE("Props integration: Gallery Noir's paintings cut in order summon the g
         MESSAGE("unhandled: " << input);
     }
 }
+
+TEST_CASE("Doors integration: a door with knobs opens through them without \"use opens\" (Ocean House room 218)") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {"Gangrel", false, [](std::string_view) {}, {}});
+    session.start("sm_oceanhouse_2");
+    sim::World& world = session.world();
+    sim::Player& player = world.spawn_player();
+    player.teleport(world, {575.0f, 716.0f, 400.0f});
+    session.advance(0.5);
+    // room4JDA: spawnflags 0, two knobs of difficulty 0.
+    const sim::EntityId door = world.find_by_name("room4JDA").front();
+    CHECK_FALSE(world.entity(door)->can_use()); // The door itself: no "use opens".
+    const float p = 18.0f / 57.29578f, y = 65.0f / 57.29578f;
+    const sim::EntityId knob = world.use_target(player.id(), {575.0f, 716.0f, 456.0f},
+                                                {std::cos(p) * std::cos(y), std::cos(p) * std::sin(y), -std::sin(p)});
+    REQUIRE(knob != sim::kNoEntity);
+    CHECK(world.entity(knob)->classname() == "prop_doorknob");
+    CHECK(world.entity(knob)->parent() == door);
+    CHECK(world.entity(knob)->use(world, player.id()));
+    session.advance(1.0);
+    CHECK(world.render_transform(door).has_value()); // Swung open.
+}

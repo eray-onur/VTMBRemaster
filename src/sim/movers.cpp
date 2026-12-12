@@ -177,10 +177,14 @@ public:
     }
 
     // Doors with "use opens" (spawnflag 256): toggled by the player, unless
-    // locked (the original then plays the locked sound).
+    // locked (the original then plays the locked sound). A door with knobs
+    // opens through them whatever its flags (CBaseDoor::DoorknobUse,
+    // 0x100eef50: the knob on the player's side, unlocked, activates the
+    // door, 0x3c8): the Ocean House's rooms 218 and 318, the Lucky Star's
+    // rooms, eight doors in all with knobs and no spawnflag 256.
     bool can_use() const override { return (spawnflags() & kUseOpens) != 0; }
     bool use(World& world, EntityId activator) override {
-        if (!(spawnflags() & kUseOpens)) {
+        if (!(spawnflags() & kUseOpens) && !knob_for(world, activator)) {
             return false;
         }
         if (locked_for(world, activator)) {
