@@ -2,11 +2,14 @@
 // stays in and leaves them.
 
 #include "classes.hpp"
+#include "openbl/sim/character.hpp"
 #include "openbl/sim/filters.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/triggers.hpp"
 
+#include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <string>
 
@@ -395,9 +398,140 @@ private:
     }
 };
 
+// trigger_bomb_site (CTriggerBombSite, vampire.dll vtable 0x104883bc): where
+// the player plants astrolite (sm_warehouse_1's, docs/scripting/triggers.md#bomb-sites).
+// Touching it makes it the player's bomb site (0x102110e0; 0x10211160 clears
+// it on leaving). Use with nothing else to use begins planting (CanUse
+// 0x10211280: enabled, the player's site, nobody else planting; StartUse
+// 0x102113c0): the player is held (+0x19f7, +0x1d60 bit 1), its body plays
+// ACT_PLACE_BOMB (0x102111f0) and the HUD's bar arms the explosive over six
+// seconds (0x10211480). Use again stops it (StopUse 0x10211410). Done
+// (0x102116c0): the site disables itself, one item_g_astrolite leaves the
+// inventory and is put down 20 units ahead of the player, turned back to
+// face them, for good; then OnBombPlaced.
+class TriggerBombSite final : public Trigger {
+public:
+    using Trigger::Trigger;
+    static constexpr double kSeconds = 6.0; // 100 x 1/6 a second (0x10488874).
+    // The original counts each frame (the player's use, 0x10167e00); OpenBL
+    // each fiftieth of a second.
+    static constexpr double kStep = 0.02;
+
+    void start_touch(World& world, EntityId activator) override {
+        Trigger::start_touch(world, activator);
+        if (world.player() && activator == world.player()->id()) {
+            world.set_bomb_site(id());
+        }
+    }
+    void end_touch(World& world, EntityId activator) override {
+        Trigger::end_touch(world, activator);
+        if (world.bomb_site() == id()) {
+            world.set_bomb_site(kNoEntity);
+        }
+        if (world.planting() == id()) {
+            stop(world); // No longer the player's site: CanUse fails, the use ends.
+        }
+    }
+    bool can_use() const override { return enabled(); }
+    bool use(World& world, EntityId activator) override {
+        if (world.planting() == id()) {
+            stop(world); // Use again (the base's 0xb0: always).
+            return true;
+        }
+        if (!enabled() || world.bomb_site() != id() || !world.player() || activator != world.player()->id() ||
+            world.planting() != kNoEntity) {
+            return false;
+        }
+        started_ = world.time();
+        percent_ = 0;
+        world.set_planting(id());
+        set_next_think(world.time());
+        return true;
+    }
+    void think(World& world) override {
+        if (world.planting() != id()) {
+            return;
+        }
+        // The percent as a byte, (now - start) x 100 / 6, held to 0..100.
+        percent_ = static_cast<int>(std::clamp((world.time() - started_) * 100.0 / kSeconds, 0.0, 100.0));
+        if (percent_ >= 100) {
+            place(world);
+            stop(world);
+            return;
+        }
+        send_bar(world, World::kBarExplosive | World::kBarShown);
+        set_next_think(world.time() + kStep);
+    }
+    void save_state(formats::KvNode& out) const override {
+        Trigger::save_state(out);
+        formats::add_number(out, "started", started_);
+        formats::add_number(out, "percent", percent_);
+        formats::add_value(out, "planting", next_think() ? "1" : "0"); // Thinks only while planting.
+    }
+    void load_state(World& world, const formats::KvNode& in) override {
+        Trigger::load_state(world, in);
+        started_ = formats::number_of(in, "started");
+        percent_ = static_cast<int>(formats::number_of(in, "percent"));
+        if (formats::value_of(in, "planting") == "1") {
+            world.set_planting(id());
+            world.set_bomb_site(id());
+            set_next_think(world.time());
+        }
+    }
+
+private:
+    void send_bar(World& world, int flags) const {
+        World::ProgressBarMessage m;
+        m.flags = flags;
+        m.percent = percent_;
+        world.send_progress_bar(m);
+    }
+    // StopUse: the player let go; the bar goes, "Explosive Armed" if it
+    // got there.
+    void stop(World& world) {
+        world.set_planting(kNoEntity);
+        set_next_think(std::nullopt);
+        send_bar(world, World::kBarExplosive | World::kBarHidden | (percent_ >= 100 ? World::kBarArmed : 0));
+    }
+    // 0x102116c0.
+    void place(World& world) {
+        Trigger::input(world, "Disable", {}, kNoEntity, kNoEntity); // CBaseTrigger::Disable.
+        world.set_bomb_site(kNoEntity);
+        Player* player = world.player();
+        if (!player) {
+            return;
+        }
+        if (Character* c = player->character()) {
+            if (const auto it = c->items.find("item_g_astrolite"); it != c->items.end() && --it->second <= 0) {
+                c->items.erase(it);
+            }
+        }
+        // EyeDirection2D x 20 from its origin; the yaw its angles' plus 180.
+        const float yaw = player->body_yaw();
+        const float r = yaw * 3.14159265f / 180.0f;
+        const formats::Vec3& feet = player->feet();
+        char origin[96], angles[48];
+        std::snprintf(origin, sizeof origin, "%g %g %g", feet[0] + 20.0f * std::cos(r), feet[1] + 20.0f * std::sin(r),
+                      feet[2]);
+        std::snprintf(angles, sizeof angles, "0 %g 0", yaw + 180.0f);
+        // Planted (CItemGAstrolite 0x103f6800: +0x914 set, not solid): it
+        // cannot be taken back.
+        const EntityId bomb = world.create({{"classname", "item_g_astrolite"},
+                                            {"origin", origin},
+                                            {"angles", angles},
+                                            {"planted", "1"}});
+        world.spawn(bomb);
+        fire_output(world, "OnBombPlaced", player->id());
+    }
+
+    double started_ = 0;
+    int percent_ = 0;
+};
+
 } // namespace
 
 void add_trigger_classes(EntityClasses& classes) {
+    classes["trigger_bomb_site"] = make<TriggerBombSite>();
     classes["trigger_changelevel"] = make<TriggerChangeLevel>();
     classes["trigger_hurt"] = make<TriggerHurt>();
     classes["trigger_inventory_check"] = make<TriggerInventoryCheck>();

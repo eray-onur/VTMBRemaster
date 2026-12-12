@@ -42,6 +42,33 @@ Bloodlines' `CTriggerInventory`. Its StartTouch (`vampire.dll` `0x10216d60`) fir
 
 Bloodlines' `CStealthModifier`, 3 in sp_tutorial_1 and none elsewhere. Its StartTouch (`vampire.dll` `0x101cba00`) passes the touch to the base trigger, then adds its `stealth_modifier` to the toucher's stealth bonus. Its EndTouch (`0x101cba40`) takes it off. The Sneaking feat adds the bonus, so inside the volume the stealth tables read a higher column. The tutorial's sneaking yard, the whole of it from the alley to the back door, is worth 2. The original adds the bonus for any character, past the filters; OpenBL gives it to whoever the spawnflags let touch (the tutorial's: the player). How it bears on being seen is in [perception.md](perception.md#stealth). OpenBL had no such class until 2026-12-08, so the yard read Sneaking 1 where the original reads 3. Code: `TriggerStealthMod` in `src/sim/triggers.cpp`; test in `tests/test_perception.cpp`.
 
+## Bomb sites
+
+A `trigger_bomb_site` (Bloodlines' `CTriggerBombSite`, `vampire.dll` vtable `0x104883bc`) is where the player plants astrolite. The only one is in `sm_warehouse_1`: its `OnBombPlaced` closes the way in, shows and starts `explosion_timer` (180 seconds, then `explosion_event`), and enables `beckett_trigger`. It works as follows:
+
+- **Standing in it.** Touching it makes it the player's bomb site (the player's +0x1cb8; StartTouch `0x102110e0`, which fires `OnStartTouch` only past the filters but sets the site anyway). Leaving clears it (`0x10211160`).
+- **Use.** Use with nothing else to use takes the site (`CBasePlayer::PlayerUse`, `0x10167850`: the entity in use, then what is looked at, then the bomb site). It can be used (`0x10211280`) while it is enabled, it is the player's site, and nobody else is planting at it. The original does not check for astrolite here.
+- **Planting.** The site becomes the player's use entity (+0x1040, `0x10167d70`), and its StartUse (`0x102113c0`) holds the player:
+  - The player can't move (+0x1d60 bit 1, as a sign holds it).
+  - The attack does nothing (+0x19f7).
+  - The body plays the site's activity, `ACT_PLACE_BOMB` (`0x102111f0`; `SetAnimation`'s state 0xa, `0x10164e69`), the PC models' `place_bomb`, looping.
+- **Progress.** Each frame (`0x10211480`) the percent is (now − start) × 100 / 6, held to 0..100. The HUD's bar shows it under "Arming Explosive" (flags 0x21; [UI.md](../UI.md#the-progress-bar)).
+  - It counts only while the player is within 80 units of the volume, as |dx| + |dy| to its nearest point (`0x10167e00`). The player is held inside it, so OpenBL leaves that test out.
+  - Use again stops planting (StopUse `0x10211410`): the bar goes (0x22) and starting again begins the six seconds anew.
+- **Done** (`0x102116c0`), at 100%:
+  - The site disables itself (`CBaseTrigger::Disable`, `0x101c4dd0`) and stops being the player's site.
+  - One `item_g_astrolite` leaves the inventory (`0x1021fee0`), if there is one.
+  - An `item_g_astrolite` is made 20 units ahead of the player's origin along its level view (`EyeDirection2D`), turned to face the player (its yaw plus 180). `CItemGAstrolite` (`0x103f6800`) marks it planted and not solid, so it can't be taken back.
+  - Then `OnBombPlaced` fires, the player its activator. The bar fades with "Explosive Armed" (0x62) as the use ends.
+- The player's `m_bitsCharState` gets 0x200 while planting (`0x10181934`). No reader of it was found.
+
+*OpenBL's:*
+- The view goes to third person while planting, so the animation shows, as it does for vomiting. The original's site asks for no camera.
+- The count runs each fiftieth of a second, not each frame.
+- The HUD's use icon over the site (the original makes the site the player's target when nothing else is) is not built.
+
+Code: `TriggerBombSite` in `src/sim/triggers.cpp`, `World::bomb_site`, `World::planting`; the viewer holds the player and plays the activity. Test: "Warehouse integration: use in the bomb site plants the astrolite over six seconds, then OnBombPlaced" in `tests/test_signs.cpp`. Until 2026-12-12 OpenBL had no such class, so nothing could be planted.
+
 ## Looking (`trigger_look`)
 
 47 in the maps (Source's `CTriggerLook`). `OnTrigger` fires once the player, inside the volume, has looked at its `target` for `LookTime` seconds on end. Looking means the view is within `FieldOfView` of the line from the eyes to the target, as the cosine of the angle between them (0.9 is about 26 degrees). Looking away starts the count again. Spawnflag 128 fires once and removes it. The Ocean House's dryer, its axe-throwing ghost and its sconces are these.

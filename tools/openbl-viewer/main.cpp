@@ -1866,11 +1866,12 @@ public:
         }
         // (In the embrace a click lets the victim go, below, and does nothing else.)
         const bool click = !beast && command_pressed(input, "+attack") && !knockdown_ && !menu_click &&
-                           simulation_->lockpicking() == sim::kNoEntity &&
+                           simulation_->lockpicking() == sim::kNoEntity && simulation_->planting() == sim::kNoEntity &&
                            player.feeding() == sim::kNoEntity && !feed_animation_.active();
         // An allow_autofire gun's attack held fires again as it comes due.
         const bool held_attack = !beast && command_down(input, "+attack") && !knockdown_ && !menu_click &&
                                  simulation_->lockpicking() == sim::kNoEntity &&
+                                 simulation_->planting() == sim::kNoEntity &&
                                  player.feeding() == sim::kNoEntity && !feed_animation_.active();
         const bool autofire = gun_ready_ && gun_autofire_ && held_attack && !click;
         // A Toggle_Primary_Mode gun's secondary attack (each a press).
@@ -2026,6 +2027,24 @@ public:
         } else if (vomit_view_held_ && player.feeding() == sim::kNoEntity && !feed_animation_.active()) {
             vomit_view_held_ = false;
             camera_mode_.set_third_person(vomit_in_third_person_);
+        }
+        // Planting astrolite at a bomb site (docs/scripting/triggers.md#bomb-sites):
+        // the player is held (vampire.dll's +0x1d60 bit 1) while its body
+        // plays ACT_PLACE_BOMB. (OpenBL's: seen from behind while it lasts,
+        // as vomiting; the original's site asks for no view.)
+        if (simulation_->planting() != sim::kNoEntity) {
+            cmd.forward = 0;
+            cmd.side = 0;
+            cmd.jump = false;
+            cmd.crouch = false;
+            if (!plant_view_held_) {
+                plant_in_third_person_ = camera_mode_.third_person();
+                plant_view_held_ = true;
+                camera_mode_.set_third_person(true);
+            }
+        } else if (plant_view_held_) {
+            plant_view_held_ = false;
+            camera_mode_.set_third_person(plant_in_third_person_);
         }
         // A stealth kill: the player stands over the victim, facing it.
         if (stealth_kill_.active()) {
@@ -2427,6 +2446,12 @@ public:
             animation.restart = fed->restart;
             animation.move_yaw = 0;
             animation.speed = 0;
+        } else if (simulation_->planting() != sim::kNoEntity) {
+            // The site's activity (0x102111f0, read by SetAnimation's state
+            // 0xa, 0x10164e69): place_bomb, looping.
+            animation.sequence = "ACT_PLACE_BOMB";
+            animation.move_yaw = 0;
+            animation.speed = 0;
         } else if (const auto& vomit = player.vomiting()) {
             using Phase = sim::Player::Vomit::Phase;
             animation.sequence = vomit->phase == Phase::Into   ? "vomit_into"
@@ -2555,7 +2580,7 @@ public:
             const sim::EntityId target = simulation_->use_target(player.id(), eye, {f.x, f.y, f.z});
             const sim::Character* sheet = simulation_->character(target);
             if (const sim::Entity* npc = simulation_->entity(target);
-                npc && npc->talks() && !(sheet && sim::dead(*sheet))) {
+                npc && npc->talks() && !(sheet && sim::dead(*sheet)) && simulation_->planting() == sim::kNoEntity) {
                 if (session_.start_dialogue(target)) {
                     std::cout << "talking to " << npc->targetname() << "\n";
                 } else {
@@ -7835,6 +7860,7 @@ private:
     std::string shape_model_;
     const std::string& moves_model() const { return shape_model_.empty() ? body_model_ : shape_model_; }
     bool vomit_view_held_ = false, vomit_in_third_person_ = false; // The view held while vomiting, and as it was.
+    bool plant_view_held_ = false, plant_in_third_person_ = false; // The same while planting a bomb.
     std::string stealth_shot_; // The camera shot this kill plays (one of stealth_kill.txt's at random).
     bool fed_in_third_person_ = false;
     float feed_started_ = 0, feed_yaw_ = 0; // When the embrace began, and the view's yaw then.

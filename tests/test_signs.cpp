@@ -1,11 +1,13 @@
 #include "openbl/game/session.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/triggers.hpp"
+#include "openbl/sim/world.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
 #include "test_support.hpp"
 
 #include <doctest/doctest.h>
 
+#include <cmath>
 #include <string>
 
 using namespace openbl;
@@ -190,4 +192,74 @@ TEST_CASE("Tutorial integration: the lockpicks' camera shot gives the camera bac
     REQUIRE(w.sign_in_use() == popup);
     CHECK_FALSE(w.camera_override().has_value());
     CHECK(w.entity(w.find("lockpicks_brush").front())->hidden());
+}
+
+TEST_CASE("Warehouse integration: use in the bomb site plants the astrolite over six seconds, then OnBombPlaced") {
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem gfs(*game);
+    game::Session session(gfs, {});
+    session.start("sm_warehouse_1");
+    sim::World& w = session.world();
+    sim::Player& player = *w.player();
+    player.character()->items["item_g_astrolite"] = 1;
+    const auto sites = w.find_by_class("trigger_bomb_site");
+    REQUIRE(sites.size() == 1);
+    const sim::EntityId site = sites.front();
+    const auto timer_shown = [&] {
+        for (const auto& t : sim::hud_timers(w)) {
+            if (w.entity(t.id)->targetname() == "explosion_timer") {
+                return t.shown;
+            }
+        }
+        return false;
+    };
+    const formats::Vec3 nowhere{0, 0, 1}, ahead{1, 0, 0};
+    // Outside it, use with nothing to use does nothing.
+    CHECK(w.use(player.id(), player.eye(), nowhere) == sim::kNoEntity);
+    // Standing in it (191 by 160 units about 112.5 560, from -63 to -22 up;
+    // its middle is taken by crates): on its floor, where there is room.
+    bool inside = false;
+    for (float dx = -80; dx <= 80 && !inside; dx += 16) {
+        for (float dy = -64; dy <= 64 && !inside; dy += 16) {
+            inside = player.teleport(w, {112.5f + dx, 560.0f + dy, -63.0f}) && player.feet()[2] < -40.0f;
+        }
+    }
+    REQUIRE(inside);
+    w.update_touches();
+    REQUIRE(w.bomb_site() == site);
+    CHECK(w.use(player.id(), player.eye(), nowhere) == site);
+    CHECK(w.planting() == site);
+    w.advance(3.0);
+    REQUIRE(w.progress_bar());
+    CHECK(w.progress_bar()->flags == (sim::World::kBarExplosive | sim::World::kBarShown));
+    CHECK(w.progress_bar()->percent == doctest::Approx(50).epsilon(0.05));
+    // Use again stops it; begun again, the six seconds start over.
+    CHECK(w.use(player.id(), player.eye(), ahead) == site);
+    CHECK(w.planting() == sim::kNoEntity);
+    CHECK(w.progress_bar()->flags == (sim::World::kBarExplosive | sim::World::kBarHidden));
+    CHECK(w.use(player.id(), player.eye(), nowhere) == site);
+    w.advance(5.5);
+    CHECK(w.planting() == site);
+    CHECK_FALSE(timer_shown());
+    w.advance(1.0);
+    CHECK(w.planting() == sim::kNoEntity);
+    CHECK(w.progress_bar()->flags ==
+          (sim::World::kBarExplosive | sim::World::kBarHidden | sim::World::kBarArmed));
+    CHECK(w.bomb_site() == sim::kNoEntity);
+    CHECK(player.character()->items.count("item_g_astrolite") == 0);
+    // The astrolite, 20 units ahead, can't be taken back; the timer runs.
+    const auto bombs = w.find_by_class("item_g_astrolite");
+    REQUIRE(bombs.size() == 1);
+    const sim::Entity& bomb = *w.entity(bombs.front());
+    const float dx = bomb.position()[0] - player.feet()[0], dy = bomb.position()[1] - player.feet()[1];
+    CHECK(std::sqrt(dx * dx + dy * dy) == doctest::Approx(20.0f));
+    CHECK_FALSE(w.entity(bombs.front())->can_use());
+    w.advance(0.5);
+    CHECK(timer_shown());
+    // The site is spent.
+    CHECK_FALSE(dynamic_cast<sim::Trigger*>(w.entity(site))->active());
 }

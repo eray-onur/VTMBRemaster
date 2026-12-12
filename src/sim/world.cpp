@@ -1366,10 +1366,17 @@ EntityId World::use(EntityId activator, const formats::Vec3& eye, const formats:
         physics_.drop(*this);
         return held;
     }
-    const EntityId target = use_target(activator, eye, direction);
+    // The original's order (CBasePlayer::PlayerUse, vampire.dll 0x10167850):
+    // the entity in use (pressing use again stops planting), what is
+    // looked at, then the bomb site stood in.
+    EntityId target = planting_ != kNoEntity ? planting_ : use_target(activator, eye, direction);
     Entity* e = entity(target);
     if (!e || !e->use(*this, activator)) {
-        return kNoEntity;
+        Entity* site = entity(bomb_site_);
+        if (!site || !player_ || activator != player_->id() || !site->use(*this, activator)) {
+            return kNoEntity;
+        }
+        target = bomb_site_;
     }
     if (player_ && activator == player_->id()) {
         perception_.note_player_action(kObfuscateUsing); // Breaks Obfuscate below level 5.

@@ -97,7 +97,7 @@ Where OpenBL differs: the original drops a boss when its entity is removed, whic
 
 ### The progress bar
 
-One bar, the client's `CProgBar` (`client.dll` `0x1005fa90`), shows how far two things have gone: a zombie's hold on the player and a lock being picked. The server sends it a `ProgBar` message of four bytes (the handler `0x1005fe40`): flags, a percent, and two more the lock fills in. Byte 0's bit 1 shows it or hides it (`0x1005fdd0`).
+One bar, the client's `CProgBar` (`client.dll` `0x1005fa90`), shows how far three things have gone: a zombie's hold on the player, a lock being picked, and astrolite being planted at a bomb site. The server sends it a `ProgBar` message of four bytes (the handler `0x1005fe40`): flags, a percent, and two more the lock fills in. Byte 0's bit 1 shows it or hides it (`0x1005fdd0`).
 
 - **A zombie's hold** ([scripting/zombies.md](scripting/zombies.md#the-lunge-and-the-grab)): 0x81 and the percent left, truncated, each frame while the player is held, emptying as the hold runs out and jumping down at each key press; 0x82 and 0 as they break free (`0x10175400`). (The original's per-frame update shows it again at 0 through the release, until the grapple ends: OpenBL leaves that out; see [zombies.md](scripting/zombies.md#original-bugs-openbl-leaves-out).)
 - **A lock being picked** ([scripting/locks.md](scripting/locks.md)): 4|1, the percent done (100 − 100 × the time left over the whole, truncated), the lock's difficulty and the player's Lockpicking, while the attempt runs (`vampire.dll` `0x102252f0`). As it ends: 4|2, with 8 added when the lock opened (`0x10225140`, then `0x102252f0`).
@@ -111,7 +111,7 @@ How it is drawn:
 | Flag | Shown | Fading out |
 |---|---|---|
 | 4 (a lock) | 9 "Lockpicking" | 2 "Success" with flag 8; else 3 "Failed" if the lock had a difficulty; else 4 "Not Attempted" |
-| 0x20 (an explosive; nothing sends it yet) | 5 "Arming Explosive" | 6 "Explosive Armed" with flag 0x40; else 4 |
+| 0x20 (a [bomb site](scripting/triggers.md#bomb-sites): 0x21 while planting, 0x22 stopped, 0x62 planted) | 5 "Arming Explosive" | 6 "Explosive Armed" with flag 0x40; else 4 |
 | 0x80 (a zombie) | 7 "BRAINS!!!" | 8 "Escaped!" |
 
 They are in `PercolatorSmall`, centred across the bar, 4 of 768 below its top, white over a black shadow 2 across and 2 down. (The client formats entry 9 with the last byte; "Lockpicking" has no place for it.) Footage of the original's tutorial shows "Lockpicking" over the filling bar and "Success" fading after.

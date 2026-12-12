@@ -792,7 +792,9 @@ public:
         int difficulty = 0;
         int skill = 0;
     };
-    static constexpr int kBarShown = 1, kBarHidden = 2, kBarLockpick = 4, kBarSuccess = 8;
+    // kBarExplosive for a bomb site's, kBarArmed for one planted.
+    static constexpr int kBarShown = 1, kBarHidden = 2, kBarLockpick = 4, kBarSuccess = 8, kBarExplosive = 0x20,
+                         kBarArmed = 0x40;
     void send_progress_bar(const ProgressBarMessage& m) { progress_bar_ = m; }
     const std::optional<ProgressBarMessage>& progress_bar() const { return progress_bar_; }
     // The lock the player is picking (docs/scripting/locks.md: the player's
@@ -800,6 +802,16 @@ public:
     // or kNoEntity.
     EntityId lockpicking() const { return lockpicking_; }
     void set_lockpicking(EntityId lock) { lockpicking_ = lock; }
+    // The trigger_bomb_site the player stands in (the player's +0x1cb8,
+    // set as it touches one and cleared as it leaves: docs/scripting/triggers.md#bomb-sites),
+    // or kNoEntity. Use with nothing else to use uses it.
+    EntityId bomb_site() const { return bomb_site_; }
+    void set_bomb_site(EntityId site) { bomb_site_ = site; }
+    // The bomb site the player is planting at (its use entity, +0x1040),
+    // or kNoEntity: the player is held, its attack does nothing and its
+    // body plays the site's ACT_PLACE_BOMB.
+    EntityId planting() const { return planting_; }
+    void set_planting(EntityId site) { planting_ = site; }
     // Where an entity's model attachment ("camera_position") is now, in the
     // world: where the model's bind pose has it, placed as the entity is (its
     // origin and "angles", then its and its parents' motion); nullopt if its
@@ -1058,6 +1070,8 @@ private:
     std::vector<InfobarMessage> infobars_;
     std::optional<ProgressBarMessage> progress_bar_;
     EntityId lockpicking_ = kNoEntity;
+    EntityId bomb_site_ = kNoEntity;
+    EntityId planting_ = kNoEntity;
     std::optional<EntityId> terminal_request_;
     std::vector<SignRequest> sign_requests_;
     EntityId sign_in_use_ = kNoEntity;

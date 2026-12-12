@@ -626,12 +626,14 @@ private:
 class ItemPickup final : public Entity {
 public:
     using Entity::Entity;
-    float use_radius() const override { return 16.0f; }
-    bool can_use() const override { return !hidden(); }
+    // A bomb planted (a trigger_bomb_site's, "planted") stays where it is.
+    bool planted() const { return value("planted") == "1"; }
+    float use_radius() const override { return planted() ? 0.0f : 16.0f; }
+    bool can_use() const override { return !hidden() && !planted(); }
     bool use(World& world, EntityId activator) override {
         Player* player = world.player();
         Character* c = player ? player->character() : nullptr;
-        if (hidden() || !c) {
+        if (hidden() || planted() || !c) {
             return false;
         }
         // Money (item_m_*, its "starting_money"): cash, not an item
