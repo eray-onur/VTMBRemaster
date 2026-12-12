@@ -6399,11 +6399,15 @@ private:
         last_attack_ = fight_clock_; // Readied for 5 s (0x1015fdf0).
         simulation_->note_combat();
         int& rounds = magazine(readied_gun_);
-        if (rounds <= 0) {
+        // With the eyes under water no gun fires (ItemPostFrame, 0x10254001:
+        // water level 3 without m_bFiresUnderwater, which no item sets):
+        // it clicks as an empty one does.
+        const bool drowned = player.water_level() >= 3;
+        if (rounds <= 0 || drowned) {
             // Empty (CWeaponRanged's HandleFireOnEmpty, 0x10238230): the
             // empty sound and the dry fire, the next try after it.
             sim::play_item_sound(*simulation_, readied_gun_, "empty", player.id(), gun_attack_);
-            std::cout << "click: empty (R reloads)\n";
+            std::cout << (drowned ? "click: under water\n" : "click: empty (R reloads)\n");
             view_activity("ACT_VM_DRYFIRE");
             next_shot_ = fight_clock_ + view_seconds("ACT_VM_DRYFIRE", shooter);
             return;

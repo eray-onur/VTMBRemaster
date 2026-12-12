@@ -432,6 +432,10 @@ The game rules pick the replacement (`SwitchToNextBestWeapon`; `GetNextBestWeapo
 
 Code: `sim::Character::next_best_weapon`; the viewer's `switch_from_empty`. Tests: "Disciplines: Auspex's auras, how far, and Protean's heat above it" in `tests/test_character.cpp` (the gun run dry).
 
+### Under water
+
+No gun fires with the player's eyes under water (water level 3). `ItemPostFrame` (`vampire.dll` `0x10254001`) runs `HandleFireOnEmpty` in place of the attack unless the weapon has `m_bFiresUnderwater` (+0x8b4), and no item sets it. So the trigger only clicks as an empty gun's does. Code: the viewer's `fire`.
+
 ### Recoil
 
 Each shot kicks the view (`CWeaponRanged`'s kick, `vampire.dll` `0x102397b0`, called after the shot, `0x10255ad5`; code: `sim::GunKick`, `sim::ViewPunch`; test: `tests/test_ranged.cpp`). The kick is in degrees, by the activation's `Kick*` keys, with defaults (`0x1025944f`): `KickPitchMin` −0.75 and `Max` −10, `KickPitchDeviationMin` 0.2 and `Max` 3, `KickYawMin` −0.2 and `Max` −1.5, `KickYawDeviationMin` 0.1 and `Max` 1. Pitch is Source's, so negative is up, and negative yaw is to the right. With t the weapon feat's value over 10 (0 to 1), the kick's pitch is `KickPitchMax` + (`KickPitchMin` − `KickPitchMax`) × t², plus a uniform number within ± the deviation, which runs the same way from `DeviationMax` to `DeviationMin`. The yaw is likewise. There is no roll. `KickTime` is read by neither DLL.
