@@ -1333,7 +1333,20 @@ public:
             holster_flag_ = true;
             return;
         }
-        select_last_item(*player);
+        if (!busy()) {
+            select_last_item(*player);
+        }
+    }
+    // The player busy (0x101681a0), as far as OpenBL has the original's
+    // states: something in use (+0x1040: a lock being picked, a sign being
+    // read, a bomb being planted), or the view given to a camera or a
+    // camera track (+0x19b4 with +0x1ec4, +0x19c0, +0x19cc). Not counted:
+    // a script holding the player (+0xfe8), the controller NPC (+0x1db0,
+    // unless it classifies as 3), a barter or loot window (+0x1eb8) and
+    // the game rules' states (+0x49c 2, +0x4ac).
+    bool busy() const {
+        return simulation_->lockpicking() != sim::kNoEntity || simulation_->planting() != sim::kNoEntity ||
+               simulation_->sign_in_use() != sim::kNoEntity || simulation_->camera_override().has_value();
     }
     // The zoom's fov let go once the gun no longer zooms (put away, or the
     // zoom dropped), walking or not.
@@ -2027,6 +2040,25 @@ public:
         } else if (vomit_view_held_ && player.feeding() == sim::kNoEntity && !feed_animation_.active()) {
             vomit_view_held_ = false;
             camera_mode_.set_third_person(vomit_in_third_person_);
+        }
+        // The Holster input (docs/scripting/melee.md#zoom): the empty hands.
+        if (player.take_holster_request()) {
+            put_away();
+        }
+        // The physics hand (player_pickup's Init, 0x1040cfd0): taking hold
+        // of something holsters the weapon in hand, and letting go deploys
+        // it again (its Shutdown, 0x1040d0a0). The weapon stays the one in
+        // hand: what was held last is left as it was.
+        if (const bool carrying = static_cast<bool>(simulation_->physics().carried()); carrying && !carry_put_away_) {
+            const auto last = last_held_;
+            carry_put_away_ = in_hand();
+            put_away();
+            last_held_ = last;
+        } else if (!carrying && carry_put_away_) {
+            const auto [kind, item] = *std::exchange(carry_put_away_, std::nullopt);
+            if (kind != 0) {
+                hold(kind, item, player);
+            }
         }
         // Planting astrolite at a bomb site (docs/scripting/triggers.md#bomb-sites):
         // the player is held (vampire.dll's +0x1d60 bit 1) while its body
@@ -7861,6 +7893,9 @@ private:
     const std::string& moves_model() const { return shape_model_.empty() ? body_model_ : shape_model_; }
     bool vomit_view_held_ = false, vomit_in_third_person_ = false; // The view held while vomiting, and as it was.
     bool plant_view_held_ = false, plant_in_third_person_ = false; // The same while planting a bomb.
+    // What the physics hand put away as it took hold of something, to be
+    // drawn again as it lets go.
+    std::optional<std::pair<int, std::string>> carry_put_away_;
     std::string stealth_shot_; // The camera shot this kill plays (one of stealth_kill.txt's at random).
     bool fed_in_third_person_ = false;
     float feed_started_ = 0, feed_yaw_ = 0; // When the embrace began, and the view's yaw then.

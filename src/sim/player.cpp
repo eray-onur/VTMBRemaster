@@ -1242,6 +1242,10 @@ bool Player::input(World& world, std::string_view name, std::string_view paramet
         }
         return true;
     }
+    if (iequals(name, "Holster")) {
+        holster_requested_ = true;
+        return true;
+    }
     if (iequals(name, "RemoveCamera")) {
         // The conversation's camera back to its own shot (pc.RemoveCamera(),
         // 0x10171f10): an empty request.

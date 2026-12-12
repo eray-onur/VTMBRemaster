@@ -367,7 +367,8 @@ Going in plays the zoom block's `zoom_out` sound and coming back plays `zoom_in`
 - by a switch to another weapon, or by its being dropped or taken away (`Weapon_Switch`, `Weapon_Equip`, `RemovePlayerItem`, `RemoveAllItems`);
 - at death (`0x10163af0`, which also zeroes the fov, `0x10163db5`);
 - in the claws or the beast's form;
-- when a physics object is picked up (`player_pickup`, `0x1040cfd0`);
+- when a physics object is picked up (`player_pickup`'s Init, `0x1040cfd0`: the weapon in hand's `Holster`). Letting go deploys it again (its Shutdown, `0x1040d0a0`, slot 0x4ec), the weapon still the one in hand;
+- by the `Holster` input (`CBaseCombatCharacter::InputHolster`, `0x1015f510`: `SelectItem item_w_unarmed`, giving the empty hands first if the player lacks them). Only `ch_dragon_1`'s elevator doors send it (`!player,Holster` as they open), and nothing brings the weapon back;
 - for every conversation ([dialogue.md](../formats/dialogue.md#weapons));
 - while a shop or loot window is open (below).
 
@@ -377,12 +378,18 @@ A shop's and a loot window's opening sends `inven_holster dontunholster` (`clien
 
 - With a weapon in hand, it takes the empty hands.
 - With the empty hands, a flag (`0x106e7e90`) left by an earlier `dontunholster` is cleared and nothing more happens.
-- Otherwise, with no argument, it takes back the last weapon (`SelectLastItem`), unless the player is busy (`0x101681a0`: a handle at +0xfe8, +0x1040, +0x19c0 or +0x19cc, or +0x1eb8 set, among other checks).
+- Otherwise, with no argument, it takes back the last weapon (`SelectLastItem`), unless the player is busy. The busy test (`0x101681a0`) counts any of these:
+  - a controller NPC (+0x1db0, `GetControllerNPC`), unless it classifies as 3 (`0x10175180`, vtable 0x228);
+  - a script holding the player (+0xfe8);
+  - an entity in use (+0x1040): a lock being picked, a sign being read, a [bomb being planted](triggers.md#bomb-sites);
+  - a barter or loot window (+0x1eb8, set by `0x1017c600` with `showbarter` and `showloot`);
+  - the view given to a camera (+0x19b4 with +0x1ec4 above 0, `0x1017cf90`) or to a camera track (+0x19c0, `0x1017d280`; +0x19cc, `0x1017d460`);
+  - the game rules' +0x49c at 2, or their +0x4ac set (not identified).
 - With `dontunholster`, it sets the flag.
 
-So a window opened with a gun in hand puts it away and gives it back unzoomed. One opened with the empty hands leaves them. A shop opened from a conversation finds the hands empty already, and the conversation's end brings the weapon back. *OpenBL's:* the busy test is not traced through, so the player is never busy.
+So a window opened with a gun in hand puts it away and gives it back unzoomed. One opened with the empty hands leaves them. A shop opened from a conversation finds the hands empty already, and the conversation's end brings the weapon back. *OpenBL's:* the busy test counts what OpenBL has of these: a lock, a sign or a bomb site in use, and a camera override. The controller NPC (its class not read), a script's hold, the windows (whose closing may reach the server before or after the window's flag is cleared) and the game rules' states are left out.
 
-Code: the viewer's `drop_zoom`, `settle_zoom` (the fov let go walking or not), `holster_command`, `talk_began` and `talk_ended`.
+Code: the viewer's `drop_zoom`, `settle_zoom` (the fov let go walking or not), `holster_command`, `busy`, `talk_began` and `talk_ended`; the physics hand's and the `Holster` input's in its `walk` (`sim::Player::take_holster_request`).
 
 **The sway.** While the gun is in hand, two phases turn (`0x10236130`), one for pitch and one for yaw. Each turns at a speed picked at random from the item's `ZoomSwayDeltaMagnitudeMin` to `Max`, in radians a second (defaults 0.6 and 3). The speed lasts for a stretch picked from `ZoomSwayTimerMin` to `Max` seconds (0.5 and 2), easing from the last speed to the new one over the stretch (`0x10235bf0`). Zoomed, the view's punch is held at least at sin(phase) × 6 (1 − t) degrees, t being the weapon feat's value over 10 (at most 1). A novice's scope wanders up to 6 degrees; at 10 it holds still. The kick still throws the view past it. `client.dll` reads the same keys but never uses them. Code: `sim::ScopeSway`, `sim::ViewPunch::at_least`. Tests: "Zoom: the scoped guns' ranges, and the sway by the weapon feat" in `tests/test_ranged.cpp`.
 

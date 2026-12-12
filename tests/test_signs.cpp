@@ -263,3 +263,23 @@ TEST_CASE("Warehouse integration: use in the bomb site plants the astrolite over
     // The site is spent.
     CHECK_FALSE(dynamic_cast<sim::Trigger*>(w.entity(site))->active());
 }
+
+TEST_CASE("Red Dragon integration: the elevator door's !player,Holster asks the game to put the weapon away, once") {
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem gfs(*game);
+    game::Session session(gfs, {});
+    session.start("ch_dragon_1");
+    sim::World& w = session.world();
+    sim::Player& player = *w.player();
+    player.take_holster_request();
+    // dragonelevatordr2a's OnOpen sends it.
+    const sim::EntityId door = w.find("dragonelevatordr2a").front();
+    w.fire_input(door, "Open", "", player.id(), sim::kNoEntity);
+    w.advance(0.5);
+    CHECK(player.take_holster_request());
+    CHECK_FALSE(player.take_holster_request());
+}

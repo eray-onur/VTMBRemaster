@@ -341,6 +341,10 @@ public:
     // original's dialogue partner, +0xfe8).
     void set_talking(bool talking) { talking_ = talking; }
     bool talking() const { return talking_; }
+    // The Holster input (CBaseCombatCharacter::InputHolster, vampire.dll
+    // 0x1015f510: SelectItem item_w_unarmed; ch_dragon_1's elevator doors
+    // send it as they open): asked of the game, which takes it once.
+    bool take_holster_request() { return std::exchange(holster_requested_, false); }
     // The held whisper, timed to the NPC line now given (CDialog::PlayWhisper,
     // 0x100e0a40, and 0x10182c40): half a second before the end of its voice
     // (`line_seconds` long), or a tenth of a second on without one. Nothing
@@ -382,6 +386,7 @@ private:
     // The paces of the body model ("model"), read again when it changes.
     void update_paces(World& world);
     bool talking_ = false;
+    bool holster_requested_ = false;
     std::string held_whisper_;   // CDialog's (+0x33ad), until an NPC line is given.
     std::string queued_whisper_; // +0x1ca4, playing at whisper_at_ (+0x1ca8).
     double whisper_at_ = 0;
