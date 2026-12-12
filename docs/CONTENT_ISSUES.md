@@ -310,8 +310,9 @@ An odd number of `"` makes the KeyValues reader pair the rest of the block wrong
 - `hw_warrens_3` prop_ragdoll (entity #289): `models/character/npc/common/corpse/security_guard/sg_head.mdl` does not exist, so an error model or nothing is shown. Likely.
 - `sm_junkyard_1` "Night Watchman": `models/character/npc/doppleganger/doppleganger.mdl` (see 1.9).
 
-## 7. Maps: leftovers in the geometry
+## 7. Maps: leftovers in the geometry and the lighting
 - `sm_warehouse_1`: a 64-unit cube of `a_basetexture` (a detail brush of the world: x 2688 to 2752, y -448 to -384, z -320 to -256) hangs 64 units over the tracks of the east yard, by the door `chrisdr1`. `NPC_Sabbat2`, whose death opens that door, is placed 16 units over the cube's top, so when it is shown after the bomb is set it drops onto the cube and stands 128 units above the ground, neutral and still (2.4). Confirmed (data). OpenBL shows it as the data has it.
+- `sm_warehouse_1`: the directional lightmaps of its 56 bump-lit faces (the station platform's planks and the boxcars' corrugated sides) are wild in one or two of their three directions: thousands of times the flat lightmap's light (the first on all those looked at, the third on most; the second is mostly sound). The original's lightmaps are scaled to the flat one as they are made, so the surfaces are as bright as they should be and only the relief of their bump maps is lit from the wrong sides ([RENDERING.md](RENDERING.md#bump-mapped-lightmaps)). Confirmed (data). OpenBL scales them the same way.
 
 ---
 
@@ -329,4 +330,4 @@ An odd number of `"` makes the KeyValues reader pair the rest of the block wrong
 | vdata (4) | 14 | 6 |
 | Sound (5) | 5 schemes + ~60 used scheme files + 172 ambient_generic + 16 game sounds | |
 | Models (6) | 2 | |
-| Map geometry (7) | 1 | |
+| Map geometry and lighting (7) | 2 | |

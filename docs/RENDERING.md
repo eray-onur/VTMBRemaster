@@ -69,7 +69,15 @@ The original's `lightmappedgeneric_ps20` (read from the shipped `.vcs`) lights t
 - light = (w₀ L₁ + w₁ L₂ + w₂ L₃) / (w₀ + w₁ + w₂), a weighted average;
 - the vertex shader places the three lightmaps 1, 2 and 3 lightmap widths to the right of the flat one, and samples the bump map at the untransformed base coordinates (`$bumptransform` only appears on water-like materials).
 
-The average is taken on the lightmap texture's encoded values (luxel^(1/2.2) / 2, as for flat lightmaps), so OpenBL sums each direction over the styles in linear terms, then averages them as L^(1/2.2) and converts back. Over ch_temple_3's 2,402 bump-lit faces the three directions average 0.97 of the flat lightmap, but the encoded-space average is lower where they differ: the temple start view comes out 17% darker than with flat lightmaps, a sewer wall 9%. Not yet compared with the original.
+**What the three textures hold** is not the file's directional luxels as they are. As the material system writes a bump-lit face's lightmaps (`MaterialSystem.dll` `0x1000a0d0`, in its lightmap update `0x10009b70`; Source's `LinearToBumpedLightmap`), with the styles already summed, for each luxel and colour channel:
+
+- the goal is the flat luxel's encoded value (the table at `0x1005bfe8`, 4,096 entries indexed by the linear value × 1024: what a flat lightmap would hold);
+- the three directional luxels are averaged (× 1/3, `0x10049c3c`), and each is multiplied by goal / average (0 where the average is 0);
+- so the three always average the flat lightmap's value: the flat lightmap says how bright a point is, the directions only from where its light comes. A direction that comes out over the texture's 1.0 is then cut back, the three sorted by their brightest channel first (that part was read only as far as the sort).
+
+OpenBL does this in the world shader, per pixel: the flat lightmap and each direction summed over the styles in linear terms, goal = flat^(1/2.2), each direction × goal / the three's mean, held at the texture's limit, then the shader's weighted average on those encoded values and back to linear. *OpenBL's:* a direction over the limit is simply held there, not shared out among the others.
+
+Until 2026-12-13 OpenBL used the directional luxels as they are (each encoded by itself). Where they are sound that came out a little dark (the temple start view 17% darker than with flat lightmaps, a sewer wall 9%; over ch_temple_3's 2,402 bump-lit faces the three directions average 0.94 of the flat lightmap). Where they are not it was far off: `sm_warehouse_1`'s 56 bump-lit faces (the platform's planks, `wood/malkfloorb` and `c`, and the boxcars' `dev/dev_corrugatedmetal`) have one or two of the three directions thousands of times too bright, exponents of 6 to 12 where the flat luxels have -5 to -3 ([CONTENT_ISSUES.md](CONTENT_ISSUES.md)), and the platform and the boxcars were lit to saturation. Scaled to the flat lightmap they are as bright as it says, as in the original; only the bump map's relief on them is lit from the wrong sides. The same view with `--no-bump` now has the same mean brightness to 1% in both maps.
 
 **Environment maps.** With a `$bumpmap`, the reflection is about the bumped normal, in world space:
 

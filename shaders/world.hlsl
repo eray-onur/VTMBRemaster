@@ -176,22 +176,37 @@ float4 ps_main(VSOutput input) : SV_Target {
         // luxel^(1/2.2) / 2 and doubles it in the shader, so anything above
         // 2^2.2 saturates (docs/RENDERING.md).
         if ((pc.flags & kBump) && input.bump_step > 0.0) {
-            // Each direction's lightmap, combined over the styles; then weighted
-            // by how much the normal faces each direction (clamped at 0) and
-            // averaged, on the encoded values as the original's shader does.
+            // The flat lightmap and each direction's, combined over the
+            // styles. The original's lightmap textures hold the directions
+            // scaled so that the three average the flat one's encoded value
+            // (MaterialSystem.dll 0x1000a0d0, Source's LinearToBumpedLightmap):
+            // the flat lightmap says how bright, the directions only from
+            // where. Then weighted by how much the normal faces each
+            // direction (clamped at 0) and averaged, on the encoded values
+            // as the original's shader does.
             const float3 n = bump.xyz;
             const float3 w = saturate(float3(dot(n, kBumpBasis[0]), dot(n, kBumpBasis[1]), dot(n, kBumpBasis[2])));
-            float3 encoded_light = float3(0, 0, 0);
-            [unroll] for (uint b = 0; b < 3; ++b) {
-                float3 direction = float3(0, 0, 0);
-                [unroll] for (uint k = 0; k < 4; ++k) {
-                    const uint style = input.styles[k];
-                    if (style < 64) {
-                        const float2 uv = input.lightmap_uv + float2(input.style_step * k + input.bump_step * (b + 1), 0);
-                        direction += lightmap.Sample(texture_sampler, uv).rgb * style_value(style);
+            float3 flat_light = float3(0, 0, 0);
+            float3 direction[3] = {float3(0, 0, 0), float3(0, 0, 0), float3(0, 0, 0)};
+            [unroll] for (uint k = 0; k < 4; ++k) {
+                const uint style = input.styles[k];
+                if (style < 64) {
+                    const float value = style_value(style);
+                    const float2 uv = input.lightmap_uv + float2(input.style_step * k, 0);
+                    flat_light += lightmap.Sample(texture_sampler, uv).rgb * value;
+                    [unroll] for (uint b = 0; b < 3; ++b) {
+                        direction[b] += lightmap.Sample(texture_sampler, uv + float2(input.bump_step * (b + 1), 0)).rgb * value;
                     }
                 }
-                encoded_light += w[b] * pow(min(night_vision(direction), 4.5948), 1.0 / 2.2);
+            }
+            const float3 goal = pow(min(night_vision(flat_light), 4.5948), 1.0 / 2.2);
+            const float3 mean = (direction[0] + direction[1] + direction[2]) / 3.0;
+            // A channel none of the three has is left dark, as the original leaves it.
+            const float3 correction = float3(mean.x > 0.0 ? goal.x / mean.x : 0.0, mean.y > 0.0 ? goal.y / mean.y : 0.0,
+                                             mean.z > 0.0 ? goal.z / mean.z : 0.0);
+            float3 encoded_light = float3(0, 0, 0);
+            [unroll] for (uint b = 0; b < 3; ++b) {
+                encoded_light += w[b] * min(direction[b] * correction, 2.0);
             }
             light = pow(encoded_light / max(w.x + w.y + w.z, 1e-4), 2.2) * pc.light_scale;
         } else {
