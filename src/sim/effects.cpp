@@ -373,9 +373,8 @@ public:
         }
         Entity* e = iequals(target, "!activator") ? world.entity(activator) : nullptr;
         if (!e) {
-            for (const EntityId id : world.find_by_name(target)) {
-                e = world.entity(id);
-                break;
+            if (const auto named = world.find_by_name(target); !named.empty()) {
+                e = world.entity(named.front());
             }
         }
         if (e && !e->removed()) {

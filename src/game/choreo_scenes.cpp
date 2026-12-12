@@ -221,8 +221,8 @@ void ChoreoScenes::match_root(sim::World& world, NpcActions& actions, const sim:
     e->place(world, {at[0] + c * x - s * ly, at[1] + s * x + c * ly, at[2]}, e->yaw() + turn);
     if (dynamic_cast<sim::Npc*>(e)) {
         if (const auto floor = sim::Npc::floor_under(world, *e, 256.0f, true)) {
-            const formats::Vec3 p = e->position();
-            e->place(world, {p[0], p[1], *floor}, e->yaw());
+            const formats::Vec3 now = e->position();
+            e->place(world, {now[0], now[1], *floor}, e->yaw());
         }
     }
     log_.push_back(name_of(*e) + " ends on its animation's root");

@@ -640,13 +640,13 @@ std::array<float, 2> Session::load_save(std::span<const std::byte> data) {
             } else if (r.name == "m_Local") {
                 // The hotkeys (m_Local's m_iHotkeyTypes and m_iHotkeyData,
                 // ten ints each; docs/UI.md#hotkeys).
-                std::array<std::int32_t, 10> types{}, data{};
+                std::array<std::int32_t, 10> types{}, values{};
                 bool any = false;
                 for (const formats::SaveStruct& n : r.nested) {
                     for (const formats::SaveRecord& f : n.fields) {
                         const bool t = f.name == "m_iHotkeyTypes", d = f.name == "m_iHotkeyData";
                         if ((t || d) && f.data.size() >= 40) {
-                            auto& into = t ? types : data;
+                            auto& into = t ? types : values;
                             for (std::size_t i = 0; i < 10; ++i) {
                                 std::uint32_t v = 0;
                                 for (std::size_t b = 0; b < 4; ++b) {
@@ -659,7 +659,7 @@ std::array<float, 2> Session::load_save(std::span<const std::byte> data) {
                     }
                 }
                 if (any) {
-                    character.set_saved_hotkeys(types, data);
+                    character.set_saved_hotkeys(types, values);
                 }
             } else if (r.name == "netname") {
                 character.player_name = r.as_string();

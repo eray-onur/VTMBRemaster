@@ -555,10 +555,10 @@ public:
             cash_.assign(items_.size(), 0);
             if (const formats::KvNode* m = in.find("cash")) {
                 std::size_t k = 0, from = 0;
-                const std::string& all = m->value;
-                while (from < all.size() && k < cash_.size()) {
-                    const std::size_t sp = std::min(all.find(' ', from), all.size());
-                    cash_[k++] = std::atoi(all.substr(from, sp - from).c_str());
+                const std::string& sums = m->value;
+                while (from < sums.size() && k < cash_.size()) {
+                    const std::size_t sp = std::min(sums.find(' ', from), sums.size());
+                    cash_[k++] = std::atoi(sums.substr(from, sp - from).c_str());
                     from = sp + 1;
                 }
             }

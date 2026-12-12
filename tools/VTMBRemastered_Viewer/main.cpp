@@ -3896,8 +3896,8 @@ private:
             (!zombie || game::Zombies::ragdolls(*simulation_->entity(id)))) {
             // Limp from the next pose: thrown as a flying knockback throws
             // (docs/scripting/melee.md#reactions), else knocked back a little.
-            const formats::Vec3 at = simulation_->entity(id)->position();
-            float dx = at[0] - player.feet()[0], dy = at[1] - player.feet()[1];
+            const formats::Vec3 there = simulation_->entity(id)->position();
+            float dx = there[0] - player.feet()[0], dy = there[1] - player.feet()[1];
             const float d = std::max(std::hypot(dx, dy), 1.0f);
             dx /= d;
             dy /= d;
@@ -3911,8 +3911,8 @@ private:
                   << (played.empty() ? "" : " (" + played + ")") << "\n";
         if (const sim::Entity* last = simulation_->entity(static_cast<sim::EntityId>(simulation_->entity_count() - 1));
             killed && last && last->classname().starts_with("item_") && !last->removed()) {
-            const formats::Vec3 at = last->position();
-            std::cout << "  dropped " << last->classname() << " at " << at[0] << " " << at[1] << " " << at[2] << "\n";
+            const formats::Vec3 laid = last->position();
+            std::cout << "  dropped " << last->classname() << " at " << laid[0] << " " << laid[1] << " " << laid[2] << "\n";
         }
     }
     // NPCs' weapons in their hands (docs/scripting/melee.md#weapons-in-hand):
@@ -9465,9 +9465,8 @@ int run(const Options& options) {
                 // The options over it: OK keeps what they edited.
                 if (options_open && !asking && options_dialog->capturing()) {
                     // Set New Key: the next key or button is the action's.
-                    for (const std::string& name : input.pressed_names()) {
-                        options_dialog->key(name);
-                        break;
+                    if (const auto pressed = input.pressed_names(); !pressed.empty()) {
+                        options_dialog->key(pressed.front());
                     }
                 } else if (options_open && !asking) {
                     main_menu->point(-1, -1);
@@ -9853,9 +9852,9 @@ int run(const Options& options) {
                                 e->fire_output(w, "OnIncorrectPassword", w.player() ? w.player()->id() : sim::kNoEntity);
                             }
                         };
-                        const std::string title = keypad_title(*computer);
+                        const std::string heading = keypad_title(*computer);
                         terminal = std::make_unique<game::Terminal>(
-                            title, std::string(computer->value("passcode")), std::move(strings),
+                            heading, std::string(computer->value("passcode")), std::move(strings),
                             static_cast<int>(computer->number("textcolumns", 20)),
                             static_cast<int>(computer->number("textrows", 6)),
                             static_cast<int>(computer->number("difficulty")), std::move(hooks));

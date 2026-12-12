@@ -950,9 +950,9 @@ const DisciplineBlock* DisciplineBlock::block(std::string_view name) const {
     return nullptr;
 }
 
-const DisciplineBlock* DisciplineTarget::hit(std::string_view name) const {
+const DisciplineBlock* DisciplineTarget::hit(std::string_view wanted) const {
     for (const auto& [key, table] : hits) {
-        if (iequals(key, name)) {
+        if (iequals(key, wanted)) {
             return &table;
         }
     }

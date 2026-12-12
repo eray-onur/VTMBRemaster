@@ -703,8 +703,8 @@ std::size_t PropRenderer::build_shader_data(const PropDrawSettings& settings) {
             continue;
         }
         instance_blocks_[i] = blocks++;
-        const auto lights = pack_local_lights(inst.lighting, inst.transform, settings.light_scale);
-        shader_data_.insert(shader_data_.end(), lights.begin(), lights.end());
+        const auto local = pack_local_lights(inst.lighting, inst.transform, settings.light_scale);
+        shader_data_.insert(shader_data_.end(), local.begin(), local.end());
         for (std::size_t r = 0; r < 3; ++r) {
             for (std::size_t c = 0; c < 4; ++c) {
                 shader_data_.push_back(inst.transform[c * 4 + r]); // Column-major.

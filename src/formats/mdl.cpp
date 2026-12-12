@@ -393,8 +393,8 @@ private:
                 // picks one at random; GetKnockbackActivity).
                 for (std::size_t r = 0; r < hit.reactions.size(); ++r) {
                     const std::int32_t n = std::clamp(i32(h + 40 + 4 * r), 1, 4);
-                    for (std::int32_t k = 0; k < n; ++k) {
-                        const std::int32_t name = i32(h + 120 + 16 * r + 4 * static_cast<std::size_t>(k));
+                    for (std::int32_t j = 0; j < n; ++j) {
+                        const std::int32_t name = i32(h + 120 + 16 * r + 4 * static_cast<std::size_t>(j));
                         if (name != 0) {
                             hit.reaction_choices[r].push_back(c_string(rel(h, name)));
                         }

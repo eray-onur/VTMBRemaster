@@ -41,7 +41,7 @@ private:
     bool open_ = false, sewer_ = false;
     std::uint32_t offered_ = 0;
     std::string current_;
-    std::pair<float, float> pointer_{-1, -1};
+    std::pair<float, float> pointer_{-1.0f, -1.0f};
 };
 
 } // namespace openbl::ui

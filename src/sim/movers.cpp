@@ -296,11 +296,8 @@ protected:
         // which so links nothing (as an I/O target it opened every rotating
         // door in the hub, the gallery's with its level change).
         if (const std::string_view linked = value("linked_door"); !linked.empty()) {
-            for (const EntityId other : world.find_by_name(linked)) {
-                if (other != id()) {
-                    world.fire_input(other, target == 1.0 ? "Open" : "Close", "", activator, id());
-                }
-                break;
+            if (const auto named = world.find_by_name(linked); !named.empty() && named.front() != id()) {
+                world.fire_input(named.front(), target == 1.0 ? "Open" : "Close", "", activator, id());
             }
         }
         set_next_think(world.time() + kMoveStep);

@@ -199,12 +199,11 @@ bool Npc::input(World& world, std::string_view name, std::string_view parameter,
     // it falls (teleport_3 is 247 units over the yard); here it is put on
     // the floor at once, as at spawn (OpenBL's: no fall, as settle).
     if (formats::iequals(name, "TeleportToEntity")) {
-        for (const EntityId target : world.find_by_name(parameter)) {
-            if (const Entity* to = world.entity(target); to && !to->removed()) {
+        if (const auto named = world.find_by_name(parameter); !named.empty()) {
+            if (const Entity* to = world.entity(named.front()); to && !to->removed()) {
                 place(world, to->position(), to->yaw());
                 settle(world, true);
             }
-            break;
         }
         return true;
     }
