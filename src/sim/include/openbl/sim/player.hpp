@@ -31,6 +31,8 @@ struct UserCommand {
     float yaw = 0;     // Degrees; where "forward" points.
     float pitch = 0;   // Degrees, down positive (Source's); swimming and ladders follow it.
     bool jump = false;
+    // The sneak key, held down or not. Its press changes the stance
+    // (Player::move); holding it does nothing more.
     bool crouch = false;
     bool walk = false; // Slow walk instead of running.
     // +moveup and +movedown (-1..1): swimming straight up or down at
@@ -160,7 +162,9 @@ public:
         on_ground_ = false;
         jumping_ = false;
     }
-    formats::Vec3 eye() const { return {feet_[0], feet_[1], feet_[2] + (crouched_ ? 28.0f : 64.0f)}; }
+    // The eyes: 64 above the feet standing and 28 in sneak mode, eased from
+    // one to the other while the stance changes.
+    formats::Vec3 eye() const { return {feet_[0], feet_[1], feet_[2] + 64.0f - 36.0f * duck_fraction_}; }
     bool on_ground() const { return on_ground_; }
     // The brush entity it stands on (a lift, a fan's blade); kNoEntity for
     // the world or none.
@@ -188,7 +192,14 @@ public:
     float facing() const { return facing_; }
     // The way the view points: the last command's yaw and pitch, as a unit vector.
     formats::Vec3 view_direction() const;
+    // In sneak mode (docs/scripting/movement.md#sneak-mode): the short hull
+    // and the sneaking pace (the original's FL_DUCKING). A press of the
+    // sneak key goes into it or out of it; going down it starts when the
+    // change ends, standing up it lasts until the change ends.
     bool crouched() const { return crouched_; }
+    // The stance is changing (m_bDucking): going down while not crouched(),
+    // standing up while crouched().
+    bool changing_stance() const { return ducking_; }
     // The speed the controls ask for on the ground: the command's forward
     // and side moves together (vampire.dll +0x19ec, 0x10186446), which the
     // body's walk or run goes by (0 without movement keys).
@@ -395,7 +406,16 @@ private:
     formats::Vec3 feet_;
     formats::Vec3 velocity_{};
     bool on_ground_ = false;
+    // Sneak mode (Duck, vampire.dll 0x10126fd0).
+    void update_stance(World& world, bool key, float dt);
+    bool room_to_stand(World& world) const;
+    void finish_duck();
+    void finish_stand();
     bool crouched_ = false;
+    bool ducking_ = false;     // m_bDucking: the stance changing.
+    float duck_time_ = 0;      // Seconds into the change (m_flDucktime).
+    float duck_fraction_ = 0;  // The eyes' way down: 0 standing, 1 crouched.
+    bool duck_held_ = false;   // The sneak key in the last command.
     float wish_speed_ = 0.0f;
     bool jump_held_ = false;
     float jump_time_ = 0;      // Seconds since the jump.

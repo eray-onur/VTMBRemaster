@@ -2219,6 +2219,131 @@ TEST_CASE("Player: walks, runs and creeps at its body's paces, as vampire.dll re
     CHECK(player.velocity()[1] == doctest::Approx(-100.0f));
 }
 
+TEST_CASE("Player: sneak mode: a press of the key goes down in 0.4 s, a second stands in 0.2 s") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/sm_hub_1.bsp"));
+    World world(bsp);
+    world.set_files(&fs);
+    world.start();
+    Player& player = world.spawn_player();
+    REQUIRE(player.teleport(world, {300, -2300, -100})); // The street by the pier's gate.
+    const float dt = 1.0f / 60.0f;
+    const auto run = [&](const UserCommand& cmd, int frames) {
+        for (int i = 0; i < frames; ++i) {
+            player.move(world, cmd, dt);
+        }
+    };
+    const auto eye = [&] { return player.eye()[2] - player.feet()[2]; };
+    UserCommand none;
+    UserCommand key;
+    key.crouch = true;
+    run(none, 30);
+    REQUIRE(player.on_ground());
+    CHECK(eye() == doctest::Approx(64.0f));
+
+    // The press: the eyes ease down over 0.4 s; the hull and the pace
+    // change only at the end.
+    run(key, 1);
+    CHECK(player.changing_stance());
+    CHECK_FALSE(player.crouched());
+    CHECK(eye() == doctest::Approx(64.0f));
+    run(key, 12); // 0.2 s in: half way (the spline's middle).
+    CHECK_FALSE(player.crouched());
+    CHECK(player.maxs()[2] == 72.0f);
+    CHECK(eye() == doctest::Approx(46.0f).epsilon(0.01));
+    run(key, 11);
+    CHECK_FALSE(player.crouched());
+    CHECK(eye() < 30.0f);
+    run(key, 2);
+    CHECK(player.crouched());
+    CHECK_FALSE(player.changing_stance());
+    CHECK(player.maxs()[2] == 36.0f);
+    CHECK(eye() == doctest::Approx(28.0f));
+    // Neither holding the key nor letting it go does anything more.
+    run(key, 60);
+    CHECK(player.crouched());
+    run(none, 60);
+    CHECK(player.crouched());
+
+    // A second press stands in 0.2 s, crouched until then.
+    run(key, 1);
+    CHECK(player.changing_stance());
+    CHECK(player.crouched());
+    CHECK(eye() == doctest::Approx(28.0f));
+    run(key, 6); // 0.1 s in, half way up.
+    CHECK(player.crouched());
+    CHECK(eye() == doctest::Approx(46.0f).epsilon(0.01));
+    // A press while the stance changes is dropped.
+    run(none, 1);
+    run(key, 1);
+    run(none, 6);
+    CHECK_FALSE(player.crouched());
+    CHECK_FALSE(player.changing_stance());
+    CHECK(eye() == doctest::Approx(64.0f));
+
+    // In the air there is no wait: the legs are drawn up 18 units, and let
+    // down again.
+    UserCommand jump;
+    jump.jump = true;
+    run(jump, 1);
+    run(none, 5);
+    REQUIRE_FALSE(player.on_ground());
+    float feet = player.feet()[2];
+    run(key, 1);
+    CHECK(player.crouched());
+    CHECK(player.feet()[2] - feet > 14.0f); // 18, less a frame's fall or more its rise.
+    CHECK(player.feet()[2] - feet < 22.0f);
+    run(none, 1);
+    feet = player.feet()[2];
+    run(key, 1);
+    CHECK_FALSE(player.crouched());
+    CHECK(player.feet()[2] - feet < -14.0f);
+    run(none, 1);
+    // A jump does not leave sneak mode.
+    run(key, 1);
+    CHECK(player.crouched());
+    run(none, 120);
+    REQUIRE(player.on_ground());
+    CHECK(player.crouched());
+    run(jump, 1);
+    run(none, 120);
+    REQUIRE(player.on_ground());
+    CHECK(player.crouched());
+
+    // Held by ImmobilizePlayer the key is dropped; held down through it, it
+    // is a press when the hold ends (the original's too).
+    player.immobile = true;
+    run(key, 60);
+    CHECK(player.crouched());
+    CHECK_FALSE(player.changing_stance());
+    player.immobile = false;
+    run(key, 1);
+    CHECK(player.changing_stance());
+    run(key, 30);
+    CHECK_FALSE(player.crouched());
+
+    // Kept in a save, the change under way too.
+    run(none, 1);
+    run(key, 1);
+    run(none, 11);
+    REQUIRE(player.changing_stance());
+    const float half = eye();
+    formats::KvNode saved;
+    player.save_state(saved);
+    run(none, 60);
+    REQUIRE(player.crouched());
+    player.load_state(world, saved);
+    CHECK(player.changing_stance());
+    CHECK_FALSE(player.crouched());
+    CHECK(eye() == doctest::Approx(half));
+    run(none, 30);
+    CHECK(player.crouched());
+}
+
 TEST_CASE("Pushers: hw_warrens_4's fan carries the player, and they slip through it to the bottom of the shaft") {
     const auto dir = test::game_dir();
     if (!dir) {

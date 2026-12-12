@@ -226,9 +226,12 @@ TEST_CASE("Perception integration: the sneak HUD's reading before the warehouse 
         CHECK(r.reading.percent == 100);
         CHECK(r.reading.colour == sim::ThreatReading::Colour::Red);
     }
-    // Crouched in the light: the gauge full (level 0), and spotted.
+    // Crouched in the light: the gauge full (level 0), and spotted. (The
+    // sneak key's press takes 0.4 s to get down.)
     sim::UserCommand duck;
     duck.crouch = true;
+    settle(duck, 0.3f);
+    CHECK_FALSE(world.perception().sneak_reading(world).sneaking);
     settle(duck, 0.3f);
     r = world.perception().sneak_reading(world);
     CHECK(r.sneaking);
@@ -257,7 +260,11 @@ TEST_CASE("Perception integration: the sneak HUD's reading before the warehouse 
     world.perception().set_fighting(thug, true);
     CHECK(world.perception().sneak_reading(world).threat != thug);
     world.perception().set_fighting(thug, false);
-    // Obfuscate up, unseen: hidden, the mask; standing too.
+    // Obfuscate up, unseen: hidden, the mask; standing too (the key let go
+    // changes nothing: a second press stands).
+    settle({}, 0.2f);
+    CHECK(world.perception().sneak_reading(world).sneaking);
+    settle(duck, 0.4f);
     settle({}, 5.0f);
     REQUIRE(sim::activate_discipline(*player.character(), "Obfuscate", 4) == sim::Activation::Activated);
     settle({}, 0.2f);
@@ -424,11 +431,16 @@ TEST_CASE("Perception integration: an NPC sees the player in front, hears it beh
     settle({}, 6.0f);
     REQUIRE(sim::activate_discipline(me2, "Obfuscate", 2) == sim::Activation::Activated);
     world.perception().take_cover_broken();
-    sim::UserCommand crawl = walk;
-    crawl.crouch = true;
-    settle(crawl, 1.0f);
+    sim::UserCommand duck;
+    duck.crouch = true;
+    settle(duck, 0.6f); // Down first: the press takes 0.4 s.
+    CHECK(world.perception().cover());
+    settle(walk, 1.0f); // The key let go: still crouched.
     CHECK(world.perception().cover());
     settle({}, 0.5f);
+    settle(duck, 0.4f); // A second press stands, in 0.2 s.
+    settle({}, 0.2f);
+    CHECK(world.perception().cover());
     settle(walk, 0.5f);
     CHECK_FALSE(world.perception().cover());
     const auto walked = world.perception().take_cover_broken();

@@ -67,6 +67,18 @@ Vec3 vec_of(std::string_view text) {
     return v;
 }
 
+// Sneak mode (vampire.dll's Duck, 0x10126fd0): the seconds going down
+// (0x1044a2bc) and standing up (0x10449198), and half the two hulls'
+// difference in height, which the feet move by in the air.
+constexpr float kTimeToDuck = 0.4f;
+constexpr float kTimeToStand = 0.2f;
+constexpr float kDuckLift = 18.0f;
+
+// Source's SimpleSpline: the eyes' ease between the two heights.
+float spline(float x) {
+    return 3.0f * x * x - 2.0f * x * x * x;
+}
+
 } // namespace
 
 void Player::save_state(formats::KvNode& out) const {
@@ -75,6 +87,9 @@ void Player::save_state(formats::KvNode& out) const {
     formats::add_value(out, "velocity", vec_text(velocity_));
     formats::add_value(out, "on_ground", on_ground_ ? "1" : "0");
     formats::add_value(out, "crouched", crouched_ ? "1" : "0");
+    if (ducking_) {
+        formats::add_value(out, "stance_time", std::to_string(duck_time_));
+    }
     formats::add_value(out, "unkillable", unkillable ? "1" : "0");
     if (character_) {
         character_->save_state(formats::add_block(out, "character"));
@@ -87,6 +102,12 @@ void Player::load_state(World& world, const formats::KvNode& in) {
     velocity_ = vec_of(formats::value_of(in, "velocity"));
     on_ground_ = formats::value_of(in, "on_ground") == "1";
     crouched_ = formats::value_of(in, "crouched") == "1";
+    ducking_ = !formats::value_of(in, "stance_time").empty();
+    duck_time_ = ducking_ ? std::strtof(std::string(formats::value_of(in, "stance_time")).c_str(), nullptr) : 0.0f;
+    duck_fraction_ = !ducking_   ? (crouched_ ? 1.0f : 0.0f)
+                     : crouched_ ? spline(1.0f - std::min(duck_time_ / kTimeToStand, 1.0f))
+                                 : spline(std::min(duck_time_ / kTimeToDuck, 1.0f));
+    duck_held_ = false;
     unkillable = formats::value_of(in, "unkillable") == "1";
     if (const formats::KvNode* c = formats::block_of(in, "character"); c && character_) {
         character_->load_state(*c);
@@ -562,6 +583,77 @@ std::optional<PlayerPaces> read_paces(const World& world, std::string_view model
     return out;
 }
 
+bool Player::room_to_stand(World& world) const {
+    // On the ground the standing hull rises from the feet; in the air it
+    // grows both ways about the middle (CanUnduck, 0x101265d0).
+    Vec3 at = feet_;
+    if (!on_ground_) {
+        at[2] -= kDuckLift;
+    }
+    return !world.trace(at, at, {-16, -16, 0}, {16, 16, 72}, contents::PlayerSolid, id(), carried(world)).start_solid;
+}
+
+void Player::finish_duck() {
+    // FinishDuck (0x10126cb0): in the air the legs are drawn up.
+    if (!on_ground_) {
+        feet_[2] += kDuckLift;
+    }
+    crouched_ = true;
+    ducking_ = false;
+    duck_fraction_ = 1;
+}
+
+void Player::finish_stand() {
+    // FinishUnDuck (0x101269e0): in the air the legs go back down.
+    if (!on_ground_) {
+        feet_[2] -= kDuckLift;
+    }
+    crouched_ = false;
+    ducking_ = false;
+    duck_fraction_ = 0;
+}
+
+void Player::update_stance(World& world, bool key, float dt) {
+    // The key's press, not its hold, changes the stance.
+    const bool pressed = key && !duck_held_;
+    duck_held_ = key;
+    if (ducking_) {
+        duck_time_ += dt;
+    }
+    // Under water, or afloat in it outside a jump: up at once where there
+    // is room, and the key does nothing (0x10126fe7).
+    if ((water_level_ == 3 || (water_level_ > 0 && !on_ground_ && !jumping_)) && room_to_stand(world)) {
+        if (crouched_) {
+            finish_stand();
+        }
+        return;
+    }
+    // A press while the stance changes is dropped; so is one to stand up
+    // where there is no room.
+    if (pressed && !ducking_ && (!crouched_ || room_to_stand(world))) {
+        ducking_ = true;
+        duck_time_ = 0;
+    }
+    if (!ducking_) {
+        return;
+    }
+    if (!crouched_) {
+        // Going down: the hull and the pace change at the end. In the air
+        // there is no wait.
+        if (duck_time_ > kTimeToDuck || !on_ground_) {
+            finish_duck();
+        } else {
+            duck_fraction_ = spline(duck_time_ / kTimeToDuck);
+        }
+    } else if (!room_to_stand(world)) {
+        duck_time_ = 0; // Under something by now: it starts over once clear.
+    } else if (duck_time_ > kTimeToStand || !on_ground_) {
+        finish_stand();
+    } else {
+        duck_fraction_ = spline(1.0f - duck_time_ / kTimeToStand);
+    }
+}
+
 void Player::update_paces(World& world) {
     const std::string model(value("model"));
     if (model == paces_model_) {
@@ -580,6 +672,11 @@ void Player::update_paces(World& world) {
 void Player::move(World& world, const UserCommand& given, float dt) {
     // A controller NPC stands in for the player: its commands are dropped
     // whole (0x10351090), and it is where the NPC is (World::follow_controller).
+    if (dead() && (crouched_ || ducking_)) {
+        // Dead: out of sneak mode at once, room or not (0x1012709f).
+        crouched_ = ducking_ = false;
+        duck_fraction_ = 0;
+    }
     if (dt <= 0 || dead() || world.player_controller() != kNoEntity) {
         return;
     }
@@ -592,8 +689,10 @@ void Player::move(World& world, const UserCommand& given, float dt) {
     }
     UserCommand cmd = given;
     if (immobile) {
+        // Held (vampire.dll's +0x19f7): the jump and sneak keys are dropped
+        // from the command with the attacks (0x10186201, mask 0x807).
         cmd.forward = cmd.side = 0;
-        cmd.jump = false;
+        cmd.jump = cmd.crouch = false;
     }
     if (wolf_morph_start_ >= 0) {
         // The war form's change, either way: the player stands still while
@@ -615,15 +714,7 @@ void Player::move(World& world, const UserCommand& given, float dt) {
     update_paces(world);
     const MoveSettings& s = settings;
 
-    // Crouching: the hull shrinks from the top; standing needs room for it.
-    if (cmd.crouch && !crouched_) {
-        crouched_ = true;
-    } else if (!cmd.crouch && crouched_) {
-        const Vec3 tall{16, 16, 72};
-        if (!world.trace(feet_, feet_, mins(), tall, contents::PlayerSolid, id(), carried(world)).start_solid) {
-            crouched_ = false;
-        }
-    }
+    update_stance(world, cmd.crouch, dt);
 
     categorize(world);
     check_water(world);

@@ -1494,6 +1494,11 @@ public:
         cmd.yaw = camera.yaw;
         cmd.pitch = -camera.pitch; // Source's pitch, down positive (the camera's is up positive).
         cmd.jump = command_down(input, "+jump");
+        // The sneak key as it is held: the player's move finds its press,
+        // which goes into sneak mode or out of it (docs/scripting/movement.md#sneak-mode).
+        // Where the player is held below (feeding, planting, a stealth
+        // kill...), the key is dropped from the command as the original
+        // drops it from a frozen player's.
         cmd.crouch = command_down(input, "+duck");
         cmd.walk = command_down(input, "+speed");
         cmd.up = (command_down(input, "+moveup") ? 1.0f : 0.0f) - (command_down(input, "+movedown") ? 1.0f : 0.0f);

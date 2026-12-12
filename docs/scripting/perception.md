@@ -60,7 +60,7 @@ The same test hides it from three things:
 
 | Bit | Message | From | Breaks at level |
 |---|---|---|---|
-| 0x1, 0x4 | Crouching, Standing | `FL_DUCKING` | never |
+| 0x1, 0x4 | Crouching, Standing | `FL_DUCKING`: [sneak mode](movement.md#sneak-mode), which a press of the sneak key toggles. Going down it is set 0.4 s after the press, standing up cleared 0.2 s after | never |
 | 0x2 | Moved | `ACT_SNEAK`: moving ducked | 1 |
 | 0x8 | Walking | `ACT_WALK` and its strafes, `ACT_WALK_RELAXED` | 1–3 |
 | 0x10 | Running | `ACT_RUN`, `ACT_RUNB`, `ACT_RUN_AIM`, `ACT_RUN_RELAXED` | 1–3 |

@@ -1,6 +1,6 @@
 # The player's movement
 
-How the player moves (`sim::Player::move`, one `UserCommand` a frame: forward and side, the view's yaw and pitch, jump, crouch, walk), after Source's `CGameMovement` as `vampire.dll` carries it, with Bloodlines' numbers where they are read. Falls and their damage are in [damage.md](damage.md#falling), the footsteps in [AUDIO.md](../AUDIO.md).
+How the player moves (`sim::Player::move`, one `UserCommand` a frame: forward and side, the view's yaw and pitch, jump, the sneak key, walk), after Source's `CGameMovement` as `vampire.dll` carries it, with Bloodlines' numbers where they are read. Falls and their damage are in [damage.md](damage.md#falling), the footsteps in [AUDIO.md](../AUDIO.md).
 
 ## On the ground and in the air
 
@@ -39,6 +39,24 @@ Not built:
 - The flag that makes the run table the walk's (`+0x2544`).
 
 Tested: `tests/test_sim.cpp`, "Player: walks, runs and creeps at its body's paces"; `tests/test_animation.cpp`, "a move blend's pace is the way it steps".
+
+## Sneak mode
+
+The sneak key is a toggle, not a hold (`CGameMovement::Duck`, `vampire.dll` `0x10126fd0`; `sim::Player::update_stance`). `client.dll` sends the key as a plain held button (`+duck`, `IN_DUCK`); the movement acts on its press only, the frame the button goes down.
+
+- **Going down.** A press while standing starts the change: the eyes ease from 64 units above the feet to 28 over 0.4 s (`0x1044a2bc`; Source's `SimpleSpline`, 3x² − 2x³). At its end the player is in sneak mode: the hull 36 tall instead of 72, `FL_DUCKING` set. The sneaking pace, the body's `ACT_SNEAK` and `ACT_CROUCH`, the stealth tables, the quiet footsteps and Obfuscate's "crouching" all go by that flag, so they start 0.4 s after the press.
+- **Standing up.** A press in sneak mode starts the change back, if the standing hull has room; without room the press is dropped (not remembered). The eyes ease up over 0.2 s (`0x10449198`), and the player stays in sneak mode until the end. Passing under something low meanwhile starts the 0.2 s over once clear.
+- **A press while the stance changes is dropped.** Holding the key, or letting it go, does nothing.
+- **In the air** there is no wait either way. Going down draws the legs up 18 units (half the hulls' difference, `FinishDuck` `0x10126cb0`); standing lets them down again, where there is room for it (`CanUnduck` `0x101265d0`, `FinishUnDuck` `0x101269e0`).
+- **Jumping** does not leave sneak mode: the jump (`0x101226b0`) tests neither the flag nor the change.
+- **Water.** Under water (level 3), or in water off the ground outside a jump (`m_VAirMovement` 0), the player stands at once where there is room, and the key does nothing.
+- **Dead**, the player is stood up at once, room or not.
+- **Held.** While the player is frozen (`+0x19f7`, set by `ImmobilizePlayer`, a bomb site and a computer's screen among others), the server drops the sneak, jump and attack buttons from the command (`0x10186201`, mask `0x807`), so the stance stays as it is. A key held down through the hold reads as a press when it ends, in the original too.
+- **Kept.** Where the game sets a player up again (`0x1016ed3a`), one with `FL_DUCKING` gets the short hull back; whether a save's load or a level change calls it was not read. OpenBL's saves keep the stance, and a change under way.
+
+Nothing else changes the stance: the two `Finish` calls have no other caller, and no code clears the flag. `CBasePlayer::PreThink` (`0x1016b130`) also flips `FL_DUCKING` on the key's press, with no change of hull or eyes, but the game's player class (`CHL2_Player`, PreThink `0x10350830`) replaces it without calling it, so it never runs.
+
+*OpenBL's:* the viewer held the key to crouch, and the change was instant, until 2026-12-12.
 
 ## Moving brushes
 
