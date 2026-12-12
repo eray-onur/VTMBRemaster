@@ -174,7 +174,7 @@ These are case-insensitive misses, checked against every map whose `levelscript`
 - `temple.py`: `guard_east_quarters`, `guard_barracks`, `guard_room2_1*`…`4*`, `temple2_pressure_door`, `Trigger_Botched_Previous_1`, `guard_central`, `guard_waterwheel_downstairs`, `guard_hub`. The temple alarm design is half-wired: `G.tpl1_alarm`, `tpl2_alarm`, `tpl2_pressure1/2` are read but never written, and only `tpl3_alarm` is set by the map.
 - `tutorial.py:353/356` `trig_popup_frenzy2`
 - `ventrue.py:70/76/78/153/200` `turn_around`, `prince1_trigger`, `prince2_trigger`, `setcombat`, `base_elev_down`
-- `warehouse.py:14` `Sabbat1` (only in sp_ninesintro)
+- `warehouse.py:14` `Sabbat1` (only in sp_ninesintro): the map's two are `NPC_Sabbat1` and `NPC_Sabbat2`, so `hateSabbat()` sets nothing, and the Sabbat that `bringOnSabbat()` shows once the bomb is set never turn on the thugs. They are neutral to the player (`player_reaction D_NU 0`): they stand where they were put (see 7). `:147` `Exit_Block` (the map's is `Block_Exit`), which ends `bringOnSabbat()` with an AttributeError; the bomb site's `OnBombPlaced` and `NPC_Sabbat2`'s `OnDeath` send to the same missing name.
 - `chunk.dlg` 232 action: `dementation_sequence`
 
 ### 2.5 Script files that never run. Info
@@ -215,7 +215,7 @@ Method: for every output (`target,input,…`), the target was checked case-insen
 | sm_junkyard_1 | `real_killer_trigger` → `killer_double`; `bitey_to_car`, `duke_to_stack`, `spike_to_front` (StartSchedule) | Junkyard dog scripted moves and the killer double do nothing. |
 | la_dane_1 | hacking terminal OnTrigger0/1/2 → `relay_camera_stern/midship/bow`; `relay_start_persuaded_Dirty_Cop` → `relay_print_manifest` | The security-camera options on the Dane's computer do nothing. Persuading the dirty cop does not fire a "print manifest" relay. Suspect: the manifest may come from elsewhere. |
 | hw_cemetery_1 | `romero` OnDamaged → `fake_romero` (Hide/Unhide); landmark → `door_button` | |
-| sm_warehouse_1 | `coward_soundevent`, `ambientcrickets` ×10 (PlaySound/StopSound); `forky_*`; `unhide_back_guards`, `unhide_n_office_thug`, `unhide_row1`, `unhide_trig_combat_main` (×17 Triggers) | Several guard-unhide relays and ambient sounds are dead. |
+| sm_warehouse_1 | `Exit_Block` (ScriptUnhide, ScriptHide; see 2.4); `coward_soundevent`, `ambientcrickets` ×10 (PlaySound/StopSound); `forky_*`; `unhide_back_guards`, `unhide_n_office_thug`, `unhide_row1`, `unhide_trig_combat_main` (×17 Triggers) | Several guard-unhide relays and ambient sounds are dead. |
 | sp_soc_2 | 9× `sentry*` OnFoundEnemy → `ip_blind_monk_cower` (Enable) | |
 
 **Effects left out.** Confirmed (UP fixes):
@@ -310,6 +310,9 @@ An odd number of `"` makes the KeyValues reader pair the rest of the block wrong
 - `hw_warrens_3` prop_ragdoll (entity #289): `models/character/npc/common/corpse/security_guard/sg_head.mdl` does not exist, so an error model or nothing is shown. Likely.
 - `sm_junkyard_1` "Night Watchman": `models/character/npc/doppleganger/doppleganger.mdl` (see 1.9).
 
+## 7. Maps: leftovers in the geometry
+- `sm_warehouse_1`: a 64-unit cube of `a_basetexture` (a detail brush of the world: x 2688 to 2752, y -448 to -384, z -320 to -256) hangs 64 units over the tracks of the east yard, by the door `chrisdr1`. `NPC_Sabbat2`, whose death opens that door, is placed 16 units over the cube's top, so when it is shown after the bomb is set it drops onto the cube and stands 128 units above the ground, neutral and still (2.4). Confirmed (data). OpenBL shows it as the data has it.
+
 ---
 
 ## Counts
@@ -326,3 +329,4 @@ An odd number of `"` makes the KeyValues reader pair the rest of the block wrong
 | vdata (4) | 14 | 6 |
 | Sound (5) | 5 schemes + ~60 used scheme files + 172 ambient_generic + 16 game sounds | |
 | Models (6) | 2 | |
+| Map geometry (7) | 1 | |
