@@ -75,6 +75,9 @@ struct WorldDrawSettings {
     const formats::ViewVisibility* visibility = nullptr;
     // The dynamic lights this frame (DynamicLights::at); null: none.
     const std::vector<DynamicLight>* dynamic_lights = nullptr;
+    // Night vision (docs/RENDERING.md#night-vision; game::night_vision): each
+    // lightmap colour c is drawn as c + (c - its mean) * n / 30 + n / 500.
+    float night_vision = 0.0f;
 };
 
 // A horizontal water surface: the water faces at one height. As in the

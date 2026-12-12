@@ -253,4 +253,15 @@ float ObfuscateLook::hidden() const {
     return 1.0f - std::clamp((alpha_ - low) / (255.0f - low), 0.0f, 1.0f);
 }
 
+int night_vision(int auspex, bool protean, float hidden) {
+    const double level = protean ? 5.0 : static_cast<double>(std::clamp(auspex, 0, 5));
+    const double senses = std::pow(level, 1.5) * 5.0;
+    // The original has (senses + 20) x hidden once hidden is over 0.01, so
+    // with Auspex or Protean at work too the world goes dark for a moment as
+    // the cover comes and goes (docs/ORIGINAL_ISSUES.md). OpenBL adds the
+    // cover's share to the senses': the same at both ends, and the same
+    // throughout with neither.
+    return static_cast<int>(senses + 20.0 * static_cast<double>(std::clamp(hidden, 0.0f, 1.0f)));
+}
+
 } // namespace openbl::game

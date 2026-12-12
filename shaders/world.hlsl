@@ -64,7 +64,8 @@ struct VSOutput {
 };
 
 // Brightness of each of the 64 light styles (4 per element), the fog (2
-// elements; see color.hlsli), the eye position, the dynamic lights (4 x 2
+// elements; see color.hlsli), the eye position (its w: the night vision,
+// docs/RENDERING.md#night-vision), the dynamic lights (4 x 2
 // elements; dynamic_light in color.hlsli), then the material params
 // table: 8 elements per row (MaterialParams: texture transform u and v rows,
 // colour and alpha, self-illumination tint, second-texture transform u and v
@@ -81,6 +82,15 @@ float style_value(uint style) {
 
 float4 material_param(uint k) {
     return style_values[kParamsStart + pc.params_index * 8 + k];
+}
+
+// Night vision, as the original's engine builds its lightmaps under it
+// (engine.dll 0x200702e7): each luxel's colour moves away from its own mean
+// by n / 30 of the way and gains n / 500, and is no less than 0.
+float3 night_vision(float3 luxel) {
+    const float n = style_values[kEye].w;
+    const float mean = (luxel.r + luxel.g + luxel.b) / 3.0;
+    return max(luxel + (luxel - mean) * (n / 30.0) + n / 500.0, 0.0);
 }
 
 VSOutput vs_main(VSInput input) {
@@ -181,7 +191,7 @@ float4 ps_main(VSOutput input) : SV_Target {
                         direction += lightmap.Sample(texture_sampler, uv).rgb * style_value(style);
                     }
                 }
-                encoded_light += w[b] * pow(min(direction, 4.5948), 1.0 / 2.2);
+                encoded_light += w[b] * pow(min(night_vision(direction), 4.5948), 1.0 / 2.2);
             }
             light = pow(encoded_light / max(w.x + w.y + w.z, 1e-4), 2.2) * pc.light_scale;
         } else {
@@ -193,13 +203,18 @@ float4 ps_main(VSOutput input) : SV_Target {
                     light += lightmap.Sample(texture_sampler, uv).rgb * style_value(style);
                 }
             }
-            light = min(light, 4.5948) * pc.light_scale;
+            light = min(night_vision(light), 4.5948) * pc.light_scale;
         }
-        // Dynamic lights, onto the lightmap's light.
+        // Dynamic lights, onto the lightmap's light. (The original adds them
+        // to the luxels before the night vision, so their colours deepen as
+        // the lightmap's do; its n / 500 is already in.)
+        const float deepen = style_values[kEye].w / 30.0;
         [unroll] for (uint d = 0; d < 4; ++d) {
-            light += dynamic_light(style_values[kDynamicLights + d * 2], style_values[kDynamicLights + d * 2 + 1],
-                                   input.world, input.normal, false) * pc.light_scale;
+            const float3 lit = dynamic_light(style_values[kDynamicLights + d * 2], style_values[kDynamicLights + d * 2 + 1],
+                                             input.world, input.normal, false);
+            light += (lit + (lit - (lit.r + lit.g + lit.b) / 3.0) * deepen) * pc.light_scale;
         }
+        light = max(light, 0.0);
     }
     const float4 tint = material_param(2); // $color, $alpha.
     const float3 albedo = to_linear(base.rgb);

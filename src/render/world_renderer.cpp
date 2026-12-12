@@ -1246,6 +1246,7 @@ std::size_t WorldRenderer::build_shader_data(const WorldDrawSettings& settings) 
     std::copy(fog.begin(), fog.end(), shader_data_.begin() + kStyleFloats);
     std::copy(settings.camera_position.begin(), settings.camera_position.end(),
               shader_data_.begin() + kStyleFloats + kFogFloats);
+    shader_data_[kStyleFloats + kFogFloats + 3] = settings.night_vision; // The eye's fourth.
     // The dynamic lights, in the lightmaps' terms (the shader scales them).
     const auto lights = pack_dynamic_lights(settings.dynamic_lights, 1.0f);
     std::copy(lights.begin(), lights.end(), shader_data_.begin() + kStyleFloats + kFogFloats + kEyeFloats);

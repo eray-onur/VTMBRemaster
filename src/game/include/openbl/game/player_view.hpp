@@ -185,4 +185,14 @@ private:
     int level_ = 0;
 };
 
+// The renderer's night vision (docs/RENDERING.md#night-vision): how far the
+// world's lightmaps are brightened and their colours deepened; 0 is none.
+// The original's client sets it each frame (CViewRender::RenderView,
+// client.dll 0x1019dd26) from the player's m_nightvision_level, to the power
+// 1.5 and times 5; the server keeps that level as Active_Auspex within 0 and
+// 5, or 5 while Protean is at work (vampire.dll 0x10052845). Obfuscate's
+// cover adds cl_obfuscate_nightvision (20) by how far under cover the player
+// is (ObfuscateLook::hidden). A whole number, cut short.
+int night_vision(int auspex, bool protean, float hidden);
+
 } // namespace openbl::game

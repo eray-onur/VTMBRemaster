@@ -3068,10 +3068,9 @@ public:
         // (0.3), x being (the level - 1) / 8.
         // Obfuscate's (CViewRender::DrawObfuscateOverlay): its
         // effects/Obfuscate_overlay, blurred by cl_overlay_obfuscate_blur
-        // (0.002), at cl_overlay_obfuscate_scale (0.6) times how hidden the
-        // player is: 1 - clamp((light - low) / (255 - low)), the light where
-        // they stand (0 to 255) and low 16 x (12 - the level). One overlay a
-        // frame: Obfuscate's over Celerity's.
+        // (0.002), at cl_overlay_obfuscate_scale (0.6) times how far under
+        // cover the player is (game::ObfuscateLook). One overlay a frame:
+        // Obfuscate's over Celerity's.
         // Blood Shield's (CViewRender::DrawBloodshieldOverlay, 0x101a00a0):
         // while the player's HealthBuffer is 1 or more, its
         // effects/Bloodshield_overlay at cl_overlay_bloodshield_scale (0.6),
@@ -3085,6 +3084,11 @@ public:
         // times how far under cover the player is, so none while the cover
         // is broken.
         const float hidden = sheet ? obfuscate_look_.hidden() : 0.0f;
+        // The world's lightmaps under Auspex, Protean and Obfuscate's cover
+        // (docs/RENDERING.md#night-vision).
+        settings_.night_vision = sheet ? static_cast<float>(game::night_vision(sheet->current("Active_Auspex"),
+                                                                              sheet->current("Active_Protean") > 0, hidden))
+                                       : 0.0f;
         const bool shielded = sheet && sheet->current("HealthBuffer") >= 1;
         // And its body's highlight (highlights/Bloodshield_character: a
         // Refract material, tint 0.6 0 0 with a red reflection): the body

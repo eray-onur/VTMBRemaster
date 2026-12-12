@@ -386,6 +386,30 @@ OpenBL, when the eye is below a water plane:
 
 Short-lived points of light the game makes with `te->DynamicLight` (a filter, a delay, the origin, colour bytes and an exponent, a radius, how long it lasts and the radius it loses a second): a Potence hit's flash is (200, 200, 255), exponent 0, radius 500, half a second, decay 100 ([scripting/disciplines.md](scripting/disciplines.md#potence)). Code: `openbl/render/dynamic_light.hpp` (`DynamicLights` keeps them; each frame the four nearest the eye are drawn). A light's colour is in the lightmaps' terms, byte × 2^exponent / 255, as lightmap luxels decode. The world adds it to the lightmap's light at each pixel; props and characters to their vertex (or, bump-mapped, pixel) light, also by how much the normal faces it (props in the world through their instance rows, characters in model space beside their two local lights). It falls off as 1 − d² / radius² — OpenBL's: how Source's lightmaps and models fall off from a dynamic light is not read, nor does anything block it (the original's lights shine through walls too). The 3D skybox gets none.
 
+## Night vision
+
+The original's renderer has a night vision level, a whole number the client sets each frame (the slot at +0x28 of the engine's renderer as the client holds it, `engine.dll` `0x2010eb10`; `CViewRender::RenderView`, `client.dll` `0x1019dbd0`). While it is over 0 the engine builds every lightmap with it (the lightmap build, `0x2006f970`, at `0x200702e7`): once a surface's styles and dynamic lights are summed, each luxel's colour c (1 is full light) becomes
+
+    c + (c − the mean of its three) × N / 30 + N / 500, and no less than 0
+
+for the flat lightmap and each of a bumped surface's three. So the dark is lifted (N / 500 is light where there was none) and colours deepen. Each surface keeps the level it was built at and is built again when the level changes (`R_RenderDynamicLightmaps`, `0x20070ae0`). Nothing else reads the level: characters, props and sprites are lit as ever, so under a high level they stand dark against bright walls.
+
+What sets it:
+
+| What | N |
+|---|---|
+| Auspex at work | its level to the power 1.5, × 5, cut short: 5, 14, 25, 40, 55 |
+| Protean at work, at any level | 55 (the server sets the level to 5, `vampire.dll` `0x100528af`) |
+| Obfuscate's cover | + `cl_obfuscate_nightvision` (20) × how far under cover the player is ([scripting/disciplines.md](scripting/disciplines.md#obfuscate)) |
+
+The level under the power is the player's networked `m_nightvision_level`: `Active_Auspex` kept within 0 and 5 (`vampire.dll` `0x10052845`, in the function that gives disciplines their particles).
+
+OpenBL (`game::night_vision`; `WorldDrawSettings::night_vision`; `world.hlsl`'s `night_vision`; test: `tests/test_player_view.cpp`): the lightmaps are not built again; the world's shader applies the same sum to the light it reads from them, before the lightmap's ceiling, in every view. `--clan Malkavian --discipline Auspex,5 --capture-at 4` shows it.
+
+*OpenBL's:* dynamic lights are added after the lightmap's light, so their colours are deepened apart (the same sum, short of the ceiling). With Auspex or Protean at work under Obfuscate's cover the original has (their level + 20) × the hidden fraction, which drops to nothing as the cover comes and goes; OpenBL adds the cover's 20 × hidden to theirs ([ORIGINAL_ISSUES.md](ORIGINAL_ISSUES.md)).
+
+*Not built:* the renderer's daylight level beside it (slot +0x30; `m_daylight_level`, the hunters' `Active_Divine_Vision` within 0 and 5, which a player never has): over 0 it turns each luxel toward a sunlit colour by the surface's facing (`0x20070039`). At 0 or under it does nothing.
+
 ## Highlights on characters
 
 Some powers show on the body itself with a `highlights/*_character` material drawn over the model. Blood Shield's is a `Refract` shader: the frame behind, rippled and tinted. OpenBL's character renderer has no refraction, so a highlight is two more passes over the body's opaque meshes (`CharacterRenderer::set_overlay`): one multiplying what is drawn there by a colour (Source's mod2x blend, so half the colour is passed), one adding the body's own lit colour times a second colour. The eyes are left as they are. Blood Shield uses 0.6 0 0 and 1 0 0: a dark, blood-red body that keeps its shading. It is an approximation: there are no ripples and no environment reflection. Struck, the shield's brighter `Bloodshield_Hit_character` (1.3 0 0 and 3 0 0) takes its place for a fifth of a second.

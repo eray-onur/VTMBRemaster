@@ -566,6 +566,32 @@ TEST_CASE("The bob: the eyes rise and fall with the speed across the ground, and
     CHECK(quarter[2] == doctest::Approx(-0.4f * std::sin(3.14159265f / 4.0f)));
 }
 
+TEST_CASE("Night vision: Auspex's level, Protean's five, and Obfuscate's cover by how far under it") {
+    // None at work: the world as it is lit.
+    CHECK(game::night_vision(0, false, 0.0f) == 0);
+    // Auspex: its level to the power 1.5, times 5, cut short
+    // (client.dll 0x1019dd73).
+    CHECK(game::night_vision(1, false, 0.0f) == 5);
+    CHECK(game::night_vision(2, false, 0.0f) == 14);
+    CHECK(game::night_vision(3, false, 0.0f) == 25);
+    CHECK(game::night_vision(4, false, 0.0f) == 40);
+    CHECK(game::night_vision(5, false, 0.0f) == 55);
+    CHECK(game::night_vision(9, false, 0.0f) == 55); // The server keeps the level within 0 and 5.
+    CHECK(game::night_vision(-1, false, 0.0f) == 0);
+    // Protean at work is level 5, whatever Auspex is (vampire.dll 0x100528af).
+    CHECK(game::night_vision(0, true, 0.0f) == 55);
+    CHECK(game::night_vision(2, true, 0.0f) == 55);
+    // Obfuscate's cover: cl_obfuscate_nightvision (20) by the hidden fraction.
+    CHECK(game::night_vision(0, false, 1.0f) == 20);
+    CHECK(game::night_vision(0, false, 0.5f) == 10);
+    CHECK(game::night_vision(0, false, 0.26f) == 5);
+    CHECK(game::night_vision(0, false, 0.01f) == 0);
+    // With Auspex too: the original's (55.9 + 20) x 1 under full cover, and
+    // never less than Auspex's own on the way there (OpenBL's).
+    CHECK(game::night_vision(5, false, 1.0f) == 75);
+    CHECK(game::night_vision(5, false, 0.02f) == 56);
+}
+
 TEST_CASE("Obfuscate's look: the alpha eases under cover, and back the moment the cover breaks") {
     game::ObfuscateLook look;
     // Not at work: as ever.
