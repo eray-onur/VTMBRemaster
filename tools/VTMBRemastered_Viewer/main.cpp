@@ -1775,7 +1775,7 @@ public:
         if (gun_ready_ && !gun_view_model_.empty() && !camera_mode_.third_person() && zoom_fov() == 0) {
             render::ViewModel vm;
             vm.model = gun_view_model_;
-            vm.alpha = player.character() ? obfuscate_alpha(*player.character()) : 1.0f;
+            vm.alpha = obfuscate_look_.alpha();
             vm.eye = player.eye();
             // Its idle drift along the world's axes (docs/CAMERA.md#the-bob).
             const formats::Vec3 idle = game::view_model_idle(settings_.time);
@@ -1820,7 +1820,7 @@ public:
             if (const auto item = items.find("item_g_lockpick"); item != items.end() && !item->second.view_model.empty()) {
                 render::ViewModel vm;
                 vm.model = item->second.view_model;
-                vm.alpha = player.character() ? obfuscate_alpha(*player.character()) : 1.0f;
+                vm.alpha = obfuscate_look_.alpha();
                 vm.activity = vm.idle = "ACT_VM_PRIMARYATTACK";
                 const sim::Character* c = player.character();
                 vm.hands = view_hands(c);
@@ -2542,9 +2542,12 @@ public:
         // Unseen in first person, the body still moves while disciplines
         // show particles on it (their glow at its bones).
         const bool glowing = player.character() && !sim::discipline_particles(*player.character()).empty();
-        // Obfuscate: the body seen through (docs/scripting/disciplines.md#obfuscate).
-        const float seen = player.character() ? obfuscate_alpha(*player.character()) : 1.0f;
+        // Obfuscate: the body seen through, its highlight over it while
+        // the cover holds (docs/scripting/disciplines.md#obfuscate).
+        const float seen = obfuscate_look_.alpha();
+        body_cover_ = 0.0f;
         if ((third_person_.body_visible() || glowing || staged_) && !body_model_.empty()) {
+            body_cover_ = third_person_.body_visible() ? third_person_.body_alpha() * obfuscate_look_.hidden() : 0.0f;
             const float celerity = player.character() ? sim::celerity_rate(*player.character()) : 1.0f;
             body_ = render::PlayerBody{moves_model(),
                                        player.feet(),
@@ -2978,7 +2981,8 @@ public:
                 const float gap = glm::length(camera.view_position() - glm::vec3(eye[0], eye[1], eye[2]));
                 const game::ThirdPersonSettings& s = third_person_.settings();
                 const float near = std::clamp((gap - s.fade_end) / (s.fade_start - s.fade_end), 0.0f, 1.0f);
-                body_->alpha = near * (staged->character() ? obfuscate_alpha(*staged->character()) : 1.0f);
+                body_->alpha = near * obfuscate_look_.alpha();
+                body_cover_ = near * obfuscate_look_.hidden();
             }
             characters_->set_player_body(walking_ ? body_ : std::nullopt, time);
             std::optional<render::ViewModel> view_model = view_model_;
@@ -3076,7 +3080,11 @@ public:
         const sim::Player* player = simulation_->player();
         const sim::Character* sheet = walking_ && player ? player->character() : nullptr;
         const int trail = sheet ? sheet->fx("Fx_Motion_Trail") : 0;
-        const int obfuscate = sheet ? std::clamp(sheet->current("Active_Obfuscate"), 0, 5) : 0;
+        // Obfuscate's (CViewRender::DrawObfuscateOverlay, 0x1019fea0): its
+        // effects/Obfuscate_overlay at cl_overlay_obfuscate_scale (0.6)
+        // times how far under cover the player is, so none while the cover
+        // is broken.
+        const float hidden = sheet ? obfuscate_look_.hidden() : 0.0f;
         const bool shielded = sheet && sheet->current("HealthBuffer") >= 1;
         // And its body's highlight (highlights/Bloodshield_character: a
         // Refract material, tint 0.6 0 0 with a red reflection): the body
@@ -3132,7 +3140,7 @@ public:
             }
             fortitude_struck_ = std::move(hard);
         }
-        if (trail > 0 || obfuscate > 0 || shielded || !shielded_npcs_.empty()) {
+        if (trail > 0 || hidden > 0.0f || shielded || !shielded_npcs_.empty()) {
             if (!feedback_) {
                 feedback_ = std::make_unique<render::ScreenFeedback>(device_);
             }
@@ -3144,7 +3152,7 @@ public:
             // the frame is copied and the body drawn again over the copy,
             // bending what lies behind it (render fx 0x24; struck, 0x25's
             // brighter highlights/Bloodshield_Hit_character).
-            if ((body_shielded_ != 0 || !shielded_npcs_.empty()) && characters_) {
+            if ((body_shielded_ != 0 || !shielded_npcs_.empty() || hidden > 0.0f) && characters_) {
                 const rhi::Texture& behind = feedback_->scene().texture();
                 const float w = static_cast<float>(behind.desc().width), h = static_cast<float>(behind.desc().height);
                 feedback_->begin_refracted(cmd);
@@ -3159,12 +3167,25 @@ public:
                                                  hit ? "highlights/Bloodshield_Hit_character" : "highlights/Bloodshield_character",
                                                  behind, w, h);
                 }
+                // Obfuscate's cover: highlights/Obfuscate_character (a
+                // Refract material: what is behind, rippled) over the
+                // player's body and what it holds, or the view model and
+                // its hands, by how far under cover the player is
+                // (CViewRender::DrawObfuscatedEntities, 0x1019a560, and
+                // C_BaseViewModel::DrawModel, 0x100aba00).
+                if (hidden > 0.0f) {
+                    if (body_cover_ > 0.0f) {
+                        characters_->draw_refraction(cmd, render::CharacterRenderer::kPlayerBody,
+                                                     "highlights/Obfuscate_character", behind, w, h, body_cover_, true);
+                    }
+                    if (view_model_ && !staged_ && !third_person_.body_visible()) {
+                        characters_->draw_refraction(cmd, render::CharacterRenderer::kViewModel,
+                                                     "highlights/Obfuscate_character", behind, w, h, hidden, true);
+                    }
+                }
                 cmd.end_render_target();
             }
-            if (obfuscate > 0) {
-                const float low = 16.0f * static_cast<float>(12 - obfuscate);
-                const float light = characters_ ? characters_->player_light_level().value_or(0.0f) : 0.0f;
-                const float hidden = 1.0f - std::clamp((light - low) / (255.0f - low), 0.0f, 1.0f);
+            if (hidden > 0.0f) {
                 feedback_->combine(cmd, 0.0f, 0.6f * hidden, 0.002f, overlay_mask("obfuscate_overlay"));
             } else if (shielded) {
                 feedback_->combine(cmd, 0.0f, 0.6f, 0.002f, overlay_mask("bloodshield_overlay"));
@@ -3546,6 +3567,12 @@ private:
     game::CameraMode camera_mode_;
     game::ThirdPersonCamera third_person_;
     game::ViewBob view_bob_;
+    // How Obfuscate's cover shows now (the body, the view model and the
+    // screen's overlay follow it), when it was last moved on, and how
+    // strongly its highlight goes over the body drawn this frame.
+    game::ObfuscateLook obfuscate_look_;
+    float obfuscate_look_time_ = 0.0f;
+    float body_cover_ = 0.0f;
     std::optional<game::CameraView> player_view_;
     formats::Vec3 player_view_feet_{}; // Where the player stood when it was placed.
     game::BodyAnimator body_animator_;
@@ -5201,7 +5228,13 @@ private:
             }
             sim::Perception& senses = simulation_->perception();
             // Obfuscate's cover: why it broke and its timer are infobar lines
-            // (sim::Perception sends them); here its effect and sounds.
+            // (sim::Perception sends them); here its look, effect and sounds.
+            {
+                const sim::Character* sheet = player->character();
+                obfuscate_look_.update(sheet ? sheet->current("Active_Obfuscate") : 0, senses.cover(),
+                                       std::clamp(time - obfuscate_look_time_, 0.0f, 1.0f));
+                obfuscate_look_time_ = time;
+            }
             senses.take_lurking_change();
             if (senses.take_cover_broken()) {
                 if (auto fx = start_effect("D_ObfuscateBroke_Emitter", render::CharacterRenderer::kPlayerBody,
@@ -5486,15 +5519,6 @@ private:
     // plural), its dice and rate, and its wield model. False if the body
     // has none of its attacks.
     // The bare hands' weapons: the fists and the claws that take their place.
-    // How opaque Fx_Translucency leaves a character: its group going on
-    // makes the character, the weapon in its hand and both view models
-    // texture-translucent (render mode 2) at an alpha of 128 less the
-    // trait's value, of 255 (vampire.dll 0x101f8785): 118, 98, 78, 58 and
-    // 38 for Obfuscate's 10 to 90, under half from the first level.
-    static float obfuscate_alpha(const sim::Character& c) {
-        const int fx = c.fx("Fx_Translucency");
-        return fx > 0 ? static_cast<float>(std::clamp(128 - fx, 0, 255)) / 255.0f : 1.0f;
-    }
     static bool bare_hands(std::string_view item) {
         return formats::iequals(item, "item_w_fists") || formats::iequals(item, "item_w_claws") ||
                formats::iequals(item, "item_w_claws_protean4") || formats::iequals(item, "item_w_claws_protean5");
@@ -7667,7 +7691,8 @@ private:
             body_->move_yaw = 0.0f;
             body_->speed = 0.0f;
             body_->rate = 1.0f;
-            body_->alpha = caller->character() ? obfuscate_alpha(*caller->character()) : 1.0f;
+            body_->alpha = obfuscate_look_.alpha();
+            body_cover_ = obfuscate_look_.hidden();
         } else if (was) {
             std::cout << "payphone: hung up" << std::endl;
             camera_mode_.set_third_person(call_in_third_person_);

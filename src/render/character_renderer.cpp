@@ -268,18 +268,6 @@ void CharacterRenderer::set_ragdoll(std::int32_t entity, std::vector<formats::Md
     }
 }
 
-std::optional<float> CharacterRenderer::player_light_level() const {
-    if (!player_) {
-        return std::nullopt;
-    }
-    const AmbientCube& cube = instances_[player_->instance].lighting.folded;
-    float sum = 0;
-    for (const auto& face : cube.color) {
-        sum += 0.299f * face[0] + 0.587f * face[1] + 0.114f * face[2];
-    }
-    return 255.0f * std::pow(std::clamp(sum / 6.0f, 0.0f, 1.0f), 1.0f / 2.2f);
-}
-
 const CharacterRenderer::Instance* CharacterRenderer::instance_of(std::int32_t entity) const {
     if (entity == kPlayerBody) {
         return player_ ? &instances_[player_->instance] : nullptr;
@@ -2576,7 +2564,8 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
         std::uint32_t tint_row = 0;
         if (refraction && forced) {
             tint_row = static_cast<std::uint32_t>(data.size() / 4);
-            data.insert(data.end(), {forced->refract_tint[0], forced->refract_tint[1], forced->refract_tint[2], 1.0f});
+            data.insert(data.end(), {forced->refract_tint[0], forced->refract_tint[1], forced->refract_tint[2],
+                                     refraction->strength});
         }
         glm::mat4 mvp = view_projection * glm::make_mat4(inst.transform.data());
         if (view_ && (&inst == &instances_[view_->instance] || (inst.owner && *inst.owner == view_->instance))) {
@@ -2676,7 +2665,10 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
                 pc.flags = kRefract | (pc.envmap_block != 0 && m.envmap ? kEnvmap : 0);
                 pc.overlay[0] = 1.0f / std::max(refraction->width, 1.0f);
                 pc.overlay[1] = 1.0f / std::max(refraction->height, 1.0f);
-                pc.overlay[2] = m.refract_amount;
+                // The bend, as a share of the frame for a whole dudv value:
+                // Refract_DX80 sets the bump matrix to $refractamount, times
+                // 0.015 when over 0.1 (stdshader_dx8.dll 0x1000b5cd).
+                pc.overlay[2] = m.refract_amount > 0.1f ? m.refract_amount * 0.015f : m.refract_amount;
                 pc.overlay[3] = static_cast<float>(tint_row);
             }
             if (burning) {
@@ -2717,9 +2709,10 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
 }
 
 void CharacterRenderer::draw_refraction(rhi::CommandList& cmd, std::int32_t entity, const std::string& material,
-                                        const rhi::Texture& behind, float width, float height) {
+                                        const rhi::Texture& behind, float width, float height, float strength,
+                                        bool held) {
     const Instance* inst = instance_of(entity);
-    if (!inst || inst->hidden || !inst->posed || !inst->model || inst->alpha <= 0.0f) {
+    if (!inst || inst->hidden || !inst->posed || !inst->model || inst->alpha <= 0.0f || strength <= 0.0f) {
         return;
     }
     const RenderMaterial& m = materials_.material(material);
@@ -2738,8 +2731,18 @@ void CharacterRenderer::draw_refraction(rhi::CommandList& cmd, std::int32_t enti
                                           materials_.white(), materials_.white()};
         group = device_.create_bind_group(*pipelines_[0][0], *sampler_, textures);
     }
-    const Refraction r{group.get(), width, height};
+    const Refraction r{group.get(), width, height, std::min(strength, 1.0f)};
     draw_instance(cmd, pass_view_projection_, pass_settings_, *inst, false, false, nullptr, nullptr, &m, &r);
+    if (held) {
+        // The weapon in its hand, the view model's hands: each the
+        // character's too, as the original lists them (client.dll 0x100a1929).
+        const auto index = static_cast<std::size_t>(inst - instances_.data());
+        for (const Instance& item : instances_) {
+            if (item.owner && *item.owner == index && !item.hidden && item.posed && item.model && !item.skinning.empty()) {
+                draw_instance(cmd, pass_view_projection_, pass_settings_, item, false, false, nullptr, nullptr, &m, &r);
+            }
+        }
+    }
 }
 
 void CharacterRenderer::draw_opaque(rhi::CommandList& cmd, const std::array<float, 16>& view_projection,

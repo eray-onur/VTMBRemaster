@@ -17,6 +17,7 @@ Whole features the game holds but never shows (cut content) are in [CUT_CONTENT.
 
 | Where | Slip | Status |
 |---|---|---|
+| Obfuscate's look | The alpha a character is drawn at eases 170 a second over `max(frametime, 0.1)` (`client.dll` `0x10099880`), which reads as a cap written the wrong way round: at any frame rate over 10 it moves 17 a frame, so the change is quicker the higher the frame rate (a tenth of a second at 60) ([disciplines.md](scripting/disciplines.md#obfuscate)) | Fixed (1020 a second) |
 | Zombie's hold | The progress bar's per-frame update shows the bar again after "Escaped!", until the release ends ([zombies.md](scripting/zombies.md#original-bugs-openbl-leaves-out) 1) | Fixed |
 | Zombie crawling out | A zombie struck as it crawls out lies down without dying, so `OnDeath` never fires and the Giovanni mansion's counters hang (2) | Fixed |
 | Zombie maker | A `Flag_ViewCone` maker's first child may appear in plain view: the cone factor is 0 until its first spawn (3) | Fixed |

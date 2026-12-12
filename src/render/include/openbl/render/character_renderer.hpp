@@ -198,10 +198,6 @@ public:
                       const CharacterDrawSettings& settings);
 
     const CharacterStats& stats() const { return stats_; }
-    // How lit the player's body stands, 0 (dark) to 255: its lighting
-    // (the local lights folded in) over every side, gamma-encoded as the
-    // original's light levels are; nullopt without a body.
-    std::optional<float> player_light_level() const;
     // The entity number for the player's body (set_player_body) in
     // bone_position and the hitbox queries.
     static constexpr std::int32_t kPlayerBody = -2;
@@ -334,13 +330,18 @@ public:
     // highlights/Bloodshield_character) drawn over map entity `entity`'s
     // body (kPlayerBody: the player's), in the last view drawn: what lies
     // behind it, `behind` (a copy of that view's frame, `width` by `height`),
-    // bent by the material's dudv map at $refractamount pixels, times its
-    // $refracttint, its reflection added (client.dll's render fx 0x24, the
-    // body drawn again in it: docs/RENDERING.md#refract). Into whatever is
-    // being drawn to, which should start as that copy. Nothing if the body
-    // is not drawn.
+    // bent by the material's dudv map by $refractamount of the frame's
+    // size, times its $refracttint, its reflection added (client.dll's
+    // render fx 0x24, the body drawn again in it:
+    // docs/RENDERING.md#refract). Into whatever is being drawn to, which
+    // should start as that copy. Nothing if the body is not drawn.
+    // `strength` under 1 shows that much of it, the frame as it is for the
+    // rest. `held`: over what the body holds too (the weapon in its hand;
+    // with kViewModel, the view model's hands), as Obfuscate's
+    // highlights/Obfuscate_character goes.
     void draw_refraction(rhi::CommandList& cmd, std::int32_t entity, const std::string& material,
-                         const rhi::Texture& behind, float width, float height);
+                         const rhi::Texture& behind, float width, float height, float strength = 1.0f,
+                         bool held = false);
 
     // An ornament a character holds besides its weapon (a cigarette, a
     // bottle: the animation events 4100-4102, docs/formats/models.md#events),
@@ -577,6 +578,7 @@ private:
     struct Refraction {
         const rhi::BindGroup* group = nullptr;
         float width = 0, height = 0;
+        float strength = 1.0f;
     };
     std::map<std::array<const rhi::Texture*, 3>, std::unique_ptr<rhi::BindGroup>> refract_groups_;
     void draw_instance(rhi::CommandList& cmd, const std::array<float, 16>& vp, const CharacterDrawSettings& settings,

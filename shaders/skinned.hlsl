@@ -208,12 +208,19 @@ float4 ps_main(VSOutput input) : SV_Target {
     }
     if (pc.flags & kRefract) {
         const float2 bend = base.rg * 2.0 - 1.0;
-        const float2 screen = (input.position.xy + bend * pc.overlay.z) * pc.overlay.xy;
-        float3 refracted = iris_texture.Sample(texture_sampler, screen).rgb * shader_data[(uint)pc.overlay.w].rgb;
+        // The frame where the pixel is, moved by the dudv value times the
+        // amount, in the frame's own size (texbem, after the projection).
+        const float2 screen = saturate(input.position.xy * pc.overlay.xy + bend * pc.overlay.z);
+        const float4 tint = shader_data[(uint)pc.overlay.w]; // a: how much of it shows.
+        float3 refracted = iris_texture.Sample(texture_sampler, screen).rgb * tint.rgb;
         if ((pc.flags & kEnvmap) && pc.envmap_block != 0) {
             refracted = add_envmap(refracted, input.world_normal, shader_data[pc.envmap_block].xyz - input.world,
                                    envmap, envmap_mask, texture_sampler, input.uv, 1.0, 0,
                                    shader_data[pc.params_row + 6], shader_data[pc.params_row + 7].x);
+        }
+        if (tint.a < 1.0) {
+            // Partly there: the rest is the frame as it is (what is drawn to starts as its copy).
+            refracted = lerp(iris_texture.Sample(texture_sampler, input.position.xy * pc.overlay.xy).rgb, refracted, tint.a);
         }
         return float4(refracted, 1.0);
     }

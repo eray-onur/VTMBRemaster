@@ -241,4 +241,16 @@ formats::Vec3 view_model_idle(double time) {
             static_cast<float>(-std::sin(time * 0.5) * 0.1 * 4.0)};
 }
 
+void ObfuscateLook::update(int level, bool cover, float seconds) {
+    level_ = std::clamp(level, 0, 5);
+    const float target = level_ > 0 && cover ? 16.0f * static_cast<float>(12 - level_) : 255.0f;
+    const float step = kRate * std::max(seconds, 0.0f);
+    alpha_ = alpha_ < target ? std::min(alpha_ + step, target) : std::max(alpha_ - step, target);
+}
+
+float ObfuscateLook::hidden() const {
+    const float low = 16.0f * static_cast<float>(12 - level_);
+    return 1.0f - std::clamp((alpha_ - low) / (255.0f - low), 0.0f, 1.0f);
+}
+
 } // namespace openbl::game

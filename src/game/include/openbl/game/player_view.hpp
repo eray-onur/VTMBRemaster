@@ -155,4 +155,34 @@ private:
 // * 4 (cycles 1, 2, 0.5; levels 0.3, 0.3, 0.1).
 formats::Vec3 view_model_idle(double time);
 
+// How Obfuscate shows on the player, as the client keeps it
+// (docs/scripting/disciplines.md#obfuscate; client.dll 0x10099880,
+// 0x10099ac0): an alpha of 255 that eases to (12 - level) * 16 while the
+// discipline is at work and its cover holds (m_bMeetsObfuscateRules), and
+// back to 255 when either ends. The body, the view model and the screen's
+// overlay all follow it, so a broken cover shows the player as ever within
+// a tenth of a second, and the cover coming back hides it as fast.
+class ObfuscateLook {
+public:
+    // One frame: the level at work (Active_Obfuscate; 0: none) and whether
+    // its cover holds.
+    void update(int level, bool cover, float seconds);
+    // The eased alpha, 0 to 1 (1: as ever): how opaque the player's body,
+    // what it holds and the view model are drawn.
+    float alpha() const { return alpha_ / 255.0f; }
+    // How far under cover, 0 to 1: one less the alpha's way from
+    // (12 - level) * 16 to 255. The screen's overlay shows by it, and the
+    // refracting highlights/Obfuscate_character drawn over the player.
+    float hidden() const;
+
+    // Alpha a second. The original moves 17 a frame (170 a second over a
+    // frame time it takes as no less than 0.1 s); OpenBL's is that at 60
+    // frames a second, whatever the frame rate.
+    static constexpr float kRate = 1020.0f;
+
+private:
+    float alpha_ = 255.0f;
+    int level_ = 0;
+};
+
 } // namespace openbl::game

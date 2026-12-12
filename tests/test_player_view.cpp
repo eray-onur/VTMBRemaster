@@ -565,3 +565,50 @@ TEST_CASE("The bob: the eyes rise and fall with the speed across the ground, and
     CHECK(quarter[1] == doctest::Approx(0.0f).epsilon(0.001));
     CHECK(quarter[2] == doctest::Approx(-0.4f * std::sin(3.14159265f / 4.0f)));
 }
+
+TEST_CASE("Obfuscate's look: the alpha eases under cover, and back the moment the cover breaks") {
+    game::ObfuscateLook look;
+    // Not at work: as ever.
+    look.update(0, true, 1.0f);
+    CHECK(look.alpha() == doctest::Approx(1.0f));
+    CHECK(look.hidden() == doctest::Approx(0.0f));
+
+    // Level 2 under cover: to (12 - 2) * 16 = 160 of 255 at 1020 a second,
+    // so 95 takes under a tenth of a second.
+    look.update(2, true, 0.05f);
+    CHECK(look.alpha() == doctest::Approx(204.0f / 255.0f));
+    CHECK(look.hidden() == doctest::Approx(1.0f - 44.0f / 95.0f));
+    look.update(2, true, 0.05f);
+    CHECK(look.alpha() == doctest::Approx(160.0f / 255.0f));
+    CHECK(look.hidden() == doctest::Approx(1.0f));
+
+    // The cover breaks with the discipline still at work: back to normal.
+    look.update(2, false, 0.05f);
+    CHECK(look.hidden() == doctest::Approx(1.0f - 51.0f / 95.0f));
+    look.update(2, false, 0.05f);
+    CHECK(look.alpha() == doctest::Approx(1.0f));
+    CHECK(look.hidden() == doctest::Approx(0.0f));
+    // And hidden again once the cover is back.
+    look.update(2, true, 1.0f);
+    CHECK(look.hidden() == doctest::Approx(1.0f));
+
+    // Each level's alpha: 176, 160, 144, 128, 112.
+    for (int level = 1; level <= 5; ++level) {
+        game::ObfuscateLook at;
+        at.update(level, true, 1.0f);
+        CHECK(at.alpha() == doctest::Approx(static_cast<float>(16 * (12 - level)) / 255.0f));
+        CHECK(at.hidden() == doctest::Approx(1.0f));
+    }
+
+    // The discipline ending: the hidden fraction is then measured from 192,
+    // so it holds until the alpha passes that.
+    look.update(0, true, 0.02f); // 160 + 20.4
+    CHECK(look.hidden() == doctest::Approx(1.0f));
+    look.update(0, true, 0.05f); // 231.4
+    CHECK(look.hidden() == doctest::Approx(1.0f - 39.4f / 63.0f).epsilon(0.001));
+    look.update(0, true, 1.0f);
+    CHECK(look.hidden() == doctest::Approx(0.0f));
+    // No time, no change.
+    look.update(3, true, 0.0f);
+    CHECK(look.alpha() == doctest::Approx(1.0f));
+}
