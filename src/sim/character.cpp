@@ -950,13 +950,24 @@ bool Character::can_wield(std::string_view item) const {
     return tables[static_cast<std::size_t>(table)].allows(def->second.equip_mask);
 }
 
-std::string Character::next_best_weapon() const {
+std::string Character::next_best_weapon(std::string_view current,
+                                        const std::function<bool(const std::string&)>& has_ammo) const {
+    int current_weight = -1;
+    if (const auto def = rules_->item_defs.find(std::string(current)); !current.empty() && def != rules_->item_defs.end()) {
+        current_weight = def->second.weight;
+    }
     std::string best;
     int weight = -1;
     for (const auto& [name, count] : items) {
         const auto def = rules_->item_defs.find(name);
-        if (count <= 0 || def == rules_->item_defs.end() || def->second.activations.empty() ||
-            def->second.weight <= weight || !can_wield(name)) {
+        if (count <= 0 || def == rules_->item_defs.end() || def->second.activations.empty() || iequals(name, current) ||
+            !can_wield(name) || (has_ammo && !has_ammo(name))) {
+            continue;
+        }
+        if (current_weight >= 0 && def->second.weight == current_weight) {
+            return name;
+        }
+        if (def->second.weight <= weight) {
             continue;
         }
         best = name;

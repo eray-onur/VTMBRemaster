@@ -418,6 +418,14 @@ The item's `ReloadTime` is not the reload's length. Neither DLL times anything b
 
 A gun with `reload_single` (the Ithaca M37; `m_bReloadsSingly`) loads a round at a time (`CheckReload`, `0x10255050`). It first plays `ACT_VM_RELOAD_BEGIN`, which loads nothing, then `ACT_VM_RELOAD` once for each round, each with the sound. It stops when the magazine is full, when the rounds run out, or after the round under way if fire is pressed with rounds in (`0x10239680`). Then `ACT_VM_RELOAD_COMPLETE` plays, and the gun fires after it. Firing an empty gun plays the `empty` sound and `ACT_VM_DRYFIRE`, and the next try waits for that sequence to end (`0x10238230`).
 
+### Out of ammunition
+
+A gun with no rounds in it and none carried is put away for the next best weapon. This happens once its attack time has passed, with no attack, secondary or reload held (`ReloadOrSwitchWeapons`, inlined in `ItemPostFrame`, `vampire.dll` `0x102540d4`). An item with `item_flags` bit 4 (`ITEM_FLAG_NOAUTOSWITCHEMPTY`) would keep it in hand. Every weapon's `item_flags` is 0, so every gun goes.
+
+The game rules pick the replacement (`SwitchToNextBestWeapon`; `GetNextBestWeapon`, `0x101413e0`). Each candidate must be another weapon carried that has ammunition (`HasAnyAmmo`: a gun with rounds in it or carried) and may be wielded (`Inventory_Can_Wield`). The first candidate as heavy as the gun is taken, failing that the heaviest. Every gun and thrown weapon weighs 3, the melee weapons 2, and the fists 1. So an empty gun gives way to another gun with rounds, then a melee weapon, then the fists. The gun's next attack is then 0.3 s on. With nothing to take, the gun stays in hand and clicks dry.
+
+Code: `sim::Character::next_best_weapon`; the viewer's `switch_from_empty`. Tests: "Disciplines: Auspex's auras, how far, and Protean's heat above it" in `tests/test_character.cpp` (the gun run dry).
+
 ### Recoil
 
 Each shot kicks the view (`CWeaponRanged`'s kick, `vampire.dll` `0x102397b0`, called after the shot, `0x10255ad5`; code: `sim::GunKick`, `sim::ViewPunch`; test: `tests/test_ranged.cpp`). The kick is in degrees, by the activation's `Kick*` keys, with defaults (`0x1025944f`): `KickPitchMin` −0.75 and `Max` −10, `KickPitchDeviationMin` 0.2 and `Max` 3, `KickYawMin` −0.2 and `Max` −1.5, `KickYawDeviationMin` 0.1 and `Max` 1. Pitch is Source's, so negative is up, and negative yaw is to the right. With t the weapon feat's value over 10 (0 to 1), the kick's pitch is `KickPitchMax` + (`KickPitchMin` − `KickPitchMax`) × t², plus a uniform number within ± the deviation, which runs the same way from `DeviationMax` to `DeviationMin`. The yaw is likewise. There is no roll. `KickTime` is read by neither DLL.

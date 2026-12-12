@@ -1666,6 +1666,13 @@ public:
             } else if (gun_auto_reload_ && !reloading_ && !firing && magazine(readied_gun_) <= 0 && c &&
                        c->ammo.contains(readied_gun_) && c->ammo.at(readied_gun_) > 0 && fight_clock_ >= next_shot_) {
                 start_reload(player);
+            } else if (gun_auto_switch_ && !reloading_ && !firing && !command_down(input, "+reload") && c &&
+                       magazine(readied_gun_) <= 0 && (!c->ammo.contains(readied_gun_) || c->ammo.at(readied_gun_) <= 0) &&
+                       fight_clock_ > next_shot_) {
+                // Out of ammunition altogether: the next best weapon
+                // (docs/scripting/melee.md#out-of-ammunition; ItemPostFrame's
+                // ReloadOrSwitchWeapons, vampire.dll 0x102540d4).
+                switch_from_empty(player);
             }
         }
         // The gun in first person: at the eyes, facing the view.
@@ -5786,6 +5793,38 @@ private:
         }
         std::cout << "holstered\n";
     }
+    // A gun with no rounds in it or carried, its attack time passed and no
+    // attack, secondary or reload held (ReloadOrSwitchWeapons, inlined in
+    // ItemPostFrame, vampire.dll 0x102540d4; item_flags 4 would keep it,
+    // and no item sets it): the game rules' next best weapon is taken
+    // (SwitchToNextBestWeapon, GetNextBestWeapon 0x101413e0). That is
+    // another weapon as heavy, failing that the heaviest, that has
+    // ammunition (HasAnyAmmo: a gun with rounds in it or carried) and may be
+    // wielded. Every gun and thrown weapon weighs 3, the melee weapons 2,
+    // the fists 1. The gun's next attack is then 0.3 s on. Nothing to take:
+    // it stays in hand.
+    void switch_from_empty(sim::Player& player) {
+        const sim::Character* c = player.character();
+        if (!c) {
+            return;
+        }
+        const auto& items = simulation_->rules()->item_defs;
+        const std::string best = c->next_best_weapon(readied_gun_, [&](const std::string& item) {
+            const auto def = items.find(item);
+            if (def == items.end() || !def->second.type.starts_with("weapon_firearm")) {
+                return true; // No ammunition to run out of (a thrown weapon's is itself).
+            }
+            const auto loaded = c->magazines.find(item);
+            const auto carried = c->ammo.find(item);
+            return loaded == c->magazines.end() || loaded->second > 0 || (carried != c->ammo.end() && carried->second > 0);
+        });
+        if (best.empty()) {
+            return;
+        }
+        next_shot_ = fight_clock_ + 0.3f;
+        const auto def = items.find(best);
+        hold(def != items.end() && def->second.type.starts_with("weapon_melee") ? 1 : 2, best, player);
+    }
     // Takes `picked` in hand as its menu's pick does (1 melee, F1: wielded;
     // 2 a gun, F2: readied; 3 clothes, F3: worn).
     void hold(int kind, const std::string& picked, sim::Player& player) {
@@ -6051,6 +6090,7 @@ private:
         }
         gun_singly_ = item->second.reload_single;
         gun_auto_reload_ = (item->second.item_flags & 2) == 0;
+        gun_auto_switch_ = (item->second.item_flags & 4) == 0;
         reloading_ = false; // (Another gun's reload is let go.)
         gun_ready_ = true;
         view_activity("ACT_VM_DRAW");
@@ -6657,7 +6697,7 @@ private:
     // whether fire was pressed with rounds in (it ends after this round).
     bool reloading_ = false, reload_began_ = false, reload_stop_ = false;
     float reload_until_ = 0;
-    bool gun_singly_ = false, gun_auto_reload_ = true;
+    bool gun_singly_ = false, gun_auto_reload_ = true, gun_auto_switch_ = true;
     // The player's ranged accuracy (docs/scripting/melee.md#ranged-accuracy):
     // the readied gun's Crosshair* sizes, and the item in hand it was last
     // updated for (another restarts it).

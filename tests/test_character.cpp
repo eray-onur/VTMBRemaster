@@ -880,6 +880,17 @@ TEST_CASE("Disciplines: Auspex's auras, how far, and Protean's heat above it") {
     CHECK_FALSE(gangrel.can_wield("item_g_astrolite")); // Nothing said, and no weapon.
     CHECK_FALSE(gangrel.can_wield("no_such_item"));
     CHECK(gangrel.next_best_weapon() == "item_w_thirtyeight");
+    // A gun run dry (ReloadOrSwitchWeapons): never the gun itself; another
+    // as heavy with ammunition first, else the heaviest with ammunition.
+    gangrel.items["item_w_glock_17c"] = 1;
+    gangrel.items["item_w_katana"] = 1;
+    const auto glock_dry = [](const std::string& item) { return item != "item_w_glock_17c"; };
+    CHECK(gangrel.next_best_weapon("item_w_thirtyeight") == "item_w_glock_17c");
+    CHECK(gangrel.next_best_weapon("item_w_glock_17c") == "item_w_thirtyeight");
+    CHECK(gangrel.next_best_weapon("item_w_thirtyeight", glock_dry) == "item_w_katana");
+    gangrel.items.erase("item_w_katana");
+    CHECK(gangrel.next_best_weapon("item_w_thirtyeight", glock_dry) == "item_w_fists");
+    gangrel.items.erase("item_w_glock_17c");
     // Protean 4's claws are stronger ones (a lethality of 12; 5's 16).
     gangrel.set("Protean", 5);
     gangrel.set("BloodPool", 10);

@@ -381,11 +381,14 @@ public:
     // empty hands (item_w_unarmed). True without a table; false for what
     // is no item.
     bool can_wield(std::string_view item) const;
-    // The weapon taken when the one in hand may no longer be held
-    // (GetNextBestWeapon, 0x101413e0): the heaviest (its item's `weight`)
-    // it carries and may wield; the first by name among equals (the
-    // original's: by its inventory's slots). Empty with none.
-    std::string next_best_weapon() const;
+    // The weapon taken when the one in hand may no longer be held, or a gun
+    // is out of ammunition (GetNextBestWeapon, 0x101413e0): the heaviest
+    // (its item's `weight`) it carries and may wield, other than `current`,
+    // and only one `has_ammo` passes (HasAnyAmmo; none given: every one).
+    // One as heavy as `current` comes first. The first by name among equals
+    // (the original's: by its inventory's slots). Empty with none.
+    std::string next_best_weapon(std::string_view current = {},
+                                 const std::function<bool(const std::string&)>& has_ammo = {}) const;
     // The armour worn (docs/scripting/characters.md#armour): an item_type
     // "armor" carried, empty for none (the light clothing of the starting
     // kit, item_a_lt_cloth, is worn as none is: no effect, the first body).
