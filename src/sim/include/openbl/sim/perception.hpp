@@ -154,7 +154,7 @@ ThreatReading threat_reading(float seek, float vision, float fudge_percent, floa
 struct SneakReading {
     bool sneaking = false;       // Crouched.
     int light = 0;               // The stealth light level, 0 (lit) to 10 (dark): the gauge.
-    bool hidden = false;         // Obfuscate is up (its cover holding or not) and no NPC sees through.
+    bool hidden = false;         // Obfuscate is up and its cover holds (m_bitsCharState's bit 1, 0x1018186c).
     bool spotted = false;        // An NPC sees the player while it sneaks or hides.
     EntityId threat = kNoEntity; // The nearest hostile NPC not yet fighting the player, within its seek distance.
     ThreatReading reading;       // Its reading (green at 0 without one).
@@ -170,24 +170,28 @@ bool in_view_cone(const formats::Vec3& eye, const formats::Vec3& forward, const 
 // Obfuscate's cover (vampire.dll 0x10146e20, 0x10147710): what the player
 // does each moment, as bits (named by infobartypes.txt's
 // Obfuscate_Failed_* messages, 30 on, in their order); a level's mask
-// (0x1046bae4) says which of them break it. Level 1 holds only standing
+// (0x1046bae4) says which of them break it. Level 1 holds only keeping
 // still; 2 and 3 moving crouched (walking, running or jumping break them);
-// 3 also attacking (stealth kills), not attacking someone otherwise; 4
-// moving freely; 5 also using things. Being seen, feeding and bumping into
-// something break every level.
+// 3 and up a stealth kill, though no other attack; 4 moving freely; 5 also
+// using things. Being seen, feeding and bumping into someone break every
+// level. docs/scripting/perception.md#obfuscate has where each bit comes
+// from.
 enum ObfuscateAction : std::uint32_t {
     kObfuscateCrouching = 0x1,
-    kObfuscateCrawling = 0x2, // Moving crouched.
+    kObfuscateCrawling = 0x2, // Moving crouched (ACT_SNEAK).
     kObfuscateStanding = 0x4,
-    kObfuscateWalking = 0x8,
-    kObfuscateRunning = 0x10,
+    kObfuscateWalking = 0x8,  // ACT_WALK and its kin.
+    kObfuscateRunning = 0x10, // ACT_RUN and its kin.
     kObfuscateJumping = 0x20,
-    kObfuscateUsing = 0x40,
-    kObfuscateAttacking = 0x80,
-    kObfuscateAttackingNotStealth = 0x100, // An attack on someone that is not a stealth kill.
-    kObfuscateSeen = 0x200,                 // Someone saw the player in the last 5 seconds.
-    kObfuscateFeeding = 0x400,
-    kObfuscateBumped = 0x800,               // Bumped into something.
+    kObfuscateUsing = 0x40,   // The use key held, something in use or carried, an item taken.
+    kObfuscateAttacking = 0x80, // An attack's animation, or the feed key held.
+    // Any attack outside a stealth kill: Perception adds it to
+    // kObfuscateAttacking itself. With it, a shot fired or a discipline
+    // cast at someone.
+    kObfuscateAttackingNotStealth = 0x100,
+    kObfuscateSeen = 0x200,   // Someone who does not like the player saw it in the last 5 seconds.
+    kObfuscateFeeding = 0x400, // In a grapple that is not a stealth kill.
+    kObfuscateBumped = 0x800, // Moved into someone.
 };
 // The bits that break cover at `level` (1..5): 0xefa, 0xef8, 0xf78, 0xf40, 0xf00.
 std::uint32_t obfuscate_breaking(int level);
@@ -245,8 +249,15 @@ public:
     // player): what an NPC hears at its next think.
     void make_noise(World& world, NoiseType type, const formats::Vec3& origin, EntityId owner = kNoEntity);
     // The player did something Obfuscate's cover cares about (attacking,
-    // using, attacking someone): bits of ObfuscateAction, for this moment.
+    // using, a shot or a cast): bits of ObfuscateAction, for this moment.
     void note_player_action(std::uint32_t bits) { actions_ |= bits; }
+    // A stealth kill under way this moment (the player's grapple of type
+    // 3): its attack is not kObfuscateAttackingNotStealth, and nothing
+    // bumped into counts.
+    void note_stealth_kill() { stealth_kill_ = true; }
+    // What the player does now, as the cover sees it (bits of
+    // ObfuscateAction), Obfuscate up or not.
+    std::uint32_t player_actions() const { return bits_; }
 
     // Runs `seconds` on (World::advance calls it).
     void advance(World& world, double seconds);
@@ -258,8 +269,13 @@ public:
     // cover holding).
     bool obfuscated(World& world) const;
     // Whether Obfuscate's cover holds (it breaks on what its level forbids,
-    // and comes back Obf_Broke_Reset_Delay seconds after).
+    // and comes back once that has stopped and Obf_Broke_Reset_Delay
+    // seconds have passed since it broke).
     bool cover() const { return cover_; }
+    // Whether an NPC sees an Obfuscated player regardless (0x10146b20):
+    // Auspex or Divine Vision in force, or its template's true sight
+    // within its distance, origin to origin.
+    bool sees_through(World& world, EntityId npc);
     // Cover broken since the last call (the original's D_ObfuscateBroke_
     // Emitter on the player's spine; Obfuscate_Unhidden.wav), and regained.
     std::optional<CoverBreak> take_cover_broken() { return std::exchange(cover_broken_, std::nullopt); }
@@ -333,8 +349,11 @@ private:
     std::map<EntityId, double> sees_until_;
     double next_think_ = 0;
     std::uint32_t actions_ = 0;
+    std::uint32_t bits_ = 0;
+    bool stealth_kill_ = false;
     bool cover_ = true;
-    double cover_back_at_ = -1;
+    // When a broken cover may come back (+0x14e0: set as it breaks, 0 none).
+    double cover_back_at_ = 0;
     std::optional<CoverBreak> cover_broken_;
     bool cover_regained_ = false;
     std::optional<bool> lurking_change_;

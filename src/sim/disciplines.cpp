@@ -176,11 +176,22 @@ Activation activate_discipline(Character& character, std::string_view discipline
         return Activation::Renewed;
     }
     for (const std::string& condition : active->inc_predependencies) {
-        // ObfuscateCanInc is the engine's, not a stat: whether no one sees the
-        // player (openbl/sim/perception.hpp). Obfuscate failing with 2
-        // blood or more says nothing (0x100d8cf1, 0x100d8d56); else "Need More Blood".
-        const bool held = condition.starts_with("ObfuscateCanInc") ? !character.watched
-                                                                     : dependency_holds(character, condition);
+        // ObfuscateCanInc is the engine's, not a stat (0x101467b0): the
+        // cover's own test at the level asked for, against what the player
+        // does now, and no broken cover still within its reset delay
+        // (openbl/sim/perception.hpp, which says why when it is refused).
+        // Obfuscate failing with 2 blood or more says nothing more
+        // (0x100d8cf1, 0x100d8d56); else "Need More Blood".
+        bool held = false;
+        if (condition.starts_with("ObfuscateCanInc")) {
+            held = now >= 1 || // Up already, at a lower level: nothing asked.
+                   ((obfuscate_breaking(level) & character.obfuscate_actions) == 0 && !character.obfuscate_recovering);
+            if (!held) {
+                character.obfuscate_refused = level;
+            }
+        } else {
+            held = dependency_holds(character, condition);
+        }
         if (!held) {
             return formats::iequals(def->internal_name, "Obfuscate") && character.current("BloodPool") >= 2
                        ? Activation::Silent

@@ -250,9 +250,14 @@ public:
     // Not the player: NPCs roll their soak and defence at Damage_Info's NPC
     // difficulties.
     bool npc = false;
-    // An NPC sees it now (openbl/sim/perception.hpp): Obfuscate's
-    // ObfuscateCanInc asks that none does.
-    bool watched = false;
+    // What Obfuscate's cover makes of the player now (perception.hpp's
+    // ObfuscateAction bits), and whether a broken cover is still within its
+    // reset delay: Obfuscate's ObfuscateCanInc is the cover's own test at
+    // the level asked for (vampire.dll 0x101467b0). Refused, the level is
+    // left here for Perception to say why.
+    std::uint32_t obfuscate_actions = 0;
+    bool obfuscate_recovering = false;
+    std::optional<int> obfuscate_refused;
     // Obfuscate's timer paused: the player keeping still under it
     // (perception.hpp's kObfuscateTimerRuns); run_disciplines leaves its
     // time alone.

@@ -1863,6 +1863,7 @@ public:
             sim::play_item_sound(*simulation_, wielded_, "stealth_kill_success", player.id());
             // A stealth kill is an attack that keeps Obfuscate 3's cover.
             simulation_->perception().note_player_action(sim::kObfuscateAttacking);
+            simulation_->perception().note_stealth_kill();
             if (!stealth_view_held_) {
                 stealth_in_third_person_ = camera_mode_.third_person();
             }
@@ -2077,6 +2078,19 @@ public:
         } else if (plant_view_held_) {
             plant_view_held_ = false;
             camera_mode_.set_third_person(plant_in_third_person_);
+        }
+        // Obfuscate's cover reads the keys (vampire.dll 0x10146e5e): use held
+        // is using, feed held an attack; so is being at a computer (the
+        // player's use entity). A stealth kill under way is neither feeding
+        // nor an attack on someone.
+        if (command_down(input, "+use") || at_computer_) {
+            simulation_->perception().note_player_action(sim::kObfuscateUsing);
+        }
+        if (command_down(input, "+feed")) {
+            simulation_->perception().note_player_action(sim::kObfuscateAttacking);
+        }
+        if (stealth_kill_.active()) {
+            simulation_->perception().note_stealth_kill();
         }
         // A stealth kill: the player stands over the victim, facing it.
         if (stealth_kill_.active()) {
@@ -3827,8 +3841,6 @@ private:
         // (The werewolf neither: CNPC_VWerewolf's dodge, block and reaction
         // hooks do nothing, and it dies its own way, game::Werewolf.)
         const bool zombie = sim::zombie_class(e->classname()) || sim::werewolf_class(e->classname());
-        // Not a stealth kill (there are none yet): breaks Obfuscate's cover from level 3 up.
-        simulation_->perception().note_player_action(sim::kObfuscateAttackingNotStealth);
         sim::MeleeRoll roll;
         const auto aimed = aimed_.find(id);
         const bool warned = aimed != aimed_.end() && aimed->second.first == noticed_;
@@ -6567,9 +6579,11 @@ private:
         rounds -= std::min(shot_cost, rounds);
         sim::play_item_sound(*simulation_, readied_gun_, "attack", player.id(), gun_attack_);
         // Heard far off, through walls (docs/scripting/perception.md); and
-        // Obfuscate's cover broken below level 3.
+        // Obfuscate's cover broken at every level (the weapon's fire sets
+        // the owner's misc flag 0x200000, vampire.dll 0x10238819).
         simulation_->make_noise(sim::NoiseType::PlayerGunshotBase, player.eye(), player.id());
-        simulation_->perception().note_player_action(sim::kObfuscateAttacking);
+        simulation_->perception().note_player_action(sim::kObfuscateAttacking |
+                                                     sim::kObfuscateAttackingNotStealth);
         view_activity(rounds > 0 ? "ACT_VM_PRIMARYATTACK" : "ACT_VM_EMPTIED");
         // Each of its Ammo_Fired pellets (FireBullets, 0x10268900; 8 for the
         // shotguns) scattered on its own by the player's ranged accuracy

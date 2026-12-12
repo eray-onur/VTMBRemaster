@@ -66,6 +66,7 @@ A `trigger_bomb_site` (Bloodlines' `CTriggerBombSite`, `vampire.dll` vtable `0x1
 *OpenBL's:*
 - The view goes to third person while planting, so the animation shows, as it does for vomiting. The original's site asks for no camera.
 - The count runs each fiftieth of a second, not each frame.
+- Planting is using something to Obfuscate's cover, for as long as it lasts ([perception.md](perception.md#obfuscate)).
 
 Code: `TriggerBombSite` in `src/sim/triggers.cpp`, `World::bomb_site`, `World::planting`, `World::use_icon`; the viewer holds the player and plays the activity. Test: "Warehouse integration: use in the bomb site plants the astrolite over six seconds, then OnBombPlaced" in `tests/test_signs.cpp`. Until 2026-12-12 OpenBL had no such class, so nothing could be planted.
 

@@ -334,15 +334,23 @@ TEST_CASE("Perception integration: an NPC sees the player in front, hears it beh
     REQUIRE(world.perception().awareness(thug));
     CHECK(world.perception().awareness(thug)->sees);
     CHECK(world.perception().player_seen());
-    CHECK(player.character()->watched);
-    // Seen, Obfuscate will not start, and with the blood says nothing.
+    CHECK((player.character()->obfuscate_actions & sim::kObfuscateSeen) != 0);
+    // Seen, Obfuscate will not start: starting it is the cover's own test
+    // at that level, and what fails it is said as a break is.
+    world.perception().take_cover_broken();
     CHECK(sim::activate_discipline(*player.character(), "Obfuscate", 4) == sim::Activation::Silent);
+    settle({}, 0.1f);
+    const auto refused = world.perception().take_cover_broken();
+    REQUIRE(refused);
+    CHECK(refused->level == 4);
+    CHECK(refused->reason == sim::kObfuscateSeen);
+    CHECK(player.character()->current("Active_Obfuscate") == 0);
 
     // Turned away: not seen; standing still, not heard either.
     face(toward + 180);
     settle({}, 1.5f);
     CHECK_FALSE(world.perception().awareness(thug)->sees);
-    CHECK_FALSE(player.character()->watched);
+    CHECK_FALSE(world.perception().player_seen());
     const double before = world.perception().awareness(thug)->heard_player_at;
     // Walking (along the circle, so the distance stays): heard.
     sim::UserCommand walk;
@@ -396,9 +404,14 @@ TEST_CASE("Perception integration: an NPC sees the player in front, hears it beh
     // Level 4: walking holds. Its timer runs while the player moves and
     // stops while it keeps still.
     sim::Character& me2 = *player.character();
+    const double unheard = world.perception().awareness(thug)->heard_player_at;
     settle(walk, 0.5f);
     CHECK(world.perception().cover());
     CHECK_FALSE(me2.lurking);
+    // Hidden from the thug, its steps go unheard too.
+    if (!senses.true_sight) {
+        CHECK(world.perception().awareness(thug)->heard_player_at == unheard);
+    }
     settle({}, 1.0f); // Stopped (half a second), then still.
     CHECK(me2.lurking);
     const double kept = me2.discipline_time["Active_Obfuscate"].remaining;
@@ -638,7 +651,6 @@ TEST_CASE("Perception integration: Obfuscate 1 breaks as the player walks, and t
     world.update_touches();
     session.advance(0.5);
     world.take_infobars();
-    REQUIRE(sim::activate_discipline(c, "Obfuscate", 1) == sim::Activation::Activated);
     const auto lines = [&] {
         std::vector<std::string> out;
         for (const auto& m : world.take_infobars()) {
@@ -648,6 +660,39 @@ TEST_CASE("Perception integration: Obfuscate 1 breaks as the player walks, and t
         }
         return out;
     };
+    const auto has = [](const std::vector<std::string>& in, std::string_view line) {
+        return std::find(in.begin(), in.end(), line) != in.end();
+    };
+    // Straight along `yaw`, or with `turn` degrees a frame in a small
+    // circle, to stay where no one looks without ever stopping. (Turning
+    // gains a little speed, as Source's ground move does: over the walk's
+    // pace it is a run.)
+    const auto pace = [&](sim::UserCommand cmd, float seconds, float yaw = 0, float turn = 0) {
+        for (int i = 0; i < static_cast<int>(seconds * 60); ++i) {
+            cmd.yaw = std::fmod(yaw + static_cast<float>(i) * turn, 360.0f);
+            player.move(world, cmd, 1.0f / 60.0f);
+            session.advance(1.0 / 60.0);
+        }
+    };
+    sim::UserCommand walk;
+    walk.forward = 1;
+    walk.walk = true;
+    // Walking, level 1 will not start: the cover's test fails, the HUD says
+    // why, and no blood is spent.
+    pace(walk, 0.4f);
+    const int blood = c.current("BloodPool");
+    CHECK(sim::activate_discipline(c, "Obfuscate", 1) == sim::Activation::Silent);
+    pace(walk, 0.1f);
+    CHECK(c.current("Active_Obfuscate") == 0);
+    CHECK(c.current("BloodPool") == blood);
+    CHECK(has(lines(), "Level One Obfuscate Failed: Walking"));
+    CHECK(world.perception().take_cover_broken());
+    // Nor within the reset delay of that (2.5 s), though standing still.
+    pace({}, 1.0f);
+    CHECK(sim::activate_discipline(c, "Obfuscate", 1) == sim::Activation::Silent);
+    pace({}, 2.0f);
+    world.take_infobars();
+    REQUIRE(sim::activate_discipline(c, "Obfuscate", 1) == sim::Activation::Activated);
     // Standing still: hidden, the timer paused.
     for (int i = 0; i < 30; ++i) {
         session.advance(1.0 / 30.0);
@@ -657,14 +702,48 @@ TEST_CASE("Perception integration: Obfuscate 1 breaks as the player walks, and t
     CHECK(std::find(still.begin(), still.end(), "Lurking: Obfuscate Timer Paused") != still.end());
     // Walking: broken at once, the line on the HUD (Obfuscate_Failed_Walking),
     // and the timer running.
-    sim::UserCommand walk;
-    walk.forward = 1;
-    for (int i = 0; i < 30; ++i) {
-        player.move(world, walk, 1.0f / 60.0f);
-        session.advance(1.0 / 60.0);
-    }
+    pace(walk, 0.5f, 180);
     CHECK_FALSE(world.perception().obfuscated(world));
     const auto said = lines();
-    CHECK(std::find(said.begin(), said.end(), "Level One Obfuscate Failed: Walking") != said.end());
-    CHECK(std::find(said.begin(), said.end(), "Obfuscate Timer Running") != said.end());
+    CHECK(has(said, "Level One Obfuscate Failed: Walking"));
+    CHECK(has(said, "Obfuscate Timer Running"));
+    // It stays broken while the walk goes on, and is back the moment the
+    // player has stopped: the reset delay ran from when it broke.
+    pace(walk, 2.5f, 180, 3.0f);
+    CHECK_FALSE(world.perception().obfuscated(world));
+    pace({}, 1.0f);
+    CHECK(world.perception().obfuscated(world));
+    CHECK(world.perception().take_cover_regained());
+    // Broken for a moment only, it is back when the delay has passed.
+    world.perception().note_player_action(sim::kObfuscateUsing);
+    pace({}, 1.0f);
+    CHECK_FALSE(world.perception().obfuscated(world));
+    pace({}, 2.0f);
+    CHECK(world.perception().obfuscated(world));
+    // With the run key it runs from the first step, however slowly yet.
+    sim::UserCommand run;
+    run.forward = 1;
+    lines();
+    pace(run, 0.2f);
+    CHECK(has(lines(), "Level One Obfuscate Failed: Running"));
+
+    // Level 3: a stealth kill keeps the cover; any other attack breaks it,
+    // landed or not.
+    sim::end_discipline(c, "Obfuscate");
+    c.set("Obfuscate", 3);
+    c.set("BloodPool", c.current("BloodPool_Max"));
+    pace({}, 3.0f);
+    REQUIRE(sim::activate_discipline(c, "Obfuscate", 3) == sim::Activation::Activated);
+    pace({}, 0.2f);
+    world.perception().take_cover_broken();
+    world.perception().note_player_action(sim::kObfuscateAttacking);
+    world.perception().note_stealth_kill();
+    pace({}, 0.1f);
+    CHECK(world.perception().obfuscated(world));
+    world.perception().note_player_action(sim::kObfuscateAttacking);
+    pace({}, 0.1f);
+    CHECK_FALSE(world.perception().obfuscated(world));
+    const auto struck = world.perception().take_cover_broken();
+    REQUIRE(struck);
+    CHECK(struck->reason == sim::kObfuscateAttackingNotStealth);
 }

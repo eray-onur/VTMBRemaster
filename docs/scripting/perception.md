@@ -45,28 +45,83 @@ OpenBL's NPCs' eyes are 64 units above their feet, facing their `angles`; what t
 
 ## Obfuscate
 
-**Starting it:** `Active_Obfuscate`'s `ObfuscateCanInc == 1` holds only while no NPC sees the player (`Character::watched`).
+All of this was read from `vampire.dll`; the addresses are where.
 
-**Hidden from whom** (`0x10146b20`): the Obfuscated player (`Active_Obfuscate` 1 or more, and its cover holding, `0x10146a80`) is seen only by an NPC with Auspex or Divine Vision in force (`Active_Auspex`, `Active_Divine_Vision`), or whose template has `HasTrueSight` (27 templates; Sabbat leaders, Andrei, the Lasombra ...), within its `TrueSightVisionDistance` (0: any distance).
+**Hidden from whom** (`0x10146b20`): the Obfuscated player (`Active_Obfuscate` 1 or more *and* its cover holding, `0x10146a80`) is seen only by:
+- an NPC with Auspex or Divine Vision in force (`Active_Auspex`, `Active_Divine_Vision`);
+- an NPC whose template has `HasTrueSight` (27 templates; Sabbat leaders, Andrei, the Lasombra ...), within its `TrueSightVisionDistance`, origin to origin (0: any distance).
 
-**Its cover** (`0x10146e20` and `0x10147710`): what the player does each moment, as bits, against a mask for the level (`0x1046bae4`). The bits are named by `infobartypes.txt`'s `Obfuscate_Failed_*` messages (30 on, in their order: the message for the lowest breaking bit is the one sent), whose texts are `strings.txt`'s `Infobar_Strings` 30–41 after `UIHudObfFeedbackStrs`' "Level Two Obfuscate Failed: ":
+The same test hides it from three things:
+- **Sight** (`QuerySeeEntity`, `0x102b4760`).
+- **Hearing** (the NPC's `QueryHearSound`, `0x102b35b0`): a sound whose owner is hidden from the NPC is not heard. So an Obfuscated player's steps alert no one. A shot is heard, since firing breaks the cover first.
+- **Its notice** (`0x102c21c0`, an NPC's test of a player it neither hates nor fears, likely whether it will talk): refused for a player it cannot see. *Not built.*
 
-| Bit | | Breaks at level |
-|---|---|---|
-| 0x1, 0x4 | crouching, standing (still) | never |
-| 0x2 | moving crouched ("Moved") | 1 |
-| 0x8, 0x10, 0x20 | walking, running, jumping | 1–3 |
-| 0x40 | using something | 1–4 |
-| 0x80 | attacking | 1, 2 |
-| 0x100 | attacking someone, not a stealth kill | 3–5 |
-| 0x200 | someone saw the player in the last 5 seconds ("Someone can see you") | 1–5 |
-| 0x400 | feeding | 1–5 |
-| 0x800 | bumping into something ("Bumped Object") | 1–5 |
+**Its cover** is a set of bits for what the player does now (`0x10146e20`), tested against a mask for the level (`0x1046bae4`). The player's `SetAnimation` (`0x10164240`) computes the bits each time it runs, from the activity it just picked and the animation asked for.
 
-So level 1 holds only standing still; 2 and 3 only moving crouched (`tutorial_popup_obfuscate3.txt`: "With level two Obfuscate, you will have to be crouched to stay invisible"), 3 also stealth kills; 4 moving freely; 5 also using things; nothing holds while feeding, bumping into something or being seen. The gameplay footage (`docs/gameplay_footages/obfuscate.mp4`, not in the repository) shows the original's messages: "Level Two Obfuscate Failed: Running" standing up and running at level 2, "Lurking: Obfuscate Timer Paused" and "Obfuscate Timer Running" as the player stops and moves crouched; at level 4 moving never fails (the one "Level Four ... Running" in it comes before Obfuscate is turned on at 4, a level 2 still running after the sheet raised it).
+| Bit | Message | From | Breaks at level |
+|---|---|---|---|
+| 0x1, 0x4 | Crouching, Standing | `FL_DUCKING` | never |
+| 0x2 | Moved | `ACT_SNEAK`: moving ducked | 1 |
+| 0x8 | Walking | `ACT_WALK` and its strafes, `ACT_WALK_RELAXED` | 1–3 |
+| 0x10 | Running | `ACT_RUN`, `ACT_RUNB`, `ACT_RUN_AIM`, `ACT_RUN_RELAXED` | 1–3 |
+| 0x20 | Jumping | `ACT_JUMP`, `ACT_HOP`, `ACT_LEAP`, `ACT_LEAP_ASCEND` | 1–3 |
+| 0x40 | Using | see below | 1–4 |
+| 0x80 | Attacking | see below | 1, 2 |
+| 0x100 | Attacking, not a stealth kill | see below | 3–5 |
+| 0x200 | Someone can see you | seen in the last 5 seconds | 1–5 |
+| 0x400 | Feeding | in a grapple that is not a stealth kill | 1–5 |
+| 0x800 | Bumped Object | moved into a character | 1–5 |
 
-Broken, it shows `D_ObfuscateBroke_Emitter` on the player's spine, plays `Obfuscate_Unhidden.wav` (`Snd_Extra2UI`) and sends the message, an infobar line at the top left (the `Obfuscate_Failed_*` type, its string after the level's; `World::infobar_text`). Until 2026-12-08 OpenBL printed these and the timer's lines to the console alone, so nothing on screen said the cover had gone; it stays broken while what breaks it goes on, and comes back `rules.txt`'s `Obfuscate_Info/Obf_Broke_Reset_Delay` (2.5 s) after, with `Obfuscate_Hidden.wav`.
+The masks are 0xefa, 0xef8, 0xf78, 0xf40 and 0xf00. So level 1 holds only keeping still; 2 and 3 moving crouched (`tutorial_popup_obfuscate3.txt`: "With level two Obfuscate, you will have to be crouched to stay invisible"); 3 and up a stealth kill; 4 moving freely; 5 using things.
 
-**Its timer** (`0x10147218`, `0x10147430`): it runs only while the player does any of 0x5fa (moving, using, attacking, feeding); keeping still the player is "lurking" and the time stands (`Character::lurking`, which `run_disciplines` heeds), as `stats.txt`'s help says. Changing, it sends "Lurking: Obfuscate Timer Paused" or "Obfuscate Timer Running" (the infobar types `Obfuscate_Paused` and `Obfuscate_Running`, HUD lines).
+Where the bits come from:
+- **Moving** is by the activity, so by [how `SetAnimation` picks it](../CAMERA.md): above 5 units a second over the ground; the walk only while the speed and the speed the controls ask for are both within the walk's pace plus 1, the run otherwise. So with the run key down the message is "Running" from the first step. Falling, climbing and swimming are none of these.
+- **Using** (0x40), any of:
+  - the use key held (`IN_USE` in the buttons, `0x10146e5e`), whether or not anything is used;
+  - the use animation (`SetAnimation` asked for 10);
+  - something in use (the use entity, `+0x1040`) or a script holding the player (`+0xfe8`);
+  - an object carried in the physics hand (the weapon's `+0x42c`);
+  - an item taken (`Inventory_Insert` sets misc flag 0x80, `0x10334f43`).
+- **Attacking** (0x80), any of:
+  - the feed key held (button 0x400000, `IN_FEED`);
+  - an attack's activity (`ACT_MELEE_ATTACK` and its combo, heavy and crouched forms, `ACT_RANGE_ATTACK1` and its layer, crouched, leaning forms, `ACT_THROW`, `ACT_DRYFIRE_LAYER`);
+  - `SetAnimation` asked for an attack (5 or 8).
+- **Not a stealth kill** (0x100): set with any 0x80 unless the player is in a grapple of type 3, a stealth kill (`0x10146f5d`), which clears it. So a swing at the air breaks levels 3 to 5 as a blow does. Two things set both bits whatever the grapple (misc flag 0x200000):
+  - a weapon fired (`0x10238819`);
+  - a discipline cast at someone (`0x101e35d0`, once it has found whom it reaches).
+- **Seen** (0x200): each NPC's look tells the player whom it saw, filed by the NPC's disposition (`0x1026a3b3`, `0x1017ff40`). The cover asks every file but the liking one (`0x101471ab`): hate, fear and neutral count, friends do not. The look is the NPC's own sight, so it is only those who see through Obfuscate, or anyone once the cover is broken.
+- **Feeding** (0x400): the grapple's victim and slot set, and its type not 3. A zombie's hold is one too.
+- **Bumped** (0x800): the player's move touched a character (`0x10147690` from the move's touch list sets misc flag 0x100; props do not count), unless a stealth kill is under way or an attack bit is set.
 
-OpenBL notes using (`World::use`), attacks (melee swings and shots), attacks that strike someone (a blow or a shot hitting an NPC; a stealth kill, [stealth_kills.md](stealth_kills.md), is an attack but not one of these), feeding, being seen (by its perception: only by those who see through Obfuscate, or once the cover is broken), and bumping, which it takes as moving against an NPC standing within 34 units (the original's is any touch, props too). The original's "seen" comes from lists it keeps of four kinds (`0x10003977`, not read). The stealth-kill bonuses (`Obf_StealthAtk_Bonus_Percent3`..`5`: 150, 200, 300%) are loaded by the original but no reader of them was found.
+**Breaking** (`0x10147710`, each frame while Obfuscate is up). When a breaking bit is set and the cover holds:
+- `D_ObfuscateBroke_Emitter` on `Bip01 Spine` for 10 seconds;
+- the message for the lowest breaking bit, the 30th infobar type on (`Obfuscate_Failed_*`), after `UIHudObfFeedbackStrs`' "Level Two Obfuscate Failed: ";
+- the time it may come back: now plus `rules.txt`'s `Obfuscate_Info/Obf_Broke_Reset_Delay` (2.5 s). It is set once, as the cover goes.
+
+The cover stays broken while any breaking bit is set. It is back the first frame none is and that time has passed. So walking for three seconds and then stopping brings it back at once; one use of something brings it back 2.5 seconds later. OpenBL had restarted the delay every frame the break went on, until 2026-12-12.
+
+Broken, the discipline stays on: its translucency and overlay go on ([disciplines.md](disciplines.md#obfuscate)), and its blood is spent. What changes is that NPCs see and hear the player, and the HUD's mask goes (the player's `m_bitsCharState` bit 1 is this same test, `0x1018186c`).
+
+**Starting it** (`0x101467b0`, `Active_Obfuscate`'s `ObfuscateCanInc`): the cover's own test at the level about to go on (its dots, as it is passive; 1 otherwise). It runs the break above, message and effect too, and Obfuscate starts only if the cover holds after. Refused, it plays `Obfuscate_Unhidden.wav` and no blood is spent. So:
+- level 1 to 3 will not start while walking, and none will start within 5 seconds of being seen;
+- none will start within the reset delay of a break, though nothing breaks it now (then the sound alone).
+
+Up already, the test is skipped. OpenBL had asked only that no NPC saw the player at that moment, until 2026-12-12.
+
+**Its timer** (`0x10147218`, `0x10147430`): it runs only while a bit of 0x5fa is set (moving, using, attacking, feeding). Keeping still the player is "lurking" and the time stands (`Character::lurking`, which `run_disciplines` heeds), as `stats.txt`'s help says. Changing, it sends "Lurking: Obfuscate Timer Paused" or "Obfuscate Timer Running" (the infobar types `Obfuscate_Paused` and `Obfuscate_Running`).
+
+The gameplay footage (`docs/gameplay_footages/obfuscate.mp4`, not in the repository) shows the messages: "Level Two Obfuscate Failed: Running" standing up and running at level 2, "Lurking: Obfuscate Timer Paused" and "Obfuscate Timer Running" as the player stops and moves crouched; at level 4 moving never fails.
+
+*OpenBL's:*
+- The moving bits come from the player's speed, wish speed and state by `SetAnimation`'s rule, not from an activity kept by the sim. Off the ground by a jump is "Jumping" until landing.
+- The viewer tells the sim what the sim cannot see: the use and feed keys held, a computer in use, a swing, a shot, a stealth kill under way (`Perception::note_player_action`, `note_stealth_kill`).
+- Bumping is moving, or trying to, with an NPC standing within 34 units, not the move's own touch.
+- A break plays `Obfuscate_Unhidden.wav` and the cover's return `Obfuscate_Hidden.wav` (the discipline's `Snd_Extra` sounds); where the original plays them on a break was not found.
+
+*Not built:*
+- An item given by a script counting as using (only taking one by use does).
+- A script holding the player counting as using.
+- The NPC's notice test above.
+- The stealth-kill bonuses (`Obf_StealthAtk_Bonus_Percent3`..`5`: 150, 200, 300%): loaded by the original, no reader found.
+
+Code: `Perception::update_cover`, `sees_through`, `hears` in `src/sim/perception.cpp`; the start in `activate_discipline` (`src/sim/disciplines.cpp`). Tests: "Perception integration: an NPC sees the player in front, hears it behind; Obfuscate hides it" and "... Obfuscate 1 breaks as the player walks, and the HUD says why" in `tests/test_perception.cpp`.

@@ -305,6 +305,11 @@ UseOutcome DisciplineHits::use(World& world, Player& player, const formats::Disc
             }
         }
     }
+    // A power cast at someone is an attack to Obfuscate's cover, at any level
+    // (the caster's misc flag 0x200000, vampire.dll 0x101e35d0).
+    if (!affected.empty()) {
+        world.perception().note_player_action(kObfuscateAttacking | kObfuscateAttackingNotStealth);
+    }
     rng_.seed(rng());
     for (const EntityId id : affected) {
         if (power.projectile) {

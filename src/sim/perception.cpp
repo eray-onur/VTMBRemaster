@@ -53,6 +53,9 @@ constexpr double kSeenBreaks = 5;
 // Closer than this to an NPC standing (feet to feet) the player touches it:
 // both hulls 16 units wide each side, and a little.
 constexpr float kTouch = 34;
+// Over the ground, above this the player's activity is a moving one
+// (SetAnimation, 0x10164b1d).
+constexpr float kMoving = 5;
 // An NPC's eyes above its feet (OpenBL's: a standing human's).
 constexpr float kEyeHeight = 64;
 
@@ -410,54 +413,78 @@ void Perception::update_player(World& world, double seconds) {
     } else {
         player_noise_ = std::max(target, player_noise_ - kNoiseDecay * static_cast<float>(seconds));
     }
-    if (c) {
-        c->watched = player_seen();
+}
+
+// Cover broken at `level` by `breaking` (0x101477c9): the HUD says why, the
+// type Obfuscate_Failed_* for the lowest breaking bit (the 30th type on, in
+// the bits' order), its string after the level's "Level One Obfuscate
+// Failed: ".
+static CoverBreak say_cover_break(World& world, int level, std::uint32_t breaking) {
+    const CoverBreak broke{level, breaking & (~breaking + 1)}; // The lowest bit.
+    int bit = 0;
+    while (bit < 31 && !(broke.reason & (1u << bit))) {
+        ++bit;
     }
+    const auto& types = world.rules()->infobar_types;
+    if (const std::size_t t = 30 + static_cast<std::size_t>(bit); t < types.size()) {
+        world.infobar_text(types[t].internal_name, cover_break_message(*world.rules(), broke));
+    }
+    return broke;
 }
 
 void Perception::update_cover(World& world, double seconds) {
     (void)seconds;
     Player* p = world.player();
     Character* c = p ? p->character() : nullptr;
-    if (!c) {
+    if (!c || !world.rules()) {
         return;
     }
     const double now = world.time();
     const int level = c->current("Active_Obfuscate");
-    if (level < 1) {
-        cover_ = true;
-        cover_back_at_ = -1;
-        actions_ = 0;
-        if (c->lurking) {
-            c->lurking = false;
-        }
-        return;
-    }
-    // What the player does now (0x10146e20).
-    std::uint32_t bits = actions_;
-    actions_ = 0;
+    const bool stealth_kill = std::exchange(stealth_kill_, false);
+
+    // What the player does now (0x10146e20, which the player's SetAnimation
+    // runs with its activity), Obfuscate up or not: starting it asks too.
+    std::uint32_t bits = std::exchange(actions_, 0u);
     bits |= p->crouched() ? kObfuscateCrouching : kObfuscateStanding;
+    // By the activity SetAnimation picks (0x10164870): a jump's; else, above
+    // 5 units a second over the ground, the sneak ducked, the walk while
+    // the speed and the speed asked for are both within the walk's, the run
+    // otherwise. Climbing, swimming and falling are none of them.
     const float speed = std::hypot(p->velocity()[0], p->velocity()[1]);
-    if (!p->on_ground()) {
+    const bool swimming = p->water_level() >= 2 && !p->on_ground();
+    if (!p->on_ground() && p->jumping()) {
         bits |= kObfuscateJumping;
-    } else if (speed > 0.5f) {
-        bits |= p->crouched() ? kObfuscateCrawling
-                : speed > world.rules()->sound_volumes.player_run_speed ? kObfuscateRunning
-                                                                         : kObfuscateWalking;
+    } else if (speed > kMoving && !p->on_ladder() && !swimming) {
+        const float walk = p->settings.walk_speed + 1.0f;
+        bits |= p->crouched()                             ? kObfuscateCrawling
+                : speed > walk || p->wish_speed() > walk ? kObfuscateRunning
+                                                         : kObfuscateWalking;
     }
-    // Someone saw the player in the last 5 seconds.
-    if (std::any_of(awareness_.begin(), awareness_.end(),
-                    [&](const auto& kv) { return kv.second.seen_at >= 0 && now - kv.second.seen_at < kSeenBreaks; })) {
-        bits |= kObfuscateSeen;
+    // Something in use (the player's use entity, +0x1040: a lock being
+    // picked, a bomb site, a sign read), or carried in the physics hand.
+    if (world.lockpicking() != kNoEntity || world.planting() != kNoEntity || world.sign_in_use() != kNoEntity ||
+        world.physics().carried()) {
+        bits |= kObfuscateUsing;
     }
-    if (p->feeding() != kNoEntity) {
+    // An attack outside a stealth kill is one on someone, landed or not
+    // (0x10146f5d: the grapple's type at +0x1540 is 3 in a stealth kill).
+    if (bits & kObfuscateAttacking) {
+        bits = stealth_kill ? bits & ~kObfuscateAttackingNotStealth : bits | kObfuscateAttackingNotStealth;
+    }
+    // In a grapple that is not a stealth kill: feeding, or held by a zombie.
+    if (!stealth_kill && (p->feeding() != kNoEntity || p->grabbed_by() != kNoEntity)) {
         bits |= kObfuscateFeeding;
     }
-    // Bumped into someone: moving against an NPC standing (OpenBL's touch,
-    // NPCs only: the original's is any touch, props too).
-    if (speed > 0.5f) {
+    // Moved into someone (0x10147690, from the move's touches: characters
+    // only), unless killing by stealth or attacking. OpenBL's touch: moving,
+    // or trying to, against an NPC standing.
+    if (!stealth_kill && !(bits & (kObfuscateAttacking | kObfuscateAttackingNotStealth)) &&
+        (speed > 0.5f || p->wish_speed() > 0)) {
+        // (Over the NPCs the senses keep, the alive ones, not every entity:
+        // this runs each frame.)
         const formats::Vec3 f = p->feet();
-        for (EntityId id = 0; id < static_cast<EntityId>(world.entity_count()); ++id) {
+        for (const auto& [id, a] : awareness_) {
             const Entity* e = world.entity(id);
             if (!e || e->removed() || e->hidden() || !npc_solid_class(e->classname()) || !alive_npc(world, id)) {
                 continue;
@@ -469,6 +496,45 @@ void Perception::update_cover(World& world, double seconds) {
             }
         }
     }
+    // Someone who does not like the player saw it in the last 5 seconds
+    // (each NPC's look tells the player, by its disposition: 0x1026a3b3,
+    // 0x1017ff40; the cover asks all but the liking, 0x101471ab).
+    for (const auto& [id, a] : awareness_) {
+        if (a.seen_at < 0 || now - a.seen_at >= kSeenBreaks) {
+            continue;
+        }
+        if (const Entity* e = world.entity(id); e && player_disposition(*e) != Disposition::Like) {
+            bits |= kObfuscateSeen;
+            break;
+        }
+    }
+    bits_ = bits;
+    c->obfuscate_actions = bits;
+    const float delay = world.rules()->health.obfuscate_reset_delay;
+
+    // Asked for and refused (0x101467b0): the cover's test at the level
+    // asked for failed. What broke it is said as a break is, and the reset
+    // delay starts; either way Obfuscate_Unhidden.wav (the viewer plays it
+    // with the break's effect).
+    if (const auto asked = std::exchange(c->obfuscate_refused, std::nullopt)) {
+        if (const std::uint32_t breaking = bits & obfuscate_breaking(*asked)) {
+            cover_broken_ = say_cover_break(world, *asked, breaking);
+            cover_back_at_ = now + delay;
+        } else {
+            world.play_sound(p->id(), "disciplines/obfuscate/obfuscate_unhidden.wav");
+        }
+    }
+    if (level < 1) {
+        // Off: nothing to break. (The original leaves the flag as it was and
+        // sets it when Obfuscate next starts; here it waits set.)
+        cover_ = true;
+        c->obfuscate_recovering = cover_back_at_ != 0 && now <= cover_back_at_;
+        if (!c->obfuscate_recovering) {
+            cover_back_at_ = 0;
+        }
+        c->lurking = false;
+        return;
+    }
     // The timer runs while the player does any of 0x5fa; still, it lurks.
     const bool lurking = (bits & kObfuscateTimerRuns) == 0;
     // Changing, the HUD says so: infobartypes.txt's Obfuscate_Paused ("Lurking:
@@ -478,28 +544,21 @@ void Perception::update_cover(World& world, double seconds) {
         lurking_change_ = lurking;
         world.infobar(lurking ? "Obfuscate_Paused" : "Obfuscate_Running");
     }
-    // Broken while what breaks it goes on; back the reset delay after.
-    // Breaking, the HUD says why: the type Obfuscate_Failed_* for the lowest
-    // breaking bit (the 30th type on, in the bits' order), its string after
-    // the level's "Level One Obfuscate Failed: ".
+    // Breaking (0x10147710): said once, as the cover goes, and the reset
+    // delay runs from then. It stays broken while what breaks it goes on,
+    // and is back the moment that has stopped and the delay has passed.
     if (const std::uint32_t breaking = bits & obfuscate_breaking(level)) {
         if (cover_) {
-            cover_broken_ = CoverBreak{level, breaking & (~breaking + 1)}; // The lowest bit.
-            int bit = 0;
-            while (bit < 31 && !(cover_broken_->reason & (1u << bit))) {
-                ++bit;
-            }
-            const auto& types = world.rules()->infobar_types;
-            if (const std::size_t t = 30 + static_cast<std::size_t>(bit); t < types.size()) {
-                world.infobar_text(types[t].internal_name, cover_break_message(*world.rules(), *cover_broken_));
-            }
+            cover_broken_ = say_cover_break(world, level, breaking);
+            cover_back_at_ = now + delay;
         }
         cover_ = false;
-        cover_back_at_ = now + world.rules()->health.obfuscate_reset_delay;
-    } else if (!cover_ && now >= cover_back_at_) {
+    } else if (!cover_ && (cover_back_at_ == 0 || now > cover_back_at_)) {
         cover_ = true;
+        cover_back_at_ = 0;
         cover_regained_ = true;
     }
+    c->obfuscate_recovering = cover_back_at_ != 0 && now <= cover_back_at_;
 }
 
 std::string cover_break_message(const Rules& rules, const CoverBreak& b) {
@@ -586,7 +645,8 @@ SneakReading Perception::sneak_reading(World& world) const {
     r.light = std::clamp(stealth_.light, 0, 10);
     // The player's m_bitsCharState (0x10181780): Obfuscate up, and spotted
     // while sneaking or hidden.
-    const bool cloaked = c && c->current("Active_Obfuscate") >= 1;
+    // Bit 1 is Obfuscate up with its cover holding (0x1018186c).
+    const bool cloaked = c && c->current("Active_Obfuscate") >= 1 && cover_;
     r.spotted = (r.sneaking || cloaked) && player_seen();
     r.hidden = cloaked && !r.spotted;
     // The nearest threat (SetStealthTarget: by distance alone, from each
@@ -688,16 +748,22 @@ bool Perception::sees_player(World& world, EntityId npc, bool line_of_sight) {
     }
     // Obfuscated: seen only by true sight within its distance, or by an
     // NPC with Auspex or Divine Vision in force (0x10146b20).
-    if (obfuscated(world)) {
-        const Character* c = world.character(npc);
-        const bool aware = c && (c->current("Active_Auspex") > 0 || c->current("Active_Divine_Vision") > 0);
-        const bool true_sight =
-            s.true_sight && (s.true_sight_distance <= 0 || distance <= s.true_sight_distance);
-        if (!aware && !true_sight) {
-            return false;
-        }
+    return !obfuscated(world) || sees_through(world, npc);
+}
+
+bool Perception::sees_through(World& world, EntityId npc) {
+    const Player* p = world.player();
+    const Entity* e = world.entity(npc);
+    if (!p || !e || !world.rules()) {
+        return false;
     }
-    return true;
+    const Character* c = world.character(npc);
+    if (c && (c->current("Active_Auspex") > 0 || c->current("Active_Divine_Vision") > 0)) {
+        return true;
+    }
+    const NpcSenses& s = senses_of(world, npc);
+    return s.true_sight &&
+           (s.true_sight_distance <= 0 || length(sub(p->feet(), e->position())) <= s.true_sight_distance);
 }
 
 bool Perception::hears(World& world, EntityId npc, const Noise& noise) {
@@ -709,6 +775,12 @@ bool Perception::hears(World& world, EntityId npc, const Noise& noise) {
     const formats::Vec3 ear = npc_eye(e);
     float range = s.hearing * noise.volume;
     if (noise.player) {
+        // An Obfuscated character's sounds go unheard by those it is hidden
+        // from (the NPC's QueryHearSound, 0x102b35b0, asks 0x10146b20 of the
+        // sound's owner).
+        if (obfuscated(world) && !sees_through(world, npc)) {
+            return false;
+        }
         range = std::max(0.0f, range - stealth_.hearing); // AdjustSoundDistForStealth.
         // Its deaf zone (CAI_BaseNPCTroika 0x102b35b0, InDeafZone): the
         // player sneaking behind it, within the arc and depth, goes unheard
@@ -789,9 +861,6 @@ void Perception::sense(World& world) {
     }
     for (Noise& n : noises_) {
         n.listened = true;
-    }
-    if (p && p->character()) {
-        p->character()->watched = player_seen();
     }
 }
 
