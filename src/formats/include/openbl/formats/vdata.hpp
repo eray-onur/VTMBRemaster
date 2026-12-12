@@ -310,6 +310,14 @@ struct ItemDef {
     float projectile_velocity = 1000;
     std::string projectile_model = "models/weapons/projectile/bullet01.mdl";
     std::string projectile_particles = "BulletTrail_Emitter";
+    // A scoped gun's Scope_Ranges ("0, 5": the fovs its Zoom_Out_Loop
+    // cycles through, 0 the view's own; at most 5, vampire.dll 0x1025ab68)
+    // and its ZoomSway keys, with vampire.dll's defaults (0x1025a157): the
+    // sway's speed in radians a second, picked from DeltaMagnitudeMin to Max
+    // for each stretch of TimerMin to TimerMax seconds.
+    std::vector<int> scope_ranges;
+    float zoom_sway_speed_min = 0.6f, zoom_sway_speed_max = 3.0f;
+    float zoom_sway_timer_min = 0.5f, zoom_sway_timer_max = 2.0f;
     // anim_prefix: what wielding it is called in activities (ACT_BLOCK_BASEBALLBAT).
     std::string anim_prefix;
     // equip_mask ("ClawedForm", "Normal No_Npc", "Never"): who may wield it,

@@ -88,9 +88,33 @@ public:
     float pitch() const { return angle_[0]; }
     float yaw() const { return angle_[1]; }
     void reset() { *this = {}; }
+    // Each angle set to the one given where that is the larger (the scope's
+    // sway, 0x102361dd); the velocity is left alone.
+    void at_least(float pitch, float yaw);
 
 private:
     std::array<float, 3> angle_{}, velocity_{};
+};
+
+// A scoped gun's sway while zoomed (CWeaponRanged's 0x10236130, each
+// frame the gun is in hand): two phases, pitch's and yaw's, each turning at
+// a speed picked at random from the item's ZoomSwayDeltaMagnitudeMin to Max
+// (radians a second) for a stretch picked from ZoomSwayTimerMin to Max
+// seconds, easing from the last speed to the new over the stretch
+// (0x10235bf0). Zoomed, the view's punch is held at least at sin(phase)
+// times 6 (1 - t) degrees, t the weapon feat's value over 10 (at most 1):
+// a novice's scope wanders 6 degrees, a master's not at all.
+class ScopeSway {
+public:
+    void update(const formats::ItemDef& gun, float seconds, std::mt19937& rng);
+    // {pitch, yaw} in degrees (Source's: pitch down positive).
+    std::array<float, 2> offset(float feat) const;
+
+private:
+    struct Phase {
+        float angle = 0, stretch = 0, left = 0, speed = 0, last_speed = 0;
+    };
+    std::array<Phase, 2> phases_{};
 };
 
 // A shot's knockback on the NPC it strikes (the NPCs' slot 0x528,

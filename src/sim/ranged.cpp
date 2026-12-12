@@ -148,6 +148,39 @@ void ViewPunch::kick(float pitch, float yaw) {
     velocity_[1] += yaw * 20.0f;
 }
 
+void ViewPunch::at_least(float pitch, float yaw) {
+    if (std::fabs(pitch) > std::fabs(angle_[0])) {
+        angle_[0] = pitch;
+    }
+    if (std::fabs(yaw) > std::fabs(angle_[1])) {
+        angle_[1] = yaw;
+    }
+}
+
+void ScopeSway::update(const formats::ItemDef& gun, float seconds, std::mt19937& rng) {
+    const auto pick = [&](float lo, float hi) { return std::uniform_real_distribution<float>(lo, std::max(lo, hi))(rng); };
+    for (Phase& p : phases_) {
+        p.left -= seconds;
+        if (p.left <= 0.0f) {
+            p.last_speed = p.speed;
+            p.speed = pick(gun.zoom_sway_speed_min, gun.zoom_sway_speed_max);
+            p.left = p.stretch = pick(gun.zoom_sway_timer_min, gun.zoom_sway_timer_max);
+        }
+        const float eased = p.stretch > 0.0f ? p.speed + (p.last_speed - p.speed) * (p.left / p.stretch) : p.speed;
+        p.angle += eased * seconds;
+        constexpr float kTurn = 6.283185307179586f;
+        if (p.angle > kTurn) {
+            p.angle -= kTurn;
+        }
+    }
+}
+
+std::array<float, 2> ScopeSway::offset(float feat) const {
+    const float t = std::min(feat * 0.1f, 1.0f);
+    const float magnitude = 6.0f + (0.0f - 6.0f) * t;
+    return {std::sin(phases_[0].angle) * magnitude, std::sin(phases_[1].angle) * magnitude};
+}
+
 void ViewPunch::update(float seconds) {
     const auto square = [](const std::array<float, 3>& v) { return v[0] * v[0] + v[1] * v[1] + v[2] * v[2]; };
     if (square(angle_) <= 0.001f && square(velocity_) <= 0.001f) {

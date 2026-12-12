@@ -325,6 +325,24 @@ ItemDef parse_item_def(const KvDocument& doc) {
         if (const KvNode* k = root.find("fires_projectile"); k && !k->is_block) {
             d.fires_projectile = std::atoi(k->value.c_str()) != 0;
         }
+        if (const KvNode* k = root.find("Scope_Ranges"); k && !k->is_block) {
+            std::string_view rest = k->value;
+            while (!rest.empty() && d.scope_ranges.size() < 5) {
+                const std::size_t comma = rest.find(',');
+                const std::string part(rest.substr(0, comma));
+                d.scope_ranges.push_back(std::atoi(part.c_str()));
+                rest = comma == std::string_view::npos ? std::string_view{} : rest.substr(comma + 1);
+            }
+        }
+        const auto sway = [&](const char* key, float& out) {
+            if (const KvNode* k = root.find(key); k && !k->is_block && !k->value.empty()) {
+                out = static_cast<float>(std::atof(k->value.c_str()));
+            }
+        };
+        sway("ZoomSwayDeltaMagnitudeMin", d.zoom_sway_speed_min);
+        sway("ZoomSwayDeltaMagnitudeMax", d.zoom_sway_speed_max);
+        sway("ZoomSwayTimerMin", d.zoom_sway_timer_min);
+        sway("ZoomSwayTimerMax", d.zoom_sway_timer_max);
         if (const KvNode* k = root.find("projectile_velocity"); k && !k->is_block) {
             d.projectile_velocity = static_cast<float>(std::atof(k->value.c_str()));
         }

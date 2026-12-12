@@ -1578,6 +1578,33 @@ public:
         // 0x1011f720); the view and the shots' aim are the view's angles and
         // it, as is the turning the accuracy notes (0x10160222).
         punch_.update(dt);
+        // A scoped gun's zoom (docs/scripting/melee.md#zoom): the scope's
+        // fov, the mouse slowed by it as client.dll slows it (the fov over
+        // default_fov, times zoom_sensitivity_ratio 1, 0x100a5dc0), and the
+        // sway holding the punch at least where it has wandered to.
+        if (gun_ready_ && gun_zoom_block_ != std::string_view::npos) {
+            const auto& items = simulation_->rules()->item_defs;
+            if (const auto item = items.find(readied_gun_); item != items.end()) {
+                scope_sway_.update(item->second, dt, melee_rng_);
+            }
+        }
+        if (const int fov = zoom_fov(); fov > 0) {
+            if (unzoomed_fov_ <= 0.0f) {
+                unzoomed_fov_ = camera.fov;
+                unzoomed_dpp_ = camera.degrees_per_pixel;
+            }
+            camera.fov = glm::degrees(2.0f * std::atan(std::tan(glm::radians(static_cast<float>(fov)) * 0.5f) * 0.75f));
+            const float own = glm::degrees(2.0f * std::atan(std::tan(glm::radians(unzoomed_fov_) * 0.5f) * (4.0f / 3.0f)));
+            camera.degrees_per_pixel = unzoomed_dpp_ * static_cast<float>(fov) / own;
+            const sim::Character* c = player.character();
+            const auto [sway_pitch, sway_yaw] =
+                scope_sway_.offset(c ? static_cast<float>(c->trait(gun_weapon_.feat).value_or(0)) : 0.0f);
+            punch_.at_least(sway_pitch, sway_yaw);
+        } else if (unzoomed_fov_ > 0.0f) {
+            camera.fov = unzoomed_fov_;
+            camera.degrees_per_pixel = unzoomed_dpp_;
+            unzoomed_fov_ = 0.0f;
+        }
         camera.punch_pitch = -punch_.pitch(); // Source's pitch is down positive.
         camera.punch_yaw = punch_.yaw();
         if (!formats::iequals(accuracy_item_, player.active_weapon())) {
@@ -1615,7 +1642,7 @@ public:
             }
         }
         // The gun in first person: at the eyes, facing the view.
-        if (gun_ready_ && !gun_view_model_.empty() && !camera_mode_.third_person()) {
+        if (gun_ready_ && !gun_view_model_.empty() && !camera_mode_.third_person() && zoom_fov() == 0) {
             render::ViewModel vm;
             vm.model = gun_view_model_;
             vm.alpha = player.character() ? obfuscate_alpha(*player.character()) : 1.0f;
@@ -1730,9 +1757,12 @@ public:
                                  player.feeding() == sim::kNoEntity && !feed_animation_.active();
         const bool autofire = gun_ready_ && gun_autofire_ && held_attack && !click;
         // A Toggle_Primary_Mode gun's secondary attack (each a press).
-        if (gun_ready_ && gun_toggle_ != std::string_view::npos && !beast && !knockdown_ &&
-            command_pressed(input, "+wpn_secondaryatk")) {
-            toggle_fire_mode(player);
+        if (gun_ready_ && !beast && !knockdown_ && command_pressed(input, "+wpn_secondaryatk")) {
+            if (gun_toggle_ != std::string_view::npos) {
+                toggle_fire_mode(player);
+            } else if (gun_zoom_block_ != std::string_view::npos) {
+                cycle_zoom(player); // A scoped gun's zoom (docs/scripting/melee.md#zoom).
+            }
         }
         if (click && simulation_->physics().carried()) {
             // The physics hand: attack throws what it holds (docs/scripting/physics.md#the-physics-hand).
@@ -5945,6 +5975,28 @@ private:
                                                "Toggle_Primary_Mode")
                           ? secondary
                           : std::string_view::npos;
+        // Or Zoom_Out_Loop, a scoped gun's zoom, whose block's dice and
+        // rounds a zoomed shot takes; it starts at the first of its
+        // Scope_Ranges that is no zoom (0x1023a2a0).
+        gun_zoom_block_ = secondary != std::string_view::npos &&
+                                  formats::iequals(formats::vdata_field(item->second.activations[secondary], "Type"),
+                                                   "Zoom_Out_Loop") &&
+                                  !item->second.scope_ranges.empty()
+                              ? secondary
+                              : std::string_view::npos;
+        gun_scopes_ = item->second.scope_ranges;
+        zoom_index_ = 0;
+        for (std::size_t i = 0; i < gun_scopes_.size(); ++i) {
+            if (gun_scopes_[i] == 0) {
+                zoom_index_ = static_cast<int>(i);
+                break;
+            }
+        }
+        if (gun_zoom_block_ != std::string_view::npos) {
+            const auto& z = item->second.activations[gun_zoom_block_];
+            zoom_weapon_ = sim::MeleeWeapon::from_activation(z);
+            std::tie(zoom_cost_, zoom_pellets_) = rounds_of(z);
+        }
         gun_size_ = std::max(item->second.magazine, 1);
         magazine(name); // Given loaded, unless a save says otherwise.
         gun_model_ = player_female_ && !item->second.wield_model_f.empty() ? item->second.wield_model_f
@@ -5981,21 +6033,65 @@ private:
         // shot takes a press (ItemPostFrame, 0x10253ea0, drops a held
         // attack, 0x10257820 reading the flag).
         gun_autofire_ = formats::vdata_field(a, "allow_autofire") == "1";
-        // The activation's reader (0x1025935b): Ammo_Cost 0 by default,
-        // Ammo_Fired as many as it costs, at least 1.
-        gun_cost_ = std::max(0, static_cast<int>(number("Ammo_Cost", 0.0f)));
-        gun_pellets_ = std::max(1, static_cast<int>(number("Ammo_Fired", static_cast<float>(std::max(gun_cost_, 1)))));
+        std::tie(gun_cost_, gun_pellets_) = rounds_of(a);
+    }
+    // An activation's rounds a shot takes and pellets it fires: the
+    // activation's reader (0x1025935b), Ammo_Cost 0 by default, Ammo_Fired
+    // as many as it costs, at least 1.
+    static std::pair<int, int> rounds_of(const formats::VdataFields& a) {
+        const auto number = [&](std::string_view key, float fallback) {
+            const std::string_view v = formats::vdata_field(a, key);
+            return v.empty() ? fallback : static_cast<float>(std::atof(std::string(v).c_str()));
+        };
+        const int cost = std::max(0, static_cast<int>(number("Ammo_Cost", 0.0f)));
+        return {cost, std::max(1, static_cast<int>(number("Ammo_Fired", static_cast<float>(std::max(cost, 1)))))};
+    }
+    // The secondary's wait (0x102383b0, the zoom's and the toggle's): it
+    // goes when the last secondary's has passed, and holds both attacks for
+    // its block's Attack_Rate.
+    bool secondary_ready(const formats::ItemDef& item, std::size_t block) {
+        if (fight_clock_ < next_secondary_ || reloading_) {
+            return false;
+        }
+        const std::string_view rate = formats::vdata_field(item.activations[block], "Attack_Rate");
+        next_secondary_ = fight_clock_ + (rate.empty() ? 0.5f : static_cast<float>(std::atof(std::string(rate).c_str())));
+        next_shot_ = std::max(next_shot_, next_secondary_);
+        return true;
+    }
+    // A scoped gun's secondary (0x10239d80): the next of its Scope_Ranges,
+    // round to the first; a fov of 0 is the view's own and shows the view
+    // model again, any other hides it (player +0x1f14) and narrows the view
+    // to it (m_iFOV, horizontal at 4:3). The original plays the block's
+    // "zoom_in" going back out and "zoom_out" going in (its sound types 4
+    // and 9).
+    void cycle_zoom(sim::Player& player) {
+        const auto& items = simulation_->rules()->item_defs;
+        const auto item = items.find(readied_gun_);
+        if (item == items.end() || gun_scopes_.empty() || !secondary_ready(item->second, gun_zoom_block_)) {
+            return;
+        }
+        zoom_index_ = zoom_index_ + 1 >= static_cast<int>(gun_scopes_.size()) ? 0 : zoom_index_ + 1;
+        const int fov = gun_scopes_[static_cast<std::size_t>(zoom_index_)];
+        sim::play_item_sound(*simulation_, readied_gun_, fov == 0 ? "zoom_in" : "zoom_out", player.id(),
+                             gun_zoom_block_);
+        std::cout << (fov == 0 ? std::string("zoom off") : "zoom " + std::to_string(fov)) << "\n";
+    }
+    // The fov the scope narrows the view to (horizontal degrees), 0 none.
+    int zoom_fov() const {
+        return gun_ready_ && gun_zoom_block_ != std::string_view::npos && zoom_index_ >= 0 &&
+                       zoom_index_ < static_cast<int>(gun_scopes_.size())
+                   ? gun_scopes_[static_cast<std::size_t>(zoom_index_)]
+                   : 0;
     }
     // A Toggle_Primary_Mode gun's secondary (0x10239270): mode 1 to 2
     // plays ACT_VM_TOPRIMARY2 and its "to_mode2", 2 to 1 ACT_VM_TOPRIMARY1
     // and "to_mode1"; then the infobar's Weapon_Mode_Select (26) with the
     // new mode's number (0 or 1, as the server sends it; the client prints
-    // "%s%d"). The toggle waits on the shots, and its block's Attack_Rate
-    // on it (*OpenBL's* reading of the secondary's rate).
+    // "%s%d").
     void toggle_fire_mode(sim::Player& player) {
         const auto& items = simulation_->rules()->item_defs;
         const auto item = items.find(readied_gun_);
-        if (item == items.end() || gun_toggle_ == std::string_view::npos || fight_clock_ < next_shot_ || reloading_) {
+        if (item == items.end() || gun_toggle_ == std::string_view::npos || !secondary_ready(item->second, gun_toggle_)) {
             return;
         }
         gun_mode_ = gun_mode_ == 1 ? 0 : 1;
@@ -6007,10 +6103,6 @@ private:
         sim::play_item_sound(*simulation_, readied_gun_, gun_mode_ == 1 ? "to_mode2" : "to_mode1", player.id(),
                              gun_toggle_);
         simulation_->infobar("Weapon_Mode_Select", 26, std::to_string(gun_mode_));
-        const std::string_view rate = formats::vdata_field(item->second.activations[gun_toggle_], "Attack_Rate");
-        const sim::Character* shooter = player.character();
-        next_shot_ = fight_clock_ + (rate.empty() ? 0.5f : static_cast<float>(std::atof(std::string(rate).c_str()))) /
-                                        (shooter ? sim::celerity_rate(*shooter) : 1.0f);
         std::cout << "fire mode " << (gun_mode_ + 1) << "\n";
     }
     // The hands under a view model: the Nosferatu's for the Nosferatu, else
@@ -6228,9 +6320,17 @@ private:
             next_shot_ = fight_clock_ + view_seconds("ACT_VM_DRYFIRE", shooter);
             return;
         }
+        // Zoomed (the scope past its first range), the shot is the zoom
+        // block's: its dice, rounds and pellets (the bullet function takes
+        // the Secondary activation, 0x102387d4), and it goes straight along
+        // the aim (FireBullets adds no spread while m_iFOV is set,
+        // 0x102689f7). The rate, the kick and the bloom stay the attack's.
+        const bool zoomed = gun_zoom_block_ != std::string_view::npos && zoom_index_ > 0;
+        const sim::MeleeWeapon& shot_weapon = zoomed ? zoom_weapon_ : gun_weapon_;
+        const int shot_cost = zoomed ? zoom_cost_ : gun_cost_, shot_pellets = zoomed ? zoom_pellets_ : gun_pellets_;
         // Its Ammo_Cost, at most what is in (the bullet function, 0x102387b0;
         // every gun's is 1).
-        rounds -= std::min(gun_cost_, rounds);
+        rounds -= std::min(shot_cost, rounds);
         sim::play_item_sound(*simulation_, readied_gun_, "attack", player.id(), gun_attack_);
         // Heard far off, through walls (docs/scripting/perception.md); and
         // Obfuscate's cover broken below level 3.
@@ -6247,7 +6347,7 @@ private:
         side = {side[0] / sl, side[1] / sl, 0};
         const formats::Vec3 up{aim[1] * side[2] - aim[2] * side[1], aim[2] * side[0] - aim[0] * side[2],
                                aim[0] * side[1] - aim[1] * side[0]};
-        const float spread = accuracy_.spread();
+        const float spread = zoomed ? 0.0f : accuracy_.spread();
         const float skill = shooter ? static_cast<float>(shooter->trait(gun_weapon_.feat).value_or(0)) : 0.0f;
         accuracy_.fired(gun_sizes_, skill);
         // The kick (0x102397b0, after the shot, 0x10255ad5): the view
@@ -6266,7 +6366,7 @@ private:
             std::optional<formats::Vec3> at; // Where.
         };
         std::vector<Pellet> pellets;
-        for (int n = 0; n < gun_pellets_; ++n) {
+        for (int n = 0; n < shot_pellets; ++n) {
             Pellet p;
             p.dir = sim::spread_direction(aim, side, up, spread, melee_rng_);
             const float pl = std::max(std::hypot(p.dir[0], p.dir[1], p.dir[2]), 1e-6f);
@@ -6344,9 +6444,9 @@ private:
                 continue;
             }
             const float share = static_cast<float>(hits) / pellet_count;
-            const float points = me ? sim::ranged_damage(*me, gun_weapon_, share)
-                                    : static_cast<float>(gun_weapon_.damage.dice) * share;
-            prop_took[id] = strike_prop(player, id, gun_weapon_, points);
+            const float points = me ? sim::ranged_damage(*me, shot_weapon, share)
+                                    : static_cast<float>(shot_weapon.damage.dice) * share;
+            prop_took[id] = strike_prop(player, id, shot_weapon, points);
         }
         // Each pellet's impact where it met the world or a prop. A prop that
         // takes the damage, norm; one that takes none, soak. The world:
@@ -6402,7 +6502,7 @@ private:
                 fx.particle_seconds = 2.0f;
                 simulation_->request_explosion_effect(std::move(fx));
             }
-            const sim::RangedHit h = sim::ranged_damage(*me, *victim, gun_weapon_, multiplier, melee_rng_);
+            const sim::RangedHit h = sim::ranged_damage(*me, *victim, shot_weapon, multiplier, melee_rng_);
             const float points = h.damage;
             static const char* const kGroups[] = {"", " in the head", " in the chest", " in the stomach", " in the left arm",
                                                   " in the right arm", " in the left leg", " in the right leg"};
@@ -6410,7 +6510,7 @@ private:
             if (last.group > 0 && last.group < 8) {
                 std::cout << kGroups[last.group];
             }
-            const bool killed = simulation_->hurt_npc(id, points, gun_weapon_.damage.bits, player.id());
+            const bool killed = simulation_->hurt_npc(id, points, shot_weapon.damage.bits, player.id());
             criminal_attack(readied_gun_);
             if (!killed && !zombie && !werewolf && !npc_combat_.armed(*simulation_, id)) {
                 npc_reactions_.struck(*simulation_, npc_actions_, id, fight_clock_);
@@ -6492,6 +6592,19 @@ private:
     int gun_mode_ = 0;
     std::size_t gun_attack_ = 0, gun_toggle_ = std::string_view::npos;
     bool gun_autofire_ = false;
+    float next_secondary_ = 0; // When TAB may zoom or toggle again.
+    // A scoped gun's zoom (docs/scripting/melee.md#zoom): its
+    // Zoom_Out_Loop activation (npos: none), its Scope_Ranges and the place
+    // in them (the weapon's +0x914), the zoomed shot's dice and rounds
+    // (that block's), the sway, and the camera's own fov and mouse speed
+    // while zoomed (0: not zoomed).
+    std::size_t gun_zoom_block_ = std::string_view::npos;
+    std::vector<int> gun_scopes_;
+    int zoom_index_ = 0;
+    sim::MeleeWeapon zoom_weapon_;
+    int zoom_cost_ = 1, zoom_pellets_ = 1;
+    sim::ScopeSway scope_sway_;
+    float unzoomed_fov_ = 0, unzoomed_dpp_ = 0;
     // The readied gun's Ammo_Cost (rounds a shot takes) and Ammo_Fired
     // (pellets a shot fires).
     int gun_cost_ = 1, gun_pellets_ = 1;
@@ -6630,6 +6743,7 @@ public:
             c.piece = d.crosshair_up;
             c.zero = d.crosshair_zero;
             c.size = accuracy_.shown();
+            c.zoomed = zoom_fov() > 0;
         }
         return c;
     }

@@ -377,3 +377,51 @@ TEST_CASE("Fire modes: the guns' attacks by Tag, autofire, and the mode kept in 
     back.load_state(saved);
     CHECK(back.fire_modes["item_w_uzi"] == 1);
 }
+
+TEST_CASE("Zoom: the scoped guns' ranges, and the sway by the weapon feat") {
+    formats::ItemDef rifle;
+    rifle.zoom_sway_speed_min = 0.6f;
+    rifle.zoom_sway_speed_max = 3.0f;
+    rifle.zoom_sway_timer_min = 0.3f;
+    rifle.zoom_sway_timer_max = 1.6f;
+    sim::ScopeSway sway;
+    std::mt19937 rng(7);
+    float most = 0;
+    for (int i = 0; i < 600; ++i) {
+        sway.update(rifle, 1.0f / 60.0f, rng);
+        const auto [pitch, yaw] = sway.offset(0.0f);
+        most = std::max({most, std::fabs(pitch), std::fabs(yaw)});
+        CHECK(std::fabs(pitch) <= 6.0f);
+        // Half as far at a feat of 5; not at all from 10.
+        CHECK(sway.offset(5.0f)[0] == doctest::Approx(pitch * 0.5f));
+        CHECK(sway.offset(10.0f)[1] == 0.0f);
+    }
+    CHECK(most > 3.0f); // Ten seconds at 0.6 to 3 radians a second: it wanders far.
+    // The punch is held at least at the sway, never pulled in by it.
+    sim::ViewPunch punch;
+    punch.kick(-5.0f, 0.0f);
+    punch.update(0.05f);
+    const float kicked = punch.pitch();
+    punch.at_least(-1.0f, 2.0f);
+    CHECK(punch.pitch() == kicked);
+    CHECK(punch.yaw() == 2.0f);
+
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    const formats::ItemDef& remington = rules.item_defs.at("item_w_remington_m_700");
+    CHECK(remington.scope_ranges == std::vector<int>{0, 5});
+    CHECK(remington.zoom_sway_timer_min == doctest::Approx(0.3f));
+    const std::size_t zoom = remington.activation_index("Secondary");
+    REQUIRE(zoom != std::string_view::npos);
+    CHECK(formats::vdata_field(remington.activations[zoom], "Type") == "Zoom_Out_Loop");
+    // The zoomed shot's dice are the zoom block's: five times the number.
+    CHECK(sim::MeleeWeapon::from_activation(remington.activations[zoom]).damage.dice == 15);
+    CHECK(sim::MeleeWeapon::from_activation(remington.activations[remington.primary()]).damage.dice == 3);
+    CHECK(rules.item_defs.at("item_w_steyr_aug").scope_ranges == std::vector<int>{0, 15});
+    CHECK(rules.item_defs.at("item_w_steyr_aug").zoom_sway_speed_max == doctest::Approx(3.0f)); // The default.
+    CHECK(rules.item_defs.at("item_w_glock_17c").scope_ranges.empty());
+}
