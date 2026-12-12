@@ -215,4 +215,30 @@ CameraView ThirdPersonCamera::update(const formats::Vec3& eye, float pitch, floa
     return view;
 }
 
+float ViewBob::update(float seconds, float ground_speed, bool first_person, bool on_ground) {
+    constexpr double kPi = 3.14159265358979323846;
+    constexpr double kBob = 0.01, kCycle = 0.8, kUp = 0.5; // cl_bob, cl_bobcycle, cl_bobup
+    if (!first_person) {
+        return 0.0f;
+    }
+    if (seconds <= 0.0f) {
+        return bob_;
+    }
+    if (!on_ground) {
+        return 0.0f;
+    }
+    time_ += seconds;
+    double cycle = (time_ - static_cast<int>(time_ / kCycle) * kCycle) / kCycle;
+    cycle = cycle < kUp ? kPi * cycle / kUp : kPi + kPi * (cycle - kUp) / (1.0 - kUp);
+    const double bob = ground_speed * kBob;
+    bob_ = static_cast<float>(std::clamp(bob * 0.3 + bob * 0.7 * std::sin(cycle), -7.0, 4.0));
+    return bob_;
+}
+
+formats::Vec3 view_model_idle(double time) {
+    return {static_cast<float>(-std::sin(time * 1.0) * 0.3 * 0.5 * 4.0),
+            static_cast<float>(-std::sin(time * 2.0) * 0.3 * 4.0),
+            static_cast<float>(-std::sin(time * 0.5) * 0.1 * 4.0)};
+}
+
 } // namespace openbl::game

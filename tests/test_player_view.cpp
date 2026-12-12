@@ -533,3 +533,35 @@ TEST_CASE("Weapon stances: vampire.dll's tables, in order, then the player's tra
     // The fists have no idle of their own: the plain one.
     CHECK(game::first_present(game::player_weapon_activities("item_w_fists", "ACT_IDLE"), have) == "ACT_IDLE");
 }
+
+TEST_CASE("The bob: the eyes rise and fall with the speed across the ground, and the gun drifts") {
+    // At 200 units a second the bob is 2 at most: 2 * (0.3 + 0.7 sin).
+    game::ViewBob bob;
+    float lowest = 100.0f, highest = -100.0f;
+    for (int i = 0; i < 80; ++i) { // 0.8 s, one cycle
+        const float b = bob.update(0.01f, 200.0f, true, true);
+        lowest = std::min(lowest, b);
+        highest = std::max(highest, b);
+    }
+    CHECK(highest == doctest::Approx(2.0f).epsilon(0.01));
+    CHECK(lowest == doctest::Approx(2.0f * (0.3f - 0.7f)).epsilon(0.02));
+    // Kept within 4 at a sprint.
+    game::ViewBob fast;
+    for (int i = 0; i < 80; ++i) {
+        CHECK(fast.update(0.01f, 2000.0f, true, true) <= 4.0f);
+    }
+    // None in the air or in third person; a frame with no time keeps it.
+    CHECK(bob.update(0.01f, 200.0f, true, false) == 0.0f);
+    CHECK(bob.update(0.01f, 200.0f, false, true) == 0.0f);
+    const float kept = bob.update(0.01f, 200.0f, true, true);
+    CHECK(bob.update(0.0f, 200.0f, true, true) == kept);
+    // Standing still, none.
+    game::ViewBob still;
+    CHECK(still.update(0.01f, 0.0f, true, true) == 0.0f);
+
+    // The gun's drift: up to 0.6 units along x, 1.2 along y, 0.4 along z.
+    const auto quarter = game::view_model_idle(3.14159265 / 2.0);
+    CHECK(quarter[0] == doctest::Approx(-0.6f));
+    CHECK(quarter[1] == doctest::Approx(0.0f).epsilon(0.001));
+    CHECK(quarter[2] == doctest::Approx(-0.4f * std::sin(3.14159265f / 4.0f)));
+}

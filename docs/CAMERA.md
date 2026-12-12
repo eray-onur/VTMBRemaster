@@ -87,6 +87,22 @@ What the body plays depends on what is in hand. `SetAnimation` (above) picks the
 
 The models have most of these (`allsequences.mdl` and the clans' includes): the katana stands in `katana_idle`, readies into `katana_ready`, runs `katana_aggressive_run` and relaxes into `katana_relaxed_run`. The fists have only `ACT_READY_FISTS` of their own, so relaxed they stand, walk and run plainly. OpenBL takes the classes behind the items by their names (`game::player_weapon_activities`, `src/game/weapon_stances.cpp`; the tables' tiers as read from `vampire.dll`, the item to class matching OpenBL's), and the viewer prints each change (`stance: item_w_katana ACT_AIM -> ACT_READY_KATANA`). The sequences' layers play over them ([ANIMATION.md](ANIMATION.md), the aim, bob and relaxed-move layers), the aim layers following `aim_pitch`: `SetAnimation` sets it to the view's pitch (Source's, down positive, taken less 360 above 180) and `aim_yaw` to 0 (`0x10164a5c`), which OpenBL gives the body (`render::PlayerBody::aim_pitch`). *Not yet:* the run speeds of the weapons' own runs (the paces come from the plain ones), the other activities the tables translate (dodges, kicks, the alert turns, the sneak attacks').
 
+## The bob
+
+In first person the view rises and falls as the player moves (`CViewRender::CalcBob`, `client.dll` `0x1018ffd0`, HL's `V_CalcBob`). Its clock runs only while it bobs. A cycle lasts `cl_bobcycle` (0.8 s). The phase covers 0 to π over the cycle's first `cl_bobup` (half) and π to 2π over the rest. The bob is the speed across the ground times `cl_bob` (0.01), times 0.3 + 0.7 sin(phase), kept within −7 and 4 units: at a run of 200 units a second it swings between 2 and −0.8. It is 0 in third person (the input's check at `0x100ffa20`), off the ground (`FL_ONGROUND`) or in a vehicle. A paused frame keeps the last.
+
+`CalcView` (`0x10191200`) adds it to the view's height alone (`0x101912da`). The eyes the shots leave from stay put, and so does the gun in the hand: `CalcViewModelView` (`0x10190ba0`) is passed the bob but places the view model at the unbobbed eyes. So on screen the gun bobs against the view.
+
+The view model also drifts while idle (`CViewRender::CalcViewModelAngle`, `0x1018fcb0`). This is HL's idle sway (`V_AddIdle`) on the gun's angles, but VTMB puts it on the view model's origin instead, along the world's axes, at the game's time t:
+
+- x: −sin(t × `v_ipitch_cycle` 1) × `v_ipitch_level` 0.3 × 0.5 × 4
+- y: −sin(t × `v_iyaw_cycle` 2) × `v_iyaw_level` 0.3 × 4
+- z: −sin(t × `v_iroll_cycle` 0.5) × `v_iroll_level` 0.1 × 4
+
+That is up to 0.6, 1.2 and 0.4 units.
+
+Code: `game::ViewBob`, `game::view_model_idle`; the viewer bobs the first-person camera and drifts the gun's view model. Tests: "The bob: the eyes rise and fall with the speed across the ground, and the gun drifts" in `tests/test_player_view.cpp`.
+
 ## Frame times
 
 The viewer steps the game by a smoothed frame time (code: `FramePacer` in `tools/openbl-viewer/main.cpp`), not by the clock's interval since the last frame. With vsync on a 144 Hz display those intervals measured 5.8 to 11.3 ms, though a frame is shown every 6.9 ms: a game stepped by them moves a different distance each frame across evenly shown frames, and the world judders as the player runs (the player's own movement is even: 190 units a second every frame, whatever the step).

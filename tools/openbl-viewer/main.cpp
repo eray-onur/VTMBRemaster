@@ -1674,6 +1674,11 @@ public:
             vm.model = gun_view_model_;
             vm.alpha = player.character() ? obfuscate_alpha(*player.character()) : 1.0f;
             vm.eye = player.eye();
+            // Its idle drift along the world's axes (docs/CAMERA.md#the-bob).
+            const formats::Vec3 idle = game::view_model_idle(settings_.time);
+            for (int i = 0; i < 3; ++i) {
+                vm.eye[i] += idle[i];
+            }
             // Turned with the punch, as the view (CalcViewModelView takes the
             // punched angles, client.dll 0x1019145d).
             vm.yaw = camera.yaw + camera.punch_yaw;
@@ -1995,6 +2000,14 @@ public:
         }
         const auto eye = player.eye();
         camera.position = {eye[0], eye[1], eye[2]};
+        // The walking bob (docs/CAMERA.md#the-bob; CalcView adds it to the
+        // view's height alone, client.dll 0x101912da): the eyes the shots
+        // leave from, and the gun in the hand, stay where they are.
+        {
+            const formats::Vec3& v = player.velocity();
+            camera.position.z +=
+                view_bob_.update(dt, std::hypot(v[0], v[1]), !camera_mode_.third_person(), player.on_ground());
+        }
         // The view: at the eyes, or the third-person camera behind them.
         // togglecamera (Z; client.dll 0x100ff800) flips it: with a gun
         // (camera class ranged) the choice is kept in camera_prefs; unarmed
@@ -3365,6 +3378,7 @@ private:
     // The player's view and body (docs/CAMERA.md).
     game::CameraMode camera_mode_;
     game::ThirdPersonCamera third_person_;
+    game::ViewBob view_bob_;
     std::optional<game::CameraView> player_view_;
     formats::Vec3 player_view_feet_{}; // Where the player stood when it was placed.
     game::BodyAnimator body_animator_;

@@ -130,4 +130,29 @@ private:
 float camera_approach(float current, float target, float tolerance, float speed, float time_constant, float seconds,
                       bool angles);
 
+// The first-person view's bob as the player moves (CViewRender::CalcBob,
+// client.dll 0x1018ffd0; cl_bob 0.01, cl_bobcycle 0.8, cl_bobup 0.5): the
+// height added to the eyes. Its clock runs only while it bobs. A cycle
+// rises over its first half (cl_bobup) and falls over the rest, as the
+// sine of a phase that covers its first pi there and its second over the
+// rest; the bob is the speed across the ground times cl_bob, times
+// 0.3 + 0.7 sin(phase), kept within -7 to 4. None in third person or off
+// the ground; a frame with no time keeps the last.
+class ViewBob {
+public:
+    float update(float seconds, float ground_speed, bool first_person, bool on_ground);
+
+private:
+    double time_ = 0.0;
+    float bob_ = 0.0f;
+};
+
+// The view model's idle drift (CViewRender::CalcViewModelAngle, client.dll
+// 0x1018fcb0), at the game's time: HL's idle sway of the gun's angles,
+// put on its origin instead, along the world's axes, in units:
+// x -= sin(t v_ipitch_cycle) v_ipitch_level 0.5 * 4, y -= sin(t
+// v_iyaw_cycle) v_iyaw_level * 4, z -= sin(t v_iroll_cycle) v_iroll_level
+// * 4 (cycles 1, 2, 0.5; levels 0.3, 0.3, 0.1).
+formats::Vec3 view_model_idle(double time);
+
 } // namespace openbl::game
