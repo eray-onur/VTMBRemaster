@@ -107,6 +107,7 @@
 #include "openbl/script/python_host.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/ranged.hpp"
+#include "openbl/sim/reactions.hpp"
 #include "openbl/sim/world.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
 
@@ -1606,6 +1607,32 @@ public:
             unzoomed_fov_ = 0.0f;
         }
         camera.punch_pitch = -punch_.pitch(); // Source's pitch is down positive.
+        // The crosshair's IFF (docs/UI.md#crosshair; the player's target
+        // info, vampire.dll 0x10174580): a living character looked at
+        // within use reach is a foe (2) when it hates the player
+        // (IRelationType D_HT), a friend (1) when it likes them (D_LI),
+        // otherwise neither (3, grey); nothing looked at, 0. The original
+        // also counts a friend any NPC holding a handle at +0x647c (not
+        // yet identified). The reach is *OpenBL's*: use's, 96 units.
+        target_iff_ = 0;
+        if (gun_ready_) {
+            const float ty = glm::radians(camera.yaw + camera.punch_yaw);
+            const float tp = glm::radians(camera.pitch + camera.punch_pitch);
+            const formats::Vec3 eye = player.eye();
+            constexpr float kLook = 96.0f;
+            const formats::Vec3 end{eye[0] + std::cos(tp) * std::cos(ty) * kLook,
+                                    eye[1] + std::cos(tp) * std::sin(ty) * kLook, eye[2] + std::sin(tp) * kLook};
+            const sim::Trace look = simulation_->trace(
+                eye, end, {0, 0, 0}, {0, 0, 0}, sim::contents::Solid | sim::contents::Monster, player.id());
+            const auto id = static_cast<sim::EntityId>(look.entity);
+            const sim::Entity* e = look.entity >= 0 ? simulation_->entity(id) : nullptr;
+            const sim::Character* who = e && sim::npc_character_class(e->classname()) ? simulation_->character(id) : nullptr;
+            if (who && !sim::dead(*who)) {
+                target_iff_ = npc_combat_.hates_player(*simulation_, id)                          ? 2
+                              : sim::player_disposition(*e) == sim::Disposition::Like ? 1
+                                                                                         : 3;
+            }
+        }
         camera.punch_yaw = punch_.yaw();
         if (!formats::iequals(accuracy_item_, player.active_weapon())) {
             accuracy_item_ = player.active_weapon();
@@ -6605,6 +6632,7 @@ private:
     int zoom_cost_ = 1, zoom_pellets_ = 1;
     sim::ScopeSway scope_sway_;
     float unzoomed_fov_ = 0, unzoomed_dpp_ = 0;
+    int target_iff_ = 0; // The crosshair's m_targetIFF (ui::Hud::Crosshair::iff).
     // The readied gun's Ammo_Cost (rounds a shot takes) and Ammo_Fired
     // (pellets a shot fires).
     int gun_cost_ = 1, gun_pellets_ = 1;
@@ -6744,6 +6772,7 @@ public:
             c.zero = d.crosshair_zero;
             c.size = accuracy_.shown();
             c.zoomed = zoom_fov() > 0;
+            c.iff = target_iff_;
         }
         return c;
     }

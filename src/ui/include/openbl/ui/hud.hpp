@@ -117,6 +117,10 @@ public:
         std::string middle, piece, zero;
         int size = 0;          // m_iCurrentRangedAccuracy, 0 to 99 (sim::RangedAccuracy::shown).
         bool zoomed = false;   // The fov under default_fov: the middle alone.
+        // m_targetIFF: what the character the player looks at thinks of
+        // them (vampire.dll 0x10174580): 1 friend (green), 2 foe (red),
+        // else none (grey).
+        int iff = 0;
     };
     void set_crosshair(Crosshair c) { crosshair_ = std::move(c); }
 private:

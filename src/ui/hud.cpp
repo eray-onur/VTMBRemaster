@@ -637,12 +637,14 @@ void Hud::draw_crosshair(const sim::World& world, sim::EntityId use_target, doub
         }
         return;
     }
-    // The guns' (0x10064df0): grey (0x10065050's third colour, 127 of 255;
-    // the art is additive). Zoomed, or spread 5 or less: Crosshair_Zero
-    // alone; else Crosshair_X with four Crosshair_UP about it, pushed out by
-    // the spread.
-    const float grey = 127.0f / 255.0f;
-    const render::UiColor tint{grey, grey, grey, 1.0f};
+    // The guns' (0x10064df0), tinted by the target's IFF (0x10065050, 127
+    // of 255; the art is additive): green at a friend, red at a foe, else
+    // grey. Zoomed, or spread 5 or less: Crosshair_Zero alone; else
+    // Crosshair_X with four Crosshair_UP about it, pushed out by the spread.
+    const float half = 127.0f / 255.0f;
+    const render::UiColor tint = crosshair_.iff == 1   ? render::UiColor{0.0f, half, 0.0f, 1.0f}
+                                 : crosshair_.iff == 2 ? render::UiColor{half, 0.0f, 0.0f, 1.0f}
+                                                       : render::UiColor{half, half, half, 1.0f};
     if (crosshair_.zoomed || crosshair_.size <= 5) {
         middle(crosshair_.zero, tint);
         return;
