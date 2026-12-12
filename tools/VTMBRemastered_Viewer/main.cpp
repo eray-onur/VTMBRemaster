@@ -1,7 +1,7 @@
-// openbl-viewer: renders game assets with the OpenBL renderer.
+// VTMBRemastered_Viewer: renders game assets with the OpenBL renderer.
 //
-//   openbl-viewer --map sm_pier_1     fly through a map
-//   openbl-viewer                     textured test cube
+//   VTMBRemastered_Viewer --map sm_pier_1     fly through a map
+//   VTMBRemastered_Viewer                     textured test cube
 
 #include "camera.hpp"
 
@@ -141,7 +141,7 @@ using namespace openbl;
 namespace {
 
 constexpr const char* kUsage =
-    "usage: openbl-viewer [--game DIR] [--mod NAME]... [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH]\n"
+    "usage: VTMBRemastered_Viewer [--game DIR] [--mod NAME]... [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH]\n"
     "                     [--light-scale F] [--fullbright] [--no-fog] [--no-water] [--no-envmap] [--no-bump] [--no-sprites] [--no-ropes] [--no-detail-props] [--no-cull] [--no-area-portals] [--no-prop-fade] [--no-cloth] [--no-shadows] [--no-light-styles] [--no-props] [--no-characters] [--screenshot out.png [--frames N | --capture-at SECONDS] [--hold KEY[@SECONDS[-UNTIL]],...] [--click SECONDS,...] [--wheel SECONDS,...] [--turn DEG/S]] [--time T] [--sequence N [--fps F]] [--shots FILE --out DIR]\n"
     "                     [--validation] [--no-vsync] [--no-hud] [--dialogue-npc-lines] [--talk NAME [--pick N,...]] [--load SAVE] [--give ITEM]... [--hurt AMOUNT[,BITS[,SECONDS]]]... [--hurt-npc NAME,AMOUNT[,SECONDS]]... [--zombie-grab SECONDS]";
 
@@ -8672,7 +8672,7 @@ private:
 };
 
 int run(const Options& options) {
-    platform::Window window({"OpenBL Viewer", options.width, options.height});
+    platform::Window window({"VTMBRemastered Viewer", options.width, options.height});
     auto device = rhi::create_vulkan_device(window, {options.validation, options.vsync});
     const auto info = device->info();
     std::cout << "renderer: " << info.backend << " on " << info.adapter << "\n";
@@ -9008,7 +9008,7 @@ int run(const Options& options) {
                 map->place_camera(camera);
             }
             scene = std::move(map);
-            window.set_title("OpenBL Viewer - " + session->map() + " - " + info.adapter);
+            window.set_title("VTMBRemastered Viewer - " + session->map() + " - " + info.adapter);
         };
         auto start_map = [&](const std::string& name) {
             new_session();
@@ -9204,7 +9204,7 @@ int run(const Options& options) {
             camera.position = {-260.0f, -140.0f, 180.0f};
             camera.yaw = 28.0f;
             camera.pitch = -22.0f;
-            window.set_title("OpenBL Viewer - " + info.adapter);
+            window.set_title("VTMBRemastered Viewer - " + info.adapter);
         }
         apply_settings();
         if (gfs && options.create) {
@@ -9305,7 +9305,7 @@ int run(const Options& options) {
                          "          V walk (Space jump, Ctrl crouch, Shift walk slowly, E use, Z third person) or fly again,\n"
                          "          C copy the view as --pos/--angles, P pause the scene clock, Esc the main menu (quits the test cube)\n";
         }
-        std::string title = session ? "OpenBL Viewer - " + session->map() : "OpenBL Viewer";
+        std::string title = session ? "VTMBRemastered Viewer - " + session->map() : "VTMBRemastered Viewer";
         auto last = start_time;
         auto title_time = start_time;
         int title_frames = 0;
@@ -9405,7 +9405,7 @@ int run(const Options& options) {
                     end_game();
                     scene = std::make_unique<EmptyScene>();
                     last_save.reset();
-                    window.set_title("OpenBL Viewer - " + info.adapter);
+                    window.set_title("VTMBRemastered Viewer - " + info.adapter);
                     menu_open = true;
                 }
             }
@@ -9610,7 +9610,7 @@ int run(const Options& options) {
                             end_game();
                             scene = std::make_unique<EmptyScene>();
                             last_save.reset();
-                            window.set_title("OpenBL Viewer - " + info.adapter);
+                            window.set_title("VTMBRemastered Viewer - " + info.adapter);
                         });
                         break;
                     case B::Quit:
@@ -10297,7 +10297,7 @@ int run(const Options& options) {
                 map->set_third_person(third_person);
                 camera.render_from.reset();
                 scene = std::move(map);
-                title = "OpenBL Viewer - " + session->map();
+                title = "VTMBRemastered Viewer - " + session->map();
                 window.set_title(title);
                 std::cout << "level change to " << session->map() << "\n";
                 hud->message("Entering " + session->map() + "\n", hud_clock);

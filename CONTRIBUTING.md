@@ -25,7 +25,7 @@ src/render/    Renderer building blocks (texture uploads, ..., the UI's drawing)
 src/ui/        The in-game UI: the HUD, the dialogue box
 src/audio/     Sound output
 shaders/       HLSL shaders, compiled at build time
-tools/         Command-line tools (openbl-cli) and the viewer (openbl-viewer)
+tools/         Command-line tools (openbl-cli) and the viewer (VTMBRemastered_Viewer)
 tests/         doctest unit tests and integration tests
 docs/          Roadmap, architecture, legal policy, format specs
 ```

@@ -23,7 +23,7 @@ Static values of these variables apply too, not only animated ones. In the shipp
 
 Not shown yet, because the features they drive do not exist: `GlobalWetness` (no rain yet, so wetness stays 0), and frames of texture layers other than the base and the water normal map. Sprites evaluate their materials per entity, with the camera's distance (`PlayerProximity`) and direction (`LampBeam`, `LampHalo`); elsewhere the engine inputs (player distance, speed and position; wetness) stay 0 until the game simulation provides them.
 
-`openbl-viewer --time T` fixes the clock, and `--sequence N --fps F` captures N frames at fixed steps, so animated materials can be compared with the original at given moments and measured over time.
+`VTMBRemastered_Viewer --time T` fixes the clock, and `--sequence N --fps F` captures N frames at fixed steps, so animated materials can be compared with the original at given moments and measured over time.
 
 ## How proxies work
 

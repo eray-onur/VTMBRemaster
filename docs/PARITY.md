@@ -15,7 +15,7 @@ pier_cop    3820 -742 -240   -8 180
 **Rendering a shot list in OpenBL.** This writes `<out>/<name>.png` for every line:
 
 ```sh
-openbl-viewer --map sm_pier_1 --shots pier_shots.txt --out shots/openbl --size 1600x900 --fov 75
+VTMBRemastered_Viewer --map sm_pier_1 --shots pier_shots.txt --out shots/openbl --size 1600x900 --fov 75
 ```
 
 **Comparing two images** (PNG or TGA, same size). This reports, per channel, the mean brightness of the reference and the candidate and their ratio, plus the mean absolute difference and the PSNR, for the whole image or for a region `x y w h`:

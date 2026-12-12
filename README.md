@@ -26,7 +26,7 @@ What works today:
 | Model geometry (`.mdl` v2531, `.vtx` v107) | Verified against all 4,255 models of the Steam release; animations not yet |
 | Maps (`.bsp` v17: faces, displacements, static props, entities, pakfile) | Verified against all 101 maps of the Steam release |
 | `openbl-cli` inspection tool | Working |
-| Renderer: window, input, Vulkan 1.3 backend, `openbl-viewer` | Draws maps with textures, lightmaps, props, animated NPCs, the sky and placeholder water |
+| Renderer: window, input, Vulkan 1.3 backend, `VTMBRemastered_Viewer` | Draws maps with textures, lightmaps, props, animated NPCs, the sky and placeholder water |
 
 ## Building
 
@@ -76,12 +76,12 @@ openbl-cli bsp export sm_pier_1 pier.obj                # world geometry to OBJ
 openbl-cli sim sm_hub_1 20                             # run a map's entity I/O for 20 s, printing each input
 ```
 
-## Using openbl-viewer
+## Using VTMBRemastered_Viewer
 
 ```sh
-openbl-viewer --map ch_lotus_1                        # fly through a map, starting at the player start
-openbl-viewer --map sm_pier_1 --pos 3700 -700 -230 --angles -5 0 --screenshot pier.png
-openbl-viewer [--game DIR] [--map NAME] [--show TARGETNAME]... [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--light-scale F]
+VTMBRemastered_Viewer --map ch_lotus_1                        # fly through a map, starting at the player start
+VTMBRemastered_Viewer --map sm_pier_1 --pos 3700 -700 -230 --angles -5 0 --screenshot pier.png
+VTMBRemastered_Viewer [--game DIR] [--map NAME] [--show TARGETNAME]... [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--light-scale F]
               [--fov DEG] [--size WxH] [--fullbright] [--no-fog] [--no-light-styles] [--no-props] [--no-characters]
               [--screenshot out.png [--frames N]] [--time T] [--sequence N [--fps F]] [--shots FILE --out DIR] [--validation] [--no-vsync]
 ```

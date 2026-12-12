@@ -83,7 +83,7 @@ This applies to the faces without directional lightmaps too: they are lit from t
 
 **Two-texture blends.** `worldvertextransition_ps20` has no bump-mapped combinations, but `lightmappedgeneric_ps20` has combinations with a second base texture and a normal map. Only `WorldVertexTransition` materials have a second base texture, so its bump-mapped blends use these. The normal map then serves both layers, and the envmap mask is its alpha too. Combinations with a `$bumpmap2` blend the two normal maps by the same factor as the two base textures, but no shipped material has one. Five blends have a `$bumpmap` (`blends/warrtunnela`, `warrtrash`, `seablend`, `searock_tunnel`, `veslavarock`, on 8 maps). Their `$bumpbasetexture2withbumpmap` is 0 on two of them, yet no ps20 combination leaves the second layer unbumped, so OpenBL bumps both. On `sp_soc_3`'s tunnel walls, the result keeps more of the warm lantern light and less of the blue fill than the flat lightmap, as the three directions separate them.
 
-Bump-mapped materials on faces without the flag use the flat lightmap, as there is nothing else. `openbl-viewer --no-bump` uses the flat lightmap and unbumped reflections (with the material's own envmap mask) everywhere, and vertex lighting on models.
+Bump-mapped materials on faces without the flag use the flat lightmap, as there is nothing else. `VTMBRemastered_Viewer --no-bump` uses the flat lightmap and unbumped reflections (with the material's own envmap mask) everywhere, and vertex lighting on models.
 
 ## Models (`VertexLitGeneric`)
 
@@ -224,7 +224,7 @@ Doubling the distance instead fits worse (it overshoots the far values). Whether
 | `c1` | −1999.87 −2099.87 40, 14.04 / 182.88 | skyline light cones (3D skybox) and a lamp-globe glow | 1.03 1.04 1.06 (cones alone 0.87) |
 | `lamp` | −1839.87 −2179.87 −39.94, 13.35 / 58.92 | a lamp-globe glow from below | 1.39 1.43 1.91 (about 2 levels brighter across a wide, faint ring) |
 
-Not done: scripts switching sprites on and off (the traffic lights cycle every 40 s through `logic_relay` skins and sprites), and scale animations. `openbl-viewer --no-sprites` hides all sprites.
+Not done: scripts switching sprites on and off (the traffic lights cycle every 40 s through `logic_relay` skins and sprites), and scale animations. `VTMBRemastered_Viewer --no-sprites` hides all sprites.
 
 ## Ropes and cables
 
@@ -238,7 +238,7 @@ Not done: scripts switching sprites on and off (the traffic lights cycle every 4
 - **Slack**: the chain's length is the straight distance plus **0.15 × `Slack`**. With the whole `Slack`, the telephone cables on `sm_hub_1` (spans of about 800 to 1,000 units, `Slack` 70 to 80) hang about 170 units below their poles: into the traffic-light view (station `j1` in [Sprites](#sprites-env_sprite)), where the original shows no cables, and in deep curves across station `c1`, where the original's run nearly straight to the pole. Fitted on `c1`'s capture (the original's cables isolated by its `r_drawsprites` on/off pair, which also hides cables): the original's lines are a median 3.6 pixels from OpenBL's at 0.15, and 5–10 pixels at 0.1 or 0.2. The cables in view there belong to five-span chains, so spreading one `Slack` over a whole chain (0.2 per span) would fit about as well; no capture yet shows a single-span rope.
 - **Strip**: `Width` units wide, turned about the rope's direction to face the camera. v advances by 4 texels per unit at `TextureScale` 1, and larger scales stretch the texture (the Valve Developer Community's `move_rope` page). Chains, caution tape and Christmas lights then come out about 1.3 times longer than square.
 - **Light**: at each node, the mean of the six faces of the prop-lighting ambient cube with all lights folded in ([Models](#models-vertexlitgeneric)), encoded (^(1/2.2)) and clamped per channel to `$minlight`–`$maxlight`, interpolated along the rope. The normal map's light direction is taken as the strip's facing, so the shading term is the normal map's z. The engine's light direction and constant are not known. Unlit materials take the base texture alone.
-- `Type`, `Collide`, `Barbed`, and ropes moving between keyframes are not modelled. Ropes are not culled. `openbl-viewer --no-ropes` hides them.
+- `Type`, `Collide`, `Barbed`, and ropes moving between keyframes are not modelled. Ropes are not culled. `VTMBRemastered_Viewer --no-ropes` hides them.
 
 ## Beams (`env_beam`)
 
@@ -279,7 +279,7 @@ The `dprp` game lump ([formats/maps.md](formats/maps.md#detail-props-dprp-v2-dpl
 
 **OpenBL.** When the map loads, every prop's mesh is transformed into world space with its light per vertex, merged per material, and grouped by the cluster of its leaf (`DetailPropRenderer`). The groups are culled like the world ([Visibility](#visibility)). Opaque materials draw first. Translucent ones are blended without depth writes, after the opaque world, props and characters, their cluster groups from far to near. Unlike the original's per-item translucent queue, nothing is sorted within a group.
 
-Not known: the original's draw distance and fade for detail props. OpenBL draws them at any distance. The cost is within measurement noise (about 2 ms per frame with or without them on `sp_observatory_1` and `hw_cemetery_1` at 1600 × 900). `openbl-viewer --no-detail-props` hides them.
+Not known: the original's draw distance and fade for detail props. OpenBL draws them at any distance. The cost is within measurement noise (about 2 ms per frame with or without them on `sp_observatory_1` and `hw_cemetery_1` at 1600 × 900). `VTMBRemastered_Viewer --no-detail-props` hides them.
 
 ## Character shadows
 
@@ -302,7 +302,7 @@ Bloodlines replaces Source's single top-down shadow with its own settings: `cl_v
 - **Receivers**: the world's faces in the leaves the shadow can reach, and displacements, that are opaque, lit and face the light. Their triangles are gathered when the shadow is built, and again whenever its character has moved 16 units from where it was last built (the old buffers kept for 64 draws, the silhouette's target reused; the map's displacement faces found once); they are drawn after the world's opaque surfaces and decals, before props and characters cover them. Each pixel takes the silhouette's coverage (nine taps for the soft edge) times 1 − 0.9 t, where t runs from 0 at the far side of the character's box to 1 at 150 units past it, and multiplies by lerp(1, (0.285, 0.375, 0.415), coverage) on encoded values, fading to neutral in fog. Measured on the fire bum, OpenBL's shadow keeps 0.35 / 0.43 / 0.47 (median) against the original's 0.28 / 0.37 / 0.40; the difference is mostly OpenBL's softer rim.
 - The cost is within noise: 2.61 against 2.59 ms per frame on `sm_hub_1`'s street at 1600 × 900.
 
-Not done: "Simple" blob shadows and more than one shadow per character (neither seen working in the original), how the original picks the light exactly, and props. A moving NPC's shadow takes its light from its lighting as sampled in its map pose (its lighting is not sampled again yet); the player's from its lighting where it is (sampled again every 4 units). By `sm_hub_1`'s barrel fire, 90 units west of it, the player's shadow points towards the fire, as the original's did at 100 and 140 units. `openbl-viewer --no-shadows` turns them off.
+Not done: "Simple" blob shadows and more than one shadow per character (neither seen working in the original), how the original picks the light exactly, and props. A moving NPC's shadow takes its light from its lighting as sampled in its map pose (its lighting is not sampled again yet); the player's from its lighting where it is (sampled again every 4 units). By `sm_hub_1`'s barrel fire, 90 units west of it, the player's shadow points towards the fire, as the original's did at 100 and 140 units. `VTMBRemastered_Viewer --no-shadows` turns them off.
 
 ## Brush entities that move
 
@@ -327,7 +327,7 @@ An eye in solid or outside the visibility data sees everything.
 - **Views**: the 3D skybox uses the sky camera's eye, and monitors their camera's. The water reflection uses the real eye's PVS, since the mirrored eye is often inside solid.
 - **Characters** outside the main camera's PVS are not animated, save a choreographed scene's actors, which always are. A character's box and leaves follow its posed bones (24 units round them), its leaves found again once the box has moved 16 units, so a body a cinematic carries far from its entity is drawn where it is. Their cloth settles again when they come back, as on the first frame.
 
-Culled and unculled renders are pixel-identical at a fixed time (`--time`) on five views of `sm_hub_1`, `sp_tutorial_1` and `ch_hub_1`, and, with area portals, on four views each from the player start of `sp_giovanni_2a`, `sp_giovanni_2b`, `ch_temple_1` and `sp_tutorial_1` (the maps with the most closed portals). One view of `sm_warehouse_1` differs by 274 faint pixels, as it already did before area portals and decal culling; not yet explained. Area portals take the `sp_giovanni_2a` start view from 2.00 to 1.37 ms per frame. `openbl-viewer --no-area-portals` opens every portal. Frame times at 1600 × 900 on an RTX 4060 laptop, measured as the slope between 300 and 1,200 frames: `sm_hub_1` 1.8–2.8 ms against 7.2–11.4 ms without culling, `sp_tutorial_1` 0.2 ms against 2.2 ms. `openbl-viewer --no-cull` draws everything.
+Culled and unculled renders are pixel-identical at a fixed time (`--time`) on five views of `sm_hub_1`, `sp_tutorial_1` and `ch_hub_1`, and, with area portals, on four views each from the player start of `sp_giovanni_2a`, `sp_giovanni_2b`, `ch_temple_1` and `sp_tutorial_1` (the maps with the most closed portals). One view of `sm_warehouse_1` differs by 274 faint pixels, as it already did before area portals and decal culling; not yet explained. Area portals take the `sp_giovanni_2a` start view from 2.00 to 1.37 ms per frame. `VTMBRemastered_Viewer --no-area-portals` opens every portal. Frame times at 1600 × 900 on an RTX 4060 laptop, measured as the slope between 300 and 1,200 frames: `sm_hub_1` 1.8–2.8 ms against 7.2–11.4 ms without culling, `sp_tutorial_1` 0.2 ms against 2.2 ms. `VTMBRemastered_Viewer --no-cull` draws everything.
 
 ## Static prop fades
 
@@ -339,7 +339,7 @@ Culled and unculled renders are pixel-identical at a fixed time (`--time`) on fi
 
 The opacity is kept on the prop and used in every view, so props in the 3D skybox or seen in a monitor fade by their distance from the player, not from that view's camera. Most props fade between 2,250 and 2,500 units, or 1,500 and 2,000; some `sm_hub_1` building pieces already from 760 to 1,280. No prop entity uses `fademindist`/`fademaxdist` (the six that set them turn the fade off).
 
-OpenBL draws a fading prop whole in the translucent queue: opaque meshes alpha-blended by the opacity without writing depth, translucent ones with their alpha times it. `openbl-viewer --no-prop-fade` keeps every prop solid. Not yet compared with the running game.
+OpenBL draws a fading prop whole in the translucent queue: opaque meshes alpha-blended by the opacity without writing depth, translucent ones with their alpha times it. `VTMBRemastered_Viewer --no-prop-fade` keeps every prop solid. Not yet compared with the running game.
 
 ## Monitors (`func_monitor` + `point_camera`)
 
@@ -347,7 +347,7 @@ A `func_monitor` is a brush entity whose screen faces use a material with `$base
 
 OpenBL gives each visible monitor its own 512 × 512 render target. Each frame, before the main view, it draws the scene from that monitor's camera into the target, leaving out monitor screens. Checked against the original on two stations ([PROXY_CAPTURE.md](PROXY_CAPTURE.md)): the hospital monitor shows the same room with the same framing and orientation. The haven TV shows the newscaster, logo and scrolling ticker; OpenBL's picture is darker. Not yet confirmed: whether `FOV` is horizontal or vertical (the pictures are square), the original's render-target size, and how bright the picture should be.
 
-**Hidden entities.** Entities with `StartHidden 1` are invisible until a script shows them, so OpenBL does not draw them: brush entities (138 `func_brush`, 164 `func_physbox`, 41 `func_illusionary`, 11 `func_monitor`, ...), `prop_*` entities and NPCs. Examples are the haven TV (off until switched on) and the hospital's `monitor_1_dead`, a static screen shown once its camera is broken; without this the static covered the live picture. Scripts often show such entities as soon as the map loads (the haven bum in `sm_hub_1` starts hidden and greets the player at once), so which ones are visible in play needs the map scripts (Phase 2). `openbl-viewer --show NAME` draws a hidden entity anyway (brush entities, props and NPCs), as `ent_fire NAME ScriptUnhide` does in the original.
+**Hidden entities.** Entities with `StartHidden 1` are invisible until a script shows them, so OpenBL does not draw them: brush entities (138 `func_brush`, 164 `func_physbox`, 41 `func_illusionary`, 11 `func_monitor`, ...), `prop_*` entities and NPCs. Examples are the haven TV (off until switched on) and the hospital's `monitor_1_dead`, a static screen shown once its camera is broken; without this the static covered the live picture. Scripts often show such entities as soon as the map loads (the haven bum in `sm_hub_1` starts hidden and greets the player at once), so which ones are visible in play needs the map scripts (Phase 2). `VTMBRemastered_Viewer --show NAME` draws a hidden entity anyway (brush entities, props and NPCs), as `ent_fire NAME ScriptUnhide` does in the original.
 
 ## Water (`Water`)
 
@@ -362,7 +362,7 @@ Every water material names the same two targets, `_rt_WaterReflection` and `_rt_
 - **Reflection:** the camera mirrored about the plane, with the projection's near plane moved onto the water (oblique clipping), so only what is above the surface is drawn. The picture is also flipped left to right, which keeps the triangle winding.
 - **Refraction:** the normal camera, clipped to what is below the surface (a unit of overlap keeps the shore closed), in the water fog.
 
-The colours combine on encoded values, as in the original. Materials without `$refracttexture` show their fog colour instead, as does all water with `openbl-viewer --no-water`. Water and monitors are left out of both targets. Only the upward-facing water faces are drawn; the few others are the sides of water volumes. Across the `ch_lotus_1` pool at 1600 × 900, the two passes take a release build from about 6 to about 8 ms per frame (a debug build from 19 to about 29 ms).
+The colours combine on encoded values, as in the original. Materials without `$refracttexture` show their fog colour instead, as does all water with `VTMBRemastered_Viewer --no-water`. Water and monitors are left out of both targets. Only the upward-facing water faces are drawn; the few others are the sides of water volumes. Across the `ch_lotus_1` pool at 1600 × 900, the two passes take a release build from about 6 to about 8 ms per frame (a debug build from 19 to about 29 ms).
 
 **Checked** on `ch_lotus_1` (station 10 in [PROXY_CAPTURE.md](PROXY_CAPTURE.md), looking down into the pool): the floor shows through and warps as much as in the original. The warp amplitude, estimated as temporal change ÷ spatial gradient over 24–60 frames, is 3.7 px against the original's 3.8 px on lightly blurred frames, and 5.6 against 6.8 px on more blurred ones. The original's warp breaks into horizontal streaks a few pixels tall, which OpenBL does not reproduce; they look like how the hardware samples the signed dudv texture. Colours over the pool are within 10% except blue (18 against 22 of 255), but the stone rim beside the pool is about 30% darker in OpenBL as well, so that difference is the room's lighting, not the water.
 

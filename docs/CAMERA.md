@@ -105,7 +105,7 @@ Code: `game::ViewBob`, `game::view_model_idle`; the viewer bobs the first-person
 
 ## Frame times
 
-The viewer steps the game by a smoothed frame time (code: `FramePacer` in `tools/openbl-viewer/main.cpp`), not by the clock's interval since the last frame. With vsync on a 144 Hz display those intervals measured 5.8 to 11.3 ms, though a frame is shown every 6.9 ms: a game stepped by them moves a different distance each frame across evenly shown frames, and the world judders as the player runs (the player's own movement is even: 190 units a second every frame, whatever the step).
+The viewer steps the game by a smoothed frame time (code: `FramePacer` in `tools/VTMBRemastered_Viewer/main.cpp`), not by the clock's interval since the last frame. With vsync on a 144 Hz display those intervals measured 5.8 to 11.3 ms, though a frame is shown every 6.9 ms: a game stepped by them moves a different distance each frame across evenly shown frames, and the world judders as the player runs (the player's own movement is even: 190 units a second every frame, whatever the step).
 
 - A frame steps by the mean of the last twenty intervals.
 - What that leaves owing to the clock is paid back a twentieth a frame, a tenth of the step at most, so the game keeps time with its sound.
