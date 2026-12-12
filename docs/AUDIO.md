@@ -44,6 +44,7 @@ Sound files are named under `sound/` with the data's own capitals and backslashe
 - spawnflag 16 starts it silent; spawnflag 32 makes it a one-shot. Otherwise it is "looping": on until stopped. The file itself loops only if it marks a loop (51 WAVs do) or `flag_force_looping` is set (193 entities; loop flag 0x100). A looping entity whose file does not loop plays the file once and stays on.
 - `fadein`, `fadeout`: seconds for the full volume range, in steps every 0.2 s of `int(20 / seconds)` hundredths (vampire.dll converts them so; over 20 s the step is 0 and there is no fade). A fade in starts from `volstart` (0..10).
 - `SourceEntityName`: heard from that entity (a brush entity from its middle, moving with it).
+  Killed, the ambient_generic takes its sound with it wherever it is heard from (`CAmbientGeneric::UpdateOnRemove`; `Sound::owner`): the Ocean House's `Elev_Fall_Sound`, heard from the falling cage, stops as the crash relay kills it.
 - Inputs: `PlaySound` (a looping sound starts; a one-shot starts again from the beginning), `StopSound` (fading out if it has a fade out), `ToggleSound`, `Volume` (0..10), `FadeIn` and `FadeOut` (seconds).
 - `flag_no_sfx` is dry (0x800), `flag_no_voice_duck` 0x1000 (not lowered under speech), `flag_skip_collide` 0x200. `sound_event` and `sound_event_level` tell NPCs a sound was heard; OpenBL's NPCs do not listen yet. The pitch and volume LFOs and spin up/down are 0 in every map but one and are not run.
 

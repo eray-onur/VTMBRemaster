@@ -273,6 +273,11 @@ TEST_CASE("ambient_generic: loops, one-shots, silence, volume and fades") {
     CHECK(world.sound_position(*voice) == formats::Vec3{100, 200, 300});
     CHECK(voice->soundlevel == 70); // Radius 1250 unless given.
     CHECK(voice->volume == 1.0f);   // Health 10 unless given.
+    // Killed, it takes its sound with it, though it is heard from another
+    // (the Ocean House's falling elevator: Elev_Fall_Sound, killed as it lands).
+    world.queue_input("voice", "Kill", "", 0, sim::kNoEntity, sim::kNoEntity);
+    world.advance(0.1);
+    CHECK_FALSE(sound_of(world, "voice.wav"));
     CHECK_FALSE(sound_of(world, "bang.wav"));
     CHECK_FALSE(sound_of(world, "radio.wav"));
 

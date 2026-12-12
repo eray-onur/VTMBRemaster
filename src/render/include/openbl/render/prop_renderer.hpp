@@ -178,6 +178,8 @@ private:
         std::array<float, 16> map_transform{}; // Its pose in the map (transform follows the simulation).
         std::optional<std::array<float, 12>> moved; // The motion its box and leaves were last found for.
         ModelLighting lighting;            // Model space.
+        formats::Vec3 lit_at{};            // Where `lighting` was sampled.
+        bool explicit_lighting_origin = false; // A static prop's lighting origin: never resampled.
         std::unique_ptr<StyledLighting> styled; // Set when styled lights reach it.
         std::int32_t entity = -1;          // Its map entity (prop_* entities); -1: a static prop.
         bool hidden = false;
@@ -210,6 +212,10 @@ private:
                       const std::optional<formats::Vec3>& lighting_origin, const formats::BspStaticProp* static_prop,
                       const std::string& pose);
     void place_decals(const formats::BspFile& bsp);
+    // Lights `inst` where its transform puts it now: at its model's centre
+    // (or `lighting_origin`), else, embedded in the world, from outside each
+    // side of its box.
+    void light_instance(Instance& inst, const PropLighting& lighting, const std::optional<formats::Vec3>& lighting_origin);
     // The box it is culled by and the leaves it is seen from, where it is now.
     void fit_box(Instance& inst) const;
     // Fills shader_data_ and instance_blocks_ for `settings`; returns the material params rows held.

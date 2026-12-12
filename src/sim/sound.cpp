@@ -605,10 +605,14 @@ void World::update_sounds(double dt) {
         player_->whisper_tick(*this);
     }
     // One-shots are over once they have played through; an entity removed
-    // takes its sounds with it.
+    // takes its sounds with it, and so does the one playing it (an
+    // ambient_generic killed stops its sound, CAmbientGeneric::UpdateOnRemove,
+    // wherever it is heard from).
     for (auto it = sounds_.begin(); it != sounds_.end();) {
         const Entity* source = entity(it->second.source);
-        if ((it->second.end && *it->second.end <= time_) || (source && source->removed())) {
+        const Entity* owner = entity(it->second.owner);
+        if ((it->second.end && *it->second.end <= time_) || (source && source->removed()) ||
+            (owner && owner->removed())) {
             it = sounds_.erase(it);
         } else {
             ++it;
@@ -998,6 +1002,7 @@ private:
         Sound s;
         s.path = std::string(value("message"));
         s.source = source_ != kNoEntity ? source_ : id();
+        s.owner = id();
         s.volume = static_cast<float>(volume_) / 100.0f;
         s.soundlevel = (spawnflags() & 1) ? 0 : soundlevel_for_radius(number("radius", 1250));
         s.pitch = std::clamp(number("pitch", 100), 1.0f, 255.0f) / 100.0f;

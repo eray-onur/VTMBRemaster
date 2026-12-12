@@ -306,12 +306,6 @@ bool PropRenderer::add_instance(const formats::BspFile& bsp, const PropLighting&
     const glm::mat4 m = prop_transform(origin, angles);
     std::memcpy(inst.transform.data(), glm::value_ptr(m), sizeof(inst.transform));
     inst.map_transform = inst.transform;
-    std::array<std::array<float, 3>, 3> rotation{};
-    for (int r = 0; r < 3; ++r) {
-        for (int k = 0; k < 3; ++k) {
-            rotation[static_cast<std::size_t>(r)][static_cast<std::size_t>(k)] = m[k][r];
-        }
-    }
     // The world-space box around the model's bounds.
     glm::vec3 lo(INFINITY), hi(-INFINITY);
     for (int corner = 0; corner < 8; ++corner) {
@@ -323,18 +317,56 @@ bool PropRenderer::add_instance(const formats::BspFile& bsp, const PropLighting&
         lo = glm::min(lo, w);
         hi = glm::max(hi, w);
     }
+    inst.explicit_lighting_origin = lighting_origin.has_value();
+    light_instance(inst, lighting, lighting_origin);
+    const glm::vec3 c = glm::make_vec3(inst.lit_at.data());
+    for (const Mesh& mesh : model->skins[inst.skin]) {
+        inst.envmapped = inst.envmapped || mesh.material->envmap;
+        inst.has_translucent = inst.has_translucent || mesh.material->translucent;
+    }
+    if (static_prop && (static_prop->flags & formats::kStaticPropFades)) {
+        inst.fade = *static_prop;
+        ++stats_.fading;
+    }
+    inst.leaves = formats::leaves_in_box(bsp, {lo.x, lo.y, lo.z}, {hi.x, hi.y, hi.z});
+    inst.mins = {lo.x, lo.y, lo.z};
+    inst.maxs = {hi.x, hi.y, hi.z};
+    if (inst.envmapped) {
+        inst.cubemap = materials_.nearest_cubemap({c.x, c.y, c.z});
+    }
+    instances_.push_back(std::move(inst));
+    return true;
+}
+
+void PropRenderer::light_instance(Instance& inst, const PropLighting& lighting,
+                                  const std::optional<formats::Vec3>& lighting_origin) {
+    const Model* model = inst.model;
+    const glm::mat4 m = glm::make_mat4(inst.transform.data());
+    std::array<std::array<float, 3>, 3> rotation{};
+    for (int r = 0; r < 3; ++r) {
+        for (int k = 0; k < 3; ++k) {
+            rotation[static_cast<std::size_t>(r)][static_cast<std::size_t>(k)] = m[k][r];
+        }
+    }
+    const formats::Vec3 origin{m[3][0], m[3][1], m[3][2]};
     auto solid = [&](const glm::vec3& p) {
-        return (bsp.leafs[bsp.leaf_at({p.x, p.y, p.z})].contents & formats::contents::Solid) != 0;
+        return (bsp_.leafs[bsp_.leaf_at({p.x, p.y, p.z})].contents & formats::contents::Solid) != 0;
     };
     // Sample at the model's centre (or its explicit lighting origin).
     const glm::vec3 c = lighting_origin ? glm::vec3(glm::make_vec3(lighting_origin->data()))
                                         : glm::vec3(m * glm::vec4(glm::make_vec3(model->center.data()), 1.0f));
+    inst.lit_at = {c.x, c.y, c.z};
     if (!solid(c)) {
         LightingInputs inputs = lighting.gather({c.x, c.y, c.z}, rotation);
         inst.lighting = resolve(inputs, lighting.default_styles());
         if (inputs.styled()) {
+            if (!inst.styled) {
+                ++stats_.styled_lighting;
+            }
             inst.styled = std::make_unique<StyledLighting>(StyledLighting{std::move(inputs), lighting.default_styles()});
-            ++stats_.styled_lighting;
+        } else if (inst.styled) {
+            inst.styled.reset();
+            --stats_.styled_lighting;
         }
     } else {
         // Embedded in the world (e.g. a building wrapped around a brush
@@ -354,22 +386,6 @@ bool PropRenderer::add_instance(const formats::BspFile& bsp, const PropLighting&
         }
         inst.lighting.folded = inst.lighting.cube;
     }
-    for (const Mesh& mesh : model->skins[inst.skin]) {
-        inst.envmapped = inst.envmapped || mesh.material->envmap;
-        inst.has_translucent = inst.has_translucent || mesh.material->translucent;
-    }
-    if (static_prop && (static_prop->flags & formats::kStaticPropFades)) {
-        inst.fade = *static_prop;
-        ++stats_.fading;
-    }
-    inst.leaves = formats::leaves_in_box(bsp, {lo.x, lo.y, lo.z}, {hi.x, hi.y, hi.z});
-    inst.mins = {lo.x, lo.y, lo.z};
-    inst.maxs = {hi.x, hi.y, hi.z};
-    if (inst.envmapped) {
-        inst.cubemap = materials_.nearest_cubemap({c.x, c.y, c.z});
-    }
-    instances_.push_back(std::move(inst));
-    return true;
 }
 
 PropRenderer::~PropRenderer() = default;
@@ -860,6 +876,19 @@ void PropRenderer::set_entity_states(const std::vector<EntityState>& states) {
             // out of view or out of sight.
             inst.moved = state.transform;
             fit_box(inst);
+            // Lit where it is now, as Source lights a model each frame at
+            // its origin: carried 16 units or more from where it was last
+            // lit, sampled again (the Ocean House's fallen elevator, lit
+            // until then at the top of its shaft). *OpenBL's* step.
+            const glm::mat4 m = glm::make_mat4(inst.transform.data());
+            const glm::vec3 c(m * glm::vec4(glm::make_vec3(inst.model->center.data()), 1.0f));
+            const glm::vec3 was = glm::make_vec3(inst.lit_at.data());
+            if (!inst.explicit_lighting_origin && glm::distance(c, was) >= 16.0f) {
+                if (!lighting_) {
+                    lighting_ = std::make_unique<PropLighting>(bsp_);
+                }
+                light_instance(inst, *lighting_, std::nullopt);
+            }
         }
         if (state.skin >= 0 && static_cast<std::size_t>(state.skin) < inst.model->skins.size() &&
             static_cast<std::size_t>(state.skin) != inst.skin) {

@@ -29,6 +29,9 @@ using SoundId = std::uint64_t; // Unique across worlds; 0: none.
 struct Sound {
     std::string path;            // Under sound/, as the data names it.
     EntityId source = kNoEntity; // Heard from this entity, wherever it is (else from `origin`).
+    // The entity that plays it, when it is heard from another (an
+    // ambient_generic's SourceEntityName): removed, it takes the sound with it.
+    EntityId owner = kNoEntity;
     formats::Vec3 origin{};
     float height = 0; // Heard this far above its source's origin (an NPC's voice, from its eyes).
     float volume = 1.0f; // 0..1.
