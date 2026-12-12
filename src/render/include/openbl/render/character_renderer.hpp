@@ -314,6 +314,13 @@ public:
     // anim::make_throb, apply_throb), from `start` (the scene time it began);
     // nullopt stops it.
     void set_throb(std::int32_t entity, std::optional<float> start);
+    // A boss changing shape (render fx 30 and 31, drawn by the client code
+    // that draws the player's war form:
+    // docs/scripting/disciplines.md#the-bosses-change): map entity `entity`
+    // fades out and `into`, its double standing where it does, fades in,
+    // `t` (0 to 1) of the way, their skeletons changing one into the other
+    // (anim::morph_skeletons). nullopt: over, both drawn as ever.
+    void set_shape_change(std::int32_t entity, std::int32_t into, std::optional<float> t);
     // A body burning to ash (render fx 27, CBaseAnimating::BurnModel;
     // docs/scripting/damage.md#burning-death) from `start`, the scene time
     // it died: every mesh drawn with the BurnPeel shader (client.dll
@@ -639,6 +646,12 @@ private:
         float morph = 0.0f;
     };
     std::optional<PlayerState> player_;
+    // set_shape_change's pairs under way.
+    struct ShapeChange {
+        std::int32_t from = -1, into = -1;
+        float t = 0.0f;
+    };
+    std::vector<ShapeChange> shape_changes_;
     // A map entity's character (kPlayerBody: the player's body), or null.
     const Instance* instance_of(std::int32_t entity) const;
     static std::optional<std::size_t> bone_index(const Instance& inst, std::string_view bone);

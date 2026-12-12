@@ -1132,6 +1132,7 @@ public:
         arm_npcs();
         dying_.clear();
         ragdolls_.clear();
+        shape_changes_.clear();
         items_drawn_ = 0;
         // The maps' ragdolls (prop_ragdoll), falling limp from where the map
         // places them as it starts, seen or not (hidden ones lie where they
@@ -2815,6 +2816,7 @@ public:
                 }
             }
             std::vector<render::EntityState> states(simulation_->entity_count());
+            std::map<sim::EntityId, sim::EntityId> changing;
             animated_props_.clear();
             std::map<sim::EntityId, std::string> worn;
             for (std::size_t i = 0; i < states.size(); ++i) {
@@ -2822,6 +2824,11 @@ public:
                 states[i].hidden = e->hidden() || e->removed() || zombies_.buried(e->id());
                 states[i].skin = e->skin();
                 states[i].alpha = e->alpha(simulation_->time());
+                // A boss changing shape: it and its double, until the change is over.
+                if (const auto* boss = sim::npc_character_class(e->classname()) ? dynamic_cast<const sim::Npc*>(e) : nullptr;
+                    boss && !e->removed() && boss->transform_start() >= 0 && !boss->transform_double()) {
+                    changing[e->id()] = boss->transform_partner();
+                }
                 if (e->animation() && !e->removed()) {
                     animated_props_.push_back(static_cast<sim::EntityId>(i));
                 }
@@ -2878,6 +2885,16 @@ public:
                 }
                 worn_ornaments_ = std::move(worn);
             }
+            // A change of shape over: the boss drawn as ever again.
+            if (characters_) {
+                for (const auto& [boss, twin] : shape_changes_) {
+                    if (!changing.contains(boss)) {
+                        characters_->set_shape_change(static_cast<std::int32_t>(boss), static_cast<std::int32_t>(twin),
+                                                      std::nullopt);
+                    }
+                }
+            }
+            shape_changes_ = std::move(changing);
             world_->set_entity_states(states);
             sprites_->set_entity_states(states);
             if (props_) {
@@ -2993,6 +3010,15 @@ public:
                 view_model->pitch = -camera.pitch;
             }
             characters_->set_view_model(walking_ && !staged_ ? view_model : std::nullopt, time);
+            // The bosses changing shape (sim::Npc's TransformModel): how far along.
+            for (const auto& [boss, twin] : shape_changes_) {
+                if (const auto* npc = dynamic_cast<const sim::Npc*>(simulation_->entity(boss));
+                    npc && npc->transform_start() >= 0) {
+                    characters_->set_shape_change(
+                        static_cast<std::int32_t>(boss), static_cast<std::int32_t>(twin),
+                        static_cast<float>((simulation_->time() - npc->transform_start()) / sim::Npc::kTransformTime));
+                }
+            }
             lap("draw: characters before update");
             characters_->update(time, main_visibility_.get());
             lap("draw: characters update");
@@ -7953,6 +7979,8 @@ private:
     // it), whose moves and stances it has.
     bool wolf_view_held_ = false, wolf_in_third_person_ = false;
     double wolf_morph_seen_ = -1;
+    // The bosses changing shape now, each with its double.
+    std::map<sim::EntityId, sim::EntityId> shape_changes_;
     std::map<sim::EntityId, float> throb_started_; // Blood Boil's victims throbbing, since when.
     std::string shape_model_;
     const std::string& moves_model() const { return shape_model_.empty() ? body_model_ : shape_model_; }

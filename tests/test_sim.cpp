@@ -1040,6 +1040,91 @@ TEST_CASE("Collision: a func_lod is solid unless its Solid key says not") {
     CHECK(stopped > solid * 9 / 10);
 }
 
+TEST_CASE("Bosses: TransformModel changes an npc_VVampireBoss into its MorphModel over two seconds") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    // sm_warehouse_1's Beckett: a wolf, whose OnTransformComplete starts
+    // his conversation.
+    const auto bsp = formats::parse_bsp(*fs.read("maps/sm_warehouse_1.bsp"));
+    World world(bsp);
+    world.start();
+    const auto found = world.find("Beckett");
+    REQUIRE(found.size() == 1);
+    const EntityId id = found.front();
+    auto* beckett = dynamic_cast<Npc*>(world.entity(id));
+    REQUIRE(beckett);
+    const std::string wolf(beckett->value("model")), man(beckett->value("MorphModel"));
+    REQUIRE(formats::normalize_game_path(wolf).ends_with("wolf_form_2.mdl"));
+    REQUIRE(formats::normalize_game_path(man).ends_with("beckett.mdl"));
+    world.fire_input(id, "ScriptUnhide", {}, kNoEntity, kNoEntity);
+    world.advance(0.1);
+    world.take_dialogue_request();
+    // The map's teleport_wolf_land sets him 9 units over the platform for
+    // his landing: he comes down onto it.
+    const auto land = world.find("teleport_wolf_land");
+    REQUIRE(land.size() == 1);
+    world.fire_input(land.front(), "Teleport", {}, kNoEntity, kNoEntity);
+    CHECK(beckett->position()[0] == doctest::Approx(-1067.0f));
+    CHECK(beckett->position()[1] == doctest::Approx(-1211.0f));
+    CHECK(beckett->position()[2] == doctest::Approx(-256.0f).epsilon(0.001));
+    const std::size_t before = world.find_by_class("npc_VVampireBoss").size();
+
+    CHECK(world.fire_input(id, "TransformModel", {}, kNoEntity, kNoEntity));
+    // Its double: a second boss of the new model where it stands, each
+    // knowing the other.
+    REQUIRE(beckett->transform_partner() != kNoEntity);
+    const EntityId twin = beckett->transform_partner();
+    const auto* other = dynamic_cast<const Npc*>(world.entity(twin));
+    REQUIRE(other);
+    CHECK(world.find_by_class("npc_VVampireBoss").size() == before + 1);
+    CHECK(other->classname() == "npc_VVampireBoss");
+    CHECK(other->value("model") == man);
+    CHECK(other->transform_double());
+    CHECK(!beckett->transform_double());
+    CHECK(other->transform_partner() == id);
+    CHECK(other->position()[0] == doctest::Approx(beckett->position()[0]));
+    CHECK(other->position()[1] == doctest::Approx(beckett->position()[1]));
+    CHECK(other->position()[2] == doctest::Approx(beckett->position()[2]).epsilon(0.01));
+    CHECK(other->yaw() == doctest::Approx(beckett->yaw()));
+    const double start = beckett->transform_start();
+    CHECK(start == doctest::Approx(world.time()));
+    // A second input meanwhile starts nothing more.
+    world.fire_input(id, "TransformModel", {}, kNoEntity, kNoEntity);
+    CHECK(beckett->transform_partner() == twin);
+
+    // Under way: still the wolf, no word of it.
+    world.advance(1.9);
+    CHECK(beckett->value("model") == wolf);
+    CHECK(beckett->transform_start() == doctest::Approx(start));
+    CHECK(!other->removed());
+    CHECK(!world.take_dialogue_request());
+
+    // Two seconds on: the boss has the model, the double is gone, and his
+    // OnTransformComplete has him start talking.
+    world.advance(0.3);
+    CHECK(beckett->value("model") == man);
+    CHECK(beckett->transform_start() < 0);
+    CHECK(beckett->transform_partner() == kNoEntity);
+    CHECK(world.entity(twin)->removed());
+    CHECK(world.take_model_changes() == std::vector<EntityId>{id});
+    const auto talk = world.take_dialogue_request();
+    REQUIRE(talk);
+    CHECK(talk->npc == id);
+
+    // One without a MorphModel does nothing.
+    formats::BspEntityPairs pairs;
+    pairs.emplace_back("classname", "npc_VVampireBoss");
+    pairs.emplace_back("model", wolf);
+    pairs.emplace_back("origin", "0 0 0");
+    const EntityId plain = world.create(std::move(pairs));
+    world.spawn(plain);
+    CHECK(world.fire_input(plain, "TransformModel", {}, kNoEntity, kNoEntity));
+    CHECK(dynamic_cast<const Npc*>(world.entity(plain))->transform_partner() == kNoEntity);
+}
+
 TEST_CASE("Collision: static props and prop entities stand in the way") {
     const auto dir = test::game_dir();
     if (!dir) {

@@ -2,6 +2,7 @@
 
 #include "classes.hpp"
 #include "openbl/sim/collision.hpp"
+#include "openbl/sim/npc.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/transform.hpp"
 
@@ -347,7 +348,10 @@ private:
 // facing as it faces: the player (!player), whose view turns with it, the
 // player's controller NPC (!playercontroller: the player follows it;
 // nobody when there is none), or the first entity of that name. Source's
-// CPointTeleport. The hubs' manholes and sewer pipes are these.
+// CPointTeleport. The hubs' manholes and sewer pipes are these. An NPC put
+// over the floor falls to it by its step physics (sm_warehouse_1's
+// teleport_wolf_land sets Beckett 9 units over the platform); here it is on
+// the floor at once (OpenBL's: no fall, as Npc's TeleportToEntity).
 class PointTeleport final : public Entity {
 public:
     using Entity::Entity;
@@ -384,6 +388,9 @@ public:
                 world.update_touches();
             } else {
                 e->place(world, origin(), yaw());
+                if (auto* npc = dynamic_cast<Npc*>(e)) {
+                    npc->land(world);
+                }
             }
         }
         return true;

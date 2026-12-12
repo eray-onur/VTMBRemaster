@@ -105,6 +105,21 @@ public:
     // its hull's width meets it; nothing if there is none, or it stands in
     // something solid (`step_out`: then looked for from a step higher).
     static std::optional<float> floor_under(const World& world, const Entity& e, float reach, bool step_out);
+    // Put somewhere over the floor (a point_teleport's Teleport): the
+    // original's falls there; here it is on it at once, as at spawn.
+    void land(World& world) { settle(world, true); }
+
+    // An npc_VVampireBoss changing shape (its TransformModel input;
+    // docs/scripting/disciplines.md#the-bosses-change): for kTransformTime
+    // from transform_start() (the world's time; below 0: none) it and its
+    // double (transform_partner(); of the two, transform_double() says
+    // which this is) fade one into the other.
+    static constexpr double kTransformTime = 2.0;
+    double transform_start() const { return transform_start_; }
+    EntityId transform_partner() const { return transform_partner_; }
+    bool transform_double() const { return transform_double_; }
+    // The change over: the boss takes the model and tells of it, the double goes.
+    void think(World& world) override;
 
     void save_state(formats::KvNode& out) const override;
     void load_state(World& world, const formats::KvNode& in) override;
@@ -125,6 +140,9 @@ private:
     EntityId last_attacker_ = kNoEntity;
     mutable bool boss_resolved_ = false;
     mutable EntityId boss_ = kNoEntity;
+    double transform_start_ = -1;
+    EntityId transform_partner_ = kNoEntity;
+    bool transform_double_ = false;
 };
 
 } // namespace openbl::sim

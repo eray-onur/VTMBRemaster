@@ -266,6 +266,45 @@ bool Npc::input(World& world, std::string_view name, std::string_view parameter,
         world.touch();
         return true;
     }
+    // TransformModel (CNPC_VVampireBoss::InputTransformModel, 0x103c75f0):
+    // the boss changes into its MorphModel (nothing without one). Its
+    // TransformationStart (0x103c60a0) makes a second npc_VVampireBoss of
+    // that model where it stands, facing as it does (spawnflags 4), and
+    // gives itself render fx 30 and the double 31: for two seconds
+    // (0x104ce8bc) the client fades the one out and the other in and
+    // changes their skeletons one into the other, as it does the player's
+    // war form. Then (think) the boss is given the model, the double fires
+    // the boss's OnTransformComplete and goes. A second input while one
+    // change lasts is not taken (OpenBL's; the original would start another).
+    if (formats::iequals(name, "TransformModel") && formats::iequals(classname(), "npc_VVampireBoss")) {
+        const std::string model(value("MorphModel"));
+        if (model.empty() || transform_start_ >= 0) {
+            return true;
+        }
+        const formats::Vec3 at = position();
+        formats::BspEntityPairs pairs;
+        pairs.emplace_back("classname", "npc_VVampireBoss");
+        pairs.emplace_back("model", model);
+        pairs.emplace_back("origin", std::to_string(at[0]) + " " + std::to_string(at[1]) + " " + std::to_string(at[2]));
+        pairs.emplace_back("angles", "0 " + std::to_string(yaw()) + " 0");
+        pairs.emplace_back("spawnflags", "4");
+        // It only stands there (its schedule: ACT_IDLE, the wait, its removal).
+        pairs.emplace_back("think_disabled", "1");
+        const EntityId twin = world.create(std::move(pairs));
+        world.spawn(twin);
+        if (auto* other = dynamic_cast<Npc*>(world.entity(twin))) {
+            other->place(world, at, yaw()); // Where the boss is, whatever floor it found.
+            other->transform_start_ = world.time();
+            other->transform_partner_ = id();
+            other->transform_double_ = true;
+            transform_start_ = world.time();
+            transform_partner_ = twin;
+            transform_double_ = false;
+            set_next_think(world.time() + kTransformTime);
+        }
+        world.touch();
+        return true;
+    }
     // UseInteresting (InputUseInteresting, 0x102c2a70): whether it goes
     // about its interesting places (docs/scripting/interesting_places.md).
     if (formats::iequals(name, "UseInteresting")) {
@@ -339,9 +378,32 @@ void Npc::advance_patrol() {
     }
 }
 
+void Npc::think(World& world) {
+    Entity::think(world);
+    if (transform_start_ < 0 || transform_double_) {
+        return;
+    }
+    // WaitForTransformation (0x103c63c0) done, two seconds on. The boss's
+    // next task (0x103c5dac) sets its model; the double's wait fires its
+    // partner's OnTransformComplete (itself the activator) and its next
+    // task (0x103c5d83) removes it 0.01 s later (here: at once).
+    const EntityId twin = transform_partner_;
+    transform_start_ = -1;
+    transform_partner_ = kNoEntity;
+    world.set_model(id(), value("MorphModel"));
+    fire_output(world, "OnTransformComplete", twin);
+    world.remove(twin);
+    world.touch();
+}
+
 void Npc::save_state(formats::KvNode& out) const {
     Entity::save_state(out);
     formats::add_value(out, "settled", "1");
+    if (transform_start_ >= 0) {
+        formats::add_number(out, "transform_start", transform_start_);
+        formats::add_number(out, "transform_partner", transform_partner_);
+        formats::add_value(out, "transform_double", transform_double_ ? "1" : "0");
+    }
     if (patrol_) {
         formats::KvNode& p = formats::add_block(out, "patrol");
         formats::add_value(p, "type", std::to_string(patrol_->type));
@@ -370,6 +432,9 @@ void Npc::save_state(formats::KvNode& out) const {
 void Npc::load_state(World& world, const formats::KvNode& in) {
     Entity::load_state(world, in);
     boss_resolved_ = false; // Its boss found again by name (Restore).
+    transform_start_ = in.find("transform_start") ? formats::number_of(in, "transform_start") : -1;
+    transform_partner_ = transform_start_ >= 0 ? static_cast<EntityId>(formats::number_of(in, "transform_partner")) : kNoEntity;
+    transform_double_ = formats::value_of(in, "transform_double") == "1";
     // A save from before NPCs were stood on the floor has those that never
     // moved up where the map has them.
     if (formats::value_of(in, "settled").empty() && position() == origin()) {

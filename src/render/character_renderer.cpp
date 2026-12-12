@@ -149,6 +149,28 @@ void CharacterRenderer::set_throb(std::int32_t entity, std::optional<float> star
     }
 }
 
+void CharacterRenderer::set_shape_change(std::int32_t entity, std::int32_t into, std::optional<float> t) {
+    const float at = std::clamp(t.value_or(0.0f), 0.0f, 1.0f);
+    // client.dll's blend for render fx 30 and 31 (0x100a17a5, 0x100a17e4):
+    // 255 to 0 and 0 to 255 over the change. What they hold follows (update).
+    for (Instance& inst : instances_) {
+        if (!inst.owner && (inst.entity == entity || inst.entity == into) && inst.entity >= 0) {
+            inst.alpha = !t ? 1.0f : inst.entity == entity ? 1.0f - at : at;
+        }
+    }
+    const auto found = std::find_if(shape_changes_.begin(), shape_changes_.end(),
+                                    [&](const ShapeChange& c) { return c.from == entity; });
+    if (!t) {
+        if (found != shape_changes_.end()) {
+            shape_changes_.erase(found);
+        }
+    } else if (found != shape_changes_.end()) {
+        *found = {entity, into, at};
+    } else {
+        shape_changes_.push_back({entity, into, at});
+    }
+}
+
 void CharacterRenderer::set_material_override(std::int32_t entity, const std::string& material) {
     const RenderMaterial* forced = material.empty() ? nullptr : &materials_.material(material);
     if (forced && (forced->missing || forced->skip)) {
@@ -2300,24 +2322,45 @@ void CharacterRenderer::update(float time, const formats::ViewVisibility* visibl
                 // The double of the body's change of shape (it comes after
                 // the body, so both are posed by now): the two skeletons
                 // changed one into the other.
-                if (player_ && player_->morphing && player_->twin == index && inst.posed) {
-                    Instance& own = instances_[player_->instance];
-                    if (own.posed && own.model && own.skinning.size() == own.model->mdl->bones.size() &&
-                        inst.skinning.size() == bones.size()) {
-                        const auto& theirs = own.model->mdl->bones;
-                        std::vector<formats::MdlMatrix> from(theirs.size()), to(bones.size());
-                        for (std::size_t b = 0; b < theirs.size(); ++b) {
-                            from[b] = concat(own.skinning[b], invert(theirs[b].pose_to_bone));
-                        }
-                        for (std::size_t b = 0; b < bones.size(); ++b) {
-                            to[b] = concat(inst.skinning[b], invert(bones[b].pose_to_bone));
-                        }
-                        const anim::SkeletonMorph m = anim::morph_skeletons(theirs, from, bones, to, player_->morph);
-                        own.skinning = formats::mdl_skinning_matrices(theirs, m.from);
-                        inst.skinning = formats::mdl_skinning_matrices(bones, m.to);
+                const auto morph = [](Instance& a, Instance& b, float t) {
+                    if (!a.posed || !b.posed || !a.model || !b.model ||
+                        a.skinning.size() != a.model->mdl->bones.size() ||
+                        b.skinning.size() != b.model->mdl->bones.size()) {
+                        return;
                     }
+                    const auto& theirs = a.model->mdl->bones;
+                    const auto& ours = b.model->mdl->bones;
+                    std::vector<formats::MdlMatrix> from(theirs.size()), to(ours.size());
+                    for (std::size_t n = 0; n < theirs.size(); ++n) {
+                        from[n] = concat(a.skinning[n], invert(theirs[n].pose_to_bone));
+                    }
+                    for (std::size_t n = 0; n < ours.size(); ++n) {
+                        to[n] = concat(b.skinning[n], invert(ours[n].pose_to_bone));
+                    }
+                    const anim::SkeletonMorph m = anim::morph_skeletons(theirs, from, ours, to, t);
+                    a.skinning = formats::mdl_skinning_matrices(theirs, m.from);
+                    b.skinning = formats::mdl_skinning_matrices(ours, m.to);
+                };
+                if (player_ && player_->morphing && player_->twin == index && inst.posed) {
+                    morph(instances_[player_->instance], inst, player_->morph);
                 } else {
                     collect_events(inst, body ? kPlayerBody : view ? kViewModel : inst.entity, time);
+                }
+                // A boss and its double (set_shape_change) likewise, as the
+                // later of the two is posed. Both play, so each frame starts
+                // from their own poses.
+                for (const ShapeChange& c : shape_changes_) {
+                    if (inst.entity < 0 || (inst.entity != c.from && inst.entity != c.into)) {
+                        continue;
+                    }
+                    const std::int32_t partner = inst.entity == c.from ? c.into : c.from;
+                    for (std::size_t o = 0; o < index; ++o) {
+                        Instance& other = instances_[o];
+                        if (other.entity == partner && !other.owner && other.player && other.in_view) {
+                            morph(inst.entity == c.from ? inst : other, inst.entity == c.from ? other : inst, c.t);
+                            break;
+                        }
+                    }
                 }
             }
         }
