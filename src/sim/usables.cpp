@@ -882,6 +882,18 @@ std::optional<World::UseIcon> World::use_icon(EntityId target) const {
         icon.material = "hud/PhysicsHand_Closed";
         return icon;
     }
+    // Nothing to use, standing in a bomb site: the site's icon (17,
+    // Use_Bomb), unlit. The player's target info (vampire.dll 0x10174580)
+    // takes the site when its use finder finds nothing, and the site's icon
+    // (0x10211210) is 17 for the player it holds, 0 for anyone else.
+    if (target == kNoEntity) {
+        if (const Entity* site = entity(bomb_site_); site && !site->removed()) {
+            UseIcon icon;
+            icon.material = icon_material(17);
+            return icon;
+        }
+        return std::nullopt;
+    }
     // A physics prop the player's Strength lifts, within the hand's reach:
     // the hand (context icon 9, hud/Context_Icons/PhysicsHand).
     if (physics_.has(target)) {

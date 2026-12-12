@@ -61,13 +61,13 @@ A `trigger_bomb_site` (Bloodlines' `CTriggerBombSite`, `vampire.dll` vtable `0x1
   - An `item_g_astrolite` is made 20 units ahead of the player's origin along its level view (`EyeDirection2D`), turned to face the player (its yaw plus 180). `CItemGAstrolite` (`0x103f6800`) marks it planted and not solid, so it can't be taken back.
   - Then `OnBombPlaced` fires, the player its activator. The bar fades with "Explosive Armed" (0x62) as the use ends.
 - The player's `m_bitsCharState` gets 0x200 while planting (`0x10181934`). No reader of it was found.
+- The use icon: when the player's use finder finds nothing, the target info (`0x10174580`) takes the site the player stands in, and the site's icon (`0x10211210`) is 17, `Use_Bomb`, for that player and 0 for anyone else. No glow. So the icon shows anywhere in the site, wherever the player looks, unless something else usable is aimed at.
 
 *OpenBL's:*
 - The view goes to third person while planting, so the animation shows, as it does for vomiting. The original's site asks for no camera.
 - The count runs each fiftieth of a second, not each frame.
-- The HUD's use icon over the site (the original makes the site the player's target when nothing else is) is not built.
 
-Code: `TriggerBombSite` in `src/sim/triggers.cpp`, `World::bomb_site`, `World::planting`; the viewer holds the player and plays the activity. Test: "Warehouse integration: use in the bomb site plants the astrolite over six seconds, then OnBombPlaced" in `tests/test_signs.cpp`. Until 2026-12-12 OpenBL had no such class, so nothing could be planted.
+Code: `TriggerBombSite` in `src/sim/triggers.cpp`, `World::bomb_site`, `World::planting`, `World::use_icon`; the viewer holds the player and plays the activity. Test: "Warehouse integration: use in the bomb site plants the astrolite over six seconds, then OnBombPlaced" in `tests/test_signs.cpp`. Until 2026-12-12 OpenBL had no such class, so nothing could be planted.
 
 ## Looking (`trigger_look`)
 

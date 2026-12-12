@@ -231,6 +231,9 @@ TEST_CASE("Warehouse integration: use in the bomb site plants the astrolite over
     REQUIRE(inside);
     w.update_touches();
     REQUIRE(w.bomb_site() == site);
+    // Nothing aimed at, in the site: its icon (17, Use_Bomb).
+    REQUIRE(w.use_icon(sim::kNoEntity));
+    CHECK(w.use_icon(sim::kNoEntity)->material == "hud/context_icons/Use_Bomb");
     CHECK(w.use(player.id(), player.eye(), nowhere) == site);
     CHECK(w.planting() == site);
     w.advance(3.0);
@@ -250,6 +253,7 @@ TEST_CASE("Warehouse integration: use in the bomb site plants the astrolite over
     CHECK(w.progress_bar()->flags ==
           (sim::World::kBarExplosive | sim::World::kBarHidden | sim::World::kBarArmed));
     CHECK(w.bomb_site() == sim::kNoEntity);
+    CHECK_FALSE(w.use_icon(sim::kNoEntity));
     CHECK(player.character()->items.count("item_g_astrolite") == 0);
     // The astrolite, 20 units ahead, can't be taken back; the timer runs.
     const auto bombs = w.find_by_class("item_g_astrolite");
