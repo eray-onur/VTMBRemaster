@@ -293,6 +293,14 @@ struct ItemDef {
     // A weapon's Activation blocks, as their leaf fields ("Tag" "Primary",
     // "BaseLethality" "8", "Dmg" "2 Bashing Close_Combat_Brawl DMG_FIST").
     std::vector<VdataFields> activations;
+    // The index of the activation tagged `tag` ("Primary", "PrimaryMode2",
+    // "Secondary": vampire.dll looks its blocks up by Tag, 0x102517e0), or
+    // npos. primary(mode): the attack in fire mode `mode` (0 Primary, 1
+    // PrimaryMode2, the Toggle_Primary_Mode guns' other); the first
+    // activation when none is tagged so (*OpenBL's*: item_w_unarmed has no
+    // tags), 0 when there is none.
+    std::size_t activation_index(std::string_view tag) const;
+    std::size_t primary(int mode = 0) const;
     float knockback_chance = 0; // Melee weapons: knockback_chance.
     // Its shots as projectiles (fires_projectile; and others' bullets while
     // the player's Celerity is 3 or more): projectile_velocity (units a

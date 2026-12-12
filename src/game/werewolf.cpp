@@ -882,7 +882,7 @@ std::vector<NpcBlow> Werewolf::update(sim::World& world, NpcActions& actions, si
         if (const sim::Rules* rules = world.rules()) {
             if (const auto item = rules->item_defs.find("item_w_werewolf_attacks");
                 item != rules->item_defs.end() && !item->second.activations.empty()) {
-                weapon_ = sim::MeleeWeapon::from_activation(item->second.activations.front());
+                weapon_ = sim::MeleeWeapon::from_activation(item->second.activations[item->second.primary()]);
             }
         }
     }

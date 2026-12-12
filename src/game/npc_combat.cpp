@@ -328,12 +328,12 @@ NpcCombat::Fighter* NpcCombat::fighter(sim::World& world, sim::EntityId id) {
         unarmed_.erase(id);
         Fighter f;
         f.moves = std::move(moves);
-        f.weapon = sim::MeleeWeapon::from_activation(item->second.activations.front());
+        f.weapon = sim::MeleeWeapon::from_activation(item->second.activations[item->second.primary()]);
         f.suffix = suffix;
         const auto ball = rules->item_defs.find("item_w_chang_energy_ball");
         if (ball != rules->item_defs.end() && !ball->second.activations.empty()) {
             f.throws = true;
-            f.ball_damage = sim::MeleeWeapon::from_activation(ball->second.activations.front()).damage;
+            f.ball_damage = sim::MeleeWeapon::from_activation(ball->second.activations[ball->second.primary()]).damage;
             // Aggravated by Bloodlines' own bits, not DMG_BURN (the item
             // names DMG_BLAST alone: the ball sets no one alight).
             if (f.ball_damage.kind == sim::DamageKind::Aggravated) {
@@ -345,7 +345,7 @@ NpcCombat::Fighter* NpcCombat::fighter(sim::World& world, sim::EntityId id) {
     if (item != rules->item_defs.end() && item->second.type.starts_with("weapon_firearm") &&
         !item->second.activations.empty()) {
         // A gun.
-        const formats::VdataFields& a = item->second.activations.front();
+        const formats::VdataFields& a = item->second.activations[item->second.primary()];
         const auto number = [&](std::string_view key, float fallback) {
             const std::string_view v = formats::vdata_field(a, key);
             return v.empty() ? fallback : static_cast<float>(std::atof(std::string(v).c_str()));
@@ -383,7 +383,7 @@ NpcCombat::Fighter* NpcCombat::fighter(sim::World& world, sim::EntityId id) {
         unarmed_.erase(id);
         Fighter f;
         f.moves = std::move(moves);
-        f.weapon = sim::MeleeWeapon::from_activation(item->second.activations.front());
+        f.weapon = sim::MeleeWeapon::from_activation(item->second.activations[item->second.primary()]);
         f.suffix = suffix;
         return &fighters_.emplace(id, std::move(f)).first->second;
     }

@@ -226,7 +226,7 @@ std::vector<NpcBlow> Zombies::update(sim::World& world, NpcActions& actions, con
     if (!weapon_ && rules) {
         if (const auto item = rules->item_defs.find("item_w_zombie_fists");
             item != rules->item_defs.end() && !item->second.activations.empty()) {
-            weapon_ = sim::MeleeWeapon::from_activation(item->second.activations.front());
+            weapon_ = sim::MeleeWeapon::from_activation(item->second.activations[item->second.primary()]);
         }
     }
     const formats::Vec3 target = player.feet();

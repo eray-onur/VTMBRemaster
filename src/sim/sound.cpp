@@ -42,7 +42,8 @@ SoundId play_item_sound(World& world, std::string_view item, std::string_view na
     if (it == rules->item_defs.end()) {
         return 0;
     }
-    const std::vector<std::string>* files = it->second.sound(name, activation);
+    const std::vector<std::string>* files =
+        it->second.sound(name, activation == kPrimaryActivation ? it->second.primary() : activation);
     return files ? world.play_sound(source, world.pick_sound(*files)) : 0;
 }
 

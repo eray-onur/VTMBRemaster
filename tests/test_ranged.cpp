@@ -322,3 +322,58 @@ TEST_CASE("Shots: knocked back by how near they came from, as the template allow
     CHECK(sim::Character::from_template(rules, "Werewolf", 1).knockback_ranged_player);
     CHECK_FALSE(sim::Character::from_template(rules, "TutorialThug", 1).knockback_ranged_player);
 }
+
+TEST_CASE("Fire modes: the guns' attacks by Tag, autofire, and the mode kept in a save") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    const auto field = [](const formats::ItemDef& item, std::size_t i, std::string_view key) {
+        return std::string(formats::vdata_field(item.activations.at(i), key));
+    };
+    // The Uzi's blocks run PrimaryMode2, Primary, Secondary: its Primary
+    // is the second, the autofire one at 0.10 s; mode 2 the single shot.
+    const formats::ItemDef& uzi = rules.item_defs.at("item_w_uzi");
+    CHECK(uzi.primary() == 1);
+    CHECK(field(uzi, uzi.primary(), "allow_autofire") == "1");
+    CHECK(field(uzi, uzi.primary(), "Attack_Rate") == "0.10");
+    CHECK(uzi.primary(1) == 0);
+    CHECK(field(uzi, uzi.primary(1), "allow_autofire").empty());
+    const std::size_t toggle = uzi.activation_index("secondary");
+    REQUIRE(toggle == 2);
+    CHECK(field(uzi, toggle, "Type") == "Toggle_Primary_Mode");
+    CHECK(uzi.sound("to_mode2", toggle) != nullptr);
+    CHECK(uzi.sound("attack", uzi.primary(1)) != nullptr); // Each mode's own.
+    CHECK(uzi.ammo_type == "UziRound");
+    // Its view model's second set, played in mode 2 (it has no
+    // ACT_VM_TOPRIMARY1/2, which the toggle asks for).
+    const auto has = [&](const std::string& model, std::string_view activity) {
+        const auto data = fs.read(model);
+        REQUIRE(data);
+        const formats::MdlFile mdl = formats::parse_mdl(*data);
+        return std::any_of(mdl.sequences.begin(), mdl.sequences.end(),
+                           [&](const formats::MdlSequence& s) { return formats::iequals(s.activity_name, activity); });
+    };
+    CHECK(has(uzi.view_model, "ACT_VM_FIRE2"));
+    CHECK(has(uzi.view_model, "ACT_VM_IDLE2_EMPTY"));
+    CHECK(has(uzi.view_model, "ACT_VM_DRYFIRE2"));
+    CHECK_FALSE(has(uzi.view_model, "ACT_VM_TOPRIMARY2"));
+    // The Anaconda the other way: one shot a press, its mode 2 held.
+    const formats::ItemDef& anaconda = rules.item_defs.at("item_w_colt_anaconda");
+    CHECK(field(anaconda, anaconda.primary(), "allow_autofire").empty());
+    CHECK(field(anaconda, anaconda.primary(1), "allow_autofire") == "1");
+    // A gun with one attack, and an item with no tags: the first block.
+    CHECK(field(rules.item_defs.at("item_w_mac_10"), rules.item_defs.at("item_w_mac_10").primary(), "allow_autofire") ==
+          "1");
+    CHECK(rules.item_defs.at("item_w_unarmed").primary(1) == 0);
+
+    sim::Character c = sim::Character::from_template(rules, "Player_Malkavian", 1);
+    c.fire_modes["item_w_uzi"] = 1;
+    formats::KvNode saved;
+    c.save_state(saved);
+    sim::Character back = sim::Character::from_template(rules, "Player_Malkavian", 1);
+    back.load_state(saved);
+    CHECK(back.fire_modes["item_w_uzi"] == 1);
+}

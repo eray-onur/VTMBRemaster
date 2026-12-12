@@ -242,7 +242,7 @@ MeleeWeapon MeleeWeapon::from_activation(const formats::VdataFields& activation)
 
 bool melee_item(const formats::ItemDef& item) {
     return !item.activations.empty() &&
-           MeleeWeapon::from_activation(item.activations.front()).feat.starts_with("Close_Combat");
+           MeleeWeapon::from_activation(item.activations[item.primary()]).feat.starts_with("Close_Combat");
 }
 
 int melee_attack_value(const Character& attacker, const MeleeWeapon& weapon) {

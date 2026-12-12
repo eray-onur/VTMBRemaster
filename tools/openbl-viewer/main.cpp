@@ -1626,7 +1626,7 @@ public:
             vm.pitch = -(camera.pitch + camera.punch_pitch);
             vm.activity = vm_activity_;
             vm.restart = vm_restart_;
-            vm.idle = magazine(readied_gun_) > 0 ? "ACT_VM_IDLE" : "ACT_VM_IDLE_EMPTY";
+            vm.idle = gun_act(magazine(readied_gun_) > 0 ? "ACT_VM_IDLE" : "ACT_VM_IDLE_EMPTY");
             const sim::Character* c = player.character();
             vm.hands = view_hands(c);
             // The game's fovs are horizontal at 4:3: default_fov 75, viewmodel_fov 54.
@@ -1724,14 +1724,24 @@ public:
         const bool click = !beast && command_pressed(input, "+attack") && !knockdown_ && !menu_click &&
                            simulation_->lockpicking() == sim::kNoEntity &&
                            player.feeding() == sim::kNoEntity && !feed_animation_.active();
+        // An allow_autofire gun's attack held fires again as it comes due.
+        const bool held_attack = !beast && command_down(input, "+attack") && !knockdown_ && !menu_click &&
+                                 simulation_->lockpicking() == sim::kNoEntity &&
+                                 player.feeding() == sim::kNoEntity && !feed_animation_.active();
+        const bool autofire = gun_ready_ && gun_autofire_ && held_attack && !click;
+        // A Toggle_Primary_Mode gun's secondary attack (each a press).
+        if (gun_ready_ && gun_toggle_ != std::string_view::npos && !beast && !knockdown_ &&
+            command_pressed(input, "+wpn_secondaryatk")) {
+            toggle_fire_mode(player);
+        }
         if (click && simulation_->physics().carried()) {
             // The physics hand: attack throws what it holds (docs/scripting/physics.md#the-physics-hand).
             simulation_->physics().throw_carried(*simulation_);
-        } else if (gun_ready_ && click) {
+        } else if (gun_ready_ && (click || (autofire && !simulation_->physics().carried()))) {
             // Along the view and its punch (0x10176520).
             const float y = glm::radians(camera.yaw + camera.punch_yaw);
             const float p = glm::radians(camera.pitch + camera.punch_pitch);
-            fire(player, {std::cos(p) * std::cos(y), std::cos(p) * std::sin(y), std::sin(p)});
+            fire(player, {std::cos(p) * std::cos(y), std::cos(p) * std::sin(y), std::sin(p)}, click);
         } else if (click && try_stealth_kill()) {
             // Killed instead of swinging (CWeaponMelee's attack, 0x103eaca0).
         } else if (click) {
@@ -5919,20 +5929,22 @@ private:
         if (item == items.end() || item->second.activations.empty()) {
             return false;
         }
-        const auto& a = item->second.activations.front();
-        const auto number = [&](std::string_view key, float fallback) {
-            const std::string_view v = formats::vdata_field(a, key);
-            return v.empty() ? fallback : static_cast<float>(std::atof(std::string(v).c_str()));
-        };
-        gun_weapon_ = sim::MeleeWeapon::from_activation(a);
-        gun_sizes_ = sim::CrosshairSizes::from_activation(a);
-        gun_kick_ = sim::GunKick::from_activation(a);
-        gun_knockback_ = sim::KnockbackDistances::from_activation(a);
-        gun_rate_ = number("Attack_Rate", 0.5f);
-        // The activation's reader (0x1025935b): Ammo_Cost 0 by default,
-        // Ammo_Fired as many as it costs, at least 1.
-        gun_cost_ = std::max(0, static_cast<int>(number("Ammo_Cost", 0.0f)));
-        gun_pellets_ = std::max(1, static_cast<int>(number("Ammo_Fired", static_cast<float>(std::max(gun_cost_, 1)))));
+        // In the fire mode it was left in (a Toggle_Primary_Mode gun's).
+        const sim::Player* holder = simulation_->player();
+        const sim::Character* c = holder ? holder->character() : nullptr;
+        gun_mode_ = 0;
+        if (const auto mode = c ? c->fire_modes.find(name) : std::map<std::string, int, sim::ILess>::const_iterator{};
+            c && mode != c->fire_modes.end() && mode->second == 1) {
+            gun_mode_ = 1;
+        }
+        gun_activation(item->second);
+        // Its Secondary: Toggle_Primary_Mode switches the fire mode.
+        const std::size_t secondary = item->second.activation_index("Secondary");
+        gun_toggle_ = secondary != std::string_view::npos &&
+                              formats::iequals(formats::vdata_field(item->second.activations[secondary], "Type"),
+                                               "Toggle_Primary_Mode")
+                          ? secondary
+                          : std::string_view::npos;
         gun_size_ = std::max(item->second.magazine, 1);
         magazine(name); // Given loaded, unless a save says otherwise.
         gun_model_ = player_female_ && !item->second.wield_model_f.empty() ? item->second.wield_model_f
@@ -5951,6 +5963,56 @@ private:
         view_activity("ACT_VM_DRAW");
         return true;
     }
+    // The readied gun's attack in its fire mode (gun_mode_): the block
+    // tagged Primary, or PrimaryMode2 (vampire.dll 0x102517e0).
+    void gun_activation(const formats::ItemDef& item) {
+        gun_attack_ = item.primary(gun_mode_);
+        const auto& a = item.activations[gun_attack_];
+        const auto number = [&](std::string_view key, float fallback) {
+            const std::string_view v = formats::vdata_field(a, key);
+            return v.empty() ? fallback : static_cast<float>(std::atof(std::string(v).c_str()));
+        };
+        gun_weapon_ = sim::MeleeWeapon::from_activation(a);
+        gun_sizes_ = sim::CrosshairSizes::from_activation(a);
+        gun_kick_ = sim::GunKick::from_activation(a);
+        gun_knockback_ = sim::KnockbackDistances::from_activation(a);
+        gun_rate_ = number("Attack_Rate", 0.5f);
+        // allow_autofire: it fires while the button is held; else each
+        // shot takes a press (ItemPostFrame, 0x10253ea0, drops a held
+        // attack, 0x10257820 reading the flag).
+        gun_autofire_ = formats::vdata_field(a, "allow_autofire") == "1";
+        // The activation's reader (0x1025935b): Ammo_Cost 0 by default,
+        // Ammo_Fired as many as it costs, at least 1.
+        gun_cost_ = std::max(0, static_cast<int>(number("Ammo_Cost", 0.0f)));
+        gun_pellets_ = std::max(1, static_cast<int>(number("Ammo_Fired", static_cast<float>(std::max(gun_cost_, 1)))));
+    }
+    // A Toggle_Primary_Mode gun's secondary (0x10239270): mode 1 to 2
+    // plays ACT_VM_TOPRIMARY2 and its "to_mode2", 2 to 1 ACT_VM_TOPRIMARY1
+    // and "to_mode1"; then the infobar's Weapon_Mode_Select (26) with the
+    // new mode's number (0 or 1, as the server sends it; the client prints
+    // "%s%d"). The toggle waits on the shots, and its block's Attack_Rate
+    // on it (*OpenBL's* reading of the secondary's rate).
+    void toggle_fire_mode(sim::Player& player) {
+        const auto& items = simulation_->rules()->item_defs;
+        const auto item = items.find(readied_gun_);
+        if (item == items.end() || gun_toggle_ == std::string_view::npos || fight_clock_ < next_shot_ || reloading_) {
+            return;
+        }
+        gun_mode_ = gun_mode_ == 1 ? 0 : 1;
+        if (sim::Character* c = player.character()) {
+            c->fire_modes[readied_gun_] = gun_mode_;
+        }
+        gun_activation(item->second);
+        view_activity(gun_mode_ == 1 ? "ACT_VM_TOPRIMARY2" : "ACT_VM_TOPRIMARY1");
+        sim::play_item_sound(*simulation_, readied_gun_, gun_mode_ == 1 ? "to_mode2" : "to_mode1", player.id(),
+                             gun_toggle_);
+        simulation_->infobar("Weapon_Mode_Select", 26, std::to_string(gun_mode_));
+        const std::string_view rate = formats::vdata_field(item->second.activations[gun_toggle_], "Attack_Rate");
+        const sim::Character* shooter = player.character();
+        next_shot_ = fight_clock_ + (rate.empty() ? 0.5f : static_cast<float>(std::atof(std::string(rate).c_str()))) /
+                                        (shooter ? sim::celerity_rate(*shooter) : 1.0f);
+        std::cout << "fire mode " << (gun_mode_ + 1) << "\n";
+    }
     // The hands under a view model: the Nosferatu's for the Nosferatu, else
     // the shared ones, by sex. The files are named unevenly (the shared
     // female's "female_hands", as client.dll names it at 0x102c6674; the
@@ -5965,8 +6027,35 @@ private:
                               : "models/hands/male/shared/v_shared_male_hands.mdl";
     }
     void view_activity(const char* activity) {
-        vm_activity_ = activity;
+        vm_activity_ = gun_act(activity);
         ++vm_restart_;
+    }
+    // In fire mode 2 the gun's view model plays its second set: the idles,
+    // the fidget and the dry fire chosen by the mode (vampire.dll
+    // 0x10239416, 0x102393e0, 0x10238247), the rest by the same names
+    // (the Uzi's model has FIRE2, DRAW2, RELOAD2 and no TOPRIMARY).
+    std::string gun_act(std::string_view activity) const {
+        static constexpr std::pair<std::string_view, std::string_view> kSecond[] = {
+            {"ACT_VM_IDLE", "ACT_VM_IDLE2"},
+            {"ACT_VM_IDLE_EMPTY", "ACT_VM_IDLE2_EMPTY"},
+            {"ACT_VM_FIDGET", "ACT_VM_FIDGET2"},
+            {"ACT_VM_DRAW", "ACT_VM_DRAW2"},
+            {"ACT_VM_LOWER", "ACT_VM_LOWER2"},
+            {"ACT_VM_PRIMARYATTACK", "ACT_VM_FIRE2"},
+            {"ACT_VM_EMPTIED", "ACT_VM_EMPTIED2"},
+            {"ACT_VM_RELOAD", "ACT_VM_RELOAD2"},
+            {"ACT_VM_RELOAD_BEGIN", "ACT_VM_RELOAD2_BEGIN"},
+            {"ACT_VM_RELOAD_COMPLETE", "ACT_VM_RELOAD2_COMPLETE"},
+            {"ACT_VM_DRYFIRE", "ACT_VM_DRYFIRE2"},
+        };
+        if (gun_mode_ == 1) {
+            for (const auto& [first, second] : kSecond) {
+                if (activity == first) {
+                    return std::string(second);
+                }
+            }
+        }
+        return std::string(activity);
     }
     // How long the view model plays `activity` (its first sequence of it,
     // as drawn), on the world's clock: over the Celerity rate, as the
@@ -5976,7 +6065,7 @@ private:
         float seconds = 1.0f;
         if (const formats::MdlFile* mdl = gun_view_model_.empty() ? nullptr : hitbox_model(gun_view_model_)) {
             for (const formats::MdlSequence& seq : mdl->sequences) {
-                if (formats::iequals(seq.activity_name, activity)) {
+                if (formats::iequals(seq.activity_name, gun_act(activity))) {
                     seconds = anim::sequence_duration(*mdl, seq);
                     break;
                 }
@@ -6114,22 +6203,26 @@ private:
     // A shot along `aim` from the eyes: its pellets scattered by the ranged
     // accuracy; each thing they meet is struck once, by the share of them
     // that met it (docs/scripting/melee.md#a-shots-damage).
-    void fire(sim::Player& player, formats::Vec3 aim) {
+    void fire(sim::Player& player, formats::Vec3 aim, bool pressed) {
         if (fight_clock_ < next_shot_) {
             return;
         }
         // The next shot's wait on the world's clock: the gun's over the
         // Celerity rate (CWeaponRanged::Attack, 0x102386d7), so it fires as
-        // often as ever as the player sees it, the world slowed.
+        // often as ever as the player sees it, the world slowed. A press
+        // counts it from now (ItemPostFrame, 0x10254024); held, from the
+        // last shot's due time, so autofire keeps its beat (at most one
+        // shot a frame: *OpenBL's*).
         const sim::Character* shooter = player.character();
-        next_shot_ = fight_clock_ + gun_rate_ / (shooter ? sim::celerity_rate(*shooter) : 1.0f);
+        const float wait = gun_rate_ / (shooter ? sim::celerity_rate(*shooter) : 1.0f);
+        next_shot_ = (pressed ? fight_clock_ : std::max(next_shot_, fight_clock_ - wait)) + wait;
         last_attack_ = fight_clock_; // Readied for 5 s (0x1015fdf0).
         simulation_->note_combat();
         int& rounds = magazine(readied_gun_);
         if (rounds <= 0) {
             // Empty (CWeaponRanged's HandleFireOnEmpty, 0x10238230): the
             // empty sound and the dry fire, the next try after it.
-            sim::play_item_sound(*simulation_, readied_gun_, "empty", player.id());
+            sim::play_item_sound(*simulation_, readied_gun_, "empty", player.id(), gun_attack_);
             std::cout << "click: empty (R reloads)\n";
             view_activity("ACT_VM_DRYFIRE");
             next_shot_ = fight_clock_ + view_seconds("ACT_VM_DRYFIRE", shooter);
@@ -6138,7 +6231,7 @@ private:
         // Its Ammo_Cost, at most what is in (the bullet function, 0x102387b0;
         // every gun's is 1).
         rounds -= std::min(gun_cost_, rounds);
-        sim::play_item_sound(*simulation_, readied_gun_, "attack", player.id());
+        sim::play_item_sound(*simulation_, readied_gun_, "attack", player.id(), gun_attack_);
         // Heard far off, through walls (docs/scripting/perception.md); and
         // Obfuscate's cover broken below level 3.
         simulation_->make_noise(sim::NoiseType::PlayerGunshotBase, player.eye(), player.id());
@@ -6393,6 +6486,12 @@ private:
     std::optional<render::ViewModel> view_model_;
     sim::MeleeWeapon gun_weapon_;
     float gun_rate_ = 0.5f, next_shot_ = 0;
+    // Its fire mode (0 Primary, 1 PrimaryMode2), that mode's activation,
+    // its Toggle_Primary_Mode activation (npos: none), and whether it fires
+    // while held (allow_autofire).
+    int gun_mode_ = 0;
+    std::size_t gun_attack_ = 0, gun_toggle_ = std::string_view::npos;
+    bool gun_autofire_ = false;
     // The readied gun's Ammo_Cost (rounds a shot takes) and Ammo_Fired
     // (pellets a shot fires).
     int gun_cost_ = 1, gun_pellets_ = 1;
@@ -7651,7 +7750,13 @@ private:
                 const float far = std::hypot(at[0] + (hull.mins[0] + hull.maxs[0]) * 0.5f - s0[0],
                                              at[1] + (hull.mins[1] + hull.maxs[1]) * 0.5f - s0[1],
                                              at[2] + (hull.mins[2] + hull.maxs[2]) * 0.5f - s0[2]);
-                knockback = sim::KnockbackDistances::from_activation(def->second.activations.front()).at(far);
+                // The player's gun in its fire mode; an NPC's, its Primary.
+                const bool players = simulation_->player() && blow.attacker == simulation_->player()->id() &&
+                                     gun_ready_ && formats::iequals(item, readied_gun_);
+                knockback = (players ? gun_knockback_
+                                     : sim::KnockbackDistances::from_activation(
+                                           def->second.activations[def->second.primary()]))
+                                .at(far);
             }
             if (knockback != sim::ShotKnockback::None) {
                 static constexpr const char* kSides[] = {"BACK", "LEFT", "FORWARD", "RIGHT"};

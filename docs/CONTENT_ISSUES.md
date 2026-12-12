@@ -251,6 +251,7 @@ An odd number of `"` makes the KeyValues reader pair the rest of the block wrong
 - `item_w_remington_m_700.txt:11`: infomodel `models/weapons/rifle_rem700//info/i_rifle_rem700.mdl` has a doubled slash, while the single-slash path exists. Suspect: it depends on whether the file system collapses `//`.
 - `item_w_flamethrower.txt:95-99` has a second `KickPitchMin/Max`, `KickYawMax` and `KickTime` in the same Activation block (`-10/-10/-3/0.02`, then `0.0`). `item_w_rem_m_700_bach.txt:108-109` and `227-228` have `BaseLethality 25` → `5` and `SkillRequirement 6` → `5`. Which value wins depends on the reader. Suspect.
 - `item_w_crossbow*.txt`, `item_w_mingxiao_spit.txt` and `item_w_tzimisce2_head.txt` have `impact_snd_group ""` and then `"bullet"`.
+- `item_w_uzi.txt`: the Toggle_Primary_Mode block's sound back to mode 1 is named `"to-mode1"`, with a hyphen. The toggle asks for `to_mode1` (`vampire.dll` `0x10239270`, sound type 3), so switching the Uzi back to its first mode is silent; `to_mode2` plays. Confirmed.
 
 ### 4.3 Vendors and item tables
 - `vdata/system/vendors.txt` 180, 300, 408, 508, 614, 791, 985: seven vendors list `item_w_rocketlauncher`, which does not exist (MinStage 100). Low: nothing would be shown.
@@ -321,6 +322,6 @@ An odd number of `"` makes the KeyValues reader pair the rest of the block wrong
 | Python and map → script (2.1-2.3) | 19 | 3 |
 | Script `Find` names absent (2.4) | ~35 names | |
 | Map I/O to missing targets (3) | 810 sends / 301 pairs; ~20 player-visible groups listed | |
-| vdata (4) | 12 | 6 |
+| vdata (4) | 13 | 6 |
 | Sound (5) | 5 schemes + ~60 used scheme files + 172 ambient_generic + 16 game sounds | |
 | Models (6) | 2 | |

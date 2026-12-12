@@ -541,6 +541,10 @@ void Character::save_state(formats::KvNode& out) const {
     for (const auto& [weapon, count] : magazines) {
         formats::add_number(mg, weapon, count);
     }
+    formats::KvNode& fm = formats::add_block(out, "fire_modes");
+    for (const auto& [weapon, mode] : fire_modes) {
+        formats::add_number(fm, weapon, mode);
+    }
     formats::KvNode& aw = formats::add_block(out, "awarded");
     for (const std::string& award : awarded) {
         formats::add_value(aw, "award", award);
@@ -612,6 +616,7 @@ void Character::load_state(const formats::KvNode& in) {
     counts("items", items);
     counts("ammo", ammo);
     counts("magazines", magazines);
+    counts("fire_modes", fire_modes);
     awarded.clear();
     if (const formats::KvNode* b = formats::block_of(in, "awarded")) {
         for (const formats::KvNode& c : b->children) {

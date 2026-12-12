@@ -398,6 +398,9 @@ public:
     std::map<std::string, int, ILess> ammo; // Rounds carried, by weapon classname.
     // Rounds in each gun's magazine, by classname; a gun not in it is full.
     std::map<std::string, int, ILess> magazines;
+    // Each Toggle_Primary_Mode gun's fire mode (formats::ItemDef::primary),
+    // by classname; a gun not in it is in mode 0.
+    std::map<std::string, int, ILess> fire_modes;
     // Takes a gun holding `rounds` (picked up, or from a loot screen;
     // docs/scripting/containers.md#guns-and-their-rounds). One the character
     // has already gives its rounds to their ammunition for it instead

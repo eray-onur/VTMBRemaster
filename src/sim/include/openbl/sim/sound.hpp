@@ -63,8 +63,11 @@ int soundlevel_for_radius(float radius);
 // "empty", "reload", "deploy", "pickup", ...: an activation's, else the
 // magazine's, else the item's; one of its files at random) from `source`,
 // at full volume, 75 dB (Source's ATTN_NORM). 0 if the item has none.
+// `activation`: whose block's sounds come first; by default the one tagged
+// Primary (formats::ItemDef::primary), what an NPC's weapon fires.
+inline constexpr std::size_t kPrimaryActivation = static_cast<std::size_t>(-1);
 SoundId play_item_sound(World& world, std::string_view item, std::string_view name, EntityId source,
-                        std::size_t activation = 0);
+                        std::size_t activation = kPrimaryActivation);
 
 // What a weapon's blows sound like on what they hit: its
 // "impact_snd_group" (fist, blade, metal, wood, bullet); fist if none.

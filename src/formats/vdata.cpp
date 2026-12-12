@@ -218,6 +218,22 @@ static ItemDef::SoundLists sound_lists(const KvNode& block) {
     return out;
 }
 
+std::size_t ItemDef::activation_index(std::string_view tag) const {
+    for (std::size_t i = 0; i < activations.size(); ++i) {
+        if (iequals(vdata_field(activations[i], "Tag"), tag)) {
+            return i;
+        }
+    }
+    return std::string_view::npos;
+}
+
+std::size_t ItemDef::primary(int mode) const {
+    if (const std::size_t i = activation_index(mode == 1 ? "PrimaryMode2" : "Primary"); i != std::string_view::npos) {
+        return i;
+    }
+    return 0;
+}
+
 const std::vector<std::string>* ItemDef::sound(std::string_view name, std::size_t activation) const {
     for (const SoundLists* lists : {activation < activation_sounds.size() ? &activation_sounds[activation] : nullptr,
                                     &magazine_sounds, &sounds}) {
@@ -323,7 +339,7 @@ ItemDef parse_item_def(const KvDocument& doc) {
             d.activation_sounds.push_back(sound_lists(a));
         });
         if (!d.activations.empty()) {
-            d.ammo_type = std::string(vdata_field(d.activations.front(), "Ammo_Type"));
+            d.ammo_type = std::string(vdata_field(d.activations[d.primary()], "Ammo_Type"));
         }
         d.sounds = sound_lists(root);
         if (const KvNode* m = root.find("Magazine"); m && m->is_block) {
