@@ -73,6 +73,13 @@ Between two corners the path is straight but not even: the place is `0.5s + 1.5s
 
 **A cut.** A key with `TimeControl` whose `MoveTime` is 0.05 s or less jumps to the next. Its little time is added to the next key's `Pause` if that has one, else to its own; both keys become corners. Cuts are common: `MoveTime` is 0 on 359 keys and 0.03 on 154.
 
+**The tracks run 2% fast.** In the original a chain's keys come at 0.980 of their times, while everything else keeps time: the I/O's delays, the scenes, the actors' animations, the sounds. OpenBL runs every chain at `CameraKey::kRate` (1.02) against the world's clock, and the outputs its keys fire come on the chain's time. The blends to and from the player's view keep the world's. Measured on footage of `sp_theatre` (`docs/gameplay_footages/1_Prologue part 1.mp4`, the Steam `vampire.dll` and `engine.dll`):
+- **The cuts:** 40 of them, over the Embrace and the courtroom, fall on `20.04 + 0.980·t` in the footage, `t` their keys' times on the map's schedule, give or take 0.2 s.
+- **The sounds:** the Embrace's music, whisper and scream (started by the trigger's delays) and 10 of the courtroom scenes' lines (LaCroix's, Nines') fall on `T + t`, without the 0.98, to 0.1%.
+- **The actors, against the camera, without the sound:** the Embrace's arm reaching for the wine glass comes 0.2 s early in the shot (8 s in); the stake blows come 0.8 s late (55 to 57 s in).
+- **What it changes:** at the nominal rate the courtroom's last cuts came 3 s after the lines they were cut for, and the Embrace's stake blows (and their blood, `stake_impact`) came while the camera was still on the doorway.
+- **Why is not known.** The walk times itself from the engine's server clock (`IVEngineServer` slot `0x1dc`, `Time(false)`, `engine.dll` `0x2010acd0`: `sv.time`), the clock `gpGlobals->curtime`, and so the event queue, is copied from each frame (`0x200f7e40`). A 60th of a second taken as 17 ms is the same 2%, so a frame time rounded up to whole milliseconds may be the cause. If so, other frame rates give other speeds.
+
 ## Outputs
 
 Each fires once per play, and only while the camera still has the track in that role:

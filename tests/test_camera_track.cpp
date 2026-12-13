@@ -97,8 +97,10 @@ TEST_CASE("Camera tracks: a position and a target track, their outputs, the rest
     CHECK(s.world->camera_plays(s.id("Cam_1"), false));
     CHECK_FALSE(s.world->camera_plays(s.id("Cam_1"), true));
 
+    // The chain's times run kRate fast against the world's.
+    constexpr double R = sim::CameraKey::kRate;
     // Half way in time: 0.625 of the way by its rates, 0.654 on the spline.
-    s.to(1.5);
+    s.to(1.5 / R);
     view = s.world->camera_override();
     CHECK((*view->position)[0] == doctest::Approx(568 - 232 * 0.654297).epsilon(0.0001));
     CHECK((*view->position)[2] == doctest::Approx(316));
@@ -106,16 +108,18 @@ TEST_CASE("Camera tracks: a position and a target track, their outputs, the rest
     CHECK((*view->target)[2] < 316.0f);
     CHECK((*view->target)[2] > 300.0f);
     CHECK(s.sent["reached.Trigger"] == 0);
-    s.to(3.0);
+    s.to(2.99 / R);
+    CHECK(s.sent["reached.Trigger"] == 0);
+    s.to(3.0 / R);
     CHECK(s.sent["reached.Trigger"] == 1); // On arrival, before its pause.
     CHECK(s.sent["left.Trigger"] == 0);
-    s.to(4.5); // The target half way: eased both ways, half the drop.
+    s.to(4.5 / R); // The target half way: eased both ways, half the drop.
     view = s.world->camera_override();
     CHECK((*view->position)[0] == doctest::Approx(336));
     CHECK((*view->target)[2] == doctest::Approx(192));
-    s.to(8.9);
+    s.to(8.9 / R);
     CHECK(s.sent["done.Trigger"] == 0);
-    s.to(9.01);
+    s.to(9.01 / R);
     CHECK(s.sent["left.Trigger"] == 1);
     CHECK(s.sent["done.Trigger"] == 1);
     CHECK(s.sent["reached.Trigger"] == 1);
@@ -165,9 +169,12 @@ TEST_CASE("Camera tracks: speeds, cuts, a chain's end, coming from the player's 
     REQUIRE(view);
     CHECK_FALSE(view->target); // No target track: as the player looks.
     CHECK(view->weight == 0.0f);
-    s.to(1.0);
+    // The chain's times run kRate fast against the world's; the blend from
+    // the player's view keeps the world's.
+    constexpr double R = sim::CameraKey::kRate;
+    s.to(1.0 / R);
     view = s.world->camera_override();
-    CHECK(view->weight == doctest::Approx(0.5)); // Half way in from the player's view.
+    CHECK(view->weight == doctest::Approx(0.5 / R)); // Not quite half way in from the player's view.
     // 200 units at 100 a second (the next key a corner): half way in time.
     CHECK((*view->position)[0] == doctest::Approx(200 * (0.25 + 0.375 - 0.125)));
     CHECK(s.sent["at1.Trigger"] == 0);
@@ -191,17 +198,17 @@ TEST_CASE("Camera tracks: speeds, cuts, a chain's end, coming from the player's 
         CAPTURE(w == &loaded);
         w->sent.clear();
         REQUIRE(w->world->camera_override());
-        CHECK(w->world->camera_override()->weight == doctest::Approx(0.5));
+        CHECK(w->world->camera_override()->weight == doctest::Approx(0.5 / R));
         w->to(2.0);
         CHECK(w->sent["at1.Trigger"] == 1);
         CHECK(w->sent["at2.Trigger"] == 1); // The cut: reached in the same instant.
         CHECK((*w->world->camera_override()->position)[1] == doctest::Approx(300));
         CHECK(w->world->camera_override()->weight == 1.0f);
-        w->to(3.0);
+        w->to(3.0 / R);
         CHECK(w->sent["done.Trigger"] == 0);
         // The chain ends after the last key's pause; not held, the camera
         // is the player's again.
-        w->to(3.05);
+        w->to(3.05 / R);
         CHECK(w->sent["done.Trigger"] == 1);
         CHECK_FALSE(w->world->camera_override());
     }

@@ -39,6 +39,18 @@ public:
     void think(World& world) override;
 
     bool is_track() const;
+    // How fast a chain runs against the world's clock. In the original
+    // (footage of the Embrace and the courtroom, sp_theatre) the tracks run
+    // 2.0% fast against everything else: 40 cuts over 210 s fall at 0.980
+    // of their keys' times, while the music, the I/O's sounds and 10 of the
+    // scenes' lines keep real time to 0.1%, and so do the actors. Outputs
+    // the keys fire come on the track's time. Why is not known: the walk
+    // (0x100cc430) times itself by the engine's server clock
+    // (IVEngineServer slot 0x1dc, Time(false)), the clock gpGlobals->curtime
+    // is copied from. Without this, the courtroom's cuts come 3 s late
+    // against its lines by the end, and the Embrace's stake blows land
+    // before the shots that show them.
+    static constexpr double kRate = 1.02;
     // Starts the chain from this track in a role (World::play_camera).
     void play(World& world, bool as_target);
     // Where the chain is `time` seconds on the world's clock, in a role it

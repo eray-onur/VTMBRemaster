@@ -105,7 +105,7 @@ std::optional<CameraKey::Sample> CameraKey::sample(const World& world, bool as_t
         return std::nullopt;
     }
     const auto at = [](const CameraKey& k) { return Sample{k.position(), k.fov_, k.roll_}; };
-    double t = time - play.start - pause_;
+    double t = (time - play.start) * kRate - pause_;
     if (t < 0) {
         return at(*this);
     }
@@ -148,11 +148,13 @@ std::optional<CameraKey::Sample> CameraKey::sample(const World& world, bool as_t
 
 std::vector<CameraKey::Step> CameraKey::schedule(const World& world, double start) const {
     std::vector<Step> steps;
+    // `t` on the track's time, the steps on the world's (kRate).
+    const auto at = [start](double t) { return start + t / kRate; };
     steps.push_back({start, id(), 0});
-    double t = start + pause_;
+    double t = pause_;
     const CameraKey* cur = this;
     for (std::size_t n = 0; n < kMaxKeys; ++n) {
-        steps.push_back({t, cur->id(), 1});
+        steps.push_back({at(t), cur->id(), 1});
         const CameraKey* next = key_of(world, cur->next_);
         if (!next) {
             break;
@@ -160,11 +162,11 @@ std::vector<CameraKey::Step> CameraKey::schedule(const World& world, double star
         const float dist = distance(cur->position(), next->position());
         const float T = std::max(cur->travel_time(*next, dist), 0.0f);
         // Two keys in one place: the next is reached at once, the time passes all the same.
-        steps.push_back({dist > 0 ? t + T : t, next->id(), 0});
+        steps.push_back({at(dist > 0 ? t + T : t), next->id(), 0});
         t += T + next->pause_;
         cur = next;
     }
-    steps.push_back({t, id(), 2});
+    steps.push_back({at(t), id(), 2});
     return steps;
 }
 
