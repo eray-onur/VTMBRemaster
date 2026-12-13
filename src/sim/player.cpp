@@ -597,17 +597,11 @@ namespace {
 // The first sequence of `activity` in a model or the models it includes
 // (depth first, as the renderer and NPC actions find them).
 const formats::MdlSequence* find_activity(const World& world, const std::string& path, std::string_view activity,
-                                          std::vector<std::shared_ptr<formats::MdlFile>>& keep, int depth,
+                                          std::vector<std::shared_ptr<const formats::MdlFile>>& keep, int depth,
                                           const formats::MdlFile*& in) {
     const vfs::GameFileSystem* files = world.files();
-    const auto data = files && depth < 8 ? files->read(path) : std::nullopt;
-    if (!data) {
-        return nullptr;
-    }
-    std::shared_ptr<formats::MdlFile> mdl;
-    try {
-        mdl = std::make_shared<formats::MdlFile>(formats::parse_mdl(*data));
-    } catch (const std::exception&) {
+    std::shared_ptr<const formats::MdlFile> mdl = files && depth < 8 ? files->model(path) : nullptr;
+    if (!mdl) {
         return nullptr;
     }
     keep.push_back(mdl);
@@ -629,7 +623,7 @@ const formats::MdlSequence* find_activity(const World& world, const std::string&
 // pass, by its seconds (0x10350620: the movement over the cycle, times the
 // fps over the frames less one), times `scale`.
 std::optional<Pace> read_pace(const World& world, const std::string& model, std::string_view activity, float scale) {
-    std::vector<std::shared_ptr<formats::MdlFile>> keep;
+    std::vector<std::shared_ptr<const formats::MdlFile>> keep;
     const formats::MdlFile* file = nullptr;
     const formats::MdlSequence* seq = find_activity(world, model, activity, keep, 0, file);
     if (!seq || seq->grid[0] != 9 || seq->blend_animations.empty()) {

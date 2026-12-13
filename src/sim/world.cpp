@@ -2245,8 +2245,8 @@ PropShape read_prop_shape(const vfs::GameFileSystem& files, const std::string& p
             }
         }
         if (shape.pieces.empty()) {
-            if (const auto data = files.read(path)) {
-                const formats::MdlFile mdl = formats::parse_mdl(*data);
+            if (const auto file = files.model(path)) {
+                const formats::MdlFile& mdl = *file;
                 if (mdl.hull_max[0] > mdl.hull_min[0]) {
                     shape.box = std::pair{formats::Vec3{mdl.hull_min[0], mdl.hull_min[1], mdl.hull_min[2]},
                                           formats::Vec3{mdl.hull_max[0], mdl.hull_max[1], mdl.hull_max[2]}};
@@ -2657,10 +2657,10 @@ std::shared_ptr<const World::ModelFile> World::model_file(const std::string& pat
         return it->second;
     }
     std::shared_ptr<ModelFile> file;
-    const auto data = files_ && path.ends_with(".mdl") ? files_->read(path) : std::nullopt;
-    if (data) {
+    const auto parsed = files_ && path.ends_with(".mdl") ? files_->model(path) : nullptr;
+    if (parsed) {
         try {
-            const formats::MdlFile mdl = formats::parse_mdl(*data);
+            const formats::MdlFile& mdl = *parsed;
             file = std::make_shared<ModelFile>();
             for (const formats::MdlSequence& s : mdl.sequences) {
                 ModelSequence out;

@@ -155,22 +155,18 @@ ActivitySet model_activities(const vfs::GameFileSystem& files, const std::string
             continue;
         }
         seen.push_back(path);
-        const auto data = files.read(path);
-        if (!data) {
+        const auto file = files.model(path);
+        if (!file) {
             continue;
         }
-        try {
-            const formats::MdlFile file = formats::parse_mdl(*data);
-            for (const formats::MdlSequence& s : file.sequences) {
-                if (!s.activity_name.empty()) {
-                    out.insert(s.activity_name);
-                }
-                out.insert(s.label);
+        for (const formats::MdlSequence& s : file->sequences) {
+            if (!s.activity_name.empty()) {
+                out.insert(s.activity_name);
             }
-            for (auto inc = file.include_models.rbegin(); inc != file.include_models.rend(); ++inc) {
-                stack.push_back(formats::normalize_game_path(*inc));
-            }
-        } catch (const formats::FormatError&) {
+            out.insert(s.label);
+        }
+        for (auto inc = file->include_models.rbegin(); inc != file->include_models.rend(); ++inc) {
+            stack.push_back(formats::normalize_game_path(*inc));
         }
     }
     return out;

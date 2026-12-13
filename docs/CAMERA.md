@@ -110,5 +110,6 @@ The viewer steps the game by a smoothed frame time (code: `FramePacer` in `tools
 - A frame steps by the mean of the last twenty intervals.
 - What that leaves owing to the clock is paid back a twentieth a frame, a tenth of the step at most, so the game keeps time with its sound.
 - An interval over two and a half times the usual, or under a quarter of it (a hitch, a load, the first frames), is taken as it is, and the mean starts over.
+- The game's clock moves at most a tenth of a second a frame, as the original's `Host_FilterTime` keeps `host_frametime` within 0.001 and 0.1 s (`engine.dll` `0x2008ba30`). So the first frame after a level change no longer runs the new map on by the time the load took (3.8 s into `la_hub_1`). That had particles making 3.8 s of emission at once, and the frame after the load took 36 ms where it now takes 24. *OpenBL's:* no lower bound, which would make the world run fast above 1000 frames a second.
 
 Measured over 17 s of running in `sm_hub_1`: the step changes by 0.9% from one frame to the next (median; 2.5% at the 90th percentile), where the raw intervals changed by a third. Image sequences (`--sequence`) step by their own fixed rate.

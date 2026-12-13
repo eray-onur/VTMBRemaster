@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cstdio>
 #include <fstream>
 
 namespace openbl::vfs {
@@ -154,6 +155,33 @@ std::optional<std::vector<std::byte>> GameFileSystem::read(std::string_view path
         return std::nullopt;
     }
     return data;
+}
+
+std::shared_ptr<const formats::MdlFile> GameFileSystem::model(std::string_view path) const {
+    std::string key = formats::normalize_game_path(path);
+    {
+        std::lock_guard lock(models_mutex_);
+        if (const auto it = models_.find(key); it != models_.end()) {
+            return it->second;
+        }
+    }
+    // Parsed outside the lock: two threads asking at once may both parse
+    // it, and the first one kept is everyone's.
+    std::shared_ptr<const formats::MdlFile> file;
+    if (const auto data = read(key)) {
+        try {
+            file = std::make_shared<const formats::MdlFile>(formats::parse_mdl(*data));
+        } catch (const formats::FormatError& e) {
+            std::fprintf(stderr, "model %s: %s\n", key.c_str(), e.what());
+        }
+    }
+    std::lock_guard lock(models_mutex_);
+    return models_.try_emplace(std::move(key), std::move(file)).first->second;
+}
+
+void GameFileSystem::trim_models() const {
+    std::lock_guard lock(models_mutex_);
+    std::erase_if(models_, [](const auto& m) { return m.second && m.second.use_count() == 1; });
 }
 
 std::vector<std::string> GameFileSystem::list_files() const {

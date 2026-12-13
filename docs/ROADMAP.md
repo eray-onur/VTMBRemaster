@@ -398,7 +398,7 @@ Beyond the original, for frame rate, picture and controls; listed 2026-12-13, al
 - [x] Drawn between steps: physics props (stepped 60 times a second: [scripting/physics.md](scripting/physics.md#openbls-solver)) and the dialogue camera (stepped every 0.01 s: [formats/camera_shots.md](formats/camera_shots.md))
 - [x] Anti-aliasing: MSAA (Off, 2x, 4x, 8x) on the Video page, saved as `mat_antialias`; the screen-feedback copies resolve it ([RENDERING.md](RENDERING.md#anti-aliasing)). Left: alpha to coverage for alpha-tested foliage and fences
 - [x] More than one core: characters' posing and particle effects' steps on worker threads ([ARCHITECTURE.md](ARCHITECTURE.md#7-threading), which plans the rest: map loading, render passes, the simulation beside the drawing)
-- [ ] The stall as a map starts: its first frame takes about 200 ms after the load (`la_hub_1`: NPCs' bodies 86 ms, entity states 27 ms)
+- [x] The stall as a map starts: one parse of each model, shared ([ARCHITECTURE.md](ARCHITECTURE.md#9-a-frames-time-is-measured-not-guessed)), took the `la_hub_1` start's first frames from 459 and 72 ms to 99 and 23 ms; a level change's load and first frame are behind the loading screen, and the game's clock moves at most 0.1 s a frame, as the original's ([CAMERA.md](CAMERA.md#frame-times)). Left: the NPCs choosing their places on their first think (8-10 ms on each of two frames)
 
 ## Parity testing
 

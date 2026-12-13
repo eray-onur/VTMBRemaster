@@ -1,10 +1,12 @@
 #pragma once
 
+#include "openbl/formats/mdl.hpp"
 #include "openbl/formats/vpk.hpp"
 
 #include <cstddef>
 #include <filesystem>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -46,6 +48,14 @@ public:
     std::optional<Source> source_of(std::string_view path) const;
     std::optional<std::vector<std::byte>> read(std::string_view path) const;
 
+    // The model at `path` parsed (formats::parse_mdl) once, and shared by
+    // everyone who asks for it: the renderers, NPC actions, the player's
+    // moves... (null if it is missing or malformed). Thread-safe.
+    std::shared_ptr<const formats::MdlFile> model(std::string_view path) const;
+    // Lets go of the parsed models no one else holds now: those the last
+    // map used and this one does not (called once a map is up).
+    void trim_models() const;
+
     // All resolvable file paths (normalized), sorted.
     std::vector<std::string> list_files() const;
     bool is_directory(std::string_view path) const;
@@ -73,6 +83,8 @@ private:
     std::unordered_map<std::string, Resolved> files_;
     std::unordered_set<std::string> directories_;
     std::size_t shadowed_count_ = 0;
+    mutable std::mutex models_mutex_;
+    mutable std::unordered_map<std::string, std::shared_ptr<const formats::MdlFile>> models_;
 };
 
 } // namespace openbl::vfs

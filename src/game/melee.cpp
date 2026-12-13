@@ -66,14 +66,8 @@ MeleeMoves MeleeMoves::load(const vfs::GameFileSystem& files, const std::string&
             continue;
         }
         seen.push_back(path);
-        const auto data = files.read(path);
-        if (!data) {
-            continue;
-        }
-        std::shared_ptr<const formats::MdlFile> file;
-        try {
-            file = std::make_shared<const formats::MdlFile>(formats::parse_mdl(*data));
-        } catch (const formats::FormatError&) {
+        const std::shared_ptr<const formats::MdlFile> file = files.model(path);
+        if (!file) {
             continue;
         }
         for (std::size_t i = 0; i < file->sequences.size(); ++i) {

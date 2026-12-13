@@ -5867,7 +5867,7 @@ private:
     }
     std::map<sim::EntityId, formats::Vec3> dying_; // Killed, and how fast thrown.
     std::map<sim::EntityId, game::Ragdoll> ragdolls_;
-    std::map<std::string, std::shared_ptr<formats::MdlFile>> hitbox_models_;
+    std::map<std::string, std::shared_ptr<const formats::MdlFile>> hitbox_models_;
     std::optional<float> ragdoll_clock_;
     // The player's melee weapon (docs/scripting/melee.md#the-players-weapons):
     // its attacks for the body (by its anim_prefix in capitals, or that
@@ -6860,14 +6860,7 @@ private:
         const std::string path = formats::normalize_game_path(model);
         auto it = hitbox_models_.find(path);
         if (it == hitbox_models_.end()) {
-            std::shared_ptr<formats::MdlFile> mdl;
-            if (const auto data = gfs_.read(path)) {
-                try {
-                    mdl = std::make_shared<formats::MdlFile>(formats::parse_mdl(*data));
-                } catch (const formats::FormatError&) {
-                }
-            }
-            it = hitbox_models_.emplace(path, std::move(mdl)).first;
+            it = hitbox_models_.emplace(path, gfs_.model(path)).first;
         }
         return it->second.get();
     }
@@ -9007,9 +9000,9 @@ game::Face load_face(const vfs::GameFileSystem& gfs, const sim::Entity& npc) {
     std::string name = model.substr(model.rfind('/') + 1);
     name = name.substr(0, name.rfind('.'));
     float filter_min = 0.0f, filter_max = 0.0f;
-    if (const auto data = gfs.read(model)) {
+    if (const auto file = gfs.model(model)) {
         try {
-            const auto mdl = formats::parse_mdl(*data);
+            const formats::MdlFile& mdl = *file;
             filter_min = mdl.phoneme_filter_min;
             filter_max = mdl.phoneme_filter_max;
         } catch (const std::exception& e) {
@@ -9873,7 +9866,37 @@ int run(const Options& options) {
         const bool fixed_step = options.screenshot && options.sequence > 0;
         FramePacer frame_pacer;
         float run_time = 0.0f; // Seconds since the start, as --hold reads them.
+        // OPENBL_FRAME_PROFILE=N: the first N frames' times, each with the
+        // profile's parts over a millisecond (for the stall as a map starts).
+        const int profiled_frames = [] {
+            const char* v = std::getenv("OPENBL_FRAME_PROFILE");
+            return v ? std::atoi(v) : 0;
+        }();
+        std::map<std::string, double> frame_totals = Profile::totals;
+        auto frame_began = std::chrono::steady_clock::now();
+        int profiled = 0;
+        // After a level change, once the new map's first frame has run: the
+        // parsed models only the last map used are let go.
+        bool trim_models = false;
         while (window.poll_events()) {
+            if (trim_models && gfs) {
+                gfs->trim_models();
+                trim_models = false;
+            }
+            if (profiled < profiled_frames) {
+                const auto t = std::chrono::steady_clock::now();
+                std::cout << "frame " << profiled << ": "
+                          << 1000.0 * std::chrono::duration<double>(t - frame_began).count() << " ms\n";
+                for (const auto& [name, seconds] : Profile::totals) {
+                    const double ms = 1000.0 * (seconds - frame_totals[name]);
+                    if (ms >= 1.0) {
+                        std::cout << "  " << name << ": " << ms << " ms\n";
+                    }
+                }
+                frame_totals = Profile::totals;
+                frame_began = t;
+                ++profiled;
+            }
             const auto now = std::chrono::steady_clock::now();
             const float dt = fixed_step ? 1.0f / options.sequence_fps
                                         : frame_pacer.step(std::chrono::duration<float>(now - last).count());
@@ -10830,7 +10853,12 @@ int run(const Options& options) {
             if (menu_open || creating) {
                 menu_clock += dt;
             } else if (!paused) {
-                scene_clock += dt;
+                // At most a tenth of a second a frame, as the original's
+                // Host_FilterTime keeps host_frametime (engine.dll 0x2008ba30:
+                // within 0.001 and 0.1 s, times its scale): a hitch, or the
+                // first frame after a map's load, does not run the world on
+                // by the time it took.
+                scene_clock += std::min(dt, 0.1f);
             }
             if (!typing && input.pressed(platform::Key::V)) {
                 scene->set_walking(!scene->walking(), camera);
@@ -10873,6 +10901,8 @@ int run(const Options& options) {
                 map->set_third_person(third_person);
                 camera.render_from.reset();
                 scene = std::move(map);
+                profiled = 0; // The frame profile starts again with the new map (its frame 0 the load's).
+                trim_models = true;
                 title = "VTMBRemastered Viewer - " + session->map();
                 window.set_title(title);
                 std::cout << "level change to " << session->map() << "\n";

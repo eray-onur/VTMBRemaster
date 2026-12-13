@@ -55,13 +55,7 @@ std::shared_ptr<const formats::MdlFile> NpcActions::model(const std::string& nam
     if (const auto it = files_cache_.find(path); it != files_cache_.end()) {
         return it->second;
     }
-    std::shared_ptr<const formats::MdlFile> file;
-    if (const auto data = files_.read(path)) {
-        try {
-            file = std::make_shared<const formats::MdlFile>(formats::parse_mdl(*data));
-        } catch (const formats::FormatError&) {
-        }
-    }
+    auto file = files_.model(path); // Parsed once for everyone (vfs::GameFileSystem::model).
     files_cache_[path] = file;
     return file;
 }

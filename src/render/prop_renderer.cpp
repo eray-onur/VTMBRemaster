@@ -456,7 +456,7 @@ void PropRenderer::fit_box(Instance& inst) const {
 }
 
 struct PropRenderer::ParsedModel {
-    formats::MdlFile mdl;
+    std::shared_ptr<const formats::MdlFile> mdl; // Shared (vfs::GameFileSystem::model).
     formats::VtxFile vtx;
 };
 
@@ -467,10 +467,10 @@ std::shared_ptr<const PropRenderer::ParsedModel> PropRenderer::parsed(const std:
     std::shared_ptr<ParsedModel> out;
     try {
         const std::string base = path.substr(0, path.size() - 4);
-        const auto mdl_data = assets_.read(path);
-        const auto vtx_data = assets_.read(base + ".dx80.vtx");
-        if (mdl_data && vtx_data) {
-            out = std::make_shared<ParsedModel>(ParsedModel{formats::parse_mdl(*mdl_data), formats::parse_vtx(*vtx_data)});
+        auto mdl = assets_.model(path);
+        const auto vtx_data = mdl ? assets_.read(base + ".dx80.vtx") : std::nullopt;
+        if (mdl && vtx_data) {
+            out = std::make_shared<ParsedModel>(ParsedModel{std::move(mdl), formats::parse_vtx(*vtx_data)});
         }
     } catch (const std::exception&) {
         out.reset();
@@ -488,7 +488,7 @@ const PropRenderer::Model* PropRenderer::load_model(const std::string& path, con
     try {
         const auto files = parsed(path);
         if (files) {
-            const formats::MdlFile& mdl = files->mdl;
+            const formats::MdlFile& mdl = *files->mdl;
             const formats::VtxFile& vtx = files->vtx;
             if (mdl.checksum != vtx.checksum || vtx.body_parts.size() != mdl.body_parts.size()) {
                 throw formats::FormatError("mdl/vtx mismatch");
@@ -956,8 +956,8 @@ std::uint32_t PropRenderer::pose_steps(const std::string& path, const std::strin
     }
     std::uint32_t steps = 0;
     try {
-        if (const auto data = assets_.read(path)) {
-            const auto mdl = formats::parse_mdl(*data);
+        if (const auto file = assets_.model(path)) {
+            const formats::MdlFile& mdl = *file;
             for (const formats::MdlSequence& s : mdl.sequences) {
                 if (s.animation < 0 || static_cast<std::size_t>(s.animation) >= mdl.animations.size() ||
                     !formats::iequals(s.label, sequence)) {
@@ -997,8 +997,8 @@ void PropRenderer::set_entity_pose(std::int32_t entity, const std::string& seque
         // the bone's pose at this very cycle, so it moves as smoothly as the
         // frames come rather than in the steps below (sp_ninesintro's taxi
         // and grenade play 61 and 51 seconds: about four steps a second).
-        if (const auto files = parsed(inst.path); files && files->mdl.bones.size() == 1) {
-            const formats::MdlFile& mdl = files->mdl;
+        if (const auto files = parsed(inst.path); files && files->mdl->bones.size() == 1) {
+            const formats::MdlFile& mdl = *files->mdl;
             std::optional<std::size_t> played;
             for (std::size_t s = 0; s < mdl.sequences.size(); ++s) {
                 if (mdl.sequences[s].animation >= 0 && formats::iequals(mdl.sequences[s].label, sequence)) {

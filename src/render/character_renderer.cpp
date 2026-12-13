@@ -1202,14 +1202,7 @@ std::shared_ptr<const formats::MdlFile> ModelLibrary::load(const std::string& pa
     if (auto it = files_.find(path); it != files_.end()) {
         return it->second;
     }
-    std::shared_ptr<const formats::MdlFile> file;
-    if (auto data = assets_.read(path)) {
-        try {
-            file = std::make_shared<const formats::MdlFile>(formats::parse_mdl(*data));
-        } catch (const formats::FormatError& e) {
-            std::fprintf(stderr, "model %s: %s\n", path.c_str(), e.what());
-        }
-    }
+    auto file = assets_.model(path); // Parsed once for everyone (vfs::GameFileSystem::model).
     files_.emplace(path, file);
     return file;
 }
