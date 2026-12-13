@@ -213,7 +213,9 @@ public:
     // anything is drawn to the window.
     void draw_shadow_textures(rhi::CommandList& cmd, const CharacterDrawSettings& settings);
     // Projects those shadows onto the world: after the world's opaque
-    // surfaces and decals, before props and characters cover them.
+    // surfaces and decals, before props and characters cover them. After
+    // update(), it and draw_opaque may be recorded at once
+    // (rhi::CommandList::record_parallel).
     void draw_shadows(rhi::CommandList& cmd, const std::array<float, 16>& view_projection,
                       const CharacterDrawSettings& settings);
 
@@ -685,6 +687,7 @@ private:
     std::unique_ptr<rhi::Sampler> shadow_sampler_;
     ShadowMode shadow_mode_ = ShadowMode::Soft;
     std::unique_ptr<rhi::BindGroup> blob_group_; // engine/simpleshadow, for Simple.
+    void make_blob_group();
     bool shadows_on() const { return options_.shadows && shadow_mode_ != ShadowMode::None; }
     std::unordered_map<std::string, std::unique_ptr<Model>> models_;
     std::vector<Instance> instances_;

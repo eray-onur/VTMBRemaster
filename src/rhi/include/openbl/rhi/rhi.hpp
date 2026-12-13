@@ -7,6 +7,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -184,6 +185,21 @@ public:
     virtual void resume_render_target(const RenderTarget& target) = 0;
     // Clears the depth of whatever is being drawn to (e.g. after a 3D skybox).
     virtual void clear_depth() = 0;
+
+    // Records `count` parts of what is being drawn, each into commands of
+    // its own on the job pool's threads (docs/ARCHITECTURE.md, decision 7),
+    // and returns once all are recorded; the GPU runs them in index order,
+    // as if they had been recorded one after another here. Each part starts
+    // with nothing bound, and leaves nothing bound for what follows. A part
+    // must not begin, resume or end a render target, and parts must not
+    // share mutable state; the device's create_* calls, and destroying what
+    // it made, are safe in them. Inside a part, this records its own parts
+    // one after another.
+    virtual void record_parallel(std::size_t count, const std::function<void(std::size_t, CommandList&)>& part) {
+        for (std::size_t i = 0; i < count; ++i) {
+            part(i, *this);
+        }
+    }
 };
 
 struct FrameDesc {
@@ -206,6 +222,10 @@ public:
     virtual ~Device() = default;
 
     virtual DeviceInfo info() const = 0;
+
+    // The create_* calls, and destroying what they made, may be made from
+    // several threads at once (CommandList::record_parallel's parts); the
+    // rest is for the thread that runs the frames.
 
     // Device-local buffer filled with `data` (which may be shorter than the buffer).
     virtual std::unique_ptr<Buffer> create_buffer(const BufferDesc& desc, std::span<const std::byte> data) = 0;

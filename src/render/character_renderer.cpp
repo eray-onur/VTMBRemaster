@@ -2050,11 +2050,7 @@ void CharacterRenderer::draw_shadows(rhi::CommandList& cmd, const std::array<flo
     if (!shadows_on()) {
         return;
     }
-    if (shadow_mode_ == ShadowMode::Simple && !blob_group_) {
-        const rhi::Texture* blob = materials_.texture("materials/engine/simpleshadow");
-        const rhi::Texture* textures[] = {blob ? blob : materials_.black()};
-        blob_group_ = device_.create_bind_group(*shadow_pipeline_, *shadow_sampler_, textures);
-    }
+    make_blob_group(); // Made by update() already, unless it was not called.
     bool bound = false;
     for (const Instance& inst : instances_) {
         if (!inst.shadow || !inst.shadow->ready) {
@@ -2446,8 +2442,19 @@ void CharacterRenderer::update_lighting(const std::array<float, LightStyles::kCo
     }
 }
 
+void CharacterRenderer::make_blob_group() {
+    if (shadows_on() && shadow_mode_ == ShadowMode::Simple && !blob_group_) {
+        const rhi::Texture* blob = materials_.texture("materials/engine/simpleshadow");
+        const rhi::Texture* textures[] = {blob ? blob : materials_.black()};
+        blob_group_ = device_.create_bind_group(*shadow_pipeline_, *shadow_sampler_, textures);
+    }
+}
+
 void CharacterRenderer::update(float time, const formats::ViewVisibility* visible) {
     ++frame_;
+    // Here, not in draw_shadows, which may be recorded beside other
+    // renderers' draws: the material system is for this thread alone.
+    make_blob_group();
     constexpr int kPosedRelightsPerFrame = 4;
     int posed_relights = 0;
     // A ragdoll's bones are the world's (set_ragdoll), once it has them all.

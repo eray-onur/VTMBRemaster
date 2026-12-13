@@ -129,6 +129,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <initializer_list>
 #include <span>
 #include <iostream>
 #include <memory>
@@ -3517,6 +3518,8 @@ private:
             prop_settings.eye = {sky_eye.x, sky_eye.y, sky_eye.z};
             prop_settings.envmaps = settings_.envmaps;
             prop_settings.bumpmaps = settings_.bumpmaps;
+            // One after another: so little is drawn here that recording it
+            // in parallel took longer (0.15-0.17 -> 0.18-0.19 ms on la_hub_1, ch_hub_1).
             world_->draw_opaque(cmd, sm, settings_);
             if (props_) {
                 props_->draw_opaque(cmd, sm, prop_settings);
@@ -3550,22 +3553,32 @@ private:
         character_settings.eye = {eye.x, eye.y, eye.z};
         character_settings.envmaps = settings_.envmaps;
         character_settings.bumpmaps = settings_.bumpmaps;
-        world_->draw_opaque(cmd, m, settings_);
-        if (characters_) {
-            characters_->draw_shadows(cmd, m, character_settings); // On the world only, under props and characters.
-        }
-        if (props_) {
-            props_->draw_opaque(cmd, m, prop_settings);
-        }
-        if (characters_) {
-            characters_->draw_opaque(cmd, m, character_settings);
-        }
-        if (ropes_) {
-            ropes_->draw_opaque(cmd, m, {eye.x, eye.y, eye.z}, fog, false);
-        }
-        if (detail_props_) {
-            detail_props_->draw(cmd, m, {eye.x, eye.y, eye.z}, fog, settings_.visibility);
-        }
+        // The opaque renderers, each recorded on a thread of its own, run in
+        // this order. The shadows go on the world only, under props and characters.
+        record_parallel(cmd, {[&](rhi::CommandList& c) { world_->draw_opaque(c, m, settings_); },
+                              [&](rhi::CommandList& c) {
+                                  if (characters_) {
+                                      characters_->draw_shadows(c, m, character_settings);
+                                  }
+                              },
+                              [&](rhi::CommandList& c) {
+                                  if (props_) {
+                                      props_->draw_opaque(c, m, prop_settings);
+                                  }
+                              },
+                              [&](rhi::CommandList& c) {
+                                  if (characters_) {
+                                      characters_->draw_opaque(c, m, character_settings);
+                                  }
+                              },
+                              [&](rhi::CommandList& c) {
+                                  if (ropes_) {
+                                      ropes_->draw_opaque(c, m, {eye.x, eye.y, eye.z}, fog, false);
+                                  }
+                                  if (detail_props_) {
+                                      detail_props_->draw(c, m, {eye.x, eye.y, eye.z}, fog, settings_.visibility);
+                                  }
+                              }});
         // The beams shown now: added to what is behind, so drawn before the
         // translucent pass in any order (OpenBL's: the original sorts them
         // with the translucent entities).
@@ -3583,6 +3596,13 @@ private:
             beams_->draw(cmd, m, {eye.x, eye.y, eye.z}, beams, settings_.time);
         }
         draw_translucent(cmd, m, to_array(view), eye, fog, false, 1.0f, prop_settings, &character_settings);
+    }
+
+    // Draws that share nothing they change, recorded on the job pool's
+    // threads and run in the order given (rhi::CommandList::record_parallel).
+    static void record_parallel(rhi::CommandList& cmd,
+                                std::initializer_list<std::function<void(rhi::CommandList&)>> parts) {
+        cmd.record_parallel(parts.size(), [&](std::size_t i, rhi::CommandList& c) { parts.begin()[i](c); });
     }
 
     // Water, then everything translucent in the original's order: back to

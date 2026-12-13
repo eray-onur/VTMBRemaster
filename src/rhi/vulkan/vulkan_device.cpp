@@ -2,6 +2,7 @@
 
 #include "openbl/rhi/vulkan.hpp"
 
+#include "openbl/core/jobs.hpp"
 #include "openbl/platform/window.hpp"
 
 #include <volk.h>
@@ -12,14 +13,18 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <exception>
 #include <functional>
+#include <mutex>
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -175,7 +180,8 @@ public:
         : device_(device), build_(std::move(build)), set_layout_(set_layout) {}
     ~VulkanPipeline() override;
     // The pipeline for a pass of `samples` (1, 2, 4 or 8): each made the
-    // first time a pass of that count binds it (the window's when created).
+    // first time a pass of that count binds it (the window's when created),
+    // on whichever thread binds it first.
     VkPipeline handle(VkSampleCountFlagBits samples) const;
     Build& build() { return build_; }
     VkPipelineLayout layout() const { return build_.layout; }
@@ -188,7 +194,7 @@ private:
     VulkanDevice& device_;
     Build build_;
     VkDescriptorSetLayout set_layout_;
-    mutable std::array<VkPipeline, 4> variants_{}; // 1, 2, 4 and 8 samples.
+    mutable std::array<std::atomic<VkPipeline>, 4> variants_{}; // 1, 2, 4 and 8 samples.
 };
 
 class VulkanBindGroup final : public BindGroup {
@@ -204,9 +210,24 @@ private:
     VkDescriptorSet set_;
 };
 
+// The frame's memory for shader data, shared by its command list and the
+// parts recorded beside it (record_parallel), which place blocks at once.
+struct ShaderDataRing {
+    std::byte* base = nullptr;
+    VkDeviceSize capacity = 0;
+    std::atomic<VkDeviceSize> cursor{0}; // Where the next block goes: kept aligned.
+    VkDeviceSize alignment = 256;
+    VkDescriptorSet set = VK_NULL_HANDLE;
+};
+
 class VulkanCommandList final : public CommandList {
 public:
+    // What is recorded into: outside a pass, the frame's primary command
+    // buffer; in a pass, a secondary one (a segment), run in the primary
+    // where the pass ends or parts are recorded beside it. A part's list
+    // records into the part's own secondary.
     VkCommandBuffer cmd = VK_NULL_HANDLE;
+    VkCommandBuffer primary = VK_NULL_HANDLE;
     const VulkanPipeline* pipeline = nullptr;
 
     void set_pipeline(const Pipeline& p) override {
@@ -247,14 +268,16 @@ public:
         if (size == 0 || size > kMaxShaderDataSize) {
             throw std::invalid_argument("bad shader data size");
         }
-        const VkDeviceSize offset = (data_cursor + data_alignment - 1) / data_alignment * data_alignment;
-        if (offset + kMaxShaderDataSize > data_capacity) {
+        // One after another, the blocks fall where they did before parts:
+        // each at the aligned end of the one before.
+        const VkDeviceSize aligned = (size + ring->alignment - 1) / ring->alignment * ring->alignment;
+        const VkDeviceSize offset = ring->cursor.fetch_add(aligned, std::memory_order_relaxed);
+        if (offset + kMaxShaderDataSize > ring->capacity) {
             throw std::runtime_error("per-frame shader data exhausted");
         }
-        std::memcpy(data_base + offset, data, size);
-        data_cursor = offset + size;
+        std::memcpy(ring->base + offset, data, size);
         const auto dynamic_offset = static_cast<std::uint32_t>(offset);
-        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p.layout(), 1, 1, &data_set, 1, &dynamic_offset);
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p.layout(), 1, 1, &ring->set, 1, &dynamic_offset);
         return {offset};
     }
     void bind_shader_data(ShaderDataRef ref) override {
@@ -263,11 +286,11 @@ public:
             throw std::runtime_error("bound pipeline does not use shader data");
         }
         // Every block was placed with a full kMaxShaderDataSize range left after it.
-        if (ref.offset >= data_cursor) {
+        if (ref.offset >= ring->cursor.load(std::memory_order_relaxed)) {
             throw std::invalid_argument("shader data not placed in this frame");
         }
         const auto dynamic_offset = static_cast<std::uint32_t>(ref.offset);
-        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p.layout(), 1, 1, &data_set, 1, &dynamic_offset);
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p.layout(), 1, 1, &ring->set, 1, &dynamic_offset);
     }
 
     void begin_render_target(const RenderTarget& rt, const float clear_color[4]) override {
@@ -277,6 +300,9 @@ public:
 
     // `clear_color` null: what the target holds is kept (resume_render_target).
     void begin_target(const RenderTarget& rt, const float* clear_color) {
+        if (part_) {
+            throw std::logic_error("a part recorded in parallel cannot begin a render target");
+        }
         if (main_begun) {
             throw std::logic_error("render targets must be drawn before the window in a frame");
         }
@@ -285,20 +311,20 @@ public:
         }
         target = static_cast<const VulkanRenderTarget*>(&rt);
         samples = target->samples();
-        image_barrier_fn(cmd, target->color().image(), VK_IMAGE_ASPECT_COLOR_BIT, 1,
+        image_barrier_fn(primary, target->color().image(), VK_IMAGE_ASPECT_COLOR_BIT, 1,
                          VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                          VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, 0, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
                          VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
         const bool msaa = samples != VK_SAMPLE_COUNT_1_BIT;
         if (msaa) {
             // Kept between passes for resume_render_target.
-            image_barrier_fn(cmd, target->msaa().image, VK_IMAGE_ASPECT_COLOR_BIT, 1,
+            image_barrier_fn(primary, target->msaa().image, VK_IMAGE_ASPECT_COLOR_BIT, 1,
                              clear_color ? VK_IMAGE_LAYOUT_UNDEFINED : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                              VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
                              VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
                              VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT);
         }
-        image_barrier_fn(cmd, target->depth(), VK_IMAGE_ASPECT_DEPTH_BIT, 1,
+        image_barrier_fn(primary, target->depth(), VK_IMAGE_ASPECT_DEPTH_BIT, 1,
                          clear_color ? VK_IMAGE_LAYOUT_UNDEFINED : VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
                          VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
                          VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
@@ -331,20 +357,18 @@ public:
         rendering.colorAttachmentCount = 1;
         rendering.pColorAttachments = &color_info;
         rendering.pDepthAttachment = &depth_info;
-        vkCmdBeginRendering(cmd, &rendering);
-        const VkViewport viewport{0, 0, static_cast<float>(extent.width), static_cast<float>(extent.height), 0, 1};
-        const VkRect2D scissor{{0, 0}, extent};
-        vkCmdSetViewport(cmd, 0, 1, &viewport);
-        vkCmdSetScissor(cmd, 0, 1, &scissor);
-        pipeline = nullptr;
+        begin_rendering(rendering);
     }
 
     void end_render_target() override {
+        if (part_) {
+            throw std::logic_error("a part recorded in parallel cannot end a render target");
+        }
         if (!target) {
             throw std::logic_error("no render target active");
         }
-        vkCmdEndRendering(cmd);
-        image_barrier_fn(cmd, target->color().image(), VK_IMAGE_ASPECT_COLOR_BIT, 1,
+        end_rendering();
+        image_barrier_fn(primary, target->color().image(), VK_IMAGE_ASPECT_COLOR_BIT, 1,
                          VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                          VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT,
                          VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
@@ -365,12 +389,28 @@ public:
         vkCmdClearAttachments(cmd, 1, &clear, 1, &rect);
     }
 
-    // Starts the window pass on first use, unless a render target is active.
+    void record_parallel(std::size_t count, const std::function<void(std::size_t, CommandList&)>& part) override;
+
+    // Starts the window pass on first use, unless a render target is active
+    // (a part is always in its caller's pass).
     void ensure_pass() {
-        if (!target && !main_begun) {
+        if (!part_ && !target && !main_begun) {
             begin_main();
             main_begun = true;
         }
+    }
+
+    // Begins a pass in the primary, its commands in segments; `samples`
+    // must already be the pass's.
+    void begin_rendering(VkRenderingInfo rendering) {
+        rendering.flags |= VK_RENDERING_CONTENTS_SECONDARY_COMMAND_BUFFERS_BIT;
+        vkCmdBeginRendering(primary, &rendering);
+        pass_extent = rendering.renderArea.extent;
+        open_segment();
+    }
+    void end_rendering() {
+        close_segment();
+        vkCmdEndRendering(primary);
     }
 
     std::function<void()> begin_main; // Begins rendering to the window (set by begin_frame).
@@ -380,13 +420,9 @@ public:
     const VulkanRenderTarget* target = nullptr;
     void (*image_barrier_fn)(VkCommandBuffer, VkImage, VkImageAspectFlags, std::uint32_t, VkImageLayout, VkImageLayout,
                              VkPipelineStageFlags2, VkAccessFlags2, VkPipelineStageFlags2, VkAccessFlags2) = nullptr;
-
-    // Per-frame shader data ring, set up by begin_frame().
-    std::byte* data_base = nullptr;
-    VkDeviceSize data_capacity = 0;
-    VkDeviceSize data_cursor = 0;
-    VkDeviceSize data_alignment = 256;
-    VkDescriptorSet data_set = VK_NULL_HANDLE;
+    VulkanDevice* device = nullptr;
+    VkFormat color_format = VK_FORMAT_UNDEFINED; // Every pass's (the window's and the targets').
+    ShaderDataRing* ring = nullptr;              // Set up by begin_frame().
 
 private:
     const VulkanPipeline& require_pipeline() const {
@@ -395,6 +431,36 @@ private:
         }
         return *pipeline;
     }
+
+    // Begins recording `c` to run inside the pass, its viewport the pass's.
+    void begin_secondary(VkCommandBuffer c) const {
+        VkCommandBufferInheritanceRenderingInfo rendering{VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_RENDERING_INFO};
+        rendering.colorAttachmentCount = 1;
+        rendering.pColorAttachmentFormats = &color_format;
+        rendering.depthAttachmentFormat = kDepthFormat;
+        rendering.rasterizationSamples = samples;
+        VkCommandBufferInheritanceInfo inheritance{VK_STRUCTURE_TYPE_COMMAND_BUFFER_INHERITANCE_INFO};
+        inheritance.pNext = &rendering;
+        VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+        begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT | VK_COMMAND_BUFFER_USAGE_RENDER_PASS_CONTINUE_BIT;
+        begin.pInheritanceInfo = &inheritance;
+        check(vkBeginCommandBuffer(c, &begin), "vkBeginCommandBuffer (secondary)");
+        const VkViewport viewport{0, 0, static_cast<float>(pass_extent.width), static_cast<float>(pass_extent.height),
+                                  0, 1};
+        const VkRect2D scissor{{0, 0}, pass_extent};
+        vkCmdSetViewport(c, 0, 1, &viewport);
+        vkCmdSetScissor(c, 0, 1, &scissor);
+    }
+    void open_segment();
+    void close_segment() {
+        check(vkEndCommandBuffer(cmd), "vkEndCommandBuffer (secondary)");
+        vkCmdExecuteCommands(primary, 1, &cmd);
+        cmd = primary;
+        pipeline = nullptr;
+    }
+
+    bool part_ = false; // A part recorded in parallel (record_parallel).
+    VkExtent2D pass_extent{};
 };
 
 class VulkanDevice final : public Device {
@@ -429,6 +495,9 @@ public:
                 vkDestroyFence(device_, f.fence, nullptr);
                 vkDestroySemaphore(device_, f.image_available, nullptr);
                 vkDestroyCommandPool(device_, f.pool, nullptr);
+                for (const PartPool& part : f.parts) {
+                    vkDestroyCommandPool(device_, part.pool, nullptr);
+                }
             }
             vkDestroyCommandPool(device_, upload_pool_, nullptr);
             vkDestroyDescriptorPool(device_, shader_data_pool_, nullptr);
@@ -455,7 +524,13 @@ public:
     VmaAllocator allocator() const { return allocator_; }
 
     // Destroys GPU objects once no in-flight frame can still use them.
-    void defer(std::function<void()> fn) { deletions_.emplace_back(frame_counter_, std::move(fn)); }
+    void defer(std::function<void()> fn) {
+        const std::lock_guard lock(mutex_);
+        deletions_.emplace_back(frame_counter_, std::move(fn));
+    }
+    // Held while objects are made or destroyed, which parts recorded in
+    // parallel may do at once (rhi::Device).
+    std::recursive_mutex& mutex() { return mutex_; }
 
     DeviceInfo info() const override { return {"Vulkan 1.3", adapter_name_}; }
     std::uint32_t frame_width() const override { return extent_.width; }
@@ -504,6 +579,7 @@ public:
     }
 
     std::unique_ptr<Buffer> create_buffer(const BufferDesc& desc, std::span<const std::byte> data) override {
+        const std::lock_guard lock(mutex_);
         if (desc.size == 0 || data.size() > desc.size) {
             throw std::invalid_argument("bad buffer size");
         }
@@ -531,6 +607,7 @@ public:
 
     std::unique_ptr<Texture> create_texture(const TextureDesc& desc,
                                             std::span<const std::span<const std::byte>> mips) override {
+        const std::lock_guard lock(mutex_);
         if (desc.width == 0 || desc.height == 0 || desc.mip_levels == 0 || mips.size() > desc.mip_levels) {
             throw std::invalid_argument("bad texture description");
         }
@@ -607,6 +684,7 @@ public:
     }
 
     std::unique_ptr<Sampler> create_sampler(const SamplerDesc& desc) override {
+        const std::lock_guard lock(mutex_);
         VkSamplerCreateInfo info{VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
         const VkFilter filter = desc.filter == Filter::Linear ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
         info.magFilter = filter;
@@ -625,6 +703,7 @@ public:
 
     std::unique_ptr<RenderTarget> create_render_target(std::uint32_t width, std::uint32_t height,
                                                        std::uint32_t sample_count) override {
+        const std::lock_guard lock(mutex_);
         if (width == 0 || height == 0) {
             throw std::invalid_argument("bad render target size");
         }
@@ -684,6 +763,7 @@ public:
     }
 
     std::unique_ptr<Pipeline> create_pipeline(const PipelineDesc& desc) override {
+        const std::lock_guard lock(mutex_);
         std::vector<VkDescriptorSetLayoutBinding> bindings;
         bindings.push_back({0, VK_DESCRIPTOR_TYPE_SAMPLER, 1, VK_SHADER_STAGE_FRAGMENT_BIT, nullptr});
         for (std::uint32_t t = 0; t < desc.texture_count; ++t) {
@@ -822,6 +902,7 @@ public:
 
     std::unique_ptr<BindGroup> create_bind_group(const Pipeline& pipeline, const Sampler& sampler,
                                                  std::span<const Texture* const> textures) override {
+        const std::lock_guard lock(mutex_);
         const auto& p = static_cast<const VulkanPipeline&>(pipeline);
         if (textures.size() != p.texture_count()) {
             throw std::invalid_argument("bind group texture count does not match the pipeline");
@@ -903,6 +984,11 @@ public:
         }
         check(vkResetFences(device_, 1, &frame.fence), "vkResetFences");
         check(vkResetCommandPool(device_, frame.pool, 0), "vkResetCommandPool");
+        frame.segments_used = 0;
+        for (PartPool& part : frame.parts) {
+            check(vkResetCommandPool(device_, part.pool, 0), "vkResetCommandPool (part)");
+            part.used = 0;
+        }
         // The output gamma: the frame is drawn into a copy of the window's
         // size, and shown through the gamma pass at end_frame().
         gamma_frame_ = std::abs(output_gamma_ - 1.0f) > 1e-4f;
@@ -914,13 +1000,17 @@ public:
         begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         check(vkBeginCommandBuffer(frame.cmd, &begin), "vkBeginCommandBuffer");
 
+        ring_.base = frame.data_mapped;
+        ring_.capacity = kShaderDataPerFrame;
+        ring_.cursor.store(0);
+        ring_.alignment = storage_alignment_;
+        ring_.set = frame.data_set;
         command_list_.cmd = frame.cmd;
+        command_list_.primary = frame.cmd;
         command_list_.pipeline = nullptr;
-        command_list_.data_base = frame.data_mapped;
-        command_list_.data_capacity = kShaderDataPerFrame;
-        command_list_.data_cursor = 0;
-        command_list_.data_alignment = storage_alignment_;
-        command_list_.data_set = frame.data_set;
+        command_list_.ring = &ring_;
+        command_list_.device = this;
+        command_list_.color_format = swapchain_format_;
         command_list_.target = nullptr;
         command_list_.main_begun = false;
         command_list_.window_extent = extent_;
@@ -984,13 +1074,45 @@ public:
         rendering.colorAttachmentCount = 1;
         rendering.pColorAttachments = &color;
         rendering.pDepthAttachment = &depth;
-        vkCmdBeginRendering(frame.cmd, &rendering);
-
-        const VkViewport viewport{0, 0, static_cast<float>(extent_.width), static_cast<float>(extent_.height), 0, 1};
-        const VkRect2D scissor{{0, 0}, extent_};
-        vkCmdSetViewport(frame.cmd, 0, 1, &viewport);
-        vkCmdSetScissor(frame.cmd, 0, 1, &scissor);
         command_list_.samples = window_samples_;
+        command_list_.begin_rendering(rendering);
+    }
+
+    // A secondary command buffer for the pass being drawn, from the frame's
+    // own pool (VulkanCommandList's segments).
+    VkCommandBuffer take_segment() {
+        Frame& frame = frames_[frame_index_];
+        if (frame.segments_used == frame.segments.size()) {
+            frame.segments.push_back(allocate_secondary(frame.pool));
+        }
+        return frame.segments[frame.segments_used++];
+    }
+    // One for part `part` of record_parallel, from that part's own pool,
+    // which only the thread recording the part uses meanwhile.
+    VkCommandBuffer take_part_buffer(std::size_t part) {
+        Frame& frame = frames_[frame_index_];
+        while (frame.parts.size() <= part) {
+            VkCommandPoolCreateInfo info{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+            info.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
+            info.queueFamilyIndex = queue_family_;
+            PartPool pool;
+            check(vkCreateCommandPool(device_, &info, nullptr, &pool.pool), "vkCreateCommandPool (part)");
+            frame.parts.push_back(std::move(pool));
+        }
+        PartPool& pool = frame.parts[part];
+        if (pool.used == pool.buffers.size()) {
+            pool.buffers.push_back(allocate_secondary(pool.pool));
+        }
+        return pool.buffers[pool.used++];
+    }
+    VkCommandBuffer allocate_secondary(VkCommandPool pool) {
+        VkCommandBufferAllocateInfo alloc{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+        alloc.commandPool = pool;
+        alloc.level = VK_COMMAND_BUFFER_LEVEL_SECONDARY;
+        alloc.commandBufferCount = 1;
+        VkCommandBuffer cmd = VK_NULL_HANDLE;
+        check(vkAllocateCommandBuffers(device_, &alloc, &cmd), "vkAllocateCommandBuffers (secondary)");
+        return cmd;
     }
 
     void end_frame() override {
@@ -1003,7 +1125,7 @@ public:
             command_list_.end_render_target();
         }
         command_list_.ensure_pass(); // Clears the window even if nothing was drawn to it.
-        vkCmdEndRendering(frame.cmd);
+        command_list_.end_rendering();
         const VkImage image = swapchain_images_[image_index_];
         if (gamma_frame_) {
             draw_gamma(frame.cmd, image);
@@ -1016,8 +1138,8 @@ public:
                           VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_NONE, 0);
         }
         check(vkEndCommandBuffer(frame.cmd), "vkEndCommandBuffer");
-        if (command_list_.data_cursor > 0) {
-            check(vmaFlushAllocation(allocator_, frame.data_allocation, 0, command_list_.data_cursor), "flush shader data");
+        if (const VkDeviceSize used = std::min(ring_.cursor.load(), kShaderDataPerFrame); used > 0) {
+            check(vmaFlushAllocation(allocator_, frame.data_allocation, 0, used), "flush shader data");
         }
 
         VkSemaphoreSubmitInfo wait{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
@@ -1186,6 +1308,11 @@ private:
                       VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_PIPELINE_STAGE_2_COPY_BIT, 0, VK_PIPELINE_STAGE_2_NONE, 0);
     }
 
+    struct PartPool {
+        VkCommandPool pool = VK_NULL_HANDLE;
+        std::vector<VkCommandBuffer> buffers;
+        std::size_t used = 0;
+    };
     struct Frame {
         VkCommandPool pool = VK_NULL_HANDLE;
         VkCommandBuffer cmd = VK_NULL_HANDLE;
@@ -1196,6 +1323,11 @@ private:
         VmaAllocation data_allocation = nullptr;
         std::byte* data_mapped = nullptr;
         VkDescriptorSet data_set = VK_NULL_HANDLE;
+        // Secondary command buffers: the passes' segments (from `pool`), and
+        // each part's of record_parallel (from that part's pool).
+        std::vector<VkCommandBuffer> segments;
+        std::size_t segments_used = 0;
+        std::vector<PartPool> parts;
     };
     static constexpr VkDeviceSize kShaderDataPerFrame = 8 * 1024 * 1024;
 
@@ -1793,6 +1925,8 @@ private:
     VkFence upload_fence_ = VK_NULL_HANDLE;
     std::vector<VkDescriptorPool> descriptor_pools_;
     std::vector<std::pair<std::uint64_t, std::function<void()>>> deletions_;
+    std::recursive_mutex mutex_; // See mutex().
+    ShaderDataRing ring_;
 
     // The output gamma (set_output_gamma).
     float output_gamma_ = 1.0f;
@@ -1803,6 +1937,80 @@ private:
     std::unique_ptr<BindGroup> gamma_group_;
     std::unique_ptr<Buffer> gamma_indices_;
 };
+
+void VulkanCommandList::open_segment() {
+    cmd = device->take_segment();
+    begin_secondary(cmd);
+    pipeline = nullptr;
+}
+
+// OPENBL_PARALLEL_RECORDING=0: parts recorded one after another on the
+// calling thread, into its own commands (for comparing).
+bool parallel_recording() {
+    static const bool on = [] {
+        const char* value = std::getenv("OPENBL_PARALLEL_RECORDING");
+        return !(value && std::string_view(value) == "0");
+    }();
+    return on;
+}
+
+void VulkanCommandList::record_parallel(std::size_t count,
+                                        const std::function<void(std::size_t, CommandList&)>& part) {
+    if (part_ || count < 2 || !parallel_recording() || core::JobPool::shared().workers() == 0) {
+        CommandList::record_parallel(count, part);
+        return;
+    }
+    ensure_pass();
+    // Each part into a secondary of its own; what this list recorded so far
+    // runs before them, what it records next after them.
+    std::vector<VkCommandBuffer> buffers(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        buffers[i] = device->take_part_buffer(i);
+    }
+    close_segment();
+    std::vector<char> recorded(count, 0);
+    std::exception_ptr error;
+    try {
+        core::JobPool::shared().parallel_for(count, [&](std::size_t i) {
+            VulkanCommandList list;
+            list.part_ = true;
+            list.cmd = buffers[i];
+            list.samples = samples;
+            list.target = target;
+            list.main_begun = main_begun;
+            list.window_extent = window_extent;
+            list.pass_extent = pass_extent;
+            list.color_format = color_format;
+            list.ring = ring;
+            list.device = device;
+            list.begin_secondary(buffers[i]);
+            try {
+                part(i, list);
+            } catch (...) {
+                vkEndCommandBuffer(buffers[i]);
+                recorded[i] = 1;
+                throw;
+            }
+            check(vkEndCommandBuffer(buffers[i]), "vkEndCommandBuffer (part)");
+            recorded[i] = 1;
+        });
+    } catch (...) {
+        error = std::current_exception();
+    }
+    std::vector<VkCommandBuffer> run;
+    for (std::size_t i = 0; i < count; ++i) {
+        if (recorded[i]) {
+            run.push_back(buffers[i]);
+        }
+    }
+    if (!run.empty()) {
+        vkCmdExecuteCommands(primary, static_cast<std::uint32_t>(run.size()), run.data());
+    }
+    open_segment();
+    if (error) {
+        std::rethrow_exception(error);
+    }
+}
 
 VulkanBuffer::~VulkanBuffer() {
     VmaAllocator a = device_.allocator();
@@ -1853,15 +2061,24 @@ VkPipeline VulkanPipeline::handle(VkSampleCountFlagBits samples) const {
                           : samples == VK_SAMPLE_COUNT_4_BIT ? 2
                           : samples == VK_SAMPLE_COUNT_2_BIT ? 1
                                                              : 0;
-    if (!variants_[i]) {
-        variants_[i] = device_.build_pipeline(build_, samples);
+    VkPipeline p = variants_[i].load(std::memory_order_acquire);
+    if (!p) {
+        const std::lock_guard lock(device_.mutex());
+        p = variants_[i].load(std::memory_order_relaxed);
+        if (!p) {
+            p = device_.build_pipeline(build_, samples);
+            variants_[i].store(p, std::memory_order_release);
+        }
     }
-    return variants_[i];
+    return p;
 }
 
 VulkanPipeline::~VulkanPipeline() {
     VkDevice d = device_.handle();
-    const auto v = variants_;
+    std::array<VkPipeline, 4> v{};
+    for (std::size_t i = 0; i < v.size(); ++i) {
+        v[i] = variants_[i].load();
+    }
     VkShaderModule vs = build_.vs, ps = build_.ps;
     VkPipelineLayout l = build_.layout;
     VkDescriptorSetLayout s = set_layout_;
