@@ -1,7 +1,13 @@
 #include "openbl/anim/cloth.hpp"
 
 #include <algorithm>
+#include <cfloat>
 #include <cmath>
+
+// StudioRender.dll's cloth (docs/ANIMATION.md#cloth): the piece object made
+// at 0x2c001850, its frame at 0x2c001e50, the substep's integration at
+// 0x2c002a30, the constraint groups at 0x2c002d90 (SSE) and 0x2c0030a0, the
+// collisions at 0x2c0031a0.
 
 namespace openbl::anim {
 
@@ -12,139 +18,279 @@ float dot(const Vec3& a, const Vec3& b) { return a[0] * b[0] + a[1] * b[1] + a[2
 Vec3 cross(const Vec3& a, const Vec3& b) {
     return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
 }
+void add_scaled(Vec3& a, const Vec3& d, float s) {
+    for (int k = 0; k < 3; ++k) {
+        a[k] += d[k] * s;
+    }
+}
+// `frac` of the way from a to b, as the original sums it.
+Vec3 lerp(const Vec3& a, const Vec3& b, float frac) {
+    const float keep = 1.0f - frac;
+    return {frac * b[0] + keep * a[0], frac * b[1] + keep * a[1], frac * b[2] + keep * a[2]};
+}
+// Source's VectorNormalize: divides by the length plus FLT_EPSILON (so a zero
+// vector stays zero) and returns the length.
+float normalize(Vec3& v) {
+    const float length = std::sqrt(dot(v, v));
+    const float inverse = 1.0f / (length + FLT_EPSILON);
+    for (float& c : v) {
+        c *= inverse;
+    }
+    return length;
+}
 
 } // namespace
 
 ClothSimulation::ClothSimulation(const formats::MdlCloth& cloth, std::span<const Vec3> skinned, ClothSettings settings)
-    : attached_(std::min<std::uint32_t>(cloth.attached_particles, static_cast<std::uint32_t>(cloth.particles.size()))),
-      constraints_(cloth.constraints), triangles_(cloth.triangles), settings_(settings) {
-    positions_.assign(cloth.particles.size(), Vec3{});
+    : gravity_(settings.gravity * cloth.parameter),
+      attached_(std::min<std::uint32_t>(cloth.attached_particles, static_cast<std::uint32_t>(cloth.particles.size()))),
+      triangles_(cloth.triangles), settings_(settings) {
+    const std::size_t n = cloth.particles.size();
+    positions_.assign(n, Vec3{});
+    previous_.assign(n, Vec3{});
+    // Drop references the file could not satisfy, so steps need no checks.
+    // The first group keeps its length and the SSE solver's half weights
+    // (0x2c0019a0); the second its squared length and whole weights.
+    const std::size_t primary = std::min<std::size_t>(cloth.primary_constraints, cloth.constraints.size());
+    for (std::size_t i = 0; i < cloth.constraints.size(); ++i) {
+        const formats::MdlClothConstraint& c = cloth.constraints[i];
+        if (c.a >= n || c.b >= n) {
+            continue;
+        }
+        if (i < primary) {
+            primary_.push_back({c.a, c.b, 0.5f * c.weight_a, 0.5f * c.weight_b, std::sqrt(c.rest_length_squared)});
+        } else {
+            secondary_.push_back({c.a, c.b, c.weight_a, c.weight_b, c.rest_length_squared});
+        }
+    }
+    std::erase_if(triangles_, [n](const auto& t) { return t[0] >= n || t[1] >= n || t[2] >= n; });
+    start(skinned);
+}
+
+void ClothSimulation::restart(std::span<const Vec3> skinned) {
+    last_capsules_.clear();
+    last_spheres_.clear();
+    last_model_capsules_ = 0;
+    have_last_ = false;
+    pending_ = 0.0f;
+    start(skinned);
+}
+
+void ClothSimulation::start(std::span<const Vec3> skinned) {
     for (std::size_t i = 0; i < positions_.size() && i < skinned.size(); ++i) {
         positions_[i] = skinned[i];
     }
+    attached_from_.assign(positions_.begin(), positions_.begin() + attached_);
+    attached_to_ = attached_from_;
+    last_substep_ = 1.0f;
+    // Settle where last frame's colliders stood (none for a new piece). It
+    // starts at rest, and the original keeps each particle's motion through
+    // the settling: none.
+    capsule_from_.assign(last_capsules_.size(), -1);
+    spheres_from_ = false;
+    sweep(1.0f, last_capsules_, last_spheres_);
+    for (std::uint32_t pass = 0; pass < settings_.settle_passes; ++pass) {
+        solve_primary();
+        solve_secondary();
+        solve_primary();
+        collide(swept_capsules_, swept_spheres_);
+    }
     previous_ = positions_;
-    primary_ = std::min<std::size_t>(cloth.primary_constraints, constraints_.size());
-    // Drop references the file could not satisfy, so steps need no checks.
-    const std::size_t n = positions_.size();
-    const auto bad = [n](const formats::MdlClothConstraint& c) { return c.a >= n || c.b >= n; };
-    primary_ -= static_cast<std::size_t>(std::count_if(constraints_.begin(), constraints_.begin() + primary_, bad));
-    std::erase_if(constraints_, bad);
-    std::erase_if(triangles_, [n](const auto& t) { return t[0] >= n || t[1] >= n || t[2] >= n; });
 }
 
-void ClothSimulation::update(float dt, std::span<const Vec3> skinned, std::span<const ClothCapsule> capsules) {
-    pending_ = std::min(pending_ + std::max(dt, 0.0f), settings_.step * static_cast<float>(settings_.max_steps));
-    while (pending_ >= settings_.step) {
-        step(skinned, capsules);
-        pending_ -= settings_.step;
+void ClothSimulation::update(float dt, std::span<const Vec3> skinned, std::span<const ClothCapsule> capsules,
+                             std::span<const ClothSphere> spheres) {
+    pending_ += std::max(dt, 0.0f);
+    if (pending_ > settings_.reset_gap) {
+        // The original starts again and then steps the whole frame.
+        start(skinned);
+    } else if (pending_ > 0.0f) {
+        for (std::size_t i = 0; i < attached_ && i < skinned.size(); ++i) {
+            attached_to_[i] = skinned[i];
+        }
+        if (settings_.teleport > 0.0f) {
+            for (std::size_t i = 0; i < attached_; ++i) {
+                const Vec3 d = sub(attached_to_[i], attached_from_[i]);
+                if (dot(d, d) > settings_.teleport * settings_.teleport) {
+                    start(skinned);
+                    have_last_ = false; // Nor are the colliders swept across.
+                    break;
+                }
+            }
+        }
+    }
+    if (pending_ <= 0.0f) {
+        return;
+    }
+    // Which of last frame's colliders each of this frame's was (0x2c002065):
+    // the model's by order, while their counts hold; the others by id.
+    std::uint32_t model_capsules = 0;
+    while (model_capsules < capsules.size() && capsules[model_capsules].id == 0) {
+        ++model_capsules;
+    }
+    const bool matched =
+        have_last_ && model_capsules == last_model_capsules_ && spheres.size() == last_spheres_.size();
+    capsule_from_.assign(capsules.size(), -1);
+    if (matched) {
+        for (std::size_t i = 0; i < capsules.size(); ++i) {
+            if (i < model_capsules) {
+                capsule_from_[i] = static_cast<std::int32_t>(i);
+            } else if (capsules[i].id != 0) {
+                for (std::size_t j = 0; j < last_capsules_.size(); ++j) {
+                    if (last_capsules_[j].id == capsules[i].id) {
+                        capsule_from_[i] = static_cast<std::int32_t>(j);
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    spheres_from_ = matched;
+
+    const auto steps = std::clamp<std::uint32_t>(static_cast<std::uint32_t>(std::ceil(pending_ * settings_.substep_rate)),
+                                                 1u, settings_.max_substeps);
+    const float share = 1.0f / static_cast<float>(steps);
+    const float h = share * pending_;
+    for (std::uint32_t k = 1; k <= steps; ++k) {
+        const float frac = static_cast<float>(k) / static_cast<float>(steps);
+        integrate(h, frac);
+        solve_primary();
+        solve_secondary();
+        solve_primary();
+        sweep(frac, capsules, spheres);
+        collide(swept_capsules_, swept_spheres_);
+    }
+    attached_from_ = attached_to_;
+    last_capsules_.assign(capsules.begin(), capsules.end());
+    last_spheres_.assign(spheres.begin(), spheres.end());
+    last_model_capsules_ = model_capsules;
+    have_last_ = true;
+    pending_ = 0.0f;
+    // OpenBL's guard: a piece gone non-finite starts again.
+    for (const Vec3& p : positions_) {
+        if (!std::isfinite(p[0]) || !std::isfinite(p[1]) || !std::isfinite(p[2])) {
+            start(skinned);
+            break;
+        }
     }
 }
 
-void ClothSimulation::step(std::span<const Vec3> skinned, std::span<const ClothCapsule> capsules) {
-    const std::size_t n = std::min(positions_.size(), skinned.size());
-    // Attached particles follow the skeleton; their motion carries into the
-    // free ones through the constraints.
-    for (std::size_t i = 0; i < attached_ && i < n; ++i) {
+void ClothSimulation::integrate(float h, float frac) {
+    // Attached particles: `frac` of the way through the frame's skeleton motion.
+    for (std::size_t i = 0; i < attached_; ++i) {
         previous_[i] = positions_[i];
-        positions_[i] = skinned[i];
+        positions_[i] = lerp(attached_from_[i], attached_to_[i], frac);
     }
-    // Verlet integration with damping and gravity for the free particles.
-    const float keep = 1.0f - settings_.damping;
-    const float fall = settings_.gravity * settings_.step * settings_.step;
-    for (std::size_t i = attached_; i < n; ++i) {
+    // Free ones: Verlet, their last motion kept 0.97 × (this substep over the
+    // last), and gravity.
+    const float carry = settings_.damping * (h / last_substep_);
+    last_substep_ = h;
+    const float grow = 1.0f + carry;
+    const float fall = gravity_ * h * h;
+    for (std::size_t i = attached_; i < positions_.size(); ++i) {
         Vec3& p = positions_[i];
-        const Vec3 velocity = sub(p, previous_[i]);
-        previous_[i] = p;
+        Vec3& q = previous_[i];
+        const Vec3 now = p;
         for (int k = 0; k < 3; ++k) {
-            p[k] += velocity[k] * keep;
+            p[k] = grow * now[k] - carry * q[k];
         }
         p[2] -= fall;
-        // Towards the authored shape.
-        for (int k = 0; k < 3; ++k) {
-            p[k] += (skinned[i][k] - p[k]) * settings_.shape_stiffness;
-        }
+        q = now;
     }
-    // Clothing on the body: the direction out from the nearest capsule axis
-    // at each particle's skinned position (zero where no capsule is near).
-    body_out_.assign(n, Vec3{});
-    if (settings_.body_reach > 0.0f) {
-        for (std::size_t i = attached_; i < n; ++i) {
-            float best = settings_.body_reach;
-            for (const ClothCapsule& cap : capsules) {
-                const Vec3 axis = sub(cap.end, cap.start);
-                const float len2 = dot(axis, axis);
-                const Vec3 rel = sub(skinned[i], cap.start);
-                const float t = len2 > 0.0f ? std::clamp(dot(rel, axis) / len2, 0.0f, 1.0f) : 0.0f;
-                const Vec3 out = sub(rel, Vec3{axis[0] * t, axis[1] * t, axis[2] * t});
-                const float dist = std::sqrt(dot(out, out));
-                if (dist > 1e-4f && dist - cap.radius < best) {
-                    best = dist - cap.radius;
-                    body_out_[i] = {out[0] / dist, out[1] / dist, out[2] / dist};
-                }
-            }
-        }
+}
+
+void ClothSimulation::solve_primary() {
+    // Each pair back to its length, each end moved by its half weight (the
+    // weights' magnitudes sum to 2, an attached end's is 0). The original's
+    // SSE path takes four pairs at once from one reading of the positions;
+    // its batches share no free particle, so taking them in order is the same.
+    for (const Constraint& c : primary_) {
+        Vec3& a = positions_[c.a];
+        Vec3& b = positions_[c.b];
+        const Vec3 d = sub(b, a);
+        const float s = 1.0f - c.rest / std::sqrt(dot(d, d) + 1e-4f);
+        add_scaled(a, d, s * c.weight_a);
+        add_scaled(b, d, s * c.weight_b);
     }
-    for (std::uint32_t it = 0; it < settings_.iterations; ++it) {
-        // Distance constraints, with the square root approximated around the
-        // rest length: d *= rest^2 / (|d|^2 + rest^2) - 1/2. Each end moves by
-        // its weight times that (the weights' magnitudes sum to 2, and an
-        // attached end weighs 0). The second group's rest lengths are a
-        // fraction of the bind distance (the same per piece, 0.001 to 1 of its
-        // square) and act only as a minimum: they stop the cloth collapsing.
-        for (std::size_t i = 0; i < constraints_.size(); ++i) {
-            const auto& c = constraints_[i];
-            Vec3& a = positions_[c.a];
-            Vec3& b = positions_[c.b];
-            Vec3 d = sub(b, a);
-            const float rest2 = c.rest_length_squared;
-            const float d2 = dot(d, d);
-            if (i >= primary_ && d2 >= rest2) {
-                continue;
-            }
-            const float f = rest2 / (d2 + rest2) - 0.5f;
-            for (int k = 0; k < 3; ++k) {
-                d[k] *= f;
-                a[k] -= c.weight_a * d[k];
-                b[k] -= c.weight_b * d[k];
-            }
+}
+
+void ClothSimulation::solve_secondary() {
+    // Pairs only kept apart: closer than their length, pushed out by the
+    // square root's approximation around it.
+    for (const Constraint& c : secondary_) {
+        Vec3& a = positions_[c.a];
+        Vec3& b = positions_[c.b];
+        const Vec3 d = sub(a, b);
+        const float d2 = dot(d, d);
+        if (!(d2 <= c.rest)) {
+            continue;
         }
-        // Push free particles out of the capsules.
-        for (const ClothCapsule& cap : capsules) {
-            const Vec3 axis = sub(cap.end, cap.start);
-            const float len2 = dot(axis, axis);
-            for (std::size_t i = attached_; i < n; ++i) {
-                Vec3& p = positions_[i];
-                const Vec3 rel = sub(p, cap.start);
-                const float t = len2 > 0.0f ? std::clamp(dot(rel, axis) / len2, 0.0f, 1.0f) : 0.0f;
-                const Vec3 closest{cap.start[0] + axis[0] * t, cap.start[1] + axis[1] * t, cap.start[2] + axis[2] * t};
-                const Vec3 out = sub(p, closest);
-                const float dist2 = dot(out, out);
-                if (dist2 >= cap.radius * cap.radius || dist2 < 1e-12f) {
-                    continue;
-                }
-                const float scale = cap.radius / std::sqrt(dist2);
-                for (int k = 0; k < 3; ++k) {
-                    p[k] = closest[k] + out[k] * scale;
-                }
-            }
-        }
-        // Keep clothing from sinking into the body.
-        for (std::size_t i = attached_; i < n; ++i) {
-            const Vec3& out = body_out_[i];
-            const float depth = dot(sub(positions_[i], skinned[i]), out) + settings_.body_margin;
-            if (depth < 0.0f) {
-                for (int k = 0; k < 3; ++k) {
-                    positions_[i][k] -= out[k] * depth;
-                }
-            }
-        }
+        const float f = c.rest / (d2 + c.rest) - 0.5f;
+        add_scaled(a, d, f * c.weight_a);
+        add_scaled(b, d, f * c.weight_b);
     }
-    for (std::size_t i = attached_; i < n; ++i) {
-        const Vec3 off = sub(positions_[i], skinned[i]);
-        if (!(dot(off, off) <= settings_.max_stray * settings_.max_stray)) { // Also catches NaN.
-            std::copy(skinned.begin(), skinned.begin() + static_cast<std::ptrdiff_t>(n), positions_.begin());
-            std::copy(skinned.begin(), skinned.begin() + static_cast<std::ptrdiff_t>(n), previous_.begin());
-            break;
+}
+
+void ClothSimulation::sweep(float frac, std::span<const ClothCapsule> capsules, std::span<const ClothSphere> spheres) {
+    swept_capsules_.resize(capsules.size());
+    for (std::size_t i = 0; i < capsules.size(); ++i) {
+        const ClothCapsule& to = capsules[i];
+        Capsule& c = swept_capsules_[i];
+        c.start = to.start;
+        c.end = to.end;
+        if (i < capsule_from_.size() && capsule_from_[i] >= 0) {
+            const ClothCapsule& from = last_capsules_[static_cast<std::size_t>(capsule_from_[i])];
+            c.start = lerp(from.start, to.start, frac);
+            c.end = lerp(from.end, to.end, frac);
+        }
+        c.axis = sub(c.end, c.start);
+        c.length = normalize(c.axis);
+        c.radius = to.radius;
+    }
+    swept_spheres_.resize(spheres.size());
+    for (std::size_t i = 0; i < spheres.size(); ++i) {
+        swept_spheres_[i].centre =
+            spheres_from_ && i < last_spheres_.size() ? lerp(last_spheres_[i].centre, spheres[i].centre, frac)
+                                                      : spheres[i].centre;
+        swept_spheres_[i].radius = spheres[i].radius;
+    }
+}
+
+void ClothSimulation::collide(std::span<const Capsule> capsules, std::span<const Sphere> spheres) {
+    // By triangles: the plane touching the collider below the triangle's first
+    // particle, and the other two pushed out to it when behind it.
+    for (const auto& t : triangles_) {
+        const Vec3& a = positions_[t[0]];
+        Vec3& b = positions_[t[1]];
+        Vec3& c = positions_[t[2]];
+        const auto push = [&](const Vec3& n, float distance, float radius) {
+            const float plane = dot(n, a) - distance + radius;
+            const float db = plane - dot(n, b);
+            const float dc = plane - dot(n, c);
+            if (db > 0.0f) {
+                add_scaled(b, n, db);
+            }
+            if (dc > 0.0f) {
+                add_scaled(c, n, dc);
+            }
+        };
+        for (const Capsule& cap : capsules) {
+            Vec3 out = sub(a, cap.start);
+            const float along = dot(out, cap.axis);
+            if (along > 0.0f) {
+                if (along < cap.length) {
+                    add_scaled(out, cap.axis, -along);
+                } else {
+                    out = sub(a, cap.end);
+                }
+            }
+            const float distance = normalize(out);
+            push(out, distance, cap.radius);
+        }
+        for (const Sphere& s : spheres) {
+            Vec3 out = sub(a, s.centre);
+            const float distance = normalize(out);
+            push(out, distance, s.radius);
         }
     }
 }

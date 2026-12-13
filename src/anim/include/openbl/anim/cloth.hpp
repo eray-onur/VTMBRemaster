@@ -1,10 +1,11 @@
 #pragma once
 
-// Particle cloth for hair, skirts and coats (docs/ANIMATION.md): the model's
-// cloth pieces (formats::MdlCloth) simulated with Verlet integration and the
-// model's own distance constraints, relaxed Jakobsen-style with their stored
-// weights, colliding with the model's capsules. The first particles of a piece
-// are attached: they follow the skeleton exactly.
+// Particle cloth for hair, skirts and coats, as StudioRender.dll simulates it
+// (docs/ANIMATION.md#cloth): the model's cloth pieces (formats::MdlCloth) in
+// world space, stepped at 300 substeps a second by Verlet integration under
+// the piece's own gravity, held by its two constraint groups, its triangles
+// kept out of the model's capsules and spheres and the player's capsule. The
+// first particles of a piece are attached: they follow the skeleton.
 
 #include "openbl/formats/mdl.hpp"
 
@@ -17,43 +18,51 @@ namespace openbl::anim {
 
 using Vec3 = std::array<float, 3>;
 
+// StudioRender.dll's constants (0x2c001e50, 0x2c002a30, 0x2c0029c0); the
+// struct exists so tests can change them.
 struct ClothSettings {
-    float gravity = 386.0f;          // Units (inches) per second squared, along -z in model space.
-    float damping = 0.02f;           // Fraction of velocity lost per step.
-    std::uint32_t iterations = 4;    // Constraint relaxation passes per step.
-    float step = 1.0f / 60.0f;       // Fixed time step, seconds.
-    std::uint32_t max_steps = 6;     // Per update; longer gaps are not caught up.
-    // Pull of each free particle towards its skinned (authored) position, per
-    // step: keeps the authored silhouette while the cloth swings. 0 = none.
-    float shape_stiffness = 0.02f;
-    // If a particle ends a step farther than this from its skinned position
-    // (a teleport, or a bad frame), the piece restarts from the skinned shape.
-    float max_stray = 64.0f;
-    // Free particles whose skinned position lies within this distance of a
-    // capsule's surface are clothing on the body: they may not sink deeper
-    // than `body_margin` behind their skinned position, measured away from
-    // the capsule's axis. The capsules alone are too thin to keep a skirt
-    // out of the hips. 0 = off.
-    float body_reach = 8.0f;
-    float body_margin = 0.25f;
+    float gravity = 384.0f;            // Units/s² down (world -z), times the piece's gravity scale.
+    float damping = 0.97f;             // Share of a substep's motion carried into the next (times dt over the last dt).
+    float substep_rate = 300.0f;       // A frame of dt seconds takes ceil(dt × this) substeps,
+    std::uint32_t max_substeps = 30;   // at most this many.
+    std::uint32_t settle_passes = 15;  // Constraint and collision passes as a piece starts.
+    float reset_gap = 0.25f;           // A frame longer than this starts the piece again from its skinned shape.
+    // OpenBL's: the attached particles jumping farther than this in one frame
+    // (a teleport) start the piece again rather than drag it across. 0: off.
+    float teleport = 64.0f;
 };
 
-// A collision capsule in model space (start, end, radius).
+// A capsule in world space. The model's own have id 0 and come first, in the
+// model's order; others (the player's, id 1) are told apart by id. Each is
+// swept from where it was last frame to where it is over the substeps.
 struct ClothCapsule {
     Vec3 start{}, end{};
+    float radius = 0.0f;
+    std::int32_t id = 0;
+};
+
+// A sphere in world space, in the model's order.
+struct ClothSphere {
+    Vec3 centre{};
     float radius = 0.0f;
 };
 
 class ClothSimulation {
 public:
     // `skinned`: every particle's position with the current skinning (the
-    // authored shape); the cloth starts there.
+    // authored shape), in world space. The cloth starts there and relaxes
+    // settle_passes passes.
     ClothSimulation(const formats::MdlCloth& cloth, std::span<const Vec3> skinned, ClothSettings settings = {});
 
-    // Advances by `dt` seconds (in fixed steps). `skinned` gives every
-    // particle's skinned position this frame: attached particles snap to it,
-    // free ones are pulled towards it by shape_stiffness.
-    void update(float dt, std::span<const Vec3> skinned, std::span<const ClothCapsule> capsules);
+    // A frame of `dt` seconds (0: nothing moves). `skinned` gives every
+    // particle's skinned position this frame: the attached ones move there
+    // over the frame's substeps.
+    void update(float dt, std::span<const Vec3> skinned, std::span<const ClothCapsule> capsules,
+                std::span<const ClothSphere> spheres);
+
+    // Starts again from `skinned`, as a new piece (the original drops a piece
+    // that has not been drawn for three frames and makes it anew).
+    void restart(std::span<const Vec3> skinned);
 
     const std::vector<Vec3>& positions() const { return positions_; }
     // Per-particle normals from the piece's triangles (unnormalised sums, then
@@ -63,19 +72,49 @@ public:
     std::size_t particle_count() const { return positions_.size(); }
 
 private:
-    void step(std::span<const Vec3> skinned, std::span<const ClothCapsule> capsules);
+    struct Constraint {
+        std::uint16_t a = 0, b = 0;
+        float weight_a = 0.0f, weight_b = 0.0f;
+        float rest = 0.0f; // First group: the length; second group: its square.
+    };
+    struct Capsule {
+        Vec3 start{}, end{}, axis{}; // axis: unit, start to end.
+        float length = 0.0f, radius = 0.0f;
+    };
+    struct Sphere {
+        Vec3 centre{};
+        float radius = 0.0f;
+    };
 
+    // From `skinned`, then settle_passes passes against last frame's colliders.
+    void start(std::span<const Vec3> skinned);
+    void integrate(float h, float frac);
+    void solve_primary();
+    void solve_secondary();
+    void collide(std::span<const Capsule> capsules, std::span<const Sphere> spheres);
+    // The colliders `frac` of the way from last frame's (where known) to this frame's.
+    void sweep(float frac, std::span<const ClothCapsule> capsules, std::span<const ClothSphere> spheres);
+
+    float gravity_ = 0.0f; // settings.gravity × the piece's scale.
     std::uint32_t attached_ = 0;
-    // The first group keeps its pairs at their rest length; the second only
-    // keeps them from coming closer than theirs (docs/ANIMATION.md).
-    std::vector<formats::MdlClothConstraint> constraints_;
-    std::size_t primary_ = 0; // Constraints in the first group.
+    std::vector<Constraint> primary_, secondary_;
     std::vector<std::array<std::uint16_t, 3>> triangles_;
     ClothSettings settings_;
     std::vector<Vec3> positions_;
     std::vector<Vec3> previous_;
-    std::vector<Vec3> body_out_; // Per particle, this step: out from the nearest capsule, or zero.
-    float pending_ = 0.0f; // Time not yet simulated.
+    // The attached particles' skinned positions at the last frame's end and this frame's.
+    std::vector<Vec3> attached_from_, attached_to_;
+    float last_substep_ = 1.0f; // Seconds; 1 as a piece starts, as the original's.
+    float pending_ = 0.0f;      // Time not yet simulated.
+    // Last frame's colliders, and which of this frame's each was (-1: new).
+    std::vector<ClothCapsule> last_capsules_;
+    std::vector<ClothSphere> last_spheres_;
+    std::uint32_t last_model_capsules_ = 0;
+    bool have_last_ = false;
+    std::vector<std::int32_t> capsule_from_;
+    bool spheres_from_ = false;
+    std::vector<Capsule> swept_capsules_;
+    std::vector<Sphere> swept_spheres_;
 };
 
 } // namespace openbl::anim

@@ -943,9 +943,28 @@ std::pair<std::array<float, 4>, std::array<float, 4>> iris_rows(const EyeballPos
     return {{u.x, u.y, u.z, 0.5f - glm::dot(u, eye.origin)}, {v.x, v.y, v.z, 0.5f - glm::dot(v, eye.origin)}};
 }
 
-// Simulated time a character's cloth gets on its first frame, so it starts
-// settled rather than in the bind pose.
-constexpr float kClothSettleTime = 1.0f;
+// A cloth piece's particles as skinned now, in the world (StudioRender.dll
+// simulates cloth in the world: its bone matrices are pose to world).
+std::vector<anim::Vec3> world_particles(const std::vector<formats::MdlMatrix>& skinning,
+                                        const formats::MdlMatrix& to_world,
+                                        const std::vector<formats::MdlVertex>& particles) {
+    std::vector<anim::Vec3> out;
+    out.reserve(particles.size());
+    for (const auto& v : particles) {
+        out.push_back(transform(to_world, skin(skinning, v)));
+    }
+    return out;
+}
+
+// The player's capsule in the cloth of the characters round it (client.dll
+// 0x10092c00): 18 units round, from its feet 72 units up, 10 units ahead of
+// them along its yaw.
+constexpr float kClothPlayerRadius = 18.0f;
+constexpr float kClothPlayerHeight = 72.0f;
+constexpr float kClothPlayerAhead = 10.0f;
+// The original drops a piece of cloth that has not been drawn for three
+// frames and makes it anew when it is (StudioRender.dll 0x2c001030).
+constexpr std::uint64_t kClothDropFrames = 3;
 
 constexpr std::uint32_t kAlphaTest = 1;
 constexpr std::uint32_t kUnlit = 4;
@@ -1521,15 +1540,12 @@ void CharacterRenderer::start_cloth(Instance& inst) const {
     inst.cloth.clear();
     inst.cloth_data.clear();
     inst.cloth_time.reset();
+    // Made again from the skinning at the first update (cloth_time is empty).
     for (const ClothPiece& piece : inst.model->cloth) {
         if (!cloth_) {
             break;
         }
-        std::vector<anim::Vec3> skinned;
-        for (const auto& v : piece.particles) {
-            skinned.push_back(skin(inst.skinning, v));
-        }
-        inst.cloth.emplace_back(*piece.cloth, skinned);
+        inst.cloth.emplace_back(*piece.cloth, world_particles(inst.skinning, rows_of(inst.transform), piece.particles));
     }
 }
 
@@ -1654,6 +1670,11 @@ void CharacterRenderer::set_view_model(const std::optional<ViewModel>& view, flo
 }
 
 void CharacterRenderer::set_player_body(const std::optional<PlayerBody>& body, float time) {
+    // Where its capsule stands in the others' cloth (in first person too).
+    cloth_player_.reset();
+    if (body) {
+        cloth_player_.emplace(body->feet, body->yaw);
+    }
     if (!body || body->model.empty()) {
         if (player_) {
             instances_[player_->instance].hidden = true;
@@ -2028,6 +2049,7 @@ const CharacterRenderer::Model* CharacterRenderer::load_model(const std::string&
             std::vector<ClothPiece> cloth;
             std::uint32_t cloth_particles = 0;
             std::vector<ClothCapsule> capsules;
+            std::vector<ClothSphere> spheres;
             bool needs_normals = false;
             for (std::size_t b = 0; b < mdl->body_parts.size(); ++b) {
                 const auto& part = mdl->body_parts[b];
@@ -2117,6 +2139,9 @@ const CharacterRenderer::Model* CharacterRenderer::load_model(const std::string&
                 for (const auto& c : mo.cloth_capsules) {
                     capsules.push_back({c.bone, {c.start, c.end, c.radius}});
                 }
+                for (const auto& s : mo.cloth_spheres) {
+                    spheres.push_back({s.bone, {s.centre, s.radius}});
+                }
                 for (std::size_t me = 0; me < mo.meshes.size() && me < lod.meshes.size(); ++me) {
                     const auto tris = lod.meshes[me].triangles();
                     if (tris.empty()) {
@@ -2155,6 +2180,7 @@ const CharacterRenderer::Model* CharacterRenderer::load_model(const std::string&
                 model->cloth = std::move(cloth);
                 model->cloth_particles = cloth_particles;
                 model->cloth_capsules = std::move(capsules);
+                model->cloth_spheres = std::move(spheres);
                 model->vertices = device_.create_buffer({vertices.size() * sizeof(Vertex), rhi::BufferUsage::Vertex},
                                                         std::as_bytes(std::span(vertices)));
                 model->indices = device_.create_buffer({indices.size() * sizeof(std::uint32_t), rhi::BufferUsage::Index},
@@ -2270,6 +2296,7 @@ void CharacterRenderer::update_lighting(const std::array<float, LightStyles::kCo
 }
 
 void CharacterRenderer::update(float time, const formats::ViewVisibility* visible) {
+    ++frame_;
     constexpr int kPosedRelightsPerFrame = 4;
     int posed_relights = 0;
     // A ragdoll's bones are the world's (set_ragdoll), once it has them all.
@@ -2566,8 +2593,11 @@ void CharacterRenderer::update(float time, const formats::ViewVisibility* visibl
         update_blink(inst, time);
         if (!inst.cloth.empty()) {
             // After a gap (unseen, or the first frame), settle as on the first frame.
-            update_cloth(inst, inst.cloth_time ? std::min(time - *inst.cloth_time, kClothSettleTime) : kClothSettleTime);
+            // New, or unseen for three frames: made anew (dt below 0).
+            const bool anew = !inst.cloth_time || frame_ - inst.cloth_frame >= kClothDropFrames;
+            update_cloth(inst, anew ? -1.0f : time - *inst.cloth_time);
             inst.cloth_time = time;
+            inst.cloth_frame = frame_;
         }
     }
 }
@@ -2634,34 +2664,61 @@ void CharacterRenderer::collect_events(Instance& inst, std::int32_t entity, floa
 
 void CharacterRenderer::update_cloth(Instance& inst, float dt) {
     const Model& model = *inst.model;
+    const formats::MdlMatrix to_world = rows_of(inst.transform);
+    const auto bone_to_world = [&](std::int32_t bone) -> std::optional<formats::MdlMatrix> {
+        if (bone < 0 || static_cast<std::size_t>(bone) >= inst.skinning.size()) {
+            return std::nullopt;
+        }
+        return concat(to_world, inst.skinning[static_cast<std::size_t>(bone)]);
+    };
+    // The model's capsules and spheres, moved by their bones (StudioRender.dll
+    // 0x2c014a00), then the player's capsule (not in its own body's cloth).
     std::vector<anim::ClothCapsule> capsules;
     for (const ClothCapsule& c : model.cloth_capsules) {
-        if (c.bone < 0 || static_cast<std::size_t>(c.bone) >= inst.skinning.size()) {
-            continue;
+        if (const auto m = bone_to_world(c.bone)) {
+            capsules.push_back({transform(*m, c.bind.start), transform(*m, c.bind.end), c.bind.radius, 0});
         }
-        const auto& m = inst.skinning[static_cast<std::size_t>(c.bone)];
-        capsules.push_back({transform(m, c.bind.start), transform(m, c.bind.end), c.bind.radius});
     }
+    const auto index = static_cast<std::size_t>(&inst - instances_.data());
+    const bool own = player_ && (index == player_->instance || (player_->twin && index == *player_->twin));
+    if (cloth_player_ && !own) {
+        const auto& [feet, yaw] = *cloth_player_;
+        const float r = glm::radians(yaw);
+        const anim::Vec3 at{feet[0] + kClothPlayerAhead * std::cos(r), feet[1] + kClothPlayerAhead * std::sin(r),
+                            feet[2]};
+        capsules.push_back({at, {at[0], at[1], at[2] + kClothPlayerHeight}, kClothPlayerRadius, 1});
+    }
+    std::vector<anim::ClothSphere> spheres;
+    for (const ClothSphere& s : model.cloth_spheres) {
+        if (const auto m = bone_to_world(s.bone)) {
+            spheres.push_back({transform(*m, s.bind.centre), s.bind.radius});
+        }
+    }
+    // Drawn in the model's space: the positions and normals brought back.
+    const glm::mat4 to_model = glm::inverse(glm::make_mat4(inst.transform.data()));
+    const glm::mat3 turn_back(to_model);
     const std::size_t n = model.cloth_particles;
     inst.cloth_data.assign(n * 8, 0.0f);
-    std::vector<anim::Vec3> skinned;
     for (std::size_t p = 0; p < model.cloth.size(); ++p) {
         const ClothPiece& piece = model.cloth[p];
-        skinned.clear();
-        for (const auto& v : piece.particles) {
-            skinned.push_back(skin(inst.skinning, v));
-        }
-        // A long first step settles in fixed steps rather than being cut short.
-        for (float left = dt; left > 0.0f; left -= 0.1f) {
-            inst.cloth[p].update(std::min(left, 0.1f), skinned, capsules);
+        const std::vector<anim::Vec3> skinned = world_particles(inst.skinning, to_world, piece.particles);
+        if (dt < 0.0f) {
+            inst.cloth[p].restart(skinned);
+        } else {
+            inst.cloth[p].update(dt, skinned, capsules, spheres);
         }
         const auto& positions = inst.cloth[p].positions();
         const auto normals = inst.cloth[p].normals();
         for (std::size_t i = 0; i < positions.size(); ++i) {
             const std::size_t slot = piece.first_slot + i;
-            for (std::size_t k = 0; k < 3; ++k) {
-                inst.cloth_data[slot * 4 + k] = positions[i][k];
-                inst.cloth_data[(n + slot) * 4 + k] = normals[i][k];
+            const glm::vec4 at = to_model * glm::vec4(positions[i][0], positions[i][1], positions[i][2], 1.0f);
+            glm::vec3 normal = turn_back * glm::vec3(normals[i][0], normals[i][1], normals[i][2]);
+            if (const float len = glm::length(normal); len > 0.0f) {
+                normal /= len;
+            }
+            for (glm::length_t k = 0; k < 3; ++k) {
+                inst.cloth_data[slot * 4 + static_cast<std::size_t>(k)] = at[k];
+                inst.cloth_data[(n + slot) * 4 + static_cast<std::size_t>(k)] = normal[k];
             }
         }
     }

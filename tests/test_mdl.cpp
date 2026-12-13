@@ -294,7 +294,8 @@ std::vector<std::byte> build_mdl(MdlVertexFormat format) {
     const std::size_t cloth = cloth_table + 4;
     const std::size_t cloth_arrays = cloth + 136;
     const std::size_t capsule = cloth_arrays + 20;
-    b.grow(capsule + 36);
+    const std::size_t sphere = capsule + 36;
+    b.grow(sphere + 20);
     b.i32(model + 0xc8, 1);
     b.i32(model + 0xcc, static_cast<std::int32_t>(cloth_table - model));
     b.i32(cloth_table, static_cast<std::int32_t>(cloth - model));
@@ -319,6 +320,10 @@ std::vector<std::byte> build_mdl(MdlVertexFormat format) {
     b.i32(model + 0xd4, static_cast<std::int32_t>(capsule - model));
     b.f32(capsule + 8, 1.5f);
     b.f32(capsule + 32, 3.0f);
+    b.i32(model + 0xd8, 1); // and one sphere: radius 2.5 at z 4
+    b.i32(model + 0xdc, static_cast<std::int32_t>(sphere - model));
+    b.f32(sphere + 4, 2.5f);
+    b.f32(sphere + 16, 4.0f);
 
     const std::size_t include = b.size();
     b.grow(include + 116);
@@ -530,6 +535,10 @@ TEST_CASE("MDL animations, sequences and include models") {
     REQUIRE(rig_model.cloth_capsules.size() == 1);
     CHECK(rig_model.cloth_capsules[0].radius == 1.5f);
     CHECK(rig_model.cloth_capsules[0].end[2] == 3.0f);
+    REQUIRE(rig_model.cloth_spheres.size() == 1);
+    CHECK(rig_model.cloth_spheres[0].bone == 0);
+    CHECK(rig_model.cloth_spheres[0].radius == 2.5f);
+    CHECK(rig_model.cloth_spheres[0].centre == std::array<float, 3>{0.0f, 0.0f, 4.0f});
     REQUIRE(mdl.mouths.size() == 1);
     CHECK(mdl.mouths[0].forward[1] == -1.0f);
     REQUIRE(mdl.ik_chains.size() == 1);
@@ -726,7 +735,8 @@ TEST_CASE("MDL integration: every model in the real install loads") {
     std::size_t tangent_models = 0, tangent_vertices = 0, degenerate_tangents = 0, bad_handedness = 0;
     std::size_t hitboxes = 0, attachments = 0, flex_rules = 0, ik_chains = 0, mesh_flexes = 0, bad_flex_targets = 0;
     std::size_t flex_vertices = 0, off_unit_flex_normals = 0;
-    std::size_t cloth_models = 0, cloth_bodies = 0, cloth_capsules = 0, bad_cloth_vertices = 0, bad_cloth_counts = 0;
+    std::size_t cloth_models = 0, cloth_bodies = 0, cloth_capsules = 0, cloth_spheres = 0, bad_cloth_vertices = 0,
+                bad_cloth_counts = 0;
     std::size_t cloth_vertices = 0, far_cloth_vertices = 0;
     std::size_t layered = 0, combo_names = 0, unresolved_combos = 0, bad_activities = 0;
     std::map<MdlVertexFormat, std::size_t> formats;
@@ -786,6 +796,7 @@ TEST_CASE("MDL integration: every model in the real install loads") {
                 cloth_models += !m.cloth.empty();
                 cloth_bodies += m.cloth.size();
                 cloth_capsules += m.cloth_capsules.size();
+                cloth_spheres += m.cloth_spheres.size();
                 // LOD 0 of piece p is table slot p. Each cloth vertex sits on its
                 // particle, and the piece has one vertex_data entry per cloth vertex.
                 std::vector<std::size_t> free_vertices(static_cast<std::size_t>(std::max(m.cloth_pieces, 0)));
@@ -965,13 +976,14 @@ TEST_CASE("MDL integration: every model in the real install loads") {
     CHECK(bad_flex_targets == 0);
     CHECK(flex_vertices == 2793996);
     MESSAGE(cloth_models << " models with cloth (" << cloth_bodies << " cloth bodies over all LODs), "
-                         << cloth_capsules << " cloth capsules, " << cloth_vertices << " cloth vertices ("
+                         << cloth_capsules << " cloth capsules, " << cloth_spheres << " cloth spheres, " << cloth_vertices << " cloth vertices ("
                          << far_cloth_vertices << " away from their particle)");
     CHECK(cloth_models == 53);
     CHECK(far_cloth_vertices == 0);
     CHECK(bad_cloth_vertices == 0);
     CHECK(bad_cloth_counts == 0);
     CHECK(cloth_capsules == 196);
+    CHECK(cloth_spheres == 25); // On 21 models, valid bones checked by the reader.
     CHECK(off_unit_flex_normals * 20 < flex_vertices);
     CHECK(missing_normals == 0); // Every quantized normal code is in its table.
     CHECK(hitboxes == 12705);

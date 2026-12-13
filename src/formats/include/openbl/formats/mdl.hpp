@@ -279,12 +279,15 @@ struct MdlClothConstraint {
 // but not yet tied to behaviour.
 struct MdlCloth {
     std::uint32_t slot = 0;          // Position in the model's cloth table.
-    float parameter = 0.0f;          // 0.3 to 8; meaning unknown.
+    float parameter = 0.0f;          // Gravity scale, 0.3 to 8: the piece falls at 384 × this units/s².
     std::vector<std::uint16_t> particles; // Model vertex index of each particle.
     std::uint32_t attached_particles = 0; // The first N follow the skeleton; the rest simulate.
     std::vector<MdlClothConstraint> constraints;
     std::uint32_t primary_constraints = 0; // Size of the first group.
-    std::vector<std::uint8_t> bytes;       // Unknown, values 1 to 4.
+    // Values 1 to 4: the constraints in file order cut into batches of that
+    // many, for StudioRender.dll's four-wide SSE solver (first group, then
+    // the second).
+    std::vector<std::uint8_t> bytes;
     std::uint32_t primary_bytes = 0;
     std::vector<std::array<std::uint16_t, 3>> triangles; // Particle indices.
     std::vector<std::array<std::uint16_t, 2>> edges;     // Particle indices.
@@ -294,11 +297,20 @@ struct MdlCloth {
     std::vector<std::array<float, 3>> vertex_data; // One per cloth mesh vertex; meaning unknown.
 };
 
-// A capsule the cloth collides with, in model space.
+// A capsule the cloth collides with, in model space (moved by its bone's
+// skinning matrix).
 struct MdlClothCapsule {
     std::int32_t bone = 0;
     float radius = 0.0f;
     std::array<float, 3> start{}, end{};
+};
+
+// A sphere the cloth collides with, in model space (moved by its bone's
+// skinning matrix): a pair at Jeanette's hips, one round the Prince's head.
+struct MdlClothSphere {
+    std::int32_t bone = 0;
+    float radius = 0.0f;
+    std::array<float, 3> centre{};
 };
 
 // An eye: where it sits, and how its lids move. Each lid is a flex (the
@@ -333,6 +345,7 @@ struct MdlModel {
     std::int32_t cloth_pieces = 0;
     std::vector<MdlCloth> cloth;              // Non-empty table slots.
     std::vector<MdlClothCapsule> cloth_capsules;
+    std::vector<MdlClothSphere> cloth_spheres;
 };
 
 struct MdlBodyPart {

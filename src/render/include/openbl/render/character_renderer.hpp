@@ -445,6 +445,10 @@ private:
         std::int32_t bone = 0;
         anim::ClothCapsule bind; // Bind pose, model space.
     };
+    struct ClothSphere {
+        std::int32_t bone = 0;
+        anim::ClothSphere bind; // Bind pose, model space.
+    };
     struct Model {
         std::shared_ptr<const formats::MdlFile> mdl;
         std::vector<ModelFlex> flexes;
@@ -452,6 +456,7 @@ private:
         std::vector<ClothPiece> cloth;
         std::uint32_t cloth_particles = 0; // Over all pieces.
         std::vector<ClothCapsule> cloth_capsules;
+        std::vector<ClothSphere> cloth_spheres;
         std::unique_ptr<rhi::Buffer> vertices;
         std::unique_ptr<rhi::Buffer> indices;
         std::vector<std::vector<Mesh>> skins;
@@ -521,6 +526,7 @@ private:
         std::vector<anim::ClothSimulation> cloth;    // One per Model::cloth piece.
         std::vector<float> cloth_data; // Positions, then normals: float4 per particle; updated by update().
         std::optional<float> cloth_time; // Time of the last cloth update.
+        std::uint64_t cloth_frame = 0;   // update() count at the last cloth update.
         bool envmapped = false;                // Some mesh of its skin has an environment map.
         bool has_translucent = false;          // Some mesh of its skin is translucent.
         const rhi::Texture* cubemap = nullptr; // Nearest cubemap, for "env_cubemap" materials.
@@ -591,6 +597,8 @@ private:
     // The up of each eye as it looks at the view target (Instance::gaze_up),
     // from the pose just sampled; its lids follow at the next apply_flex.
     void update_gaze(Instance& inst) const;
+    // Its cloth to this frame, `dt` seconds after the last, in world space
+    // (the drawn positions back in the model's).
     void update_cloth(Instance& inst, float dt);
     void draw_pass(rhi::CommandList& cmd, const std::array<float, 16>& vp, const CharacterDrawSettings& settings,
                    bool translucent);
@@ -634,6 +642,10 @@ private:
     std::uint32_t seed_ = 12345; // Spreads the characters' blinks and idles.
     std::unique_ptr<PropLighting> lighting_;
     bool cloth_ = true; // CharacterOptions::cloth.
+    std::uint64_t frame_ = 0; // update() calls, for the cloth's three-frame rule.
+    // The player's feet and yaw (degrees) while it walks: its capsule pushes
+    // the other characters' cloth.
+    std::optional<std::pair<formats::Vec3, float>> cloth_player_;
     ModelLibrary library_;
     CharacterStats stats_;
     std::vector<std::pair<std::string, float>> flex_controllers_; // CharacterOptions::flex_controllers.

@@ -59,6 +59,7 @@ constexpr std::size_t kMouthSize = 20;
 constexpr std::size_t kMeshFlexSize = 32;
 constexpr std::size_t kClothHeaderSize = 92;
 constexpr std::size_t kClothCapsuleSize = 36;
+constexpr std::size_t kClothSphereSize = 20;
 constexpr std::size_t kPackedFlexVertexSize = 8; // Model flex format 2.
 constexpr std::size_t kFloatFlexVertexSize = 20; // Model flex format 0.
 constexpr float kFlexPositionUnit = 1.0f / 32.0f;
@@ -803,6 +804,19 @@ private:
                 in_.fail("cloth capsule bone out of range");
             }
             model.cloth_capsules.push_back({bone, f32(r + 8), vec3(r + 12), vec3(r + 24)});
+        }
+        // Spheres: i32 bone, f32 radius, f32 centre[3] (StudioRender.dll
+        // 0x2c014a00 moves the centre by the bone's matrix).
+        const std::uint32_t spheres = count(at + 0xd8, "cloth sphere");
+        const std::size_t sphere_base = spheres ? rel(at, i32(at + 0xdc)) : 0;
+        need(sphere_base, std::uint64_t{spheres} * kClothSphereSize);
+        for (std::uint32_t c = 0; c < spheres; ++c) {
+            const std::size_t r = sphere_base + std::size_t{c} * kClothSphereSize;
+            const std::int32_t bone = i32(r);
+            if (bone < 0 || static_cast<std::size_t>(bone) >= bone_count) {
+                in_.fail("cloth sphere bone out of range");
+            }
+            model.cloth_spheres.push_back({bone, f32(r + 4), vec3(r + 8)});
         }
 
         static constexpr std::size_t kStride[] = {44, 12, 8};

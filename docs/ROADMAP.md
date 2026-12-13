@@ -21,7 +21,7 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] Models: hitboxes, attachments, flex controllers and rules, mesh flexes (which vertices), mouths, IK chains, surface property
 - [x] Models: packed normal tables for quantized vertices (closed form, recovered from the data)
 - [x] Models: flex vertex deltas (packed directions with byte lengths; a float form on one model)
-- [x] Models: cloth layout (particles, constraints, triangles, edges, per-vertex binding, collision capsules, per-LOD table)
+- [x] Models: cloth layout (particles, constraints, triangles, edges, per-vertex binding, collision capsules and spheres, per-LOD table)
 - [x] Physics: `.phy` solids, convex pieces (bounding-tree walk), model-space conversion, text block
 - [x] Physics: typed `.phy` text (solids, ragdoll constraints, joint merges, break pieces); ragdoll limits measured as rotations about the child bone's axes from the bind pose
 - [x] Physics: collision hulls for map brushes (bevel sides skipped), cross-checked against the compiled world collision
@@ -135,8 +135,8 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] Decals: `DecalModulate` on props (a modulating pipeline for the prop shader), bullet holes on props in play, 50 a prop at most ([scripting/damage.md](scripting/damage.md#impact-effects))
 - [x] Decals: bullets' marks on characters' bodies (blood or soak by the surface, skinned with the body, 50 a body) ([scripting/damage.md](scripting/damage.md#impact-effects))
 - [ ] Decals: confirm orientation against the original
-- [x] Cloth simulation for hair and clothing on characters: Verlet particles with the model's constraints (second group as minimum distances), capsules, shape pull; viewer `--no-cloth` ([ANIMATION.md](ANIMATION.md))
-- [ ] Cloth: props, once physics and scripts move them (at rest they settle within about 1 unit of their authored shape; the only animated ones are `ch_temple_2`'s hidden broken panels; [ANIMATION.md](ANIMATION.md#cloth)); the unknown piece parameter and settings records, comparison with the running game
+- [x] Cloth simulation for hair and clothing on characters, as `StudioRender.dll` does it: world space, 300 substeps a second (at most 30 a frame), the piece's gravity scale, the two constraint groups, triangles kept out of the model's capsules and spheres and the player's capsule, swept over the substeps; viewer `--no-cloth` ([ANIMATION.md](ANIMATION.md#cloth))
+- [ ] Cloth: props, once physics and scripts move them (the only animated ones are `ch_temple_2`'s hidden broken panels; [ANIMATION.md](ANIMATION.md#cloth)); the LOD transfer data, comparison with the running game
 - [ ] Animation: confirm the third fade time (+620) and the last two combo-window values in the running game
 
 ## Phase 2: simulation core
