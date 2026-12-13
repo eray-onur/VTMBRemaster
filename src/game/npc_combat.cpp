@@ -5,6 +5,7 @@
 
 #include "openbl/formats/keyvalues.hpp"
 #include "openbl/formats/path.hpp"
+#include "openbl/formats/vdata.hpp"
 #include "openbl/sim/collision.hpp"
 
 #include <algorithm>
@@ -493,6 +494,39 @@ void NpcCombat::launch_ball(const sim::Entity& e, sim::EntityId id, const sim::D
     b.next_think = time + kBallThink;
     b.damage = damage;
     balls_.push_back(b);
+}
+
+NpcBlow boss_blast(const sim::World& world, sim::EntityId boss, const formats::Vec3& centre, const formats::Vec3& feet,
+                   float facing, int fallback) {
+    NpcBlow blow;
+    blow.attacker = boss;
+    int dice = fallback;
+    const sim::Entity* e = world.entity(boss);
+    if (const sim::Rules* rules = world.rules(); rules && e) {
+        const auto t = formats::resolve_char_template(rules->templates, e->value("stattemplate"));
+        const std::string_view v = formats::vdata_field(t.general, "SpecialMoveADamage");
+        if (!v.empty()) {
+            dice = static_cast<int>(std::atof(std::string(v).c_str())); // ftol: truncated.
+        }
+    }
+    blow.blast = sim::DiceDamage{sim::DamageKind::Lethal, dice, sim::damage_bits::Blast};
+    blow.knockback = blast_knockback(feet, facing, centre);
+    return blow;
+}
+
+std::string blast_knockback(const formats::Vec3& player, float player_yaw, const formats::Vec3& centre) {
+    const float dx = player[0] - centre[0], dy = player[1] - centre[1];
+    int side = 0;
+    if (std::hypot(dx, dy) >= 1e-7f) {
+        float a = std::fmod(player_yaw - std::atan2(dy, dx) * 57.29577951308232f, 360.0f);
+        if (a < 0.0f) {
+            a += 360.0f;
+        }
+        side = a > 316.0f || a <= 45.0f ? 2 : a <= 135.0f ? 3 : a <= 225.0f ? 0 : 1;
+    }
+    return side == 1   ? "ACT_KNOCKBACK_BIGUPPERCUTLEFT"
+           : side == 3 ? "ACT_KNOCKBACK_BIGUPPERCUTRIGHT"
+                       : "ACT_KNOCKBACK_BIGUPPERCUT";
 }
 
 std::string gun_class(std::string_view item, std::string_view anim_prefix) {

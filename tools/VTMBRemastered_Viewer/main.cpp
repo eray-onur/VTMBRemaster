@@ -7614,6 +7614,9 @@ private:
             for (const std::string& line : chang_.take_log()) {
                 std::cout << "combat: " << line << "\n";
             }
+            for (const game::NpcBlow& blow : chang_.take_blows()) {
+                resolve_npc_blow(*player, blow);
+            }
             lap("npcs: chang");
             // Andrei's beast (docs/scripting/andrei.md).
             for (const game::NpcBlow& blow :
@@ -8562,8 +8565,9 @@ private:
             // An energy ball's detonation catching the player: the ball's
             // dice (10 aggravated, DMG_BLAST), whose blast throws them away
             // from the thrower (the damage effects). Or a boss's blast
-            // (CausePlayerAOEDamage, 0x103c7230: Andrei's charge), whose
-            // knockback the player always takes, facing as they were.
+            // (CausePlayerAOEDamage, 0x103c7230: Andrei's charge, the Chang
+            // brothers' united attack), whose knockback the player always
+            // takes, facing as they were.
             const bool ball = blow.knockback.empty();
             const int taken = player.hurt(*simulation_, *blow.blast, blow.attacker);
             const formats::Vec3 eye = player.eye();

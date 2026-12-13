@@ -100,6 +100,20 @@ struct NpcBlow {
     std::string knockback;
 };
 
+// A boss's blast catching the player, its centre at `centre` and their
+// feet at `feet`, facing `facing` (CausePlayerAOEDamage, 0x103c7230:
+// Andrei's charge, the Chang brothers' united attack): the boss's
+// template's SpecialMoveADamage (`fallback` without one) as lethal dice of
+// DMG_BLAST, with no falloff and no wall in the way, and the knockback it
+// always gives them.
+NpcBlow boss_blast(const sim::World& world, sim::EntityId boss, const formats::Vec3& centre, const formats::Vec3& feet,
+                   float facing, int fallback);
+// That knockback (the classify, 0x10344dd0), by the side the blast comes
+// from as the player faces `player_yaw`: from their left,
+// ACT_KNOCKBACK_BIGUPPERCUTRIGHT; from their right, _BIGUPPERCUTLEFT; else
+// (in front or behind) ACT_KNOCKBACK_BIGUPPERCUT.
+std::string blast_knockback(const formats::Vec3& player, float player_yaw, const formats::Vec3& centre);
+
 // The weapon class NPC models name a gun's activities by
 // (ACT_RANGE_ATTACK_SMITH for the .38): by the item, else its anim_prefix
 // in capitals. OpenBL's table, from the activities the models have.

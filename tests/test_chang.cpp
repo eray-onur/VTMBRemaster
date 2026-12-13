@@ -97,6 +97,13 @@ TEST_CASE("Chang brothers integration: the leap, the ledge and its ball, the uni
             }
             balls = std::max(balls, combat.balls().size());
             brothers.take_effects();
+            for (const game::NpcBlow& b : brothers.take_blows()) {
+                // The united blast: 40 lethal dice, and a knockback.
+                CHECK(b.blast);
+                CHECK(b.blast->dice == ChangBrothers::kUnitedDice);
+                CHECK(b.knockback.starts_with("ACT_KNOCKBACK_BIGUPPERCUT"));
+                player.hurt(world, *b.blast, b.attacker);
+            }
             vanished = vanished || world.entity(blade)->hidden();
             for (const sim::EntityId id : {blade, claw}) {
                 highest = std::max(highest, world.entity(id)->position()[2]);

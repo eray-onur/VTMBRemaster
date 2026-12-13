@@ -11,7 +11,6 @@ namespace openbl::game {
 namespace {
 
 constexpr float kDegrees = 57.29577951308232f;
-constexpr int kBlast = 0x40; // DMG_BLAST: the united attack's damage is lethal, a blast.
 
 float distance(const formats::Vec3& a, const formats::Vec3& b) {
     return std::hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
@@ -72,6 +71,7 @@ void ChangBrothers::reset() {
     bases_.clear();
     effects_.clear();
     log_.clear();
+    blows_.clear();
 }
 
 bool ChangBrothers::busy(sim::EntityId id) const {
@@ -443,7 +443,8 @@ void ChangBrothers::run(sim::World& world, NpcActions& actions, NpcCombat& comba
             return;
         }
         // UNITED_MOVE_POST (0x1036bbe8): the blade's blast at the centre
-        // hurts the player anywhere in the arena.
+        // hurts the player anywhere in the arena (CausePlayerAOEDamage,
+        // 0x1036bd4f: 1000 units, the template's dice, the knockback).
         b.last_united = time;
         actions.play(world, b.id, {"ACT_CHANG_UNITED_POST"}, time, 1.0f, false);
         b.phase = Phase::UnitedPost;
@@ -452,8 +453,8 @@ void ChangBrothers::run(sim::World& world, NpcActions& actions, NpcCombat& comba
             const formats::Vec3 at{(*centre_)[0], (*centre_)[1], (*centre_)[2] + 50.0f};
             effects_.push_back({"chang_blast_emitter", at, 3.0f});
             if (sector(centre_, feet) != 4 && distance(feet, at) <= kUnitedRadius) {
-                const int taken = player.hurt(world, kUnitedPoints, kBlast, b.id);
-                log_.push_back("the brothers' united attack hits you for " + std::to_string(taken));
+                blows_.push_back(boss_blast(world, b.id, at, feet, player.facing(), kUnitedDice));
+                log_.push_back("the brothers' united attack hits you");
             } else {
                 log_.push_back("the brothers' united attack misses you");
             }

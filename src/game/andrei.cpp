@@ -1,7 +1,6 @@
 #include "openbl/game/andrei.hpp"
 
 #include "openbl/formats/path.hpp"
-#include "openbl/formats/vdata.hpp"
 #include "openbl/sim/damage.hpp"
 #include "openbl/sim/npc.hpp"
 #include "openbl/sim/sound.hpp"
@@ -226,21 +225,6 @@ formats::Vec3 Andrei::jump_velocity(const formats::Vec3& from, const formats::Ve
     const float vz = std::sqrt(2.0f * gravity * apex);
     const auto across = across_velocity(from, to, vz, gravity);
     return {across[0], across[1], vz};
-}
-
-std::string Andrei::blast_knockback(const formats::Vec3& player, float player_yaw, const formats::Vec3& centre) {
-    const float dx = player[0] - centre[0], dy = player[1] - centre[1];
-    int side = 0;
-    if (std::hypot(dx, dy) >= 1e-7f) {
-        float a = std::fmod(player_yaw - std::atan2(dy, dx) * kDegrees, 360.0f);
-        if (a < 0.0f) {
-            a += 360.0f;
-        }
-        side = a > 316.0f || a <= 45.0f ? 2 : a <= 135.0f ? 3 : a <= 225.0f ? 0 : 1;
-    }
-    return side == 1   ? "ACT_KNOCKBACK_BIGUPPERCUTLEFT"
-           : side == 3 ? "ACT_KNOCKBACK_BIGUPPERCUTRIGHT"
-                       : "ACT_KNOCKBACK_BIGUPPERCUT";
 }
 
 bool Andrei::faced(const formats::Vec3& player, float player_yaw, const formats::Vec3& self) {
@@ -1179,20 +1163,8 @@ void Andrei::run(sim::World& world, NpcActions& actions, NpcCombat& combat, cons
             const formats::Vec3 centre{at[0], at[1], at[2] + kBlastHeight};
             effects_.push_back({"Andrei_blast_emitter", centre, 3.0f});
             if (!player.dead() && distance(feet, centre) <= kBlastRadius) {
-                // SpecialMoveADamage dice, lethal, DMG_BLAST: no wall stops it.
-                NpcBlow blow;
-                blow.attacker = b.id;
-                float dice = 17.0f;
-                if (const sim::Rules* rules = world.rules()) {
-                    const auto t = formats::resolve_char_template(rules->templates, e.value("stattemplate"));
-                    const std::string_view v = formats::vdata_field(t.general, "SpecialMoveADamage");
-                    if (!v.empty()) {
-                        dice = static_cast<float>(std::atof(std::string(v).c_str()));
-                    }
-                }
-                blow.blast = sim::DiceDamage{sim::DamageKind::Lethal, static_cast<int>(dice), sim::damage_bits::Blast};
-                blow.knockback = blast_knockback(feet, player.facing(), centre);
-                blows.push_back(std::move(blow));
+                // SpecialMoveADamage dice (17), lethal, DMG_BLAST: no wall stops it.
+                blows.push_back(boss_blast(world, b.id, centre, feet, player.facing(), 17));
                 say(world, b, "releases his power: the blast catches the player");
             } else {
                 say(world, b, "releases his power: the blast misses the player");

@@ -39,8 +39,10 @@ public:
         float seconds = 2.0f;
     };
     std::vector<Effect> take_effects() { return std::exchange(effects_, {}); }
-    // "ChangBrosBlade teleports", "the brothers' united attack hits you for 40".
+    // "ChangBrosBlade teleports", "the brothers' united attack hits you".
     std::vector<std::string> take_log() { return std::exchange(log_, {}); }
+    // The united attack's blast catching the player (its dice, its knockback).
+    std::vector<NpcBlow> take_blows() { return std::exchange(blows_, {}); }
 
     // The arena's sectors about its centre (GetSector, 0x1036e580): 1 and 2
     // the pit (the floor within 370 units; 1 within the square root of 270,
@@ -63,7 +65,7 @@ public:
     static constexpr float kUnitedDamage = 0.5f;      // Once either has lost this much.
     static constexpr float kUnitedHold = 4.0f;        // From its start to the blast.
     static constexpr float kUnitedRadius = 1000.0f;   // The blast's reach from the centre.
-    static constexpr float kUnitedPoints = 40.0f;     // npctemplate012's SpecialMoveADamage.
+    static constexpr int kUnitedDice = 40;            // npctemplate012's SpecialMoveADamage.
     static constexpr float kNodeClear = 100.0f;       // A node this near the player, or the brother, is not taken.
     static constexpr float kVanished = 1.2f, kVanishedEmergency = 0.2f; // Seconds gone in a teleport.
     static constexpr float kCharge = 1.5f;            // The ball's charge on the ledge.
@@ -119,6 +121,7 @@ private:
     std::vector<formats::Vec3> teleports_, ledges_, bases_; // The arena's nodes, by kind.
     std::vector<Effect> effects_;
     std::vector<std::string> log_;
+    std::vector<NpcBlow> blows_;
 };
 
 } // namespace openbl::game

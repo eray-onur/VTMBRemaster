@@ -70,7 +70,7 @@ Otherwise he fights hand to hand, by his own choice of the melee's schedules (`S
 1. Each brother teleports to his `jumpbase` node by the column and waits, unseen, until the other is there too.
 2. Both appear and play `ACT_CHANG_UNITED_PRE` (1.33 s) facing the centre, `chang_center_emitter` burning over it.
 3. They hold `ACT_CHANG_UNITED_IDLE` until 4 s after the later of them began.
-4. `ACT_CHANG_UNITED_POST`: `chang_blast_emitter` at the centre, and the player takes **40 points of lethal blast damage** (`npctemplate012`'s `SpecialMoveADamage`) anywhere within 1000 units of it, that is, anywhere in the arena. Only outside the arena (sector 4) is safe.
+4. `ACT_CHANG_UNITED_POST`: `chang_blast_emitter` at the centre. Anywhere within 1000 units of it, that is, anywhere in the arena, the player takes **40 lethal dice of `DMG_BLAST`** (`npctemplate012`'s `SpecialMoveADamage`), soaked as any dice are. No wall shields them: the original traces to them but never reads the trace. They are always knocked back, by the side the blast comes from as they face (`ACT_KNOCKBACK_BIGUPPERCUT`, or its `LEFT` or `RIGHT`). That is the bosses' `CausePlayerAOEDamage` (`0x103c7230`, called at `0x1036bd4f`), which Andrei's charge uses too ([andrei.md](andrei.md#the-charge)). Only outside the arena (sector 4) is safe. Until 2026-12-13 OpenBL dealt 40 points with no knockback.
 
 If the other brother dies while one waits, the one comes back as from a teleport.
 
@@ -79,7 +79,6 @@ If the other brother dies while one waits, the one comes back as from a teleport
 - **No way to the player** is only the pit against the gallery. The original's route failures (a path task failing) lead to the super jump too, and so does taking cover.
 - **The jump's arc** is a plain parabola under 800 units/s²; the original's `TASK_JUMP` was not read.
 - **A brother's moves wait for his blow to finish**; the original's schedules are not interrupted either, but its blows are schedules too.
-- **The united blast** is not checked for a clear line to the player.
 - The emitters play where the brother stands, not on his attachments (`chang_powerup_emitter`, `chang_spine_emitter` on the united attack are left out).
 
 ## Not built

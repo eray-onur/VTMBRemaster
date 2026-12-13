@@ -77,10 +77,10 @@ TEST_CASE("Andrei: the leaps' speeds, the blast's knockback, the player's facing
     CHECK(up[2] * flight - 400.0f * flight * flight == doctest::Approx(150.0f).epsilon(0.001));
 
     // The blast's knockback by the side it comes from, as the player faces.
-    CHECK(Andrei::blast_knockback({100, 0, 0}, 180.0f, {0, 0, 80}) == "ACT_KNOCKBACK_BIGUPPERCUT");
-    CHECK(Andrei::blast_knockback({100, 0, 0}, 0.0f, {0, 0, 80}) == "ACT_KNOCKBACK_BIGUPPERCUT");
-    CHECK(Andrei::blast_knockback({100, 0, 0}, 90.0f, {0, 0, 80}) == "ACT_KNOCKBACK_BIGUPPERCUTRIGHT");
-    CHECK(Andrei::blast_knockback({100, 0, 0}, 270.0f, {0, 0, 80}) == "ACT_KNOCKBACK_BIGUPPERCUTLEFT");
+    CHECK(game::blast_knockback({100, 0, 0}, 180.0f, {0, 0, 80}) == "ACT_KNOCKBACK_BIGUPPERCUT");
+    CHECK(game::blast_knockback({100, 0, 0}, 0.0f, {0, 0, 80}) == "ACT_KNOCKBACK_BIGUPPERCUT");
+    CHECK(game::blast_knockback({100, 0, 0}, 90.0f, {0, 0, 80}) == "ACT_KNOCKBACK_BIGUPPERCUTRIGHT");
+    CHECK(game::blast_knockback({100, 0, 0}, 270.0f, {0, 0, 80}) == "ACT_KNOCKBACK_BIGUPPERCUTLEFT");
 
     // Facing him: within 70 degrees of the player's facing.
     CHECK(Andrei::faced({0, 0, 0}, 0.0f, {100, 0, 0}));

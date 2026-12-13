@@ -111,10 +111,6 @@ public:
     // `from`, to come down over `to` (the homing's 0x102c4cc0).
     static std::array<float, 2> across_velocity(const formats::Vec3& from, const formats::Vec3& to, float vz,
                                                 float gravity);
-    // The knockback the blast gives the player (CausePlayerAOEDamage's
-    // classify, 0x10344dd0): from his left, ACT_KNOCKBACK_BIGUPPERCUTRIGHT;
-    // from his right, _BIGUPPERCUTLEFT; else ACT_KNOCKBACK_BIGUPPERCUT.
-    static std::string blast_knockback(const formats::Vec3& player, float player_yaw, const formats::Vec3& centre);
     // Whether the player faces him (PlayerIsFacingMe, 0x103aaf50): within 70
     // degrees of their facing (cos 70 = 0.34202).
     static bool faced(const formats::Vec3& player, float player_yaw, const formats::Vec3& self);
