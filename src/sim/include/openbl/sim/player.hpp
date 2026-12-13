@@ -22,6 +22,10 @@
 #include <string>
 #include <string_view>
 
+namespace openbl::formats {
+struct SurfaceProperty;
+}
+
 namespace openbl::sim {
 
 // One frame of the client's controls.
@@ -392,6 +396,8 @@ private:
     void damage_fade(World& world);
     // Footsteps, as vampire.dll's step sound update times and voices them.
     void step_sounds(World& world, const UserCommand& cmd, float dt);
+    // One step on a surface: the other foot's file, at that volume.
+    void play_step(World& world, const formats::SurfaceProperty& surface, float volume);
     // A physics prop the player walks into is shoved along (docs/scripting/physics.md).
     void push_props(World& world, const UserCommand& cmd);
     // The paces of the body model ("model"), read again when it changes.

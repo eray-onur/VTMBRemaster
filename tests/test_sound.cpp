@@ -500,6 +500,116 @@ TEST_CASE("Footsteps integration: the player's steps on the street, as the origi
     }
 }
 
+TEST_CASE("Footsteps integration: the rungs' steps while climbing a ladder, none hanging still") {
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem gfs(*game);
+    game::Session session(gfs, {});
+    session.start("sm_hub_1");
+    sim::World& w = session.world();
+    const formats::BspFile& bsp = session.bsp();
+    sim::Player& player = *w.player();
+    // A ladder brush tall enough to climb, and a side of it to climb from
+    // (as the ladder test of test_sim.cpp finds one).
+    bool found = false;
+    float yaw = 0;
+    for (std::size_t b = 0; b < bsp.brushes.size() && !found; ++b) {
+        const formats::BspBrush& brush = bsp.brushes[b];
+        if (!(brush.contents & sim::contents::Ladder)) {
+            continue;
+        }
+        formats::Vec3 lo{-1e9f, -1e9f, -1e9f}, hi{1e9f, 1e9f, 1e9f};
+        for (std::int32_t s = 0; s < brush.num_sides; ++s) {
+            const formats::BspPlane& plane =
+                bsp.planes[bsp.brush_sides[static_cast<std::size_t>(brush.first_side + s)].plane];
+            for (int k = 0; k < 3; ++k) {
+                if (plane.normal[k] > 0.99f) {
+                    hi[k] = std::min(hi[k], plane.dist);
+                } else if (plane.normal[k] < -0.99f) {
+                    lo[k] = std::max(lo[k], -plane.dist);
+                }
+            }
+        }
+        if (hi[0] - lo[0] > 4096 || hi[1] - lo[1] > 4096 || hi[2] - lo[2] > 4096 || hi[2] - lo[2] < 256) {
+            continue;
+        }
+        const float cx = (lo[0] + hi[0]) * 0.5f, cy = (lo[1] + hi[1]) * 0.5f;
+        const float tries[4][3] = {{lo[0] - 24, cy, 0}, {hi[0] + 24, cy, 180}, {cx, lo[1] - 24, 90}, {cx, hi[1] + 24, 270}};
+        for (const auto& t : tries) {
+            if (!player.teleport(w, {t[0], t[1], lo[2]})) {
+                continue;
+            }
+            for (int i = 0; i < 20; ++i) {
+                player.move(w, {}, 0.05f);
+            }
+            if (!player.on_ground()) {
+                continue;
+            }
+            const float start = player.feet()[2];
+            sim::UserCommand push;
+            push.forward = 1;
+            push.yaw = t[2];
+            for (int i = 0; i < 20; ++i) {
+                player.move(w, push, 0.05f);
+            }
+            if (player.on_ladder() && player.feet()[2] > start + 80.0f) {
+                found = true;
+                yaw = t[2];
+                break;
+            }
+        }
+    }
+    REQUIRE(found);
+    // The steps that start over some frames of a command.
+    std::set<sim::SoundId> seen;
+    for (const auto& [id, s] : w.sounds()) {
+        seen.insert(id);
+    }
+    std::vector<std::string> steps;
+    const auto climb = [&](const sim::UserCommand& cmd, int frames) {
+        std::vector<std::string> now;
+        for (int i = 0; i < frames; ++i) {
+            player.move(w, cmd, 0.05f);
+            w.advance(0.05);
+            for (const auto& [id, s] : w.sounds()) {
+                if (s.source == player.id() && !s.loop && seen.insert(id).second) {
+                    now.push_back(formats::normalize_game_path(s.path));
+                    CHECK(s.volume == doctest::Approx(0.175f)); // 0.35 x footstep_pc_vol.
+                }
+            }
+        }
+        steps.insert(steps.end(), now.begin(), now.end());
+        return now.size();
+    };
+    sim::UserCommand hold;
+    hold.yaw = yaw;
+    // Hanging still: none, however long.
+    CHECK(climb(hold, 20) == 0);
+    CHECK(player.on_ladder());
+    // Climbing: one at once, then every 450 ms (350 and the ladder's 100).
+    sim::UserCommand up = hold;
+    up.forward = 1;
+    CHECK(climb(up, 18) == 2);
+    // Stopped part-way through the wait: none; moving again (down), the
+    // next as soon as the wait is out.
+    CHECK(climb(hold, 5) == 0);
+    sim::UserCommand down = hold;
+    down.forward = -1;
+    CHECK(climb(down, 1) == 1);
+    CHECK(climb(down, 8) == 0);
+    CHECK(climb(down, 1) == 1);
+    CHECK(player.on_ladder());
+    REQUIRE(steps.size() == 4);
+    for (std::size_t i = 0; i + 1 < steps.size(); ++i) {
+        CHECK(steps[i].starts_with("surfaces/ladder/"));
+        // Feet in turn.
+        CHECK((steps[i].find("stepleft") != std::string::npos) != (steps[i + 1].find("stepleft") != std::string::npos));
+    }
+}
+
 TEST_CASE("Effect sounds integration: schemes, doors, items, NPC voices") {
     auto game = test::game_dir();
     if (!game) {

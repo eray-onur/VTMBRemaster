@@ -8806,6 +8806,20 @@ int run(const Options& options) {
         bool inventory_open = options.inventory;
         audio::Mixer mixer;
         std::cout << "audio: " << (mixer.has_device() ? "playing on the default device" : "no device, silent") << "\n";
+        // The interface's sounds: flat, at full volume (the character
+        // screen's, client.dll 0x1017c680: volume 1, no falloff).
+        auto play_ui = [&](const std::string& path) {
+            if (const auto data = gfs ? gfs->read("sound/" + path) : std::nullopt) {
+                try {
+                    mixer.play(formats::decode_wav(*data));
+                } catch (const std::exception& e) {
+                    std::cout << path << ": " << e.what() << "\n";
+                }
+            }
+        };
+        // A button of the character screen is held down: it clicks again as
+        // it comes up.
+        bool sheet_button_held = false;
         // The map's sounds (its schemes' music and ambience, ambient_generic),
         // heard from the view.
         std::unique_ptr<game::SoundPlayer> world_sounds;
@@ -9535,15 +9549,6 @@ int run(const Options& options) {
                 main_menu->set_mode(!session        ? ui::MainMenu::Mode::Start
                                     : player_dead() ? ui::MainMenu::Mode::Dead
                                                     : ui::MainMenu::Mode::InGame);
-                auto play_ui = [&](const std::string& path) {
-                    if (const auto data = gfs->read("sound/" + path)) {
-                        try {
-                            mixer.play(formats::decode_wav(*data));
-                        } catch (const std::exception& e) {
-                            std::cout << path << ": " << e.what() << "\n";
-                        }
-                    }
-                };
                 // A question over it all: OK does what it asked about.
                 const bool asking = confirm_dialog && confirm_dialog->is_open();
                 if (asking && clicked) {
@@ -9780,6 +9785,10 @@ int run(const Options& options) {
                         sheet->point(options.point->x, options.point->y);
                     }
                     if (sheet_clicked) {
+                        if (sheet->clicks(mx, my)) {
+                            play_ui("interface/bubble_click_on.wav");
+                            sheet_button_held = true;
+                        }
                         switch (sheet->click(mx, my)) {
                         case ui::CharacterSheet::Action::Accept:
                             accept_creation();
@@ -10295,6 +10304,10 @@ int run(const Options& options) {
                         ++sheet_click;
                     }
                     if (at) {
+                        if (sheet->clicks(at->x, at->y)) {
+                            play_ui("interface/bubble_click_on.wav");
+                            sheet_button_held = true;
+                        }
                         switch (sheet->click(at->x, at->y)) {
                         case ui::CharacterSheet::Action::Cancel:
                             if (advancement) {
@@ -10321,6 +10334,13 @@ int run(const Options& options) {
                         }
                     }
                 }
+            }
+            // The button comes up, wherever the mouse is now and whether or
+            // not its press closed the screen (vgui's OnMouseReleased
+            // deselects it all the same).
+            if (sheet_button_held && !input.down(platform::MouseButton::Left)) {
+                play_ui("interface/bubble_click_off.wav");
+                sheet_button_held = false;
             }
             if (!sheet_open && advancement) {
                 advancement.reset(); // The raises are kept.

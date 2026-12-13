@@ -244,6 +244,13 @@ CharacterSheet::Action CharacterSheet::click(float x, float y) {
     return Action::None;
 }
 
+bool CharacterSheet::clicks(float x, float y) const {
+    const auto in = [&](const auto& r) { return x >= r.x0 && x <= r.x1 && y >= r.y0 && y <= r.y1; };
+    // The rows are the Sheet tab's (kept from its last drawing on the others).
+    return (tab == Tab::Sheet && std::any_of(rows_.begin(), rows_.end(), in)) ||
+           std::any_of(spots_.begin(), spots_.end(), in) || std::any_of(buttons_.begin(), buttons_.end(), in);
+}
+
 void CharacterSheet::click_bubble(float x, float y) {
     if (!creation && !advancement) {
         return; // Only shown.
@@ -512,6 +519,7 @@ void CharacterSheet::draw(const sim::Character& character) {
         ui_.texture(*model_picture, model_rect());
     }
     spots_.clear();
+    buttons_.clear();
     draw_header(character);
     switch (tab) {
     case Tab::Sheet: draw_sheet(character); break;
@@ -547,13 +555,12 @@ void CharacterSheet::draw_header(const sim::Character& character) {
             ui_.text(*f, std::round(X(cx) - ui_.text_width(*f, label) * 0.5f), Y(29), label, kTitle);
         }
     }
-    if (tab == Tab::Sheet) {
-        // Pointed at, they tell of themselves (OpenBL's areas: the title and
-        // the bubbles or masks under it).
-        spots_.push_back({X(627), Y(14), X(849), Y(56), Described::Kind::Humanity, {}});
-        if (!creation) {
-            spots_.push_back({X(990), Y(14), X(1245), Y(74), Described::Kind::Masquerade, {}});
-        }
+    // Pointed at on the Sheet tab, they tell of themselves; pressed on any
+    // tab, they click (OpenBL's areas: the title and the bubbles or masks
+    // under it).
+    spots_.push_back({X(627), Y(14), X(849), Y(56), Described::Kind::Humanity, {}});
+    if (!creation) {
+        spots_.push_back({X(990), Y(14), X(1245), Y(74), Described::Kind::Masquerade, {}});
     }
     // Humanity: ten bubbles; the Masquerade: the bar's five masks, struck
     // through one by one as it is broken.
@@ -711,6 +718,7 @@ void CharacterSheet::draw_sheet(const sim::Character& character) {
 }
 
 void CharacterSheet::button(float x0, float y0, float x1, float y1, std::string_view text, int help) {
+    buttons_.push_back({X(x0), Y(y0), X(x1), Y(y1)});
     if (help >= 0) {
         spots_.push_back({X(x0), Y(y0), X(x1), Y(y1), Described::Kind::Help, std::string(text), help});
     }

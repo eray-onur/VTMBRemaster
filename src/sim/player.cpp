@@ -420,11 +420,27 @@ void Player::swim(World& world, const UserCommand& cmd, float dt) {
 
 void Player::step_sounds(World& world, const UserCommand& cmd, float dt) {
     // vampire.dll's step sound update (0x1011e940): Source's, with
-    // Bloodlines' speeds and volumes. The ladder, water and wading steps
-    // wait for ladders and water.
+    // Bloodlines' speeds and volumes. The water and wading steps wait for
+    // water.
     step_time_ = std::max(step_time_ - dt * 1000.0f, 0.0f);
     const float speed = std::sqrt(dot(velocity_, velocity_));
     const float ground_speed = std::sqrt(velocity_[0] * velocity_[0] + velocity_[1] * velocity_[1]);
+    if (on_ladder_) {
+        // Climbing (move type 10): the "ladder" surface's steps, 0.35 loud
+        // (crouched x0.35) times footstep_pc_vol, every 350 ms and the 100
+        // a ladder adds as crouching and water do (0x1011eb06, 0x1011ec9c),
+        // whatever the keys. Held still on the rungs the speed is nothing
+        // and no step comes; moving again, the next one comes as soon as
+        // its timer allows. The original asks for speed across the ground
+        // here too (0x1011ea82), which on an upright ladder is only the
+        // view's slant off the rungs' normal: OpenBL asks for any speed.
+        if (step_time_ > 0 || speed <= 0) {
+            return;
+        }
+        step_time_ = 350.0f + 100.0f;
+        play_step(world, world.surface_properties().find("ladder"), std::min(0.35f * (crouched_ ? 0.35f : 1.0f) * 0.5f, 1.0f));
+        return;
+    }
     if (!on_ground_ || step_time_ > 0 || ground_speed <= 0) {
         return;
     }
@@ -453,6 +469,11 @@ void Player::step_sounds(World& world, const UserCommand& cmd, float dt) {
     if (cmd.forward == 0 && cmd.side == 0 && ground_speed <= walk_speed) {
         return;
     }
+    play_step(world, surface, volume);
+}
+
+void Player::play_step(World& world, const formats::SurfaceProperty& surface, float volume) {
+    // A left step, then a right one: one of the surface's files at random.
     step_left_ = !step_left_;
     Sound s;
     s.path = world.pick_sound(surface.all(step_left_ ? "stepleft" : "stepright"));
@@ -724,6 +745,7 @@ void Player::move(World& world, const UserCommand& given, float dt) {
     if (water_level_ < 2 && ladder_move(world, cmd, dt)) {
         jump_held_ = cmd.jump;
         categorize(world);
+        step_sounds(world, cmd, dt); // The rungs' steps, while on them.
         world.update_touches();
         return;
     }

@@ -60,6 +60,13 @@ public:
     // advancement, the bubbles and buttons.
     enum class Action { None, Accept, Cancel, ResetStats, AutoLevel, AutoSpend };
     Action click(float x, float y);
+    // Whether a press at (x, y) goes down on one of the buttons that click,
+    // as last drawn (client.dll's VRButton, VRAcceptButton and VHButton:
+    // the buttons, the stats' rows, the feats, Humanity and the Masquerade;
+    // not the tabs or the quest log's regions and scroll buttons). The
+    // caller sounds interface/bubble_click_on as it goes down and
+    // bubble_click_off as it comes up (their SetSelected, 0x1017b280).
+    bool clicks(float x, float y) const;
     // Typing into the name field.
     void type(std::string_view text, bool backspace, bool enter);
     // The mouse is at (x, y) on the screen: a stat under it fills the
@@ -133,6 +140,11 @@ private:
         int help = -1;
     };
     std::vector<Spot> spots_;
+    // Every button as last drawn (with or without help), for clicks().
+    struct Rect {
+        float x0, y0, x1, y1;
+    };
+    std::vector<Rect> buttons_;
     // What is under the pointer now: a stat (and its group) or a feat, for
     // the names lit while it is (cleared as the pointer leaves it, as
     // VHButton::OnCursorExited does).
