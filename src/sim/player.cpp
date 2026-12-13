@@ -170,6 +170,45 @@ void Player::categorize(World& world) {
     ground_entity_ = on_ground_ && t.entity >= 0 ? static_cast<EntityId>(t.entity) : kNoEntity;
 }
 
+void Player::categorize_moving(World& world) {
+    // vampire.dll's CategorizePosition (0x101257b0): rising faster than
+    // three quarters of BaseJumpVelocity (138.75), or at all on a ladder,
+    // is off the ground.
+    // Otherwise the hull is traced down from a little above the feet, by
+    // the air state: on the ground or falling outside a jump (state None)
+    // from 3 above to 9 below; rising in a jump from vz/25 above (at most
+    // 12) to 1 below; else from 6 above to 2 below. Starting in something,
+    // it is traced again from the feet. A floor (normal z 0.7 or more) is
+    // the ground, and out of deep water the player is set down on it.
+    check_water(world);
+    if (velocity_[2] > 138.75f || (on_ladder_ && velocity_[2] > 0)) {
+        on_ground_ = false;
+        ground_texinfo_ = -1;
+        ground_entity_ = kNoEntity;
+        return;
+    }
+    float up = 3.0f, down = -9.0f;
+    if (jumping_) {
+        up = 6.0f;
+        down = -2.0f;
+        if (velocity_[2] > 50.0f) {
+            up = std::min(velocity_[2] * 0.04f, 12.0f);
+            down = -1.0f;
+        }
+    }
+    const Vec3 below{feet_[0], feet_[1], feet_[2] + down};
+    Trace t = world.trace({feet_[0], feet_[1], feet_[2] + up}, below, mins(), maxs(), contents::PlayerSolid, id(), carried(world));
+    if (t.start_solid) {
+        t = world.trace(feet_, below, mins(), maxs(), contents::PlayerSolid, id(), carried(world));
+    }
+    on_ground_ = t.fraction < 1 && t.normal[2] >= kFloorNormal;
+    ground_texinfo_ = on_ground_ ? t.texinfo : -1;
+    ground_entity_ = on_ground_ && t.entity >= 0 ? static_cast<EntityId>(t.entity) : kNoEntity;
+    if (on_ground_ && water_level_ < 2 && !t.start_solid && !t.all_solid && t.fraction > 0) {
+        feet_ = t.end;
+    }
+}
+
 // Source's CheckWater (docs/scripting/movement.md#water): a point an inch
 // above the feet in a water brush is level 1, the hull's middle level 2,
 // the eyes level 3. The leaf's water gives the surface's material, which
@@ -420,60 +459,88 @@ void Player::swim(World& world, const UserCommand& cmd, float dt) {
 
 void Player::step_sounds(World& world, const UserCommand& cmd, float dt) {
     // vampire.dll's step sound update (0x1011e940): Source's, with
-    // Bloodlines' speeds and volumes. The water and wading steps wait for
-    // water.
+    // Bloodlines' speeds, volumes and surfaces. The timer counts down every
+    // move, on the ground or not (0x1011f520).
     step_time_ = std::max(step_time_ - dt * 1000.0f, 0.0f);
+    if (step_time_ > 0) {
+        return;
+    }
     const float speed = std::sqrt(dot(velocity_, velocity_));
     const float ground_speed = std::sqrt(velocity_[0] * velocity_[0] + velocity_[1] * velocity_[1]);
+    // Crouched, on a ladder or in water the steps come 100 ms slower, and
+    // are a walk's below 60 units a second and a run's from 80.
+    const bool slow = crouched_ || on_ladder_ || water_level_ > 0;
+    const float walk_speed = slow ? 60.0f : 120.0f;
+    const float run_speed = slow ? 80.0f : 220.0f;
     if (on_ladder_) {
-        // Climbing (move type 10): the "ladder" surface's steps, 0.35 loud
-        // (crouched x0.35) times footstep_pc_vol, every 350 ms and the 100
-        // a ladder adds as crouching and water do (0x1011eb06, 0x1011ec9c),
-        // whatever the keys. Held still on the rungs the speed is nothing
-        // and no step comes; moving again, the next one comes as soon as
-        // its timer allows. The original asks for speed across the ground
-        // here too (0x1011ea82), which on an upright ladder is only the
-        // view's slant off the rungs' normal: OpenBL asks for any speed.
-        if (step_time_ > 0 || speed <= 0) {
+        // Climbing (move type 10): the "ladder" surface's steps, 0.35 loud,
+        // every 350 ms, whatever the keys. Held still on the rungs the speed
+        // is nothing and no step comes; moving again, the next one comes as
+        // soon as its timer allows. The original asks for speed across the
+        // ground here too (0x1011ea82), which on an upright ladder is only
+        // the view's slant off the rungs' normal: OpenBL asks for any speed.
+        if (speed <= 0) {
             return;
         }
         step_time_ = 350.0f + 100.0f;
         play_step(world, world.surface_properties().find("ladder"), std::min(0.35f * (crouched_ ? 0.35f : 1.0f) * 0.5f, 1.0f));
         return;
     }
-    if (!on_ground_ || step_time_ > 0 || ground_speed <= 0) {
+    // Off the ground only in water: wading and swimming step on.
+    if ((!on_ground_ && water_level_ == 0) || ground_speed <= 0) {
         return;
     }
-    const float walk_speed = crouched_ ? 60.0f : 120.0f;
-    const float run_speed = crouched_ ? 80.0f : 220.0f;
     const bool walking = speed < run_speed;
-    step_time_ = walking ? 400.0f : 300.0f;
-    if (ground_speed <= 100.0f) {
-        step_time_ = 800.0f;
+    const formats::SurfaceProperty* surface = nullptr;
+    float volume = 0;
+    if (water_level_ > 1) {
+        // Waist-deep or more: the "wade" surface every 600 ms, at full
+        // volume; of four tries one is skipped (a counter the original
+        // keeps for all, 0x1011eb42), which puts that step off a move.
+        if (wade_count_ == 0) {
+            wade_count_ = 1;
+            return;
+        }
+        wade_count_ = wade_count_ == 3 ? 0 : wade_count_ + 1;
+        surface = &world.surface_properties().find("wade");
+        volume = 1.0f;
+        step_time_ = 600.0f;
+    } else if (water_level_ == 1) {
+        // Ankle-deep: the "water" surface at full volume, whatever is under.
+        surface = &world.surface_properties().find("water");
+        volume = 1.0f;
+        step_time_ = walking ? 400.0f : 300.0f;
+    } else {
+        surface = &ground_surface(world);
+        step_time_ = walking ? 400.0f : 300.0f;
+        if (ground_speed <= 100.0f) {
+            step_time_ = 800.0f;
+        }
+        volume = walking ? 0.2f : 0.5f;
+        if (surface->game_material == 'D') { // Dirt.
+            volume = walking ? 0.25f : 0.55f;
+        } else if (surface->game_material == 'V') { // Vents.
+            volume = walking ? 0.4f : 0.7f;
+        }
     }
-    // Wading: the water's surface sounds the steps.
-    const formats::SurfaceProperty& surface =
-        world.surface(water_level_ >= 1 && water_texinfo_ >= 0 ? water_texinfo_ : ground_texinfo_);
-    float volume = walking ? 0.2f : 0.5f;
-    if (surface.game_material == 'D') { // Dirt.
-        volume = walking ? 0.25f : 0.55f;
-    } else if (surface.game_material == 'V') { // Vents.
-        volume = walking ? 0.4f : 0.7f;
+    if (slow) {
+        step_time_ += 100.0f;
     }
     if (crouched_) {
-        step_time_ += 100.0f;
         volume *= 0.35f;
     }
     volume = std::min(volume * 0.5f, 1.0f); // footstep_pc_vol.
-    // Only moving under the controls, or faster than a walk (sliding).
-    if (cmd.forward == 0 && cmd.side == 0 && ground_speed <= walk_speed) {
+    // On dry ground, only moving under the controls, or faster than a walk
+    // (sliding); in water the steps come whatever moves the player.
+    if (water_level_ == 0 && cmd.forward == 0 && cmd.side == 0 && ground_speed <= walk_speed) {
         return;
     }
-    play_step(world, surface, volume);
+    play_step(world, *surface, volume);
 }
 
 void Player::play_step(World& world, const formats::SurfaceProperty& surface, float volume) {
-    // A left step, then a right one: one of the surface's files at random.
+    // PlayStepSound (0x1011e430): a left step, then a right one, one of the
+    // surface's files at random, at pitch 95 to 105.
     step_left_ = !step_left_;
     Sound s;
     s.path = world.pick_sound(surface.all(step_left_ ? "stepleft" : "stepright"));
@@ -483,7 +550,12 @@ void Player::play_step(World& world, const formats::SurfaceProperty& surface, fl
     s.source = id();
     s.volume = volume;
     s.soundlevel = 75; // SNDLVL_NORM.
+    s.pitch = static_cast<float>(std::uniform_int_distribution<int>(95, 105)(world.sound_rng())) / 100.0f;
     world.start_sound(std::move(s));
+}
+
+const formats::SurfaceProperty& Player::ground_surface(const World& world) const {
+    return world.surface(ground_texinfo_);
 }
 
 float Player::body_yaw() const {
@@ -737,13 +809,18 @@ void Player::move(World& world, const UserCommand& given, float dt) {
 
     update_stance(world, cmd.crouch, dt);
 
-    categorize(world);
-    check_water(world);
+    categorize_moving(world);
+    // FullWalkMove (0x10127633): off the ground, the speed down as the move
+    // starts is what a landing at its end is reckoned by.
+    if (!on_ground_) {
+        fall_speed_ = -velocity_[2];
+    }
 
     // A ladder (a ladder brush within two units the way the controls push,
     // or the one being climbed) takes the controls.
     if (water_level_ < 2 && ladder_move(world, cmd, dt)) {
         jump_held_ = cmd.jump;
+        fall_speed_ = 0; // Climbing is no fall.
         categorize(world);
         step_sounds(world, cmd, dt); // The rungs' steps, while on them.
         world.update_touches();
@@ -751,6 +828,9 @@ void Player::move(World& world, const UserCommand& given, float dt) {
     }
 
     if (cmd.jump && !jump_held_ && on_ground_ && water_level_ < 2) {
+        // The take-off steps on what the player stood on, half loud
+        // (CheckJumpButton, 0x10122853).
+        play_step(world, ground_surface(world), 0.5f);
         velocity_[2] = s.jump_speed;
         jump_time_ = 0;
         jump_sustain_ = true;
@@ -839,8 +919,7 @@ void Player::move(World& world, const UserCommand& given, float dt) {
         velocity_[1] += gain * wish[1];
     }
 
-    const bool airborne = !on_ground_;
-    float falling = 0; // Downward speed as it may land.
+    const bool grounded = on_ground_;
     if (water_level_ == 2 && water_jump_time_ <= 0) {
         check_water_jump(world, cmd);
     }
@@ -872,18 +951,30 @@ void Player::move(World& world, const UserCommand& given, float dt) {
         } else {
             velocity_[2] -= s.gravity * s.gravity_scale * dt;
         }
-        falling = -velocity_[2];
         slide(world, dt);
     }
-    categorize(world);
+    categorize_moving(world);
     if (on_ground_) {
         velocity_[2] = 0;
         jumping_ = false;
-        if (airborne) {
-            land(world, falling);
-        }
     }
-    step_sounds(world, cmd, dt);
+    if (grounded && !on_ground_) {
+        // Off the ground rising, not by a jump: walking into a steep face
+        // (a kerb's bevel, a wall's foot) turns the speed up it.
+        popped_ = !jumping_ && velocity_[2] > 0;
+    }
+    // Swimming (waist-deep) has no landing check, as in Source. OpenBL's:
+    // back down from such a pop slower than 100 units a second is no
+    // landing, which would step every few frames along the face.
+    if (on_ground_ && fall_speed_ > 0 && water_level_ < 2 && !(popped_ && fall_speed_ < 100.0f)) {
+        land(world, cmd, dt);
+    } else {
+        step_sounds(world, cmd, dt);
+    }
+    if (on_ground_) {
+        fall_speed_ = 0;
+        popped_ = false;
+    }
     push_props(world, cmd);
     world.update_touches();
 }
@@ -926,17 +1017,38 @@ void Player::push_props(World& world, const UserCommand& cmd) {
     physics.note_pushed(world, static_cast<EntityId>(t.entity), id());
 }
 
-void Player::land(World& world, float speed) {
-    // CheckFalling, then the game rules' FlPlayerFallDamage: past the safe
-    // distance the fall is dice of damage; landing in water, none.
-    const Character* c = character();
-    if (!c || water_level_ >= 1) {
-        return;
+void Player::land(World& world, const UserCommand& cmd, float dt) {
+    // CheckFalling (0x10125db0), landing faster than nothing. Slower than a
+    // jump's own landing (sqrt(2 sv_gravity sv_jump_boost), 200, plus the
+    // jump skill's vertical part, which SetupMove zeroes, 0x1018660e; at
+    // least fall_threshold, 200) it steps a quarter loud. Faster, in water
+    // as loud as the speed is of the safe fall's (sqrt(2 sv_gravity
+    // SafeFallDist), 620), no damage; on land past the safe fall the game
+    // rules' FlPlayerFallDamage and full volume, past half of it 0.85,
+    // past 200 0.65 (else 0.5, which only a floating floor's 173 off the
+    // speed reaches; not built). Then the step timer starts over, the
+    // regular step comes if it would, and the landing's own step at its
+    // volume on the floor (not the water) whatever the keys.
+    const float speed = fall_speed_;
+    const float safe = std::sqrt(2.0f * settings.gravity * (character() ? character()->rules().health.safe_fall_dist : 240.0f));
+    float volume = 0.25f;
+    if (speed >= 200.0f) {
+        if (water_level_ > 0) {
+            volume = std::clamp(speed / safe, 0.0f, 1.0f);
+        } else if (speed > safe) {
+            volume = 1.0f;
+            if (const Character* c = character()) {
+                if (const int dice = fall_dice(c->rules().health, speed, settings.gravity); dice > 0) {
+                    hurt(world, fall_damage(dice));
+                }
+            }
+        } else {
+            volume = speed > safe * 0.5f ? 0.85f : 0.65f;
+        }
     }
-    const int dice = fall_dice(c->rules().health, speed, settings.gravity);
-    if (dice > 0) {
-        hurt(world, fall_damage(dice));
-    }
+    step_time_ = 0;
+    step_sounds(world, cmd, dt);
+    play_step(world, ground_surface(world), volume);
 }
 
 bool Player::dead() const {

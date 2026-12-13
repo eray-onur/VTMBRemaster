@@ -381,6 +381,9 @@ private:
     bool wolf_known_ = true; // False once loaded from a save: the form it is found in is taken with no change shown.
     double wolf_morph_start_ = -1;
     void categorize(World& world);
+    // The movement's own (CategorizePosition): the water first, then the
+    // ground probed further, and the player set down onto it.
+    void categorize_moving(World& world);
     void check_water(World& world);                                // The water level and its material.
     void swim(World& world, const UserCommand& cmd, float dt);     // Waist-deep or more.
     bool ladder_move(World& world, const UserCommand& cmd, float dt); // True while a ladder has the controls.
@@ -388,7 +391,8 @@ private:
     void slide(World& world, float dt); // TryPlayerMove: move, clipping velocity against what it hits.
     void walk(World& world, float dt);  // Slide, and also try it a step up; keep the farther.
     void stay_on_ground(World& world);
-    void land(World& world, float speed); // Fall damage.
+    // Back on the ground (CheckFalling): fall damage, and the landing's step.
+    void land(World& world, const UserCommand& cmd, float dt);
     // After damage: healing starts over, the events fire.
     void hurt_events(World& world, int taken);
     // Damage that came through (more than 0) fades the screen
@@ -398,6 +402,8 @@ private:
     void step_sounds(World& world, const UserCommand& cmd, float dt);
     // One step on a surface: the other foot's file, at that volume.
     void play_step(World& world, const formats::SurfaceProperty& surface, float volume);
+    // What the player stands on: the floor's surface, also in water.
+    const formats::SurfaceProperty& ground_surface(const World& world) const;
     // A physics prop the player walks into is shoved along (docs/scripting/physics.md).
     void push_props(World& world, const UserCommand& cmd);
     // The paces of the body model ("model"), read again when it changes.
@@ -430,6 +436,11 @@ private:
     float facing_ = 0;
     float step_time_ = 0;          // Milliseconds to the next footstep.
     bool step_left_ = false;       // The foot that steps next.
+    int wade_count_ = 0;           // Wading skips a step in four (0x1070b898).
+    // m_flFallVelocity (+0x1ee8): the downward speed at the start of each
+    // move off the ground, which a landing is reckoned by; 0 on the ground.
+    float fall_speed_ = 0;
+    bool popped_ = false; // Off the ground rising, not by a jump.
     std::int32_t ground_texinfo_ = -1; // What the player stands on.
     EntityId ground_entity_ = kNoEntity;
     EntityId pass_through_ = kNoEntity;

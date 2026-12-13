@@ -450,13 +450,14 @@ TEST_CASE("Footsteps integration: the player's steps on the street, as the origi
     // Every surface the shipped file lists resolves, each with its steps.
     sim::World* w = nullptr;
     game::Session session(gfs, {});
-    session.start("sm_hub_1");
+    session.start("hw_hub_1");
     w = &session.world();
     CHECK(w->surface_properties().size() > 60);
     CHECK(w->surface_properties().find("concrete").all("stepleft").size() == 4);
     sim::Player& player = *w->player();
-    // Walking forward (the provisional run, 190 units/s, under the original's
-    // 220 "running"): a step every 400 ms, feet in turn.
+    // Running forward (the run's 188.5 units a second, the original's too,
+    // short of the 220 the steps count as running): a step every 400 ms,
+    // feet in turn.
     sim::UserCommand cmd;
     cmd.forward = 1;
     // The way with the most room ahead.
@@ -471,11 +472,6 @@ TEST_CASE("Footsteps integration: the player's steps on the street, as the origi
             best = t.fraction;
             cmd.yaw = yaw;
         }
-    }
-    // (That way lies the trigger of Mercurio's scene, 240 units on, which
-    // takes the player from the player: off, for the walk.)
-    for (const sim::EntityId scene : w->find_by_name("mercurio_apartment_trigger")) {
-        w->fire_input(scene, "Disable", {}, sim::kNoEntity, sim::kNoEntity);
     }
     std::vector<std::string> steps;
     std::set<sim::SoundId> seen;
@@ -508,61 +504,20 @@ TEST_CASE("Footsteps integration: the rungs' steps while climbing a ladder, none
     }
     const vfs::GameFileSystem gfs(*game);
     game::Session session(gfs, {});
-    session.start("sm_hub_1");
+    session.start("hw_warrens_4");
     sim::World& w = session.world();
-    const formats::BspFile& bsp = session.bsp();
     sim::Player& player = *w.player();
-    // A ladder brush tall enough to climb, and a side of it to climb from
-    // (as the ladder test of test_sim.cpp finds one).
-    bool found = false;
-    float yaw = 0;
-    for (std::size_t b = 0; b < bsp.brushes.size() && !found; ++b) {
-        const formats::BspBrush& brush = bsp.brushes[b];
-        if (!(brush.contents & sim::contents::Ladder)) {
-            continue;
-        }
-        formats::Vec3 lo{-1e9f, -1e9f, -1e9f}, hi{1e9f, 1e9f, 1e9f};
-        for (std::int32_t s = 0; s < brush.num_sides; ++s) {
-            const formats::BspPlane& plane =
-                bsp.planes[bsp.brush_sides[static_cast<std::size_t>(brush.first_side + s)].plane];
-            for (int k = 0; k < 3; ++k) {
-                if (plane.normal[k] > 0.99f) {
-                    hi[k] = std::min(hi[k], plane.dist);
-                } else if (plane.normal[k] < -0.99f) {
-                    lo[k] = std::max(lo[k], -plane.dist);
-                }
-            }
-        }
-        if (hi[0] - lo[0] > 4096 || hi[1] - lo[1] > 4096 || hi[2] - lo[2] > 4096 || hi[2] - lo[2] < 256) {
-            continue;
-        }
-        const float cx = (lo[0] + hi[0]) * 0.5f, cy = (lo[1] + hi[1]) * 0.5f;
-        const float tries[4][3] = {{lo[0] - 24, cy, 0}, {hi[0] + 24, cy, 180}, {cx, lo[1] - 24, 90}, {cx, hi[1] + 24, 270}};
-        for (const auto& t : tries) {
-            if (!player.teleport(w, {t[0], t[1], lo[2]})) {
-                continue;
-            }
-            for (int i = 0; i < 20; ++i) {
-                player.move(w, {}, 0.05f);
-            }
-            if (!player.on_ground()) {
-                continue;
-            }
-            const float start = player.feet()[2];
-            sim::UserCommand push;
-            push.forward = 1;
-            push.yaw = t[2];
-            for (int i = 0; i < 20; ++i) {
-                player.move(w, push, 0.05f);
-            }
-            if (player.on_ladder() && player.feet()[2] > start + 80.0f) {
-                found = true;
-                yaw = t[2];
-                break;
-            }
-        }
+    // The warrens' shaft (as test_sim.cpp's ladder test climbs it): onto
+    // the rungs part-way up, its face at x 3032.
+    const float yaw = 181;
+    REQUIRE(player.teleport(w, {3049, -1216, 2760}));
+    sim::UserCommand on;
+    on.forward = 1;
+    on.yaw = yaw;
+    for (int i = 0; i < 10; ++i) {
+        player.move(w, on, 0.05f);
     }
-    REQUIRE(found);
+    REQUIRE(player.on_ladder());
     // The steps that start over some frames of a command.
     std::set<sim::SoundId> seen;
     for (const auto& [id, s] : w.sounds()) {
@@ -861,4 +816,182 @@ TEST_CASE("Sound occlusion: clear in the open; behind walls 2.7 dB less for each
     everywhere.soundlevel = 0;
     everywhere.origin = {eye[0] + 2000.0f, eye[1], eye[2]};
     CHECK(game::obscured_target(w, everywhere, listener) == 1.0f);
+}
+
+namespace {
+
+// The player's step sounds that start over some moves of a command, each
+// with its time, file and volume.
+struct HeardStep {
+    double time;
+    std::string path;
+    float volume, pitch;
+};
+
+std::vector<HeardStep> walk_steps(sim::World& w, const sim::UserCommand& cmd, int frames, std::set<sim::SoundId>& seen) {
+    sim::Player& player = *w.player();
+    std::vector<HeardStep> heard;
+    for (int i = 0; i < frames; ++i) {
+        player.move(w, cmd, 0.05f);
+        w.advance(0.05);
+        for (const auto& [id, s] : w.sounds()) {
+            if (s.source == player.id() && !s.loop && seen.insert(id).second) {
+                heard.push_back({w.time(), formats::normalize_game_path(s.path), s.volume, s.pitch});
+            }
+        }
+    }
+    return heard;
+}
+
+} // namespace
+
+TEST_CASE("Footsteps integration: ankle-deep water steps of its own, louder, on the ground or off it") {
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem gfs(*game);
+    game::Session session(gfs, {});
+    session.start("hw_hub_1");
+    sim::World& w = session.world();
+    sim::Player& player = *w.player();
+    // The gutter by the Hollywood sign's slope, a few units of water over a
+    // sloping bed, walked along. On its slant the player keeps leaving the
+    // ground for a move or two, which the water's steps do not mind.
+    REQUIRE(player.teleport(w, {2594.5f, 380.0f, -1040.6f}));
+    std::set<sim::SoundId> seen;
+    walk_steps(w, {}, 10, seen);
+    REQUIRE(player.water_level() == 1);
+    sim::UserCommand cmd;
+    cmd.forward = 1;
+    cmd.yaw = 270;
+    const std::vector<HeardStep> steps = walk_steps(w, cmd, 50, seen);
+    CHECK(player.water_level() == 1);
+    REQUIRE(steps.size() >= 5);
+    for (std::size_t i = 0; i < steps.size(); ++i) {
+        CAPTURE(steps[i].path);
+        // The "water" surface's own, at full volume times footstep_pc_vol,
+        // whatever the bed is (concrete here), at pitch 95 to 105.
+        CHECK(steps[i].path.starts_with("surfaces/water/step"));
+        CHECK(steps[i].volume == doctest::Approx(0.5f));
+        CHECK(steps[i].pitch >= 0.95f);
+        CHECK(steps[i].pitch <= 1.05f);
+        CHECK(steps[i].path.find(i % 2 == 0 ? "stepleft" : "stepright") != std::string::npos);
+        if (i >= 2) {
+            // Faster than the water's 80, a step every 300 ms and the 100
+            // water adds; never sooner.
+            CHECK(steps[i].time - steps[i - 1].time >= 0.4 - 1e-6);
+            CHECK(steps[i].time - steps[i - 1].time <= 0.45 + 1e-6);
+        }
+    }
+}
+
+TEST_CASE("Footsteps integration: wading and swimming, the \"wade\" steps every 700 ms, one in four a move late") {
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem gfs(*game);
+    // The deepest water leaf among the maps with water (as the swimming test
+    // of test_sim.cpp finds one).
+    std::string map;
+    formats::Vec3 bottom{};
+    float depth = 0;
+    for (const char* name : {"hw_warrens_2", "hw_hub_1", "la_hub_1", "ch_temple_2", "hw_warrens_4", "hw_ash_sewer_1"}) {
+        const auto data = gfs.read(std::string("maps/") + name + ".bsp");
+        if (!data) {
+            continue;
+        }
+        const formats::BspFile bsp = formats::parse_bsp(*data);
+        for (const formats::BspLeaf& leaf : bsp.leafs) {
+            if (!(leaf.contents & formats::contents::Water) || (leaf.contents & formats::contents::Solid)) {
+                continue;
+            }
+            const float d = static_cast<float>(leaf.maxs[2] - leaf.mins[2]);
+            if (d > depth && leaf.maxs[0] - leaf.mins[0] >= 48 && leaf.maxs[1] - leaf.mins[1] >= 48) {
+                depth = d;
+                bottom = {(leaf.mins[0] + leaf.maxs[0]) * 0.5f, (leaf.mins[1] + leaf.maxs[1]) * 0.5f,
+                          static_cast<float>(leaf.mins[2])};
+                map = name;
+            }
+        }
+        if (depth >= 80) {
+            break;
+        }
+    }
+    REQUIRE(depth >= 80);
+    game::Session session(gfs, {});
+    session.start(map);
+    sim::World& w = session.world();
+    sim::Player& player = *w.player();
+    REQUIRE(player.teleport(w, {bottom[0], bottom[1], bottom[2] + 2.0f}));
+    std::set<sim::SoundId> seen;
+    walk_steps(w, {}, 4, seen);
+    REQUIRE(player.water_level() >= 2);
+    // Swimming round in a tight circle (the pool is small).
+    std::vector<HeardStep> steps;
+    sim::UserCommand cmd;
+    cmd.forward = 1;
+    for (int i = 0; i < 80; ++i) {
+        cmd.yaw = static_cast<float>(i) * 15.0f;
+        const std::vector<HeardStep> now = walk_steps(w, cmd, 1, seen);
+        steps.insert(steps.end(), now.begin(), now.end());
+    }
+    CHECK(player.water_level() >= 2);
+    REQUIRE(steps.size() >= 4);
+    int late = 0;
+    for (std::size_t i = 0; i < steps.size(); ++i) {
+        CAPTURE(steps[i].path);
+        CHECK(steps[i].path.starts_with("surfaces/wade/step"));
+        CHECK(steps[i].volume == doctest::Approx(0.5f));
+        if (i >= 1) {
+            // 600 ms and the 100 water adds, or a move more for the one
+            // the counter skips.
+            const double gap = steps[i].time - steps[i - 1].time;
+            CHECK(gap >= 0.7 - 1e-6);
+            CHECK(gap <= 0.75 + 1e-6);
+            late += gap > 0.7 + 1e-3 ? 1 : 0;
+        }
+    }
+    CHECK(late >= 1);
+}
+
+TEST_CASE("Footsteps integration: a jump steps off half loud; landing steps by how fast it came down") {
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem gfs(*game);
+    game::Session session(gfs, {});
+    session.start("hw_hub_1");
+    sim::World& w = session.world();
+    sim::Player& player = *w.player();
+    std::set<sim::SoundId> seen;
+    walk_steps(w, {}, 10, seen);
+    REQUIRE(player.on_ground());
+    // A held jump, standing: the take-off's step at 0.5 (no footstep_pc_vol),
+    // and the landing's at 0.65 (faster than 200 units a second, short of
+    // half the safe fall's speed, sqrt(2 x 800 x 240) / 2, 310), no more.
+    sim::UserCommand jump;
+    jump.jump = true;
+    std::vector<HeardStep> steps = walk_steps(w, jump, 4, seen);
+    const std::vector<HeardStep> rest = walk_steps(w, {}, 30, seen);
+    steps.insert(steps.end(), rest.begin(), rest.end());
+    CHECK(player.on_ground());
+    REQUIRE(steps.size() == 2);
+    CHECK(steps[0].volume == doctest::Approx(0.5f));
+    CHECK(steps[1].volume == doctest::Approx(0.65f));
+    CHECK(steps[1].time - steps[0].time > 0.3);
+    // Dropped from 200 units: past 310, short of 620, 0.85 and no damage.
+    const int health = player.character()->current("Health");
+    const formats::Vec3 at = player.feet();
+    REQUIRE(player.teleport(w, {at[0], at[1], at[2] + 200.0f}));
+    steps = walk_steps(w, {}, 40, seen);
+    CHECK(player.on_ground());
+    REQUIRE(steps.size() == 1);
+    CHECK(steps[0].volume == doctest::Approx(0.85f));
+    CHECK(player.character()->current("Health") == health);
 }
