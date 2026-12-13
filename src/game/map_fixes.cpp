@@ -157,12 +157,35 @@ int observatory(std::vector<Pairs>& entities) {
     return made;
 }
 
+int theatre(std::vector<Pairs>& entities) {
+    int made = 0;
+    // The Embrace's stake goes missing as it strikes the player: the stake
+    // in the Tremere's hand (pc_pre) and the one in the player's chest
+    // (pc_post) are one animation, the hand's ending at the frame the
+    // chest's begins (Cin_Stake.mdl, frame 1657). The trigger starts the
+    // hand's at 1.1 s, but stake_player, also tested at 1.1 s, starts the
+    // chest's 1.1 s later still, so for 1.1 s there is no stake at all and
+    // the chest's comes as the screen fades. Both now start together.
+    if (Pairs* check = find(entities, "logic_pythoncheck", "stake_player")) {
+        made += replace_output(*check, "OnTrue", "pc_post,SetAnimation,pc_post,1.1,-1,,", "pc_post,SetAnimation,pc_post,0,-1,,", 0)
+                    ? 1
+                    : 0;
+        made += replace_output(*check, "OnFalse", "pc_post,SetAnimation,pc_post_female,1.1,-1,,",
+                               "pc_post,SetAnimation,pc_post_female,0,-1,,", 0)
+                    ? 1
+                    : 0;
+    }
+    return made;
+}
+
 } // namespace
 
 int apply_map_fixes(std::string_view map, formats::BspFile& bsp) {
     int made = 0;
     if (formats::iequals(map, "sp_observatory_2")) {
         made = observatory(bsp.entity_pairs);
+    } else if (formats::iequals(map, "sp_theatre")) {
+        made = theatre(bsp.entity_pairs);
     }
     if (made > 0 && bsp.entities.size() == bsp.entity_pairs.size()) {
         // The last-value-per-key list, as the parser makes it.
