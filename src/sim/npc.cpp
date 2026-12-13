@@ -277,30 +277,30 @@ bool Npc::input(World& world, std::string_view name, std::string_view parameter,
     // the boss's OnTransformComplete and goes. A second input while one
     // change lasts is not taken (OpenBL's; the original would start another).
     if (formats::iequals(name, "TransformModel") && formats::iequals(classname(), "npc_VVampireBoss")) {
-        const std::string model(value("MorphModel"));
-        if (model.empty() || transform_start_ >= 0) {
-            return true;
+        if (!morph_model().empty() && transform_start_ < 0) {
+            begin_transform(world, "npc_VVampireBoss");
         }
-        const formats::Vec3 at = position();
-        formats::BspEntityPairs pairs;
-        pairs.emplace_back("classname", "npc_VVampireBoss");
-        pairs.emplace_back("model", model);
-        pairs.emplace_back("origin", std::to_string(at[0]) + " " + std::to_string(at[1]) + " " + std::to_string(at[2]));
-        pairs.emplace_back("angles", "0 " + std::to_string(yaw()) + " 0");
-        pairs.emplace_back("spawnflags", "4");
-        // It only stands there (its schedule: ACT_IDLE, the wait, its removal).
-        pairs.emplace_back("think_disabled", "1");
-        const EntityId twin = world.create(std::move(pairs));
-        world.spawn(twin);
-        if (auto* other = dynamic_cast<Npc*>(world.entity(twin))) {
-            other->place(world, at, yaw()); // Where the boss is, whatever floor it found.
-            other->transform_start_ = world.time();
-            other->transform_partner_ = id();
-            other->transform_double_ = true;
-            transform_start_ = world.time();
-            transform_partner_ = twin;
-            transform_double_ = false;
-            set_next_think(world.time() + kTransformTime);
+        return true;
+    }
+    // StartTransformation (CNPC_VSabbatLeader's, 0x103aa3b0): la_bradbury_3's
+    // Andrei, as his conversation ends. He hates the player
+    // (AddClassRelationship, 0x10332aa0: CLASS_PLAYER, D_HT, priority 10)
+    // and starts SCHED_VSABBATLEADER_TRANSFORM_TO_BEAST: untargetable, his
+    // ACT_ANDREI_TRANSFORM pose (the viewer plays it), then his
+    // TransformationStart (0x103ab310), which gives him andrei_no_mouth
+    // and starts the boss's change into his beast, the double an
+    // npc_VSabbatLeader. Two seconds on he is the beast (SET_AS_MONSTER,
+    // 0x103c5dac), and the schedule goes on to the fight's
+    // SCHED_VSABBATLEADER_RUN_TO_TOP, which is not built
+    // (docs/scripting/disciplines.md#the-bosses-change). *OpenBL's:* the
+    // original names the mouthless model without ".mdl", which the engine's
+    // loader does not find (docs/ORIGINAL_ISSUES.md); the model meant is
+    // used. A second input while the change lasts is not taken.
+    if (formats::iequals(name, "StartTransformation") && formats::iequals(classname(), "npc_VSabbatLeader")) {
+        set_value("player_reaction", "D_HT 10");
+        if (transform_start_ < 0) {
+            world.set_model(id(), "models/character/npc/unique/hollywood/andrei/andrei_no_mouth.mdl");
+            begin_transform(world, "npc_VSabbatLeader");
         }
         world.touch();
         return true;
@@ -378,6 +378,38 @@ void Npc::advance_patrol() {
     }
 }
 
+std::string Npc::morph_model() const {
+    if (formats::iequals(classname(), "npc_VSabbatLeader")) {
+        return "models/character/monster/Andrei/andrei.mdl";
+    }
+    return std::string(value("MorphModel"));
+}
+
+void Npc::begin_transform(World& world, std::string_view double_class) {
+    const formats::Vec3 at = position();
+    formats::BspEntityPairs pairs;
+    pairs.emplace_back("classname", std::string(double_class));
+    pairs.emplace_back("model", morph_model());
+    pairs.emplace_back("origin", std::to_string(at[0]) + " " + std::to_string(at[1]) + " " + std::to_string(at[2]));
+    pairs.emplace_back("angles", "0 " + std::to_string(yaw()) + " 0");
+    pairs.emplace_back("spawnflags", "4");
+    // It only stands there (its schedule: ACT_IDLE, the wait, its removal).
+    pairs.emplace_back("think_disabled", "1");
+    const EntityId twin = world.create(std::move(pairs));
+    world.spawn(twin);
+    if (auto* other = dynamic_cast<Npc*>(world.entity(twin))) {
+        other->place(world, at, yaw()); // Where the boss is, whatever floor it found.
+        other->transform_start_ = world.time();
+        other->transform_partner_ = id();
+        other->transform_double_ = true;
+        transform_start_ = world.time();
+        transform_partner_ = twin;
+        transform_double_ = false;
+        set_next_think(world.time() + kTransformTime);
+    }
+    world.touch();
+}
+
 void Npc::think(World& world) {
     Entity::think(world);
     if (transform_start_ < 0 || transform_double_) {
@@ -390,7 +422,7 @@ void Npc::think(World& world) {
     const EntityId twin = transform_partner_;
     transform_start_ = -1;
     transform_partner_ = kNoEntity;
-    world.set_model(id(), value("MorphModel"));
+    world.set_model(id(), morph_model());
     fire_output(world, "OnTransformComplete", twin);
     world.remove(twin);
     world.touch();

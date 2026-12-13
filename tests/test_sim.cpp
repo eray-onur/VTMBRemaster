@@ -1125,6 +1125,54 @@ TEST_CASE("Bosses: TransformModel changes an npc_VVampireBoss into its MorphMode
     CHECK(dynamic_cast<const Npc*>(world.entity(plain))->transform_partner() == kNoEntity);
 }
 
+TEST_CASE("Bosses: StartTransformation changes Andrei into his beast over two seconds") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    // la_bradbury_3's Andrei (npc_VSabbatLeader): his conversation's end
+    // sends StartTransformation (CNPC_VSabbatLeader's, 0x103aa3b0).
+    const auto bsp = formats::parse_bsp(*fs.read("maps/la_bradbury_3.bsp"));
+    World world(bsp);
+    world.start();
+    const auto found = world.find("Andrei");
+    REQUIRE(found.size() == 1);
+    const EntityId id = found.front();
+    auto* andrei = dynamic_cast<Npc*>(world.entity(id));
+    REQUIRE(andrei);
+    world.fire_input(id, "ScriptUnhide", {}, kNoEntity, kNoEntity);
+    world.advance(0.1);
+    CHECK(formats::normalize_game_path(std::string(andrei->value("model"))).ends_with("hollywood/andrei/andrei.mdl"));
+    const std::size_t before = world.find_by_class("npc_VSabbatLeader").size();
+
+    CHECK(world.fire_input(id, "StartTransformation", {}, kNoEntity, kNoEntity));
+    // He hates the player (AddClassRelationship: CLASS_PLAYER, D_HT, 10),
+    // wears the mouthless head, and his double is an npc_VSabbatLeader of
+    // the beast where he stands.
+    CHECK(andrei->value("player_reaction") == "D_HT 10");
+    CHECK(formats::normalize_game_path(std::string(andrei->value("model"))).ends_with("andrei_no_mouth.mdl"));
+    REQUIRE(andrei->transform_partner() != kNoEntity);
+    const EntityId twin = andrei->transform_partner();
+    const auto* other = dynamic_cast<const Npc*>(world.entity(twin));
+    REQUIRE(other);
+    CHECK(world.find_by_class("npc_VSabbatLeader").size() == before + 1);
+    CHECK(other->transform_double());
+    CHECK(other->think_disabled());
+    CHECK(formats::normalize_game_path(std::string(other->value("model"))) == "models/character/monster/andrei/andrei.mdl");
+    CHECK(other->position()[0] == doctest::Approx(andrei->position()[0]));
+    CHECK(other->position()[1] == doctest::Approx(andrei->position()[1]));
+
+    world.advance(1.9);
+    CHECK(formats::normalize_game_path(std::string(andrei->value("model"))).ends_with("andrei_no_mouth.mdl"));
+    CHECK(!other->removed());
+    // Two seconds on: the beast, the double gone.
+    world.advance(0.3);
+    CHECK(formats::normalize_game_path(std::string(andrei->value("model"))) == "models/character/monster/andrei/andrei.mdl");
+    CHECK(andrei->transform_start() < 0);
+    CHECK(world.entity(twin)->removed());
+}
+
 TEST_CASE("Movement: sneaking up sm_warehouse_1's tunnel ramp into the station") {
     const auto dir = test::game_dir();
     if (!dir) {

@@ -1095,8 +1095,11 @@ public:
         // Held by a power (entranced, choking), it does not fight either.
         npc_combat_.set_busy([this](sim::EntityId id) {
             // The stealth kill's victim finds no one: it is already dying.
+            // A boss changing shape stands through it (its schedule has no
+            // interrupts: SCHED_VSABBATLEADER_TRANSFORM_TO_BEAST).
+            const auto* npc = dynamic_cast<const sim::Npc*>(simulation_->entity(id));
             return chang_.busy(id) || still_speaking_ == id || discipline_victims_.held(id) ||
-                   stealth_kill_.victim() == id;
+                   stealth_kill_.victim() == id || (npc && npc->transform_start() >= 0);
         });
         // Nor does the NPC talked to, one held, or one in a script react to
         // what it hears.
@@ -2901,13 +2904,23 @@ public:
                 }
                 worn_ornaments_ = std::move(worn);
             }
-            // A change of shape over: the boss drawn as ever again.
-            if (characters_) {
-                for (const auto& [boss, twin] : shape_changes_) {
-                    if (!changing.contains(boss)) {
+            // A change of shape over: the boss drawn as ever again, and
+            // standing idle in its new shape (SET_AS_MONSTER, then ACT_IDLE).
+            for (const auto& [boss, twin] : shape_changes_) {
+                if (!changing.contains(boss)) {
+                    if (characters_) {
                         characters_->set_shape_change(static_cast<std::int32_t>(boss), static_cast<std::int32_t>(twin),
                                                       std::nullopt);
                     }
+                    npc_actions_.stop(*simulation_, boss);
+                }
+            }
+            // One starting: Andrei holds his ACT_ANDREI_TRANSFORM pose through
+            // it (SCHED_VSABBATLEADER_TRANSFORM_TO_BEAST's activity).
+            for (const auto& [boss, twin] : changing) {
+                const sim::Entity* e = simulation_->entity(boss);
+                if (!shape_changes_.contains(boss) && e && e->classname() == "npc_VSabbatLeader") {
+                    npc_actions_.play(*simulation_, boss, {"ACT_ANDREI_TRANSFORM"}, time, 1.0f, false);
                 }
             }
             shape_changes_ = std::move(changing);

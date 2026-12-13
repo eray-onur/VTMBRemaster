@@ -306,9 +306,10 @@ An odd number of `"` makes the KeyValues reader pair the rest of the block wrong
 ### 5.5 The lockpick's sounds. Confirmed (data), effect: picking a lock is silent
 `vdata/items/item_g_lockpick.txt` names `weapons/lockpicks/attempt.wav`, `success.wav` and `botch.wav`. No `sound/weapons/lockpicks/` folder ships; the lockpick's sounds are under `sound/items/lockpicks/` (`attempt.wav`, `success.wav`, `botch.wav`, `pick_loop.wav` and others).
 
-## 6. Models referenced by maps
+## 6. Models and particle effects referenced by maps
 - `hw_warrens_3` prop_ragdoll (entity #289): `models/character/npc/common/corpse/security_guard/sg_head.mdl` does not exist, so an error model or nothing is shown. Likely.
 - `sm_junkyard_1` "Night Watchman": `models/character/npc/doppleganger/doppleganger.mdl` (see 1.9).
+- `la_bradbury_3`: the unnamed `env_particle` on `male_corpse`, the body hung over the boss arena (attach type 2, bone `Bone07`, on from the start), names `particles/Blood_entrails_emitter.txt`, which does not ship. So nothing comes from the corpse. OpenBL logs the effect as missing and draws nothing. Confirmed (data). UP (adds `particles/blood_entrails_emitter.txt`).
 
 ## 7. Maps: leftovers in the geometry and the lighting
 - `sm_warehouse_1`: a 64-unit cube of `a_basetexture` (a detail brush of the world: x 2688 to 2752, y -448 to -384, z -320 to -256) hangs 64 units over the tracks of the east yard, by the door `chrisdr1`. `NPC_Sabbat2`, whose death opens that door, is placed 16 units over the cube's top, so when it is shown after the bomb is set it drops onto the cube and stands 128 units above the ground, neutral and still (2.4). Confirmed (data). OpenBL shows it as the data has it.
@@ -329,5 +330,5 @@ An odd number of `"` makes the KeyValues reader pair the rest of the block wrong
 | Map I/O to missing targets (3) | 810 sends / 301 pairs; ~20 player-visible groups listed | |
 | vdata (4) | 14 | 6 |
 | Sound (5) | 5 schemes + ~60 used scheme files + 172 ambient_generic + 16 game sounds | |
-| Models (6) | 2 | |
+| Models and particle effects (6) | 3 | |
 | Map geometry and lighting (7) | 2 | |

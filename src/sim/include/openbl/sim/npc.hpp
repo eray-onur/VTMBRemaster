@@ -109,12 +109,16 @@ public:
     // original's falls there; here it is on it at once, as at spawn.
     void land(World& world) { settle(world, true); }
 
-    // An npc_VVampireBoss changing shape (its TransformModel input;
+    // A boss changing shape (npc_VVampireBoss's TransformModel input,
+    // npc_VSabbatLeader's StartTransformation;
     // docs/scripting/disciplines.md#the-bosses-change): for kTransformTime
     // from transform_start() (the world's time; below 0: none) it and its
     // double (transform_partner(); of the two, transform_double() says
     // which this is) fade one into the other.
     static constexpr double kTransformTime = 2.0;
+    // What it changes into (CNPC_VVampireBoss +0x6680): its MorphModel, or
+    // for npc_VSabbatLeader his beast's (set by his NPCInit, 0x103a6db8).
+    std::string morph_model() const;
     double transform_start() const { return transform_start_; }
     EntityId transform_partner() const { return transform_partner_; }
     bool transform_double() const { return transform_double_; }
@@ -128,6 +132,9 @@ private:
     // To the floor under it (`teleported`: from any height, as one marked to
     // fall at spawn is).
     void settle(World& world, bool teleported = false);
+    // TransformationStart (CNPC_VVampireBoss's, 0x103c60a0): its double, a
+    // `double_class` of the model it changes into, where it stands.
+    void begin_transform(World& world, std::string_view double_class);
 
     EntityId script_ = kNoEntity;
     ScriptState script_state_ = ScriptState::None;
