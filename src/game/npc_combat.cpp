@@ -654,11 +654,32 @@ void npc_step(sim::World& world, sim::Entity& e, float dx, float dy) {
         return;
     }
     if (t.fraction < 0.5f && (t.contents & sim::contents::Monster)) {
-        // Another NPC (or the player) in the way: a step aside, to the
-        // left or the right, whichever is clear.
-        for (const float turn : {60.0f, -60.0f, 90.0f, -90.0f}) {
+        // Another NPC (or the player) in the way: a step aside. Along the
+        // side of it that was met, if that is clear; else turned to the
+        // left or the right, whichever is. (OpenBL's. Until 2026-12-13 only the turns were
+        // tried: a quarter turn from a heading not square to the other's
+        // side leans into that side, so the one way was clear at one step
+        // and the other way at the next, and an NPC shook from side to
+        // side before a standing one for two seconds to get past it.)
+        float along_x = 0, along_y = 0;
+        if (const float flat = std::hypot(t.normal[0], t.normal[1]); flat > 0.5f && t.entity >= 0) {
+            if (const sim::Entity* other = world.entity(static_cast<sim::EntityId>(t.entity))) {
+                const formats::Vec3 o = other->position();
+                const float tx = -t.normal[1] / flat, ty = t.normal[0] / flat;
+                // The way its heading leans; met square on, away from the other's middle.
+                const float lean = tx * dx + ty * dy, length = std::hypot(dx, dy);
+                const float way = std::abs(lean) > 0.05f * length ? lean : tx * (p[0] - o[0]) + ty * (p[1] - o[1]);
+                const float step = length * (way < 0 ? -1.0f : 1.0f);
+                along_x = tx * step;
+                along_y = ty * step;
+            }
+        }
+        for (const float turn : {0.0f, 60.0f, -60.0f, 90.0f, -90.0f}) {
+            if (turn == 0.0f && along_x == 0.0f && along_y == 0.0f) {
+                continue;
+            }
             const float c = std::cos(turn / kDegrees), s = std::sin(turn / kDegrees);
-            const float ax = c * dx - s * dy, ay = s * dx + c * dy;
+            const float ax = turn == 0.0f ? along_x : c * dx - s * dy, ay = turn == 0.0f ? along_y : s * dx + c * dy;
             const sim::Trace aside = world.trace(lifted, {lifted[0] + ax, lifted[1] + ay, lifted[2]}, hull.mins,
                                                  hull.maxs, kMask, e.id(), passes);
             if (!aside.start_solid && aside.fraction >= 1.0f) {

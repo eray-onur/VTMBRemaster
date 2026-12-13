@@ -88,6 +88,7 @@ Not built: the controller's `LookAtEntityEye`, `LookAtEntityCenter` and `LookAtE
 - Straight where the way is clear, else by the map's node graph, at the gait's ground speed. A way is clear (`NavGraph::clear`) if the NPC's hull sweeps through it lifted a step, so steps and slopes do not stop it, or else along the floor. The second sweep is for something low further on, such as the Ocean House basement's pipes, which a running ghost's head passes under. Source's probe steps up only where there is room at each step (`CAI_MoveProbe::TestGroundMove`); the two sweeps are OpenBL's stand-in. Test: "Ocean House integration: the basement ghost ..." in `tests/test_scripted.cpp`.
 - A door in the way is opened, and waited for.
 - Something in the way for half a second (a door's open leaf, a chair): the NPC goes by a point to its side, the nearest that is clear from where it stands and clear to where it heads. This stands in for Source's local navigation.
+- Another character in the way: a step along the side of it that was met, the way the NPC's heading leans (met square on, away from the other's middle); if that is not clear, a step turned 60 or 90 degrees to the left or the right, whichever is (`game::npc_step`). *OpenBL's.* Until 2026-12-13 only the turned steps were tried, and an NPC shook from side to side for about two seconds before it got past one standing in its way.
 - An NPC that finds itself inside something that moved against it steps out of it (`game::npc_step`).
 
 ## `OnScriptEvent`
