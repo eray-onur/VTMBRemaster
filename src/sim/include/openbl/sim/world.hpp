@@ -837,8 +837,16 @@ public:
     // Where an entity's model attachment ("camera_position") is now, in the
     // world: where the model's bind pose has it, placed as the entity is (its
     // origin and "angles", then its and its parents' motion); nullopt if its
-    // model has no such attachment.
+    // model has no such attachment. An item lying about has the model it is
+    // drawn with (its playermodel).
     std::optional<formats::Vec3> attachment_position(EntityId id, std::string_view name) const;
+    // The same with the attachment's axes in the world (x forward, y left,
+    // z up, unit).
+    struct AttachmentFrame {
+        formats::Vec3 origin{};
+        std::array<formats::Vec3, 3> axes{};
+    };
+    std::optional<AttachmentFrame> attachment_frame(EntityId id, std::string_view name) const;
 
     // Area portals by portalnumber: open or closed (func_areaportal, and the
     // doors they name as their target).
@@ -1112,7 +1120,14 @@ private:
     struct ModelFile {
         std::vector<std::pair<std::string, ModelSequence>> sequences;
         std::vector<std::string> includes;
-        std::vector<std::pair<std::string, formats::Vec3>> attachments; // In the model, bind pose.
+        // Its attachments in the model, bind pose: by lowercase name, where
+        // and their x, y and z axes.
+        struct Attachment {
+            std::string name;
+            formats::Vec3 origin{};
+            std::array<formats::Vec3, 3> axes{};
+        };
+        std::vector<Attachment> attachments;
         formats::Vec3 hull_min{}, hull_max{}; // Its bounds (the header's hull).
     };
     mutable std::map<std::string, std::shared_ptr<const ModelFile>, std::less<>> model_files_;

@@ -3044,6 +3044,7 @@ public:
             set_view_frame(camera, projection);
             update_character_effects(time);
             update_scripted_particles(time);
+            update_torch_flames(time);
             lap("draw: gaze, events, ragdolls, effects");
         }
         // Models lit by styled lights follow them (as the world's lightmaps do).
@@ -4201,7 +4202,16 @@ private:
         // the player's view offset).
         // Held: a bone of the model in its hands (a gun's "flash": the
         // tutorial's muzzle flash, on the gun its gunman holds).
-        enum class Fit { BoneOrigin, Bone, HitBox, Origin, Held } fit = Fit::BoneOrigin;
+        // Attachment: the model attachment named `bone` (attach types
+        // Attachment and ModelAttachmentNoFollow, client.dll 0x100b0540
+        // taking it from the followed entity's model every frame) of the
+        // character's model, or of a prop's or an item's (`entity` then a
+        // map entity that is no character); HeldAttachment: of the model
+        // in the character's hands (a torch's "particle").
+        enum class Fit { BoneOrigin, Bone, HitBox, Origin, Held, Attachment, HeldAttachment } fit = Fit::BoneOrigin;
+        // False (ModelAttachmentNoFollow): its children stay where they
+        // start (SystemPlacement::children_follow).
+        bool children_follow = true;
         // A discipline's: its rate, colour (and alpha) and size by its level
         // (CDisciplineParticle::Update, vampire.dll 0x100511e0).
         float rate = 1, colour = 1, size = 1;
@@ -4239,6 +4249,15 @@ private:
         bool stopping = false; // Turned off: its particles finishing.
     };
     std::map<sim::EntityId, ScriptedParticle> scripted_particles_;
+    // Torches lit in characters' hands (update_torch_flames), by holder:
+    // kPlayerBody or an NPC's entity.
+    struct TorchFlame {
+        CharacterEffect fx;
+        sim::SoundId sound = 0;
+        std::array<float, 3> last{}; // Where its attachment was last.
+    };
+    std::map<std::int32_t, TorchFlame> torch_flames_;
+    std::optional<std::vector<std::string>> torch_models_; // item_w_torch's wield models.
     // The view as this frame draws it, for effects drawn in the view.
     std::optional<render::ParticleRenderer::ViewFrame> view_frame_;
     float view_aspect_ = 4.0f / 3.0f;
@@ -4503,6 +4522,24 @@ private:
             at = characters_->hitbox_point(fx.entity, fx.bone);
         } else if (fx.fit == CharacterEffect::Fit::Held && characters_) {
             at = characters_->held_bone_position(fx.entity, fx.bone);
+        } else if (fx.fit == CharacterEffect::Fit::Attachment || fx.fit == CharacterEffect::Fit::HeldAttachment) {
+            // Where the attachment is and its axes (forward, left, up), as
+            // the callbacks give them (0x100b13d0); none: the entity's place.
+            const auto unit = [](const std::array<float, 3>& v) {
+                const float n = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+                return n > 0 ? particles::Vec3{v[0] / n, v[1] / n, v[2] / n} : particles::Vec3{0, 0, 0};
+            };
+            const bool weapon = fx.fit == CharacterEffect::Fit::HeldAttachment;
+            if (const auto f = characters_ ? characters_->attachment_frame(fx.entity, fx.bone, weapon) : std::nullopt) {
+                at = f->origin;
+                placement.axes = {{unit(f->forward), unit(f->left), unit(f->up)}};
+            } else if (!weapon && fx.entity >= 0) {
+                if (const auto w = simulation_->attachment_frame(static_cast<sim::EntityId>(fx.entity), fx.bone)) {
+                    at = std::array<float, 3>{w->origin[0], w->origin[1], w->origin[2]};
+                    placement.axes = {{unit(w->axes[0]), unit(w->axes[1]), unit(w->axes[2])}};
+                }
+            }
+            placement.children_follow = fx.children_follow;
         } else if (fx.fit == CharacterEffect::Fit::Origin && fx.entity == render::CharacterRenderer::kPlayerBody &&
                    simulation_->player()) {
             const formats::Vec3 eye = simulation_->player()->eye();
@@ -4555,8 +4592,10 @@ private:
     // Where: on whom it follows by its attach type (Tree over the body, Bone
     // at a bone's hitbox, HitBox along it, Origin the entity's place; a
     // held model's bone when the one it follows is a character's ornament or
-    // gun), else at its own place. Those on from the map's start are the
-    // map's particle renderer's.
+    // gun; Attachment and ModelAttachmentNoFollow at a model attachment of
+    // whatever it follows, an item or a prop too), else at its own place.
+    // Those on from the map's start are the map's particle renderer's,
+    // unless they follow a parent (sim::EnvParticle::from_start).
     void update_scripted_particles(float time) {
         if (!particles_ || !simulation_) {
             return;
@@ -4663,10 +4702,105 @@ private:
             std::cout << "env_steam: " << e.value("targetname") << " on" << std::endl;
         }
     }
+    // A torch lit in a character's hands (vampire.dll's CWeaponMelee_Torch;
+    // docs/PARTICLES.md#torches). Deployed by a living holder (StartFire,
+    // 0x103e7530, its owner's IsAlive), it makes a TorchWeaponEmitter
+    // env_particle on the weapon's "particle" attachment, attach type
+    // ModelAttachmentNoFollow (0x103e77f0), and plays
+    // Weapons/Melee/Torch/Fire_Loop.wav from it (0x103e7680: full volume,
+    // 75 dB; the file loops itself). Holstered or dropped (StopFire,
+    // 0x103e7580), both go, its flames finishing. OpenBL takes the torch's
+    // wield model in a character's hands for deployed; the player's flame
+    // is drawn only while its body is (*OpenBL's*: the original's
+    // ShouldDraw tests the weapon it follows, not the player).
+    void update_torch_flames(float time) {
+        if (!particles_ || !characters_ || !simulation_ || !simulation_->rules()) {
+            return;
+        }
+        if (!torch_models_) {
+            torch_models_.emplace();
+            if (const auto def = simulation_->rules()->item_defs.find("item_w_torch");
+                def != simulation_->rules()->item_defs.end()) {
+                for (const std::string* m : {&def->second.wield_model_m, &def->second.wield_model_f}) {
+                    if (!m->empty()) {
+                        torch_models_->push_back(formats::normalize_game_path(*m));
+                    }
+                }
+            }
+        }
+        const sim::Player* player = simulation_->player();
+        std::set<std::int32_t> lit;
+        for (const std::int32_t holder : characters_->holders_of(*torch_models_)) {
+            sim::EntityId source = sim::kNoEntity;
+            if (holder == render::CharacterRenderer::kPlayerBody) {
+                const sim::Character* c = player ? player->character() : nullptr;
+                if (!walking_ || !c || sim::dead(*c)) {
+                    continue;
+                }
+                source = player->id();
+            } else if (holder >= 0) {
+                const auto id = static_cast<sim::EntityId>(holder);
+                const sim::Entity* e = simulation_->entity(id);
+                const sim::Character* c = e ? simulation_->character(id) : nullptr;
+                if (!e || e->removed() || e->hidden() || !c || sim::dead(*c)) {
+                    continue;
+                }
+                source = id;
+            } else {
+                continue;
+            }
+            lit.insert(holder);
+            auto it = torch_flames_.find(holder);
+            if (it == torch_flames_.end()) {
+                auto fx = start_effect("TorchWeaponEmitter", holder, "particle", false, {}, -1.0f,
+                                       CharacterEffect::Screen::No, CharacterEffect::Fit::HeldAttachment);
+                if (!fx) {
+                    continue;
+                }
+                fx->children_follow = false;
+                TorchFlame flame{std::move(*fx)};
+                sim::Sound s;
+                s.path = "Weapons/Melee/Torch/Fire_Loop.wav";
+                s.source = source;
+                s.volume = 1.0f;
+                s.soundlevel = 75;
+                flame.sound = simulation_->start_sound(std::move(s));
+                it = torch_flames_.emplace(holder, std::move(flame)).first;
+                std::cout << "torch: lit in "
+                          << (holder == render::CharacterRenderer::kPlayerBody ? std::string("the player's")
+                                                                               : "entity " + std::to_string(holder) + "'s")
+                          << " hands at " << time << "\n";
+            }
+            place_effect(it->second.fx);
+            if (const auto at = characters_->attachment_position(holder, "particle", true)) {
+                it->second.last = *at;
+            }
+            if (holder == render::CharacterRenderer::kPlayerBody) {
+                particles_->set_hidden(it->second.fx.index, !third_person_.body_visible());
+            }
+        }
+        for (auto it = torch_flames_.begin(); it != torch_flames_.end();) {
+            if (lit.contains(it->first)) {
+                ++it;
+                continue;
+            }
+            // Out: no longer emitting, where it was, what it gave off finishing.
+            particles_->stop(it->second.fx.index);
+            it->second.fx.until = time + 10.0f;
+            it->second.fx.fixed = it->second.last;
+            ending_effects_.push_back(std::move(it->second.fx));
+            simulation_->stop_sound(it->second.sound);
+            std::cout << "torch: out at " << time << "\n";
+            it = torch_flames_.erase(it);
+        }
+    }
     std::optional<CharacterEffect> start_scripted_particle(const sim::EnvParticle& e, float time) {
         const std::string definition(e.value("particle_definition"));
         std::string bone(e.value("bone"));
         const int type = e.attach_type();
+        // Attachment (6) and ModelAttachmentNoFollow (17): a model
+        // attachment of what it follows, a character or not.
+        const bool attachment = type == 6 || type == 17;
         const sim::Player* player = simulation_->player();
         std::int32_t on = -1;
         bool held = false;
@@ -4674,7 +4808,7 @@ private:
             if (player && a == player->id()) {
                 on = render::CharacterRenderer::kPlayerBody;
             } else if (const sim::Entity* t = simulation_->entity(a)) {
-                if (t->classname().starts_with("npc_")) {
+                if (t->classname().starts_with("npc_") || attachment) {
                     on = static_cast<std::int32_t>(a);
                 } else {
                     // An ornament: the character wearing it, or its parent.
@@ -4689,7 +4823,8 @@ private:
         std::optional<CharacterEffect> fx;
         if (on != -1) {
             const bool tree = type == 1 || type == 3;
-            const auto fit = held          ? CharacterEffect::Fit::Held
+            const auto fit = attachment    ? CharacterEffect::Fit::Attachment
+                             : held        ? CharacterEffect::Fit::Held
                              : tree        ? CharacterEffect::Fit::BoneOrigin
                              : type == 2   ? CharacterEffect::Fit::Bone
                              : type == 4   ? CharacterEffect::Fit::HitBox
@@ -4699,6 +4834,9 @@ private:
             }
             fx = start_effect(definition, on, tree ? std::string("Bip01") : bone, tree, {}, -1.0f,
                               CharacterEffect::Screen::No, fit);
+            if (fx) {
+                fx->children_follow = type != 17;
+            }
         } else {
             formats::Vec3 angles{};
             std::sscanf(std::string(e.value("angles")).c_str(), "%f %f %f", &angles[0], &angles[1], &angles[2]);

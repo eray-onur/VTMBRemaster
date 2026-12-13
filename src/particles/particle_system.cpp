@@ -165,6 +165,9 @@ ParticleSystem::ParticleSystem(ParticleLibrary& library, std::string_view defini
 void ParticleSystem::set_placement(const SystemPlacement& placement, const ParticleWorld* world) {
     placement_ = placement;
     world_ = world;
+    if (placement.axes) {
+        axes_ = *placement.axes;
+    }
 }
 
 void ParticleSystem::stop_emitting() {
@@ -411,7 +414,9 @@ void ParticleSystem::step(float dt) {
         } else if (p.parent_id) {
             if (auto it = index_.find(p.parent_id); it != index_.end() && particles_[it->second].alive) {
                 const Vec3& now = particles_[it->second].position;
-                const float follow = value(p, Key::ParentSpeed, 1.0f);
+                // Not following the root (ModelAttachmentNoFollow).
+                const bool still = !placement_.children_follow && particles_[it->second].parent_id == 0;
+                const float follow = still ? 0.0f : value(p, Key::ParentSpeed, 1.0f);
                 for (std::size_t k = 0; k < 3; ++k) {
                     p.anchor[k] += (now[k] - p.parent_last[k]) * follow;
                 }

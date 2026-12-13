@@ -175,6 +175,19 @@ struct SystemPlacement {
     // random points under open sky up to this far from it horizontally and
     // above it. 0: off.
     float precipitation_bounds = 0.0f;
+    // The system's axes (x forward, y left, z up, unit, in the world), set
+    // each frame: a model attachment's (attach types Attachment and
+    // ModelAttachmentNoFollow, whose callbacks give the attachment's first
+    // two columns as forward and left, client.dll 0x100b13d0, 0x100b14c0).
+    // Particles born after take them; those alive keep their own.
+    std::optional<std::array<Vec3, 3>> axes;
+    // False (attach type ModelAttachmentNoFollow, 17): the root's children
+    // stay where they started rather than following the root as it moves.
+    // Its callback (0x100b14c0) puts each particle at the attachment only
+    // when the engine calls it as the particle is born (the flag it passes
+    // then, engine.dll 0x200ccd9c), so nothing follows the attachment after:
+    // a torch swung leaves its flames behind.
+    bool children_follow = true;
 };
 
 // One running effect (e.g. an env_particle).

@@ -121,6 +121,7 @@ void CharacterRenderer::set_weapon(std::int32_t entity, const std::string& path)
 }
 
 void CharacterRenderer::set_player_weapon(const std::string& path) {
+    player_weapon_ = path;
     attach_weapon(player_ ? std::optional<std::size_t>(player_->instance) : std::nullopt, path);
 }
 
@@ -343,19 +344,34 @@ std::array<float, 3> CharacterRenderer::point_at(const Instance& inst, std::size
             t[2] * p[0] + t[6] * p[1] + t[10] * p[2] + t[14]};
 }
 
+const CharacterRenderer::Instance* CharacterRenderer::weapon_of(const Instance& owner) const {
+    const auto index = static_cast<std::size_t>(&owner - instances_.data());
+    for (const Instance& w : instances_) {
+        if (w.owner && *w.owner == index && w.slot == Instance::Slot::Weapon && w.model && w.model->mdl) {
+            return &w;
+        }
+    }
+    return nullptr;
+}
+
+std::vector<std::int32_t> CharacterRenderer::holders_of(const std::vector<std::string>& paths) const {
+    std::vector<std::int32_t> out;
+    for (const Instance& w : instances_) {
+        if (!w.owner || w.slot != Instance::Slot::Weapon || *w.owner >= instances_.size() ||
+            std::find(paths.begin(), paths.end(), w.path) == paths.end()) {
+            continue;
+        }
+        out.push_back(player_ && *w.owner == player_->instance ? kPlayerBody : instances_[*w.owner].entity);
+    }
+    return out;
+}
+
 std::optional<std::array<float, 3>> CharacterRenderer::attachment_position(std::int32_t entity,
                                                                             std::string_view attachment,
                                                                             bool weapon) const {
     const Instance* inst = instance_of(entity);
     if (inst && weapon && entity != kViewModel) {
-        const auto owner = static_cast<std::size_t>(inst - instances_.data());
-        inst = nullptr;
-        for (const Instance& w : instances_) {
-            if (w.owner && *w.owner == owner && w.slot == Instance::Slot::Weapon && w.model && w.model->mdl) {
-                inst = &w;
-                break;
-            }
-        }
+        inst = weapon_of(*inst);
     }
     if (!inst || !inst->posed) {
         return std::nullopt;
@@ -579,22 +595,49 @@ std::size_t CharacterRenderer::decal_count(std::int32_t entity) const {
 std::optional<CharacterRenderer::AttachmentFrame> CharacterRenderer::attachment_frame(std::int32_t entity,
                                                                                         std::size_t number) const {
     const Instance* inst = instance_of(entity);
-    if (!inst || !inst->posed || number == 0 || number > inst->model->mdl->attachments.size()) {
+    if (!inst || number == 0) {
         return std::nullopt;
     }
-    const formats::MdlAttachment& at = inst->model->mdl->attachments[number - 1];
-    if (at.bone < 0 || static_cast<std::size_t>(at.bone) >= inst->model->mdl->bones.size()) {
+    return frame_of(*inst, number - 1);
+}
+
+std::optional<CharacterRenderer::AttachmentFrame> CharacterRenderer::attachment_frame(std::int32_t entity,
+                                                                                        std::string_view attachment,
+                                                                                        bool weapon) const {
+    const Instance* inst = instance_of(entity);
+    if (inst && weapon && entity != kViewModel) {
+        inst = weapon_of(*inst);
+    }
+    if (!inst) {
+        return std::nullopt;
+    }
+    const auto& list = inst->model->mdl->attachments;
+    for (std::size_t i = 0; i < list.size(); ++i) {
+        if (formats::iequals(list[i].name, attachment)) {
+            return frame_of(*inst, i);
+        }
+    }
+    return std::nullopt;
+}
+
+std::optional<CharacterRenderer::AttachmentFrame> CharacterRenderer::frame_of(const Instance& inst,
+                                                                                std::size_t index) {
+    if (!inst.posed || index >= inst.model->mdl->attachments.size()) {
+        return std::nullopt;
+    }
+    const formats::MdlAttachment& at = inst.model->mdl->attachments[index];
+    if (at.bone < 0 || static_cast<std::size_t>(at.bone) >= inst.model->mdl->bones.size()) {
         return std::nullopt;
     }
     const auto bone = static_cast<std::size_t>(at.bone);
     const std::array<float, 3> o{at.local[0][3], at.local[1][3], at.local[2][3]};
     AttachmentFrame f;
-    f.origin = point_at(*inst, bone, o);
+    f.origin = point_at(inst, bone, o);
     // Its axes: the ends of its matrix's columns, less its origin.
     std::array<float, 3>* axes[] = {&f.forward, &f.left, &f.up};
     for (std::size_t c = 0; c < 3; ++c) {
         const std::array<float, 3> end =
-            point_at(*inst, bone, {o[0] + at.local[0][c], o[1] + at.local[1][c], o[2] + at.local[2][c]});
+            point_at(inst, bone, {o[0] + at.local[0][c], o[1] + at.local[1][c], o[2] + at.local[2][c]});
         for (std::size_t k = 0; k < 3; ++k) {
             (*axes[c])[k] = end[k] - f.origin[k];
         }
@@ -1651,6 +1694,9 @@ void CharacterRenderer::set_player_body(const std::optional<PlayerBody>& body, f
         player_ = std::move(state);
         // Lit below where it can be, so the first placing lights it.
         player_->lit_at = {0.0f, 0.0f, -1e9f};
+        // What it holds, asked for before the body was there (wielded in
+        // first person, the body not yet seen) or posed on another model.
+        attach_weapon(player_->instance, player_weapon_);
     }
     PlayerState& state = *player_;
     Instance& inst = instances_[state.instance];

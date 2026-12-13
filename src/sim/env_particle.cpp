@@ -14,7 +14,14 @@ namespace openbl::sim {
 
 EnvParticle::EnvParticle(EntityId id, formats::BspEntityPairs kv) : Entity(id, std::move(kv)) {
     on_ = value("active") == "1" && value("StartHidden") != "1";
-    from_start_ = on_;
+    // One that follows a parent is the scripts' path's even when on from
+    // the start, as if turned on then: it is placed on what it follows
+    // (la_bradbury_3's torches, attach type Attachment on an item's
+    // "particle"), and TurnOff and Kill reach it.
+    from_start_ = on_ && value("parentname").empty();
+    if (on_ && !from_start_) {
+        starts_ = 1;
+    }
     attach_type_ = std::atoi(std::string(value("attach_type")).c_str());
     if (const std::string_view ramp = value("ramp_scale"); !ramp.empty()) {
         rate_scale_ = static_cast<float>(std::atof(std::string(ramp).c_str()));

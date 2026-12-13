@@ -2662,19 +2662,23 @@ std::shared_ptr<const World::ModelFile> World::model_file(const std::string& pat
             }
             // Attachments where the bind pose has them: the bone's rest
             // place (the inverse of its pose-to-bone matrix, R^T (x - t))
-            // applied to the attachment's offset from it.
+            // applied to the attachment's offset from it, and R^T to the
+            // columns of its rotation for its axes.
             for (const formats::MdlAttachment& at : mdl.attachments) {
                 if (at.bone < 0 || static_cast<std::size_t>(at.bone) >= mdl.bones.size()) {
                     continue;
                 }
                 const auto& inv = mdl.bones[static_cast<std::size_t>(at.bone)].pose_to_bone;
-                const formats::Vec3 local{at.local[0][3], at.local[1][3], at.local[2][3]};
-                formats::Vec3 p{};
+                ModelFile::Attachment out;
+                out.name = lower(at.name);
                 for (int r = 0; r < 3; ++r) {
-                    p[r] = inv[0][r] * (local[0] - inv[0][3]) + inv[1][r] * (local[1] - inv[1][3]) +
-                           inv[2][r] * (local[2] - inv[2][3]);
+                    out.origin[r] = inv[0][r] * (at.local[0][3] - inv[0][3]) + inv[1][r] * (at.local[1][3] - inv[1][3]) +
+                                    inv[2][r] * (at.local[2][3] - inv[2][3]);
+                    for (int c = 0; c < 3; ++c) {
+                        out.axes[c][r] = inv[0][r] * at.local[0][c] + inv[1][r] * at.local[1][c] + inv[2][r] * at.local[2][c];
+                    }
                 }
-                file->attachments.emplace_back(lower(at.name), p);
+                file->attachments.push_back(std::move(out));
             }
         } catch (const std::exception&) {
             file.reset();
@@ -2685,20 +2689,47 @@ std::shared_ptr<const World::ModelFile> World::model_file(const std::string& pat
 }
 
 std::optional<formats::Vec3> World::attachment_position(EntityId id, std::string_view name) const {
+    const auto frame = attachment_frame(id, name);
+    return frame ? std::optional(frame->origin) : std::nullopt;
+}
+
+std::optional<World::AttachmentFrame> World::attachment_frame(EntityId id, std::string_view name) const {
     const Entity* e = entity(id);
-    const auto file = e ? model_file(formats::normalize_game_path(std::string(e->value("model")))) : nullptr;
+    if (!e) {
+        return std::nullopt;
+    }
+    std::string model(e->value("model"));
+    if (model.empty() && rules_ && e->classname().starts_with("item_")) {
+        // An item lying about is drawn with its playermodel.
+        if (const auto def = rules_->item_defs.find(std::string(e->classname())); def != rules_->item_defs.end()) {
+            model = def->second.world_model;
+        }
+    }
+    const auto file = model.empty() ? nullptr : model_file(formats::normalize_game_path(model));
     if (!file) {
         return std::nullopt;
     }
-    for (const auto& [label, at] : file->attachments) {
-        if (formats::iequals(label, name)) {
+    for (const ModelFile::Attachment& at : file->attachments) {
+        if (formats::iequals(at.name, name)) {
             formats::Vec3 angles{};
             std::sscanf(std::string(e->value("angles")).c_str(), "%f %f %f", &angles[0], &angles[1], &angles[2]);
             Transform pose = angle_pose(e->origin(), angles);
             if (const auto moved = render_transform(id)) {
                 pose = moved->after(pose);
             }
-            return pose.apply(at);
+            AttachmentFrame out;
+            out.origin = pose.apply(at.origin);
+            const formats::Vec3 zero = pose.apply({0, 0, 0});
+            for (std::size_t c = 0; c < 3; ++c) {
+                const formats::Vec3 end = pose.apply(at.axes[c]);
+                formats::Vec3 v{end[0] - zero[0], end[1] - zero[1], end[2] - zero[2]};
+                const float n = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+                if (n > 0) {
+                    v = {v[0] / n, v[1] / n, v[2] / n};
+                }
+                out.axes[c] = v;
+            }
+            return out;
         }
     }
     return std::nullopt;

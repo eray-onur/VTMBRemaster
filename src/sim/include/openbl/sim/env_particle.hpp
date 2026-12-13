@@ -29,13 +29,15 @@ public:
     // How many times it has been turned on (m_flStartTime changing): the
     // client starts a new effect for a new one, once the last has ended.
     std::uint32_t starts() const { return starts_; }
-    // On from the map's start: the map's particle renderer runs it
-    // (render::ParticleRenderer), not the scripts' path.
+    // On from the map's start and following no parent: the map's particle
+    // renderer runs it (render::ParticleRenderer), not the scripts' path.
+    // One on from the start with a parent counts as turned on once.
     bool from_start() const { return from_start_; }
     // Whom it follows (its parent, then SetParent); kNoEntity: its own place.
     EntityId attached() const { return attached_; }
-    // m_nAttachType ("attach_type": 0 Origin, 1 Tree, 2 Bone, 4 HitBox...;
-    // the table at 0x10483bf0, docs/scripting/disciplines.md#particles).
+    // m_nAttachType ("attach_type": 0 Origin, 1 Tree, 2 Bone, 4 HitBox,
+    // 6 Attachment, 17 ModelAttachmentNoFollow...; the table at 0x10483bf0,
+    // docs/scripting/disciplines.md#particles).
     int attach_type() const { return attach_type_; }
     float rate_scale() const { return rate_scale_; }
 

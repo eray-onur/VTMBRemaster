@@ -935,6 +935,50 @@ TEST_CASE("Tutorial integration: the raid's effects, env_particles the scripts t
     CHECK(hand.attached() == world.player()->id());
 }
 
+TEST_CASE("Bradbury integration: a hung torch's flames follow its head, and the trap's inputs reach them") {
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem gfs(*game);
+    game::Session session(gfs, {});
+    session.start("la_bradbury_3");
+    sim::World& world = session.world();
+    world.advance(0.1);
+    const auto particle = [&](std::string_view name) -> const sim::EnvParticle& {
+        return dynamic_cast<const sim::EnvParticle&>(*world.entity(world.find(name).front()));
+    };
+    const sim::EntityId torch = world.find("falling_torch_1").front();
+    // On from the start, but with a parent: started as the scripts' are
+    // (not a fixed effect at its own place), so it follows the torch.
+    const sim::EnvParticle& pre = particle("falling_particle_pre_1");
+    CHECK(pre.on());
+    CHECK_FALSE(pre.from_start());
+    CHECK(pre.starts() == 1);
+    CHECK(pre.attached() == torch);
+    CHECK(pre.attach_type() == 6);
+    const sim::EnvParticle& shower = particle("falling_particle_shower_1");
+    CHECK_FALSE(shower.on());
+    CHECK(shower.attach_type() == 17);
+    // The item's world model's "particle" attachment, 35 up its static_prop
+    // bone (g_torch.mdl), the torch rolled 15 degrees.
+    const auto head = world.attachment_frame(torch, "particle");
+    REQUIRE(head.has_value());
+    const formats::Vec3 o = world.entity(torch)->origin();
+    const float dx = head->origin[0] - o[0], dy = head->origin[1] - o[1], dz = head->origin[2] - o[2];
+    CHECK(std::sqrt(dx * dx + dy * dy + dz * dz) == doctest::Approx(35.0f).epsilon(0.01));
+    CHECK(dz == doctest::Approx(35.0f * std::cos(15.0f * 3.14159265f / 180.0f)).epsilon(0.01));
+    // falling_trigger_1's OnTrigger outputs.
+    world.fire_input(world.find("falling_particle_pre_1").front(), "TurnOff", "", sim::kNoEntity, sim::kNoEntity);
+    world.fire_input(world.find("falling_particle_post_1").front(), "TurnOn", "", sim::kNoEntity, sim::kNoEntity);
+    world.fire_input(world.find("falling_particle_shower_1").front(), "TurnOn", "", sim::kNoEntity, sim::kNoEntity);
+    world.advance(0.05);
+    CHECK_FALSE(pre.on());
+    CHECK(particle("falling_particle_post_1").on());
+    CHECK(shower.on());
+}
+
 TEST_CASE("Tutorial integration: the alley fight gives Jack Potence 5 for his blow, by SetScriptedDiscipline") {
     auto game = test::game_dir();
     if (!game) {

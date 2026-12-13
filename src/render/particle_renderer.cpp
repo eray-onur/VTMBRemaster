@@ -87,8 +87,12 @@ ParticleRenderer::ParticleRenderer(rhi::Device& device, const AssetSource& asset
             continue;
         }
         const bool named = std::find(shown.begin(), shown.end(), value(e, "targetname")) != shown.end();
-        if (!named && (value(e, "active") != "1" || value(e, "StartHidden") == "1")) {
+        const bool on = value(e, "active") == "1" && value(e, "StartHidden") != "1";
+        if (!named && !on) {
             continue; // Started later by the map's scripts.
+        }
+        if (on && cls == "env_particle" && !value(e, "parentname").empty()) {
+            continue; // Following its parent: the scripts' path's (sim::EnvParticle::from_start).
         }
         Emitter em;
         em.definition = value(e, "particle_definition");

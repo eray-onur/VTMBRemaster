@@ -151,6 +151,25 @@ TEST_CASE("Particle theta and phi turn with the system's angles") {
     CHECK(q[0].position[2] == doctest::Approx(-50.0f).epsilon(0.05));
 }
 
+TEST_CASE("Particle axes from an attachment turn the spray with it") {
+    // client.dll 0x100b13d0: forward is the attachment's first column, left
+    // its second (la_bradbury_3's sparks spray along the torch's head).
+    auto lib = library({
+        {"particles/jet.txt", R"(Particle { spawn { particle "puff" burst "1" theta "0" phi "0" } })"},
+        {"particles/puff.txt", R"(Particle { frames "300" sprite "dot" radius_speed "100" })"},
+    });
+    ParticleSystem s(lib, "jet", {0, 0, 0});
+    particles::SystemPlacement placement;
+    placement.axes = std::array<particles::Vec3, 3>{{{0, 0, 1}, {0, 1, 0}, {-1, 0, 0}}}; // Forward is up.
+    s.set_placement(placement, nullptr);
+    s.advance(1.0f / 30.0f);
+    s.advance(0.5f);
+    const auto q = quads(s);
+    REQUIRE(q.size() == 1);
+    CHECK(std::abs(q[0].position[0]) < 1.0f);
+    CHECK(q[0].position[2] == doctest::Approx(50.0f).epsilon(0.05));
+}
+
 namespace {
 
 // A floor at z = 0 everywhere, open sky above it.
@@ -353,6 +372,25 @@ TEST_CASE("Particle following: parent_speed 1 unless given, a body's points, sto
             }
         }
         CHECK(i == before.size());
+    }
+    SUBCASE("on a model attachment that does not follow (17), each stays where it was born") {
+        // client.dll 0x100b14c0 places a particle only on its first update
+        // (the torch's flame: a swing leaves a trail).
+        ParticleSystem s(lib, "aura", {0, 0, 0});
+        particles::SystemPlacement placement;
+        placement.children_follow = false;
+        s.set_placement(placement, nullptr);
+        s.advance(0.2f);
+        s.move_to({0, 0, 100});
+        s.advance(0.05f);
+        int born_below = 0, born_above = 0;
+        for (const auto& d : quads(s)) {
+            if (d.color[0] > 0.5f) {
+                (d.position[2] < 50 ? born_below : born_above) += 1;
+            }
+        }
+        CHECK(born_below > 10); // parent_speed 1, yet left where they were born.
+        CHECK(born_above > 0);  // Born since the move, at the new place.
     }
     SUBCASE("stopped, nothing more comes and the live ones finish") {
         ParticleSystem s(lib, "aura", {0, 0, 0});

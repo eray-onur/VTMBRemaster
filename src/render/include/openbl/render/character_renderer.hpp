@@ -225,6 +225,14 @@ public:
         std::array<float, 3> origin{}, forward{}, left{}, up{};
     };
     std::optional<AttachmentFrame> attachment_frame(std::int32_t entity, std::size_t number) const;
+    // The same by name, as attachment_position finds it (`weapon`: of the
+    // weapon in its hands).
+    std::optional<AttachmentFrame> attachment_frame(std::int32_t entity, std::string_view attachment,
+                                                    bool weapon = false) const;
+    // The characters with one of these models in their hands (set_weapon,
+    // set_player_weapon; normalized game paths): their entity numbers,
+    // kPlayerBody for the player's body.
+    std::vector<std::int32_t> holders_of(const std::vector<std::string>& paths) const;
     // A decal on a character's model (a bullet's blood; docs/scripting/damage.md#impact-effects):
     // on map entity `entity`'s body (kPlayerBody: the player's), projected
     // where `origin` (world) lies onto its mesh as it is posed now, its
@@ -665,6 +673,8 @@ private:
         float morph = 0.0f;
     };
     std::optional<PlayerState> player_;
+    // set_player_weapon's model, attached again as the body is made or changes model.
+    std::string player_weapon_;
     // set_shape_change's pairs under way.
     struct ShapeChange {
         std::int32_t from = -1, into = -1;
@@ -673,6 +683,10 @@ private:
     std::vector<ShapeChange> shape_changes_;
     // A map entity's character (kPlayerBody: the player's body), or null.
     const Instance* instance_of(std::int32_t entity) const;
+    // The weapon `owner` holds (set_weapon), or null.
+    const Instance* weapon_of(const Instance& owner) const;
+    // Attachment `index` (of its model's list) of a posed instance, in the world.
+    static std::optional<AttachmentFrame> frame_of(const Instance& inst, std::size_t index);
     static std::optional<std::size_t> bone_index(const Instance& inst, std::string_view bone);
     // A point given in bone `b`'s space, in the world (bone_at: its origin).
     static std::array<float, 3> point_at(const Instance& inst, std::size_t b, const std::array<float, 3>& local);
