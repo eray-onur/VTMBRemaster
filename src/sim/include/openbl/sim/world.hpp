@@ -150,6 +150,13 @@ public:
     // at the landmark plus the offset (the player start if it lacks the
     // landmark).
     void request_level_change(std::string_view map, std::string_view landmark);
+    // The console's teleport_player NAME (vampire.dll 0x101803a0): the player
+    // to the first entity of that name, its feet at the entity's origin,
+    // facing its angles, the view too; triggers are touched at its next
+    // move. False if there is no player or no such entity. Character
+    // creation's Accept sends "teleport_player firetrans" (client.dll
+    // 0x10174344), into sp_genesisdevice_1's trigger to sp_theatre.
+    bool teleport_player(std::string_view name);
     std::optional<LevelChange> take_level_change() {
         if (level_change_) {
             fades_.clear(); // The map is left: its fades with it.

@@ -651,6 +651,9 @@ public:
     virtual void walk(const platform::Input&, viewer::Camera&, float) {}
     // The game moved to another map (a level change): the scene must be rebuilt.
     virtual bool map_changed() const { return false; }
+    // Console lines the scripts ran (`ccmd`) since last asked, for the game
+    // to carry out (createplayer: character creation).
+    virtual std::vector<std::string> take_console() { return {}; }
     // The view drawn while walking (the eyes, or the third-person camera).
     virtual std::optional<game::CameraView> player_view() const { return std::nullopt; }
     // A computer's screen (docs/scripting/computers.md#the-screen): its
@@ -1237,6 +1240,7 @@ public:
     }
     void set_at_computer(bool at) override { at_computer_ = at; }
     bool map_changed() const override { return map_changed_; }
+    std::vector<std::string> take_console() override { return std::exchange(console_, {}); }
     std::optional<game::CameraView> player_view() const override {
         if (!walking_ || !player_view_) {
             return std::nullopt;
@@ -1476,8 +1480,14 @@ public:
             punch_.reset();
             return;
         }
-        // Down to where the camera is: feet 64 units below the eye.
         sim::Player& player = simulation_->spawn_player();
+        if (walking_) {
+            // Walking already: the camera goes to the eyes, the player stays.
+            const auto eye = player.eye();
+            camera.position = {eye[0], eye[1], eye[2]};
+            return;
+        }
+        // Down to where the camera is: feet 64 units below the eye.
         if (!player.teleport(*simulation_, {camera.position.x, camera.position.y, camera.position.z - 64.0f})) {
             std::cout << "no room to stand here; still flying\n";
             return;
@@ -2309,10 +2319,8 @@ public:
                 break;
             }
         }
-        // Console commands the scripts ran (`ccmd`): nothing carries them out yet.
-        for (const std::string& line : session_.scripts().take_console_commands()) {
-            std::cout << "console: " << line << "\n";
-        }
+        // Console commands the scripts ran (`ccmd`), for the game to take.
+        take_script_console();
         // Celerity in force: a supernatural act of its level less one, half a
         // second at a time (0x1017e760).
         if (const sim::Character* c = player.character(); c && c->current("Active_Celerity") > 1) {
@@ -2707,6 +2715,7 @@ public:
                 simulation_->perception().set_player_light(std::clamp(light, 0.0f, 1.0f));
             }
             map_changed_ = session_.advance(time - *simulation_clock_);
+            take_script_console(); // What the step's statements ran, before the frame is drawn.
         }
         simulation_clock_ = time;
         lap("draw: session advance");
@@ -3605,6 +3614,12 @@ private:
     game::Session& session_;
     sim::World* simulation_ = nullptr; // The session's world for this map.
     bool map_changed_ = false;
+    std::vector<std::string> console_; // take_console's.
+    void take_script_console() {
+        for (std::string& line : session_.scripts().take_console_commands()) {
+            console_.push_back(std::move(line));
+        }
+    }
     std::optional<float> simulation_clock_ = 0.0f; // Scene time it has run to (it starts at 0).
     std::uint64_t simulation_revision_ = UINT64_MAX;
     bool walking_ = false;
@@ -9022,7 +9037,7 @@ int run(const Options& options) {
         std::unique_ptr<ui::WizardScreen> wizard_screen;
         std::size_t creation_click = 0, creation_frames = 0; // --menu-clicks on the creation sheet.
         std::unique_ptr<sim::Creation> creation;
-        std::unique_ptr<game::Session> creation_session;
+        std::unique_ptr<Scene> creation_scene; // Drawn under creation's screens (the game's map waits).
         bool creating = false;
         // The options menu and the settings it edits (the original's
         // defaults; kept for this run only).
@@ -9177,29 +9192,53 @@ int run(const Options& options) {
             wizard->start(name);
             wizard_screen->next();
         };
-        // New Game: the game ends and creation starts at the wizard's first question.
-        auto start_creation = [&]() {
-            end_game();
-            scene = std::make_unique<EmptyScene>(*device, *gfs);
-            game::SessionOptions session_options{options.clan, options.female, {}, {}};
-            session_options.output = [](std::string_view text) { std::fwrite(text.data(), 1, text.size(), stdout); };
-            session_options.on_new_world = [](sim::World& w) { w.physics().set_frame_limited(true); };
-            creation_session = std::make_unique<game::Session>(*gfs, session_options);
+        // createplayer (client.dll 0x10173640, run by sp_genesisdevice_1's
+        // trigger): character creation over the game, which waits, from the
+        // wizard's first question.
+        auto open_creation = [&]() {
+            if (creating || !session) {
+                return;
+            }
+            creation_scene = std::make_unique<EmptyScene>(*device, *gfs);
             creation.reset();
             sheet->creation = nullptr;
             sheet->name.clear();
             sheet->tab = ui::CharacterSheet::Tab::Sheet;
+            sheet_open = inventory_open = false;
             creating = true;
             menu_open = false;
             open_wizard("Help_Popup0");
         };
+        // A console line the scripts ran (`ccmd`): createplayer opens
+        // creation; OpenBL carries out no other yet.
+        auto run_console = [&](const std::string& line) {
+            if (formats::iequals(line, "createplayer")) {
+                open_creation();
+            } else {
+                std::cout << "console: " << line << "\n";
+            }
+        };
+        // New Game (client.dll 0x10067775): the game ends and "map
+        // sp_genesisdevice_1" starts the next, a box whose player stands in a
+        // trigger (newplayer) that sets G.Story_State to -5 and runs
+        // createplayer. Its first step is taken at once, so creation opens
+        // before a frame of the box is drawn.
+        auto start_creation = [&]() {
+            start_map("sp_genesisdevice_1");
+            scene->set_walking(true, camera); // A game, played: the player moves (and touches triggers).
+            session->world().update_touches();
+            session->advance(0.0);
+            for (const std::string& line : session->scripts().take_console_commands()) {
+                run_console(line);
+            }
+        };
         // What an answer decided: a clan (the sheet then shows it, its points
         // spent as the wizard spends them), or, at the end, the sheet as it is.
         auto after_answer = [&]() {
-            if (!creation_session) {
+            if (!session) {
                 return;
             }
-            const sim::Rules& rules = creation_session->rules();
+            const sim::Rules& rules = session->rules();
             if (!wizard->clan().empty() && (!creation || !formats::iequals(creation->template_name(), wizard->clan()))) {
                 creation = std::make_unique<sim::Creation>(rules, wizard->clan(), wizard->gender().value_or(1));
                 if (const formats::LevelingTemplate* t = creation->chargen_template()) {
@@ -9218,11 +9257,14 @@ int run(const Options& options) {
             }
             wizard.reset();
             if (cancel) {
-                // Back to the main menu, nothing made.
+                // Back to the main menu, nothing made: the genesis map's game
+                // ends too ("disconnect", 0x1017346e).
                 creating = false;
                 creation.reset();
-                creation_session.reset();
+                creation_scene.reset();
                 sheet->creation = nullptr;
+                end_game();
+                scene = std::make_unique<EmptyScene>();
                 menu_open = true;
                 window.set_text_input(false);
                 return;
@@ -9235,7 +9277,11 @@ int run(const Options& options) {
                 sheet->tab = ui::CharacterSheet::Tab::Base;
             }
         };
-        // Accept: the game starts with the character made (a name first).
+        // Accept (a name first): the player becomes the character made, then
+        // the game goes on (v_unpause) and "teleport_player firetrans"
+        // (client.dll 0x1017432c) puts the player in the genesis map's
+        // trigger under the box, which changes the level to sp_theatre: the
+        // Embrace.
         auto accept_creation = [&]() {
             if (sheet->name.empty()) {
                 open_wizard("Misc_Popup_NoName");
@@ -9245,15 +9291,16 @@ int run(const Options& options) {
             made.player_name = sheet->name;
             made.init_hotkeys(); // Creation's Accept sends init_hotkeys (client.dll 0x101811f4).
             creation->accept_autolevel(made); // And the AutoLevel chosen (0x10174217).
-            session = std::move(creation_session);
             sheet->creation = nullptr;
             sheet->typing_name = false;
             sheet->tab = ui::CharacterSheet::Tab::Sheet;
             creation.reset();
+            creation_scene.reset();
             creating = false;
             window.set_text_input(false);
-            session->start("sp_tutorial_1", std::move(made));
-            begin_map(false);
+            session->scripts().set_cvar("name", sheet->name); // Its `name "..."` (0x10174138).
+            session->give_player_character(std::move(made));
+            session->world().teleport_player("firetrans");
             last_save.reset();
         };
         if (gfs) {
@@ -9444,7 +9491,10 @@ int run(const Options& options) {
                                         : frame_pacer.step(std::chrono::duration<float>(now - last).count());
             last = now;
             run_time += dt;
-            platform::Input held_input = window.input();
+            // Capture runs take only the input their options give (--hold,
+            // --menu-clicks): keys typed into the window while it records
+            // would change what it records.
+            platform::Input held_input = interactive ? window.input() : platform::Input{};
             for (const auto& h : options.held) {
                 if (run_time >= h.until) {
                     continue;
@@ -10723,6 +10773,12 @@ int run(const Options& options) {
             } else {
                 camera.update(input, std::min(dt, 0.1f));
             }
+            // What the scripts ran on the console (createplayer).
+            if (scene) {
+                for (const std::string& line : scene->take_console()) {
+                    run_console(line);
+                }
+            }
             // Whoever still has a line to say once the conversation is over
             // (it may have ended just now, by the keys above).
             if (scene && session) {
@@ -11024,9 +11080,9 @@ int run(const Options& options) {
                 // street, faint behind the Sheet tab's windows), in the
                 // clothes it starts in.
                 std::optional<PanelRequest> panel;
-                if (creation && creation_session && !wizard) {
+                if (creation && session && !wizard) {
                     const render::UiRect r = sheet->model_rect();
-                    panel = PanelRequest{game::player_body_model(creation_session->rules(), creation->character(), 0),
+                    panel = PanelRequest{game::player_body_model(session->rules(), creation->character(), 0),
                                          "ACT_CHARSHEET_FIDGET"};
                     panel->offset = std::array<float, 3>{32.0f, -20.0f, -190.0f};
                     panel->tilt = 8.0f;
@@ -11058,12 +11114,15 @@ int run(const Options& options) {
                 } else {
                     panel_dragging = false;
                 }
-                scene->set_panel(panel);
+                // Not the game's map (it waits behind creation): black, and
+                // the panel's character.
+                Scene& shown = creation_scene ? *creation_scene : *scene;
+                shown.set_panel(panel);
                 // On the menus' clock: no game runs to move the scene's.
-                scene->draw(*cmd, camera.projection(aspect), camera.view(), camera, static_cast<float>(menu_clock));
+                shown.draw(*cmd, camera.projection(aspect), camera.view(), camera, static_cast<float>(menu_clock));
                 ui_renderer->begin(device->frame_width(), device->frame_height(), menu_clock);
                 if (creation) {
-                    sheet->model_picture = scene->panel_texture();
+                    sheet->model_picture = shown.panel_texture();
                     sheet->draw(creation->character());
                     sheet->model_picture = nullptr;
                 }

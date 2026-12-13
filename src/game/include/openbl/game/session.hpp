@@ -70,6 +70,11 @@ public:
     // The same with a character already made (character creation; made
     // with this session's rules()).
     void start(std::string_view map, sim::Character character);
+    // The character creation made, given to the player of the game under
+    // way: New Game's sp_genesisdevice_1 runs creation (ccmd.createplayer)
+    // while its player waits there as a default character. It spends
+    // experience by AutoLevel, as at a spawn.
+    void give_player_character(sim::Character character);
     // Loads a save of the original game (.sav): its current map, the player
     // where it stood with its character sheet (money, quests at their
     // states, items, the guns' magazines and ammunition), the scripts'

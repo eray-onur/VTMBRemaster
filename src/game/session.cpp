@@ -110,6 +110,14 @@ void Session::start(std::string_view name, sim::Character character) {
     }
 }
 
+void Session::give_player_character(sim::Character character) {
+    sim::Player& player = current_->world->spawn_player();
+    player.set_character(std::move(character));
+    if (sim::Character* c = player.character()) {
+        sim::auto_level(*c);
+    }
+}
+
 namespace {
 
 // A saved record's name, "m_iVAttributesBase[ v_attribute_strength ]", as

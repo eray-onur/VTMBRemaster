@@ -1112,10 +1112,17 @@ std::string text_of(PyObject* value) {
 }
 
 PyObject* console_getattr(PyObject* self, char* name) {
-    if (!reinterpret_cast<ConsoleObject*>(self)->commands) {
-        if (const auto it = g_host->cvars.find(name); it != g_host->cvars.end()) {
-            return PyString_FromString(it->second.c_str());
-        }
+    if (reinterpret_cast<ConsoleObject*>(self)->commands) {
+        // Read, `ccmd.NAME` runs the command with no arguments (engine.dll's
+        // getattr, 0x200da640: sp_genesisdevice_1's trigger runs
+        // `ccmd.createplayer`, character creation). The original then
+        // returns NULL with no exception set, which Python reports as a
+        // SystemError after the command is queued; OpenBL returns None.
+        g_host->console_commands.push_back(name);
+        return none();
+    }
+    if (const auto it = g_host->cvars.find(name); it != g_host->cvars.end()) {
+        return PyString_FromString(it->second.c_str());
     }
     PyErr_SetString(PyExc_AttributeError, name);
     return nullptr;

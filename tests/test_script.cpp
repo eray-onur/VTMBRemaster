@@ -227,6 +227,11 @@ TEST_CASE("Python host: the console's ccmd and cvar") {
     CHECK(host.exec("c = __main__.ccmd\nc.Lost = ''\nccmd.vstats = 'get divine_vision 1'\nccmd.detaildist = 1200"));
     CHECK(host.take_console_commands() == std::vector<std::string>{"Lost", "vstats get divine_vision 1", "detaildist 1200"});
     CHECK(host.take_console_commands().empty());
+    // Read, a name runs too, with no arguments (sp_genesisdevice_1's
+    // trigger: ccmd.createplayer); OpenBL gives None back.
+    CHECK(host.exec("ccmd.createplayer"));
+    CHECK(host.eval("ccmd.questlog is None") == "1");
+    CHECK(host.take_console_commands() == std::vector<std::string>{"createplayer", "questlog"});
 
     host.set_cvar("name", "Smiling Jack");
     CHECK(host.eval("__main__.cvar.name") == "Smiling Jack");

@@ -1041,6 +1041,60 @@ TEST_CASE("Scripts: the Embrace dresses the sire and the stakers by the player's
     CHECK(world.take_model_changes().empty());
 }
 
+// New Game (client.dll's "map sp_genesisdevice_1"): the player starts in the
+// genesis box's trigger, which sets the story to -5 and runs
+// ccmd.createplayer (character creation). Creation's Accept gives the player
+// the character made and sends "teleport_player firetrans": the trigger
+// under the box changes the level to sp_theatre at the newgame landmark,
+// which stands in the Embrace's trigger.
+TEST_CASE("New Game: sp_genesisdevice_1 runs creation, then takes the player into the Embrace") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {"Brujah", false, [](std::string_view) {}, {}});
+    session.start("sp_genesisdevice_1");
+    session.world().update_touches();
+    session.advance(0.0);
+    CHECK(session.scripts().eval("G.Story_State") == "-5");
+    const auto lines = session.scripts().take_console_commands();
+    REQUIRE(lines.size() == 1);
+    CHECK(lines[0] == "createplayer");
+    // The trigger fires once (newplayer Toggles itself off).
+    session.world().update_touches();
+    session.advance(0.1);
+    CHECK(session.scripts().take_console_commands().empty());
+    CHECK(session.map() == "sp_genesisdevice_1");
+
+    // Accept: a Gangrel man.
+    session.give_player_character(Character::from_template(session.rules(), "Player_Gangrel", 1));
+    CHECK_FALSE(session.world().teleport_player("no_such_entity"));
+    REQUIRE(session.world().teleport_player("firetrans"));
+    CHECK(session.world().player()->feet()[2] == doctest::Approx(-4.5f));
+    session.world().update_touches();
+    CHECK(session.advance(0.05));
+    REQUIRE(session.map() == "sp_theatre");
+    World& world = session.world();
+    const Player& player = *world.player();
+    REQUIRE(player.character());
+    CHECK(clan_name(player.character()->current("Clan")) == "Gangrel");
+    // On the landmark (spawnflag 1), lifted out of the floor it sits in.
+    CHECK(player.feet()[0] == doctest::Approx(-4173.72f));
+    CHECK(player.feet()[1] == doctest::Approx(1240.0f));
+    CHECK(std::abs(player.feet()[2] - -313.849f) < 8.0f);
+    // The Embrace begins: the sire dressed for a Gangrel man, the story at -3.
+    world.update_touches();
+    session.advance(0.05);
+    CHECK(session.scripts().eval("G.Story_State") == "-3");
+    const auto sire = world.find_by_name("Sire");
+    REQUIRE(sire.size() == 1);
+    CHECK(formats::normalize_game_path(std::string(world.entity(sire.front())->value("model"))) ==
+          "models/character/pc/female/gangrel/armor2/gangrel_female_armor_2.mdl");
+    session.advance(1.5);
+    CHECK(world.camera_override().has_value());
+}
+
 TEST_CASE("OpenBL saves: a loaded game does not fire logic_auto's OnMapLoad again") {
     const auto dir = test::game_dir();
     if (!dir) {

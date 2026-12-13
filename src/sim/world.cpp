@@ -1319,6 +1319,20 @@ void World::request_level_change(std::string_view map, std::string_view landmark
     level_change_ = std::move(change);
 }
 
+bool World::teleport_player(std::string_view name) {
+    const auto found = find_by_name(name);
+    if (!player_ || found.empty()) {
+        return false;
+    }
+    // FindEntityByName from the start: the first of the name. Its angles
+    // (GetAbsAngles, vtable 0x36c) turn the player and the view; its origin
+    // (GetAbsOrigin, 0x364) is set without touching triggers then.
+    const Entity& e = *entities_[found.front()];
+    player_->teleport(*this, e.origin());
+    player_->turn_view(e.yaw());
+    return true;
+}
+
 Player& World::arrive(const LevelChange& change, Character character) {
     Player& player = spawn_player();
     player.set_character(std::move(character));
