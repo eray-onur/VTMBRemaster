@@ -126,9 +126,17 @@ private:
         std::unique_ptr<particles::ParticleSystem> system;
         std::vector<particles::ParticleQuad> quads; // This view's particles (collect_translucent).
         bool refracting = false; // Some of them refract.
+        // Its particles as collect_quads makes them, kept until the system
+        // or the emitter changes (update() and every setter drop them):
+        // each view of a frame (the water's two, the main one) copies the
+        // same particles rather than making them again.
+        std::vector<particles::ParticleQuad> made;
+        bool made_ready = false;
     };
     // This view's particles of `em`, carried out of its view frame if it has one.
     static void collect_quads(Emitter& em);
+    // Its made particles carried out of its view frame (a no-op without one).
+    static void carry_out_of_frame(Emitter& em);
 
     rhi::Device& device_;
     const AssetSource& assets_;

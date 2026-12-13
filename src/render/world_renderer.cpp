@@ -330,6 +330,9 @@ WorldRenderer::WorldRenderer(rhi::Device& device, MaterialSystem& materials, con
     const auto nodes_of_face = formats::face_nodes(bsp);
     std::int64_t entity_number = 0;
     // Water faces at one height (within 2 units) make up one water plane.
+    // Each face's plane, and whether a brush entity carries it, for the
+    // plane's clusters once the faces' are known.
+    std::vector<std::tuple<std::size_t, std::size_t, bool>> water_faces;
     auto water_plane = [&](std::size_t f, const formats::Vec3& origin, bool skybox) {
         const auto mesh = formats::build_face_mesh(bsp, f);
         float z = 0;
@@ -438,7 +441,9 @@ WorldRenderer::WorldRenderer(rhi::Device& device, MaterialSystem& materials, con
                     ++stats_.skipped_faces;
                     continue;
                 }
-                WaterPlane& p = water_planes_[water_plane(f, inst.origin, skybox)];
+                const std::size_t plane_index = water_plane(f, inst.origin, skybox);
+                water_faces.emplace_back(plane_index, f, inst.entity != nullptr);
+                WaterPlane& p = water_planes_[plane_index];
                 // The first material decides the plane's water fog.
                 p.fog_material = p.fog_material ? p.fog_material : &mat;
             }
@@ -490,6 +495,21 @@ WorldRenderer::WorldRenderer(rhi::Device& device, MaterialSystem& materials, con
                 }
             }
         }
+    }
+    for (const auto& [plane_index, f, carried] : water_faces) {
+        WaterPlane& plane = water_planes_[plane_index];
+        if (carried || face_clusters[f].empty()) {
+            plane.everywhere = true;
+            continue;
+        }
+        for (const std::int32_t c : face_clusters[f]) {
+            if (std::find(plane.clusters.begin(), plane.clusters.end(), c) == plane.clusters.end()) {
+                plane.clusters.push_back(c);
+            }
+        }
+    }
+    for (WaterPlane& plane : water_planes_) {
+        std::sort(plane.clusters.begin(), plane.clusters.end());
     }
 
     std::vector<Vertex> vertices;

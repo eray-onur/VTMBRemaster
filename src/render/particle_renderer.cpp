@@ -177,15 +177,26 @@ std::optional<std::size_t> ParticleRenderer::add(const std::string& definition, 
 }
 
 void ParticleRenderer::set_view_frame(std::size_t index, const std::optional<ViewFrame>& frame) {
-    emitters_.at(index).frame = frame;
+    Emitter& em = emitters_.at(index);
+    em.frame = frame;
+    em.made_ready = false;
 }
 
 void ParticleRenderer::collect_quads(Emitter& em) {
     if (em.hidden) {
         return;
     }
-    em.system->collect(em.quads);
-    em.refracting = std::any_of(em.quads.begin(), em.quads.end(), [](const auto& q) { return q.normal_map != nullptr; });
+    if (!em.made_ready) {
+        em.made.clear();
+        em.system->collect(em.made);
+        em.refracting = std::any_of(em.made.begin(), em.made.end(), [](const auto& q) { return q.normal_map != nullptr; });
+        carry_out_of_frame(em);
+        em.made_ready = true;
+    }
+    em.quads.assign(em.made.begin(), em.made.end());
+}
+
+void ParticleRenderer::carry_out_of_frame(Emitter& em) {
     if (!em.frame) {
         return;
     }
@@ -197,7 +208,7 @@ void ParticleRenderer::collect_quads(Emitter& em) {
         }
         return out;
     };
-    for (particles::ParticleQuad& q : em.quads) {
+    for (particles::ParticleQuad& q : em.made) {
         // Depth_offset, in the view's units: a negative offset sets the
         // particle that much farther ahead, at the same size (smaller on
         // screen). Measured on the original's footage
@@ -227,6 +238,8 @@ void ParticleRenderer::remove(std::size_t index) {
     em.hidden = false;
     em.frame.reset();
     em.quads.clear();
+    em.made.clear();
+    em.made_ready = false;
     // No definition: an effect with nothing in it, should time restart it.
     em.system = std::make_unique<particles::ParticleSystem>(library_, em.definition, em.origin, em.seed, em.angles);
 }
@@ -235,10 +248,13 @@ void ParticleRenderer::stop(std::size_t index) {
     Emitter& em = emitters_.at(index);
     em.stopped = true;
     em.system->stop_emitting();
+    em.made_ready = false;
 }
 
 void ParticleRenderer::set_hidden(std::size_t index, bool hidden) {
-    emitters_.at(index).hidden = hidden;
+    Emitter& em = emitters_.at(index);
+    em.hidden = hidden;
+    em.made_ready = false;
 }
 
 void ParticleRenderer::place(std::size_t index, const particles::Vec3& origin,
@@ -248,6 +264,7 @@ void ParticleRenderer::place(std::size_t index, const particles::Vec3& origin,
     em.placement = placement;
     em.system->move_to(origin);
     em.system->set_placement(placement, &world_);
+    em.made_ready = false;
 }
 
 void ParticleRenderer::create_pipeline() {
@@ -387,6 +404,7 @@ void ParticleRenderer::update(float time, const std::array<float, 3>& eye) {
     for (Emitter& em : emitters_) {
         em.system->set_viewer(eye);
         em.system->advance(time - time_);
+        em.made_ready = false;
     }
     time_ = time;
 }

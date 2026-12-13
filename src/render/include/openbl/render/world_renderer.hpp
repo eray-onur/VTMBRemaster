@@ -90,6 +90,11 @@ struct WaterPlane {
     std::array<float, 3> mins{}, maxs{}; // Bounds of its faces.
     bool skybox = false;                 // In the 3D skybox's area (drawn without targets).
     const RenderMaterial* fog_material = nullptr; // Its water fog ($fogcolor, $fogstart, $fogend).
+    // The clusters of the leaves listing its faces, sorted: an eye whose
+    // PVS holds none of them cannot see it. `everywhere`: a face that no
+    // leaf lists (a brush entity's) leaves it never ruled out.
+    std::vector<std::int32_t> clusters;
+    bool everywhere = false;
 };
 
 // The 3D skybox: a miniature scene in a sealed area of the map, seen from

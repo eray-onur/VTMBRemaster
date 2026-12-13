@@ -3292,6 +3292,7 @@ private:
         bool sky = true;
         std::optional<render::Fog> fog; // Instead of the world's.
         std::optional<glm::vec3> pvs_eye; // Whose PVS limits what is drawn, if not the eye's.
+        bool reflection = false; // The water's reflection: its eye is mirrored (draw_translucent).
     };
 
     // The water's reflection (the scene mirrored about the surface, only what
@@ -3337,10 +3338,20 @@ private:
             return false;
         }
         const glm::mat4 view_projection = projection * view;
+        // What the main view will see (its eye and frustum, as draw_view
+        // finds them): water in no cluster of its PVS is behind the world,
+        // and the original looks only at water leaves in the PVS
+        // (engine.dll 0x20081470 skips nodes not marked visible this frame).
+        const formats::ViewVisibility* seen = view_visibility({eye.x, eye.y, eye.z}, to_array(view_projection));
+        const auto in_pvs = [&](const render::WaterPlane& plane) {
+            return !seen || plane.everywhere || seen->sees_all_clusters() ||
+                   std::any_of(plane.clusters.begin(), plane.clusters.end(),
+                               [&](std::int32_t c) { return seen->cluster(c); });
+        };
         const render::WaterPlane* nearest = nullptr;
         float nearest_distance = 0.0f;
         for (const render::WaterPlane& plane : world_->water_planes()) {
-            if (plane.skybox || !box_visible(view_projection, plane.mins, plane.maxs)) {
+            if (plane.skybox || !box_visible(view_projection, plane.mins, plane.maxs) || !in_pvs(plane)) {
                 continue;
             }
             float d2 = 0.0f;
@@ -3375,6 +3386,7 @@ private:
             v.monitors = v.water = false;
             v.sky = above;
             v.pvs_eye = eye; // The mirrored eye is often inside solid; the reflection shows what the eye sees.
+            v.reflection = true;
             if (!above && plane.fog_material) {
                 // The whole mirrored path is under water: a surface far above counts every point as below it.
                 const render::RenderMaterial& m = *plane.fog_material;
@@ -3406,6 +3418,7 @@ private:
         const glm::vec3& eye = v.eye;
         settings_.draw_monitors = v.monitors;
         settings_.draw_water = v.water;
+        drawing_reflection_ = v.reflection;
         if (sky_ && v.sky) {
             sky_->draw(cmd, to_array(projection * glm::mat4(glm::mat3(view))));
         }
@@ -3508,8 +3521,12 @@ private:
                           const render::CharacterDrawSettings* character_settings) {
         enum Source : std::uint32_t { kWorld, kProps, kCharacters, kSprites, kParticles };
         world_->draw_water_surfaces(cmd, m, settings_);
-        // The 3-D skybox has an order of its own: each is kept while its eye stays put.
-        formats::BspDrawOrder& draw_order = skybox ? sky_draw_order_ : draw_order_;
+        // The 3-D skybox has an order of its own, and the water's reflection
+        // (whose eye is mirrored) its own pair: each is kept while its eye
+        // stays put, so one shared by the real and mirrored eyes would be
+        // made again in every view.
+        formats::BspDrawOrder& draw_order = skybox ? (drawing_reflection_ ? reflection_sky_draw_order_ : sky_draw_order_)
+                                                   : (drawing_reflection_ ? reflection_draw_order_ : draw_order_);
         draw_order.update({eye.x, eye.y, eye.z});
         translucent_.clear();
         world_->collect_translucent(draw_order, settings_, kWorld, translucent_);
@@ -3620,6 +3637,8 @@ private:
     bool prop_fade_ = true;    // false: --no-prop-fade.
     bool area_portals_ = true; // false: --no-area-portals (every portal stays open).
     formats::BspDrawOrder draw_order_{bsp_}, sky_draw_order_{bsp_};
+    formats::BspDrawOrder reflection_draw_order_{bsp_}, reflection_sky_draw_order_{bsp_};
+    bool drawing_reflection_ = false; // The view being drawn is the water's reflection.
     std::optional<render::LightStyles> light_styles_; // Set once the map is parsed.
     std::array<float, render::LightStyles::kCount> frame_styles_{};
     // The stealth's light samples, one a frame in turn (set_player_light).
