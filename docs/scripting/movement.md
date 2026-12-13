@@ -58,6 +58,17 @@ Nothing else changes the stance: the two `Finish` calls have no other caller, an
 
 *OpenBL's:* the viewer held the key to crouch, and the change was instant, until 2026-12-12.
 
+## Along what is in the way
+
+A move that meets something goes on along it, up to four times a frame, as Source's does (`CGameMovement::TryPlayerMove`, `vampire.dll` `0x10122cd0`; `sim::Player::slide`). Two rules of the original's decide whether a player rubbing along rubble or under a low rim gets on or stops dead. Both were read from the binaries:
+
+- **What the move is clipped from.** Each time a part of the move covers any distance, the planes met so far are forgotten and the velocity to clip from becomes the current one (`0x10122f72`). Only the test against bouncing back uses the velocity the frame began with.
+- **A box in front of a side at both ends misses it**, however near the side it ends (`CM_ClipBoxToBrush`, `engine.dll` `0x20030725`: `d1 > 0` and `d2 > 0`). One that crosses a side stops 1/32 unit short of it, and never behind where it began (the fraction's numerator is held at 0).
+
+Until 2026-12-13 OpenBL clipped every bump from the velocity the frame began with, and used Quake 3's test, which takes an end within 1/32 unit of a side for a crossing. A box resting that near a face and moved along it then met the face again at once, every time, and stayed where it was.
+
+That stopped the sneaking player on `sm_warehouse_1`'s way in: the tunnel's dirt ramp, over rubble and round a fallen toilet, under the rim of the broken vault into the station's ladies' room. Under that rim there is less than 48 units of room, so the passage needs sneak mode by the map's own data; a standing player stops at the rim in the original too (test: `tests/test_sim.cpp`, "Movement: sneaking up sm_warehouse_1's tunnel ramp into the station").
+
 ## Brush entities in the way
 
 A brush entity blocks unless it is a volume: triggers, `func_illusionary`, the area portals, `func_particle`, `func_dustmotes`, `func_precipitation`, `func_ladder`, `func_monitor`, `func_occluder`, a `func_brush` with `Solidity` 1, a `func_rotating` with spawnflag 64, or one that is hidden (`World::start`). A `func_lod` (brushes meant to fade out at their `DisappearDist`) blocks: `CFunc_LOD::Spawn` (`vampire.dll` `0x10114ac0`) makes it `SOLID_BSP`, and only a `Solid` key that is not zero takes that back (its `KeyValue`, `0x10114bf0`, adds `FSOLID_NOT_SOLID`). The maps hold 363 of them in 31 maps, 355 with `Solid` 0: landings, steps and ledges, such as the landing over the steps by `sm_warehouse_1`'s platform. OpenBL had left them all open until 2026-12-13: the thug posted on that landing stood chest deep in it, and the player fell through it. *OpenBL's:* they are drawn at any distance.

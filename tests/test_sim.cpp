@@ -1125,6 +1125,57 @@ TEST_CASE("Bosses: TransformModel changes an npc_VVampireBoss into its MorphMode
     CHECK(dynamic_cast<const Npc*>(world.entity(plain))->transform_partner() == kNoEntity);
 }
 
+TEST_CASE("Movement: sneaking up sm_warehouse_1's tunnel ramp into the station") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    // The map's way in: from the tunnel up a ramp of dirt, rubble and a
+    // fallen toilet, under the rim of a broken vault, into the station's
+    // ladies' room (floor -256). Under the rim there is room for the sneak
+    // hull only (36 tall; standing, 72). The player rubs along the rubble's
+    // faces and the rim all the way: holding forward was enough to stop
+    // dead in every lane while a box moved along a face it rested against
+    // hit that face again (Quake 3's test, not the original's), and while
+    // each bump was clipped from the velocity the move began with.
+    const auto bsp = formats::parse_bsp(*fs.read("maps/sm_warehouse_1.bsp"));
+    World world(bsp);
+    world.load_prop_collision(fs);
+    world.start();
+    Player& player = world.spawn_player();
+    const auto climb = [&](float x, bool sneak) {
+        const Trace down = world.trace({x, -2100, -300}, {x, -2100, -600}, {-16, -16, 0}, {16, 16, 36}, contents::Solid);
+        REQUIRE(player.teleport(world, {x, -2100, down.end[2] + 1}));
+        UserCommand cmd;
+        cmd.yaw = 90;
+        player.move(world, cmd, 1.0f / 60);
+        if (player.crouched() != sneak) {
+            cmd.crouch = true;
+            player.move(world, cmd, 1.0f / 60);
+            cmd.crouch = false;
+        }
+        for (int i = 0; i < 60; ++i) {
+            player.move(world, cmd, 1.0f / 60);
+        }
+        REQUIRE(player.crouched() == sneak);
+        cmd.forward = 1;
+        for (int i = 0; i < 60 * 10 && player.feet()[1] < -1790; ++i) {
+            player.move(world, cmd, 1.0f / 60);
+        }
+        return player.feet();
+    };
+    for (const float x : {-1792.0f, -1784.0f, -1776.0f, -1768.0f, -1760.0f, -1752.0f}) {
+        CAPTURE(x);
+        const formats::Vec3 top = climb(x, true);
+        CHECK(top[1] >= -1790);
+        CHECK(top[2] > -262);
+    }
+    // Standing, the rim stops them short of the room, as the map has it.
+    const formats::Vec3 stood = climb(-1776.0f, false);
+    CHECK(stood[1] < -1900);
+}
+
 TEST_CASE("Collision: static props and prop entities stand in the way") {
     const auto dir = test::game_dir();
     if (!dir) {

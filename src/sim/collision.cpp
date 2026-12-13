@@ -421,14 +421,20 @@ void Collision::trace_brush(Sweep& s, std::size_t brush) const {
         const float d2 = dot(s.end, p.normal) - dist;
         end_out = end_out || d2 > 0;
         start_out = start_out || d1 > 0;
-        if (d1 > 0 && (d2 >= kClipEpsilon || d2 >= d1)) {
-            return; // Entirely in front of this side: misses the brush.
+        // In front of this side at both ends: it misses the brush, however
+        // near the side it ends (the original's CM_ClipBoxToBrush,
+        // engine.dll 0x20030725: d1 > 0 and d2 > 0). Until 2026-12-13 this
+        // was Quake 3's test, which takes an end inside the epsilon for a
+        // crossing: a box resting an epsilon off a face and moved along it
+        // hit that face at once, time after time, and stayed where it was.
+        if (d1 > 0 && d2 > 0) {
+            return;
         }
         if (d1 <= 0 && d2 <= 0) {
             continue;
         }
-        if (d1 > d2) { // Entering through this side.
-            const float f = std::max((d1 - kClipEpsilon) / (d1 - d2), 0.0f);
+        if (d1 > d2) { // Entering through this side (the epsilon short of it, never backwards).
+            const float f = std::max(d1 - kClipEpsilon, 0.0f) / (d1 - d2);
             if (f > enter) {
                 enter = f;
                 hit_normal = p.normal;
@@ -611,14 +617,14 @@ void Collision::trace_hull(Sweep& s, const Hull& hull) const {
         const float d2 = dot(s.end, n) - dist;
         end_out = end_out || d2 > 0;
         start_out = start_out || d1 > 0;
-        if (d1 > 0 && (d2 >= kClipEpsilon || d2 >= d1)) {
+        if (d1 > 0 && d2 > 0) { // As trace_brush.
             return;
         }
         if (d1 <= 0 && d2 <= 0) {
             continue;
         }
         if (d1 > d2) {
-            const float f = std::max((d1 - kClipEpsilon) / (d1 - d2), 0.0f);
+            const float f = std::max(d1 - kClipEpsilon, 0.0f) / (d1 - d2);
             if (f > enter) {
                 enter = f;
                 hit_normal = n;

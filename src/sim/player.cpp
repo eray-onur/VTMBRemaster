@@ -1129,7 +1129,15 @@ void Player::think(World& world) {
 void Player::slide(World& world, float dt) {
     std::array<Vec3, 5> planes{};
     int count = 0;
-    const Vec3 original = velocity_;
+    // The velocity it came with, and the one the planes are clipped from:
+    // the velocity it last got anywhere with (CGameMovement::TryPlayerMove,
+    // vampire.dll 0x10122cd0: a trace that covers some distance takes its
+    // end as the origin, forgets the planes and makes the velocity of the
+    // moment the one to clip, 0x10122f72). Until 2026-12-13 every bump was
+    // clipped from the velocity it came with, so past a first surface the
+    // next one sent it back into the first, and it stuck in the crease.
+    const Vec3 primal = velocity_;
+    Vec3 original = velocity_;
     float time = dt;
     for (int bump = 0; bump < 4 && time > 0; ++bump) {
         const Vec3 end{feet_[0] + velocity_[0] * time, feet_[1] + velocity_[1] * time, feet_[2] + velocity_[2] * time};
@@ -1140,6 +1148,7 @@ void Player::slide(World& world, float dt) {
         }
         if (t.fraction > 0) {
             feet_ = t.end;
+            original = velocity_;
             count = 0;
         }
         if (t.fraction == 1) {
@@ -1188,7 +1197,7 @@ void Player::slide(World& world, float dt) {
             velocity_ = {dir[0] * along, dir[1] * along, dir[2] * along};
         }
         // Never bounce back against where it was going.
-        if (dot(velocity_, original) <= 0) {
+        if (dot(velocity_, primal) <= 0) {
             velocity_ = {};
             return;
         }
