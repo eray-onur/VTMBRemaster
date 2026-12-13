@@ -269,16 +269,24 @@ void MaterialSystem::prefetch(const std::vector<std::string>& names) {
             prefetched_materials_.emplace(round_keys[i], std::move(*read[i]));
         }
     }
+    // Read, and decoded for the device (upload_vtf's first step).
     std::vector<std::optional<std::optional<formats::VtfTexture>>> vtfs(paths.size());
+    std::vector<std::optional<PreparedTexture>> prepared(paths.size());
     core::JobPool::shared().parallel_for(paths.size(), [&](std::size_t i) {
         try {
             vtfs[i].emplace(load_vtf(assets_, paths[i]));
+            if (*vtfs[i]) {
+                prepared[i].emplace(prepare_vtf(**vtfs[i]));
+            }
         } catch (const std::exception&) {
         }
     });
     for (std::size_t i = 0; i < paths.size(); ++i) {
         if (vtfs[i]) {
             prefetched_textures_.emplace(paths[i], std::move(*vtfs[i]));
+        }
+        if (prepared[i]) {
+            prefetched_uploads_.emplace(paths[i], std::move(*prepared[i]));
         }
     }
 }
@@ -287,6 +295,7 @@ void MaterialSystem::end_prefetch() {
     prefetching_ = false;
     prefetched_materials_.clear();
     prefetched_textures_.clear();
+    prefetched_uploads_.clear();
 }
 
 const rhi::Texture* MaterialSystem::texture(const std::string& path) {
@@ -298,7 +307,11 @@ const rhi::Texture* MaterialSystem::texture(const std::string& path) {
     std::unique_ptr<rhi::Texture> tex;
     try {
         if (auto vtf = read_vtf(path)) {
-            tex = upload_vtf(device_, *vtf);
+            if (auto prepared = prefetched_uploads_.extract(path)) {
+                tex = upload_prepared(device_, *vtf, prepared.mapped());
+            } else {
+                tex = upload_vtf(device_, *vtf);
+            }
             texture_alpha_[key] = (vtf->header().flags & (0x1000u | 0x2000u)) != 0; // ONEBITALPHA, EIGHTBITALPHA.
             if (prefetching_ && vtf->header().frame_count > 1) {
                 prefetched_textures_.emplace(path, std::move(vtf)); // For texture_frames.

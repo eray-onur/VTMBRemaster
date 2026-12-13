@@ -31,13 +31,15 @@ std::optional<rhi::Format> native_format(formats::VtfFormat f) {
 
 } // namespace
 
-std::unique_ptr<rhi::Texture> upload_vtf(rhi::Device& device, const formats::VtfTexture& vtf, std::uint32_t frame) {
+PreparedTexture prepare_vtf(const formats::VtfTexture& vtf, std::uint32_t frame) {
     const auto& h = vtf.header();
     const std::uint32_t first = vtf.largest_available_mip();
     if (first >= h.mip_count) {
         throw formats::FormatError("texture has no image data");
     }
-    rhi::TextureDesc desc;
+    PreparedTexture out;
+    out.frame = frame;
+    rhi::TextureDesc& desc = out.desc;
     desc.width = vtf.mip_width(first);
     desc.height = vtf.mip_height(first);
     desc.mip_levels = h.mip_count - first;
@@ -47,15 +49,12 @@ std::unique_ptr<rhi::Texture> upload_vtf(rhi::Device& device, const formats::Vtf
     desc.cube = vtf.face_count() >= 6 && desc.width == desc.height;
     const std::uint32_t faces = desc.cube ? 6 : 1;
 
-    std::vector<std::span<const std::byte>> mips;
-    std::vector<std::vector<std::uint8_t>> decoded;
     const auto native = native_format(h.format);
     desc.format = native ? *native : rhi::Format::RGBA8_UNorm;
+    if (native && faces == 1) {
+        return out;
+    }
     for (std::uint32_t m = first; m < h.mip_count; ++m) {
-        if (native && faces == 1) {
-            mips.push_back(vtf.image(m, frame));
-            continue;
-        }
         // Decoded, or faces gathered into one block per mip.
         std::vector<std::uint8_t> block;
         for (std::uint32_t f = 0; f < faces; ++f) {
@@ -68,12 +67,28 @@ std::unique_ptr<rhi::Texture> upload_vtf(rhi::Device& device, const formats::Vtf
                 block.insert(block.end(), rgba.begin(), rgba.end());
             }
         }
-        decoded.push_back(std::move(block));
+        out.blocks.push_back(std::move(block));
     }
-    for (const auto& block : decoded) {
+    return out;
+}
+
+std::unique_ptr<rhi::Texture> upload_prepared(rhi::Device& device, const formats::VtfTexture& vtf,
+                                              const PreparedTexture& prepared) {
+    std::vector<std::span<const std::byte>> mips;
+    if (prepared.blocks.empty()) {
+        const std::uint32_t first = vtf.largest_available_mip();
+        for (std::uint32_t m = first; m < vtf.header().mip_count; ++m) {
+            mips.push_back(vtf.image(m, prepared.frame));
+        }
+    }
+    for (const auto& block : prepared.blocks) {
         mips.push_back(std::as_bytes(std::span(block)));
     }
-    return device.create_texture(desc, mips);
+    return device.create_texture(prepared.desc, mips);
+}
+
+std::unique_ptr<rhi::Texture> upload_vtf(rhi::Device& device, const formats::VtfTexture& vtf, std::uint32_t frame) {
+    return upload_prepared(device, vtf, prepare_vtf(vtf, frame));
 }
 
 std::unique_ptr<rhi::Texture> create_checker_texture(rhi::Device& device) {

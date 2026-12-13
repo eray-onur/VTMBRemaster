@@ -273,6 +273,16 @@ private:
     struct ParsedModel;
     std::unordered_map<std::string, std::shared_ptr<const ParsedModel>> parsed_;
     std::shared_ptr<const ParsedModel> parsed(const std::string& path);
+    static std::shared_ptr<const ParsedModel> read_files(const AssetSource& assets, const std::string& path);
+    // A model's vertices and indices, made on any thread (build_geometry),
+    // and those prepare_models made for load_model to take, by model_key.
+    struct Geometry;
+    static void build_geometry(Geometry& geometry, const std::string& pose);
+    static std::string model_key(const std::string& path, const std::string& pose);
+    // Reads and builds the models (path, pose) on every thread at once, for
+    // load_model to finish in its own order.
+    void prepare_models(const std::vector<std::pair<std::string, std::string>>& models);
+    std::unordered_map<std::string, std::unique_ptr<Geometry>> prepared_;
     std::unordered_map<std::string, std::uint32_t> pose_steps_;      // By "path|sequence".
     std::unordered_map<std::int32_t, std::vector<std::size_t>> entity_instances_; // Built when first asked.
     std::vector<Instance> instances_;

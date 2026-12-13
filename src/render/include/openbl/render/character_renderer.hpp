@@ -600,6 +600,14 @@ private:
     };
 
     const Model* load_model(const std::string& path);
+    // A model's vertices, indices, flexes and cloth, made on any thread
+    // (build_geometry), and those prepare_models made for load_model to take.
+    struct Geometry;
+    static void build_geometry(Geometry& geometry, const AssetSource& assets, const std::string& path);
+    void prepare_models(const std::vector<std::string>& paths);
+    std::unordered_map<std::string, std::unique_ptr<Geometry>> prepared_;
+    // The model an entity is drawn with here (NPCs, the maps' ragdolls); nullopt for others.
+    static std::optional<std::string> character_model(const formats::BspEntity& e);
     // set_weapon for the instance `owner` (nothing: takes it away), or
     // the other slots'.
     void attach_weapon(std::optional<std::size_t> owner, const std::string& path,

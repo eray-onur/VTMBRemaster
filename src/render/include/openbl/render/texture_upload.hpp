@@ -4,6 +4,7 @@
 #include "openbl/rhi/rhi.hpp"
 
 #include <memory>
+#include <vector>
 
 namespace openbl::render {
 
@@ -14,6 +15,20 @@ namespace openbl::render {
 // an animated texture.
 // Throws formats::FormatError if no image data is present.
 std::unique_ptr<rhi::Texture> upload_vtf(rhi::Device& device, const formats::VtfTexture& vtf, std::uint32_t frame = 0);
+
+// upload_vtf in two steps, the first on any thread: the texture's
+// description and, where its texels are decoded on the CPU or a cube's faces
+// gathered, each mip's texels (otherwise the VTF's own are uploaded).
+// Throws formats::FormatError if no image data is present.
+struct PreparedTexture {
+    rhi::TextureDesc desc;
+    std::uint32_t frame = 0;
+    std::vector<std::vector<std::uint8_t>> blocks; // Empty: the VTF's mips as stored.
+};
+PreparedTexture prepare_vtf(const formats::VtfTexture& vtf, std::uint32_t frame = 0);
+// `vtf` must be the one `prepared` was made from.
+std::unique_ptr<rhi::Texture> upload_prepared(rhi::Device& device, const formats::VtfTexture& vtf,
+                                              const PreparedTexture& prepared);
 
 // A small two-colour checkerboard, used when a texture is missing.
 std::unique_ptr<rhi::Texture> create_checker_texture(rhi::Device& device);

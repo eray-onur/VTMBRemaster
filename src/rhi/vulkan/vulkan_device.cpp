@@ -470,6 +470,7 @@ public:
     }
     // Waits for the batch's uploads and frees what they read.
     void flush_uploads() {
+        submit_batch();
         if (batch_commands_.empty() && batch_staging_.empty()) {
             return;
         }
@@ -483,6 +484,23 @@ public:
         batch_commands_.clear();
         batch_staging_.clear();
         batch_bytes_ = 0;
+    }
+    // Submits the transfers recorded into the batch's open command buffer
+    // since the last submit, without waiting for them.
+    void submit_batch() {
+        if (!batch_cmd_) {
+            return;
+        }
+        check(vkEndCommandBuffer(batch_cmd_), "vkEndCommandBuffer (uploads)");
+        VkCommandBufferSubmitInfo cmd_info{VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO};
+        cmd_info.commandBuffer = batch_cmd_;
+        VkSubmitInfo2 submit{VK_STRUCTURE_TYPE_SUBMIT_INFO_2};
+        submit.commandBufferInfoCount = 1;
+        submit.pCommandBufferInfos = &cmd_info;
+        check(vkQueueSubmit2(queue_, 1, &submit, VK_NULL_HANDLE), "vkQueueSubmit2 (uploads)");
+        batch_commands_.push_back(batch_cmd_);
+        batch_cmd_ = VK_NULL_HANDLE;
+        batch_unsubmitted_ = 0;
     }
 
     std::unique_ptr<Buffer> create_buffer(const BufferDesc& desc, std::span<const std::byte> data) override {
@@ -865,6 +883,7 @@ public:
         Frame& frame = frames_[frame_index_];
         check(vkWaitForFences(device_, 1, &frame.fence, VK_TRUE, UINT64_MAX), "vkWaitForFences");
         run_deletions(false);
+        submit_batch(); // A batch's transfers before the frame that may draw with them.
 
         const auto [w, h] = window_.framebuffer_size();
         if (w == 0 || h == 0) {
@@ -1614,10 +1633,22 @@ private:
         alloc.commandPool = upload_pool_;
         alloc.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
         alloc.commandBufferCount = 1;
-        VkCommandBuffer cmd = VK_NULL_HANDLE;
-        check(vkAllocateCommandBuffers(device_, &alloc, &cmd), "vkAllocateCommandBuffers");
         VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
         begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        if (batching_ && !in_frame_) {
+            // In a batch (begin_uploads): recorded with the others into one
+            // command buffer, submitted every kBatchSubmitBytes of sources
+            // (release_staging), so the GPU copies while the rest is made.
+            // A submit of its own for each cost 55 us, a twelfth of la_hub_1's load.
+            if (!batch_cmd_) {
+                check(vkAllocateCommandBuffers(device_, &alloc, &batch_cmd_), "vkAllocateCommandBuffers (uploads)");
+                check(vkBeginCommandBuffer(batch_cmd_, &begin), "vkBeginCommandBuffer (uploads)");
+            }
+            record(batch_cmd_);
+            return false;
+        }
+        VkCommandBuffer cmd = VK_NULL_HANDLE;
+        check(vkAllocateCommandBuffers(device_, &alloc, &cmd), "vkAllocateCommandBuffers");
         check(vkBeginCommandBuffer(cmd, &begin), "vkBeginCommandBuffer");
         record(cmd);
         check(vkEndCommandBuffer(cmd), "vkEndCommandBuffer");
@@ -1629,12 +1660,6 @@ private:
         if (in_frame_) {
             check(vkQueueSubmit2(queue_, 1, &submit, VK_NULL_HANDLE), "vkQueueSubmit2 (upload)");
             defer([d = device_, pool = upload_pool_, cmd] { vkFreeCommandBuffers(d, pool, 1, &cmd); });
-            return false;
-        }
-        if (batching_) {
-            // In a batch (begin_uploads): kept until it is flushed.
-            check(vkQueueSubmit2(queue_, 1, &submit, VK_NULL_HANDLE), "vkQueueSubmit2 (upload)");
-            batch_commands_.push_back(cmd);
             return false;
         }
         check(vkQueueSubmit2(queue_, 1, &submit, upload_fence_), "vkQueueSubmit2 (upload)");
@@ -1652,6 +1677,10 @@ private:
         } else if (batching_ && !in_frame_) {
             batch_staging_.push_back(staging);
             batch_bytes_ += staging.size;
+            batch_unsubmitted_ += staging.size;
+            if (batch_unsubmitted_ >= kBatchSubmitBytes) {
+                submit_batch();
+            }
             if (batch_bytes_ >= kUploadBatchBytes) {
                 flush_uploads();
             }
@@ -1740,13 +1769,16 @@ private:
     std::uint64_t frame_counter_ = 0;
     std::uint32_t image_index_ = 0;
     bool in_frame_ = false;
-    // begin_uploads' batch: its submitted transfers and their sources, and
-    // how much they hold (flushed past kUploadBatchBytes).
+    // begin_uploads' batch: the command buffer its transfers are recorded
+    // into, those submitted and their sources, and how much those hold
+    // (submitted past kBatchSubmitBytes, flushed past kUploadBatchBytes).
     bool batching_ = false;
+    VkCommandBuffer batch_cmd_ = VK_NULL_HANDLE;
     std::vector<VkCommandBuffer> batch_commands_;
     std::vector<Staging> batch_staging_;
-    std::size_t batch_bytes_ = 0;
+    std::size_t batch_bytes_ = 0, batch_unsubmitted_ = 0;
     static constexpr std::size_t kUploadBatchBytes = std::size_t{64} << 20;
+    static constexpr std::size_t kBatchSubmitBytes = std::size_t{4} << 20;
     VulkanCommandList command_list_;
 
     bool capture_requested_ = false;

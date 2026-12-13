@@ -5,6 +5,7 @@
 #include "openbl/formats/vmt_proxies.hpp"
 #include "openbl/formats/vtf.hpp"
 #include "openbl/render/asset_source.hpp"
+#include "openbl/render/texture_upload.hpp"
 #include "openbl/rhi/rhi.hpp"
 
 #include <array>
@@ -218,6 +219,7 @@ private:
     bool prefetching_ = false;
     std::unordered_map<std::string, std::optional<formats::Material>> prefetched_materials_;
     std::unordered_map<std::string, std::optional<formats::VtfTexture>> prefetched_textures_;
+    std::unordered_map<std::string, PreparedTexture> prefetched_uploads_; // Their textures, decoded.
 };
 
 } // namespace openbl::render

@@ -27,8 +27,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <exception>
 #include <optional>
 #include <sstream>
+#include <unordered_set>
 
 namespace openbl::render {
 
@@ -85,6 +87,31 @@ formats::Vec3 parse_vec3(const formats::BspEntity& e, const char* key) {
 
 } // namespace
 
+struct PropRenderer::ParsedModel {
+    std::shared_ptr<const formats::MdlFile> mdl; // Shared (vfs::GameFileSystem::model).
+    formats::VtxFile vtx;
+};
+
+// A model's vertices and indices as load_model makes them, before the device
+// and the materials take part: what can be made on any thread.
+struct PropRenderer::Geometry {
+    std::shared_ptr<const ParsedModel> files; // Null: no model.
+    std::vector<Vertex> vertices;
+    std::vector<std::uint32_t> indices; // LOD 0's triangles; empty: no model.
+    struct MeshRange {
+        std::uint32_t first, count;
+        std::int32_t material;
+        std::vector<std::array<std::uint32_t, 2>> lods; // Into lod_indices.
+    };
+    std::vector<MeshRange> ranges;
+    std::vector<std::uint32_t> lod_indices; // LOD 1 on, after LOD 0's.
+    std::vector<float> lod_switch;
+    // What it adds to the stats.
+    bool posed = false, generated_normals = false;
+    std::size_t triangles = 0;
+    std::exception_ptr error; // Thrown making it; load_model throws it again.
+};
+
 PropRenderer::PropRenderer(rhi::Device& device, MaterialSystem& materials, const AssetSource& assets,
                            const formats::BspFile& bsp, const std::vector<std::string>& shown)
     : device_(device), materials_(materials), assets_(assets), bsp_(bsp) {
@@ -128,23 +155,39 @@ PropRenderer::PropRenderer(rhi::Device& device, MaterialSystem& materials, const
         add_instance(bsp, lighting, path, origin, angles, skin, lighting_origin, static_prop, pose, false);
     };
 
+    // The model entities drawn here.
+    const auto drawn_entity = [](const formats::BspEntity& e) {
+        auto cls = e.find("classname");
+        auto model = e.find("model");
+        // Ornaments are worn: drawn on whoever has them (CharacterRenderer::set_ornament);
+        // the maps' ragdolls lie as their ragdolls do (CharacterRenderer::set_ragdoll).
+        return cls != e.end() && model != e.end() && cls->second.starts_with("prop_") &&
+               formats::normalize_game_path(model->second).ends_with(".mdl") &&
+               cls->second != "prop_dynamic_ornament" && cls->second != "prop_ragdoll";
+    };
+    // Their models read and their vertices made on every thread first, for
+    // add_instance to finish in the map's order.
+    std::vector<std::pair<std::string, std::string>> models;
+    for (const auto& sp : bsp.static_props) {
+        models.emplace_back(bsp.static_prop_models[sp.model], std::string());
+    }
+    for (const auto& e : bsp.entities) {
+        if (drawn_entity(e)) {
+            models.emplace_back(formats::normalize_game_path(e.at("model")), "#0");
+        }
+    }
+    prepare_models(models);
+
     constexpr std::uint8_t kUseLightingOrigin = 0x2;
     for (const auto& sp : bsp.static_props) {
         add(bsp.static_prop_models[sp.model], sp.origin, sp.angles, static_cast<std::size_t>(std::max(sp.skin, 0)),
             (sp.flags & kUseLightingOrigin) ? std::optional(sp.lighting_origin) : std::nullopt, &sp);
     }
     for (const auto& e : bsp.entities) {
-        auto cls = e.find("classname");
+        if (!drawn_entity(e)) {
+            continue;
+        }
         auto model = e.find("model");
-        if (cls == e.end() || model == e.end() || !cls->second.starts_with("prop_") ||
-            !formats::normalize_game_path(model->second).ends_with(".mdl")) {
-            continue;
-        }
-        // Ornaments are worn: drawn on whoever has them (CharacterRenderer::set_ornament);
-        // the maps' ragdolls lie as their ragdolls do (CharacterRenderer::set_ragdoll).
-        if (cls->second == "prop_dynamic_ornament" || cls->second == "prop_ragdoll") {
-            continue;
-        }
         // StartHidden: invisible until a script shows it.
         bool hidden = false;
         if (auto h = e.find("StartHidden"); h != e.end() && h->second == "1") {
@@ -174,6 +217,7 @@ PropRenderer::PropRenderer(rhi::Device& device, MaterialSystem& materials, const
         stats_.styled_lighting += inst.styled != nullptr;
     }
     place_decals(bsp);
+    prepared_.clear();
 }
 
 void PropRenderer::place_decals(const formats::BspFile& bsp) {
@@ -492,233 +536,296 @@ void PropRenderer::fit_box(Instance& inst) const {
     inst.maxs = {hi.x, hi.y, hi.z};
 }
 
-struct PropRenderer::ParsedModel {
-    std::shared_ptr<const formats::MdlFile> mdl; // Shared (vfs::GameFileSystem::model).
-    formats::VtxFile vtx;
-};
+// The files of `path` (its .mdl, shared, and .dx80.vtx); null if either is unreadable.
+std::shared_ptr<const PropRenderer::ParsedModel> PropRenderer::read_files(const AssetSource& assets,
+                                                                          const std::string& path) {
+    try {
+        const std::string base = path.substr(0, path.size() - 4);
+        auto mdl = assets.model(path);
+        const auto vtx_data = mdl ? assets.read(base + ".dx80.vtx") : std::nullopt;
+        if (mdl && vtx_data) {
+            return std::make_shared<ParsedModel>(ParsedModel{std::move(mdl), formats::parse_vtx(*vtx_data)});
+        }
+    } catch (const std::exception&) {
+    }
+    return nullptr;
+}
 
 std::shared_ptr<const PropRenderer::ParsedModel> PropRenderer::parsed(const std::string& path) {
     if (const auto it = parsed_.find(path); it != parsed_.end()) {
         return it->second;
     }
-    std::shared_ptr<ParsedModel> out;
-    try {
-        const std::string base = path.substr(0, path.size() - 4);
-        auto mdl = assets_.model(path);
-        const auto vtx_data = mdl ? assets_.read(base + ".dx80.vtx") : std::nullopt;
-        if (mdl && vtx_data) {
-            out = std::make_shared<ParsedModel>(ParsedModel{std::move(mdl), formats::parse_vtx(*vtx_data)});
-        }
-    } catch (const std::exception&) {
-        out.reset();
+    return parsed_.emplace(path, read_files(assets_, path)).first->second;
+}
+
+void PropRenderer::build_geometry(Geometry& g, const std::string& pose) {
+    if (!g.files) {
+        return;
     }
-    parsed_.emplace(path, out);
-    return out;
+    const formats::MdlFile& mdl = *g.files->mdl;
+    const formats::VtxFile& vtx = g.files->vtx;
+    if (mdl.checksum != vtx.checksum || vtx.body_parts.size() != mdl.body_parts.size()) {
+        throw formats::FormatError("mdl/vtx mismatch");
+    }
+    std::vector<Vertex>& vertices = g.vertices;
+    std::vector<std::uint32_t>& indices = g.indices;
+    using MeshRange = Geometry::MeshRange;
+    std::vector<MeshRange>& ranges = g.ranges;
+    std::vector<std::uint32_t>& lod_indices = g.lod_indices;
+    std::vector<float>& lod_switch = g.lod_switch;
+    // The pose's skinning matrices, if a sequence poses the mesh and
+    // some bone of it moves the mesh from where it was modelled.
+    std::vector<formats::MdlMatrix> skinning;
+    if (!pose.empty() && !mdl.bones.empty()) {
+        // "label@k/n": step k of n through the sequence.
+        std::string label = pose;
+        float cycle = 0.0f;
+        if (const std::size_t at = pose.rfind('@'); at != std::string::npos) {
+            unsigned k = 0, n = 0;
+            if (std::sscanf(pose.c_str() + at + 1, "%u/%u", &k, &n) == 2 && n > 0) {
+                label = pose.substr(0, at);
+                cycle = std::min(static_cast<float>(k) / static_cast<float>(n), 1.0f);
+            }
+        }
+        std::optional<std::size_t> sequence;
+        for (std::size_t s = 0; s < mdl.sequences.size(); ++s) {
+            if (mdl.sequences[s].animation >= 0 &&
+                (label == "#0" || formats::iequals(mdl.sequences[s].label, label))) {
+                sequence = s;
+                break;
+            }
+        }
+        if (sequence) {
+            const std::vector<float> params(mdl.pose_parameters.size(), 0.0f);
+            skinning = formats::mdl_skinning_matrices(
+                mdl.bones, formats::mdl_world_transforms(mdl.bones, anim::sample_sequence(mdl, *sequence, cycle, params)));
+            bool moved = false;
+            for (const auto& m : skinning) {
+                for (int r = 0; r < 3; ++r) {
+                    for (int c = 0; c < 4; ++c) {
+                        moved = moved || std::abs(m[r][c] - (r == c ? 1.0f : 0.0f)) > 1e-3f;
+                    }
+                }
+            }
+            if (!moved) {
+                skinning.clear();
+            } else {
+                g.posed = true;
+            }
+        }
+    }
+    // A vertex (or, with `w` 0, a direction) moved by the pose.
+    auto skin = [&](const formats::MdlVertex& v, const std::array<float, 3>& p, float w) {
+        if (skinning.empty()) {
+            return p;
+        }
+        std::array<float, 3> out{};
+        float total = 0;
+        for (std::size_t k = 0; k < 3; ++k) {
+            if (v.weights[k] == 0 || v.bones[k] >= skinning.size()) {
+                continue;
+            }
+            const auto& m = skinning[v.bones[k]];
+            const float f = static_cast<float>(v.weights[k]) / 255.0f;
+            total += f;
+            for (std::size_t r = 0; r < 3; ++r) {
+                out[r] += f * (m[r][0] * p[0] + m[r][1] * p[1] + m[r][2] * p[2] + m[r][3] * w);
+            }
+        }
+        return total > 0 ? out : p;
+    };
+    bool needs_normals = false;
+    for (std::size_t b = 0; b < mdl.body_parts.size(); ++b) {
+        const auto& part = mdl.body_parts[b];
+        if (part.models.empty() || vtx.body_parts[b].models.empty() || vtx.body_parts[b].models[0].lods.empty()) {
+            continue;
+        }
+        const auto& mo = part.models[0]; // Default body group.
+        const auto& lods = vtx.body_parts[b].models[0].lods;
+        const auto& lod = lods[0];
+        if (lod_switch.empty()) {
+            for (const auto& l : lods) {
+                lod_switch.push_back(l.switch_point);
+            }
+        }
+        const auto vertex_base = static_cast<std::uint32_t>(vertices.size());
+        needs_normals = needs_normals || std::any_of(mo.vertices.begin(), mo.vertices.end(),
+                                                      [](const formats::MdlVertex& v) { return !v.has_normal; });
+        for (const auto& v : mo.vertices) {
+            const auto t = mo.has_tangents ? v.tangent : std::array<float, 4>{};
+            const auto p = skin(v, v.position, 1.0f);
+            const auto n = skin(v, v.normal, 0.0f);
+            const auto u = skin(v, {t[0], t[1], t[2]}, 0.0f);
+            vertices.push_back({{p[0], p[1], p[2]}, {v.uv[0], v.uv[1]}, {n[0], n[1], n[2]}, {u[0], u[1], u[2], t[3]}});
+        }
+        for (std::size_t me = 0; me < mo.meshes.size() && me < lod.meshes.size(); ++me) {
+            const auto tris = lod.meshes[me].triangles();
+            if (tris.empty()) {
+                continue;
+            }
+            MeshRange r{static_cast<std::uint32_t>(indices.size()), static_cast<std::uint32_t>(tris.size()),
+                        mo.meshes[me].material, {}};
+            for (std::uint32_t t : tris) {
+                indices.push_back(vertex_base + mo.meshes[me].vertex_offset + t);
+            }
+            // The same mesh's other levels of detail (the same vertices).
+            for (std::size_t l = 1; l < lods.size(); ++l) {
+                const auto more = me < lods[l].meshes.size() ? lods[l].meshes[me].triangles()
+                                                             : std::vector<std::uint32_t>{};
+                r.lods.push_back({static_cast<std::uint32_t>(lod_indices.size()),
+                                  static_cast<std::uint32_t>(more.size())});
+                for (std::uint32_t t : more) {
+                    lod_indices.push_back(vertex_base + mo.meshes[me].vertex_offset + t);
+                }
+            }
+            ranges.push_back(std::move(r));
+            g.triangles += tris.size() / 3;
+        }
+    }
+    if (!indices.empty() && needs_normals) {
+        std::vector<std::array<float, 3>> positions;
+        positions.reserve(vertices.size());
+        for (const Vertex& v : vertices) {
+            positions.push_back({v.position[0], v.position[1], v.position[2]});
+        }
+        const auto normals = detail::smooth_normals(positions, indices);
+        for (std::size_t v = 0; v < vertices.size(); ++v) {
+            vertices[v].normal[0] = normals[v][0];
+            vertices[v].normal[1] = normals[v][1];
+            vertices[v].normal[2] = normals[v][2];
+        }
+        g.generated_normals = true;
+    }
+}
+
+void PropRenderer::prepare_models(const std::vector<std::pair<std::string, std::string>>& models) {
+    // Each model's files once, then each pose's vertices once, on every thread.
+    std::vector<std::string> paths;
+    std::unordered_set<std::string> seen;
+    for (const auto& [path, pose] : models) {
+        if (!parsed_.contains(path) && seen.insert(path).second) {
+            paths.push_back(path);
+        }
+    }
+    std::vector<std::shared_ptr<const ParsedModel>> files(paths.size());
+    core::JobPool::shared().parallel_for(paths.size(), [&](std::size_t i) { files[i] = read_files(assets_, paths[i]); });
+    for (std::size_t i = 0; i < paths.size(); ++i) {
+        parsed_.emplace(paths[i], std::move(files[i]));
+    }
+    std::vector<std::string> keys, poses;
+    std::vector<std::unique_ptr<Geometry>> built;
+    seen.clear();
+    for (const auto& [path, pose] : models) {
+        std::string key = model_key(path, pose);
+        if (!models_.contains(key) && !prepared_.contains(key) && seen.insert(key).second) {
+            built.push_back(std::make_unique<Geometry>());
+            built.back()->files = parsed_.at(path);
+            keys.push_back(std::move(key));
+            poses.push_back(pose);
+        }
+    }
+    core::JobPool::shared().parallel_for(built.size(), [&](std::size_t i) {
+        try {
+            build_geometry(*built[i], poses[i]);
+        } catch (...) {
+            built[i]->error = std::current_exception();
+        }
+    });
+    for (std::size_t i = 0; i < keys.size(); ++i) {
+        prepared_.emplace(std::move(keys[i]), std::move(built[i]));
+    }
+}
+
+std::string PropRenderer::model_key(const std::string& path, const std::string& pose) {
+    return pose.empty() ? path : path + "|" + pose;
 }
 
 const PropRenderer::Model* PropRenderer::load_model(const std::string& path, const std::string& pose) {
-    const std::string key = pose.empty() ? path : path + "|" + pose;
+    const std::string key = model_key(path, pose);
     if (auto it = models_.find(key); it != models_.end()) {
         return it->second.get();
     }
     std::unique_ptr<Model> model;
     try {
-        const auto files = parsed(path);
-        if (files) {
-            const formats::MdlFile& mdl = *files->mdl;
-            const formats::VtxFile& vtx = files->vtx;
-            if (mdl.checksum != vtx.checksum || vtx.body_parts.size() != mdl.body_parts.size()) {
-                throw formats::FormatError("mdl/vtx mismatch");
+        std::unique_ptr<Geometry> g;
+        if (auto it = prepared_.find(key); it != prepared_.end()) {
+            g = std::move(it->second);
+            prepared_.erase(it);
+        } else {
+            g = std::make_unique<Geometry>();
+            g->files = parsed(path);
+            try {
+                build_geometry(*g, pose);
+            } catch (...) {
+                g->error = std::current_exception();
             }
-            // The pose's skinning matrices, if a sequence poses the mesh and
-            // some bone of it moves the mesh from where it was modelled.
-            std::vector<formats::MdlMatrix> skinning;
-            if (!pose.empty() && !mdl.bones.empty()) {
-                // "label@k/n": step k of n through the sequence.
-                std::string label = pose;
-                float cycle = 0.0f;
-                if (const std::size_t at = pose.rfind('@'); at != std::string::npos) {
-                    unsigned k = 0, n = 0;
-                    if (std::sscanf(pose.c_str() + at + 1, "%u/%u", &k, &n) == 2 && n > 0) {
-                        label = pose.substr(0, at);
-                        cycle = std::min(static_cast<float>(k) / static_cast<float>(n), 1.0f);
-                    }
-                }
-                std::optional<std::size_t> sequence;
-                for (std::size_t s = 0; s < mdl.sequences.size(); ++s) {
-                    if (mdl.sequences[s].animation >= 0 &&
-                        (label == "#0" || formats::iequals(mdl.sequences[s].label, label))) {
-                        sequence = s;
-                        break;
-                    }
-                }
-                if (sequence) {
-                    const std::vector<float> params(mdl.pose_parameters.size(), 0.0f);
-                    skinning = formats::mdl_skinning_matrices(
-                        mdl.bones, formats::mdl_world_transforms(mdl.bones, anim::sample_sequence(mdl, *sequence, cycle, params)));
-                    bool moved = false;
-                    for (const auto& m : skinning) {
-                        for (int r = 0; r < 3; ++r) {
-                            for (int c = 0; c < 4; ++c) {
-                                moved = moved || std::abs(m[r][c] - (r == c ? 1.0f : 0.0f)) > 1e-3f;
-                            }
-                        }
-                    }
-                    if (!moved) {
-                        skinning.clear();
-                    } else {
-                        ++stats_.posed_models;
-                    }
-                }
+        }
+        stats_.posed_models += g->posed;
+        stats_.triangles += g->triangles;
+        stats_.generated_normals += g->generated_normals;
+        if (g->error) {
+            std::rethrow_exception(g->error);
+        }
+        if (!g->indices.empty()) {
+            const formats::MdlFile& mdl = *g->files->mdl;
+            const std::vector<Vertex>& vertices = g->vertices;
+            std::vector<std::uint32_t>& indices = g->indices;
+            using MeshRange = Geometry::MeshRange;
+            const std::vector<MeshRange>& ranges = g->ranges;
+            model = std::make_unique<Model>();
+            glm::vec3 lo(INFINITY), hi(-INFINITY);
+            for (const Vertex& v : vertices) {
+                lo = glm::min(lo, glm::make_vec3(v.position));
+                hi = glm::max(hi, glm::make_vec3(v.position));
             }
-            // A vertex (or, with `w` 0, a direction) moved by the pose.
-            auto skin = [&](const formats::MdlVertex& v, const std::array<float, 3>& p, float w) {
-                if (skinning.empty()) {
-                    return p;
-                }
-                std::array<float, 3> out{};
-                float total = 0;
-                for (std::size_t k = 0; k < 3; ++k) {
-                    if (v.weights[k] == 0 || v.bones[k] >= skinning.size()) {
+            const glm::vec3 center = (lo + hi) * 0.5f;
+            model->center = {center.x, center.y, center.z};
+            model->radius = glm::length(hi - lo) * 0.5f;
+            model->half_extent = {(hi.x - lo.x) * 0.5f, (hi.y - lo.y) * 0.5f, (hi.z - lo.z) * 0.5f};
+            model->positions.reserve(vertices.size());
+            for (const Vertex& v : vertices) {
+                model->positions.push_back({v.position[0], v.position[1], v.position[2]});
+            }
+            model->triangle_indices = indices;
+            // The other levels of detail's triangles after LOD 0's.
+            const auto lod_base = static_cast<std::uint32_t>(indices.size());
+            indices.insert(indices.end(), g->lod_indices.begin(), g->lod_indices.end());
+            model->lod_switch = std::move(g->lod_switch);
+            model->vertices = device_.create_buffer({vertices.size() * sizeof(Vertex), rhi::BufferUsage::Vertex},
+                                                    std::as_bytes(std::span(vertices)));
+            model->indices = device_.create_buffer({indices.size() * sizeof(std::uint32_t), rhi::BufferUsage::Index},
+                                                   std::as_bytes(std::span(indices)));
+            const std::size_t families = std::max<std::size_t>(1, mdl.skin_families.size());
+            model->skins.resize(families);
+            for (std::size_t f = 0; f < families; ++f) {
+                for (const MeshRange& r : ranges) {
+                    Mesh mesh;
+                    mesh.first_index = r.first;
+                    mesh.index_count = r.count;
+                    for (const auto& [first, count] : r.lods) {
+                        mesh.lods.push_back({lod_base + first, count});
+                    }
+                    mesh.material = &materials_.material(detail::model_material_name(assets_, mdl, mdl.texture_for(r.material, f)));
+                    if (mesh.material->skip) {
                         continue;
                     }
-                    const auto& m = skinning[v.bones[k]];
-                    const float f = static_cast<float>(v.weights[k]) / 255.0f;
-                    total += f;
-                    for (std::size_t r = 0; r < 3; ++r) {
-                        out[r] += f * (m[r][0] * p[0] + m[r][1] * p[1] + m[r][2] * p[2] + m[r][3] * w);
+                    const RenderMaterial& mm = *mesh.material;
+                    const rhi::Texture* envmap = mm.envmap ? mm.envmap : materials_.black_cube();
+                    const rhi::Texture* mask = mm.envmap_mask ? mm.envmap_mask : materials_.white();
+                    const rhi::Texture* bump = mm.bumpmap ? mm.bumpmap : materials_.white();
+                    const rhi::Texture* detail_map = mm.detail ? mm.detail : materials_.white();
+                    const rhi::Texture* textures[] = {mm.base, mm.base2, envmap, mask, bump, detail_map};
+                    mesh.bind_group = device_.create_bind_group(*pipelines_[0][0], *sampler_, textures);
+                    for (const rhi::Texture* frame : mm.base_frames) {
+                        const rhi::Texture* frame_textures[] = {frame, mm.multiply_layers ? mm.base2 : frame, envmap, mask,
+                                                                bump,  detail_map};
+                        mesh.frame_bind_groups.push_back(
+                            device_.create_bind_group(*pipelines_[0][0], *sampler_, frame_textures));
                     }
-                }
-                return total > 0 ? out : p;
-            };
-            std::vector<Vertex> vertices;
-            std::vector<std::uint32_t> indices;
-            struct MeshRange {
-                std::uint32_t first, count;
-                std::int32_t material;
-                std::vector<std::array<std::uint32_t, 2>> lods; // Into lod_indices.
-            };
-            std::vector<MeshRange> ranges;
-            std::vector<std::uint32_t> lod_indices; // LOD 1 on, after LOD 0's.
-            std::vector<float> lod_switch;
-            bool needs_normals = false;
-            for (std::size_t b = 0; b < mdl.body_parts.size(); ++b) {
-                const auto& part = mdl.body_parts[b];
-                if (part.models.empty() || vtx.body_parts[b].models.empty() || vtx.body_parts[b].models[0].lods.empty()) {
-                    continue;
-                }
-                const auto& mo = part.models[0]; // Default body group.
-                const auto& lods = vtx.body_parts[b].models[0].lods;
-                const auto& lod = lods[0];
-                if (lod_switch.empty()) {
-                    for (const auto& l : lods) {
-                        lod_switch.push_back(l.switch_point);
-                    }
-                }
-                const auto vertex_base = static_cast<std::uint32_t>(vertices.size());
-                needs_normals = needs_normals || std::any_of(mo.vertices.begin(), mo.vertices.end(),
-                                                              [](const formats::MdlVertex& v) { return !v.has_normal; });
-                for (const auto& v : mo.vertices) {
-                    const auto t = mo.has_tangents ? v.tangent : std::array<float, 4>{};
-                    const auto p = skin(v, v.position, 1.0f);
-                    const auto n = skin(v, v.normal, 0.0f);
-                    const auto u = skin(v, {t[0], t[1], t[2]}, 0.0f);
-                    vertices.push_back({{p[0], p[1], p[2]}, {v.uv[0], v.uv[1]}, {n[0], n[1], n[2]}, {u[0], u[1], u[2], t[3]}});
-                }
-                for (std::size_t me = 0; me < mo.meshes.size() && me < lod.meshes.size(); ++me) {
-                    const auto tris = lod.meshes[me].triangles();
-                    if (tris.empty()) {
-                        continue;
-                    }
-                    MeshRange r{static_cast<std::uint32_t>(indices.size()), static_cast<std::uint32_t>(tris.size()),
-                                mo.meshes[me].material, {}};
-                    for (std::uint32_t t : tris) {
-                        indices.push_back(vertex_base + mo.meshes[me].vertex_offset + t);
-                    }
-                    // The same mesh's other levels of detail (the same vertices).
-                    for (std::size_t l = 1; l < lods.size(); ++l) {
-                        const auto more = me < lods[l].meshes.size() ? lods[l].meshes[me].triangles()
-                                                                     : std::vector<std::uint32_t>{};
-                        r.lods.push_back({static_cast<std::uint32_t>(lod_indices.size()),
-                                          static_cast<std::uint32_t>(more.size())});
-                        for (std::uint32_t t : more) {
-                            lod_indices.push_back(vertex_base + mo.meshes[me].vertex_offset + t);
-                        }
-                    }
-                    ranges.push_back(std::move(r));
-                    stats_.triangles += tris.size() / 3;
+                    model->skins[f].push_back(std::move(mesh));
                 }
             }
-            if (!indices.empty()) {
-                if (needs_normals) {
-                    std::vector<std::array<float, 3>> positions;
-                    positions.reserve(vertices.size());
-                    for (const Vertex& v : vertices) {
-                        positions.push_back({v.position[0], v.position[1], v.position[2]});
-                    }
-                    const auto normals = detail::smooth_normals(positions, indices);
-                    for (std::size_t v = 0; v < vertices.size(); ++v) {
-                        vertices[v].normal[0] = normals[v][0];
-                        vertices[v].normal[1] = normals[v][1];
-                        vertices[v].normal[2] = normals[v][2];
-                    }
-                    ++stats_.generated_normals;
-                }
-                model = std::make_unique<Model>();
-                glm::vec3 lo(INFINITY), hi(-INFINITY);
-                for (const Vertex& v : vertices) {
-                    lo = glm::min(lo, glm::make_vec3(v.position));
-                    hi = glm::max(hi, glm::make_vec3(v.position));
-                }
-                const glm::vec3 center = (lo + hi) * 0.5f;
-                model->center = {center.x, center.y, center.z};
-                model->radius = glm::length(hi - lo) * 0.5f;
-                model->half_extent = {(hi.x - lo.x) * 0.5f, (hi.y - lo.y) * 0.5f, (hi.z - lo.z) * 0.5f};
-                model->positions.reserve(vertices.size());
-                for (const Vertex& v : vertices) {
-                    model->positions.push_back({v.position[0], v.position[1], v.position[2]});
-                }
-                model->triangle_indices = indices;
-                // The other levels of detail's triangles after LOD 0's.
-                const auto lod_base = static_cast<std::uint32_t>(indices.size());
-                indices.insert(indices.end(), lod_indices.begin(), lod_indices.end());
-                model->lod_switch = std::move(lod_switch);
-                model->vertices = device_.create_buffer({vertices.size() * sizeof(Vertex), rhi::BufferUsage::Vertex},
-                                                        std::as_bytes(std::span(vertices)));
-                model->indices = device_.create_buffer({indices.size() * sizeof(std::uint32_t), rhi::BufferUsage::Index},
-                                                       std::as_bytes(std::span(indices)));
-                const std::size_t families = std::max<std::size_t>(1, mdl.skin_families.size());
-                model->skins.resize(families);
-                for (std::size_t f = 0; f < families; ++f) {
-                    for (const MeshRange& r : ranges) {
-                        Mesh mesh;
-                        mesh.first_index = r.first;
-                        mesh.index_count = r.count;
-                        for (const auto& [first, count] : r.lods) {
-                            mesh.lods.push_back({lod_base + first, count});
-                        }
-                        mesh.material = &materials_.material(detail::model_material_name(assets_, mdl, mdl.texture_for(r.material, f)));
-                        if (mesh.material->skip) {
-                            continue;
-                        }
-                        const RenderMaterial& mm = *mesh.material;
-                        const rhi::Texture* envmap = mm.envmap ? mm.envmap : materials_.black_cube();
-                        const rhi::Texture* mask = mm.envmap_mask ? mm.envmap_mask : materials_.white();
-                        const rhi::Texture* bump = mm.bumpmap ? mm.bumpmap : materials_.white();
-                        const rhi::Texture* detail_map = mm.detail ? mm.detail : materials_.white();
-                        const rhi::Texture* textures[] = {mm.base, mm.base2, envmap, mask, bump, detail_map};
-                        mesh.bind_group = device_.create_bind_group(*pipelines_[0][0], *sampler_, textures);
-                        for (const rhi::Texture* frame : mm.base_frames) {
-                            const rhi::Texture* frame_textures[] = {frame, mm.multiply_layers ? mm.base2 : frame, envmap, mask,
-                                                                    bump,  detail_map};
-                            mesh.frame_bind_groups.push_back(
-                                device_.create_bind_group(*pipelines_[0][0], *sampler_, frame_textures));
-                        }
-                        model->skins[f].push_back(std::move(mesh));
-                    }
-                }
-                ++stats_.models;
-            }
+            ++stats_.models;
         }
     } catch (const formats::FormatError& e) {
         std::fprintf(stderr, "model %s: %s\n", path.c_str(), e.what());
