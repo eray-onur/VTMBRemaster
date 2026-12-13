@@ -386,6 +386,19 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 
 - [ ] Map, dialogue and asset pipelines for new content
 
+## Engine improvements (OpenBL's)
+
+Beyond the original, for frame rate, picture and controls; listed 2026-12-13, all to be done. Each keeps the game's results the same unless it says otherwise.
+
+- [ ] The options menu applies what it saves: Mouse filter, Gamma, Resolution, Bump Mapping, Shadows, Geometric Detail, Particles, Show Damage Floaters, Auto Renew Disciplines (today only sensitivity, Reverse mouse, volume, subtitles and keys do: [UI.md](UI.md#options))
+- [ ] Fullscreen: borderless, Alt+Enter, the menu's Resolution (the window is only ever a resizable one of `--size`)
+- [ ] A field-of-view setting (the original's view is fixed at 75 degrees horizontal at 4:3; the view already widens on wide screens, and the viewmodel's framing already follows the view's fov)
+- [ ] Controller support (the original has none)
+- [ ] Drawn between steps: physics props (stepped 60 times a second, drawn where the last step left them, so they judder on faster displays) and the dialogue camera (stepped every 0.01 s)
+- [ ] Anti-aliasing (everything is drawn single-sampled; frames are CPU-bound, so MSAA's GPU cost should not show); the screen copies (water, `Refract`, Obfuscate) resolve it
+- [ ] More than one core: the frame runs on one thread (audio alone has its own); characters' posing and particles' updates are independent of each other
+- [ ] The stall as a map starts: its first frame takes about 200 ms after the load (`la_hub_1`: NPCs' bodies 86 ms, entity states 27 ms)
+
 ## Parity testing
 
 To prove "1:1", we need repeatable comparisons with the original game:
