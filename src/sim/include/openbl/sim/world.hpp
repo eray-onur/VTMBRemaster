@@ -591,6 +591,11 @@ public:
     // Where an entity is drawn relative to its map pose: its own motion after
     // its parents' (a knob turns with its door); empty if none of them moved.
     std::optional<Transform> render_transform(EntityId id) const;
+    // The same as it is drawn: a physics body's motion (and what its
+    // children are carried by) as PhysicsProps::drawn_motion draws it,
+    // between its last tick's places. For drawing only; the game goes by
+    // render_transform.
+    std::optional<Transform> drawn_transform(EntityId id) const;
 
     // Sweeps a box through the world and the solid brush entities in their
     // current pose (doors, walls, breakables); hidden and removed ones let it

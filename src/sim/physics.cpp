@@ -941,6 +941,45 @@ void PhysicsProps::place_entity(World& world, EntityId id, const Body& b) const 
     e->set_motion(world, now.after(inverse(b.map_pose)));
 }
 
+std::optional<Transform> PhysicsProps::drawn_motion(const World& world, EntityId id) const {
+    const Entity* e = world.entity(id);
+    if (!e) {
+        return std::nullopt;
+    }
+    if (!drawn_between() || !std::binary_search(moved_.begin(), moved_.end(), id)) {
+        return e->motion(); // (The last tick did not step it.)
+    }
+    const auto it = bodies_.find(id);
+    const auto same = [](const std::optional<Transform>& a, const std::optional<Transform>& b) {
+        return a.has_value() == b.has_value() &&
+               (!a || (a->rotation == b->rotation && a->translation == b->translation));
+    };
+    if (it == bodies_.end() || it->second.tick == 0 || it->second.tick != ticks_ || !same(e->motion(), it->second.tick_to)) {
+        return e->motion();
+    }
+    const Body& b = it->second;
+    const float t = static_cast<float>(std::clamp(carry_time_ / kTick, 0.0, 1.0));
+    const Transform from = b.tick_from.value_or(Transform{});
+    const Transform to = b.tick_to.value_or(Transform{});
+    // The mass centre where the map has it, carried by each; the turn
+    // between them taken about it.
+    const formats::Vec3 c = b.map_pose.apply(b.com);
+    const formats::Vec3 c0 = from.apply(c), c1 = to.apply(c);
+    const Quat q0 = from_rotation(from.rotation);
+    Quat q1 = from_rotation(to.rotation);
+    if (q0[0] * q1[0] + q0[1] * q1[1] + q0[2] * q1[2] + q0[3] * q1[3] < 0) {
+        q1 = {-q1[0], -q1[1], -q1[2], -q1[3]};
+    }
+    Transform out;
+    out.rotation = to_rotation(normalize({q0[0] + (q1[0] - q0[0]) * t, q0[1] + (q1[1] - q0[1]) * t,
+                                          q0[2] + (q1[2] - q0[2]) * t, q0[3] + (q1[3] - q0[3]) * t}));
+    const formats::Vec3 turned_c = out.apply(c); // (No translation yet.)
+    for (int k = 0; k < 3; ++k) {
+        out.translation[k] = c0[k] + (c1[k] - c0[k]) * t - turned_c[k];
+    }
+    return out;
+}
+
 std::pair<float, float> PhysicsProps::surface_of(const World& world, const Trace& t) const {
     if (t.entity >= 0) {
         if (const auto it = bodies_.find(static_cast<EntityId>(t.entity)); it != bodies_.end()) {
@@ -1601,6 +1640,8 @@ void PhysicsProps::advance(World& world, double seconds) {
         const Entity* e = world.entity(id);
         return !b.asleep && !b.frozen && e && !e->removed() && !e->hidden();
     };
+    const std::uint64_t first_tick = ticks_;
+    ticks_ += static_cast<std::uint64_t>(ticks); // (Those stepping nothing count too.)
     for (int tick = 0; tick < ticks; ++tick) {
         // The bodies awake, stepped together a substep at a time, so those
         // that touch move each other.
@@ -1645,6 +1686,12 @@ void PhysicsProps::advance(World& world, double seconds) {
                     active.push_back(other);
                 }
             }
+        }
+        // Where each is drawn from (drawn_motion): its entity as the tick
+        // begins (those woken during it included).
+        for (auto& [id, b] : bodies_) {
+            const Entity* e = world.entity(id);
+            b.tick_start = e ? e->motion() : std::nullopt;
         }
         // Each moving body's velocity as the tick begins, for impact damage.
         std::map<EntityId, std::pair<Vec3, Vec3>> before;
@@ -1714,6 +1761,17 @@ void PhysicsProps::advance(World& world, double seconds) {
             bounce(contacts, h);
             all_contacts.insert(all_contacts.end(), contacts.begin(), contacts.end());
         }
+        // Where the tick took each: drawn between there and where it began.
+        moved_.assign(active.begin(), active.end());
+        std::sort(moved_.begin(), moved_.end());
+        for (const EntityId id : active) {
+            Body& b = bodies_.at(id);
+            const Entity* e = world.entity(id);
+            b.tick_from = b.tick_start;
+            b.tick_to = e ? e->motion() : std::nullopt;
+            b.tick = first_tick + static_cast<std::uint64_t>(tick) + 1;
+        }
+        moved_tick_ = first_tick + static_cast<std::uint64_t>(tick) + 1;
         for (const EntityId id : active) {
             Body& b = bodies_.at(id);
             // Still: every corner within kStillReach of where it was when
@@ -2012,6 +2070,11 @@ void PhysicsProps::push_by_brush(World& world, EntityId brush, std::size_t model
         b.w = scale(rotation_vector(turn), 1.0f / dt);
         wake(id);
         place_entity(world, id, b);
+        // Drawn between its last tick's places as the brush carried them.
+        if (b.tick == ticks_) {
+            b.tick_from = delta.after(b.tick_from.value_or(Transform{}));
+            b.tick_to = e->motion();
+        }
     }
 }
 

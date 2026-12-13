@@ -289,6 +289,50 @@ TEST_CASE("Camera shots: live points, a None start, snapping, leaving") {
     CHECK(talk.view().fov == 75.0f);
 }
 
+TEST_CASE("Camera shots: drawn between the steps, moving on every frame (OpenBL's)") {
+    const formats::Vec3 goal{300, 0, 65}, look{340, 0, 65};
+    const game::ShotLocator locate = [&](const formats::ShotPoint& p) -> std::optional<game::ShotPlacement> {
+        return game::ShotPlacement{p.attach_pos == "Origin" ? goal : look, 0.0f};
+    };
+    // At 144 frames a second a 0.01 s step falls on some frames and not
+    // others; the view drawn moves on each, never ahead of the camera.
+    game::ShotCamera camera(dialog_shot(), {{0, 0, 65}, 0.0f, 0.0f, 59.86f}, 40.0f);
+    float last = 0;
+    int still = 0;
+    for (int frame = 0; frame < 72; ++frame) { // Half a second, speeding up all the while.
+        const float was = camera.view().position[0];
+        camera.update(1.0f / 144.0f, locate);
+        still += camera.view().position[0] == was;
+        const float x = camera.drawn_view().position[0];
+        if (frame > 1) {
+            CHECK(x > last);
+        }
+        CHECK(x <= camera.view().position[0]);
+        last = x;
+    }
+    CHECK(still > 0);
+    CHECK_FALSE(camera.arrived());
+
+    // Flying back: drawn between the steps too, its angles in step.
+    camera.leave({{0, 0, 65}, 10.0f, 20.0f, 75.0f}, false);
+    float back = camera.drawn_view().position[0];
+    for (int frame = 0; frame < 30; ++frame) {
+        camera.update(1.0f / 144.0f, locate);
+        const game::CameraView d = camera.drawn_view();
+        if (frame > 1) {
+            CHECK(d.position[0] < back);
+        }
+        CHECK(d.position[0] >= camera.view().position[0]);
+        CHECK(d.yaw >= 0.0f);
+        CHECK(d.yaw <= camera.view().yaw + 1e-4f);
+        back = d.position[0];
+    }
+    // Cut away: drawn where it was cut to.
+    camera.leave({{1, 2, 3}, 4.0f, 5.0f, 75.0f}, true);
+    CHECK(near(camera.drawn_view().position, {1.0f, 2.0f, 3.0f}));
+    CHECK(camera.drawn_view().yaw == 5.0f);
+}
+
 TEST_CASE("Camera shots: every shot file, and the shots NPCs name") {
     const auto dir = test::game_dir();
     if (!dir) {

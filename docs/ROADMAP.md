@@ -395,7 +395,7 @@ Beyond the original, for frame rate, picture and controls; listed 2026-12-13, al
 - [ ] Fullscreen: borderless, Alt+Enter, the menu's Resolution (the window is only ever a resizable one of `--size`)
 - [ ] A field-of-view setting (the original's view is fixed at 75 degrees horizontal at 4:3; the view already widens on wide screens, and the viewmodel's framing already follows the view's fov)
 - [ ] Controller support (the original has none)
-- [ ] Drawn between steps: physics props (stepped 60 times a second, drawn where the last step left them, so they judder on faster displays) and the dialogue camera (stepped every 0.01 s)
+- [x] Drawn between steps: physics props (stepped 60 times a second: [scripting/physics.md](scripting/physics.md#openbls-solver)) and the dialogue camera (stepped every 0.01 s: [formats/camera_shots.md](formats/camera_shots.md))
 - [ ] Anti-aliasing (everything is drawn single-sampled; frames are CPU-bound, so MSAA's GPU cost should not show); the screen copies (water, `Refract`, Obfuscate) resolve it
 - [ ] More than one core: the frame runs on one thread (audio alone has its own); characters' posing and particles' updates are independent of each other
 - [ ] The stall as a map starts: its first frame takes about 200 ms after the load (`la_hub_1`: NPCs' bodies 86 ms, entity states 27 ms)

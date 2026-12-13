@@ -56,6 +56,12 @@ public:
     void leave(CameraView to, bool cut);
 
     const CameraView& view() const { return view_; }
+    // Where it is drawn from. *OpenBL's*: stepping 100 times a second, it
+    // stands still on some frames and moves on others at any other frame
+    // rate; drawn between the view before its last step and after it, as
+    // far as the time not yet stepped is into the next, it moves on every
+    // frame, a step behind. Only drawing: the rest goes by view().
+    CameraView drawn_view() const;
     const formats::CameraShot& shot() const { return shot_; }
     // Where it is heading: the end point as placed now (DialogPOV makes NPCs
     // look there); nullopt before the first update or without an end point.
@@ -88,8 +94,14 @@ private:
     float move_towards(const formats::Vec3& to); // One step; the distance before it.
     void turn_towards(const formats::Vec3& look, float remaining);
 
+    // Flying back: the angles and field of view in step with the distance
+    // covered (all there once `there`).
+    void aim_back(CameraView& v, bool there) const;
+
     formats::CameraShot shot_;
     CameraView view_;
+    CameraView before_; // The view as its last step began (drawn_view).
+    bool before_near_ = true;
     CameraView from_;
     float shot_fov_;
     bool snap_ = false;

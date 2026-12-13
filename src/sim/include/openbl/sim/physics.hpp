@@ -140,6 +140,11 @@ public:
         // it), and when: what is pushed does not hurt its pusher.
         EntityId pushed_by = 0xffffffffu;
         double pushed_at = -1;
+        // For drawing between ticks (drawn_motion): its entity's motion as
+        // the last tick that stepped it began and as that tick left it, and
+        // that tick's number; `tick_start`, as the tick under way began.
+        std::optional<Transform> tick_start, tick_from, tick_to;
+        std::uint64_t tick = 0;
     };
 
     void clear() {
@@ -147,6 +152,7 @@ public:
         overlapping_.clear();
         carry_.reset();
         carry_time_ = 0;
+        moved_.clear();
         debris_.clear();
         tethers_dirty_ = true;
     }
@@ -175,6 +181,21 @@ public:
     bool apart(EntityId a, EntityId b) const { return overlapping_.count({std::min(a, b), std::max(a, b)}) != 0; }
     // Steps every body awake by the fixed ticks `seconds` brings.
     void advance(World& world, double seconds);
+    // Where body `id`'s entity is drawn, as its motion (Entity::motion's
+    // terms; empty: at its map pose). *OpenBL's*: the bodies step 60 times a
+    // second, so drawn where each tick leaves them they stand still on some
+    // frames and jump on others at any other frame rate. A body the last
+    // tick stepped is drawn between where that tick took it from and to, as
+    // far as the time not yet stepped is into the next tick, turning about
+    // its mass centre: a tick behind. (The original's client draws what
+    // moves 0.1 s behind, between the server's updates: engine.dll's
+    // cl_interp, "Interpolate object positions starting this many seconds
+    // in past", 0.1.) One that tick did not step, or that
+    // something else has moved since (a teleport, a load), is drawn where it
+    // is. The game sees only where it is (traces, scripts, saves).
+    std::optional<Transform> drawn_motion(const World& world, EntityId id) const;
+    // A body moved in the last tick: where it is drawn changes each frame.
+    bool drawn_between() const { return moved_tick_ != 0 && moved_tick_ == ticks_; }
     // NPCs shove the light props in their way (OpenBL's;
     // docs/scripting/physics.md#characters): each body under kShoveMass whose
     // box an NPC's hull overlaps is set moving away from it, at least at the
@@ -345,6 +366,9 @@ private:
     std::optional<Carry> carry_;
     bool frame_limited_ = false;
     double carry_time_ = 0; // Time not yet stepped.
+    std::uint64_t ticks_ = 0;      // Ticks stepped (Body::tick's count).
+    std::uint64_t moved_tick_ = 0; // The last that stepped a body.
+    std::vector<EntityId> moved_;   // The bodies it stepped, in order (drawn_motion asks only them).
     std::set<EntityId> debris_; // The bodies that are debris, for World::trace.
     // Bodies that touched each other this tick (the lower id first), for impact damage.
     std::set<std::pair<EntityId, EntityId>> touched_;

@@ -964,6 +964,24 @@ std::optional<Transform> World::render_transform(EntityId id) const {
     return out;
 }
 
+std::optional<Transform> World::drawn_transform(EntityId id) const {
+    if (!physics_.drawn_between()) {
+        return render_transform(id); // (No body moved in the last tick.)
+    }
+    std::optional<Transform> out;
+    for (int depth = 0; depth < 16 && id != kNoEntity; ++depth) {
+        const Entity* e = entity(id);
+        if (!e) {
+            break;
+        }
+        if (const std::optional<Transform> m = physics_.drawn_motion(*this, id)) {
+            out = out ? m->after(*out) : *m;
+        }
+        id = e->parent();
+    }
+    return out;
+}
+
 Player& World::spawn_player() {
     if (player_) {
         return *player_;

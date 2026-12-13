@@ -46,7 +46,30 @@ std::array<float, 2> angles_of(const formats::Vec3& d) {
 } // namespace
 
 ShotCamera::ShotCamera(formats::CameraShot shot, CameraView from, float shot_fov)
-    : shot_(std::move(shot)), view_(from), from_(from), shot_fov_(shot_fov), snap_(shot_.snap_on_shot_change) {}
+    : shot_(std::move(shot)), view_(from), before_(from), from_(from), shot_fov_(shot_fov),
+      snap_(shot_.snap_on_shot_change) {}
+
+CameraView ShotCamera::drawn_view() const {
+    const float t = std::clamp(accumulator_ / kStep, 0.0f, 1.0f);
+    CameraView v = view_;
+    for (int k = 0; k < 3; ++k) {
+        v.position[k] = before_.position[k] + (view_.position[k] - before_.position[k]) * t;
+    }
+    v.pitch = before_.pitch + (view_.pitch - before_.pitch) * t;
+    v.yaw = lerp_angle(before_.yaw, view_.yaw, t);
+    v.fov = before_.fov + (view_.fov - before_.fov) * t;
+    return v;
+}
+
+void ShotCamera::aim_back(CameraView& v, bool there) const {
+    const float progress =
+        there || start_distance_ <= 0.0f
+            ? 1.0f
+            : std::clamp(1.0f - length(minus(leaving_->position, v.position)) / start_distance_, 0.0f, 1.0f);
+    v.pitch = from_.pitch + (leaving_->pitch - from_.pitch) * progress;
+    v.yaw = lerp_angle(from_.yaw, leaving_->yaw, progress);
+    v.fov = from_.fov + (leaving_->fov - from_.fov) * progress;
+}
 
 formats::Vec3 ShotCamera::place(const formats::ShotPoint& point, const ShotPlacement& at) {
     const formats::Vec3& o = point.offset;
@@ -164,16 +187,13 @@ void ShotCamera::update(float seconds, const ShotLocator& locate) {
     if (leaving_) {
         // Flying back: the angles and field of view in step with the distance covered.
         for (; accumulator_ >= kStep - 1e-6f; accumulator_ -= kStep) {
+            before_ = view_;
+            before_near_ = near_;
             move_towards(leaving_->position);
             stepped_ = true;
         }
-        const float progress =
-            near_ || start_distance_ <= 0.0f
-                ? 1.0f
-                : std::clamp(1.0f - length(minus(leaving_->position, view_.position)) / start_distance_, 0.0f, 1.0f);
-        view_.pitch = from_.pitch + (leaving_->pitch - from_.pitch) * progress;
-        view_.yaw = lerp_angle(from_.yaw, leaving_->yaw, progress);
-        view_.fov = from_.fov + (leaving_->fov - from_.fov) * progress;
+        aim_back(view_, near_);
+        aim_back(before_, before_near_); // (As it was aimed then.)
         return;
     }
     // What it looks at: the target, or halfway between two.
@@ -222,8 +242,10 @@ void ShotCamera::update(float seconds, const ShotLocator& locate) {
             }
         }
         view_.fov = shot_fov_; // Taken at once (0x10001c20).
+        before_ = view_;
     }
     for (; accumulator_ >= kStep - 1e-6f; accumulator_ -= kStep) {
+        before_ = view_;
         float remaining = 0.0f;
         if (end) {
             remaining = move_towards(*end);
@@ -261,15 +283,18 @@ void ShotCamera::leave(CameraView to, bool cut) {
     leaving_ = to;
     if (cut) {
         view_ = to;
+        before_ = to;
         near_ = true;
         stepped_ = true;
         reached_ = true;
         return;
     }
     from_ = view_;
+    before_ = view_;
     start_distance_ = length(minus(to.position, view_.position));
     speed_ = 0.0f;
     near_ = false;
+    before_near_ = false;
     stepped_ = false;
     reached_ = false;
 }

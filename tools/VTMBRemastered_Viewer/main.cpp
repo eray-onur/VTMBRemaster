@@ -2801,8 +2801,13 @@ public:
             }
         }
         lap("draw: use glow");
-        if (simulation_->revision() != simulation_revision_) {
+        // Physics bodies drawn between their ticks move on every frame,
+        // whether or not anything else changed; and once more as they stop,
+        // to be drawn where they lie.
+        const bool between = simulation_->physics().drawn_between();
+        if (simulation_->revision() != simulation_revision_ || between || drew_between_) {
             simulation_revision_ = simulation_->revision();
+            drew_between_ = between;
             // Items lying about (the map's, and weapons the dead drop): their
             // world models, once each.
             for (; props_ && items_drawn_ < simulation_->entity_count(); ++items_drawn_) {
@@ -2892,7 +2897,7 @@ public:
                     states[i].rename_from = extra->from;
                     states[i].rename_to = extra->to;
                 }
-                if (const auto t = simulation_->render_transform(static_cast<sim::EntityId>(i))) {
+                if (const auto t = simulation_->drawn_transform(static_cast<sim::EntityId>(i))) {
                     states[i].transform = std::array<float, 12>{
                         t->rotation[0], t->rotation[1], t->rotation[2], t->translation[0],
                         t->rotation[3], t->rotation[4], t->rotation[5], t->translation[1],
@@ -3663,6 +3668,7 @@ private:
     }
     std::optional<float> simulation_clock_ = 0.0f; // Scene time it has run to (it starts at 0).
     std::uint64_t simulation_revision_ = UINT64_MAX;
+    bool drew_between_ = false; // Physics bodies were drawn between ticks last frame.
     bool walking_ = false;
     bool staged_ = false; // A scene has the player: a controller NPC, or a camera track.
     game::BossBars boss_bars_;
@@ -11101,7 +11107,8 @@ int run(const Options& options) {
                 shot_camera->update(std::min(dt, 0.1f), [&](const formats::ShotPoint& p) {
                     return scene->shot_point(p, shot_npc);
                 });
-                const game::CameraView& v = shot_camera->view();
+                // (A copy: the camera is reset below.)
+                const game::CameraView v = shot_camera->view();
                 camera.position = {v.position[0], v.position[1], v.position[2]};
                 camera.pitch = v.pitch;
                 camera.yaw = v.yaw;
@@ -11130,6 +11137,18 @@ int run(const Options& options) {
                     }
                 }
             }
+            // The view drawn: the camera's, but a shot's drawn between its
+            // steps (ShotCamera::drawn_view) where nothing else has the
+            // picture. The game goes by the camera itself.
+            const auto drawn_camera = [&] {
+                viewer::Camera c = camera;
+                if (shot_camera && !camera.render_from) {
+                    const game::CameraView d = shot_camera->drawn_view();
+                    c.render_from = viewer::Camera::Eye{{d.position[0], d.position[1], d.position[2]}, d.pitch, d.yaw};
+                    c.fov = d.fov;
+                }
+                return c;
+            };
             // A cutscene's camera (camera_track; docs/scripting/camera_tracks.md):
             // the view from where the position track is, looking at where
             // the target track is, as client.dll blends it with the eyes'
@@ -11420,7 +11439,8 @@ int run(const Options& options) {
                 }
                 scene->set_panel(panel);
                 const Profile::Scope profile("draw");
-                scene->draw(*cmd, camera.projection(aspect), camera.view(), camera, time);
+                const viewer::Camera drawn = drawn_camera();
+                scene->draw(*cmd, drawn.projection(aspect), drawn.view(), drawn, time);
             }
             if (!menu_open && !creating && session && hud && options.hud) {
                 // What use would reach from the camera, for the use cursor.
@@ -11439,9 +11459,10 @@ int run(const Options& options) {
                 // set along the view's left. Not while talking, nor with the
                 // option off.
                 if (settings.damage_floaters && !session->dialogue() && scene) {
-                    const glm::mat4 projection = camera.projection(aspect);
-                    const glm::mat4 view_projection = projection * camera.view();
-                    const float yaw = glm::radians(camera.render_from ? camera.render_from->yaw : camera.yaw);
+                    const viewer::Camera drawn = drawn_camera();
+                    const glm::mat4 projection = drawn.projection(aspect);
+                    const glm::mat4 view_projection = projection * drawn.view();
+                    const float yaw = glm::radians(drawn.render_from ? drawn.render_from->yaw : drawn.yaw);
                     const glm::vec3 left(-std::sin(yaw), std::cos(yaw), 0.0f);
                     const float fw = static_cast<float>(device->frame_width()), fh = static_cast<float>(device->frame_height());
                     for (const game::DamageFloaters::Drawn& num : scene->floaters()) {

@@ -167,6 +167,61 @@ TEST_CASE("Physics integration: sp_tutorial_1's props rest, fall, tumble back an
     CHECK(distance(b2.x, b.x) < 0.01f);
 }
 
+TEST_CASE("Physics integration: a body is drawn between its ticks, moving on every frame (OpenBL's)") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    Tutorial t(*dir);
+    World& world = *t.world;
+    PhysicsProps& physics = world.physics();
+    const auto same = [](const std::optional<Transform>& a, const std::optional<Transform>& b) {
+        return a.has_value() == b.has_value() && (!a || (a->rotation == b->rotation && a->translation == b->translation));
+    };
+    world.advance(3.0);
+    const EntityId barrel = t.barrel("barrela.mdl");
+    REQUIRE(barrel != kNoEntity);
+    const PhysicsProps::Body& b = *physics.body(barrel);
+    // At rest: drawn where it is.
+    CHECK_FALSE(physics.drawn_between());
+    CHECK(same(world.drawn_transform(barrel), world.render_transform(barrel)));
+
+    // Thrown up and watched at 144 frames a second: the ticks (60 a second)
+    // fall on some frames and not others, but what is drawn rises on every
+    // frame, never ahead of where the body is.
+    physics.push(barrel, b.x, {0, 0, b.mass * 300.0f});
+    const formats::Vec3 centre = b.map_pose.apply(b.com); // The mass centre where the map has it.
+    float last = 0;
+    int still = 0;
+    for (int frame = 0; frame < 36; ++frame) { // A quarter of a second, rising all the while.
+        const float was = b.x[2];
+        world.advance(1.0 / 144.0);
+        still += b.x[2] == was;
+        const std::optional<Transform> drawn = world.drawn_transform(barrel);
+        REQUIRE(drawn);
+        const float z = drawn->apply(centre)[2];
+        if (frame > 2) {
+            CHECK(physics.drawn_between());
+            CHECK(z > last);
+        }
+        CHECK(z <= b.x[2] + 0.01f);
+        CHECK(z > b.x[2] - 300.0f / 60.0f - 0.01f); // A tick behind at most.
+        last = z;
+    }
+    CHECK(still > 0);
+    // The game's own pose is where the ticks left it.
+    CHECK(same(world.entity(barrel)->motion(), b.tick_to));
+
+    // Moved by something else since its tick (a teleport): drawn where it is.
+    world.entity(barrel)->place(world, {b.x[0] + 64.0f, b.x[1], b.x[2]}, world.entity(barrel)->yaw());
+    CHECK(same(world.drawn_transform(barrel), world.render_transform(barrel)));
+    physics.sync(world, barrel);
+    world.advance(6.0);
+    CHECK(b.asleep);
+    CHECK_FALSE(physics.drawn_between());
+    CHECK(same(world.drawn_transform(barrel), world.render_transform(barrel)));
+}
+
 TEST_CASE("Physics integration: a prop starting asleep stays so until woken") {
     const auto dir = test::game_dir();
     if (!dir) {
