@@ -65,7 +65,14 @@ public:
     std::uint32_t unhides() const { return unhides_; }
     // An NPC DisableThink 1 holds (Npc::input): it does nothing and keeps
     // what it plays (CAI_BaseNPCTroika::NPCThink leaves at once, 0x10292e58).
-    bool think_disabled() const { return value("think_disabled") == "1"; }
+    // Read once until the keyvalues change: loops over every entity ask it
+    // first, and the miss scans all of an entity's keyvalues.
+    bool think_disabled() const {
+        if (!think_disabled_) {
+            think_disabled_ = value("think_disabled") == "1";
+        }
+        return *think_disabled_;
+    }
     // Killed entities stay in the world's table until the end of the tick.
     bool removed() const { return removed_; }
     // Model entities: the skin to draw ("skin", the Skin input); -1 for others.
@@ -261,6 +268,7 @@ private:
     std::int32_t initial_skin_ = -1;
     bool keyvalues_changed_ = false; // Since the map (or create) made it.
     mutable std::optional<formats::Vec3> origin_; // "origin" read, until the keyvalues change.
+    mutable std::optional<bool> think_disabled_; // Likewise "think_disabled".
     bool outputs_changed_ = false;
 };
 

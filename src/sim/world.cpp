@@ -454,12 +454,7 @@ void World::touch_npcs() {
     // Who to look at: every NPC, or those moved.
     std::vector<EntityId> moved = std::exchange(moved_npcs_, {});
     if (std::exchange(retouch_npcs_, false)) {
-        moved.clear();
-        for (EntityId id = 0; id < entities_.size(); ++id) {
-            if (dynamic_cast<Npc*>(entities_[id].get())) {
-                moved.push_back(id);
-            }
-        }
+        moved = ids_of<Npc>();
     }
     std::sort(moved.begin(), moved.end());
     moved.erase(std::unique(moved.begin(), moved.end()), moved.end());

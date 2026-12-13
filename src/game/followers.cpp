@@ -91,11 +91,10 @@ void Followers::choose(sim::World& world, sim::Entity& e, Follower& f, const for
 
 void Followers::update(sim::World& world, NpcActions& actions, float time, float dt, std::mt19937& rng,
                        const std::function<NpcOwner(sim::EntityId)>& owner) {
-    for (sim::EntityId id = 0; id < world.entity_count(); ++id) {
-        auto* npc = dynamic_cast<sim::Npc*>(world.entity(id));
-        if (!npc) {
-            continue;
-        }
+    const std::vector<sim::EntityId>& npcs = world.ids_of<sim::Npc>();
+    for (std::size_t i = 0; i < npcs.size(); ++i) {
+        const sim::EntityId id = npcs[i];
+        auto* npc = static_cast<sim::Npc*>(world.entity(id));
         const auto it = followers_.find(id);
         const sim::EntityId boss_id =
             !npc->removed() && follows(*npc) ? npc->follower_boss(world) : sim::kNoEntity;

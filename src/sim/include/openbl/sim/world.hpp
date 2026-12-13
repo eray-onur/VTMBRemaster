@@ -31,6 +31,7 @@
 #include <queue>
 #include <string>
 #include <string_view>
+#include <typeindex>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -516,6 +517,20 @@ public:
     Entity* entity(EntityId id);
     const Entity* entity(EntityId id) const;
     std::size_t entity_count() const { return entities_.size(); }
+    // The ids of the entities that are a T, in order. The table only grows
+    // and an entity keeps its class, so each is cast once rather than on
+    // every loop over the whole table. Loop by index: an entity created in
+    // the loop may lengthen the list.
+    template <class T>
+    const std::vector<EntityId>& ids_of() const {
+        ClassIds& c = class_ids_[std::type_index(typeid(T))];
+        for (; c.cast < entities_.size(); ++c.cast) {
+            if (dynamic_cast<const T*>(entities_[c.cast].get())) {
+                c.ids.push_back(static_cast<EntityId>(c.cast));
+            }
+        }
+        return c.ids;
+    }
     // Entities whose targetname matches `name` (case-insensitive; a trailing
     // '*' matches any ending), else those of that classname.
     std::vector<EntityId> find(std::string_view name) const;
@@ -940,6 +955,11 @@ private:
 
     const formats::BspFile& bsp_;
     std::vector<std::unique_ptr<Entity>> entities_;
+    struct ClassIds {
+        std::vector<EntityId> ids;
+        std::size_t cast = 0; // Entities looked at so far.
+    };
+    mutable std::unordered_map<std::type_index, ClassIds> class_ids_; // ids_of's.
     std::map<int, bool> portals_;
     std::unique_ptr<Collision> collision_;
     Player* player_ = nullptr; // Owned by entities_.

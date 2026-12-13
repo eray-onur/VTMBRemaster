@@ -23,6 +23,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace openbl::vfs {
@@ -33,6 +34,16 @@ namespace openbl::sim {
 
 // Case-insensitive ordering, for names the game compares without case.
 struct ILess {
+    using is_transparent = void;
+    bool operator()(std::string_view a, std::string_view b) const;
+};
+
+// The same names hashed and compared, for a table read many times a frame.
+struct IHash {
+    using is_transparent = void;
+    std::size_t operator()(std::string_view s) const;
+};
+struct IEqual {
     using is_transparent = void;
     bool operator()(std::string_view a, std::string_view b) const;
 };
@@ -480,7 +491,9 @@ private:
     std::optional<int> feat_or_stat(std::string_view name, bool stealth_volumes) const;
 
     const Rules* rules_;
-    std::map<std::string, Value, ILess> stats_;
+    // Hashed: dead() and the discipline effects read stats of every
+    // character each frame (saves write them in ILess's order).
+    std::unordered_map<std::string, Value, IHash, IEqual> stats_;
     std::vector<std::string> effects_;
     std::string armor_;
     std::set<std::string, ILess> effect_stats_; // Stats effects have changed.

@@ -61,6 +61,7 @@ std::string_view Entity::value(std::string_view key) const {
 void Entity::set_value(std::string_view key, std::string value) {
     keyvalues_changed_ = true;
     origin_.reset();
+    think_disabled_.reset();
     if (iequals(key, "targetname")) {
         targetname_ = value;
     }
@@ -358,6 +359,7 @@ void Entity::load_state(World& world, const formats::KvNode& in) {
         targetname_ = std::string(value("targetname"));
         keyvalues_changed_ = true;
         origin_.reset();
+        think_disabled_.reset();
     }
     if (const formats::KvNode* outputs = formats::block_of(in, "outputs")) {
         outputs_.clear();
@@ -569,6 +571,7 @@ bool Entity::common_input(World& world, std::string_view name, std::string_view 
             keyvalues_.emplace_back(key, rest);
             keyvalues_changed_ = true;
             origin_.reset();
+            think_disabled_.reset();
         }
         return true;
     }

@@ -63,6 +63,27 @@ bool ILess::operator()(std::string_view a, std::string_view b) const {
     return a.size() < b.size();
 }
 
+std::size_t IHash::operator()(std::string_view s) const {
+    std::size_t h = 14695981039346656037ull; // FNV-1a.
+    for (const char c : s) {
+        h = (h ^ static_cast<unsigned char>(c >= 'A' && c <= 'Z' ? c + 32 : c)) * 1099511628211ull;
+    }
+    return h;
+}
+
+bool IEqual::operator()(std::string_view a, std::string_view b) const {
+    const auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c + 32) : c; };
+    if (a.size() != b.size()) {
+        return false;
+    }
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        if (lower(a[i]) != lower(b[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
 bool Character::has_powers(std::string_view discipline) const {
     const formats::StatDef* stat = rules().stat(discipline);
     return stat && formats::vdata_field(stat->fields, "Is_Instant") == "0";
@@ -508,8 +529,13 @@ void Character::see_quests(std::string_view region) {
 
 void Character::save_state(formats::KvNode& out) const {
     formats::KvNode& stats = formats::add_block(out, "stats");
-    for (const auto& [name, v] : stats_) {
-        formats::add_value(stats, name, std::to_string(v.base) + " " + std::to_string(v.current));
+    std::vector<const std::pair<const std::string, Value>*> sorted;
+    for (const auto& kv : stats_) {
+        sorted.push_back(&kv);
+    }
+    std::sort(sorted.begin(), sorted.end(), [](const auto* a, const auto* b) { return ILess{}(a->first, b->first); });
+    for (const auto* kv : sorted) {
+        formats::add_value(stats, kv->first, std::to_string(kv->second.base) + " " + std::to_string(kv->second.current));
     }
     formats::add_value(out, "name", player_name);
     formats::add_number(out, "money", money);

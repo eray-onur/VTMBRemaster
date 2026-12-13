@@ -3461,11 +3461,9 @@ private:
         // with the translucent entities).
         if (beams_ && simulation_) {
             std::vector<render::BeamDraw> beams;
-            for (sim::EntityId id = 0; id < simulation_->entity_count(); ++id) {
-                const auto* beam = dynamic_cast<const sim::EnvBeam*>(simulation_->entity(id));
-                if (!beam) {
-                    continue;
-                }
+            const std::vector<sim::EntityId>& ids = simulation_->ids_of<sim::EnvBeam>();
+            for (std::size_t i = 0; i < ids.size(); ++i) {
+                const auto* beam = static_cast<const sim::EnvBeam*>(simulation_->entity(ids[i]));
                 if (const auto b = beam->view(*simulation_)) {
                     beams.push_back({{b->start[0], b->start[1], b->start[2]}, {b->end[0], b->end[1], b->end[2]},
                                      b->width, b->noise, b->color, b->material, b->scroll, b->shade_start, b->shade_end});
@@ -4545,13 +4543,17 @@ private:
         if (!particles_ || !simulation_) {
             return;
         }
-        for (sim::EntityId id = 0; id < simulation_->entity_count(); ++id) {
-            if (const auto* jet = dynamic_cast<const sim::EnvSteam*>(simulation_->entity(id))) {
-                update_steam_jet(*jet, time);
+        // Jets and emitters in the order of their ids, as the table holds them.
+        const std::vector<sim::EntityId>& jets = simulation_->ids_of<sim::EnvSteam>();
+        const std::vector<sim::EntityId>& emitters = simulation_->ids_of<sim::EnvParticle>();
+        for (std::size_t j = 0, k = 0; j < jets.size() || k < emitters.size();) {
+            if (k == emitters.size() || (j < jets.size() && jets[j] < emitters[k])) {
+                update_steam_jet(*static_cast<const sim::EnvSteam*>(simulation_->entity(jets[j++])), time);
                 continue;
             }
-            const auto* e = dynamic_cast<const sim::EnvParticle*>(simulation_->entity(id));
-            if (!e || e->from_start()) {
+            const sim::EntityId id = emitters[k++];
+            const auto* e = static_cast<const sim::EnvParticle*>(simulation_->entity(id));
+            if (e->from_start()) {
                 continue;
             }
             const bool removed = e->removed();
@@ -4749,11 +4751,12 @@ private:
                 }
             }
         };
-        for (sim::EntityId id = 0; id < simulation_->entity_count(); ++id) {
+        const std::vector<sim::EntityId>& npcs = simulation_->ids_of<sim::Npc>();
+        for (std::size_t i = 0; i < npcs.size(); ++i) {
+            const sim::EntityId id = npcs[i];
             const sim::Entity* e = simulation_->entity(id);
-            const sim::Character* c = simulation_->character(id);
-            if (!e || !c || e->removed() || e->hidden() || (player && id == player->id()) || sim::dead(*c) ||
-                !dynamic_cast<const sim::Npc*>(e)) {
+            const sim::Character* c = simulation_->character(id); // Made here if not yet (only NPCs have them).
+            if (!c || e->removed() || e->hidden() || (player && id == player->id()) || sim::dead(*c)) {
                 continue;
             }
             std::set<std::string> unused;

@@ -71,7 +71,8 @@ int hit_points(const Character& c) {
 }
 
 bool dead(const Character& c) {
-    return c.current("Max_Health") > 0 && c.current("Health") >= c.current("Max_Health");
+    const int max = c.current("Max_Health");
+    return max > 0 && c.current("Health") >= max;
 }
 
 int take_damage(Character& c, float amount, int bits, bool unkillable) {
