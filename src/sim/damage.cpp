@@ -67,12 +67,12 @@ HealthRules HealthRules::from_rules_txt(const formats::KvDocument& doc) {
 }
 
 int hit_points(const Character& c) {
-    return c.current("Max_Health") - c.current("Health");
+    return c.max_health() - c.health();
 }
 
 bool dead(const Character& c) {
-    const int max = c.current("Max_Health");
-    return max > 0 && c.current("Health") >= max;
+    const int max = c.max_health();
+    return max > 0 && c.health() >= max;
 }
 
 int take_damage(Character& c, float amount, int bits, bool unkillable) {

@@ -371,6 +371,9 @@ int potence_hit(const Character& attacker, float points, bool killed) {
 
 std::vector<DisciplineParticle> discipline_particles(const Character& character) {
     std::vector<DisciplineParticle> out;
+    if (!character.any_active_discipline()) {
+        return out; // Most characters, most of the time.
+    }
     for (const auto& category : character.rules().stats) {
         if (!formats::iequals(category.key, "ActiveDisciplines")) {
             continue;

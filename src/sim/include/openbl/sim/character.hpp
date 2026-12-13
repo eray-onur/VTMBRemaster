@@ -184,6 +184,12 @@ struct Rules {
         std::unordered_map<std::string, std::uint32_t, IHash, IEqual> slots;
         std::vector<std::string> names; // By place.
         std::size_t stat_count = 0;     // All the categories' stats, as laid out.
+        // What every character is asked each frame, by place: the
+        // ActiveDisciplines categories' stats, Health and Max_Health
+        // (kNone if the rules lack it).
+        static constexpr std::uint32_t kNone = ~0u;
+        std::vector<std::uint32_t> active_disciplines;
+        std::uint32_t health = kNone, max_health = kNone;
     };
     std::shared_ptr<const StatLayout> stat_layout(bool again = false) const;
 
@@ -228,6 +234,13 @@ public:
     // A stat by its internal name ("Strength", "Stealth", "Active_Auspex").
     std::optional<Value> stat(std::string_view internal_name) const;
     int current(std::string_view internal_name) const; // 0 if no such stat.
+    // current("Health") and current("Max_Health"), found by their places
+    // (dead() asks them of every NPC, many times a frame).
+    int health() const;
+    int max_health() const;
+    // Whether any ActiveDisciplines stat is above 0 (the discipline effects
+    // ask every character each frame).
+    bool any_active_discipline() const;
     // Sets both values, clamped to the stat's range.
     void set(std::string_view internal_name, int value);
     // Adds to both values, clamped to the stat's range (and bloodpool to

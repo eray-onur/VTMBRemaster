@@ -500,6 +500,19 @@ std::shared_ptr<const Rules::StatLayout> Rules::stat_layout(bool again) const {
                 }
             }
         }
+        for (const auto& category : stats) {
+            if (iequals(category.key, "ActiveDisciplines")) {
+                for (const auto& s : category.stats) {
+                    layout->active_disciplines.push_back(layout->slots.find(s.internal_name)->second);
+                }
+            }
+        }
+        const auto place = [&](std::string_view name) {
+            const auto it = layout->slots.find(name);
+            return it == layout->slots.end() ? StatLayout::kNone : it->second;
+        };
+        layout->health = place("Health");
+        layout->max_health = place("Max_Health");
         stat_layout_ = std::move(layout);
     }
     return stat_layout_;
@@ -899,8 +912,22 @@ std::optional<Character::Value> Character::stat(std::string_view internal_name) 
 }
 
 int Character::current(std::string_view internal_name) const {
-    const auto v = stat(internal_name);
+    const Value* v = find_stat(internal_name);
     return v ? v->current : 0;
+}
+
+int Character::health() const {
+    return layout_->health != Rules::StatLayout::kNone ? values_[layout_->health].current : current("Health");
+}
+
+int Character::max_health() const {
+    return layout_->max_health != Rules::StatLayout::kNone ? values_[layout_->max_health].current
+                                                            : current("Max_Health");
+}
+
+bool Character::any_active_discipline() const {
+    return std::any_of(layout_->active_disciplines.begin(), layout_->active_disciplines.end(),
+                       [&](std::uint32_t place) { return values_[place].current > 0; });
 }
 
 namespace {
