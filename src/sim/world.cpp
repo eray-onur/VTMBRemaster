@@ -116,6 +116,7 @@ void World::spawn(EntityId id) {
         if (const std::string_view parent = e->value("parentname"); !parent.empty()) {
             if (const auto found = find(parent); !found.empty() && found.front() != id) {
                 e->parent_ = found.front();
+                lay_out_solids(); // Looked at always now, should it be solid.
             }
         }
         e->spawned_ = true;
@@ -135,6 +136,7 @@ void World::start(bool new_game) {
             const auto found = find(parent);
             if (!found.empty() && found.front() != e->id()) {
                 e->parent_ = found.front();
+                lay_out_solids();
             }
         }
     }
@@ -177,6 +179,7 @@ void World::start(bool new_game) {
         const auto index = static_cast<std::size_t>(std::strtoul(std::string(model.substr(1)).c_str(), nullptr, 10));
         if (index > 0 && index < bsp_.models.size()) {
             solid_brushes_.emplace_back(e->id(), index);
+            lay_out_solids();
         }
     }
     for (const auto& e : entities_) {
@@ -1766,6 +1769,180 @@ void World::focus_traces(const formats::Vec3& lo, const formats::Vec3& hi) {
     focus_.active = true;
 }
 
+namespace {
+
+constexpr float kSolidCell = 256.0f; // The grid's cells, in units a side.
+constexpr int kSolidQueryCells = 64; // A sweep across more looks at every one.
+constexpr float kSolidSlack = 2.0f;  // Room to spare about each sphere.
+
+} // namespace
+
+void World::file_solid(std::uint32_t index) const {
+    SolidGrid& g = solid_grid_;
+    SolidGrid::Entry& en = g.entries[index];
+    const Entity& e = *entities_[en.id];
+    // Where trace puts its sphere and how big (as it computes them there).
+    formats::Vec3 centre{};
+    float radius = 0;
+    if (en.prop) {
+        const std::size_t group = solid_props_[index - solid_brushes_.size()].second;
+        const std::optional<Transform> moved = render_transform(en.id);
+        centre = moved ? moved->apply(e.origin()) : e.origin();
+        radius = collision_->group_reach(group) + 1.0f;
+    } else {
+        const auto& m = bsp_.models[solid_brushes_[index].second];
+        Transform pose = Transform::translate(e.origin());
+        if (const auto moved = render_transform(en.id)) {
+            pose = moved->after(pose);
+        }
+        centre = pose.apply({(m.mins[0] + m.maxs[0]) * 0.5f, (m.mins[1] + m.maxs[1]) * 0.5f,
+                             (m.mins[2] + m.maxs[2]) * 0.5f});
+        for (int k = 0; k < 3; ++k) {
+            radius += (m.maxs[k] - m.mins[k]) * (m.maxs[k] - m.mins[k]) * 0.25f;
+        }
+        radius = std::sqrt(radius);
+    }
+    const float reach = radius + kSolidSlack;
+    en.always = e.parent() != kNoEntity || !std::isfinite(centre[0]) || !std::isfinite(centre[1]) ||
+                !std::isfinite(reach);
+    if (en.always) {
+        g.always.push_back(index);
+        return;
+    }
+    const auto cell = [](float v, float origin, int n) {
+        const float c = std::floor((v - origin) / kSolidCell);
+        return c >= static_cast<float>(n - 1) ? n - 1 : c >= 0.0f ? static_cast<int>(c) : 0;
+    };
+    en.range = {cell(centre[0] - reach, g.x0, g.nx), cell(centre[1] - reach, g.y0, g.ny),
+                cell(centre[0] + reach, g.x0, g.nx), cell(centre[1] + reach, g.y0, g.ny)};
+    for (int y = en.range[1]; y <= en.range[3]; ++y) {
+        for (int x = en.range[0]; x <= en.range[2]; ++x) {
+            g.cells[static_cast<std::size_t>(y) * static_cast<std::size_t>(g.nx) + static_cast<std::size_t>(x)]
+                .push_back(index);
+        }
+    }
+}
+
+void World::unfile_solid(std::uint32_t index) const {
+    SolidGrid& g = solid_grid_;
+    const SolidGrid::Entry& en = g.entries[index];
+    const auto drop = [&](std::vector<std::uint32_t>& list) {
+        list.erase(std::remove(list.begin(), list.end(), index), list.end());
+    };
+    if (en.always) {
+        drop(g.always);
+        return;
+    }
+    for (int y = en.range[1]; y <= en.range[3]; ++y) {
+        for (int x = en.range[0]; x <= en.range[2]; ++x) {
+            drop(g.cells[static_cast<std::size_t>(y) * static_cast<std::size_t>(g.nx) + static_cast<std::size_t>(x)]);
+        }
+    }
+}
+
+void World::file_solids() const {
+    SolidGrid& g = solid_grid_;
+    if (!g.built) {
+        g.built = true;
+        g.entries.clear();
+        g.cells.clear();
+        g.always.clear();
+        g.of.clear();
+        g.moved.clear();
+        g.found.clear();
+        g.query = 0;
+        g.nx = g.ny = 0;
+        if (bsp_.models.empty()) {
+            return;
+        }
+        const formats::BspModel& world = bsp_.models[0];
+        const auto count = [](float lo, float hi) {
+            const float n = std::ceil((hi - lo) / kSolidCell);
+            return n >= 1.0f && n <= 1024.0f ? static_cast<int>(n) : n > 1024.0f ? 1024 : 1;
+        };
+        g.x0 = world.mins[0];
+        g.y0 = world.mins[1];
+        g.nx = count(world.mins[0], world.maxs[0]);
+        g.ny = count(world.mins[1], world.maxs[1]);
+        g.cells.resize(static_cast<std::size_t>(g.nx) * static_cast<std::size_t>(g.ny));
+        for (const auto& [id, model] : solid_brushes_) {
+            g.entries.push_back({id, false});
+        }
+        for (const auto& [id, group] : solid_props_) {
+            g.entries.push_back({id, true});
+        }
+        g.seen.assign(g.entries.size(), 0);
+        for (std::uint32_t i = 0; i < g.entries.size(); ++i) {
+            Entity& e = *entities_[g.entries[i].id];
+            e.pose_watch_ = &g.moved;
+            e.pose_listed_ = false;
+            g.of[e.id()].push_back(i);
+            file_solid(i);
+        }
+        return;
+    }
+    // Those moved since: filed again.
+    for (std::size_t m = 0; m < g.moved.size(); ++m) {
+        const EntityId id = g.moved[m];
+        entities_[id]->pose_listed_ = false;
+        if (const auto it = g.of.find(id); it != g.of.end()) {
+            for (const std::uint32_t i : it->second) {
+                unfile_solid(i);
+                file_solid(i);
+            }
+        }
+    }
+    g.moved.clear();
+}
+
+const std::vector<std::uint32_t>* World::solids_near(const formats::Vec3& start, const formats::Vec3& end,
+                                                     float sweep) const {
+    file_solids();
+    SolidGrid& g = solid_grid_;
+    if (g.nx == 0) {
+        return nullptr;
+    }
+    const float reach = sweep + kSolidSlack;
+    const float lo_x = std::min(start[0], end[0]) - reach, hi_x = std::max(start[0], end[0]) + reach;
+    const float lo_y = std::min(start[1], end[1]) - reach, hi_y = std::max(start[1], end[1]) + reach;
+    if (!std::isfinite(lo_x) || !std::isfinite(hi_x) || !std::isfinite(lo_y) || !std::isfinite(hi_y)) {
+        return nullptr;
+    }
+    const auto cell = [](float v, float origin, int n) {
+        const float c = std::floor((v - origin) / kSolidCell);
+        return c >= static_cast<float>(n - 1) ? n - 1 : c >= 0.0f ? static_cast<int>(c) : 0;
+    };
+    const int x0 = cell(lo_x, g.x0, g.nx), x1 = cell(hi_x, g.x0, g.nx);
+    const int y0 = cell(lo_y, g.y0, g.ny), y1 = cell(hi_y, g.y0, g.ny);
+    if ((x1 - x0 + 1) * (y1 - y0 + 1) > kSolidQueryCells) {
+        return nullptr;
+    }
+    if (++g.query == 0) {
+        std::fill(g.seen.begin(), g.seen.end(), 0);
+        g.query = 1;
+    }
+    g.found.clear();
+    const auto take = [&](std::uint32_t i) {
+        if (g.seen[i] != g.query) {
+            g.seen[i] = g.query;
+            g.found.push_back(i);
+        }
+    };
+    for (const std::uint32_t i : g.always) {
+        take(i);
+    }
+    for (int y = y0; y <= y1; ++y) {
+        for (int x = x0; x <= x1; ++x) {
+            for (const std::uint32_t i :
+                 g.cells[static_cast<std::size_t>(y) * static_cast<std::size_t>(g.nx) + static_cast<std::size_t>(x)]) {
+                take(i);
+            }
+        }
+    }
+    std::sort(g.found.begin(), g.found.end());
+    return &g.found;
+}
+
 Trace World::trace(const formats::Vec3& start, const formats::Vec3& end, const formats::Vec3& mins,
                    const formats::Vec3& maxs, std::int32_t mask, EntityId ignore, EntityId ignore2) const {
     Trace best = collision_->trace(0, start, end, mins, maxs, mask);
@@ -1807,12 +1984,15 @@ Trace World::trace(const formats::Vec3& start, const formats::Vec3& end, const f
                 brush(b.id, b.model, b.pose, b.centre, b.radius);
             }
         }
-    } else {
-        for (const auto& [id, model] : solid_brushes_) {
+    }
+    // Unfocused, those filed near the sweep (all of them for a long one).
+    const std::vector<std::uint32_t>* near = focus_.active ? nullptr : solids_near(start, end, sweep);
+    if (!focus_.active) {
+        const auto brush_entity = [&](EntityId id, std::size_t model) {
             const Entity& e = *entities_[id];
             if (id == ignore || id == ignore2 || e.removed() || e.hidden() ||
                 (ignored_family != kNoEntity && family(id) == ignored_family) || (debris && physics_.debris(id))) {
-                continue;
+                return;
             }
             Transform pose = Transform::translate(e.origin());
             if (const auto moved = render_transform(id)) {
@@ -1826,6 +2006,18 @@ Trace World::trace(const formats::Vec3& start, const formats::Vec3& end, const f
                 radius += (m.maxs[k] - m.mins[k]) * (m.maxs[k] - m.mins[k]) * 0.25f;
             }
             brush(id, model, pose, centre, std::sqrt(radius));
+        };
+        if (near) {
+            for (const std::uint32_t i : *near) {
+                if (i >= solid_brushes_.size()) {
+                    break; // The props follow.
+                }
+                brush_entity(solid_brushes_[i].first, solid_brushes_[i].second);
+            }
+        } else {
+            for (const auto& [id, model] : solid_brushes_) {
+                brush_entity(id, model);
+            }
         }
     }
     // An NPC's own sweeps pass through the light props it shoves aside
@@ -1863,10 +2055,10 @@ Trace World::trace(const formats::Vec3& start, const formats::Vec3& end, const f
     } else if ((mask & contents::Solid) && !(mask & contents::SkipProps)) {
         const formats::Vec3 d{end[0] - start[0], end[1] - start[1], end[2] - start[2]};
         const float dd = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
-        for (const auto& [id, group] : solid_props_) {
+        const auto prop_entity = [&](EntityId id, std::size_t group) {
             const Entity& e = *entities_[id];
             if (id == ignore || id == ignore2 || e.removed() || e.hidden()) {
-                continue;
+                return;
             }
             // Skip props nowhere near the sweep: a sphere about the prop's
             // origin, which its turning does not move, so its angles are
@@ -1879,11 +2071,11 @@ Trace World::trace(const formats::Vec3& start, const formats::Vec3& end, const f
             const float f = dd > 0 ? std::clamp((w[0] * d[0] + w[1] * d[1] + w[2] * d[2]) / dd, 0.0f, 1.0f) : 0.0f;
             const float x = w[0] - d[0] * f, y = w[1] - d[1] * f, z = w[2] - d[2] * f;
             if (x * x + y * y + z * z > radius * radius) {
-                continue;
+                return;
             }
             if ((ignored_family != kNoEntity && family(id) == ignored_family) || (debris && physics_.debris(id)) ||
                 (npc_mover && shoved(id))) {
-                continue;
+                return;
             }
             Transform pose = prop_map_pose(id);
             if (moved) {
@@ -1895,6 +2087,18 @@ Trace World::trace(const formats::Vec3& start, const formats::Vec3& end, const f
                 const bool start_solid = best.start_solid || t.start_solid;
                 best = t;
                 best.start_solid = start_solid;
+            }
+        };
+        if (near) {
+            for (const std::uint32_t i : *near) {
+                if (i >= solid_brushes_.size()) {
+                    const auto& [id, group] = solid_props_[i - solid_brushes_.size()];
+                    prop_entity(id, group);
+                }
+            }
+        } else {
+            for (const auto& [id, group] : solid_props_) {
+                prop_entity(id, group);
             }
         }
     }
@@ -2095,6 +2299,7 @@ std::size_t World::load_prop_collision(const vfs::GameFileSystem& files) {
     // Prop entities: in their own space, posed when traced.
     solid_props_.clear();
     prop_groups_.clear();
+    lay_out_solids();
     for (EntityId id = 0; id < entities_.size(); ++id) {
         const Entity& e = *entities_[id];
         const std::string_view cls = e.classname();
@@ -2123,6 +2328,7 @@ std::size_t World::load_prop_collision(const vfs::GameFileSystem& files) {
         if (!collision_->group_empty(group)) {
             solid_props_.emplace_back(id, group);
             prop_groups_[id] = group;
+            lay_out_solids();
             ++solid;
         }
     }
@@ -2204,6 +2410,7 @@ bool World::add_prop_collision(EntityId id) {
     }
     solid_props_.emplace_back(id, group);
     prop_groups_[id] = group;
+    lay_out_solids();
     if (e->classname() == "prop_physics") {
         if (const PhysicsShape* body = physics_shape(e->value("model"))) {
             physics_.add(*this, id, *body);
@@ -2403,6 +2610,7 @@ bool World::convert_to_physics(EntityId id, bool debris, bool restoring) {
     // Off its parent (the original unlinks it), where it is now.
     const std::optional<Transform> now = render_transform(id);
     e->parent_ = kNoEntity;
+    lay_out_solids();
     if (!restoring) {
         e->set_motion(*this, now);
     }
@@ -2410,6 +2618,7 @@ bool World::convert_to_physics(EntityId id, bool debris, bool restoring) {
     if (index != 0 && std::none_of(solid_brushes_.begin(), solid_brushes_.end(),
                                    [&](const auto& b) { return b.first == id; })) {
         solid_brushes_.emplace_back(id, index);
+        lay_out_solids();
     }
     if (index != 0) {
         brush_bodies_[id] = index;

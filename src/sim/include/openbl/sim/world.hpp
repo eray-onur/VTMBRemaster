@@ -1033,6 +1033,43 @@ private:
     // Solid brush entities and their brush models, found when the map starts.
     std::vector<std::pair<EntityId, std::size_t>> solid_brushes_;
     std::vector<std::pair<EntityId, std::size_t>> solid_props_; // Prop entities and their hull groups.
+    // trace's broad phase: the solid brush entities and props filed in a
+    // grid over the map's x and y by the sphere trace tests each with, so a
+    // trace looks only at those filed where its sweep goes, in the lists'
+    // order: the ones the sphere test would let through, and in the same
+    // order, as when it looked at them all. One that moves (Entity::note_pose)
+    // is filed again before the next trace; one with a parent, which moves
+    // with it, is looked at by every trace. Laid out again when the lists or
+    // the parents change.
+    struct SolidGrid {
+        bool built = false;
+        float x0 = 0, y0 = 0;
+        int nx = 0, ny = 0; // 0: no grid (no world model), all looked at.
+        struct Entry {
+            EntityId id = 0;
+            bool prop = false;
+            bool always = false;          // A parent's, or nowhere a cell can say.
+            std::array<int, 4> range{};   // Cells filed in: x0, y0, x1, y1.
+        };
+        std::vector<Entry> entries;       // The brushes, then the props, as the lists have them.
+        std::vector<std::vector<std::uint32_t>> cells;
+        std::vector<std::uint32_t> always;
+        std::unordered_map<EntityId, std::vector<std::uint32_t>> of; // An entity's entries.
+        std::vector<EntityId> moved;      // Entity::note_pose's.
+        std::vector<std::uint32_t> seen;  // Per entry: the last query that took it.
+        std::uint32_t query = 0;
+        std::vector<std::uint32_t> found; // The last query's, in order.
+    };
+    mutable SolidGrid solid_grid_;
+    void lay_out_solids() { solid_grid_.built = false; }
+    void file_solids() const;
+    void file_solid(std::uint32_t entry) const;
+    void unfile_solid(std::uint32_t entry) const;
+    // The entries a sweep from `start` to `end` with that reach may meet, in
+    // the lists' order; nullptr for every one (no grid, or a sweep across
+    // much of the map).
+    const std::vector<std::uint32_t>* solids_near(const formats::Vec3& start, const formats::Vec3& end,
+                                                  float sweep) const;
     std::map<EntityId, std::size_t> prop_groups_;                // The same, by entity.
     // Brush entities with a body (func_physbox, a converted door), by their brush model.
     std::map<EntityId, std::size_t> brush_bodies_;

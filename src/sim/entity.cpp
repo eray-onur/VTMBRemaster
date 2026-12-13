@@ -62,6 +62,7 @@ void Entity::set_value(std::string_view key, std::string value) {
     keyvalues_changed_ = true;
     origin_.reset();
     think_disabled_.reset();
+    note_pose();
     if (iequals(key, "targetname")) {
         targetname_ = value;
     }
@@ -141,6 +142,7 @@ void Entity::place(World& world, const formats::Vec3& p, float yaw) {
 
 void Entity::set_motion(World& world, std::optional<Transform> motion) {
     motion_ = std::move(motion);
+    note_pose();
     world.touch();
 }
 
@@ -360,6 +362,7 @@ void Entity::load_state(World& world, const formats::KvNode& in) {
         keyvalues_changed_ = true;
         origin_.reset();
         think_disabled_.reset();
+        note_pose();
     }
     if (const formats::KvNode* outputs = formats::block_of(in, "outputs")) {
         outputs_.clear();
@@ -393,6 +396,7 @@ void Entity::load_state(World& world, const formats::KvNode& in) {
         t.translation = {v[9], v[10], v[11]};
         motion_ = t;
     }
+    note_pose();
     next_think_.reset();
     if (!formats::value_of(in, "next_think").empty()) {
         next_think_ = formats::number_of(in, "next_think");
@@ -572,6 +576,7 @@ bool Entity::common_input(World& world, std::string_view name, std::string_view 
             keyvalues_changed_ = true;
             origin_.reset();
             think_disabled_.reset();
+            note_pose();
         }
         return true;
     }

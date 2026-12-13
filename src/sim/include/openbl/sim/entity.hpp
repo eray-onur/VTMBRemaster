@@ -270,6 +270,17 @@ private:
     mutable std::optional<formats::Vec3> origin_; // "origin" read, until the keyvalues change.
     mutable std::optional<bool> think_disabled_; // Likewise "think_disabled".
     bool outputs_changed_ = false;
+    // Its place may have changed (its motion, or its keyvalues: "origin"):
+    // a solid brush entity or prop tells the world's grid of them, which
+    // files it again before the next trace (World::trace).
+    void note_pose() {
+        if (pose_watch_ && !pose_listed_) {
+            pose_listed_ = true;
+            pose_watch_->push_back(id_);
+        }
+    }
+    std::vector<EntityId>* pose_watch_ = nullptr; // The world's list, for one the grid holds.
+    bool pose_listed_ = false;
 };
 
 // Case-insensitive comparison, as entity names, classes and inputs use.
