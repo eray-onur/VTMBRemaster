@@ -21,6 +21,17 @@ option(OPENBL_BUILD_TOOLS "Build command-line tools" ON)
 option(OPENBL_BUILD_VIEWER "Build the renderer and viewer (fetches SDL3, Vulkan headers, glslang, ...)" ON)
 option(OPENBL_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
 
+# The release preset (RelWithDebInfo) inlines with MSVC as Release does:
+# CMake's /Ob1 inlines only what is marked inline, which leaves std::min,
+# std::max and small helpers as calls in hot loops; /Ob2 made frames 9-13%
+# shorter on la_hub_1 and ch_hub_1 (docs/ARCHITECTURE.md, decision 9).
+# Set here, not in the preset, so build folders made before take it too.
+if(MSVC)
+    foreach(lang C CXX)
+        string(REPLACE "/Ob1" "/Ob2" CMAKE_${lang}_FLAGS_RELWITHDEBINFO "${CMAKE_${lang}_FLAGS_RELWITHDEBINFO}")
+    endforeach()
+endif()
+
 # Shared compile options for all first-party targets.
 add_library(openbl_options INTERFACE)
 if(MSVC)
