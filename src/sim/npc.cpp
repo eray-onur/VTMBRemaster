@@ -294,8 +294,8 @@ bool Npc::input(World& world, std::string_view name, std::string_view parameter,
     // SCHED_VSABBATLEADER_RUN_TO_TOP, which is not built
     // (docs/scripting/disciplines.md#the-bosses-change). *OpenBL's:* the
     // original names the mouthless model without ".mdl", which the engine's
-    // loader does not find (docs/ORIGINAL_ISSUES.md); the model meant is
-    // used. A second input while the change lasts is not taken.
+    // loader does not find, drawing models/error/missing.mdl instead
+    // (docs/ORIGINAL_ISSUES.md); the model meant is used. A second input while the change lasts is not taken.
     if (formats::iequals(name, "StartTransformation") && formats::iequals(classname(), "npc_VSabbatLeader")) {
         set_value("player_reaction", "D_HT 10");
         if (transform_start_ < 0) {

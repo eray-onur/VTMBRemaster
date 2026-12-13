@@ -284,7 +284,7 @@ OpenBL does the same: `sim::Npc` takes the input, makes the double where the bos
 
 OpenBL does the change: `sim::Npc` takes the input (the relationship, the mouthless model, the double), and the viewer holds him through it in his `ACT_ANDREI_TRANSFORM` pose and stands him idle at its end. Until 2026-12-13 the input did nothing: Andrei stayed human and fought with his attack item's fists. Test: `tests/test_sim.cpp` (Andrei's change).
 
-- *OpenBL's:* the original names the mouthless model without `.mdl`, which the engine most likely fails to load ([ORIGINAL_ISSUES.md](../ORIGINAL_ISSUES.md)); OpenBL uses `andrei_no_mouth.mdl`. A second input while the change lasts is not taken.
+- *OpenBL's:* the original names the mouthless model without `.mdl`, which the engine fails to load, drawing its missing-model marker instead ([ORIGINAL_ISSUES.md](../ORIGINAL_ISSUES.md)); OpenBL uses `andrei_no_mouth.mdl`. A second input while the change lasts is not taken.
 - Not carried over: the untargetable flags, which OpenBL does not model.
 - **Not built: his fight in the beast's form.** That is the class's own AI: 14 schedules (running to the top and the bottom of the arena, the archway teleports, diving into the blood and out again after a warning splash, jumping up and down, roaring, the charge), its picks of archways and dive points, its jump checks, and the blood pool's emitters. The beast's attacks are plain `ACT_MELEE_ATTACK` sequences, which OpenBL's NPC melee does not take for his `item_w_sabbatleader_attack` (`anim_prefix` `fist`). So after the change he stands idle where he changed.
 
