@@ -12,6 +12,7 @@
 #include <cstdlib>
 #include <limits>
 #include <stdexcept>
+#include <utility>
 
 namespace openbl::sim {
 
@@ -484,6 +485,26 @@ const formats::StatDef* Rules::stat(std::string_view internal_name) const {
     return nullptr;
 }
 
+std::shared_ptr<const Rules::StatLayout> Rules::stat_layout(bool again) const {
+    std::size_t count = 0;
+    for (const auto& category : stats) {
+        count += category.stats.size();
+    }
+    if (!stat_layout_ || again || stat_layout_->stat_count != count) {
+        auto layout = std::make_shared<StatLayout>();
+        layout->stat_count = count;
+        for (const auto& category : stats) {
+            for (const auto& s : category.stats) {
+                if (layout->slots.emplace(s.internal_name, static_cast<std::uint32_t>(layout->names.size())).second) {
+                    layout->names.push_back(s.internal_name);
+                }
+            }
+        }
+        stat_layout_ = std::move(layout);
+    }
+    return stat_layout_;
+}
+
 float Rules::table(std::string_view name, int index, float fallback) const {
     for (const auto& t : tables) {
         if (iequals(t.internal_name, name) && !t.values.empty()) {
@@ -529,13 +550,16 @@ void Character::see_quests(std::string_view region) {
 
 void Character::save_state(formats::KvNode& out) const {
     formats::KvNode& stats = formats::add_block(out, "stats");
-    std::vector<const std::pair<const std::string, Value>*> sorted;
-    for (const auto& kv : stats_) {
-        sorted.push_back(&kv);
+    std::vector<std::pair<std::string_view, Value>> sorted;
+    for (std::size_t i = 0; i < values_.size(); ++i) {
+        sorted.emplace_back(layout_->names[i], values_[i]);
     }
-    std::sort(sorted.begin(), sorted.end(), [](const auto* a, const auto* b) { return ILess{}(a->first, b->first); });
-    for (const auto* kv : sorted) {
-        formats::add_value(stats, kv->first, std::to_string(kv->second.base) + " " + std::to_string(kv->second.current));
+    for (const auto& [name, v] : extra_stats_) {
+        sorted.emplace_back(name, v);
+    }
+    std::sort(sorted.begin(), sorted.end(), [](const auto& a, const auto& b) { return ILess{}(a.first, b.first); });
+    for (const auto& [name, v] : sorted) {
+        formats::add_value(stats, std::string(name), std::to_string(v.base) + " " + std::to_string(v.current));
     }
     formats::add_value(out, "name", player_name);
     formats::add_number(out, "money", money);
@@ -612,7 +636,7 @@ void Character::load_state(const formats::KvNode& in) {
         for (const formats::KvNode& s : stats->children) {
             Value v;
             if (std::sscanf(s.value.c_str(), "%d %d", &v.base, &v.current) == 2) {
-                stats_[s.key] = v;
+                stat_entry(s.key) = v;
             }
         }
     }
@@ -684,9 +708,11 @@ void Character::load_state(const formats::KvNode& in) {
             effects_.push_back(c.value);
         }
     }
-    const auto saved = stats_;
+    const auto saved = values_;
+    const auto saved_extra = extra_stats_;
     apply_effects();
-    stats_ = saved;
+    values_ = saved;
+    extra_stats_ = saved_extra;
     discipline_time.clear();
     if (const formats::KvNode* b = formats::block_of(in, "discipline_time")) {
         for (const formats::KvNode& c : b->children) {
@@ -747,12 +773,51 @@ const formats::TraitEffectGroup* Rules::trait_effect(std::string_view internal_n
 
 // --- Character --------------------------------------------------------------
 
-Character::Character(const Rules& rules) : rules_(&rules) {
-    for (const auto& category : rules.stats) {
-        for (const auto& s : category.stats) {
-            stats_.emplace(s.internal_name, Value{s.default_value, s.default_value});
+Character::Character(const Rules& rules) : rules_(&rules), layout_(rules.stat_layout()) {
+    // Each name at its first stat's default. A name the layout lacks (a
+    // stat renamed since it was laid out): laid out again.
+    for (bool again = false;; again = true) {
+        values_.assign(layout_->names.size(), Value{});
+        std::vector<bool> set(values_.size());
+        bool known = true;
+        for (const auto& category : rules.stats) {
+            for (const auto& s : category.stats) {
+                const auto it = layout_->slots.find(s.internal_name);
+                if (it == layout_->slots.end()) {
+                    known = false;
+                } else if (!set[it->second]) {
+                    set[it->second] = true;
+                    values_[it->second] = {s.default_value, s.default_value};
+                }
+            }
         }
+        if (known || again) {
+            break;
+        }
+        layout_ = rules.stat_layout(true);
     }
+}
+
+Character::Value* Character::find_stat(std::string_view internal_name) {
+    return const_cast<Value*>(std::as_const(*this).find_stat(internal_name));
+}
+
+const Character::Value* Character::find_stat(std::string_view internal_name) const {
+    if (const auto it = layout_->slots.find(internal_name); it != layout_->slots.end()) {
+        return &values_[it->second];
+    }
+    if (extra_stats_.empty()) {
+        return nullptr;
+    }
+    const auto it = extra_stats_.find(internal_name);
+    return it == extra_stats_.end() ? nullptr : &it->second;
+}
+
+Character::Value& Character::stat_entry(std::string_view internal_name) {
+    if (Value* v = find_stat(internal_name)) {
+        return *v;
+    }
+    return extra_stats_[std::string(internal_name)];
 }
 
 Character Character::from_template(const Rules& rules, std::string_view template_name, int gender) {
@@ -764,7 +829,7 @@ Character Character::from_template(const Rules& rules, std::string_view template
     for (const auto& category : rules.stats) {
         if (iequals(category.key, "Disciplines")) {
             for (const auto& s : category.stats) {
-                c.stats_[s.internal_name] = {-1, -1};
+                c.stat_entry(s.internal_name) = {-1, -1};
             }
         }
     }
@@ -775,7 +840,7 @@ Character Character::from_template(const Rules& rules, std::string_view template
                 continue; // CharGen_AutoLevel_Template and other non-stats.
             }
             if (const auto v = parse_int(value) ? parse_int(value) : rules.value_of_name(*s, value)) {
-                c.stats_[s->internal_name] = {*v, *v};
+                c.stat_entry(s->internal_name) = {*v, *v};
             }
         }
     }
@@ -829,8 +894,8 @@ Character Character::from_template(const Rules& rules, std::string_view template
 }
 
 std::optional<Character::Value> Character::stat(std::string_view internal_name) const {
-    const auto it = stats_.find(internal_name);
-    return it == stats_.end() ? std::nullopt : std::optional<Value>(it->second);
+    const Value* v = find_stat(internal_name);
+    return v ? std::optional<Value>(*v) : std::nullopt;
 }
 
 int Character::current(std::string_view internal_name) const {
@@ -861,17 +926,17 @@ void Character::set(std::string_view internal_name, int value) {
     if (const formats::StatDef* s = rules_->stat(internal_name); s && s->max > s->min) {
         value = std::clamp(value, s->min, s->max);
     }
-    const auto had = stats_.find(internal_name);
-    const bool lowered = had != stats_.end() && value < had->second.current;
-    stats_[std::string(internal_name)] = {value, value};
+    const Value* had = find_stat(internal_name);
+    const bool lowered = had && value < had->current;
+    stat_entry(internal_name) = {value, value};
     if (lowered) {
         note_lowered(*this, internal_name, value);
     }
 }
 
 int Character::add(std::string_view internal_name, int amount) {
-    const auto it = stats_.find(internal_name);
-    if (it == stats_.end()) {
+    Value* const it = find_stat(internal_name);
+    if (!it) {
         return 0;
     }
     int lo = std::numeric_limits<int>::min(), hi = std::numeric_limits<int>::max();
@@ -886,13 +951,13 @@ int Character::add(std::string_view internal_name, int amount) {
     // (BloodPool too: up to its own Max, 15, as vampire.dll's IncBase and
     // IncBloodPool have it; BloodPool_Max, 10, is the blood a character
     // starts with, which nothing caps by.)
-    const int was = it->second.current;
-    it->second.current = std::clamp(it->second.current + amount, lo, hi);
-    it->second.base = std::clamp(it->second.base + amount, lo, hi);
-    if (it->second.current < was) {
-        note_lowered(*this, internal_name, it->second.current);
+    const int was = it->current;
+    it->current = std::clamp(it->current + amount, lo, hi);
+    it->base = std::clamp(it->base + amount, lo, hi);
+    if (it->current < was) {
+        note_lowered(*this, internal_name, it->current);
     }
-    return it->second.current;
+    return it->current;
 }
 
 namespace {
@@ -1068,8 +1133,8 @@ void Character::apply_effects() {
     // Every stat an effect touched goes back to its base, then each effect
     // in force, in the order they came, modifies its traits.
     for (const std::string& s : effect_stats_) {
-        if (const auto it = stats_.find(s); it != stats_.end()) {
-            it->second.current = it->second.base;
+        if (Value* const v = find_stat(s)) {
+            v->current = v->base;
         }
     }
     effect_stats_.clear();
@@ -1084,18 +1149,18 @@ void Character::apply_effects() {
             if (e.modifier.empty() || rules_->item_names.contains(e.trait)) {
                 continue; // Cost changes; items are given and taken.
             }
-            if (const auto it = stats_.find(e.trait); it != stats_.end()) {
-                int v = modified(it->second.current, e.modifier);
+            if (Value* const it = find_stat(e.trait)) {
+                int v = modified(it->current, e.modifier);
                 const formats::StatDef* d = rules_->stat(e.trait);
                 // A value by name: Excluded_Equipment's "Value Clawed_Form",
                 // the table only the claws pass (Protean 2, a frenzy).
                 if (const std::string_view named = value_name(e.modifier); d && !named.empty()) {
-                    v = rules_->value_of_name(*d, named).value_or(it->second.current);
+                    v = rules_->value_of_name(*d, named).value_or(it->current);
                 }
                 if (d && d->max > d->min) {
                     v = std::clamp(v, d->min, d->max);
                 }
-                it->second.current = v;
+                it->current = v;
                 effect_stats_.insert(e.trait);
             } else if (std::any_of(rules_->feats.begin(), rules_->feats.end(),
                                    [&](const formats::FeatDef& f) { return iequals(f.internal_name, e.trait); })) {
@@ -1175,11 +1240,11 @@ bool Character::set_field(std::string_view name, int value) {
             name = stat_name;
         }
     }
-    const auto it = stats_.find(name);
-    if (it == stats_.end()) {
+    Value* const v = find_stat(name);
+    if (!v) {
         return false;
     }
-    (base ? it->second.base : it->second.current) = value;
+    (base ? v->base : v->current) = value;
     return true;
 }
 

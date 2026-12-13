@@ -106,8 +106,11 @@ void NpcVoices::update(sim::World& world, float time, std::mt19937& rng, const S
     }
     const auto alive = [&](sim::EntityId id) {
         const sim::Entity* e = world.entity(id);
-        const sim::Character* c = e ? world.character(id) : nullptr;
-        return e && !e->removed() && speaks(*e) && c && !sim::dead(*c);
+        if (!e || e->removed() || !speaks(*e)) {
+            return false; // Asked of every entity: the sheet only of one that speaks.
+        }
+        const sim::Character* c = world.character(id);
+        return c && !sim::dead(*c);
     };
     const auto owner = [&](sim::EntityId id) { return senses.owner ? senses.owner(id) : NpcOwner::Idle; };
     // The fight's barks.

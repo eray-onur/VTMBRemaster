@@ -3140,10 +3140,11 @@ public:
         // Blood Guardian's own Blood Shield, kept for good by its
         // Forced_BloodShield (sim::impact_blood_shield).
         shielded_npcs_.clear();
-        for (std::size_t i = 0; characters_ && i < simulation_->entity_count(); ++i) {
-            const auto id = static_cast<sim::EntityId>(i);
+        const std::vector<sim::EntityId>& npcs = simulation_->ids_of<sim::Npc>(); // Only NPCs have sheets.
+        for (std::size_t i = 0; characters_ && i < npcs.size(); ++i) {
+            const sim::EntityId id = npcs[i];
             const sim::Entity* e = simulation_->entity(id);
-            const sim::Character* c = e && (!player || id != player->id()) && !e->hidden() && !e->removed()
+            const sim::Character* c = (!player || id != player->id()) && !e->hidden() && !e->removed()
                                           ? simulation_->character(id)
                                           : nullptr;
             if (c && !sim::dead(*c) && sim::impact_blood_shield(*c)) {

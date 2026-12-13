@@ -14,6 +14,9 @@ bool disposition_idle_class(std::string_view classname) {
         "npc_VSabbatGunman", "npc_VStalker",       "npc_VProneDialog", "npc_VVampire",           "npc_VBrujah",
         "npc_VGangrel",     "npc_VLasombra",       "npc_VMalkavian",   "npc_VNosferatu",         "npc_VToreador",
         "npc_VTremere",     "npc_VVentrue",        "npc_VVampireBoss"};
+    if (classname.size() < 5 || !formats::iequals(classname.substr(0, 5), "npc_V")) {
+        return false; // As all of them begin: most entities go no further.
+    }
     return std::any_of(std::begin(kClasses), std::end(kClasses),
                        [&](std::string_view c) { return formats::iequals(c, classname); });
 }

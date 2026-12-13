@@ -17,8 +17,10 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdint>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <string>
@@ -172,12 +174,28 @@ struct Rules {
     static Rules load(const vfs::GameFileSystem& files);
 
     const formats::StatDef* stat(std::string_view internal_name) const;
+
+    // Where a character keeps each stat: the stats' distinct names (without
+    // case, the first of a name taken) in the categories' order, each to its
+    // place. Shared by the characters made from these rules, so a stat is
+    // found in one small table however many characters there are; laid out
+    // again if the stats change before a character is made.
+    struct StatLayout {
+        std::unordered_map<std::string, std::uint32_t, IHash, IEqual> slots;
+        std::vector<std::string> names; // By place.
+        std::size_t stat_count = 0;     // All the categories' stats, as laid out.
+    };
+    std::shared_ptr<const StatLayout> stat_layout(bool again = false) const;
+
     const formats::Quest* quest(std::string_view title) const;
     // Experience for a named award (experience_table.txt); nullopt if unknown.
     std::optional<int> experience_award(std::string_view title) const;
     // A value's position in a stat's name table ("Mental_Social_Physical" in
     // AttributeOrder is 4), or a starting kit's in items.txt.
     std::optional<int> value_of_name(const formats::StatDef& stat, std::string_view name) const;
+
+private:
+    mutable std::shared_ptr<const StatLayout> stat_layout_;
 };
 
 // A discipline power as the HUD names it.
@@ -490,10 +508,19 @@ private:
     // stealth_bonus.
     std::optional<int> feat_or_stat(std::string_view name, bool stealth_volumes) const;
 
+    // The stat of that name, nullptr if none.
+    Value* find_stat(std::string_view internal_name);
+    const Value* find_stat(std::string_view internal_name) const;
+    // The stat of that name, made at 0 if the rules lack it.
+    Value& stat_entry(std::string_view internal_name);
+
     const Rules* rules_;
-    // Hashed: dead() and the discipline effects read stats of every
-    // character each frame (saves write them in ILess's order).
-    std::unordered_map<std::string, Value, IHash, IEqual> stats_;
+    // Stats by the rules' layout (dead() and the discipline effects read
+    // every character's each frame), and any the rules lack; saves write
+    // them all in ILess's order.
+    std::shared_ptr<const Rules::StatLayout> layout_;
+    std::vector<Value> values_;
+    std::unordered_map<std::string, Value, IHash, IEqual> extra_stats_;
     std::vector<std::string> effects_;
     std::string armor_;
     std::set<std::string, ILess> effect_stats_; // Stats effects have changed.
