@@ -1059,7 +1059,7 @@ void WorldRenderer::set_combat_decals(bool on) {
 }
 
 void WorldRenderer::draw_dynamic_decals(rhi::CommandList& cmd, const std::array<float, 16>& view_projection,
-                                        const WorldDrawSettings& settings) {
+                                        const WorldDrawSettings& settings, std::size_t rows, rhi::ShaderDataRef data) {
     DynamicDecals& d = *dynamic_;
     ++d.draws;
     while (!d.retired.empty() && d.draws - d.retired.front().at > kRetireAfter) {
@@ -1118,7 +1118,7 @@ void WorldRenderer::draw_dynamic_decals(rhi::CommandList& cmd, const std::array<
     }
     cmd.set_vertex_buffer(*d.vertices_buffer);
     cmd.set_index_buffer(*d.indices_buffer);
-    draw_batches(cmd, d.batches, view_projection, settings);
+    draw_batches(cmd, d.batches, view_projection, settings, rows, data);
     cmd.set_vertex_buffer(*vertices_);
     cmd.set_index_buffer(*indices_);
 }
@@ -1447,10 +1447,9 @@ std::optional<std::pair<formats::Vec3, formats::Vec3>> WorldRenderer::moved_box(
 }
 
 void WorldRenderer::draw_batches(rhi::CommandList& cmd, const std::vector<Batch>& batches,
-                                 const std::array<float, 16>& vp, const WorldDrawSettings& settings) {
-    const std::size_t rows = build_shader_data(settings);
-    // Placed once, bound again at each pipeline change (the caller has set a world pipeline).
-    const rhi::ShaderDataRef data = cmd.set_shader_data(shader_data_.data(), shader_data_.size() * sizeof(float));
+                                 const std::array<float, 16>& vp, const WorldDrawSettings& settings, std::size_t rows,
+                                 rhi::ShaderDataRef data) {
+    // Bound again at each pipeline change.
     const rhi::Pipeline* bound = nullptr;
     for (const Batch& batch : batches) {
         draw_batch(cmd, batch, vp, settings, rows, bound, &data);
@@ -1465,9 +1464,14 @@ void WorldRenderer::draw_opaque(rhi::CommandList& cmd, const std::array<float, 1
     cmd.set_pipeline(*pipelines_[0][0]);
     cmd.set_vertex_buffer(*vertices_);
     cmd.set_index_buffer(*indices_);
-    draw_batches(cmd, opaque_, view_projection, settings);
-    draw_batches(cmd, decals_, view_projection, settings);
-    draw_dynamic_decals(cmd, view_projection, settings);
+    // The view's shader data placed once for the faces, the decals and those
+    // made in play (each placed a copy of its own, and a frame with water
+    // seen ran out of shader data).
+    const std::size_t rows = build_shader_data(settings);
+    const rhi::ShaderDataRef data = cmd.set_shader_data(shader_data_.data(), shader_data_.size() * sizeof(float));
+    draw_batches(cmd, opaque_, view_projection, settings, rows, data);
+    draw_batches(cmd, decals_, view_projection, settings, rows, data);
+    draw_dynamic_decals(cmd, view_projection, settings, rows, data);
 }
 
 void WorldRenderer::draw_water_surfaces(rhi::CommandList& cmd, const std::array<float, 16>& view_projection,

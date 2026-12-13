@@ -212,12 +212,47 @@ private:
 
 // The frame's memory for shader data, shared by its command list and the
 // parts recorded beside it (record_parallel), which place blocks at once.
+// It comes in chunks: a frame that fills one goes on in the next, made the
+// first time a frame needs it and kept (a frame with water seen draws six
+// views, each placing the material params several times).
 struct ShaderDataRing {
-    std::byte* base = nullptr;
-    VkDeviceSize capacity = 0;
-    std::atomic<VkDeviceSize> cursor{0}; // Where the next block goes: kept aligned.
+    static constexpr std::size_t kMaxChunks = 16;
+    struct Chunk {
+        VkBuffer buffer = VK_NULL_HANDLE;
+        VmaAllocation allocation = nullptr;
+        std::byte* base = nullptr;
+        VkDescriptorSet set = VK_NULL_HANDLE;
+    };
+    std::array<Chunk, kMaxChunks>* chunks = nullptr; // The frame's.
+    std::atomic<std::size_t> chunk_count{0};        // How many it has.
+    std::function<void(std::size_t)> grow;           // Makes its chunks up to that one.
+    VkDeviceSize chunk_size = 0;
+    // Where the next block goes, kept aligned: chunk k holds the offsets
+    // from k * chunk_size, each block with kMaxShaderDataSize after it.
+    std::atomic<VkDeviceSize> cursor{0};
     VkDeviceSize alignment = 256;
-    VkDescriptorSet set = VK_NULL_HANDLE;
+
+    // A block of `size` bytes: its offset. One after another, the blocks
+    // fall where they did with one chunk, each at the aligned end of the one before.
+    VkDeviceSize place(std::size_t size) {
+        const VkDeviceSize aligned = (size + alignment - 1) / alignment * alignment;
+        VkDeviceSize at = cursor.load(std::memory_order_relaxed), start = 0;
+        do {
+            start = at;
+            if (start % chunk_size + kMaxShaderDataSize > chunk_size) {
+                start = (start / chunk_size + 1) * chunk_size; // On in the next chunk.
+            }
+        } while (!cursor.compare_exchange_weak(at, start + aligned, std::memory_order_relaxed));
+        const std::size_t k = static_cast<std::size_t>(start / chunk_size);
+        if (k >= kMaxChunks) {
+            throw std::runtime_error("per-frame shader data exhausted");
+        }
+        if (chunk_count.load(std::memory_order_acquire) <= k) {
+            grow(k);
+        }
+        return start;
+    }
+    const Chunk& chunk_of(VkDeviceSize offset) const { return (*chunks)[static_cast<std::size_t>(offset / chunk_size)]; }
 };
 
 class VulkanCommandList final : public CommandList {
@@ -268,16 +303,12 @@ public:
         if (size == 0 || size > kMaxShaderDataSize) {
             throw std::invalid_argument("bad shader data size");
         }
-        // One after another, the blocks fall where they did before parts:
-        // each at the aligned end of the one before.
-        const VkDeviceSize aligned = (size + ring->alignment - 1) / ring->alignment * ring->alignment;
-        const VkDeviceSize offset = ring->cursor.fetch_add(aligned, std::memory_order_relaxed);
-        if (offset + kMaxShaderDataSize > ring->capacity) {
-            throw std::runtime_error("per-frame shader data exhausted");
-        }
-        std::memcpy(ring->base + offset, data, size);
-        const auto dynamic_offset = static_cast<std::uint32_t>(offset);
-        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p.layout(), 1, 1, &ring->set, 1, &dynamic_offset);
+        const VkDeviceSize offset = ring->place(size);
+        const ShaderDataRing::Chunk& chunk = ring->chunk_of(offset);
+        const VkDeviceSize local = offset % ring->chunk_size;
+        std::memcpy(chunk.base + local, data, size);
+        const auto dynamic_offset = static_cast<std::uint32_t>(local);
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p.layout(), 1, 1, &chunk.set, 1, &dynamic_offset);
         return {offset};
     }
     void bind_shader_data(ShaderDataRef ref) override {
@@ -289,8 +320,9 @@ public:
         if (ref.offset >= ring->cursor.load(std::memory_order_relaxed)) {
             throw std::invalid_argument("shader data not placed in this frame");
         }
-        const auto dynamic_offset = static_cast<std::uint32_t>(ref.offset);
-        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p.layout(), 1, 1, &ring->set, 1, &dynamic_offset);
+        const ShaderDataRing::Chunk& chunk = ring->chunk_of(ref.offset);
+        const auto dynamic_offset = static_cast<std::uint32_t>(ref.offset % ring->chunk_size);
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, p.layout(), 1, 1, &chunk.set, 1, &dynamic_offset);
     }
 
     void begin_render_target(const RenderTarget& rt, const float clear_color[4]) override {
@@ -491,7 +523,9 @@ public:
             }
             destroy_swapchain();
             for (auto& f : frames_) {
-                vmaDestroyBuffer(allocator_, f.data_buffer, f.data_allocation);
+                for (std::size_t k = 0; k < f.data_chunks; ++k) {
+                    vmaDestroyBuffer(allocator_, f.data[k].buffer, f.data[k].allocation);
+                }
                 vkDestroyFence(device_, f.fence, nullptr);
                 vkDestroySemaphore(device_, f.image_available, nullptr);
                 vkDestroyCommandPool(device_, f.pool, nullptr);
@@ -1000,11 +1034,11 @@ public:
         begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         check(vkBeginCommandBuffer(frame.cmd, &begin), "vkBeginCommandBuffer");
 
-        ring_.base = frame.data_mapped;
-        ring_.capacity = kShaderDataPerFrame;
+        ring_.chunks = &frame.data;
+        ring_.chunk_count.store(frame.data_chunks);
+        ring_.chunk_size = kShaderDataPerFrame;
         ring_.cursor.store(0);
         ring_.alignment = storage_alignment_;
-        ring_.set = frame.data_set;
         command_list_.cmd = frame.cmd;
         command_list_.primary = frame.cmd;
         command_list_.pipeline = nullptr;
@@ -1138,8 +1172,11 @@ public:
                           VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_NONE, 0);
         }
         check(vkEndCommandBuffer(frame.cmd), "vkEndCommandBuffer");
-        if (const VkDeviceSize used = std::min(ring_.cursor.load(), kShaderDataPerFrame); used > 0) {
-            check(vmaFlushAllocation(allocator_, frame.data_allocation, 0, used), "flush shader data");
+        const VkDeviceSize used = ring_.cursor.load();
+        for (std::size_t k = 0; k < frame.data_chunks && used > k * kShaderDataPerFrame; ++k) {
+            check(vmaFlushAllocation(allocator_, frame.data[k].allocation, 0,
+                                     std::min(used - k * kShaderDataPerFrame, kShaderDataPerFrame)),
+                  "flush shader data");
         }
 
         VkSemaphoreSubmitInfo wait{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
@@ -1319,10 +1356,8 @@ private:
         VkFence fence = VK_NULL_HANDLE;
         VkSemaphore image_available = VK_NULL_HANDLE;
         // Per-draw shader data written by the CPU during the frame.
-        VkBuffer data_buffer = VK_NULL_HANDLE;
-        VmaAllocation data_allocation = nullptr;
-        std::byte* data_mapped = nullptr;
-        VkDescriptorSet data_set = VK_NULL_HANDLE;
+        std::array<ShaderDataRing::Chunk, ShaderDataRing::kMaxChunks> data{};
+        std::size_t data_chunks = 0;
         // Secondary command buffers: the passes' segments (from `pool`), and
         // each part's of record_parallel (from that part's pool).
         std::vector<VkCommandBuffer> segments;
@@ -1525,41 +1560,56 @@ private:
         layout_info.pBindings = &binding;
         check(vkCreateDescriptorSetLayout(device_, &layout_info, nullptr, &shader_data_layout_), "shader data layout");
 
-        const VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC, kFramesInFlight};
+        constexpr std::uint32_t kSets = kFramesInFlight * ShaderDataRing::kMaxChunks;
+        const VkDescriptorPoolSize size{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC, kSets};
         VkDescriptorPoolCreateInfo pool_info{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-        pool_info.maxSets = kFramesInFlight;
+        pool_info.maxSets = kSets;
         pool_info.poolSizeCount = 1;
         pool_info.pPoolSizes = &size;
         check(vkCreateDescriptorPool(device_, &pool_info, nullptr, &shader_data_pool_), "shader data pool");
 
         for (Frame& f : frames_) {
-            VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-            info.size = kShaderDataPerFrame;
-            info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
-            // Shaders read this for every vertex (bones) and pixel (material
-            // params), so keep it in video memory the CPU can write to rather
-            // than in system memory across the bus.
-            VmaAllocationCreateInfo alloc{};
-            alloc.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
-            alloc.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
-            VmaAllocationInfo out{};
-            check(vmaCreateBuffer(allocator_, &info, &alloc, &f.data_buffer, &f.data_allocation, &out),
-                  "shader data buffer");
-            f.data_mapped = static_cast<std::byte*>(out.pMappedData);
-
-            VkDescriptorSetAllocateInfo set_info{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
-            set_info.descriptorPool = shader_data_pool_;
-            set_info.descriptorSetCount = 1;
-            set_info.pSetLayouts = &shader_data_layout_;
-            check(vkAllocateDescriptorSets(device_, &set_info, &f.data_set), "shader data set");
-            const VkDescriptorBufferInfo buffer_info{f.data_buffer, 0, kMaxShaderDataSize};
-            VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-            write.dstSet = f.data_set;
-            write.descriptorCount = 1;
-            write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC;
-            write.pBufferInfo = &buffer_info;
-            vkUpdateDescriptorSets(device_, 1, &write, 0, nullptr);
+            make_data_chunk(f);
         }
+        // A part recorded on another thread may need one more (ShaderDataRing::place).
+        ring_.grow = [this](std::size_t k) {
+            const std::lock_guard lock(mutex_);
+            Frame& f = frames_[frame_index_];
+            while (f.data_chunks <= k) {
+                make_data_chunk(f);
+            }
+            ring_.chunk_count.store(f.data_chunks, std::memory_order_release);
+        };
+    }
+
+    void make_data_chunk(Frame& f) {
+        ShaderDataRing::Chunk& c = f.data[f.data_chunks];
+        VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+        info.size = kShaderDataPerFrame;
+        info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+        // Shaders read this for every vertex (bones) and pixel (material
+        // params), so keep it in video memory the CPU can write to rather
+        // than in system memory across the bus.
+        VmaAllocationCreateInfo alloc{};
+        alloc.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+        alloc.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
+        VmaAllocationInfo out{};
+        check(vmaCreateBuffer(allocator_, &info, &alloc, &c.buffer, &c.allocation, &out), "shader data buffer");
+        c.base = static_cast<std::byte*>(out.pMappedData);
+
+        VkDescriptorSetAllocateInfo set_info{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+        set_info.descriptorPool = shader_data_pool_;
+        set_info.descriptorSetCount = 1;
+        set_info.pSetLayouts = &shader_data_layout_;
+        check(vkAllocateDescriptorSets(device_, &set_info, &c.set), "shader data set");
+        const VkDescriptorBufferInfo buffer_info{c.buffer, 0, kMaxShaderDataSize};
+        VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+        write.dstSet = c.set;
+        write.descriptorCount = 1;
+        write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC;
+        write.pBufferInfo = &buffer_info;
+        vkUpdateDescriptorSets(device_, 1, &write, 0, nullptr);
+        ++f.data_chunks;
     }
 
     void create_swapchain() {

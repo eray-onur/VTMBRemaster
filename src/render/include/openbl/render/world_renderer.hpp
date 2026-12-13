@@ -231,8 +231,9 @@ private:
     void build_lightmap_atlas(const formats::BspFile& bsp, std::vector<std::array<float, 2>>& face_offsets);
     // The box of a batch whose brush entity the simulation has moved, where it is now; none if it has not.
     std::optional<std::pair<formats::Vec3, formats::Vec3>> moved_box(const Batch& batch) const;
+    // `data`: shader_data_ as build_shader_data made it (`rows`), placed already.
     void draw_batches(rhi::CommandList& cmd, const std::vector<Batch>& batches, const std::array<float, 16>& vp,
-                      const WorldDrawSettings& settings);
+                      const WorldDrawSettings& settings, std::size_t rows, rhi::ShaderDataRef data);
     // Fills shader_data_ for `settings`; returns the material params rows it holds.
     std::size_t build_shader_data(const WorldDrawSettings& settings);
     void draw_batch(rhi::CommandList& cmd, const Batch& batch, const std::array<float, 16>& vp,
@@ -277,7 +278,7 @@ private:
     bool combat_decals_ = true;
     MaterialSystem* materials_ = nullptr;
     void draw_dynamic_decals(rhi::CommandList& cmd, const std::array<float, 16>& view_projection,
-                             const WorldDrawSettings& settings);
+                             const WorldDrawSettings& settings, std::size_t rows, rhi::ShaderDataRef data);
     std::unique_ptr<rhi::Sampler> decal_sampler_;                    // Clamped, so edges do not wrap.
     std::array<float, 2> white_luxel_{}; // Lightmap coordinates used by faces that take no light (SURF_NOLIGHT).
     std::array<float, 2> black_luxel_{}; // And by faces that take light and were given none.

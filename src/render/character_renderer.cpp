@@ -3036,6 +3036,17 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
         }
 
         const rhi::Pipeline* bound = nullptr;
+        // The data placed once, bound again at each pipeline change and for
+        // each decal (a copy for each ran out of the frame's shader data in
+        // fights: up to 50 decals a body).
+        std::optional<rhi::ShaderDataRef> placed;
+        const auto bind_data = [&] {
+            if (placed) {
+                cmd.bind_shader_data(*placed);
+            } else {
+                placed = cmd.set_shader_data(data.data(), data.size() * sizeof(float));
+            }
+        };
         std::size_t mesh_index = 0;
         for (const Mesh& mesh : inst.model->skins[inst.skin]) {
             const RenderMaterial& m = forced ? *forced : *mesh.material;
@@ -3054,7 +3065,7 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
                 cmd.set_pipeline(pipeline);
                 cmd.set_vertex_buffer(*inst.model->vertices);
                 cmd.set_index_buffer(*inst.model->indices);
-                cmd.set_shader_data(data.data(), data.size() * sizeof(float));
+                bind_data();
                 bound = &pipeline;
             }
             pc.alpha_ref = m.alpha_ref;
@@ -3152,7 +3163,7 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
             cmd.set_pipeline(m.modulate ? *overlay_modulate_ : *pipelines_[1][0]);
             cmd.set_vertex_buffer(*d.vertices);
             cmd.set_index_buffer(*d.indices);
-            cmd.set_shader_data(data.data(), data.size() * sizeof(float));
+            bind_data();
             pc.params_row = decal_rows[i];
             pc.alpha_ref = m.alpha_ref;
             pc.flags = (m.alpha_test ? kAlphaTest : 0) | ((m.unlit || settings.fullbright) ? kUnlit : 0) | kTranslucent |
