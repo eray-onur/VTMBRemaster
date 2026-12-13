@@ -182,6 +182,13 @@ SoundId play_npc_footstep(World& world, EntityId npc, bool heavy) {
     if (!e) {
         return 0;
     }
+    // Andrei's (CNPC_VSabbatLeader::HandleAnimEvent, 0x103a7000: events 2050
+    // and 2051 to his FootstepSound, 0x103aa5e0, whatever his form): one of
+    // his beast's seven steps at random, volume 1, 75 dB.
+    if (!heavy && formats::iequals(e->classname(), "npc_VSabbatLeader")) {
+        const int n = std::uniform_int_distribution<int>(1, 7)(world.sound_rng());
+        return world.play_sound(npc, "character/monster/andrei_transformed/step" + std::to_string(n) + ".wav", 1.0f, 75);
+    }
     float volume = heavy ? 0.85f : 0.5f, distance = heavy ? 512.0f : 256.0f;
     if (const Rules* rules = world.rules()) {
         const std::string name(e->value("stattemplate"));

@@ -80,7 +80,8 @@ public:
     // A weapon's attacks on a body model, by its activity suffix (the item's
     // anim_prefix, e.g. "FISTS": ACT_MELEE_ATTACK_FISTS on the ground,
     // ACT_MELEE_AIR_ATTACK_FISTS in the air), searched through the model's
-    // includes as its sequences are.
+    // includes as its sequences are. An empty suffix: the plain
+    // ACT_MELEE_ATTACK and ACT_MELEE_AIR_ATTACK.
     static MeleeMoves load(const vfs::GameFileSystem& files, const std::string& model, std::string_view weapon);
 
     // The attack for the movement buttons held (vampire.dll 0x10160f90): the

@@ -122,7 +122,8 @@ bool npc_female(const World& world, EntityId npc);
 // the surface under it, one at random, at its template's
 // NormalFootfallVol and heard NormalFootfallDist away (HeavyFootfall*;
 // footstep_npc_use_templates 1), else footstep_normal_vol 0.5 over
-// footstep_normal_dist 256 (heavy: 0.85 over 512).
+// footstep_normal_dist 256 (heavy: 0.85 over 512). Andrei's normal ones
+// are his own (docs/scripting/andrei.md#sounds-and-splashes).
 SoundId play_npc_footstep(World& world, EntityId npc, bool heavy);
 // Its sound `name` (sndscheme_char.txt: "pain", "death", "riled", ...),
 // as CVSoundScheme::Play (0x101f5950) plays it: one of variants 1 to the

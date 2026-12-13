@@ -95,6 +95,9 @@ struct NpcBlow {
     // sim::ranged_damage).
     std::vector<std::array<formats::Vec3, 2>> pellets;
     float share = 1.0f;
+    // A blast's knockback, which it always gives the player (a boss's
+    // CausePlayerAOEDamage, 0x103c7230): their activity; empty, none.
+    std::string knockback;
 };
 
 // The weapon class NPC models name a gun's activities by
@@ -330,6 +333,16 @@ public:
     // leap): combat neither moves them, has them attack, nor counts what
     // they see meanwhile.
     void set_busy(std::function<bool(sim::EntityId)> busy) { busy_ = std::move(busy); }
+    // NPCs whose own SelectSchedule comes before the melee's choice
+    // (game::Andrei): at the end of each of its melee schedules it is asked
+    // first, and true means it began a move of its own (busy from then on).
+    void set_chooser(std::function<bool(sim::EntityId)> chooser) { chooser_ = std::move(chooser); }
+    // When NPC `id`'s last melee attack began (m_flLastAttackTime, stamped
+    // as an ordinary swing starts); far in the past if none has.
+    float last_attack(sim::EntityId id) const {
+        const auto it = fighters_.find(id);
+        return it == fighters_.end() ? -1e9f : it->second.brain.last_attack;
+    }
     bool throw_due(sim::EntityId id, float time) const;
     void charge(sim::EntityId id, float time);
     void release(sim::World& world, sim::EntityId id, float time, std::mt19937& rng);
@@ -602,6 +615,7 @@ private:
     std::map<sim::EntityId, int> sightings_;
     std::function<bool(sim::EntityId)> handled_;
     std::function<bool(sim::EntityId)> busy_;
+    std::function<bool(sim::EntityId)> chooser_;
     std::vector<Bullet> bullets_;
     std::uint32_t bullet_number_ = 0;
     std::vector<EnergyBall> balls_;

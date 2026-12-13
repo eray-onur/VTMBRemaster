@@ -373,9 +373,13 @@ NpcCombat::Fighter* NpcCombat::fighter(sim::World& world, sim::EntityId id) {
         return nullptr;
     }
     // The weapon's activities: its anim_prefix in capitals (TIREIRON), or
-    // that plural (fist: FISTS, claw: CLAWS).
+    // that plural (fist: FISTS, claw: CLAWS); a model with neither, the
+    // plain ACT_MELEE_ATTACK the weapon's falls back on (activity_chain's
+    // last; Andrei's beast, docs/scripting/andrei.md), its other
+    // activities still sought as the weapon's first.
     const std::string model = formats::normalize_game_path(e->value("model"));
-    for (const std::string& suffix : {upper(item->second.anim_prefix), upper(item->second.anim_prefix) + "S"}) {
+    const std::string prefix = upper(item->second.anim_prefix);
+    for (const std::string& suffix : {prefix, prefix + "S", std::string()}) {
         MeleeMoves moves = MeleeMoves::load(files_, model, suffix);
         if (moves.ground().empty()) {
             continue;
@@ -384,7 +388,7 @@ NpcCombat::Fighter* NpcCombat::fighter(sim::World& world, sim::EntityId id) {
         Fighter f;
         f.moves = std::move(moves);
         f.weapon = sim::MeleeWeapon::from_activation(item->second.activations[item->second.primary()]);
-        f.suffix = suffix;
+        f.suffix = suffix.empty() ? prefix : suffix;
         return &fighters_.emplace(id, std::move(f)).first->second;
     }
     return nullptr;
@@ -397,7 +401,12 @@ void NpcCombat::refit(sim::World& world, sim::EntityId id) {
     if (it == fighters_.end() || !e || it->second.suffix.empty()) {
         return;
     }
-    MeleeMoves moves = MeleeMoves::load(files_, formats::normalize_game_path(e->value("model")), it->second.suffix);
+    // Its weapon's, else the plain ones (a model naming them by no weapon).
+    const std::string path = formats::normalize_game_path(e->value("model"));
+    MeleeMoves moves = MeleeMoves::load(files_, path, it->second.suffix);
+    if (moves.ground().empty() && !it->second.ranged) {
+        moves = MeleeMoves::load(files_, path, "");
+    }
     if (!moves.ground().empty()) {
         // The swing under way is one of the old moves': it ends with them.
         it->second.fighter.stop();
@@ -1202,6 +1211,10 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
         std::optional<float> run_to;
         if (brawls) {
             run_to = brawl_think(world, actions, foe, id, f, *e, time, rng);
+            if (busy_ && busy_(id)) {
+                f.brain.doing = Brawl::None; // Its own move began at the choice (set_chooser).
+                continue;
+            }
         } else {
             brawl_leave(id, f);
         }

@@ -282,11 +282,11 @@ OpenBL does the same: `sim::Npc` takes the input, makes the double where the bos
   4. The boss's wait and `SET_AS_MONSTER`: the beast's model for himself.
   5. `ACT_IDLE` for 0.1 s, then `SCHED_VSABBATLEADER_RUN_TO_TOP`, where his fight begins.
 
-OpenBL does the change: `sim::Npc` takes the input (the relationship, the mouthless model, the double), and the viewer holds him through it in his `ACT_ANDREI_TRANSFORM` pose and stands him idle at its end. Until 2026-12-13 the input did nothing: Andrei stayed human and fought with his attack item's fists. Test: `tests/test_sim.cpp` (Andrei's change).
+OpenBL does the change: `sim::Npc` takes the input (the relationship, the mouthless model, the double), and the viewer holds him through it in his `ACT_ANDREI_TRANSFORM` pose. At its end `game::Andrei` takes him: his fight is in [andrei.md](andrei.md). Until 2026-12-13 the input did nothing: Andrei stayed human and fought with his attack item's fists. Test: `tests/test_sim.cpp` (Andrei's change).
 
 - *OpenBL's:* the original names the mouthless model without `.mdl`, which the engine fails to load, drawing its missing-model marker instead ([ORIGINAL_ISSUES.md](../ORIGINAL_ISSUES.md)); OpenBL uses `andrei_no_mouth.mdl`. A second input while the change lasts is not taken.
 - Not carried over: the untargetable flags, which OpenBL does not model.
-- **Not built: his fight in the beast's form.** That is the class's own AI: 14 schedules (running to the top and the bottom of the arena, the archway teleports, diving into the blood and out again after a warning splash, jumping up and down, roaring, the charge), its picks of archways and dive points, its jump checks, and the blood pool's emitters. The beast's attacks are plain `ACT_MELEE_ATTACK` sequences, which OpenBL's NPC melee does not take for his `item_w_sabbatleader_attack` (`anim_prefix` `fist`). So after the change he stands idle where he changed.
+- **His fight in the beast's form**, the class's own AI (the runs round the arena, the archway teleports, the dive into the blood, the leaps, the roar, the charge), is in [andrei.md](andrei.md). Not built until 2026-12-13: after the change he stood idle where he changed.
 
 Code: `sim::Player::wolf_tick` (the state: `wolf`, `wolf_body`, `wolf_morph_start`, `wolf_morph_to_beast`), `anim::morph_skeletons` (step 2), `render::PlayerBody::morph_model` and `morph` (the double, the fades), the viewer (the beast as the body, its moves and stances, the burst, the view). Tests: `tests/test_frenzy.cpp` (the war form), `tests/test_animation.cpp` (two skeletons changing).
 

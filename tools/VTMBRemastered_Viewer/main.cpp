@@ -45,6 +45,7 @@
 #include "openbl/game/npc_places.hpp"
 #include "openbl/game/followers.hpp"
 #include "openbl/game/npc_voices.hpp"
+#include "openbl/game/andrei.hpp"
 #include "openbl/game/chang_brothers.hpp"
 #include "openbl/render/beam_renderer.hpp"
 #include "openbl/sim/beam.hpp"
@@ -1078,6 +1079,7 @@ public:
         pvs_cluster_ = -2;
         scripted_.reset(npc_combat_.graph());
         chang_.reset();
+        andrei_.reset();
         zombies_.reset();
         grab_view_held_ = false;
         boss_bars_.reset();
@@ -1098,8 +1100,14 @@ public:
             // A boss changing shape stands through it (its schedule has no
             // interrupts: SCHED_VSABBATLEADER_TRANSFORM_TO_BEAST).
             const auto* npc = dynamic_cast<const sim::Npc*>(simulation_->entity(id));
-            return chang_.busy(id) || still_speaking_ == id || discipline_victims_.held(id) ||
+            return chang_.busy(id) || andrei_.busy(id) || still_speaking_ == id || discipline_victims_.held(id) ||
                    stealth_kill_.victim() == id || (npc && npc->transform_start() >= 0);
+        });
+        // Andrei's beast picks his own schedules first at the end of each of
+        // the melee's (docs/scripting/andrei.md#his-choice).
+        npc_combat_.set_chooser([this](sim::EntityId id) {
+            sim::Player* p = simulation_->player();
+            return p && andrei_.choose(*simulation_, npc_actions_, npc_combat_, *p, id, fight_clock_, melee_rng_);
         });
         // Nor does the NPC talked to, one held, or one in a script react to
         // what it hears.
@@ -4272,6 +4280,7 @@ private:
     std::map<std::uint32_t, std::size_t> bullet_trails_; // Bullets in flight: their trail effects.
     std::map<std::uint32_t, std::size_t> ball_trails_;   // Energy balls in flight: theirs.
     std::map<sim::EntityId, CharacterEffect> charge_effects_; // The ball charging in a thrower's hand.
+    std::map<sim::EntityId, std::vector<CharacterEffect>> andrei_glow_; // His charge in both hands.
     std::map<sim::EntityId, std::pair<std::string, CharacterEffect>> aura_effects_; // Auspex's, by character.
     // env_particles the scripts turn on (sim::EnvParticle; docs/PARTICLES.md#scripted-effects):
     // the start last seen and the effect running, by entity.
@@ -5665,6 +5674,33 @@ private:
             if (auto fx = start_effect("chang_ball_charge_emitter", static_cast<std::int32_t>(id), "Bip01 R Hand", false,
                                        {}, -1.0f)) {
                 charge_effects_.emplace(id, std::move(*fx));
+            }
+        }
+        // Andrei's charge: Andrei_powerup_emitter in each hand from
+        // CHARGE_INTO to the release, which kills them (KillBodyEmitters,
+        // 0x103c7150: turned off, gone a tenth of a second later).
+        for (auto it = andrei_glow_.begin(); it != andrei_glow_.end();) {
+            if (!andrei_.charging(it->first)) {
+                for (const CharacterEffect& fx : it->second) {
+                    particles_->remove(fx.index);
+                }
+                it = andrei_glow_.erase(it);
+            } else {
+                for (const CharacterEffect& fx : it->second) {
+                    place_effect(fx);
+                }
+                ++it;
+            }
+        }
+        for (sim::EntityId id = 0; id < simulation_->entity_count(); ++id) {
+            if (!andrei_.charging(id) || andrei_glow_.contains(id)) {
+                continue;
+            }
+            std::vector<CharacterEffect>& glow = andrei_glow_[id];
+            for (const char* bone : {"Bip01 L Hand", "Bip01 R Hand"}) {
+                if (auto fx = start_effect("Andrei_powerup_emitter", static_cast<std::int32_t>(id), bone, false, {}, -1.0f)) {
+                    glow.push_back(std::move(*fx));
+                }
             }
         }
         // The player's own timed ones (a cast's Effect_Src_Instant: its
@@ -7573,6 +7609,22 @@ private:
                 std::cout << "combat: " << line << "\n";
             }
             lap("npcs: chang");
+            // Andrei's beast (docs/scripting/andrei.md).
+            for (const game::NpcBlow& blow :
+                 andrei_.update(*simulation_, npc_actions_, npc_combat_, *player, time, dt, melee_rng_)) {
+                resolve_npc_blow(*player, blow);
+            }
+            for (const game::Andrei::Effect& fx : andrei_.take_effects()) {
+                if (const auto index = particles_ ? particles_->add(fx.name, fx.at) : std::nullopt) {
+                    timed_effects_.push_back(CharacterEffect{*index, 0, {}, false, CharacterEffect::Screen::No,
+                                                             {0, 0, 0}, time + fx.seconds});
+                    timed_effects_.back().fixed = {fx.at[0], fx.at[1], fx.at[2]};
+                }
+            }
+            for (const std::string& line : andrei_.take_log()) {
+                std::cout << "combat: " << line << "\n";
+            }
+            lap("npcs: andrei");
             // Held by a zombie: the hold's tick, each frame (0x10169960).
             if (player->grabbed_by() != sim::kNoEntity) {
                 player->grab_tick(*simulation_, std::exchange(grab_pressed_, false));
@@ -8143,6 +8195,7 @@ private:
     game::ScriptedSequences scripted_;
     game::ChoreoScenes choreo_;
     game::ChangBrothers chang_;
+    game::Andrei andrei_{gfs_};
     // The zombies (docs/scripting/zombies.md), and the view while one holds
     // the player: third person, as any grapple is seen.
     game::Zombies zombies_{gfs_};
@@ -8502,14 +8555,28 @@ private:
         if (blow.blast) {
             // An energy ball's detonation catching the player: the ball's
             // dice (10 aggravated, DMG_BLAST), whose blast throws them away
-            // from the thrower (the damage effects).
+            // from the thrower (the damage effects). Or a boss's blast
+            // (CausePlayerAOEDamage, 0x103c7230: Andrei's charge), whose
+            // knockback the player always takes, facing as they were.
+            const bool ball = blow.knockback.empty();
             const int taken = player.hurt(*simulation_, *blow.blast, blow.attacker);
             const formats::Vec3 eye = player.eye();
-            sim::play_impact_sound(*simulation_, simulation_->surface_properties().find("flesh"),
-                                   sim::impact_group(*simulation_, "item_w_chang_energy_ball"),
-                                   taken > 0 ? sim::ImpactOutcome::Norm : sim::ImpactOutcome::Soak, player.id(), eye);
+            sim::play_impact_sound(
+                *simulation_, simulation_->surface_properties().find("flesh"),
+                sim::impact_group(*simulation_, ball ? "item_w_chang_energy_ball" : std::string(e->value("additionalequipment"))),
+                taken > 0 ? sim::ImpactOutcome::Norm : sim::ImpactOutcome::Soak, player.id(), eye);
             std::cout << (e->targetname().empty() ? e->classname() : e->targetname())
-                      << "'s energy ball catches you: " << taken << " damage, " << sim::hit_points(*me) << " left\n";
+                      << (ball ? "'s energy ball catches you: " : "'s blast catches you: ") << taken << " damage, "
+                      << sim::hit_points(*me) << " left";
+            const game::MeleeAttack* r = ball ? nullptr : melee_moves_.reaction(blow.knockback);
+            if (r && !player.dead()) {
+                fighter_.recoil(*r, player_clock_);
+                faced_attack_ = fighter_.count();
+                attack_yaw_ = player.facing();
+                npc_combat_.player_knocked(fight_clock_ + r->duration);
+                std::cout << " (" << r->label << ")";
+            }
+            std::cout << "\n";
             return;
         }
         if (!blow.attack) {
@@ -8595,6 +8662,9 @@ private:
                       << h.through << ", " << taken << " damage, " << sim::hit_points(*me) << " left" << std::endl;
             return;
         }
+        // Every blow that reaches the player, blocked or not, is one more
+        // towards Andrei's roar (MeleeHit's OnVictimHitByMe, 0x10258048).
+        andrei_.landed(blow.attacker);
         const sim::DefenderReaction reaction = sim::defender_reaction(me->rules().health, roll.margin());
         const formats::Vec3 at = player.feet(), from = e->position();
         const game::StruckSide side = game::struck_side(at, player.facing(), from);

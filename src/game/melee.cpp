@@ -50,8 +50,12 @@ MeleeAttack make_attack(const std::shared_ptr<const formats::MdlFile>& file, std
 MeleeMoves MeleeMoves::load(const vfs::GameFileSystem& files, const std::string& model, std::string_view weapon) {
     MeleeMoves moves;
     moves.weapon_ = std::string(weapon);
-    const std::string ground = "ACT_MELEE_ATTACK_" + std::string(weapon);
-    const std::string air = "ACT_MELEE_AIR_ATTACK_" + std::string(weapon);
+    // No weapon: the plain activities (a model naming its attacks by no
+    // weapon, as Andrei's beast does: ACT_MELEE_ATTACK), every sequence
+    // with hit records a step.
+    const std::string tail = weapon.empty() ? std::string() : "_" + std::string(weapon);
+    const std::string ground = "ACT_MELEE_ATTACK" + tail;
+    const std::string air = "ACT_MELEE_AIR_ATTACK" + tail;
     // Depth first through the includes, the first sequence of a label
     // counting (as the model's own sequences come first).
     std::vector<std::string> stack{model}, seen;

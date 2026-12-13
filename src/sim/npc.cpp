@@ -291,8 +291,8 @@ bool Npc::input(World& world, std::string_view name, std::string_view parameter,
     // and starts the boss's change into his beast, the double an
     // npc_VSabbatLeader. Two seconds on he is the beast (SET_AS_MONSTER,
     // 0x103c5dac), and the schedule goes on to the fight's
-    // SCHED_VSABBATLEADER_RUN_TO_TOP, which is not built
-    // (docs/scripting/disciplines.md#the-bosses-change). *OpenBL's:* the
+    // SCHED_VSABBATLEADER_RUN_TO_TOP, where game::Andrei takes him
+    // (docs/scripting/andrei.md). *OpenBL's:* the
     // original names the mouthless model without ".mdl", which the engine's
     // loader does not find, drawing models/error/missing.mdl instead
     // (docs/ORIGINAL_ISSUES.md); the model meant is used. A second input while the change lasts is not taken.

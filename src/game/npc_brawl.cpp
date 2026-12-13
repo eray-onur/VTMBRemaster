@@ -428,6 +428,12 @@ std::optional<float> NpcCombat::brawl_think(sim::World& world, NpcActions& actio
         return running();
     }
 
+    // Its own SelectSchedule first (game::Andrei's): a move of its own.
+    if (chooser_ && chooser_(id)) {
+        ++b.choices;
+        b.doing = Brawl::None;
+        return std::nullopt;
+    }
     // The next choice (SelectScheduleMeleeCombat).
     const Brawl was = b.doing;
     ++b.choices;

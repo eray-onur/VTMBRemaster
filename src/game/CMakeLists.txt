@@ -23,6 +23,7 @@ add_library(openbl_game
     followers.cpp
     npc_voices.cpp
     anim_events.cpp
+    andrei.cpp
     chang_brothers.cpp
     npc_walk.cpp
     choreo_scenes.cpp
