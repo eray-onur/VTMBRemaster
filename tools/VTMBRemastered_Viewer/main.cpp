@@ -3485,20 +3485,22 @@ private:
                           const render::CharacterDrawSettings* character_settings) {
         enum Source : std::uint32_t { kWorld, kProps, kCharacters, kSprites, kParticles };
         world_->draw_water_surfaces(cmd, m, settings_);
-        draw_order_.update({eye.x, eye.y, eye.z});
+        // The 3-D skybox has an order of its own: each is kept while its eye stays put.
+        formats::BspDrawOrder& draw_order = skybox ? sky_draw_order_ : draw_order_;
+        draw_order.update({eye.x, eye.y, eye.z});
         translucent_.clear();
-        world_->collect_translucent(draw_order_, settings_, kWorld, translucent_);
+        world_->collect_translucent(draw_order, settings_, kWorld, translucent_);
         if (props_) {
-            props_->collect_translucent(draw_order_, prop_settings, kProps, translucent_);
+            props_->collect_translucent(draw_order, prop_settings, kProps, translucent_);
         }
         if (characters_ && character_settings) {
-            characters_->collect_translucent(draw_order_, *character_settings, kCharacters, translucent_);
+            characters_->collect_translucent(draw_order, *character_settings, kCharacters, translucent_);
         }
         if (draw_sprites_) {
-            sprites_->collect_translucent(draw_order_, {eye.x, eye.y, eye.z}, skybox, kSprites, translucent_,
+            sprites_->collect_translucent(draw_order, {eye.x, eye.y, eye.z}, skybox, kSprites, translucent_,
                                           settings_.visibility);
         }
-        particles_->collect_translucent(draw_order_, {eye.x, eye.y, eye.z}, skybox, kParticles, translucent_,
+        particles_->collect_translucent(draw_order, {eye.x, eye.y, eye.z}, skybox, kParticles, translucent_,
                                         settings_.visibility);
         render::sort_back_to_front(translucent_);
         world_->begin_translucent(cmd, m, settings_);
@@ -3594,7 +3596,7 @@ private:
     bool draw_sprites_ = true; // false: --no-sprites.
     bool prop_fade_ = true;    // false: --no-prop-fade.
     bool area_portals_ = true; // false: --no-area-portals (every portal stays open).
-    formats::BspDrawOrder draw_order_{bsp_};
+    formats::BspDrawOrder draw_order_{bsp_}, sky_draw_order_{bsp_};
     std::optional<render::LightStyles> light_styles_; // Set once the map is parsed.
     std::array<float, render::LightStyles::kCount> frame_styles_{};
     // The stealth's light samples, one a frame in turn (set_player_light).

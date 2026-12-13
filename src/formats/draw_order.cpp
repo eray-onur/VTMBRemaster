@@ -8,34 +8,57 @@ BspDrawOrder::BspDrawOrder(const BspFile& bsp)
     : bsp_(bsp), leaf_slots_(bsp.leafs.size(), 0), node_slots_(bsp.nodes.size(), 0) {}
 
 void BspDrawOrder::update(const Vec3& eye) {
-    leaf_slots_.resize(bsp_.leafs.size(), 0); // The BSP may have been filled in after construction.
-    node_slots_.resize(bsp_.nodes.size(), 0);
-    std::uint32_t slot = 0;
-    if (!bsp_.models.empty()) {
-        visit(bsp_.models[0].head_node, eye, slot, 0);
-    }
-}
-
-void BspDrawOrder::visit(std::int32_t node, const Vec3& eye, std::uint32_t& slot, int depth) {
-    if (node < 0) {
-        const auto leaf = static_cast<std::size_t>(-static_cast<std::int64_t>(node) - 1);
-        if (leaf < leaf_slots_.size()) {
-            leaf_slots_[leaf] = slot++;
-        }
+    const bool resized = leaf_slots_.size() != bsp_.leafs.size() || node_slots_.size() != bsp_.nodes.size();
+    if (!resized && eye_ == eye && nodes_.size() == bsp_.nodes.size()) {
         return;
     }
-    const auto n = static_cast<std::size_t>(node);
-    if (n >= bsp_.nodes.size() || depth > 1024) {
-        return; // Malformed tree.
+    eye_ = eye;
+    leaf_slots_.resize(bsp_.leafs.size(), 0); // The BSP may have been filled in after construction.
+    node_slots_.resize(bsp_.nodes.size(), 0);
+    if (nodes_.size() != bsp_.nodes.size()) {
+        nodes_.resize(bsp_.nodes.size());
+        for (std::size_t i = 0; i < nodes_.size(); ++i) {
+            const BspNode& bn = bsp_.nodes[i];
+            const BspPlane& p = bsp_.planes[static_cast<std::size_t>(bn.plane)];
+            nodes_[i] = {{p.normal[0], p.normal[1], p.normal[2]}, p.dist, bn.children};
+        }
     }
-    const BspNode& bn = bsp_.nodes[n];
-    const BspPlane& p = bsp_.planes[static_cast<std::size_t>(bn.plane)];
-    const float d = p.normal[0] * eye[0] + p.normal[1] * eye[1] + p.normal[2] * eye[2] - p.dist;
-    const int near_side = d >= 0 ? 0 : 1;
-    // Far side first, then the faces on the plane, then the side the eye is on.
-    visit(bn.children[static_cast<std::size_t>(1 - near_side)], eye, slot, depth + 1);
-    node_slots_[n] = slot++;
-    visit(bn.children[static_cast<std::size_t>(near_side)], eye, slot, depth + 1);
+    if (bsp_.models.empty()) {
+        return;
+    }
+    // In order, far side first, then the faces on the node's plane, then the
+    // side the eye is on; a stack in place of recursion.
+    struct Step {
+        std::int32_t node;
+        std::int32_t depth; // Of the node; below 0 for the slot of its faces.
+    };
+    std::vector<Step> stack{{bsp_.models[0].head_node, 0}};
+    std::uint32_t slot = 0;
+    while (!stack.empty()) {
+        const Step step = stack.back();
+        stack.pop_back();
+        if (step.depth < 0) {
+            node_slots_[static_cast<std::size_t>(step.node)] = slot++;
+            continue;
+        }
+        if (step.node < 0) {
+            const auto leaf = static_cast<std::size_t>(-static_cast<std::int64_t>(step.node) - 1);
+            if (leaf < leaf_slots_.size()) {
+                leaf_slots_[leaf] = slot++;
+            }
+            continue;
+        }
+        const auto n = static_cast<std::size_t>(step.node);
+        if (n >= nodes_.size() || step.depth > 1024) {
+            continue; // Malformed tree.
+        }
+        const Node& node = nodes_[n];
+        const float d = node.normal[0] * eye[0] + node.normal[1] * eye[1] + node.normal[2] * eye[2] - node.dist;
+        const int near_side = d >= 0 ? 0 : 1;
+        stack.push_back({node.children[static_cast<std::size_t>(near_side)], step.depth + 1});
+        stack.push_back({step.node, -1});
+        stack.push_back({node.children[static_cast<std::size_t>(1 - near_side)], step.depth + 1});
+    }
 }
 
 std::uint32_t BspDrawOrder::nearest_slot(const std::vector<std::uint32_t>& leaves) const {

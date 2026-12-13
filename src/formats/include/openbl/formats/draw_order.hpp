@@ -9,7 +9,9 @@
 
 #include "openbl/formats/bsp.hpp"
 
+#include <array>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 namespace openbl::formats {
@@ -20,6 +22,7 @@ public:
 
     // Recomputes the order for a viewpoint (`bsp` as it is now; it may have
     // been filled in after construction). Slots grow from back to front.
+    // The same viewpoint as last time keeps the order it has.
     void update(const Vec3& eye);
 
     std::uint32_t leaf_slot(std::size_t leaf) const { return leaf_slots_[leaf]; }
@@ -30,11 +33,18 @@ public:
     std::uint32_t nearest_slot(const std::vector<std::uint32_t>& leaves) const;
 
 private:
-    void visit(std::int32_t node, const Vec3& eye, std::uint32_t& slot, int depth);
+    // A node's plane and children side by side, walked every frame.
+    struct Node {
+        std::array<float, 3> normal{};
+        float dist = 0;
+        std::array<std::int32_t, 2> children{};
+    };
 
     const BspFile& bsp_;
+    std::vector<Node> nodes_;
     std::vector<std::uint32_t> leaf_slots_;
     std::vector<std::uint32_t> node_slots_;
+    std::optional<Vec3> eye_; // The order's.
 };
 
 // For each face of the world model (model 0): the node it lies on, or -1.
