@@ -413,6 +413,7 @@ public:
     ~VulkanDevice() override {
         if (device_) {
             vkDeviceWaitIdle(device_);
+            flush_uploads();
             gamma_group_.reset();
             gamma_source_.reset();
             gamma_pipeline_.reset();
@@ -462,6 +463,27 @@ public:
     Format color_format() const override { return from_vk(swapchain_format_); }
     Format depth_format() const override { return Format::D32_Float; }
     void wait_idle() override { vkDeviceWaitIdle(device_); }
+    void begin_uploads() override { batching_ = true; }
+    void end_uploads() override {
+        flush_uploads();
+        batching_ = false;
+    }
+    // Waits for the batch's uploads and frees what they read.
+    void flush_uploads() {
+        if (batch_commands_.empty() && batch_staging_.empty()) {
+            return;
+        }
+        check(vkQueueWaitIdle(queue_), "vkQueueWaitIdle (uploads)");
+        for (VkCommandBuffer cmd : batch_commands_) {
+            vkFreeCommandBuffers(device_, upload_pool_, 1, &cmd);
+        }
+        for (const Staging& staging : batch_staging_) {
+            vmaDestroyBuffer(allocator_, staging.buffer, staging.allocation);
+        }
+        batch_commands_.clear();
+        batch_staging_.clear();
+        batch_bytes_ = 0;
+    }
 
     std::unique_ptr<Buffer> create_buffer(const BufferDesc& desc, std::span<const std::byte> data) override {
         if (desc.size == 0 || data.size() > desc.size) {
@@ -1162,6 +1184,7 @@ private:
         VkBuffer buffer = VK_NULL_HANDLE;
         VmaAllocation allocation = nullptr;
         void* mapped = nullptr;
+        std::size_t size = 0;
     };
 
     void create_instance() {
@@ -1574,6 +1597,7 @@ private:
         VmaAllocationInfo out{};
         check(vmaCreateBuffer(allocator_, &info, &alloc, &s.buffer, &s.allocation, &out), "staging buffer");
         s.mapped = out.pMappedData;
+        s.size = size;
         return s;
     }
 
@@ -1607,6 +1631,12 @@ private:
             defer([d = device_, pool = upload_pool_, cmd] { vkFreeCommandBuffers(d, pool, 1, &cmd); });
             return false;
         }
+        if (batching_) {
+            // In a batch (begin_uploads): kept until it is flushed.
+            check(vkQueueSubmit2(queue_, 1, &submit, VK_NULL_HANDLE), "vkQueueSubmit2 (upload)");
+            batch_commands_.push_back(cmd);
+            return false;
+        }
         check(vkQueueSubmit2(queue_, 1, &submit, upload_fence_), "vkQueueSubmit2 (upload)");
         check(vkWaitForFences(device_, 1, &upload_fence_, VK_TRUE, UINT64_MAX), "vkWaitForFences (upload)");
         check(vkResetFences(device_, 1, &upload_fence_), "vkResetFences");
@@ -1619,6 +1649,12 @@ private:
     void release_staging(const Staging& staging, bool done) {
         if (done) {
             vmaDestroyBuffer(allocator_, staging.buffer, staging.allocation);
+        } else if (batching_ && !in_frame_) {
+            batch_staging_.push_back(staging);
+            batch_bytes_ += staging.size;
+            if (batch_bytes_ >= kUploadBatchBytes) {
+                flush_uploads();
+            }
         } else {
             defer([a = allocator_, b = staging.buffer, m = staging.allocation] { vmaDestroyBuffer(a, b, m); });
         }
@@ -1704,6 +1740,13 @@ private:
     std::uint64_t frame_counter_ = 0;
     std::uint32_t image_index_ = 0;
     bool in_frame_ = false;
+    // begin_uploads' batch: its submitted transfers and their sources, and
+    // how much they hold (flushed past kUploadBatchBytes).
+    bool batching_ = false;
+    std::vector<VkCommandBuffer> batch_commands_;
+    std::vector<Staging> batch_staging_;
+    std::size_t batch_bytes_ = 0;
+    static constexpr std::size_t kUploadBatchBytes = std::size_t{64} << 20;
     VulkanCommandList command_list_;
 
     bool capture_requested_ = false;

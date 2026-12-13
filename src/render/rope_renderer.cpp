@@ -1,6 +1,7 @@
 #include "openbl/render/rope_renderer.hpp"
 
 #include "openbl/anim/rope.hpp"
+#include "openbl/core/jobs.hpp"
 #include "openbl/formats/path.hpp"
 #include "openbl/render/prop_lighting.hpp"
 
@@ -94,6 +95,18 @@ RopeRenderer::RopeRenderer(rhi::Device& device, MaterialSystem& materials, const
     constexpr std::array<std::array<float, 3>, 3> kIdentity{{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
     // Vertices and indices per (material, skybox), batched afterwards.
     std::map<std::pair<const RenderMaterial*, bool>, std::pair<std::vector<Vertex>, std::vector<std::uint32_t>>> groups;
+    // The ropes, their shapes settled and their nodes' light traced afterwards.
+    struct Rope {
+        const RenderMaterial* material;
+        V3 a, b;
+        float slack;
+        int subdiv;
+        float width, texture_scale;
+        std::vector<V3> nodes;
+        // Each node's light: the mean of its ambient cube's faces with every light folded in.
+        std::vector<std::array<float, 3>> mean_light;
+    };
+    std::vector<Rope> ropes;
     for (const auto& e : bsp.entities) {
         const std::string cls = value(e, "classname");
         if (cls != "keyframe_rope" && cls != "move_rope") {
@@ -108,23 +121,15 @@ RopeRenderer::RopeRenderer(rhi::Device& device, MaterialSystem& materials, const
             ++stats_.missing_materials;
             continue;
         }
-        const V3 a = vec3(value(e, "origin"));
-        const V3 b = vec3(value(*next->second, "origin"));
-        const float slack = number(e, "Slack", 25.0f) * kSlackFraction;
-        const int subdiv = static_cast<int>(number(e, "Subdiv", 2.0f));
-        const float width = number(e, "Width", 2.0f);
-        const float texture_scale = std::max(number(e, "TextureScale", 1.0f), 1e-3f);
-        const float texture_height = static_cast<float>(m.base->desc().height);
-
-        const auto nodes = anim::rope_rest_nodes(a, b, slack, subdiv);
-        const float link = distance(nodes[0], nodes[1]);
-        const int steps = std::clamp(static_cast<int>(std::ceil(link / kCurveStep)), 2, 16);
-        const auto curve = anim::rope_curve(nodes, steps);
-
-        // The light at each node: the mean of its ambient cube's faces with
-        // every light folded in, encoded, clamped to the material's range.
-        std::vector<std::array<float, 3>> node_light;
-        for (const V3& p : nodes) {
+        ropes.push_back({&m, vec3(value(e, "origin")), vec3(value(*next->second, "origin")),
+                         number(e, "Slack", 25.0f) * kSlackFraction, static_cast<int>(number(e, "Subdiv", 2.0f)),
+                         number(e, "Width", 2.0f), std::max(number(e, "TextureScale", 1.0f), 1e-3f), {}, {}});
+    }
+    // Settled and traced on every thread: each rope is its own.
+    core::JobPool::shared().parallel_for(ropes.size(), [&](std::size_t r) {
+        Rope& rope = ropes[r];
+        rope.nodes = anim::rope_rest_nodes(rope.a, rope.b, rope.slack, rope.subdiv);
+        for (const V3& p : rope.nodes) {
             const ModelLighting l = lighting.sample(p, kIdentity);
             std::array<float, 3> c{};
             for (const auto& face : l.folded.color) {
@@ -132,6 +137,25 @@ RopeRenderer::RopeRenderer(rhi::Device& device, MaterialSystem& materials, const
                     c[ch] += face[ch] / 6.0f;
                 }
             }
+            rope.mean_light.push_back(c);
+        }
+    });
+
+    for (const Rope& rope : ropes) {
+        const RenderMaterial& m = *rope.material;
+        const V3& a = rope.a;
+        const std::vector<V3>& nodes = rope.nodes;
+        const float width = rope.width;
+        const float texture_scale = rope.texture_scale;
+        const float texture_height = static_cast<float>(m.base->desc().height);
+
+        const float link = distance(nodes[0], nodes[1]);
+        const int steps = std::clamp(static_cast<int>(std::ceil(link / kCurveStep)), 2, 16);
+        const auto curve = anim::rope_curve(nodes, steps);
+
+        // Encoded, clamped to the material's range.
+        std::vector<std::array<float, 3>> node_light;
+        for (std::array<float, 3> c : rope.mean_light) {
             for (float& v : c) {
                 v = std::clamp(std::pow(std::max(v, 0.0f), 1.0f / 2.2f), m.min_light, m.max_light);
             }

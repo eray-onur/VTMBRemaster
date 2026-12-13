@@ -1,6 +1,7 @@
 #include "openbl/render/world_renderer.hpp"
 
 #include "half.hpp"
+#include "openbl/core/jobs.hpp"
 
 #include "openbl_water_ps.h"
 #include "openbl_water_vs.h"
@@ -720,7 +721,12 @@ WorldRenderer::WorldRenderer(rhi::Device& device, MaterialSystem& materials, con
             }
         }
     }
-    std::map<std::tuple<const RenderMaterial*, bool, std::int32_t>, std::vector<formats::BspDecalPiece>> decal_pieces;
+    struct Decal {
+        const RenderMaterial* material;
+        formats::Vec3 at;
+        std::vector<formats::BspDecalPiece> pieces;
+    };
+    std::vector<Decal> decals;
     for (const auto& e : bsp.entities) {
         const auto cls = e.find("classname");
         const auto texture = e.find("texture");
@@ -735,14 +741,22 @@ WorldRenderer::WorldRenderer(rhi::Device& device, MaterialSystem& materials, con
         }
         formats::Vec3 at{};
         std::istringstream(origin->second) >> at[0] >> at[1] >> at[2];
-        const auto& size = mat.base->desc();
-        auto pieces = formats::project_decal(bsp, at, static_cast<float>(size.width) * mat.decal_scale,
-                                             static_cast<float>(size.height) * mat.decal_scale);
-        (pieces.empty() ? stats_.unplaced_decals : stats_.decals) += 1;
-        const bool decal_in_skybox = sky_camera_ && bsp.leafs[bsp.leaf_at(at)].area == sky_camera_->area;
-        for (formats::BspDecalPiece& piece : pieces) {
+        decals.push_back({&mat, at, {}});
+    }
+    // Projected on every thread: each decal is its own, the map only read.
+    core::JobPool::shared().parallel_for(decals.size(), [&](std::size_t i) {
+        Decal& d = decals[i];
+        const auto& size = d.material->base->desc();
+        d.pieces = formats::project_decal(bsp, d.at, static_cast<float>(size.width) * d.material->decal_scale,
+                                          static_cast<float>(size.height) * d.material->decal_scale);
+    });
+    std::map<std::tuple<const RenderMaterial*, bool, std::int32_t>, std::vector<formats::BspDecalPiece>> decal_pieces;
+    for (Decal& d : decals) {
+        (d.pieces.empty() ? stats_.unplaced_decals : stats_.decals) += 1;
+        const bool decal_in_skybox = sky_camera_ && bsp.leafs[bsp.leaf_at(d.at)].area == sky_camera_->area;
+        for (formats::BspDecalPiece& piece : d.pieces) {
             const std::int32_t on = piece.face < decal_face_entity.size() ? decal_face_entity[piece.face] : -1;
-            decal_pieces[{&mat, decal_in_skybox, on}].push_back(std::move(piece));
+            decal_pieces[{d.material, decal_in_skybox, on}].push_back(std::move(piece));
         }
     }
     for (const auto& [key, pieces] : decal_pieces) {

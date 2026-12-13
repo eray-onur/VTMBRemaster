@@ -1,5 +1,6 @@
 #include "openbl/render/prop_renderer.hpp"
 
+#include "openbl/core/jobs.hpp"
 #include "openbl/formats/mesh_decal.hpp"
 #include "openbl/anim/animation.hpp"
 #include "openbl/formats/keyvalues.hpp"
@@ -124,7 +125,7 @@ PropRenderer::PropRenderer(rhi::Device& device, MaterialSystem& materials, const
     auto add = [&](const std::string& path, const formats::Vec3& origin, const formats::Vec3& angles,
                    std::size_t skin, const std::optional<formats::Vec3>& lighting_origin,
                    const formats::BspStaticProp* static_prop, const std::string& pose = {}) {
-        add_instance(bsp, lighting, path, origin, angles, skin, lighting_origin, static_prop, pose);
+        add_instance(bsp, lighting, path, origin, angles, skin, lighting_origin, static_prop, pose, false);
     };
 
     constexpr std::uint8_t kUseLightingOrigin = 0x2;
@@ -167,6 +168,11 @@ PropRenderer::PropRenderer(rhi::Device& device, MaterialSystem& materials, const
         }
     }
     stats_.instances = instances_.size();
+    // Lit on every thread: each instance's light is its own.
+    core::JobPool::shared().parallel_for(instances_.size(), [&](std::size_t i) { trace_light(instances_[i], lighting); });
+    for (const Instance& inst : instances_) {
+        stats_.styled_lighting += inst.styled != nullptr;
+    }
     place_decals(bsp);
 }
 
@@ -174,6 +180,15 @@ void PropRenderer::place_decals(const formats::BspFile& bsp) {
     // Decals the world cannot place (no brush face within 4 units) go on the
     // nearest prop surface within this distance.
     constexpr float kReach = 8.0f;
+    struct Decal {
+        const RenderMaterial* material;
+        formats::Vec3 origin;
+        float width, height;
+        bool on_world = false;
+        Instance* best = nullptr;
+        std::optional<formats::MeshDecal> projected;
+    };
+    std::vector<Decal> decals;
     for (const auto& e : bsp.entities) {
         const auto cls = e.find("classname");
         const auto texture = e.find("texture");
@@ -184,15 +199,19 @@ void PropRenderer::place_decals(const formats::BspFile& bsp) {
         if (mat.missing || mat.skip) {
             continue;
         }
-        const auto origin = parse_vec3(e, "origin");
         const auto& size = mat.base->desc();
-        const float width = static_cast<float>(size.width) * mat.decal_scale;
-        const float height = static_cast<float>(size.height) * mat.decal_scale;
-        if (!formats::project_decal(bsp, origin, width, height).empty()) {
-            continue; // On the world (WorldRenderer draws it).
+        decals.push_back({&mat, parse_vec3(e, "origin"), static_cast<float>(size.width) * mat.decal_scale,
+                          static_cast<float>(size.height) * mat.decal_scale});
+    }
+    // Where each goes, found on every thread: each decal is its own, the
+    // world and the props only read.
+    core::JobPool::shared().parallel_for(decals.size(), [&](std::size_t i) {
+        Decal& decal = decals[i];
+        const formats::Vec3& origin = decal.origin;
+        if (!formats::project_decal(bsp, origin, decal.width, decal.height).empty()) {
+            decal.on_world = true; // WorldRenderer draws it.
+            return;
         }
-        Instance* best = nullptr;
-        std::optional<formats::MeshDecal> best_decal;
         const glm::vec3 o(origin[0], origin[1], origin[2]);
         for (Instance& inst : instances_) {
             const glm::mat4 m = glm::make_mat4(inst.transform.data());
@@ -205,18 +224,19 @@ void PropRenderer::place_decals(const formats::BspFile& bsp) {
             const glm::vec3 z = glm::normalize(glm::vec3(inv * glm::vec4(0, 0, 1, 0)));
             const glm::vec3 y = glm::normalize(glm::vec3(inv * glm::vec4(0, 1, 0, 0)));
             auto d = formats::project_mesh_decal(inst.model->positions, inst.model->triangle_indices,
-                                                 {lo.x, lo.y, lo.z}, width, height, {z.x, z.y, z.z}, {y.x, y.y, y.z},
-                                                 kReach);
-            if (d && (!best_decal || d->distance < best_decal->distance)) {
-                best = &inst;
-                best_decal = std::move(d);
+                                                 {lo.x, lo.y, lo.z}, decal.width, decal.height, {z.x, z.y, z.z},
+                                                 {y.x, y.y, y.z}, kReach);
+            if (d && (!decal.projected || d->distance < decal.projected->distance)) {
+                decal.best = &inst;
+                decal.projected = std::move(d);
             }
         }
-        if (!best) {
-            ++stats_.unplaced_decals;
+    });
+    for (const Decal& decal : decals) {
+        if (decal.on_world) {
             continue;
         }
-        if (!make_decal(*best, mat, *best_decal)) {
+        if (!decal.best || !make_decal(*decal.best, *decal.material, *decal.projected)) {
             ++stats_.unplaced_decals;
             continue;
         }
@@ -292,7 +312,7 @@ bool PropRenderer::add_decal(std::int32_t entity, const std::string& material, c
 bool PropRenderer::add_instance(const formats::BspFile& bsp, const PropLighting& lighting, const std::string& path,
                                 const formats::Vec3& origin, const formats::Vec3& angles, std::size_t skin,
                                 const std::optional<formats::Vec3>& lighting_origin,
-                                const formats::BspStaticProp* static_prop, const std::string& pose) {
+                                const formats::BspStaticProp* static_prop, const std::string& pose, bool light) {
     const Model* model = load_model(path, pose);
     if (!model) {
         return false;
@@ -318,7 +338,11 @@ bool PropRenderer::add_instance(const formats::BspFile& bsp, const PropLighting&
         hi = glm::max(hi, w);
     }
     inst.explicit_lighting_origin = lighting_origin.has_value();
-    light_instance(inst, lighting, lighting_origin);
+    if (light) {
+        light_instance(inst, lighting, lighting_origin);
+    } else {
+        inst.lit_at = lighting_point(inst, lighting_origin);
+    }
     const glm::vec3 c = glm::make_vec3(inst.lit_at.data());
     for (const Mesh& mesh : model->skins[inst.skin]) {
         inst.envmapped = inst.envmapped || mesh.material->envmap;
@@ -340,6 +364,26 @@ bool PropRenderer::add_instance(const formats::BspFile& bsp, const PropLighting&
 
 void PropRenderer::light_instance(Instance& inst, const PropLighting& lighting,
                                   const std::optional<formats::Vec3>& lighting_origin) {
+    inst.lit_at = lighting_point(inst, lighting_origin);
+    const bool was_styled = inst.styled != nullptr;
+    trace_light(inst, lighting);
+    if (inst.styled && !was_styled) {
+        ++stats_.styled_lighting;
+    } else if (!inst.styled && was_styled) {
+        --stats_.styled_lighting;
+    }
+}
+
+std::array<float, 3> PropRenderer::lighting_point(const Instance& inst,
+                                                  const std::optional<formats::Vec3>& lighting_origin) {
+    // The model's centre (or its explicit lighting origin).
+    const glm::mat4 m = glm::make_mat4(inst.transform.data());
+    const glm::vec3 c = lighting_origin ? glm::vec3(glm::make_vec3(lighting_origin->data()))
+                                        : glm::vec3(m * glm::vec4(glm::make_vec3(inst.model->center.data()), 1.0f));
+    return {c.x, c.y, c.z};
+}
+
+void PropRenderer::trace_light(Instance& inst, const PropLighting& lighting) const {
     const Model* model = inst.model;
     const glm::mat4 m = glm::make_mat4(inst.transform.data());
     std::array<std::array<float, 3>, 3> rotation{};
@@ -352,21 +396,14 @@ void PropRenderer::light_instance(Instance& inst, const PropLighting& lighting,
     auto solid = [&](const glm::vec3& p) {
         return (bsp_.leafs[bsp_.leaf_at({p.x, p.y, p.z})].contents & formats::contents::Solid) != 0;
     };
-    // Sample at the model's centre (or its explicit lighting origin).
-    const glm::vec3 c = lighting_origin ? glm::vec3(glm::make_vec3(lighting_origin->data()))
-                                        : glm::vec3(m * glm::vec4(glm::make_vec3(model->center.data()), 1.0f));
-    inst.lit_at = {c.x, c.y, c.z};
+    const glm::vec3 c = glm::make_vec3(inst.lit_at.data());
     if (!solid(c)) {
         LightingInputs inputs = lighting.gather({c.x, c.y, c.z}, rotation);
         inst.lighting = resolve(inputs, lighting.default_styles());
         if (inputs.styled()) {
-            if (!inst.styled) {
-                ++stats_.styled_lighting;
-            }
             inst.styled = std::make_unique<StyledLighting>(StyledLighting{std::move(inputs), lighting.default_styles()});
-        } else if (inst.styled) {
+        } else {
             inst.styled.reset();
-            --stats_.styled_lighting;
         }
     } else {
         // Embedded in the world (e.g. a building wrapped around a brush

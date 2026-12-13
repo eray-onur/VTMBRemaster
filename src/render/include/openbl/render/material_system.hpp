@@ -150,6 +150,14 @@ public:
 
     std::size_t missing_textures() const { return missing_textures_; }
 
+    // Reads the named materials (as material() takes them) and the textures
+    // they name ahead of their use, on core::JobPool's threads together, so
+    // that material() and texture() find them read: a map's load
+    // (map_material_names). What is still unused at end_prefetch is dropped.
+    // The materials and textures made are the same as without it.
+    void prefetch(const std::vector<std::string>& names);
+    void end_prefetch();
+
     // The map's cubemaps (materials/maps/<map>/c<x>_<y>_<z>, and cubemapdefault
     // for "$envmap env_cubemap"). Set before loading materials. World faces
     // use per-cubemap copies of their materials; models take the nearest.
@@ -184,6 +192,7 @@ private:
     RenderMaterial load(const std::string& name, std::optional<formats::Material>& source);
     void register_dynamic(RenderMaterial& material, const formats::Material& source);
     std::optional<formats::VtfTexture> read_vtf(const std::string& path);
+    std::string cubemap_path(const formats::BspCubemap& cubemap) const;
     const rhi::Texture* sphere_cubemap(const std::string& path);
 
     rhi::Device& device_;
@@ -205,6 +214,10 @@ private:
     std::vector<Dynamic> dynamic_;
     std::vector<MaterialParams> params_{MaterialParams{}};
     std::size_t missing_textures_ = 0;
+    // prefetch's materials and textures until they are used (nullopt: no such file).
+    bool prefetching_ = false;
+    std::unordered_map<std::string, std::optional<formats::Material>> prefetched_materials_;
+    std::unordered_map<std::string, std::optional<formats::VtfTexture>> prefetched_textures_;
 };
 
 } // namespace openbl::render

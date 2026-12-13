@@ -17,6 +17,7 @@
 #include "openbl/platform/window.hpp"
 #include "openbl/render/asset_source.hpp"
 #include "openbl/render/character_renderer.hpp"
+#include "openbl/render/map_materials.hpp"
 #include "openbl/render/material_system.hpp"
 #include "openbl/render/particle_renderer.hpp"
 #include "openbl/render/texture_upload.hpp"
@@ -985,12 +986,16 @@ public:
         session_.set_walk_ups(true); // NPCs walk up to talk: this scene walks them.
         const std::string path = "maps/" + session.map() + ".bsp";
         const auto start = std::chrono::steady_clock::now();
+        // The map's buffers and textures are waited for together, at the end.
+        std::optional<rhi::UploadBatch> uploads(std::in_place, device);
         light_styles_.emplace(bsp_);
         pak_ = std::make_unique<formats::ZipArchive>(bsp_.pakfile);
         assets_ = std::make_unique<render::AssetSource>(gfs, pak_.get());
         materials_ = std::make_unique<render::MaterialSystem>(device, *assets_);
         // Cubemaps for environment maps (docs/RENDERING.md).
         materials_->set_map(std::filesystem::path(path).stem().string(), bsp_.cubemaps);
+        // What the renderers below load, read on every thread first.
+        materials_->prefetch(render::map_material_names(*assets_, bsp_));
         world_ = std::make_unique<render::WorldRenderer>(device, *materials_, bsp_, options.shown);
         world_fog_ = render::Fog::from_entity(bsp_.entities.at(0));
         world_fog_.enabled = world_fog_.enabled && options.fog;
@@ -1251,6 +1256,8 @@ public:
         }
         std::cout << "simulation: " << st.entities << " entities (" << generic << " of "
                   << st.generic_classes.size() << " classes without behaviour yet), " << st.outputs << " outputs\n";
+        materials_->end_prefetch();
+        uploads.reset();
         std::cout << "loaded in " << std::chrono::duration<float>(std::chrono::steady_clock::now() - start).count()
                   << " s\n";
     }

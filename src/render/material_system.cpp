@@ -1,5 +1,6 @@
 #include "openbl/render/material_system.hpp"
 
+#include "openbl/core/jobs.hpp"
 #include "openbl/formats/error.hpp"
 #include "openbl/formats/image_decode.hpp"
 #include "openbl/formats/path.hpp"
@@ -13,6 +14,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <sstream>
+#include <unordered_set>
 
 namespace openbl::render {
 
@@ -40,6 +42,21 @@ std::optional<formats::Material> read_material(const AssetSource& assets, const 
         return formats::apply_vmt_patch(*base, mat);
     }
     return mat;
+}
+
+// A texture's VTF: put together from its .tth and .ttz, else its .vtf;
+// nullopt if it has neither. Throws formats::FormatError if malformed.
+std::optional<formats::VtfTexture> load_vtf(const AssetSource& assets, const std::string& path) {
+    if (auto tth = assets.read(path + ".tth")) {
+        const auto ttz = assets.read(path + ".ttz");
+        auto assembled =
+            formats::assemble_vtf(*tth, ttz ? std::optional(std::span<const std::byte>(*ttz)) : std::nullopt);
+        return formats::VtfTexture::parse(std::move(assembled.data));
+    }
+    if (auto vtf = assets.read(path + ".vtf")) {
+        return formats::VtfTexture::parse(std::move(*vtf));
+    }
+    return std::nullopt;
 }
 
 } // namespace
@@ -143,6 +160,11 @@ void MaterialSystem::set_map(const std::string& map_name, const std::vector<form
     cubemaps_ = cubemaps;
 }
 
+std::string MaterialSystem::cubemap_path(const formats::BspCubemap& cubemap) const {
+    return map_dir_ + "c" + std::to_string(cubemap.origin[0]) + "_" + std::to_string(cubemap.origin[1]) + "_" +
+           std::to_string(cubemap.origin[2]);
+}
+
 const rhi::Texture* MaterialSystem::nearest_cubemap(const std::array<float, 3>& position) {
     const formats::BspCubemap* best = nullptr;
     float best_d2 = 0.0f;
@@ -158,9 +180,7 @@ const rhi::Texture* MaterialSystem::nearest_cubemap(const std::array<float, 3>& 
         }
     }
     if (best) {
-        const std::string path = map_dir_ + "c" + std::to_string(best->origin[0]) + "_" + std::to_string(best->origin[1]) +
-                                 "_" + std::to_string(best->origin[2]);
-        if (const auto* t = texture(path); t && t->desc().cube) {
+        if (const auto* t = texture(cubemap_path(*best)); t && t->desc().cube) {
             return t;
         }
     }
@@ -172,20 +192,101 @@ const rhi::Texture* MaterialSystem::nearest_cubemap(const std::array<float, 3>& 
 }
 
 std::optional<formats::VtfTexture> MaterialSystem::read_vtf(const std::string& path) {
+    if (auto it = prefetched_textures_.find(path); it != prefetched_textures_.end()) {
+        auto vtf = std::move(it->second);
+        prefetched_textures_.erase(it);
+        return vtf;
+    }
     try {
-        if (auto tth = assets_.read(path + ".tth")) {
-            const auto ttz = assets_.read(path + ".ttz");
-            auto assembled =
-                formats::assemble_vtf(*tth, ttz ? std::optional(std::span<const std::byte>(*ttz)) : std::nullopt);
-            return formats::VtfTexture::parse(std::move(assembled.data));
-        }
-        if (auto vtf = assets_.read(path + ".vtf")) {
-            return formats::VtfTexture::parse(std::move(*vtf));
-        }
+        return load_vtf(assets_, path);
     } catch (const formats::FormatError& e) {
         std::fprintf(stderr, "texture %s: %s\n", path.c_str(), e.what());
     }
     return std::nullopt;
+}
+
+void MaterialSystem::prefetch(const std::vector<std::string>& names) {
+    prefetching_ = true;
+    std::unordered_set<std::string> seen_materials;
+    std::vector<std::string> keys;
+    const auto add_material = [&](std::string_view name) {
+        std::string key = formats::normalize_game_path(name);
+        if (!key.empty() && !materials_.contains(key) && !prefetched_materials_.contains(key) &&
+            seen_materials.insert(key).second) {
+            keys.push_back(std::move(key));
+        }
+    };
+    for (const std::string& name : names) {
+        add_material(name);
+    }
+    std::unordered_set<std::string> seen_textures;
+    std::vector<std::string> paths;
+    const auto add_texture = [&](const std::string& path) {
+        if (!path.empty() && !textures_.contains(path) && !prefetched_textures_.contains(path) &&
+            seen_textures.insert(path).second) {
+            paths.push_back(path);
+        }
+    };
+    for (const formats::BspCubemap& c : cubemaps_) {
+        add_texture(cubemap_path(c));
+    }
+    add_texture(default_envmap_);
+    // Materials, then those they name (water's $bottommaterial, a decal's
+    // $modelmaterial) as the next round.
+    for (int round = 0; round < 3 && !keys.empty(); ++round) {
+        // Unread where reading throws: load() reads it again, and reports it.
+        std::vector<std::optional<std::optional<formats::Material>>> read(keys.size());
+        core::JobPool::shared().parallel_for(keys.size(), [&](std::size_t i) {
+            try {
+                read[i].emplace(read_material(assets_, "materials/" + keys[i] + ".vmt"));
+            } catch (const std::exception&) {
+            }
+        });
+        const std::vector<std::string> round_keys = std::move(keys);
+        keys.clear();
+        for (std::size_t i = 0; i < round_keys.size(); ++i) {
+            if (!read[i]) {
+                continue;
+            }
+            if (const auto& mat = *read[i]) {
+                // The textures load() and register_dynamic() take.
+                for (const char* var : {"$basetexture", "$basetexture2", "$iris", "$texture2", "$bumpmap",
+                                        "$normalmap", "$envmapmask", "$detail", "$dudvmap"}) {
+                    if (auto path = mat->texture_path(var)) {
+                        add_texture(*path);
+                    }
+                }
+                if (auto env = mat->param("$envmap"); env && !env->empty()) {
+                    add_texture(formats::normalize_game_path(*env) == "env_cubemap" ? default_envmap_
+                                                                                    : formats::material_texture_path(*env));
+                }
+                for (const char* var : {"$bottommaterial", "$modelmaterial"}) {
+                    if (auto other = mat->param(var); other && !other->empty()) {
+                        add_material(*other);
+                    }
+                }
+            }
+            prefetched_materials_.emplace(round_keys[i], std::move(*read[i]));
+        }
+    }
+    std::vector<std::optional<std::optional<formats::VtfTexture>>> vtfs(paths.size());
+    core::JobPool::shared().parallel_for(paths.size(), [&](std::size_t i) {
+        try {
+            vtfs[i].emplace(load_vtf(assets_, paths[i]));
+        } catch (const std::exception&) {
+        }
+    });
+    for (std::size_t i = 0; i < paths.size(); ++i) {
+        if (vtfs[i]) {
+            prefetched_textures_.emplace(paths[i], std::move(*vtfs[i]));
+        }
+    }
+}
+
+void MaterialSystem::end_prefetch() {
+    prefetching_ = false;
+    prefetched_materials_.clear();
+    prefetched_textures_.clear();
 }
 
 const rhi::Texture* MaterialSystem::texture(const std::string& path) {
@@ -199,6 +300,9 @@ const rhi::Texture* MaterialSystem::texture(const std::string& path) {
         if (auto vtf = read_vtf(path)) {
             tex = upload_vtf(device_, *vtf);
             texture_alpha_[key] = (vtf->header().flags & (0x1000u | 0x2000u)) != 0; // ONEBITALPHA, EIGHTBITALPHA.
+            if (prefetching_ && vtf->header().frame_count > 1) {
+                prefetched_textures_.emplace(path, std::move(vtf)); // For texture_frames.
+            }
         }
     } catch (const formats::FormatError& e) {
         std::fprintf(stderr, "texture %s: %s\n", path.c_str(), e.what());
@@ -414,7 +518,12 @@ RenderMaterial MaterialSystem::load(const std::string& name, std::optional<forma
     out.base = out.base2 = checker_.get();
 
     try {
-        mat = read_material(assets_, "materials/" + name + ".vmt");
+        if (auto it = prefetched_materials_.find(name); it != prefetched_materials_.end()) {
+            mat = std::move(it->second);
+            prefetched_materials_.erase(it);
+        } else {
+            mat = read_material(assets_, "materials/" + name + ".vmt");
+        }
     } catch (const formats::FormatError& e) {
         std::fprintf(stderr, "material %s: %s\n", name.c_str(), e.what());
     }

@@ -2,6 +2,7 @@ add_library(openbl_render
     character_renderer.cpp
     detail_prop_renderer.cpp
     light_styles.cpp
+    map_materials.cpp
     material_system.cpp
     particle_renderer.cpp
     prop_lighting.cpp

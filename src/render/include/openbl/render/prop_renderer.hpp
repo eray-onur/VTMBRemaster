@@ -223,15 +223,21 @@ private:
     // model has no such sequence.
     std::uint32_t pose_steps(const std::string& path, const std::string& sequence);
     // Places a model (static prop or entity); false if it does not load.
+    // `light` false: only where it is lit from is set (trace_light lights it).
     bool add_instance(const formats::BspFile& bsp, const PropLighting& lighting, const std::string& path,
                       const formats::Vec3& origin, const formats::Vec3& angles, std::size_t skin,
                       const std::optional<formats::Vec3>& lighting_origin, const formats::BspStaticProp* static_prop,
-                      const std::string& pose);
+                      const std::string& pose, bool light = true);
     void place_decals(const formats::BspFile& bsp);
     // Lights `inst` where its transform puts it now: at its model's centre
     // (or `lighting_origin`), else, embedded in the world, from outside each
     // side of its box.
     void light_instance(Instance& inst, const PropLighting& lighting, const std::optional<formats::Vec3>& lighting_origin);
+    // Where light_instance lights `inst` from (its lit_at).
+    static std::array<float, 3> lighting_point(const Instance& inst, const std::optional<formats::Vec3>& lighting_origin);
+    // light_instance's tracing, from inst.lit_at: touches nothing but `inst`,
+    // so instances may be lit on several threads at once.
+    void trace_light(Instance& inst, const PropLighting& lighting) const;
     // The box it is culled by and the leaves it is seen from, where it is now.
     void fit_box(Instance& inst) const;
     // Fills shader_data_ and instance_blocks_ for `settings`; returns the material params rows held.

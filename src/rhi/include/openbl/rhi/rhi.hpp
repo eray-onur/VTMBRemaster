@@ -212,6 +212,12 @@ public:
     // `mips` holds the data for each mip level, largest first; missing levels stay undefined.
     virtual std::unique_ptr<Texture> create_texture(const TextureDesc& desc,
                                                     std::span<const std::span<const std::byte>> mips) = 0;
+    // Between begin_uploads and end_uploads (a map's load), buffers and
+    // textures made outside a frame are not waited for one by one: what they
+    // are made from is kept until a batch of them is in flight, or until
+    // end_uploads, which waits once for all.
+    virtual void begin_uploads() {}
+    virtual void end_uploads() {}
     virtual std::unique_ptr<Sampler> create_sampler(const SamplerDesc& desc) = 0;
     // `samples` above 1 (as many as the device takes, up to 8): drawn
     // multisampled, and resolved into texture() as each pass on it ends.
@@ -251,6 +257,18 @@ public:
     virtual std::optional<CapturedImage> take_capture() = 0;
 
     virtual void wait_idle() = 0;
+};
+
+// Device::begin_uploads for as long as it lives; end_uploads when it goes.
+class UploadBatch {
+public:
+    explicit UploadBatch(Device& device) : device_(device) { device_.begin_uploads(); }
+    ~UploadBatch() { device_.end_uploads(); }
+    UploadBatch(const UploadBatch&) = delete;
+    UploadBatch& operator=(const UploadBatch&) = delete;
+
+private:
+    Device& device_;
 };
 
 } // namespace openbl::rhi
