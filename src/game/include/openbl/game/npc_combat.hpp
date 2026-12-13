@@ -310,6 +310,9 @@ public:
     // where it meets the world or the player (or 8192 units on): their
     // tracers (MakeTracer, 0x10267260, a tracer every shot).
     std::vector<std::array<formats::Vec3, 2>> take_tracers() { return std::exchange(tracers_, {}); }
+    // The NPCs that fired a gun since the last call (shoot, stray_shot), once
+    // a shot: their muzzle flashes' lights.
+    std::vector<sim::EntityId> take_shooters() { return std::exchange(shooters_, {}); }
     // Where the NPCs' shots (hitscan or flying) met the world or a prop
     // since the last call: their impacts and bullet holes (UTIL_ImpactTrace,
     // every shot's end; docs/scripting/damage.md#impact-effects).
@@ -635,6 +638,7 @@ private:
     std::vector<EnergyBall> balls_;
     std::vector<formats::Vec3> bursts_;
     std::vector<std::array<formats::Vec3, 2>> tracers_;
+    std::vector<sim::EntityId> shooters_;
     std::vector<WorldHit> world_hits_;
     std::vector<std::pair<sim::EntityId, Cue>> cues_;
     std::uint32_t ball_number_ = 0;

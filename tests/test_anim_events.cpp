@@ -156,6 +156,12 @@ TEST_CASE("Animation events integration: the shipped models' events, by sequence
     CHECK(thirtyeight.muzzle_smoke == "W_ThirtyEight_Emitter-Smoke");
     CHECK(thirtyeight.view_muzzle_flash == "W_ThirtyEight_Emitter");
     CHECK(rules.item_defs.at("item_w_glock_17c").muzzle_flash.empty());
+    // A crossbow's given empty: its shots make no muzzle flash light; the
+    // Glock's not given (the default emitter) and the .38's do.
+    CHECK(rules.item_defs.at("item_w_crossbow").no_muzzle_flash);
+    CHECK(rules.item_defs.at("item_w_throwing_star").no_muzzle_flash);
+    CHECK_FALSE(rules.item_defs.at("item_w_glock_17c").no_muzzle_flash);
+    CHECK_FALSE(thirtyeight.no_muzzle_flash);
     CHECK(gfs.exists("particles/W_ThirtyEight_Emitter.txt"));
     CHECK(gfs.exists("particles/MuzzleFlash_Emitter.txt"));
 }

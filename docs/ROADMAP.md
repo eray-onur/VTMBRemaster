@@ -256,6 +256,7 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 - [x] Disciplines' particles on the body and in the view (Fortitude's and Protean's views)
 - [x] Potence: Strength per level, its glow on the body, its blows' and killing blows' effects, sounds, flash of light and screen shake
 - [x] Dynamic lights (`te->DynamicLight`) on the world, props and characters
+- [x] Muzzle flash lights: each gun's shot lights its surroundings for 0.05 s from the shooter's first attachment; dynamic lights fall off on world faces (plain and bump-mapped) and models as `engine.dll`'s ([RENDERING.md](RENDERING.md#muzzle-flash-light))
 - [x] Celerity: the world slowed and the player not, its motion blur, others' bullets slow enough to see and dodge from level 3
 - [x] Obfuscate's look: the body seen through, its overlay
 - [x] Auspex: auras within its radius (moods from NPCs' AI not yet), Protean's heat; the casting effects of Auspex and Potence

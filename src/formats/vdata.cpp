@@ -311,6 +311,7 @@ ItemDef parse_item_def(const KvDocument& doc) {
         d.anim_prefix = text(root, "anim_prefix");
         d.criminal_level = number(root, "CriminalLevel");
         d.muzzle_flash = text(root, "muzzleflash_particle");
+        d.no_muzzle_flash = root.find("muzzleflash_particle") && d.muzzle_flash.empty();
         d.muzzle_smoke = text(root, "muzzlesmoke_particle");
         d.view_muzzle_flash = text(root, "viewmuzzleflash_particle");
         d.view_muzzle_smoke = text(root, "viewmuzzlesmoke_particle");

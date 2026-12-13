@@ -66,7 +66,8 @@ struct VSOutput {
 // Brightness of each of the 64 light styles (4 per element), the fog (2
 // elements; see color.hlsli), the eye position (its w: the night vision,
 // docs/RENDERING.md#night-vision), the dynamic lights (4 x 2
-// elements; dynamic_light in color.hlsli), then the material params
+// elements; dynamic_world_light in color.hlsli, add_bumped_dynamic_lights),
+// then the material params
 // table: 8 elements per row (MaterialParams: texture transform u and v rows,
 // colour and alpha, self-illumination tint, second-texture transform u and v
 // rows, envmap tint and contrast, envmap saturation and detail scale).
@@ -145,6 +146,77 @@ static const float3 kBumpBasis[3] = {
     float3(-0.408248, -0.707107, 0.57735),
 };
 
+// The four luxels around a pixel: their world points and the bilinear
+// weights the lightmap's filtering blends them by. The original works a
+// dynamic light out at each luxel of the face (engine.dll 0x2006ee20) and
+// the texture's filtering blends them, so its edge is soft over a luxel.
+// From the pixel's lightmap texel and world derivatives (`lm`: texels, a
+// luxel's centre at a whole number), a face's lightmap being an affine map
+// of its plane.
+struct Luxels {
+    float3 at[4];
+    float weight[4];
+};
+Luxels luxels_around(float3 world, float2 lm, float2 lm_dx, float2 lm_dy, float3 world_dx, float3 world_dy) {
+    Luxels l;
+    const float2 base = floor(lm);
+    const float2 f = lm - base;
+    const float det = lm_dx.x * lm_dy.y - lm_dx.y * lm_dy.x;
+    [unroll] for (uint k = 0; k < 4; ++k) {
+        const float2 corner = float2(k & 1, k >> 1);
+        // The screen step reaching the luxel (lm_dx * x + lm_dy * y = d).
+        const float2 d = base + corner - lm;
+        const float2 step = abs(det) > 1e-12 ? float2(d.x * lm_dy.y - d.y * lm_dy.x, lm_dx.x * d.y - lm_dx.y * d.x) / det
+                                             : float2(0, 0);
+        l.at[k] = world + world_dx * step.x + world_dy * step.y;
+        l.weight[k] = (corner.x > 0.0 ? f.x : 1.0 - f.x) * (corner.y > 0.0 ? f.y : 1.0 - f.y);
+    }
+    return l;
+}
+
+// The dynamic lights on a face with directional lightmaps, added to its
+// luxels before they are combined, as the original's engine adds them
+// (engine.dll 0x2006f3e0): each reaches its radius less its distance from
+// the face's plane (r) and falls off as Quake's, 1 - d / r, d Quake's
+// in-plane distance (along the face's axes, the longer plus half the
+// shorter), times mat_overbright (2). The flat lightmap takes that; each
+// direction that over how much the face's normal faces the light (at least
+// 0.001), times how much the direction faces it (nothing when away).
+// `s`, `t`, `n`: the face's unit axes and normal.
+void add_bumped_dynamic_lights(Luxels lux, float3 s, float3 t, float3 n, inout float3 flat_light,
+                               inout float3 direction[3]) {
+    [unroll] for (uint k = 0; k < 4; ++k) {
+        [unroll] for (uint d = 0; d < 4; ++d) {
+            const float4 r0 = style_values[kDynamicLights + d * 2];
+            if (r0.w <= 0.0) {
+                continue;
+            }
+            const float3 to_light = r0.xyz - lux.at[k];
+            const float above = dot(to_light, n);
+            const float reach = r0.w - abs(above);
+            if (reach <= 0.0) {
+                continue;
+            }
+            const float3 along = to_light - above * n;
+            const float sd = abs(dot(along, s));
+            const float td = abs(dot(along, t));
+            const float distance = max(sd, td) + min(sd, td) * 0.5;
+            if (distance >= reach) {
+                continue;
+            }
+            const float3 lit =
+                style_values[kDynamicLights + d * 2 + 1].rgb * (2.0 * (1.0 - distance / reach) * lux.weight[k]);
+            flat_light += lit;
+            const float3 l = to_light * rsqrt(max(dot(to_light, to_light), 1e-6));
+            const float3 facing = float3(dot(l, s), dot(l, t), dot(l, n));
+            const float over = 1.0 / max(facing.z, 0.001);
+            [unroll] for (uint b = 0; b < 3; ++b) {
+                direction[b] += lit * (max(dot(facing, kBumpBasis[b]), 0.0) * over);
+            }
+        }
+    }
+}
+
 float4 ps_main(VSOutput input) : SV_Target {
     float4 base = base_texture.Sample(texture_sampler, input.uv);
     if (pc.flags & kBlendLayers) {
@@ -175,6 +247,14 @@ float4 ps_main(VSOutput input) : SV_Target {
         // The original stores the combined lightmap in an 8-bit texture as
         // luxel^(1/2.2) / 2 and doubles it in the shader, so anything above
         // 2^2.2 saturates (docs/RENDERING.md).
+        // The luxels around the pixel, for the dynamic lights (luxels_around;
+        // the derivatives taken here, where every pixel of the draw is).
+        float2 lightmap_size;
+        lightmap.GetDimensions(lightmap_size.x, lightmap_size.y);
+        const float2 lm = input.lightmap_uv * lightmap_size - 0.5;
+        const float2 lm_dx = ddx(lm), lm_dy = ddy(lm);
+        const float3 world_dx = ddx(input.world), world_dy = ddy(input.world);
+        const bool dynamic_lights = style_values[kDynamicLights].w > 0.0;
         if ((pc.flags & kBump) && input.bump_step > 0.0) {
             // The flat lightmap and each direction's, combined over the
             // styles. The original's lightmap textures hold the directions
@@ -199,6 +279,11 @@ float4 ps_main(VSOutput input) : SV_Target {
                     }
                 }
             }
+            if (dynamic_lights) {
+                add_bumped_dynamic_lights(luxels_around(input.world, lm, lm_dx, lm_dy, world_dx, world_dy),
+                                          normalize(input.tangent_s), normalize(input.tangent_t),
+                                          normalize(input.normal), flat_light, direction);
+            }
             const float3 goal = pow(min(night_vision(flat_light), 4.5948), 1.0 / 2.2);
             const float3 mean = (direction[0] + direction[1] + direction[2]) / 3.0;
             // A channel none of the three has is left dark, as the original leaves it.
@@ -218,16 +303,18 @@ float4 ps_main(VSOutput input) : SV_Target {
                     light += lightmap.Sample(texture_sampler, uv).rgb * style_value(style);
                 }
             }
+            // The dynamic lights, on the luxels before the night vision and
+            // the 8-bit texture's ceiling, as the original adds them.
+            if (dynamic_lights) {
+                const Luxels lux = luxels_around(input.world, lm, lm_dx, lm_dy, world_dx, world_dy);
+                [unroll] for (uint k = 0; k < 4; ++k) {
+                    [unroll] for (uint d = 0; d < 4; ++d) {
+                        light += lux.weight[k] * dynamic_world_light(style_values[kDynamicLights + d * 2],
+                                                                     style_values[kDynamicLights + d * 2 + 1], lux.at[k]);
+                    }
+                }
+            }
             light = min(night_vision(light), 4.5948) * pc.light_scale;
-        }
-        // Dynamic lights, onto the lightmap's light. (The original adds them
-        // to the luxels before the night vision, so their colours deepen as
-        // the lightmap's do; its n / 500 is already in.)
-        const float deepen = style_values[kEye].w / 30.0;
-        [unroll] for (uint d = 0; d < 4; ++d) {
-            const float3 lit = dynamic_light(style_values[kDynamicLights + d * 2], style_values[kDynamicLights + d * 2 + 1],
-                                             input.world, input.normal, false);
-            light += (lit + (lit - (lit.r + lit.g + lit.b) / 3.0) * deepen) * pc.light_scale;
         }
         light = max(light, 0.0);
     }

@@ -427,6 +427,7 @@ void NpcCombat::reset(std::optional<NavGraph> graph) {
     balls_.clear();
     bursts_.clear();
     tracers_.clear();
+    shooters_.clear();
     world_hits_.clear();
     cues_.clear();
     last_.reset();
@@ -1445,6 +1446,7 @@ void NpcCombat::stray_shot(sim::World& world, sim::EntityId id, const formats::V
         return;
     }
     sim::play_item_sound(world, e->value("additionalequipment"), "attack_npc", id);
+    shooters_.push_back(id);
     constexpr float kFar = kShotReach;
     const sim::Trace line = world.trace(muzzle, {muzzle[0] + dir[0] * kFar, muzzle[1] + dir[1] * kFar, muzzle[2] + dir[2] * kFar},
                                         {0, 0, 0}, {0, 0, 0}, sim::contents::Solid | sim::contents::Moveable, id);
@@ -1470,6 +1472,7 @@ void NpcCombat::shoot(sim::World& world, NpcActions& actions, const Foe& foe, si
     const float distance = std::hypot(target[0] - at[0], target[1] - at[1]);
     actions.play(world, id, activities, time, std::nullopt, false);
     sim::play_item_sound(world, e.value("additionalequipment"), "attack_npc", id);
+    shooters_.push_back(id);
     if (f.magazine_size > 0 && --f.magazine <= 0) {
         f.reload_due = true;
     }

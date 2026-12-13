@@ -486,6 +486,22 @@ TEST_CASE("Dynamic lights: decaying, dying, the nearest four, packed") {
     CHECK(now[0].origin[0] == 500);
     CHECK(now[1].origin[0] == 400);
 
+    // A light made with the key of one still there takes its place (a
+    // shooter's muzzle flashes; te->DynamicLight's one key); keyless ones add.
+    render::DynamicLights keyed;
+    keyed.add({0, 0, 0}, 255, 192, 64, 10, 100, 0.05f, 2000, 30.0f, render::kMuzzleFlashLightKey + 1);
+    keyed.add({10, 0, 0}, 255, 192, 64, 10, 100, 0.05f, 2000, 30.01f, render::kMuzzleFlashLightKey + 1);
+    keyed.add({20, 0, 0}, 255, 192, 64, 10, 100, 0.05f, 2000, 30.01f, render::kMuzzleFlashLightKey + 2);
+    keyed.add({30, 0, 0}, 200, 200, 255, 0, 500, 0.5f, 100, 30.01f);
+    keyed.add({40, 0, 0}, 200, 200, 255, 0, 500, 0.5f, 100, 30.01f);
+    now = keyed.at(30.02f, {0, 0, 0});
+    REQUIRE(now.size() == 4);
+    CHECK(now[0].origin[0] == 10);
+    CHECK(now[0].radius == doctest::Approx(80));
+    CHECK(now[0].color[0] == doctest::Approx(1024)); // 255 / 255 x 2^10.
+    CHECK(now[0].color[2] == doctest::Approx(64.0f / 255.0f * 1024));
+    CHECK(now[1].origin[0] == 20);
+
     // Packed into model space: relative to the origin, turned by the rows.
     const std::vector<render::DynamicLight> one{{{10, 20, 30}, {1, 0.5f, 0.25f}, 64}};
     const auto packed = render::pack_dynamic_lights(&one, 2.0f, {10, 0, 0}, {{{0, 1, 0}, {-1, 0, 0}, {0, 0, 1}}});

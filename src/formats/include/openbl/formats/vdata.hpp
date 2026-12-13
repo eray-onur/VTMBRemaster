@@ -339,6 +339,10 @@ struct ItemDef {
     // model (viewmuzzleflash_particle, viewmuzzlesmoke_particle); empty: the
     // default MuzzleFlash_Emitter, no smoke (docs/formats/models.md#animation).
     std::string muzzle_flash, muzzle_smoke, view_muzzle_flash, view_muzzle_smoke;
+    // muzzleflash_particle given and empty (the crossbows', the throwing
+    // star's): its shots make no muzzle flash light (vampire.dll 0x10238890;
+    // the original's default, MuzzleFlash_Emitter, is for one not given).
+    bool no_muzzle_flash = false;
     // SoundData blocks: by lowercase name ("pickup", "swish", "attack",
     // "attack_npc", "empty", "deploy", "reload", ...), the files under
     // sound/ ("sound1", "sound2", ...: one is picked). The item's own, each

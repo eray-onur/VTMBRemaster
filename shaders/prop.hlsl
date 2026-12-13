@@ -109,8 +109,8 @@ float3 model_light(float3 position, float3 n) {
         const float3 world = mul(m, float4(position, 1.0));
         const float3 world_n = normalize(mul(m, float4(n, 0.0)));
         [unroll] for (uint d = 0; d < 4; ++d) {
-            light += dynamic_light(material_params[kDynamicLights + d * 2], material_params[kDynamicLights + d * 2 + 1],
-                                   world, world_n, true);
+            light += dynamic_model_light(material_params[kDynamicLights + d * 2],
+                                         material_params[kDynamicLights + d * 2 + 1], world, world_n);
         }
     }
     return light;

@@ -1,10 +1,11 @@
 #pragma once
 
-// Dynamic lights, as Source's (the engine's dlights, which the game makes
-// with te->DynamicLight: a Potence hit's flash): a point of light with a
+// Dynamic lights, as Source's (the engine's dlights: te->DynamicLight's,
+// a Potence hit's flash; a gun's muzzle flash): a point of light with a
 // colour, a radius that shrinks by its decay each second, gone at its end.
-// The world, props and characters add it to their light, falling off as
-// 1 - d^2 / radius^2 (models also by how much they face it). See
+// The world adds it to its luxels and props and characters to their light,
+// falling off as the original's engine has each (dynamic_world_light,
+// dynamic_model_light in shaders/color.hlsli). See
 // docs/RENDERING.md#dynamic-lights.
 
 #include <algorithm>
@@ -25,6 +26,11 @@ struct DynamicLight {
 constexpr std::size_t kMaxDynamicLights = 4;
 // Shader data per light: 2 float4 (position and radius; colour).
 constexpr std::size_t kDynamicLightFloats = 8;
+// The keys the original's client makes its lights with: te->DynamicLight's
+// one key (client.dll 0x10036163), so each takes the last one's place; a
+// muzzle flash's, its shooter's entity number plus this (0x10093421).
+constexpr int kTempEntityLightKey = 0x10000000;
+constexpr int kMuzzleFlashLightKey = 0x40000000;
 
 // Packs the lights for a shader (unused slots: radius 0), positions made
 // relative to `origin` and turned by the rows of `rotation` (world to model
@@ -54,11 +60,16 @@ pack_dynamic_lights(const std::vector<DynamicLight>* lights, float scale,
 class DynamicLights {
 public:
     // te->DynamicLight's arguments: colour bytes and exponent, radius,
-    // seconds it lasts, radius lost a second.
+    // seconds it lasts, radius lost a second; and the key, as the engine's
+    // CL_AllocDlight takes it: a light made with the key of one still there
+    // takes its place (0: a light of its own).
     void add(const std::array<float, 3>& origin, int r, int g, int b, int exponent, float radius, float seconds,
-             float decay, float now) {
+             float decay, float now, int key = 0) {
+        if (key != 0) {
+            std::erase_if(lights_, [&](const Made& m) { return m.key == key; });
+        }
         const float scale = std::ldexp(1.0f / 255.0f, exponent);
-        lights_.push_back({{origin, {r * scale, g * scale, b * scale}, radius}, now, now + seconds, decay});
+        lights_.push_back({{origin, {r * scale, g * scale, b * scale}, radius}, now, now + seconds, decay, key});
     }
     // Those alive at `now`, nearest `eye` first, their radii decayed.
     std::vector<DynamicLight> at(float now, const std::array<float, 3>& eye) {
@@ -85,6 +96,7 @@ private:
     struct Made {
         DynamicLight light;
         float made = 0, dies = 0, decay = 0;
+        int key = 0;
     };
     std::vector<Made> lights_;
 };

@@ -122,9 +122,12 @@ float3 local_light(float4 r0, float4 r1, float4 r2, float4 r3, float3 position, 
 }
 
 // One of the dynamic lights (render/dynamic_light.hpp; 2 float4: position
-// and radius, linear colour): falling off as 1 - d^2 / radius^2, and for
-// models (`facing`) by how much the normal faces it. Radius 0: none.
-float3 dynamic_light(float4 r0, float4 r1, float3 position, float3 n, bool facing) {
+// and radius, linear colour; radius 0: none) on a world face's luxels, as
+// the original's engine adds it to a face without directional lightmaps
+// (engine.dll 0x2006ee20): within the radius, on either side of the face,
+// colour x min(2, minlight x radius^2 / d^2), its minlight 1/256 (the least
+// it takes; the game's lights set none), and the colour where d is 0.
+float3 dynamic_world_light(float4 r0, float4 r1, float3 position) {
     if (r0.w <= 0.0) {
         return float3(0, 0, 0);
     }
@@ -134,8 +137,28 @@ float3 dynamic_light(float4 r0, float4 r1, float3 position, float3 n, bool facin
     if (d2 >= r2) {
         return float3(0, 0, 0);
     }
-    const float lambert = facing ? max(dot(n, to_light * rsqrt(max(d2, 1e-6))), 0.0) : 1.0;
-    return r1.rgb * (1.0 - d2 / r2) * lambert;
+    return r1.rgb * (d2 > 0.0 ? min(r2 / (256.0 * d2), 2.0) : 1.0);
+}
+
+// One of the dynamic lights on a model, as the original's engine hands a
+// dlight to its models (engine.dll 0x200ab7e0): a point light whose
+// quadratic attenuation is 1 / (radius^2 x minlight), its minlight 20/256
+// (the least it takes), lit as a local light is (local_light: divided by the
+// attenuation, at most 1; by how much the normal faces it), nothing beyond
+// the radius (the light's range).
+float3 dynamic_model_light(float4 r0, float4 r1, float3 position, float3 n) {
+    if (r0.w <= 0.0) {
+        return float3(0, 0, 0);
+    }
+    float3 to_light = r0.xyz - position;
+    const float d2 = dot(to_light, to_light);
+    const float r2 = r0.w * r0.w;
+    if (d2 >= r2) {
+        return float3(0, 0, 0);
+    }
+    to_light /= max(sqrt(d2), 1e-3);
+    const float scale = 1.0 / max(max(d2, 1.0) / (r2 * (20.0 / 256.0)), 1.0);
+    return r1.rgb * scale * max(dot(n, to_light), 0.0);
 }
 
 // $detail: the original multiplies the encoded colour by 2 x the detail

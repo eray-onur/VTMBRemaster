@@ -1081,6 +1081,8 @@ public:
         // The game session runs the map, with its scripts and the player.
         simulation_ = &session.world();
         npc_combat_.reset(game::NavGraph::load(gfs_, session.map()));
+        muzzle_shots_.clear();
+        dynamic_lights_.clear();
         npc_reactions_.reset(npc_combat_.graph());
         patrols_.reset(npc_combat_.graph());
         rats_.reset(session.map());
@@ -4375,6 +4377,13 @@ private:
     game::ScreenShake shake_;
     // Dynamic lights (a Potence hit's flash; docs/RENDERING.md#dynamic-lights).
     render::DynamicLights dynamic_lights_;
+    // A shot whose muzzle flash light the next frame makes (muzzle_light).
+    struct MuzzleShot {
+        std::int32_t model = 0; // Its character's entity number, or kViewModel, kPlayerBody.
+        sim::EntityId shooter = sim::kNoEntity;
+        std::string item;
+    };
+    std::vector<MuzzleShot> muzzle_shots_;
     std::vector<render::DynamicLight> frame_lights_; // Alive this frame.
     // The characters' animation events this frame (docs/formats/models.md#events):
     // particle emitters at their bones, ornaments in their hands, sounds.
@@ -4561,6 +4570,30 @@ private:
                                                          {0, 0, 0}, time + 1.0f});
                 timed_effects_.back().fixed = *at;
             }
+        }
+    }
+    // A shot's light (C_BaseAnimating::DoAnimationEvents, client.dll
+    // 0x100933d1): the weapon's fire marks its owner EF_MUZZLEFLASH unless its
+    // muzzleflash_particle is given empty (vampire.dll 0x10238890: the
+    // crossbows', the throwing star's), and the owner's model (the player's
+    // view model in first person, 0x100a74d0) makes a dynamic light at its
+    // first attachment: 255, 192, 64, exponent 10, radius 100 losing 2000 a
+    // second, for 0.05 s, one a shooter. None without Combat Effects
+    // (0x100933df) or an attachment. A character's first attachment is its
+    // mouth, so an NPC's flash lights from its head, as the original's does.
+    void muzzle_light(const MuzzleShot& shot, float time) {
+        if (!combat_effects_ || !characters_ || !simulation_->rules()) {
+            return;
+        }
+        const auto& items = simulation_->rules()->item_defs;
+        if (const auto def = items.find(shot.item); def != items.end() && def->second.no_muzzle_flash) {
+            return;
+        }
+        if (const auto at = characters_->attachment_frame(shot.model, std::size_t{1})) {
+            dynamic_lights_.add(at->origin, 255, 192, 64, 10, 100.0f, 0.05f, 2000.0f, time,
+                                render::kMuzzleFlashLightKey + static_cast<int>(shot.shooter));
+            std::cout << "muzzle light: " << shot.item << " at " << at->origin[0] << " " << at->origin[1] << " "
+                      << at->origin[2] << "\n";
         }
     }
     std::optional<CharacterEffect> start_effect(const std::string& definition, std::int32_t entity, std::string bone,
@@ -5634,7 +5667,7 @@ private:
         for (const sim::World::ExplosionEffect& fx : simulation_->take_explosion_effects()) {
             if (fx.light && combat_effects_) { // TE_DynamicLight's gate (client.dll 0x10036142).
                 dynamic_lights_.add({fx.origin[0], fx.origin[1], fx.origin[2]}, fx.r, fx.g, fx.b, fx.exponent, fx.radius,
-                                    fx.seconds, fx.decay, time);
+                                    fx.seconds, fx.decay, time, render::kTempEntityLightKey);
             }
             if (!fx.particle.empty()) {
                 std::string name = formats::normalize_game_path(fx.particle);
@@ -5709,6 +5742,16 @@ private:
         }
         for (const auto& [from, to] : npc_combat_.take_tracers()) {
             add_tracer(from, to, false, time);
+        }
+        // The shots' muzzle flash lights: the NPCs' and the player's since
+        // the last frame, each where its model is posed now.
+        for (const sim::EntityId id : npc_combat_.take_shooters()) {
+            if (const sim::Entity* e = simulation_->entity(id)) {
+                muzzle_shots_.push_back({static_cast<std::int32_t>(id), id, std::string(e->value("additionalequipment"))});
+            }
+        }
+        for (const MuzzleShot& shot : std::exchange(muzzle_shots_, {})) {
+            muzzle_light(shot, time);
         }
         // Where NPCs' shots met the world or a prop: the surface's impact
         // (norm, as the player's on the world: OpenBL's) and the bullet's hole.
@@ -5846,7 +5889,8 @@ private:
         // te->DynamicLight: 200, 200, 255, radius 500, half a second, losing
         // 100 a second; none without Combat Effects (client.dll 0x10036142).
         if (combat_effects_) {
-            dynamic_lights_.add({struck[0], struck[1], struck[2]}, 200, 200, 255, 0, 500.0f, 0.5f, 100.0f, now);
+            dynamic_lights_.add({struck[0], struck[1], struck[2]}, 200, 200, 255, 0, 500.0f, 0.5f, 100.0f, now,
+                                render::kTempEntityLightKey);
         }
         if (hit != 4) {
             return;
@@ -6955,6 +6999,8 @@ private:
         // every gun's is 1).
         rounds -= std::min(shot_cost, rounds);
         sim::play_item_sound(*simulation_, readied_gun_, "attack", player.id(), gun_attack_);
+        muzzle_shots_.push_back({view_model_ ? render::CharacterRenderer::kViewModel : render::CharacterRenderer::kPlayerBody,
+                                 player.id(), readied_gun_});
         // Heard far off, through walls (docs/scripting/perception.md); and
         // Obfuscate's cover broken at every level (the weapon's fire sets
         // the owner's misc flag 0x200000, vampire.dll 0x10238819).
