@@ -127,7 +127,10 @@ std::vector<OptionsDialog::Control> OptionsDialog::controls() {
                 // of view, under Bump Mapping.
                 check(340, 100, "GameUI_Windowed", "Run in a window", s.windowed),
                 slider(340, 140, 180, "", "Field of View", s.fov, game::kMinFov, game::kMaxFov,
-                       std::to_string(static_cast<int>(game::kMinFov)), std::to_string(static_cast<int>(game::kMaxFov)))};
+                       std::to_string(static_cast<int>(game::kMinFov)), std::to_string(static_cast<int>(game::kMaxFov))),
+                // OpenBL's: anti-aliasing, under Resolution (where the
+                // .res places the Image Quality slider the footage lacks).
+                combo(40, 140, "", "Anti-aliasing", s.antialias, {"Off", "2x", "4x", "8x"})};
     case Tab::Visual:
         return {note("GameUI_NotifyVisual", "Changes to visual settings will take\neffect immediately."),
                 combo(40, 76, "GameUI_Shadows", "Shadows", s.shadows,

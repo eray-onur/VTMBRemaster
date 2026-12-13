@@ -45,9 +45,13 @@ ScreenFeedback::~ScreenFeedback() = default;
 
 const rhi::RenderTarget& ScreenFeedback::scene() {
     const std::uint32_t w = device_.frame_width(), h = device_.frame_height();
-    if (!scene_ || scene_->texture().desc().width != w || scene_->texture().desc().height != h) {
+    // The view drawn as the window is (anti-aliased as it is).
+    const std::uint32_t samples = device_.msaa();
+    if (!scene_ || scene_->texture().desc().width != w || scene_->texture().desc().height != h ||
+        scene_samples_ != samples) {
         groups_.clear();
-        scene_ = device_.create_render_target(w, h);
+        scene_ = device_.create_render_target(w, h, samples);
+        scene_samples_ = samples;
         refracted_ = device_.create_render_target(w, h);
         for (auto& c : combined_) {
             c = device_.create_render_target(w, h);

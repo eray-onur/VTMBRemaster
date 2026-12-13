@@ -489,16 +489,18 @@ TEST_CASE("Options: the key bindings, and config.cfg written and read back") {
     s.bump_mapping = false;
     s.geometric_detail = 2.5f;
     s.particles = 0.5f;
-    // OpenBL's: the screen and the field of view.
+    // OpenBL's: the screen, the field of view and anti-aliasing.
     s.screen_width = 1280;
     s.screen_height = 720;
     s.windowed = false;
     s.fov = 90.0f;
+    s.antialias = 3;
     const std::string text = game::config_text(b, s);
     CHECK(text.find("unbindall") != std::string::npos);
     CHECK(text.find("bind \"w\" \"+jump\"") != std::string::npos);
     CHECK(text.find("m_pitch \"-0.022\"") != std::string::npos);
     CHECK(text.find("damage_floaters \"0\"") != std::string::npos);
+    CHECK(text.find("mat_antialias \"8\"") != std::string::npos);
     game::Bindings back = game::Bindings::defaults(fs);
     game::Settings read;
     back.run(text, &read);
@@ -509,6 +511,12 @@ TEST_CASE("Options: the key bindings, and config.cfg written and read back") {
     CHECK(read.geometric_detail == 5.0f);
     CHECK(read.particles == doctest::Approx(0.2f));
     CHECK(read.fov == game::kMaxFov);
+    // A sample count between the choices: the highest it reaches.
+    back.run("mat_antialias \"3\"", &read);
+    CHECK(game::msaa_samples(read) == 2);
+    back.run("mat_antialias \"16\"", &read);
+    CHECK(game::msaa_samples(read) == 8);
+    CHECK(game::msaa_samples(game::Settings{}) == 4);
 
     // What they turn into: the gamma ramp's exponent (1 at the default), the
     // LOD metric's stretch (1 at High, 2 at Low).

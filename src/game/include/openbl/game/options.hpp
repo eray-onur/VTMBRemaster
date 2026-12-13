@@ -40,6 +40,10 @@ struct Settings {
     // default_fov (75, the original's fixed view; saved under that name),
     // kMinFov..kMaxFov.
     float fov = 75.0f;
+    // OpenBL's: anti-aliasing, into Off, 2x, 4x, 8x (msaa_samples; saved as
+    // mat_antialias, the sample count: the original multisamples only when
+    // started with -mat_antialias).
+    int antialias = 2;
     // Visual. Defaults and ranges are client.dll's cvars' and gameui.dll's
     // sliders' (docs/UI.md#options).
     int shadows = 3;               // None, Simple, Complex, Soft (cl_v_shadows "3").
@@ -67,6 +71,9 @@ inline float output_gamma(const Settings& s) {
     const float g = 2.45f - 0.5f * std::clamp(s.gamma - 1.0f, 0.0f, 3.0f);
     return g / 2.2f;
 }
+
+// The samples a pixel the Anti-aliasing choice asks for: 1, 2, 4 or 8.
+inline std::uint32_t msaa_samples(const Settings& s) { return 1u << std::clamp(s.antialias, 0, 3); }
 
 // The geometric detail's LOD scale: engine.dll (0x200a4500) hands
 // StudioRender 2 - clamp(cl_v_geometric_detail, 0, 5) / 5, which stretches

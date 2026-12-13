@@ -331,6 +331,24 @@ A model's `.vtx` has up to eight levels of detail over the same vertices, each w
 
 The options' Gamma, as the original's hardware gamma ramp (`shaderapidx9.dll` `0x2a023260`: each 8-bit value i shown as (i / 255) ^ (monitor gamma / 2.2), the monitor's gamma 2.45 − 0.5 × (`cl_v_gamma` − 1) from `engine.dll` `0x200718d0`). OpenBL's RHI draws the frame into a copy of the window's size and shows it through `shaders/gamma.hlsl` as its last pass (`rhi::Device::set_output_gamma`), so the HUD and menus take it as the original's ramp gave them it. At the default 1.5 the exponent is 1 and there is no pass. Screenshots take the frame as shown. Measured on two captures of `ch_hub_1` at 3 and at 1 against 1.5: within a quarter of a level of the curve.
 
+## Anti-aliasing
+
+*OpenBL's* as an option. The original multisamples only when started with `-mat_antialias`: `engine.dll` `0x200876bf` sets the video mode's flag 0x40 for it (beside `-resizing`, `-mat_softwaretl` and `-mat_novsync`), and `shaderapidx9.dll` `0x2a016736` turns the sample count, 2 to 16, into a D3D multisample type if `CheckDeviceMultiSampleType` accepts it. Its options have no control for it. OpenBL's Video page has Anti-aliasing: Off, 2x, 4x (the default) or 8x, saved as `mat_antialias`, the sample count ([UI.md](UI.md#options)).
+
+- **The window.** The window pass draws into multisampled colour and depth images of the window's size, and resolves them (the samples' average) into the swapchain image, or into the output gamma's copy, at the pass's end (`rhi::Device::set_msaa`). A new count takes effect at the next frame, with the swapchain made again.
+- **Pipelines.** A pipeline is built for each sample count as passes of that count bind it (`VulkanPipeline::handle`). The window's count is built when the pipeline is made.
+- **Render targets** can be multisampled too (`create_render_target`'s samples). They resolve into their texture at each pass's end and keep their samples, so `resume_render_target` draws on over them.
+- **The screen-feedback scene** (Celerity's trails, Obfuscate, `Refract` particles, Blood Shield) takes the window's count. It is resolved before it is copied, so the copies refract a smoothed frame.
+- **Single-sampled targets.** Water's reflection and refraction, monitors, character shadows and the model panel stay single-sampled. They are only ever sampled as textures.
+- **GPU limits.** A count the GPU cannot draw both colour and depth with drops to the next lower one.
+- **Capture runs** (`--screenshot`, `--shots`) draw single-sampled, as their reference shots were made, unless given `--msaa N`.
+
+It smooths geometry's edges only. Alpha-tested surfaces (foliage, fences) keep their stair-steps inside the texture: alpha to coverage is not used yet.
+
+**Checks.** At 1 sample, captures are pixel-identical to before: `la_hub_1` with and without gamma, and the `ch_lotus_1` pool. At 4x, 23,000 of the 1.44 million pixels at the `la_hub_1` test spot change by more than 8 levels, all on edges (cables, legs, kerbs). Obfuscate, Celerity, the gamma pass, water and the haven TV draw as at 1x.
+
+**Cost.** Measured walking in `la_hub_1` at 1920x1080 without vsync (RTX 4060 laptop). The frame's wait for the GPU went from 0.04 ms at 1x to 0.1–0.25 ms at 4x and 8x. The frame rate varied more between runs than between settings, since frames are CPU-bound.
+
 ## Brush entities that move
 
 A brush entity is drawn in batches of its own, which the simulation's state can hide and move, if it has a name (`targetname`), a parent (`parentname`), or a class that moves or goes by itself (doors, buttons, breakables, physboxes, pushables, trains...: `moving_class` in `src/render/world_renderer.cpp`). The rest are merged into the world's batches. A parent is enough: a door's room number is a `func_illusionary` with no name, parented to the door, and it swings with it (it stayed in the doorway before). So is the class: across the 101 maps, 271 unnamed ones (110 `func_door_rotating` opened by use, such as the Ocean House boiler room's chain-link gate, 11 `func_door`, 68 `func_breakable`, 33 `func_breakable_surf`, 39 `func_button`, 7 `func_physbox`, 3 `func_pushable`) were drawn where the map put them until 2026-12-10, while the simulation moved or broke them.

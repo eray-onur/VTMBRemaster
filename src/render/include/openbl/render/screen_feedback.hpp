@@ -54,6 +54,7 @@ private:
     std::unique_ptr<rhi::RenderTarget> scene_, refracted_;
     std::array<std::unique_ptr<rhi::RenderTarget>, 2> combined_;
     std::size_t current_ = 0; // The target combined into last.
+    std::uint32_t scene_samples_ = 1; // scene_'s, the window's anti-aliasing.
     bool fresh_ = true;
     std::map<std::array<const rhi::Texture*, 3>, std::unique_ptr<rhi::BindGroup>> groups_;
 };

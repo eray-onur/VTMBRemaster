@@ -142,7 +142,7 @@ using namespace openbl;
 namespace {
 
 constexpr const char* kUsage =
-    "usage: VTMBRemastered_Viewer [--game DIR] [--mod NAME]... [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH]\n"
+    "usage: VTMBRemastered_Viewer [--game DIR] [--mod NAME]... [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N]\n"
     "                     [--light-scale F] [--fullbright] [--no-fog] [--no-water] [--no-envmap] [--no-bump] [--no-sprites] [--no-ropes] [--no-detail-props] [--no-cull] [--no-area-portals] [--no-prop-fade] [--no-cloth] [--no-shadows] [--no-light-styles] [--no-props] [--no-characters] [--screenshot out.png [--frames N | --capture-at SECONDS] [--hold KEY[@SECONDS[-UNTIL]],...] [--click SECONDS,...] [--wheel SECONDS,...] [--turn DEG/S]] [--time T] [--sequence N [--fps F]] [--shots FILE --out DIR]\n"
     "                     [--validation] [--no-vsync] [--no-hud] [--dialogue-npc-lines] [--talk NAME [--pick N,...]] [--load SAVE] [--give ITEM]... [--hurt AMOUNT[,BITS[,SECONDS]]]... [--hurt-npc NAME,AMOUNT[,SECONDS]]... [--zombie-grab SECONDS]";
 
@@ -255,6 +255,7 @@ struct Options {
     float sequence_fps = 30.0f;
     bool validation = false;
     bool vsync = true;
+    std::optional<std::uint32_t> msaa; // --msaa N: anti-aliasing samples over the options' for this run.
     bool hud = true; // false: --no-hud.
     bool dialogue_npc_lines = false; // --dialogue-npc-lines: always show the NPC's line (the original's option).
     std::optional<std::string> sheet; // --sheet [sheet|info|quests]: open the character screen at that tab.
@@ -516,6 +517,8 @@ Options parse_args(int argc, char** argv) {
             }
         } else if (a == "--no-vsync") {
             o.vsync = false;
+        } else if (a == "--msaa") {
+            o.msaa = static_cast<std::uint32_t>(std::stoul(next()));
         } else {
             throw std::runtime_error("unknown argument " + a + "\n" + kUsage);
         }
@@ -9389,6 +9392,16 @@ int run(const Options& options) {
                 std::cout << "options: cannot write " << config_path.string() << "\n";
             }
         };
+        // Anti-aliasing (OpenBL's; docs/RENDERING.md#anti-aliasing): the
+        // options' samples, set before the scenes make their pipelines.
+        // Capture runs take 1 (single-sampled, as the shots were made), or
+        // --msaa's.
+        auto apply_msaa = [&]() {
+            device->set_msaa(options.msaa                         ? *options.msaa
+                             : options.screenshot || options.shots ? 1u
+                                                                   : game::msaa_samples(settings));
+        };
+        apply_msaa();
         // The screen (OpenBL's): the Resolution list is the display's
         // full-screen sizes (as the original's lists its adapter's modes),
         // with the window's own if it is not one of them. --size and capture
@@ -9440,6 +9453,7 @@ int run(const Options& options) {
             camera.mouse_filter = settings.mouse_filter;
             camera.mouse_look = settings.mouse_look;
             device->set_output_gamma(game::output_gamma(settings)); // The original's gamma ramp.
+            apply_msaa();
             // The field of view (OpenBL's), horizontal at 4:3 as --fov's;
             // --fov and capture runs keep theirs. A shot's and a track's
             // lenses are their own: the view they give back gets it.

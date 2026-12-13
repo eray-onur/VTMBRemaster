@@ -396,7 +396,7 @@ Beyond the original, for frame rate, picture and controls; listed 2026-12-13, al
 - [x] A field-of-view setting: Field of View on the Video page, 60 to 110 horizontal at 4:3, saved as `default_fov` ([UI.md](UI.md#options))
 - [ ] Controller support (the original has none)
 - [x] Drawn between steps: physics props (stepped 60 times a second: [scripting/physics.md](scripting/physics.md#openbls-solver)) and the dialogue camera (stepped every 0.01 s: [formats/camera_shots.md](formats/camera_shots.md))
-- [ ] Anti-aliasing (everything is drawn single-sampled; frames are CPU-bound, so MSAA's GPU cost should not show); the screen copies (water, `Refract`, Obfuscate) resolve it
+- [x] Anti-aliasing: MSAA (Off, 2x, 4x, 8x) on the Video page, saved as `mat_antialias`; the screen-feedback copies resolve it ([RENDERING.md](RENDERING.md#anti-aliasing)). Left: alpha to coverage for alpha-tested foliage and fences
 - [x] More than one core: characters' posing and particle effects' steps on worker threads ([ARCHITECTURE.md](ARCHITECTURE.md#7-threading), which plans the rest: map loading, render passes, the simulation beside the drawing)
 - [ ] The stall as a map starts: its first frame takes about 200 ms after the load (`la_hub_1`: NPCs' bodies 86 ms, entity states 27 ms)
 

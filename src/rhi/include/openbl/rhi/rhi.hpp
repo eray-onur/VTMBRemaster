@@ -213,7 +213,10 @@ public:
     virtual std::unique_ptr<Texture> create_texture(const TextureDesc& desc,
                                                     std::span<const std::span<const std::byte>> mips) = 0;
     virtual std::unique_ptr<Sampler> create_sampler(const SamplerDesc& desc) = 0;
-    virtual std::unique_ptr<RenderTarget> create_render_target(std::uint32_t width, std::uint32_t height) = 0;
+    // `samples` above 1 (as many as the device takes, up to 8): drawn
+    // multisampled, and resolved into texture() as each pass on it ends.
+    virtual std::unique_ptr<RenderTarget> create_render_target(std::uint32_t width, std::uint32_t height,
+                                                               std::uint32_t samples = 1) = 0;
     virtual std::unique_ptr<Pipeline> create_pipeline(const PipelineDesc& desc) = 0;
     // `textures.size()` must equal the pipeline's texture_count.
     virtual std::unique_ptr<BindGroup> create_bind_group(const Pipeline& pipeline, const Sampler& sampler,
@@ -234,6 +237,13 @@ public:
     // as v ^ exponent, by a last pass over the whole frame; 1 shows it as
     // drawn (no pass). Screenshots take the frame as shown.
     virtual void set_output_gamma(float exponent) { (void)exponent; }
+
+    // Anti-aliasing (OpenBL's): the window is drawn with this many samples a
+    // pixel (1: none; as many as the device takes, up to 8) and resolved.
+    // msaa() is the count in use, for render targets that stand in for the
+    // window (rhi::CommandList::begin_render_target).
+    virtual void set_msaa(std::uint32_t samples) { (void)samples; }
+    virtual std::uint32_t msaa() const { return 1; }
 
     // Screenshots: the next end_frame() copies the back buffer, and
     // take_capture() waits for that frame and returns the pixels.
