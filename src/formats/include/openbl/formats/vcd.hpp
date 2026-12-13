@@ -29,6 +29,9 @@ struct VcdEvent {
     std::vector<VcdRampPoint> ramp;
 };
 
+// `active` (Faceposer's switch, `active "0"`) is kept as read. Bloodlines'
+// scenes play inactive actors and channels all the same: vampire.dll reads
+// the flags only to write a scene back out (0x1007cc50, 0x1007cd98).
 struct VcdChannel {
     std::string name;
     bool active = true;

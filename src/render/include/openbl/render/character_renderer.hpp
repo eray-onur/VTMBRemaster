@@ -129,6 +129,13 @@ struct PlayerBody {
     // Empty: none.
     std::string morph_model;
     float morph = 0.0f;
+    // While a choreographed scene's cinematic has the player's controller
+    // NPC (game::ChoreoScenes::Extra): its extra animation models, where the
+    // sequence is looked for after the body's own model, and the prefix the
+    // body's skeleton takes there. The body is then posed wherever the
+    // cinematic carries it, its box following its bones as an actor's does.
+    std::vector<std::string> extra_models;
+    std::string rename_from, rename_to;
 };
 
 // The weapon in first person (its item's viewmodel), drawn at the eyes
@@ -634,6 +641,7 @@ private:
         std::string model;
         std::string sequence;
         std::uint32_t restart = 0;
+        std::vector<std::string> extra_models; // PlayerBody's, as the sequence was looked for.
         bool moving = false;       // The sequence loops with root motion (walk, run, sneak).
         formats::Vec3 lit_at{};    // Where its lighting was sampled, and facing which way.
         float lit_yaw = 0.0f;

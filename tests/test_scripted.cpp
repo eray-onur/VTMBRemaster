@@ -690,6 +690,77 @@ TEST_CASE("Choreographed scenes integration: a cinematic's actors play its model
     MESSAGE("Muddy moved " << std::hypot(after[0] - before[0], after[1] - before[1]) << " units");
 }
 
+TEST_CASE("Choreographed scenes integration: the Nines intro's inactive puppet plays, and part 2 takes its actors from part 1 on its own spot") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {"Brujah", false, [](std::string_view) {}, {}});
+    session.start("sp_ninesintro");
+    sim::World& world = session.world();
+    game::NpcActions actions(fs);
+    game::ChoreoScenes choreo;
+    std::vector<std::string> log;
+    const auto run = [&](double seconds) {
+        for (const double end = world.time() + seconds; world.time() < end - 1e-6;) {
+            session.advance(0.05);
+            const float t = static_cast<float>(world.time());
+            choreo.update(world, actions, t);
+            actions.update(world, t);
+            for (std::string& line : choreo.take_log()) {
+                log.push_back(std::move(line));
+            }
+        }
+    };
+    const auto scene_named = [&](std::string_view name) -> const sim::SceneEntity& {
+        return dynamic_cast<const sim::SceneEntity&>(*world.entity(world.find_by_name(name).front()));
+    };
+    const sim::SceneEntity& part1 = scene_named("logic_choreo_1");
+    const sim::SceneEntity& nines_part2 = scene_named("logic_choreo_4");
+    const sim::EntityId nines = world.find_by_name("Nines").front();
+    const sim::EntityId sabbat2 = world.find_by_name("sabbat2").front();
+    // logic_auto makes the puppet at 0.1 s; logic_scene starts part 1 at 3.1.
+    run(3.5);
+    REQUIRE(part1.playing());
+    // Its puppet is marked active "0"; the original plays it all the same.
+    const sim::EntityId puppet = world.player_controller();
+    REQUIRE(puppet != sim::kNoEntity);
+    REQUIRE(!part1.actors().empty());
+    CHECK(part1.actors()[0] == puppet);
+    const game::ChoreoScenes::Extra* extra = choreo.extra(puppet);
+    REQUIRE(extra);
+    CHECK(extra->models.front() == "models/cinematic/la/ninesintro/ninesintro_part1_bip1.mdl");
+    REQUIRE(actions.playing(puppet));
+    CHECK(actions.playing(puppet)->sequence == "entire_scene");
+    // Its triggers fire: the bat to the head at 7.4 s (OnTrigger1, headbat).
+    const auto& headbat = dynamic_cast<const sim::EnvParticle&>(*world.entity(world.find_by_name("headbat").front()));
+    CHECK(headbat.starts() == 0);
+    run(7.5);
+    CHECK(headbat.starts() == 1);
+    // Part 1 ends at 64.1 s and its OnCompletion starts part 2 on the same
+    // actors: on part 2's spot, with part 2's models, their faces part 2's.
+    run(54.0);
+    CHECK_FALSE(part1.playing());
+    REQUIRE(nines_part2.playing());
+    const formats::Vec3 spot = nines_part2.position();
+    CHECK(std::hypot(world.entity(nines)->position()[0] - spot[0], world.entity(nines)->position()[1] - spot[1]) < 1.0f);
+    const game::ChoreoScenes::Extra* nines_extra = choreo.extra(nines);
+    REQUIRE(nines_extra);
+    CHECK(nines_extra->models.front() == "models/cinematic/la/ninesintro/ninesintro_part2_bip2.mdl");
+    const game::ChoreoScenes::Extra* sabbat_extra = choreo.extra(sabbat2);
+    REQUIRE(sabbat_extra);
+    CHECK(sabbat_extra->models.front() == "models/cinematic/la/ninesintro/ninesintro_part2_bip1.mdl");
+    CHECK(choreo.held(nines));
+    CHECK(choreo.scene_face(nines));
+    const std::vector<sim::EntityId> ended = choreo.take_ended();
+    CHECK(std::find(ended.begin(), ended.end(), nines) == ended.end());
+    for (const std::string& line : log) {
+        CHECK(line.find(" has no ") == std::string::npos);
+        CHECK(line.find("ends on its animation's root") == std::string::npos);
+    }
+}
+
 TEST_CASE("Tutorial integration: TeleportToEntity puts Jack at the destination, facing as it faces") {
     auto game = test::game_dir();
     if (!game) {

@@ -102,7 +102,10 @@ void SceneEntity::start(World& world) {
     actors_.clear();
     saved_.clear();
     for (const formats::VcdActor& actor : scene_->actors) {
-        const EntityId id = actor.active ? find_actor(world, actor.name) : kNoEntity;
+        // Inactive or not (`active "0"`): the original never asks (only its
+        // scene writer reads the flag). sp_ninesintro's part 1 has the
+        // player's puppet so.
+        const EntityId id = find_actor(world, actor.name);
         actors_.push_back(id);
         Entity* e = world.entity(id);
         if (!e || !dynamic_cast<Npc*>(e)) {
@@ -140,9 +143,6 @@ void SceneEntity::fire(World& world, double from, double to) {
         const formats::VcdActor& actor = scene_->actors[a];
         const EntityId who = a < actors_.size() ? actors_[a] : kNoEntity;
         for (const formats::VcdChannel& channel : actor.channels) {
-            if (!actor.active || !channel.active) {
-                continue;
-            }
             for (const formats::VcdEvent& event : channel.events) {
                 if (event.type == "speak") {
                     // speak (0x10081700): its sound on the actor's voice, a

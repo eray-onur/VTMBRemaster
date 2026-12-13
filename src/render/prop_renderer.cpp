@@ -869,6 +869,9 @@ void PropRenderer::set_entity_states(const std::vector<EntityState>& states) {
         // lighting stays as sampled in the map pose.)
         inst.transform = state.transform ? multiply(transform_matrix(*state.transform), inst.map_transform)
                                          : inst.map_transform;
+        if (inst.rigid_pose) {
+            inst.transform = multiply(inst.transform, *inst.rigid_pose);
+        }
         if (state.transform != inst.moved) {
             // It has moved (a knob on a door that swings): the box it is
             // culled by and the leaves it is seen from go with it. Left
@@ -951,6 +954,54 @@ void PropRenderer::set_entity_pose(std::int32_t entity, const std::string& seque
     }
     for (const std::size_t i : found->second) {
         Instance& inst = instances_[i];
+        // A model of one bone moves whole: its mesh as stored, carried by
+        // the bone's pose at this very cycle, so it moves as smoothly as the
+        // frames come rather than in the steps below (sp_ninesintro's taxi
+        // and grenade play 61 and 51 seconds: about four steps a second).
+        if (const auto files = parsed(inst.path); files && files->mdl.bones.size() == 1) {
+            const formats::MdlFile& mdl = files->mdl;
+            std::optional<std::size_t> played;
+            for (std::size_t s = 0; s < mdl.sequences.size(); ++s) {
+                if (mdl.sequences[s].animation >= 0 && formats::iequals(mdl.sequences[s].label, sequence)) {
+                    played = s;
+                    break;
+                }
+            }
+            const Model* stored = played ? load_model(inst.path) : nullptr;
+            if (!stored || stored->skins.size() != inst.model->skins.size()) {
+                continue;
+            }
+            formats::MdlMatrix s{};
+            try {
+                const std::vector<float> params(mdl.pose_parameters.size(), 0.0f);
+                s = formats::mdl_skinning_matrices(
+                    mdl.bones, formats::mdl_world_transforms(
+                                   mdl.bones, anim::sample_sequence(mdl, *played, std::clamp(cycle, 0.0f, 1.0f), params)))[0];
+            } catch (const formats::FormatError&) {
+                continue;
+            }
+            inst.model = stored;
+            inst.pose = sequence + "@rigid";
+            inst.rigid_pose = std::array<float, 16>{s[0][0], s[1][0], s[2][0], 0.0f, s[0][1], s[1][1], s[2][1], 0.0f,
+                                                    s[0][2], s[1][2], s[2][2], 0.0f, s[0][3], s[1][3], s[2][3], 1.0f};
+            inst.transform = multiply(inst.moved ? multiply(transform_matrix(*inst.moved), inst.map_transform)
+                                                 : inst.map_transform,
+                                      *inst.rigid_pose);
+            // Its box and light where it is, each 16 units it goes.
+            const glm::mat4 m = glm::make_mat4(inst.transform.data());
+            const glm::vec3 c(m * glm::vec4(glm::make_vec3(stored->center.data()), 1.0f));
+            if (glm::distance(c, glm::make_vec3(inst.rigid_fitted.data())) >= 16.0f) {
+                inst.rigid_fitted = {c.x, c.y, c.z};
+                fit_box(inst);
+                if (!inst.explicit_lighting_origin && glm::distance(c, glm::make_vec3(inst.lit_at.data())) >= 16.0f) {
+                    if (!lighting_) {
+                        lighting_ = std::make_unique<PropLighting>(bsp_);
+                    }
+                    light_instance(inst, *lighting_, std::nullopt);
+                }
+            }
+            continue;
+        }
         const std::uint32_t steps = pose_steps(inst.path, sequence);
         if (steps == 0) {
             continue;
@@ -961,8 +1012,33 @@ void PropRenderer::set_entity_pose(std::int32_t entity, const std::string& seque
             continue;
         }
         if (const Model* model = load_model(inst.path, pose); model && model->skins.size() == inst.model->skins.size()) {
+            const Model& was = *inst.model;
             inst.model = model;
             inst.pose = pose;
+            // A pose that carries the mesh well away from where the last
+            // had it (sp_ninesintro's taxi, which its `move` drives some
+            // 2500 units down the street from the prop's origin): the box it
+            // is culled by and the leaves it is seen from go with it, and it
+            // is lit where it is now, as set_entity_states does for a prop
+            // carried away. Left at its first pose's, the taxi was culled
+            // where it stood before the scene and never seen.
+            bool apart = false;
+            for (std::size_t k = 0; k < 3; ++k) {
+                apart = apart || std::abs(model->center[k] - was.center[k]) > 16.0f ||
+                        std::abs(model->half_extent[k] - was.half_extent[k]) > 16.0f;
+            }
+            if (!apart) {
+                continue;
+            }
+            fit_box(inst);
+            const glm::mat4 m = glm::make_mat4(inst.transform.data());
+            const glm::vec3 c(m * glm::vec4(glm::make_vec3(model->center.data()), 1.0f));
+            if (!inst.explicit_lighting_origin && glm::distance(c, glm::make_vec3(inst.lit_at.data())) >= 16.0f) {
+                if (!lighting_) {
+                    lighting_ = std::make_unique<PropLighting>(bsp_);
+                }
+                light_instance(inst, *lighting_, std::nullopt);
+            }
         }
     }
 }

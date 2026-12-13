@@ -2561,6 +2561,13 @@ public:
                                        celerity * animation.rate,
                                        // Source's pitch, held within -180..180 (0x10164a71).
                                        -camera.pitch};
+            // A cinematic's animation models while it has the controller
+            // (sp_ninesintro's entire_scene is in them, not the body's model).
+            if (const game::ChoreoScenes::Extra* extra = puppet != sim::kNoEntity ? choreo_.extra(puppet) : nullptr) {
+                body_->extra_models = extra->models;
+                body_->rename_from = extra->from;
+                body_->rename_to = extra->to;
+            }
             // The war form's change: a double of what the body changes into
             // over it, both playing ACT_WOLF_MORPH (0x101f8935, 0x101f8a2c),
             // for kWolfMorph seconds.

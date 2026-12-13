@@ -27,31 +27,60 @@ void ChoreoScenes::update(sim::World& world, NpcActions& actions, float time) {
             scenes_.push_back(static_cast<sim::EntityId>(counted_));
         }
     }
-    std::set<sim::EntityId> held;
-    for (const sim::EntityId id : scenes_) {
+    const auto playing_scene = [&](sim::EntityId id) -> const sim::SceneEntity* {
         const auto* scene = dynamic_cast<const sim::SceneEntity*>(world.entity(id));
-        const bool playing = scene && !scene->removed() && scene->playing() && scene->scene();
+        return scene && !scene->removed() && scene->playing() && scene->scene() ? scene : nullptr;
+    };
+    // The scenes over (or cancelled) first, then those playing. A scene's
+    // OnCompletion often starts the next on the same actors
+    // (sp_ninesintro's part 1 starts part 2), and the simulation has begun
+    // it by now; the original begins it a frame after the end, from its
+    // event queue. Ended after the next had begun, part 1 put Nines where
+    // its own animation left him and took part 2's animation models off
+    // him: he was lost from the shot for the rest of the scene.
+    for (const sim::EntityId id : scenes_) {
         auto it = playing_.find(id);
-        if (!playing) {
-            if (it != playing_.end()) {
-                // Over (or cancelled): position_end 3 (run to its end), and
-                // its actors their own again.
-                for (const sim::EntityId a : it->second.actors) {
-                    if (scene && scene->completed() && scene->number("position_end") == 3 &&
-                        dynamic_cast<const sim::Npc*>(world.entity(a))) {
-                        match_root(world, actions, *scene, it->second, a);
-                    }
-                    if (faced_.erase(a)) {
-                        ended_.push_back(a);
-                    }
-                    if (extras_.erase(a)) {
-                        actions.set_extra_models(a, {});
-                    }
-                }
-                playing_.erase(it);
-            }
+        if (it == playing_.end() || playing_scene(id)) {
             continue;
         }
+        const auto* scene = dynamic_cast<const sim::SceneEntity*>(world.entity(id));
+        for (const sim::EntityId a : it->second.actors) {
+            // Taken by a scene playing now: its to place, pose and face.
+            const sim::SceneEntity* taker = nullptr;
+            for (const sim::EntityId other : scenes_) {
+                const sim::SceneEntity* s = other != id ? playing_scene(other) : nullptr;
+                if (s && std::find(s->actors().begin(), s->actors().end(), a) != s->actors().end()) {
+                    taker = s;
+                    break;
+                }
+            }
+            // position_end 3 (run to its end); not for one the next scene
+            // has stood on its own spot (position_start 1), which in the
+            // original comes after.
+            if (scene && scene->completed() && scene->number("position_end") == 3 &&
+                dynamic_cast<const sim::Npc*>(world.entity(a)) && !(taker && taker->places_actors())) {
+                match_root(world, actions, *scene, it->second, a);
+            }
+            if (taker) {
+                continue;
+            }
+            // Its own again.
+            if (faced_.erase(a)) {
+                ended_.push_back(a);
+            }
+            if (extras_.erase(a)) {
+                actions.set_extra_models(a, {});
+            }
+        }
+        playing_.erase(it);
+    }
+    std::set<sim::EntityId> held;
+    for (const sim::EntityId id : scenes_) {
+        const sim::SceneEntity* scene = playing_scene(id);
+        if (!scene) {
+            continue;
+        }
+        auto it = playing_.find(id);
         const formats::VcdScene& vcd = *scene->scene();
         const double now = scene->time_in(world);
         if (it == playing_.end() || it->second.number != scene->play_count()) {
@@ -75,7 +104,14 @@ void ChoreoScenes::update(sim::World& world, NpcActions& actions, float time) {
             }
             for (std::size_t a = 0; a < vcd.actors.size() && a < it->second.actors.size(); ++a) {
                 const sim::EntityId who = it->second.actors[a];
-                if (models.empty() || !dynamic_cast<const sim::Npc*>(world.entity(who))) {
+                if (!dynamic_cast<const sim::Npc*>(world.entity(who))) {
+                    continue;
+                }
+                if (models.empty()) {
+                    // None of its own: not those of a scene it came from.
+                    if (extras_.erase(who)) {
+                        actions.set_extra_models(who, {});
+                    }
                     continue;
                 }
                 Extra extra;
@@ -95,10 +131,9 @@ void ChoreoScenes::update(sim::World& world, NpcActions& actions, float time) {
                 SceneFace face;
                 face.actor = who;
                 face.ago = static_cast<float>(now);
+                // (Inactive actors and channels too: the original never
+                // asks, formats::VcdActor.)
                 for (const formats::VcdChannel& channel : vcd.actors[a].channels) {
-                    if (!vcd.actors[a].active || !channel.active) {
-                        continue;
-                    }
                     for (const formats::VcdEvent& event : channel.events) {
                         if (event.type == "expression") {
                             face.expressions.push_back({event.param2, event.start, event.end, event.ramp});
@@ -109,6 +144,7 @@ void ChoreoScenes::update(sim::World& world, NpcActions& actions, float time) {
                 }
                 faced_.insert(who);
                 faces_.push_back(std::move(face));
+                std::erase(ended_, who); // (Its face this scene's, not its own again.)
             }
         }
         Playing& p = it->second;
@@ -127,9 +163,6 @@ void ChoreoScenes::update(sim::World& world, NpcActions& actions, float time) {
             }
             held.insert(who);
             for (const formats::VcdChannel& channel : vcd.actors[a].channels) {
-                if (!vcd.actors[a].active || !channel.active) {
-                    continue;
-                }
                 for (const formats::VcdEvent& event : channel.events) {
                     if (event.start <= p.last || event.start > now) {
                         continue;

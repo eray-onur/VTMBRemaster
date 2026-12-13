@@ -9,7 +9,7 @@ Code:
 - `game::ChoreoScenes` (`src/game/choreo_scenes.cpp`) moves the actors.
 - The viewer layers the gestures and drives the faces.
 
-Tests in `tests/test_scripted.cpp`: "Choreographed scenes integration: the dirty cop calls his buddy, speaking and gesturing, then the scene ends", and "... a cinematic's actors play its model's sequence, each on its own skeleton, and end on its root" (`hw_luckystar_1`'s killer and Muddy).
+Tests in `tests/test_scripted.cpp`: "Choreographed scenes integration: the dirty cop calls his buddy, speaking and gesturing, then the scene ends", "... a cinematic's actors play its model's sequence, each on its own skeleton, and end on its root" (`hw_luckystar_1`'s killer and Muddy), and "... the Nines intro's inactive puppet plays, and part 2 takes its actors from part 1 on its own spot".
 
 ## The scene
 
@@ -31,6 +31,8 @@ Each of the scene's actors is found by its name (`FindNamedEntity`, `0x10083cd0`
 - `!playercontroller` is the player's controller NPC (made by `events_player`'s `CreateControllerNPC`, [scripted_sequences.md](scripted_sequences.md#the-players-puppet));
 - anything else is the first entity of that name.
 
+**Inactive actors and channels play.** Faceposer can switch an actor or a channel off (`active "0"`). `vampire.dll` reads those flags only to write a scene back out (`0x1007cd98` for the actor, `0x1007cc50` for the channel), so an inactive actor plays like any other. Two map scenes have one: `sp_ninesintro`'s part 1 (`ninesintro_part1_bip1.vcd` and its Nosferatu twin) marks the player's puppet inactive, and that actor carries the bat-to-the-head particle and the stomp's grunt. Until 2026-12-13 OpenBL skipped such actors, so the player stood out of the cinematic and its triggers never fired.
+
 While its scene plays, an NPC actor is the scene's. Nothing else moves it: no patrols, places, reactions or greetings.
 
 - **`position_start` 1** (`0x10081ed0`) stands each actor on the scene entity, facing as it faces, with its AI off. Other values leave them where they are.
@@ -40,6 +42,7 @@ While its scene plays, an NPC actor is the scene's. Nothing else moves it: no pa
   - 2 puts them back where they stood at the start;
   - 3 puts them where the animation leaves its root bone (`MatchOriginAnglesToAnimation("bip01")`, `0x1008eec0`), 30 of the scenes. The root is the actor's skeleton's `bip01` as named in the animation model (`Bip02` for an actor renamed from it). The new facing is the root's own −y axis, posed, against the same axis in the bind pose (the model faces +x). The original moves the actor only across; its height is left to the NPC's step physics, under which it falls, or steps up, to the floor. *OpenBL's:* an NPC is put on the floor under its hull at once (`Npc::floor_under`, up to 256 units down, from a step higher). The tutorial's alley fight ends Jack about 120 units from the scene's spot, where the alley is 9 units lower; until 2026-12-08 he stayed at the spot's height there, floating.
 - *OpenBL's:* a cancelled scene's actors are let go. The original leaves those of a `position_start` 1 scene frozen and not solid, because cancelling restores nothing.
+- **One scene after another.** A scene's `OnCompletion` often starts the next on the same actors: `sp_ninesintro`'s part 1 starts part 2 (`logic_choreo_3` and `_4`) on the puppet, the three Sabbat, Nines and the cabbie. The original starts it a frame after the end, from its event queue, so the end's `position_end` comes first and the start's `position_start` after. OpenBL's simulation starts it in the same step. `game::ChoreoScenes` therefore handles the scenes that ended before those that began. An actor that a playing scene has taken keeps that scene's models and face, and it is not put on the old scene's root when the new scene has stood it on its own spot. Until 2026-12-13 part 1's end came after part 2's start: it put Nines where part 1's animation left him, 426 units off part 2's spot, and took part 2's models off him, so after his pistol shot he was gone from every shot.
 
 ## Events
 
@@ -69,6 +72,7 @@ The cinematics (56 scenes with a `BaseAnim`, 19 also with `MaleAnim` and `Female
 - **Root motion.** On the scene's spot the actor does not move, and the root bone's travel shows in the pose. In a group model each skeleton starts apart from the others, so the actors stand where their skeletons are.
 - **Positions as they stand.** The model is posed from its own header (`CalcBonePosition` adds the values to that file's bind), so its positions are taken as they are, not laid on the actor's own bind as an included shared move is ([models.md](../formats/models.md#animation)). OpenBL marks a scene's model so by `rename_bones`, with empty prefixes when the actor has no `bonerename`. Laid on the actor's bind, the tutorial's alley fight (`jack_VS_sabbat.mdl`) lost its actors until 2026-12-08: Jack's skeleton (`Bip02`) starts 771 units up, so he sank 760 units under the alley, and `sabbat_redshirt_5` (`Bip03`) stood off its marks.
 - **Seen where the body is.** The actor's entity stays on the scene's spot while the cinematic carries its body away: `sabbat_redshirt_5` is thrown some 800 units down the alley by the phones. OpenBL fits each character's box and leaves to its posed bones (`CharacterRenderer::fit_to_pose`; *OpenBL's*, the original's render bounds were not read), and always poses a scene's actors, so a body is drawn where it is, not culled where its entity stands.
+- **The player's puppet.** The controller NPC is never drawn: the player's body is drawn where it stands, playing what it plays ([scripted_sequences.md](scripted_sequences.md#the-players-puppet)). In a cinematic the body takes the puppet's extra models and bonerename. Its box follows its posed bones, and it is always posed, as an actor's body is (`render::PlayerBody::extra_models`). `sp_ninesintro`'s player rides in the cab, gets out, and is knocked down with the bat some 2600 units from the scene's spot.
 - **The end.** When the scene ends or is cancelled, the extra models are gone, and the actor goes back to its idle.
 
 ## `hide_ents`

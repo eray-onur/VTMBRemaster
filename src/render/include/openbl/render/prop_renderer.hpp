@@ -177,6 +177,11 @@ private:
         std::array<float, 16> transform{}; // Column-major model matrix.
         std::array<float, 16> map_transform{}; // Its pose in the map (transform follows the simulation).
         std::optional<std::array<float, 12>> moved; // The motion its box and leaves were last found for.
+        // A one-bone model's pose as it plays a sequence (set_entity_pose):
+        // its mesh as stored, moved whole by its bone, after the map pose
+        // and the motion. Unset: the pose is in the mesh.
+        std::optional<std::array<float, 16>> rigid_pose;
+        formats::Vec3 rigid_fitted{1e30f, 1e30f, 1e30f}; // Its centre as its box was last fitted to that pose.
         ModelLighting lighting;            // Model space.
         formats::Vec3 lit_at{};            // Where `lighting` was sampled.
         bool explicit_lighting_origin = false; // A static prop's lighting origin: never resampled.

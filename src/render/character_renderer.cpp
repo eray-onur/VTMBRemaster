@@ -1576,6 +1576,7 @@ void CharacterRenderer::set_player_body(const std::optional<PlayerBody>& body, f
     if (!body || body->model.empty()) {
         if (player_) {
             instances_[player_->instance].hidden = true;
+            instances_[player_->instance].extra_models.clear(); // (Not posed while unseen.)
         }
         return;
     }
@@ -1623,9 +1624,17 @@ void CharacterRenderer::set_player_body(const std::optional<PlayerBody>& body, f
     m = glm::rotate(m, glm::radians(body->yaw), glm::vec3(0, 0, 1));
     std::memcpy(inst.transform.data(), glm::value_ptr(m), sizeof(inst.transform));
     inst.map_transform = inst.transform;
-    inst.leaves = formats::leaves_in_box(bsp_, {feet[0] - 16, feet[1] - 16, feet[2]}, {feet[0] + 16, feet[1] + 16, feet[2] + 72});
-    inst.mins = {feet[0] - 48, feet[1] - 48, feet[2] - 16};
-    inst.maxs = {feet[0] + 48, feet[1] + 48, feet[2] + 96};
+    // In a cinematic its box follows its posed bones (fit_to_pose, in
+    // update), as a scene's actors' do, and it is always posed; else round
+    // its feet.
+    inst.extra_models = body->extra_models;
+    if (inst.extra_models.empty()) {
+        inst.leaves = formats::leaves_in_box(bsp_, {feet[0] - 16, feet[1] - 16, feet[2]}, {feet[0] + 16, feet[1] + 16, feet[2] + 72});
+        inst.mins = {feet[0] - 48, feet[1] - 48, feet[2] - 16};
+        inst.maxs = {feet[0] + 48, feet[1] + 48, feet[2] + 96};
+        inst.fitted_mins = {1e30f, 1e30f, 1e30f}; // (Fitted afresh in the next cinematic.)
+        inst.fitted_maxs = {-1e30f, -1e30f, -1e30f};
+    }
     // Lit again as it moves or turns (sampling the lighting traces rays).
     const float dx = feet[0] - state.lit_at[0], dy = feet[1] - state.lit_at[1], dz = feet[2] - state.lit_at[2];
     const float turned = std::abs(std::remainder(body->yaw - state.lit_yaw, 360.0f));
@@ -1643,16 +1652,28 @@ void CharacterRenderer::set_player_body(const std::optional<PlayerBody>& body, f
     if (options_.shadows && !inst.hidden && sx * sx + sy * sy + sz * sz > 256.0f) {
         create_shadow(inst, bsp_, feet);
     }
-    if (body->sequence != state.sequence || body->restart != state.restart) {
-        const auto found = library_.find_sequence(body->model, [&](const formats::MdlSequence& s) {
+    if (body->sequence != state.sequence || body->restart != state.restart || body->extra_models != state.extra_models) {
+        const auto accept = [&](const formats::MdlSequence& s) {
             return formats::iequals(s.label, body->sequence) || formats::iequals(s.activity_name, body->sequence);
-        });
+        };
+        auto found = library_.find_sequence(body->model, accept);
+        // Else a cinematic's extra models, in order, as for its actors
+        // (update): sp_ninesintro's puppet plays entire_scene from them.
+        bool scene = false;
+        for (std::size_t x = 0; !found && x < body->extra_models.size(); ++x) {
+            found = library_.find_sequence(body->extra_models[x], accept);
+            if (found) {
+                inst.player->rename_bones(found->file.get(), body->rename_from, body->rename_to);
+                scene = true;
+            }
+        }
         if (found) {
             const formats::MdlSequence& seq = found->file->sequences[found->sequence];
             // Locomotion: a loop whose root motion really travels (not the
             // rounding left in a stationary loop, such as a flying
-            // knockback's, 0.0000009 units/s, which would play at 4x).
-            const bool moving = (seq.flags & formats::sequence_flags::Looping) &&
+            // knockback's, 0.0000009 units/s, which would play at 4x). A
+            // scene's plays at its own rate, its travel in the pose.
+            const bool moving = !scene && (seq.flags & formats::sequence_flags::Looping) &&
                                 anim::sequence_ground_speed(*found->file, seq) > 5.0f;
             // Walking into running (and back) keeps the step it was on.
             const float cycle = moving && state.moving ? inst.player->cycle(time) : 0.0f;
@@ -1661,6 +1682,7 @@ void CharacterRenderer::set_player_body(const std::optional<PlayerBody>& body, f
         }
         state.sequence = body->sequence;
         state.restart = body->restart;
+        state.extra_models = body->extra_models;
     }
     inst.player->set_pose_parameter("move_yaw", body->move_yaw);
     inst.player->set_pose_parameter("aim_yaw", 0.0f);
@@ -2168,8 +2190,13 @@ void CharacterRenderer::update(float time, const formats::ViewVisibility* visibl
             inst.burn_fade = burn_fade(time - *inst.burn_start);
         }
         // A choreographed scene's actor is always posed: its sequence may
-        // carry it into sight from where it was last seen.
-        inst.in_view = !visible || visible->any_leaf(inst.leaves) || !inst.extra_models.empty();
+        // carry it into sight from where it was last seen. What one holds is
+        // seen as its holder is (the holder comes first): it takes its
+        // holder's leaves only when updated below, so judged by its own it
+        // stayed culled where the holder had been (sp_ninesintro's bat, on
+        // sabbat2 from where he waits out of sight).
+        inst.in_view = inst.owner ? instances_[*inst.owner].in_view
+                                  : !visible || visible->any_leaf(inst.leaves) || !inst.extra_models.empty();
         if (!inst.in_view) {
             continue;
         }
@@ -2364,7 +2391,8 @@ void CharacterRenderer::update(float time, const formats::ViewVisibility* visibl
                 }
             }
         }
-        if (inst.player && inst.posed && inst.entity >= 0) {
+        // (The player's body too while a cinematic poses it: set_player_body.)
+        if (inst.player && inst.posed && (inst.entity >= 0 || !inst.extra_models.empty())) {
             fit_to_pose(inst);
         }
         update_gaze(inst);
