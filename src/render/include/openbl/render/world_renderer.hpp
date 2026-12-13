@@ -151,9 +151,16 @@ public:
     // breakable broken). Past 4096 the oldest goes (r_decals). False if it
     // lies on none or the material is missing. Drawn with the opaque world,
     // after the infodecals. (The BSP given to the constructor must outlive this.)
+    // `combat`: a combat decal (the original's decal flag 4: bullet holes,
+    // blood splatters), which the options' Combat Effects turn off.
     bool add_decal(const std::string& material, const formats::Vec3& origin, float reach = 4.0f,
-                   const std::optional<formats::Vec3>& facing = std::nullopt, std::int32_t entity = -1);
+                   const std::optional<formats::Vec3>& facing = std::nullopt, std::int32_t entity = -1,
+                   bool combat = false);
     std::size_t decal_count() const;
+    // cl_v_combat_effects for decals (engine.dll's R_DecalShoot, 0x20085350,
+    // and its decal drawing, 0x20085dc1): off, a combat decal is not placed
+    // (add_decal is still true where it would lie), and those placed go.
+    void set_combat_decals(bool on);
 
     void collect_translucent(const formats::BspDrawOrder& order, const WorldDrawSettings& settings,
                              std::uint32_t source, std::vector<TranslucentItem>& out) const;
@@ -267,6 +274,7 @@ private:
     std::array<std::unique_ptr<rhi::Pipeline>, 2> decal_pipelines_; // [alpha, modulate]
     struct DynamicDecals; // add_decal's (world_renderer.cpp).
     std::unique_ptr<DynamicDecals> dynamic_;
+    bool combat_decals_ = true;
     MaterialSystem* materials_ = nullptr;
     void draw_dynamic_decals(rhi::CommandList& cmd, const std::array<float, 16>& view_projection,
                              const WorldDrawSettings& settings);

@@ -125,13 +125,21 @@ void Bindings::run(std::string_view text, Settings* settings) {
             } else if (w[0] == "cl_v_shadows") {
                 s.shadows = std::clamp(static_cast<int>(v), 0, 3);
             } else if (w[0] == "cl_v_geometric_detail") {
-                s.geometric_detail = std::clamp(v, 0.0f, 1.0f);
+                s.geometric_detail = std::clamp(v, 0.0f, 5.0f);
             } else if (w[0] == "cl_v_combat_effects") {
                 s.combat_effects = on;
             } else if (w[0] == "cl_v_gamma") {
                 s.gamma = std::clamp(v, 1.0f, 3.0f);
             } else if (w[0] == "particle_scale") {
-                s.particles = std::clamp(v, 0.0f, 1.0f);
+                s.particles = std::clamp(v, 0.2f, 1.0f);
+            } else if (w[0] == "screen_width") {
+                s.screen_width = static_cast<std::uint32_t>(std::max(v, 0.0f));
+            } else if (w[0] == "screen_height") {
+                s.screen_height = static_cast<std::uint32_t>(std::max(v, 0.0f));
+            } else if (w[0] == "screen_windowed") {
+                s.windowed = on;
+            } else if (w[0] == "default_fov") {
+                s.fov = std::clamp(v, kMinFov, kMaxFov);
             } else if (w[0] == "vdiscipline_allow_renewables") {
                 s.auto_renew_disciplines = on;
             } else if (w[0] == "damage_floaters") {
@@ -196,6 +204,11 @@ std::string config_text(const Bindings& bindings, const Settings& s) {
     cvar("particle_scale", number(s.particles));
     cvar("vdiscipline_allow_renewables", s.auto_renew_disciplines ? "1" : "0");
     cvar("damage_floaters", s.damage_floaters ? "1" : "0");
+    // OpenBL's: the screen and the field of view.
+    cvar("screen_width", std::to_string(s.screen_width));
+    cvar("screen_height", std::to_string(s.screen_height));
+    cvar("screen_windowed", s.windowed ? "1" : "0");
+    cvar("default_fov", number(s.fov));
     return out;
 }
 

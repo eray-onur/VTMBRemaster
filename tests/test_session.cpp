@@ -10,6 +10,7 @@
 #include "openbl/game/wizard.hpp"
 #include "openbl/game/session.hpp"
 #include "openbl/game/travel.hpp"
+#include "openbl/render/model_lod.hpp"
 #include "openbl/sim/disciplines.hpp"
 #include "openbl/sim/npc.hpp"
 #include "openbl/sim/player.hpp"
@@ -485,6 +486,14 @@ TEST_CASE("Options: the key bindings, and config.cfg written and read back") {
     s.gamma = 2.0f;
     s.damage_floaters = false;
     s.auto_renew_disciplines = true;
+    s.bump_mapping = false;
+    s.geometric_detail = 2.5f;
+    s.particles = 0.5f;
+    // OpenBL's: the screen and the field of view.
+    s.screen_width = 1280;
+    s.screen_height = 720;
+    s.windowed = false;
+    s.fov = 90.0f;
     const std::string text = game::config_text(b, s);
     CHECK(text.find("unbindall") != std::string::npos);
     CHECK(text.find("bind \"w\" \"+jump\"") != std::string::npos);
@@ -495,6 +504,53 @@ TEST_CASE("Options: the key bindings, and config.cfg written and read back") {
     back.run(text, &read);
     CHECK(back == b);
     CHECK(read == s);
+    // Out of range: the sliders' ends.
+    back.run("cl_v_geometric_detail \"9\"\nparticle_scale \"0\"\ndefault_fov \"200\"\n", &read);
+    CHECK(read.geometric_detail == 5.0f);
+    CHECK(read.particles == doctest::Approx(0.2f));
+    CHECK(read.fov == game::kMaxFov);
+
+    // What they turn into: the gamma ramp's exponent (1 at the default), the
+    // LOD metric's stretch (1 at High, 2 at Low).
+    CHECK(game::output_gamma(game::Settings{}) == doctest::Approx(1.0f));
+    s.gamma = 3.0f;
+    CHECK(game::output_gamma(s) == doctest::Approx(1.45f / 2.2f));
+    s.gamma = 1.0f;
+    CHECK(game::output_gamma(s) == doctest::Approx(2.45f / 2.2f));
+    CHECK(game::lod_scale(game::Settings{}) == doctest::Approx(1.0f));
+    s.geometric_detail = 0.0f;
+    CHECK(game::lod_scale(s) == doctest::Approx(2.0f));
+}
+
+TEST_CASE("Geometric detail: StudioRender's level of detail") {
+    // A character's switch points (undead_femalepart1: LOD 0, then 15 ... 65).
+    const std::vector<float> npc = {0.0f, 15.0f, 25.0f, 45.0f, 55.0f, 65.0f};
+    CHECK(render::studio_lod(npc, 0.0f, 1.0f) == 0);
+    CHECK(render::studio_lod(npc, 14.9f, 1.0f) == 0);
+    CHECK(render::studio_lod(npc, 15.0f, 1.0f) == 1); // From the switch point on.
+    CHECK(render::studio_lod(npc, 50.0f, 1.0f) == 3);
+    CHECK(render::studio_lod(npc, 1000.0f, 1.0f) == 5);
+    // Low (2): the metric past LOD 1's switch point doubled.
+    CHECK(render::studio_lod(npc, 14.0f, 2.0f) == 0);
+    CHECK(render::studio_lod(npc, 21.0f, 2.0f) == 2); // 15 + 6 x 2 = 27.
+    CHECK(render::studio_lod(npc, 36.0f, 2.0f) == 4); // 57.
+    // A last negative switch point is a shadow's LOD, never drawn.
+    const std::vector<float> beast = {0.0f, 40.0f, 50.0f, 60.0f, 70.0f, 80.0f, -1.0f};
+    CHECK(render::studio_lod(beast, 1000.0f, 1.0f) == 5);
+    CHECK(render::studio_lod(std::vector<float>{0.0f, -1.0f}, 1000.0f, 2.0f) == 0);
+    CHECK(render::studio_lod(std::vector<float>{0.0f}, 1000.0f, 2.0f) == 0);
+
+    // The view: the metric is the distance to the model's box times the
+    // view's scale; off (High), LOD 0 at any distance.
+    render::LodView view;
+    view.eye = {0.0f, 0.0f, 0.0f};
+    view.metric_scale = 0.1f;
+    view.factor = 1.0f;
+    CHECK(render::studio_lod(view, npc, {300.0f, -10.0f, 0.0f}, {320.0f, 10.0f, 72.0f}) == 0);
+    view.enabled = true;
+    CHECK(render::box_distance(view.eye, {300.0f, -10.0f, 0.0f}, {320.0f, 10.0f, 72.0f}) == doctest::Approx(300.0f));
+    CHECK(render::studio_lod(view, npc, {300.0f, -10.0f, 0.0f}, {320.0f, 10.0f, 72.0f}) == 2); // Metric 30.
+    CHECK(render::box_distance(view.eye, {-1.0f, -1.0f, -1.0f}, {1.0f, 1.0f, 1.0f}) == 0.0f);
 }
 
 TEST_CASE("Saves as the load menu lists them") {

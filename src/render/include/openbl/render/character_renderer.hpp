@@ -14,6 +14,7 @@
 #include "openbl/formats/mdl.hpp"
 #include "openbl/render/asset_source.hpp"
 #include "openbl/render/material_system.hpp"
+#include "openbl/render/model_lod.hpp"
 #include "openbl/render/prop_lighting.hpp"
 #include "openbl/formats/draw_order.hpp"
 #include "openbl/render/translucent.hpp"
@@ -181,6 +182,10 @@ public:
     // This frame's light styles (LightStyles::values): characters lit by
     // styled lights choose their lights again when one changes.
     void update_lighting(const std::array<float, LightStyles::kCount>& styles);
+    // The characters' levels of detail for this frame (the options'
+    // Geometric Detail), chosen from the main camera. The model panel's is
+    // always LOD 0.
+    void update_lods(const LodView& view);
     // What the simulation says of each map entity (render/entity_state.hpp;
     // hidden, skin), indexed like BspFile::entities. Until this is
     // called, entities with StartHidden are hidden unless named in CharacterOptions::shown.
@@ -193,6 +198,14 @@ public:
                              std::uint32_t source, std::vector<TranslucentItem>& out) const;
     void begin_translucent(const std::array<float, 16>& view_projection, const CharacterDrawSettings& settings);
     void draw_translucent_item(rhi::CommandList& cmd, std::uint32_t index);
+
+    // The options' Shadows (cl_v_shadows; client.dll 0x100d7fc0): None
+    // draws none; Simple a round blob (engine/simpleshadow, cl_simpleshadows);
+    // Complex the silhouette hard-edged (engine/rendershadow); Soft softened
+    // (engine/rendershadow_soft, cl_softshadows). With Options::shadows off,
+    // none whatever this says.
+    enum class ShadowMode : std::uint8_t { None, Simple, Complex, Soft };
+    void set_shadow_mode(ShadowMode mode) { shadow_mode_ = mode; }
 
     // Shadows (docs/RENDERING.md#character-shadows). Draws the silhouettes
     // of the characters whose shadows `settings.visibility` (the main view)
@@ -424,6 +437,11 @@ private:
         // For "env_cubemap" materials: one bind group per cubemap an instance uses.
         mutable std::unordered_map<const rhi::Texture*, std::unique_ptr<rhi::BindGroup>> cubemap_groups;
         mutable std::unique_ptr<rhi::BindGroup> burn_group; // Its base texture, the burn noise in the detail slot.
+        // LOD 1 on: its first index and count (0: nothing at that LOD).
+        std::vector<std::array<std::uint32_t, 2>> lods;
+        std::array<std::uint32_t, 2> range(std::size_t lod) const {
+            return lod == 0 || lod > lods.size() ? std::array{first_index, index_count} : lods[lod - 1];
+        }
     };
     // One mesh flex: a morph of some vertices, by flex slot.
     struct ModelFlex {
@@ -464,6 +482,7 @@ private:
         // triangles of every mesh but the eyes'.
         std::vector<std::uint8_t> cpu_vertices; // Vertex structs (character_renderer.cpp's).
         std::vector<std::uint32_t> decal_indices;
+        std::vector<float> lod_switch; // The VTX's switch points, LOD 0's first.
     };
     // A decal on one body, its vertices in the bind pose, skinned as the body.
     struct BodyDecal {
@@ -532,6 +551,7 @@ private:
         const rhi::Texture* cubemap = nullptr; // Nearest cubemap, for "env_cubemap" materials.
         std::vector<std::uint32_t> leaves;     // World leaves around it.
         formats::Vec3 mins{}, maxs{};          // A box around it, for culling.
+        std::uint8_t lod = 0;                  // This frame's level of detail.
         std::unique_ptr<Shadow> shadow;        // Null: casts none.
         // NPCs: their model's path, their idle, and the sequence the
         // simulation asks for (EntityState::sequence) and the one playing.
@@ -655,6 +675,9 @@ private:
     const rhi::Texture* burn_texture_ = nullptr; // materials/effects/burnpeel, loaded at the first set_burn.
     std::unique_ptr<rhi::Pipeline> overlay_modulate_; // set_overlay's first pass: what is there times a colour.
     std::unique_ptr<rhi::Sampler> shadow_sampler_;
+    ShadowMode shadow_mode_ = ShadowMode::Soft;
+    std::unique_ptr<rhi::BindGroup> blob_group_; // engine/simpleshadow, for Simple.
+    bool shadows_on() const { return options_.shadows && shadow_mode_ != ShadowMode::None; }
     std::unordered_map<std::string, std::unique_ptr<Model>> models_;
     std::vector<Instance> instances_;
     // update()'s: the instances posed on the workers this frame, and why any failed.

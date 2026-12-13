@@ -121,6 +121,20 @@ public:
     std::pair<int, int> size() const;
     bool minimized() const;
     void set_title(const std::string& title);
+    // The screen (the options' Resolution and Run in a window; OpenBL's).
+    // Sizes are in pixels. The full-screen sizes the window's display
+    // offers, largest first, each once; and its desktop's.
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> display_sizes() const;
+    std::pair<std::uint32_t, std::uint32_t> desktop_size() const;
+    // In a window: its size.
+    void set_size(std::uint32_t width, std::uint32_t height);
+    // The whole screen: borderless at the desktop's size when width x height
+    // is 0 x 0 or the desktop's, else in that display mode (the nearest the
+    // display offers). Off: a window again.
+    void set_fullscreen(bool on, std::uint32_t width = 0, std::uint32_t height = 0);
+    bool fullscreen() const;
+    // Alt+Enter went down since the previous poll (the Enter is not pressed).
+    bool fullscreen_toggled() const { return fullscreen_toggled_; }
     // Hides the cursor and reports unbounded relative motion while enabled.
     void set_relative_mouse(bool enabled);
     // Typing into a field: Input::text() gets what is typed.
@@ -136,6 +150,7 @@ public:
 private:
     SDL_Window* window_ = nullptr;
     Input input_;
+    bool fullscreen_toggled_ = false;
 };
 
 } // namespace openbl::platform

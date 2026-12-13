@@ -18,6 +18,17 @@ struct Camera {
     float fov = 75.0f;
     float degrees_per_pixel = 0.15f; // Mouse look (the options' sensitivity).
     bool reverse = false;            // Mouse up looks down (the options' Reverse mouse).
+    // The options' Mouse filter (m_filter): each frame's motion is the mean
+    // of its own and the last frame's (client.dll 0x10106410).
+    bool mouse_filter = false;
+    float last_dx = 0.0f, last_dy = 0.0f;
+    // The options' Mouse look (+mlook held): off, the mouse's up and down
+    // walks instead of pitching the view while walking (CInput::ApplyMouse,
+    // client.dll 0x10106560: forwardmove -= m_forward x the scaled motion).
+    bool mouse_look = true;
+    // That walk this frame, as a share of a held +forward (cl_forwardspeed
+    // 400); set by look().
+    float mouse_forward = 0.0f;
 
     // Where the picture is drawn from when that is not the camera itself
     // (the third-person camera behind the player, while the camera stays at
@@ -48,7 +59,7 @@ struct Camera {
     void update(const platform::Input& input, float dt);
     // Only the mouse look (while walking, the player moves the camera).
     // Mouse movement turns the view: always (walking, as the game does), or
-    // while the right button is held (flying).
+    // while the right button is held (flying, where Mouse look is always on).
     void look(const platform::Input& input, bool always = false);
 };
 

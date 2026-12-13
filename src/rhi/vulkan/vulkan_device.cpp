@@ -7,8 +7,12 @@
 #include <volk.h>
 #include <vk_mem_alloc.h>
 
+#include "openbl_gamma_ps.h"
+#include "openbl_gamma_vs.h"
+
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -374,6 +378,11 @@ public:
     ~VulkanDevice() override {
         if (device_) {
             vkDeviceWaitIdle(device_);
+            gamma_group_.reset();
+            gamma_source_.reset();
+            gamma_pipeline_.reset();
+            gamma_sampler_.reset();
+            gamma_indices_.reset();
             run_deletions(true);
             if (capture_.buffer) {
                 vmaDestroyBuffer(allocator_, capture_.buffer, capture_.allocation);
@@ -747,6 +756,8 @@ public:
         return std::make_unique<VulkanBindGroup>(*this, pool, set);
     }
 
+    void set_output_gamma(float exponent) override { output_gamma_ = exponent; }
+
     CommandList* begin_frame(const FrameDesc& desc) override {
         if (window_.minimized()) {
             return nullptr;
@@ -773,6 +784,12 @@ public:
         }
         check(vkResetFences(device_, 1, &frame.fence), "vkResetFences");
         check(vkResetCommandPool(device_, frame.pool, 0), "vkResetCommandPool");
+        // The output gamma: the frame is drawn into a copy of the window's
+        // size, and shown through the gamma pass at end_frame().
+        gamma_frame_ = std::abs(output_gamma_ - 1.0f) > 1e-4f;
+        if (gamma_frame_) {
+            prepare_gamma();
+        }
 
         VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
         begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
@@ -799,9 +816,12 @@ public:
     // render targets can be drawn first).
     void begin_window_pass(const FrameDesc& desc) {
         Frame& frame = frames_[frame_index_];
-        const VkImage image = swapchain_images_[image_index_];
+        // With the output gamma, into its copy of the frame instead.
+        const auto* gamma = gamma_frame_ ? static_cast<const VulkanRenderTarget*>(gamma_source_.get()) : nullptr;
+        const VkImage image = gamma ? gamma->color().image() : swapchain_images_[image_index_];
         image_barrier(frame.cmd, image, VK_IMAGE_ASPECT_COLOR_BIT, 1, VK_IMAGE_LAYOUT_UNDEFINED,
-                      VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, 0,
+                      VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                      VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, 0,
                       VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
         image_barrier(frame.cmd, depth_image_, VK_IMAGE_ASPECT_DEPTH_BIT, 1, VK_IMAGE_LAYOUT_UNDEFINED,
                       VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
@@ -811,7 +831,7 @@ public:
                       VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT);
 
         VkRenderingAttachmentInfo color{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
-        color.imageView = swapchain_views_[image_index_];
+        color.imageView = gamma ? gamma->attachment_view() : swapchain_views_[image_index_];
         color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
         color.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
         color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
@@ -848,6 +868,9 @@ public:
         command_list_.ensure_pass(); // Clears the window even if nothing was drawn to it.
         vkCmdEndRendering(frame.cmd);
         const VkImage image = swapchain_images_[image_index_];
+        if (gamma_frame_) {
+            draw_gamma(frame.cmd, image);
+        }
         if (capture_requested_) {
             record_capture(frame.cmd, image);
         } else {
@@ -917,6 +940,86 @@ public:
     }
 
 private:
+    // The output gamma's resources: its copy of the frame (the window's
+    // size) and the pipeline that shows it.
+    void prepare_gamma() {
+        if (!gamma_pipeline_) {
+            PipelineDesc pd;
+            pd.vertex.spirv = openbl_gamma_vs;
+            pd.pixel.spirv = openbl_gamma_ps;
+            pd.push_constant_size = 16;
+            pd.cull = CullMode::None;
+            pd.depth_test = false;
+            pd.depth_write = false;
+            gamma_pipeline_ = create_pipeline(pd);
+            SamplerDesc sd;
+            sd.filter = Filter::Nearest;
+            sd.address = AddressMode::Clamp;
+            sd.max_anisotropy = 1.0f;
+            gamma_sampler_ = create_sampler(sd);
+            const std::uint32_t indices[] = {0, 1, 2};
+            gamma_indices_ = create_buffer({sizeof(indices), BufferUsage::Index}, std::as_bytes(std::span(indices)));
+        }
+        if (!gamma_source_ || gamma_source_->texture().desc().width != extent_.width ||
+            gamma_source_->texture().desc().height != extent_.height) {
+            gamma_group_.reset();
+            gamma_source_ = create_render_target(extent_.width, extent_.height);
+            const Texture* textures[] = {&gamma_source_->texture()};
+            gamma_group_ = create_bind_group(*gamma_pipeline_, *gamma_sampler_, textures);
+        }
+    }
+
+    // Shows the frame drawn into the gamma's copy on the swapchain image,
+    // each value raised to the output gamma.
+    void draw_gamma(VkCommandBuffer cmd, VkImage image) {
+        const auto& source = static_cast<const VulkanRenderTarget&>(*gamma_source_);
+        image_barrier(cmd, source.color().image(), VK_IMAGE_ASPECT_COLOR_BIT, 1, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                      VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                      VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+                      VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+        image_barrier(cmd, image, VK_IMAGE_ASPECT_COLOR_BIT, 1, VK_IMAGE_LAYOUT_UNDEFINED,
+                      VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, 0,
+                      VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
+        image_barrier(cmd, depth_image_, VK_IMAGE_ASPECT_DEPTH_BIT, 1, VK_IMAGE_LAYOUT_UNDEFINED,
+                      VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+                      VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+                      VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT,
+                      VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+                      VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT | VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_READ_BIT);
+        VkRenderingAttachmentInfo color{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+        color.imageView = swapchain_views_[image_index_];
+        color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        color.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+        color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        // The pipelines are made for the window's depth format; unused here.
+        VkRenderingAttachmentInfo depth{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+        depth.imageView = depth_view_;
+        depth.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
+        depth.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
+        depth.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+        VkRenderingInfo rendering{VK_STRUCTURE_TYPE_RENDERING_INFO};
+        rendering.renderArea = {{0, 0}, extent_};
+        rendering.layerCount = 1;
+        rendering.colorAttachmentCount = 1;
+        rendering.pColorAttachments = &color;
+        rendering.pDepthAttachment = &depth;
+        vkCmdBeginRendering(cmd, &rendering);
+        const VkViewport viewport{0, 0, static_cast<float>(extent_.width), static_cast<float>(extent_.height), 0, 1};
+        const VkRect2D scissor{{0, 0}, extent_};
+        vkCmdSetViewport(cmd, 0, 1, &viewport);
+        vkCmdSetScissor(cmd, 0, 1, &scissor);
+        const auto& pipeline = static_cast<const VulkanPipeline&>(*gamma_pipeline_);
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.handle());
+        const VkDescriptorSet set = static_cast<const VulkanBindGroup&>(*gamma_group_).handle();
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline.layout(), 0, 1, &set, 0, nullptr);
+        vkCmdBindIndexBuffer(cmd, static_cast<const VulkanBuffer&>(*gamma_indices_).handle(), 0, VK_INDEX_TYPE_UINT32);
+        const float push[4] = {output_gamma_, 0.0f, 0.0f, 0.0f};
+        vkCmdPushConstants(cmd, pipeline.layout(), VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0,
+                           sizeof(push), push);
+        vkCmdDrawIndexed(cmd, 3, 1, 0, 0, 0);
+        vkCmdEndRendering(cmd);
+    }
+
     // Copies the back buffer into a host-readable buffer and leaves it ready to present.
     void record_capture(VkCommandBuffer cmd, VkImage image) {
         capture_requested_ = false;
@@ -1490,6 +1593,15 @@ private:
     VkFence upload_fence_ = VK_NULL_HANDLE;
     std::vector<VkDescriptorPool> descriptor_pools_;
     std::vector<std::pair<std::uint64_t, std::function<void()>>> deletions_;
+
+    // The output gamma (set_output_gamma).
+    float output_gamma_ = 1.0f;
+    bool gamma_frame_ = false; // This frame goes through the gamma pass.
+    std::unique_ptr<RenderTarget> gamma_source_;
+    std::unique_ptr<Pipeline> gamma_pipeline_;
+    std::unique_ptr<Sampler> gamma_sampler_;
+    std::unique_ptr<BindGroup> gamma_group_;
+    std::unique_ptr<Buffer> gamma_indices_;
 };
 
 VulkanBuffer::~VulkanBuffer() {

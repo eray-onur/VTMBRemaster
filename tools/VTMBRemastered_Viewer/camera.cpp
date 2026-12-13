@@ -48,9 +48,27 @@ void Camera::look(const platform::Input& input, bool always) {
     // yaw as sent, so scripts reading the player's GetAngles see that range
     // (the tutorial's jackflashChopshopDoor and jackflashChopshopOffice).
     yaw = 360.0f / 65536.0f * static_cast<float>(static_cast<int>(yaw * (65536.0f / 360.0f)) & 0xffff);
+    mouse_forward = 0.0f;
     if (always || input.down(platform::MouseButton::Right)) {
-        yaw -= input.mouse_dx() * degrees_per_pixel;
-        pitch = std::clamp(pitch - input.mouse_dy() * degrees_per_pixel * (reverse ? -1.0f : 1.0f), -89.0f, 89.0f);
+        float dx = input.mouse_dx(), dy = input.mouse_dy();
+        if (mouse_filter) {
+            const float fx = (dx + last_dx) * 0.5f, fy = (dy + last_dy) * 0.5f;
+            last_dx = dx;
+            last_dy = dy;
+            dx = fx;
+            dy = fy;
+        } else {
+            last_dx = dx;
+            last_dy = dy;
+        }
+        yaw -= dx * degrees_per_pixel;
+        if (mouse_look || !always) {
+            pitch = std::clamp(pitch - dy * degrees_per_pixel * (reverse ? -1.0f : 1.0f), -89.0f, 89.0f);
+        } else {
+            // m_forward (1) x the motion scaled by sensitivity (m_yaw is
+            // 0.022), over cl_forwardspeed.
+            mouse_forward = -dy * (degrees_per_pixel / 0.022f) / 400.0f;
+        }
     }
 }
 

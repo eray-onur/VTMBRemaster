@@ -121,17 +121,23 @@ std::vector<OptionsDialog::Control> OptionsDialog::controls() {
     case Tab::Video:
         return {note("GameUI_NotifyVideo", "Changes to video settings will take\neffect the next time you launch\nVampire: Bloodlines."),
                 combo(40, 76, "GameUI_Resolution", "Resolution", s.resolution, resolutions_),
-                check(340, 76, "GameUI_BumpMapping", "Bump Mapping", s.bump_mapping)};
+                check(340, 76, "GameUI_BumpMapping", "Bump Mapping", s.bump_mapping),
+                // OpenBL's: the window or the whole screen ("Run in a
+                // window" is the game's own, unused, string), and the field
+                // of view, under Bump Mapping.
+                check(340, 100, "GameUI_Windowed", "Run in a window", s.windowed),
+                slider(340, 140, 180, "", "Field of View", s.fov, game::kMinFov, game::kMaxFov,
+                       std::to_string(static_cast<int>(game::kMinFov)), std::to_string(static_cast<int>(game::kMaxFov)))};
     case Tab::Visual:
         return {note("GameUI_NotifyVisual", "Changes to visual settings will take\neffect immediately."),
                 combo(40, 76, "GameUI_Shadows", "Shadows", s.shadows,
                       {text("GameUI_Shadow0", "None"), text("GameUI_Shadow1", "Simple"),
                        text("GameUI_Shadow2", "Complex"), text("GameUI_Shadow3", "Soft")}),
-                slider(40, 140, 180, "GameUI_GeometricDetail", "Geometric Detail", s.geometric_detail, 0, 1,
-                       text("GameUI_Low", "Low"), text("GameUI_High", "High")),
+                slider(40, 140, 180, "GameUI_GeometricDetail", "Geometric Detail", s.geometric_detail, 0, 5,
+                       text("GameUI_GeomDetailLow", "Low"), text("GameUI_GeomDetailHigh", "High")),
                 check(340, 160, "GameUI_CombatEffects", "Combat Effects", s.combat_effects),
                 slider(40, 216, 180, "GameUI_Gamma", "Gamma", s.gamma, 1, 3, "1.00", "3.00"),
-                slider(340, 216, 180, "GameUI_Particles", "Particles", s.particles, 0, 1,
+                slider(340, 216, 180, "GameUI_Particles", "Particles", s.particles, 0.2f, 1,
                        text("GameUI_ParticlesMin", "Min"), text("GameUI_ParticlesMax", "Normal"))};
     case Tab::Gameplay:
         return {check(40, 32, "GameUI_AutoDisc", "Auto Renew Disciplines", s.auto_renew_disciplines),

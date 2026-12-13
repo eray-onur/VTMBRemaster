@@ -12,7 +12,8 @@ struct PushConstants {
     float4 shadow_u;   // Silhouette clip x = dot(shadow_u, (world, 1)).
     float4 shadow_v;   // Silhouette clip y.
     float4 along;      // Distance along the projection from the caster's centre = dot(along, (world, 1)).
-    float4 extent;     // x: the caster's half-depth along the projection; y: fade distance beyond it; z: texel size.
+    float4 extent;     // x: the caster's half-depth along the projection; y: fade distance beyond it; z: texel size;
+                       // w: 0 soft, 1 hard (the options' Complex), 2 the blob (Simple: `silhouette` is engine/simpleshadow).
 };
 [[vk::push_constant]] ConstantBuffer<PushConstants> pc;
 
@@ -24,6 +25,9 @@ struct PushConstants {
 static const float3 kShadowColor = float3(0.285, 0.375, 0.415);
 // Shadow_DX8's $falloffamount: the shadow is this much lighter at its far end.
 static const float kFalloff = 0.9;
+// The blob's size: 48 units across in the silhouette's 88-unit square
+// (OpenBL's: shoulder-wide and a little more, as the soft shadow's core).
+static const float kBlobScale = 88.0 / 48.0;
 
 struct VSInput {
     [[vk::location(0)]] float3 position : POSITION;
@@ -44,7 +48,7 @@ VSOutput vs_main(VSInput input) {
 }
 
 [[vk::binding(0, 0)]] SamplerState shadow_sampler; // Clamped.
-[[vk::binding(1, 0)]] Texture2D silhouette;       // Alpha: covered by the character.
+[[vk::binding(1, 0)]] Texture2D silhouette;       // Alpha: covered by the character (the blob: its colour).
 
 float4 ps_main(VSOutput input) : SV_Target {
     const float4 p = float4(input.world, 1.0);
@@ -53,14 +57,22 @@ float4 ps_main(VSOutput input) : SV_Target {
     if (any(uv < 0.0) || any(uv > 1.0) || s < -pc.extent.x) {
         discard; // Outside the silhouette's square, or nearer the light than the caster.
     }
-    // A 3 x 3 box of taps, 1.5 texels apart, for the soft edge.
     float coverage = 0.0;
-    [unroll] for (int y = -1; y <= 1; ++y) {
-        [unroll] for (int x = -1; x <= 1; ++x) {
-            coverage += silhouette.SampleLevel(shadow_sampler, uv + float2(x, y) * pc.extent.z * 1.5, 0).a;
+    if (pc.extent.w > 1.5) {
+        // The blob (engine/simpleshadow: its encoded brightness is the shadow).
+        const float2 b = (uv - 0.5) * kBlobScale + 0.5;
+        coverage = any(b < 0.0) || any(b > 1.0) ? 0.0 : silhouette.SampleLevel(shadow_sampler, b, 0).r;
+    } else if (pc.extent.w > 0.5) {
+        coverage = silhouette.SampleLevel(shadow_sampler, uv, 0).a; // Hard-edged.
+    } else {
+        // A 3 x 3 box of taps, 1.5 texels apart, for the soft edge.
+        [unroll] for (int y = -1; y <= 1; ++y) {
+            [unroll] for (int x = -1; x <= 1; ++x) {
+                coverage += silhouette.SampleLevel(shadow_sampler, uv + float2(x, y) * pc.extent.z * 1.5, 0).a;
+            }
         }
+        coverage /= 9.0;
     }
-    coverage /= 9.0;
     const float t = saturate((s - pc.extent.x) / pc.extent.y);
     const float alpha = coverage * (1.0 - kFalloff * t) * (s > pc.extent.x + pc.extent.y ? 0.0 : 1.0);
     // 0.5 is neutral for the x2 modulate blend; fog fades the shadow to it.

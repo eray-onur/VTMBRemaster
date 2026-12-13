@@ -236,6 +236,7 @@ struct WorldRenderer::DynamicDecals {
     struct Decal {
         const RenderMaterial* material = nullptr;
         std::int32_t entity = -1; // On a moving brush entity's faces: drawn with it.
+        bool combat = false;      // Combat Effects' (add_decal).
         std::vector<Vertex> vertices;
         std::vector<std::uint32_t> indices; // Into its own vertices.
     };
@@ -930,7 +931,7 @@ constexpr std::uint64_t kRetireAfter = 64;      // Opaque draws (several a frame
 } // namespace
 
 bool WorldRenderer::add_decal(const std::string& material, const formats::Vec3& origin, float reach,
-                              const std::optional<formats::Vec3>& facing, std::int32_t entity) {
+                              const std::optional<formats::Vec3>& facing, std::int32_t entity, bool combat) {
     DynamicDecals& d = *dynamic_;
     if (!d.bsp || !materials_ || !d.light) {
         return false;
@@ -1014,6 +1015,10 @@ bool WorldRenderer::add_decal(const std::string& material, const formats::Vec3& 
     if (decal.indices.empty()) {
         return false;
     }
+    if (combat && !combat_decals_) {
+        return true;
+    }
+    decal.combat = combat;
     d.decals.push_back(std::move(decal));
     if (d.decals.size() > kMaxDynamicDecals) {
         d.decals.pop_front();
@@ -1024,6 +1029,19 @@ bool WorldRenderer::add_decal(const std::string& material, const formats::Vec3& 
 
 std::size_t WorldRenderer::decal_count() const {
     return dynamic_->decals.size();
+}
+
+void WorldRenderer::set_combat_decals(bool on) {
+    combat_decals_ = on;
+    if (on) {
+        return;
+    }
+    auto& decals = dynamic_->decals;
+    const auto kept = std::remove_if(decals.begin(), decals.end(), [](const auto& d) { return d.combat; });
+    if (kept != decals.end()) {
+        decals.erase(kept, decals.end());
+        dynamic_->dirty = true;
+    }
 }
 
 void WorldRenderer::draw_dynamic_decals(rhi::CommandList& cmd, const std::array<float, 16>& view_projection,

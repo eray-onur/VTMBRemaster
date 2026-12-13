@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
 #include <iterator>
 #include <stdexcept>
 
@@ -199,6 +200,7 @@ bool Window::poll_events() {
     input_.wheel_ = 0;
     input_.text_.clear();
     input_.pressed_names_.clear();
+    fullscreen_toggled_ = false;
     bool keep_running = true;
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
@@ -209,6 +211,12 @@ bool Window::poll_events() {
             break;
         case SDL_EVENT_KEY_DOWN:
         case SDL_EVENT_KEY_UP: {
+            // Alt+Enter: the whole screen or a window (OpenBL's), not an Enter.
+            if (event.type == SDL_EVENT_KEY_DOWN && (event.key.mod & SDL_KMOD_ALT) &&
+                (event.key.scancode == SDL_SCANCODE_RETURN || event.key.scancode == SDL_SCANCODE_KP_ENTER)) {
+                fullscreen_toggled_ = fullscreen_toggled_ || !event.key.repeat;
+                break;
+            }
             if (const char* name = key_name(event.key.scancode)) {
                 if (event.type == SDL_EVENT_KEY_DOWN) {
                     input_.name_down(name, !event.key.repeat);
@@ -287,6 +295,75 @@ bool Window::minimized() const {
 
 void Window::set_title(const std::string& title) {
     SDL_SetWindowTitle(window_, title.c_str());
+}
+
+std::vector<std::pair<std::uint32_t, std::uint32_t>> Window::display_sizes() const {
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> sizes;
+    int count = 0;
+    SDL_DisplayMode** modes = SDL_GetFullscreenDisplayModes(SDL_GetDisplayForWindow(window_), &count);
+    if (!modes) {
+        return sizes;
+    }
+    for (int i = 0; i < count; ++i) {
+        const std::pair size{static_cast<std::uint32_t>(static_cast<float>(modes[i]->w) * modes[i]->pixel_density + 0.5f),
+                             static_cast<std::uint32_t>(static_cast<float>(modes[i]->h) * modes[i]->pixel_density + 0.5f)};
+        if (std::find(sizes.begin(), sizes.end(), size) == sizes.end()) {
+            sizes.push_back(size);
+        }
+    }
+    SDL_free(modes);
+    std::sort(sizes.begin(), sizes.end(), [](const auto& a, const auto& b) {
+        return a.first != b.first ? a.first > b.first : a.second > b.second;
+    });
+    return sizes;
+}
+
+std::pair<std::uint32_t, std::uint32_t> Window::desktop_size() const {
+    const SDL_DisplayMode* mode = SDL_GetDesktopDisplayMode(SDL_GetDisplayForWindow(window_));
+    if (!mode) {
+        return {0, 0};
+    }
+    return {static_cast<std::uint32_t>(static_cast<float>(mode->w) * mode->pixel_density + 0.5f),
+            static_cast<std::uint32_t>(static_cast<float>(mode->h) * mode->pixel_density + 0.5f)};
+}
+
+void Window::set_size(std::uint32_t width, std::uint32_t height) {
+    // SDL sizes a window in points.
+    const float density = std::max(SDL_GetWindowPixelDensity(window_), 0.01f);
+    SDL_SetWindowSize(window_, static_cast<int>(static_cast<float>(width) / density + 0.5f),
+                      static_cast<int>(static_cast<float>(height) / density + 0.5f));
+}
+
+void Window::set_fullscreen(bool on, std::uint32_t width, std::uint32_t height) {
+    if (!on) {
+        SDL_SetWindowFullscreen(window_, false);
+        return;
+    }
+    const auto desktop = desktop_size();
+    const SDL_DisplayMode* chosen = nullptr; // Borderless at the desktop's size.
+    SDL_DisplayMode** modes = nullptr;
+    if (width && height && std::pair{width, height} != desktop) {
+        int count = 0;
+        modes = SDL_GetFullscreenDisplayModes(SDL_GetDisplayForWindow(window_), &count);
+        // The size's mode at its highest refresh rate (listed first), else the nearest.
+        long best = -1;
+        for (int i = 0; modes && i < count; ++i) {
+            const long w = static_cast<long>(static_cast<float>(modes[i]->w) * modes[i]->pixel_density + 0.5f);
+            const long h = static_cast<long>(static_cast<float>(modes[i]->h) * modes[i]->pixel_density + 0.5f);
+            const long off = std::abs(w - static_cast<long>(width)) + std::abs(h - static_cast<long>(height));
+            if (best < 0 || off < best) {
+                best = off;
+                chosen = modes[i];
+            }
+        }
+    }
+    SDL_SetWindowFullscreenMode(window_, chosen);
+    SDL_SetWindowFullscreen(window_, true);
+    SDL_free(modes);
+}
+
+bool Window::fullscreen() const {
+    return (SDL_GetWindowFlags(window_) & SDL_WINDOW_FULLSCREEN) != 0;
 }
 
 void Window::set_relative_mouse(bool enabled) {

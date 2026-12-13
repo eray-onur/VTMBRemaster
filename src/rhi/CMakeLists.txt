@@ -8,6 +8,9 @@ target_include_directories(openbl_rhi PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include
 target_link_libraries(openbl_rhi
     PUBLIC openbl::platform
     PRIVATE openbl_options volk openbl_vma)
+# The output gamma's pass (Device::set_output_gamma).
+openbl_add_shader(openbl_rhi ${PROJECT_SOURCE_DIR}/shaders/gamma.hlsl vert vs_main openbl_gamma_vs)
+openbl_add_shader(openbl_rhi ${PROJECT_SOURCE_DIR}/shaders/gamma.hlsl frag ps_main openbl_gamma_ps)
 # Vulkan functions come from volk; VMA must not link or fetch them itself.
 target_compile_definitions(openbl_rhi PRIVATE VMA_STATIC_VULKAN_FUNCTIONS=0 VMA_DYNAMIC_VULKAN_FUNCTIONS=0)
 

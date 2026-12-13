@@ -5,12 +5,16 @@
 
 #include "openbl/vfs/game_filesystem.hpp"
 
+#include <algorithm>
+#include <cstdint>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
 namespace openbl::game {
+
+inline constexpr float kMinFov = 60.0f, kMaxFov = 110.0f;
 
 struct Settings {
     // Mouse.
@@ -24,14 +28,25 @@ struct Settings {
     bool environmental_effects = true; // dsp_on.
     bool high_quality_audio = true;    // hisound.
     // Video.
-    int resolution = 0; // Into the menu's list of screen sizes.
+    int resolution = 0; // Into the menu's list of screen sizes (not saved: screen_width and screen_height are).
     bool bump_mapping = true;
-    // Visual.
-    int shadows = 0;              // None, Simple, Complex, Soft.
-    float geometric_detail = 1.0f; // 0..1: Low..High.
+    // OpenBL's: the screen (saved as screen_width, screen_height and
+    // screen_windowed; the original keeps its video mode out of config.cfg).
+    // 0 x 0: the size the window was made at. Not windowed: the whole
+    // screen, borderless at the desktop's size, else in that display mode.
+    std::uint32_t screen_width = 0, screen_height = 0;
+    bool windowed = true;
+    // OpenBL's: the view's field of view, horizontal at 4:3 as the game's
+    // default_fov (75, the original's fixed view; saved under that name),
+    // kMinFov..kMaxFov.
+    float fov = 75.0f;
+    // Visual. Defaults and ranges are client.dll's cvars' and gameui.dll's
+    // sliders' (docs/UI.md#options).
+    int shadows = 3;               // None, Simple, Complex, Soft (cl_v_shadows "3").
+    float geometric_detail = 5.0f; // 0..5: Low..High (cl_v_geometric_detail "5").
     bool combat_effects = true;
-    float gamma = 1.5f;           // 1..3.
-    float particles = 1.0f;       // 0..1: Min..Normal.
+    float gamma = 1.5f;            // 1..3.
+    float particles = 1.0f;        // 0.2..1: Min..Normal (particle_scale).
     // Gameplay.
     bool auto_renew_disciplines = false;
     bool damage_floaters = true; // The original's damage_floaters, "1" by default.
@@ -42,6 +57,22 @@ struct Settings {
 // How far the view turns per pixel of mouse motion, in degrees (m_yaw x
 // sensitivity), down positive when the mouse is reversed.
 inline float degrees_per_pixel(const Settings& s) { return 0.022f * s.sensitivity; }
+
+// The exponent the hardware gamma ramp raises each encoded output value
+// to, for the options' Gamma: engine.dll (0x200718d0) hands the material
+// system 2.45 - 0.5 x clamp(cl_v_gamma - 1, 0, 3) as the monitor's gamma,
+// and shaderapidx9.dll's ramp (0x2a023260) is (i / 255) ^ (that / 2.2): 1
+// (unchanged) at the default 1.5, 0.66 (brighter) at 3.
+inline float output_gamma(const Settings& s) {
+    const float g = 2.45f - 0.5f * std::clamp(s.gamma - 1.0f, 0.0f, 3.0f);
+    return g / 2.2f;
+}
+
+// The geometric detail's LOD scale: engine.dll (0x200a4500) hands
+// StudioRender 2 - clamp(cl_v_geometric_detail, 0, 5) / 5, which stretches
+// a model's LOD metric past its first switch point (StudioRender.dll
+// 0x2c004b50): 1 at High, 2 at Low.
+inline float lod_scale(const Settings& s) { return 2.0f - std::clamp(s.geometric_detail, 0.0f, 5.0f) / 5.0f; }
 
 struct KeyBinding {
     std::string command; // "+forward".

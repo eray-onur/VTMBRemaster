@@ -71,6 +71,9 @@ public:
     // A one-shot preset that runs out sets it back.
     void set_player_dsp(int preset) { player_dsp_.store(preset); }
     int player_dsp() const { return player_dsp_.load(); }
+    // dsp_on (the options' Environmental Effects): off, DSP_Process
+    // (0x2012f310) returns at once, and no slot runs over the mix.
+    void set_dsp_enabled(bool on) { dsp_on_.store(on); }
     // The local player's eyes under water: dsp_water's preset (14) runs.
     void set_underwater(bool under) { underwater_.store(under); }
     // The spatial pass's value for dsp_spatial's delay on `channel` (0 left,
@@ -108,6 +111,7 @@ private:
     std::vector<std::pair<int, float>> spatial_; // Waiting for the next buffer (under mutex_).
     std::atomic<int> player_dsp_{0};
     std::atomic<bool> underwater_{false};
+    std::atomic<bool> dsp_on_{true};
     std::vector<float> wet_; // This buffer's sounds that are not dry.
 };
 

@@ -228,6 +228,7 @@ struct Options {
     float fov = 75.0f;
     std::uint32_t width = 1600;
     std::uint32_t height = 900;
+    bool fov_given = false, size_given = false; // --fov, --size: over the options' for this run.
     bool fullbright = false;
     bool props = true;
     bool light_styles = true;
@@ -420,6 +421,7 @@ Options parse_args(int argc, char** argv) {
             o.angles = v;
         } else if (a == "--fov") {
             o.fov = std::stof(next());
+            o.fov_given = true;
         } else if (a == "--size") {
             const std::string size = next();
             const auto x = size.find('x');
@@ -428,6 +430,7 @@ Options parse_args(int argc, char** argv) {
             }
             o.width = static_cast<std::uint32_t>(std::stoul(size.substr(0, x)));
             o.height = static_cast<std::uint32_t>(std::stoul(size.substr(x + 1)));
+            o.size_given = true;
         } else if (a == "--light-scale") {
             o.light_scale = std::stof(next());
         } else if (a == "--fullbright") {
@@ -645,6 +648,9 @@ public:
     virtual void holster_command(bool /*dont_unholster*/) {}
     // The zoom's fov let go once nothing zooms, walking or not.
     virtual void settle_zoom(viewer::Camera&) {}
+    // The options' field of view (vertical, degrees): the camera's, or the
+    // one a zoom lets go back to.
+    virtual void set_player_fov(viewer::Camera& camera, float fov) { camera.fov = fov; }
     // An NPC saying its last line after the conversation (the line pressed
     // through): it does not fight until it has said it (footage of the Chang
     // brothers: the speaker's health bar comes up as his line ends).
@@ -671,6 +677,9 @@ public:
     virtual void set_third_person(bool) {}
     // The options' Auto Renew Disciplines (vdiscipline_allow_renewables).
     virtual void set_allow_renewables(bool) {}
+    // The options as they stand (docs/UI.md#options), before each draw: Bump
+    // Mapping, Shadows, Particles, Combat Effects, Geometric Detail.
+    virtual void set_options(const game::Settings&) {}
     // The weapon menu open (the items it offers, the highlighted one, the
     // menu's emblem, the item in use); empty: none.
     virtual std::tuple<std::vector<std::string>, std::size_t, std::string, std::string> item_menu() const {
@@ -985,6 +994,7 @@ public:
         water_targets_ = options.water;
         settings_.envmaps = options.envmaps;
         settings_.bumpmaps = options.bumpmaps;
+        bump_option_ = options.bumpmaps;
         if (options.props) {
             props_ = std::make_unique<render::PropRenderer>(device, *materials_, *assets_, bsp_, options.shown);
         }
@@ -1270,6 +1280,25 @@ public:
     }
     bool third_person() const override { return camera_mode_.third_person(); }
     void set_allow_renewables(bool on) override { simulation_->set_allow_renewables(on); }
+    void set_options(const game::Settings& s) override {
+        // Bump Mapping at once (OpenBL's: the original's takes effect when
+        // the game next starts, mat_bumpmap being read then).
+        settings_.bumpmaps = bump_option_ && s.bump_mapping;
+        if (characters_) {
+            characters_->set_shadow_mode(
+                static_cast<render::CharacterRenderer::ShadowMode>(std::clamp(s.shadows, 0, 3)));
+        }
+        particle_scale_ = std::clamp(s.particles, 0.2f, 1.0f);
+        // Geometric Detail: below High, StudioRender's LOD choice with its
+        // factor; at High, LOD 0 everywhere (OpenBL's).
+        lod_view_.factor = game::lod_scale(s);
+        lod_view_.enabled = s.geometric_detail < 5.0f;
+        // Combat Effects (cl_v_combat_effects): the combat decals go at once.
+        if (s.combat_effects != combat_effects_ && world_) {
+            world_->set_combat_decals(s.combat_effects);
+        }
+        combat_effects_ = s.combat_effects;
+    }
     void set_third_person(bool on) override {
         camera_mode_.set_third_person(on);
         third_person_.settle(on);
@@ -1366,6 +1395,13 @@ public:
     }
     // The zoom's fov let go once the gun no longer zooms (put away, or the
     // zoom dropped), walking or not.
+    void set_player_fov(viewer::Camera& camera, float fov) override {
+        if (unzoomed_fov_ > 0.0f) {
+            unzoomed_fov_ = fov; // Zoomed: the fov it lets go back to.
+        } else {
+            camera.fov = fov;
+        }
+    }
     void settle_zoom(viewer::Camera& camera) override {
         if (zoom_fov() == 0 && unzoomed_fov_ > 0.0f) {
             camera.fov = unzoomed_fov_;
@@ -1512,6 +1548,8 @@ public:
         using platform::Key;
         sim::UserCommand cmd;
         cmd.forward = (command_down(input, "+forward") ? 1.0f : 0.0f) - (command_down(input, "+back") ? 1.0f : 0.0f);
+        cmd.forward = std::clamp(cmd.forward + camera.mouse_forward, -1.0f, 1.0f); // Mouse look off.
+        camera.mouse_forward = 0.0f; // Used once.
         cmd.side = (command_down(input, "+moveright") ? 1.0f : 0.0f) - (command_down(input, "+moveleft") ? 1.0f : 0.0f);
         cmd.yaw = camera.yaw;
         cmd.pitch = -camera.pitch; // Source's pitch, down positive (the camera's is up positive).
@@ -3096,6 +3134,16 @@ public:
         if (props_ && prop_fade_) {
             props_->update_fades({viewpoint.x, viewpoint.y, viewpoint.z});
         }
+        // The models' levels of detail, from the main camera too.
+        lod_view_.eye = {viewpoint.x, viewpoint.y, viewpoint.z};
+        lod_view_.metric_scale =
+            100.0f / std::max(static_cast<float>(device_.frame_height()) * std::abs(projection[1][1]), 1e-3f);
+        if (props_) {
+            props_->update_lods(lod_view_);
+        }
+        if (characters_) {
+            characters_->update_lods(lod_view_);
+        }
         lap("draw: lights, particles, fades");
         // Character shadows' silhouettes, for the shadows the main view can see.
         if (characters_) {
@@ -3767,6 +3815,10 @@ private:
         if (!particles_) {
             return;
         }
+        // Without Combat Effects, none but on a character (client.dll 0x1003955e).
+        if (!combat_effects_ && !victim && hit.body == -1) {
+            return;
+        }
         const char material = sim::impact_material(hit.material, kind, victim);
         const std::string effect = sim::impact_particle(*simulation_, material, item);
         if (effect.empty()) {
@@ -3831,7 +3883,8 @@ private:
                                                     sim::contents::Solid | sim::contents::Window | sim::contents::Grate,
                                                     victim);
             if (!t.start_solid && t.fraction < 1.0f && t.entity <= 0) {
-                world_->add_decal(sim::blood_stain(melee_rng_), t.end, 4.0f, t.normal);
+                // A combat decal: Combat Effects' tip names blood splatters.
+                world_->add_decal(sim::blood_stain(melee_rng_), t.end, 4.0f, t.normal, -1, true);
             }
         }
     }
@@ -4270,6 +4323,14 @@ private:
         std::optional<std::pair<std::string, double>> hit;
     };
     std::map<std::string, CharacterEffect> discipline_effects_; // By discipline, value, definition and bone.
+    // The options' Particles (particle_scale, 0.2..1): the disciplines' own
+    // visuals' rates (CEnvParticle::SetRateScale, vampire.dll 0x100fb980,
+    // scales those flagged at 0x4a1: the CDisciplineParticles made at
+    // 0x10050e70, and the Manbat's screen effect).
+    float particle_scale_ = 1.0f;
+    render::LodView lod_view_; // Geometric Detail's LOD choice.
+    bool combat_effects_ = true; // The options' Combat Effects.
+    bool bump_option_ = true; // --no-bump not given.
     // Discipline effects that have ended: no longer emitting, their live
     // particles finishing, removed at `until` (TurnOff, then SUB_Remove in
     // 10 s: vampire.dll 0x1022f3db).
@@ -4429,7 +4490,8 @@ private:
     // point gibs' (half the speed into the surface back, friction on the ground).
     void eject(const game::Ejection& ej) {
         const sim::Player* p = simulation_->player();
-        if (!characters_ || !p) {
+        // CTempEnts::EjectBrass is gated on Combat Effects (client.dll 0x1003ca5d).
+        if (!characters_ || !p || !combat_effects_) {
             return;
         }
         render::CharacterRenderer::AttachmentFrame f;
@@ -5019,7 +5081,7 @@ private:
                     it = discipline_effects_.emplace(key, std::move(*fx)).first;
                 }
                 const float t = static_cast<float>(std::min(level, 5) - 1) * 0.25f;
-                it->second.rate = v.rate + (1.0f - v.rate) * t;
+                it->second.rate = (v.rate + (1.0f - v.rate) * t) * particle_scale_;
                 it->second.colour = v.colour + (1.0f - v.colour) * t;
                 it->second.size = v.size + (1.0f - v.size) * t;
             }
@@ -5567,7 +5629,7 @@ private:
         // Explosions' sights (params_explosion): their light and particles,
         // the particle file named as its definition ("particles/X.txt": X).
         for (const sim::World::ExplosionEffect& fx : simulation_->take_explosion_effects()) {
-            if (fx.light) {
+            if (fx.light && combat_effects_) { // TE_DynamicLight's gate (client.dll 0x10036142).
                 dynamic_lights_.add({fx.origin[0], fx.origin[1], fx.origin[2]}, fx.r, fx.g, fx.b, fx.exponent, fx.radius,
                                     fx.seconds, fx.decay, time);
             }
@@ -5778,8 +5840,11 @@ private:
         }
         simulation_->play_sound(id, hit == 4 ? "disciplines/potence/melee_hit_deathblow.wav"
                                              : "disciplines/potence/melee_hit.wav");
-        // te->DynamicLight: 200, 200, 255, radius 500, half a second, losing 100 a second.
-        dynamic_lights_.add({struck[0], struck[1], struck[2]}, 200, 200, 255, 0, 500.0f, 0.5f, 100.0f, now);
+        // te->DynamicLight: 200, 200, 255, radius 500, half a second, losing
+        // 100 a second; none without Combat Effects (client.dll 0x10036142).
+        if (combat_effects_) {
+            dynamic_lights_.add({struck[0], struck[1], struck[2]}, 200, 200, 255, 0, 500.0f, 0.5f, 100.0f, now);
+        }
         if (hit != 4) {
             return;
         }
@@ -8540,7 +8605,9 @@ private:
         if (decal.empty()) {
             decal = sim::bullet_decal(simulation_->surface(t.texinfo).game_material, false, melee_rng_);
         }
-        if (!world_->add_decal(decal, t.end, 4.0f, t.normal, brush ? t.entity : -1) && !brush && props_) {
+        // A combat decal (the server's te->Decal passes it so, vampire.dll
+        // 0x10356c30); on props it stays (no cvar there in the original).
+        if (!world_->add_decal(decal, t.end, 4.0f, t.normal, brush ? t.entity : -1, true) && !brush && props_) {
             // No brush face there: a static prop's (the world's trace takes them in).
             props_->add_decal(-1, decal, t.end);
         }
@@ -9322,18 +9389,75 @@ int run(const Options& options) {
                 std::cout << "options: cannot write " << config_path.string() << "\n";
             }
         };
-        const std::vector<std::pair<int, int>> sizes = {{640, 480},   {800, 600},   {1024, 768}, {1280, 720},
-                                                        {1280, 1024}, {1600, 1200}, {1920, 1080}};
-        for (std::size_t i = 0; i < sizes.size(); ++i) {
-            if (sizes[i].first == static_cast<int>(options.width) && sizes[i].second == static_cast<int>(options.height)) {
-                settings.resolution = static_cast<int>(i);
+        // The screen (OpenBL's): the Resolution list is the display's
+        // full-screen sizes (as the original's lists its adapter's modes),
+        // with the window's own if it is not one of them. --size and capture
+        // runs keep the window they ask for, and their options do not move it.
+        const bool fixed_screen = options.size_given || options.screenshot || options.shots;
+        std::vector<std::pair<std::uint32_t, std::uint32_t>> sizes = window.display_sizes();
+        if (sizes.empty()) {
+            sizes = {{1920, 1080}, {1600, 1200}, {1280, 1024}, {1280, 720}, {1024, 768}, {800, 600}, {640, 480}};
+        }
+        {
+            const auto window_size = window.framebuffer_size();
+            const auto wanted = !fixed_screen && settings.screen_width && settings.screen_height
+                                    ? std::pair{settings.screen_width, settings.screen_height}
+                                    : window_size;
+            if (std::find(sizes.begin(), sizes.end(), wanted) == sizes.end()) {
+                sizes.insert(std::find_if(sizes.begin(), sizes.end(),
+                                          [&](const auto& s) { return s.first * s.second < wanted.first * wanted.second; }),
+                             wanted);
             }
+            settings.resolution = static_cast<int>(std::find(sizes.begin(), sizes.end(), wanted) - sizes.begin());
+        }
+        // The window as the options have it: in a window of the Resolution's
+        // size, or the whole screen (borderless at the desktop's size, else
+        // in that display mode).
+        auto apply_screen = [&]() {
+            if (fixed_screen) {
+                return;
+            }
+            const auto [w, h] = sizes[static_cast<std::size_t>(
+                std::clamp(settings.resolution, 0, static_cast<int>(sizes.size()) - 1))];
+            settings.screen_width = w;
+            settings.screen_height = h;
+            if (settings.windowed) {
+                window.set_fullscreen(false);
+                if (window.framebuffer_size() != std::pair{w, h}) {
+                    window.set_size(w, h);
+                }
+            } else {
+                window.set_fullscreen(true, w, h);
+            }
+        };
+        if (!fixed_screen && (!settings.windowed || settings.screen_width)) {
+            apply_screen();
         }
         // What the viewer does with them: the mouse, the volume, subtitles.
         auto apply_settings = [&]() {
             camera.degrees_per_pixel = game::degrees_per_pixel(settings);
             camera.reverse = settings.reverse_mouse;
+            camera.mouse_filter = settings.mouse_filter;
+            camera.mouse_look = settings.mouse_look;
+            device->set_output_gamma(game::output_gamma(settings)); // The original's gamma ramp.
+            // The field of view (OpenBL's), horizontal at 4:3 as --fov's;
+            // --fov and capture runs keep theirs. A shot's and a track's
+            // lenses are their own: the view they give back gets it.
+            if (!options.fov_given && !options.screenshot && !options.shots) {
+                const float fov =
+                    glm::degrees(2.0f * std::atan(std::tan(glm::radians(settings.fov) * 0.5f) * 0.75f));
+                if (track_fov) {
+                    *track_fov = fov;
+                } else if (!shot_camera) {
+                    if (scene) {
+                        scene->set_player_fov(camera, fov);
+                    } else {
+                        camera.fov = fov;
+                    }
+                }
+            }
             mixer.set_volume(settings.volume);
+            mixer.set_dsp_enabled(settings.environmental_effects); // dsp_on.
             if (dialogue_box) {
                 dialogue_box->show_npc_line = options.dialogue_npc_lines || settings.subtitles;
             }
@@ -9745,6 +9869,12 @@ int run(const Options& options) {
             // --menu-clicks): keys typed into the window while it records
             // would change what it records.
             platform::Input held_input = interactive ? window.input() : platform::Input{};
+            // Alt+Enter: the whole screen or a window, kept as the options' Run in a window.
+            if (window.fullscreen_toggled() && !fixed_screen) {
+                settings.windowed = !settings.windowed;
+                apply_screen();
+                save_config();
+            }
             for (const auto& h : options.held) {
                 if (run_time >= h.until) {
                     continue;
@@ -9887,13 +10017,20 @@ int run(const Options& options) {
                     }
                     if (clicked) {
                         switch (options_dialog->click(mx, my)) {
-                        case ui::OptionsDialog::Action::Ok:
+                        case ui::OptionsDialog::Action::Ok: {
+                            const game::Settings before = settings;
                             settings = options_dialog->settings();
                             bindings = options_dialog->bindings();
+                            // The window moves only if its options did (not
+                            // back over a size dragged since).
+                            if (settings.resolution != before.resolution || settings.windowed != before.windowed) {
+                                apply_screen();
+                            }
                             apply_settings();
                             save_config();
                             options_open = false;
                             break;
+                        }
                         case ui::OptionsDialog::Action::Cancel:
                             options_open = false;
                             break;
@@ -11444,6 +11581,7 @@ int run(const Options& options) {
                 scene->set_panel(panel);
                 const Profile::Scope profile("draw");
                 const viewer::Camera drawn = drawn_camera();
+                scene->set_options(settings);
                 scene->draw(*cmd, drawn.projection(aspect), drawn.view(), drawn, time);
             }
             if (!menu_open && !creating && session && hud && options.hud) {

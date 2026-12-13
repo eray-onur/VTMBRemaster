@@ -146,11 +146,13 @@ void Mixer::mix(float* out, int frames) {
         for (std::size_t i = 0; i < d->pairs.size(); ++i) {
             d->pairs[i] = static_cast<int>(wet_[i]);
         }
-        if (underwater_.load()) {
-            d->water.process(d->pairs.data(), frames);
+        if (dsp_on_.load()) {
+            if (underwater_.load()) {
+                d->water.process(d->pairs.data(), frames);
+            }
+            d->player.process(d->pairs.data(), frames);
+            d->spatial.process(d->pairs.data(), frames);
         }
-        d->player.process(d->pairs.data(), frames);
-        d->spatial.process(d->pairs.data(), frames);
         for (std::size_t i = 0; i < d->pairs.size(); ++i) {
             out[i] += static_cast<float>(d->pairs[i]);
         }

@@ -391,9 +391,9 @@ Read every file type the game ships, and write the ones that tools will need. Ea
 
 Beyond the original, for frame rate, picture and controls; listed 2026-12-13, all to be done. Each keeps the game's results the same unless it says otherwise.
 
-- [ ] The options menu applies what it saves: Mouse filter, Gamma, Resolution, Bump Mapping, Shadows, Geometric Detail, Particles, Show Damage Floaters, Auto Renew Disciplines (today only sensitivity, Reverse mouse, volume, subtitles and keys do: [UI.md](UI.md#options))
-- [ ] Fullscreen: borderless, Alt+Enter, the menu's Resolution (the window is only ever a resizable one of `--size`)
-- [ ] A field-of-view setting (the original's view is fixed at 75 degrees horizontal at 4:3; the view already widens on wide screens, and the viewmodel's framing already follows the view's fov)
+- [x] The options menu applies what it saves, each as the original's code does: Mouse filter and Mouse look, Environmental Effects, Bump Mapping (at once), the four Shadows, Geometric Detail (the models' levels of detail; LOD 0 at High), Combat Effects, Gamma (a last pass as the hardware ramp), Particles ([UI.md](UI.md#options); Show Damage Floaters and Auto Renew Disciplines already applied; High Quality Audio has nothing to change)
+- [x] Fullscreen: borderless at the desktop's size or in a display mode, Alt+Enter, the menu's Resolution from the display's modes, saved ([UI.md](UI.md#the-screen))
+- [x] A field-of-view setting: Field of View on the Video page, 60 to 110 horizontal at 4:3, saved as `default_fov` ([UI.md](UI.md#options))
 - [ ] Controller support (the original has none)
 - [x] Drawn between steps: physics props (stepped 60 times a second: [scripting/physics.md](scripting/physics.md#openbls-solver)) and the dialogue camera (stepped every 0.01 s: [formats/camera_shots.md](formats/camera_shots.md))
 - [ ] Anti-aliasing (everything is drawn single-sampled; frames are CPU-bound, so MSAA's GPU cost should not show); the screen copies (water, `Refract`, Obfuscate) resolve it

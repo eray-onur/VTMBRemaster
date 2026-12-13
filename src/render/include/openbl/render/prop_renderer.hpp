@@ -13,6 +13,7 @@
 #include "openbl/render/fog.hpp"
 #include "openbl/render/asset_source.hpp"
 #include "openbl/render/material_system.hpp"
+#include "openbl/render/model_lod.hpp"
 #include "openbl/render/prop_lighting.hpp"
 #include "openbl/render/translucent.hpp"
 #include "openbl/rhi/rhi.hpp"
@@ -73,6 +74,9 @@ public:
     // it once per frame from the main camera and uses it in every view (the
     // 3D skybox, reflections and monitors included).
     void update_fades(const std::array<float, 3>& eye);
+    // The models' levels of detail for this frame (the options' Geometric
+    // Detail), chosen from the main camera as the fades are.
+    void update_lods(const LodView& view);
     // This frame's light styles (LightStyles::values): props lit by styled
     // lights choose their lights again when one changes, as the original does.
     void update_lighting(const std::array<float, LightStyles::kCount>& styles);
@@ -150,6 +154,11 @@ private:
         std::vector<std::unique_ptr<rhi::BindGroup>> frame_bind_groups; // Animated base texture.
         // For "env_cubemap" materials: one bind group per cubemap an instance uses.
         mutable std::unordered_map<const rhi::Texture*, std::unique_ptr<rhi::BindGroup>> cubemap_groups;
+        // LOD 1 on: its first index and count (0: nothing at that LOD).
+        std::vector<std::array<std::uint32_t, 2>> lods;
+        std::array<std::uint32_t, 2> range(std::size_t lod) const {
+            return lod == 0 || lod > lods.size() ? std::array{first_index, index_count} : lods[lod - 1];
+        }
     };
     struct Model {
         std::unique_ptr<rhi::Buffer> vertices;
@@ -160,6 +169,7 @@ private:
         std::array<float, 3> half_extent{};   // Bounding box half sizes, model space.
         std::vector<formats::Vec3> positions; // LOD 0 triangles, for projecting decals.
         std::vector<std::uint32_t> triangle_indices;
+        std::vector<float> lod_switch; // The VTX's switch points, LOD 0's first.
     };
     // An infodecal projected onto one placed prop, in the prop's model space.
     struct Decal {
@@ -197,6 +207,7 @@ private:
         std::vector<std::uint32_t> leaves;  // World leaves its bounds touch.
         formats::Vec3 mins{}, maxs{};       // Its world-space box.
         float alpha = 1.0f;                 // This frame's fade: 0 hidden, 1 solid.
+        std::uint8_t lod = 0;               // This frame's level of detail.
     };
 
     // A decal projected onto `inst` (in its model space), drawn with `mat`'s

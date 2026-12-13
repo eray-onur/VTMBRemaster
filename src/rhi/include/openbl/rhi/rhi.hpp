@@ -229,6 +229,12 @@ public:
     virtual Format color_format() const = 0;
     virtual Format depth_format() const = 0;
 
+    // The window's output gamma (the options' Gamma, as the original's
+    // hardware gamma ramp): each encoded value v of a finished frame is shown
+    // as v ^ exponent, by a last pass over the whole frame; 1 shows it as
+    // drawn (no pass). Screenshots take the frame as shown.
+    virtual void set_output_gamma(float exponent) { (void)exponent; }
+
     // Screenshots: the next end_frame() copies the back buffer, and
     // take_capture() waits for that frame and returns the pixels.
     virtual void request_capture() = 0;

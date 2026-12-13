@@ -1392,7 +1392,7 @@ void CharacterRenderer::add_character(std::int32_t entity, const formats::BspEnt
     if (inst.envmapped) {
         inst.cubemap = materials_.nearest_cubemap({origin[0], origin[1], origin[2] + kLightingHeight});
     }
-    if (options_.shadows) {
+    if (shadows_on()) {
         create_shadow(inst, bsp_, origin);
         stats_.with_shadow += inst.shadow != nullptr;
     }
@@ -1754,7 +1754,7 @@ void CharacterRenderer::set_player_body(const std::optional<PlayerBody>& body, f
     // Its shadow, as an NPC's (the original's player casts one in third
     // person), built again every 16 units from the light it has there.
     const float sx = feet[0] - inst.shadow_at[0], sy = feet[1] - inst.shadow_at[1], sz = feet[2] - inst.shadow_at[2];
-    if (options_.shadows && !inst.hidden && sx * sx + sy * sy + sz * sz > 256.0f) {
+    if (shadows_on() && !inst.hidden && sx * sx + sy * sy + sz * sz > 256.0f) {
         create_shadow(inst, bsp_, feet);
     }
     if (body->sequence != state.sequence || body->restart != state.restart || body->extra_models != state.extra_models) {
@@ -1967,6 +1967,9 @@ void CharacterRenderer::create_shadow(Instance& inst, const formats::BspFile& bs
 }
 
 void CharacterRenderer::draw_shadow_textures(rhi::CommandList& cmd, const CharacterDrawSettings& settings) {
+    if (!shadows_on()) {
+        return;
+    }
     CharacterDrawSettings silhouette = settings;
     silhouette.envmaps = false;
     silhouette.bumpmaps = false;
@@ -1986,8 +1989,8 @@ void CharacterRenderer::draw_shadow_textures(rhi::CommandList& cmd, const Charac
             continue;
         }
         s.ready = !settings.visibility || settings.visibility->object(s.leaves, s.mins, s.maxs);
-        if (!s.ready) {
-            continue;
+        if (!s.ready || shadow_mode_ == ShadowMode::Simple) {
+            continue; // Simple: the blob, without a silhouette.
         }
         cmd.begin_render_target(*s.target, clear);
         draw_instance(cmd, s.view_projection, silhouette, inst, false, true);
@@ -1997,6 +2000,14 @@ void CharacterRenderer::draw_shadow_textures(rhi::CommandList& cmd, const Charac
 
 void CharacterRenderer::draw_shadows(rhi::CommandList& cmd, const std::array<float, 16>& view_projection,
                                      const CharacterDrawSettings& settings) {
+    if (!shadows_on()) {
+        return;
+    }
+    if (shadow_mode_ == ShadowMode::Simple && !blob_group_) {
+        const rhi::Texture* blob = materials_.texture("materials/engine/simpleshadow");
+        const rhi::Texture* textures[] = {blob ? blob : materials_.black()};
+        blob_group_ = device_.create_bind_group(*shadow_pipeline_, *shadow_sampler_, textures);
+    }
     bool bound = false;
     for (const Instance& inst : instances_) {
         if (!inst.shadow || !inst.shadow->ready) {
@@ -2015,11 +2026,14 @@ void CharacterRenderer::draw_shadows(rhi::CommandList& cmd, const std::array<flo
         ShadowPushConstants pc{};
         std::memcpy(pc.mvp, view_projection.data(), sizeof(pc.mvp));
         std::memcpy(pc.rows, s.push.data(), sizeof(pc.rows));
-        cmd.set_bind_group(*s.bind_group);
+        // shadow.hlsl's mode: 0 soft, 1 hard, 2 the blob.
+        pc.rows[15] = shadow_mode_ == ShadowMode::Soft ? 0.0f : shadow_mode_ == ShadowMode::Complex ? 1.0f : 2.0f;
+        cmd.set_bind_group(shadow_mode_ == ShadowMode::Simple ? *blob_group_ : *s.bind_group);
         cmd.set_vertex_buffer(*s.vertices);
         cmd.set_index_buffer(*s.indices);
         cmd.push_constants(&pc, sizeof(pc));
-        cmd.draw_indexed(s.index_count);    }
+        cmd.draw_indexed(s.index_count);
+    }
 }
 
 const CharacterRenderer::Model* CharacterRenderer::load_model(const std::string& path) {
@@ -2042,8 +2056,11 @@ const CharacterRenderer::Model* CharacterRenderer::load_model(const std::string&
                 std::uint32_t first, count;
                 std::int32_t material;
                 const formats::MdlEyeball* eyeball = nullptr;
+                std::vector<std::array<std::uint32_t, 2>> lods; // Into lod_indices.
             };
             std::vector<MeshRange> ranges;
+            std::vector<std::uint32_t> lod_indices; // LOD 1 on, after LOD 0's.
+            std::vector<float> lod_switch;
             std::vector<ModelFlex> flexes;
             std::uint32_t flex_slots = 0;
             std::vector<ClothPiece> cloth;
@@ -2057,7 +2074,13 @@ const CharacterRenderer::Model* CharacterRenderer::load_model(const std::string&
                     continue;
                 }
                 const auto& mo = part.models[0];
-                const auto& lod = vtx.body_parts[b].models[0].lods[0];
+                const auto& lods = vtx.body_parts[b].models[0].lods;
+                const auto& lod = lods[0];
+                if (lod_switch.empty()) {
+                    for (const auto& l : lods) {
+                        lod_switch.push_back(l.switch_point);
+                    }
+                }
                 const auto base = static_cast<std::uint32_t>(vertices.size());
                 needs_normals = needs_normals || std::any_of(mo.vertices.begin(), mo.vertices.end(),
                                                               [](const formats::MdlVertex& v) { return !v.has_normal; });
@@ -2151,9 +2174,20 @@ const CharacterRenderer::Model* CharacterRenderer::load_model(const std::string&
                     const formats::MdlMesh& mm = mo.meshes[me];
                     const bool eye = mm.material_type == 1 && mm.material_param >= 0 &&
                                      static_cast<std::size_t>(mm.material_param) < mo.eyeballs.size();
-                    ranges.push_back({static_cast<std::uint32_t>(indices.size()), static_cast<std::uint32_t>(tris.size()),
-                                      mm.material,
-                                      eye ? &mo.eyeballs[static_cast<std::size_t>(mm.material_param)] : nullptr});
+                    MeshRange r{static_cast<std::uint32_t>(indices.size()), static_cast<std::uint32_t>(tris.size()),
+                                mm.material, eye ? &mo.eyeballs[static_cast<std::size_t>(mm.material_param)] : nullptr,
+                                {}};
+                    // The same mesh's other levels of detail (the same vertices).
+                    for (std::size_t l = 1; l < lods.size(); ++l) {
+                        const auto more = me < lods[l].meshes.size() ? lods[l].meshes[me].triangles()
+                                                                     : std::vector<std::uint32_t>{};
+                        r.lods.push_back({static_cast<std::uint32_t>(lod_indices.size()),
+                                          static_cast<std::uint32_t>(more.size())});
+                        for (std::uint32_t t : more) {
+                            lod_indices.push_back(base + mo.meshes[me].vertex_offset + t);
+                        }
+                    }
+                    ranges.push_back(std::move(r));
                     for (std::uint32_t t : tris) {
                         indices.push_back(base + mo.meshes[me].vertex_offset + t);
                         if (!eye) {
@@ -2181,6 +2215,10 @@ const CharacterRenderer::Model* CharacterRenderer::load_model(const std::string&
                 model->cloth_particles = cloth_particles;
                 model->cloth_capsules = std::move(capsules);
                 model->cloth_spheres = std::move(spheres);
+                // The other levels of detail's triangles after LOD 0's.
+                const auto lod_base = static_cast<std::uint32_t>(indices.size());
+                indices.insert(indices.end(), lod_indices.begin(), lod_indices.end());
+                model->lod_switch = std::move(lod_switch);
                 model->vertices = device_.create_buffer({vertices.size() * sizeof(Vertex), rhi::BufferUsage::Vertex},
                                                         std::as_bytes(std::span(vertices)));
                 model->indices = device_.create_buffer({indices.size() * sizeof(std::uint32_t), rhi::BufferUsage::Index},
@@ -2195,6 +2233,9 @@ const CharacterRenderer::Model* CharacterRenderer::load_model(const std::string&
                         Mesh mesh;
                         mesh.first_index = r.first;
                         mesh.index_count = r.count;
+                        for (const auto& [first, count] : r.lods) {
+                            mesh.lods.push_back({lod_base + first, count});
+                        }
                         mesh.eyeball = r.eyeball;
                         mesh.material =
                             &materials_.material(detail::model_material_name(assets_, *mdl, mdl->texture_for(r.material, f)));
@@ -2287,6 +2328,13 @@ void CharacterRenderer::set_entity_states(const std::vector<EntityState>& states
     }
 }
 
+void CharacterRenderer::update_lods(const LodView& view) {
+    for (Instance& inst : instances_) {
+        inst.lod = inst.model ? static_cast<std::uint8_t>(studio_lod(view, inst.model->lod_switch, inst.mins, inst.maxs))
+                              : 0;
+    }
+}
+
 void CharacterRenderer::update_lighting(const std::array<float, LightStyles::kCount>& styles) {
     for (Instance& inst : instances_) {
         if (inst.styled) {
@@ -2328,7 +2376,7 @@ void CharacterRenderer::update(float time, const formats::ViewVisibility* visibl
         // for one the view could see: each building reads the map round it
         // and makes its buffers, and a street has dozens walking out of
         // sight. One that comes into sight is built then.
-        if (options_.shadows && inst.entity >= 0 && !inst.hidden) {
+        if (shadows_on() && inst.entity >= 0 && !inst.hidden) {
             const formats::Vec3 at{inst.transform[12], inst.transform[13], inst.transform[14]};
             const float sx = at[0] - inst.shadow_at[0], sy = at[1] - inst.shadow_at[1], sz = at[2] - inst.shadow_at[2];
             if (sx * sx + sy * sy + sz * sz > 256.0f) {
@@ -2982,7 +3030,10 @@ void CharacterRenderer::draw_instance(rhi::CommandList& cmd, const std::array<fl
             }
             cmd.set_bind_group(*group);
             cmd.push_constants(&pc, sizeof(pc));
-            cmd.draw_indexed(mesh.index_count, mesh.first_index);
+            const auto [first, count] = mesh.range(inst.lod);
+            if (count) {
+                cmd.draw_indexed(count, first);
+            }
         }
         // Its decals over it: skinned as it is, alpha-blended or modulating.
         for (std::size_t i = 0; decals && i < inst.decals.size(); ++i) {

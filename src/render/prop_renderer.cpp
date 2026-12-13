@@ -559,8 +559,11 @@ const PropRenderer::Model* PropRenderer::load_model(const std::string& path, con
             struct MeshRange {
                 std::uint32_t first, count;
                 std::int32_t material;
+                std::vector<std::array<std::uint32_t, 2>> lods; // Into lod_indices.
             };
             std::vector<MeshRange> ranges;
+            std::vector<std::uint32_t> lod_indices; // LOD 1 on, after LOD 0's.
+            std::vector<float> lod_switch;
             bool needs_normals = false;
             for (std::size_t b = 0; b < mdl.body_parts.size(); ++b) {
                 const auto& part = mdl.body_parts[b];
@@ -568,7 +571,13 @@ const PropRenderer::Model* PropRenderer::load_model(const std::string& path, con
                     continue;
                 }
                 const auto& mo = part.models[0]; // Default body group.
-                const auto& lod = vtx.body_parts[b].models[0].lods[0];
+                const auto& lods = vtx.body_parts[b].models[0].lods;
+                const auto& lod = lods[0];
+                if (lod_switch.empty()) {
+                    for (const auto& l : lods) {
+                        lod_switch.push_back(l.switch_point);
+                    }
+                }
                 const auto vertex_base = static_cast<std::uint32_t>(vertices.size());
                 needs_normals = needs_normals || std::any_of(mo.vertices.begin(), mo.vertices.end(),
                                                               [](const formats::MdlVertex& v) { return !v.has_normal; });
@@ -585,11 +594,21 @@ const PropRenderer::Model* PropRenderer::load_model(const std::string& path, con
                         continue;
                     }
                     MeshRange r{static_cast<std::uint32_t>(indices.size()), static_cast<std::uint32_t>(tris.size()),
-                                mo.meshes[me].material};
+                                mo.meshes[me].material, {}};
                     for (std::uint32_t t : tris) {
                         indices.push_back(vertex_base + mo.meshes[me].vertex_offset + t);
                     }
-                    ranges.push_back(r);
+                    // The same mesh's other levels of detail (the same vertices).
+                    for (std::size_t l = 1; l < lods.size(); ++l) {
+                        const auto more = me < lods[l].meshes.size() ? lods[l].meshes[me].triangles()
+                                                                     : std::vector<std::uint32_t>{};
+                        r.lods.push_back({static_cast<std::uint32_t>(lod_indices.size()),
+                                          static_cast<std::uint32_t>(more.size())});
+                        for (std::uint32_t t : more) {
+                            lod_indices.push_back(vertex_base + mo.meshes[me].vertex_offset + t);
+                        }
+                    }
+                    ranges.push_back(std::move(r));
                     stats_.triangles += tris.size() / 3;
                 }
             }
@@ -623,6 +642,10 @@ const PropRenderer::Model* PropRenderer::load_model(const std::string& path, con
                     model->positions.push_back({v.position[0], v.position[1], v.position[2]});
                 }
                 model->triangle_indices = indices;
+                // The other levels of detail's triangles after LOD 0's.
+                const auto lod_base = static_cast<std::uint32_t>(indices.size());
+                indices.insert(indices.end(), lod_indices.begin(), lod_indices.end());
+                model->lod_switch = std::move(lod_switch);
                 model->vertices = device_.create_buffer({vertices.size() * sizeof(Vertex), rhi::BufferUsage::Vertex},
                                                         std::as_bytes(std::span(vertices)));
                 model->indices = device_.create_buffer({indices.size() * sizeof(std::uint32_t), rhi::BufferUsage::Index},
@@ -634,6 +657,9 @@ const PropRenderer::Model* PropRenderer::load_model(const std::string& path, con
                         Mesh mesh;
                         mesh.first_index = r.first;
                         mesh.index_count = r.count;
+                        for (const auto& [first, count] : r.lods) {
+                            mesh.lods.push_back({lod_base + first, count});
+                        }
                         mesh.material = &materials_.material(detail::model_material_name(assets_, mdl, mdl.texture_for(r.material, f)));
                         if (mesh.material->skip) {
                             continue;
@@ -802,7 +828,10 @@ void PropRenderer::draw_instance(rhi::CommandList& cmd, const std::array<float, 
         }
         cmd.set_bind_group(*group);
         cmd.push_constants(&pc, sizeof(pc));
-        cmd.draw_indexed(mesh.index_count, mesh.first_index);
+        const auto [first, count] = mesh.range(inst.lod);
+        if (count) {
+            cmd.draw_indexed(count, first);
+        }
     }
     if (!translucent) {
         return;
@@ -823,7 +852,10 @@ void PropRenderer::draw_instance(rhi::CommandList& cmd, const std::array<float, 
             pc.params_index = 0 | block_bits;
             cmd.set_bind_group(*highlight_group_);
             cmd.push_constants(&pc, sizeof(pc));
-            cmd.draw_indexed(mesh.index_count, mesh.first_index);
+            const auto [first, count] = mesh.range(inst.lod);
+            if (count) {
+                cmd.draw_indexed(count, first);
+            }
         }
     }
     // Decals on this prop: alpha-blended over it, lit like it; a
@@ -854,6 +886,13 @@ void PropRenderer::update_fades(const std::array<float, 3>& eye) {
         const auto& o = inst.fade->origin;
         const float dx = o[0] - eye[0], dy = o[1] - eye[1], dz = o[2] - eye[2];
         inst.alpha = formats::static_prop_fade(*inst.fade, std::sqrt(dx * dx + dy * dy + dz * dz));
+    }
+}
+
+void PropRenderer::update_lods(const LodView& view) {
+    for (Instance& inst : instances_) {
+        inst.lod = inst.model ? static_cast<std::uint8_t>(studio_lod(view, inst.model->lod_switch, inst.mins, inst.maxs))
+                              : 0;
     }
 }
 
