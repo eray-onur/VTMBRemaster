@@ -103,11 +103,31 @@ Collision::Collision(const formats::BspFile& bsp) : bsp_(bsp), brush_stamp_(bsp.
         }
     }
     chunk_stamp_.assign(chunk_refs_.size(), 0);
+    const auto plane_of = [&](std::int64_t index) {
+        return index >= 0 && static_cast<std::size_t>(index) < bsp.planes.size()
+                   ? bsp.planes[static_cast<std::size_t>(index)]
+                   : formats::BspPlane{};
+    };
+    sides_.reserve(bsp.brush_sides.size());
+    for (const formats::BspBrushSide& side : bsp.brush_sides) {
+        const formats::BspPlane p = plane_of(side.plane);
+        sides_.push_back({p.normal, p.dist, side.texinfo});
+    }
+    nodes_.reserve(bsp.nodes.size());
+    for (const formats::BspNode& n : bsp.nodes) {
+        const formats::BspPlane p = plane_of(n.plane);
+        nodes_.push_back({p.normal, p.dist, n.children});
+    }
     brush_boxes_.resize(bsp.brushes.size());
     for (std::size_t i = 0; i < bsp.brushes.size(); ++i) {
         const formats::BspBrush& b = bsp.brushes[i];
         BrushBox& box = brush_boxes_[i];
         box.contents = b.contents;
+        box.first_side = static_cast<std::uint32_t>(std::max(b.first_side, 0));
+        box.num_sides = static_cast<std::uint32_t>(std::max(b.num_sides, 0));
+        box.broken = b.num_sides > 0 && (b.first_side < 0 || static_cast<std::size_t>(b.first_side) +
+                                                                     static_cast<std::size_t>(b.num_sides) >
+                                                                 bsp.brush_sides.size());
         constexpr float kFar = 1e30f; // (No axial side that way: no bound.)
         box.lo = {-kFar, -kFar, -kFar};
         box.hi = {kFar, kFar, kFar};
@@ -216,10 +236,9 @@ void Collision::gather_node(std::int32_t node, const Vec3& lo, const Vec3& hi) c
     const Vec3 centre{(lo[0] + hi[0]) * 0.5f, (lo[1] + hi[1]) * 0.5f, (lo[2] + hi[2]) * 0.5f};
     const Vec3 extents{(hi[0] - lo[0]) * 0.5f, (hi[1] - lo[1]) * 0.5f, (hi[2] - lo[2]) * 0.5f};
     while (node >= 0) {
-        const formats::BspNode& n = bsp_.nodes[static_cast<std::size_t>(node)];
-        const formats::BspPlane& p = bsp_.planes[static_cast<std::size_t>(n.plane)];
-        const float d = dot(p.normal, centre) - p.dist;
-        const float offset = reach(p.normal, extents) + 1.0f;
+        const Node& n = nodes_[static_cast<std::size_t>(node)];
+        const float d = dot(n.normal, centre) - n.dist;
+        const float offset = reach(n.normal, extents) + 1.0f;
         if (d >= offset) {
             node = n.children[0];
         } else if (d < -offset) {
@@ -368,11 +387,10 @@ Trace Collision::trace_moved(std::size_t model, const Transform& transform, cons
 
 void Collision::trace_node(Sweep& s, std::int32_t node) const {
     while (node >= 0) {
-        const formats::BspNode& n = bsp_.nodes[static_cast<std::size_t>(node)];
-        const formats::BspPlane& p = bsp_.planes[static_cast<std::size_t>(n.plane)];
-        const float t1 = dot(p.normal, s.start) - p.dist;
-        const float t2 = dot(p.normal, s.end) - p.dist;
-        const float offset = reach(p.normal, s.extents) + 1.0f;
+        const Node& n = nodes_[static_cast<std::size_t>(node)];
+        const float t1 = dot(n.normal, s.start) - n.dist;
+        const float t2 = dot(n.normal, s.end) - n.dist;
+        const float offset = reach(n.normal, s.extents) + 1.0f;
         if (t1 >= offset && t2 >= offset) {
             node = n.children[0];
         } else if (t1 < -offset && t2 < -offset) {
@@ -405,17 +423,16 @@ void Collision::trace_node(Sweep& s, std::int32_t node) const {
 // Quake 3's CM_TraceThroughBrush: the box against the brush's side planes,
 // each pushed out by how far the box reaches along it.
 void Collision::trace_brush(Sweep& s, std::size_t brush) const {
-    const formats::BspBrush& b = bsp_.brushes[brush];
+    const BrushBox& b = brush_boxes_[brush];
+    if (b.broken) {
+        return;
+    }
     float enter = -1.0f, leave = 1.0f;
     bool start_out = false, end_out = false;
     Vec3 hit_normal{};
     std::int32_t hit_texinfo = -1;
-    for (std::int32_t i = 0; i < b.num_sides; ++i) {
-        const std::size_t side = static_cast<std::size_t>(b.first_side + i);
-        if (side >= bsp_.brush_sides.size()) {
-            return;
-        }
-        const formats::BspPlane& p = bsp_.planes[bsp_.brush_sides[side].plane];
+    for (std::uint32_t side = b.first_side; side < b.first_side + b.num_sides; ++side) {
+        const Side& p = sides_[side];
         const float dist = p.dist + reach(p.normal, s.extents);
         const float d1 = dot(s.start, p.normal) - dist;
         const float d2 = dot(s.end, p.normal) - dist;
@@ -438,7 +455,7 @@ void Collision::trace_brush(Sweep& s, std::size_t brush) const {
             if (f > enter) {
                 enter = f;
                 hit_normal = p.normal;
-                hit_texinfo = bsp_.brush_sides[side].texinfo;
+                hit_texinfo = p.texinfo;
             }
         } else { // Leaving.
             leave = std::min(leave, (d1 + kClipEpsilon) / (d1 - d2));

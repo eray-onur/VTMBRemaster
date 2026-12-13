@@ -10,6 +10,7 @@
 #include "openbl/formats/bsp.hpp"
 #include "openbl/sim/transform.hpp"
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -151,11 +152,31 @@ private:
     // Each brush's bounds (by its axial sides, which every compiled brush
     // has) and contents, side by side: a trace skips the brushes of its
     // leaves that its box does not meet without reading their sides.
+    // Its sides too (in sides_), so a trace reads a brush in one place; a
+    // brush whose sides run past the map's is passed over, as the sides'
+    // loop always left it.
     struct BrushBox {
         formats::Vec3 lo, hi;
         std::int32_t contents = 0;
+        std::uint32_t first_side = 0, num_sides = 0;
+        bool broken = false;
     };
     std::vector<BrushBox> brush_boxes_;
+    // The brushes' sides with their planes beside them, as the map orders
+    // the sides; and the world's tree, each node with its plane. Read on
+    // every trace: one place each rather than a side and then its plane.
+    struct Side {
+        formats::Vec3 normal;
+        float dist = 0;
+        std::int32_t texinfo = -1;
+    };
+    std::vector<Side> sides_;
+    struct Node {
+        formats::Vec3 normal;
+        float dist = 0;
+        std::array<std::int32_t, 2> children{};
+    };
+    std::vector<Node> nodes_;
     struct Hull {
         std::vector<std::pair<formats::Vec3, float>> planes; // Outward normal, distance.
         formats::Vec3 mins, maxs;
