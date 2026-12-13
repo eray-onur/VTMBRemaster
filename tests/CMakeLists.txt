@@ -11,6 +11,7 @@ add_executable(openbl_tests
     main.cpp
     test_ain.cpp
     test_andrei.cpp
+    test_jobs.cpp
     test_animation.cpp
     test_bik.cpp
     test_bsp.cpp
@@ -79,7 +80,7 @@ add_executable(openbl_tests
     test_vmt_proxies.cpp
     test_vtf.cpp
     test_wav.cpp)
-target_link_libraries(openbl_tests PRIVATE openbl::formats openbl::vfs openbl::anim openbl::particles openbl::sim openbl::script openbl::game doctest::doctest ZLIB::ZLIB openbl_options)
+target_link_libraries(openbl_tests PRIVATE openbl::core openbl::formats openbl::vfs openbl::anim openbl::particles openbl::sim openbl::script openbl::game doctest::doctest ZLIB::ZLIB openbl_options)
 # Header-only render pieces (dynamic_light.hpp) without linking the renderer.
 target_include_directories(openbl_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/render/include)
 # Include real std headers instead of doctest's forward declarations, which newer MSVC rejects.

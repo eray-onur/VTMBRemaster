@@ -66,26 +66,30 @@ All game paths are normalized: lowercase, `/` separators (`formats::normalize_ga
 
 From highest priority to lowest: mods (Phase 4), then loose files in `Vampire/`, then `packNNN.vpk` archives with higher numbers first. See [formats/vpk.md](formats/vpk.md) for the evidence.
 
-### 7. Threading (planned)
+### 7. Threading
 
-The engine is single-threaded today. Most per-frame work splits cleanly, so threading is planned in this order:
+Most per-frame work splits cleanly by instance. **In place:** characters' poses and particle effects' steps run on a small pool of worker threads beside the main one (`core::JobPool::shared()`: one per hardware thread but the main one's, at most 7; `OPENBL_WORKERS=N` sets the count, and 0 runs everything on the main thread as before).
 
-1. **Per-instance updates in parallel:** character animation and skinning, cloth, particle systems and material proxies are independent per instance.
-2. **Map loading:** texture decoding, model parsing, lightmap packing and the prop-lighting traces run as parallel jobs, with uploads on a transfer queue (this also prepares streaming).
-3. **Render passes recorded in parallel:** monitors, water reflection and refraction, the 3D skybox and the main view each record their own command buffer. The RHI then needs per-thread command pools and per-thread shader-data memory.
-4. **Simulation and rendering overlapped** (Phase 2): the local server (decision 1) ticks on its own thread while the client renders the previous state.
+- **Characters** (`CharacterRenderer::update`) go in three passes. First, in order: which are seen, their shadows (made on the main thread, which has the device) and what each plays. Then each one's pose on the workers: its sequences sampled, its bones placed and its skinning matrices made. Then, in order again, what follows from the poses: weapons in their holders' hands (a holder comes before what it holds), the changes of shape (a double after its original), animation events, lighting, faces and cloth.
+- **Particle effects** (`ParticleRenderer::update`) each step on their own: their own particles and random numbers, and the map they collide with is only read. The decals colliding particles make wait in their effect's list and are put on once all have stepped, in the effects' order.
+- **Checked** by doing each pose and step again on the main thread and comparing them bit for bit: 231,000 poses (16 million bones) and 149,000 effect steps on the three hubs, `sp_ninesintro` and `hw_ash_sewer_1`'s wall blown in, with no difference. Comparing the pictures of two runs cannot show it on the hubs: pedestrians spawn differently from run to run even on one thread.
+
+Planned next, in this order:
+
+1. **Map loading:** texture decoding, model parsing, lightmap packing and the prop-lighting traces run as parallel jobs, with uploads on a transfer queue (this also prepares streaming).
+2. **Render passes recorded in parallel:** monitors, water reflection and refraction, the 3D skybox and the main view each record their own command buffer. The RHI then needs per-thread command pools and per-thread shader-data memory.
+3. **Simulation and rendering overlapped** (Phase 2): the local server (decision 1) ticks on its own thread while the client renders the previous state.
 
 Constraints:
 
 - Python scripts run on the simulation thread only, because of the interpreter lock.
 - Results must not depend on thread scheduling (particle seeds, update order), for parity tests and multiplayer.
-- Visibility culling and moving skinning and cloth to GPU compute remove more work than threading spreads, so they come first.
+- Keep per-instance update code free of shared mutable state, so it can run in parallel without a rewrite.
+- Moving skinning and cloth to GPU compute removes more work than threading spreads.
 
 ### 8. OpenBL saves in its own format
 
 OpenBL writes its own saves, a versioned text tree of what it simulates (every visited map's entities, the player and character, the scripts' `G`, the event queue), and loads both those and the original's `.sav` files. Writing the original's format would need every saved field of every entity class in the engine's own layout (some 245,000 fields across three test saves), most of which OpenBL does not model yet, so it would stay partial for a long time; its own format is complete for what OpenBL has. Each entity class saves and loads its own state, so new behaviour adds its fields where it is written. See [formats/openbl_saves.md](formats/openbl_saves.md).
-
-Until then, keep per-instance update code free of shared mutable state, so it can run in parallel later without a rewrite.
 
 ### 9. A frame's time is measured, not guessed
 
@@ -108,4 +112,5 @@ After these the hub runs at about 90 frames a second on the same machine (an RTX
 - **A trace looks only near its sweep.** `World::trace` tested every solid brush entity and prop, reading each one's pose, on every trace (about 110 a frame walking `la_hub_1`). They are now filed in a grid over the map's x and y (256-unit cells) by the sphere the trace tests each with, and a trace takes those filed where its sweep goes, in the order it took them before; a sweep across more than 64 cells still takes them all. An entity tells the grid when it may have moved (`Entity::note_pose`, from `set_motion` and every keyvalue change), and the grid is laid out again when the solid lists or a parent change (`World::lay_out_solids`). A new way of moving a solid entity must go through one of those, or traces will miss it where it went. Checked against the old loop over 1.5 million traces on three hubs, with no difference; walking frames got 5-6% shorter on `hw_hub_1`, 3% on `ch_hub_1` and 1-2% on `la_hub_1`. What is left of a trace's time is the world's own brushes (`Collision::trace_node`, `trace_brush`) and the NPCs' boxes.
 - **A trace reads each brush side and tree node in one place.** `Collision` keeps the brushes' sides and the world's nodes each with its plane beside it, and each brush's side range with its bounds, so a trace no longer goes from a side or node to the map's plane list. Checked against the old walk over 6 million traces on four maps, with no difference. Timed with the old and new walks taking turns going first, a trace takes about 7% less; at about 60,000 traces a second walking `la_hub_1` that is under 1% of a frame, below what frame times show. What a trace costs now is how many there are, not each one.
 - **The water's two views are drawn only for water the eye can see, and share what they can with the main view.** The reflection and refraction were drawn whenever a water plane's bounds were in the frustum, so at the `hw_hub_1` start a pool hidden behind the Red Spot cost two scene draws a frame (2.4 ms against the main view's 1.4), and Chinatown's hidden water did the same. A water plane now also needs one of the clusters its faces lie in to be in the main view's PVS (`WaterPlane::clusters`), as the original looks only at water leaves in its PVS ([RENDERING.md](RENDERING.md#water-water)). Where the water does show, each particle effect's particles are made once a frame and copied into each view (`ParticleRenderer::Emitter::made`, dropped by `update` and every setter), and the reflection has its own translucent draw orders, since its mirrored eye made the shared ones start over in every view. Pictures are unchanged at the hub stills, the `hw_hub_1` start and three water views (`ch_lotus_1`'s pool from above and level, under water in `hw_warrens_4`), where the water passes got 16-52% cheaper; reused particles matched freshly made ones over 160,000 reuses. Frames (medians of 3, in-binary A/B): `hw_hub_1` walking 10.84 -> 6.78 ms and still 6.53 -> 4.03; `ch_hub_1` walking 7.92 -> 5.34 and still 5.69 -> 3.64; `la_hub_1`, without water, unchanged. Measuring `hw_hub_1` needs the Sweeper out of the way: three seconds after the map loads he starts a conversation (`sweeperPlacement` in the Hollywood script), and timings before this measured that conversation, not walking.
+- **Characters and particle effects on more than one core** (decision 7). Over three rounds each (medians, in one binary with the workers on and off), posing the characters took 0.34-0.52 ms a frame on the hubs where it took 0.51-0.77, and `hw_hub_1`'s lights, particles and fades (its rain) 0.33-0.37 ms where they took 0.74-0.78. Frames got 4-12% shorter: walking 7.16 -> 6.34 ms on `hw_hub_1`, about 5.3 -> 4.83 on `ch_hub_1` and 6.56 -> 6.18 on `la_hub_1`; fixed views 4.05 -> 3.72, 3.42 -> 3.24 and 4.56 -> 4.37.
 - **The frame is bound by the CPU.** Culling more of what the GPU draws does not shorten it: occlusion culling was tried and made frames longer ([RENDERING.md](RENDERING.md#occlusion-culling-tried-shelved)).

@@ -1,5 +1,6 @@
 #include "openbl/render/particle_renderer.hpp"
 
+#include "openbl/core/jobs.hpp"
 #include "openbl/formats/error.hpp"
 #include "openbl/formats/image_read.hpp"
 
@@ -20,6 +21,17 @@
 namespace openbl::render {
 
 namespace {
+
+// The effect this thread is stepping in update(), whose decals wait for the
+// others (none: put on at once).
+constexpr std::size_t kNoEmitter = static_cast<std::size_t>(-1);
+thread_local std::size_t t_decals_of = kNoEmitter;
+struct DecalsOf {
+    explicit DecalsOf(std::size_t emitter) { t_decals_of = emitter; }
+    ~DecalsOf() { t_decals_of = kNoEmitter; }
+    DecalsOf(const DecalsOf&) = delete;
+    DecalsOf& operator=(const DecalsOf&) = delete;
+};
 
 // Particles per draw: 4 float4 each, within the shader-data limit.
 constexpr std::size_t kFloatsPerParticle = 16;
@@ -401,12 +413,44 @@ void ParticleRenderer::update(float time, const std::array<float, 3>& eye) {
         }
         time_ = 0;
     }
-    for (Emitter& em : emitters_) {
+    // Each effect steps on its own (its own particles and random numbers;
+    // the map it collides with is only read), on the workers.
+    const float dt = time - time_;
+    if (decal_handler_) {
+        pending_decals_.resize(emitters_.size());
+    }
+    core::JobPool::shared().parallel_for(emitters_.size(), [&](std::size_t i) {
+        const DecalsOf of(i);
+        Emitter& em = emitters_[i];
         em.system->set_viewer(eye);
-        em.system->advance(time - time_);
+        em.system->advance(dt);
         em.made_ready = false;
+    });
+    if (decal_handler_) {
+        for (std::vector<PendingDecal>& decals : pending_decals_) {
+            for (const PendingDecal& d : decals) {
+                decal_handler_(d.material, d.point, d.normal);
+            }
+            decals.clear();
+        }
     }
     time_ = time;
+}
+
+void ParticleRenderer::set_decal_handler(
+    std::function<void(const std::string&, const particles::Vec3&, const particles::Vec3&)> handler) {
+    decal_handler_ = std::move(handler);
+    if (!decal_handler_) {
+        world_.decal = nullptr;
+        return;
+    }
+    world_.decal = [this](const std::string& material, const particles::Vec3& point, const particles::Vec3& normal) {
+        if (t_decals_of != kNoEmitter) {
+            pending_decals_[t_decals_of].push_back({material, point, normal});
+        } else {
+            decal_handler_(material, point, normal);
+        }
+    };
 }
 
 void ParticleRenderer::collect_translucent(const formats::BspDrawOrder& order, const std::array<float, 3>& eye,

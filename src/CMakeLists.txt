@@ -1,3 +1,4 @@
+add_subdirectory(core)
 add_subdirectory(formats)
 add_subdirectory(vfs)
 add_subdirectory(anim)

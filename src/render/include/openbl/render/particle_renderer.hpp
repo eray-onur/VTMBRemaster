@@ -60,9 +60,10 @@ public:
         return em.system->time() > 0 && em.system->particle_count() == 0;
     }
     // Where colliding particles' real decals go (ParticleWorld::decal).
-    void set_decal_handler(std::function<void(const std::string&, const particles::Vec3&, const particles::Vec3&)> handler) {
-        world_.decal = std::move(handler);
-    }
+    // Those made while update() steps the effects on the workers are put on
+    // once all have stepped, an effect's in the order it made them and the
+    // effects in their order, as stepped one after another.
+    void set_decal_handler(std::function<void(const std::string&, const particles::Vec3&, const particles::Vec3&)> handler);
     // Keeps an effect running but undrawn (the player's own effects in the
     // view they are not drawn in: C_EnvParticle::ShouldDraw, client.dll 0x100aef40).
     void set_hidden(std::size_t index, bool hidden);
@@ -143,6 +144,12 @@ private:
     const formats::BspFile* bsp_ = nullptr; // Null without a map.
     particles::ParticleLibrary library_;
     particles::ParticleWorld world_; // Collisions and open sky, from the map.
+    std::function<void(const std::string&, const particles::Vec3&, const particles::Vec3&)> decal_handler_;
+    struct PendingDecal {
+        std::string material;
+        particles::Vec3 point{}, normal{};
+    };
+    std::vector<std::vector<PendingDecal>> pending_decals_; // update()'s, by emitter.
     ParticleStats stats_;
     std::vector<Emitter> emitters_;
     float time_ = 0;

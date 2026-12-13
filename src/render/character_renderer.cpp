@@ -1,6 +1,7 @@
 #include "openbl/render/character_renderer.hpp"
 
 #include "openbl/anim/flex.hpp"
+#include "openbl/core/jobs.hpp"
 
 #include "openbl/formats/error.hpp"
 #include "openbl/formats/keyvalues.hpp"
@@ -2271,6 +2272,15 @@ void CharacterRenderer::update_lighting(const std::array<float, LightStyles::kCo
 void CharacterRenderer::update(float time, const formats::ViewVisibility* visible) {
     constexpr int kPosedRelightsPerFrame = 4;
     int posed_relights = 0;
+    // A ragdoll's bones are the world's (set_ragdoll), once it has them all.
+    const auto ragdolled = [](const Instance& inst) {
+        return !inst.ragdoll.empty() && inst.model && inst.model->mdl &&
+               inst.ragdoll.size() == inst.model->mdl->bones.size();
+    };
+    // First, in order: which are seen, their shadows (made on this thread,
+    // which has the device) and what each plays; and who is to be posed.
+    std::vector<std::size_t>& posing = posing_;
+    posing.clear();
     for (Instance& inst : instances_) {
         if (inst.burn_start) {
             inst.burn_fade = burn_fade(time - *inst.burn_start);
@@ -2350,6 +2360,55 @@ void CharacterRenderer::update(float time, const formats::ViewVisibility* visibl
             inst.player->set_rate(time, 0.0f);
             inst.held = true;
         }
+        if (!inst.owner && (ragdolled(inst) || inst.player)) {
+            posing.push_back(static_cast<std::size_t>(&inst - instances_.data()));
+        }
+    }
+    // Then the poses, each character its own, on the workers.
+    pose_errors_.assign(posing.size(), {});
+    core::JobPool::shared().parallel_for(posing.size(), [&](std::size_t k) {
+        Instance& inst = instances_[posing[k]];
+        if (ragdolled(inst)) {
+            // A ragdoll: its bones, from the world into the model.
+            const formats::MdlMatrix to_model = invert(rows_of(inst.transform));
+            std::vector<formats::MdlMatrix> world(inst.ragdoll.size());
+            for (std::size_t b = 0; b < world.size(); ++b) {
+                world[b] = concat(to_model, inst.ragdoll[b]);
+            }
+            inst.skinning = formats::mdl_skinning_matrices(inst.model->mdl->bones, world);
+            inst.posed = true;
+            return;
+        }
+        const auto& bones = inst.model->mdl->bones;
+        try {
+            std::vector<formats::MdlMatrix> world = formats::mdl_world_transforms(bones, inst.player->pose(time));
+            if (inst.throb_start) {
+                // Blood Boil: each bone swelling on its own beat.
+                if (!inst.throb || inst.throb->bulge.size() != bones.size()) {
+                    inst.throb = anim::make_throb(bones, static_cast<std::uint32_t>(inst.entity) * 7919u + 1u);
+                }
+                anim::apply_throb(*inst.throb, time - *inst.throb_start, world);
+            }
+            inst.skinning = formats::mdl_skinning_matrices(bones, world);
+            inst.posed = true;
+        } catch (const formats::FormatError& e) {
+            pose_errors_[k] = e.what();
+        }
+    });
+    // Then, in order again, what each pose leads to: the weapons in their
+    // holders' hands (a holder comes before what it holds), the changes of
+    // shape (a double after its original), events, lighting, faces, cloth.
+    std::size_t next_posed = 0;
+    for (Instance& inst : instances_) {
+        if (!inst.in_view) {
+            continue;
+        }
+        const std::size_t index = static_cast<std::size_t>(&inst - instances_.data());
+        const std::string* pose_error = nullptr;
+        if (next_posed < posing.size() && posing[next_posed] == index) {
+            pose_error = pose_errors_[next_posed].empty() ? nullptr : &pose_errors_[next_posed];
+            ++next_posed;
+        }
         if (inst.owner) {
             // A weapon: where its owner's hands are.
             const Instance& owner = instances_[*inst.owner];
@@ -2403,35 +2462,14 @@ void CharacterRenderer::update(float time, const formats::ViewVisibility* visibl
             inst.hidden = owner.hidden || !owner.posed;
             continue;
         }
-        if (!inst.ragdoll.empty() && inst.model && inst.model->mdl &&
-            inst.ragdoll.size() == inst.model->mdl->bones.size()) {
-            // A ragdoll: its bones, from the world into the model.
-            const formats::MdlMatrix to_model = invert(rows_of(inst.transform));
-            std::vector<formats::MdlMatrix> world(inst.ragdoll.size());
-            for (std::size_t b = 0; b < world.size(); ++b) {
-                world[b] = concat(to_model, inst.ragdoll[b]);
-            }
-            inst.skinning = formats::mdl_skinning_matrices(inst.model->mdl->bones, world);
-            inst.posed = true;
+        if (ragdolled(inst)) {
+            // (Posed above.)
         } else if (inst.player) {
-            const auto& bones = inst.model->mdl->bones;
-            try {
-                std::vector<formats::MdlMatrix> world = formats::mdl_world_transforms(bones, inst.player->pose(time));
-                if (inst.throb_start) {
-                    // Blood Boil: each bone swelling on its own beat.
-                    if (!inst.throb || inst.throb->bulge.size() != bones.size()) {
-                        inst.throb = anim::make_throb(bones, static_cast<std::uint32_t>(inst.entity) * 7919u + 1u);
-                    }
-                    anim::apply_throb(*inst.throb, time - *inst.throb_start, world);
-                }
-                inst.skinning = formats::mdl_skinning_matrices(bones, world);
-                inst.posed = true;
-            } catch (const formats::FormatError& e) {
-                std::fprintf(stderr, "animation: %s\n", e.what());
+            if (pose_error) {
+                std::fprintf(stderr, "animation: %s\n", pose_error->c_str());
                 inst.player.reset();
             }
             if (inst.player) {
-                const std::size_t index = static_cast<std::size_t>(&inst - instances_.data());
                 const bool body = player_ && index == player_->instance;
                 const bool view = view_ && index == view_->instance;
                 // The double of the body's change of shape (it comes after

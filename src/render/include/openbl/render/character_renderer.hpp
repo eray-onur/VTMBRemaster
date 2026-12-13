@@ -645,6 +645,9 @@ private:
     std::unique_ptr<rhi::Sampler> shadow_sampler_;
     std::unordered_map<std::string, std::unique_ptr<Model>> models_;
     std::vector<Instance> instances_;
+    // update()'s: the instances posed on the workers this frame, and why any failed.
+    std::vector<std::size_t> posing_;
+    std::vector<std::string> pose_errors_;
     // Decals gone (past the cap, the model changed) kept for the frames still drawing them.
     std::deque<std::pair<BodyDecal, std::uint64_t>> retired_decals_;
     // Shadows built again for characters that moved, kept until the frames
