@@ -1421,6 +1421,10 @@ void CharacterRenderer::set_model(std::int32_t entity, const std::string& model_
 CharacterRenderer::~CharacterRenderer() = default;
 
 void CharacterRenderer::light_instance(Instance& inst, const formats::Vec3& origin, float yaw) {
+    light_instance_at(inst, {origin[0], origin[1], origin[2] + kLightingHeight}, yaw);
+}
+
+void CharacterRenderer::light_instance_at(Instance& inst, const formats::Vec3& point, float yaw) {
     const glm::mat4 m = glm::rotate(glm::mat4(1.0f), glm::radians(yaw), glm::vec3(0, 0, 1));
     std::array<std::array<float, 3>, 3> rotation{};
     for (int r = 0; r < 3; ++r) {
@@ -1428,12 +1432,45 @@ void CharacterRenderer::light_instance(Instance& inst, const formats::Vec3& orig
             rotation[static_cast<std::size_t>(r)][static_cast<std::size_t>(k)] = m[k][r];
         }
     }
-    LightingInputs inputs = lighting_->gather({origin[0], origin[1], origin[2] + kLightingHeight}, rotation);
+    LightingInputs inputs = lighting_->gather(point, rotation);
     inst.lighting = resolve(inputs, lighting_->default_styles());
     inst.styled.reset();
     if (inputs.styled()) {
         inst.styled = std::make_unique<StyledLighting>(StyledLighting{std::move(inputs), lighting_->default_styles()});
     }
+}
+
+formats::Vec3 CharacterRenderer::posed_center(const Instance& inst) {
+    formats::Vec3 lo{1e30f, 1e30f, 1e30f}, hi{-1e30f, -1e30f, -1e30f};
+    const auto take = [&](const std::array<float, 3>& p) {
+        for (int k = 0; k < 3; ++k) {
+            lo[k] = std::min(lo[k], p[k]);
+            hi[k] = std::max(hi[k], p[k]);
+        }
+    };
+    const formats::MdlFile& mdl = *inst.model->mdl;
+    if (!mdl.hitbox_sets.empty()) {
+        for (const formats::MdlHitbox& box : mdl.hitbox_sets[0].hitboxes) {
+            if (box.bone < 0 || static_cast<std::size_t>(box.bone) >= mdl.bones.size()) {
+                continue;
+            }
+            for (int corner = 0; corner < 8; ++corner) {
+                take(point_at(inst, static_cast<std::size_t>(box.bone),
+                              {(corner & 1) ? box.max[0] : box.min[0], (corner & 2) ? box.max[1] : box.min[1],
+                               (corner & 4) ? box.max[2] : box.min[2]}));
+            }
+        }
+    }
+    if (lo[0] > hi[0]) { // No hitboxes: its bones'.
+        for (std::size_t b = 0; b < mdl.bones.size(); ++b) {
+            take(bone_at(inst, b));
+        }
+    }
+    if (lo[0] > hi[0]) {
+        const auto& t = inst.transform;
+        return {t[12], t[13], t[14] + kLightingHeight};
+    }
+    return {(lo[0] + hi[0]) * 0.5f, (lo[1] + hi[1]) * 0.5f, (lo[2] + hi[2]) * 0.5f};
 }
 
 void CharacterRenderer::start_cloth(Instance& inst) const {
@@ -1638,7 +1675,7 @@ void CharacterRenderer::set_player_body(const std::optional<PlayerBody>& body, f
     // Lit again as it moves or turns (sampling the lighting traces rays).
     const float dx = feet[0] - state.lit_at[0], dy = feet[1] - state.lit_at[1], dz = feet[2] - state.lit_at[2];
     const float turned = std::abs(std::remainder(body->yaw - state.lit_yaw, 360.0f));
-    if (dx * dx + dy * dy + dz * dz > 16.0f || turned > 5.0f) {
+    if (!inst.cinematic && (dx * dx + dy * dy + dz * dz > 16.0f || turned > 5.0f)) {
         light_instance(inst, feet, body->yaw);
         state.lit_at = feet;
         state.lit_yaw = body->yaw;
@@ -1680,6 +1717,7 @@ void CharacterRenderer::set_player_body(const std::optional<PlayerBody>& body, f
             inst.player->play(found->file, found->sequence, time, cycle);
             state.moving = moving;
         }
+        inst.cinematic = found && scene; // Lit where the body is (update).
         state.sequence = body->sequence;
         state.restart = body->restart;
         state.extra_models = body->extra_models;
@@ -2139,7 +2177,7 @@ void CharacterRenderer::set_entity_states(const std::vector<EntityState>& states
         // map pose. Its lighting stays as sampled in the map pose.
         inst.transform = state.transform ? multiply(transform_matrix(*state.transform), inst.map_transform)
                                          : inst.map_transform;
-        if (state.transform && !inst.owner && relights < kRelightsPerFrame) {
+        if (state.transform && !inst.owner && !inst.cinematic && relights < kRelightsPerFrame) {
             const formats::Vec3 at{inst.transform[12], inst.transform[13], inst.transform[14]};
             const float yaw = glm::degrees(std::atan2(inst.transform[1], inst.transform[0]));
             const float dx = at[0] - inst.lit_at[0], dy = at[1] - inst.lit_at[1], dz = at[2] - inst.lit_at[2];
@@ -2185,6 +2223,8 @@ void CharacterRenderer::update_lighting(const std::array<float, LightStyles::kCo
 }
 
 void CharacterRenderer::update(float time, const formats::ViewVisibility* visible) {
+    constexpr int kPosedRelightsPerFrame = 4;
+    int posed_relights = 0;
     for (Instance& inst : instances_) {
         if (inst.burn_start) {
             inst.burn_fade = burn_fade(time - *inst.burn_start);
@@ -2219,6 +2259,7 @@ void CharacterRenderer::update(float time, const formats::ViewVisibility* visibl
             inst.held = false;
             std::optional<ModelLibrary::SequenceRef> found;
             inst.idling = inst.wanted.empty() || formats::iequals(inst.wanted, "ACT_IDLE");
+            inst.cinematic = false;
             if (inst.idling) {
                 found = pick_idle(inst);
             } else {
@@ -2232,6 +2273,7 @@ void CharacterRenderer::update(float time, const formats::ViewVisibility* visibl
                     found = library_.find_sequence(inst.extra_models[m], accept);
                     if (found) {
                         inst.player->rename_bones(found->file.get(), inst.rename_from, inst.rename_to);
+                        inst.cinematic = true;
                     }
                 }
             }
@@ -2394,6 +2436,47 @@ void CharacterRenderer::update(float time, const formats::ViewVisibility* visibl
         // (The player's body too while a cinematic poses it: set_player_body.)
         if (inst.player && inst.posed && (inst.entity >= 0 || !inst.extra_models.empty())) {
             fit_to_pose(inst);
+        }
+        // Playing a scene's model's sequence, a character is lit where its
+        // body is, not where its entity stands. The original's SetupBones
+        // (client.dll 0x100919c0) takes the lighting origin from the model's
+        // illumposition where the entity stands only if its own model (or
+        // what that includes) has the sequence; else from the middle of its
+        // render bounds (GetRenderBoundsWorldspace), which C_BaseAnimating's
+        // (0x10094350) makes then from the posed hitboxes. sp_theatre's
+        // Regent sits in a box 400 units from the courtroom scene's spot, by
+        // a light that lighting from the spot never picks: lit there, he was
+        // black. A few a frame (sampling traces rays), every 16 units.
+        if (inst.cinematic && inst.posed) {
+            if (posed_relights < kPosedRelightsPerFrame) {
+                const formats::Vec3 c = posed_center(inst);
+                const auto& was = inst.lit_posed;
+                if (!was || (c[0] - (*was)[0]) * (c[0] - (*was)[0]) + (c[1] - (*was)[1]) * (c[1] - (*was)[1]) +
+                                    (c[2] - (*was)[2]) * (c[2] - (*was)[2]) >
+                                256.0f) {
+                    light_instance_at(inst, c, glm::degrees(std::atan2(inst.transform[1], inst.transform[0])));
+                    if (inst.envmapped) {
+                        inst.cubemap = materials_.nearest_cubemap(c);
+                    }
+                    inst.lit_posed = c;
+                    ++posed_relights;
+                }
+            }
+        } else if (inst.lit_posed) {
+            // Out of the scene: lit where it stands again.
+            const formats::Vec3 at{inst.transform[12], inst.transform[13], inst.transform[14]};
+            const float yaw = glm::degrees(std::atan2(inst.transform[1], inst.transform[0]));
+            light_instance(inst, at, yaw);
+            if (inst.envmapped) {
+                inst.cubemap = materials_.nearest_cubemap({at[0], at[1], at[2] + kLightingHeight});
+            }
+            inst.lit_at = at;
+            inst.lit_yaw = yaw;
+            if (player_ && &inst == &instances_[player_->instance]) {
+                player_->lit_at = at;
+                player_->lit_yaw = yaw;
+            }
+            inst.lit_posed.reset();
         }
         update_gaze(inst);
         update_blink(inst, time);

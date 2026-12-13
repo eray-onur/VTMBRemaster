@@ -483,6 +483,11 @@ private:
         std::unique_ptr<StyledLighting> styled; // Set when styled lights reach it.
         formats::Vec3 lit_at{};                 // Where (its feet) and facing what its lighting was sampled.
         float lit_yaw = 0.0f;
+        // Playing a sequence of a choreographed scene's model, not its own:
+        // lit where its body is (posed_center), last there; empty while lit
+        // where it stands.
+        bool cinematic = false;
+        std::optional<formats::Vec3> lit_posed;
         std::int32_t entity = -1;               // Its map entity.
         bool hidden = false;
         float alpha = 1.0f; // Below 1: drawn see-through (the player's body fading out).
@@ -604,6 +609,12 @@ private:
     void create_shadow(Instance& inst, const formats::BspFile& bsp, const formats::Vec3& origin);
     // Its lighting at `origin` facing `yaw` (sampled at chest height).
     void light_instance(Instance& inst, const formats::Vec3& origin, float yaw);
+    // Its lighting sampled at `point` itself.
+    void light_instance_at(Instance& inst, const formats::Vec3& point, float yaw);
+    // The middle of the box round its posed hitboxes (the first set's; its
+    // bones' if it has none), in the world: where the original lights a
+    // scene's actor (update).
+    static formats::Vec3 posed_center(const Instance& inst);
     // Simulated cloth for an instance in its current skinning.
     void start_cloth(Instance& inst) const;
 
@@ -668,7 +679,9 @@ private:
     static std::array<float, 3> bone_at(const Instance& inst, std::size_t b);
     // An NPC's box and leaves where its posed bones are, not only where its
     // entity stands: a choreographed scene's sequence carries the body far
-    // from its origin (OpenBL's: the original's render bounds not read).
+    // from its origin. (The original's, for a scene's sequence, round its
+    // posed hitboxes: client.dll 0x10094350. The bones' with a margin are
+    // OpenBL's.)
     void fit_to_pose(Instance& inst);
     struct ViewState {
         std::size_t instance = 0;
