@@ -8238,7 +8238,11 @@ private:
             for (const game::NpcBlow& blow :
                  tzimisce_headclaw_.update(*simulation_, npc_actions_, *player, time, dt, melee_rng_,
                                            [this](sim::EntityId id) { return zombie_taken(id); })) {
-                resolve_npc_blow(*player, blow);
+                if (blow.victim != sim::kNoEntity) {
+                    resolve_blow_on_npc(blow); // Its bolt on another in its way.
+                } else {
+                    resolve_npc_blow(*player, blow);
+                }
             }
             if (tzimisce_headclaw_.fighting_anyone()) {
                 simulation_->note_combat();
@@ -8932,12 +8936,16 @@ private:
         const sim::Character* attacker = simulation_->character(blow.attacker);
         sim::Character* victim = simulation_->character(blow.victim);
         const sim::MeleeWeapon* weapon = npc_combat_.weapon(blow.attacker);
+        if (!weapon && e && sim::tzimisce_headclaw_class(e->classname())) {
+            weapon = tzimisce_headclaw_.weapon(blow.attacker); // Its head's, for a bolt.
+        }
         if (!e || !v || !attacker || !victim || !weapon || sim::dead(*victim) || blow.blast) {
             return;
         }
         simulation_->note_combat();
         const auto name = [](const sim::Entity& x) { return x.targetname().empty() ? x.classname() : x.targetname(); };
-        const std::string item(e->value("additionalequipment"));
+        const std::string item(sim::tzimisce_headclaw_class(e->classname()) ? tzimisce_headclaw_.head_item()
+                                                                              : e->value("additionalequipment"));
         const formats::Vec3 from = e->position(), at = v->position();
         const bool creation = sim::tzimisce_creation_class(v->classname()); // (As the player's blows.)
         const bool zombie =

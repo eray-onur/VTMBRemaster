@@ -9,6 +9,7 @@
 #include "openbl/game/tzimisce_headclaw.hpp"
 #include "openbl/sim/collision.hpp"
 #include "openbl/sim/npc.hpp"
+#include "openbl/sim/perception.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/sound.hpp"
 #include "openbl/sim/world.hpp"
@@ -1240,4 +1241,113 @@ TEST_CASE(
     INFO(all());
     REQUIRE(chases() >= 0.0f);
     CHECK(chases() - no_way >= game::Tzimisce::kUnreachableTime - 0.2f);
+}
+
+TEST_CASE("Tzimisce integration: a second creation with an NPC in its line of fire waits for a clear shot") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    Warrens m(*dir);
+    sim::World& world = m.world;
+    sim::Player& player = world.spawn_player();
+    player.unkillable = true;
+    world.advance(0.1);
+    const Lane lane = longest_lane(world);
+    const sim::EntityId id = lane.id;
+    REQUIRE(lane.length >= 400.0f);
+    const formats::Vec3 home = world.entity(id)->position();
+    const float home_yaw = world.entity(id)->yaw();
+    const formats::Vec3 forward{std::cos(lane.yaw), std::sin(lane.yaw), 0.0f};
+
+    for (const sim::EntityId c : m.creations) {
+        world.remove(c);
+    }
+    REQUIRE(player.teleport(world,
+                            {home[0] + forward[0] * 380.0f, home[1] + forward[1] * 380.0f, home[2] + 2.0f}));
+    player.move(world, {}, 1.0f / 60.0f);
+
+    // A man (nothing moves him) just ahead of it, on a step below: his head
+    // under its eyes' line to the player, so that it still sees them, but
+    // over its muzzle's line to their chest. (Standing level, a man's box
+    // or a creation's is over both.)
+    const float ahead = 45.0f; // Its half-width and his, and a little.
+    const float f = ahead / 380.0f;
+    const float eye = sim::npc_eye(world, *world.entity(id))[2];
+    const float sight = eye + (player.feet()[2] + player.maxs()[2] / 2 - eye) * f;
+    const float fire = home[2] + 56.0f + (player.feet()[2] + 40.0f - home[2] - 56.0f) * f;
+    REQUIRE(sight - fire >= 4.0f);
+    const float step = (sight + fire) / 2 - sim::kNpcHullMaxs[2];
+    const sim::EntityId blocker =
+        world.create({{"classname", "npc_VHuman"},
+                      {"angles", "0 0 0"},
+                      {"model", "models/character/npc/common/citizen/male/male_citizen_1.mdl"}});
+    world.spawn(blocker);
+    const formats::Vec3 below{home[0] + forward[0] * ahead, home[1] + forward[1] * ahead, step};
+    world.entity(blocker)->place(world, below, home_yaw);
+
+    game::NpcActions actions(m.fs);
+    game::TzimisceHeadClaw hc(m.fs);
+    hc.reset("hw_warrens_4");
+    std::mt19937 rng(4);
+    float t = 1.0f;
+    std::vector<std::pair<float, std::string>> log;
+    const auto when = [&](std::string_view what, float after = 0.0f) {
+        for (const auto& [at, l] : log) {
+            if (at >= after && l.find(what) != std::string::npos) {
+                return at;
+            }
+        }
+        return -1.0f;
+    };
+    const auto all = [&] {
+        std::string s;
+        for (const auto& [at, l] : log) {
+            s += std::to_string(at) + " " + l + "\n";
+        }
+        return s;
+    };
+    const auto run = [&](float seconds, const std::function<bool()>& until) {
+        for (const float end = t + seconds; t < end && !until(); t += 1.0f / 60.0f) {
+            // Put back whenever it walks at the player.
+            if (hc.schedule(id) == game::TzimisceHeadClaw::Sched::MeleeAdvance) {
+                world.entity(id)->place(world, home, home_yaw);
+            }
+            world.advance(1.0 / 60.0);
+            hc.update(world, actions, player, t, 1.0f / 60.0f, rng, nullptr);
+            actions.update(world, t);
+            for (std::string& line : hc.take_log()) {
+                log.emplace_back(t, std::move(line));
+            }
+        }
+    };
+
+    // Blocked from the first look, its shots for 2.5 s are those it is
+    // forced to (the ranged choice's last), and its head strikes the man;
+    // then (between its walks at the player, four choices in ten) it waits
+    // for a clear shot.
+    run(20.0f, [&] { return when("waits for a clear shot") >= 0.0f; });
+    INFO(all());
+    REQUIRE(world.entity(blocker)->position()[2] == doctest::Approx(step));
+    const float sees = when("sees the player");
+    REQUIRE(sees >= 0.0f);
+    const float waits = when("waits for a clear shot");
+    REQUIRE(waits >= 0.0f);
+    CHECK(waits - sees >= game::TzimisceHeadClaw::kBlockedExtended - 0.2f);
+    const float struck = when("hits a character in its way");
+    CHECK((struck >= 0.0f && struck < waits));
+    CHECK(when("slows the player") < 0.0f);
+
+    // It keeps waiting, not shooting, while the blocker stands there.
+    const float from = t;
+    run(3.0f, [] { return false; });
+    CHECK(when("aims its head", from) < 0.0f);
+
+    // Out of the way: blocked 1.5 s more, then it shoots again.
+    world.remove(blocker);
+    const float gone = t;
+    run(6.0f, [&] { return when("aims its head", gone) >= 0.0f; });
+    const float aims = when("aims its head", gone);
+    REQUIRE(aims >= 0.0f);
+    CHECK(aims - gone >= game::TzimisceHeadClaw::kBlockedHold - 0.2f);
 }

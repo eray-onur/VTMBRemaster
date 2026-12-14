@@ -18,7 +18,8 @@ constexpr float kDegrees = 57.29577951308232f;
 // What stops a body moved about (the world and its clips).
 constexpr std::int32_t kWorld = sim::contents::Solid | sim::contents::Window | sim::contents::Grate |
                                 sim::contents::Moveable | sim::contents::MonsterClip;
-// What stops a bolt (NpcCombat's bullets').
+// What stops a bolt, of the world (NpcCombat's bullets'); characters are
+// looked for apart.
 constexpr std::int32_t kBoltMask = sim::contents::Solid | sim::contents::Moveable;
 constexpr const char* kCharge = "ChargeAttack"; // ACT_TZHC_CHARGE's sequence.
 // Its walk (SetActivity, 0x103c1cd0: ACT_WALK is ACT_TZ_WALK2 while it has
@@ -123,7 +124,7 @@ std::optional<sim::MeleeWeapon> item_weapon(const sim::Rules& rules, const std::
 
 TzimisceHeadClaw::Sched TzimisceHeadClaw::ranged_choice(bool in_melee, float distance, bool occluded,
                                                         bool unreachable, int roll, bool place, bool reload,
-                                                        bool waiting, int step_roll) {
+                                                        bool waiting, int step_roll, bool extended) {
     if (in_melee) {
         return Sched::SwitchToMelee;
     }
@@ -162,6 +163,9 @@ TzimisceHeadClaw::Sched TzimisceHeadClaw::ranged_choice(bool in_melee, float dis
         // The occluded selector (0x102b8320): its percent_occluded, forced
         // by its Spawn to the chase alone; out of reach as well, a wait.
         return unreachable ? Sched::WaitForOccluded : Sched::ChaseLkp;
+    }
+    if (extended) {
+        return Sched::MoveForClearShot; // COND_EXTENDED_BLOCKED_BY_FRIEND (0x102b80be).
     }
     if (distance > kHeadMax) {
         return Sched::ChaseEnemy; // COND_TOO_FAR_TO_ATTACK.
@@ -359,7 +363,7 @@ bool TzimisceHeadClaw::can_melee(const sim::World& world, sim::EntityId id, Crea
     // only with the claw out; it sees the player, faces them, and one of its
     // attacks is made from where it stands.
     const sim::Entity* e = world.entity(id);
-    if (!e || !c.claw || !c.sees || player.dead()) {
+    if (!e || !c.claw || !c.sees || player.dead() || c.blocked) {
         return false;
     }
     const formats::Vec3 at = e->position(), target = player.feet();
@@ -375,7 +379,7 @@ bool TzimisceHeadClaw::can_range(const sim::World& world, sim::EntityId id, cons
     // COND_CAN_RANGE_ATTACK1 (the ranged weapon's condition): the head out
     // and ready, the player seen within its ranges, faced within 60 degrees.
     const sim::Entity* e = world.entity(id);
-    if (!e || c.claw || !c.sees || time < c.next_fire) {
+    if (!e || c.claw || !c.sees || time < c.next_fire || c.blocked) {
         return false;
     }
     const float d = distance(e->position(), c.known);
@@ -522,6 +526,42 @@ void TzimisceHeadClaw::gather(sim::World& world, sim::Player& player, sim::Entit
         c.heard_from = a->heard_from;
         c.last_news = time;
     }
+
+    // CheckAttacks (0x1026dfd0): with the head out and a shot it could
+    // make by range and facing (COND_CAN_RANGE_ATTACK1 from the weapon's
+    // condition), its line of fire (WeaponLOSCondition, 0x1024f3d0): from
+    // its muzzle to the player's chest, MASK_SHOT, past itself. A character
+    // it does not hate there blocks it (*OpenBL's:* NPCs hate only the
+    // player, so any NPC). Blocked, it stays so 1.5 s; blocked 2.5 s
+    // without a break, the extended condition. While blocked, neither its
+    // shot nor its swing can be made (their conditions cleared).
+    bool in_way = false;
+    if (!c.claw && sees) {
+        const float d = distance(at, c.known);
+        if (d >= kHeadMin && d <= kHeadMax &&
+            std::cos(angle_diff(yaw_to(at, c.known), e->yaw()) / kDegrees) >= 0.5f) {
+            constexpr std::int32_t kShot = sim::contents::Solid | sim::contents::Window |
+                                           sim::contents::Moveable | sim::contents::Monster |
+                                           sim::contents::Debris;
+            const formats::Vec3 muzzle{at[0], at[1], at[2] + kMuzzle};
+            const formats::Vec3 chest{feet[0], feet[1], feet[2] + 40.0f};
+            const sim::Trace t = world.trace(muzzle, chest, {0, 0, 0}, {0, 0, 0}, kShot, id);
+            const sim::Entity* hit = t.fraction < 1.0f && t.entity >= 0
+                                         ? world.entity(static_cast<sim::EntityId>(t.entity))
+                                         : nullptr;
+            in_way = hit && hit->id() != player.id() && dynamic_cast<const sim::Npc*>(hit);
+        }
+    }
+    if (in_way) {
+        if (c.blocked_extended_at < 0) {
+            c.blocked_extended_at = time + kBlockedExtended;
+        }
+        c.blocked_until = time + kBlockedHold;
+    } else if (time >= c.blocked_until) {
+        c.blocked_extended_at = -1;
+    }
+    c.extended_blocked = c.blocked_extended_at >= 0 && time > c.blocked_extended_at;
+    c.blocked = time < c.blocked_until;
 }
 
 std::optional<TzimisceHeadClaw::State> TzimisceHeadClaw::ideal_state(sim::World& world,
@@ -714,11 +754,11 @@ TzimisceHeadClaw::Sched TzimisceHeadClaw::select(sim::World& world, const sim::P
     const int r = std::uniform_int_distribution<int>(0, 99)(rng);
     const int step_roll = std::uniform_int_distribution<int>(0, 99)(rng);
     // COND_WAITING_ATTACK_TIME: its head's next shot not yet due (the
-    // weapon's next attack, 0x10252410). (COND_WEAPON_BLOCKED_BY_FRIEND:
-    // none fight beside it.)
-    const bool waiting = time < c.next_fire;
+    // weapon's next attack, 0x10252410); or COND_WEAPON_BLOCKED_BY_FRIEND,
+    // which the near choice takes alike.
+    const bool waiting = time < c.next_fire || c.blocked;
     const Sched s = ranged_choice(c.in_melee, d, c.enemy && !c.sees, unreachable(c, player), r, place,
-                                  c.fake_reload_count <= 0, waiting, step_roll);
+                                  c.fake_reload_count <= 0, waiting, step_roll, c.extended_blocked);
     if (s == Sched::FakeReload) {
         c.fake_reload_count = fake_reload_count(world, rng);
     }
@@ -764,7 +804,8 @@ void TzimisceHeadClaw::begin(sim::World& world, NpcActions& actions, sim::Player
                                              "backs away from the player",
                                              "runs away from the player",
                                              "stands off",
-                                             "looks about for the player"};
+                                             "looks about for the player",
+                                             "waits for a clear shot"};
     if (s != c.sched) {
         say(world, id, kNames[static_cast<int>(s)]);
     }
@@ -889,6 +930,13 @@ void TzimisceHeadClaw::begin(sim::World& world, NpcActions& actions, sim::Player
         actions.loop(world, id, "ACT_IDLE", time);
         c.until = time + 3.0f + uniform(rng, 0.0f, 4.0f);
         c.away.reset();
+        return;
+    case Sched::MoveForClearShot:
+        // TASK_WAIT_FINISH_SET, _ADD_RANDOM, then TASK_CIRCLE_ENEMY_FULLCYCLE,
+        // which its StartTask (0x103c1820) makes TASK_SET_ACTIVITY ACT_IDLE:
+        // over at once.
+        actions.loop(world, id, "ACT_IDLE", time);
+        c.until = time;
         return;
     case Sched::WaitLook:
         // Facing the player: the lookaround (its idle: its model has no
@@ -1085,6 +1133,24 @@ void TzimisceHeadClaw::fly(sim::World& world, sim::Player& player, float time, f
                                b.position[2] + b.direction[2] * step};
         const sim::Trace wall = world.trace(b.position, to, {0, 0, 0}, {0, 0, 0}, kBoltMask, b.attacker);
         const auto t = player.dead() ? std::nullopt : line_box(b.position, b.direction, step, lo, hi);
+        // Another character's hull before the world and the player: its
+        // Touch stops there too, its damage on them (and OnProjectileImpact
+        // slows only the player).
+        const sim::Trace body =
+            world.trace(b.position, to, {0, 0, 0}, {0, 0, 0}, sim::contents::Monster, b.attacker);
+        if (body.fraction < wall.fraction && body.entity >= 0 &&
+            body.entity != static_cast<std::int32_t>(player.id()) && (!t || body.fraction * step < *t)) {
+            const float on = body.fraction * step + 64.0f;
+            blows.push_back(
+                {b.attacker, nullptr, nullptr, std::nullopt,
+                 std::array<formats::Vec3, 2>{b.position, formats::Vec3{b.position[0] + b.direction[0] * on,
+                                                                        b.position[1] + b.direction[1] * on,
+                                                                        b.position[2] + b.direction[2] * on}},
+                 static_cast<sim::EntityId>(body.entity)});
+            say(world, b.attacker, "hits a character in its way");
+            it = bolts_.erase(it);
+            continue;
+        }
         if (t && *t <= wall.fraction * step) {
             // The line on through the player's box, for their hitboxes.
             const float on = step + 64.0f;
@@ -1210,6 +1276,7 @@ void TzimisceHeadClaw::run(sim::World& world, NpcActions& actions, sim::Player& 
     case Sched::Cheer:
     case Sched::Standoff:
     case Sched::WaitLook:
+    case Sched::MoveForClearShot:
     case Sched::SwitchToRanged:
         if (c.enemy && c.sched != Sched::IdleStand) {
             face(c.known);

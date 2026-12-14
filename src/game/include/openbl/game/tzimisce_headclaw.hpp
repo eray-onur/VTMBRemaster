@@ -122,6 +122,9 @@ class TzimisceHeadClaw {
         RunAway,         // SCHED_TROIKA_RUN_AWAY_FROM_ENEMY: to a node away from them.
         Standoff,        // SCHED_TROIKA_STANDOFF: stands facing them 2 s.
         WaitLook,        // SCHED_TROIKA_WAIT_FOR_OCCLUDED_ENEMY_LOOK: looks about, facing where they were.
+        // SCHED_TROIKA_MOVE_FOR_CLEAR_SHOT_NOEX: its circling is ACT_IDLE
+        // (its StartTask), so it idles a think and chooses again.
+        MoveForClearShot,
     };
     State state(sim::EntityId id) const;
     Sched schedule(sim::EntityId id) const;
@@ -147,14 +150,22 @@ class TzimisceHeadClaw {
     // 1024, after them; else a shot. `place`: whether a place in the melee
     // is to be had (EnterMelee takes it). `reload`: its shots before a fake
     // reload are spent (the reload check, 0x102b8620).
+    // `extended`: COND_EXTENDED_BLOCKED_BY_FRIEND, an NPC in its line of
+    // fire 2.5 s on (after the occluded choice, before the far one: it
+    // moves for a clear shot). Blocked at all counts as `waiting`.
     static Sched ranged_choice(bool in_melee, float distance, bool occluded, bool unreachable, int roll,
-                               bool place, bool reload = false, bool waiting = false, int step_roll = 99);
+                               bool place, bool reload = false, bool waiting = false, int step_roll = 99,
+                               bool extended = false);
 
     // vampire.dll's figures.
     static constexpr float kThink = 0.1f;
     static constexpr float kCombatMove = 100.0f; // debug_melee_advance_combatmove_dist.
     static constexpr float kTooCloseForRanged = 100.0f;
     static constexpr float kHeadMin = 150.0f, kHeadMax = 1024.0f; // The head's ranges.
+    // An NPC in its line of fire blocks its shots this long after it was
+    // last there (COND_WEAPON_BLOCKED_BY_FRIEND), and blocked this long
+    // without a break it is COND_EXTENDED_BLOCKED_BY_FRIEND (0x1026dfd0).
+    static constexpr float kBlockedHold = 1.5f, kBlockedExtended = 2.5f;
     static constexpr float kChargeDistance = 240.0f; // A hit from this far off or farther: the charge.
     static constexpr float kAdvanceTolerance = 24.0f;
     static constexpr float kAbove = 64.0f;          // The player higher than this, 3 to 4 s: the head.
@@ -196,6 +207,11 @@ class TzimisceHeadClaw {
         std::uint32_t hits = 0;
         float health_seen = 0;
         bool hurt = false, hurt_heavy = false;
+        // Its line of fire (the head's WeaponLOSCondition, 0x1024f3d0):
+        // blocked by an NPC until then, and since then without a break
+        // (-1: not).
+        float blocked_until = -1, blocked_extended_at = -1;
+        bool blocked = false, extended_blocked = false;
         double heard_at = -1;
         bool heard = false;
         formats::Vec3 heard_from{};

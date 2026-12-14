@@ -8,7 +8,7 @@ Under Hollywood the player fights the Tzimisce's fleshcrafted creations. There a
 | `npc_VTzimisceHeadClaw` (the second) | `TzimisceCreation2` | `creation2/creation2_full.mdl` | hw_warrens_3 (3), hw_warrens_4 (4), la_bradbury_2 (1) | [here](#the-second-creation) |
 | `npc_VTzimisceRunner` (the third) | `TzimisceCreation3` | `creation3/tzim3.mdl` | hw_warrens_3, hw_warrens_4, hw_609_1 | [andrei_blood.md](andrei_blood.md#the-summon-the-piles-the-runners) |
 
-Done so far: the first creation's fight, chase, hiding, hunt, bodies, voice and steps; the second creation's head and claw, its slow, its charge, its backing off, its hunt for the player and its steps. Not built: the first creation's [face](#not-built), and a few of the [second's](#not-built-1). Neither has been played against the original yet.
+Done so far: the first creation's fight, chase, hiding, hunt, bodies, voice and steps; the second creation's head and claw, its slow, its charge, its backing off, its hunt for the player and its steps. Not built: the first creation's [face](#not-built), and the second's [squad](#not-built-1). Neither has been played against the original yet.
 
 ## The first creation
 
@@ -165,9 +165,10 @@ The player is its enemy once it sees them or touches them. Its memory of the pla
 - Still holding a place in the melee: the claw.
 - The player within 100 units (`COND_TOO_CLOSE_FOR_RANGED`) and a place in the melee to be had: the claw.
 - Its shots spent: to cover, to fake a reload ([below](#its-head)).
-- Within 150 units (the head's least range, `COND_TOO_CLOSE_TO_ATTACK`), its next shot due: three times in four the step back and shot (`SCHED_TROIKA_STEP_BACK_RANGE_ATTACK1`), which its `TranslateSchedule` turns into its plain shot. The step back's test (`0x102b7f40`) turns down only a model whose `ACT_WALKB` is sequence 0, and this one has none at all (-1), so the test lets it by. Otherwise, a quarter of the time it takes out the claw and goes at the player (`SCHED_TROIKA_ADVANCE_FOR_MELEE`); else it shoots all the same.
-- Within 150 units, its next shot not yet due (`COND_WAITING_ATTACK_TIME`: the head's `CanAttack`): three times in four it backs away. Otherwise the claw and up to the player, if a place in the melee is to be had; else it runs away. In a fight its shot's schedule waits out its next shot, and only the player's death cuts that short, so it chooses while waiting only rarely.
+- Within 150 units (the head's least range, `COND_TOO_CLOSE_TO_ATTACK`), its next shot due: three times in four the step back and shot (`SCHED_TROIKA_STEP_BACK_RANGE_ATTACK1`), which its `TranslateSchedule` turns into its plain shot. The step back's test (`0x102b7f40`) turns down only a model whose `ACT_WALKB` is sequence 0, and this one has none at all (-1), so the test lets it by. (It would turn it down under `COND_STOP_BACKUP`, `0x2c`, too, but nothing in `vampire.dll` sets that: the troika's gather, `0x102b2bec`, only keeps it, once set, while the player is within 45 degrees of its facing.) Otherwise, a quarter of the time it takes out the claw and goes at the player (`SCHED_TROIKA_ADVANCE_FOR_MELEE`); else it shoots all the same.
+- Within 150 units, its next shot not yet due (`COND_WAITING_ATTACK_TIME`: the head's `CanAttack`) or another character in its [line of fire](#its-line-of-fire) (`COND_WEAPON_BLOCKED_BY_FRIEND`): three times in four it backs away. Otherwise the claw and up to the player, if a place in the melee is to be had; else it runs away. In a fight its shot's schedule waits out its next shot, and only the player's death cuts that short, so it chooses while waiting only rarely.
 - Unseen: to where it last saw them (`SCHED_TROIKA_CHASE_ENEMY_LKP`), its occlusion shares being all chase. Unseen and [out of reach](#out-of-reach): it waits for them to show (below).
+- Another character in its [line of fire](#its-line-of-fire) for 2.5 s (`COND_EXTENDED_BLOCKED_BY_FRIEND`): it waits for a clear shot (`SCHED_TROIKA_MOVE_FOR_CLEAR_SHOT_NOEX`).
 - Farther than 1024 units (the head's greatest range): after them (`SCHED_TROIKA_CHASE_ENEMY`).
 - Otherwise: a shot (`SCHED_TROIKA_FORCED_RANGE_ATTACK1`, which nothing but the player's death or the charge cuts short).
 
@@ -213,7 +214,23 @@ Then it idles up to a second more. It waits for its next shot, which may come 0.
 - The cover is the base's [search](#cover), from where it stands.
 - In `hw_warrens_4` it can reach only four nodes, all in view of a player in its arena, so there it fakes the reload where it stands. A player outside the arena can leave it a node to hide at.
 
-**The bolt** (`CVampireProjectile`, `0x101ee850`) flies straight at 1150 units a second, with no gravity, trailing `Tzim2_launch_emitter`. The viewer draws its `projectile_model`, `bolt.mdl`, along it, nose first. While the player's Celerity is 3 or more it is slower, as other shots are ([disciplines.md](disciplines.md#celerity)). Meeting the world, it is gone, with the impact and hole of the `bullet` group. Meeting the player's box, the player's hitboxes decide its damage, as for any shot ([melee.md](melee.md#a-shots-damage)). Then it tells its creature, which slows them.
+**The bolt** (`CVampireProjectile`, `0x101ee850`) flies straight at 1150 units a second, with no gravity, trailing `Tzim2_launch_emitter`. The viewer draws its `projectile_model`, `bolt.mdl`, along it, nose first. While the player's Celerity is 3 or more it is slower, as other shots are ([disciplines.md](disciplines.md#celerity)). Meeting the world, it is gone, with the impact and hole of the `bullet` group. Meeting the player's box, the player's hitboxes decide its damage, as for any shot ([melee.md](melee.md#a-shots-damage)). Then it tells its creature, which slows them. Meeting another character's box first, it stops there too (its `Touch`, `0x101eec30`, takes any entity but a trigger or another projectile), and its damage is theirs, as an NPC's shot on an NPC. Its creature is told, but slows only the player (`OnProjectileImpact` returns at once for anyone else).
+
+### Its line of fire
+
+While it sees the player with the head out, the player within the head's ranges (150 to 1024 units) and within 60 degrees of its facing, it checks its line of fire (`CheckAttacks`, `0x1026dfd0`; the head's `WeaponLOSCondition`, `0x1024f3d0`). That is a line from its muzzle to the player's chest, through what stops a shot (`MASK_SHOT`), past itself:
+
+- Another character on it, one it does not hate, blocks it (`COND_WEAPON_BLOCKED_BY_FRIEND`). *OpenBL's:* NPCs hate only the player, so any NPC blocks it.
+- Blocked, it stays so 1.5 s after the last blocked look. Its shot's and swing's conditions are cleared meanwhile.
+- Blocked without a break for 2.5 s from the first blocked look, it is blocked long (`COND_EXTENDED_BLOCKED_BY_FRIEND`) until the 1.5 s are out.
+
+What it does about it:
+
+- Within 150 units: as while its next shot is not yet due (backing away, the claw, or running away).
+- Farther, before the 2.5 s: it shoots all the same. The selector returns nothing, the base's `SCHED_TROIKA_RANGE_ATTACK1` becomes the forced shot, and the head strikes whoever is in the way.
+- After the 2.5 s: `SCHED_TROIKA_MOVE_FOR_CLEAR_SHOT_NOEX`. Its circling there (`TASK_CIRCLE_ENEMY_FULLCYCLE`) is `TASK_SET_ACTIVITY ACT_IDLE` for this creature (its `StartTask`, `0x103c1820`), so it idles and chooses again at its next think. It stands while the way stays blocked.
+
+Its eyes (65 units up) and its muzzle (56) are close, and characters stop its sight (`FVisible`'s mask), so one standing between it and the player usually hides the player from it altogether. Then none of this applies. Only one partly in the way, lower than its eyes' line (on a lower step, or a smaller body), blocks the shot alone.
 
 **The slow** (`OnProjectileImpact`, `0x103c1d80`):
 
@@ -240,5 +257,4 @@ The base's: its slow ends (`Event_Killed`, `0x103c1d50`), and it gives up its pl
 
 ### Not built
 
-- **`COND_STOP_BACKUP`** (`0x2c`), which keeps the step back's test from passing, and **`COND_WEAPON_BLOCKED_BY_FRIEND`**: where they are set was not read. OpenBL never sets them (it fights alone in `hw_warrens_4`).
 - **Its squad** (`squadname`, `SCHED_TROIKA_CHASE_ENEMY_SQUAD`): no squads in OpenBL yet.
