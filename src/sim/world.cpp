@@ -1454,11 +1454,40 @@ EntityId World::use_target(EntityId activator, const formats::Vec3& eye, const f
     constexpr float kReach = 96.0f; // Source's use distance is about 80 units.
     const formats::Vec3 end{eye[0] + direction[0] * kReach, eye[1] + direction[1] * kReach,
                             eye[2] + direction[2] * kReach};
-    // What the ray hits first: a wall stops it.
-    const Trace hit = trace(eye, end, {0, 0, 0}, {0, 0, 0}, contents::PlayerSolid, activator);
+    // What the ray hits first: a wall stops it. (The original's use search
+    // traces with its own mask, contents::Use: player clips let it by.)
+    const Trace hit = trace(eye, end, {0, 0, 0}, {0, 0, 0}, contents::Use, activator);
     float best = hit.fraction * kReach;
     EntityId target = hit.entity >= 0 ? static_cast<EntityId>(hit.entity) : kNoEntity;
-    // Small props near the ray, nearer than what it hit (the nearest).
+    // Whether `e` is seen from the eye: the line to it reaches it, hitting
+    // nothing on the way or only `e` (the original's
+    // CBaseEntity::PassesFindEntityFOVTrace, vampire.dll 0x100a5070, asked
+    // of each entity its use search finds about the player:
+    // CBaseCombatCharacter::FindEntityFOV, 0x10341c30). Traced to the middle
+    // of its model's bounds as posed (WorldSpaceCenter, where that search
+    // measures to; a door knob's stands off the door's face, its origin on
+    // it), a character to its use point. So nothing is used through a wall
+    // or a door: a knob on a door's far side never.
+    const auto seen = [&](const Entity& e, const formats::Vec3& use_at, const std::optional<Transform>& moved) {
+        formats::Vec3 at = use_at;
+        if (const std::string_view model = e.value("model");
+            !npc_characters_.contains(e.id()) && !model.empty() && !model.starts_with('*')) {
+            if (const auto file = model_file(formats::normalize_game_path(model));
+                file && file->hull_max[0] > file->hull_min[0]) {
+                Transform pose = prop_map_pose(e.id());
+                if (moved) {
+                    pose = moved->after(pose);
+                }
+                at = pose.apply({(file->hull_min[0] + file->hull_max[0]) * 0.5f,
+                                 (file->hull_min[1] + file->hull_max[1]) * 0.5f,
+                                 (file->hull_min[2] + file->hull_max[2]) * 0.5f});
+            }
+        }
+        const Trace t = trace(eye, at, {0, 0, 0}, {0, 0, 0}, contents::Use, activator);
+        return t.fraction >= 1.0f || t.entity == static_cast<std::int32_t>(e.id());
+    };
+    // Small props near the ray, nearer than what it hit (the nearest), and
+    // seen.
     const float limit = best;
     float nearest = std::numeric_limits<float>::infinity();
     for (const auto& e : entities_) {
@@ -1493,10 +1522,16 @@ EntityId World::use_target(EntityId activator, const formats::Vec3& eye, const f
             continue;
         }
         const float off = w[0] * w[0] + w[1] * w[1] + w[2] * w[2] - along * along;
-        if (off <= radius * radius) {
+        if (off <= radius * radius && seen(*e, o, moved)) {
             nearest = along;
             target = e->id();
         }
+    }
+    // What stands in for it (Entity::use_entity, the original's virtual
+    // 0x98): a door's knob on the player's side, a locked container's lock.
+    // So a door and its knobs are one thing to use.
+    if (target != kNoEntity && target < entities_.size() && !entities_[target]->removed()) {
+        target = entities_[target]->use_entity(*this, activator);
     }
     return target;
 }

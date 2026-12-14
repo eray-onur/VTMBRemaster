@@ -665,3 +665,88 @@ TEST_CASE("Doors integration: a door with knobs opens through them without \"use
     session.advance(1.0);
     CHECK(world.render_transform(door).has_value()); // Swung open.
 }
+
+// vampire.dll: what the use search finds stands for what is used (its
+// virtual 0x98: a door's, 0x100ef030, its knob on the player's side), and
+// an entity found about the player must be seen from the eye
+// (PassesFindEntityFOVTrace, 0x100a5070). The pawnshop's back door
+// (nextdoor, locked, difficulty 5) has a knob on each face, 3 units apart.
+TEST_CASE("Doors integration: a door and its knobs are one thing to use, the knob on the player's side, never the far one") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {"Gangrel", false, [](std::string_view) {}, {}});
+    session.start("sm_pawnshop_1");
+    sim::World& world = session.world();
+    sim::Player& player = world.spawn_player();
+    const sim::EntityId door = world.find_by_name("nextdoor").front();
+    sim::EntityId east = sim::kNoEntity, west = sim::kNoEntity; // x -2083 and -2086: the door between.
+    for (sim::EntityId id = 0; id < world.entity_count(); ++id) {
+        if (const sim::Entity* k = world.entity(id); k && k->parent() == door) {
+            (k->origin()[0] > -2084.5f ? east : west) = id;
+        }
+    }
+    REQUIRE(east != sim::kNoEntity);
+    REQUIRE(west != sim::kNoEntity);
+    const auto aim = [&](const formats::Vec3& at) {
+        const formats::Vec3 eye = player.eye();
+        formats::Vec3 d{at[0] - eye[0], at[1] - eye[1], at[2] - eye[2]};
+        const float len = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+        d = {d[0] / len, d[1] / len, d[2] / len};
+        return world.use_target(player.id(), eye, d);
+    };
+    const formats::Vec3 at_east = world.entity(east)->origin(), at_west = world.entity(west)->origin();
+
+    // East of it: the east knob, aimed at, aimed through the door at the
+    // west one (until 2026-12-14 the west knob: props were taken up to their
+    // radius beyond what the ray hit), or the door anywhere.
+    player.teleport(world, {-2045.0f, -2606.6f, 150.0f});
+    session.advance(0.5);
+    CHECK(aim(at_east) == east);
+    CHECK(aim(at_west) == east);
+    CHECK(aim({-2083.0f, -2590.0f, 205.0f}) == east); // The door's middle, off the knob.
+    CHECK(aim({-2083.0f, -2575.0f, 170.0f}) == east);
+    // Looking down past both, about 20 degrees: the ray passes within a
+    // prop's use radius (12) of the west knob and not of the east one. The
+    // west one stood beyond the door by less than that radius and was taken
+    // (the viewer showed it so, 2026-12-14); now it is not seen.
+    {
+        const formats::Vec3 eye = player.eye();
+        const auto off = [&](const formats::Vec3& d, const formats::Vec3& p) {
+            const formats::Vec3 w{p[0] - eye[0], p[1] - eye[1], p[2] - eye[2]};
+            const float along = w[0] * d[0] + w[1] * d[1] + w[2] * d[2];
+            return std::sqrt(std::max(w[0] * w[0] + w[1] * w[1] + w[2] * w[2] - along * along, 0.0f));
+        };
+        std::optional<formats::Vec3> past;
+        for (int tenth = 0; tenth < 600 && !past; ++tenth) {
+            const float p = tenth / 10.0f / 57.29578f;
+            const formats::Vec3 d{-std::cos(p), 0.0f, -std::sin(p)};
+            if (off(d, at_west) <= 12.0f && off(d, at_east) > 12.0f) {
+                past = d;
+            }
+        }
+        REQUIRE(past);
+        CHECK(world.use_target(player.id(), eye, *past) == east);
+    }
+
+    // Used there, locked: the east knob is picked (the door used is its knob).
+    player.character()->items["item_g_lockpick"] = 1;
+    {
+        const formats::Vec3 eye = player.eye();
+        formats::Vec3 d{-2083.0f - eye[0], -2590.0f - eye[1], 205.0f - eye[2]};
+        const float len = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+        CHECK(world.use(player.id(), eye, {d[0] / len, d[1] / len, d[2] / len}) == east);
+        CHECK(world.lockpicking() == east);
+        CHECK(world.use(player.id(), eye, {d[0] / len, d[1] / len, d[2] / len}) == east); // Stopped.
+        CHECK(world.lockpicking() == sim::kNoEntity);
+    }
+
+    // West of it, the other way round.
+    player.teleport(world, {-2125.0f, -2606.6f, 150.0f});
+    session.advance(0.5);
+    CHECK(aim(at_west) == west);
+    CHECK(aim(at_east) == west);
+    CHECK(aim({-2086.0f, -2590.0f, 205.0f}) == west);
+}

@@ -40,6 +40,9 @@ constexpr std::int32_t SkipProps = 0x40000000;
 // prop's gibs): a mask without it passes through them, as the player, NPCs
 // and other debris do; no map brush has it.
 constexpr std::int32_t Debris = 0x4000000;
+// What the player's use search traces stop at (vampire.dll's 0x600408b:
+// Source's MASK_SOLID and debris; not the player clips).
+constexpr std::int32_t Use = Solid | Window | Grate | Moveable | Monster | Debris;
 // Not contents: a mask with it leaves out the static props that cast no
 // shadow (their flag 0x10, Source's STATIC_PROP_NO_SHADOW), as the
 // engine's light at a point traces (engine.dll 0x200a55d0).

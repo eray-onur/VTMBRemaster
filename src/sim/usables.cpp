@@ -430,6 +430,12 @@ public:
     float use_radius() const override { return 24.0f; }
     bool can_use() const override { return !hidden(); }
     bool is_locked(const World& world) const override { return lock(world) != nullptr; }
+    // While its lock holds, the lock stands for it (CItemContainer's virtual
+    // 0x98, 0x10208bf0: m_hLockEnt while locked, else itself).
+    EntityId use_entity(const World& world, EntityId) const override {
+        const Entity* l = lock(world);
+        return l ? l->id() : id();
+    }
     bool use(World& world, EntityId activator) override {
         if (hidden() || !world.player() || activator != world.player()->id()) {
             return false;

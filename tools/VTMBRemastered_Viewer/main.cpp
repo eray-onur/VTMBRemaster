@@ -2875,30 +2875,10 @@ public:
                     ? simulation_->use_target(p->id(), {camera.position.x, camera.position.y, camera.position.z},
                                               {f.x, f.y, f.z})
                     : sim::kNoEntity;
-            auto icon = p ? simulation_->use_icon(target) : std::nullopt;
-            sim::EntityId glowing = target;
-            // A door aimed at: its knob nearest the aim glows, as a knob would.
-            if (icon && icon->highlight.empty() == false && simulation_->entity(target) &&
-                simulation_->entity(target)->classname().starts_with("func_door")) {
-                float best = 1e9f;
-                glowing = sim::kNoEntity;
-                for (sim::EntityId id = 0; id < simulation_->entity_count(); ++id) {
-                    const sim::Entity* k = simulation_->entity(id);
-                    if (!k || k->removed() || k->parent() != target || !k->classname().starts_with("prop_doorknob")) {
-                        continue;
-                    }
-                    const formats::Vec3 o = k->position();
-                    const glm::vec3 d = glm::vec3(o[0], o[1], o[2]) - camera.position;
-                    const float off = glm::length(d - f * glm::dot(d, f));
-                    if (glm::dot(d, f) > 0 && off < best) {
-                        best = off;
-                        glowing = id;
-                    }
-                }
-                if (glowing != sim::kNoEntity) {
-                    icon->highlight = simulation_->use_icon(glowing) ? simulation_->use_icon(glowing)->highlight : "";
-                }
-            }
+            // (A door aimed at answers with its knob on the player's side:
+            // that knob glows, as the original's icon search has it.)
+            const auto icon = p ? simulation_->use_icon(target) : std::nullopt;
+            const sim::EntityId glowing = target;
             // The highlights' Sine proxies on $alpha, as their vmts have them.
             struct Glow {
                 const char* material;

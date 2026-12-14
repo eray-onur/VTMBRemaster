@@ -146,6 +146,13 @@ public:
     virtual void blocked(World&, EntityId /*other*/) {}
     // The player pressed use on it; false if this class cannot be used.
     virtual bool use(World& world, EntityId activator);
+    // What `activator` aiming at it uses: itself, or what stands in for it
+    // (the original's virtual 0x98, asked of what the use search found both
+    // by PlayerUse, vampire.dll 0x10167a5b, and by the use icon's search,
+    // 0x10174915): a door's knob on the activator's side, a container's lock
+    // while it holds. World::use_target answers with it, so that is what
+    // glows, shows its icon and is used.
+    virtual EntityId use_entity(const World&, EntityId /*activator*/) const { return id(); }
     // An NPC (`activator`) in its way opens it: doors that open on use and
     // are not locked. False if it does not open for NPCs.
     virtual bool open_for(World&, EntityId) { return false; }

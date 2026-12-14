@@ -183,6 +183,15 @@ public:
     // door, 0x3c8): the Ocean House's rooms 218 and 318, the Lucky Star's
     // rooms, eight doors in all with knobs and no spawnflag 256.
     bool can_use() const override { return (spawnflags() & kUseOpens) != 0; }
+    // A door with knobs is used through them: aimed at anywhere, it stands
+    // for its knob on the activator's side (CBaseDoor's virtual 0x98,
+    // 0x100ef030, the knob 0x100ee950 picks). So that knob glows, shows its
+    // icon, and is picked or opens the door, wherever on the door the
+    // player looks; the far side's knob is never the one.
+    EntityId use_entity(const World& world, EntityId activator) const override {
+        const Entity* knob = knob_for(world, activator);
+        return knob ? knob->id() : id();
+    }
     bool use(World& world, EntityId activator) override {
         if (!(spawnflags() & kUseOpens) && !knob_for(world, activator)) {
             return false;
