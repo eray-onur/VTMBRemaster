@@ -1,6 +1,9 @@
 #include "openbl/formats/bsp.hpp"
+#include "openbl/formats/mdl.hpp"
+#include "openbl/formats/phy.hpp"
 #include "openbl/game/nav.hpp"
 #include "openbl/game/npc_actions.hpp"
+#include "openbl/game/ragdoll.hpp"
 #include "openbl/sim/collision.hpp"
 #include "openbl/sim/npc.hpp"
 #include "openbl/sim/perception.hpp"
@@ -12,7 +15,9 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <filesystem>
 #include <random>
 #include <string>
@@ -185,6 +190,64 @@ TEST_CASE("Runners integration: every knockback its uppercut; its steps a breath
     const auto heard = own();
     REQUIRE(heard.size() == 1);
     CHECK(heard[0].find("TC_Runner/Exert_Heavy_") != std::string::npos);
+}
+
+TEST_CASE("Runners integration: a dead runner falls limp in one piece") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    Map609 m(*dir);
+    const auto mdl = formats::parse_mdl(*m.fs.read(kRunnerModel));
+    const auto phy_data = m.fs.read("models/character/monster/tzimisce/creation3/tzim3.phy");
+    REQUIRE(phy_data);
+    const auto phy = formats::parse_phy(*phy_data);
+    // On the basement's floor, struck from the south as a blow throws the
+    // dead (120 units/s away, 40 up), and as a flying knockback launches.
+    const sim::EntityId runner = m.make("npc_VTzimisceRunner", {-100.0f, 40.0f, -250.0f});
+    const formats::Vec3 at = m.world.entity(runner)->position();
+    for (const formats::Vec3 thrown : {formats::Vec3{0, 120, 40}, formats::Vec3{0, 400, 300}}) {
+        CAPTURE(thrown[1]);
+        auto ragdoll =
+            game::Ragdoll::make(mdl, phy, game::Ragdoll::placed_pose(mdl, at, {0, 270, 0}), thrown);
+        REQUIRE(ragdoll);
+        const auto start = ragdoll->pose();
+        const auto length = [&](const std::vector<formats::MdlMatrix>& p, std::size_t b) {
+            const auto& a = p[b];
+            const auto& c = p[static_cast<std::size_t>(mdl.bones[b].parent)];
+            return std::hypot(a[0][3] - c[0][3], a[1][3] - c[1][3], a[2][3] - c[2][3]);
+        };
+        float worst = 0.0f, far = 0.0f;
+        for (int i = 0; i < 60 * 6 && !ragdoll->asleep(); ++i) {
+            ragdoll->step(m.world, 1.0f / 60.0f, runner);
+            const auto now = ragdoll->pose();
+            const formats::Vec3 c = ragdoll->centre();
+            for (std::size_t b = 0; b < now.size(); ++b) {
+                far =
+                    std::max(far, std::hypot(now[b][0][3] - c[0], now[b][1][3] - c[1], now[b][2][3] - c[2]));
+                if (mdl.bones[b].parent >= 0) {
+                    worst = std::max(worst, length(now, b) - length(start, b));
+                }
+            }
+        }
+        CHECK(ragdoll->asleep());
+        // A little give as it lands, none once it lies (the bodies once flew
+        // hundreds of units apart: docs/scripting/melee.md#ragdolls).
+        CHECK(worst < 8.0f);
+        CHECK(far < 60.0f);
+        // Down on the floor, nothing under it.
+        const auto lying = ragdoll->pose();
+        int below = 0, stretched = 0;
+        for (std::size_t b = 0; b < lying.size(); ++b) {
+            below += lying[b][2][3] < at[2] - 4.0f ? 1 : 0;
+            if (mdl.bones[b].parent >= 0) {
+                stretched += length(lying, b) > length(start, b) + 2.0f ? 1 : 0;
+            }
+        }
+        CHECK(stretched == 0);
+        CHECK(below == 0);
+        CHECK(ragdoll->centre()[2] < at[2] + 30.0f);
+    }
 }
 
 TEST_CASE("Runners integration: low eyes and a low body; grown back on a pipe's curved floor") {

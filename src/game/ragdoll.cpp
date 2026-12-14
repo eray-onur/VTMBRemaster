@@ -179,6 +179,44 @@ std::optional<Ragdoll> Ragdoll::make(const formats::MdlFile& mdl, const formats:
         Body body;
         body.bone = bone;
         body.com = solid.mass_center;
+        // A hull far from its bone (compiled against another skeleton: the
+        // Tzimisce runner's tzim3.phy and malefreshcorpse.phy, every hull 130
+        // to 160 units off, the only 2 of the 286 character ragdolls) is
+        // moved onto its bone's hitboxes, else onto the bone (OpenBL's: the
+        // original's Ipion takes them where they are, and OpenBL's solver
+        // cannot hold bodies turning about points that far from their joints;
+        // docs/scripting/melee.md#ragdolls).
+        Vec3 shift{};
+        {
+            Vec3 hlo{1e9f, 1e9f, 1e9f}, hhi{-1e9f, -1e9f, -1e9f};
+            for (const formats::PhyConvex& piece : solid.pieces) {
+                for (const auto& p : piece.vertices) {
+                    for (int k = 0; k < 3; ++k) {
+                        hlo[k] = std::min(hlo[k], p[k]);
+                        hhi[k] = std::max(hhi[k], p[k]);
+                    }
+                }
+            }
+            const Vec3 middle = hlo[0] <= hhi[0] ? scale(add(hlo, hhi), 0.5f) : Vec3{body.com};
+            const float reach =
+                std::max(solid.radius, hlo[0] <= hhi[0] ? 0.5f * length(sub(hhi, hlo)) : 0.0f);
+            if (length(middle) > 4.0f * reach + 16.0f) {
+                Vec3 blo{1e9f, 1e9f, 1e9f}, bhi{-1e9f, -1e9f, -1e9f};
+                if (!mdl.hitbox_sets.empty()) {
+                    for (const formats::MdlHitbox& h : mdl.hitbox_sets.front().hitboxes) {
+                        if (h.bone == bone) {
+                            for (int k = 0; k < 3; ++k) {
+                                blo[k] = std::min(blo[k], h.min[k]);
+                                bhi[k] = std::max(bhi[k], h.max[k]);
+                            }
+                        }
+                    }
+                }
+                const Vec3 target = blo[0] <= bhi[0] ? scale(add(blo, bhi), 0.5f) : Vec3{};
+                shift = sub(target, middle);
+                body.com = add(body.com, shift);
+            }
+        }
         const float mass = std::max(info.mass, 1.0f);
         body.inv_mass = 1.0f / mass;
         // The solid's damping and material, as RagdollCreate gives them to
@@ -191,8 +229,9 @@ std::optional<Ragdoll> Ragdoll::make(const formats::MdlFile& mdl, const formats:
         Vec3 lo{1e9f, 1e9f, 1e9f}, hi{-1e9f, -1e9f, -1e9f};
         std::vector<Vec3> hull;
         for (const formats::PhyConvex& piece : solid.pieces) {
-            for (const auto& p : piece.vertices) {
-                hull.push_back({p[0], p[1], p[2]});
+            for (const auto& v : piece.vertices) {
+                const Vec3 p = add(Vec3{v[0], v[1], v[2]}, shift);
+                hull.push_back(p);
                 for (int k = 0; k < 3; ++k) {
                     lo[k] = std::min(lo[k], p[k]);
                     hi[k] = std::max(hi[k], p[k]);
