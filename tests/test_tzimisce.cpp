@@ -1055,3 +1055,189 @@ TEST_CASE("Tzimisce integration: a second creation too close to shoot backs away
     // Faced about, it walked away from them, 1.5 to 3 s.
     CHECK(after > before + 30.0f);
 }
+
+TEST_CASE("Tzimisce integration: a second creation that cannot reach the player out of sight waits, then "
+          "looks about") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    Warrens m(*dir);
+    sim::World& world = m.world;
+    sim::Player& player = world.spawn_player();
+    player.unkillable = true;
+    world.advance(0.1);
+    const Lane lane = longest_lane(world);
+    const sim::EntityId id = lane.id;
+    REQUIRE(lane.length >= 400.0f);
+    const formats::Vec3 home = world.entity(id)->position();
+
+    game::NpcActions actions(m.fs);
+    game::TzimisceHeadClaw hc(m.fs);
+    hc.reset("hw_warrens_4");
+    std::mt19937 rng(3);
+    float t = 1.0f;
+    std::vector<std::pair<float, std::string>> log;
+    const auto when = [&](std::string_view what) {
+        for (const auto& [at, l] : log) {
+            if (l.find(what) != std::string::npos) {
+                return at;
+            }
+        }
+        return -1.0f;
+    };
+    const auto all = [&] {
+        std::string s;
+        for (const auto& [at, l] : log) {
+            s += std::to_string(at) + " " + l + "\n";
+        }
+        return s;
+    };
+    const auto run = [&](float seconds, const std::function<bool()>& until) {
+        for (const float end = t + seconds; t < end && !until(); t += 1.0f / 60.0f) {
+            world.advance(1.0 / 60.0);
+            hc.update(world, actions, player, t, 1.0f / 60.0f, rng, nullptr);
+            actions.update(world, t);
+            for (std::string& line : hc.take_log()) {
+                log.emplace_back(t, std::move(line));
+            }
+        }
+    };
+
+    // Seen in its lane.
+    REQUIRE(player.teleport(world, {home[0] + std::cos(lane.yaw) * 380.0f,
+                                    home[1] + std::sin(lane.yaw) * 380.0f, home[2] + 2.0f}));
+    player.move(world, {}, 1.0f / 60.0f);
+    run(5.0f, [&] { return when("sees the player") >= 0.0f; });
+    REQUIRE(when("sees the player") >= 0.0f);
+
+    // Then far off, out of its sight and its arena: no way there.
+    const formats::Vec3 eye = sim::npc_eye(world, *world.entity(id));
+    bool placed = false;
+    for (const formats::Vec3& n : hc.graph()->nodes()) {
+        if (std::hypot(n[0] - home[0], n[1] - home[1]) < 1200.0f ||
+            !player.teleport(world, {n[0], n[1], n[2] + 2.0f})) {
+            continue;
+        }
+        if (world.trace(eye, player.eye(), {0, 0, 0}, {0, 0, 0}, sim::contents::Solid, id).fraction < 1.0f) {
+            placed = true;
+            break;
+        }
+    }
+    REQUIRE(placed);
+    player.move(world, {}, 1.0f / 60.0f);
+    run(60.0f, [&] { return when("looks about for the player") >= 0.0f; });
+    INFO(all());
+    const float looks = when("looks about for the player");
+    REQUIRE(looks >= 0.0f);
+    // Its ways fail (its walks at the player, four times in ten it
+    // chooses), and while it remembers so, the wait is chosen again each
+    // think; a walk at them chosen then fails at once, not renewing it.
+    float last_fail = -1.0f;
+    for (const auto& [at, l] : log) {
+        if (at < looks && l.find("finds no way") != std::string::npos) {
+            last_fail = at;
+        }
+    }
+    REQUIRE(last_fail >= 0.0f);
+    CHECK(when("waits for the player to show") > last_fail - 3.0f);
+    // Forgotten 3 s after the last, the wait then runs on: 3 to 7 s, 1 to
+    // 4 s of its lookaround, up to 1 s more, the step back and up to 4 s.
+    CHECK(looks - last_fail >= 3.0f + 3.0f + 1.0f - 0.2f);
+    CHECK(looks - last_fail <= 3.0f + 7.0f + 4.0f + 1.0f + 1.0f + 4.0f + 0.5f);
+}
+
+TEST_CASE(
+    "Tzimisce integration: a creation with no way to where it saw the player gives the chase up for 3 s") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    Warrens m(*dir);
+    sim::World& world = m.world;
+    sim::Player& player = world.spawn_player();
+    player.unkillable = true;
+    world.advance(0.1);
+    REQUIRE(m.creations.size() == 6);
+    const sim::EntityId id = m.creations.front();
+    for (const sim::EntityId c : m.creations) {
+        if (c != id) {
+            world.remove(c);
+        }
+    }
+    const formats::Vec3 home = world.entity(id)->position();
+    const float yaw = world.entity(id)->yaw() / 57.29577951308232f;
+
+    game::NpcActions actions(m.fs);
+    Tzimisce tz(m.fs);
+    tz.reset("hw_warrens_4");
+    REQUIRE(tz.graph());
+    std::mt19937 rng(9);
+    float t = 1.0f;
+    std::vector<std::pair<float, std::string>> log;
+    const auto run = [&](float seconds, const std::function<bool()>& until) {
+        for (const float end = t + seconds; t < end && !until(); t += 1.0f / 60.0f) {
+            world.advance(1.0 / 60.0);
+            tz.update(world, actions, player, t, 1.0f / 60.0f, rng, nullptr);
+            actions.update(world, t);
+            for (std::string& line : tz.take_log()) {
+                log.emplace_back(t, std::move(line));
+            }
+        }
+    };
+    const auto when = [&](std::string_view what, float after = 0.0f) {
+        for (const auto& [at, l] : log) {
+            if (at >= after && l.find(what) != std::string::npos) {
+                return at;
+            }
+        }
+        return -1.0f;
+    };
+    const auto all = [&] {
+        std::string s;
+        for (const auto& [at, l] : log) {
+            s += std::to_string(at) + " " + l + "\n";
+        }
+        return s;
+    };
+
+    // Seen just in front of it.
+    REQUIRE(player.teleport(
+        world, {home[0] + std::cos(yaw) * 120.0f, home[1] + std::sin(yaw) * 120.0f, home[2] + 2.0f}));
+    player.move(world, {}, 1.0f / 60.0f);
+    run(3.0f, [&] { return when("sees the player") >= 0.0f; });
+    REQUIRE(when("sees the player") >= 0.0f);
+
+    // Then, standing still, out of its sight at a node no way leads to.
+    const formats::Vec3 at = world.entity(id)->position();
+    const formats::Vec3 eye = sim::npc_eye(world, *world.entity(id));
+    bool placed = false;
+    for (const formats::Vec3& n : tz.graph()->nodes()) {
+        if (std::hypot(n[0] - at[0], n[1] - at[1]) < 600.0f || !tz.graph()->path(world, id, at, n).empty() ||
+            !player.teleport(world, {n[0], n[1], n[2] + 2.0f})) {
+            continue;
+        }
+        if (world.trace(eye, player.eye(), {0, 0, 0}, {0, 0, 0}, sim::contents::Solid, id).fraction < 1.0f) {
+            placed = true;
+            break;
+        }
+    }
+    REQUIRE(placed);
+    player.move(world, {}, 1.0f / 60.0f);
+    run(20.0f, [&] { return when("runs off to hide") >= 0.0f || when("stands off") >= 0.0f; });
+    INFO(all());
+    // Its chase to where it saw them (the player still: that place) finds
+    // no way; out of its reach, it hides or stands off.
+    const float no_way = when("finds no way to where it saw the player");
+    REQUIRE(no_way >= 0.0f);
+    const float hides = std::max(when("runs off to hide", no_way), when("stands off", no_way));
+    REQUIRE(hides >= no_way);
+    CHECK(hides - no_way < 1.0f);
+
+    // Forgotten 3 s later (the player has not moved), it chases again.
+    const auto chases = [&] { return when("chases where it last saw the player", no_way + 0.1f); };
+    run(20.0f, [&] { return chases() >= 0.0f; });
+    INFO(all());
+    REQUIRE(chases() >= 0.0f);
+    CHECK(chases() - no_way >= game::Tzimisce::kUnreachableTime - 0.2f);
+}

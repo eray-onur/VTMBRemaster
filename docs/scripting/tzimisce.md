@@ -36,8 +36,8 @@ The player is its enemy when it hates them and sees them (its perception, or tou
 
 The combat branch of `SelectSchedule` (`0x103bbb21`), in order:
 
-1. **The player out of reach** (no way led to them, and they have not moved 120 units since): it looks for a claw hint (`info_node_tzimisce_claw_left` and `_right`, hint types 14000 and 14001). No vanilla map places one, so the search always fails, and it goes to the chase's failure (below).
-2. **The player out of sight** (`COND_ENEMY_OCCLUDED`): it chases where it last saw them (`SCHED_VTZIMISCE_CHASE_ENEMY_LKP`): run, run, then walk, a second's pause between each, then it waits.
+1. **The player out of reach** ([below](#out-of-reach)): it looks for a claw hint (`info_node_tzimisce_claw_left` and `_right`, hint types 14000 and 14001). No vanilla map places one, so the search always fails, and it goes to the chase's failure (below).
+2. **The player out of sight** (`COND_ENEMY_OCCLUDED`): it chases where it last saw them (`SCHED_VTZIMISCE_CHASE_ENEMY_LKP`) in three goes: run, run, then walk, a second's pause between each, then it waits. Each goes on where the player was going (`TASK_GET_DIRECTED_PATH_TO_ENEMY_LKP` 1, 3 and 5: their speed when last seen times that many seconds, along the node graph; the second creation's chase to where it last saw them works the same way, [below](#in-combat-1)). With no way there, the player is out of its reach.
 3. **The pounce** (`tzimisce_pounce` 1, `CanPounce` `0x103bf660`): the player's last known place is 200 to 600 units off (in three dimensions), and its hull swept toward them meets nothing first. It faces them and plays its three pounce sequences one after another. `Whole_Biped_Scaled_pounce1` is the run-up (223 units a second), `pounce2` the leap (740), `pounce3` the landing (45). Each carries it by its own movement, and each has hit records. Then it runs at the player and swings (`SCHED_VTZIMISCE_MELEE_ATTACK1`). While it chases (`CHASE_ENEMY_TIMED`), the pounce is looked at every 2.5 s and cuts the chase short.
 4. **Too far for the melee** (farther than its longest attack's reach by a fifth, and than 256 units): it chases, timed if it sees the player (`SCHED_VTZIMISCE_CHASE_ENEMY_TIMED`), else to where it last saw them.
 5. **The melee.** After a swing, a pounce or a chase it waits a quarter second (`SCHED_VTZIMISCE_MELEE_IDLE`). Then `MeleeAttackChoice` (`0x103bc820`) decides:
@@ -49,6 +49,10 @@ The combat branch of `SelectSchedule` (`0x103bbb21`), in order:
    The run (`ACT_RUN`, 227 units a second) or the walk (`ACT_WALK`, 65) goes to the player, then it faces them and swings. The swing is the troika melee's choice among its two attacks, `Whole_Attack01` (weight 60) and `Whole_Attack02` (40): those made from this distance whose swing passes through where the player stands, by their weights.
 
 **The chase's failure** (`SCHED_VTZIMISCE_CHASE_ENEMY_FAILED`): it stops, then runs to cover from the player and waits there 15 to 20 s. With no cover it stands off, facing the player, 2 s at a time. The cover is the base's ([below](#cover)).
+
+### Out of reach
+
+`COND_ENEMY_UNREACHABLE`, for both creations. When its way to the player, or to where it last saw them, cannot be found, it remembers them as out of its reach (`RememberUnreachable`; the failures at `0x10285208`, `0x102a3567`, `0x1028449f`, `0x102a3f25`). The memory holds for 3 s, or until the player is 120 units from where they were then (`IsUnreachable`, `0x102741e0`). The condition is gathered at each think while it holds, so it lasts no longer than that. While it holds, a path to the player or to where it last saw them fails at once, without renewing it (`0x102a3406`, `0x1028435a`); the walk on to where they were going (the directed path) does not check. *OpenBL's:* a walk that gets stuck for 3 s counts as no way.
 
 ### Cover
 
@@ -163,7 +167,7 @@ The player is its enemy once it sees them or touches them. Its memory of the pla
 - Its shots spent: to cover, to fake a reload ([below](#its-head)).
 - Within 150 units (the head's least range, `COND_TOO_CLOSE_TO_ATTACK`), its next shot due: three times in four the step back and shot (`SCHED_TROIKA_STEP_BACK_RANGE_ATTACK1`), which its `TranslateSchedule` turns into its plain shot. The step back's test (`0x102b7f40`) turns down only a model whose `ACT_WALKB` is sequence 0, and this one has none at all (-1), so the test lets it by. Otherwise, a quarter of the time it takes out the claw and goes at the player (`SCHED_TROIKA_ADVANCE_FOR_MELEE`); else it shoots all the same.
 - Within 150 units, its next shot not yet due (`COND_WAITING_ATTACK_TIME`: the head's `CanAttack`): three times in four it backs away. Otherwise the claw and up to the player, if a place in the melee is to be had; else it runs away. In a fight its shot's schedule waits out its next shot, and only the player's death cuts that short, so it chooses while waiting only rarely.
-- Unseen: to where it last saw them (`SCHED_TROIKA_CHASE_ENEMY_LKP`), its occlusion shares being all chase. Unseen and out of reach: it waits for them to show.
+- Unseen: to where it last saw them (`SCHED_TROIKA_CHASE_ENEMY_LKP`), its occlusion shares being all chase. Unseen and [out of reach](#out-of-reach): it waits for them to show (below).
 - Farther than 1024 units (the head's greatest range): after them (`SCHED_TROIKA_CHASE_ENEMY`).
 - Otherwise: a shot (`SCHED_TROIKA_FORCED_RANGE_ATTACK1`, which nothing but the player's death or the charge cuts short).
 
@@ -176,6 +180,8 @@ The near ranges count only while it sees the player (Source gathers attack condi
 **Standing off** (`SCHED_TROIKA_STANDOFF`): it idles 2 s, facing the player.
 
 **The chase to where it last saw them** (`SCHED_TROIKA_CHASE_ENEMY_LKP`): it walks there. Then it walks on to where the player would be by now (`TASK_GET_DIRECTED_PATH_TO_ENEMY_LKP_RND` 2.5, `0x102a3d48`; `TASK_WALK_PATH_HUNT`). That is their speed when last seen, times 1.25 to 2.5 s, spent along the node graph from the node nearest where they were. Each step goes to the neighbour that lies most along the way they were going, if any lies along it at all. The way back to a first node behind that place, and on past it again, is not counted. A player only heard, or standing still, leaves it where it is. Its hunting walk is its walk (its model has no `ACT_HUNT_WALK`). Then it looks about (its idle: its model has no `ACT_ALERT_FIDGET_AGRO_LOOKAROUND`) 3 to 6 s, idles up to 1 s more, and waits 10 to 30 s. With no node near, the chase fails.
+
+**Waiting for them to show** (`SCHED_TROIKA_WAIT_FOR_OCCLUDED_ENEMY`), facing where it last saw them throughout but in the step back: it idles 3 to 7 s, looks about 1 to 4 s (its idle: no `ACT_ALERT_FIDGET_AGRO_LOOKAROUND` in its model), idles up to 1 s more, steps back 0.5 to 1 s, and waits up to 4 s. Then `_LOOK`, which a step back that fails goes to as well: it looks about 3 to 6 s, idles up to 1 s and waits 3 s, then again with a wait of 2 s, then `_LOOK_DONE` waits 0.1 s and it chooses anew. Seeing the player, an attack it can make, the player dead or lost, or the player out of reach cuts either short. It is chosen only while the player is out of reach, so it is chosen again at every think until that is forgotten; only then does it run on. Its walks at the player, four times in ten that it chooses, renew the memory once it is forgotten, so the wait runs through only when it was the schedule under way then.
 
 **The chase's failure** (`SCHED_TROIKA_CHASE_ENEMY_FAILED`, after a chase or the claw's advance fails): it stops and waits 0.2 s. Then it walks to [cover](#cover) from the player, faces them, idles and waits 1 s. With no cover, or a way it cannot walk, it stands off. A new enemy, the player dead or lost, or a shot or swing it can make, cuts it short.
 
@@ -234,6 +240,5 @@ The base's: its slow ends (`Event_Killed`, `0x103c1d50`), and it gives up its pl
 
 ### Not built
 
-- **The rest of `SCHED_TROIKA_WAIT_FOR_OCCLUDED`**: OpenBL's wait stands facing where it last saw the player until they show. The original's list also steps back and goes on to a look-about schedule (`0xac`), not read through.
 - **`COND_STOP_BACKUP`** (`0x2c`), which keeps the step back's test from passing, and **`COND_WEAPON_BLOCKED_BY_FRIEND`**: where they are set was not read. OpenBL never sets them (it fights alone in `hw_warrens_4`).
 - **Its squad** (`squadname`, `SCHED_TROIKA_CHASE_ENEMY_SQUAD`): no squads in OpenBL yet.

@@ -156,7 +156,8 @@ class Tzimisce {
     static constexpr float kChaseTolerance = 24.0f;
     static constexpr float kVoiceVolume = 1.0f;       // tzimisce_voice_volume,
     static constexpr int kVoiceLevel = 65;            // tzimisce_voice_attn (a sound level, dB).
-    static constexpr float kUnreachableMove = 120.0f; // Unreachable until the player moves this far.
+    static constexpr float kUnreachableMove = 120.0f; // Unreachable until the player moves this far,
+    static constexpr float kUnreachableTime = 3.0f;   // or for this long (RememberUnreachable).
     // MaxYawSpeed (0x103ba020), degrees a second (the motor's yaw speed x 10):
     // idling, running, anything else.
     static constexpr float kTurnIdle = 50.0f, kTurnRun = 300.0f, kTurnOther = 110.0f;
@@ -202,7 +203,11 @@ class Tzimisce {
         bool lost = false;      // COND_LOST_ENEMY.
         float lost_at = -1;
         formats::Vec3 known{};                       // Where it thinks the player is.
-        std::optional<formats::Vec3> unreachable_at; // The player's place when no way led there.
+        // The player's velocity when last seen (AI_EnemyInfo +0x18: zero
+        // when only heard), for the directed chase.
+        formats::Vec3 known_velocity{};
+        std::optional<formats::Vec3> unreachable_at; // The player's place when no way led there,
+        float unreachable_until = 0;                 // remembered until then.
         float last_news = 0; // When it last saw or heard anything (OpenBL's alert timeout).
         std::uint32_t hits = 0;
         float health_seen = 0;                 // Its Health stat (damage taken) as last looked at.

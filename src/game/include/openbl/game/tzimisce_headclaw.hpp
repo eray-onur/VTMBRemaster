@@ -115,12 +115,13 @@ class TzimisceHeadClaw {
         ChaseEnemy,
         ChaseLkp, // To where it last saw the player, and waits there.
         ChaseFailed,
-        WaitForOccluded,
-        FakeReload,  // SCHED_TROIKA_HIDE_AND_FAKE_RELOAD1: runs to cover from the player.
-        FakeReload2, // SCHED_TROIKA_HIDE_AND_FAKE_RELOAD2: faces them and reloads (ACT_RELOAD_FAST).
-        BackAway,    // SCHED_TROIKA_BACK_AWAY_FROM_ENEMY: faces the player, then walks away from them.
-        RunAway,     // SCHED_TROIKA_RUN_AWAY_FROM_ENEMY: to a node away from them.
-        Standoff,    // SCHED_TROIKA_STANDOFF: stands facing them 2 s.
+        WaitForOccluded, // SCHED_TROIKA_WAIT_FOR_OCCLUDED_ENEMY: waits, looks about, steps back.
+        FakeReload,      // SCHED_TROIKA_HIDE_AND_FAKE_RELOAD1: runs to cover from the player.
+        FakeReload2,     // SCHED_TROIKA_HIDE_AND_FAKE_RELOAD2: faces them and reloads (ACT_RELOAD_FAST).
+        BackAway,        // SCHED_TROIKA_BACK_AWAY_FROM_ENEMY: faces the player, then walks away from them.
+        RunAway,         // SCHED_TROIKA_RUN_AWAY_FROM_ENEMY: to a node away from them.
+        Standoff,        // SCHED_TROIKA_STANDOFF: stands facing them 2 s.
+        WaitLook,        // SCHED_TROIKA_WAIT_FOR_OCCLUDED_ENEMY_LOOK: looks about, facing where they were.
     };
     State state(sim::EntityId id) const;
     Sched schedule(sim::EntityId id) const;
@@ -173,7 +174,8 @@ class TzimisceHeadClaw {
     static constexpr float kBackAwayNode = 64.0f;     // FIND_BACKAWAY_FROM_SAVEPOSITION's distance.
     // A step back without ACT_WALKB: units walked a second of it (*inferred*).
     static constexpr float kStepBackPace = 40.0f;
-    static constexpr float kUnreachableMove = 120.0f; // Unreachable until the player moves this far.
+    static constexpr float kUnreachableMove = 120.0f; // Unreachable until the player moves this far,
+    static constexpr float kUnreachableTime = 3.0f;   // or for this long (RememberUnreachable).
     static constexpr float kBoltReach = 4096.0f;      // A bolt flies this far at most.
 
   private:
@@ -188,7 +190,8 @@ class TzimisceHeadClaw {
         bool enemy = false, provoked = false, sees = false, new_enemy = false, lost = false;
         float lost_at = -1;
         formats::Vec3 known{};
-        std::optional<formats::Vec3> unreachable_at;
+        std::optional<formats::Vec3> unreachable_at; // The player's place when no way led there,
+        float unreachable_until = 0;                 // remembered until then.
         float last_news = -1;
         std::uint32_t hits = 0;
         float health_seen = 0;

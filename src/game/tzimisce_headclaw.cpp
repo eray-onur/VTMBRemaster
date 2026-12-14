@@ -386,6 +386,9 @@ bool TzimisceHeadClaw::can_range(const sim::World& world, sim::EntityId id, cons
 }
 
 bool TzimisceHeadClaw::unreachable(const Creature& c, const sim::Player& player) const {
+    // IsUnreachable (0x102741e0): no way led to the player, and they have
+    // not moved 120 units from where they were then (gather forgets it
+    // after its 3 s).
     return c.unreachable_at && distance(*c.unreachable_at, player.feet()) < kUnreachableMove;
 }
 
@@ -458,6 +461,12 @@ void TzimisceHeadClaw::gather(sim::World& world, sim::Player& player, sim::Entit
         return;
     }
     const formats::Vec3 at = e->position(), feet = player.feet();
+    // IsUnreachable (0x102741e0) forgets the player out of reach 3 s after
+    // (RememberUnreachable's time, 0x1027412e), or once they have moved 120
+    // units: COND_ENEMY_UNREACHABLE is gathered only while it holds.
+    if (c.unreachable_at && (time > c.unreachable_until || !unreachable(c, player))) {
+        c.unreachable_at.reset();
+    }
     // The player for its enemy: its Spawn forces "D_HT 10", so whenever it
     // sees them (or touches them).
     const sim::Awareness* a = world.perception().awareness(id);
@@ -614,7 +623,12 @@ bool TzimisceHeadClaw::interrupted(sim::World& world, const sim::Player& player,
     case Sched::Standoff:
         return too_close_to_attack(world, id, c) || range() || melee() || dead || c.new_enemy || c.lost;
     case Sched::WaitForOccluded:
-        return c.sees || c.new_enemy || dead || c.lost || c.hurt;
+    case Sched::WaitLook:
+        // COND_SEE_ENEMY, COND_ENEMY_DEAD, COND_ENEMY_UNREACHABLE, the
+        // attacks, COND_LOST_ENEMY (and the squad's, fear's and doors',
+        // which it never has). It is picked only while the player is out
+        // of reach, so it starts again each think until that is forgotten.
+        return c.sees || dead || unreachable(c, player) || range() || melee() || c.lost;
     case Sched::FakeReload:
     case Sched::FakeReload2:
         return c.hurt_heavy;
@@ -749,7 +763,8 @@ void TzimisceHeadClaw::begin(sim::World& world, NpcActions& actions, sim::Player
                                              "fakes a reload",
                                              "backs away from the player",
                                              "runs away from the player",
-                                             "stands off"};
+                                             "stands off",
+                                             "looks about for the player"};
     if (s != c.sched) {
         say(world, id, kNames[static_cast<int>(s)]);
     }
@@ -869,8 +884,19 @@ void TzimisceHeadClaw::begin(sim::World& world, NpcActions& actions, sim::Player
         c.until = time + 2.0f;
         return;
     case Sched::WaitForOccluded:
+        // TASK_SET_NPC_FLAG TASKS_FACE_ENEMY, ACT_IDLE, a wait of 3 s and up
+        // to 4 more.
         actions.loop(world, id, "ACT_IDLE", time);
-        c.until = time + 1.0f + uniform(rng, 0.0f, 2.0f);
+        c.until = time + 3.0f + uniform(rng, 0.0f, 4.0f);
+        c.away.reset();
+        return;
+    case Sched::WaitLook:
+        // Facing the player: the lookaround (its idle: its model has no
+        // ACT_ALERT_FIDGET_AGRO_LOOKAROUND) 3 to 6 s, its idle up to 1 s, a
+        // wait of 3; again, with a wait of 2; then _LOOK_DONE's 0.1 s.
+        actions.loop(world, id, "ACT_IDLE", time);
+        c.until = time + 3.0f + uniform(rng, 0.0f, 3.0f) + uniform(rng, 0.0f, 1.0f) + 3.0f + 3.0f +
+                  uniform(rng, 0.0f, 3.0f) + uniform(rng, 0.0f, 1.0f) + 2.0f + 0.1f;
         return;
     case Sched::FakeReload:
         // TASK_STOP_MOVING, TASK_FIND_COVER_FROM_ENEMY: none, the reload
@@ -917,6 +943,9 @@ void TzimisceHeadClaw::fail(sim::World& world, NpcActions& actions, sim::Player&
     case Sched::RunAway:
     case Sched::ChaseFailed:
         begin(world, actions, player, id, c, Sched::Standoff, time, rng);
+        return;
+    case Sched::WaitForOccluded:
+        begin(world, actions, player, id, c, Sched::WaitLook, time, rng);
         return;
     default:
         // SCHED_TROIKA_IGNORE_FAILURE, and the rest: picked anew.
@@ -1136,14 +1165,40 @@ void TzimisceHeadClaw::run(sim::World& world, NpcActions& actions, sim::Player& 
     };
     const auto face = [&](const formats::Vec3& to) { return npc_turn_to(world, *e, yaw_to(at, to), dt); };
     // A walk to the player: no way there and they are out of its reach
-    // (COND_ENEMY_UNREACHABLE) and the task fails.
+    // (COND_ENEMY_UNREACHABLE) and the task fails. While they are
+    // remembered so, TASK_GET_PATH_TO_ENEMY fails at once and the memory is
+    // not renewed (0x102a3406).
     const auto approach = [&]() -> std::optional<bool> {
+        if (unreachable(c, player)) {
+            return std::nullopt;
+        }
         const auto there = walk(world, actions, id, c, c.known, c.reach, time, dt);
         if (!there) {
             c.unreachable_at = feet;
+            c.unreachable_until = time + kUnreachableTime;
             say(world, id, "finds no way to the player");
         }
         return there;
+    };
+    // TASK_STEP_BACK without ACT_WALKB (0x102a68df): it turns about and
+    // walks (ACT_WALK, its walk) for `lasts` seconds, away from the player.
+    // A way that cannot be walked fails (code 21).
+    const auto step_back = [&](float lasts) {
+        const formats::Vec3 back{at[0] - c.known[0], at[1] - c.known[1], 0.0f};
+        const float len = std::hypot(back[0], back[1]);
+        if (len < 1e-3f) {
+            return false;
+        }
+        const float go = kStepBackPace * lasts;
+        c.away = formats::Vec3{at[0] + back[0] / len * go, at[1] + back[1] / len * go, at[2]};
+        if (!NavGraph::clear(world, id, at, *c.away)) {
+            return false;
+        }
+        c.until = time + lasts;
+        c.walk = {};
+        c.moved_at = time;
+        c.moved_from = at;
+        return true;
     };
     switch (c.sched) {
     case Sched::None:
@@ -1154,7 +1209,7 @@ void TzimisceHeadClaw::run(sim::World& world, NpcActions& actions, sim::Player& 
     case Sched::WaitForMelee:
     case Sched::Cheer:
     case Sched::Standoff:
-    case Sched::WaitForOccluded:
+    case Sched::WaitLook:
     case Sched::SwitchToRanged:
         if (c.enemy && c.sched != Sched::IdleStand) {
             face(c.known);
@@ -1225,10 +1280,19 @@ void TzimisceHeadClaw::run(sim::World& world, NpcActions& actions, sim::Player& 
         return;
     }
     case Sched::ChaseLkp: {
-        // To where it last saw the player (TASK_GET_PATH_TO_ENEMY_LKP).
+        // To where it last saw the player (TASK_GET_PATH_TO_ENEMY_LKP). No
+        // way there, nor on, and the player is out of its reach
+        // (RememberUnreachable, 0x1028449f and 0x102a3f25).
         if (c.step == 0) {
+            if (unreachable(c, player)) {
+                fail(world, actions, player, id, c, time, rng); // (0x1028435a, as the path to them.)
+                return;
+            }
             const auto there = walk(world, actions, id, c, c.known, c.reach, time, dt);
             if (!there) {
+                c.unreachable_at = feet;
+                c.unreachable_until = time + kUnreachableTime;
+                say(world, id, "finds no way to where it saw the player");
                 fail(world, actions, player, id, c, time, rng);
             } else if (*there) {
                 // TASK_GET_DIRECTED_PATH_TO_ENEMY_LKP_RND 2.5: on where the
@@ -1237,6 +1301,8 @@ void TzimisceHeadClaw::run(sim::World& world, NpcActions& actions, sim::Player& 
                                                          uniform(rng, 1.25f, 2.5f))
                                 : std::nullopt;
                 if (!c.away) {
+                    c.unreachable_at = feet;
+                    c.unreachable_until = time + kUnreachableTime;
                     say(world, id, "finds no way on");
                     fail(world, actions, player, id, c, time, rng);
                     return;
@@ -1310,31 +1376,54 @@ void TzimisceHeadClaw::run(sim::World& world, NpcActions& actions, sim::Player& 
         }
         return;
     }
+    case Sched::WaitForOccluded: {
+        // Facing the player throughout (TASKS_FACE_ENEMY) but in its step
+        // back: the wait; the lookaround (its idle) 1 to 4 s; its idle up to
+        // 1 s; the step back, 0.5 to 1 s (TASK_WAIT_FINISH_SET,
+        // _ADD_RANDOM); a wait of up to 4 s; then
+        // SCHED_TROIKA_WAIT_FOR_OCCLUDED_ENEMY_LOOK (TASK_SET_SCHEDULE),
+        // which a step back that fails goes to as well.
+        if (c.step != 3) {
+            face(c.known);
+            if (time < c.until) {
+                return;
+            }
+        }
+        if (c.step == 0) {
+            c.until = time + 1.0f + uniform(rng, 0.0f, 3.0f);
+            c.step = 1;
+        } else if (c.step == 1) {
+            c.until = time + uniform(rng, 0.0f, 1.0f);
+            c.step = 2;
+        } else if (c.step == 2) {
+            if (!step_back(0.5f + uniform(rng, 0.0f, 0.5f))) {
+                fail(world, actions, player, id, c, time, rng);
+                return;
+            }
+            c.step = 3;
+        } else if (c.step == 3) {
+            const auto there = walk(world, actions, id, c, *c.away, kAdvanceTolerance, time, dt);
+            if (!there) {
+                fail(world, actions, player, id, c, time, rng);
+            } else if (*there || time >= c.until) {
+                actions.loop(world, id, "ACT_IDLE", time);
+                c.until = time + uniform(rng, 0.0f, 4.0f);
+                c.step = 4;
+            }
+        } else {
+            begin(world, actions, player, id, c, Sched::WaitLook, time, rng);
+        }
+        return;
+    }
     case Sched::BackAway: {
         if (c.step == 0) {
             if (!face(c.known)) {
                 return;
             }
-            // TASK_STEP_BACK without ACT_WALKB (0x102a68df): it turns about
-            // and walks (ACT_WALK, its walk) for the time set, away from the
-            // player; a way that cannot be walked fails (code 21).
-            const float lasts = c.until;
-            formats::Vec3 back{at[0] - c.known[0], at[1] - c.known[1], 0.0f};
-            const float len = std::hypot(back[0], back[1]);
-            if (len < 1e-3f) {
+            if (!step_back(c.until)) {
                 fail(world, actions, player, id, c, time, rng);
                 return;
             }
-            const float go = kStepBackPace * lasts;
-            c.away = formats::Vec3{at[0] + back[0] / len * go, at[1] + back[1] / len * go, at[2]};
-            if (!NavGraph::clear(world, id, at, *c.away)) {
-                fail(world, actions, player, id, c, time, rng);
-                return;
-            }
-            c.until = time + lasts;
-            c.walk = {};
-            c.moved_at = time;
-            c.moved_from = at;
             c.step = 1;
             return;
         }

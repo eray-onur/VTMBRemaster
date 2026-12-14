@@ -332,8 +332,9 @@ bool Tzimisce::too_close(const sim::World& world, sim::EntityId id, Creation& c,
 }
 
 bool Tzimisce::unreachable(const Creation& c, const sim::Player& player) const {
-    // IsUnreachable: no way led to the player, and they have not moved 120
-    // units from where they were then.
+    // IsUnreachable (0x102741e0): no way led to the player, and they have
+    // not moved 120 units from where they were then (gather forgets it
+    // after its 3 s).
     return c.unreachable_at && distance(*c.unreachable_at, player.feet()) < kUnreachableMove;
 }
 
@@ -409,6 +410,12 @@ void Tzimisce::gather(sim::World& world, sim::Player& player, sim::EntityId id, 
         return;
     }
     const formats::Vec3 at = e->position(), feet = player.feet();
+    // IsUnreachable (0x102741e0) forgets the player out of reach 3 s after
+    // (RememberUnreachable's time, 0x1027412e), or once they have moved 120
+    // units: COND_ENEMY_UNREACHABLE is gathered only while it holds.
+    if (c.unreachable_at && (time > c.unreachable_until || !unreachable(c, player))) {
+        c.unreachable_at.reset();
+    }
     // The player for its enemy: one it hates, or that struck it.
     const sim::Awareness* a = world.perception().awareness(id);
     const bool touching =
@@ -422,6 +429,7 @@ void Tzimisce::gather(sim::World& world, sim::Player& player, sim::EntityId id, 
         }
         c.enemy = true;
         c.known = feet;
+        c.known_velocity = player.velocity(); // (UpdateMemory, 0x102df700.)
         c.lost_at = -1;
         c.lost = false;
         c.last_news = time;
@@ -434,8 +442,10 @@ void Tzimisce::gather(sim::World& world, sim::Player& player, sim::EntityId id, 
         }
         if (time - c.lost_at < kFreeKnowledge) {
             c.known = feet;
+            c.known_velocity = player.velocity();
         } else if (a && a->heard_player_at >= 0 && world.time() - a->heard_player_at < 0.5) {
             c.known = a->heard_from;
+            c.known_velocity = {0, 0, 0}; // (0x10265ed0: no velocity.)
         }
         if (!c.lost && time - c.lost_at >= kDiscard) {
             c.lost = true;
@@ -1080,6 +1090,7 @@ void Tzimisce::run(sim::World& world, NpcActions& actions, sim::Player& player, 
             const auto there = walk(world, actions, id, c, c.known, runs, reach, time, dt);
             if (!there) {
                 c.unreachable_at = feet;
+                c.unreachable_until = time + kUnreachableTime;
                 say(world, id, "finds no way to the player");
                 fail(world, actions, player, id, c, time, rng);
                 return;
@@ -1146,6 +1157,7 @@ void Tzimisce::run(sim::World& world, NpcActions& actions, sim::Player& player, 
         const auto there = walk(world, actions, id, c, c.known, true, kChaseTolerance, time, dt);
         if (!there) {
             c.unreachable_at = feet;
+            c.unreachable_until = time + kUnreachableTime;
             say(world, id, "finds no way to the player");
             fail(world, actions, player, id, c, time, rng);
         } else if (*there) {
@@ -1155,21 +1167,36 @@ void Tzimisce::run(sim::World& world, NpcActions& actions, sim::Player& player, 
         return;
     }
     case Sched::ChaseLkp: {
-        // Three goes at where it last saw the player (run, run, walk, a
-        // second's idle between), then TASK_SET_ENEMY_ELUDED and a wait
-        // with no end.
+        // Three goes on where the player was going
+        // (TASK_GET_DIRECTED_PATH_TO_ENEMY_LKP 1, 3 and 5: their speed when
+        // last seen times that many seconds, along the graph from where
+        // they were; NavGraph::directed_point): run, run, walk, a second's
+        // idle between. Then TASK_SET_ENEMY_ELUDED and a wait with no end.
+        // No way and the player is out of its reach (RememberUnreachable,
+        // 0x102a3f25).
         if (c.step >= 6) {
             return;
         }
         if (c.step % 2 == 1) {
             if (time >= c.until) {
                 c.walk = {};
+                c.goal.reset();
                 ++c.step;
             }
             return;
         }
-        const auto there = walk(world, actions, id, c, c.known, c.step < 4, kChaseTolerance, time, dt);
+        if (!c.goal) {
+            static constexpr float kAhead[] = {1.0f, 3.0f, 5.0f};
+            c.goal = graph_ ? graph_->directed_point(world, id, c.known, c.known_velocity, kAhead[c.step / 2])
+                            : std::optional<formats::Vec3>(c.known);
+        }
+        const auto there = c.goal
+                               ? walk(world, actions, id, c, *c.goal, c.step < 4, kChaseTolerance, time, dt)
+                               : std::nullopt;
         if (!there) {
+            c.unreachable_at = feet;
+            c.unreachable_until = time + kUnreachableTime;
+            say(world, id, "finds no way to where it saw the player");
             fail(world, actions, player, id, c, time, rng);
         } else if (*there) {
             actions.loop(world, id, idle_activity(c), time);
