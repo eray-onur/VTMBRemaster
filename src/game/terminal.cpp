@@ -425,14 +425,24 @@ void Terminal::type(std::string_view text) {
         return;
     }
     for (const char ch : text) {
-        if (ch >= 32 && ch < 127 && static_cast<int>(input_.size()) < columns_ - 4) {
+        if (mode_ == Mode::Email && !keypad_) {
+            // An email's screen asks the client for keys, not a line
+            // (m_HackFlags 4, 0x10219240): each is sent as it is pressed
+            // (client.dll 0x100c7166, "hackcmd %c"), and acted on at once.
+            email_key(ch);
+        } else if (ch >= 32 && ch < 127 && static_cast<int>(input_.size()) < columns_ - 4) {
             input_ += ch;
         }
     }
 }
 
 void Terminal::backspace() {
-    if (!input_.empty() && !hacking()) {
+    if (hacking()) {
+        return;
+    }
+    if (mode_ == Mode::Email && !keypad_) {
+        email_key('\b'); // Sent as a key too: back to the list.
+    } else if (!input_.empty()) {
         input_.pop_back();
     }
 }
@@ -442,6 +452,10 @@ void Terminal::escape() {
 }
 
 void Terminal::ctrl_c() {
+    if (mode_ == Mode::Email && !keypad_ && !hacking()) {
+        email_key('\x03'); // CTRL is a key there like any other: back to the list.
+        return;
+    }
     if (mode_ != Mode::Password || hacking() || solved_) {
         return;
     }
@@ -617,6 +631,40 @@ void Terminal::read_email(std::size_t index) {
     }
 }
 
+void Terminal::email_key(char key) {
+    // 0x1021b9c0's email half: n and p move along the list (at its ends the
+    // same email is shown again), d deletes it (0x1021a560) and shows the
+    // list, m shows the list, q goes home (0x1021c890). A key that is none
+    // of them is refused, and AcceptCmd (0x1021a91c) shows the list.
+    const auto shown = emails();
+    const auto at = std::find(shown.begin(), shown.end(), email_);
+    const std::size_t pos = at == shown.end() ? 0 : static_cast<std::size_t>(at - shown.begin());
+    switch (std::tolower(static_cast<unsigned char>(key))) {
+    case 'n':
+        if (pos + 1 < shown.size()) {
+            read_email(shown[pos + 1]);
+        }
+        return;
+    case 'p':
+        if (pos > 0) {
+            read_email(shown[pos - 1]);
+        }
+        return;
+    case 'd':
+        deleted_[email_] = true;
+        mode_ = Mode::EmailList;
+        return;
+    case 'q':
+        mode_ = Mode::Home;
+        menu_ = -1;
+        message_.clear();
+        return;
+    default: // 'm', and any other key.
+        mode_ = Mode::EmailList;
+        return;
+    }
+}
+
 void Terminal::enter() {
     if (hacking()) {
         return;
@@ -657,50 +705,29 @@ void Terminal::enter() {
         return;
     }
     case Mode::EmailList: {
+        // 0x1021b9c0: a number reads that email; otherwise the first
+        // letter, without case: [n]ext or [p]rev page, [q]uit home.
+        // Anything else shows the list again.
         const auto shown = emails();
-        if (formats::iequals(line, "q") || formats::iequals(line, str(kQuit))) {
-            mode_ = Mode::Home;
-            menu_ = -1;
-            message_.clear();
-        } else if (formats::iequals(line, "n")) {
+        const char key = line.empty() ? '\0' : static_cast<char>(std::tolower(static_cast<unsigned char>(line[0])));
+        if (const int n = std::atoi(line.c_str()); n >= 1 && n <= static_cast<int>(shown.size())) {
+            read_email(shown[static_cast<std::size_t>(n - 1)]);
+        } else if (key == 'n') {
             if ((page_ + 1) * kEmailsPerPage < shown.size()) {
                 ++page_;
             }
-        } else if (formats::iequals(line, "p")) {
+        } else if (key == 'p') {
             page_ = page_ > 0 ? page_ - 1 : 0;
-        } else if (const int n = std::atoi(line.c_str()); n >= 1 && n <= static_cast<int>(shown.size())) {
-            read_email(shown[static_cast<std::size_t>(n - 1)]);
-        }
-        return;
-    }
-    case Mode::Email: {
-        const auto shown = emails();
-        const auto at = std::find(shown.begin(), shown.end(), email_);
-        const std::size_t pos = at == shown.end() ? 0 : static_cast<std::size_t>(at - shown.begin());
-        const auto leave = [&]() {
-            if (def_.emails[email_].autodelete) {
-                deleted_[email_] = true;
-            }
-        };
-        if (formats::iequals(line, "n") && pos + 1 < shown.size()) {
-            leave();
-            read_email(shown[pos + 1]);
-        } else if (formats::iequals(line, "p") && pos > 0) {
-            leave();
-            read_email(shown[pos - 1]);
-        } else if (formats::iequals(line, "d")) {
-            deleted_[email_] = true;
-            mode_ = Mode::EmailList;
-        } else if (formats::iequals(line, "m")) {
-            leave();
-            mode_ = Mode::EmailList;
-        } else if (formats::iequals(line, "q")) {
-            leave();
+        } else if (key == 'q') {
             mode_ = Mode::Home;
             menu_ = -1;
+            message_.clear();
         }
         return;
     }
+    case Mode::Email:
+        email_key('\r'); // Enter is a key there too: back to the list.
+        return;
     default:
         command(line);
         return;

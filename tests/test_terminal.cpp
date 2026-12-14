@@ -274,15 +274,27 @@ TEST_CASE("Terminals: the home menu, email behind its password, reading, and qui
     CHECK(screen[22].empty());
     CHECK(screen[23] == " [q]uit:");
     CHECK(ran == std::vector<std::string>{"G.Read_Email = 1"});
-    line(t, "m");
+    // An email takes each key as it is pressed, without Enter.
+    t.type("m");
+    CHECK(t.screen()[2] == " |      Email for  suckhead       |");
     CHECK_FALSE(t.display().inverted(1, 5)); // Read now.
     CHECK(t.display().inverted(1, 6));
-    line(t, "2");
+    line(t, "1");
+    t.type("N"); // Either case.
     CHECK(shows(t, " (Subject:) Spam"));
-    line(t, "m"); // The spam deletes itself once read.
-    CHECK(shows(t, " 1 total emails, choose 1...1"));
-    line(t, "q");
-    CHECK(shows(t, " You have 1 email messages, 0"));
+    t.type("n"); // The last: it stays.
+    CHECK(shows(t, " (Subject:) Spam"));
+    t.type("p");
+    CHECK(shows(t, " (Subject:) A reminder"));
+    t.type("x"); // Any other key: the list.
+    CHECK(shows(t, " 2 total emails, choose 1...2"));
+    line(t, "2");
+    t.enter(); // Enter too.
+    // The spam's "autodelete" is read by nothing: it stays once read.
+    CHECK(shows(t, " 2 total emails, choose 1...2"));
+    CHECK_FALSE(t.display().inverted(1, 6));
+    line(t, "quit"); // The list goes by a line's first letter.
+    CHECK(shows(t, " You have 2 email messages, 0"));
     CHECK(ran.size() == 1);
 
     // No such command: said so until Enter.
@@ -575,9 +587,10 @@ TEST_CASE("Terminals: what was read, deleted and unlocked is kept between uses")
         line(t, "sunrise");
         t.enter();
         line(t, "1"); // Read.
-        line(t, "m");
-        line(t, "2"); // The spam: read, and gone once left.
-        line(t, "m");
+        t.type("m");
+        line(t, "2"); // The spam: read, and deleted.
+        t.type("d");
+        CHECK(shows(t, " 1 total emails, choose 1...1"));
         line(t, "q");
         line(t, "Reports");
         line(t, "griff");
@@ -591,7 +604,7 @@ TEST_CASE("Terminals: what was read, deleted and unlocked is kept between uses")
                                                sim::TerminalState::kRead | sim::TerminalState::kDeleted});
     CHECK(ran.size() == 1);
     // Sat down to again: no password asked, the email read is not unread,
-    // the spam is gone, and the reminder's script does not run again.
+    // the spam deleted is gone, and the reminder's script does not run again.
     game::Terminal t(def, hacking_strings(), "Bailey", 36, 24, 0, hooks);
     t.restore(kept);
     CHECK(shows(t, " You have 1 email messages, 0"));

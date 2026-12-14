@@ -93,7 +93,8 @@ public:
     bool closed() const { return closed_; }
 
     // Keys: printable characters, Enter, Backspace, CTRL-C (hacking a
-    // password), Escape (quit).
+    // password), Escape (quit). A line is given with Enter, but an email
+    // takes each key as it is pressed (below, email_key).
     void type(std::string_view text);
     void enter();
     void backspace();
@@ -119,6 +120,9 @@ private:
     void open_menu(int menu); // -1: email.
     void granted(const std::string& password);
     void read_email(std::size_t index);
+    // A key on an email's screen: [n]ext, [p]rev, [d]elete, [m]enu, [q]uit;
+    // any other goes back to the list.
+    void email_key(char key);
 
     formats::TerminalDefinition def_;
     std::vector<std::string> strings_;

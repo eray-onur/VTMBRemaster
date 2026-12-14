@@ -27,7 +27,9 @@ struct TerminalMenu {
 };
 
 // An email, listed while its dependency (a Python expression) holds;
-// reading it runs its runscript; autodelete: gone once read.
+// reading it runs its runscript. autodelete is in the files (haven_pc.txt's
+// two spams, the examples) but vampire.dll's loader never reads it: such an
+// email stays once read, as in the original.
 struct TerminalEmail {
     std::string subject, sender, body, dependency, runscript;
     bool autodelete = false;

@@ -144,7 +144,7 @@ Nine stereos in nine maps play Deb of Night's radio show: `sm_pawnshop_1` and `l
 - **It plays from the start** (`Activate`, `0x1022c4a0`), whether the radio is on or off. Off, it is unheard, by fake silence ([news.md](news.md#fake-silence-and-the-sound-override)), so a radio turned on again is further into the show.
 - **Its level:** `volume` clamped to 0.01..1, heard to its `radius` clamped to 1..10000 (`Spawn`, `0x1022c220`).
 - **Used** (`0x1022c680`), it turns on if off and off if on. `Activate` and `Deactivate` (`0x1022c860`, `0x1022c920`) turn it if it is not that way already. Spawnflag 1 starts it on.
-- **Each turn** (`SetState`, `0x1022c750`) plays the switch scheme's `on` or `off` of its `soundgroup`. No radio names one, and the scheme's folder has neither file, so nothing is heard.
+- **Each turn** (`SetState`, `0x1022c750`; `Use`, `0x1022c680`, does nothing else) plays the switch scheme's `on` or `off` of its `soundgroup` (`m_iszVSoundGroup`). No radio names one, not even in the Unofficial Patch's maps. An unknown or empty group falls back to the scheme's own folder, `sound/usable/switches` (`0x101f42a0`), which has no `on` or `off` in the game, so nothing is heard (`sound/usable/switches/radio/` has a pair no map uses). The Unofficial Patch adds `on.wav` and `off.wav` there, but they are 10 ms of silence. OpenBL looks in the same places, so the radio is silent with the patch too. What is heard as it turns is the show itself, starting or stopping.
 - **It glows** `highlights/default` (`0x1022c180`), with no icon: its `use_icon` is 0 in every map.
 - A save keeps whether it is on.
 
