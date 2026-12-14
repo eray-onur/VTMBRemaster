@@ -263,4 +263,4 @@ The base's: its slow ends (`Event_Killed`, `0x103c1d50`), and it gives up its pl
 
 ### Not built
 
-- **Its squad** (`squadname`, `SCHED_TROIKA_CHASE_ENEMY_SQUAD`): no squads in OpenBL yet.
+- **Its squad** (`squadname`, `SCHED_TROIKA_CHASE_ENEMY_SQUAD`): no squads in OpenBL yet. They are shared by most of the game's fighting NPCs, the warrens' runners with these creations among them ([squads.md](squads.md)).
