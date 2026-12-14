@@ -1,4 +1,4 @@
-add_executable(VTMBRemastered_Viewer main.cpp camera.cpp)
+add_executable(VTMBRemastered_Viewer main.cpp camera.cpp render_thread.cpp)
 target_link_libraries(VTMBRemastered_Viewer PRIVATE openbl::render openbl::sim openbl::script openbl::game openbl::ui openbl::audio openbl::vfs openbl::platform openbl_glm openbl_options)
 
 openbl_add_shader(VTMBRemastered_Viewer ${PROJECT_SOURCE_DIR}/shaders/textured.hlsl vert vs_main openbl_textured_vs)

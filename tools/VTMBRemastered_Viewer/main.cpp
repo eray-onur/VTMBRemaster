@@ -4,6 +4,7 @@
 //   VTMBRemastered_Viewer                     textured test cube
 
 #include "camera.hpp"
+#include "render_thread.hpp"
 
 #include <random>
 
@@ -150,21 +151,31 @@ constexpr const char* kUsage =
 
 // A rough profile of the frame: the time each named part of it took,
 // summed over the run and printed with a capture ("frames: ..."), for
-// finding what a slow map spends its time on.
+// finding what a slow map spends its time on. The render thread's parts
+// add theirs as well (read `totals` through snapshot()).
 struct Profile {
     static inline std::map<std::string, double> totals;
+    static inline std::mutex mutex;
+    static void add(const char* name, double seconds) {
+        const std::lock_guard lock(mutex);
+        totals[name] += seconds;
+    }
+    static std::map<std::string, double> snapshot() {
+        const std::lock_guard lock(mutex);
+        return totals;
+    }
     struct Scope {
         const char* name;
         std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
         explicit Scope(const char* n) : name(n) {}
-        ~Scope() { totals[name] += std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(); }
+        ~Scope() { add(name, std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count()); }
     };
     // The time since the last lap (or its making) goes to `name`.
     struct Lap {
         std::chrono::steady_clock::time_point last = std::chrono::steady_clock::now();
         void operator()(const char* name) {
             const auto now = std::chrono::steady_clock::now();
-            totals[name] += std::chrono::duration<double>(now - last).count();
+            add(name, std::chrono::duration<double>(now - last).count());
             last = now;
         }
     };
@@ -634,6 +645,18 @@ public:
     virtual ~Scene() = default;
     virtual void draw(rhi::CommandList& cmd, const glm::mat4& projection, const glm::mat4& view,
                       const viewer::Camera& camera, float time) = 0;
+    // draw() in three parts, for a scene whose drawing can run on the render
+    // thread (docs/ARCHITECTURE.md, decision 7): advance() runs the
+    // simulation on to `time`; update() hands the renderers what it holds
+    // then; record() draws, reading nothing but the renderers and what
+    // update() kept for it, so the next frame's advance() can run meanwhile.
+    virtual bool records_apart() const { return false; }
+    virtual void advance(float /*time*/) {}
+    virtual void update(const glm::mat4& /*projection*/, const glm::mat4& /*view*/, const viewer::Camera&,
+                        float /*time*/) {}
+    virtual void record(rhi::CommandList&) {}
+    // record() must run before the HUD is built (a model panel it shows).
+    virtual bool record_first() const { return false; }
     // Walking: the player moves through the map's collision and carries the
     // camera; otherwise the camera flies freely.
     virtual bool walking() const { return false; }
@@ -1293,23 +1316,17 @@ public:
     }
     bool third_person() const override { return camera_mode_.third_person(); }
     void set_allow_renewables(bool on) override { simulation_->set_allow_renewables(on); }
+    // Bump Mapping at once (OpenBL's: the original's takes effect when the
+    // game next starts, mat_bumpmap being read then), Shadows, and Combat
+    // Effects (cl_v_combat_effects; the combat decals go at once): handed to
+    // the renderers by update().
     void set_options(const game::Settings& s) override {
-        // Bump Mapping at once (OpenBL's: the original's takes effect when
-        // the game next starts, mat_bumpmap being read then).
-        settings_.bumpmaps = bump_option_ && s.bump_mapping;
-        if (characters_) {
-            characters_->set_shadow_mode(
-                static_cast<render::CharacterRenderer::ShadowMode>(std::clamp(s.shadows, 0, 3)));
-        }
+        options_ = s;
         particle_scale_ = std::clamp(s.particles, 0.2f, 1.0f);
         // Geometric Detail: below High, StudioRender's LOD choice with its
         // factor; at High, LOD 0 everywhere (OpenBL's).
         lod_view_.factor = game::lod_scale(s);
         lod_view_.enabled = s.geometric_detail < 5.0f;
-        // Combat Effects (cl_v_combat_effects): the combat decals go at once.
-        if (s.combat_effects != combat_effects_ && world_) {
-            world_->set_combat_decals(s.combat_effects);
-        }
         combat_effects_ = s.combat_effects;
     }
     void set_third_person(bool on) override {
@@ -1320,9 +1337,18 @@ public:
     std::vector<game::ChoreoScenes::SceneFace> take_scene_faces() override { return choreo_.take_faces(); }
     std::vector<sim::EntityId> take_ended_scene_faces() override { return choreo_.take_ended(); }
     bool scene_face(sim::EntityId id) const override { return choreo_.scene_face(id); }
+    // Kept for update() to hand the renderer, in the order given: the game's
+    // loop moves a speaker's mouth each frame, and the main thread would
+    // otherwise wait for the drawing every time (render_thread.hpp). A face
+    // given twice running, or two none, is the last one alone, as the
+    // renderer's set_face has it.
     void set_face(sim::EntityId id, const std::map<std::string, float>& controllers) override {
-        if (characters_) {
-            characters_->set_face(static_cast<std::int32_t>(id), controllers);
+        const auto last = std::find_if(pending_faces_.rbegin(), pending_faces_.rend(),
+                                       [&](const auto& f) { return f.first == id; });
+        if (last != pending_faces_.rend() && last->second.empty() == controllers.empty()) {
+            last->second = controllers;
+        } else {
+            pending_faces_.emplace_back(id, controllers);
         }
     }
 
@@ -1467,7 +1493,7 @@ public:
             if (const sim::Player* player = simulation_->player(); player && player->id() == id) {
                 const auto eye = player->eye();
                 at.position = {eye[0], eye[1], eye[2]};
-            } else if (const auto eyes = characters_ ? characters_->eyes(drawn) : std::nullopt) {
+            } else if (const auto eyes = characters_ ? characters_.peek()->eyes(drawn) : std::nullopt) {
                 at.position = eyes->position; // Between its eyes as posed.
             } else {
                 lift(64.0f);
@@ -1481,10 +1507,10 @@ public:
             while (!bone.empty() && bone.front() == ' ') {
                 bone.remove_prefix(1);
             }
-            const auto p = characters_ ? characters_->bone_position(drawn, bone) : std::nullopt;
+            const auto p = characters_ ? characters_.peek()->bone_position(drawn, bone) : std::nullopt;
             if (p) {
                 at.position = *p;
-            } else if (characters_ && characters_->posed(drawn) == false) {
+            } else if (characters_ && characters_.peek()->posed(drawn) == false) {
                 return std::nullopt; // Not drawn yet: its bones are not where they will be.
             } else {
                 lift(64.0f); // No such bone drawn: about the head.
@@ -1494,7 +1520,7 @@ public:
             while (!name.empty() && name.front() == ' ') {
                 name.remove_prefix(1);
             }
-            if (const auto p = characters_ ? characters_->attachment_position(drawn, name) : std::nullopt) {
+            if (const auto p = characters_ ? characters_.peek()->attachment_position(drawn, name) : std::nullopt) {
                 at.position = *p;
             } else if (const auto q = simulation_->attachment_position(id, name)) {
                 at.position = *q; // A prop's (a lock's camera_position), as its model rests.
@@ -2751,12 +2777,23 @@ public:
         }
     }
 
+    // The frame in three parts (Scene::advance, update, record): one after
+    // another here; the game's loop runs record() on the render thread.
     void draw(rhi::CommandList& cmd, const glm::mat4& projection, const glm::mat4& view, const viewer::Camera& camera,
               float scene_time) override {
+        advance(scene_time);
+        update(projection, view, camera, scene_time);
+        record(cmd);
+    }
+    bool records_apart() const override { return true; }
+    bool record_first() const override { return panel_.has_value(); }
+
+    void advance(float scene_time) override {
         // Celerity slows the world as much as it quickens the player
         // (docs/scripting/disciplines.md#celerity): everything but the
         // player runs on the world's clock.
         const float time = world_time(scene_time);
+        frame_time_ = time;
         Profile::Lap lap;
         // The server runs on the scene clock (it stops while paused).
         if (simulation_clock_ && time > *simulation_clock_ && !map_changed_) {
@@ -2789,6 +2826,30 @@ public:
             update_npcs(time);
         }
         lap("draw: npcs");
+    }
+
+    void update(const glm::mat4& projection, const glm::mat4& view, const viewer::Camera& camera,
+                float scene_time) override {
+        const float time = frame_time_;
+        Profile::Lap lap;
+        for (const auto& [id, controllers] : pending_faces_) {
+            if (characters_) {
+                characters_->set_face(static_cast<std::int32_t>(id), controllers);
+            }
+        }
+        pending_faces_.clear();
+        // The options' part in the renderers (set_options).
+        if (options_) {
+            settings_.bumpmaps = bump_option_ && options_->bump_mapping;
+            if (characters_) {
+                characters_->set_shadow_mode(
+                    static_cast<render::CharacterRenderer::ShadowMode>(std::clamp(options_->shadows, 0, 3)));
+            }
+            if (options_->combat_effects != drawn_combat_effects_ && world_) {
+                world_->set_combat_decals(options_->combat_effects);
+            }
+            drawn_combat_effects_ = options_->combat_effects;
+        }
         // What the player can use glows (docs/UI.md#use-icons): the
         // material's Sine proxy on $alpha, as its vmt has it.
         if (props_) {
@@ -3158,38 +3219,6 @@ public:
             characters_->update_lods(lod_view_);
         }
         lap("draw: lights, particles, fades");
-        // Character shadows' silhouettes, for the shadows the main view can see.
-        if (characters_) {
-            render::CharacterDrawSettings shadow_settings{settings_.light_scale, settings_.fullbright,
-                                                          &materials_->params()};
-            shadow_settings.visibility = main_visibility_.get();
-            characters_->draw_shadow_textures(cmd, shadow_settings);
-        }
-        lap("draw: shadow textures");
-        // Monitor pictures first: each camera's view into its monitor's render
-        // target, without monitor screens (a target is never drawn while sampled).
-        for (const render::MonitorView& monitor : world_->monitors()) {
-            const glm::vec3 eye(monitor.origin[0], monitor.origin[1], monitor.origin[2]);
-            const glm::vec3 at(monitor.look_at[0], monitor.look_at[1], monitor.look_at[2]);
-            glm::mat4 monitor_projection = glm::perspective(glm::radians(monitor.fov), 1.0f, 2.0f, 65536.0f);
-            monitor_projection[1][1] *= -1.0f; // Vulkan clip space has +Y down.
-            const float black[4] = {0, 0, 0, 1};
-            cmd.begin_render_target(*monitor.target, black);
-            View v{monitor_projection, monitor_projection, glm::lookAt(eye, at, glm::vec3(0, 0, 1)), eye};
-            v.monitors = v.water = false;
-            draw_view(cmd, v);
-            cmd.end_render_target();
-        }
-        lap("draw: monitors");
-        draw_panel(cmd, time); // A UI panel's model (the inventory's, the character screen's).
-        settings_.water_targets = water_targets_ && draw_water_targets(cmd, projection, view, viewpoint);
-        lap("draw: panel, water");
-        View main{projection, projection, view, viewpoint};
-        // An eye under water sees everything through the water's fog.
-        if (const auto water = underwater(viewpoint)) {
-            const render::RenderMaterial& m = *water->material;
-            main.fog = render::Fog::underwater(m.fog_color, m.fog_start, m.fog_end, water->z, viewpoint.z);
-        }
         // Celerity's motion blur (client.dll's CViewRender::DrawMotionBlur,
         // docs/RENDERING.md#screen-feedback): while the player's
         // Fx_Motion_Trail is on, the last frame drawn over the new one,
@@ -3232,11 +3261,11 @@ public:
         // (Drawn as the original does, refracting what is behind the body,
         // in the pass below; until 2026-12-07 OpenBL tinted the body red in
         // its place.)
-        body_shielded_ = shield_look;
+        record_.body_shielded = shield_look;
         // NPCs shielded show the same (render fx 0x24, 0x25 struck): the
         // Blood Guardian's own Blood Shield, kept for good by its
         // Forced_BloodShield (sim::impact_blood_shield).
-        shielded_npcs_.clear();
+        record_.shielded_npcs.clear();
         const std::vector<sim::EntityId>& npcs = simulation_->ids_of<sim::Npc>(); // Only NPCs have sheets.
         for (std::size_t i = 0; characters_ && i < npcs.size(); ++i) {
             const sim::EntityId id = npcs[i];
@@ -3245,7 +3274,7 @@ public:
                                           ? simulation_->character(id)
                                           : nullptr;
             if (c && !sim::dead(*c) && sim::impact_blood_shield(*c)) {
-                shielded_npcs_.push_back({static_cast<std::int32_t>(id), simulation_->struck_flash(id) == Flash::BloodShield});
+                record_.shielded_npcs.push_back({static_cast<std::int32_t>(id), simulation_->struck_flash(id) == Flash::BloodShield});
             }
         }
         // Fortitude's (docs/scripting/disciplines.md#fortitude): a character
@@ -3275,10 +3304,73 @@ public:
             }
             fortitude_struck_ = std::move(hard);
         }
+        // The beams shown (env_beam's, and the guns' tracers): the same in
+        // every view of the frame.
+        record_.beams.clear();
+        if (beams_ && simulation_) {
+            const std::vector<sim::EntityId>& ids = simulation_->ids_of<sim::EnvBeam>();
+            for (std::size_t i = 0; i < ids.size(); ++i) {
+                const auto* beam = static_cast<const sim::EnvBeam*>(simulation_->entity(ids[i]));
+                if (const auto b = beam->view(*simulation_)) {
+                    record_.beams.push_back({{b->start[0], b->start[1], b->start[2]}, {b->end[0], b->end[1], b->end[2]},
+                                             b->width, b->noise, b->color, b->material, b->scroll, b->shade_start,
+                                             b->shade_end});
+                }
+            }
+            tracer_beams(settings_.time, record_.beams);
+        }
+        record_.projection = projection;
+        record_.view = view;
+        record_.viewpoint = viewpoint;
+        record_.time = time;
+        record_.panel = panel_;
+        record_.trail = trail;
+        record_.hidden = hidden;
+        record_.shielded = shielded;
+        record_.body_cover = body_cover_;
+        record_.view_model_cover = view_model_.has_value() && !staged_ && !third_person_.body_visible();
+        lap("draw: overlays, beams");
+    }
+
+    void record(rhi::CommandList& cmd) override {
+        const FrameRecord& r = record_;
+        Profile::Lap lap;
+        // Character shadows' silhouettes, for the shadows the main view can see.
+        if (characters_) {
+            render::CharacterDrawSettings shadow_settings{settings_.light_scale, settings_.fullbright,
+                                                          &materials_->params()};
+            shadow_settings.visibility = main_visibility_.get();
+            characters_->draw_shadow_textures(cmd, shadow_settings);
+        }
+        lap("draw: shadow textures");
+        // Monitor pictures first: each camera's view into its monitor's render
+        // target, without monitor screens (a target is never drawn while sampled).
+        for (const render::MonitorView& monitor : world_->monitors()) {
+            const glm::vec3 eye(monitor.origin[0], monitor.origin[1], monitor.origin[2]);
+            const glm::vec3 at(monitor.look_at[0], monitor.look_at[1], monitor.look_at[2]);
+            glm::mat4 monitor_projection = glm::perspective(glm::radians(monitor.fov), 1.0f, 2.0f, 65536.0f);
+            monitor_projection[1][1] *= -1.0f; // Vulkan clip space has +Y down.
+            const float black[4] = {0, 0, 0, 1};
+            cmd.begin_render_target(*monitor.target, black);
+            View v{monitor_projection, monitor_projection, glm::lookAt(eye, at, glm::vec3(0, 0, 1)), eye};
+            v.monitors = v.water = false;
+            draw_view(cmd, v);
+            cmd.end_render_target();
+        }
+        lap("draw: monitors");
+        draw_panel(cmd, r.time); // A UI panel's model (the inventory's, the character screen's).
+        settings_.water_targets = water_targets_ && draw_water_targets(cmd, r.projection, r.view, r.viewpoint);
+        lap("draw: panel, water");
+        View main{r.projection, r.projection, r.view, r.viewpoint};
+        // An eye under water sees everything through the water's fog.
+        if (const auto water = underwater(r.viewpoint)) {
+            const render::RenderMaterial& m = *water->material;
+            main.fog = render::Fog::underwater(m.fog_color, m.fog_start, m.fog_end, water->z, r.viewpoint.z);
+        }
         // Refracting particles (Obfuscate's broken cover:
         // docs/PARTICLES.md#refracting) need the frame's copy too; whether
         // there are any is known once a view is drawn, so the frame after.
-        if (trail > 0 || hidden > 0.0f || shielded || !shielded_npcs_.empty() || particles_refracting_) {
+        if (r.trail > 0 || r.hidden > 0.0f || r.shielded || !r.shielded_npcs.empty() || particles_refracting_) {
             if (!feedback_) {
                 feedback_ = std::make_unique<render::ScreenFeedback>(device_);
             }
@@ -3294,7 +3386,7 @@ public:
             // highlight is a Refract material over the body the same way
             // (render fx 0x24; struck, 0x25's brighter
             // highlights/Bloodshield_Hit_character).
-            const bool bodies = (body_shielded_ != 0 || !shielded_npcs_.empty() || hidden > 0.0f) && characters_;
+            const bool bodies = (r.body_shielded != 0 || !r.shielded_npcs.empty() || r.hidden > 0.0f) && characters_;
             if (bodies || particles_refracting_) {
                 const rhi::Texture& behind = feedback_->copy_scene(cmd);
                 const float w = static_cast<float>(behind.desc().width), h = static_cast<float>(behind.desc().height);
@@ -3302,14 +3394,14 @@ public:
                 if (particles_refracting_) {
                     particles_->draw_refracting(cmd, behind);
                 }
-                if (bodies && body_shielded_ != 0) {
+                if (bodies && r.body_shielded != 0) {
                     characters_->draw_refraction(cmd, render::CharacterRenderer::kPlayerBody,
-                                                 body_shielded_ == 2 ? "highlights/Bloodshield_Hit_character"
+                                                 r.body_shielded == 2 ? "highlights/Bloodshield_Hit_character"
                                                                      : "highlights/Bloodshield_character",
                                                  behind, w, h);
                 }
                 if (bodies) {
-                    for (const auto& [body, hit] : shielded_npcs_) {
+                    for (const auto& [body, hit] : r.shielded_npcs) {
                         characters_->draw_refraction(cmd, body,
                                                      hit ? "highlights/Bloodshield_Hit_character"
                                                          : "highlights/Bloodshield_character",
@@ -3322,26 +3414,26 @@ public:
                 // its hands, by how far under cover the player is
                 // (CViewRender::DrawObfuscatedEntities, 0x1019a560, and
                 // C_BaseViewModel::DrawModel, 0x100aba00).
-                if (bodies && hidden > 0.0f) {
-                    if (body_cover_ > 0.0f) {
+                if (bodies && r.hidden > 0.0f) {
+                    if (r.body_cover > 0.0f) {
                         characters_->draw_refraction(cmd, render::CharacterRenderer::kPlayerBody,
-                                                     "highlights/Obfuscate_character", behind, w, h, body_cover_, true);
+                                                     "highlights/Obfuscate_character", behind, w, h, r.body_cover, true);
                     }
-                    if (view_model_ && !staged_ && !third_person_.body_visible()) {
+                    if (r.view_model_cover) {
                         characters_->draw_refraction(cmd, render::CharacterRenderer::kViewModel,
-                                                     "highlights/Obfuscate_character", behind, w, h, hidden, true);
+                                                     "highlights/Obfuscate_character", behind, w, h, r.hidden, true);
                     }
                 }
                 cmd.end_render_target();
             }
-            if (hidden > 0.0f) {
-                feedback_->combine(cmd, 0.0f, 0.6f * hidden, 0.002f, overlay_mask("obfuscate_overlay"));
-            } else if (shielded) {
+            if (r.hidden > 0.0f) {
+                feedback_->combine(cmd, 0.0f, 0.6f * r.hidden, 0.002f, overlay_mask("obfuscate_overlay"));
+            } else if (r.shielded) {
                 feedback_->combine(cmd, 0.0f, 0.6f, 0.002f, overlay_mask("bloodshield_overlay"));
-            } else if (trail == 0) {
+            } else if (r.trail == 0) {
                 feedback_->combine(cmd, 0.0f, 0.0f); // Only shielded NPCs: the view as it is.
             } else {
-                const float x = static_cast<float>(std::clamp(trail - 1, 0, 4)) * 0.125f;
+                const float x = static_cast<float>(std::clamp(r.trail - 1, 0, 4)) * 0.125f;
                 feedback_->combine(cmd, (0.005f + 0.025f * x) * 0.5f, (0.5f + 0.2f * x) * 0.3f);
             }
             feedback_->present(cmd);
@@ -3582,18 +3674,8 @@ private:
         // The beams shown now: added to what is behind, so drawn before the
         // translucent pass in any order (OpenBL's: the original sorts them
         // with the translucent entities).
-        if (beams_ && simulation_) {
-            std::vector<render::BeamDraw> beams;
-            const std::vector<sim::EntityId>& ids = simulation_->ids_of<sim::EnvBeam>();
-            for (std::size_t i = 0; i < ids.size(); ++i) {
-                const auto* beam = static_cast<const sim::EnvBeam*>(simulation_->entity(ids[i]));
-                if (const auto b = beam->view(*simulation_)) {
-                    beams.push_back({{b->start[0], b->start[1], b->start[2]}, {b->end[0], b->end[1], b->end[2]},
-                                     b->width, b->noise, b->color, b->material, b->scroll, b->shade_start, b->shade_end});
-                }
-            }
-            tracer_beams(settings_.time, beams);
-            beams_->draw(cmd, m, {eye.x, eye.y, eye.z}, beams, settings_.time);
+        if (beams_) {
+            beams_->draw(cmd, m, {eye.x, eye.y, eye.z}, record_.beams, settings_.time);
         }
         draw_translucent(cmd, m, to_array(view), eye, fog, false, 1.0f, prop_settings, &character_settings);
     }
@@ -3673,6 +3755,31 @@ private:
         }
     }
 
+    // What record() draws with besides the renderers and settings_: this
+    // frame's, kept by update(), so that record() reads nothing the next
+    // frame's advance() changes while it runs on the render thread.
+    struct FrameRecord {
+        glm::mat4 projection{1.0f}, view{1.0f};
+        glm::vec3 viewpoint{};
+        float time = 0;
+        std::optional<PanelRequest> panel;
+        // The screen's overlays, and the bodies drawn refracting what is
+        // behind them (Celerity, Obfuscate, Blood Shield, Fortitude).
+        int trail = 0;
+        float hidden = 0;
+        bool shielded = false;
+        int body_shielded = 0; // The player's body shows Blood Shield's highlight (1), or its brighter one, struck (2).
+        std::vector<std::pair<std::int32_t, bool>> shielded_npcs; // NPC bodies under Blood Shield's highlight; struck.
+        float body_cover = 0;          // Obfuscate's highlight over the player's body, how strongly.
+        bool view_model_cover = false; // And over the view model and its hands.
+        std::vector<render::BeamDraw> beams; // env_beam's and the guns' tracers.
+    };
+    FrameRecord record_;
+    float frame_time_ = 0; // The world's clock this frame (advance()'s, for update()).
+    std::vector<std::pair<sim::EntityId, std::map<std::string, float>>> pending_faces_; // set_face()'s.
+    // The options (set_options), for update() to hand the renderers.
+    std::optional<game::Settings> options_;
+    bool drawn_combat_effects_ = true;
     render::WorldDrawSettings settings_;
     // What the view being drawn can see (null with --no-cull), and what the
     // main camera sees (for animating characters).
@@ -3715,17 +3822,21 @@ private:
     const formats::BspFile& bsp_; // The session's.
     std::unique_ptr<formats::ZipArchive> pak_;
     std::unique_ptr<render::AssetSource> assets_;
-    std::unique_ptr<render::MaterialSystem> materials_;
-    std::unique_ptr<render::WorldRenderer> world_;
-    std::unique_ptr<render::PropRenderer> props_;
+    // The renderers: the render thread draws with them while the main
+    // thread runs the next frame on, so they are reached through Drawn<>
+    // (render_thread.hpp), whose use on the main thread waits for the
+    // drawing first.
+    viewer::Drawn<render::MaterialSystem> materials_;
+    viewer::Drawn<render::WorldRenderer> world_;
+    viewer::Drawn<render::PropRenderer> props_;
     bool at_computer_ = false; // The player is at a computer's screen.
-    std::unique_ptr<render::SkyRenderer> sky_;
-    std::unique_ptr<render::CharacterRenderer> characters_;
-    std::unique_ptr<render::ParticleRenderer> particles_;
-    std::unique_ptr<render::SpriteRenderer> sprites_;
-    std::unique_ptr<render::RopeRenderer> ropes_;
-    std::unique_ptr<render::BeamRenderer> beams_; // env_beam (docs/scripting/beams.md).
-    std::unique_ptr<render::DetailPropRenderer> detail_props_;
+    viewer::Drawn<render::SkyRenderer> sky_;
+    viewer::Drawn<render::CharacterRenderer> characters_;
+    viewer::Drawn<render::ParticleRenderer> particles_;
+    viewer::Drawn<render::SpriteRenderer> sprites_;
+    viewer::Drawn<render::RopeRenderer> ropes_;
+    viewer::Drawn<render::BeamRenderer> beams_; // env_beam (docs/scripting/beams.md).
+    viewer::Drawn<render::DetailPropRenderer> detail_props_;
     bool draw_sprites_ = true; // false: --no-sprites.
     bool prop_fade_ = true;    // false: --no-prop-fade.
     bool area_portals_ = true; // false: --no-area-portals (every portal stays open).
@@ -3738,7 +3849,7 @@ private:
     std::array<float, 3> stealth_samples_{};
     std::size_t stealth_sample_ = 0;
     game::Session& session_;
-    sim::World* simulation_ = nullptr; // The session's world for this map.
+    viewer::Simulated<sim::World> simulation_; // The session's world for this map (never read by record()).
     bool map_changed_ = false;
     std::vector<std::string> console_; // take_console's.
     void take_script_console() {
@@ -7382,7 +7493,7 @@ public:
     // end: its fit and its two modes' matrices), the ambient light.
     void draw_panel(rhi::CommandList& cmd, float time) {
         panel_drawn_ = characters_ && draw_model_panel(device_, cmd, *characters_, *materials_, settings_.light_scale,
-                                                       settings_.envmaps, settings_.bumpmaps, panel_, panel_target_,
+                                                       settings_.envmaps, settings_.bumpmaps, record_.panel, panel_target_,
                                                        panel_size_, time);
     }
     std::optional<PanelRequest> panel_;
@@ -7532,8 +7643,6 @@ private:
     std::map<std::size_t, std::pair<std::uint64_t, std::uint32_t>> sequence_stamps_;
     std::vector<sim::EntityId> animated_props_;           // Entities with a sequence to pose them by.
     std::vector<sim::EntityId> armed_npcs_;               // NPCs holding a weapon (arm_npc).
-    int body_shielded_ = 0; // The player's body shows Blood Shield's highlight (1), or its brighter one, struck (2).
-    std::vector<std::pair<std::int32_t, bool>> shielded_npcs_; // NPC bodies under Blood Shield's highlight; struck.
     std::set<sim::EntityId> fortitude_struck_; // Bodies drawn in Fortitude's blow material now.
     std::map<sim::EntityId, std::string> worn_ornaments_; // By wearer: the ornament's model.
     std::uint32_t sequence_stamp_ = 0;
@@ -9425,6 +9534,11 @@ int run(const Options& options) {
         std::unique_ptr<sim::Creation> creation;
         std::unique_ptr<Scene> creation_scene; // Drawn under creation's screens (the game's map waits).
         bool creating = false;
+        // The render thread (docs/ARCHITECTURE.md, decision 7): it draws the
+        // map's frame and submits it while the next frame's simulation runs
+        // here. Joined before anything it draws with is changed or let go;
+        // made after all of that, so it is gone (joined) first.
+        viewer::RenderThread render_thread;
         // The options menu and the settings it edits (the original's
         // defaults; kept for this run only).
         std::unique_ptr<ui::OptionsDialog> options_dialog;
@@ -9463,6 +9577,7 @@ int run(const Options& options) {
         // Capture runs take 1 (single-sampled, as the shots were made), or
         // --msaa's.
         auto apply_msaa = [&]() {
+            render_thread.join();
             device->set_msaa(options.msaa                         ? *options.msaa
                              : options.screenshot || options.shots ? 1u
                                                                    : game::msaa_samples(settings));
@@ -9496,6 +9611,7 @@ int run(const Options& options) {
             if (fixed_screen) {
                 return;
             }
+            render_thread.join();
             const auto [w, h] = sizes[static_cast<std::size_t>(
                 std::clamp(settings.resolution, 0, static_cast<int>(sizes.size()) - 1))];
             settings.screen_width = w;
@@ -9518,6 +9634,7 @@ int run(const Options& options) {
             camera.reverse = settings.reverse_mouse;
             camera.mouse_filter = settings.mouse_filter;
             camera.mouse_look = settings.mouse_look;
+            render_thread.join();
             device->set_output_gamma(game::output_gamma(settings)); // The original's gamma ramp.
             apply_msaa();
             // The field of view (OpenBL's), horizontal at 4:3 as --fov's;
@@ -9558,6 +9675,7 @@ int run(const Options& options) {
         bool first_map = true; // --show and --input apply to the first map only.
         // The game ends: its scene and session gone.
         auto end_game = [&]() {
+            render_thread.join();
             scene.reset();
             shot_camera.reset();
             faces.clear();
@@ -9588,6 +9706,7 @@ int run(const Options& options) {
                 sheet->name = p->character()->player_name;
             }
             session->scripts().set_cvar("name", sheet ? sheet->name : "unnamed");
+            render_thread.join();
             auto map = std::make_unique<MapScene>(*device, *gfs, *session, options, first_map);
             first_map = false;
             camera.render_from.reset(); // The new map's walking places it again.
@@ -9945,7 +10064,7 @@ int run(const Options& options) {
             const char* v = std::getenv("OPENBL_FRAME_PROFILE");
             return v ? std::atoi(v) : 0;
         }();
-        std::map<std::string, double> frame_totals = Profile::totals;
+        std::map<std::string, double> frame_totals = Profile::snapshot();
         auto frame_began = std::chrono::steady_clock::now();
         int profiled = 0;
         // After a level change, once the new map's first frame has run: the
@@ -9953,6 +10072,7 @@ int run(const Options& options) {
         bool trim_models = false;
         while (window.poll_events()) {
             if (trim_models && gfs) {
+                render_thread.join();
                 gfs->trim_models();
                 trim_models = false;
             }
@@ -9960,13 +10080,14 @@ int run(const Options& options) {
                 const auto t = std::chrono::steady_clock::now();
                 std::cout << "frame " << profiled << ": "
                           << 1000.0 * std::chrono::duration<double>(t - frame_began).count() << " ms\n";
-                for (const auto& [name, seconds] : Profile::totals) {
+                const std::map<std::string, double> totals = Profile::snapshot();
+                for (const auto& [name, seconds] : totals) {
                     const double ms = 1000.0 * (seconds - frame_totals[name]);
                     if (ms >= 1.0) {
                         std::cout << "  " << name << ": " << ms << " ms\n";
                     }
                 }
-                frame_totals = Profile::totals;
+                frame_totals = totals;
                 frame_began = t;
                 ++profiled;
             }
@@ -10074,6 +10195,7 @@ int run(const Options& options) {
             bool quit = false;
             if (main_menu && menu_open) {
                 if (!menu_scene) {
+                    render_thread.join();
                     menu_scene = std::make_unique<MenuScene>(*device, *gfs);
                 }
                 const auto [ww, wh] = window.size();
@@ -10964,6 +11086,7 @@ int run(const Options& options) {
                 // A level change: draw the next map, the camera where the player arrived.
                 const bool walking = scene->walking();
                 const bool third_person = scene->third_person();
+                render_thread.join();
                 scene.reset();
                 shot_camera.reset();
                 faces.clear();
@@ -11553,6 +11676,24 @@ int run(const Options& options) {
                                         (options.capture_at && run_time >= *options.capture_at))) ||
                 shot_capture;
             const bool snapshot = snapshot_pending && !capture;
+            const float time =
+                in_sequence && options.time ? *options.time + static_cast<float>(frame - options.frames) / options.sequence_fps
+                                            : options.time.value_or(scene_clock);
+            // The map's frame (docs/ARCHITECTURE.md, decision 7): its
+            // simulation runs on (Scene::advance) while the render thread
+            // still draws the frame before; once that is drawn, the
+            // renderers take this frame's state (update), and the render
+            // thread draws it (record) with the HUD and submits it.
+            const bool map_frame = !(menu_open && menu_scene) && !(creating && sheet) && scene && scene->records_apart();
+            const viewer::Camera drawn_view = drawn_camera();
+            if (map_frame && !window.minimized()) {
+                const Profile::Scope profile("advance");
+                scene->advance(time);
+            }
+            {
+                const Profile::Scope profile("render thread wait");
+                render_thread.join();
+            }
             if (capture || snapshot) {
                 device->request_capture();
             }
@@ -11565,9 +11706,8 @@ int run(const Options& options) {
                 continue;
             }
             const float aspect = static_cast<float>(device->frame_width()) / static_cast<float>(device->frame_height());
-            const float time =
-                in_sequence && options.time ? *options.time + static_cast<float>(frame - options.frames) / options.sequence_fps
-                                            : options.time.value_or(scene_clock);
+            bool record_later = false; // The map's draws, on the render thread.
+            bool ui_later = false;     // The HUD's.
             if (menu_open && menu_scene) {
                 const auto [ww, wh] = window.size();
                 const float mx = input.mouse_x() * static_cast<float>(device->frame_width()) / static_cast<float>(std::max(ww, 1));
@@ -11696,10 +11836,21 @@ int run(const Options& options) {
                     panel_dragging = false;
                 }
                 scene->set_panel(panel);
-                const Profile::Scope profile("draw");
-                const viewer::Camera drawn = drawn_camera();
                 scene->set_options(settings);
-                scene->draw(*cmd, drawn.projection(aspect), drawn.view(), drawn, time);
+                if (map_frame) {
+                    const Profile::Scope profile("update");
+                    scene->update(drawn_view.projection(aspect), drawn_view.view(), drawn_view, time);
+                    // A model panel's picture is drawn before the HUD shows it.
+                    if (scene->record_first()) {
+                        const Profile::Scope record("record");
+                        scene->record(*cmd);
+                    } else {
+                        record_later = true;
+                    }
+                } else {
+                    const Profile::Scope profile("draw");
+                    scene->draw(*cmd, drawn_view.projection(aspect), drawn_view.view(), drawn_view, time);
+                }
             }
             if (!menu_open && !creating && session && hud && options.hud) {
                 // What use would reach from the camera, for the use cursor.
@@ -11926,12 +12077,28 @@ int run(const Options& options) {
                     loading_screen->draw();
                 }
                 dialogue_box->draw(box_opacity);
-                const Profile::Scope profile("ui draw");
-                ui_renderer->draw(*cmd);
+                ui_later = true;
             }
             {
-                const Profile::Scope profile("end_frame");
-                device->end_frame();
+                // The rest of the frame, on the render thread.
+                Scene* const recorded = record_later ? scene.get() : nullptr;
+                render::UiRenderer* const ui = ui_later ? ui_renderer.get() : nullptr;
+                rhi::Device* const d = device.get();
+                render_thread.run([recorded, ui, d, cmd] {
+                    if (recorded) {
+                        const Profile::Scope profile("record");
+                        recorded->record(*cmd);
+                    }
+                    if (ui) {
+                        const Profile::Scope profile("ui draw");
+                        ui->draw(*cmd);
+                    }
+                    const Profile::Scope profile("end_frame");
+                    d->end_frame();
+                });
+            }
+            if (capture || snapshot) {
+                render_thread.join(); // The frame captured.
             }
 
             if (snapshot) {
@@ -11973,7 +12140,7 @@ int run(const Options& options) {
                           << camera.pitch << " " << camera.yaw << "\n";
                 // How fast it ran (for comparing builds): the frames drawn over the time run.
                 std::cout << "frames: " << frame << " in " << run_time << " s\n";
-                for (const auto& [name, seconds] : Profile::totals) {
+                for (const auto& [name, seconds] : Profile::snapshot()) {
                     std::cout << "  " << name << ": " << 1000.0 * seconds / std::max(frame, 1) << " ms a frame\n";
                 }
                 if (world_sounds && session) {
@@ -11997,6 +12164,8 @@ int run(const Options& options) {
             }
             ++frame;
         }
+        render_thread.join();
+        render_thread.report();
         device->wait_idle();
     } // GPU resources are released before the device.
     return 0;

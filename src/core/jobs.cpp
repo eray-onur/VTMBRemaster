@@ -28,6 +28,7 @@ struct JobPool::State {
     std::atomic<std::size_t> done{0}; // Iterations returned.
     unsigned busy = 0;                // Workers inside the loop.
     std::exception_ptr error;         // The first thrown (under the mutex).
+    std::atomic<bool> taken{false};   // A caller's loop is on the workers.
 
     // Takes iterations until none are left.
     void run() {
@@ -96,12 +97,18 @@ void JobPool::parallel_for(std::size_t count, const std::function<void(std::size
     if (count == 0) {
         return;
     }
-    if (s.threads.empty() || count == 1) {
+    // The workers busy with another caller's loop: this one alone. The
+    // calls are independent, so the results are the same either way.
+    if (s.threads.empty() || count == 1 || s.taken.exchange(true, std::memory_order_acquire)) {
         for (std::size_t i = 0; i < count; ++i) {
             body(i);
         }
         return;
     }
+    struct Release {
+        std::atomic<bool>& taken;
+        ~Release() { taken.store(false, std::memory_order_release); }
+    } release{s.taken};
     {
         std::unique_lock lock(s.mutex);
         // A worker late to the last loop leaves it before this one is set.

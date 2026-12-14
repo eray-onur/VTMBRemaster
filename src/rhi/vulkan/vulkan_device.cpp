@@ -1149,11 +1149,19 @@ public:
         return cmd;
     }
 
+    // begin_frame() and end_frame() may run on different threads, one after
+    // the other (the viewer's render thread ends the frames). While a frame
+    // is being recorded, objects may be made on another thread: what they
+    // share with end_frame() (in_frame_, the queue, the frame counter) is
+    // under the mutex.
     void end_frame() override {
         if (!in_frame_) {
             return;
         }
-        in_frame_ = false;
+        {
+            const std::lock_guard lock(mutex_);
+            in_frame_ = false;
+        }
         Frame& frame = frames_[frame_index_];
         if (command_list_.target) {
             command_list_.end_render_target();
@@ -1194,6 +1202,7 @@ public:
         submit.pCommandBufferInfos = &cmd_info;
         submit.signalSemaphoreInfoCount = 1;
         submit.pSignalSemaphoreInfos = &signal;
+        const std::lock_guard lock(mutex_);
         check(vkQueueSubmit2(queue_, 1, &submit, frame.fence), "vkQueueSubmit2");
 
         VkPresentInfoKHR present{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};

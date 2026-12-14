@@ -24,8 +24,10 @@ public:
     // Calls body(i) for every i in [0, count), on the workers and the caller
     // together, and returns once every call has returned. The calls must
     // not touch each other's data. If any throws, the first exception caught
-    // is thrown here once the others have run. Not reentrant: a body must
-    // not call parallel_for on the same pool.
+    // is thrown here once the others have run. While the pool runs one
+    // caller's loop, another's (from another thread, or from a body) runs
+    // on its caller alone: the main thread and the render thread may both
+    // ask at once.
     void parallel_for(std::size_t count, const std::function<void(std::size_t)>& body);
     unsigned workers() const;
 
