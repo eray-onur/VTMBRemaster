@@ -819,3 +819,92 @@ TEST_CASE("Tzimisce integration: a second creation with its shots spent runs for
     CHECK(seen.fraction < 1.0f);
     CHECK(hc.shots_to_reload(id) == 8);
 }
+
+TEST_CASE("Tzimisce integration: a creation pushes the physics prop in its way aside and up") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    Warrens m(*dir);
+    sim::World& world = m.world;
+    sim::Player& player = world.spawn_player();
+    player.unkillable = true;
+    world.advance(0.1);
+
+    // The creation with the longest clear run ahead of it, alone.
+    constexpr std::int32_t kMask = sim::contents::Solid | sim::contents::Window | sim::contents::Grate |
+                                   sim::contents::Moveable | sim::contents::MonsterClip;
+    sim::EntityId id = sim::kNoEntity;
+    float best = 0.0f, yaw = 0.0f;
+    for (const sim::EntityId c : m.creations) {
+        const sim::Entity* e = world.entity(c);
+        const float y = e->yaw() / 57.29577951308232f;
+        const formats::Vec3 from{e->position()[0], e->position()[1], e->position()[2] + 4.0f};
+        const formats::Vec3 to{from[0] + std::cos(y) * 300.0f, from[1] + std::sin(y) * 300.0f, from[2]};
+        const sim::Trace t = world.trace(from, to, {-35, -35, 0}, {35, 35, 100}, kMask, c);
+        if (!t.start_solid && t.fraction * 300.0f > best) {
+            best = t.fraction * 300.0f;
+            id = c;
+            yaw = y;
+        }
+    }
+    REQUIRE(id != sim::kNoEntity);
+    REQUIRE(best >= 150.0f);
+    for (const sim::EntityId c : m.creations) {
+        if (c != id) {
+            world.remove(c);
+        }
+    }
+    const formats::Vec3 home = world.entity(id)->position();
+    const float facing = world.entity(id)->yaw();
+    const formats::Vec3 forward{std::cos(yaw), std::sin(yaw), 0.0f};
+
+    // A barrel (a physics prop) on the floor just ahead of it, settled.
+    const sim::NpcHull hull = sim::npc_hull(*world.entity(id));
+    const float ahead = hull.maxs[0] * 1.42f + 30.0f; // Past its box's corner, within the 24-unit sweep.
+    char origin[96];
+    std::snprintf(origin, sizeof origin, "%g %g %g", home[0] + forward[0] * ahead,
+                  home[1] + forward[1] * ahead, home[2] + 26.0f);
+    const sim::EntityId barrel = world.create({{"classname", "prop_physics"},
+                                               {"model", "models/scenery/trash/barrels/barreld.mdl"},
+                                               {"origin", origin},
+                                               {"solid", "6"}});
+    world.spawn(barrel);
+    world.add_prop_collision(barrel);
+    REQUIRE(world.physics().body(barrel));
+    for (int i = 0; i < 120; ++i) {
+        world.advance(1.0 / 60.0);
+    }
+    const sim::PhysicsProps::Body* b = world.physics().body(barrel);
+    const sim::Trace sweep =
+        world.trace({home[0], home[1], home[2] + 4.0f},
+                    {home[0] + forward[0] * 24.0f, home[1] + forward[1] * 24.0f, home[2] + 4.0f}, hull.mins,
+                    hull.maxs, kMask | sim::contents::Monster, sim::kNoEntity, id);
+    REQUIRE(sweep.entity == static_cast<std::int32_t>(barrel));
+
+    // It walks at it (15 units in its think's tenth of a second): pushed to
+    // its right, at its velocity times 5 (750 a second), and 75 up (each
+    // added to what the barrel had).
+    game::NpcActions actions(m.fs);
+    Tzimisce tz(m.fs);
+    tz.reset("hw_warrens_4");
+    std::mt19937 rng(5);
+    world.entity(id)->place(world, {home[0] - forward[0] * 15.0f, home[1] - forward[1] * 15.0f, home[2]},
+                            facing);
+    tz.update(world, actions, player, 1.0f, 0.1f, rng, nullptr);
+    world.entity(id)->place(world, home, facing);
+    const formats::Vec3 before = b->v;
+    tz.update(world, actions, player, 1.1f, 0.1f, rng, nullptr);
+    const formats::Vec3 right{forward[1], -forward[0], 0.0f};
+    const float side = (b->v[0] - before[0]) * right[0] + (b->v[1] - before[1]) * right[1];
+    CHECK(std::abs(side) == doctest::Approx(750.0f).epsilon(0.02));
+    CHECK(b->v[2] - before[2] == doctest::Approx(75.0f).epsilon(0.02));
+    CHECK(!b->asleep);
+
+    // Standing still, facing it: only the lift.
+    world.entity(id)->place(world, home, facing);
+    const formats::Vec3 again = b->v;
+    tz.update(world, actions, player, 1.2f, 0.1f, rng, nullptr);
+    CHECK(std::hypot(b->v[0] - again[0], b->v[1] - again[1]) < 1.0f);
+    CHECK(b->v[2] - again[2] == doctest::Approx(75.0f).epsilon(0.02));
+}

@@ -180,6 +180,11 @@ class Tzimisce {
     static constexpr float kEyeHeight = 100.0f; // Its model's eye position.
     static constexpr float kShun = 20.0f;       // A body it failed to reach, passed over this long.
     static constexpr float kKillReach = 150.0f; // Its death removes the ragdolls this near.
+    // What is in its way, pushed aside (FindObstruction, PushObstruction):
+    // tzimisce_obstruction_lookahead, _scalar, _z.
+    static constexpr float kObstructionLookahead = 24.0f;
+    static constexpr float kObstructionScalar = 5.0f;
+    static constexpr float kObstructionZ = 75.0f;
 
   private:
     struct Creation {
@@ -230,7 +235,15 @@ class Tzimisce {
         bool should_drop = false, throw_los = false, force_throw = false; // This think.
         bool cut_by_attack = false; // The last schedule was cut short by an attack it can make.
         float fail_at = 0;          // FACE_THROW_TARGET's second.
+        // Where it stood at its last think (its velocity: OpenBL's, for
+        // CBaseAnimating::GetVelocity).
+        std::optional<formats::Vec3> last_at;
+        float last_at_time = 0;
     };
+
+    // Each think, before its AI (its RunAI, 0x103bdef0): the physics prop in
+    // its way, pushed aside.
+    void push_obstruction(sim::World& world, sim::EntityId id, Creation& c, float time);
 
     // GatherConditions and SelectIdealState, each think.
     void gather(sim::World& world, sim::Player& player, sim::EntityId id, Creation& c, float time);

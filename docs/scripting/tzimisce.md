@@ -8,7 +8,7 @@ Under Hollywood the player fights the Tzimisce's fleshcrafted creations. There a
 | `npc_VTzimisceHeadClaw` (the second) | `TzimisceCreation2` | `creation2/creation2_full.mdl` | hw_warrens_3 (3), hw_warrens_4 (4), la_bradbury_2 (1) | [here](#the-second-creation) |
 | `npc_VTzimisceRunner` (the third) | `TzimisceCreation3` | `creation3/tzim3.mdl` | hw_warrens_3, hw_warrens_4, hw_609_1 | [andrei_blood.md](andrei_blood.md#the-summon-the-piles-the-runners) |
 
-Done so far: the first creation's fight, chase, hiding, hunt, bodies, voice and steps; the second creation's head and claw, its slow, its charge and its steps. Not built: the first creation's [obstruction push and face](#not-built), and a few of the [second's](#not-built-1). Neither has been played against the original yet.
+Done so far: the first creation's fight, chase, hiding, hunt, bodies, voice and steps; the second creation's head and claw, its slow, its charge and its steps. Not built: the first creation's [face](#not-built), and a few of the [second's](#not-built-1). Neither has been played against the original yet.
 
 ## The first creation
 
@@ -103,9 +103,18 @@ A thrown body does no damage of its own: `ThrowBody` hurts no one, and a ragdoll
 
 **Its death** lets go of what it carries and removes every ragdoll within 150 units (`Event_Killed`, `0x103be010`). A hunt that begins while it carries drops the body too.
 
+### What is in its way
+
+Each think, before its AI, it pushes aside the physics prop in its way (`RunAI`, `0x103bdef0`; `game::Tzimisce::push_obstruction`):
+
+- **The prop** (`FindObstruction`, `0x103c0160`): its own box, 4 units up, swept 24 units along its facing (`tzimisce_obstruction_lookahead`, `MASK_NPCSOLID`). What the sweep meets first counts if it is not the world, passes a check of the creature's (`vt+0x114`, not read through) and has a physics object. *OpenBL's:* only a physics prop counts, and not debris, which lets NPCs through anyway. Its thrown ragdolls are not pushed, since OpenBL's ragdolls are not physics props.
+- **The push** (`PushObstruction`, `0x103c05e0`): its velocity (`CBaseAnimating::GetVelocity`) turned to its right, at the same speed. If a line that long from the prop's origin meets something, the push goes to its left instead. The direction × 5 (`tzimisce_obstruction_scalar`), plus 75 up (`tzimisce_obstruction_z`), is added to the prop's velocity (`IPhysicsObject`'s `AddVelocity`, `vt+0xa4`). Walking at 150 units a second, it flings a prop sideways at 750.
+- **Standing still** facing a prop, it only lifts it, by 75 a think, against gravity's 80.
+- *OpenBL's:* its velocity is its move since its last think. That slot is `AddVelocity` by its other use (a thrown object's spin, as in HL2's grenade code), not read in `vphysics.dll`.
+- No map has a loose prop near a first creation: `hw_warrens_4`, where all six stand, has none.
+
 ### Not built
 
-- **Its obstruction push** (`RunAI`, `0x103bdef0`). A physics object within 24 units ahead of its hull is pushed aside, across its way: its own velocity × 5 (`tzimisce_obstruction_scalar`), and 75 up (`tzimisce_obstruction_z`). OpenBL's NPCs push no physics objects yet.
 - **Its face** (`OnStateChange`, `0x103ba2c0`): the expression `normal` when idle, `angry` in combat, alert or hunting, `dead` at its death. OpenBL's faces are set by dispositions, not by expressions by name.
 
 ## The second creation
@@ -165,7 +174,8 @@ The near ranges count only while it sees the player (Source gathers attack condi
 
 - the sound `Fire_Sluge.wav` (`attack_npc`);
 - one bolt, aimed at where it thinks the player is, at their chest (no lead), off by up to 0.026 each way (Source's spread);
-- the bolt leaves 56 units up (*OpenBL's*, `game::NpcCombat`'s muzzle height).
+- the bolt leaves 56 units up (*OpenBL's*, `game::NpcCombat`'s muzzle height);
+- no muzzle light. The fire marks it `EF_MUZZLEFLASH` (the head names no `muzzleflash_particle`), but `client.dll` lights a flash only from a model's first attachment (`0x100933d1` checks the attachment count), and `creation2_full.mdl` has none.
 
 Then it idles up to a second more. It waits for its next shot, which may come 0.25 s after the last (the head's rate), plus a pause of 0.25 to 0.5 s times the square root of the distance over 120 (`0x102c5730`). Its clip is never emptied, so it never truly reloads.
 
@@ -204,7 +214,6 @@ The base's: its slow ends (`Event_Killed`, `0x103c1d50`), and it gives up its pl
 
 ### Not built
 
-- **The muzzle light** its fire asks for (`EF_MUZZLEFLASH`).
 - **The hunting walk** of its chase to where it last saw the player (`TASK_WALK_PATH_HUNT`): it goes there, looks about (its idle; its model has no look-around) and waits 10 to 30 s.
 - **The base's `CHASE_ENEMY_FAILED`** (not read): with no way to the player, it waits a second facing them.
 - **`SCHED_TROIKA_RUN_AWAY_FROM_ENEMY`**, which the ranged selector picks while the head is not ready and no place is to be had: OpenBL counts the head as always ready when it chooses.
