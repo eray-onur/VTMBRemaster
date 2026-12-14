@@ -2749,7 +2749,11 @@ void CharacterRenderer::update(float time, const formats::ViewVisibility* visibl
         }
         update_gaze(inst);
         update_blink(inst, time);
-        if (!inst.cloth.empty()) {
+        // StudioRender steps a piece as it draws the model, so only what the
+        // view draws: not one hidden or outside the frustum (PVS alone kept
+        // sp_theatre's Sheriff stepping as the courtroom scene slid him 300
+        // units out of sight, and his coat caught on his legs for good).
+        if (!inst.cloth.empty() && !inst.hidden && (!visible || visible->box(inst.mins, inst.maxs))) {
             // After a gap (unseen, or the first frame), settle as on the first frame.
             // New, or unseen for three frames: made anew (dt below 0).
             const bool anew = !inst.cloth_time || frame_ - inst.cloth_frame >= kClothDropFrames;

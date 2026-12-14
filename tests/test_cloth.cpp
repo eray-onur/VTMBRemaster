@@ -2,6 +2,7 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <vector>
 
@@ -74,12 +75,14 @@ TEST_CASE("Cloth: gravity is 384 units/s² times the piece's scale, motion kept 
     CHECK(before - sim.positions()[0][2] == doctest::Approx(768.0f / 90000.0f / 0.03f).epsilon(0.001));
 }
 
-TEST_CASE("Cloth: a frame takes ceil(300 dt) substeps, at most 30") {
+TEST_CASE("Cloth: the original's frame takes ceil(300 dt) substeps, at most 30") {
     const std::vector<Vec3> skinned{{0, 0, 0}, {4, 0, 0}};
+    ClothSettings original;
+    original.whole_substeps = false;
     // 15 ms is ceil(4.5) = 5 substeps of 3 ms: as five frames of 3 ms (each
     // ceil(0.9) = 1). (A float 1/60 is a hair over 5/300: six substeps.)
-    ClothSimulation a(pendulum(), skinned);
-    ClothSimulation b(pendulum(), skinned);
+    ClothSimulation a(pendulum(), skinned, original);
+    ClothSimulation b(pendulum(), skinned, original);
     a.update(0.015f, skinned, {}, {});
     for (int i = 0; i < 5; ++i) {
         b.update(0.003f, skinned, {}, {});
@@ -87,7 +90,7 @@ TEST_CASE("Cloth: a frame takes ceil(300 dt) substeps, at most 30") {
     CHECK(a.positions()[1][0] == doctest::Approx(b.positions()[1][0]).epsilon(1e-5));
     CHECK(a.positions()[1][2] == doctest::Approx(b.positions()[1][2]).epsilon(1e-5));
     // A fifth of a second is 30 substeps of 1/150, not 60 of 1/300: as 30
-    // frames of 1/150 at 150 substeps a second.
+    // frames of 1/150 at 150 substeps a second (whole substeps or not).
     ClothSettings slow;
     slow.substep_rate = 150.0f;
     ClothSimulation c(pendulum(), skinned);
@@ -95,6 +98,40 @@ TEST_CASE("Cloth: a frame takes ceil(300 dt) substeps, at most 30") {
     c.update(0.2f, skinned, {}, {});
     run(d, 0.2f, 150.0f, skinned);
     CHECK(c.positions()[1][2] == doctest::Approx(d.positions()[1][2]).epsilon(1e-4));
+}
+
+TEST_CASE("Cloth: whole substeps make the cloth the same at any frame rate (OpenBL's)") {
+    // A pendulum let go sideways while its skeleton walks along y: drawn at
+    // 60 frames a second (five substeps of 1/300 a frame, as the original's)
+    // and at an uneven 250 to 1000, it swings the same.
+    const auto walk = [](float t) { return std::vector<Vec3>{{0, 60.0f * t, 0}, {4, 60.0f * t, 0}}; };
+    ClothSimulation steady(pendulum(), walk(0));
+    ClothSimulation fast(pendulum(), walk(0));
+    ClothSimulation fast_original(pendulum(), walk(0), [] {
+        ClothSettings s;
+        s.whole_substeps = false;
+        return s;
+    }());
+    for (int i = 1; i <= 30; ++i) {
+        const float t = static_cast<float>(i) / 60.0f;
+        steady.update(1.0f / 60.0f, walk(t), {}, {});
+    }
+    const float frames[] = {0.001f, 0.004f, 0.0025f, 0.0012f, 0.0033f};
+    float t = 0.0f;
+    for (int i = 0; t < 0.5f - 1e-6f; ++i) {
+        const float dt = std::min(frames[i % 5], 0.5f - t);
+        t += dt;
+        fast.update(dt, walk(t), {}, {});
+        fast_original.update(dt, walk(t), {}, {});
+    }
+    const Vec3 a = steady.positions()[1], b = fast.positions()[1], c = fast_original.positions()[1];
+    CHECK(distance(a, b) < 0.05f);
+    // The original's rule at those rates swings otherwise.
+    CHECK(distance(a, c) > 0.5f);
+    // Drawn on the skeleton however many substeps the frame took.
+    CHECK(fast.positions()[0][1] == doctest::Approx(30.0f));
+    fast.update(0.001f, walk(0.501f), {}, {}); // Too short for a substep.
+    CHECK(fast.positions()[0][1] == doctest::Approx(30.06f));
 }
 
 TEST_CASE("Cloth: attached particles move with the skeleton through the frame") {
@@ -173,14 +210,16 @@ TEST_CASE("Cloth: colliders sweep from last frame's place over the substeps") {
     const std::vector<Vec3> skinned{{0, 0, 1}, {0.5f, 0, 0.2f}, {-0.5f, 0, 0.2f}};
     const ClothCapsule before{{-10, -5, 0}, {-10, 5, 0}, 1.0f};
     const ClothCapsule after{{10, -5, 0}, {10, 5, 0}, 1.0f};
-    ClothSimulation swept(triangle(), skinned);
+    ClothSettings original; // Two even substeps in the 1.5/300 frame.
+    original.whole_substeps = false;
+    ClothSimulation swept(triangle(), skinned, original);
     swept.update(1.0f / 300.0f, skinned, std::span(&before, 1), {});
     swept.update(1.5f / 300.0f, skinned, std::span(&after, 1), {}); // Two substeps: half way, then there.
     // Lifted to z 1 at the first, then carried on up by the push's motion.
     CHECK(swept.positions()[1][2] > 1.0f);
     CHECK(swept.positions()[2][2] > 1.0f);
     // Seen first where it ends, it touches nothing.
-    ClothSimulation sudden(triangle(), skinned);
+    ClothSimulation sudden(triangle(), skinned, original);
     sudden.update(1.5f / 300.0f, skinned, std::span(&after, 1), {});
     CHECK(sudden.positions()[1][2] == doctest::Approx(0.2f));
 }

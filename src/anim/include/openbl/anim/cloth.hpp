@@ -30,6 +30,13 @@ struct ClothSettings {
     // OpenBL's: the attached particles jumping farther than this in one frame
     // (a teleport) start the piece again rather than drag it across. 0: off.
     float teleport = 64.0f;
+    // OpenBL's: substeps are always a whole 1/substep_rate second, the rest
+    // of a frame carried into the next, as the original's are at 30 and 60
+    // frames a second. False: the original's rule, a frame cut into
+    // ceil(dt × substep_rate) equal substeps (shorter ones the faster it
+    // draws, so its cloth stiffens and shakes at OpenBL's frame rates).
+    // Frames of max_substeps substeps or more take the original's rule either way.
+    bool whole_substeps = true;
 };
 
 // A capsule in world space. The model's own have id 0 and come first, in the
@@ -106,6 +113,7 @@ private:
     std::vector<Vec3> attached_from_, attached_to_;
     float last_substep_ = 1.0f; // Seconds; 1 as a piece starts, as the original's.
     float pending_ = 0.0f;      // Time not yet simulated.
+    float span_ = 0.0f;         // Seconds since attached_from_ was skinned (since the last substep).
     // Last frame's colliders, and which of this frame's each was (-1: new).
     std::vector<ClothCapsule> last_capsules_;
     std::vector<ClothSphere> last_spheres_;

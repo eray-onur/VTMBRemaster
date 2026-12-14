@@ -73,6 +73,7 @@ void ClothSimulation::restart(std::span<const Vec3> skinned) {
     last_model_capsules_ = 0;
     have_last_ = false;
     pending_ = 0.0f;
+    span_ = 0.0f;
     start(skinned);
 }
 
@@ -100,12 +101,42 @@ void ClothSimulation::start(std::span<const Vec3> skinned) {
 
 void ClothSimulation::update(float dt, std::span<const Vec3> skinned, std::span<const ClothCapsule> capsules,
                              std::span<const ClothSphere> spheres) {
-    pending_ += std::max(dt, 0.0f);
+    if (!(dt > 0.0f)) {
+        return;
+    }
+    pending_ += dt;
+    span_ += dt;
+    // The original cuts the time into ceil(300 T) equal substeps (at most
+    // 30). OpenBL's: whole substeps of 1/300 s, as the original's are at 30
+    // and 60 frames a second, the rest left for the next frame; a frame too
+    // short for one waits. Shorter substeps weaken gravity against the
+    // constraints (it falls g h² a substep, they pull as hard every one), and
+    // substeps changing length frame to frame scale each one's carried motion
+    // by h / h_prev: at hundreds of frames a second a coat stiffened, rose
+    // and shook (sp_theatre's Sheriff). A frame of 30 substeps or more takes
+    // the original's rule.
+    const float whole = 1.0f / settings_.substep_rate;
+    const bool even =
+        settings_.whole_substeps && pending_ < whole * static_cast<float>(settings_.max_substeps);
+    std::uint32_t steps = 0;
+    float h = whole;
+    if (even) {
+        steps = static_cast<std::uint32_t>(std::floor(pending_ / whole + 1e-3f));
+    } else {
+        steps = std::clamp<std::uint32_t>(
+            static_cast<std::uint32_t>(std::ceil(pending_ * settings_.substep_rate)), 1u,
+            settings_.max_substeps);
+        h = pending_ / static_cast<float>(steps);
+    }
     if (pending_ > settings_.reset_gap) {
         // The original starts again and then steps the whole frame.
         start(skinned);
-    } else if (pending_ > 0.0f) {
+    } else {
         for (std::size_t i = 0; i < attached_ && i < skinned.size(); ++i) {
+            if (steps == 0) {
+                // No substep this frame: drawn with the skeleton all the same.
+                add_scaled(positions_[i], sub(skinned[i], attached_to_[i]), 1.0f);
+            }
             attached_to_[i] = skinned[i];
         }
         if (settings_.teleport > 0.0f) {
@@ -119,7 +150,7 @@ void ClothSimulation::update(float dt, std::span<const Vec3> skinned, std::span<
             }
         }
     }
-    if (pending_ <= 0.0f) {
+    if (steps == 0) {
         return;
     }
     // Which of last frame's colliders each of this frame's was (0x2c002065):
@@ -147,12 +178,14 @@ void ClothSimulation::update(float dt, std::span<const Vec3> skinned, std::span<
     }
     spheres_from_ = matched;
 
-    const auto steps = std::clamp<std::uint32_t>(static_cast<std::uint32_t>(std::ceil(pending_ * settings_.substep_rate)),
-                                                 1u, settings_.max_substeps);
-    const float share = 1.0f / static_cast<float>(steps);
-    const float h = share * pending_;
+    // Where each substep falls between the skeleton as last stepped and now:
+    // evenly through the frame, or (whole substeps) at its own time, after
+    // what was left over before.
+    const float before = std::max(pending_ - span_, 0.0f);
+    float frac = 1.0f;
     for (std::uint32_t k = 1; k <= steps; ++k) {
-        const float frac = static_cast<float>(k) / static_cast<float>(steps);
+        frac = even ? std::clamp((static_cast<float>(k) * h - before) / span_, 0.0f, 1.0f)
+                    : static_cast<float>(k) / static_cast<float>(steps);
         integrate(h, frac);
         solve_primary();
         solve_secondary();
@@ -160,12 +193,21 @@ void ClothSimulation::update(float dt, std::span<const Vec3> skinned, std::span<
         sweep(frac, capsules, spheres);
         collide(swept_capsules_, swept_spheres_);
     }
+    // Up to a substep behind the skeleton, the attached particles are drawn
+    // where it is now (the next substep puts them back on its way).
+    if (frac < 1.0f) {
+        for (std::size_t i = 0; i < attached_; ++i) {
+            add_scaled(positions_[i], sub(attached_to_[i], attached_from_[i]), 1.0f - frac);
+        }
+    }
     attached_from_ = attached_to_;
     last_capsules_.assign(capsules.begin(), capsules.end());
     last_spheres_.assign(spheres.begin(), spheres.end());
     last_model_capsules_ = model_capsules;
     have_last_ = true;
-    pending_ = 0.0f;
+    const float left = even ? pending_ - static_cast<float>(steps) * h : 0.0f;
+    pending_ = left > whole * 1e-3f ? left : 0.0f;
+    span_ = 0.0f;
     // OpenBL's guard: a piece gone non-finite starts again.
     for (const Vec3& p : positions_) {
         if (!std::isfinite(p[0]) || !std::isfinite(p[1]) || !std::isfinite(p[2])) {
