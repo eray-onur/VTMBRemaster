@@ -80,8 +80,49 @@ A conversation opens with the NPC's `default_camera` keyvalue: a shot's name (`D
 - `Bone: <name>` is the bone as drawn, about the head without it.
 - `Center` and `Top` stand at 36 and 72 above the feet, and `EyePosition` at 64, where the original takes the bounding box's centre and top and the NPC's eye from its head bone.
 
-**Not yet:** named entities (cinematics' `startent`/`endent`/`target1`/`target2`), `ShowHud`, `DrawViewmodel` for view models other than the lockpick's.
+**Not yet:** `ShowHud` under a conversation's shot (a map's shot obeys it: [the maps' cameras](#the-maps-cameras)), `DrawViewmodel` for view models other than the lockpick's.
 
 **OpenBL keeps its fallback.** Where an NPC's `default_camera` names no shot, the original has no camera at all (`CreateNamedShotCamera` gives up, 0x10070506). OpenBL takes `DialogDefault`. `GrappleAttacker` and `GrappleVictim` are the player and its victim during a stealth kill ([scripting/stealth_kills.md](../scripting/stealth_kills.md)), the only grapple with a shot.
 
 **Framing against the footage.** The original's Doris close-up pitches about 3 degrees down where OpenBL's stays level. With the hold zones that pitch is whatever the camera settled on as it set off, so it depends on where the player and Doris stood. In the footage she stands at the register (her `use_interesting` walks between interesting places, not done yet). In OpenBL she stands at her map origin, 9 units above the floor there (whether the original drops NPCs to the floor is not read).
+
+## The maps' cameras
+
+43 `camera_cinematic` entities in 26 maps take over the view for a moment of a scene: VV walking up to her office in `hw_vesuvius_1`, for example. 33 connections send them `StartShot` and 32 `EndShot`, and scripts call both as methods (`camera.StartShot()`). In vampire.dll this is `CBaseCineCam` (datadesc 0x105463c0). Code: `sim::World::start_shot` and `end_shot`, the session's check of the shot's name, the viewer's shot selection. Tests: "Map cameras" in `tests/test_camera_track.cpp`.
+
+**Keys.**
+- `shotname` is a shot's name or a file standing for its base name, as `default_camera`. Every name the maps use is defined (`hw_sinbin_1`'s hacking camera names `HackCam.txt`, whose shot is `HackCam`; it is not `special-case.txt`'s `Hacking`).
+- `startent`, `endent`, `target1` and `target2` name the entities that the shot's four points follow when their `Position` is `Named`. 0x1006ef50 binds them by index, 0 to 3.
+  - They are found when the shot starts, each the first entity of its name (`FindEntityByName`, 0x100f7770). `!player` and the other `!` names are resolved the usual way.
+- `point_player` (8 cameras) would turn the player toward the camera's look (`m_bForcePlayerLook`, +0x5e8). It never acts. It is read on the camera that runs the shot (0x1006fc56), and `StartShot` copies only the draw flag onto that one.
+
+**Spawnflags.**
+- 2 (20 cameras): the player's body is drawn under the shot (`m_bDrawPlayer`, +0x640, set at spawn by 0x1006d9a0). client.dll draws the local player under a camera only with it (0x100a7a50).
+- 4 (8 cameras): the camera removes itself at `EndShot` (0x101cd940). The cameras the game makes itself (conversations', locks') get it too.
+
+**`StartShot`** (0x10070720, then 0x10070780) acts for the player:
+1. It finds the four named entities.
+2. It sets the shot on the player's camera if the player has one, a conversation's (the conversation goes on under the map's shot). Otherwise it makes a camera (0x10070470).
+3. It copies `m_bDrawPlayer`, gives the camera the player's view (0x1017cef0) and immobilizes the player (`m_bIsImmobilized`, +0x19f7, set by 0x1015ef40).
+
+Immobilized, the player cannot move (`CPlayerMove::SetupMove` zeroes the movement) and the attack buttons are dropped. If no shot has the name, 0x10070470 makes no camera, and `StartShot` prints a warning and holds nobody. OpenBL's session does the same (`Session::advance`).
+
+**`EndShot`** (0x10070750, then 0x10070990):
+1. It takes the player's camera away, and the view cuts back to the eyes.
+2. It lets the player go (0x1015ef60) and clears bits 1 and 8 of the player's `m_iVFlags` (+0x1d60; what they mark was not read).
+
+**With conversations.** A conversation's start immobilizes the player too (0x10178280). Its end (0x10178400) deletes the player's camera, whatever shot it runs, and lets the player go, so a conversation that ends during a map's shot ends the shot as well. The shot, the entities it follows and the player's immobility are saved (the original saves the camera and the player's handle to it).
+
+**The HUD** is hidden under a map's shot unless the shot has `ShowHud` 1, which only `special-case.txt`'s `Intrusion` and `Hacking` have. A conversation's HUD (the dialogue box) is unchanged.
+
+**Talking to someone who walks.** The original does not refuse a conversation with an NPC that walks to a scripted mark. `CanTalk` (0x102c21c0) refuses in the NPC states whose flags (`m_bfNPCStateFlags`, +0x5b64, set per state by 0x1026e3e0) have bit 4: states 2, 7 to 11, 13 and 14. Script (4) has only 0x8. VV cannot be talked to on her way upstairs because of her shot:
+- `VV_failsafe-logic` sends her to `VV_to_Office` and starts `VV_cam`: `NPCFollow`, following her (`target1` `vv`), with spawnflag 2.
+- The player is held until she touches trigger `*30` at the top of the stairs (filtered to her), whose `EndShot` lets go. In OpenBL that takes about 10 s.
+
+***OpenBL's:***
+- Under a map's shot the viewer takes no input at all. The original drops only movement and the attack buttons, so use would still reach whatever the player's eyes, which are not shown, face.
+- After the shot, the view comes back to the eyes with the angles it had before.
+- A Named point on an entity without a body (an `info_target`, the camera itself) is at the entity's origin, whatever the point's `AttachPos`. How the original places those was not read.
+- A conversation whose map shot ends gets its own shot back; in the original the view would be at the eyes. No map ends a shot during a conversation.
+
+**A lead.** The cameras that conversations make have `m_bDrawPlayer` 0, so the original would not draw the player's body under a conversation's shot. OpenBL's conversations are unchanged; this was not checked against footage.

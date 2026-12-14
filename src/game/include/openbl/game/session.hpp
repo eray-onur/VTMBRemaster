@@ -168,8 +168,10 @@ public:
     // The camera shot an NPC's "default_camera" names: a shot
     // ("DialogDefault") or a file ("vdata/CameraShots/Cabbie.txt", its first
     // shot). DialogDefault for a name no file defines (a few maps name shots
-    // that were never written); null only if that is missing too.
-    const formats::CameraShot* camera_shot(std::string_view name);
+    // that were never written); null only if that is missing too. `strict`:
+    // null for such a name (a map's camera_cinematic: the original makes no
+    // camera, 0x10070470).
+    const formats::CameraShot* camera_shot(std::string_view name, bool strict = false);
     // vdata/system/dispositiontable.txt, read at the first call.
     const std::vector<formats::Disposition>& dispositions();
     // An NPC's disposition now: the one a script set (npc.SetDisposition),
@@ -203,6 +205,7 @@ private:
     // The NPC talked to, turning to the facing it turns to.
     std::optional<std::pair<sim::EntityId, float>> turning_;
     sim::EntityId talker_ = sim::kNoEntity; // Whom the conversation is with, for OnDialogEnd.
+    std::uint64_t shot_checked_ = 0;        // The world's shot_serial() when its shot was last looked up.
     void turn_talker(double seconds);
     // The conversation is over: OnDialogEnd, and it is dropped.
     void end_dialogue();

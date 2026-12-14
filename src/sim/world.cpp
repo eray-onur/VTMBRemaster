@@ -305,6 +305,21 @@ void World::save_state(formats::KvNode& out) const {
             formats::add_number(r, "from", camera_restore_->from);
         }
     }
+    if (cinematic_shot_) {
+        // The player's camera, a map's shot (the original saves the camera
+        // it made and the player's handle to it).
+        formats::KvNode& s = formats::add_block(out, "shot");
+        formats::add_number(s, "camera", cinematic_shot_->camera);
+        formats::add_value(s, "name", cinematic_shot_->shot);
+        static constexpr const char* kKeys[] = {"startent", "endent", "target1", "target2"};
+        for (std::size_t i = 0; i < cinematic_shot_->named.size(); ++i) {
+            if (cinematic_shot_->named[i] != kNoEntity) {
+                formats::add_number(s, kKeys[i], cinematic_shot_->named[i]);
+            }
+        }
+        formats::add_value(s, "draw_player", cinematic_shot_->draw_player ? "1" : "0");
+        formats::add_value(s, "was_immobile", cinematic_shot_->was_immobile ? "1" : "0");
+    }
     formats::KvNode& npcs = formats::add_block(out, "npcs");
     for (const auto& [id, c] : npc_characters_) {
         formats::KvNode& sheet = formats::add_block(npcs, std::to_string(id));
@@ -372,6 +387,22 @@ void World::load_state(const formats::KvNode& in) {
                                             static_cast<float>(formats::number_of(*r, "from", 1.0))};
         }
     }
+    cinematic_shot_.reset();
+    if (const formats::KvNode* s = formats::block_of(in, "shot")) {
+        CinematicShot shot;
+        shot.camera = static_cast<EntityId>(formats::number_of(*s, "camera"));
+        shot.shot = std::string(formats::value_of(*s, "name"));
+        static constexpr const char* kKeys[] = {"startent", "endent", "target1", "target2"};
+        for (std::size_t i = 0; i < shot.named.size(); ++i) {
+            if (s->find(kKeys[i])) {
+                shot.named[i] = static_cast<EntityId>(formats::number_of(*s, kKeys[i]));
+            }
+        }
+        shot.draw_player = formats::value_of(*s, "draw_player") == "1";
+        shot.was_immobile = formats::value_of(*s, "was_immobile") == "1";
+        cinematic_shot_ = std::move(shot);
+    }
+    ++shot_serial_;
     if (const formats::KvNode* portals = formats::block_of(in, "portals")) {
         for (const formats::KvNode& p : portals->children) {
             portals_[static_cast<int>(std::strtol(p.key.c_str(), nullptr, 10))] = p.value == "1";
@@ -951,6 +982,78 @@ void World::restore_camera(float seconds) {
     } else if (camera_[0].track != kNoEntity || camera_[1].track != kNoEntity) {
         camera_restore_ = CameraRestore{time_, seconds, camera_weight()};
     }
+    touch();
+}
+
+void World::start_shot(EntityId camera) {
+    // InputStartShot (0x10070720) for the player (UTIL_PlayerByIndex(1)):
+    // 0x10070780 finds the four entities by name (FindEntityByName,
+    // 0x100f7770: the first of the name), sets the shot on the player's
+    // camera if they have one (a conversation's) or makes a new one
+    // (0x10070470), copies m_bDrawPlayer onto it (+0x640, which spawnflag 2
+    // sets at spawn, 0x1006d9a0), gives it the player's view (0x1017cef0)
+    // and holds the player (0x1015ef40, m_bIsImmobilized).
+    const Entity* cam = entity(camera);
+    if (!cam || cam->removed() || !player_) {
+        return;
+    }
+    CinematicShot shot;
+    shot.camera = camera;
+    shot.shot = std::string(cam->value("shotname"));
+    static constexpr const char* kKeys[] = {"startent", "endent", "target1", "target2"};
+    for (std::size_t i = 0; i < shot.named.size(); ++i) {
+        const std::string_view name = cam->value(kKeys[i]);
+        if (name.empty()) {
+            continue;
+        }
+        const auto found = name.front() == '!' ? resolve(name, kNoEntity, camera) : find_by_name(name);
+        for (const EntityId id : found) {
+            if (const Entity* e = entity(id); e && !e->removed()) {
+                shot.named[i] = id;
+                break;
+            }
+        }
+    }
+    shot.draw_player = (static_cast<int>(cam->number("spawnflags")) & 2) != 0;
+    shot.was_immobile = cinematic_shot_ ? cinematic_shot_->was_immobile : player_->immobile;
+    player_->immobile = true;
+    cinematic_shot_ = std::move(shot);
+    ++shot_serial_;
+    touch();
+}
+
+void World::end_shot(EntityId camera) {
+    // InputEndShot (0x10070750) for the player: 0x10070990 takes the
+    // player's camera away (0x1017cef0 with none; a camera it made itself,
+    // spawnflag 4, is removed with it), lets the player go (0x1015ef60) and
+    // clears two of the player's m_iVFlags (1 and 8, +0x1d60; what they
+    // mark was not read). Then the camera_cinematic removes itself if it has
+    // spawnflag 4 (0x101cd940).
+    drop_shot();
+    if (const Entity* cam = entity(camera);
+        cam && !cam->removed() && (static_cast<int>(cam->number("spawnflags")) & 4) != 0) {
+        remove(camera);
+    }
+}
+
+void World::drop_shot() {
+    if (player_) {
+        player_->immobile = false;
+    }
+    cinematic_shot_.reset();
+    ++shot_serial_;
+    touch();
+}
+
+void World::cancel_shot() {
+    if (!cinematic_shot_) {
+        return;
+    }
+    if (player_) {
+        player_->immobile = cinematic_shot_->was_immobile;
+    }
+    cinematic_shot_.reset();
+    ++shot_serial_;
     touch();
 }
 

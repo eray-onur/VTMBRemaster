@@ -24,9 +24,13 @@ struct ShotPlacement {
     formats::Vec3 position{};
     float yaw = 0.0f;
 };
+// Which of a shot's points is placed. A camera_cinematic names an entity for
+// each (startent, endent, target1, target2: CBaseCineCam's 0x1006ef50 binds
+// them by this index), which its Named points follow.
+enum class ShotSlot { Start, End, Target1, Target2 };
 // Finds a shot point's placement; nullopt if its entity, bone or attachment
 // is not there.
-using ShotLocator = std::function<std::optional<ShotPlacement>(const formats::ShotPoint&)>;
+using ShotLocator = std::function<std::optional<ShotPlacement>(const formats::ShotPoint&, ShotSlot)>;
 
 // A view: position, pitch (up positive) and yaw in degrees, and the vertical
 // field of view.

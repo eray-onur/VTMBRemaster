@@ -921,6 +921,13 @@ bool Session::start_dialogue(sim::EntityId npc) {
         return false;
     }
     talker_ = npc;
+    // The player is held (0x10178280: 0x1015ef40, m_bIsImmobilized) and the
+    // conversation's shot takes the player's camera (0x1017d020 sets it on
+    // the camera there is): a map's shot running is gone.
+    current_->world->shot_replaced();
+    if (sim::Player* p = current_->world->player()) {
+        p->immobile = true;
+    }
     const sim::Player* player = current_->world->player();
     current_->world->entity(npc)->fire_output(*current_->world, "OnDialogBegin", player ? player->id() : sim::kNoEntity);
     turn_talker(0.1);
@@ -933,6 +940,10 @@ void Session::end_dialogue() {
             const sim::Player* player = current_->world->player();
             e->fire_output(*current_->world, "OnDialogEnd", player ? player->id() : sim::kNoEntity);
         }
+        // The player's camera is deleted, whichever shot it runs (a map's
+        // StartShot may have taken it over), and the player let go
+        // (CDialog::Release, 0x100e5240, calls the player's 0x10178400).
+        current_->world->drop_shot();
     }
     talker_ = sim::kNoEntity;
     dialogue_.reset();
@@ -960,7 +971,7 @@ void Session::turn_talker(double seconds) {
     }
 }
 
-const formats::CameraShot* Session::camera_shot(std::string_view name) {
+const formats::CameraShot* Session::camera_shot(std::string_view name, bool strict) {
     if (!shots_loaded_) {
         shots_loaded_ = true;
         for (const std::string& path : files_.list_files()) {
@@ -992,7 +1003,7 @@ const formats::CameraShot* Session::camera_shot(std::string_view name) {
         base.resize(base.size() - 4);
     }
     name = base;
-    for (const std::string_view n : {name, std::string_view("DialogDefault")}) {
+    for (const std::string_view n : {name, strict ? name : std::string_view("DialogDefault")}) {
         // The shot's own file first (dialogdefault.txt for DialogDefault),
         // then any other that defines it.
         const std::string file = "vdata/camerashots/" + formats::normalize_game_path(n) + ".txt";
@@ -1053,6 +1064,18 @@ bool Session::advance(double seconds) {
     }
     scripts_->next_frame();
     current_->world->advance(seconds);
+    // A map's camera_cinematic that names no shot makes no camera and holds
+    // nobody (0x10070470 gives up; 0x10070780 warns and returns). Every
+    // shot the shipped maps name is there.
+    if (sim::World& w = *current_->world; w.shot_serial() != shot_checked_) {
+        if (const auto& shot = w.cinematic_shot(); shot && !camera_shot(shot->shot, true)) {
+            const sim::Entity* cam = w.entity(shot->camera);
+            const std::string name(cam ? cam->targetname() : std::string_view{});
+            std::printf("camera_cinematic %s: no shot named %s\n", name.c_str(), shot->shot.c_str());
+            w.cancel_shot();
+        }
+        shot_checked_ = w.shot_serial();
+    }
     if (turning_) {
         turn_talker(seconds);
     }
@@ -1120,6 +1143,7 @@ bool Session::change_level() {
         return false;
     }
     dialogue_.reset();
+    talker_ = sim::kNoEntity; // (Its id means nothing in the next map.)
     sim::World& from = *current_->world;
     const sim::Player* player = from.player();
     sim::Character character = player && player->character()

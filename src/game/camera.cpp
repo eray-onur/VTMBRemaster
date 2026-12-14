@@ -104,7 +104,9 @@ std::optional<formats::Vec3> ShotCamera::point(std::size_t i, const formats::Sho
     if (frozen_ && i < cached_.size() && cached_[i]) {
         return cached_[i];
     }
-    const auto at = locate(p);
+    // Points 0 and 1 are the start and the end, 2 on the targets.
+    const ShotSlot slot = i == 0 ? ShotSlot::Start : i == 1 ? ShotSlot::End : i == 2 ? ShotSlot::Target1 : ShotSlot::Target2;
+    const auto at = locate(p, slot);
     if (!at) {
         return std::nullopt;
     }

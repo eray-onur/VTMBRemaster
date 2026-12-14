@@ -1,4 +1,7 @@
 #include "openbl/formats/keyvalues.hpp"
+#include "openbl/game/nav.hpp"
+#include "openbl/game/npc_actions.hpp"
+#include "openbl/game/scripted_sequences.hpp"
 #include "openbl/game/session.hpp"
 #include "openbl/sim/camera_track.hpp"
 #include "openbl/sim/damage.hpp"
@@ -11,6 +14,7 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <map>
 #include <string>
@@ -595,4 +599,166 @@ TEST_CASE("Scenes integration: Mercurio's way home, the camera on the player's b
     CHECK((*view->target)[1] == doctest::Approx(feet[1]));
     CHECK((*view->target)[2] == doctest::Approx(feet[2] + 36.0f));
     CHECK(world.camera_plays(world.find_by_name("mercurio_camera_start").front(), false));
+}
+
+// A map's camera_cinematic: StartShot gives it the view and holds the
+// player, its keys naming what the shot's points follow; EndShot lets go.
+TEST_CASE("Map cameras: started, its entities found, the player held; ended, saved and loaded") {
+    constexpr std::string_view kMap = R"MAP(
+{ "classname" "worldspawn" }
+{ "classname" "info_player_start" "origin" "0 0 0" }
+{ "classname" "camera_cinematic" "targetname" "cam" "shotname" "vdata/CameraShots/NPCFollow.txt" "startent" "cam"
+  "endent" "!player" "target1" "WALKER" "spawnflags" "3" "origin" "10 20 30" }
+{ "classname" "camera_cinematic" "targetname" "once" "shotname" "vdata/CameraShots/Once.txt" "target2" "nobody"
+  "spawnflags" "4" "origin" "0 0 0" }
+{ "classname" "info_target" "targetname" "walker" "origin" "50 0 0" }
+{ "classname" "info_target" "targetname" "walker" "origin" "60 0 0" }
+{ "classname" "logic_relay" "targetname" "relay" "OnTrigger" "cam,StartShot,,0,-1" }
+)MAP";
+    Stage s(kMap);
+    sim::World& world = *s.world;
+    sim::Player& player = world.spawn_player();
+    CHECK_FALSE(world.cinematic_shot());
+
+    std::uint64_t serial = world.shot_serial();
+    s.send("relay", "Trigger");
+    REQUIRE(world.cinematic_shot());
+    CHECK(world.shot_serial() != serial);
+    const sim::World::CinematicShot shot = *world.cinematic_shot();
+    CHECK(shot.camera == s.id("cam"));
+    CHECK(shot.shot == "vdata/CameraShots/NPCFollow.txt");
+    CHECK(shot.named[0] == s.id("cam"));
+    CHECK(shot.named[1] == player.id());
+    CHECK(shot.named[2] == world.find_by_name("walker").front()); // The first of the name, any case.
+    CHECK(shot.named[3] == sim::kNoEntity);
+    CHECK(shot.draw_player); // Spawnflag 2.
+    CHECK(player.immobile);
+
+    // Saved under the shot and loaded onto a fresh world of the map.
+    formats::KvNode saved;
+    world.save_state(saved);
+    Stage loaded(kMap);
+    loaded.world->load_state(saved);
+    REQUIRE(loaded.world->player());
+    REQUIRE(loaded.world->cinematic_shot());
+    CHECK(loaded.world->cinematic_shot()->camera == shot.camera);
+    CHECK(loaded.world->cinematic_shot()->shot == shot.shot);
+    CHECK(loaded.world->cinematic_shot()->named == shot.named);
+    CHECK(loaded.world->cinematic_shot()->draw_player);
+    CHECK(loaded.world->player()->immobile);
+
+    // Ended: the player goes free; a camera without spawnflag 4 stays.
+    serial = world.shot_serial();
+    s.send("cam", "EndShot");
+    CHECK_FALSE(world.cinematic_shot());
+    CHECK(world.shot_serial() != serial);
+    CHECK_FALSE(player.immobile);
+    CHECK_FALSE(world.entity(s.id("cam"))->removed());
+
+    // One taking over from another; ended, the one with spawnflag 4 is
+    // removed. A name nobody has is left unfollowed.
+    s.send("cam", "StartShot");
+    s.send("once", "StartShot");
+    REQUIRE(world.cinematic_shot());
+    CHECK(world.cinematic_shot()->camera == s.id("once"));
+    CHECK(world.cinematic_shot()->named[3] == sim::kNoEntity);
+    CHECK_FALSE(world.cinematic_shot()->draw_player);
+    const sim::EntityId once = s.id("once");
+    s.send("once", "EndShot");
+    CHECK_FALSE(world.cinematic_shot());
+    CHECK(world.entity(once)->removed());
+
+    // A shot that cannot start (the session finds no such shot) gives the
+    // player's legs back as they were: held already, they stay held.
+    player.immobile = true;
+    s.send("cam", "StartShot");
+    REQUIRE(world.cinematic_shot());
+    world.cancel_shot();
+    CHECK_FALSE(world.cinematic_shot());
+    CHECK(player.immobile);
+    player.immobile = false;
+    s.send("cam", "StartShot");
+    world.cancel_shot();
+    CHECK_FALSE(player.immobile);
+    // Scripts call the inputs as methods (camera.StartShot()).
+    CHECK(world.fire_input(s.id("cam"), "StartShot", "", sim::kNoEntity, sim::kNoEntity));
+    CHECK(player.immobile);
+    // A conversation's end takes the player's camera, whatever it is, and
+    // lets the player go (vampire.dll 0x10178400).
+    world.drop_shot();
+    CHECK_FALSE(world.cinematic_shot());
+    CHECK_FALSE(player.immobile);
+}
+
+// VV off to her office (hw_vesuvius_1's VV_failsafe-logic): the shot that
+// follows her holds the player, so she cannot be talked to on her way; her
+// touching the trigger at the top ends it.
+TEST_CASE("Map cameras integration: VV's walk to her office holds the player under her shot") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {"Brujah", false, [](std::string_view) {}, {}});
+    session.start("hw_vesuvius_1");
+    session.advance(0.1);
+    sim::World& world = session.world();
+    sim::Player& player = *world.player();
+    const sim::EntityId vv = world.find_by_name("VV").front();
+    game::NpcActions actions(fs);
+    const auto graph = game::NavGraph::load(fs, "hw_vesuvius_1");
+    game::ScriptedSequences scripted;
+    scripted.reset(graph ? &*graph : nullptr);
+
+    world.queue_input("VV_failsafe-logic", "Trigger", "", 0.0, player.id(), player.id());
+    session.advance(0.05);
+    REQUIRE(world.cinematic_shot());
+    CHECK(world.cinematic_shot()->camera == world.find_by_name("VV_cam").front());
+    CHECK(world.cinematic_shot()->shot == "vdata/CameraShots/NPCFollow.txt");
+    CHECK(world.cinematic_shot()->named[2] == vv); // target1 "vv".
+    CHECK(world.cinematic_shot()->draw_player);
+    CHECK(player.immobile);
+    CHECK(session.camera_shot(world.cinematic_shot()->shot, true));
+
+    // VV_to_Office walks her across the floor and up the stairs.
+    double ended = -1;
+    float highest = world.entity(vv)->position()[2];
+    for (int i = 0; i < 1200 && ended < 0; ++i) {
+        session.advance(0.05);
+        const float t = static_cast<float>(world.time());
+        scripted.update(world, actions, t, 0.05f);
+        actions.update(world, t);
+        highest = std::max(highest, world.entity(vv)->position()[2]);
+        if (!world.cinematic_shot()) {
+            ended = world.time();
+        } else {
+            CHECK(player.immobile);
+        }
+    }
+    MESSAGE("VV's shot ended at " << ended << ", VV as high as " << highest);
+    REQUIRE(ended >= 0);
+    CHECK_FALSE(player.immobile);
+    CHECK(highest > -60.0f); // On the stairs.
+}
+
+// A shot the game does not have: the original makes no camera and holds
+// nobody (vampire.dll 0x10070780); the session drops it. (Every shot the
+// shipped maps name is there: hw_sinbin_1's hacking camera, renamed here.)
+TEST_CASE("Map cameras integration: a shot that is not there does not start") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {"Brujah", false, [](std::string_view) {}, {}});
+    session.start("hw_sinbin_1");
+    session.advance(0.1);
+    sim::World& world = session.world();
+    const sim::EntityId cam = world.find_by_name("peeper_3_event_hack_camera").front();
+    CHECK(session.camera_shot(world.entity(cam)->value("shotname"), true));
+    world.entity(cam)->set_value("shotname", "vdata/CameraShots/NoSuchShot.txt");
+    world.queue_input("peeper_3_event_hack_camera", "StartShot", "", 0.0, sim::kNoEntity, sim::kNoEntity);
+    session.advance(0.05);
+    CHECK_FALSE(world.cinematic_shot());
+    CHECK_FALSE(world.player()->immobile);
 }

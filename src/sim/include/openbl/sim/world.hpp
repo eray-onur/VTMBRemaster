@@ -216,6 +216,37 @@ public:
     // line): the last one until the game takes it.
     void request_camera(std::string shot) { camera_request_ = std::move(shot); }
     std::optional<std::string> take_camera_request() { return std::exchange(camera_request_, std::nullopt); }
+    // A map's camera_cinematic given the player's view (vampire.dll's
+    // CBaseCineCam: StartShot 0x10070780, EndShot 0x10070990). See
+    // docs/formats/camera_shots.md#the-maps-cameras.
+    struct CinematicShot {
+        EntityId camera = kNoEntity; // The camera_cinematic that started it.
+        std::string shot;            // Its shotname: a shot, or a file standing for its base name.
+        // The entities its Named points follow, found by name as it starts:
+        // startent, endent, target1, target2 (kNoEntity: none of that name).
+        std::array<EntityId, 4> named{kNoEntity, kNoEntity, kNoEntity, kNoEntity};
+        bool draw_player = false;  // Spawnflag 2 (m_bDrawPlayer): the player's body is drawn.
+        bool was_immobile = false; // The player's legs before it, should it not start.
+    };
+    // StartShot: the shot is the player's camera, in place of any other, and
+    // the player is held (m_bIsImmobilized: no walking, jumping or attacks).
+    void start_shot(EntityId camera);
+    // EndShot, from any camera_cinematic: the player's camera is taken away,
+    // whatever it is, and the player let go; a camera with spawnflag 4 is
+    // then removed.
+    void end_shot(EntityId camera);
+    // The player's camera deleted and the player let go, as a conversation
+    // ends (0x10178400).
+    void drop_shot();
+    // A shot that cannot be found: as if StartShot had never come (no
+    // camera is made, the player is not held).
+    void cancel_shot();
+    // The player's camera given another shot (a conversation's, 0x1017d020):
+    // no map shot runs any more; the player stays as held as they are.
+    void shot_replaced() { cinematic_shot_.reset(); }
+    const std::optional<CinematicShot>& cinematic_shot() const { return cinematic_shot_; }
+    // Bumped by each of the above, for the game to follow them.
+    std::uint64_t shot_serial() const { return shot_serial_; }
     // An aiscripted_schedule's order to its NPC (sim::AiScriptedSchedule),
     // for the game to carry out: walk (1) or run (2) to `goal`, make it its
     // enemy (3), walk (4) or run (5) along the path from it; and the state
@@ -1020,6 +1051,8 @@ private:
     bool fade_over(const Fade& f) const;
     float fade_alpha(const Fade& f) const;
     std::optional<std::string> camera_request_;
+    std::optional<CinematicShot> cinematic_shot_;
+    std::uint64_t shot_serial_ = 0;
     std::optional<DialogueRequest> dialogue_request_;
     bool cutscene_hiding_ = false;
     bool allow_renewables_ = false;

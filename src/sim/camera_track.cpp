@@ -264,9 +264,38 @@ void CameraKey::load_state(World& world, const formats::KvNode& in) {
     }
 }
 
+namespace {
+
+// camera_cinematic (vampire.dll's CBaseCineCam, datadesc 0x105463c0): a
+// map's camera. Its keyvalues name a shot ("shotname") and the entities the
+// shot's Named points follow ("startent", "endent", "target1", "target2");
+// StartShot gives it the player's view and EndShot takes it back, called by
+// I/O or by scripts as methods (World::start_shot). Its "point_player"
+// (m_bForcePlayerLook, +0x5e8) turns the player toward what the camera
+// looks at, but it is read on the camera that runs (0x1006fc56), and
+// StartShot copies only m_bDrawPlayer onto that, so a map's never acts.
+class CineCamera final : public Entity {
+public:
+    using Entity::Entity;
+    bool input(World& world, std::string_view name, std::string_view, EntityId, EntityId) override {
+        if (iequals(name, "StartShot")) {
+            world.start_shot(id());
+            return true;
+        }
+        if (iequals(name, "EndShot")) {
+            world.end_shot(id());
+            return true;
+        }
+        return false;
+    }
+};
+
+} // namespace
+
 void add_camera_classes(EntityClasses& classes) {
     classes["camera_track"] = make<CameraKey>();
     classes["camera_keyframe"] = make<CameraKey>();
+    classes["camera_cinematic"] = make<CineCamera>();
 }
 
 } // namespace openbl::sim

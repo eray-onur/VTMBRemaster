@@ -91,6 +91,9 @@ void Player::save_state(formats::KvNode& out) const {
         formats::add_value(out, "stance_time", std::to_string(duck_time_));
     }
     formats::add_value(out, "unkillable", unkillable ? "1" : "0");
+    if (immobile) {
+        formats::add_value(out, "immobile", "1"); // (m_bIsImmobilized is saved.)
+    }
     if (character_) {
         character_->save_state(formats::add_block(out, "character"));
     }
@@ -109,6 +112,7 @@ void Player::load_state(World& world, const formats::KvNode& in) {
                                  : spline(std::min(duck_time_ / kTimeToDuck, 1.0f));
     duck_held_ = false;
     unkillable = formats::value_of(in, "unkillable") == "1";
+    immobile = formats::value_of(in, "immobile") == "1";
     if (const formats::KvNode* c = formats::block_of(in, "character"); c && character_) {
         character_->load_state(*c);
     }

@@ -6,7 +6,9 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cmath>
+#include <vector>
 
 using namespace openbl;
 
@@ -128,7 +130,7 @@ formats::CameraShot dialog_shot() {
 // (MOVE 0x10001fe0, TURN 0x10001d40) stepped at 0.01 s.
 TEST_CASE("Camera shots: moving from rest, turning in step with the move, as the original's client does") {
     formats::Vec3 goal{100, 0, 65}, look{140, 0, 65};
-    const game::ShotLocator locate = [&](const formats::ShotPoint& p) -> std::optional<game::ShotPlacement> {
+    const game::ShotLocator locate = [&](const formats::ShotPoint& p, game::ShotSlot) -> std::optional<game::ShotPlacement> {
         return game::ShotPlacement{p.attach_pos == "Origin" ? goal : look, 0.0f};
     };
     game::ShotCamera camera(dialog_shot(), {{0, 0, 65}, 0.0f, 0.0f, 59.86f}, 40.0f);
@@ -197,7 +199,7 @@ TEST_CASE("Camera shots: moving from rest, turning in step with the move, as the
 // Intrusion, the lockpick's: no hands until the camera reaches the lock).
 TEST_CASE("Camera shots: the view model drawn only with DrawViewmodel, and not while the camera moves") {
     const formats::Vec3 goal{100, 0, 65}, look{140, 0, 65};
-    const game::ShotLocator locate = [&](const formats::ShotPoint& p) -> std::optional<game::ShotPlacement> {
+    const game::ShotLocator locate = [&](const formats::ShotPoint& p, game::ShotSlot) -> std::optional<game::ShotPlacement> {
         return game::ShotPlacement{p.attach_pos == "Origin" ? goal : look, 0.0f};
     };
     formats::CameraShot shot = dialog_shot();
@@ -231,7 +233,7 @@ TEST_CASE("Camera shots: a standing camera turns within its limits and holds") {
     shot.max_turn_rate = {90.0f, 90.0f, 90.0f};
     shot.angular_tolerance = {7.0f, 7.0f, 7.0f};
     float bearing = 45.0f;
-    const game::ShotLocator locate = [&](const formats::ShotPoint&) -> std::optional<game::ShotPlacement> {
+    const game::ShotLocator locate = [&](const formats::ShotPoint&, game::ShotSlot) -> std::optional<game::ShotPlacement> {
         return game::ShotPlacement{{100.0f * std::cos(bearing / 57.29578f), 100.0f * std::sin(bearing / 57.29578f), 0}, 0};
     };
     game::ShotCamera camera(shot, {{0, 0, 0}, 0.0f, 0.0f, 75.0f}, 75.0f);
@@ -262,7 +264,7 @@ TEST_CASE("Camera shots: a standing camera turns within its limits and holds") {
 
 TEST_CASE("Camera shots: live points, a None start, snapping, leaving") {
     formats::Vec3 head{100, 0, 64};
-    const game::ShotLocator locate = [&](const formats::ShotPoint& p) -> std::optional<game::ShotPlacement> {
+    const game::ShotLocator locate = [&](const formats::ShotPoint& p, game::ShotSlot) -> std::optional<game::ShotPlacement> {
         if (p.anchor == formats::ShotAnchor::World) {
             return game::ShotPlacement{};
         }
@@ -323,7 +325,7 @@ TEST_CASE("Camera shots: live points, a None start, snapping, leaving") {
 
 TEST_CASE("Camera shots: drawn between the steps, moving on every frame (OpenBL's)") {
     const formats::Vec3 goal{300, 0, 65}, look{340, 0, 65};
-    const game::ShotLocator locate = [&](const formats::ShotPoint& p) -> std::optional<game::ShotPlacement> {
+    const game::ShotLocator locate = [&](const formats::ShotPoint& p, game::ShotSlot) -> std::optional<game::ShotPlacement> {
         return game::ShotPlacement{p.attach_pos == "Origin" ? goal : look, 0.0f};
     };
     // At 144 frames a second a 0.01 s step falls on some frames and not
@@ -388,6 +390,9 @@ TEST_CASE("Camera shots: every shot file, and the shots NPCs name") {
     // A file stands for its base name: Gary.txt holds only Gary_Left, so
     // "Gary" is found nowhere (the original gives that talk no camera).
     CHECK(session.camera_shot("vdata/CameraShots/Gary.txt") == d);
+    // Strict, as a map's camera_cinematic asks: no stand-in.
+    CHECK_FALSE(session.camera_shot("vdata/CameraShots/Gary.txt", true));
+    CHECK(session.camera_shot("vdata/CameraShots/HackCam.txt", true)->name == "HackCam");
     CHECK(session.camera_shot("Johnny") == d);
     CHECK(woman->angular_tolerance == formats::Vec3{7.0f, 7.0f, 7.0f});
     CHECK(woman->distance_tolerance == 5.0f);
@@ -405,4 +410,27 @@ TEST_CASE("Camera shots: every shot file, and the shots NPCs name") {
     // The bare vectors.
     CHECK(session.camera_shot("NPCFollowMove")->start->offset == formats::Vec3{-60.0f, 0.0f, 72.0f});
     CHECK(session.camera_shot("Stealth_Kill_3"));
+}
+
+// A map camera's shot: each point asks for its own slot, whose entity its
+// camera_cinematic named (startent, endent, target1, target2).
+TEST_CASE("Camera shots: each point placed by its slot") {
+    formats::CameraShot shot = dialog_shot();
+    const formats::ShotPoint named{formats::ShotAnchor::Named, "Origin", formats::ShotAttach::Follow, {}};
+    shot.start = named;
+    shot.end = named;
+    shot.targets = {named, named};
+    std::vector<game::ShotSlot> asked;
+    const game::ShotLocator locate = [&](const formats::ShotPoint&, game::ShotSlot slot) -> std::optional<game::ShotPlacement> {
+        asked.push_back(slot);
+        return game::ShotPlacement{{100.0f * static_cast<float>(slot), 0, 0}, 0.0f};
+    };
+    game::ShotCamera camera(shot, {{0, 0, 0}, 0.0f, 0.0f, 75.0f}, 40.0f);
+    camera.update(0.01f, locate);
+    for (const game::ShotSlot s : {game::ShotSlot::Start, game::ShotSlot::End, game::ShotSlot::Target1,
+                                   game::ShotSlot::Target2}) {
+        CHECK(std::find(asked.begin(), asked.end(), s) != asked.end());
+    }
+    REQUIRE(camera.goal());
+    CHECK((*camera.goal())[0] == doctest::Approx(100.0f)); // The end point: endent's.
 }

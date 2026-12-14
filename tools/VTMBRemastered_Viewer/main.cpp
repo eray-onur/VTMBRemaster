@@ -707,6 +707,10 @@ public:
     // (game::ShotCamera::draws_view_model), before each draw; true with no
     // shot. Only the lockpick's view model, drawn at the view, asks.
     virtual void set_shot_view_model(bool) {}
+    // A map's camera_cinematic has the view: whether it draws the player's
+    // body (m_bDrawPlayer; client.dll 0x100a7a50 draws the player under a
+    // camera only so); nullopt with none.
+    virtual void set_shot_body(std::optional<bool>) {}
     // First or third person; kept over level changes.
     virtual bool third_person() const { return false; }
     virtual void set_third_person(bool) {}
@@ -759,8 +763,10 @@ public:
     virtual std::vector<sim::World::InfobarMessage> take_infobars() { return {}; }
     // Rounds in the magazine of each gun the player has readied (by class).
     virtual std::map<std::string, int> magazines() const { return {}; }
-    // Where a camera shot's point is, `npc` being the one talked to.
-    virtual std::optional<game::ShotPlacement> shot_point(const formats::ShotPoint&, sim::EntityId) const {
+    // Where a camera shot's point is, `npc` being the one talked to and
+    // `named` the entity a Named point follows.
+    virtual std::optional<game::ShotPlacement> shot_point(const formats::ShotPoint&, sim::EntityId,
+                                                          sim::EntityId) const {
         return std::nullopt;
     }
 };
@@ -1319,6 +1325,7 @@ public:
     }
     void set_at_computer(bool at) override { at_computer_ = at; }
     void set_shot_view_model(bool shown) override { shot_view_model_ = shown; }
+    void set_shot_body(std::optional<bool> drawn) override { shot_body_ = drawn; }
     bool map_changed() const override { return map_changed_; }
     std::vector<std::string> take_console() override { return std::exchange(console_, {}); }
     std::optional<game::CameraView> player_view() const override {
@@ -1473,7 +1480,8 @@ public:
     }
     void set_still_speaking(sim::EntityId npc) override { still_speaking_ = npc; }
 
-    std::optional<game::ShotPlacement> shot_point(const formats::ShotPoint& point, sim::EntityId npc) const override {
+    std::optional<game::ShotPlacement> shot_point(const formats::ShotPoint& point, sim::EntityId npc,
+                                                  sim::EntityId named) const override {
         sim::EntityId id = sim::kNoEntity;
         switch (point.anchor) {
         case formats::ShotAnchor::DialogTarget:
@@ -1490,8 +1498,8 @@ public:
         case formats::ShotAnchor::GrappleVictim:
             id = stealth_kill_.victim();
             break;
-        case formats::ShotAnchor::Named: // The entity the caller names: the lock picked.
-            id = npc;
+        case formats::ShotAnchor::Named: // The entity the caller names: the lock picked, a map camera's.
+            id = named;
             break;
         default:
             return std::nullopt;
@@ -1511,6 +1519,17 @@ public:
         }
         const std::string_view pos = point.attach_pos;
         const auto lift = [&](float z) { at.position[2] += z; };
+        // A map camera's point entity (its own place, an info_target) has
+        // no size: its middle, top and eyes are its origin (WorldSpaceCenter,
+        // EyePosition). *OpenBL's:* a brush entity's would be its bounds';
+        // no shot names one so. (The lifts below stay for whoever is talked
+        // to, a prop that talks too.)
+        const bool character = dynamic_cast<const sim::Npc*>(e) || drawn == render::CharacterRenderer::kPlayerBody;
+        if (point.anchor == formats::ShotAnchor::Named && !character &&
+            (formats::iequals(pos, "EyePosition") || formats::iequals(pos, "Center") || formats::iequals(pos, "Top") ||
+             formats::iequals(pos, "AbsMax"))) {
+            return at;
+        }
         // Characters stand on their origin, 72 units tall, eyes at 64.
         if (formats::iequals(pos, "EyePosition")) {
             if (const sim::Player* player = simulation_->player(); player && player->id() == id) {
@@ -2651,7 +2670,7 @@ public:
         // seen whatever the view, where the controller is, playing what it
         // plays (draw() places and fades it each frame).
         const sim::EntityId puppet = simulation_->player_controller();
-        staged_ = puppet != sim::kNoEntity || simulation_->camera_override().has_value();
+        staged_ = puppet != sim::kNoEntity || simulation_->camera_override().has_value() || shot_body_ == true;
         if (const game::NpcActions::Playing* p = puppet != sim::kNoEntity ? npc_actions_.playing(puppet) : nullptr) {
             animation.sequence = p->activity.empty() ? p->sequence : p->activity;
             animation.restart = p->number;
@@ -2666,7 +2685,7 @@ public:
         // the cover holds (docs/scripting/disciplines.md#obfuscate).
         const float seen = obfuscate_look_.alpha();
         body_cover_ = 0.0f;
-        if ((third_person_.body_visible() || glowing || staged_) && !body_model_.empty()) {
+        if (shot_body_ != false && (third_person_.body_visible() || glowing || staged_) && !body_model_.empty()) {
             body_cover_ = third_person_.body_visible() ? third_person_.body_alpha() * obfuscate_look_.hidden() : 0.0f;
             const float celerity = player.character() ? sim::celerity_rate(*player.character()) : 1.0f;
             body_ = render::PlayerBody{moves_model(),
@@ -3159,7 +3178,7 @@ public:
             update_call();
             const sim::Player* staged = simulation_->player();
             staged_ = staged_ && (simulation_->player_controller() != sim::kNoEntity ||
-                                  simulation_->camera_override().has_value());
+                                  simulation_->camera_override().has_value() || shot_body_ == true);
             if (staged_ && body_ && staged) {
                 // In a scene the body is where the controller NPC has the
                 // player, seen from wherever the view is; but not from
@@ -3899,6 +3918,9 @@ private:
     bool drew_between_ = false; // Physics bodies were drawn between ticks last frame.
     bool walking_ = false;
     bool staged_ = false; // A scene has the player: a controller NPC, or a camera track.
+    // A map's camera_cinematic has the view: true, the body drawn as in a
+    // scene (spawnflag 2); false, not drawn at all, nor in third person.
+    std::optional<bool> shot_body_;
     game::BossBars boss_bars_;
     game::DamageFloaters floaters_;
     sim::EntityId still_speaking_ = sim::kNoEntity;
@@ -9761,6 +9783,15 @@ int run(const Options& options) {
         bool shot_talk = false; // The shot is a conversation's: it cuts back at the end.
         bool shot_cut = false;  // It cuts back at the end (a conversation's, a lock's).
         sim::EntityId shot_npc = sim::kNoEntity;
+        // A map's camera_cinematic has it (World::cinematic_shot): the
+        // entities its Named points follow, by slot, and whether the
+        // player's body is drawn.
+        bool shot_cine = false;
+        std::array<sim::EntityId, 4> shot_named{sim::kNoEntity, sim::kNoEntity, sim::kNoEntity, sim::kNoEntity};
+        bool shot_draws_player = false;
+        std::uint64_t shot_serial_seen = 0;       // The world's shot_serial() last followed,
+        const sim::World* shot_world = nullptr;   // and the world (a new map's starts afresh).
+        sim::EntityId talk_shot_for = sim::kNoEntity; // The conversation whose shot was set.
         game::CameraView player_view;
         // A camera track has the view (docs/scripting/camera_tracks.md): the
         // player's own field of view, to go back to.
@@ -11747,6 +11778,20 @@ int run(const Options& options) {
                 // original holds the player, 0x10212810; OpenBL's, until its
                 // window has faded out, so the click that closed it does not
                 // also attack.)
+            } else if (shot_camera && shot_cine && !shot_camera->returning() && scene->walking()) {
+                // A map's shot has the view (camera_cinematic,
+                // docs/formats/camera_shots.md#the-maps-cameras): the player
+                // is held (World::start_shot) and still falls and touches
+                // triggers, facing as before it; the keys do nothing.
+                // *OpenBL's:* the original holds only the walk, the jump and
+                // the attacks, and its use still reaches from the eyes, unseen.
+                static const platform::Input nothing;
+                viewer::Camera eyes = camera;
+                eyes.pitch = player_view.pitch;
+                eyes.yaw = player_view.yaw;
+                eyes.render_from.reset();
+                const Profile::Scope profile("walk");
+                scene->walk(nothing, eyes, std::min(dt, 0.1f));
             } else if (shot_camera && stealth_shot.empty()) {
                 // Flying back to the player's eyes.
             } else if (scene->walking() && session && session->world().player_controller() != sim::kNoEntity) {
@@ -11782,14 +11827,44 @@ int run(const Options& options) {
             // camera is.
             const auto requested = session ? session->world().take_camera_request() : std::nullopt;
             const formats::CameraShot* wanted = nullptr;
-            if (talk && (!shot_camera || (requested && !shot_camera->returning()))) {
+            // A map's camera_cinematic (docs/formats/camera_shots.md#the-maps-cameras):
+            // its StartShot sets its shot on the player's camera, a
+            // conversation's too; its EndShot, or the conversation's end,
+            // takes the camera away whatever shot it runs (a cut to the eyes).
+            std::optional<sim::World::CinematicShot> cine_started;
+            bool cine_ended = false;
+            if (session) {
+                const sim::World& w = session->world();
+                if (&w != shot_world || w.shot_serial() != shot_serial_seen) {
+                    shot_world = &w;
+                    shot_serial_seen = w.shot_serial();
+                    cine_started = w.cinematic_shot();
+                    cine_ended = !cine_started;
+                }
+            }
+            if (!talk) {
+                talk_shot_for = sim::kNoEntity;
+            }
+            bool talk_began = talk && talk->npc() != talk_shot_for;
+            if (cine_started && !talk_began) {
+                wanted = session->camera_shot(cine_started->shot, true); // (Found: Session::advance.)
+            } else if (cine_ended && talk && shot_camera && shot_cine && !shot_camera->returning()) {
+                // *OpenBL's:* a conversation whose camera an EndShot took
+                // away gets its own shot back (the original goes on with the
+                // view at the eyes; no map ends a shot during one). Without
+                // a conversation the shot is left below.
+                talk_began = true;
+            }
+            if (!wanted && talk && (talk_began || !shot_camera || (requested && !shot_camera->returning()))) {
                 const sim::Entity* npc = session->world().entity(talk->npc());
                 std::string_view name = npc ? npc->value("default_camera") : std::string_view{};
                 if (requested && !requested->empty()) {
                     name = *requested; // pc.SetCamera; empty (pc.RemoveCamera): its own shot.
                 }
                 wanted = session->camera_shot(name.empty() ? "DialogDefault" : name);
-            } else if (!talk && !stealth_shot.empty() && !shot_camera) {
+                talk_shot_for = talk->npc();
+                cine_started.reset();
+            } else if (!wanted && !talk && !stealth_shot.empty() && !shot_camera) {
                 // A stealth kill's shot (docs/scripting/stealth_kills.md),
                 // while its events ask for it; it flies back after. A lock's,
                 // while it is picked; cut back from after.
@@ -11818,8 +11893,13 @@ int run(const Options& options) {
                     shot_camera.emplace(*shot, here, fov);
                     shot_talk = talk != nullptr;
                     // A conversation's camera is gone at its end, and so is a
-                    // lock's (0x10225140 takes the player's view back).
-                    shot_cut = talk != nullptr || picking != sim::kNoEntity;
+                    // lock's (0x10225140 takes the player's view back), and a
+                    // map's at its EndShot.
+                    shot_cine = cine_started.has_value();
+                    shot_cut = talk != nullptr || picking != sim::kNoEntity || shot_cine;
+                    shot_named = shot_cine ? cine_started->named : decltype(shot_named){sim::kNoEntity, sim::kNoEntity,
+                                                                                        sim::kNoEntity, sim::kNoEntity};
+                    shot_draws_player = shot_cine && cine_started->draw_player;
                     if (reached) {
                         shot_camera->keep_reached();
                     }
@@ -11831,7 +11911,9 @@ int run(const Options& options) {
             if (shot_camera) {
                 camera.render_from.reset(); // The shot is drawn from the camera.
                 camera.punch_pitch = camera.punch_yaw = 0.0f; // Its own angles alone.
-                if (!talk && stealth_shot.empty() && !shot_camera->returning()) {
+                // A map's shot holds until its EndShot (or a conversation's end).
+                const bool cine_holds = shot_cine && session && session->world().cinematic_shot().has_value();
+                if (!talk && stealth_shot.empty() && !shot_camera->returning() && !cine_holds) {
                     // Back to the view drawn before (the eyes, or behind the player).
                     game::CameraView back = player_view;
                     if (const sim::Player* player = session->world().player()) {
@@ -11843,16 +11925,20 @@ int run(const Options& options) {
                         back.pitch = drawn->pitch;
                         back.yaw = drawn->yaw;
                     }
-                    if (shot_cut && !shot_talk) {
+                    if (shot_cut && !shot_talk && !shot_cine) {
                         back.pitch = shot_camera->view().pitch; // Looking at the lock.
                         back.yaw = shot_camera->view().yaw;
                     }
                     // A conversation's camera is gone at its end: a cut
-                    // (vampire.dll 0x10178400); a stealth kill's flies back.
+                    // (vampire.dll 0x10178400), and a map's at its EndShot
+                    // (0x10070990); a stealth kill's flies back.
                     shot_camera->leave(back, shot_cut);
                 }
-                shot_camera->update(std::min(dt, 0.1f), [&](const formats::ShotPoint& p) {
-                    return scene->shot_point(p, shot_npc);
+                // A map's shot's Named points follow the entities its camera
+                // named; a conversation's and a lock's, the NPC or the lock.
+                shot_camera->update(std::min(dt, 0.1f), [&](const formats::ShotPoint& p, game::ShotSlot slot) {
+                    const sim::EntityId named = shot_cine ? shot_named[static_cast<std::size_t>(slot)] : shot_npc;
+                    return scene->shot_point(p, shot_npc, named);
                 });
                 // (A copy: the camera is reset below.)
                 const game::CameraView v = shot_camera->view();
@@ -11867,8 +11953,8 @@ int run(const Options& options) {
                     // conversation, as the original's view comes back (its
                     // footage, twice: the yaw kept, the pitch 0).
                     camera.pitch = shot_talk ? 0.0f : player_view.pitch;
-                    camera.yaw = player_view.yaw;
-                    if (shot_cut && !shot_talk) {
+                    camera.yaw = player_view.yaw; // (After a map's shot, as before it: OpenBL's.)
+                    if (shot_cut && !shot_talk && !shot_cine) {
                         // From a lock: looking at it, as the original turns
                         // the player to it (0x10224440's last call).
                         camera.pitch = v.pitch;
@@ -11884,6 +11970,10 @@ int run(const Options& options) {
                             {drawn->position[0], drawn->position[1], drawn->position[2]}, drawn->pitch, drawn->yaw};
                     }
                 }
+            }
+            const bool cine_view = shot_camera && shot_cine && !shot_camera->returning();
+            if (scene) {
+                scene->set_shot_body(cine_view ? std::optional<bool>(shot_draws_player) : std::nullopt);
             }
             // The view drawn: the camera's, but a shot's drawn between its
             // steps (ShotCamera::drawn_view) where nothing else has the
@@ -12219,7 +12309,11 @@ int run(const Options& options) {
                     scene->draw(*cmd, drawn_view.projection(aspect), drawn_view.view(), drawn_view, time);
                 }
             }
-            if (!menu_open && !creating && session && hud && options.hud) {
+            // Under a map's shot the HUD shows only with the shot's ShowHud
+            // (only special-case.txt's Intrusion and Hacking set it).
+            // In a conversation the dialogue box stays.
+            const bool shot_hides_hud = cine_view && !shot_talk && !shot_camera->shot().show_hud;
+            if (!menu_open && !creating && session && hud && options.hud && !shot_hides_hud) {
                 // What use would reach from the camera, for the use cursor.
                 hud_clock = time;
                 sim::World& world = session->world();
