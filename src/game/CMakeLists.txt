@@ -24,6 +24,7 @@ add_library(openbl_game
     npc_voices.cpp
     anim_events.cpp
     andrei.cpp
+    andrei_blood.cpp
     chang_brothers.cpp
     npc_walk.cpp
     choreo_scenes.cpp

@@ -183,14 +183,16 @@ formats::Vec3 entity_vec3(const formats::BspEntity& e, const char* key) {
 // Brush entities the engine never draws: triggers hide themselves (EF_NODRAW),
 // and dust motes, particle volumes and inspection brushes only use their
 // brushes as volumes. Their faces are mostly tool materials, but not all (760
-// faces of trigger_hurt in the shipped maps have a plain texture).
+// faces of trigger_hurt in the shipped maps have a plain texture). Nor
+// those of a class the game has not (formats::game_class), never made.
 bool entity_drawn(const formats::BspEntity& e) {
     const auto it = e.find("classname");
     if (it == e.end()) {
         return true;
     }
     const std::string& c = it->second;
-    return !c.starts_with("trigger_") && c != "func_dustmotes" && c != "func_particle" && c != "inspection_brush";
+    return !c.starts_with("trigger_") && c != "func_dustmotes" && c != "func_particle" &&
+           c != "inspection_brush" && formats::game_class(c);
 }
 
 // Brush entities that move or go while the map runs, named or not (a door

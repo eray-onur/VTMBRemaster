@@ -73,11 +73,12 @@ constexpr std::size_t kRatHull = 19; // Its index in the node graphs' hulls.
 struct NpcHull {
     formats::Vec3 mins, maxs;
 };
-// The hull an NPC of `classname` moves with: a rat's, the werewolf's, else a human's.
+// The hull an NPC of `classname` moves with: a rat's, the werewolf's, a
+// runner's, else a human's.
 NpcHull npc_hull(std::string_view classname);
 class Entity;
-// The hull NPC `e` moves with now: its class's, or the werewolf's small one
-// while it is set to ("small_hull" 1: through an opening, UpdateFakeHull).
+// The hull NPC `e` moves with now: its class's, or the werewolf's or a
+// runner's small one while it is set to ("small_hull" 1).
 NpcHull npc_hull(const Entity& e);
 // CNPC_VScurrying and the rats derived from it (docs/scripting/animals.md).
 bool scurrying_class(std::string_view classname);
@@ -86,6 +87,12 @@ bool scurrying_class(std::string_view classname);
 bool werewolf_class(std::string_view classname);
 constexpr formats::Vec3 kWerewolfHullMins{-40, -40, 0}, kWerewolfHullMaxs{40, 40, 110};
 constexpr formats::Vec3 kWerewolfSmallHullMins{-20, -20, 0}, kWerewolfSmallHullMaxs{20, 20, 60};
+// npc_VTzimisceRunner: TZIMISCERUNNER_HULL, hull 13, 24 by 24 by 24, and 6 by
+// 6 by 24 small (0x102d5550); small while it is set to ("small_hull" 1:
+// in a trigger_small_hull, NotifyChangeSizeSmall).
+constexpr formats::Vec3 kRunnerHullMins{-12, -12, 0}, kRunnerHullMaxs{12, 12, 24};
+constexpr formats::Vec3 kRunnerSmallHullMins{-3, -3, 0}, kRunnerSmallHullMaxs{3, 3, 24};
+constexpr std::size_t kRunnerHull = 13; // Its index in the node graphs' hulls.
 // A hud_timer as the HUD shows it (docs/UI.md#the-countdown): whether it is
 // shown, and the seconds it reads (counting up or down by its count_type).
 struct HudTimerReading {
@@ -1186,6 +1193,13 @@ const EntityClasses& entity_classes();
 // MaxLiveChildren and MaxNPCCount (the cops' CopGenerator). kNoEntity if
 // `maker` is no npc_maker or its limits forbid.
 EntityId spawn_from_maker(World& world, EntityId maker, bool force);
+// Andrei's summon in hw_609_1 (TASK_VANDREIBLOOD_SUMMON_HEADRUNNER,
+// 0x1035d547): the npc_maker_fleshpile nearest `from` under 1024 units makes
+// a runner if it may (docs/scripting/andrei_blood.md#the-flesh-piles).
+// kNoEntity if none is that near or it may not.
+EntityId summon_from_fleshpile(World& world, const formats::Vec3& from);
+// The flesh piles' runners alive (Andrei's m_iActiveRunnerCount).
+int fleshpile_runners(World& world);
 // A point gib (Source's CGib; the class "gib") of `model` thrown from
 // `origin` at `velocity`, turning by `spin` (degrees a second about its
 // pitch and yaw), fading out after `life` seconds.

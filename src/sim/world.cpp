@@ -163,14 +163,15 @@ void World::start(bool new_game) {
     // A func_lod is solid (CFunc_LOD::Spawn, vampire.dll 0x10114ac0:
     // SOLID_BSP) unless its Solid key is not zero (its KeyValue, 0x10114bf0,
     // adds FSOLID_NOT_SOLID): 355 of the maps' 363 are, landings and steps
-    // among them.
+    // among them. A class the game has not is never made
+    // (formats::game_class: hw_609_1's ent_angl).
     for (const auto& e : entities_) {
         const std::string_view model = e->value("model");
         const std::string& cls = e->classname();
         if (model.size() < 2 || model[0] != '*' || cls == "worldspawn" || cls.rfind("trigger_", 0) == 0 ||
-            cls == "func_illusionary" || cls == "func_areaportal" || cls == "func_areaportalwindow" ||
-            cls == "func_particle" || cls == "func_dustmotes" || cls == "func_precipitation" ||
-            (cls == "func_lod" && e->number("Solid", 0.0f) != 0.0f) ||
+            !formats::game_class(cls) || cls == "func_illusionary" || cls == "func_areaportal" ||
+            cls == "func_areaportalwindow" || cls == "func_particle" || cls == "func_dustmotes" ||
+            cls == "func_precipitation" || (cls == "func_lod" && e->number("Solid", 0.0f) != 0.0f) ||
             cls == "func_ladder" || cls == "func_monitor" || cls == "func_occluder" ||
             (cls == "func_brush" && e->value("Solidity") == "1") ||
             (cls == "func_rotating" && (e->spawnflags() & 64))) {
@@ -1097,6 +1098,28 @@ bool World::hurt_npc(EntityId id, float points, int bits, EntityId attacker) {
     Entity* e = entity(id);
     if (!c || !e || dead(*c)) {
         return false;
+    }
+    // hw_609_1's Andrei (CNPC_VAndreiBlood::OnTakeDamage_Alive, 0x1035e6d0):
+    // out of reach while untouchable; before his fight every blow zeroed;
+    // in it each counts, and the one that would bring his Health to
+    // Max_Health is zeroed and marks him dying (game::AndreiBlood then
+    // runs his death). *OpenBL's:* that is tested with the points the blow
+    // deals; the original tests its raw damage (the dice or the rolled
+    // points before soak).
+    if (auto* npc = dynamic_cast<Npc*>(e); npc && andrei_blood_class(e->classname())) {
+        Npc::BloodBoss& boss = npc->blood_boss();
+        if (boss.untouchable) {
+            return false;
+        }
+        if (boss.activated) {
+            ++boss.hits;
+            if (static_cast<float>(c->health()) + points >= static_cast<float>(c->max_health())) {
+                boss.dying = true;
+                points = 0;
+            }
+        } else {
+            points = 0;
+        }
     }
     note_struck(id);
     if (points > 0) {
@@ -2815,8 +2838,13 @@ bool scurrying_class(std::string_view classname) {
 }
 
 NpcHull npc_hull(const Entity& e) {
-    if (werewolf_class(e.classname()) && e.value("small_hull") == "1") {
-        return {kWerewolfSmallHullMins, kWerewolfSmallHullMaxs};
+    if (e.value("small_hull") == "1") {
+        if (werewolf_class(e.classname())) {
+            return {kWerewolfSmallHullMins, kWerewolfSmallHullMaxs};
+        }
+        if (tzimisce_runner_class(e.classname())) {
+            return {kRunnerSmallHullMins, kRunnerSmallHullMaxs};
+        }
     }
     return npc_hull(e.classname());
 }
@@ -2828,6 +2856,9 @@ bool werewolf_class(std::string_view classname) {
 NpcHull npc_hull(std::string_view classname) {
     if (werewolf_class(classname)) {
         return {kWerewolfHullMins, kWerewolfHullMaxs};
+    }
+    if (tzimisce_runner_class(classname)) {
+        return {kRunnerHullMins, kRunnerHullMaxs};
     }
     return scurrying_class(classname) ? NpcHull{kRatHullMins, kRatHullMaxs} : NpcHull{kNpcHullMins, kNpcHullMaxs};
 }

@@ -370,17 +370,22 @@ NpcCombat::Fighter* NpcCombat::fighter(sim::World& world, sim::EntityId id) {
         f.magazine = f.magazine_size;
         return &fighters_.emplace(id, std::move(f)).first->second;
     }
-    if (item == rules->item_defs.end() || !sim::melee_item(item->second) || item->second.anim_prefix.empty()) {
+    if (item == rules->item_defs.end() || !sim::melee_item(item->second)) {
         return nullptr;
     }
     // The weapon's activities: its anim_prefix in capitals (TIREIRON), or
     // that plural (fist: FISTS, claw: CLAWS); a model with neither, the
     // plain ACT_MELEE_ATTACK the weapon's falls back on (activity_chain's
     // last; Andrei's beast, docs/scripting/andrei.md), its other
-    // activities still sought as the weapon's first.
+    // activities still sought as the weapon's first. The monsters' own
+    // weapons name no prefix (the runner's item_w_tzimisce3_claw, the
+    // Gargoyle's fist, ...): the plain ones alone.
     const std::string model = formats::normalize_game_path(e->value("model"));
     const std::string prefix = upper(item->second.anim_prefix);
-    for (const std::string& suffix : {prefix, prefix + "S", std::string()}) {
+    const std::vector<std::string> suffixes =
+        prefix.empty() ? std::vector<std::string>{std::string()}
+                       : std::vector<std::string>{prefix, prefix + "S", std::string()};
+    for (const std::string& suffix : suffixes) {
         MeleeMoves moves = MeleeMoves::load(files_, model, suffix);
         if (moves.ground().empty()) {
             continue;
@@ -1030,8 +1035,9 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
         }
         ++it;
     }
-    // Haters within sight of the player join the fight.
-    for (sim::EntityId id = 0; id < world.entity_count(); ++id) {
+    // Haters within sight of the player join the fight; none once the
+    // player is dead (each would stop again at once: choose_foe).
+    for (sim::EntityId id = 0; id < world.entity_count() && !player.dead(); ++id) {
         const sim::Entity* e = world.entity(id);
         if (const auto it = fighters_.find(id); it != fighters_.end() && it->second.hostile) {
             continue;
@@ -1292,8 +1298,10 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
             if (!f.path.empty()) {
                 goal = f.path.front();
                 // A closed door in the way: it opens it.
-                const sim::Trace door = world.trace({at[0], at[1], at[2] + 18.0f}, {goal[0], goal[1], goal[2] + 18.0f},
-                                                    sim::kNpcHullMins, sim::kNpcHullMaxs, kMask & ~sim::contents::Monster, id);
+                const sim::NpcHull hull = sim::npc_hull(*e);
+                const sim::Trace door =
+                    world.trace({at[0], at[1], at[2] + 18.0f}, {goal[0], goal[1], goal[2] + 18.0f}, hull.mins,
+                                hull.maxs, kMask & ~sim::contents::Monster, id);
                 if (door.fraction < 1.0f && door.entity >= 0) {
                     if (sim::Entity* d = world.entity(static_cast<sim::EntityId>(door.entity))) {
                         d->open_for(world, id);

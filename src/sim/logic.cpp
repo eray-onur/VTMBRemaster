@@ -522,16 +522,38 @@ std::vector<HudTimerReading> hud_timers(const World& world) {
 // standing on the spot. A zombie maker also wants the player within its
 // remove_distance. Held up by anything but MaxLiveChildren, it tries again
 // in one to two seconds.
+//
+// npc_maker_fleshpile (CNPCMaker_Fleshpile, vtable 0x1049ffe4; hw_609_1's
+// pipe mouths; docs/scripting/andrei_blood.md#the-flesh-piles): its own
+// think (CNPCMaker_FleshpileMakerThink, 0x1034c8b0) makes nothing. Its
+// runners come one at a time as Andrei summons them (summon_from_fleshpile):
+// its MakeNPC (0x1034c2d0) wants him in the map and fewer than two of the
+// piles' children alive, and nobody in a flat box 34 units each way at its
+// height (Flag_NoDrop; else down to the floor under it); MaxLiveChildren
+// and MaxNPCCount are not asked. Its child takes a fixed few of its keys
+// (kFleshpileCopied), its place and facing, no name but NPCTargetname,
+// spawnflags 4 and 0x200 when it fades (Flag_InfChild sets Flag_Fade).
+// Without a model key it removes itself (its Precache, 0x1034c180).
 class NpcMaker final : public Entity {
 public:
     NpcMaker(EntityId id, formats::BspEntityPairs kv) : Entity(id, std::move(kv)) {
         zombie_ = iequals(classname(), "npc_maker_zombie");
+        fleshpile_ = iequals(classname(), "npc_maker_fleshpile");
         enabled_ = value("Flag_StartDisabled") != "1";
         left_ = static_cast<int>(number("MaxNPCCount", 1.0f));
     }
+    void spawn(World& world) override {
+        Entity::spawn(world);
+        if (fleshpile_ && value("model").empty()) {
+            std::fprintf(stderr, "%s at %.0f %.0f %.0f missing modelname\n", classname().c_str(), origin()[0],
+                         origin()[1], origin()[2]);
+            world.remove(id());
+        }
+    }
+    bool fleshpile() const { return fleshpile_; }
     void activate(World& world) override {
         Entity::activate(world);
-        if (enabled_) {
+        if (enabled_ && !fleshpile_) {
             // (The zombie maker's Spawn, 0x1034cc60, adds one to two seconds.)
             set_next_think(world.time() + frequency() + (zombie_ ? pause(world) : 0.0));
         }
@@ -547,6 +569,8 @@ public:
             prune(world);
             if (!depleted()) { // Enable, 0x1034b490: it thinks at once.
                 enabled_ = true;
+                // (A flesh pile's think becomes the base's, whose MakeNPC is the pile's.)
+                base_think_ = true;
                 set_next_think(world.time());
             }
             return true;
@@ -559,7 +583,7 @@ public:
         return Entity::input(world, name, parameter, activator, caller);
     }
     void think(World& world) override {
-        if (!enabled_) {
+        if (!enabled_ || (fleshpile_ && !base_think_)) {
             return;
         }
         // MakerThink (0x1034bbf0): again after SpawnFrequency when it made
@@ -578,6 +602,9 @@ public:
     // game's NPCs).
     EntityId make_npc(World& world, bool force = false) {
         prune(world);
+        if (fleshpile_) {
+            return make_runner(world, force);
+        }
         if (!force && !can_make(world)) {
             return kNoEntity;
         }
@@ -636,6 +663,112 @@ public:
         }
         return child;
     }
+    // Its children alive.
+    int live(World& world) {
+        prune(world);
+        return static_cast<int>(children_.size());
+    }
+    // A flesh pile's MakeNPC(bForce) (0x1034c2d0).
+    EntityId make_runner(World& world, bool force) {
+        if (!force) {
+            if (world.find_by_class("npc_VAndreiBlood").empty() ||
+                fleshpile_runners(world) >= kFleshpileMost) {
+                return kNoEntity;
+            }
+            // Nobody (the player, an NPC) in a flat box 34 units each way at
+            // its height, or with Flag_NoDrop 0 down to the floor 2048 units
+            // under it at most (UTIL_EntitiesInBox, FL_CLIENT | FL_NPC).
+            const formats::Vec3 at = origin();
+            float bottom = at[2];
+            if (value("Flag_NoDrop") != "1") {
+                const Trace t = world.trace(
+                    at, {at[0], at[1], at[2] - 2048.0f}, {0, 0, 0}, {0, 0, 0},
+                    contents::Solid | contents::Window | contents::Grate | contents::Moveable, id());
+                bottom = t.end[2];
+            }
+            const auto in_box = [&](const formats::Vec3& mins, const formats::Vec3& maxs) {
+                return maxs[0] >= at[0] - kFleshpileBox && mins[0] <= at[0] + kFleshpileBox &&
+                       maxs[1] >= at[1] - kFleshpileBox && mins[1] <= at[1] + kFleshpileBox &&
+                       maxs[2] >= bottom && mins[2] <= at[2];
+            };
+            if (const Player* p = world.player()) {
+                const formats::Vec3 f = p->feet(), lo = p->mins(), hi = p->maxs();
+                if (in_box({f[0] + lo[0], f[1] + lo[1], f[2] + lo[2]},
+                           {f[0] + hi[0], f[1] + hi[1], f[2] + hi[2]})) {
+                    return kNoEntity;
+                }
+            }
+            for (EntityId other = 0; other < world.entity_count(); ++other) {
+                const Entity* e = world.entity(other);
+                if (!e || e->removed() || !npc_character_class(e->classname())) {
+                    continue;
+                }
+                const NpcHull hull = npc_hull(*e);
+                const formats::Vec3 p = e->position();
+                if (in_box({p[0] + hull.mins[0], p[1] + hull.mins[1], p[2] + hull.mins[2]},
+                           {p[0] + hull.maxs[0], p[1] + hull.maxs[1], p[2] + hull.maxs[2]})) {
+                    return kNoEntity;
+                }
+            }
+        }
+        formats::BspEntityPairs pairs;
+        pairs.emplace_back("classname", std::string(value("NPCType")));
+        if (!value("NPCTargetname").empty()) {
+            pairs.emplace_back("targetname", std::string(value("NPCTargetname")));
+        }
+        const bool fade = value("Flag_Fade") == "1" || value("Flag_InfChild") == "1";
+        pairs.emplace_back("spawnflags", fade ? "516" : "4");
+        for (const std::string_view key : kFleshpileCopied) {
+            if (const std::string_view v = value(key); !v.empty()) {
+                pairs.emplace_back(std::string(key), std::string(v));
+            }
+        }
+        pairs.emplace_back("origin", std::string(value("origin")));
+        pairs.emplace_back("angles", std::string(value("angles")));
+        pairs.emplace_back("made_by", std::to_string(id()));
+        fire_output(world, "OnSpawnNPC", id());
+        const EntityId child = world.create(std::move(pairs));
+        world.spawn(child);
+        children_.push_back(child);
+        return child;
+    }
+    // The flesh piles' children alive: Andrei's m_iActiveRunnerCount (one
+    // more as a pile makes one, one fewer at its DeathNotice).
+    static int fleshpile_runners(World& world) {
+        int n = 0;
+        for (const EntityId pile : world.find_by_class("npc_maker_fleshpile")) {
+            if (auto* m = dynamic_cast<NpcMaker*>(world.entity(pile))) {
+                n += m->live(world);
+            }
+        }
+        return n;
+    }
+    static constexpr int kFleshpileMost = 2;      // 2.0 (0x10452dc4).
+    static constexpr float kFleshpileBox = 34.0f; // 0x1049ffac.
+    // What a pile's child takes of its keys (the copies in 0x1034c2d0).
+    static constexpr std::string_view kFleshpileCopied[] = {"model",
+                                                            "npc_perception",
+                                                            "vision",
+                                                            "hearing",
+                                                            "times_talked",
+                                                            "default_disposition",
+                                                            "default_camera",
+                                                            "interesting_place_groups",
+                                                            "investigate_mode",
+                                                            "investigate_mode_combat",
+                                                            "bright_route_penalty",
+                                                            "pl_investigate",
+                                                            "pl_criminal_flee",
+                                                            "pl_criminal_attack",
+                                                            "pl_supernatural_flee",
+                                                            "pl_supernatural_attack",
+                                                            "player_reaction",
+                                                            "use_interesting",
+                                                            "skin",
+                                                            "stattemplate",
+                                                            "additionalequipment",
+                                                            "squadname"};
+
     // A child killed (DeathNotice, 0x1034bc90): OnNPCDied, and OnLastNPCDied
     // once no more are to come.
     void child_died(World& world, EntityId child) {
@@ -655,6 +788,9 @@ public:
         formats::add_value(out, "maker_enabled", enabled_ ? "1" : "0");
         formats::add_number(out, "maker_left", left_);
         formats::add_value(out, "maker_primed", primed_ ? "1" : "0");
+        if (base_think_) {
+            formats::add_value(out, "maker_base_think", "1");
+        }
         std::string ids;
         for (const EntityId child : children_) {
             ids += (ids.empty() ? "" : " ") + std::to_string(child);
@@ -669,6 +805,7 @@ public:
         enabled_ = formats::value_of(in, "maker_enabled") == "1";
         left_ = static_cast<int>(formats::number_of(in, "maker_left", left_));
         primed_ = formats::value_of(in, "maker_primed") == "1";
+        base_think_ = formats::value_of(in, "maker_base_think") == "1";
         children_.clear();
         const std::string ids(formats::value_of(in, "maker_children"));
         for (std::size_t at = 0; at < ids.size();) {
@@ -701,10 +838,6 @@ private:
             }
             it = children_.erase(it);
         }
-    }
-    int live(World& world) {
-        prune(world);
-        return static_cast<int>(children_.size());
     }
     bool can_make(World& world) {
         const int most = max_live();
@@ -796,6 +929,8 @@ private:
     }
 
     bool zombie_ = false;
+    bool fleshpile_ = false;
+    bool base_think_ = false; // A flesh pile enabled: the base's think (Enable, 0x1034b490).
     bool enabled_ = true;
     bool primed_ = false; // It has made one: its view cone counts from now on.
     int left_ = 0;        // m_iMaxNumNPCs: how many it may still make.
@@ -1078,6 +1213,31 @@ EntityId spawn_from_maker(World& world, EntityId maker, bool force) {
     return m ? m->make_npc(world, force) : kNoEntity;
 }
 
+EntityId summon_from_fleshpile(World& world, const formats::Vec3& from) {
+    // FindEntityByClassnameNearest (0x100f7d50): the least distance under
+    // 1024 units (3D).
+    NpcMaker* nearest = nullptr;
+    float best = 1024.0f * 1024.0f;
+    for (const EntityId pile : world.find_by_class("npc_maker_fleshpile")) {
+        auto* m = dynamic_cast<NpcMaker*>(world.entity(pile));
+        if (!m || m->removed()) {
+            continue;
+        }
+        const formats::Vec3 o = m->origin();
+        const float d = (o[0] - from[0]) * (o[0] - from[0]) + (o[1] - from[1]) * (o[1] - from[1]) +
+                        (o[2] - from[2]) * (o[2] - from[2]);
+        if (d < best) {
+            best = d;
+            nearest = m;
+        }
+    }
+    return nearest ? nearest->make_npc(world, false) : kNoEntity;
+}
+
+int fleshpile_runners(World& world) {
+    return NpcMaker::fleshpile_runners(world);
+}
+
 void maker_child_died(World& world, EntityId child) {
     const Entity* e = world.entity(child);
     if (!e || e->value("made_by").empty()) {
@@ -1091,6 +1251,7 @@ void maker_child_died(World& world, EntityId child) {
 void add_logic_classes(EntityClasses& classes) {
     classes["npc_maker"] = make<NpcMaker>();
     classes["npc_maker_zombie"] = make<NpcMaker>();
+    classes["npc_maker_fleshpile"] = make<NpcMaker>();
     classes["events_player"] = make<EventsPlayer>();
     classes["hud_timer"] = make<HudTimer>();
     classes["events_world"] = make<EventsWorld>();

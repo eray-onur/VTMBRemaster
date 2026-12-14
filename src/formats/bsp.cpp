@@ -5,6 +5,7 @@
 #include "binary_reader.hpp"
 #include "physics_solid.hpp"
 #include "openbl/formats/error.hpp"
+#include "openbl/formats/keyvalues.hpp"
 #include "openbl/formats/path.hpp"
 
 #include <algorithm>
@@ -1161,6 +1162,14 @@ std::vector<BspEntity> parse_bsp_entities(std::string_view text) {
         }
     }
     return out;
+}
+
+bool game_class(std::string_view classname) {
+    // The classes the maps name that no string in vampire.dll does, in any
+    // case (its factory dictionary is case-blind).
+    static constexpr std::string_view kNone[] = {"ent_angl", "ai_script_conditions", "ambient_location"};
+    return std::none_of(std::begin(kNone), std::end(kNone),
+                        [&](std::string_view n) { return iequals(n, classname); });
 }
 
 std::vector<BspEntityPairs> parse_bsp_entity_pairs(std::string_view text) {

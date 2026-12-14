@@ -160,7 +160,8 @@ const MeleeAttack* NpcCombat::pick_attack(sim::World& world, sim::EntityId id, c
         if (way > 8.0f) {
             const formats::Vec3 from{at[0], at[1], at[2] + 2.0f};
             const formats::Vec3 to{from[0] + std::cos(yaw) * way, from[1] + std::sin(yaw) * way, from[2]};
-            const sim::Trace t = world.trace(from, to, sim::kNpcHullMins, sim::kNpcHullMaxs, kWorld, id);
+            const sim::NpcHull hull = sim::npc_hull(e); // (A runner's, out of its pipe.)
+            const sim::Trace t = world.trace(from, to, hull.mins, hull.maxs, kWorld, id);
             if (t.start_solid || (1.0f - t.fraction) * way > 8.0f || friend_between(world, id, e, target, way)) {
                 continue;
             }
@@ -305,13 +306,13 @@ std::optional<float> NpcCombat::brawl_think(sim::World& world, NpcActions& actio
         const formats::Vec3 from{at[0], at[1], at[2] + 2.0f};
         const formats::Vec3 to{from[0] + std::cos(yaw) * ahead + std::sin(yaw) * side,
                                from[1] + std::sin(yaw) * ahead - std::cos(yaw) * side, from[2]};
-        const sim::Trace t = world.trace(from, to, sim::kNpcHullMins, sim::kNpcHullMaxs,
-                                         kWorld | sim::contents::Monster, id);
+        const sim::NpcHull hull = sim::npc_hull(e);
+        const sim::Trace t = world.trace(from, to, hull.mins, hull.maxs, kWorld | sim::contents::Monster, id);
         if (t.start_solid || t.fraction < 1.0f) {
             return false;
         }
-        const sim::Trace floor = world.trace(to, {to[0], to[1], to[2] - kFloorBelow}, sim::kNpcHullMins, sim::kNpcHullMaxs,
-                                             kWorld, id);
+        const sim::Trace floor =
+            world.trace(to, {to[0], to[1], to[2] - kFloorBelow}, hull.mins, hull.maxs, kWorld, id);
         return floor.fraction < 1.0f;
     };
     const auto start_move = [&](float angle) {

@@ -38,6 +38,27 @@ Npc::Npc(EntityId id, formats::BspEntityPairs kv) : Entity(id, std::move(kv)) {
         set_value("stattemplate", "Werewolf");
     } else if (formats::iequals(classname(), "npc_VRat")) {
         set_value("stattemplate", "Rat");
+    } else if (tzimisce_runner_class(classname())) {
+        // CNPC_VTzimisceRunner::Spawn (0x103c3b30): its template, hatred
+        // of the player (the placed runners' D_NU 0 with it), and every
+        // occlusion level its chase.
+        set_value("stattemplate", "TzimisceCreation3");
+        set_value("player_reaction", "D_HT 10");
+        for (const char* key : {"percent_occluded_wait", "percent_occluded_cover", "percent_occluded_walk",
+                                "percent_occluded_flank"}) {
+            set_value(key, "0");
+        }
+        set_value("percent_occluded_chase", "100");
+        // Its claws: its template's starting kit (items.txt's StartingEquip
+        // TzimisceCreation3) is item_w_tzimisce3_claw alone, which its
+        // Precache precaches, and its Excluded_Equipment table (ClawedForm
+        // required) lets it wield nothing else, not even empty hands. No map
+        // gives a runner other equipment. OpenBL's NPCs fight with their
+        // additionalequipment, so the claws are put there.
+        const std::string_view held = value("additionalequipment");
+        if (held.empty() || held == "0" || formats::iequals(held, "item_w_unarmed")) {
+            set_value("additionalequipment", "item_w_tzimisce3_claw");
+        }
     }
     if (zombie_class(classname())) {
         set_value("additionalequipment", "item_w_zombie_fists");
@@ -305,6 +326,16 @@ bool Npc::input(World& world, std::string_view name, std::string_view parameter,
         world.touch();
         return true;
     }
+    // TriggerCombat (CNPC_VAndreiBlood::InputTriggerCombat, 0x1035dd00):
+    // hw_609_1's Andrei begins his fight as his conversation ends. He hates
+    // the player (AddClassRelationship: CLASS_PLAYER, D_HT, priority 10),
+    // and game::AndreiBlood starts his SCHED_VANDREIBLOOD_WAIT_TO_TELEPORT.
+    if (formats::iequals(name, "TriggerCombat") && andrei_blood_class(classname())) {
+        blood_boss_.activated = true;
+        set_value("player_reaction", "D_HT 10");
+        world.touch();
+        return true;
+    }
     // UseInteresting (InputUseInteresting, 0x102c2a70): whether it goes
     // about its interesting places (docs/scripting/interesting_places.md).
     if (formats::iequals(name, "UseInteresting")) {
@@ -436,6 +467,11 @@ void Npc::save_state(formats::KvNode& out) const {
         formats::add_number(out, "transform_partner", transform_partner_);
         formats::add_value(out, "transform_double", transform_double_ ? "1" : "0");
     }
+    if (blood_boss_.activated || blood_boss_.dying) {
+        formats::add_value(out, "blood_activated", blood_boss_.activated ? "1" : "0");
+        formats::add_value(out, "blood_dying", blood_boss_.dying ? "1" : "0");
+        formats::add_number(out, "blood_hits", blood_boss_.hits);
+    }
     if (patrol_) {
         formats::KvNode& p = formats::add_block(out, "patrol");
         formats::add_value(p, "type", std::to_string(patrol_->type));
@@ -467,6 +503,12 @@ void Npc::load_state(World& world, const formats::KvNode& in) {
     transform_start_ = in.find("transform_start") ? formats::number_of(in, "transform_start") : -1;
     transform_partner_ = transform_start_ >= 0 ? static_cast<EntityId>(formats::number_of(in, "transform_partner")) : kNoEntity;
     transform_double_ = formats::value_of(in, "transform_double") == "1";
+    // Untouchable is not kept: a game loaded mid-teleport starts his
+    // schedule over (game::AndreiBlood).
+    blood_boss_ = {};
+    blood_boss_.activated = formats::value_of(in, "blood_activated") == "1";
+    blood_boss_.dying = formats::value_of(in, "blood_dying") == "1";
+    blood_boss_.hits = in.find("blood_hits") ? static_cast<int>(formats::number_of(in, "blood_hits")) : 0;
     // A save from before NPCs were stood on the floor has those that never
     // moved up where the map has them.
     if (formats::value_of(in, "settled").empty() && position() == origin()) {
@@ -509,6 +551,14 @@ void Npc::load_state(World& world, const formats::KvNode& in) {
             at = sp + 1;
         }
     }
+}
+
+bool andrei_blood_class(std::string_view classname) {
+    return formats::iequals(classname, "npc_VAndreiBlood");
+}
+
+bool tzimisce_runner_class(std::string_view classname) {
+    return formats::iequals(classname, "npc_VTzimisceRunner");
 }
 
 } // namespace openbl::sim

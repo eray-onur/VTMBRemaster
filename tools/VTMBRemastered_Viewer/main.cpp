@@ -48,6 +48,7 @@
 #include "openbl/game/followers.hpp"
 #include "openbl/game/npc_voices.hpp"
 #include "openbl/game/andrei.hpp"
+#include "openbl/game/andrei_blood.hpp"
 #include "openbl/game/chang_brothers.hpp"
 #include "openbl/render/beam_renderer.hpp"
 #include "openbl/sim/beam.hpp"
@@ -1124,6 +1125,8 @@ public:
         scripted_.reset(npc_combat_.graph());
         chang_.reset();
         andrei_.reset();
+        andrei_blood_.reset();
+        andrei_blood_fx_.clear(); // (The map's particles are new.)
         zombies_.reset();
         grab_view_held_ = false;
         boss_bars_.reset();
@@ -1144,8 +1147,9 @@ public:
             // A boss changing shape stands through it (its schedule has no
             // interrupts: SCHED_VSABBATLEADER_TRANSFORM_TO_BEAST).
             const auto* npc = dynamic_cast<const sim::Npc*>(simulation_->entity(id));
-            return chang_.busy(id) || andrei_.busy(id) || still_speaking_ == id || discipline_victims_.held(id) ||
-                   stealth_kill_.victim() == id || (npc && npc->transform_start() >= 0);
+            return chang_.busy(id) || andrei_.busy(id) || andrei_blood_.busy(id) || still_speaking_ == id ||
+                   discipline_victims_.held(id) || stealth_kill_.victim() == id ||
+                   (npc && npc->transform_start() >= 0);
         });
         // Andrei's beast picks his own schedules first at the end of each of
         // the melee's (docs/scripting/andrei.md#his-choice).
@@ -1158,8 +1162,9 @@ public:
         npc_reactions_.set_skip([this](sim::EntityId id) {
             const sim::Player* p = simulation_->player();
             return talking(id) || (p && p->feeding() == id) || feed_animation_.victim() == id ||
-                   stealth_kill_.victim() == id || discipline_victims_.held(id) || discipline_victims_.possessed(id) ||
-                   scripted_.possessed(id) || choreo_.held(id);
+                   stealth_kill_.victim() == id || discipline_victims_.held(id) ||
+                   discipline_victims_.possessed(id) || scripted_.possessed(id) || choreo_.held(id) ||
+                   andrei_blood_.busy(id);
         });
         // NPCs fighting, talking, fed on, being killed or held by a power do
         // not react to the player's acts; nor those in a script that cannot
@@ -1167,8 +1172,9 @@ public:
         simulation_->reactions().set_busy([this](sim::EntityId id) {
             const sim::Player* p = simulation_->player();
             return npc_combat_.fighting(id) || talking(id) || (p && p->feeding() == id) ||
-                   feed_animation_.victim() == id || stealth_kill_.victim() == id || discipline_victims_.held(id) ||
-                   discipline_victims_.possessed(id) || scripted_.shielded(id);
+                   feed_animation_.victim() == id || stealth_kill_.victim() == id ||
+                   discipline_victims_.held(id) || discipline_victims_.possessed(id) ||
+                   scripted_.shielded(id) || andrei_blood_.busy(id);
         });
         // A scripted_sequence that does not override takes no NPC that
         // fights, flees, talks or is held (CanPlaySequence).
@@ -5955,6 +5961,18 @@ private:
                 }
             }
         }
+        // Andrei's in hw_609_1 follow him until a new one of their kind
+        // replaces them (andrei_blood_); gone with him.
+        for (auto it = andrei_blood_fx_.begin(); it != andrei_blood_fx_.end();) {
+            const sim::Entity* e = simulation_->entity(it->first.first);
+            if (!e || e->removed()) {
+                particles_->remove(it->second.index);
+                it = andrei_blood_fx_.erase(it);
+            } else {
+                place_effect(it->second);
+                ++it;
+            }
+        }
         // The player's own timed ones (a cast's Effect_Src_Instant: its
         // first-person particle in the view, its third-person one on the
         // body) in the view they belong to too, as the lasting ones are
@@ -7877,6 +7895,29 @@ private:
                 std::cout << "combat: " << line << "\n";
             }
             lap("npcs: andrei");
+            // Andrei in hw_609_1 (docs/scripting/andrei_blood.md).
+            andrei_blood_.update(
+                *simulation_, npc_actions_, *player, time, dt, melee_rng_,
+                [this](sim::EntityId id) { return zombie_taken(id); },
+                [this](sim::EntityId id) { return in_player_pvs(id); });
+            for (const game::AndreiBlood::Effect& fx : andrei_blood_.take_effects()) {
+                // A new one removes the last of its kind (StartBloodEmitter,
+                // StartSummonEmitter).
+                const auto key = std::make_pair(fx.id, fx.summon);
+                if (const auto old = andrei_blood_fx_.find(key); old != andrei_blood_fx_.end()) {
+                    particles_->remove(old->second.index);
+                    andrei_blood_fx_.erase(old);
+                }
+                // (No bone: his place.)
+                if (auto started =
+                        start_effect(fx.name, static_cast<std::int32_t>(fx.id), fx.bone, false, {}, -1.0f)) {
+                    andrei_blood_fx_.emplace(key, std::move(*started));
+                }
+            }
+            for (const std::string& line : andrei_blood_.take_log()) {
+                std::cout << "combat: " << line << "\n";
+            }
+            lap("npcs: andrei blood");
             // Held by a zombie: the hold's tick, each frame (0x10169960).
             if (player->grabbed_by() != sim::kNoEntity) {
                 player->grab_tick(*simulation_, std::exchange(grab_pressed_, false));
@@ -8315,7 +8356,8 @@ private:
             f.held = discipline_victims_.held(id) || feed_animation_.victim() == id || stealth_kill_.victim() == id ||
                      (p && p->feeding() == id) || e->think_disabled();
             f.talking = talking(id);
-            f.fighting = npc_combat_.fighting(id) || zombies_.driving(id) || werewolf_.driving(id);
+            f.fighting = npc_combat_.fighting(id) || zombies_.driving(id) || werewolf_.driving(id) ||
+                         andrei_blood_.busy(id);
             // (What an NPC plays at its interesting place is no reaction.)
             f.visiting = places_.driving(id);
             f.reacting = npc_reactions_.handling(id) || rats_.driving(id) || (npc_actions_.reacting(id) && !f.visiting);
@@ -8448,6 +8490,10 @@ private:
     game::ChoreoScenes choreo_;
     game::ChangBrothers chang_;
     game::Andrei andrei_{gfs_};
+    // Andrei in hw_609_1 (docs/scripting/andrei_blood.md), and his emitters
+    // by his id and kind (the summon's, or the vanishing's and coming back's).
+    game::AndreiBlood andrei_blood_{gfs_};
+    std::map<std::pair<sim::EntityId, bool>, CharacterEffect> andrei_blood_fx_;
     // The zombies (docs/scripting/zombies.md), and the view while one holds
     // the player: third person, as any grapple is seen.
     game::Zombies zombies_{gfs_};

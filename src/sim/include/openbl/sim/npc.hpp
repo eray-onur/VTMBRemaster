@@ -125,6 +125,23 @@ public:
     // The change over: the boss takes the model and tells of it, the double goes.
     void think(World& world) override;
 
+    // Andrei in hw_609_1 (npc_VAndreiBlood, CNPC_VAndreiBlood;
+    // docs/scripting/andrei_blood.md): what his OnTakeDamage_Alive
+    // (0x1035e6d0, World::hurt_npc) reads. Before TriggerCombat
+    // (InputTriggerCombat, 0x1035dd00) every blow is zeroed; after it each
+    // one counts, and the one that would kill him is zeroed and marks him
+    // dying instead. Untouchable (m_takedamage DAMAGE_NO, game::AndreiBlood
+    // sets it from the middle of his vanishing until he is back), nothing
+    // reaches him at all.
+    struct BloodBoss {
+        bool activated = false;   // m_bActivated.
+        bool dying = false;       // m_bDead.
+        bool untouchable = false; // m_takedamage 0.
+        int hits = 0;             // m_iHitCounter: blows since he last came back.
+    };
+    BloodBoss& blood_boss() { return blood_boss_; }
+    const BloodBoss& blood_boss() const { return blood_boss_; }
+
     void save_state(formats::KvNode& out) const override;
     void load_state(World& world, const formats::KvNode& in) override;
 
@@ -150,6 +167,13 @@ private:
     double transform_start_ = -1;
     EntityId transform_partner_ = kNoEntity;
     bool transform_double_ = false;
+    BloodBoss blood_boss_;
 };
+
+// npc_VAndreiBlood: Andrei's class in hw_609_1.
+bool andrei_blood_class(std::string_view classname);
+// npc_VTzimisceRunner: the Tzimisce's runners (headrunners), hw_609_1 and
+// the Hollywood warrens.
+bool tzimisce_runner_class(std::string_view classname);
 
 } // namespace openbl::sim

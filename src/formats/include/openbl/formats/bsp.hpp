@@ -397,6 +397,12 @@ std::vector<BspEntityPairs> parse_bsp_entity_pairs(std::string_view text);
 // The same, keeping the last value of each key.
 std::vector<BspEntity> parse_bsp_entities(std::string_view text);
 
+// Whether the game has the class: false for those the shipped maps place
+// that vampire.dll makes nothing of (ent_angl, a brush in hw_609_1;
+// ai_script_conditions; ambient_location). Its MapEntity_ParseAllEntities
+// skips them ("Can't init %s"), so they are never drawn, solid or run.
+bool game_class(std::string_view classname);
+
 // Triangulated geometry for one face: positions, texture UVs (normalized by
 // the texdata size), lightmap coordinates and displacement alpha.
 // Displacements are tessellated.

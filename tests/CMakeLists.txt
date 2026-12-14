@@ -11,6 +11,7 @@ add_executable(openbl_tests
     main.cpp
     test_ain.cpp
     test_andrei.cpp
+    test_andrei_blood.cpp
     test_jobs.cpp
     test_animation.cpp
     test_bik.cpp
