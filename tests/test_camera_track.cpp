@@ -328,6 +328,35 @@ TEST_CASE("The player's controller NPC: made, followed, scripted, removed") {
     CHECK(world.player_controller() == sim::kNoEntity);
 }
 
+// The trial's end: its last camera key unhides a trigger_changelevel that
+// covers the whole map, while the trial's controller holds the player still.
+// The held player touches it at its next step, as the original's
+// CBasePlayer::PhysicsSimulate ends each tick in PhysicsTouchTriggers.
+TEST_CASE("Scenes integration: the trial ends in the tutorial, the player held by its controller") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {"Brujah", false, [](std::string_view) {}, {}});
+    session.start("sp_theatre");
+    sim::World& world = session.world();
+    sim::Player& player = *world.player();
+
+    world.queue_input("controller", "CreateControllerNPC", "", 0.0, sim::kNoEntity, sim::kNoEntity);
+    world.advance(0.0);
+    REQUIRE(world.player_controller() != sim::kNoEntity);
+    world.queue_input("tutorial_change", "ScriptUnhide", "", 0.0, sim::kNoEntity, sim::kNoEntity);
+    world.advance(0.0);
+    CHECK_FALSE(world.take_level_change()); // Shown, it touches nothing itself.
+
+    player.move(world, sim::UserCommand{}, 0.1f);
+    const auto change = world.take_level_change();
+    REQUIRE(change);
+    CHECK(change->map == "sp_tutorial_1");
+    CHECK(change->landmark == "tutorial");
+}
+
 // The whole of sp_giovanni_5: the doorway's shot, the brothers' words, the
 // fight's beginning and its end.
 TEST_CASE("Scenes integration: the Chang brothers' chamber, from the doorway to the truck") {

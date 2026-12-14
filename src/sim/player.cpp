@@ -758,13 +758,26 @@ void Player::update_paces(World& world) {
 
 void Player::move(World& world, const UserCommand& given, float dt) {
     // A controller NPC stands in for the player: its commands are dropped
-    // whole (0x10351090), and it is where the NPC is (World::follow_controller).
+    // whole (0x10351090), and it is where the NPC is (World::follow_controller),
+    // touching what it stands in (below).
     if (dead() && (crouched_ || ducking_)) {
         // Dead: out of sneak mode at once, room or not (0x1012709f).
         crouched_ = ducking_ = false;
         duck_fraction_ = 0;
     }
-    if (dt <= 0 || dead() || world.player_controller() != kNoEntity) {
+    if (dt <= 0 || dead()) {
+        return;
+    }
+    if (world.player_controller() != kNoEntity) {
+        // Its commands dropped, the player still touches what it stands in
+        // at each step: CBasePlayer::PhysicsSimulate (0x10155fb0) runs every
+        // tick, whatever the commands hold, and ends in PhysicsTouchTriggers
+        // (0x10156286). So a trigger shown round a player held still is
+        // touched: sp_theatre's change to the tutorial is a map-wide
+        // trigger_changelevel that the trial's last camera key unhides
+        // (ScriptUnhide touches nothing itself: 0x100a8990), the trial's
+        // controller still holding the player.
+        world.update_touches();
         return;
     }
     if (pass_through_ != kNoEntity) {
