@@ -622,6 +622,16 @@ bool Perception::sees_place(World& world, EntityId npc, const formats::Vec3& pla
     return !t.start_solid && t.fraction >= 1.0f;
 }
 
+bool Perception::player_in_view_cone(World& world, EntityId npc) {
+    const Player* p = world.player();
+    if (!p || !world.rules() || !alive_npc(world, npc)) {
+        return false;
+    }
+    const Entity& e = *world.entity(npc);
+    return in_view_cone(npc_eye(world, e), npc_forward(e), player_centre(*p), senses_of(world, npc).fov,
+                        stealth_.cone);
+}
+
 ThreatReading threat_reading(float seek, float vision, float fudge_percent, float distance) {
     ThreatReading r;
     if (seek <= 0) {

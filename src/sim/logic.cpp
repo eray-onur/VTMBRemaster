@@ -1206,6 +1206,48 @@ public:
     }
 };
 
+// logic_squad_condition (CLogicSquadCondition, la_ventruetower_1b's
+// floor_2_vis_check): Test asks whether any member listed in the squad
+// "squad_name" has "condition" now (0x10135c10), with the conditions
+// logic_npc_condition reads; OnTrue, else OnFalse (0x10135d00). An unknown
+// condition ("%s has invalid condition %s!") or squad ("%s was unable to
+// find squad: %s") is reported, and is false.
+class LogicSquadCondition final : public Entity {
+public:
+    using Entity::Entity;
+    bool input(World& world, std::string_view name, std::string_view, EntityId activator, EntityId) override {
+        if (!iequals(name, "Test")) {
+            return false;
+        }
+        fire_output(world, test(world) ? "OnTrue" : "OnFalse", activator);
+        return true;
+    }
+
+private:
+    bool test(World& world) const {
+        const std::string_view condition = value("condition");
+        const bool see = iequals(condition, "COND_SEE_PLAYER"), hear = iequals(condition, "COND_HEAR_PLAYER");
+        if (!see && !hear) {
+            std::fprintf(stderr, "%s has invalid condition %s!\n", targetname().c_str(),
+                         std::string(condition).c_str());
+            return false;
+        }
+        if (!world.squads().exists(value("squad_name"))) {
+            std::fprintf(stderr, "%s was unable to find squad: %s\n", targetname().c_str(),
+                         std::string(value("squad_name")).c_str());
+            return false;
+        }
+        for (const EntityId npc : world.squads().listed(value("squad_name"))) {
+            if (const Awareness* a = world.perception().awareness(npc)) {
+                if (see ? a->sees : a->heard_player_at >= 0 && world.time() - a->heard_player_at < 0.5) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+};
+
 } // namespace
 
 EntityId spawn_from_maker(World& world, EntityId maker, bool force) {
@@ -1263,6 +1305,7 @@ void add_logic_classes(EntityClasses& classes) {
     classes["math_counter"] = make<MathCounter>();
     classes["logic_pythoncheck"] = make<LogicPythonCheck>();
     classes["logic_npc_condition"] = make<LogicNpcCondition>();
+    classes["logic_squad_condition"] = make<LogicSquadCondition>();
     classes["light"] = make<SwitchableLight>();
     classes["light_spot"] = make<SwitchableLight>();
 }

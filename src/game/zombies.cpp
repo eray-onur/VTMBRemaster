@@ -313,6 +313,8 @@ std::vector<NpcBlow> Zombies::update(sim::World& world, NpcActions& actions, con
             z.hits = npc->hits();
             if (npc->last_attacker() == player.id()) {
                 z.enemy = true; // Whatever its type, it turns on the player who struck it.
+                // (Where they are, into its squad's memory: docs/scripting/squads.md.)
+                world.squads().report_seen(id, player.id(), player.feet(), player.velocity(), world.time());
             }
             if (z.doing == Doing::Crawl) {
                 // Struck as it crawls out: no flinch. One that does not
@@ -365,11 +367,21 @@ std::vector<NpcBlow> Zombies::update(sim::World& world, NpcActions& actions, con
             }
             // One that hates the player and sees them takes them for its
             // enemy (the entity's own relationship; AttackPlayer needs none).
+            // In a squad, the squad's memory is its own: once a squadmate
+            // has seen them, it has them too (docs/scripting/squads.md).
+            const sim::Awareness* a = world.perception().awareness(id);
             if (!z.enemy && !fears(type) && std::string_view(e->value("player_reaction")).starts_with("D_HT")) {
-                const sim::Awareness* a = world.perception().awareness(id);
-                if (a && a->sees && type == static_cast<int>(sim::ZombieAi::None)) {
+                const bool told = !player.dead() && world.squads().recall(id, player.id());
+                if (((a && a->sees) || told) && type == static_cast<int>(sim::ZombieAi::None)) {
                     z.enemy = true;
+                    if (told && !(a && a->sees)) {
+                        say(*e, "learns of the player from its squad");
+                    }
                 }
+            }
+            // What it sees of its enemy, its squad knows.
+            if (z.enemy && a && a->sees && !player.dead()) {
+                world.squads().report_seen(id, player.id(), player.feet(), player.velocity(), world.time());
             }
             // The feed lunge.
             if ((type == 0 || type == 1) && z.enemy && z.crawled &&

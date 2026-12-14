@@ -28,6 +28,12 @@ public:
     // The brothers that fight the player, to `time`.
     void update(sim::World& world, NpcActions& actions, NpcCombat& combat, sim::Player& player, float time, float dt,
                 std::mt19937& rng);
+    // His SelectSchedule (0x1036b250) at the end of a melee schedule
+    // (NpcCombat::set_chooser), before the melee's own choice: true if he
+    // begins a move of his own (the united attack, the jump attack, the
+    // teleport, the super jump), which busy() then says.
+    bool choose(sim::World& world, NpcActions& actions, NpcCombat& combat, const sim::Player& player,
+                sim::EntityId id, float time);
 
     // In one of its moves: nothing else moves, turns or animates it.
     bool busy(sim::EntityId id) const;
@@ -95,7 +101,6 @@ private:
         float last_jump = 0, last_united = 0, united_until = 0;
         bool thrown = false;
         bool fresh = false; // A move of his has just ended: he chooses again wherever he is.
-        std::uint32_t choices_seen = 0; // NpcCombat::choices as last looked at.
     };
     void find(sim::World& world);
     Brother* other(const Brother& b);
@@ -111,6 +116,13 @@ private:
     void begin_teleport(sim::World& world, NpcActions& actions, Brother& b, Plan plan, bool emergency, float time,
                         std::string_view why = {});
     void begin_jump(sim::World& world, Brother& b, Plan plan, const formats::Vec3& node);
+    // COND_ENEMY_UNREACHABLE (IsUnreachable, 0x1036e6f0): one in the pit,
+    // the other on the gallery.
+    bool unreachable(const formats::Vec3& at, const formats::Vec3& player) const;
+    // SelectSchedule's own moves, in its order: true if one began.
+    // `blocked`: the melee's choice was the teleport past his brother.
+    bool select(sim::World& world, NpcActions& actions, NpcCombat& combat, const sim::Player& player,
+                Brother& b, float time, bool blocked);
     void run(sim::World& world, NpcActions& actions, NpcCombat& combat, sim::Player& player, Brother& b, float time,
              float dt, std::mt19937& rng);
     void say(const sim::World& world, const Brother& b, std::string_view what);

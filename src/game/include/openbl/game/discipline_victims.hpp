@@ -88,6 +88,8 @@ private:
     std::map<sim::EntityId, Victim> victims_;
     std::set<sim::EntityId> possessed_;
     std::set<sim::EntityId> calm_;
+    // Cut off from its squad by its hit (D_DISCONNECT_SQUAD), until the hit ends.
+    std::set<sim::EntityId> cut_off_;
     std::vector<std::string> log_;
 };
 

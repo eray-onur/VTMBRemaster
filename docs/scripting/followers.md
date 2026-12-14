@@ -78,7 +78,7 @@ OpenBL: `game::possess`, run by `game::DisciplineVictims` on the hit, which keep
 *OpenBL's:*
 - `!enemy` names no one (the sim keeps no NPC's enemy), so it disbands;
 - an NPC's item in hand is its `additionalequipment`;
-- SetFollowerBoss's other effects are left out: forgetting its enemy and memory, the flags `0x3008` at `+0x5b84` (meaning unknown), and the refusal of an NPC in a squad (OpenBL has no squads).
+- SetFollowerBoss's other effects are left out: forgetting its enemy and memory, and the flags `0x3008` at `+0x5b84` (meaning unknown). The refusal of an NPC in a squad is built ([squads.md](squads.md#joining)).
 
 *Not built yet:* the pedestrians' reset on coming back into a map, the warnings the original prints.
 

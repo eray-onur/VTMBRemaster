@@ -355,7 +355,7 @@ public:
     // they see meanwhile.
     void set_busy(std::function<bool(sim::EntityId)> busy) { busy_ = std::move(busy); }
     // NPCs whose own SelectSchedule comes before the melee's choice
-    // (game::Andrei): at the end of each of its melee schedules it is asked
+    // (game::Andrei, game::ChangBrothers): at the end of each of its melee schedules it is asked
     // first, and true means it began a move of its own (busy from then on).
     void set_chooser(std::function<bool(sim::EntityId)> chooser) { chooser_ = std::move(chooser); }
     // When NPC `id`'s last melee attack began (m_flLastAttackTime, stamped
@@ -527,6 +527,9 @@ private:
         formats::Vec3 known{}, goal{};
         float lost_at = -1;
         double struck_at = -1; // World time it was last struck: it knows where from for a moment.
+        // World time it last gave up a hunt: its squad's older news of the
+        // player does not set it on them again.
+        double gave_up_at = -1;
         enum class Hunt { None, Chase, Look, Wait } hunt = Hunt::None;
         float hunt_until = 0;
         formats::Vec3 stood{}; // Its progress: where it last moved from, and when.

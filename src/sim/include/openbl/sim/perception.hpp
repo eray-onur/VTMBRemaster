@@ -305,6 +305,10 @@ public:
     // `line_of_sight` false: what is between is not asked (a zombie's look
     // at its enemy, CNPC_VZombie::FVisible, 0x103e0bc0).
     bool sees_player(World& world, EntityId npc, bool line_of_sight = true);
+    // FInViewCone alone (the troika's, 0x102b4540, on FinViewCone3dNew):
+    // the player within the NPC's view cone, as its senses and the
+    // player's stealth have it, however far and whatever is between.
+    bool player_in_view_cone(World& world, EntityId npc);
     // Whether an NPC sees a place: within its view cone (its own, unshrunk)
     // and in clear sight from its eyes through NPCs and the player (what
     // stands at the place): the static acts' test (0x1028ebc0).

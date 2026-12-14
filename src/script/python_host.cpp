@@ -1304,6 +1304,41 @@ PyObject* vampire_IsPCMalk(PyObject*, PyObject*) {
     return PyInt_FromLong(pc && pc->current("Clan") == *sim::clan_number("Malkavian") ? 1 : 0);
 }
 
+PyObject* vampire_SquadSeesPlayer(PyObject*, PyObject* args) {
+    char* name = nullptr;
+    if (!PyArg_ParseTuple(args, cs("s:SquadSeesPlayer"), &name)) {
+        return nullptr;
+    }
+    // 0x10196f30: 1 if an NPC within 4096 units of the player, in the squad
+    // of that name (without case), has the player in its view cone
+    // (FInViewCone: no line of sight is asked for). No shipped script
+    // calls it. (The original reads the squad's name of every NPC there, in
+    // a squad or not, and so would fault at one in none; OpenBL passes
+    // over those.)
+    sim::World* world = g_host->world;
+    const sim::Player* player = world ? world->player() : nullptr;
+    if (!player) {
+        return PyInt_FromLong(0);
+    }
+    const formats::Vec3 at = player->feet();
+    for (const sim::EntityId id : world->ids_of<sim::Npc>()) {
+        const sim::Entity* e = world->entity(id);
+        if (!e || e->removed()) {
+            continue;
+        }
+        const formats::Vec3 o = e->position();
+        const float dx = o[0] - at[0], dy = o[1] - at[1], dz = o[2] - at[2];
+        const std::string_view squad = world->squads().squad_of(id);
+        if (dx * dx + dy * dy + dz * dz > 4096.0f * 4096.0f || squad.empty() || !sim::iequals(squad, name)) {
+            continue;
+        }
+        if (world->perception().player_in_view_cone(*world, id)) {
+            return PyInt_FromLong(1);
+        }
+    }
+    return PyInt_FromLong(0);
+}
+
 PyMethodDef vampire_functions[] = {
     {cs("FindEntityByName"), vampire_FindEntityByName, METH_VARARGS,
      cs("FindEntityByName(name) -> the entity so named, or None")},
@@ -1323,6 +1358,8 @@ PyMethodDef vampire_functions[] = {
     {cs("OneOfSet"), vampire_OneOfSet, METH_VARARGS,
      cs("OneOfSet(which, of) -> 1 for one of `of` choices, changing each frame")},
     {cs("IsPCMalk"), vampire_IsPCMalk, METH_VARARGS, cs("Returns 1 if the player is Malkavian, otherwise returns 0.")},
+    {cs("SquadSeesPlayer"), vampire_SquadSeesPlayer, METH_VARARGS,
+     cs("Returns 1 if NPCs in the squad can see the player.")},
     {nullptr, nullptr, 0, nullptr},
 };
 

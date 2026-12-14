@@ -17,6 +17,7 @@
 #include "openbl/sim/reactions.hpp"
 #include "openbl/sim/script_host.hpp"
 #include "openbl/sim/sound.hpp"
+#include "openbl/sim/squads.hpp"
 #include "openbl/formats/particle_impact_table.hpp"
 #include "openbl/formats/surface_properties.hpp"
 #include "openbl/formats/zip.hpp"
@@ -402,6 +403,10 @@ public:
     // The cops' response to the crimes NPCs saw (docs/scripting/reactions.md#cops).
     CopResponse& cops() { return cops_; }
     const CopResponse& cops() const { return cops_; }
+    // The NPCs' squads and what each remembers of its enemies
+    // (openbl/sim/squads.hpp; docs/scripting/squads.md).
+    Squads& squads() { return squads_; }
+    const Squads& squads() const { return squads_; }
     void criminal_act(int level, double seconds = -1, std::string_view name = {}) {
         acts_.criminal_act(time_, level, seconds, name);
     }
@@ -1211,6 +1216,7 @@ private:
     PlayerActs acts_;
     Reactions reactions_;
     CopResponse cops_;
+    Squads squads_;
     Frenzy frenzy_;
     PhysicsProps physics_;
     DisciplineHits discipline_hits_;

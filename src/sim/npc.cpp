@@ -9,10 +9,13 @@
 #include "openbl/sim/zombie.hpp"
 
 #include <algorithm>
+#include <cstdio>
 #include <cstdlib>
 #include <random>
 #include <string>
 #include <tuple>
+#include <utility>
+#include <vector>
 
 namespace openbl::sim {
 namespace {
@@ -192,6 +195,13 @@ EntityId Npc::follower_boss(const World& world) const {
     if (!boss_resolved_) {
         boss_resolved_ = true;
         boss_ = resolve_follower_boss(world, id(), value("follower_boss"));
+        // A boss is refused to an NPC in a squad (0x102c4580).
+        if (boss_ != kNoEntity && !world.squads().squad_of(id()).empty()) {
+            boss_ = kNoEntity;
+            std::fprintf(stderr,
+                         "%s - Followers can not be in squads.  This functionality not implemented.\n",
+                         targetname().c_str());
+        }
     }
     return boss_;
 }
@@ -250,9 +260,49 @@ bool Npc::input(World& world, std::string_view name, std::string_view parameter,
     }
     if (formats::iequals(name, "SetFollowerBoss")) {
         set_value("follower_boss", std::string(parameter));
-        boss_ = resolve_follower_boss(world, id(), parameter);
-        boss_resolved_ = true;
+        boss_resolved_ = false;
+        (void)follower_boss(world);
         world.touch();
+        return true;
+    }
+    // TweakParam ("SQUAD stern"; InputTweakParam, 0x1029ea40): its text cut
+    // at spaces and commas, the first word a key and the second its value
+    // (ProcessTweakParam, 0x1029aa10, the key without case). SQUAD
+    // (0x1029a930): out of its squad and into the one named, made if there
+    // is none, whatever its class (docs/scripting/squads.md); kept in its
+    // squadname for saves. The other keys are not built (VISION and
+    // HEARING, 196 of the 213 uses in the maps; NPCPERCEPTION, CAPABILITIES,
+    // GOALS, IPGROUPS, HINTGROUPS, TPMOVETIMER, IGNOREATTACK, NOALERTSTATE).
+    if (formats::iequals(name, "TweakParam")) {
+        std::vector<std::string> words;
+        std::string word;
+        for (const char ch : parameter.substr(0, 255)) {
+            if (ch == ' ' || ch == ',') {
+                if (!word.empty()) {
+                    words.push_back(std::exchange(word, {}));
+                }
+            } else {
+                word += ch;
+            }
+        }
+        if (!word.empty()) {
+            words.push_back(std::move(word));
+        }
+        if (words.size() < 2) {
+            std::fprintf(stderr,
+                         "ERROR: %s - Argument to ProcessTweakParam(%s) is in the wrong format.\nShould be "
+                         "'Param Value'\n",
+                         targetname().c_str(), std::string(parameter).c_str());
+            return true;
+        }
+        if (formats::iequals(words[0], "SQUAD")) {
+            world.squads().join(id(), words[1]);
+            set_value("squadname", words[1]);
+            world.touch();
+        } else {
+            std::fprintf(stderr, "TweakParam %s %s on %s: not built\n", words[0].c_str(), words[1].c_str(),
+                         targetname().c_str());
+        }
         return true;
     }
     if (formats::iequals(name, "SetFollowerType")) {

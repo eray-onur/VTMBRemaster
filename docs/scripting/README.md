@@ -60,7 +60,8 @@ Every name below is imported into `__main__`, so scripts call them bare or as `_
 | `cvar.NAME`, `cvar.NAME = VALUE` | A console variable, read and set (the patch's `cvar.sv_runscale = 1.2`, `cvar.feedvision = 0`, `__main__.cvar.name` for the player's name). | A table (`set_cvar`, `cvar`): reads give what the game or a script set, as a string, and an unknown name raises `AttributeError`; the viewer sets `name` to the character's |
 | `IsPCMalk()` | 1 if the player is Malkavian, otherwise 0; `None` with no player (`0x10196bb0`: the player's character template against `Player_Malkavian`). Nine news stories test it ([news.md](news.md)). | Yes, by the player's clan |
 | `OneOfSet(which, of)` | 1 for one of `of` choices a frame ([formats/dialogue.md](../formats/dialogue.md)). | Yes |
-| `SquadSeesPlayer`, the `*_Open` flags | Named in the DLL; unused by the shipped scripts or not yet understood. | No |
+| `SquadSeesPlayer(name)` | 1 if an NPC within 4096 units of the player, in the squad of that name, has the player in its view cone (`0x10196f30`; no line of sight asked). No shipped script calls it. | Yes ([squads.md](squads.md#entities-and-script)) |
+| the `*_Open` flags | Named in the DLL; unused by the shipped scripts or not yet understood. | No |
 
 ## Entities
 

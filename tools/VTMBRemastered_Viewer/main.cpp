@@ -1173,11 +1173,16 @@ public:
                    discipline_victims_.held(id) || stealth_kill_.victim() == id ||
                    (npc && npc->transform_start() >= 0);
         });
-        // Andrei's beast picks his own schedules first at the end of each of
-        // the melee's (docs/scripting/andrei.md#his-choice).
+        // Andrei's beast and the Chang brothers pick their own schedules
+        // first at the end of each of the melee's
+        // (docs/scripting/andrei.md#his-choice, chang_brothers.md#who-does-what).
         npc_combat_.set_chooser([this](sim::EntityId id) {
             sim::Player* p = simulation_->player();
-            return p && andrei_.choose(*simulation_, npc_actions_, npc_combat_, *p, id, fight_clock_, melee_rng_);
+            if (!p) {
+                return false;
+            }
+            return andrei_.choose(*simulation_, npc_actions_, npc_combat_, *p, id, fight_clock_, melee_rng_) ||
+                   chang_.choose(*simulation_, npc_actions_, npc_combat_, *p, id, fight_clock_);
         });
         // Nor does the NPC talked to, one held, or one in a script react to
         // what it hears.

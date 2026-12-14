@@ -108,6 +108,15 @@ void DisciplineVictims::begin(sim::World& world, NpcActions& actions, NpcCombat&
     if (const sim::Character* c = world.character(hit.target); c && sim::dead(*c)) {
         return;
     }
+    // Mesmerize's and Brainwipe's TASK_DISCONNECT_FROM_SQUAD (0x102a5370)
+    // and DoPossession (0x102c5200) cut it off from its squad
+    // (docs/scripting/squads.md), with the flag D_DISCONNECT_SQUAD that the
+    // hit's end looks for.
+    if (formats::iequals(s, "SCHED_TROIKA_D_MESMERIZE") || formats::iequals(s, "SCHED_TROIKA_D_BRAINWIPE") ||
+        formats::iequals(s, "SCHED_TROIKA_D_POSSESSION")) {
+        world.squads().disconnect(hit.target);
+        cut_off_.insert(hit.target);
+    }
     // The ones that are no chain.
     if (formats::iequals(s, "SCHED_TROIKA_D_BLOODSHOT_KNOCKBACK") ||
         formats::iequals(s, "SCHED_TROIKA_D_BURROWING_BEETLE")) {
@@ -214,6 +223,10 @@ bool DisciplineVictims::start_chain(sim::World& world, NpcActions& actions, NpcC
 
 void DisciplineVictims::end(sim::World& world, NpcActions& actions, NpcCombat& combat, const sim::DisciplineHit& hit,
                             float time) {
+    // Back in its squad, at any end of its hit (0x101def94).
+    if (cut_off_.erase(hit.target) != 0) {
+        world.squads().reconnect(hit.target);
+    }
     const bool was_possessed = possessed_.erase(hit.target) != 0;
     const sim::Character* c = world.character(hit.target);
     if (!c || sim::dead(*c)) {

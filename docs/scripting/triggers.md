@@ -94,7 +94,7 @@ The Bloodlines handler was not read; this is Source's.
 
 **`logic_pythoncheck`** (Bloodlines', 51 in 19 maps): `Test` evaluates its `python_script` in the scripts' `__main__` and fires `OnTrue` or `OnFalse`. The scripts test story state: `G.Kiki_Rescued == 1`, `IsDead("Chunk")`, `G.Story_State == 110 and FindPlayer().HasItem("item_k_sarcophagus_key")`; their quotes are escaped as `\"` in the entity lump, which the parser keeps. A script that raises fires neither output; its traceback goes to the script output. Code: `World::check_script`, `ScriptHost::check`.
 
-**`logic_npc_condition`** (Bloodlines', 3 in `hw_tawni_1` and `la_ventruetower_1b`): `Test` asks whether `target_npc` has `condition` now, as its senses have it ([perception.md](perception.md)): `COND_SEE_PLAYER` (it sees the player) or `COND_HEAR_PLAYER` (it heard them within half a second). It fires `OnTrue` or `OnFalse`. Other conditions are reported as `vampire.dll` reports them (`%s has invalid condition %s!`). The half second is OpenBL's.
+**`logic_npc_condition`** (Bloodlines', 3 in `hw_tawni_1` and `la_ventruetower_1b`): `Test` asks whether `target_npc` has `condition` now, as its senses have it ([perception.md](perception.md)): `COND_SEE_PLAYER` (it sees the player) or `COND_HEAR_PLAYER` (it heard them within half a second). It fires `OnTrue` or `OnFalse`. Other conditions are reported as `vampire.dll` reports them (`%s has invalid condition %s!`). The half second is OpenBL's. **`logic_squad_condition`** asks the same of a squad's listed members ([squads.md](squads.md#entities-and-script)).
 
 ## Not yet
 

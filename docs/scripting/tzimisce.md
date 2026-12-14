@@ -8,7 +8,7 @@ Under Hollywood the player fights the Tzimisce's fleshcrafted creations. There a
 | `npc_VTzimisceHeadClaw` (the second) | `TzimisceCreation2` | `creation2/creation2_full.mdl` | hw_warrens_3 (3), hw_warrens_4 (4), la_bradbury_2 (1) | [here](#the-second-creation) |
 | `npc_VTzimisceRunner` (the third) | `TzimisceCreation3` | `creation3/tzim3.mdl` | hw_warrens_3, hw_warrens_4, hw_609_1 | [andrei_blood.md](andrei_blood.md#the-summon-the-piles-the-runners) |
 
-Done so far: the first creation's fight, chase, hiding, hunt, bodies, voice and steps; the second creation's head and claw, its slow, its charge, its backing off, its hunt for the player and its steps. Not built: the second creation's [squad](#not-built). Neither has been played against the original yet.
+Done so far: the first creation's fight, chase, hiding, hunt, bodies, voice and steps; the second creation's head and claw, its slow, its charge, its backing off, its hunt for the player, its squad and its steps. Neither has been played against the original yet.
 
 ## The first creation
 
@@ -261,6 +261,12 @@ Its walk's events 2050 and 2051 (`HandleAnimEvent`, `0x103c1540`) shake the scre
 
 The base's: its slow ends (`Event_Killed`, `0x103c1d50`), and it gives up its place in the melee. Then the template's burning death, or a body gone limp.
 
-### Not built
+### Its squad
 
-- **Its squad** (`squadname`, `SCHED_TROIKA_CHASE_ENEMY_SQUAD`): no squads in OpenBL yet. They are shared by most of the game's fighting NPCs, the warrens' runners with these creations among them ([squads.md](squads.md)).
+The second creation joins its `squadname` (`hw_warrens_3`'s `tz` and `tz4`, `hw_warrens_4`'s `tz4`, with runners; `la_bradbury_2`'s `fatguysteam`), and its memory of the player is its squad's ([squads.md](squads.md)):
+
+- What it sees, and where the player is when they strike it, goes into the squad's memory.
+- A squadmate's sighting it had not known of makes the player its new enemy ("learns of the player from its squad"), wherever it stands. The place and time are the squad's.
+- While its squad sees the player (`COND_SQUAD_SEE_ENEMY`), its idle, alert, last-known-place chase and waits are interrupted, and the occluded choice takes `SCHED_TROIKA_CHASE_ENEMY_SQUAD` over the chase to where it last saw them: tolerance 24, a run at the player, `ChaseFailed` if no way is found. Out of reach, it still waits.
+
+The first creation's class never joins a squad (its `Spawn` gives it no `bits_CAP_SQUAD`), so `hw_warrens_4`'s first creations in `final_squad`, `tz3` and `tz5` fight alone, as in the original.

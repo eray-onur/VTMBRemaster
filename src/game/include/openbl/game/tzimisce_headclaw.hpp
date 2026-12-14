@@ -125,6 +125,9 @@ class TzimisceHeadClaw {
         // SCHED_TROIKA_MOVE_FOR_CLEAR_SHOT_NOEX: its circling is ACT_IDLE
         // (its StartTask), so it idles a think and chooses again.
         MoveForClearShot,
+        // SCHED_TROIKA_CHASE_ENEMY_SQUAD: out of its sight while its squad
+        // sees the player, at them (docs/scripting/squads.md).
+        ChaseSquad,
     };
     State state(sim::EntityId id) const;
     Sched schedule(sim::EntityId id) const;
@@ -153,9 +156,11 @@ class TzimisceHeadClaw {
     // `extended`: COND_EXTENDED_BLOCKED_BY_FRIEND, an NPC in its line of
     // fire 2.5 s on (after the occluded choice, before the far one: it
     // moves for a clear shot). Blocked at all counts as `waiting`.
+    // `squad_sees`: COND_SQUAD_SEE_ENEMY, its squad seeing the player: the
+    // occluded choice runs at them rather than to where it last saw them.
     static Sched ranged_choice(bool in_melee, float distance, bool occluded, bool unreachable, int roll,
                                bool place, bool reload = false, bool waiting = false, int step_roll = 99,
-                               bool extended = false);
+                               bool extended = false, bool squad_sees = false);
 
     // vampire.dll's figures.
     static constexpr float kThink = 0.1f;
@@ -199,6 +204,7 @@ class TzimisceHeadClaw {
         float interrupt_at = -1;     // TASK_SET_INTERRUPT_TIME's moment.
         bool interrupt_time = false; // COND_INTERRUPT_TIME.
         bool enemy = false, provoked = false, sees = false, new_enemy = false, lost = false;
+        bool squad_sees = false; // COND_SQUAD_SEE_ENEMY.
         float lost_at = -1;
         formats::Vec3 known{};
         std::optional<formats::Vec3> unreachable_at; // The player's place when no way led there,

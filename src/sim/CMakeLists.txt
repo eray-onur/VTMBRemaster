@@ -29,6 +29,7 @@ add_library(openbl_sim
     scene.cpp
     scripted.cpp
     signs.cpp
+    squads.cpp
     sound.cpp
     stealth_kill.cpp
     triggers.cpp

@@ -64,10 +64,11 @@ float spread_radius(const formats::DisciplineTarget& power) {
 
 // Whether `id` is a friend of `user` as a power's No_Friends has it
 // (CanAffect, vampire.dll 0x101e1b9e: the two have the same boss, one is
-// the other's, or they share a squad): here, a follower of theirs.
+// the other's, or they share a squad): here, a follower of theirs, or one
+// of its squad (docs/scripting/squads.md).
 bool friend_of(const World& world, EntityId id, EntityId user) {
     const Npc* npc = dynamic_cast<const Npc*>(world.entity(id));
-    return npc && npc->follower_boss(world) == user;
+    return npc && (npc->follower_boss(world) == user || world.squads().same_squad(id, user));
 }
 
 // A stat's table at `index`, held within it ("Clamping" 1).

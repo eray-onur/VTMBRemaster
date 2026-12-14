@@ -145,6 +145,11 @@ bool NpcCombat::hates(const sim::World& world, sim::EntityId a, sim::EntityId b)
     if (a == b) {
         return false;
     }
+    // A squadmate is never an enemy (UpdateEnemyMemory, 0x102709c0, refuses
+    // one; docs/scripting/squads.md).
+    if (world.squads().same_squad(a, b)) {
+        return false;
+    }
     const sim::Player* p = world.player();
     const sim::EntityId player = p ? p->id() : sim::kNoEntity;
     // Without the followers' rules: x hates the player as above; an NPC
@@ -195,8 +200,9 @@ bool NpcCombat::choose_foe(sim::World& world, sim::EntityId id, Fighter& f, cons
     std::optional<sim::EntityId> best; // kNoEntity: the player.
     float nearest = 1e30f;
     if (player_hated) {
+        // Seen, or remembered by its squad (BestEnemy over the squad's memory).
         const sim::Awareness* a = world.perception().awareness(id);
-        if (!a || a->sees || f.foe == sim::kNoEntity) {
+        if (!a || a->sees || f.foe == sim::kNoEntity || world.squads().recall(id, p->id())) {
             best = sim::kNoEntity;
             nearest = std::hypot(p->feet()[0] - at[0], p->feet()[1] - at[1]);
         }
@@ -209,7 +215,8 @@ bool NpcCombat::choose_foe(sim::World& world, sim::EntityId id, Fighter& f, cons
             const sim::Entity& o = *world.entity(x);
             const formats::Vec3 to = o.position();
             const float d = std::hypot(to[0] - at[0], to[1] - at[1]);
-            if (d < nearest && d <= kSight && sees_npc(world, id, e, Foe::of(world, o))) {
+            if (d < nearest && (world.squads().recall(id, x) ||
+                                (d <= kSight && sees_npc(world, id, e, Foe::of(world, o))))) {
                 nearest = d;
                 best = x;
             }
@@ -1056,8 +1063,10 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
             !sim::npc_character_class(e->classname()) || !std::string_view(e->value("player_reaction")).starts_with("D_HT")) {
             continue;
         }
+        // (However far, when its squad remembers the player: below.)
         const formats::Vec3 at = e->position();
-        if (std::hypot(at[0] - player_feet[0], at[1] - player_feet[1]) > kSight) {
+        if (std::hypot(at[0] - player_feet[0], at[1] - player_feet[1]) > kSight &&
+            !world.squads().recall(id, player.id())) {
             continue;
         }
         // Armed or not, it is looked at once; armed, it fights once it sees
@@ -1102,12 +1111,16 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
         // as its senses have it (docs/scripting/perception.md), within its
         // sight and view cone, in clear sight, not Obfuscated from it. One
         // that hears the player turns to where the noise was.
+        // In a squad, the squad's memory is its own (GetEnemies): once a
+        // squadmate has seen the player, it has them for its enemy too
+        // (BestEnemy takes any it hates there), wherever it is.
         if (f.next_look >= 0 && foe.player) {
             if (time < f.next_look) {
                 continue;
             }
             const sim::Awareness* a = world.perception().awareness(id);
-            if (!a || !a->sees) {
+            const sim::SquadEnemy* told = world.squads().recall(id, player.id());
+            if ((!a || !a->sees) && !(told && told->seen_at > f.gave_up_at)) {
                 if (a && a->heard_player_at >= 0 && world.time() - a->heard_player_at < 0.5 &&
                     !(handled_ && handled_(id))) {
                     const float yaw = std::atan2(a->heard_from[1] - at[1], a->heard_from[0] - at[0]) * 57.29578f;
@@ -1132,6 +1145,9 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
         const bool sees = (foe.player ? !a || a->sees : sees_npc(world, id, *e, foe)) || touching ||
                           (f.struck_at >= 0 && world.time() - f.struck_at < kStruckKnowledge);
         if (sees) {
+            // What it sees, its squad knows (openbl/sim/squads.hpp).
+            world.squads().report_seen(id, foe.id(), target,
+                                       foe.player ? player.velocity() : formats::Vec3{0, 0, 0}, world.time());
             f.known = target;
             if (f.lost_at >= 0) {
                 log_.push_back(name_of(*e) + " sees " + foe_name + " again");
@@ -1159,7 +1175,28 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
                     f.moved_at = time;
                 }
             }
+            // Its squad's memory: seen by a squadmate since it last knew,
+            // where and when are the squad's (their true place for 2.5 s
+            // after). While its squad sees them (COND_SQUAD_SEE_ENEMY) a
+            // lone hunt is broken off and it runs at them
+            // (SCHED_TROIKA_CHASE_ENEMY_SQUAD, the occluded choice's
+            // pick then; OpenBL's NPCs always chase, docs/scripting/melee.md).
+            if (const sim::SquadEnemy* told = world.squads().recall(id, foe.id())) {
+                const float told_at = time - static_cast<float>(world.time() - told->seen_at);
+                if (told_at > f.lost_at) {
+                    f.lost_at = told_at;
+                    f.known = told->known;
+                    if (f.hunt != Fighter::Hunt::Chase && world.squads().sees(id, foe.id(), world.time())) {
+                        f.hunt = Fighter::Hunt::Chase;
+                        f.path.clear();
+                        f.stood = at;
+                        f.moved_at = time;
+                        log_.push_back(name_of(*e) + " runs at " + foe_name + ", seen by its squad");
+                    }
+                }
+            }
             if (time - f.lost_at >= kDiscard) {
+                f.gave_up_at = world.time();
                 f.cover = {};
                 log_.push_back(name_of(*e) + " gives up the hunt");
                 if (!foe.player) {

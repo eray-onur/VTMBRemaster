@@ -246,6 +246,7 @@ void World::save_state(formats::KvNode& out) const {
         queue.pop();
     }
     physics_.save_state(formats::add_block(out, "physics"));
+    squads_.save_state(formats::add_block(out, "squads"));
     if (!converted_.empty()) {
         // Each with its debris flag and its pose (its class's own state,
         // a door's, would put it back where the class had it).
@@ -457,6 +458,7 @@ void World::load_state(const formats::KvNode& in) {
         }
     }
     physics_.load_state(*this, formats::block_of(in, "physics"));
+    squads_.load_state(*this, formats::block_of(in, "squads"));
     if (const formats::KvNode* npcs = formats::block_of(in, "npcs")) {
         for (const formats::KvNode& sheet : npcs->children) {
             if (Character* c = character(static_cast<EntityId>(std::strtol(sheet.key.c_str(), nullptr, 10)))) {
@@ -601,6 +603,9 @@ void World::touch_props() {
 void World::advance(double seconds) {
     follow_controller();
     touch_npcs();
+    // What the NPCs saw since the last step, into their squads' memories,
+    // before anything reads them (openbl/sim/squads.hpp).
+    squads_.advance(*this);
     const double end = time_ + std::max(seconds, 0.0);
     for (std::size_t step = 0; step < kMaxStepsPerAdvance; ++step) {
         double think_time = std::numeric_limits<double>::infinity();

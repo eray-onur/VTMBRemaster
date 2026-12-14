@@ -124,7 +124,8 @@ std::optional<sim::MeleeWeapon> item_weapon(const sim::Rules& rules, const std::
 
 TzimisceHeadClaw::Sched TzimisceHeadClaw::ranged_choice(bool in_melee, float distance, bool occluded,
                                                         bool unreachable, int roll, bool place, bool reload,
-                                                        bool waiting, int step_roll, bool extended) {
+                                                        bool waiting, int step_roll, bool extended,
+                                                        bool squad_sees) {
     if (in_melee) {
         return Sched::SwitchToMelee;
     }
@@ -162,7 +163,13 @@ TzimisceHeadClaw::Sched TzimisceHeadClaw::ranged_choice(bool in_melee, float dis
     if (occluded) {
         // The occluded selector (0x102b8320): its percent_occluded, forced
         // by its Spawn to the chase alone; out of reach as well, a wait.
-        return unreachable ? Sched::WaitForOccluded : Sched::ChaseLkp;
+        // While its squad sees the player, the chase is at them
+        // (SCHED_TROIKA_CHASE_ENEMY_SQUAD: the flank's share and the
+        // chase's both take it then), else to where it last saw them.
+        if (unreachable) {
+            return Sched::WaitForOccluded;
+        }
+        return squad_sees ? Sched::ChaseSquad : Sched::ChaseLkp;
     }
     if (extended) {
         return Sched::MoveForClearShot; // COND_EXTENDED_BLOCKED_BY_FRIEND (0x102b80be).
@@ -478,6 +485,11 @@ void TzimisceHeadClaw::gather(sim::World& world, sim::Player& player, sim::Entit
         flat(at, feet) < sim::npc_hull(*e).maxs[0] + 32.0f && std::abs(at[2] - feet[2]) < 72.0f;
     const bool sees = !player.dead() && ((a && a->sees) || touching);
     c.new_enemy = false;
+    // In a squad, its memory is the squad's (docs/scripting/squads.md):
+    // what it sees, the squad knows (at the world's next step).
+    if (sees) {
+        world.squads().report_seen(id, player.id(), feet, player.velocity(), world.time());
+    }
     if (sees) {
         if (!c.enemy) {
             c.new_enemy = true;
@@ -505,6 +517,27 @@ void TzimisceHeadClaw::gather(sim::World& world, sim::Player& player, sim::Entit
             say(world, id, "has lost the player");
         }
     }
+    // What a squadmate saw since it last knew where the player was: the
+    // place and the time are the squad's (their true place for 2.5 s
+    // after). Unknown or forgotten to it, they are its new enemy
+    // (BestEnemy over the squad's memory).
+    const sim::SquadEnemy* told = player.dead() ? nullptr : world.squads().recall(id, player.id());
+    if (!sees && told) {
+        const float told_at = time - static_cast<float>(world.time() - told->seen_at);
+        if (told_at > c.lost_at) {
+            if (!c.enemy || c.lost) {
+                c.new_enemy = true;
+                say(world, id, "learns of the player from its squad");
+            }
+            c.enemy = true;
+            c.lost = false;
+            c.lost_at = told_at;
+            c.known = told->known;
+            c.known_velocity = told->velocity;
+            c.last_news = time;
+        }
+    }
+    c.squad_sees = sees || (told && world.squads().sees(id, player.id(), world.time()));
     c.sees = sees;
     c.hurt = c.hurt_heavy = false;
     const float health = static_cast<float>(ch->current("Health"));
@@ -515,6 +548,11 @@ void TzimisceHeadClaw::gather(sim::World& world, sim::Player& player, sim::Entit
         if (npc->last_attacker() == player.id() && !c.enemy) {
             c.enemy = c.new_enemy = true;
             c.known = feet;
+        }
+        if (npc->last_attacker() == player.id()) {
+            // (Struck: where the player is goes into its memory, the
+            // squad's, as NpcCombat's blows tell it.)
+            world.squads().report_seen(id, player.id(), feet, player.velocity(), world.time());
         }
         c.last_news = time;
     }
@@ -625,7 +663,7 @@ bool TzimisceHeadClaw::interrupted(sim::World& world, const sim::Player& player,
         return true;
     case Sched::IdleStand:
     case Sched::AlertFace:
-        return c.new_enemy || c.hurt || (c.sched == Sched::IdleStand && c.heard);
+        return c.new_enemy || c.hurt || c.squad_sees || (c.sched == Sched::IdleStand && c.heard);
     case Sched::Charge:
         return dead || too_far_for_melee(world, id, c);
     case Sched::MeleeAdvance:
@@ -653,7 +691,11 @@ bool TzimisceHeadClaw::interrupted(sim::World& world, const sim::Player& player,
         return c.new_enemy || dead || unreachable(c, player) || occluded || range() || melee() ||
                too_close_to_attack(world, id, c) || c.lost;
     case Sched::ChaseLkp:
-        return c.sees || dead || unreachable(c, player) || range() || melee() || c.lost;
+        // (COND_SQUAD_SEE_ENEMY too: its squad seeing them, it runs at them.)
+        return c.sees || c.squad_sees || dead || unreachable(c, player) || range() || melee() || c.lost;
+    case Sched::ChaseSquad:
+        return c.new_enemy || c.sees || dead || unreachable(c, player) || range() || melee() ||
+               too_close_to_attack(world, id, c) || c.lost;
     case Sched::ChaseFailed:
         return c.new_enemy || dead || range() || melee() || c.lost;
     case Sched::BackAway:
@@ -664,11 +706,12 @@ bool TzimisceHeadClaw::interrupted(sim::World& world, const sim::Player& player,
         return too_close_to_attack(world, id, c) || range() || melee() || dead || c.new_enemy || c.lost;
     case Sched::WaitForOccluded:
     case Sched::WaitLook:
-        // COND_SEE_ENEMY, COND_ENEMY_DEAD, COND_ENEMY_UNREACHABLE, the
-        // attacks, COND_LOST_ENEMY (and the squad's, fear's and doors',
-        // which it never has). It is picked only while the player is out
-        // of reach, so it starts again each think until that is forgotten.
-        return c.sees || dead || unreachable(c, player) || range() || melee() || c.lost;
+        // COND_SEE_ENEMY, COND_SQUAD_SEE_ENEMY, COND_ENEMY_DEAD,
+        // COND_ENEMY_UNREACHABLE, the attacks, COND_LOST_ENEMY (and fear's
+        // and doors', which it never has). It is picked only while the
+        // player is out of reach, so it starts again each think until that
+        // is forgotten.
+        return c.sees || c.squad_sees || dead || unreachable(c, player) || range() || melee() || c.lost;
     case Sched::FakeReload:
     case Sched::FakeReload2:
         return c.hurt_heavy;
@@ -757,8 +800,9 @@ TzimisceHeadClaw::Sched TzimisceHeadClaw::select(sim::World& world, const sim::P
     // weapon's next attack, 0x10252410); or COND_WEAPON_BLOCKED_BY_FRIEND,
     // which the near choice takes alike.
     const bool waiting = time < c.next_fire || c.blocked;
-    const Sched s = ranged_choice(c.in_melee, d, c.enemy && !c.sees, unreachable(c, player), r, place,
-                                  c.fake_reload_count <= 0, waiting, step_roll, c.extended_blocked);
+    const Sched s =
+        ranged_choice(c.in_melee, d, c.enemy && !c.sees, unreachable(c, player), r, place,
+                      c.fake_reload_count <= 0, waiting, step_roll, c.extended_blocked, c.squad_sees);
     if (s == Sched::FakeReload) {
         c.fake_reload_count = fake_reload_count(world, rng);
     }
@@ -805,7 +849,8 @@ void TzimisceHeadClaw::begin(sim::World& world, NpcActions& actions, sim::Player
                                              "runs away from the player",
                                              "stands off",
                                              "looks about for the player",
-                                             "waits for a clear shot"};
+                                             "waits for a clear shot",
+                                             "runs at the player, seen by its squad"};
     if (s != c.sched) {
         say(world, id, kNames[static_cast<int>(s)]);
     }
@@ -890,6 +935,9 @@ void TzimisceHeadClaw::begin(sim::World& world, NpcActions& actions, sim::Player
         return;
     case Sched::ChaseEnemy:
     case Sched::ChaseLkp:
+    case Sched::ChaseSquad:
+        // (_SQUAD: TASK_SET_TOLERANCE_DISTANCE 24, TASK_GET_PATH_TO_ENEMY,
+        // TASK_RUN_PATH; failing, CHASE_ENEMY_FAILED.)
         c.reach = kAdvanceTolerance;
         c.away.reset();
         return;
@@ -976,6 +1024,7 @@ void TzimisceHeadClaw::fail(sim::World& world, NpcActions& actions, sim::Player&
     case Sched::AdvanceForMelee:
     case Sched::ChaseEnemy:
     case Sched::ChaseLkp:
+    case Sched::ChaseSquad:
         begin(world, actions, player, id, c, Sched::ChaseFailed, time, rng);
         return;
     case Sched::WaitForMeleeAdvance:
@@ -1336,7 +1385,8 @@ void TzimisceHeadClaw::run(sim::World& world, NpcActions& actions, sim::Player& 
     case Sched::MeleeAdvance:
     case Sched::AdvanceForMelee:
     case Sched::WaitForMeleeAdvance:
-    case Sched::ChaseEnemy: {
+    case Sched::ChaseEnemy:
+    case Sched::ChaseSquad: {
         const auto there = approach();
         if (!there) {
             fail(world, actions, player, id, c, time, rng);
