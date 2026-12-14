@@ -159,8 +159,10 @@ struct MdlVertex {
     // Texture u direction, w = handedness: binormal = cross(normal, tangent) * w.
     // Valid only if the model has_tangents.
     std::array<float, 4> tangent{};
-    std::array<std::uint8_t, 3> weights{255, 0, 0}; // Sum to 255.
-    std::array<std::uint16_t, 3> bones{};
+    // Sum to 255. The file stores three; the fourth is what they leave, for
+    // the bone stored at +10 (docs/formats/models.md "Bone weights").
+    std::array<std::uint8_t, 4> weights{255, 0, 0, 0};
+    std::array<std::uint16_t, 4> bones{};
     bool has_normal = false; // False only if a quantized code is out of range.
     // Raw packed normal for quantized formats: an index into a normal table
     // (times 12 for Quantized16). See mdl_normal_table and docs/formats/models.md.

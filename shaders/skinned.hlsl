@@ -128,7 +128,7 @@ VSOutput vs_main(VSInput input) {
     float3 position = float3(0, 0, 0);
     float3 normal = float3(0, 0, 0);
     float3 tangent = float3(0, 0, 0);
-    [unroll] for (uint k = 0; k < 3; ++k) {
+    [unroll] for (uint k = 0; k < 4; ++k) {
         const float w = input.weights[k];
         if (w > 0) {
             position += w * transform(input.bones[k], float4(bind_position, 1.0));

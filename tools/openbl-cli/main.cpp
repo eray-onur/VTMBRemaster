@@ -923,7 +923,7 @@ int cmd_mdl(const std::vector<std::string_view>& args) {
             const auto& mo = part.models[0];
             for (const auto& v : mo.vertices) {
                 std::array<float, 3> p{};
-                for (std::size_t k = 0; k < 3; ++k) {
+                for (std::size_t k = 0; k < v.weights.size(); ++k) {
                     const float w = v.weights[k] / 255.0f;
                     if (w <= 0 || v.bones[k] >= skin.size()) {
                         continue;
@@ -998,7 +998,7 @@ int cmd_mdl(const std::vector<std::string_view>& args) {
                 std::size_t blended = 0;
                 for (const auto& v : mo.vertices) {
                     std::size_t weighted = 0;
-                    for (std::size_t k = 0; k < 3; ++k) {
+                    for (std::size_t k = 0; k < v.weights.size(); ++k) {
                         if (v.weights[k] > 0) {
                             ++weighted;
                             ++followed[v.bones[k]];

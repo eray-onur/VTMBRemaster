@@ -191,13 +191,18 @@ The units were measured, not assumed:
 
 | Format | Models | Size | Layout |
 |---|---|---|---|
-| 0, float | 2,934 | 44 | `u8 weight[3]` (sum 255), `u8 ?`, `u16 bone[3]`, `u16 ?`, `f32 position[3]`, `f32 normal[3]`, `f32 uv[2]` |
+| 0, float | 2,934 | 44 | `u8 weight[3]`, `u8 ?`, `u16 bone[4]`, `f32 position[3]`, `f32 normal[3]`, `f32 uv[2]` |
 | 1, 16-bit | 1,081 | 12 | `u16 position[3]`, `u16 packed normal`, `u16 uv[2]` |
 | 2, 8-bit | 354 | 8 | `u8 position[3]`, `u8 normal index`, `u16 uv[2]` |
 
 - **Format 1 positions**: `origin + value × scale`, so `origin` is the minimum corner and `scale` is extent ÷ 65535. UV is value ÷ 65535.
 - **Format 2 positions**: `origin + scale × value ÷ 255`: `origin` is the box's least corner and `scale` its size. Every one of the 354 models then fills its header's hull (351 fit no other way; `tests/test_mdl.cpp` checks every quantized vertex of the release against its hull). OpenBL first read `origin` as a middle and `scale` as half sizes, which drew these models twice as big from that corner: the 3D skybox's roofs hung over the streets they should crown (`sm_hub_1`'s parking garage), gibs and the hanging corpses' limbs were double size. UV is value ÷ 65535; this is unverified.
-- **Bone weights**: unused bone slots are 0, and bone indices fit the bone count. Byte 3 and bytes 10–11 are not understood yet. They are not a bone count.
+- **Bone weights**: a vertex follows up to four bones, but only three weights are stored. The fourth bone (bytes 10–11) weighs what the three leave of 255.
+  - `StudioRender.dll` reads the three bytes through its i/255 table (`0x2c06c530`) and the fourth weight as `table[255 − sum]` (`0x2c013d02`). A mesh's strips then take the weights their bone combination names and divide them by their sum (`0x2c013dbf`). With all four taken, as OpenBL does without strips, that sum is 1.
+  - In the release, 939 vertices on 41 models have a fourth bone. Their three weights sum to 191–242, and each carries a bone at +10. No vertex whose weights sum to 255 has a bone there, and no sum passes 255. One Ming Xiao vertex sums short with bone 0 at +10.
+  - The users include VV (59 vertices: her choker, straps and corset top, blended across `Neck`, `Spine1`, `Spine2`, `Head` and the clavicles), the male citizens, Knox, Heather, Yukie, the Lotus Blossom girls, a stripper, the dogs, Ming Xiao, and female player outfits.
+  - Until 2026-12-14 OpenBL skinned only three bones. Each such vertex lost its fourth share, so the skinning pulled it toward the model's origin at the feet: VV's straps hung to her hips and her choker ran down her chest.
+  - Unused bone slots are 0, and bone indices fit the bone count. Byte 3 is not understood. It is not a bone count, and StudioRender looks it up in a table at `0x2c06c930` when it checks the weights.
 - Quantized formats only occur in models whose vertices all use bone 0.
 
 ### Packed normals

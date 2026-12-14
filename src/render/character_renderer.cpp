@@ -409,7 +409,7 @@ bool CharacterRenderer::add_decal(std::int32_t entity, const std::string& materi
     for (std::size_t v = 0; v < count; ++v) {
         const Vertex& b = bind[v];
         formats::Vec3 out{};
-        for (std::size_t k = 0; k < 3; ++k) {
+        for (std::size_t k = 0; k < 4; ++k) {
             if (b.weights[k] == 0 || b.bones[k] >= inst->skinning.size()) {
                 continue;
             }
@@ -868,7 +868,7 @@ namespace {
 // A bind-pose vertex moved by the current skinning matrices.
 anim::Vec3 skin(const std::vector<formats::MdlMatrix>& skinning, const formats::MdlVertex& v) {
     anim::Vec3 out{};
-    for (std::size_t k = 0; k < 3; ++k) {
+    for (std::size_t k = 0; k < v.weights.size(); ++k) {
         if (v.weights[k] == 0 || v.bones[k] >= skinning.size()) {
             continue;
         }
@@ -2131,7 +2131,7 @@ void CharacterRenderer::build_geometry(Geometry& g, const AssetSource& assets, c
             if (mo.has_tangents) {
                 std::memcpy(out.tangent, v.tangent.data(), sizeof(out.tangent));
             }
-            for (std::size_t k = 0; k < 3; ++k) {
+            for (std::size_t k = 0; k < v.weights.size(); ++k) {
                 out.bones[k] = v.bones[k] < mdl->bones.size() ? v.bones[k] : 0;
                 out.weights[k] = v.weights[k];
             }

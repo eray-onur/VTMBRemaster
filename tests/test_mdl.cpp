@@ -688,6 +688,74 @@ TEST_CASE("MDL integration: the courtroom's props each follow one bone of severa
     CHECK_FALSE(sole("models/character/npc/unique/Downtown/Sheriff/Sheriff.mdl")); // Skinned across many.
 }
 
+TEST_CASE("MDL integration: a vertex's fourth bone weighs what its three stored weights leave") {
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem gfs(*game);
+    const MdlFile vv = parse_mdl(*gfs.read("models/character/npc/unique/Downtown/VV/VV.mdl"));
+    const MdlModel& body = vv.body_parts.at(0).models.at(0);
+    const auto bone = [&](const char* name) {
+        for (std::size_t b = 0; b < vv.bones.size(); ++b) {
+            if (vv.bones[b].name == name) {
+                return static_cast<std::uint16_t>(b);
+            }
+        }
+        FAIL("no bone " << name);
+        return std::uint16_t{0};
+    };
+    std::size_t fourth = 0;
+    bool choker = false;
+    for (const MdlVertex& v : body.vertices) {
+        CHECK(v.weights[0] + v.weights[1] + v.weights[2] + v.weights[3] == 255);
+        fourth += v.weights[3] != 0;
+        // Her choker: 88 on the neck, 85 on Spine1, 53 on the head, and the
+        // 29 they leave on Spine2, the bone at +10.
+        choker |= v.weights == std::array<std::uint8_t, 4>{88, 85, 53, 29} &&
+                  v.bones == std::array<std::uint16_t, 4>{bone("Bip01 Neck"), bone("Bip01 Spine1"), bone("Bip01 Head"),
+                                                          bone("Bip01 Spine2")};
+    }
+    CHECK(fourth == 59);
+    CHECK(choker);
+
+    // Posed by her idle, each such vertex stays near where its heaviest bone
+    // alone takes it. Skinned by three bones only, it lost the fourth's share
+    // and sank toward her feet: the straps hung to her hips.
+    std::size_t idle = vv.animations.size();
+    for (std::size_t a = 0; a < vv.animations.size(); ++a) {
+        idle = vv.animations[a].name == "@Idle" ? a : idle;
+    }
+    REQUIRE(idle < vv.animations.size());
+    const auto skin = mdl_skinning_matrices(vv.bones, mdl_world_transforms(vv.bones, vv.sample_animation(idle, 0)));
+    const auto apply = [](const MdlMatrix& m, const std::array<float, 3>& p) {
+        std::array<float, 3> out{};
+        for (std::size_t r = 0; r < 3; ++r) {
+            out[r] = m[r][0] * p[0] + m[r][1] * p[1] + m[r][2] * p[2] + m[r][3];
+        }
+        return out;
+    };
+    float worst = 0;
+    for (const MdlVertex& v : body.vertices) {
+        if (v.weights[3] == 0) {
+            continue;
+        }
+        std::array<float, 3> blended{};
+        for (std::size_t k = 0; k < 4; ++k) {
+            const auto p = apply(skin[v.bones[k]], v.position);
+            for (std::size_t r = 0; r < 3; ++r) {
+                blended[r] += static_cast<float>(v.weights[k]) / 255.0f * p[r];
+            }
+        }
+        const std::size_t heaviest = static_cast<std::size_t>(std::max_element(v.weights.begin(), v.weights.end()) - v.weights.begin());
+        const auto rigid = apply(skin[v.bones[heaviest]], v.position);
+        worst = std::max(worst, std::hypot(blended[0] - rigid[0], blended[1] - rigid[1], blended[2] - rigid[2]));
+    }
+    MESSAGE("farthest from its heaviest bone: " << worst);
+    CHECK(worst < 2.0f);
+}
+
 TEST_CASE("MDL rejects malformed files") {
     auto data = build_mdl(MdlVertexFormat::Float);
     SUBCASE("signature") {

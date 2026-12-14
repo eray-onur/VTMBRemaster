@@ -630,7 +630,7 @@ void PropRenderer::build_geometry(Geometry& g, const std::string& pose) {
         }
         std::array<float, 3> out{};
         float total = 0;
-        for (std::size_t k = 0; k < 3; ++k) {
+        for (std::size_t k = 0; k < v.weights.size(); ++k) {
             if (v.weights[k] == 0 || v.bones[k] >= skinning.size()) {
                 continue;
             }

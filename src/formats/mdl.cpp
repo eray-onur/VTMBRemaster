@@ -828,9 +828,15 @@ private:
             MdlVertex& out = model.vertices[i];
             switch (model.vertex_format) {
             case MdlVertexFormat::Float:
-                for (std::size_t k = 0; k < 3; ++k) {
-                    out.weights[k] = u8(v + k);
+                // Three stored weights; a fourth bone at +10 takes what they
+                // leave of 255. StudioRender.dll reads it as table[255 - sum]
+                // of its i/255 table (0x2c013d02). 939 vertices on 41 models
+                // use it, VV's choker and straps among them.
+                for (std::size_t k = 0; k < 4; ++k) {
                     out.bones[k] = u16(v + 4 + 2 * k);
+                    out.weights[k] = k < 3 ? u8(v + k)
+                                           : static_cast<std::uint8_t>(
+                                                 std::max(0, 255 - out.weights[0] - out.weights[1] - out.weights[2]));
                     if (out.bones[k] >= bone_count && out.weights[k] != 0) {
                         in_.fail("vertex references missing bone " + std::to_string(out.bones[k]));
                     }
@@ -1074,7 +1080,7 @@ std::optional<std::size_t> mdl_sole_bone(const MdlFile& mdl) {
     for (const MdlBodyPart& part : mdl.body_parts) {
         for (const MdlModel& model : part.models) {
             for (const MdlVertex& v : model.vertices) {
-                for (std::size_t k = 0; k < 3; ++k) {
+                for (std::size_t k = 0; k < v.weights.size(); ++k) {
                     if (v.weights[k] == 0) {
                         continue;
                     }
