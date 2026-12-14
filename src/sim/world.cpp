@@ -2862,22 +2862,48 @@ std::shared_ptr<const World::ModelFile> World::model_file(const std::string& pat
                 file->hull_max[k] = mdl.hull_max[k];
                 file->eye[k] = mdl.eye_position[k];
             }
-            // Attachments where the bind pose has them: the bone's rest
-            // place (the inverse of its pose-to-bone matrix, R^T (x - t))
-            // applied to the attachment's offset from it, and R^T to the
-            // columns of its rotation for its axes.
+            // Attachments where the model rests: its bones as its first
+            // sequence's first frame has them, the sequence an entity starts
+            // on (the original's GetAttachment takes the bones as animated).
+            // That differs from the bind pose for some: drknobantique's bone
+            // rests a quarter turn from its bind, and its camera_position
+            // with it, beside the door rather than before it. Without
+            // animation data, the bind pose: the bone's rest place (the
+            // inverse of its pose-to-bone matrix, R^T (x - t)).
+            std::vector<formats::MdlMatrix> rest;
+            if (!mdl.sequences.empty() && mdl.sequences.front().animation >= 0 && mdl.data) {
+                try {
+                    rest = formats::mdl_world_transforms(
+                        mdl.bones, mdl.sample_animation(static_cast<std::size_t>(mdl.sequences.front().animation), 0));
+                } catch (const formats::FormatError&) {
+                    rest.clear();
+                }
+            }
+            if (rest.size() != mdl.bones.size()) {
+                rest.assign(mdl.bones.size(), formats::MdlMatrix{});
+                for (std::size_t b = 0; b < mdl.bones.size(); ++b) {
+                    const auto& inv = mdl.bones[b].pose_to_bone;
+                    for (int r = 0; r < 3; ++r) {
+                        for (int c = 0; c < 3; ++c) {
+                            rest[b][r][c] = inv[c][r];
+                        }
+                        rest[b][r][3] = -(inv[0][r] * inv[0][3] + inv[1][r] * inv[1][3] + inv[2][r] * inv[2][3]);
+                    }
+                }
+            }
+            // The attachment's offset and axes (the columns of its
+            // rotation) carried by its bone's.
             for (const formats::MdlAttachment& at : mdl.attachments) {
                 if (at.bone < 0 || static_cast<std::size_t>(at.bone) >= mdl.bones.size()) {
                     continue;
                 }
-                const auto& inv = mdl.bones[static_cast<std::size_t>(at.bone)].pose_to_bone;
+                const formats::MdlMatrix& m = rest[static_cast<std::size_t>(at.bone)];
                 ModelFile::Attachment out;
                 out.name = lower(at.name);
                 for (int r = 0; r < 3; ++r) {
-                    out.origin[r] = inv[0][r] * (at.local[0][3] - inv[0][3]) + inv[1][r] * (at.local[1][3] - inv[1][3]) +
-                                    inv[2][r] * (at.local[2][3] - inv[2][3]);
+                    out.origin[r] = m[r][0] * at.local[0][3] + m[r][1] * at.local[1][3] + m[r][2] * at.local[2][3] + m[r][3];
                     for (int c = 0; c < 3; ++c) {
-                        out.axes[c][r] = inv[0][r] * at.local[0][c] + inv[1][r] * at.local[1][c] + inv[2][r] * at.local[2][c];
+                        out.axes[c][r] = m[r][0] * at.local[0][c] + m[r][1] * at.local[1][c] + m[r][2] * at.local[2][c];
                     }
                 }
                 file->attachments.push_back(std::move(out));

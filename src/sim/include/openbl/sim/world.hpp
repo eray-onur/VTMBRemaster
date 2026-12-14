@@ -901,7 +901,8 @@ public:
     EntityId planting() const { return planting_; }
     void set_planting(EntityId site) { planting_ = site; }
     // Where an entity's model attachment ("camera_position") is now, in the
-    // world: where the model's bind pose has it, placed as the entity is (its
+    // world: where the model's bones rest (its first sequence's first frame;
+    // the bind pose without animation), placed as the entity is (its
     // origin and "angles", then its and its parents' motion); nullopt if its
     // model has no such attachment. An item lying about has the model it is
     // drawn with (its playermodel).

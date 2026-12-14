@@ -1630,6 +1630,51 @@ TEST_CASE("Locks integration: picking the tutorial's office door puts the player
     CHECK_FALSE(world.entity(knob)->is_locked(world));
 }
 
+TEST_CASE("Locks integration: an antique knob's camera is before it, where its idle pose has it") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    vfs::GameFileSystem fs(*dir);
+    const Rules rules = Rules::load(fs);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/sp_giovanni_2a.bsp"));
+    World world(bsp);
+    world.set_files(&fs);
+    world.set_rules(&rules);
+    world.start();
+    // The double door g20, a knob on each side of each leaf: drknobantique
+    // and drknobantiquel, at yaw 90 on the locked side and 270 on the
+    // corridor's. Each faces out along its yaw (the model's +x, as its idle
+    // sequence holds it, the way it is drawn). Its bone rests there a
+    // quarter turn from its bind pose, and camera_position 20 units from
+    // camera_target with it: straight out of the door before the handle,
+    // where the bind pose had it along the door, 20 units to one side.
+    int knobs = 0;
+    for (const EntityId id : world.ids_of<Entity>()) {
+        const Entity* e = world.entity(id);
+        if (e->classname() != "prop_doorknob" || (e->value("parentname") != "g20a" && e->value("parentname") != "g20b")) {
+            continue;
+        }
+        ++knobs;
+        float pitch = 0, yaw = 0, roll = 0;
+        std::sscanf(std::string(e->value("angles")).c_str(), "%f %f %f", &pitch, &yaw, &roll);
+        CAPTURE(yaw);
+        const float fx = std::cos(yaw * 3.14159265f / 180.0f), fy = std::sin(yaw * 3.14159265f / 180.0f);
+        const auto from = world.attachment_position(id, "camera_position");
+        const auto to = world.attachment_position(id, "camera_target");
+        REQUIRE(from);
+        REQUIRE(to);
+        CHECK((*from)[0] - (*to)[0] == doctest::Approx(20.0f * fx).epsilon(0.01));
+        CHECK((*from)[1] - (*to)[1] == doctest::Approx(20.0f * fy).epsilon(0.01));
+        CHECK((*from)[2] == doctest::Approx((*to)[2]));
+        // The camera 16 units out before the knob (whose origin is at the
+        // handle's end, 4 units out from the door).
+        const formats::Vec3 at = e->origin();
+        CHECK(((*from)[0] - at[0]) * fx + ((*from)[1] - at[1]) * fy > 10.0f);
+    }
+    CHECK(knobs == 4);
+}
+
 TEST_CASE("Infobar messages: their types' colours, and which are centred") {
     const auto dir = test::game_dir();
     if (!dir) {
