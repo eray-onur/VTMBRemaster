@@ -8,6 +8,7 @@
 #include "openbl/sim/damage.hpp"
 #include "openbl/sim/discipline_targets.hpp"
 #include "openbl/sim/disciplines.hpp"
+#include "openbl/sim/npc.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/world.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
@@ -499,6 +500,77 @@ TEST_CASE("Discipline targets integration: Blood Boil's victim plays its death t
     CHECK_FALSE(w.entity(victim)->removed());
     victims.update(w, actions, combat, 6.3f);
     CHECK(w.entity(victim)->removed()); // Burst.
+}
+
+TEST_CASE("Discipline targets integration: Berserk and Trance cut their victim off from its squad while they "
+          "hold it") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    vfs::GameFileSystem gfs(*dir);
+    game::Session session(gfs, {});
+    session.start("sm_warehouse_1");
+    sim::World& w = session.world();
+    sim::Player& player = *w.player();
+    w.advance(0.5);
+    sim::EntityId victim = sim::kNoEntity;
+    for (const sim::EntityId id : w.find_by_class("npc_VHumanCombatant")) {
+        const sim::Entity* e = w.entity(id);
+        const sim::Character* c = w.character(id);
+        if (victim == sim::kNoEntity && e && !e->hidden() && !e->removed() && c && !sim::dead(*c) &&
+            !w.squads().squad_of(id).empty()) {
+            victim = id;
+        }
+    }
+    REQUIRE(victim != sim::kNoEntity);
+    const std::string squad(w.squads().squad_of(victim));
+    const formats::Vec3 at = player.feet();
+    w.entity(victim)->place(w, {at[0] + 300.0f, at[1], at[2]}, 180.0f);
+    w.advance(0.1);
+    player.character()->set("Dementation", 4);
+    player.character()->set("BloodPool", 15);
+    const formats::DisciplineTarget* berserk = power(w.rules()->discipline_targets, "Berserk");
+    REQUIRE(berserk);
+    std::mt19937 rng{3};
+    REQUIRE(w.discipline_hits().use(w, player, *berserk, victim, rng) == sim::UseOutcome::Used);
+    game::NpcActions actions(gfs);
+    game::NpcCombat combat(gfs);
+    game::NpcReactions reactions;
+    game::DisciplineVictims victims;
+    const auto begun = w.discipline_hits().take_begun();
+    REQUIRE(begun.size() == 1);
+    CHECK(begun[0].frenzy); // Hit_Human's "DoFrenzy" "1".
+    CHECK_FALSE(begun[0].possession);
+    victims.begin(w, actions, combat, reactions, begun[0], 0.0f);
+    CHECK(w.squads().squad_of(victim).empty()); // DoFrenzy's disconnect (0x102c5370).
+    auto& npc = dynamic_cast<sim::Npc&>(*w.entity(victim));
+    CHECK_FALSE(npc.oblivious()); // SCHED_TROIKA_D_BERSERK has no TASK_MAKE_OBLIVIOUS.
+    // Broken (its OnEnd's suicide would hold it again): back in its squad.
+    sim::DisciplineHit broken = begun[0];
+    broken.interrupted = true;
+    victims.end(w, actions, combat, broken, 1.0f);
+    CHECK(w.squads().squad_of(victim) == squad);
+
+    // Trance: oblivious for its schedule, out of the squad, until the
+    // disoriented end.
+    player.character()->set("Dominate", 1);
+    const formats::DisciplineTarget* trance = power(w.rules()->discipline_targets, "Trance");
+    REQUIRE(trance);
+    REQUIRE(w.discipline_hits().use(w, player, *trance, victim, rng) == sim::UseOutcome::Used);
+    const auto tranced = w.discipline_hits().take_begun();
+    REQUIRE(tranced.size() == 1);
+    REQUIRE(tranced[0].schedule == "SCHED_TROIKA_D_TRANCE");
+    victims.begin(w, actions, combat, reactions, tranced[0], 2.0f);
+    CHECK(npc.oblivious());
+    CHECK(w.squads().squad_of(victim).empty());
+    victims.update(w, actions, combat, 2.5f);
+    CHECK(npc.oblivious());
+    victims.end(w, actions, combat, tranced[0], 3.0f); // Its time up: disoriented.
+    victims.update(w, actions, combat, 3.1f);
+    CHECK_FALSE(npc.oblivious());
+    CHECK(w.squads().squad_of(victim) == squad);
 }
 
 TEST_CASE("Discipline targets integration: a projectile's particle dies on its hit or lingers, as its block says") {

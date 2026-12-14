@@ -32,6 +32,9 @@ struct Chain {
     // TASK_DIE_EXPLODE_GIB instead of the plain death: the victim bursts
     // (sim::DisciplineHits::blood_explode).
     bool explode = false;
+    // TASK_MAKE_OBLIVIOUS TRUE: the victim oblivious until the schedule
+    // changes (sim::Npc::make_oblivious). All but Mass Hallucination's.
+    bool oblivious = true;
 };
 constexpr Chain kChains[] = {
     {"SCHED_TROIKA_D_TRANCE", "", "ACT_DISPOSITION_MESMERIZED", "", false, true, 0, "entranced"},
@@ -53,7 +56,7 @@ constexpr Chain kChains[] = {
     {"SCHED_TROIKA_D_BLOODBOIL_EXPLODE", "ACT_CAULDRON_DEATH", "", "", true, false, 2, "boils", true},
     {"SCHED_TROIKA_D_SUICIDE", "ACT_CHOKING", "", "", true, false, 2, "chokes"},
     {"SCHED_TROIKA_D_VISION_OF_DEATH", "ACT_VISION_OF_DEATH", "", "", true, false, 0, "sees death"},
-    {"SCHED_TROIKA_D_MASS_HALLUCINATION", "", "ACT_IDLE", "", false, false, 0, "hallucinates"},
+    {"SCHED_TROIKA_D_MASS_HALLUCINATION", "", "ACT_IDLE", "", false, false, 0, "hallucinates", false, false},
 };
 
 const Chain* chain_of(std::string_view schedule) {
@@ -108,12 +111,13 @@ void DisciplineVictims::begin(sim::World& world, NpcActions& actions, NpcCombat&
     if (const sim::Character* c = world.character(hit.target); c && sim::dead(*c)) {
         return;
     }
-    // Mesmerize's and Brainwipe's TASK_DISCONNECT_FROM_SQUAD (0x102a5370)
-    // and DoPossession (0x102c5200) cut it off from its squad
+    // Mesmerize's and Brainwipe's TASK_DISCONNECT_FROM_SQUAD (0x102a5370),
+    // the hit's DoPossession (0x102c5200) and its DoFrenzy (Berserk's and
+    // Bedlam's, 0x102c5310) cut it off from its squad
     // (docs/scripting/squads.md), with the flag D_DISCONNECT_SQUAD that the
     // hit's end looks for.
     if (formats::iequals(s, "SCHED_TROIKA_D_MESMERIZE") || formats::iequals(s, "SCHED_TROIKA_D_BRAINWIPE") ||
-        formats::iequals(s, "SCHED_TROIKA_D_POSSESSION")) {
+        hit.possession || hit.frenzy) {
         world.squads().disconnect(hit.target);
         cut_off_.insert(hit.target);
     }
@@ -125,6 +129,14 @@ void DisciplineVictims::begin(sim::World& world, NpcActions& actions, NpcCombat&
         combat.recoil(world, actions, hit.target, time);
         if (!combat.fighting(hit.target)) {
             reactions.struck(world, actions, hit.target, time);
+        }
+        // Oblivious for the knockback (its TASK_MAKE_OBLIVIOUS TRUE): while
+        // the recoil or the flinch plays (update).
+        if (auto* npc = dynamic_cast<sim::Npc*>(world.entity(hit.target))) {
+            if (knocked_.emplace(hit.target, 0.0f).second) {
+                npc->make_oblivious(world);
+            }
+            knocked_[hit.target] = time + kKnockedMost;
         }
         log_.push_back(who + " knocked back (" + hit.name + ")");
         return;
@@ -217,6 +229,13 @@ bool DisciplineVictims::start_chain(sim::World& world, NpcActions& actions, NpcC
         }
         log_.push_back(who + " " + chain.said + " (" + hit.name + ")");
         victims_[hit.target] = std::move(v);
+        // Its TASK_MAKE_OBLIVIOUS TRUE. A chain after another keeps the
+        // hold (the original lets it go at the change and makes it again).
+        if (chain.oblivious && chain_held_.insert(hit.target).second) {
+            if (auto* npc = dynamic_cast<sim::Npc*>(world.entity(hit.target))) {
+                npc->make_oblivious(world);
+            }
+        }
     }
     return true;
 }
@@ -376,6 +395,30 @@ void DisciplineVictims::update(sim::World& world, NpcActions& actions, NpcCombat
             break;
         }
         it = next;
+    }
+    // The holds whose schedule has changed, let go (OnScheduleChange,
+    // 0x102a0a45): a chain over or on to the disoriented end, a knockback
+    // played out.
+    for (auto it = chain_held_.begin(); it != chain_held_.end();) {
+        const auto v = victims_.find(*it);
+        if (v != victims_.end() && v->second.phase != Phase::Disoriented) {
+            ++it;
+            continue;
+        }
+        if (auto* npc = dynamic_cast<sim::Npc*>(world.entity(*it))) {
+            npc->make_not_oblivious(world);
+        }
+        it = chain_held_.erase(it);
+    }
+    for (auto it = knocked_.begin(); it != knocked_.end();) {
+        if (actions.reacting(it->first) && time < it->second) {
+            ++it;
+            continue;
+        }
+        if (auto* npc = dynamic_cast<sim::Npc*>(world.entity(it->first))) {
+            npc->make_not_oblivious(world);
+        }
+        it = knocked_.erase(it);
     }
 }
 

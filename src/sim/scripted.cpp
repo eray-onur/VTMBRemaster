@@ -6,6 +6,7 @@
 #include "openbl/sim/world.hpp"
 
 #include <cmath>
+#include <utility>
 
 namespace openbl::sim {
 namespace {
@@ -198,6 +199,9 @@ void ScriptedSequence::possess(World& world, EntityId npc_id) {
             return;
         }
     }
+    if (npc_ != npc_id) {
+        unhold(world);
+    }
     npc_ = npc_id;
     ScriptState state = ScriptState::Wait;
     switch (move_to()) {
@@ -210,6 +214,13 @@ void ScriptedSequence::possess(World& world, EntityId npc_id) {
     }
     npc->set_script(kNoEntity, ScriptState::None); // Taken anew, were it this script's already.
     npc->set_script(id(), state);
+    // One that cannot be interrupted makes it oblivious as it takes it
+    // (PossessEntity, 0x101a916b: m_interruptable, false with spawnflag 32,
+    // 0x101a7082), until it lets it go (CineCleanup, 0x1027d1c8).
+    if (!interruptible() && !oblivious_) {
+        npc->make_oblivious(world);
+        oblivious_ = true;
+    }
     if (moving(state)) {
         delay_start(world, true);
     }
@@ -287,8 +298,27 @@ void ScriptedSequence::release(World& world) {
         npc->set_script(kNoEntity, ScriptState::None);
         world.touch();
     }
+    unhold(world);
     npc_ = kNoEntity;
     delay_ = 0;
+}
+
+void ScriptedSequence::unhold(World& world) {
+    if (std::exchange(oblivious_, false)) {
+        if (Npc* npc = npc_of(world, npc_)) {
+            npc->make_not_oblivious(world);
+        }
+    }
+}
+
+void ScriptedSequence::loaded(World& world) {
+    if (oblivious_) {
+        if (Npc* npc = npc_of(world, npc_)) {
+            npc->make_oblivious(world);
+        } else {
+            oblivious_ = false;
+        }
+    }
 }
 
 void ScriptedSequence::cancel(World& world) {
@@ -318,6 +348,9 @@ void ScriptedSequence::save_state(formats::KvNode& out) const {
     if (removing_) {
         formats::add_value(out, "removing", "1");
     }
+    if (oblivious_) {
+        formats::add_value(out, "oblivious", "1");
+    }
 }
 
 void ScriptedSequence::load_state(World& world, const formats::KvNode& in) {
@@ -333,6 +366,7 @@ void ScriptedSequence::load_state(World& world, const formats::KvNode& in) {
     delay_ = static_cast<int>(formats::number_of(in, "delay", 0.0));
     searching_ = formats::value_of(in, "searching") == "1";
     removing_ = formats::value_of(in, "removing") == "1";
+    oblivious_ = formats::value_of(in, "oblivious") == "1"; // Its NPC made so again in loaded().
 }
 
 // aiscripted_schedule (vampire.dll's CAI_ScriptedSchedule, vtable

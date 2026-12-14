@@ -90,6 +90,20 @@ public:
     // A number new each time a script takes it or lets it go.
     std::uint32_t script_epoch() const { return script_epoch_; }
 
+    // Oblivious (m_iIsOblivious, counted; docs/scripting/squads.md#oblivious):
+    // it senses nothing (CAI_BaseNPC::PerformSensing, 0x1026e55a), a
+    // stealth kill need not come from behind (0x101be3fa), and it is cut
+    // off from its squad. MakeOblivious (0x1026d130) and MakeNotOblivious
+    // (0x1026d160, the count held at 0 or more) come in pairs: a power's
+    // hold on it (TASK_MAKE_OBLIVIOUS TRUE, undone as its schedule changes,
+    // 0x102a0a45) and a script that cannot be interrupted (from taking it,
+    // 0x101a916b, to letting it go, 0x1027d1c8). Its enemy, which the
+    // original clears too, is the game's to forget. On the simulation
+    // thread, outside the NPCs' updates.
+    void make_oblivious(World& world);
+    void make_not_oblivious(World& world);
+    bool oblivious() const { return oblivious_ > 0; }
+
     // Its follower boss (docs/scripting/followers.md): its follower_boss
     // key's name, resolved (resolve_follower_boss) when first asked after
     // the map starts or a game loads (NPCInit, Restore), and at each
@@ -167,6 +181,7 @@ private:
     EntityId script_ = kNoEntity;
     ScriptState script_state_ = ScriptState::None;
     std::uint32_t script_epoch_ = 0;
+    int oblivious_ = 0;
     std::vector<std::string> loot_;
     std::optional<PatrolPath> patrol_;
     std::uint32_t patrol_epoch_ = 0;

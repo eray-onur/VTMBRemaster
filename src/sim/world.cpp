@@ -478,6 +478,11 @@ void World::load_state(const formats::KvNode& in) {
                                static_cast<EntityId>(formats::number_of(ev, "caller", kNoEntity))});
         }
     }
+    for (std::size_t i = 0; i < entities_.size(); ++i) {
+        if (!entities_[i]->removed()) {
+            entities_[i]->loaded(*this);
+        }
+    }
     touch();
 }
 

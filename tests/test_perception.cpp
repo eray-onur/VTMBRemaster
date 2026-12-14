@@ -3,6 +3,7 @@
 #include "openbl/formats/path.hpp"
 #include "openbl/game/session.hpp"
 #include "openbl/sim/disciplines.hpp"
+#include "openbl/sim/npc.hpp"
 #include "openbl/sim/perception.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/world.hpp"
@@ -14,6 +15,7 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <string>
 
 using namespace openbl;
 
@@ -354,6 +356,46 @@ TEST_CASE("Perception integration: an NPC sees the player in front, hears it beh
     CHECK(refused->level == 4);
     CHECK(refused->reason == sim::kObfuscateSeen);
     CHECK(player.character()->current("Active_Obfuscate") == 0);
+
+    // TweakParam (as ch_temple_1's guards fall asleep and wake): VISION sets
+    // its seek distance, here short of the player; -1 gives back its
+    // Inspection's. NPCPERCEPTION is held to 1..10; HEARING sets its scale.
+    sim::Entity& t = *world.entity(thug);
+    t.input(world, "TweakParam", "VISION 100", sim::kNoEntity, sim::kNoEntity);
+    settle({}, 0.3f);
+    CHECK_FALSE(world.perception().awareness(thug)->sees);
+    t.input(world, "TweakParam", "vision,-1", sim::kNoEntity, sim::kNoEntity);
+    settle({}, 0.3f);
+    CHECK(world.perception().awareness(thug)->sees);
+    t.input(world, "TweakParam", "NPCPERCEPTION 0", sim::kNoEntity, sim::kNoEntity);
+    CHECK(t.value("npc_perception") == "1");
+    CHECK(sim::npc_senses(rules, t).seek ==
+          doctest::Approx(rules.table("Inspection_Vision_Distances", 1, 0)));
+    t.input(world, "TweakParam", "HEARING .6", sim::kNoEntity, sim::kNoEntity);
+    CHECK(sim::npc_senses(rules, t).hearing == doctest::Approx(0.6f));
+    t.input(world, "TweakParam", "NPCPERCEPTION " + std::to_string(senses.perception), sim::kNoEntity,
+            sim::kNoEntity);
+    t.input(world, "TweakParam", "HEARING -1", sim::kNoEntity, sim::kNoEntity);
+    CHECK(sim::npc_senses(rules, t).seek == doctest::Approx(senses.seek));
+    CHECK(sim::npc_senses(rules, t).hearing == doctest::Approx(senses.hearing));
+
+    // Oblivious (held by a power or a script), it does not look: what it
+    // saw last stands, its sight cut short or not; back, it looks again.
+    auto& npc = dynamic_cast<sim::Npc&>(t);
+    npc.make_oblivious(world);
+    CHECK(npc.oblivious());
+    t.input(world, "TweakParam", "VISION 100", sim::kNoEntity, sim::kNoEntity);
+    settle({}, 0.3f);
+    CHECK(world.perception().awareness(thug)->sees);
+    npc.make_not_oblivious(world);
+    CHECK_FALSE(npc.oblivious());
+    settle({}, 0.3f);
+    CHECK_FALSE(world.perception().awareness(thug)->sees);
+    npc.make_not_oblivious(world); // Held at 0.
+    CHECK_FALSE(npc.oblivious());
+    t.input(world, "TweakParam", "VISION -1", sim::kNoEntity, sim::kNoEntity);
+    settle({}, 0.3f);
+    CHECK(world.perception().awareness(thug)->sees);
 
     // Turned away: not seen; standing still, not heard either.
     face(toward + 180);

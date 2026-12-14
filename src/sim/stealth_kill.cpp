@@ -8,6 +8,7 @@
 #include "openbl/sim/stealth_kill.hpp"
 
 #include "openbl/sim/damage.hpp"
+#include "openbl/sim/npc.hpp"
 #include "openbl/sim/perception.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/world.hpp"
@@ -119,11 +120,14 @@ StealthKillTarget find_stealth_victim(World& world, const Player& player, float 
         out.refusal = StealthKillRefusal::Aware;
         return out;
     }
-    // Behind it, inside the deaf arc; and CanStartGrappleAttack's reach over
-    // the ground (StealthKillDistMax again).
+    // Behind it, inside the deaf arc, unless it is oblivious (0x101be3fa:
+    // held by a power, or by a script that cannot be interrupted); and
+    // CanStartGrappleAttack's reach over the ground (StealthKillDistMax
+    // again).
     const int sneaking = me->trait("Sneaking").value_or(0);
     const formats::Vec3 at = e->position();
-    if (!in_deaf_arc(sk, sneaking, player.feet(), at, e->yaw())) {
+    const auto* npc = dynamic_cast<const Npc*>(e);
+    if (!(npc && npc->oblivious()) && !in_deaf_arc(sk, sneaking, player.feet(), at, e->yaw())) {
         out.refusal = StealthKillRefusal::NotBehind;
         return out;
     }

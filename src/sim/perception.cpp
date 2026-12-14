@@ -848,9 +848,15 @@ void Perception::sense(World& world) {
             continue;
         }
         Awareness& a = awareness_[id];
-        a.sees = p && sees_player(world, id);
-        if (a.sees) {
-            a.seen_at = now;
+        // Oblivious, it neither looks nor listens (CAI_BaseNPC::PerformSensing
+        // leaves its senses alone, 0x1026e55a): what it sensed last stands.
+        const auto* npc = dynamic_cast<const Npc*>(world.entity(id));
+        const bool senses = !npc || !npc->oblivious();
+        if (senses) {
+            a.sees = p && sees_player(world, id);
+            if (a.sees) {
+                a.seen_at = now;
+            }
         }
         // A fight's enemy (GatherEnemyConditions, 0x10270bf8): seen, where it
         // is; out of sight and gone far enough from there, slipped away.
@@ -867,7 +873,7 @@ void Perception::sense(World& world) {
             }
         }
         for (const Noise& n : noises_) {
-            if (!n.listened && hears(world, id, n)) {
+            if (senses && !n.listened && hears(world, id, n)) {
                 if (n.player && fight != fights_.end() && noise_class(n.type) == NoiseClass::Combat) {
                     double& until = sees_until_[id];
                     until = std::max(until, now + kGunfireSees);

@@ -36,8 +36,11 @@ Across the shipped maps, 944 entities name a squad. Most of them are:
   - An enemy unseen for 60 s is forgotten (`AI_DEF_ENEMY_DISCARD_TIME`), and so is a dead one.
 - **Cut off.** A member cut off from its squad (`m_iSquadDisconnected`, +0x5bb0, above 0) has no squad and an empty memory. The count goes up at `0x1026d050` and down at `0x1026d0c0`, so each cut needs its own reconnect. What cuts a member off:
   - Mesmerize and Forgetful Mind: `TASK_DISCONNECT_FROM_SQUAD`, `0x102a5370`.
-  - Possession: `DoPossession`, `0x102c5200`.
-  - In each case the hit's end reconnects it (`0x101def94`, on flag 0x800000).
+  - Possession: the hit's `DoPossession`, `0x102c5200`.
+  - Berserk and Bedlam: the hit's `DoFrenzy`, `0x102c5310` (the NPC hates the player, `D_LI 99` turned round, and frenzies).
+  - In those cases the hit's end reconnects it (`0x101def94`, on flag 0x800000).
+  - Being made [oblivious](#oblivious), until it is no longer.
+  - The Sheriff's ManBat (`npc_VManBat`, `la_ventruetower_3`) once cuts its minions off (`0x1038fc80`, below).
 - **A squadmate is never an enemy.** `UpdateEnemyMemory` (`0x102709c0`) refuses an entity in the NPC's own squad. OpenBL's `NpcCombat` never takes a squadmate for a foe, and the Dominate and Presence target rules count one as a friend (`sim::discipline_targets`).
 - **`COND_SQUAD_SEE_ENEMY`** (0x31; set at `0x102b2787`, in `0x102b2730`): the NPC is in a squad and has an enemy, and the squad's memory saw that enemy within the last 0.2 s.
   - Schedules use it to break off a lone search: the troika's `_CHASE_ENEMY_LKP` and `_MELEE_ADVANCE_NR_LKP` interrupts.
@@ -82,7 +85,38 @@ What each controller does with it:
 
 - **`logic_squad_condition`** (`CLogicSquadCondition`, `la_ventruetower_1b`'s `floor_2_vis_check`). `Test` asks whether any listed member of `squad_name` has `condition` now (`0x10135c10`). The conditions are `COND_SEE_PLAYER` and `COND_HEAR_PLAYER`, as `logic_npc_condition` reads them. It fires `OnTrue`, else `OnFalse` (`0x10135d00`). An unknown condition ("%s has invalid condition %s!") or an unknown squad ("%s was unable to find squad: %s") is reported and counts as false.
 - **`SquadSeesPlayer(name)`** (Python, `0x10196f30`): 1 if an NPC within 4096 units of the player, in the squad of that name (without case), has the player in its view cone. No line of sight is asked for (`FInViewCone`). No shipped script calls it. The original reads the squad name of every NPC near the player and would crash at one in no squad; OpenBL passes over those (*OpenBL's*).
-- **Saves** keep the squads, their lists, their memories and who is cut off. A save from before squads has none, and every NPC joins at the next step as when made.
+- **Saves** keep the squads, their lists and their memories. They do not keep the cuts: whoever made a cut and is saved makes it again once the rest is loaded (`Entity::loaded`: a script holding its NPC [oblivious](#oblivious)). The game's cuts (a power's hold) go with their hits, which saves do not keep either. Until 2026-12-14 saves kept the cuts, so an NPC loaded under Mesmerize or Possession stayed out of its squad for good. A save from before squads has none, and every NPC joins at the next step as when made.
+
+## Oblivious
+
+An NPC can be made oblivious (`m_iIsOblivious`, +0x5bb4, a count). `MakeOblivious` (`0x1026d130`) clears its enemy (`SetEnemy(NULL)`), cuts it off from its squad and raises the count. `MakeNotOblivious` (`0x1026d160`) lowers the count (never below 0) and reconnects it. OpenBL: `sim::Npc::make_oblivious`, `make_not_oblivious` and `oblivious`; clearing the enemy is the caller's (the game's fight).
+
+While oblivious, an NPC:
+
+- **senses nothing.** `CAI_BaseNPC::PerformSensing` (`0x1026e55a`) leaves its senses alone, so it neither looks nor listens; what it last saw and heard stands. OpenBL: `sim::Perception` passes over it, its awareness as it was.
+- **can be killed by stealth from any side.** `FindVictim` (`0x101be3fa`) asks for the deaf arc only of one that is not oblivious ([stealth kills](stealth_kills.md)).
+- **says no at vt+0x92c** (`0x1028ef20`, the troika's), a test of whether it may react to the player as a Nosferatu or to the supernatural (its callers, `0x10181d17` and `0x10260059`, look at `Player_Nosferatu` and the `PLSupernaturalFlee`/`Attack` levels). OpenBL keeps those NPCs out of the reactions already: the held victims and the NPCs of uninterruptible scripts.
+- **does not aim at its shoot target** (`0x102bf0a3`).
+
+Who makes one oblivious:
+
+- **A power's schedule.** `TASK_MAKE_OBLIVIOUS TRUE` (`0x102a72f0`) sets NPC flag `MADE_OBLIVIOUS` (0x80001000) and makes it oblivious; `FALSE` (which no schedule uses) undoes it. When its schedule changes, `OnScheduleChange` (`0x102a0a45`) clears the flag and undoes it. 35 schedules start with it: those of Trance, Mesmerize, Hysteria, Purge, the blood shot's knockback, the beetle, the Ravens, the Spectral Wolves (and their escape), the Bloodsuckers' Communion, the insects and Pestilence, Blood Boil (and its bosses'), Suicide, Vision of Death, Daze, the `_DO_*_ACTIVITY` ones, sleep, the knockout, the resist activities, and Blood Boil's on Ming Xiao and her tentacle. Not Mass Hallucination's, Berserk's, Possession's or Brainwipe's. OpenBL (`game::DisciplineVictims`): a chain's victim from its start until it is over or on to the disoriented end, a chain after another keeping the hold; the two knockbacks' victims while their recoil or flinch plays (at most 3 s, *OpenBL's*: the original's lasts until `TASK_MELEE_KNOCKBACK` ends).
+- **A script that cannot be interrupted** (spawnflag 32: `m_interruptable` false, `0x101a7082`). It makes its NPC oblivious as it takes it (`PossessEntity` and the other takes, `0x101a7c41`, `0x101a916b`, `0x101a9866`), on its walk to the mark too, until it lets it go (`CineCleanup`, `0x1027d1c8`). OpenBL: `sim::ScriptedSequence`, saved with the script and held again after a load. A script whose `m_interruptable` changes while it holds its NPC makes it oblivious or not then (`0x101a8890`, from `0x10274e30`): not built, the caller not identified.
+- **A grapple.** `EnterGrappleState` (`0x1026cdc0`) and the slot beside it (`0x1026cec0`) make the NPC oblivious, and nothing undoes it: no grapple's end calls `0x1026d160`. Not built ([leads](#leads-not-built)).
+
+## TweakParam
+
+`TweakParam` (`InputTweakParam`, `0x1029ea40`; `ProcessTweakParam`, `0x1029aa10`) cuts its text at spaces and commas: the first word a key (without case), the second its value. Fewer than two words are refused with the original's "Argument to ProcessTweakParam(%s) is in the wrong format." The maps use it 236 times: `VISION` 105, `HEARING` 91, `SQUAD` 17 and `NPCPERCEPTION` 2. The other 21 are refused: 19 empty ones (`sp_soc_1`'s guards' `OnFoundEnemy`, which carry only a Python script), `ch_temple_1`'s "1.5" and `hw_sinbin_1`'s "0.1". `hollywood.py` gives `fakeAsh` "vision 0" and "hearing 0". The keys (code: `sim::Npc::input`; tests: "Perception integration: an NPC sees the player in front, ..." and the squads' in `tests/test_squads.cpp`):
+
+- **`SQUAD`**: out of its squad and into the one named ([above](#joining)).
+- **`VISION`** and **`HEARING`**: its seek distance (`m_flSeekDistBase`) and its hearing scale (`m_flHearingScalarBase`), kept in its `vision` and `hearing` keyvalues as a map sets them; -1 gives back its Inspection tables'. A negative value other than -1 is kept, with the original's complaints ("NPCs are not allowed to view their inner-selves", "Inside of your ears there are drums"). Its senses are worked out anew at its next look (`0x1028fb70`; [perception](perception.md)).
+- **`NPCPERCEPTION`**: its perception (`m_iNPCPerception`, its `npc_perception`), held to 1 to 10 with the original's "invalid NPCPERCEPTION parameter (%d).  Must be between 1 and 10"; its senses likewise anew.
+- **`CAPABILITIES`** and **`GOALS`**, and a key it does not know, do nothing but print a developer message in the original; OpenBL prints nothing.
+- **Not built, and used by no shipped content.** OpenBL prints "TweakParam KEY VALUE on NAME: not built":
+  - `IPGROUPS` and `HINTGROUPS`: its interesting places' and hint nodes' groups ([interesting places](interesting_places.md)).
+  - `TPMOVETIMER`: how long before it may teleport to where it was going (read at `0x1029a6c1`, `0x102a1e72`, `0x102c245c`).
+  - `IGNOREATTACK`: `IgnoreDetectedAttack`, read at `0x102bf563`.
+  - `NOALERTSTATE`: no alert state, read wherever the alert state is chosen (`0x102a1bc8` and more).
 
 ## Differences from the original
 
@@ -92,9 +126,23 @@ What each controller does with it:
 
 ## Leads not built
 
-- **`SquadNewEnemy` paths.** Where the plain base's path does more than the shared memory: the cameras (`npc_VCamera`, `npc_VCameraSecurity`), the ghoul croucher, the dogs and Ming Xiao. Also, what sets the troika flag 0x2000 (+0x14bc) that lets their `SelectSchedule` pass a new enemy on. The base path sets it on the NPC at +0x98 (`0x1026f5eb`), and a general flag setter (`0x101de6e9`) can.
-- **Doors and comfort.** Other readers of the squad pointer (+0x5da4) were not read: the door and comfort uses, and vt+0x908, which leaving a squad calls on each member.
-- **Other disconnect callers.** `0x1038fc80` (class not read) and `0x102c5310` also call the disconnect and reconnect functions.
-- **Humans' occluded shares.** Whether the human classes' occluded choice takes the squad chase as the troika's does. OpenBL's fighters always chase.
-- **Hearing.** Hearing (`0x10265ed0`) updating the memory and when an enemy was last seen.
-- **`TweakParam`'s other keys.** `VISION` and `HEARING` account for 196 of the 213 uses in the maps. `NPCPERCEPTION`, `CAPABILITIES`, `GOALS`, `IPGROUPS`, `HINTGROUPS`, `TPMOVETIMER`, `IGNOREATTACK` and `NOALERTSTATE` are the rest. OpenBL prints "not built" for them.
+Each of these needs gameplay OpenBL has not built yet.
+
+- **Cameras pass a new enemy on.** Both camera classes (`npc_VCamera`, `npc_VCameraSecurity`; 84 and 5 in the maps) override vt+0x730 with `0x10368f80`: in a squad, given `COND_NEW_ENEMY` (0x54) or flag 0x2000, they clear the flag and call `SquadNewEnemy`. So a camera that spots the player hands them to the guards it shares a squad with (`sm_warehouse_1`'s `ware1`, `ware1b` and `failed_sneak_squad`). The cameras' AI is not built.
+- **Other `SquadNewEnemy` callers.** The ghoul croucher's `GatherConditions` (`0x1037b570`) once it is disturbed (`m_bWasDisturbed`, +0x6666; an undisturbed one given `COND_NEW_ENEMY` calls `OnDisturbed`, `0x1037b6e0`), in `la_malkavian_2` to `_4`'s squads. Ming Xiao (`0x10397380`, from `0x1039777e` and `0x10397d72`) gives her enemy to a tentacle and passes it to her squad. The dog (`0x10374e50`), in no shipped map. The croucher's waking, Ming Xiao's fight and the dog are not built; the shared memory already wakes a croucher's squadmates with it.
+- **Blocked doors.** A member that finds a door blocked (`m_hBlockedDoor`, +0x5d28; `m_hCondHitByDoor`, +0x5d2c) tells its squad, unless the squad has that door already (`0x1027de00`, `0x1027dfb0`: marks of 5 or 20 s). The squad keeps the door 15 s (+0x70 and +0x74; set at `0x10316660`, read at `0x103166b0`), and paths through it cost -2, impassable, to every member (`0x102984a0`); `0x102b7370` checks it for condition 0x59. OpenBL's NPCs open doors (`open_for`, `npc_walk`'s door ahead) but have no blocked door.
+- **Comfort.** An idle NPC, every 0.2 to 0.4 s (`0x102b1a20`), finds the nearest character within 1024 units on the comfort list (`CBaseCombatCharacter::AddToComfortList`, `0x10323630`, from a hit with `AddToComfort`, `0x101de95d`: Berserk's on humans). If that one is in no squad or in the NPC's, and fewer than 3 comfort it (+0xe94), the count goes up and `COND_COMFORT` (0x27) leads to `SCHED_TROIKA_COMFORT` (0x12f). Comforting is not built.
+- **The ManBat's minions** (`0x1038fc80`, from `0x1038cc61`): once, the Sheriff's ManBat (`npc_VManBat`, `la_ventruetower_3`) finds its living `ManBat_Minion`s, made by an `npc_maker` of `ManBat Squad`, gives each a relationship (`0x10332ca0`, disposition 2, priority 10) to the ManBat's +0x628c, and cuts it off from the squad. The ManBat's fight is not built.
+- **The grapple's oblivious hold** ([above](#oblivious)): `EnterGrappleState` makes an NPC oblivious, and no grapple's end undoes it, so an NPC fed on that lives would stay oblivious, out of its squad and senseless, for good. Unverified in play; OpenBL's feeding (`game::FeedAnimation`) and stealth kills hold their victims their own way.
+- **A script's `m_interruptable` changed while it holds its NPC** (`0x101a8890`, from `0x10274e30`, called at `0x1029b69f` and `0x10357842`): the caller is not identified.
+- **Hearing.** Whether the troika's listening (not read) writes the enemy memory, as a blow does (below).
+- **Not identified:** `0x1030bfd0` counts the NPCs in no squad that have an enemy.
+
+### Read, with nothing left to build
+
+- **vt+0x908**, which leaving a squad calls on each member (`0x10315983`), is an empty `ret 4` (`0x101a6cc0`) in all 57 NPC classes.
+- **Flag 0x2000** (`SQUAD_NEW_ENEMY`, NPC flags +0x14bc). With it, the troika's combat `SelectSchedule` (`0x102ae920`) clears it and picks `SCHED_TROIKA_START_COMBAT_SQUAD` (0xeb: `TASK_WAIT_FACE_ENEMY` 0.2, `Target_Acquired`, the combat start, `TASK_SQUAD_NEW_ENEMY`, `TASK_WAIT_RANDOM` 0.2); without it, it calls `SquadNewEnemy` itself (`0x102ae9dc`). Every NPC class overrides the base's vt+0x730 (`0x1026f590`, the only one setting the flag, on the NPC itself through +0x98): the troika's `0x102ad340` passes nothing on; the cameras' is above; the dog's (`0x10374d80`) ends in the troika's. Otherwise only a hit table's `AI_NPCFlag` `SQUAD_NEW_ENEMY` sets it (the names at `0x1030cbd0`, the hit's at `0x101de0d5`), and the shipped tables name only `D_CALM`. The path is dead in the shipped game; the shared memory gives every member the enemy anyway.
+- **DoFrenzy** (`0x102c5310`) is Berserk's and Bedlam's: built ([above](#what-a-squad-shares)).
+- **The humans' occluded choice.** `CNPC_VHuman`, `_VHumanCombatant` and `_VPedestrian`, the vampires and the zombies keep the troika's (`0x102b8320`, vt+0x978), so theirs takes `SCHED_TROIKA_CHASE_ENEMY_SQUAD` as the second creation's does. OpenBL's fighters chase in every occluded case ([melee](melee.md)), the squad's among them.
+- **`0x10265ed0`** is not hearing: it is `CAI_BaseNPC::OnTakeDamage_Alive`, from the troika's (`0x102beda0`), as in Source. Struck by an NPC or the player (flags 0x2080) it does not see (vt+0x5ac, vt+0x324), the NPC puts the blow's origin into its memory, the squad's for a member (`UpdateEnemyMemory`, vt+0x880): its inflictor's place, else 64 units along the attack's direction. If it has an enemy it does not see and does not know the attacker, the place goes to its enemy instead. OpenBL's fighters, the second creation and the zombies tell their squad where the player is when struck (`NpcCombat`: for 0.5 s after a blow, as if seen; *OpenBL's*: the true place, where the original writes it once a blow).
+- **`TweakParam`**: [built](#tweakparam), all the keys content uses.

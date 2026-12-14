@@ -86,9 +86,13 @@ public:
 
     void save_state(formats::KvNode& out) const override;
     void load_state(World& world, const formats::KvNode& in) override;
+    // Its NPC made oblivious again, when it held it so.
+    void loaded(World& world) override;
 
 private:
     bool aiscripted() const;
+    // Its hold on its NPC's obliviousness, let go.
+    void unhold(World& world);
     // 0: cannot play; 1: can; 2: can wait its turn behind the script it is in.
     int can_play(World& world, EntityId npc) const;
     bool find_and_possess(World& world);
@@ -107,6 +111,7 @@ private:
     int delay_ = 0;                // NPCs of this name's scripts still on their way.
     bool searching_ = false;       // No NPC yet: looked for every second.
     bool removing_ = false;        // Finished, not repeatable: its think removes it.
+    bool oblivious_ = false;       // It made npc_ oblivious (it cannot be interrupted).
 };
 
 } // namespace openbl::sim

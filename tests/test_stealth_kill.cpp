@@ -4,6 +4,7 @@
 #include "openbl/game/session.hpp"
 #include "openbl/game/stealth_kill.hpp"
 #include "openbl/sim/damage.hpp"
+#include "openbl/sim/npc.hpp"
 #include "openbl/sim/perception.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/stealth_kill.hpp"
@@ -121,6 +122,13 @@ TEST_CASE("Stealth kill integration: the victim found, the move, the kill") {
     found = sim::find_stealth_victim(w, player, 10.0f, 180.0f, true);
     CHECK(found.victim == victim);
     CHECK(found.refusal == sim::StealthKillRefusal::NotBehind);
+    // Oblivious (held by a power or a script): from in front too.
+    auto& npc = dynamic_cast<sim::Npc&>(*w.entity(victim));
+    npc.make_oblivious(w);
+    CHECK(sim::find_stealth_victim(w, player, 10.0f, 180.0f, true).refusal == sim::StealthKillRefusal::None);
+    npc.make_not_oblivious(w);
+    CHECK(sim::find_stealth_victim(w, player, 10.0f, 180.0f, true).refusal ==
+          sim::StealthKillRefusal::NotBehind);
 
     // Back behind it: the move. The player (a man, fists) and the victim (a
     // man) play the tall sides of the fists' pair, on one origin.

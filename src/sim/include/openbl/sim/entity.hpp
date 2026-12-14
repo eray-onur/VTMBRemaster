@@ -143,6 +143,10 @@ public:
     // World::create) made.
     virtual void save_state(formats::KvNode& out) const;
     virtual void load_state(World& world, const formats::KvNode& in);
+    // After World::load_state has every entity, the physics and the squads
+    // back: what it holds on others, held again (a script keeps its NPC
+    // oblivious).
+    virtual void loaded(World&) {}
     // Spawned: map entities when the map starts, created ones by World::spawn.
     bool spawned() const { return spawned_; }
 

@@ -80,7 +80,7 @@ Not built: the controller's `LookAtEntityEye`, `LookAtEntityCenter` and `LookAtE
 - `CancelSequence` makes every script of that name let its NPC go, with no `OnEndSequence`. `Kill` lets the script's own NPC go first.
 - An NPC that dies is let go.
 - A script that can be interrupted lets its NPC go when the NPC starts to fight, flees, cowers, is held, or is talked to. Zygaena's stool script is begun again by her `OnDialogEnd` for this reason.
-- A script with spawnflag 32 keeps its NPC: it does not hear noises, react to the player's acts or fight. Talked to, it talks as the script has it and does not turn (the Prince at his desk).
+- A script with spawnflag 32 keeps its NPC: it does not hear noises, react to the player's acts or fight. Talked to, it talks as the script has it and does not turn (the Prince at his desk). From the take (on its way to the mark too) until the script lets it go, the NPC is [oblivious](squads.md#oblivious) (`m_interruptable` false, `0x101a7082`; `PossessEntity` `0x101a916b` to `CineCleanup` `0x1027d1c8`): it senses nothing, is out of its squad, and a stealth kill may come from any side. Saves keep it so.
 
 ## The walk
 

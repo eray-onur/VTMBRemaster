@@ -328,6 +328,9 @@ public:
     // not just its seek distance, until its enemy slips out of sight
     // (vampire.dll 0x102b4760; docs/scripting/perception.md).
     void set_fighting(EntityId npc, bool fighting);
+    // Its senses' keyvalues changed (TweakParam VISION, HEARING,
+    // NPCPERCEPTION): worked out anew at its next look (0x1028fb70).
+    void forget_senses(EntityId npc) { senses_.erase(npc); }
     bool fighting(EntityId npc) const { return fights_.contains(npc); }
     // Struck by the player: the NPC sees it through stealth for 5 s.
     void struck_by_player(World& world, EntityId npc);

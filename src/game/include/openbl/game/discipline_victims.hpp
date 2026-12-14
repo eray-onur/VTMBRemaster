@@ -46,7 +46,8 @@ public:
                const sim::DisciplineHit& hit, float time);
     // A hit over, by its time or broken: the way out and the end's schedule.
     void end(sim::World& world, NpcActions& actions, NpcCombat& combat, const sim::DisciplineHit& hit, float time);
-    // To `time`: the chains' phases and ends.
+    // To `time`: the chains' phases and ends, and the victims made oblivious
+    // by them or by a knockback let go once that is over.
     void update(sim::World& world, NpcActions& actions, NpcCombat& combat, float time);
     // Held by a power: oblivious, neither fighting nor reacting.
     bool held(sim::EntityId id) const;
@@ -90,6 +91,13 @@ private:
     std::set<sim::EntityId> calm_;
     // Cut off from its squad by its hit (D_DISCONNECT_SQUAD), until the hit ends.
     std::set<sim::EntityId> cut_off_;
+    // Made oblivious by its chain's schedule (sim::Npc::make_oblivious),
+    // until that is over or on to the disoriented end (update).
+    std::set<sim::EntityId> chain_held_;
+    // Made oblivious by a knockback, until its recoil or flinch has played
+    // or this time has come.
+    std::map<sim::EntityId, float> knocked_;
+    static constexpr float kKnockedMost = 3.0f;
     std::vector<std::string> log_;
 };
 

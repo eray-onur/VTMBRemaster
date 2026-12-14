@@ -198,7 +198,8 @@ TEST_CASE("Squads: TweakParam SQUAD moves an NPC of any class; logic_squad_condi
     CHECK(ped.value("squadname") == "FIRST");
     ped.input(world, "TweakParam", "SQUAD", sim::kNoEntity, sim::kNoEntity); // Wrong format: nothing.
     CHECK(world.squads().same_squad(a, p));
-    ped.input(world, "TweakParam", "VISION 500", sim::kNoEntity, sim::kNoEntity); // Not built.
+    // Another key: its squad stays.
+    ped.input(world, "TweakParam", "VISION 500", sim::kNoEntity, sim::kNoEntity);
     CHECK(world.squads().same_squad(a, p));
     ped.input(world, "TweakParam", "SQUAD second", sim::kNoEntity, sim::kNoEntity);
     CHECK(world.squads().squad_of(p) == "second");
@@ -212,8 +213,9 @@ TEST_CASE("Squads: TweakParam SQUAD moves an NPC of any class; logic_squad_condi
     CHECK(world.find("no").empty()); // Killed.
     CHECK(world.find("no2").empty());
 
-    // Saved and loaded: the squads, their lists and memories, and who is
-    // cut off; the pedestrian stays in the squad TweakParam put it in.
+    // Saved and loaded: the squads, their lists and memories; the pedestrian
+    // stays in the squad TweakParam put it in. A cut is not kept: its maker,
+    // when kept, makes it again (Entity::loaded), and this one has none.
     sim::Player& player = world.spawn_player();
     world.advance(0.1);
     world.squads().report_seen(a, player.id(), {1, 2, 3}, {0, 0, 0}, world.time());
@@ -228,9 +230,7 @@ TEST_CASE("Squads: TweakParam SQUAD moves an NPC of any class; logic_squad_condi
     again.load_state(saved);
     again.advance(0.0);
     CHECK(again.squads().squad_of(a) == "first");
-    CHECK(again.squads().squad_of(p).empty()); // Cut off still,
-    again.squads().reconnect(p);
-    CHECK(again.squads().squad_of(p) == "second"); // and back.
+    CHECK(again.squads().squad_of(p) == "second");
     const sim::SquadEnemy* after = again.squads().recall(a, before.enemy);
     REQUIRE(after);
     CHECK(after->seen_at == doctest::Approx(before.seen_at));

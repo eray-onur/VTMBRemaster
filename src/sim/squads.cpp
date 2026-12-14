@@ -323,11 +323,12 @@ void Squads::save_state(formats::KvNode& out) const {
         }
     }
     formats::KvNode& members = formats::add_block(out, "members");
+    // The cuts are not kept: whoever made one and is kept makes it again
+    // after the load (Entity::loaded: a script's oblivious NPC); the game's
+    // (a power's hold) are gone with their hits.
     for (std::size_t id = 0; id < members_.size(); ++id) {
-        const Member& m = members_[id];
-        if (m.squad >= 0 || m.disconnected > 0) {
-            formats::add_value(members, std::to_string(id),
-                               std::to_string(m.squad) + " " + std::to_string(m.disconnected));
+        if (const Member& m = members_[id]; m.squad >= 0) {
+            formats::add_value(members, std::to_string(id), std::to_string(m.squad));
         }
     }
 }
@@ -378,10 +379,11 @@ void Squads::load_state(const World& world, const formats::KvNode* in) {
     if (const formats::KvNode* members = formats::block_of(*in, "members")) {
         for (const formats::KvNode& kv : members->children) {
             const auto id = static_cast<std::size_t>(std::strtoul(kv.key.c_str(), nullptr, 10));
-            int squad = -1, disconnected = 0;
-            if (id < members_.size() && std::sscanf(kv.value.c_str(), "%d %d", &squad, &disconnected) == 2) {
+            // "squad" (a save from before 2026-12-14: "squad cuts", the
+            // cuts not taken).
+            int squad = -1;
+            if (id < members_.size() && std::sscanf(kv.value.c_str(), "%d", &squad) == 1) {
                 members_[id].squad = squad >= 0 && squad < static_cast<int>(squads_.size()) ? squad : -1;
-                members_[id].disconnected = disconnected;
             }
         }
     }

@@ -45,7 +45,7 @@ enum class StealthKillRefusal {
     NoVictim,    // Nothing it could kill in reach along the view.
     NotKillable, // Dead, invincible or otherwise not a target (IsValidStealthKillTarget).
     Aware,       // It sees or hears the player, is alert, or busy (`busy`).
-    NotBehind,   // Outside the deaf arc.
+    NotBehind,   // Outside the deaf arc (and not oblivious, Npc::oblivious).
     TooFar,      // Beyond StealthKillDistMax over the ground.
 };
 struct StealthKillTarget {

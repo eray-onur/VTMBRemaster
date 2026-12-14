@@ -301,6 +301,7 @@ TEST_CASE("Scripted sequences: the busy, the player's puppet, and saves") {
     s.send("O", "BeginSequence");
     CHECK(o.npc() == s.id("amy"));
     CHECK(o.interruptible());
+    CHECK_FALSE(s.npc("amy").oblivious());
     s.send("O", "CancelSequence");
     busy = false;
     s.to(1.0); // A looks again.
@@ -317,17 +318,23 @@ TEST_CASE("Scripted sequences: the busy, the player's puppet, and saves") {
     CHECK(s.script("puppet").npc() == sim::kNoEntity);
     CHECK(s.sent["began.Trigger"] == 0);
 
-    // Saved on its way to the mark, and loaded.
+    // Saved on its way to the mark, and loaded. It cannot be interrupted:
+    // its NPC is oblivious from the take (on the way too) until let go.
     s.send("N", "BeginSequence");
     CHECK_FALSE(n.interruptible());
     REQUIRE(s.npc("amy").script_state() == State::WalkToMark);
+    CHECK(s.npc("amy").oblivious());
     formats::KvNode script_saved, npc_saved;
     n.save_state(script_saved);
     s.npc("amy").save_state(npc_saved);
     s.send("N", "CancelSequence");
     CHECK(s.npc("amy").script() == sim::kNoEntity);
+    CHECK_FALSE(s.npc("amy").oblivious());
     n.load_state(*s.world, script_saved);
     s.npc("amy").load_state(*s.world, npc_saved);
+    CHECK_FALSE(s.npc("amy").oblivious()); // Not kept: the script holds it again
+    n.loaded(*s.world);                    // once all is loaded.
+    CHECK(s.npc("amy").oblivious());
     CHECK(n.npc() == s.id("amy"));
     CHECK(s.npc("amy").script() == s.id("N"));
     CHECK(s.npc("amy").script_state() == State::WalkToMark);

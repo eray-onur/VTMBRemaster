@@ -63,6 +63,10 @@ struct DisciplineHit {
     EntityId target = kNoEntity, caster = kNoEntity;
     std::string schedule;     // Its AI_Schedule, the victim's state for the game.
     std::string npc_flag;     // Its AI_NPCFlag (D_CALM: Presence's mesmerize), set on the victim.
+    // DoPossession (Possession's) and DoFrenzy (Berserk's and Bedlam's;
+    // read at 0x101dfb00): the victim is possessed (0x102c5200) or frenzies
+    // (0x102c5310), either way cut off from its squad until the hit ends.
+    bool possession = false, frenzy = false;
     std::string effect;       // Its trait effect group on the target, off when it ends.
     float damage = 0;         // Dmg_Health dealt.
     double until = 0;         // When it ends; below 0, not by time.

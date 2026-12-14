@@ -270,9 +270,15 @@ bool Npc::input(World& world, std::string_view name, std::string_view parameter,
     // (ProcessTweakParam, 0x1029aa10, the key without case). SQUAD
     // (0x1029a930): out of its squad and into the one named, made if there
     // is none, whatever its class (docs/scripting/squads.md); kept in its
-    // squadname for saves. The other keys are not built (VISION and
-    // HEARING, 196 of the 213 uses in the maps; NPCPERCEPTION, CAPABILITIES,
-    // GOALS, IPGROUPS, HINTGROUPS, TPMOVETIMER, IGNOREATTACK, NOALERTSTATE).
+    // squadname for saves. VISION (m_flSeekDistBase), HEARING
+    // (m_flHearingScalarBase) and NPCPERCEPTION (m_iNPCPerception) set its
+    // "vision", "hearing" and "npc_perception", as made, and its senses are
+    // worked out anew (0x1028fb70; docs/scripting/perception.md). Those and
+    // SQUAD are the keys the maps and scripts use. CAPABILITIES, GOALS and
+    // a key it does not know do nothing (a developer message only).
+    // IPGROUPS, HINTGROUPS, TPMOVETIMER, IGNOREATTACK and NOALERTSTATE set
+    // what no shipped content sets, read by systems OpenBL has not built
+    // (docs/scripting/squads.md#tweakparam).
     if (formats::iequals(name, "TweakParam")) {
         std::vector<std::string> words;
         std::string word;
@@ -295,13 +301,50 @@ bool Npc::input(World& world, std::string_view name, std::string_view parameter,
                          targetname().c_str(), std::string(parameter).c_str());
             return true;
         }
+        // GetDebugName: its targetname, else its class.
+        const std::string debug_name = targetname().empty() ? classname() : targetname();
         if (formats::iequals(words[0], "SQUAD")) {
             world.squads().join(id(), words[1]);
             set_value("squadname", words[1]);
             world.touch();
-        } else {
+        } else if (formats::iequals(words[0], "VISION") || formats::iequals(words[0], "HEARING")) {
+            // Kept as given, a negative one too (-1: the tables'), with the
+            // original's complaint (0x1029aafb, 0x1029ab6c).
+            const bool vision = formats::iequals(words[0], "VISION");
+            const float value = static_cast<float>(std::atof(words[1].c_str()));
+            if (value < 0 && value != -1.0f) {
+                std::fprintf(
+                    stderr,
+                    vision ? "ProcessTweakParam:  %s - You specified a negative VISION parameter.  NPCs are "
+                             "not allowed to view their inner-selves.\n"
+                           : "ProcessTweakParam:  %s - You specified a negative HEARING parameter.  Inside "
+                             "of your ears there are drums.\n",
+                    debug_name.c_str());
+            }
+            char text[32];
+            std::snprintf(text, sizeof text, "%.9g", value);
+            set_value(vision ? "vision" : "hearing", text);
+            world.perception().forget_senses(id());
+            world.touch();
+        } else if (formats::iequals(words[0], "NPCPERCEPTION")) {
+            // 1 to 10, held there with a complaint (0x1029aa6e).
+            int perception = std::atoi(words[1].c_str());
+            if (perception < 1 || perception > 10) {
+                std::fprintf(
+                    stderr,
+                    "ProcessTweakParam:  %s - You specified an invalid NPCPERCEPTION parameter (%d).  Must "
+                    "be between 1 and %d\n",
+                    debug_name.c_str(), perception, 10);
+                perception = std::clamp(perception, 1, 10);
+            }
+            set_value("npc_perception", std::to_string(perception));
+            world.perception().forget_senses(id());
+            world.touch();
+        } else if (formats::iequals(words[0], "IPGROUPS") || formats::iequals(words[0], "HINTGROUPS") ||
+                   formats::iequals(words[0], "TPMOVETIMER") || formats::iequals(words[0], "IGNOREATTACK") ||
+                   formats::iequals(words[0], "NOALERTSTATE")) {
             std::fprintf(stderr, "TweakParam %s %s on %s: not built\n", words[0].c_str(), words[1].c_str(),
-                         targetname().c_str());
+                         debug_name.c_str());
         }
         return true;
     }
@@ -509,6 +552,18 @@ void Npc::think(World& world) {
     world.touch();
 }
 
+void Npc::make_oblivious(World& world) {
+    ++oblivious_;
+    world.squads().disconnect(id());
+    world.touch();
+}
+
+void Npc::make_not_oblivious(World& world) {
+    oblivious_ = std::max(oblivious_ - 1, 0);
+    world.squads().reconnect(id()); // Whatever the count was (0x1026d179).
+    world.touch();
+}
+
 void Npc::save_state(formats::KvNode& out) const {
     Entity::save_state(out);
     formats::add_value(out, "settled", "1");
@@ -582,6 +637,9 @@ void Npc::load_state(World& world, const formats::KvNode& in) {
         }
         patrol_ = std::move(path);
     }
+    // Not kept: whoever holds it oblivious and is kept holds it again
+    // (Entity::loaded), the game's holds are gone with their hits.
+    oblivious_ = 0;
     script_ = kNoEntity;
     script_state_ = ScriptState::None;
     ++script_epoch_;
