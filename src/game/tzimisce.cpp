@@ -369,36 +369,12 @@ bool Tzimisce::can_pounce(const sim::World& world, sim::EntityId id, const Creat
 
 std::optional<formats::Vec3> Tzimisce::find_cover(const sim::World& world, sim::EntityId id,
                                                   const sim::Player& player) const {
-    // TASK_FIND_COVER_FROM_ENEMY (OpenBL's: the original's cover search is
-    // not read): the nearest node within reach the player cannot see from
-    // their eyes, that a way leads to.
+    // TASK_FIND_COVER_FROM_ENEMY (NavGraph::cover_node).
     const sim::Entity* e = world.entity(id);
     if (!e || !graph_) {
         return std::nullopt;
     }
-    const formats::Vec3 at = e->position(), eye = player.eye();
-    std::vector<std::pair<float, formats::Vec3>> nodes;
-    for (const formats::Vec3& n : graph_->nodes()) {
-        const float d = distance(n, at);
-        if (d <= kCoverReach) {
-            nodes.emplace_back(d, n);
-        }
-    }
-    std::sort(nodes.begin(), nodes.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
-    int tried = 0;
-    for (const auto& [d, n] : nodes) {
-        const sim::Trace t = world.trace(eye, {n[0], n[1], n[2] + 48.0f}, {0, 0, 0}, {0, 0, 0}, kWorld, id);
-        if (t.fraction >= 1.0f) {
-            continue; // Seen from there.
-        }
-        if (++tried > 8) {
-            break;
-        }
-        if (NavGraph::clear(world, id, at, n) || !graph_->path(world, id, at, n).empty()) {
-            return n;
-        }
-    }
-    return std::nullopt;
+    return graph_->cover_node(world, id, e->position(), player.eye(), kCoverReach);
 }
 
 std::optional<formats::Vec3> Tzimisce::patrol_point(const sim::World& world, sim::EntityId id,

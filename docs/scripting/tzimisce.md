@@ -142,6 +142,7 @@ The player is its enemy once it sees them or touches them. Its memory of the pla
 
 - Still holding a place in the melee: the claw.
 - The player within 100 units (`COND_TOO_CLOSE_FOR_RANGED`) and a place in the melee to be had: the claw.
+- Its shots spent: to cover, to fake a reload ([below](#its-head)).
 - Within 150 units (the head's least range, `COND_TOO_CLOSE_TO_ATTACK`): it cannot step back (no `ACT_WALKB`). A quarter of the time it takes out the claw and goes at the player (`SCHED_TROIKA_ADVANCE_FOR_MELEE`); otherwise it shoots all the same.
 - Unseen: to where it last saw them (`SCHED_TROIKA_CHASE_ENEMY_LKP`), its occlusion shares being all chase. Unseen and out of reach: it waits for them to show.
 - Farther than 1024 units (the head's greatest range): after them (`SCHED_TROIKA_CHASE_ENEMY`).
@@ -166,9 +167,17 @@ The near ranges count only while it sees the player (Source gathers attack condi
 - one bolt, aimed at where it thinks the player is, at their chest (no lead), off by up to 0.026 each way (Source's spread);
 - the bolt leaves 56 units up (*OpenBL's*, `game::NpcCombat`'s muzzle height).
 
-Then it idles up to a second more. It waits for its next shot, which may come 0.25 s after the last (the head's rate), plus a pause of 0.25 to 0.5 s times the square root of the distance over 120 (`0x102c5730`). Its clip is never emptied, so it never reloads.
+Then it idles up to a second more. It waits for its next shot, which may come 0.25 s after the last (the head's rate), plus a pause of 0.25 to 0.5 s times the square root of the distance over 120 (`0x102c5730`). Its clip is never emptied, so it never truly reloads.
 
-**The bolt** (`CVampireProjectile`, `0x101ee850`) flies straight at 1150 units a second, with no gravity, trailing `Tzim2_launch_emitter`. While the player's Celerity is 3 or more it is slower, as other shots are ([disciplines.md](disciplines.md#celerity)). Meeting the world, it is gone, with the impact and hole of the `bullet` group. Meeting the player's box, the player's hitboxes decide its damage, as for any shot ([melee.md](melee.md#a-shots-damage)). Then it tells its creature, which slows them.
+**The fake reload.** Like every troika NPC, it fakes a reload now and then (`debug_allow_fake_reload`, 1). It counts its shots down (`m_iFakeReloadCount`, +0x65f0) from a number set at its spawn (`0x1029a556`) and anew at each fake reload (`0x102c54c0`). That number is drawn from its template's `NpcFakeReloadCountMin` to `NpcFakeReloadCountMax`. `TzimisceCreation2` has `NPCGeneric`'s 8 and no max, so it is 8. Each shot takes one off (`FireBullets`, `0x10268919`). With none left, the ranged selector's check (`0x102b8620`) comes after the melee's two choices and before the rest:
+
+- `SCHED_TROIKA_HIDE_AND_FAKE_RELOAD1`: it stops, finds cover from the player and walks there (its walk: it has no run).
+- `_RELOAD2`: it faces the player and plays `ACT_RELOAD_FAST`. Its model has none, so the reload is over at once (*inferred*: how the original's task ends without the sequence was not read).
+- With no cover to be had, it reloads where it stands (`_RELOAD1`'s fail schedule). A heavy blow cuts either short.
+- The cover is *OpenBL's* (`NavGraph::cover_node`, the first creation's search): of the eight nearest nodes within 1024 units that the player's eyes cannot see (48 units over them), the nearest it can walk to.
+- In `hw_warrens_4` it can reach only four nodes, all in view of a player in its arena, so there it fakes the reload where it stands. A player outside the arena can leave it a node to hide at.
+
+**The bolt** (`CVampireProjectile`, `0x101ee850`) flies straight at 1150 units a second, with no gravity, trailing `Tzim2_launch_emitter`. The viewer draws its `projectile_model`, `bolt.mdl`, along it, nose first. While the player's Celerity is 3 or more it is slower, as other shots are ([disciplines.md](disciplines.md#celerity)). Meeting the world, it is gone, with the impact and hole of the `bullet` group. Meeting the player's box, the player's hitboxes decide its damage, as for any shot ([melee.md](melee.md#a-shots-damage)). Then it tells its creature, which slows them.
 
 **The slow** (`OnProjectileImpact`, `0x103c1d80`):
 
@@ -195,8 +204,7 @@ The base's: its slow ends (`Event_Killed`, `0x103c1d50`), and it gives up its pl
 
 ### Not built
 
-- **The muzzle light** its fire asks for (`EF_MUZZLEFLASH`) and the bolt's model (`bolt.mdl`): the bolt is its trail alone.
-- **Its fake reload** (`SCHED_TROIKA_HIDE_AND_FAKE_RELOAD1`, `debug_allow_fake_reload`): whether it ever happens to this creature was not settled.
+- **The muzzle light** its fire asks for (`EF_MUZZLEFLASH`).
 - **The hunting walk** of its chase to where it last saw the player (`TASK_WALK_PATH_HUNT`): it goes there, looks about (its idle; its model has no look-around) and waits 10 to 30 s.
 - **The base's `CHASE_ENEMY_FAILED`** (not read): with no way to the player, it waits a second facing them.
 - **`SCHED_TROIKA_RUN_AWAY_FROM_ENEMY`**, which the ranged selector picks while the head is not ready and no place is to be had: OpenBL counts the head as always ready when it chooses.

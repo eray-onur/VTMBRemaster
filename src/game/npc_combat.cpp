@@ -370,6 +370,7 @@ NpcCombat::Fighter* NpcCombat::fighter(sim::World& world, sim::EntityId id) {
         f.fires_projectile = item->second.fires_projectile;
         f.projectile_velocity = item->second.projectile_velocity;
         f.projectile_particles = item->second.projectile_particles;
+        f.projectile_model = item->second.projectile_model;
         f.magazine_size = std::max(item->second.magazine, 0);
         f.magazine = f.magazine_size;
         return &fighters_.emplace(id, std::move(f)).first->second;
@@ -1517,11 +1518,14 @@ void NpcCombat::shoot(sim::World& world, NpcActions& actions, const Foe& foe, si
             dir[k] = cc * aim[k] + sc * (std::cos(around) * side[k] + std::sin(around) * up[k]);
         }
         // A projectile: it flies, and hits what it meets on the way (each
-        // pellet its own, with its share: FireBullets' projectiles).
+        // pellet its own, with its share: FireBullets' projectiles). Its
+        // speed over the player's Celerity's divisor (0x10268b23: 1 below
+        // level 3), the projectile weapons' too.
         if (f.fires_projectile || slow_bullets_ > 0) {
-            const float divisor = f.fires_projectile ? 1.0f : slow_bullets_;
+            const float divisor = std::max(slow_bullets_, 1.0f);
             bullets_.push_back({++bullet_number_, id, muzzle, dir, f.projectile_velocity / divisor,
-                                std::max(f.range, len * 2 + 64), f.projectile_particles, victim, share});
+                                std::max(f.range, len * 2 + 64), f.projectile_particles, victim, share,
+                                f.projectile_model});
             continue;
         }
         // Against the player's box, unless the world is in the way first

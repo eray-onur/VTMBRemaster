@@ -1649,6 +1649,7 @@ TEST_CASE("Melee integration: under Celerity, bullets fly slowly enough to step 
             if (!combat.bullets().empty()) {
                 seen = true;
                 CHECK(combat.bullets()[0].speed == doctest::Approx(1000.0f / 1.5f));
+                CHECK(combat.bullets()[0].model == "models/weapons/projectile/bullet01.mdl"); // The default.
             }
         }
         REQUIRE(seen); // A bullet in the air.
@@ -1682,6 +1683,64 @@ TEST_CASE("Melee integration: under Celerity, bullets fly slowly enough to step 
         if (dodge) {
             CHECK(walls == 1);
         }
+    }
+}
+
+TEST_CASE("Melee integration: a crossbow's bolts fly at its speed, slowed under Celerity as bullets are") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/sp_tutorial_1.bsp"));
+    // FireBullets (0x10268900): a projectile weapon's speed over the
+    // player's Celerity's divisor, 1 below level 3.
+    for (const float divisor : {0.0f, 1.5f}) {
+        CAPTURE(divisor);
+        sim::World world(bsp);
+        world.set_rules(&rules);
+        world.set_player_character(sim::Character::from_template(rules, "Player_Brujah", 1));
+        world.start();
+        sim::Player& player = world.spawn_player();
+        world.advance(0.1);
+        const sim::EntityId gun = world.find_by_name("thug_3").at(0);
+        world.entity(gun)->set_value("additionalequipment", "item_w_crossbow");
+        game::NpcCombat combat(fs);
+        game::NpcActions actions(fs);
+        std::mt19937 rng(11);
+        REQUIRE(combat.armed(world, gun));
+        world.fire_input(gun, "ScriptUnhide", {}, sim::kNoEntity, sim::kNoEntity);
+        const formats::Vec3 at = world.entity(gun)->position();
+        bool placed = false;
+        for (const float yaw : {0.0f, 90.0f, 180.0f, 270.0f}) {
+            const float r = yaw / 57.29578f;
+            const formats::Vec3 to{at[0] + 300.0f * std::cos(r), at[1] + 300.0f * std::sin(r), at[2]};
+            const sim::Trace clear = world.trace({at[0], at[1], at[2] + 56}, {to[0], to[1], to[2] + 56},
+                                                 {-16, -16, -16}, {16, 16, 16}, sim::contents::Solid, gun);
+            if (clear.fraction == 1.0f && player.teleport(world, to)) {
+                placed = true;
+                break;
+            }
+        }
+        REQUIRE(placed);
+        player.move(world, {}, 1.0f / 60.0f);
+        combat.provoke(world, gun);
+        combat.set_slow_bullets(divisor);
+        bool seen = false;
+        for (int step = 1; step <= 60 * 8 && !seen; ++step) {
+            const float t = step / 60.0f;
+            world.advance(1.0 / 60.0);
+            combat.update(world, actions, player, t, rng);
+            actions.update(world, t);
+            if (!combat.bullets().empty()) {
+                seen = true;
+                CHECK(combat.bullets()[0].speed == doctest::Approx(850.0f / std::max(divisor, 1.0f)));
+                CHECK(combat.bullets()[0].model == "models/weapons/projectile/bolt.mdl");
+            }
+        }
+        CHECK(seen);
     }
 }
 

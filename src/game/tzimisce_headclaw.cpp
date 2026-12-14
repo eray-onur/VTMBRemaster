@@ -94,6 +94,23 @@ std::pair<std::string, std::string> kit_items(const sim::Rules& rules) {
     return {claw.empty() ? "item_w_tzimisce2_claw" : claw, head.empty() ? "item_w_tzimisce2_head" : head};
 }
 
+// Its shots between fake reloads (the reroll, 0x102c54c0: RandomInt of its
+// template's NpcFakeReloadCountMin and Max, read at 0x101d439a with 8 and
+// the min as the defaults; TzimisceCreation2 has NPCGeneric's 8).
+int fake_reload_count(const sim::World& world, std::mt19937& rng) {
+    int lo = 8, hi = 8;
+    if (const sim::Rules* rules = world.rules()) {
+        const formats::CharTemplate t = formats::resolve_char_template(rules->templates, "TzimisceCreation2");
+        const auto number = [&](std::string_view key, int fallback) {
+            const std::string_view v = formats::vdata_field(t.general, key);
+            return v.empty() ? fallback : static_cast<int>(std::atof(std::string(v).c_str()));
+        };
+        lo = number("NpcFakeReloadCountMin", lo);
+        hi = number("NpcFakeReloadCountMax", lo);
+    }
+    return std::uniform_int_distribution<int>(std::min(lo, hi), std::max(lo, hi))(rng);
+}
+
 std::optional<sim::MeleeWeapon> item_weapon(const sim::Rules& rules, const std::string& item) {
     const auto def = rules.item_defs.find(item);
     if (def == rules.item_defs.end() || def->second.activations.empty()) {
@@ -105,7 +122,7 @@ std::optional<sim::MeleeWeapon> item_weapon(const sim::Rules& rules, const std::
 } // namespace
 
 TzimisceHeadClaw::Sched TzimisceHeadClaw::ranged_choice(bool in_melee, float distance, bool occluded,
-                                                        bool unreachable, int roll, bool place) {
+                                                        bool unreachable, int roll, bool place, bool reload) {
     if (in_melee) {
         return Sched::SwitchToMelee;
     }
@@ -113,6 +130,12 @@ TzimisceHeadClaw::Sched TzimisceHeadClaw::ranged_choice(bool in_melee, float dis
     // CheckAttacks is under COND_SEE_ENEMY.)
     if (!occluded && distance < kTooCloseForRanged && place) {
         return Sched::SwitchToMelee; // COND_TOO_CLOSE_FOR_RANGED, and EnterMelee took a place.
+    }
+    if (reload) {
+        // Its shots spent (debug_allow_fake_reload is 1, and the head is a
+        // ranged weapon): to cover, to fake a reload (its clip is never
+        // emptied, so the real reloads never come).
+        return Sched::FakeReload;
     }
     if (!occluded && distance < kHeadMin) {
         // Too close for its head (COND_TOO_CLOSE_TO_ATTACK): it cannot step
@@ -217,6 +240,17 @@ TzimisceHeadClaw::Sched TzimisceHeadClaw::schedule(sim::EntityId id) const {
 bool TzimisceHeadClaw::claw_out(sim::EntityId id) const {
     const auto it = creatures_.find(id);
     return it != creatures_.end() && it->second.claw;
+}
+
+int TzimisceHeadClaw::shots_to_reload(sim::EntityId id) const {
+    const auto it = creatures_.find(id);
+    return it == creatures_.end() ? -1 : it->second.fake_reload_count;
+}
+
+void TzimisceHeadClaw::set_shots_to_reload(sim::EntityId id, int shots) {
+    if (const auto it = creatures_.find(id); it != creatures_.end()) {
+        it->second.fake_reload_count = shots;
+    }
 }
 
 void TzimisceHeadClaw::say(const sim::World& world, sim::EntityId id, std::string_view what) {
@@ -551,6 +585,9 @@ bool TzimisceHeadClaw::interrupted(sim::World& world, const sim::Player& player,
         return c.new_enemy || dead || range() || melee();
     case Sched::WaitForOccluded:
         return c.sees || c.new_enemy || dead || c.lost || c.hurt;
+    case Sched::FakeReload:
+    case Sched::FakeReload2:
+        return c.hurt_heavy;
     }
     return false;
 }
@@ -631,7 +668,11 @@ TzimisceHeadClaw::Sched TzimisceHeadClaw::select(sim::World& world, const sim::P
             return distance_to(world, m, player.feet()) > distance_to(world, id, player.feet());
         });
     const int r = std::uniform_int_distribution<int>(0, 99)(rng);
-    const Sched s = ranged_choice(c.in_melee, d, c.enemy && !c.sees, unreachable(c, player), r, place);
+    const Sched s = ranged_choice(c.in_melee, d, c.enemy && !c.sees, unreachable(c, player), r, place,
+                                  c.fake_reload_count <= 0);
+    if (s == Sched::FakeReload) {
+        c.fake_reload_count = fake_reload_count(world, rng);
+    }
     if ((s == Sched::SwitchToMelee || s == Sched::AdvanceForMelee) && !c.in_melee) {
         enter_melee(world, player, id, c);
     }
@@ -668,7 +709,9 @@ void TzimisceHeadClaw::begin(sim::World& world, NpcActions& actions, sim::Player
                                              "chases the player",
                                              "goes to where it last saw the player",
                                              "gives up the chase",
-                                             "waits for the player to show"};
+                                             "waits for the player to show",
+                                             "runs for cover to reload",
+                                             "fakes a reload"};
     if (s != c.sched) {
         say(world, id, kNames[static_cast<int>(s)]);
     }
@@ -763,6 +806,19 @@ void TzimisceHeadClaw::begin(sim::World& world, NpcActions& actions, sim::Player
         actions.loop(world, id, "ACT_IDLE", time);
         c.until = time + 1.0f + uniform(rng, 0.0f, 2.0f);
         return;
+    case Sched::FakeReload:
+        // TASK_STOP_MOVING, TASK_FIND_COVER_FROM_ENEMY: none, the reload
+        // where it stands (its fail schedule).
+        actions.loop(world, id, "ACT_IDLE", time);
+        c.cover =
+            graph_ ? graph_->cover_node(world, id, e->position(), player.eye(), kCoverReach) : std::nullopt;
+        if (!c.cover) {
+            fail(world, actions, player, id, c, time, rng);
+        }
+        return;
+    case Sched::FakeReload2:
+        actions.loop(world, id, "ACT_IDLE", time);
+        return;
     }
 }
 
@@ -784,6 +840,9 @@ void TzimisceHeadClaw::fail(sim::World& world, NpcActions& actions, sim::Player&
     case Sched::WaitForMeleeAdvance:
     case Sched::WaitForMelee:
         begin(world, actions, player, id, c, Sched::Cheer, time, rng);
+        return;
+    case Sched::FakeReload:
+        begin(world, actions, player, id, c, Sched::FakeReload2, time, rng);
         return;
     default:
         // SCHED_TROIKA_IGNORE_FAILURE, and the rest: picked anew.
@@ -875,6 +934,7 @@ void TzimisceHeadClaw::fire(sim::World& world, const sim::Player& player, sim::E
     }
     c.fired = true;
     c.next_fire = time + kFireRate;
+    --c.fake_reload_count; // (FireBullets, 0x10268919.)
     sim::play_item_sound(world, head_item_, "attack_npc", id);
     const formats::Vec3 at = e->position();
     const formats::Vec3 muzzle{at[0], at[1], at[2] + kMuzzle};
@@ -1167,6 +1227,38 @@ void TzimisceHeadClaw::run(sim::World& world, NpcActions& actions, sim::Player& 
         }
         return;
     }
+    case Sched::FakeReload: {
+        // TASK_RUN_PATH to the cover (its walk: it has no run), then
+        // TASK_REMEMBER INCOVER and the reload.
+        const auto there = c.cover ? walk(world, actions, id, c, *c.cover, kAdvanceTolerance, time, dt)
+                                   : std::optional<bool>{};
+        if (!there) {
+            fail(world, actions, player, id, c, time, rng);
+        } else if (*there) {
+            begin(world, actions, player, id, c, Sched::FakeReload2, time, rng);
+        }
+        return;
+    }
+    case Sched::FakeReload2:
+        // TASK_FACE_ENEMY, then TASK_PLAY_SEQUENCE ACT_RELOAD_FAST: its
+        // model has none, so it is over at once (*inferred*: how the
+        // original's task ends without the sequence was not read).
+        if (c.step == 0) {
+            if (face(c.known)) {
+                const auto info = actions.sequence(world, id, "ACT_RELOAD_FAST");
+                if (!info || !actions.play(world, id, {"ACT_RELOAD_FAST"}, time, std::nullopt, false)) {
+                    finish();
+                    return;
+                }
+                c.until = time + info->duration;
+                c.step = 1;
+            }
+            return;
+        }
+        if (time >= c.until) {
+            finish();
+        }
+        return;
     }
 }
 
@@ -1218,6 +1310,7 @@ std::vector<NpcBlow> TzimisceHeadClaw::update(sim::World& world, NpcActions& act
             c.dead_seen = sim::dead(*ch);
         }
         actions.watch_events(id);
+        c.fake_reload_count = fake_reload_count(world, rng); // (NPCInit, 0x1029a556.)
         if (!head_ && rules) {
             const auto kit = kit_items(*rules);
             claw_item_ = kit.first;

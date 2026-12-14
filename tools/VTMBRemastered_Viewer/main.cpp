@@ -1129,6 +1129,7 @@ public:
         // (Their slow's particles are kept alive a moment at a time: left
         // behind, they end on their own.)
         slow_effects_.clear();
+        projectile_models_.clear(); // (The prop renderer is the new map's.)
         // (The creations' model events: game::Tzimisce and
         // game::TzimisceHeadClaw watch the map's anew.)
         npc_actions_.unwatch_events();
@@ -5861,6 +5862,73 @@ private:
                 ++it;
             }
         }
+        // Projectiles in flight drawn as their models (CVampireProjectile's
+        // SetModel: the gun's projectile_model, bullet01.mdl unless it says;
+        // the head's bolt.mdl), facing along their flight. Each model's
+        // instances are kept under numbers of their own below -1 and hidden
+        // when not in use.
+        {
+            std::map<std::string, std::vector<std::pair<formats::Vec3, formats::Vec3>>> flying;
+            for (const game::NpcCombat::Bullet& b : npc_combat_.bullets()) {
+                flying[b.model].emplace_back(b.position, b.direction);
+            }
+            if (!tzimisce_headclaw_.bolts().empty() && simulation_->rules()) {
+                const auto& defs = simulation_->rules()->item_defs;
+                if (const auto def = defs.find(tzimisce_headclaw_.head_item()); def != defs.end()) {
+                    for (const game::TzimisceHeadClaw::Bolt& b : tzimisce_headclaw_.bolts()) {
+                        flying[def->second.projectile_model].emplace_back(b.position, b.direction);
+                    }
+                }
+            }
+            if (props_ && (!flying.empty() || !projectile_models_.empty())) {
+                for (auto& [model, ids] : projectile_models_) {
+                    if (!flying.contains(model)) {
+                        for (const std::int32_t id : ids) {
+                            render::EntityState hide;
+                            hide.hidden = true;
+                            props_->set_entity_state(id, hide);
+                        }
+                    }
+                }
+                for (const auto& [model, shots] : flying) {
+                    // (A model that does not load is not tried again: the
+                    // throwing star's names no .mdl. What the original's
+                    // SetModel makes of that was not read.)
+                    if (model.empty() || formats::normalize_game_path(model).ends_with("w_null.mdl") ||
+                        unloadable_projectiles_.contains(model)) {
+                        continue;
+                    }
+                    std::vector<std::int32_t>& ids = projectile_models_[model];
+                    while (ids.size() < shots.size()) {
+                        const std::int32_t id = next_projectile_model_--;
+                        if (!props_->add_entity_model(id, model, {0, 0, 0}, {0, 0, 0})) {
+                            unloadable_projectiles_.insert(model);
+                            break;
+                        }
+                        ids.push_back(id);
+                    }
+                    for (std::size_t i = 0; i < ids.size(); ++i) {
+                        render::EntityState state;
+                        state.hidden = i >= shots.size();
+                        if (!state.hidden) {
+                            // Its x along the flight (forward, left, up as
+                            // the columns, its place the fourth).
+                            const auto& [at, dir] = shots[i];
+                            const float flat = std::hypot(dir[0], dir[1]);
+                            const formats::Vec3 left = flat > 1e-4f ? formats::Vec3{-dir[1] / flat, dir[0] / flat, 0}
+                                                                    : formats::Vec3{0, 1, 0};
+                            const formats::Vec3 up{dir[1] * left[2] - dir[2] * left[1],
+                                                   dir[2] * left[0] - dir[0] * left[2],
+                                                   dir[0] * left[1] - dir[1] * left[0]};
+                            state.transform = std::array<float, 12>{dir[0], left[0], up[0], at[0],
+                                                                    dir[1], left[1], up[1], at[1],
+                                                                    dir[2], left[2], up[2], at[2]};
+                        }
+                        props_->set_entity_state(ids[i], state);
+                    }
+                }
+            }
+        }
         // Its slow on the player (OnProjectileImpact, 0x103c1d80): each
         // creature's Tzim2_player_emitter along the player's spine (attach
         // type 1, the bone's tree) and HUD_Tzim2_emitter in the middle of
@@ -8718,6 +8786,11 @@ private:
     // The second creation's bolts in flight: their trails; and its slow on
     // the player: its particles (the spine's, the screen's) by creature.
     std::map<std::uint32_t, std::size_t> bolt_trails_;
+    // Projectiles' models drawn: by model, the prop renderer's numbers for
+    // them (below -1, so no entity's); the next number to give.
+    std::map<std::string, std::vector<std::int32_t>> projectile_models_;
+    std::set<std::string> unloadable_projectiles_;
+    std::int32_t next_projectile_model_ = -2;
     std::map<sim::EntityId, std::vector<std::size_t>> slow_effects_;
     bool grab_view_held_ = false, grabbed_in_third_person_ = false;
     bool grab_pressed_ = false; // A key that shortens the hold, newly pressed since the hold's last tick.

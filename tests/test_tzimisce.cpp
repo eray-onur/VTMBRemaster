@@ -21,6 +21,7 @@
 #include <cmath>
 #include <cstdio>
 #include <functional>
+#include <optional>
 #include <random>
 #include <string>
 #include <vector>
@@ -477,6 +478,52 @@ TEST_CASE("Tzimisce: the second creation's choice with its head out") {
     // Beyond the head's 1024 units, after them; between, the shot.
     CHECK(H::ranged_choice(false, 1100.0f, false, false, 0, true) == S::ChaseEnemy);
     CHECK(H::ranged_choice(false, 500.0f, false, false, 0, true) == S::RangeAttack);
+    // Its shots spent: after the melee's two, the fake reload before the rest.
+    CHECK(H::ranged_choice(true, 500.0f, false, false, 99, true, true) == S::SwitchToMelee);
+    CHECK(H::ranged_choice(false, 90.0f, false, false, 99, true, true) == S::SwitchToMelee);
+    CHECK(H::ranged_choice(false, 90.0f, false, false, 0, false, true) == S::FakeReload);
+    CHECK(H::ranged_choice(false, 140.0f, false, false, 0, true, true) == S::FakeReload);
+    CHECK(H::ranged_choice(false, 500.0f, true, true, 0, true, true) == S::FakeReload);
+    CHECK(H::ranged_choice(false, 1100.0f, false, false, 0, true, true) == S::FakeReload);
+    CHECK(H::ranged_choice(false, 500.0f, false, false, 0, true, true) == S::FakeReload);
+}
+
+// hw_warrens_4's second creation with the longest clear run ahead of it
+// (its yaw, radians), the others gone.
+struct Lane {
+    sim::EntityId id = sim::kNoEntity;
+    float length = 0.0f, yaw = 0.0f;
+};
+
+Lane longest_lane(sim::World& world) {
+    std::vector<sim::EntityId> claws;
+    for (sim::EntityId i = 0; i < world.entity_count(); ++i) {
+        const sim::Entity* e = world.entity(i);
+        if (e && !e->removed() && sim::tzimisce_headclaw_class(e->classname())) {
+            claws.push_back(i);
+        }
+    }
+    REQUIRE(claws.size() == 4);
+    constexpr std::int32_t kMask = sim::contents::Solid | sim::contents::Window | sim::contents::Grate |
+                                   sim::contents::Moveable | sim::contents::MonsterClip;
+    Lane lane;
+    for (const sim::EntityId c : claws) {
+        const sim::Entity* e = world.entity(c);
+        const float y = e->yaw() / 57.29577951308232f;
+        const formats::Vec3 from{e->position()[0], e->position()[1], e->position()[2] + 4.0f};
+        const formats::Vec3 to{from[0] + std::cos(y) * 700.0f, from[1] + std::sin(y) * 700.0f, from[2]};
+        const sim::Trace t = world.trace(from, to, {-25, -25, 0}, {25, 25, 100}, kMask, c);
+        if (!t.start_solid && t.fraction * 700.0f > lane.length) {
+            lane = {c, t.fraction * 700.0f, y};
+        }
+    }
+    REQUIRE(lane.id != sim::kNoEntity);
+    for (const sim::EntityId c : claws) {
+        if (c != lane.id) {
+            world.remove(c);
+        }
+    }
+    return lane;
 }
 
 TEST_CASE("Tzimisce integration: the second creation's hull and steps; the player slowed") {
@@ -552,40 +599,11 @@ TEST_CASE("Tzimisce integration: a hw_warrens_4 second creation shoots, slows, c
     sim::Player& player = world.spawn_player();
     player.unkillable = true;
     world.advance(0.1);
-    std::vector<sim::EntityId> claws;
-    for (sim::EntityId i = 0; i < world.entity_count(); ++i) {
-        const sim::Entity* e = world.entity(i);
-        if (e && !e->removed() && sim::tzimisce_headclaw_class(e->classname())) {
-            claws.push_back(i);
-        }
-    }
-    REQUIRE(claws.size() == 4);
-
-    // The one with the longest clear run ahead of it; the others gone.
-    constexpr std::int32_t kMask = sim::contents::Solid | sim::contents::Window | sim::contents::Grate |
-                                   sim::contents::Moveable | sim::contents::MonsterClip;
-    sim::EntityId id = sim::kNoEntity;
-    float best = 0.0f, yaw = 0.0f;
-    for (const sim::EntityId c : claws) {
-        const sim::Entity* e = world.entity(c);
-        const float y = e->yaw() / 57.29577951308232f;
-        const formats::Vec3 from{e->position()[0], e->position()[1], e->position()[2] + 4.0f};
-        const formats::Vec3 to{from[0] + std::cos(y) * 700.0f, from[1] + std::sin(y) * 700.0f, from[2]};
-        const sim::Trace t = world.trace(from, to, {-25, -25, 0}, {25, 25, 100}, kMask, c);
-        if (!t.start_solid && t.fraction * 700.0f > best) {
-            best = t.fraction * 700.0f;
-            id = c;
-            yaw = y;
-        }
-    }
-    REQUIRE(id != sim::kNoEntity);
+    const Lane lane = longest_lane(world);
+    const sim::EntityId id = lane.id;
+    const float best = lane.length, yaw = lane.yaw;
     CAPTURE(best);
     REQUIRE(best >= 400.0f);
-    for (const sim::EntityId c : claws) {
-        if (c != id) {
-            world.remove(c);
-        }
-    }
     const formats::Vec3 home = world.entity(id)->position();
     const auto ahead = [&](float d) {
         return formats::Vec3{home[0] + std::cos(yaw) * d, home[1] + std::sin(yaw) * d, home[2] + 2.0f};
@@ -661,6 +679,8 @@ TEST_CASE("Tzimisce integration: a hw_warrens_4 second creation shoots, slows, c
     CHECK(hc.fighting(id));
     REQUIRE(said("fires its head") >= 1);
     CHECK(bolts >= 1);
+    // Each shot one off its eight before a fake reload (NPCGeneric's).
+    CHECK(hc.shots_to_reload(id) == 8 - static_cast<int>(said("fires its head")));
     CHECK(said("slows the player") >= 1);
     CHECK(said("charges from") >= 1);
     REQUIRE(hc.head());
@@ -695,4 +715,107 @@ TEST_CASE("Tzimisce integration: a hw_warrens_4 second creation shoots, slows, c
     CHECK(!hc.fighting_anyone());
     CHECK(hc.slowing().empty());
     CHECK(encumbrance() == 0);
+}
+
+TEST_CASE("Tzimisce integration: a second creation with its shots spent runs for cover and fakes a reload") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    Warrens m(*dir);
+    sim::World& world = m.world;
+    sim::Player& player = world.spawn_player();
+    player.unkillable = true;
+    world.advance(0.1);
+    const Lane lane = longest_lane(world);
+    const sim::EntityId id = lane.id;
+    REQUIRE(lane.length >= 400.0f);
+    const formats::Vec3 home = world.entity(id)->position();
+    const float home_yaw = world.entity(id)->yaw();
+
+    game::NpcActions actions(m.fs);
+    game::TzimisceHeadClaw hc(m.fs);
+    hc.reset("hw_warrens_4");
+    std::mt19937 rng(7);
+    float t = 1.0f;
+    std::vector<std::string> log;
+    const auto said = [&](std::string_view what) {
+        return std::count_if(log.begin(), log.end(),
+                             [&](const std::string& l) { return l.find(what) != std::string::npos; });
+    };
+    const auto all = [&] {
+        std::string s;
+        for (const std::string& l : log) {
+            s += l + "\n";
+        }
+        return s;
+    };
+    const auto run = [&](float seconds, const std::function<bool()>& until) {
+        for (const float end = t + seconds; t < end && !until(); t += 1.0f / 60.0f) {
+            // Put back where it stood whenever it walks at the player.
+            if (hc.schedule(id) == game::TzimisceHeadClaw::Sched::MeleeAdvance) {
+                world.entity(id)->place(world, home, home_yaw);
+            }
+            world.advance(1.0 / 60.0);
+            hc.update(world, actions, player, t, 1.0f / 60.0f, rng, nullptr);
+            actions.update(world, t);
+            for (std::string& line : hc.take_log()) {
+                log.push_back(std::move(line));
+            }
+        }
+    };
+
+    // Its eight shots (NPCGeneric's NpcFakeReloadCountMin) taken as spent.
+    hc.update(world, actions, player, t, 1.0f / 60.0f, rng, nullptr);
+    REQUIRE(hc.shots_to_reload(id) == 8);
+    hc.set_shots_to_reload(id, 0);
+
+    // In sight 380 units off, in its arena: no shot, but a look for cover.
+    // There is none it can reach that the player cannot see, so the reload
+    // where it stands (none in its model: over at once), its shots counted
+    // again.
+    REQUIRE(player.teleport(world, {home[0] + std::cos(lane.yaw) * 380.0f,
+                                    home[1] + std::sin(lane.yaw) * 380.0f, home[2] + 2.0f}));
+    player.move(world, {}, 1.0f / 60.0f);
+    REQUIRE(!hc.graph()->cover_node(world, id, home, player.eye(), game::TzimisceHeadClaw::kCoverReach));
+    run(20.0f, [&] { return said("fakes a reload") > 0; });
+    INFO(all());
+    CHECK(said("sees the player") == 1);
+    CHECK(said("runs for cover to reload") == 1);
+    REQUIRE(said("fakes a reload") == 1);
+    CHECK(said("fires its head") == 0);
+    CHECK(hc.shots_to_reload(id) == 8);
+    const auto from_home = [&] {
+        const formats::Vec3 at = world.entity(id)->position();
+        return std::hypot(at[0] - home[0], at[1] - home[1]);
+    };
+    CHECK(from_home() < 8.0f);
+
+    // Its shots spent again, the player out of its sight where cover is to
+    // be had: it runs there, then fakes the reload.
+    hc.set_shots_to_reload(id, 0);
+    std::optional<formats::Vec3> cover;
+    for (const formats::Vec3& n : hc.graph()->nodes()) {
+        if (std::hypot(n[0] - home[0], n[1] - home[1]) > 1500.0f ||
+            !player.teleport(world, {n[0], n[1], n[2] + 2.0f})) {
+            continue;
+        }
+        cover = hc.graph()->cover_node(world, id, world.entity(id)->position(), player.eye(),
+                                       game::TzimisceHeadClaw::kCoverReach);
+        if (cover) {
+            break;
+        }
+    }
+    REQUIRE(cover);
+    player.move(world, {}, 1.0f / 60.0f);
+    run(20.0f, [&] { return said("fakes a reload") > 1; });
+    CHECK(said("runs for cover to reload") == 2);
+    REQUIRE(said("fakes a reload") == 2);
+    const formats::Vec3 at = world.entity(id)->position();
+    CHECK(std::hypot(at[0] - (*cover)[0], at[1] - (*cover)[1]) <
+          2.0f * game::TzimisceHeadClaw::kAdvanceTolerance);
+    const sim::Trace seen = world.trace(player.eye(), {at[0], at[1], at[2] + 48.0f}, {0, 0, 0}, {0, 0, 0},
+                                        sim::contents::Solid, id);
+    CHECK(seen.fraction < 1.0f);
+    CHECK(hc.shots_to_reload(id) == 8);
 }

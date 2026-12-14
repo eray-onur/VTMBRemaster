@@ -74,6 +74,32 @@ NavGraph::NavGraph(formats::AinGraph graph, std::size_t hull) {
     }
 }
 
+std::optional<formats::Vec3> NavGraph::cover_node(const sim::World& world, sim::EntityId id,
+                                                  const formats::Vec3& from, const formats::Vec3& eye,
+                                                  float reach) const {
+    std::vector<std::pair<float, formats::Vec3>> near;
+    for (const formats::Vec3& n : nodes_) {
+        if (const float d = distance(n, from); d <= reach) {
+            near.emplace_back(d, n);
+        }
+    }
+    std::sort(near.begin(), near.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    int tried = 0;
+    for (const auto& [d, n] : near) {
+        const sim::Trace t = world.trace(eye, {n[0], n[1], n[2] + 48.0f}, {0, 0, 0}, {0, 0, 0}, kMask, id);
+        if (t.fraction >= 1.0f) {
+            continue; // Seen from there.
+        }
+        if (++tried > 8) {
+            break;
+        }
+        if (clear(world, id, from, n) || !path(world, id, from, n).empty()) {
+            return n;
+        }
+    }
+    return std::nullopt;
+}
+
 const NavGraph::Links& NavGraph::links_for(const sim::World& world, sim::EntityId id) const {
     const sim::Entity* e = world.entity(id);
     return e && !runner_links_.empty() && sim::tzimisce_runner_class(e->classname()) ? runner_links_ : links_;

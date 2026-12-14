@@ -1054,50 +1054,64 @@ void PropRenderer::set_entity_states(const std::vector<EntityState>& states) {
         if (inst.entity < 0 || static_cast<std::size_t>(inst.entity) >= states.size()) {
             continue;
         }
-        const EntityState& state = states[static_cast<std::size_t>(inst.entity)];
-        inst.hidden = state.hidden;
-        inst.alpha = state.alpha; // (Entities have no distance fade.)
-        // Carried by a door or turned: the motion after the map pose. (Its
-        // lighting stays as sampled in the map pose.)
-        inst.transform = state.transform ? multiply(transform_matrix(*state.transform), inst.map_transform)
-                                         : inst.map_transform;
-        if (inst.rigid_pose) {
-            inst.transform = multiply(inst.transform, *inst.rigid_pose);
+        apply_state(inst, states[static_cast<std::size_t>(inst.entity)]);
+    }
+}
+
+void PropRenderer::set_entity_state(std::int32_t entity, const EntityState& state) {
+    if (entity == -1) {
+        return; // The static props' number: none of them is moved.
+    }
+    for (Instance& inst : instances_) {
+        if (inst.entity == entity) {
+            apply_state(inst, state);
         }
-        if (state.transform != inst.moved) {
-            // It has moved (a knob on a door that swings): the box it is
-            // culled by and the leaves it is seen from go with it. Left
-            // where the map put them, it vanished whenever that place was
-            // out of view or out of sight.
-            inst.moved = state.transform;
-            fit_box(inst);
-            // Lit where it is now, as Source lights a model each frame at
-            // its origin: carried 16 units or more from where it was last
-            // lit, sampled again (the Ocean House's fallen elevator, lit
-            // until then at the top of its shaft). *OpenBL's* step.
-            const glm::mat4 m = glm::make_mat4(inst.transform.data());
-            const glm::vec3 c(m * glm::vec4(glm::make_vec3(inst.model->center.data()), 1.0f));
-            const glm::vec3 was = glm::make_vec3(inst.lit_at.data());
-            if (!inst.explicit_lighting_origin && glm::distance(c, was) >= 16.0f) {
-                if (!lighting_) {
-                    lighting_ = std::make_unique<PropLighting>(bsp_);
-                }
-                light_instance(inst, *lighting_, std::nullopt);
+    }
+}
+
+void PropRenderer::apply_state(Instance& inst, const EntityState& state) {
+    inst.hidden = state.hidden;
+    inst.alpha = state.alpha; // (Entities have no distance fade.)
+    // Carried by a door or turned: the motion after the map pose. (Its
+    // lighting stays as sampled in the map pose.)
+    inst.transform = state.transform ? multiply(transform_matrix(*state.transform), inst.map_transform)
+                                     : inst.map_transform;
+    if (inst.rigid_pose) {
+        inst.transform = multiply(inst.transform, *inst.rigid_pose);
+    }
+    if (state.transform != inst.moved) {
+        // It has moved (a knob on a door that swings): the box it is
+        // culled by and the leaves it is seen from go with it. Left
+        // where the map put them, it vanished whenever that place was
+        // out of view or out of sight.
+        inst.moved = state.transform;
+        fit_box(inst);
+        // Lit where it is now, as Source lights a model each frame at
+        // its origin: carried 16 units or more from where it was last
+        // lit, sampled again (the Ocean House's fallen elevator, lit
+        // until then at the top of its shaft). *OpenBL's* step.
+        const glm::mat4 m = glm::make_mat4(inst.transform.data());
+        const glm::vec3 c(m * glm::vec4(glm::make_vec3(inst.model->center.data()), 1.0f));
+        const glm::vec3 was = glm::make_vec3(inst.lit_at.data());
+        if (!inst.explicit_lighting_origin && glm::distance(c, was) >= 16.0f) {
+            if (!lighting_) {
+                lighting_ = std::make_unique<PropLighting>(bsp_);
             }
+            light_instance(inst, *lighting_, std::nullopt);
         }
-        if (state.skin >= 0 && static_cast<std::size_t>(state.skin) < inst.model->skins.size() &&
-            static_cast<std::size_t>(state.skin) != inst.skin) {
-            inst.skin = static_cast<std::size_t>(state.skin);
-            inst.envmapped = inst.has_translucent = false;
-            for (const Mesh& mesh : inst.model->skins[inst.skin]) {
-                inst.envmapped = inst.envmapped || mesh.material->envmap;
-                inst.has_translucent = inst.has_translucent || mesh.material->translucent;
-            }
-            if (inst.envmapped && !inst.cubemap) {
-                const formats::Vec3 c{(inst.mins[0] + inst.maxs[0]) * 0.5f, (inst.mins[1] + inst.maxs[1]) * 0.5f,
-                                      (inst.mins[2] + inst.maxs[2]) * 0.5f};
-                inst.cubemap = materials_.nearest_cubemap(c);
-            }
+    }
+    if (state.skin >= 0 && static_cast<std::size_t>(state.skin) < inst.model->skins.size() &&
+        static_cast<std::size_t>(state.skin) != inst.skin) {
+        inst.skin = static_cast<std::size_t>(state.skin);
+        inst.envmapped = inst.has_translucent = false;
+        for (const Mesh& mesh : inst.model->skins[inst.skin]) {
+            inst.envmapped = inst.envmapped || mesh.material->envmap;
+            inst.has_translucent = inst.has_translucent || mesh.material->translucent;
+        }
+        if (inst.envmapped && !inst.cubemap) {
+            const formats::Vec3 c{(inst.mins[0] + inst.maxs[0]) * 0.5f, (inst.mins[1] + inst.maxs[1]) * 0.5f,
+                                  (inst.mins[2] + inst.maxs[2]) * 0.5f};
+            inst.cubemap = materials_.nearest_cubemap(c);
         }
     }
 }

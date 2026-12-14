@@ -57,6 +57,14 @@ public:
     std::size_t size() const { return nodes_.size(); }
     const std::vector<formats::Vec3>& nodes() const { return nodes_; }
 
+    // Cover from an enemy whose eyes are at `eye` for NPC `id` at `from`
+    // (TASK_FIND_COVER_FROM_ENEMY; *OpenBL's*: the original's cover search
+    // was not read): of the eight nearest nodes within `reach` that `eye`
+    // cannot see (48 units over them), the nearest it can walk to straight
+    // or by a way. Nothing if none.
+    std::optional<formats::Vec3> cover_node(const sim::World& world, sim::EntityId id, const formats::Vec3& from,
+                                            const formats::Vec3& eye, float reach) const;
+
     // A node to back away to (CAI_Pathfinder::FindBackAwayNode, 0x103008f0):
     // from the node nearest NPC `id`, a depth-first walk over the links, each
     // step to a node not yet visited, farther from `from` than the one it

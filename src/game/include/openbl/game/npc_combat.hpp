@@ -255,11 +255,13 @@ public:
         std::string particles; // Its trail (projectile_particles).
         sim::EntityId victim = sim::kNoEntity; // Whom it was fired at (kNoEntity: the player).
         float share = 1.0f; // One over its volley's pellets (FireBullets' projectiles).
+        std::string model;  // What is drawn of it (projectile_model: bullet01.mdl unless the gun says).
     };
     const std::vector<Bullet>& bullets() const { return bullets_; }
     // While the player's Celerity is 3 or more, others' bullets fly as
     // projectiles, their speed (projectile_velocity) divided by `divisor`
-    // (vampire.dll's 1.1, 1.3, 1.5; 0x10268900); 0: they hit at once.
+    // (vampire.dll's 1.1, 1.3, 1.5; 0x10268900), and so do the projectile
+    // weapons' (crossbows, throwing stars); 0: bullets hit at once.
     void set_slow_bullets(float divisor) { slow_bullets_ = divisor; }
 
     // The weapon NPC `id` fights with (its dice); null if not armed.
@@ -509,7 +511,7 @@ private:
         bool reload_due = false, reloading = false;
         bool fires_projectile = false;
         float projectile_velocity = 1000;
-        std::string projectile_particles;
+        std::string projectile_particles, projectile_model;
         bool aiming = false;
         // A thrower (a Chang brother): its next throw, the throw under way
         // (-1: none) and whether its ball has left the hand.

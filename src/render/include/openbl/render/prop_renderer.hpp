@@ -84,6 +84,11 @@ public:
     // hidden, skin), indexed like BspFile::entities. Until this is
     // called, entities with StartHidden are hidden unless named in `shown`.
     void set_entity_states(const std::vector<EntityState>& states);
+    // One entity's state, whatever its number: a model drawn for something
+    // that is no entity of the map's or the simulation's (a projectile in
+    // flight, added under a negative number, which set_entity_states
+    // passes over). Not -1, the static props' number.
+    void set_entity_state(std::int32_t entity, const EntityState& state);
     // A model entity playing one of its sequences (a switch thrown, a gate
     // banged open: sim::Entity::animation): posed by `sequence` (its label)
     // at `cycle` (0 to 1). The mesh is posed on the CPU, so the cycle is
@@ -235,6 +240,7 @@ private:
     // (or `lighting_origin`), else, embedded in the world, from outside each
     // side of its box.
     void light_instance(Instance& inst, const PropLighting& lighting, const std::optional<formats::Vec3>& lighting_origin);
+    void apply_state(Instance& inst, const EntityState& state);
     // Where light_instance lights `inst` from (its lit_at).
     static std::array<float, 3> lighting_point(const Instance& inst, const std::optional<formats::Vec3>& lighting_origin);
     // light_instance's tracing, from inst.lit_at: touches nothing but `inst`,

@@ -116,11 +116,16 @@ class TzimisceHeadClaw {
         ChaseLkp, // To where it last saw the player, and waits there.
         ChaseFailed,
         WaitForOccluded,
+        FakeReload,  // SCHED_TROIKA_HIDE_AND_FAKE_RELOAD1: runs to cover from the player.
+        FakeReload2, // SCHED_TROIKA_HIDE_AND_FAKE_RELOAD2: faces them and reloads (ACT_RELOAD_FAST).
     };
     State state(sim::EntityId id) const;
     Sched schedule(sim::EntityId id) const;
     // Whether its claw is out (else its head).
     bool claw_out(sim::EntityId id) const;
+    // Its shots until a fake reload (-1: not one of them); set, for tests.
+    int shots_to_reload(sim::EntityId id) const;
+    void set_shots_to_reload(sim::EntityId id, int shots);
 
     // The ranged selector's choice with the head out (0x102b7fc0, as it
     // goes for this creature): its place in the melee kept, the claw; the
@@ -128,9 +133,11 @@ class TzimisceHeadClaw {
     // (the head's least range), a quarter of the time the claw and up to
     // them, else a shot all the same; unseen, after them (out of reach too,
     // a wait); farther than 1024, after them; else a shot. `place`: whether
-    // a place in the melee is to be had (EnterMelee takes it).
+    // a place in the melee is to be had (EnterMelee takes it). `reload`: its
+    // shots before a fake reload are spent (the reload check, 0x102b8620,
+    // after the melee's two and before the rest).
     static Sched ranged_choice(bool in_melee, float distance, bool occluded, bool unreachable, int roll,
-                               bool place);
+                               bool place, bool reload = false);
 
     // vampire.dll's figures.
     static constexpr float kThink = 0.1f;
@@ -152,6 +159,7 @@ class TzimisceHeadClaw {
     static constexpr float kDiscard = 60.0f; // and given up (COND_LOST_ENEMY) after this long unseen.
     static constexpr float kHeavyDamage = 20.0f;      // A blow of this much is COND_HEAVY_DAMAGE.
     static constexpr float kStuck = 3.0f;             // A walk that gets nowhere this long fails.
+    static constexpr float kCoverReach = 1024.0f;     // Cover is looked for this near (*OpenBL's*).
     static constexpr float kUnreachableMove = 120.0f; // Unreachable until the player moves this far.
     static constexpr float kBoltReach = 4096.0f;      // A bolt flies this far at most.
 
@@ -194,6 +202,11 @@ class TzimisceHeadClaw {
         bool moves_read = false;
         MeleeFighter fighter;
         bool dead_seen = false;
+        // Its shots until a fake reload (m_iFakeReloadCount, +0x65f0): its
+        // template's NpcFakeReloadCountMin to Max, one off each shot
+        // (FireBullets, 0x10268919).
+        int fake_reload_count = 0;
+        std::optional<formats::Vec3> cover; // Where its fake reload runs to.
     };
 
     void gather(sim::World& world, sim::Player& player, sim::EntityId id, Creature& c, float time);
