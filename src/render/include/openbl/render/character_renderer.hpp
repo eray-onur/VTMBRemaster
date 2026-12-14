@@ -16,6 +16,7 @@
 #include "openbl/render/material_system.hpp"
 #include "openbl/render/model_lod.hpp"
 #include "openbl/render/prop_lighting.hpp"
+#include "openbl/render/shadow_receiver.hpp"
 #include "openbl/formats/draw_order.hpp"
 #include "openbl/render/translucent.hpp"
 #include "openbl/rhi/rhi.hpp"
@@ -66,7 +67,7 @@ struct CharacterStats {
     std::size_t without_sequence = 0; // Shown in their bind pose.
     std::size_t with_cloth = 0;       // Instances simulating cloth (hair, skirts, coats).
     std::size_t with_envmap = 0;      // Instances with an environment-mapped material.
-    std::size_t with_shadow = 0;      // Instances casting a shadow (lit strongly enough by one light).
+    std::size_t with_shadow = 0;      // Instances casting a shadow from some light in the last update.
     std::size_t styled_lighting = 0;  // Lit by lights with a style, rebuilt when it changes.
 };
 
@@ -82,7 +83,7 @@ struct CharacterOptions {
     std::vector<std::pair<std::string, float>> flex_controllers;
     // Simulate cloth (hair, skirts, coats); false: cloth vertices are skinned like the rest.
     bool cloth = true;
-    // Shadows on the world from each character's brightest light (docs/RENDERING.md#character-shadows).
+    // Character shadows on the world and static props (docs/RENDERING.md#character-shadows).
     bool shadows = true;
 };
 
@@ -207,23 +208,27 @@ public:
     void begin_translucent(const std::array<float, 16>& view_projection, const CharacterDrawSettings& settings);
     void draw_translucent_item(rhi::CommandList& cmd, std::uint32_t index);
 
-    // The options' Shadows (cl_v_shadows; client.dll 0x100d7fc0): None
-    // draws none; Simple a round blob (engine/simpleshadow, cl_simpleshadows);
-    // Complex the silhouette hard-edged (engine/rendershadow); Soft softened
-    // (engine/rendershadow_soft, cl_softshadows). With Options::shadows off,
-    // none whatever this says.
+    // The options' Shadows (cl_v_shadows; client.dll 0x100d7fc0), as
+    // OpenBL draws them (docs/RENDERING.md#character-shadows): None draws
+    // none; Simple a round blob from each light (engine/simpleshadow, as
+    // cl_simpleshadows); Complex the character's shape hard-edged; Soft its
+    // shape with soft edges, sharp where it touches the ground. With
+    // Options::shadows off, none whatever this says.
     enum class ShadowMode : std::uint8_t { None, Simple, Complex, Soft };
     void set_shadow_mode(ShadowMode mode) { shadow_mode_ = mode; }
 
-    // Shadows (docs/RENDERING.md#character-shadows). Draws the silhouettes
-    // of the characters whose shadows `settings.visibility` (the main view)
-    // can see into their render targets. Call after update(), before
-    // anything is drawn to the window.
+    // The static props, for shadows to fall on as on the world
+    // (PropRenderer::shadow_receivers). Set once the map is loaded.
+    void set_shadow_receivers(std::vector<ShadowReceiverProp> props) { receiver_props_ = std::move(props); }
+
+    // Shadows (docs/RENDERING.md#character-shadows). Draws the depth of the
+    // characters whose shadows `settings.visibility` (the main view) can see,
+    // from each light they cast one from, into their render targets. Call
+    // after update(), before anything is drawn to the window.
     void draw_shadow_textures(rhi::CommandList& cmd, const CharacterDrawSettings& settings);
-    // Projects those shadows onto the world: after the world's opaque
-    // surfaces and decals, before props and characters cover them. After
-    // update(), it and draw_opaque may be recorded at once
-    // (rhi::CommandList::record_parallel).
+    // Draws those shadows on the world and static props: after both, before
+    // characters cover them. After update(), it and draw_opaque may be
+    // recorded at once (rhi::CommandList::record_parallel).
     void draw_shadows(rhi::CommandList& cmd, const std::array<float, 16>& view_projection,
                       const CharacterDrawSettings& settings);
 
@@ -502,19 +507,42 @@ private:
         const RenderMaterial* material = nullptr;
         std::unique_ptr<rhi::BindGroup> bind_group;
     };
-    // A character's shadow: its silhouette seen from the light, projected
-    // onto the world triangles around it.
-    struct Shadow {
-        std::array<float, 16> view_projection{}; // Into the silhouette (orthographic, along the shadow).
-        std::array<float, 16> push{};           // shadow.hlsl's projection rows, distance row and extents.
-        std::unique_ptr<rhi::RenderTarget> target;
-        std::unique_ptr<rhi::BindGroup> bind_group;
-        std::unique_ptr<rhi::Buffer> vertices; // Receiver triangles (world positions).
+    // A character's shadows (docs/RENDERING.md#character-shadows): the
+    // world and static-prop triangles around it they fall on, and the
+    // lights it casts them from, each with its depth as that light sees it.
+    struct ShadowReceivers {
+        std::unique_ptr<rhi::Buffer> vertices; // Position and normal, world space.
         std::unique_ptr<rhi::Buffer> indices;
         std::uint32_t index_count = 0;
-        std::vector<std::uint32_t> leaves; // Around the receivers, for culling.
+        std::vector<std::uint32_t> leaves; // Around them, for culling.
         formats::Vec3 mins{}, maxs{};
-        bool ready = false; // Its silhouette was drawn this frame.
+    };
+    struct ShadowLight {
+        LocalLight light;                          // Type None: unused.
+        float weight = 0.0f;                       // How dark its shadow is now, easing to `target`.
+        float target = 0.0f;
+        std::array<float, 16> view_projection{};   // From the light onto the character.
+        std::array<float, 20> rows{};              // shadow.hlsl's five rows for it.
+        std::unique_ptr<rhi::RenderTarget> depth;  // Made when first needed.
+        bool drawn = false;                        // Its depth was drawn this frame.
+    };
+    static constexpr std::size_t kShadowLights = 3;
+    struct Shadow {
+        std::unique_ptr<ShadowReceivers> receivers;    // Null: none near.
+        formats::Vec3 gathered_at{0.0f, 0.0f, -1e9f}; // Where its feet were when they were gathered.
+        std::array<ShadowLight, kShadowLights> lights;
+        // The lights' depth maps (white where none is made yet) and the blob,
+        // made again when a depth map is made.
+        std::unique_ptr<rhi::BindGroup> bind_group;
+        std::array<const rhi::Texture*, kShadowLights> bound{};
+        std::array<float, 4> feet{}; // The contact shadow: where (xyz) and how dark (w).
+        float time = -1.0f;          // update()'s time when last updated; below 0: never.
+        bool ready = false;          // Drawn this frame.
+    };
+    // What a shadow drew with until it was replaced, kept for the frames still using it.
+    struct RetiredShadow {
+        std::unique_ptr<ShadowReceivers> receivers;
+        std::unique_ptr<rhi::BindGroup> bind_group;
     };
     struct Instance {
         const Model* model = nullptr;
@@ -533,7 +561,6 @@ private:
         std::int32_t entity = -1;               // Its map entity.
         bool hidden = false;
         float alpha = 1.0f; // Below 1: drawn see-through (the player's body fading out).
-        formats::Vec3 shadow_at{0.0f, 0.0f, -1e9f}; // Where its shadow was built (none yet: far below).
         std::optional<anim::AnimationPlayer> player; // Empty: bind pose.
         bool posed = false; // The skinning holds its pose (no animation, or updated once).
         std::vector<float> flex_deltas; // Per flex slot: position and normal offsets (2 float4); empty when no flex is active.
@@ -562,7 +589,7 @@ private:
         std::vector<std::uint32_t> leaves;     // World leaves around it.
         formats::Vec3 mins{}, maxs{};          // A box around it, for culling.
         std::uint8_t lod = 0;                  // This frame's level of detail.
-        std::unique_ptr<Shadow> shadow;        // Null: casts none.
+        std::unique_ptr<Shadow> shadow;        // Null: none yet.
         // NPCs: their model's path, their idle, and the sequence the
         // simulation asks for (EntityState::sequence) and the one playing.
         std::string path;
@@ -660,7 +687,12 @@ private:
                        const RenderMaterial* forced = nullptr, const Refraction* refraction = nullptr);
     // A forced material's textures, by the cube map it reflects.
     std::map<std::pair<const RenderMaterial*, const rhi::Texture*>, std::unique_ptr<rhi::BindGroup>> forced_groups_;
-    void create_shadow(Instance& inst, const formats::BspFile& bsp, const formats::Vec3& origin);
+    // Its shadows for this frame (after posing): the lights it casts them
+    // from, easing in and out, and the triangles around it, gathered again
+    // as it moves.
+    void update_shadow(Instance& inst, float time);
+    // The world's and static props' triangles round `feet` that shadows can fall on.
+    std::unique_ptr<ShadowReceivers> gather_receivers(const formats::Vec3& feet);
     // Its lighting at `origin` facing `yaw` (sampled at chest height).
     void light_instance(Instance& inst, const formats::Vec3& origin, float yaw);
     // Its lighting sampled at `point` itself.
@@ -694,8 +726,9 @@ private:
     std::unique_ptr<rhi::Pipeline> overlay_modulate_; // set_overlay's first pass: what is there times a colour.
     std::unique_ptr<rhi::Sampler> shadow_sampler_;
     ShadowMode shadow_mode_ = ShadowMode::Soft;
-    std::unique_ptr<rhi::BindGroup> blob_group_; // engine/simpleshadow, for Simple.
-    void make_blob_group();
+    const rhi::Texture* blob_texture(); // engine/simpleshadow, for Simple.
+    const rhi::Texture* blob_ = nullptr;
+    std::vector<ShadowReceiverProp> receiver_props_;
     bool shadows_on() const { return options_.shadows && shadow_mode_ != ShadowMode::None; }
     std::unordered_map<std::string, std::unique_ptr<Model>> models_;
     std::vector<Instance> instances_;
@@ -704,10 +737,10 @@ private:
     std::vector<std::string> pose_errors_;
     // Decals gone (past the cap, the model changed) kept for the frames still drawing them.
     std::deque<std::pair<BodyDecal, std::uint64_t>> retired_decals_;
-    // Shadows built again for characters that moved, kept until the frames
-    // that drew them are done; and the map's displacement faces (receivers
-    // wherever a shadow falls), found once.
-    std::deque<std::pair<std::unique_ptr<Shadow>, std::uint64_t>> retired_shadows_;
+    // Shadows' receivers gathered again and bind groups made again, kept
+    // until the frames that drew them are done; and the map's displacement
+    // faces (receivers wherever a shadow falls), found once.
+    std::deque<std::pair<RetiredShadow, std::uint64_t>> retired_shadows_;
     std::vector<std::size_t> disp_faces_;
     bool disp_scanned_ = false;
     std::uint64_t draws_ = 0;

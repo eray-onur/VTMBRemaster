@@ -166,3 +166,18 @@ float3 dynamic_model_light(float4 r0, float4 r1, float3 position, float3 n) {
 float3 apply_detail(float3 encoded, float3 detail_texel) {
     return saturate(encoded * 2.0 * detail_texel);
 }
+
+// Character shadows' depth maps (docs/RENDERING.md#character-shadows): the
+// distance from the light along its view (clip w), up to this many units,
+// in 24 bits over an 8-bit target's red, green and blue (alpha 1 where the
+// character is). character_renderer.cpp's kShadowDepthRange.
+static const float kShadowDepthRange = 16384.0;
+float4 encode_shadow_depth(float depth) {
+    const uint d = (uint)(saturate(depth / kShadowDepthRange) * 16777215.0);
+    return float4(float((d >> 16) & 255u), float((d >> 8) & 255u), float(d & 255u), 255.0) / 255.0;
+}
+// Four texels' depths from their gathered red, green and blue.
+float4 decode_shadow_depth(float4 r, float4 g, float4 b) {
+    const uint4 d = ((uint4)round(r * 255.0) << 16) | ((uint4)round(g * 255.0) << 8) | (uint4)round(b * 255.0);
+    return (float4)d * (kShadowDepthRange / 16777215.0);
+}

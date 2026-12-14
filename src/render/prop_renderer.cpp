@@ -1415,4 +1415,25 @@ void PropRenderer::draw_translucent_item(rhi::CommandList& cmd, std::uint32_t in
     draw_instance(cmd, pass_.view_projection, pass_.settings, pass_.rows, index, true, pass_.bound, &pass_.data);
 }
 
+std::vector<ShadowReceiverProp> PropRenderer::shadow_receivers() const {
+    // Each model's triangles once, shared by its props.
+    std::unordered_map<const Model*, std::pair<std::shared_ptr<const std::vector<formats::Vec3>>,
+                                               std::shared_ptr<const std::vector<std::uint32_t>>>>
+        shared;
+    std::vector<ShadowReceiverProp> out;
+    for (const Instance& inst : instances_) {
+        if (inst.entity != -1 || !inst.model || inst.skybox || inst.has_translucent ||
+            inst.model->triangle_indices.empty()) {
+            continue;
+        }
+        auto& triangles = shared[inst.model];
+        if (!triangles.first) {
+            triangles.first = std::make_shared<const std::vector<formats::Vec3>>(inst.model->positions);
+            triangles.second = std::make_shared<const std::vector<std::uint32_t>>(inst.model->triangle_indices);
+        }
+        out.push_back({triangles.first, triangles.second, inst.transform, inst.mins, inst.maxs});
+    }
+    return out;
+}
+
 } // namespace openbl::render

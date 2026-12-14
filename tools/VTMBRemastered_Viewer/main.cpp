@@ -1045,11 +1045,14 @@ public:
         }
         if (options.characters) {
             characters_ = std::make_unique<render::CharacterRenderer>(device, *materials_, *assets_, bsp_, options.characters_options);
+            if (props_) {
+                characters_->set_shadow_receivers(props_->shadow_receivers());
+            }
             const auto& c = characters_->stats();
             std::cout << "characters: " << c.instances << " instances of " << c.models << " models ("
                       << c.missing_models << " missing), " << c.without_sequence << " without an idle sequence, "
-                      << c.with_cloth << " with cloth, " << c.with_envmap << " with envmaps, " << c.with_shadow
-                      << " with shadows, " << c.styled_lighting << " lit by styled lights\n";
+                      << c.with_cloth << " with cloth, " << c.with_envmap << " with envmaps, "
+                      << c.styled_lighting << " lit by styled lights\n";
         }
         particles_ = std::make_unique<render::ParticleRenderer>(device, *assets_, bsp_, options.shown);
         // Particles' blood stains (vdecal) on the world, staying until the
@@ -3739,16 +3742,16 @@ private:
         character_settings.envmaps = settings_.envmaps;
         character_settings.bumpmaps = settings_.bumpmaps;
         // The opaque renderers, each recorded on a thread of its own, run in
-        // this order. The shadows go on the world only, under props and characters.
+        // this order. The shadows go on the world and the static props, under characters.
         record_parallel(cmd, {[&](rhi::CommandList& c) { world_->draw_opaque(c, m, settings_); },
-                              [&](rhi::CommandList& c) {
-                                  if (characters_) {
-                                      characters_->draw_shadows(c, m, character_settings);
-                                  }
-                              },
                               [&](rhi::CommandList& c) {
                                   if (props_) {
                                       props_->draw_opaque(c, m, prop_settings);
+                                  }
+                              },
+                              [&](rhi::CommandList& c) {
+                                  if (characters_) {
+                                      characters_->draw_shadows(c, m, character_settings);
                                   }
                               },
                               [&](rhi::CommandList& c) {

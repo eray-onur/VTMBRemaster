@@ -15,6 +15,7 @@
 #include "openbl/render/material_system.hpp"
 #include "openbl/render/model_lod.hpp"
 #include "openbl/render/prop_lighting.hpp"
+#include "openbl/render/shadow_receiver.hpp"
 #include "openbl/render/translucent.hpp"
 #include "openbl/rhi/rhi.hpp"
 
@@ -151,6 +152,10 @@ public:
     bool set_entity_model(std::int32_t entity, const std::string& path);
 
     const PropStats& stats() const { return stats_; }
+
+    // The static props character shadows can fall on (docs/RENDERING.md#character-shadows):
+    // those outside the 3D skybox with no translucent mesh.
+    std::vector<ShadowReceiverProp> shadow_receivers() const;
 
 private:
     struct Mesh {

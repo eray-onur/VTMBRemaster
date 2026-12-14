@@ -35,7 +35,7 @@ static const uint kEnvmap = 256;
 static const uint kEnvmapMaskShift = 9; // 2 bits, as for the world.
 static const uint kBump = 2048;         // $bumpmap: light and reflect about the bumped normal.
 static const uint kDetail = 8192;       // $detail, at the untransformed coordinates times $detailscale.
-static const uint kShadowBuild = 16384; // The silhouette for the character's shadow: alpha 1 where covered.
+static const uint kShadowBuild = 16384; // The character's depth from a light, for its shadow (encode_shadow_depth).
 static const uint kFade = 32768;        // Fading out (the player near the camera): alpha from the colour's alpha.
 static const uint kIrisProjected = 65536; // Eyes: the iris's u and v rows over model space in material params 4 and 5.
 static const uint kOverlay = 131072;      // The body again in one colour (a discipline's highlight), blended over itself.
@@ -186,7 +186,7 @@ float4 ps_main(VSOutput input) : SV_Target {
             discard;
         }
         if (pc.flags & kShadowBuild) {
-            return float4(0.0, 0.0, 0.0, 1.0);
+            return encode_shadow_depth(input.depth_z.x);
         }
         const float3 burnt = to_linear(a > 0.5 ? base.rgb : burn.rgb) * ((pc.flags & kUnlit) ? float3(1, 1, 1) : input.light);
         const float4 burn_fog_color = shader_data[kFogStart];
@@ -231,7 +231,7 @@ float4 ps_main(VSOutput input) : SV_Target {
         return float4(pc.overlay.rgb, 1.0);
     }
     if (pc.flags & kShadowBuild) {
-        return float4(0.0, 0.0, 0.0, 1.0);
+        return encode_shadow_depth(input.depth_z.x);
     }
     if (pc.flags & kModulate) {
         // As the world's modulating decals; fog takes it to neutral (0.5).

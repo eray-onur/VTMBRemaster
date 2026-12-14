@@ -307,17 +307,39 @@ Bloodlines replaces Source's single top-down shadow with its own settings: `cl_v
 - **Strength**: the core keeps 0.28 / 0.37 / 0.41 of the encoded colour (R / G / B; two bums, about 150 units from the camera, where `sm_hub_1`'s fog has not started), a bluish shadow colour of about (73, 96, 106). The darker floor behind the barrel gave 0.24 / 0.30 / 0.33, the same hue.
 - **Count**: at runtime `cl_v_shadow_count` reads 1 (default 2). Setting it to 2 or more, or `cl_v_shadows` to 1 or 2, while a map is running removes the shadows instead of adding more, so only one shadow per character has been seen.
 
-**OpenBL** (`CharacterRenderer`, `shaders/shadow.hlsl`):
+**OpenBL's own, not the original's** (`CharacterRenderer`, `shaders/shadow.hlsl`; since 2026-12-14). Until then OpenBL copied the shadow above: one silhouette from the brightest light, projected orthographically, tilted at most 20° from straight down. Walking through `ch_glaze_1`'s restaurant showed that copy's quirks. Its light and direction were chosen again only every 16 units walked, so between steps the shadow jumped from one side of the player to the other. One light cast at a time, and it went from full to nothing at the brightness cut-off. Whatever the light's height, it lay on the floor round the feet. It also darkened glowing surfaces, such as the bar's lit strip. OpenBL now does this instead:
 
-- **The light** is the brightest of the character's local lights ([Models](#models-vertexlitgeneric)) at its lighting origin, if it arrives with a luminance of at least 0.25 in lightmap units. The left bum at the fire (0.55) casts one, as in the original; the office lamps reach the player with less than about 0.1. The cut-off is fitted to these two cases only.
-- **Direction**: from the light through the character's centre (36 units up), or along a directional light, turned to point down and tilted from vertical by at most 20°. 45° and 30° gave long streaks; 20° gives the original's compact blob (5,800 shadow pixels against its 4,500 for the same bum and camera).
-- **Silhouette**: each frame, for the shadows the main view can see, the character's opaque meshes are drawn two-sided (alpha-tested ones clipped) into its own 128 × 128 render target with an orthographic projection along that direction, 88 units square.
-- **Receivers**: the world's faces in the leaves the shadow can reach, and displacements, that are opaque, lit and face the light. Their triangles are gathered when the shadow is built, and again whenever its character has moved 16 units from where it was last built (the old buffers kept for 64 draws, the silhouette's target reused; the map's displacement faces found once); they are drawn after the world's opaque surfaces and decals, before props and characters cover them. Each pixel takes the silhouette's coverage (nine taps for the soft edge) times 1 − 0.9 t, where t runs from 0 at the far side of the character's box to 1 at 150 units past it, and multiplies by lerp(1, (0.285, 0.375, 0.415), coverage) on encoded values, fading to neutral in fog. Measured on the fire bum, OpenBL's shadow keeps 0.35 / 0.43 / 0.47 (median) against the original's 0.28 / 0.37 / 0.40; the difference is mostly OpenBL's softer rim.
-- The cost is within noise: 2.61 against 2.59 ms per frame on `sm_hub_1`'s street at 1600 × 900.
+- **Lights.** Each of the character's two local lights ([Models](#models-vertexlitgeneric)) casts a shadow.
+  - **Strength:** as dark as that light's share of all the light reaching the character: its arriving luminance over both lights' plus the ambient cube's mean, × 2, so a light bringing half the light casts a full shadow.
+  - **Fade-in:** a smoothstep from 0.125 to 0.375 in lightmap units, instead of a cut-off. As in the original, the fire bum (0.55) casts one and the `sp_tutorial_1` office (under 0.1) casts none.
+  - **Updates:** the lights are taken again every frame, from the character's lighting. A moving NPC's lighting is sampled again every 16 units or 10°, the player's every 4 units or 5°. Each shadow eases towards its strength with a 0.15 s time constant. A third slot lets a light the lighting drops fade out while its replacement fades in.
+- **Depth maps.** Each casting light gets its own 256 × 256 target, with the character drawn as that light sees it. The view is a perspective from the light, holding 48 units round the character's centre (36 units up). A directional light is seen from 2048 units along it, and a light within that reach from just outside it. The depth from the light is stored in 24 bits over R, G and B (`encode_shadow_depth` in `color.hlsli`), since the render targets are 8-bit colour. Maps are drawn each frame, for the shadows the main view can see.
+- **Receivers.** Shadows fall on:
+  - the world's faces in the leaves within 160 units across and from 64 below to 160 above the feet;
+  - displacements;
+  - the static props, except those in the 3D skybox, translucent ones and prop entities. A prop's triangles face their front when clockwise (Direct3D's winding).
 
-**The options' Shadows** (`cl_v_shadows`; `client.dll` `0x100d7fc0` turns it into `cl_simpleshadows` and the projected material): None draws none; Simple puts `engine/simpleshadow` (a round, soft-edged blob) where the silhouette would go, the same projection over the same receivers, with the blob filling 48 of the silhouette's 88 units (*OpenBL's* size: the original's blob was not seen working, see Count above); Complex (`engine/rendershadow`) takes the silhouette's coverage in one tap, a hard edge; Soft (`engine/rendershadow_soft`, the default) is what is described above. `CharacterRenderer::set_shadow_mode`, the shader's mode in its push constants.
+  All of these must be opaque and lit, and not self-illuminated: a glowing surface keeps its glow. They are gathered again once the feet have moved 48 units, with the old buffers kept for 64 draws. They are drawn 0.25 units off their surfaces after the world and the props, so the characters cover them.
+- **Each pixel**, for each light, compares its depth from the light with the map's.
+  - A blocker search (3 × 3 four-texel gathers, 3 texels apart) finds how far what is in the way is from the light.
+  - The penumbra that a light 2.5 units wide leaves across that gap sets the radius of a 16-tap Poisson disc (1 to 6 texels). Each tap is a bilinear compare of four texels. The shadow is therefore sharp at the feet and softer towards the head's end.
+  - It fades out over 192 units past what casts it, and falls only on surfaces facing the light (a surface turned away has none of that light to lose).
+  - Each light's shadow multiplies by lerp(1, (0.285, 0.375, 0.415), shadow) on encoded values (the original's measured colour), and fades to neutral in fog.
+  - A light below the chest casts a floor shadow only from the legs: its rays through the rest of the body go up.
+- **Contact shadow:** a soft disc at the feet, whatever the lights. It is 20 units in radius, half as dark as a full shadow at its middle, on surfaces facing up within 20 units of the feet's height. Ragdolls have none.
+- **Code notes.** The three lights are called one by one in `ps_main`: written as an `[unroll]` loop, glslang's output drew no shadows. Walked through `ch_glaze_1` (20 frames at 6 a second), the new shadow stays at the feet and moves smoothly from frame to frame. The copy's lay left of the player at frame 4, right at frame 12 and behind at frame 16.
+- **Cost:** on `ch_hub_1`'s walk, frame times stay within noise. The pass drawing the depth maps takes about 0.5 ms, against 0.34 ms for the copy's silhouettes.
 
-Not done: more than one shadow per character (not seen working in the original), how the original picks the light exactly, and props. A moving NPC's shadow takes its light from its lighting as sampled in its map pose (its lighting is not sampled again yet); the player's from its lighting where it is (sampled again every 4 units). By `sm_hub_1`'s barrel fire, 90 units west of it, the player's shadow points towards the fire, as the original's did at 100 and 140 units. `VTMBRemastered_Viewer --no-shadows` turns them off.
+**The options' Shadows** (`cl_v_shadows`; `client.dll` `0x100d7fc0` turns it into `cl_simpleshadows` and the projected material):
+
+- **None** draws no shadows.
+- **Simple** draws no depth maps. From the same lights onto the same receivers, it stretches `engine/simpleshadow` (a round, soft-edged blob; its brightness × 1.5 is the shadow) over the body as each light sees it: 24 units to each side, 44 up and down when seen side on, foreshortened as the light rises (round from straight above). The original's blob was not seen working (see Count above).
+- **Complex** makes one bilinear compare per light, a hard edge.
+- **Soft** is the default, described above.
+
+The mode is set with `CharacterRenderer::set_shadow_mode`, and reaches the shader in its push constants.
+
+Not done: shadows on characters (their own or each other's) and on moving props. `VTMBRemastered_Viewer --no-shadows` turns shadows off.
 
 ## Levels of detail
 

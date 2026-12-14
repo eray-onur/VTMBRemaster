@@ -1,82 +1,195 @@
-// Character shadows projected onto the world (docs/RENDERING.md#character-shadows).
-// The receivers are world triangles near the character; each pixel looks up
-// the character's silhouette (drawn from the light into a render target),
-// softened, faded along the projection, and darkens what is behind it by the
-// shadow colour. The blend multiplies by 2 x the output, on encoded values,
-// as the original's Shadow shader does (lerp(1, shadow colour, alpha)).
+// Character shadows (docs/RENDERING.md#character-shadows), drawn over the
+// world and the static props around one character: the shadows it casts from
+// up to three lights, each found from the character's depth as that light
+// sees it, and a soft contact shadow at its feet. Each darkens what is
+// behind it towards the shadow colour; the blend multiplies by 2 x the
+// output, on encoded values, as the original's Shadow shader does
+// (lerp(1, shadow colour, alpha)).
 
 #include "color.hlsli"
 
 struct PushConstants {
     float4x4 mvp;
-    float4 shadow_u;   // Silhouette clip x = dot(shadow_u, (world, 1)).
-    float4 shadow_v;   // Silhouette clip y.
-    float4 along;      // Distance along the projection from the caster's centre = dot(along, (world, 1)).
-    float4 extent;     // x: the caster's half-depth along the projection; y: fade distance beyond it; z: texel size;
-                       // w: 0 soft, 1 hard (the options' Complex), 2 the blob (Simple: `silhouette` is engine/simpleshadow).
+    float4 params; // x: 0 soft, 1 hard (the options' Complex), 2 the blob (Simple); y: depth texels per side.
 };
 [[vk::push_constant]] ConstantBuffer<PushConstants> pc;
 
-// The fog (2 elements; see color.hlsli).
+// 0, 1: the fog (color.hlsli). 2: the feet (xyz) and how dark the contact
+// shadow is (w; 0 none). From 3, five per light: its clip x, y and w rows;
+// where the light is (xyz, w 1), or the way towards it (w 0); and (how dark
+// its shadow is, 0 none; uv per unit across at unit depth; the distance to
+// the character's centre; the blob's half height, in units).
 [[vk::binding(0, 1)]] StructuredBuffer<float4> shader_data;
 
+static const uint kLights = 3;
+static const uint kLightBase = 3;
 // Measured in the original (sm_hub_1, the barrel fire): a shadow's core keeps
 // 0.28 / 0.37 / 0.41 of the encoded colour.
 static const float3 kShadowColor = float3(0.285, 0.375, 0.415);
-// Shadow_DX8's $falloffamount: the shadow is this much lighter at its far end.
-static const float kFalloff = 0.9;
-// The blob's size: 48 units across in the silhouette's 88-unit square
-// (OpenBL's: shoulder-wide and a little more, as the soft shadow's core).
-static const float kBlobScale = 88.0 / 48.0;
+// OpenBL's. How wide a light is taken to be, in units: the penumbra grows
+// with the gap between what casts the shadow and where it falls, so a
+// shadow is sharp at the feet and softer at the head's end.
+static const float kLightSize = 2.5;
+// A shadow fades out over this many units past what casts it.
+static const float kFade = 192.0;
+// Receivers this much nearer the light than the character's surface are not in its shadow.
+static const float kBias = 0.5;
+// The blob (engine/simpleshadow) is stretched over the body as the light sees
+// it: this many units to each side of its middle (up and down, the light's
+// own: character_renderer.cpp's kBlobHalfHeight, foreshortened). Its encoded
+// brightness, x kBlobGain, is the shadow: a fuller core, the edge as soft.
+static const float kBlobHalfWidth = 24.0;
+static const float kBlobGain = 1.5;
+// The contact shadow: a disc this wide at the feet, gone this far above or below them.
+static const float kContactRadius = 20.0;
+static const float kContactHeight = 20.0;
+
+// A 16-tap Poisson disc, for the soft shadow's filter.
+static const float2 kDisc[16] = {
+    float2(-0.94201624, -0.39906216), float2(0.94558609, -0.76890725), float2(-0.09418410, -0.92938870),
+    float2(0.34495938, 0.29387760),   float2(-0.91588581, 0.45771432), float2(-0.81544232, -0.87912464),
+    float2(-0.38277543, 0.27676845),  float2(0.97484398, 0.75648379),  float2(0.44323325, -0.97511554),
+    float2(0.53742981, -0.47373420),  float2(-0.26496911, -0.41893023), float2(0.79197514, 0.19090188),
+    float2(-0.24188840, 0.99706507),  float2(-0.81409955, 0.91437590), float2(0.19984126, 0.78641367),
+    float2(0.14383161, -0.14100790)};
 
 struct VSInput {
     [[vk::location(0)]] float3 position : POSITION;
+    [[vk::location(1)]] float3 normal : NORMAL;
 };
 
 struct VSOutput {
     float4 position : SV_Position;
     [[vk::location(0)]] float3 world : TEXCOORD0;
-    [[vk::location(1)]] float depth : TEXCOORD1;
+    [[vk::location(1)]] float3 normal : NORMAL;
+    [[vk::location(2)]] float depth : TEXCOORD1;
 };
 
 VSOutput vs_main(VSInput input) {
     VSOutput output;
     output.position = mul(pc.mvp, float4(input.position, 1.0));
     output.world = input.position;
+    output.normal = input.normal;
     output.depth = output.position.w;
     return output;
 }
 
 [[vk::binding(0, 0)]] SamplerState shadow_sampler; // Clamped.
-[[vk::binding(1, 0)]] Texture2D silhouette;       // Alpha: covered by the character (the blob: its colour).
+[[vk::binding(1, 0)]] Texture2D depth0;           // Each light's view of the character (encode_shadow_depth).
+[[vk::binding(2, 0)]] Texture2D depth1;
+[[vk::binding(3, 0)]] Texture2D depth2;
+[[vk::binding(4, 0)]] Texture2D blob; // engine/simpleshadow: its encoded brightness is the shadow.
 
-float4 ps_main(VSOutput input) : SV_Target {
-    const float4 p = float4(input.world, 1.0);
-    const float2 uv = float2(dot(pc.shadow_u, p), dot(pc.shadow_v, p)) * 0.5 + 0.5;
-    const float s = dot(pc.along, p);
-    if (any(uv < 0.0) || any(uv > 1.0) || s < -pc.extent.x) {
-        discard; // Outside the silhouette's square, or nearer the light than the caster.
+// Light `light`'s depths at the four texels around `uv` (Gather's order:
+// (0, 1), (1, 1), (1, 0), (0, 0)).
+float4 gather_depth(uint light, float2 uv) {
+    if (light == 0) {
+        return decode_shadow_depth(depth0.GatherRed(shadow_sampler, uv), depth0.GatherGreen(shadow_sampler, uv),
+                                   depth0.GatherBlue(shadow_sampler, uv));
+    }
+    if (light == 1) {
+        return decode_shadow_depth(depth1.GatherRed(shadow_sampler, uv), depth1.GatherGreen(shadow_sampler, uv),
+                                   depth1.GatherBlue(shadow_sampler, uv));
+    }
+    return decode_shadow_depth(depth2.GatherRed(shadow_sampler, uv), depth2.GatherGreen(shadow_sampler, uv),
+                               depth2.GatherBlue(shadow_sampler, uv));
+}
+
+// How much of a point at depth `depth` is shadowed at `uv`, blended between
+// the four texels around it.
+float shadow_tap(uint light, float2 uv, float depth, float texels) {
+    const float2 st = uv * texels - 0.5;
+    const float2 f = frac(st);
+    const float4 d = gather_depth(light, (floor(st) + 1.0) / texels);
+    const float4 shadowed = step(d, depth - kBias);
+    return lerp(lerp(shadowed.w, shadowed.z, f.x), lerp(shadowed.x, shadowed.y, f.x), f.y);
+}
+
+// How dark light `light`'s shadow is at `world` (0 to 1).
+float light_shadow(uint light, float3 world, float3 normal, float mode, float texels) {
+    const uint b = kLightBase + light * 5;
+    const float4 info = shader_data[b + 4];
+    if (info.x <= 0.0) {
+        return 0.0;
+    }
+    const float4 p = float4(world, 1.0);
+    const float depth = dot(shader_data[b + 2], p);
+    if (depth <= 1.0) {
+        return 0.0; // Behind the light.
+    }
+    const float2 uv = float2(dot(shader_data[b], p), dot(shader_data[b + 1], p)) / depth * 0.5 + 0.5;
+    if (any(uv < 0.0) || any(uv > 1.0)) {
+        return 0.0;
+    }
+    // Only where the light reaches: a surface turned from it has none of its light to lose.
+    const float4 at = shader_data[b + 3];
+    const float3 to_light = at.w > 0.5 ? normalize(at.xyz - world) : at.xyz;
+    const float facing = saturate(dot(normal, to_light) * 4.0);
+    if (facing <= 0.0) {
+        return 0.0;
     }
     float coverage = 0.0;
-    if (pc.extent.w > 1.5) {
-        // The blob (engine/simpleshadow: its encoded brightness is the shadow).
-        const float2 b = (uv - 0.5) * kBlobScale + 0.5;
-        coverage = any(b < 0.0) || any(b > 1.0) ? 0.0 : silhouette.SampleLevel(shadow_sampler, b, 0).r;
-    } else if (pc.extent.w > 0.5) {
-        coverage = silhouette.SampleLevel(shadow_sampler, uv, 0).a; // Hard-edged.
+    float occluder = info.z; // The depth of what casts it.
+    if (mode > 1.5) {
+        // The blob, beyond the character's middle. The view spans half_view
+        // units each way from its middle, at the character's centre.
+        const float half_view = 0.5 * info.z / info.y;
+        const float2 q = (uv - 0.5) * half_view / float2(kBlobHalfWidth, info.w) + 0.5;
+        if (depth < info.z - 16.0 || any(q < 0.0) || any(q > 1.0)) {
+            return 0.0;
+        }
+        coverage = saturate(blob.SampleLevel(shadow_sampler, q, 0).r * kBlobGain);
     } else {
-        // A 3 x 3 box of taps, 1.5 texels apart, for the soft edge.
+        // The character's surfaces nearer the light, around where the point looks back at it.
+        float sum = 0.0, count = 0.0;
         [unroll] for (int y = -1; y <= 1; ++y) {
             [unroll] for (int x = -1; x <= 1; ++x) {
-                coverage += silhouette.SampleLevel(shadow_sampler, uv + float2(x, y) * pc.extent.z * 1.5, 0).a;
+                const float4 d = gather_depth(light, uv + float2(x, y) * (3.0 / texels));
+                const float4 nearer = step(d, depth - kBias);
+                sum += dot(nearer, d);
+                count += dot(nearer, float4(1, 1, 1, 1));
             }
         }
-        coverage /= 9.0;
+        if (count <= 0.0) {
+            return 0.0;
+        }
+        occluder = sum / count;
+        if (mode > 0.5) {
+            coverage = shadow_tap(light, uv, depth, texels);
+        } else {
+            // The penumbra a light kLightSize wide leaves past the occluder, in texels.
+            const float penumbra = kLightSize * (depth - occluder) / max(occluder, 1.0);
+            const float radius = clamp(penumbra * info.y / depth * texels, 1.0, 6.0);
+            [unroll] for (uint k = 0; k < 16; ++k) {
+                coverage += shadow_tap(light, uv + kDisc[k] * (radius / texels), depth, texels);
+            }
+            coverage /= 16.0;
+        }
     }
-    const float t = saturate((s - pc.extent.x) / pc.extent.y);
-    const float alpha = coverage * (1.0 - kFalloff * t) * (s > pc.extent.x + pc.extent.y ? 0.0 : 1.0);
+    const float fade = 1.0 - saturate((depth - occluder) / kFade);
+    return coverage * fade * facing * info.x;
+}
+
+float4 ps_main(VSOutput input) : SV_Target {
+    const float3 n = normalize(input.normal);
+    float3 factor = float3(1.0, 1.0, 1.0);
+    // The contact shadow: on the ground round the feet, whatever the light.
+    const float4 feet = shader_data[2];
+    if (feet.w > 0.0) {
+        const float across = length(input.world.xy - feet.xy);
+        const float below = feet.z - input.world.z;
+        const float contact = (1.0 - smoothstep(kContactRadius * 0.25, kContactRadius, across)) *
+                              saturate(1.0 - abs(below) / kContactHeight) * saturate(n.z * 2.0);
+        factor *= lerp(float3(1.0, 1.0, 1.0), kShadowColor, contact * feet.w);
+    }
+    // Each light by name: glslang lost the shadows when this was a loop.
+    const float s0 = light_shadow(0, input.world, n, pc.params.x, pc.params.y);
+    const float s1 = light_shadow(1, input.world, n, pc.params.x, pc.params.y);
+    const float s2 = light_shadow(2, input.world, n, pc.params.x, pc.params.y);
+    factor *= lerp(float3(1.0, 1.0, 1.0), kShadowColor, s0);
+    factor *= lerp(float3(1.0, 1.0, 1.0), kShadowColor, s1);
+    factor *= lerp(float3(1.0, 1.0, 1.0), kShadowColor, s2);
     // 0.5 is neutral for the x2 modulate blend; fog fades the shadow to it.
     const float fog = fog_amount(input.depth, input.world.z, shader_data[0], shader_data[1]);
-    const float3 factor = lerp(float3(1.0, 1.0, 1.0), kShadowColor, alpha);
     return float4(lerp(factor * 0.5, float3(0.5, 0.5, 0.5), fog), 1.0);
 }
