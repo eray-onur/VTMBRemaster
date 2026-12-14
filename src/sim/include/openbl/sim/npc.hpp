@@ -197,6 +197,22 @@ private:
     double small_at_ = -1; // When it was last made small (this+0x6674).
 };
 
+// TweakParam ("SQUAD stern"; InputTweakParam, 0x1029ea40), every NPC's, the
+// cameras' too: its text cut at spaces and commas, the first word a key and
+// the second its value (ProcessTweakParam, 0x1029aa10, the key without
+// case). SQUAD (0x1029a930): out of its squad and into the one named, made
+// if there is none, whatever its class (docs/scripting/squads.md); kept in
+// its squadname for saves. VISION (m_flSeekDistBase), HEARING
+// (m_flHearingScalarBase) and NPCPERCEPTION (m_iNPCPerception) set its
+// "vision", "hearing" and "npc_perception", as made, and its senses are
+// worked out anew (0x1028fb70; docs/scripting/perception.md). Those and
+// SQUAD are the keys the maps and scripts use. CAPABILITIES, GOALS and a
+// key it does not know do nothing (a developer message only). IPGROUPS,
+// HINTGROUPS, TPMOVETIMER, IGNOREATTACK and NOALERTSTATE set what no
+// shipped content sets, read by systems OpenBL has not built
+// (docs/scripting/squads.md#tweakparam).
+void npc_tweak_param(World& world, Entity& npc, std::string_view parameter);
+
 // npc_VAndreiBlood: Andrei's class in hw_609_1.
 bool andrei_blood_class(std::string_view classname);
 // npc_VTzimisceRunner: the Tzimisce's runners (headrunners), hw_609_1 and

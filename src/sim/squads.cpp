@@ -3,6 +3,7 @@
 #include "openbl/formats/state_tree.hpp"
 #include "openbl/sim/damage.hpp"
 #include "openbl/sim/npc.hpp"
+#include "openbl/sim/npc_camera.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/world.hpp"
 
@@ -226,8 +227,13 @@ void Squads::advance(World& world) {
     };
     // ReadyNPC: an NPC met for the first time joins its squadname, if its
     // class may. (A maker passes its own squadname to what it makes; its
-    // NPCSquadname is not read.)
-    for (const EntityId id : world.ids_of<Npc>()) {
+    // NPCSquadname is not read.) The cameras are NPCs too: all of them in
+    // the order of their ids.
+    const std::vector<EntityId>& npcs = world.ids_of<Npc>();
+    const std::vector<EntityId>& cameras = world.ids_of<NpcCamera>();
+    for (std::size_t i = 0, j = 0; i < npcs.size() || j < cameras.size();) {
+        const EntityId id =
+            j >= cameras.size() || (i < npcs.size() && npcs[i] < cameras[j]) ? npcs[i++] : cameras[j++];
         Member& m = members_[id];
         if (m.met) {
             continue;

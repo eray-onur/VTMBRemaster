@@ -6,6 +6,7 @@
 #include "openbl/sim/advancement.hpp"
 #include "openbl/sim/camera_track.hpp"
 #include "openbl/sim/damage.hpp"
+#include "openbl/sim/npc_camera.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/sound.hpp"
 #include "openbl/sim/triggers.hpp"
@@ -654,7 +655,25 @@ void World::advance(double seconds) {
     }
     physics_.shove_by_npcs(*this, seconds);
     physics_.advance(*this, seconds);
-    perception_.advance(*this, seconds);
+    if (perception_.advance(*this, seconds)) {
+        // The cameras' looks, each its own; then what they found is told,
+        // in the order of their ids (openbl/sim/npc_camera.hpp).
+        std::vector<EntityId> found;
+        const std::vector<EntityId>& cameras = ids_of<NpcCamera>();
+        for (std::size_t i = 0; i < cameras.size(); ++i) {
+            if (static_cast<NpcCamera*>(entity(cameras[i]))->look(*this)) {
+                found.push_back(cameras[i]);
+            }
+        }
+        for (const EntityId id : found) {
+            // OnFoundPlayer, then OnFoundEnemy, the camera the activator
+            // (GatherEnemyConditions, 0x10270d24, on its new enemy).
+            Entity* camera = entity(id);
+            camera->fire_output(*this, "OnFoundPlayer", id);
+            camera->fire_output(*this, "OnFoundEnemy", id);
+            touch();
+        }
+    }
     acts_.expire(time_);
     reactions_.advance(*this, seconds);
     cops_.advance(*this);

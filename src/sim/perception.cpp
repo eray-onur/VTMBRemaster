@@ -3,6 +3,7 @@
 #include "openbl/sim/collision.hpp"
 #include "openbl/sim/damage.hpp"
 #include "openbl/sim/npc.hpp"
+#include "openbl/sim/npc_camera.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/reactions.hpp"
 #include "openbl/sim/stealth_kill.hpp"
@@ -109,6 +110,14 @@ bool alive_npc(World& world, EntityId id) {
     return c && !dead(*c);
 }
 
+// A camera that looks (openbl/sim/npc_camera.hpp): there, shown and
+// thinking. It has no body to die.
+bool looking_camera(World& world, EntityId id) {
+    const Entity* e = world.entity(id);
+    return e && !e->removed() && !e->hidden() && !e->think_disabled() && camera_npc_class(e->classname()) &&
+           dynamic_cast<const NpcCamera*>(e);
+}
+
 } // namespace
 
 formats::Vec3 npc_eye(const World& world, const Entity& npc) {
@@ -118,9 +127,13 @@ formats::Vec3 npc_eye(const World& world, const Entity& npc) {
     // collision box, mins and maxs added times 0.75, its normal hull's as
     // it starts (a runner's 18, below a pipe's roof, crawling or not). Added
     // to where it stands now, not rotated (Source's EyePosition: the origin
-    // plus the view offset).
+    // plus the view offset). A camera's is its origin: its null.mdl has
+    // neither, and its hull is never sized (CNPC_VCamera's Spawn).
     const formats::Vec3 o = npc.position();
     formats::Vec3 offset{};
+    if (camera_npc_class(npc.classname())) {
+        return o;
+    }
     if (const auto eye = world.model_eye(std::string(npc.value("model")))) {
         offset = *eye;
     } else {
@@ -383,16 +396,17 @@ void Perception::make_noise(World& world, NoiseType type, const formats::Vec3& o
     noises_.push_back({type, origin, level.volume, level.occludable, owner, p && owner == p->id(), world.time()});
 }
 
-void Perception::advance(World& world, double seconds) {
+bool Perception::advance(World& world, double seconds) {
     update_player(world, seconds);
     update_cover(world, seconds);
     if (world.time() + 1e-9 < next_think_) {
-        return;
+        return false;
     }
     next_think_ = world.time() + kThink;
     // What was listened to last think is gone; the player's noise is made anew.
     std::erase_if(noises_, [](const Noise& n) { return n.listened; });
     sense(world);
+    return true;
 }
 
 void Perception::update_player(World& world, double seconds) {
@@ -624,7 +638,7 @@ bool Perception::sees_place(World& world, EntityId npc, const formats::Vec3& pla
 
 bool Perception::player_in_view_cone(World& world, EntityId npc) {
     const Player* p = world.player();
-    if (!p || !world.rules() || !alive_npc(world, npc)) {
+    if (!p || !world.rules() || (!alive_npc(world, npc) && !looking_camera(world, npc))) {
         return false;
     }
     const Entity& e = *world.entity(npc);
@@ -730,7 +744,7 @@ const NpcSenses& Perception::senses_of(World& world, EntityId npc) {
 
 bool Perception::sees_player(World& world, EntityId npc, bool line_of_sight) {
     Player* p = world.player();
-    if (!p || p->dead() || !world.rules() || !alive_npc(world, npc)) {
+    if (!p || p->dead() || !world.rules() || (!alive_npc(world, npc) && !looking_camera(world, npc))) {
         return false;
     }
     const Entity& e = *world.entity(npc);
@@ -841,13 +855,26 @@ void Perception::sense(World& world) {
     }
     const double now = world.time();
     for (EntityId id = 0; id < static_cast<EntityId>(world.entity_count()); ++id) {
-        if (!alive_npc(world, id)) {
+        // A camera only looks (its schedule heeds no noise, and it never
+        // fights: CNPC_VCamera's one schedule waits for an enemy, and it is
+        // always alert, so stealth shrinks its sight: SelectIdealState,
+        // 0x10368f80, state 3).
+        const bool npc_alive = alive_npc(world, id);
+        const bool camera = !npc_alive && looking_camera(world, id);
+        if (!npc_alive && !camera) {
             awareness_.erase(id);
             fights_.erase(id);
             sees_until_.erase(id);
             continue;
         }
         Awareness& a = awareness_[id];
+        if (camera) {
+            a.sees = p && sees_player(world, id);
+            if (a.sees) {
+                a.seen_at = now;
+            }
+            continue;
+        }
         // Oblivious, it neither looks nor listens (CAI_BaseNPC::PerformSensing
         // leaves its senses alone, 0x1026e55a): what it sensed last stands.
         const auto* npc = dynamic_cast<const Npc*>(world.entity(id));

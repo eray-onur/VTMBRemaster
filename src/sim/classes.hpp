@@ -32,6 +32,7 @@ void add_beam_classes(EntityClasses& classes);     // beam.cpp
 void add_particle_classes(EntityClasses& classes); // env_particle.cpp
 void add_werewolf_classes(EntityClasses& classes); // werewolf.cpp
 void add_sign_classes(EntityClasses& classes);     // signs.cpp
+void add_npc_camera_classes(EntityClasses& classes); // npc_camera.cpp
 // item_*: an item lying in the world, picked up by using it (usables.cpp).
 std::unique_ptr<Entity> make_item(EntityId id, formats::BspEntityPairs kv);
 

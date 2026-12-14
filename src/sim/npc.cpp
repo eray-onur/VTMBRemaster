@@ -265,87 +265,9 @@ bool Npc::input(World& world, std::string_view name, std::string_view parameter,
         world.touch();
         return true;
     }
-    // TweakParam ("SQUAD stern"; InputTweakParam, 0x1029ea40): its text cut
-    // at spaces and commas, the first word a key and the second its value
-    // (ProcessTweakParam, 0x1029aa10, the key without case). SQUAD
-    // (0x1029a930): out of its squad and into the one named, made if there
-    // is none, whatever its class (docs/scripting/squads.md); kept in its
-    // squadname for saves. VISION (m_flSeekDistBase), HEARING
-    // (m_flHearingScalarBase) and NPCPERCEPTION (m_iNPCPerception) set its
-    // "vision", "hearing" and "npc_perception", as made, and its senses are
-    // worked out anew (0x1028fb70; docs/scripting/perception.md). Those and
-    // SQUAD are the keys the maps and scripts use. CAPABILITIES, GOALS and
-    // a key it does not know do nothing (a developer message only).
-    // IPGROUPS, HINTGROUPS, TPMOVETIMER, IGNOREATTACK and NOALERTSTATE set
-    // what no shipped content sets, read by systems OpenBL has not built
-    // (docs/scripting/squads.md#tweakparam).
+    // TweakParam: npc_tweak_param.
     if (formats::iequals(name, "TweakParam")) {
-        std::vector<std::string> words;
-        std::string word;
-        for (const char ch : parameter.substr(0, 255)) {
-            if (ch == ' ' || ch == ',') {
-                if (!word.empty()) {
-                    words.push_back(std::exchange(word, {}));
-                }
-            } else {
-                word += ch;
-            }
-        }
-        if (!word.empty()) {
-            words.push_back(std::move(word));
-        }
-        if (words.size() < 2) {
-            std::fprintf(stderr,
-                         "ERROR: %s - Argument to ProcessTweakParam(%s) is in the wrong format.\nShould be "
-                         "'Param Value'\n",
-                         targetname().c_str(), std::string(parameter).c_str());
-            return true;
-        }
-        // GetDebugName: its targetname, else its class.
-        const std::string debug_name = targetname().empty() ? classname() : targetname();
-        if (formats::iequals(words[0], "SQUAD")) {
-            world.squads().join(id(), words[1]);
-            set_value("squadname", words[1]);
-            world.touch();
-        } else if (formats::iequals(words[0], "VISION") || formats::iequals(words[0], "HEARING")) {
-            // Kept as given, a negative one too (-1: the tables'), with the
-            // original's complaint (0x1029aafb, 0x1029ab6c).
-            const bool vision = formats::iequals(words[0], "VISION");
-            const float value = static_cast<float>(std::atof(words[1].c_str()));
-            if (value < 0 && value != -1.0f) {
-                std::fprintf(
-                    stderr,
-                    vision ? "ProcessTweakParam:  %s - You specified a negative VISION parameter.  NPCs are "
-                             "not allowed to view their inner-selves.\n"
-                           : "ProcessTweakParam:  %s - You specified a negative HEARING parameter.  Inside "
-                             "of your ears there are drums.\n",
-                    debug_name.c_str());
-            }
-            char text[32];
-            std::snprintf(text, sizeof text, "%.9g", value);
-            set_value(vision ? "vision" : "hearing", text);
-            world.perception().forget_senses(id());
-            world.touch();
-        } else if (formats::iequals(words[0], "NPCPERCEPTION")) {
-            // 1 to 10, held there with a complaint (0x1029aa6e).
-            int perception = std::atoi(words[1].c_str());
-            if (perception < 1 || perception > 10) {
-                std::fprintf(
-                    stderr,
-                    "ProcessTweakParam:  %s - You specified an invalid NPCPERCEPTION parameter (%d).  Must "
-                    "be between 1 and %d\n",
-                    debug_name.c_str(), perception, 10);
-                perception = std::clamp(perception, 1, 10);
-            }
-            set_value("npc_perception", std::to_string(perception));
-            world.perception().forget_senses(id());
-            world.touch();
-        } else if (formats::iequals(words[0], "IPGROUPS") || formats::iequals(words[0], "HINTGROUPS") ||
-                   formats::iequals(words[0], "TPMOVETIMER") || formats::iequals(words[0], "IGNOREATTACK") ||
-                   formats::iequals(words[0], "NOALERTSTATE")) {
-            std::fprintf(stderr, "TweakParam %s %s on %s: not built\n", words[0].c_str(), words[1].c_str(),
-                         debug_name.c_str());
-        }
+        npc_tweak_param(world, *this, parameter);
         return true;
     }
     if (formats::iequals(name, "SetFollowerType")) {
@@ -705,6 +627,75 @@ void Npc::notify_normal(World& world) {
     const Trace t = world.trace({p[0], p[1], p[2] + 18.0f}, p, hull.mins, hull.maxs, mask, id());
     if (!t.start_solid && t.fraction < 1.0f) {
         place(world, t.end, yaw());
+    }
+}
+
+void npc_tweak_param(World& world, Entity& npc, std::string_view parameter) {
+    std::vector<std::string> words;
+    std::string word;
+    for (const char ch : parameter.substr(0, 255)) {
+        if (ch == ' ' || ch == ',') {
+            if (!word.empty()) {
+                words.push_back(std::exchange(word, {}));
+            }
+        } else {
+            word += ch;
+        }
+    }
+    if (!word.empty()) {
+        words.push_back(std::move(word));
+    }
+    if (words.size() < 2) {
+        std::fprintf(stderr,
+                     "ERROR: %s - Argument to ProcessTweakParam(%s) is in the wrong format.\nShould be "
+                     "'Param Value'\n",
+                     npc.targetname().c_str(), std::string(parameter).c_str());
+        return;
+    }
+    // GetDebugName: its targetname, else its class.
+    const std::string debug_name = npc.targetname().empty() ? npc.classname() : npc.targetname();
+    if (formats::iequals(words[0], "SQUAD")) {
+        world.squads().join(npc.id(), words[1]);
+        npc.set_value("squadname", words[1]);
+        world.touch();
+    } else if (formats::iequals(words[0], "VISION") || formats::iequals(words[0], "HEARING")) {
+        // Kept as given, a negative one too (-1: the tables'), with the
+        // original's complaint (0x1029aafb, 0x1029ab6c).
+        const bool vision = formats::iequals(words[0], "VISION");
+        const float value = static_cast<float>(std::atof(words[1].c_str()));
+        if (value < 0 && value != -1.0f) {
+            std::fprintf(
+                stderr,
+                vision ? "ProcessTweakParam:  %s - You specified a negative VISION parameter.  NPCs are "
+                         "not allowed to view their inner-selves.\n"
+                       : "ProcessTweakParam:  %s - You specified a negative HEARING parameter.  Inside "
+                         "of your ears there are drums.\n",
+                debug_name.c_str());
+        }
+        char text[32];
+        std::snprintf(text, sizeof text, "%.9g", value);
+        npc.set_value(vision ? "vision" : "hearing", text);
+        world.perception().forget_senses(npc.id());
+        world.touch();
+    } else if (formats::iequals(words[0], "NPCPERCEPTION")) {
+        // 1 to 10, held there with a complaint (0x1029aa6e).
+        int perception = std::atoi(words[1].c_str());
+        if (perception < 1 || perception > 10) {
+            std::fprintf(
+                stderr,
+                "ProcessTweakParam:  %s - You specified an invalid NPCPERCEPTION parameter (%d).  Must "
+                "be between 1 and %d\n",
+                debug_name.c_str(), perception, 10);
+            perception = std::clamp(perception, 1, 10);
+        }
+        npc.set_value("npc_perception", std::to_string(perception));
+        world.perception().forget_senses(npc.id());
+        world.touch();
+    } else if (formats::iequals(words[0], "IPGROUPS") || formats::iequals(words[0], "HINTGROUPS") ||
+               formats::iequals(words[0], "TPMOVETIMER") || formats::iequals(words[0], "IGNOREATTACK") ||
+               formats::iequals(words[0], "NOALERTSTATE")) {
+        std::fprintf(stderr, "TweakParam %s %s on %s: not built\n", words[0].c_str(), words[1].c_str(),
+                     debug_name.c_str());
     }
 }
 

@@ -264,8 +264,9 @@ public:
     // ObfuscateAction), Obfuscate up or not.
     std::uint32_t player_actions() const { return bits_; }
 
-    // Runs `seconds` on (World::advance calls it).
-    void advance(World& world, double seconds);
+    // Runs `seconds` on (World::advance calls it). True when the NPCs and
+    // the cameras looked and listened (every kThink seconds).
+    bool advance(World& world, double seconds);
 
     const PlayerStealth& stealth() const { return stealth_; }
     // The player's noise now (its volume, after decaying), 0 when silent.
@@ -299,15 +300,16 @@ public:
     SneakReading sneak_reading(World& world) const;
     const std::vector<Noise>& noises() const { return noises_; }
 
-    // An NPC's look at the player now: within its seek distance (times the
-    // stealth's vision; unless it is fighting, set_fighting), in its view cone,
-    // in clear sight, and not Obfuscated from it.
+    // An NPC's look at the player now, or a camera's (npc_camera.hpp): within
+    // its seek distance (times the stealth's vision; unless it is fighting,
+    // set_fighting), in its view cone, in clear sight, and not Obfuscated
+    // from it.
     // `line_of_sight` false: what is between is not asked (a zombie's look
     // at its enemy, CNPC_VZombie::FVisible, 0x103e0bc0).
     bool sees_player(World& world, EntityId npc, bool line_of_sight = true);
     // FInViewCone alone (the troika's, 0x102b4540, on FinViewCone3dNew):
-    // the player within the NPC's view cone, as its senses and the
-    // player's stealth have it, however far and whatever is between.
+    // the player within the NPC's view cone (or a camera's), as its senses
+    // and the player's stealth have it, however far and whatever is between.
     bool player_in_view_cone(World& world, EntityId npc);
     // Whether an NPC sees a place: within its view cone (its own, unshrunk)
     // and in clear sight from its eyes through NPCs and the player (what

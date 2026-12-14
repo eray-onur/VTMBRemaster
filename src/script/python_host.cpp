@@ -7,6 +7,7 @@
 
 #include "openbl/sim/feeding.hpp"
 #include "openbl/sim/npc.hpp"
+#include "openbl/sim/npc_camera.hpp"
 #include "openbl/sim/player.hpp"
 
 #include <algorithm>
@@ -1314,29 +1315,33 @@ PyObject* vampire_SquadSeesPlayer(PyObject*, PyObject* args) {
     // (FInViewCone: no line of sight is asked for). No shipped script
     // calls it. (The original reads the squad's name of every NPC there, in
     // a squad or not, and so would fault at one in none; OpenBL passes
-    // over those.)
+    // over those.) The cameras are NPCs too.
     sim::World* world = g_host->world;
     const sim::Player* player = world ? world->player() : nullptr;
     if (!player) {
         return PyInt_FromLong(0);
     }
     const formats::Vec3 at = player->feet();
-    for (const sim::EntityId id : world->ids_of<sim::Npc>()) {
-        const sim::Entity* e = world->entity(id);
-        if (!e || e->removed()) {
-            continue;
+    const auto sees = [&](const std::vector<sim::EntityId>& ids) {
+        for (const sim::EntityId id : ids) {
+            const sim::Entity* e = world->entity(id);
+            if (!e || e->removed()) {
+                continue;
+            }
+            const formats::Vec3 o = e->position();
+            const float dx = o[0] - at[0], dy = o[1] - at[1], dz = o[2] - at[2];
+            const std::string_view squad = world->squads().squad_of(id);
+            if (dx * dx + dy * dy + dz * dz > 4096.0f * 4096.0f || squad.empty() ||
+                !sim::iequals(squad, name)) {
+                continue;
+            }
+            if (world->perception().player_in_view_cone(*world, id)) {
+                return true;
+            }
         }
-        const formats::Vec3 o = e->position();
-        const float dx = o[0] - at[0], dy = o[1] - at[1], dz = o[2] - at[2];
-        const std::string_view squad = world->squads().squad_of(id);
-        if (dx * dx + dy * dy + dz * dz > 4096.0f * 4096.0f || squad.empty() || !sim::iequals(squad, name)) {
-            continue;
-        }
-        if (world->perception().player_in_view_cone(*world, id)) {
-            return PyInt_FromLong(1);
-        }
-    }
-    return PyInt_FromLong(0);
+        return false;
+    };
+    return PyInt_FromLong(sees(world->ids_of<sim::Npc>()) || sees(world->ids_of<sim::NpcCamera>()) ? 1 : 0);
 }
 
 PyMethodDef vampire_functions[] = {

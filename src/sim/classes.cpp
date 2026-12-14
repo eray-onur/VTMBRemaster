@@ -22,6 +22,7 @@ const EntityClasses& entity_classes() {
         add_particle_classes(c);
         add_werewolf_classes(c);
         add_sign_classes(c);
+        add_npc_camera_classes(c);
         return c;
     }();
     return classes;
