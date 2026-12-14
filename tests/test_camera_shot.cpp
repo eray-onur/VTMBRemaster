@@ -192,6 +192,38 @@ TEST_CASE("Camera shots: moving from rest, turning in step with the move, as the
     CHECK(turning.view().yaw == doctest::Approx(44.0022f).epsilon(0.001)); // Settled within a degree of 44.54.
 }
 
+// client.dll 0x100019a0: the view model under a shot only with its
+// DrawViewmodel, and only while the camera is not moving (special-case.txt's
+// Intrusion, the lockpick's: no hands until the camera reaches the lock).
+TEST_CASE("Camera shots: the view model drawn only with DrawViewmodel, and not while the camera moves") {
+    const formats::Vec3 goal{100, 0, 65}, look{140, 0, 65};
+    const game::ShotLocator locate = [&](const formats::ShotPoint& p) -> std::optional<game::ShotPlacement> {
+        return game::ShotPlacement{p.attach_pos == "Origin" ? goal : look, 0.0f};
+    };
+    formats::CameraShot shot = dialog_shot();
+    shot.draw_viewmodel = true;
+    game::ShotCamera camera(shot, {{0, 0, 65}, 0.0f, 0.0f, 59.86f}, 40.0f);
+    CHECK(camera.draws_view_model()); // At rest before it sets off.
+    camera.update(0.01f, locate);
+    CHECK_FALSE(camera.draws_view_model()); // Moving: 2.5 units a second already.
+    int steps = 1;
+    while (!camera.arrived() && steps < 400) {
+        CHECK_FALSE(camera.draws_view_model());
+        camera.update(0.01f, locate);
+        ++steps;
+    }
+    REQUIRE(camera.arrived());
+    CHECK(camera.draws_view_model()); // There: its speed zeroed.
+    // Without DrawViewmodel (a conversation's shot), never.
+    game::ShotCamera talk(dialog_shot(), {{0, 0, 65}, 0.0f, 0.0f, 59.86f}, 40.0f);
+    CHECK_FALSE(talk.draws_view_model());
+    for (int i = 0; i < 400; ++i) {
+        talk.update(0.01f, locate);
+    }
+    REQUIRE(talk.arrived());
+    CHECK_FALSE(talk.draws_view_model());
+}
+
 TEST_CASE("Camera shots: a standing camera turns within its limits and holds") {
     formats::CameraShot shot;
     shot.targets.push_back({formats::ShotAnchor::DialogTarget, "Origin", formats::ShotAttach::None, {}});

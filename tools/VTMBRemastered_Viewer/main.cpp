@@ -701,6 +701,10 @@ public:
     }
     // At a computer's screen: nothing glows as usable meanwhile.
     virtual void set_at_computer(bool) {}
+    // Whether the camera shot that has the view lets the view model be drawn
+    // (game::ShotCamera::draws_view_model), before each draw; true with no
+    // shot. Only the lockpick's view model, drawn at the view, asks.
+    virtual void set_shot_view_model(bool) {}
     // First or third person; kept over level changes.
     virtual bool third_person() const { return false; }
     virtual void set_third_person(bool) {}
@@ -1302,6 +1306,7 @@ public:
         return props_ ? props_->screen_rect(static_cast<std::int32_t>(id), {viewer.x, viewer.y, viewer.z}) : std::nullopt;
     }
     void set_at_computer(bool at) override { at_computer_ = at; }
+    void set_shot_view_model(bool shown) override { shot_view_model_ = shown; }
     bool map_changed() const override { return map_changed_; }
     std::vector<std::string> take_console() override { return std::exchange(console_, {}); }
     std::optional<game::CameraView> player_view() const override {
@@ -2743,8 +2748,10 @@ public:
             const glm::vec3 f = camera.forward();
             const sim::EntityId target = simulation_->use_target(player.id(), eye, {f.x, f.y, f.z});
             const sim::Character* sheet = simulation_->character(target);
+            // (Planting or picking a lock, use goes to that: World::use.)
             if (const sim::Entity* npc = simulation_->entity(target);
-                npc && npc->talks() && !(sheet && sim::dead(*sheet)) && simulation_->planting() == sim::kNoEntity) {
+                npc && npc->talks() && !(sheet && sim::dead(*sheet)) && simulation_->planting() == sim::kNoEntity &&
+                simulation_->lockpicking() == sim::kNoEntity) {
                 if (session_.start_dialogue(target)) {
                     std::cout << "talking to " << npc->targetname() << "\n";
                 } else {
@@ -3170,6 +3177,11 @@ public:
                 view_model->eye = {camera.position.x, camera.position.y, camera.position.z};
                 view_model->yaw = camera.yaw;
                 view_model->pitch = -camera.pitch;
+                // Not drawn while that camera flies to the lock (client.dll
+                // 0x100019a0). It plays on unseen, so the hands show up
+                // mid-pick as the camera stops (footage of the original's
+                // tutorial: no hands for the half second of the flight).
+                view_model->hidden = !shot_view_model_;
             }
             characters_->set_view_model(walking_ && !staged_ ? view_model : std::nullopt, time);
             // The bosses changing shape (sim::Npc's TransformModel): how far along.
@@ -8525,6 +8537,7 @@ private:
     bool stealth_view_held_ = false, stealth_in_third_person_ = false;
     bool lockpick_view_held_ = false, lockpick_in_third_person_ = false;
     bool view_model_at_view_ = false; // The view model is drawn at the view (the lockpick's), not the eyes.
+    bool shot_view_model_ = true;     // The camera shot lets it be drawn (set_shot_view_model).
     // The war form: the view held in third person, the last change whose
     // burst was shown, and the model the body is shown with (the beast's in
     // it), whose moves and stances it has.
@@ -11510,6 +11523,9 @@ int run(const Options& options) {
                     }
                 }
             }
+            if (scene) {
+                scene->set_shot_view_model(true); // No shot: nothing holds it back.
+            }
             if (shot_camera) {
                 camera.render_from.reset(); // The shot is drawn from the camera.
                 camera.punch_pitch = camera.punch_yaw = 0.0f; // Its own angles alone.
@@ -11538,6 +11554,7 @@ int run(const Options& options) {
                 });
                 // (A copy: the camera is reset below.)
                 const game::CameraView v = shot_camera->view();
+                scene->set_shot_view_model(shot_camera->draws_view_model());
                 camera.position = {v.position[0], v.position[1], v.position[2]};
                 camera.pitch = v.pitch;
                 camera.yaw = v.yaw;

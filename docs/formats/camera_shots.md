@@ -54,7 +54,8 @@ Constraints (the DLLs' defaults for those a shot leaves out in brackets, client.
 | `AutoPositionFromTarget` | backs the camera off along the line from the look point until the lower target is in view (CenterFullView, DialogMediumShot, MediumShot) |
 | `SyncRotateOnMove` | while it moves, it turns so as to finish as it arrives |
 | `SnapOnShotChange` | the shot starts on its end point, looking at its target: a cut (`tTherese`, `tJeanette`, `Lu`) |
-| `ShowHud`, `DrawViewmodel` | the HUD and the weapon in view (not done) |
+| `ShowHud` | the HUD (not done) |
+| `DrawViewmodel` | the weapon in view, and only while the camera is not moving: `client.dll` `0x100019a0` asks for the shot's flag and the camera's move speed (`+0x4a4`) at most 1, which it is before it sets off and once it arrives (`game::ShotCamera::draws_view_model`). Done for the lockpick's view model under `Intrusion` ([scripting/locks.md](../scripting/locks.md#the-attempt)), the only one OpenBL draws under a shot |
 
 ## Conversations
 
@@ -79,7 +80,7 @@ A conversation opens with the NPC's `default_camera` keyvalue: a shot's name (`D
 - `Bone: <name>` is the bone as drawn, about the head without it.
 - `Center` and `Top` stand at 36 and 72 above the feet, and `EyePosition` at 64, where the original takes the bounding box's centre and top and the NPC's eye from its head bone.
 
-**Not yet:** named entities (cinematics' `startent`/`endent`/`target1`/`target2`), `ShowHud`, `DrawViewmodel`.
+**Not yet:** named entities (cinematics' `startent`/`endent`/`target1`/`target2`), `ShowHud`, `DrawViewmodel` for view models other than the lockpick's.
 
 **OpenBL keeps its fallback.** Where an NPC's `default_camera` names no shot, the original has no camera at all (`CreateNamedShotCamera` gives up, 0x10070506). OpenBL takes `DialogDefault`. `GrappleAttacker` and `GrappleVictim` are the player and its victim during a stealth kill ([scripting/stealth_kills.md](../scripting/stealth_kills.md)), the only grapple with a shot.
 

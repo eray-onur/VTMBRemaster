@@ -1488,6 +1488,94 @@ TEST_CASE("Locks integration: lockpicks, the time it takes, skill against diffic
     CHECK(said[1].starts_with("Lost Key: "));
 }
 
+TEST_CASE("Locks integration: use again stops the attempt; OnUseEnd as it ends; opened meanwhile, it stops") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    vfs::GameFileSystem fs(*dir);
+    const Rules rules = Rules::load(fs);
+    formats::BspFile bsp = map_from(R"(
+{ "classname" "worldspawn" }
+{ "classname" "info_player_start" "origin" "0 0 0" }
+{ "classname" "func_door_rotating" "targetname" "door" "model" "*1" "spawnflags" "256" }
+{ "classname" "prop_doorknob" "targetname" "knob" "parentname" "door" "origin" "30 0 40" "difficulty" "3" "OnUseBegin" "began,Trigger,,0,-1,," "OnUseEnd" "ended,Trigger,,0,-1,," "OnSkillSuccess" "picked,Trigger,,0,-1,," }
+{ "classname" "logic_relay" "targetname" "began" }
+{ "classname" "logic_relay" "targetname" "ended" }
+{ "classname" "logic_relay" "targetname" "picked" }
+)");
+    bsp.models.resize(2);
+    bsp.models[1].maxs = {8, 64, 100};
+    World world(bsp);
+    world.set_rules(&rules);
+    Character me = Character::from_template(rules, "Player_Brujah", 1);
+    me.set("Dexterity", 2);
+    me.set("Security", 2);
+    me.items["item_g_lockpick"] = 1;
+    world.set_player_character(std::move(me));
+    world.start();
+    Player& player = world.spawn_player();
+    REQUIRE(player.character()->trait("Intrusion") == 4);
+    const EntityId knob = named(world, "knob");
+    std::map<std::string, int> fired;
+    world.set_trace([&](const TraceEntry& t) {
+        if (t.input == "Trigger") {
+            ++fired[std::string(t.target)];
+        }
+    });
+
+    // Picking: OnUseBegin now, OnUseEnd only as the attempt ends.
+    CHECK(world.entity(knob)->use(world, player.id()));
+    CHECK(world.lockpicking() == knob);
+    world.advance(1.0); // A quarter of its 4 seconds.
+    CHECK(fired["began"] == 1);
+    CHECK(fired["ended"] == 0);
+    // Use pressed again, looking anywhere: the attempt stops, unrolled
+    // (PlayerUse, 0x10167850). The bar fades at the percent it reached, not
+    // a success ("Failed"); no message.
+    world.take_infobars();
+    CHECK(world.use(player.id(), player.eye(), {0, 0, 1}) == knob);
+    CHECK(world.lockpicking() == kNoEntity);
+    CHECK_FALSE(world.entity(knob)->lock_progress(world));
+    CHECK(world.entity(knob)->is_locked(world));
+    REQUIRE(world.progress_bar());
+    CHECK(world.progress_bar()->flags == (World::kBarLockpick | World::kBarHidden));
+    CHECK(world.progress_bar()->percent >= 20);
+    CHECK(world.progress_bar()->percent <= 30);
+    world.advance(0.1);
+    CHECK(fired["ended"] == 1);
+    CHECK(fired["picked"] == 0);
+    CHECK(infobar_texts(world).empty());
+    // Not picked meanwhile: 4 seconds on, still locked.
+    world.advance(4.0);
+    CHECK(world.entity(knob)->is_locked(world));
+
+    // Opened some other way while picked (its Unlock): the attempt stops
+    // too, unrolled (CanBegin no longer, 0x101678e5).
+    CHECK(world.entity(knob)->use(world, player.id()));
+    CHECK(world.lockpicking() == knob);
+    world.advance(0.5);
+    world.fire_input(knob, "Unlock", {}, kNoEntity, kNoEntity);
+    world.advance(0.2);
+    CHECK(world.lockpicking() == kNoEntity);
+    CHECK_FALSE(world.entity(knob)->is_locked(world));
+    CHECK(world.progress_bar()->flags == (World::kBarLockpick | World::kBarHidden));
+    CHECK(fired["picked"] == 0);
+    CHECK(fired["began"] == 2);
+    CHECK(fired["ended"] == 2);
+
+    // Picked to the end: OnSkillSuccess, then OnUseEnd, once.
+    world.fire_input(knob, "Lock", {}, kNoEntity, kNoEntity);
+    world.advance(0.1);
+    CHECK(world.entity(knob)->use(world, player.id()));
+    world.advance(4.2);
+    CHECK_FALSE(world.entity(knob)->is_locked(world));
+    CHECK(world.progress_bar()->flags == (World::kBarLockpick | World::kBarHidden | World::kBarSuccess));
+    CHECK(fired["picked"] == 1);
+    CHECK(fired["began"] == 3);
+    CHECK(fired["ended"] == 3);
+}
+
 TEST_CASE("Locks integration: picking the tutorial's office door puts the player in front of its knob") {
     const auto dir = test::game_dir();
     if (!dir) {

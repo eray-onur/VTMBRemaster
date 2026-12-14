@@ -1637,7 +1637,7 @@ void CharacterRenderer::set_view_model(const std::optional<ViewModel>& view, flo
     }
     ViewState& state = *view_;
     Instance& inst = instances_[state.instance];
-    inst.hidden = false;
+    inst.hidden = view->hidden;
     inst.alpha = view->alpha;
     const formats::Vec3& eye = view->eye;
     glm::mat4 m = glm::translate(glm::mat4(1.0f), glm::vec3(eye[0], eye[1], eye[2]));

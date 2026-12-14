@@ -161,6 +161,9 @@ struct ViewModel {
     // How opaque it and the hands are drawn (Obfuscate's translucency is
     // the view models' too).
     float alpha = 1.0f;
+    // Posed and played on, but not drawn (the lockpick's while the lock's
+    // camera flies to it).
+    bool hidden = false;
 };
 
 class CharacterRenderer {

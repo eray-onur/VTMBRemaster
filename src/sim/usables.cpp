@@ -32,7 +32,9 @@ constexpr float kPropUseRadius = 12.0f;
 // (5 - Lockpicking / 4) / Celerity's rate seconds (0x1020aea0), then
 // Lockpicking at least its difficulty opens it (OnSkillSuccess,
 // Lockpicking_Skill_Success), else not (OnSkillAttemptCycle,
-// Lockpicking_Skill_Too_Low). Lock and Unlock.
+// Lockpicking_Skill_Too_Low). Use pressed again meanwhile stops the attempt
+// unrolled, as does the lock opening some other way. OnUseBegin as the
+// attempt begins, OnUseEnd as it ends. Lock and Unlock.
 class Lock final : public Entity {
 public:
     Lock(EntityId id, formats::BspEntityPairs kv) : Entity(id, std::move(kv)) {
@@ -48,24 +50,30 @@ public:
         if (!player || activator != player->id() || !player->character()) {
             return open_door(world, activator);
         }
+        if (picking_) {
+            // Used again while picking it, wherever the player looks
+            // (World::use): the attempt stops, with no roll (PlayerUse,
+            // 0x10167850: the lock in use takes the press, its slot 0xb0
+            // says yes, and 0x10167fd0 ends the attempt).
+            end_picking(world, false);
+            return true;
+        }
         fire_output(world, "OnUseBegin", activator);
         bool used = false;
         Character& c = *player->character();
         if (state_ >= kOpen) {
             used = open_door(world, activator);
-        } else if (picking_) {
-            used = true; // Already at it.
         } else if (has_key(c)) {
             use_key(world, *player);
             used = true;
         } else if (requires_key()) {
             world.play_sound(id(), std::string(value("locksnd")));
-        } else if (c.items.find(std::string(kLockpick)) == c.items.end() || c.items[std::string(kLockpick)] <= 0) {
+        } else if (!has_lockpicks(c)) {
             world.play_sound(id(), std::string(value("locksnd")));
             world.infobar("Need_Lockpicks", 15);
         } else {
             begin_picking(world, *player);
-            used = true;
+            return true; // OnUseEnd as the attempt ends (end_picking).
         }
         fire_output(world, "OnUseEnd", activator);
         return used;
@@ -73,6 +81,14 @@ public:
     void think(World& world) override {
         Player* player = world.player();
         if (!picking_ || !player || !player->character()) {
+            end_picking(world, false);
+            return;
+        }
+        // No longer for picking: the attempt stops, with no roll. PlayerUse
+        // asks the lock each frame (0x101678e5, its CanBegin 0x10224ae0):
+        // opened meanwhile (its Unlock), or neither its key nor lockpicks
+        // carried any more.
+        if (Character& c = *player->character(); state_ >= kOpen || !(has_key(c) || has_lockpicks(c))) {
             end_picking(world, false);
             return;
         }
@@ -148,6 +164,10 @@ private:
         const auto it = c.items.find(key);
         return !key.empty() && it != c.items.end() && it->second > 0;
     }
+    static bool has_lockpicks(const Character& c) {
+        const auto it = c.items.find(std::string(kLockpick));
+        return it != c.items.end() && it->second > 0;
+    }
     bool open_door(World& world, EntityId activator) {
         Entity* door = door_knob() ? world.entity(parent()) : nullptr;
         return door && !door->removed() && door->use(world, activator);
@@ -184,24 +204,28 @@ private:
         send_bar(world, World::kBarLockpick | World::kBarShown, c.trait("Intrusion").value_or(0));
         set_next_think(world.time() + 0.05);
     }
-    // The attempt over (CBasePlayer's 0x10167fd0 asking the lock, 0x10225140;
-    // then the lock's own message, 0x102252f0): the bar told to go, "Success"
-    // on it if the lock is now open; the lockpick put away.
+    // The attempt over, rolled or stopped (CBasePlayer's 0x10167fd0 asking
+    // the lock, 0x10225140; then the lock's own message, 0x102252f0): the
+    // bar told to go, at the percent the attempt reached, "Success" on it if
+    // the lock is now open; the lockpick put away; OnUseEnd (the skill
+    // entity's end of use, 0x1020adc0, as its begin, 0x1020acb0, fired
+    // OnUseBegin).
     void end_picking(World& world, bool rolled) {
         if (!picking_) {
             return;
         }
         const Player* player = world.player();
         const int skill = player && player->character() ? player->character()->trait("Intrusion").value_or(0) : 0;
-        picking_.reset();
-        if (world.lockpicking() == id()) {
-            world.set_lockpicking(kNoEntity);
-        }
         int flags = World::kBarLockpick | World::kBarHidden;
         if (rolled && state_ >= kOpen) {
             flags |= World::kBarSuccess;
         }
         send_bar(world, flags, skill);
+        picking_.reset();
+        if (world.lockpicking() == id()) {
+            world.set_lockpicking(kNoEntity);
+        }
+        fire_output(world, "OnUseEnd", player ? player->id() : kNoEntity);
     }
     // The bar's message (0x102252f0): its flags, how far the attempt is
     // (100 - 100 x the time left over the whole, truncated), the lock's

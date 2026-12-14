@@ -75,6 +75,12 @@ public:
     // had (the dialogue box stays up while it moves).
     void keep_reached() { reached_ = true; }
     bool returning() const { return leaving_.has_value(); }
+    // Whether the first-person view model is drawn from it (client.dll
+    // 0x100019a0, asked by the view's setup at 0x1018e370): only with the
+    // shot's DrawViewmodel, and only while it is not moving, its move speed
+    // (+0x4a4) at most 1 unit a second. That is before it sets off and once
+    // it has arrived, which zeroes the speed. Turning does not count.
+    bool draws_view_model() const { return shot_.draw_viewmodel && speed_ <= 1.0f; }
 
     // Where a point is: its placement plus its offset ([forward, left, up]),
     // turned by the facing for Follow and FollowEntAngles, in world axes for

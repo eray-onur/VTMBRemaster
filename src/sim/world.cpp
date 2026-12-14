@@ -1430,9 +1430,12 @@ EntityId World::use(EntityId activator, const formats::Vec3& eye, const formats:
         return held;
     }
     // The original's order (CBasePlayer::PlayerUse, vampire.dll 0x10167850):
-    // the entity in use (pressing use again stops planting), what is
-    // looked at, then the bomb site stood in.
-    EntityId target = planting_ != kNoEntity ? planting_ : use_target(activator, eye, direction);
+    // the entity in use (pressing use again stops planting, or picking a
+    // lock, wherever the player looks), what is looked at, then the bomb
+    // site stood in.
+    EntityId target = planting_ != kNoEntity      ? planting_
+                      : lockpicking_ != kNoEntity ? lockpicking_
+                                                  : use_target(activator, eye, direction);
     Entity* e = entity(target);
     if (!e || !e->use(*this, activator)) {
         Entity* site = entity(bomb_site_);
