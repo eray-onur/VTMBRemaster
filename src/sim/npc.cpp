@@ -561,6 +561,10 @@ bool tzimisce_runner_class(std::string_view classname) {
     return formats::iequals(classname, "npc_VTzimisceRunner");
 }
 
+bool tzimisce_creation_class(std::string_view classname) {
+    return formats::iequals(classname, "npc_VTzimisce");
+}
+
 void Npc::notify_small(World& world) {
     if (!tzimisce_runner_class(classname())) {
         return;

@@ -70,11 +70,15 @@ constexpr formats::Vec3 kNpcHullMins{-13, -13, 0}, kNpcHullMaxs{13, 13, 72};
 // 19, 12 by 12 by 10 (vampire.dll 0x103abb00, the hull table 0x1060a750).
 constexpr formats::Vec3 kRatHullMins{-6, -6, 0}, kRatHullMaxs{6, 6, 10};
 constexpr std::size_t kRatHull = 19; // Its index in the node graphs' hulls.
+// The first Tzimisce creation's (npc_VTzimisce): TZIMISCE1_HULL, hull 10,
+// 70 by 70 by 100 (the hull table, 0x10925628).
+constexpr formats::Vec3 kTzimisceHullMins{-35, -35, 0}, kTzimisceHullMaxs{35, 35, 100};
+constexpr std::size_t kTzimisceHull = 10; // Its index in the node graphs' hulls.
 struct NpcHull {
     formats::Vec3 mins, maxs;
 };
 // The hull an NPC of `classname` moves with: a rat's, the werewolf's, a
-// runner's, else a human's.
+// runner's, the first Tzimisce creation's, else a human's.
 NpcHull npc_hull(std::string_view classname);
 class Entity;
 // The hull NPC `e` moves with now: its class's, or the werewolf's or a
@@ -531,6 +535,9 @@ public:
         std::vector<std::string> activities;
     };
     const std::map<std::string, CharacterSound, ILess>& character_sounds() const;
+    // scripts/sentences.txt's groups: each name less its number (SPI_DIES
+    // for SPI_DIES0 and SPI_DIES1) and the sounds of its sentences, in order.
+    const std::map<std::string, std::vector<std::string>, ILess>& sentence_groups() const;
     // Plays a sound from an entity (volume 0..1; Source's ATTN_NORM, 75 dB,
     // unless given); 0 if `path` is empty.
     SoundId play_sound(EntityId source, std::string path, float volume = 1.0f, int soundlevel = 75);
@@ -1190,6 +1197,7 @@ private:
     std::mt19937 sound_rng_{20031116}; // Bloodlines' release date.
     std::map<std::string, std::vector<std::string>, std::less<>> scheme_sounds_; // By "folder|name".
     mutable std::optional<std::map<std::string, CharacterSound, ILess>> character_sounds_;
+    mutable std::optional<std::map<std::string, std::vector<std::string>, ILess>> sentence_groups_;
 };
 
 // Builds the entity for one map entity; the class registry maps classnames

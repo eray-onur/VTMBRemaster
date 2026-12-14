@@ -61,6 +61,7 @@
 #include "openbl/game/feed_animation.hpp"
 #include "openbl/game/payphone_call.hpp"
 #include "openbl/game/rats.hpp"
+#include "openbl/game/tzimisce.hpp"
 #include "openbl/game/werewolf.hpp"
 #include "openbl/game/zombies.hpp"
 #include "openbl/sim/zombie.hpp"
@@ -1121,6 +1122,9 @@ public:
         patrols_.reset(npc_combat_.graph());
         rats_.reset(session.map());
         werewolf_.reset(session.map());
+        tzimisce_.reset(session.map());
+        // (The creations' model events: game::Tzimisce watches the map's anew.)
+        npc_actions_.unwatch_events();
         places_.set_event_hint([this](sim::EntityId id) { return werewolf_.event_hint(id); });
         places_.reset(npc_combat_.graph(), rats_.graph());
         followers_.reset(npc_combat_.graph());
@@ -4180,12 +4184,18 @@ private:
         }();
         npc_combat_.provoke(*simulation_, id);
         zombies_.provoke(id);
+        tzimisce_.provoke(id);
         // A zombie neither dodges nor blocks, and is not knocked back (its
         // template's Disallow_Knockbacks): it flinches, and dies its own
         // way (game::Zombies).
         // (The werewolf neither: CNPC_VWerewolf's dodge, block and reaction
-        // hooks do nothing, and it dies its own way, game::Werewolf.)
-        const bool zombie = sim::zombie_class(e->classname()) || sim::werewolf_class(e->classname());
+        // hooks do nothing, and it dies its own way, game::Werewolf. Nor the
+        // first Tzimisce creation: its model has no block, dodge, flinch or
+        // knockback to play, and unarmed as it is, it does not flee; it dies
+        // limp, game::Tzimisce.)
+        const bool creation = sim::tzimisce_creation_class(e->classname());
+        const bool zombie =
+            sim::zombie_class(e->classname()) || sim::werewolf_class(e->classname()) || creation;
         sim::MeleeRoll roll;
         const auto aimed = aimed_.find(id);
         const bool warned = aimed != aimed_.end() && aimed->second.first == noticed_;
@@ -4250,7 +4260,7 @@ private:
             characters_->set_weapon(static_cast<std::int32_t>(id), {}); // Dropped.
         }
         if (killed && !sim::werewolf_class(e->classname()) &&
-            (!zombie || game::Zombies::ragdolls(*simulation_->entity(id)))) {
+            (!zombie || creation || game::Zombies::ragdolls(*simulation_->entity(id)))) {
             // Limp from the next pose: thrown as a flying knockback throws
             // (docs/scripting/melee.md#reactions), else knocked back a little.
             const formats::Vec3 there = simulation_->entity(id)->position();
@@ -7306,8 +7316,11 @@ private:
             simulation_->perception().note_player_action(sim::kObfuscateAttackingNotStealth);
             npc_combat_.provoke(*simulation_, id);
             zombies_.provoke(id);
+            tzimisce_.provoke(id);
             const bool zombie = sim::zombie_class(e->classname());
             const bool werewolf = sim::werewolf_class(e->classname());
+            // (The first Tzimisce creation: no reaction to play, no flight; game::Tzimisce.)
+            const bool creation = sim::tzimisce_creation_class(e->classname());
             // The share of the pellets that met it (the damage info's scale).
             // A zombie's head replaces it with zombie_headshot_mod (10)
             // (CNPC_VZombie::TraceAttack, 0x103e0430), and blood bursts from
@@ -7333,7 +7346,7 @@ private:
             }
             const bool killed = simulation_->hurt_npc(id, points, shot_weapon.damage.bits, player.id());
             criminal_attack(readied_gun_);
-            if (!killed && !zombie && !werewolf && !npc_combat_.armed(*simulation_, id)) {
+            if (!killed && !zombie && !werewolf && !creation && !npc_combat_.armed(*simulation_, id)) {
                 npc_reactions_.struck(*simulation_, npc_actions_, id, fight_clock_);
             }
             // Each pellet's impact on the hitbox it met (RangedDamage,
@@ -7368,7 +7381,7 @@ private:
             if (knockback != sim::ShotKnockback::None || killed) {
                 npc_combat_.interrupt(id);
             }
-            if (!zombie && !werewolf && (knockback != sim::ShotKnockback::None || killed)) {
+            if (!zombie && !werewolf && !creation && (knockback != sim::ShotKnockback::None || killed)) {
                 std::array<std::vector<std::string>, 4> kinds;
                 if (knockback != sim::ShotKnockback::None) {
                     static constexpr const char* kSides[] = {"BACK", "LEFT", "FORWARD", "RIGHT"};
@@ -7958,6 +7971,18 @@ private:
             for (const std::string& line : werewolf_.take_log()) {
                 std::cout << "werewolf: " << line << "\n";
             }
+            // The first Tzimisce creations (docs/scripting/tzimisce.md).
+            for (const game::NpcBlow& blow :
+                 tzimisce_.update(*simulation_, npc_actions_, *player, time, dt, melee_rng_,
+                                  [this](sim::EntityId id) { return zombie_taken(id); })) {
+                resolve_npc_blow(*player, blow);
+            }
+            if (tzimisce_.fighting_anyone()) {
+                simulation_->note_combat();
+            }
+            for (const std::string& line : tzimisce_.take_log()) {
+                std::cout << "tzimisce: " << line << "\n";
+            }
         }
         lap("npcs: werewolf");
         // The cops (docs/scripting/reactions.md#cops): those fighting the
@@ -8351,7 +8376,7 @@ private:
                      (p && p->feeding() == id) || e->think_disabled();
             f.talking = talking(id);
             f.fighting = npc_combat_.fighting(id) || zombies_.driving(id) || werewolf_.driving(id) ||
-                         andrei_blood_.busy(id);
+                         tzimisce_.driving(id) || andrei_blood_.busy(id);
             // (What an NPC plays at its interesting place is no reaction.)
             f.visiting = places_.driving(id);
             f.reacting = npc_reactions_.handling(id) || rats_.driving(id) || (npc_actions_.reacting(id) && !f.visiting);
@@ -8493,6 +8518,7 @@ private:
     game::Zombies zombies_{gfs_};
     game::Rats rats_{gfs_};
     game::Werewolf werewolf_{gfs_};
+    game::Tzimisce tzimisce_{gfs_};
     bool grab_view_held_ = false, grabbed_in_third_person_ = false;
     bool grab_pressed_ = false; // A key that shortens the hold, newly pressed since the hold's last tick.
     // The player's powers aimed at others (docs/scripting/disciplines.md#powers-aimed-at-others):
@@ -8640,7 +8666,9 @@ private:
         const auto name = [](const sim::Entity& x) { return x.targetname().empty() ? x.classname() : x.targetname(); };
         const std::string item(e->value("additionalequipment"));
         const formats::Vec3 from = e->position(), at = v->position();
-        const bool zombie = sim::zombie_class(v->classname()) || sim::werewolf_class(v->classname());
+        const bool creation = sim::tzimisce_creation_class(v->classname()); // (As the player's blows.)
+        const bool zombie =
+            sim::zombie_class(v->classname()) || sim::werewolf_class(v->classname()) || creation;
         const float raw_attack = static_cast<float>(attacker->trait(weapon->feat).value_or(0));
         const sim::NpcHull hull = sim::npc_hull(*v);
         const formats::Vec3 lo{at[0] + hull.mins[0], at[1] + hull.mins[1], at[2] + hull.mins[2]};
@@ -8727,6 +8755,7 @@ private:
         if (!killed) {
             npc_combat_.provoke(*simulation_, blow.victim, blow.attacker);
             zombies_.provoke(blow.victim);
+            tzimisce_.provoke(blow.victim);
             if (!zombie && !npc_combat_.armed(*simulation_, blow.victim)) {
                 npc_reactions_.struck(*simulation_, npc_actions_, blow.victim, fight_clock_);
             }
@@ -8774,7 +8803,7 @@ private:
             characters_->set_weapon(static_cast<std::int32_t>(blow.victim), {}); // Dropped.
         }
         if (killed && !sim::werewolf_class(v->classname()) &&
-            (!zombie || game::Zombies::ragdolls(*simulation_->entity(blow.victim)))) {
+            (!zombie || creation || game::Zombies::ragdolls(*simulation_->entity(blow.victim)))) {
             float dx = at[0] - from[0], dy = at[1] - from[1];
             const float d = std::max(std::hypot(dx, dy), 1.0f);
             dx /= d;
@@ -8842,6 +8871,9 @@ private:
         }
         if (!weapon && e && sim::werewolf_class(e->classname())) {
             weapon = werewolf_.weapon();
+        }
+        if (!weapon && e && sim::tzimisce_creation_class(e->classname())) {
+            weapon = tzimisce_.weapon();
         }
         if (!e || !attacker || !me || !weapon || player.dead()) {
             return;
@@ -8970,7 +9002,9 @@ private:
         const ImpactHit blow_hit = player_blow_hit(player, from);
         const std::string blow_item = sim::zombie_class(e->classname())     ? "item_w_zombie_fists"
                                       : sim::werewolf_class(e->classname()) ? "item_w_werewolf_attacks"
-                                                                            : std::string(e->value("additionalequipment"));
+                                      : sim::tzimisce_creation_class(e->classname())
+                                          ? tzimisce_.weapon_item()
+                                          : std::string(e->value("additionalequipment"));
         std::cout << (e->targetname().empty() ? e->classname() : e->targetname()) << " hits you with "
                   << blow.attack->label << ": attack " << roll.attack << " - defence " << roll.defense << " - soak "
                   << roll.soak << " = " << roll.margin();

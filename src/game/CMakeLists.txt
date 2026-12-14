@@ -45,6 +45,7 @@ add_library(openbl_game
     terminal.cpp
     terminal_display.cpp
     travel.cpp
+    tzimisce.cpp
     rats.cpp
     werewolf.cpp
     zombies.cpp)

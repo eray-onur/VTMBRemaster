@@ -8,6 +8,7 @@
 #include "openbl/formats/error.hpp"
 #include "openbl/formats/mp3.hpp"
 #include "openbl/formats/path.hpp"
+#include "openbl/formats/script_text.hpp"
 #include "openbl/formats/state_tree.hpp"
 #include "openbl/formats/vmt.hpp"
 #include "openbl/formats/zip.hpp"
@@ -19,6 +20,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <cmath>
 #include <cstdlib>
 #include <numbers>
@@ -190,6 +192,24 @@ SoundId play_npc_footstep(World& world, EntityId npc, int event) {
         return 0;
     }
     const bool heavy = event >= 2052;
+    // The first Tzimisce creation's (CNPC_VTzimisce::HandleAnimEvent,
+    // 0x103ba410: 2050 and 2051): the screen shakes within 1024 units
+    // (UTIL_ScreenShake: amplitude 2, frequency 0.2, 0.2 s, not in the
+    // air), and one of its six steps on its body channel, volume 1, 75 dB
+    // (attenuation 0.8).
+    if (!heavy && tzimisce_creation_class(e->classname())) {
+        World::Shake shake;
+        shake.origin = e->position();
+        shake.amplitude = 2.0f;
+        shake.frequency = 0.2f;
+        shake.duration = 0.2f;
+        shake.radius = 1024.0f;
+        world.request_shake(shake);
+        const int n = std::uniform_int_distribution<int>(1, 6)(world.sound_rng());
+        return world.play_on_channel(
+            npc, kBodyChannel,
+            "character/monster/spiderchick/spi_footstep_indiv_" + std::to_string(n) + ".wav", 1.0f, 75);
+    }
     // A runner's (CNPC_VTzimisceRunner::HandleAnimEvent, 0x103c32c0: 2050
     // and 2051 to its footstep, 0x103c4160): a step, then a breath on the
     // same channel, which cuts the step short at once.
@@ -233,6 +253,21 @@ SoundId play_npc_footstep(World& world, EntityId npc, int event) {
     const bool left = std::uniform_int_distribution<int>(0, 1)(world.sound_rng()) == 0;
     return world.play_sound(npc, world.pick_sound(surface.all(left ? "stepleft" : "stepright")), volume,
                             soundlevel_for_radius(distance));
+}
+
+SoundId play_sentence(World& world, EntityId npc, std::string_view group, float volume, int soundlevel) {
+    const auto& groups = world.sentence_groups();
+    const auto it = groups.find(std::string(group));
+    if (it == groups.end() || it->second.empty()) {
+        return 0;
+    }
+    const auto n = std::uniform_int_distribution<std::size_t>(0, it->second.size() - 1)(world.sound_rng());
+    Sound s;
+    s.path = it->second[n];
+    s.source = npc;
+    s.volume = volume;
+    s.soundlevel = soundlevel;
+    return world.say(npc, std::move(s));
 }
 
 SoundId play_character_sound(World& world, EntityId npc, std::string_view name, int soundlevel) {
@@ -294,6 +329,28 @@ const std::map<std::string, World::CharacterSound, ILess>& World::character_soun
     return *character_sounds_;
 }
 
+const std::map<std::string, std::vector<std::string>, ILess>& World::sentence_groups() const {
+    if (!sentence_groups_) {
+        sentence_groups_.emplace();
+        if (files_) {
+            if (const auto data = files_->read("scripts/sentences.txt")) {
+                const formats::SentenceList list = formats::parse_sentences(
+                    std::string_view(reinterpret_cast<const char*>(data->data()), data->size()));
+                for (const formats::Sentence& s : list.sentences) {
+                    // The group: the name less its trailing digits.
+                    std::size_t end = s.name.size();
+                    while (end > 0 && std::isdigit(static_cast<unsigned char>(s.name[end - 1]))) {
+                        --end;
+                    }
+                    if (end > 0 && end < s.name.size() && !s.sound.empty()) {
+                        (*sentence_groups_)[s.name.substr(0, end)].push_back(s.sound);
+                    }
+                }
+            }
+        }
+    }
+    return *sentence_groups_;
+}
 
 // The world's sounds.
 

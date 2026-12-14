@@ -2905,6 +2905,9 @@ NpcHull npc_hull(std::string_view classname) {
     if (tzimisce_runner_class(classname)) {
         return {kRunnerHullMins, kRunnerHullMaxs};
     }
+    if (tzimisce_creation_class(classname)) {
+        return {kTzimisceHullMins, kTzimisceHullMaxs};
+    }
     return scurrying_class(classname) ? NpcHull{kRatHullMins, kRatHullMaxs} : NpcHull{kNpcHullMins, kNpcHullMaxs};
 }
 

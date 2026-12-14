@@ -128,7 +128,9 @@ bool npc_female(const World& world, EntityId npc);
 // (docs/scripting/andrei_blood.md#sounds): for 2050 one of its
 // foot_steps_3 and _4, for 2051 of _1 and _2, then one of Breath1 to 4, on
 // its body channel, volume 1, 75 dB (attenuation 0.8): the breath stops
-// the step at once, as the original's engine has it.
+// the step at once, as the original's engine has it. The first Tzimisce
+// creation's too (docs/scripting/tzimisce.md#its-voice-and-steps): the
+// screen shakes, and one of its six spi_footstep_indiv on its body channel.
 SoundId play_npc_footstep(World& world, EntityId npc, int event);
 // The original's body channel (CHAN_BODY): an entity's sounds on it cut
 // each other short (World::play_on_channel).
@@ -144,6 +146,10 @@ SoundId play_runner_exert(World& world, EntityId npc);
 // `soundlevel` if given.
 inline constexpr int kVoiceSoundLevel = 66;
 SoundId play_character_sound(World& world, EntityId npc, std::string_view name, int soundlevel = kVoiceSoundLevel);
+// One of sentence group `group`'s sounds at random (scripts/sentences.txt:
+// SPI_DIES for SPI_DIES0, SPI_DIES1), as SENTENCEG_PlayRndSz plays it
+// (vampire.dll 0x101aeb60): on the NPC's voice channel; 0 if the group has none.
+SoundId play_sentence(World& world, EntityId npc, std::string_view group, float volume, int soundlevel);
 
 // The sound scheme manager (vampire.dll's CSoundSchemeManager): one per map.
 // It keeps four looping tracks, the ambient loop and the music, combat and

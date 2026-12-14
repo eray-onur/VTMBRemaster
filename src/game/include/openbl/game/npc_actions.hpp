@@ -19,6 +19,7 @@
 #include <memory>
 #include <optional>
 #include <random>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -181,6 +182,21 @@ public:
         int number = 0;
     };
     std::vector<ScriptEvent> take_script_events() { return std::exchange(script_events_, {}); }
+    // The other animation events of the NPCs a class of its own runs (its
+    // HandleAnimEvent: game::Tzimisce's sounds, pickups and throws), as
+    // their sequences reached them since the last call. Only those of NPCs
+    // watched (watch_events) are kept; footsteps and 1003 are not among them.
+    struct ModelEvent {
+        sim::EntityId npc = sim::kNoEntity;
+        std::int32_t id = 0;
+        std::string options;
+    };
+    void watch_events(sim::EntityId id) { watched_.insert(id); }
+    void unwatch_events() {
+        watched_.clear();
+        model_events_.clear();
+    }
+    std::vector<ModelEvent> take_model_events() { return std::exchange(model_events_, {}); }
     // A model read once (by its game path), shared with the embrace's
     // animations; null if it cannot be read.
     std::shared_ptr<const formats::MdlFile> model(const std::string& path);
@@ -226,6 +242,8 @@ private:
     // loop's run past 1): their footsteps.
     void footsteps(sim::World& world, sim::EntityId id, const Sequence& s, float from, float to);
     std::vector<ScriptEvent> script_events_;
+    std::set<sim::EntityId> watched_;
+    std::vector<ModelEvent> model_events_;
     void start(Actor& actor, std::size_t step, float time);
     // Shows `s` from `time` (a flight's sequences).
     void show(Actor& actor, const Sequence& s, float time);

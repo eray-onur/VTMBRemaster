@@ -187,5 +187,8 @@ bool andrei_blood_class(std::string_view classname);
 // npc_VTzimisceRunner: the Tzimisce's runners (headrunners), hw_609_1 and
 // the Hollywood warrens.
 bool tzimisce_runner_class(std::string_view classname);
+// npc_VTzimisce: the Tzimisce's first creation (creation1_full.mdl), the
+// Hollywood warrens (docs/scripting/tzimisce.md).
+bool tzimisce_creation_class(std::string_view classname);
 
 } // namespace openbl::sim
