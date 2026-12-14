@@ -1,6 +1,10 @@
 #include "openbl/formats/bsp.hpp"
+#include "openbl/formats/mdl.hpp"
+#include "openbl/formats/path.hpp"
+#include "openbl/formats/phy.hpp"
 #include "openbl/game/nav.hpp"
 #include "openbl/game/npc_actions.hpp"
+#include "openbl/game/ragdoll.hpp"
 #include "openbl/game/tzimisce.hpp"
 #include "openbl/sim/collision.hpp"
 #include "openbl/sim/npc.hpp"
@@ -14,6 +18,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <random>
 #include <string>
 #include <vector>
@@ -42,6 +47,104 @@ TEST_CASE("Tzimisce: the melee's choice of run, walk or swing; the pounce's dist
     CHECK(!Tzimisce::pounce_distance({0, 0, 0}, {199, 0, 0}));
     CHECK(!Tzimisce::pounce_distance({0, 0, 0}, {600, 0, 10}));
     CHECK(Tzimisce::pounce_distance({0, 0, 0}, {150, 0, 150}));
+
+    // The throw: 0.007 times the distance squared (300 units: 630), and
+    // 0.0008 times it more upward (72); at most 1000.
+    const formats::Vec3 v = Tzimisce::throw_velocity({0, 0, 0}, {300, 0, 0}, 0.0f);
+    CHECK(v[0] == doctest::Approx(630.0f));
+    CHECK(v[1] == doctest::Approx(0.0f));
+    CHECK(v[2] == doctest::Approx(72.0f));
+    const formats::Vec3 far = Tzimisce::throw_velocity({0, 0, 0}, {400, 0, 0}, 0.0f);
+    CHECK(far[0] == doctest::Approx(1000.0f));
+    CHECK(far[2] == doctest::Approx(128.0f));
+    // No more than 20 degrees off its facing: the player square to its left,
+    // the body thrown 20 degrees left.
+    const formats::Vec3 side = Tzimisce::throw_velocity({0, 0, 0}, {0, 300, 0}, 0.0f);
+    CHECK(std::atan2(side[1], side[0]) * 57.29577951308232f == doctest::Approx(20.0f));
+    CHECK(std::hypot(side[0], side[1]) == doctest::Approx(630.0f));
+}
+
+// A body carried (the phys_animlink of PickupBody, 0x103bef20): held by a
+// forearm where the hand is, the rest hanging from it, in one piece; thrown,
+// all of it moving at the throw's velocity.
+TEST_CASE("Tzimisce integration: a ragdoll held by a bone, then thrown") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/hw_warrens_3.bsp"));
+    sim::World world(bsp);
+    world.load_prop_collision(fs);
+    world.set_files(&fs);
+    world.start();
+    sim::EntityId id = sim::kNoEntity;
+    for (sim::EntityId i = 0; i < world.entity_count() && id == sim::kNoEntity; ++i) {
+        const sim::Entity* e = world.entity(i);
+        if (e && e->classname() == "prop_ragdoll" &&
+            e->value("model").find("sg_corpse_full") != std::string_view::npos) {
+            id = i;
+        }
+    }
+    REQUIRE(id != sim::kNoEntity);
+    const sim::Entity& e = *world.entity(id);
+    const std::string model = formats::normalize_game_path(std::string(e.value("model")));
+    std::string phy_path = model;
+    phy_path.replace(phy_path.size() - 4, 4, ".phy");
+    const auto mdl = formats::parse_mdl(*fs.read(model));
+    const auto phy = formats::parse_phy(*fs.read(phy_path));
+    formats::Vec3 angles{};
+    std::sscanf(std::string(e.value("angles")).c_str(), "%f %f %f", &angles[0], &angles[1], &angles[2]);
+    auto ragdoll =
+        game::Ragdoll::make(mdl, phy, game::Ragdoll::placed_pose(mdl, e.origin(), angles), {0, 0, 0});
+    REQUIRE(ragdoll);
+    for (int i = 0; i < 60 * 8 && !ragdoll->asleep(); ++i) {
+        ragdoll->step(world, 1.0f / 60.0f, id);
+    }
+    REQUIRE(ragdoll->asleep());
+    // Its four grab bones each have a body of their own.
+    for (const char* bone : Tzimisce::kGrabBones) {
+        CAPTURE(bone);
+        CHECK(ragdoll->bone_origin(bone));
+    }
+    CHECK(!ragdoll->bone_origin("Bip01 Nothing"));
+    CHECK(!ragdoll->hold("Bip01 Nothing", {0, 0, 0}));
+
+    // Lifted by its right forearm 60 units over a second, then held there.
+    const formats::Vec3 from = *ragdoll->bone_origin("Bip01 R Forearm");
+    const formats::Vec3 to{from[0], from[1], from[2] + 60.0f};
+    for (int i = 1; i <= 90; ++i) {
+        const float k = std::min(i / 60.0f, 1.0f);
+        REQUIRE(ragdoll->hold("Bip01 R Forearm", {from[0], from[1], from[2] + 60.0f * k}));
+        ragdoll->step(world, 1.0f / 60.0f, id);
+    }
+    CHECK(ragdoll->held());
+    CHECK(!ragdoll->asleep());
+    const formats::Vec3 now = *ragdoll->bone_origin("Bip01 R Forearm");
+    CHECK(std::hypot(now[0] - to[0], now[1] - to[1], now[2] - to[2]) < 1.0f);
+    const auto pose = ragdoll->pose();
+    const auto bind = formats::mdl_bind_transforms(mdl.bones);
+    int stretched = 0;
+    for (std::size_t b = 0; b < pose.size(); ++b) {
+        if (const std::int32_t p = mdl.bones[b].parent; p >= 0) {
+            const auto length = [&](const std::vector<formats::MdlMatrix>& m) {
+                const auto& a = m[b];
+                const auto& q = m[static_cast<std::size_t>(p)];
+                return std::hypot(a[0][3] - q[0][3], a[1][3] - q[1][3], a[2][3] - q[2][3]);
+            };
+            stretched += length(pose) > length(bind) + 2.0f ? 1 : 0;
+        }
+    }
+    CHECK(stretched == 0);
+
+    // Thrown: let go, every body on its way.
+    const formats::Vec3 c = ragdoll->centre();
+    ragdoll->launch({400.0f, 0.0f, 100.0f});
+    CHECK(!ragdoll->held());
+    for (int i = 0; i < 15; ++i) {
+        ragdoll->step(world, 1.0f / 60.0f, id);
+    }
+    CHECK(ragdoll->centre()[0] > c[0] + 50.0f);
 }
 
 namespace {
@@ -222,4 +325,134 @@ TEST_CASE(
     CHECK(said("dies") == 1);
     CHECK(!tz.driving(id));
     CHECK(!tz.fighting_anyone());
+}
+
+TEST_CASE(
+    "Tzimisce integration: a creation fetches a body between it and the player, and throws it at them") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    Warrens m(*dir);
+    sim::World& world = m.world;
+    sim::Player& player = world.spawn_player();
+    player.unkillable = true;
+    world.advance(0.1);
+    REQUIRE(m.creations.size() == 6);
+
+    // The creation with the longest clear run ahead of it.
+    constexpr std::int32_t kMask = sim::contents::Solid | sim::contents::Window | sim::contents::Grate |
+                                   sim::contents::Moveable | sim::contents::MonsterClip;
+    sim::EntityId id = sim::kNoEntity;
+    float best = 0.0f, yaw = 0.0f;
+    for (const sim::EntityId c : m.creations) {
+        const sim::Entity* e = world.entity(c);
+        const float y = e->yaw() / 57.29577951308232f;
+        const formats::Vec3 from{e->position()[0], e->position()[1], e->position()[2] + 4.0f};
+        const formats::Vec3 to{from[0] + std::cos(y) * 700.0f, from[1] + std::sin(y) * 700.0f, from[2]};
+        const sim::Trace t = world.trace(from, to, {-35, -35, 0}, {35, 35, 100}, kMask, c);
+        if (!t.start_solid && t.fraction * 700.0f > best) {
+            best = t.fraction * 700.0f;
+            id = c;
+            yaw = y;
+        }
+    }
+    REQUIRE(id != sim::kNoEntity);
+    REQUIRE(best >= 450.0f);
+    const formats::Vec3 home = world.entity(id)->position();
+    const auto ahead = [&](float d) {
+        return formats::Vec3{home[0] + std::cos(yaw) * d, home[1] + std::sin(yaw) * d, home[2] + 2.0f};
+    };
+
+    game::NpcActions actions(m.fs);
+    Tzimisce tz(m.fs);
+    tz.reset("hw_warrens_4");
+    std::mt19937 rng(3);
+    float t = 1.0f;
+    std::vector<std::string> log;
+    std::vector<Tzimisce::BodyEvent> events;
+    // A body lying 100 units ahead of it (the viewer's prop_ragdolls; here
+    // one of no ragdoll, its grab bones about it), carried with the hand.
+    constexpr sim::EntityId kBody = 100000;
+    Tzimisce::Body body;
+    body.id = kBody;
+    body.origin = ahead(100.0f);
+    body.resting = true;
+    for (int i = 0; i < 4; ++i) {
+        const float s = i % 2 == 0 ? -1.0f : 1.0f;
+        body.grab[static_cast<std::size_t>(i)] =
+            formats::Vec3{body.origin[0] - std::sin(yaw) * 10.0f * s,
+                          body.origin[1] + std::cos(yaw) * 10.0f * s, body.origin[2]};
+    }
+    bool thrown = false;
+    const auto run = [&](float seconds) {
+        for (const float end = t + seconds; t < end; t += 1.0f / 60.0f) {
+            world.advance(1.0 / 60.0);
+            if (tz.carrying(id)) {
+                body.origin = world.entity(id)->position();
+                body.resting = false;
+            }
+            if (!thrown) {
+                tz.set_bodies({body});
+            } else {
+                tz.set_bodies({});
+            }
+            tz.update(world, actions, player, t, 1.0f / 60.0f, rng, nullptr);
+            actions.update(world, t);
+            for (const Tzimisce::BodyEvent& ev : tz.take_body_events()) {
+                thrown = thrown || ev.kind == Tzimisce::BodyEvent::Kind::Throw;
+                events.push_back(ev);
+            }
+            for (std::string& line : tz.take_log()) {
+                log.push_back(std::move(line));
+            }
+        }
+    };
+    const auto said = [&](std::string_view what) {
+        return std::count_if(log.begin(), log.end(),
+                             [&](const std::string& l) { return l.find(what) != std::string::npos; });
+    };
+    const auto all = [&] {
+        std::string s;
+        for (const std::string& l : log) {
+            s += l + "\n";
+        }
+        return s;
+    };
+
+    // The player too far for its claws, the body on its way to them: it
+    // goes for the body, picks it up, and throws it at them.
+    REQUIRE(player.teleport(world, ahead(450.0f)));
+    player.move(world, {}, 1.0f / 60.0f);
+    for (int i = 0; i < 20 && !thrown; ++i) {
+        run(1.0f);
+    }
+    INFO(all());
+    CHECK(said("goes for a body") >= 1);
+    CHECK(said("picks up a body") == 1);
+    REQUIRE(thrown);
+    const Tzimisce::BodyEvent& ev =
+        *std::find_if(events.begin(), events.end(), [](const Tzimisce::BodyEvent& e) {
+            return e.kind == Tzimisce::BodyEvent::Kind::Throw;
+        });
+    CHECK(ev.body == kBody);
+    // At the player, ahead of it, and upward.
+    CHECK(ev.velocity[0] * std::cos(yaw) + ev.velocity[1] * std::sin(yaw) > 300.0f);
+    CHECK(ev.velocity[2] > 0.0f);
+    CHECK(!tz.carrying(id));
+
+    // Its death removes the ragdolls within 150 units, no farther.
+    Tzimisce::Body near = body, far = body;
+    near.id = kBody + 1;
+    near.origin = world.entity(id)->position();
+    far.id = kBody + 2;
+    far.origin = {near.origin[0] + 300.0f, near.origin[1], near.origin[2]};
+    events.clear();
+    tz.set_bodies({near, far});
+    world.hurt_npc(id, 10000.0f, 0, player.id());
+    tz.update(world, actions, player, t, 1.0f / 60.0f, rng, nullptr);
+    const auto removed = tz.take_body_events();
+    REQUIRE(removed.size() == 1);
+    CHECK(removed[0].kind == Tzimisce::BodyEvent::Kind::Remove);
+    CHECK(removed[0].body == kBody + 1);
 }

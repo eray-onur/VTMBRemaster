@@ -22,6 +22,7 @@
 #include "openbl/sim/world.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
 
+#include <array>
 #include <functional>
 #include <map>
 #include <optional>
@@ -61,6 +62,39 @@ class Tzimisce {
     // "tzimisce pounces".
     std::vector<std::string> take_log() { return std::exchange(log_, {}); }
 
+    // A body it may pick up and throw (the map's prop_ragdolls, as the viewer
+    // has them; FindBody, 0x103be180): where it lies, whether it rests, and
+    // where its grab bones' bodies are (kGrabBones; none where that bone has
+    // no body of its own).
+    struct Body {
+        sim::EntityId id = sim::kNoEntity;
+        formats::Vec3 origin{};
+        bool resting = false;
+        std::array<std::optional<formats::Vec3>, 4> grab{};
+    };
+    static constexpr const char* kGrabBones[4] = {"Bip01 L Forearm", "Bip01 R Forearm", "Bip01 L Foot",
+                                                  "Bip01 R Foot"};
+    // The bone its phys_animlink holds a body to (PickupBody, 0x103bef20).
+    static constexpr const char* kHandBone = "Bip01 R Finger1";
+    // The bodies as they are now, before each update.
+    void set_bodies(std::vector<Body> bodies) { bodies_ = std::move(bodies); }
+    // A body carried: `body`'s `bone` held to `creation`'s hand (kHandBone).
+    struct Carry {
+        sim::EntityId creation = sim::kNoEntity, body = sim::kNoEntity;
+        std::string bone;
+    };
+    std::vector<Carry> carries() const;
+    // What became of a body: thrown at `velocity` (ThrowBody, 0x103bea90:
+    // the whole ragdoll's velocity), let go to fall (DropBody, 0x103bf170),
+    // or removed (a creation's death takes the ragdolls within 150 units).
+    struct BodyEvent {
+        enum class Kind { Throw, Drop, Remove } kind = Kind::Drop;
+        sim::EntityId body = sim::kNoEntity;
+        formats::Vec3 velocity{};
+    };
+    std::vector<BodyEvent> take_body_events() { return std::exchange(body_events_, {}); }
+    bool carrying(sim::EntityId id) const;
+
     // Its NPC states (m_NPCState) as SelectIdealState moves it between them.
     enum class State { Idle, Alert, Combat, Hunting };
     // Its schedules (SCHED_VTZIMISCE_*; Swing is the troika's
@@ -85,6 +119,16 @@ class Tzimisce {
         HuntTurnRight,
         HuntRoar,
         HuntInvestigate,
+        FindBody,     // Runs to a body and picks it up,
+        FindBodyWalk, // walks to one 300 units off or nearer.
+        RepeatFindBody,
+        ChaseLkpBody, // Carrying: to where it last saw the player, 3 s.
+        FaceThrowTarget,
+        FaceThrowTargetForced,
+        FaceThrowTargetFake,
+        ThrowBody,
+        ThrowBodyFake,
+        DropBody,
     };
     State state(sim::EntityId id) const;
     Sched schedule(sim::EntityId id) const;
@@ -97,6 +141,12 @@ class Tzimisce {
     // CanPounce's distances (0x103bf660): 200 to 600 units from its origin
     // to the player's last known place, both 0.1 up.
     static bool pounce_distance(const formats::Vec3& self, const formats::Vec3& known);
+    // ThrowBody's velocity: from the body at `from` toward `aim` (48 units
+    // over where the player is led to), no more than 20 degrees off the
+    // creation's facing `yaw`; as fast as tzimisce_throw_power times the
+    // distance squared (at most 1000), and tzimisce_throw_hds times it more
+    // upward.
+    static formats::Vec3 throw_velocity(const formats::Vec3& from, const formats::Vec3& aim, float yaw);
 
     // vampire.dll's figures.
     static constexpr float kThink = 0.1f;
@@ -118,6 +168,18 @@ class Tzimisce {
     static constexpr float kCoverReach = 1024.0f; // Cover is looked for this near.
     static constexpr float kPatrolReach = 600.0f; // The hunt walks to nodes this near where the player was.
     static constexpr float kStuck = 3.0f;         // A walk that gets nowhere this long fails.
+    // The bodies (vampire.dll's figures and cvars).
+    static constexpr float kBodyReach = 1024.0f;   // FindBody's sphere.
+    static constexpr float kDropDistance = 160.0f; // SHOULD_DROP_BODY; PickupBody's reach too.
+    static constexpr float kThrowPower = 0.007f;   // tzimisce_throw_power,
+    static constexpr float kThrowHds = 0.0008f;    // tzimisce_throw_hds,
+    static constexpr float kThrowPosY = -80.0f; // tzimisce_throw_pos_y (HasThrowLOS's start, to the right).
+    static constexpr float kThrowMaxSpeed = 1000.0f;
+    static constexpr float kThrowCone = 20.0f;  // Degrees off its facing it throws, at most.
+    static constexpr float kThrowTurn = 200.0f; // ThrowStartTurn's yaw speed (20), degrees a second.
+    static constexpr float kEyeHeight = 100.0f; // Its model's eye position.
+    static constexpr float kShun = 20.0f;       // A body it failed to reach, passed over this long.
+    static constexpr float kKillReach = 150.0f; // Its death removes the ragdolls this near.
 
   private:
     struct Creation {
@@ -156,21 +218,33 @@ class Tzimisce {
         bool moves_read = false;
         MeleeFighter fighter;
         bool dead_seen = false;
+        // The bodies.
+        sim::EntityId pickup = sim::kNoEntity; // m_hPickupTarget.
+        int grab_bone = 0;
+        formats::Vec3 pickup_at{}; // The grab bone's place (m_vecPickupTargetPos).
+        bool finding = false, carrying = false, just_found = false, did_fake = false;
+        float body_timer = 0; // When it must throw what it carries.
+        int shunned_find = 0; // Schedules to go before it looks for a body again.
+        float shunned_reset = 0;
+        std::map<sim::EntityId, float> shunned;                           // Bodies passed over, until when.
+        bool should_drop = false, throw_los = false, force_throw = false; // This think.
+        bool cut_by_attack = false; // The last schedule was cut short by an attack it can make.
+        float fail_at = 0;          // FACE_THROW_TARGET's second.
     };
 
     // GatherConditions and SelectIdealState, each think.
     void gather(sim::World& world, sim::Player& player, sim::EntityId id, Creation& c, float time);
     std::optional<State> ideal_state(sim::World& world, const sim::Player& player, sim::EntityId id,
-                                     Creation& c);
+                                     Creation& c, float time);
     // Whether the schedule under way is cut short by what it now knows.
     bool interrupted(sim::World& world, const sim::Player& player, sim::EntityId id, Creation& c, float time);
     // SelectSchedule, and the schedule's start.
     void choose(sim::World& world, NpcActions& actions, sim::Player& player, sim::EntityId id, Creation& c,
                 float time, std::mt19937& rng);
-    Sched select(sim::World& world, const sim::Player& player, sim::EntityId id, Creation& c,
+    Sched select(sim::World& world, const sim::Player& player, sim::EntityId id, Creation& c, float time,
                  std::mt19937& rng);
     Sched select_combat(sim::World& world, const sim::Player& player, sim::EntityId id, Creation& c,
-                        std::mt19937& rng);
+                        float time, std::mt19937& rng);
     void begin(sim::World& world, NpcActions& actions, sim::Player& player, sim::EntityId id, Creation& c,
                Sched s, float time, std::mt19937& rng);
     // A task failed: its schedule's fail schedule.
@@ -188,7 +262,8 @@ class Tzimisce {
     std::optional<bool> walk(sim::World& world, NpcActions& actions, sim::EntityId id, Creation& c,
                              const formats::Vec3& goal, bool run, float reach, float time, float dt);
     void sound(sim::World& world, sim::EntityId id, std::string_view group);
-    void event(sim::World& world, sim::EntityId id, Creation& c, std::int32_t number);
+    void event(sim::World& world, sim::EntityId id, Creation& c, std::int32_t number,
+               const sim::Player& player, float time, std::mt19937& rng);
     void die(sim::World& world, NpcActions& actions, sim::EntityId id, Creation& c);
     void ensure_moves(const sim::Entity& e, Creation& c);
     const MeleeAttack* pick_attack(const sim::World& world, sim::EntityId id, Creation& c,
@@ -205,6 +280,29 @@ class Tzimisce {
     std::optional<formats::Vec3> patrol_point(const sim::World& world, sim::EntityId id,
                                               const formats::Vec3& around, std::mt19937& rng) const;
     void say(const sim::World& world, sim::EntityId id, std::string_view what);
+    // MeleeAttackChoice as it is called: the choice, and the body search allowed again.
+    Sched attack_choice(sim::World& world, const sim::Player& player, sim::EntityId id, Creation& c,
+                        std::mt19937& rng);
+    // COND_TOO_CLOSE_TO_ATTACK (the melee weapon's condition, 0x103ea7e0).
+    bool too_close(const sim::World& world, sim::EntityId id, Creation& c, const sim::Player& player) const;
+    // The bodies: SelectFindBodySchedule (0x103bc4e0), FindBody with
+    // ChooseGrabBone (0x103be3d0), HasThrowLOS (0x103be630),
+    // FacingThrowTarget (0x103be8e0), the lead (0x102c36d0), the pickup, the
+    // throw, the drop.
+    std::optional<Sched> select_find_body(sim::World& world, const sim::Player& player, sim::EntityId id,
+                                          Creation& c, float time, std::mt19937& rng);
+    bool find_body(const sim::World& world, sim::EntityId id, Creation& c, float time) const;
+    const Body* body(sim::EntityId id) const;
+    bool throw_los(const sim::World& world, sim::EntityId id, const sim::Player& player) const;
+    formats::Vec3 lead(const Creation& c, const sim::Player& player) const;
+    bool facing_throw_target(const sim::World& world, sim::EntityId id, const Creation& c,
+                             const sim::Player& player) const;
+    void pick_up(sim::World& world, sim::EntityId id, Creation& c, float time, std::mt19937& rng);
+    void throw_body(sim::World& world, sim::EntityId id, Creation& c, const sim::Player& player);
+    void drop_body(sim::World& world, sim::EntityId id, Creation& c);
+    // Its activities while it carries a body (NPC_EarlyTranslateActivity,
+    // 0x103bde40: the light carry, always).
+    static std::string_view idle_activity(const Creation& c);
 
     const vfs::GameFileSystem& files_;
     std::optional<NavGraph> graph_;
@@ -213,6 +311,8 @@ class Tzimisce {
     std::optional<sim::MeleeWeapon> weapon_;
     std::string weapon_item_;
     std::vector<std::string> log_;
+    std::vector<Body> bodies_;
+    std::vector<BodyEvent> body_events_;
 };
 
 } // namespace openbl::game

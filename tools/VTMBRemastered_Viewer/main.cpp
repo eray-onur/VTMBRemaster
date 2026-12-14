@@ -4412,7 +4412,23 @@ private:
             }
             it = dying_.erase(it);
         }
+        // The bodies the first Tzimisce creations carry, held to their hands
+        // (docs/scripting/tzimisce.md#bodies); any other let go.
+        std::set<sim::EntityId> carried;
+        for (const game::Tzimisce::Carry& carry : tzimisce_.carries()) {
+            const auto r = ragdolls_.find(carry.body);
+            const auto hand = r == ragdolls_.end()
+                                  ? std::nullopt
+                                  : characters_->bone_position(static_cast<std::int32_t>(carry.creation),
+                                                               game::Tzimisce::kHandBone);
+            if (hand && r->second.hold(carry.bone, {(*hand)[0], (*hand)[1], (*hand)[2]})) {
+                carried.insert(carry.body);
+            }
+        }
         for (auto& [id, ragdoll] : ragdolls_) {
+            if (ragdoll.held() && !carried.contains(id)) {
+                ragdoll.release();
+            }
             if (ragdoll.asleep()) {
                 continue;
             }
@@ -7971,11 +7987,48 @@ private:
             for (const std::string& line : werewolf_.take_log()) {
                 std::cout << "werewolf: " << line << "\n";
             }
-            // The first Tzimisce creations (docs/scripting/tzimisce.md).
+            // The first Tzimisce creations (docs/scripting/tzimisce.md), and
+            // the map's bodies they pick up and throw.
+            {
+                std::vector<game::Tzimisce::Body> bodies;
+                for (const auto& [id, ragdoll] : ragdolls_) {
+                    const sim::Entity* e = simulation_->entity(id);
+                    if (!e || e->removed() || e->hidden() || e->classname() != "prop_ragdoll") {
+                        continue;
+                    }
+                    game::Tzimisce::Body& b = bodies.emplace_back();
+                    b.id = id;
+                    b.origin = ragdoll.centre();
+                    b.resting = ragdoll.asleep() && !ragdoll.held();
+                    for (int i = 0; i < 4; ++i) {
+                        b.grab[static_cast<std::size_t>(i)] =
+                            ragdoll.bone_origin(game::Tzimisce::kGrabBones[i]);
+                    }
+                }
+                tzimisce_.set_bodies(std::move(bodies));
+            }
             for (const game::NpcBlow& blow :
                  tzimisce_.update(*simulation_, npc_actions_, *player, time, dt, melee_rng_,
                                   [this](sim::EntityId id) { return zombie_taken(id); })) {
                 resolve_npc_blow(*player, blow);
+            }
+            for (const game::Tzimisce::BodyEvent& ev : tzimisce_.take_body_events()) {
+                const auto r = ragdolls_.find(ev.body);
+                if (r == ragdolls_.end()) {
+                    continue;
+                }
+                switch (ev.kind) {
+                case game::Tzimisce::BodyEvent::Kind::Throw:
+                    r->second.launch(ev.velocity);
+                    break;
+                case game::Tzimisce::BodyEvent::Kind::Drop:
+                    r->second.release();
+                    break;
+                case game::Tzimisce::BodyEvent::Kind::Remove:
+                    ragdolls_.erase(r);
+                    simulation_->remove(ev.body);
+                    break;
+                }
             }
             if (tzimisce_.fighting_anyone()) {
                 simulation_->note_combat();

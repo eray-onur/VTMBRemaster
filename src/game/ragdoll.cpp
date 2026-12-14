@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace openbl::game {
 namespace {
@@ -443,13 +444,30 @@ void Ragdoll::step(const sim::World& world, float dt, sim::EntityId ignore) {
             b.x = add(b.x, scale(b.v, h));
             b.q = turned(b.q, scale(b.w, h));
         }
+        // A held body goes where it is held, carried there over the
+        // substeps, and the joints do not move it (they turn it).
+        Vec3 pin{};
+        float held_mass = 0;
+        if (held_) {
+            Body& b = bodies_[held_->body];
+            pin = add(held_->from, scale(sub(held_->to, held_->from), static_cast<float>(s + 1) / kSubsteps));
+            b.x = add(pin, rotate(b.q, b.com));
+            held_mass = std::exchange(b.inv_mass, 0.0f);
+        }
         for (int pass = 0; pass < 2; ++pass) {
             for (const Joint& j : joints_) {
                 solve_joint(j);
             }
         }
-        for (Body& b : bodies_) {
-            collide(world, b, ignore);
+        if (held_) {
+            Body& b = bodies_[held_->body];
+            b.inv_mass = held_mass;
+            b.x = add(pin, rotate(b.q, b.com));
+        }
+        for (std::size_t i = 0; i < bodies_.size(); ++i) {
+            if (!held_ || held_->body != i) {
+                collide(world, bodies_[i], ignore);
+            }
         }
         for (Body& b : bodies_) {
             b.v = scale(sub(b.x, b.x_prev), 1.0f / h);
@@ -482,6 +500,12 @@ void Ragdoll::step(const sim::World& world, float dt, sim::EntityId ignore) {
             }
         }
     }
+    if (held_) {
+        held_->from = held_->to; // (Held, it never sleeps.)
+        still_ = 0;
+        anchors_.clear();
+        return;
+    }
     // Still: every body within kStillReach of where it was when it last went
     // anywhere, for kSleepTime: asleep (a light hand or foot rocking on the
     // floor between its joint and the floor does not keep it awake, nor the
@@ -510,6 +534,52 @@ void Ragdoll::push(const formats::Vec3& at, const formats::Vec3& impulse) {
     const Vec3 j{impulse[0], impulse[1], impulse[2]};
     b.v = add(b.v, scale(j, b.inv_mass));
     b.w = add(b.w, scale(cross(sub(Vec3{at[0], at[1], at[2]}, b.x), j), b.inv_inertia));
+    asleep_ = false;
+    still_ = 0;
+    anchors_.clear();
+}
+
+std::int32_t Ragdoll::body_for(std::string_view bone) const {
+    for (std::size_t b = 0; b < bones_.size(); ++b) {
+        if (body_of_bone_[b] >= 0 && formats::iequals(bones_[b].name, bone)) {
+            return body_of_bone_[b];
+        }
+    }
+    return -1;
+}
+
+std::optional<formats::Vec3> Ragdoll::bone_origin(std::string_view bone) const {
+    const std::int32_t i = body_for(bone);
+    if (i < 0) {
+        return std::nullopt;
+    }
+    const Body& b = bodies_[static_cast<std::size_t>(i)];
+    const Vec3 o = sub(b.x, rotate(b.q, b.com));
+    return formats::Vec3{o[0], o[1], o[2]};
+}
+
+bool Ragdoll::hold(std::string_view bone, const formats::Vec3& at) {
+    const std::int32_t i = body_for(bone);
+    if (i < 0) {
+        return false;
+    }
+    const Vec3 to{at[0], at[1], at[2]};
+    if (!held_ || held_->body != static_cast<std::size_t>(i)) {
+        const Body& b = bodies_[static_cast<std::size_t>(i)];
+        held_ = Held{static_cast<std::size_t>(i), sub(b.x, rotate(b.q, b.com)), to};
+    } else {
+        held_->to = to;
+    }
+    asleep_ = false;
+    return true;
+}
+
+void Ragdoll::launch(const formats::Vec3& velocity) {
+    held_.reset();
+    for (Body& b : bodies_) {
+        b.v = {velocity[0], velocity[1], velocity[2]};
+        b.w = {0, 0, 0};
+    }
     asleep_ = false;
     still_ = 0;
     anchors_.clear();

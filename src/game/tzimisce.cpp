@@ -105,6 +105,44 @@ bool Tzimisce::pounce_distance(const formats::Vec3& self, const formats::Vec3& k
     return d >= kPounceMin && d <= kPounceMax;
 }
 
+formats::Vec3 Tzimisce::throw_velocity(const formats::Vec3& from, const formats::Vec3& aim, float yaw) {
+    // ThrowBody (0x103bea90): the squared distance, no root taken.
+    formats::Vec3 d{aim[0] - from[0], aim[1] - from[1], aim[2] - from[2]};
+    const float dist2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+    const float off = angle_diff(std::atan2(d[1], d[0]) * kDegrees, yaw);
+    if (off <= -kThrowCone || off > kThrowCone) {
+        // Clamped: a unit across, d's height kept (as coded).
+        const float y = (yaw + (off > 0 ? kThrowCone : -kThrowCone)) / kDegrees;
+        d[0] = std::cos(y);
+        d[1] = std::sin(y);
+    }
+    const float len = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+    if (len > 0.0f) {
+        d = {d[0] / len, d[1] / len, d[2] / len};
+    }
+    const float speed = std::min(kThrowPower * dist2, kThrowMaxSpeed);
+    return {d[0] * speed, d[1] * speed, d[2] * speed + kThrowHds * dist2};
+}
+
+bool Tzimisce::carrying(sim::EntityId id) const {
+    const auto it = creations_.find(id);
+    return it != creations_.end() && it->second.carrying;
+}
+
+std::vector<Tzimisce::Carry> Tzimisce::carries() const {
+    std::vector<Carry> out;
+    for (const auto& [id, c] : creations_) {
+        if (c.carrying && !c.dead_seen && c.pickup != sim::kNoEntity) {
+            out.push_back({id, c.pickup, kGrabBones[c.grab_bone]});
+        }
+    }
+    return out;
+}
+
+std::string_view Tzimisce::idle_activity(const Creation& c) {
+    return c.carrying ? "ACT_IDLE_BODY_L" : "ACT_IDLE";
+}
+
 void Tzimisce::reset(std::string_view map) {
     reset(NavGraph::load(files_, map, sim::kTzimisceHull, true));
 }
@@ -116,6 +154,8 @@ void Tzimisce::reset(std::optional<NavGraph> graph) {
     weapon_item_.clear();
     creations_.clear();
     log_.clear();
+    bodies_.clear();
+    body_events_.clear();
 }
 
 void Tzimisce::provoke(sim::EntityId id) {
@@ -259,6 +299,36 @@ bool Tzimisce::too_far(const sim::World& world, sim::EntityId id, const Creation
         most = std::max(most, a.range[1]);
     }
     return distance(e->position(), c.known) > std::max(most * 1.2f, 256.0f);
+}
+
+bool Tzimisce::too_close(const sim::World& world, sim::EntityId id, Creation& c,
+                         const sim::Player& player) const {
+    // COND_TOO_CLOSE_TO_ATTACK (0x103ea7e0): within its longest reach and
+    // faced, the player nearer than its shortest attack starts; or, no
+    // attack fitting, nearer than a quarter of its swings' boxes' mean
+    // distance ahead (about 14 units for this model: inside its own hull).
+    const sim::Entity* e = world.entity(id);
+    if (!e || !c.sees || player.dead() || c.moves.ground().empty()) {
+        return false;
+    }
+    const float d = distance(e->position(), c.known);
+    float least = 1e5f, most = -1e5f, ahead = 0.0f;
+    int boxes = 0;
+    for (const MeleeAttack& a : c.moves.ground()) {
+        least = std::min(least, a.range[0]);
+        most = std::max(most, a.range[1]);
+        for (const auto& box : a.sweep) {
+            ahead += (box[0] + box[3]) * 0.5f;
+            ++boxes;
+        }
+    }
+    if (d > most || std::cos(angle_diff(yaw_to(e->position(), c.known), e->yaw()) / kDegrees) <= 0.7f) {
+        return false;
+    }
+    if (d < least) {
+        return true;
+    }
+    return !can_attack(world, id, c, player) && boxes > 0 && d < ahead / static_cast<float>(boxes) * 0.25f;
 }
 
 bool Tzimisce::unreachable(const Creation& c, const sim::Player& player) const {
@@ -431,17 +501,32 @@ void Tzimisce::gather(sim::World& world, sim::Player& player, sim::EntityId id, 
         c.pounce_check = time + kPounceCheck;
         c.can_pounce = c.sched == Sched::ChaseTimed && can_pounce(world, id, c, player);
     }
+    // Carrying: the body pulled 160 units off (SHOULD_DROP_BODY; OpenBL's:
+    // or gone), a clear throw (HAVE_ENEMY_THROW_LOS), its time up
+    // (FORCE_THROW_BODY).
+    c.should_drop = c.throw_los = c.force_throw = false;
+    if (c.carrying) {
+        const Body* b = body(c.pickup);
+        c.should_drop = !b || distance(at, b->origin) > kDropDistance;
+        c.throw_los = c.sees && throw_los(world, id, player);
+        c.force_throw = time >= c.body_timer;
+    }
+    // The bodies it failed to find are looked for again every 10 s.
+    if (time > c.shunned_reset) {
+        c.shunned_reset = time + 10.0f;
+        c.shunned_find = 0;
+    }
 }
 
 std::optional<Tzimisce::State> Tzimisce::ideal_state(sim::World& world, const sim::Player& player,
-                                                     sim::EntityId id, Creation& c) {
+                                                     sim::EntityId id, Creation& c, float time) {
     // SelectIdealState (0x103bd690). The base's for the rest; its "alert
     // over" test (vt+0x738, not read) is OpenBL's: a minute without news.
     sim::Entity* e = world.entity(id);
     if (!e) {
         return std::nullopt;
     }
-    const bool timed_out = c.last_news >= 0 && world.time() - c.last_news > kDiscard;
+    const bool timed_out = c.last_news >= 0 && time - c.last_news > kDiscard;
     switch (c.state) {
     case State::Idle:
         if (c.new_enemy) {
@@ -524,13 +609,87 @@ bool Tzimisce::interrupted(sim::World& world, const sim::Player& player, sim::En
         return c.new_enemy || c.sees || damage || c.heard;
     case Sched::HuntInvestigate:
         return c.new_enemy || c.sees || damage;
+    case Sched::FindBody:
+    case Sched::FindBodyWalk:
+    case Sched::RepeatFindBody: {
+        if (dead || c.new_enemy || (c.sched == Sched::FindBodyWalk && c.should_drop)) {
+            return true;
+        }
+        c.cut_by_attack = attack() || too_close(world, id, c, player);
+        return c.cut_by_attack;
+    }
+    case Sched::ChaseLkpBody:
+        return c.throw_los || c.force_throw || dead || unreachable(c, player) || attack() || c.lost ||
+               c.should_drop;
+    case Sched::FaceThrowTarget:
+    case Sched::FaceThrowTargetFake:
+        return attack() || c.new_enemy || dead || occluded || c.should_drop || c.force_throw;
+    case Sched::FaceThrowTargetForced:
+        return c.should_drop || c.force_throw;
+    case Sched::ThrowBody:
+    case Sched::DropBody:
+        return dead;
+    case Sched::ThrowBodyFake:
+        return c.should_drop;
     }
     return false;
 }
 
-Tzimisce::Sched Tzimisce::select_combat(sim::World& world, const sim::Player& player, sim::EntityId id,
+Tzimisce::Sched Tzimisce::attack_choice(sim::World& world, const sim::Player& player, sim::EntityId id,
                                         Creation& c, std::mt19937& rng) {
-    // The combat branch (0x103bbb21), not carrying a body.
+    c.shunned_find = 0;
+    const sim::Entity* e = world.entity(id);
+    const float d = e ? distance(e->position(), c.known) : 0.0f;
+    return melee_choice(can_attack(world, id, c, player), c.interrupt_time, d, roll(rng));
+}
+
+Tzimisce::Sched Tzimisce::select_combat(sim::World& world, const sim::Player& player, sim::EntityId id,
+                                        Creation& c, float time, std::mt19937& rng) {
+    // The combat branch (0x103bbb21).
+    if (c.carrying && (player.dead() || c.should_drop)) {
+        return Sched::DropBody;
+    }
+    if (c.carrying && c.force_throw) {
+        return Sched::ThrowBody;
+    }
+    const bool cut = std::exchange(c.cut_by_attack, false);
+    if (c.finding) {
+        // A search cut short by an attack it can make: the melee; else the
+        // search again.
+        c.finding = false;
+        if (cut) {
+            c.pickup = sim::kNoEntity;
+            return attack_choice(world, player, id, c, rng);
+        }
+        if (const auto s = select_find_body(world, player, id, c, time, rng)) {
+            return *s;
+        }
+        c.pickup = sim::kNoEntity;
+        return Sched::MeleeIdle;
+    }
+    if (c.carrying) {
+        if (time >= c.body_timer && !unreachable(c, player)) {
+            return Sched::FaceThrowTargetForced;
+        }
+        if (!c.sees && !c.throw_los) {
+            return Sched::ChaseLkpBody;
+        }
+        if (too_close(world, id, c, player)) {
+            return Sched::DropBody;
+        }
+        if (c.throw_los) {
+            const bool facing = facing_throw_target(world, id, c, player);
+            if (!c.did_fake && roll(rng) < 5) {
+                c.did_fake = true; // One feint, ever.
+                return facing ? Sched::ThrowBodyFake : Sched::FaceThrowTargetFake;
+            }
+            return facing ? Sched::ThrowBody : Sched::FaceThrowTarget;
+        }
+        return Sched::ChaseLkpBody;
+    }
+    if (const auto s = select_find_body(world, player, id, c, time, rng)) {
+        return *s;
+    }
     if (unreachable(c, player)) {
         // SelectClawHint: no map places its claw hints (14000, 14001), so
         // none is found.
@@ -541,40 +700,40 @@ Tzimisce::Sched Tzimisce::select_combat(sim::World& world, const sim::Player& pl
     }
     if (can_pounce(world, id, c, player)) {
         c.can_pounce = false;
+        c.shunned_find = 0;
         return Sched::Pounce; // (tzimisce_pounce 1.)
     }
     if (too_far(world, id, c)) {
         return c.sees ? Sched::ChaseTimed : Sched::ChaseLkp;
     }
-    const sim::Entity* e = world.entity(id);
-    const float d = e ? distance(e->position(), c.known) : 0.0f;
     switch (c.sched) {
     case Sched::MeleeIdle:
         // SelectFromMeleeIdle (0x103bca20): no dodge nor block (its model
         // has neither), so at the wait's end the choice.
-        return c.done ? melee_choice(can_attack(world, id, c, player), false, d, roll(rng))
-                      : Sched::MeleeIdle;
+        return c.done ? attack_choice(world, player, id, c, rng) : Sched::MeleeIdle;
     case Sched::MeleeAttack1:
     case Sched::MeleeAttack1Walk:
         // SelectFromMeleeAttack (0x103bcc00).
-        return c.done ? Sched::MeleeIdle
-                      : melee_choice(can_attack(world, id, c, player), c.interrupt_time, d, roll(rng));
+        return c.done ? Sched::MeleeIdle : attack_choice(world, player, id, c, rng);
     default:
         return Sched::MeleeIdle; // (After a swing, a pounce, a chase.)
     }
 }
 
 Tzimisce::Sched Tzimisce::select(sim::World& world, const sim::Player& player, sim::EntityId id, Creation& c,
-                                 std::mt19937& rng) {
+                                 float time, std::mt19937& rng) {
     // SelectSchedule (0x103bb7c0).
     switch (c.state) {
     case State::Combat:
-        return select_combat(world, player, id, c, rng);
+        return select_combat(world, player, id, c, time, rng);
     case State::Alert:
         // The base's alert picks (0x102b8a60, 0x102b9060: not read): it
         // turns to what it heard or what struck it, then stands.
         return c.sched == Sched::AlertFace && c.done ? Sched::IdleStand : Sched::AlertFace;
     case State::Hunting: {
+        if (c.carrying) {
+            return Sched::DropBody;
+        }
         if (c.heard) {
             return Sched::HuntInvestigate;
         }
@@ -602,7 +761,7 @@ void Tzimisce::choose(sim::World& world, NpcActions& actions, sim::Player& playe
     if (roll(rng) < 50) {
         sound(world, id, "SPI_FIDGET");
     }
-    const Sched s = select(world, player, id, c, rng);
+    const Sched s = select(world, player, id, c, time, rng);
     begin(world, actions, player, id, c, s, time, rng);
 }
 
@@ -630,9 +789,24 @@ void Tzimisce::begin(sim::World& world, NpcActions& actions, sim::Player& player
                                              "turns left",
                                              "turns right",
                                              "roars",
-                                             "goes to a noise"};
+                                             "goes to a noise",
+                                             "runs to a body",
+                                             "walks to a body",
+                                             "stops",
+                                             "carries the body to where it last saw the player",
+                                             "turns to throw",
+                                             "turns to throw",
+                                             "turns to throw",
+                                             "throws the body",
+                                             "feints a throw",
+                                             "drops the body"};
     if (s != c.sched) {
         say(world, id, kNames[static_cast<int>(s)]);
+    }
+    // OnScheduleChange (0x103bf610): one schedule fewer before it looks
+    // for a body again.
+    if (c.shunned_find > 0) {
+        --c.shunned_find;
     }
     c.sched = s;
     c.step = 0;
@@ -651,14 +825,14 @@ void Tzimisce::begin(sim::World& world, NpcActions& actions, sim::Player& player
     case Sched::None:
         return;
     case Sched::IdleStand:
-        actions.loop(world, id, "ACT_IDLE", time);
+        actions.loop(world, id, idle_activity(c), time);
         c.until = time + 5.0f; // TASK_WAIT 5.
         return;
     case Sched::AlertFace:
-        actions.loop(world, id, "ACT_IDLE", time);
+        actions.loop(world, id, idle_activity(c), time);
         return;
     case Sched::MeleeIdle:
-        actions.loop(world, id, "ACT_IDLE", time);
+        actions.loop(world, id, idle_activity(c), time);
         c.until = time + kMeleeIdle;
         return;
     case Sched::MeleeAttack1:
@@ -679,15 +853,15 @@ void Tzimisce::begin(sim::World& world, NpcActions& actions, sim::Player& player
     case Sched::ChaseLkp:
         return;
     case Sched::ChaseFailed:
-        actions.loop(world, id, "ACT_IDLE", time);
+        actions.loop(world, id, idle_activity(c), time);
         c.until = time + 0.2f; // TASK_STOP_MOVING, TASK_WAIT 0.2.
         return;
     case Sched::ChaseFailedWait:
-        actions.loop(world, id, "ACT_IDLE", time);
+        actions.loop(world, id, idle_activity(c), time);
         c.until = time + 15.0f + uniform(rng, 0.0f, 5.0f);
         return;
     case Sched::Standoff:
-        actions.loop(world, id, "ACT_IDLE", time);
+        actions.loop(world, id, idle_activity(c), time);
         c.until = time + 2.0f; // TASK_WAIT_FACE_ENEMY 2.
         return;
     case Sched::HuntSetup:
@@ -702,7 +876,7 @@ void Tzimisce::begin(sim::World& world, NpcActions& actions, sim::Player& player
     case Sched::HuntTurnLeft:
     case Sched::HuntTurnRight:
         // TASK_TURN_LEFT 60, TASK_WAIT 1, TASK_WAIT_RANDOM 1.
-        actions.loop(world, id, "ACT_IDLE", time);
+        actions.loop(world, id, idle_activity(c), time);
         c.turn_yaw = e->yaw() + (s == Sched::HuntTurnLeft ? 60.0f : -60.0f);
         c.until = 1.0f + uniform(rng, 0.0f, 1.0f);
         return;
@@ -720,14 +894,81 @@ void Tzimisce::begin(sim::World& world, NpcActions& actions, sim::Player& player
     case Sched::HuntInvestigate:
         c.goal = c.heard_from;
         return;
+    case Sched::FindBody:
+    case Sched::FindBodyWalk:
+        // TASK_STORE_BODY_POSITION_IN_SAVEPOSITION: the way to its grab
+        // bone (OpenBL's: to within 80 units of it, no free spot probed).
+        if (!body(c.pickup)) {
+            fail(world, actions, player, id, c, time, rng);
+            return;
+        }
+        c.goal = c.pickup_at;
+        return;
+    case Sched::RepeatFindBody:
+    case Sched::FaceThrowTarget:
+    case Sched::FaceThrowTargetFake:
+    case Sched::FaceThrowTargetForced:
+        actions.loop(world, id, idle_activity(c), time);
+        c.fail_at = time + 1.0f;
+        return;
+    case Sched::ChaseLkpBody:
+        c.until = time + 3.0f; // TASK_RUN_PATH_TIMED 3.
+        return;
+    case Sched::ThrowBody:
+    case Sched::ThrowBodyFake: {
+        // TASK_THROW_BODY (_FAKE): ACT_THROW_BODY (its heavy throw; the
+        // light one is no activity a task names), turned to the player.
+        const char* act = s == Sched::ThrowBody ? "ACT_THROW_BODY" : "ACT_THROW_BODY_FAKE";
+        const auto info = actions.sequence(world, id, act);
+        if (!info || !actions.play(world, id, {act}, time, std::nullopt, false)) {
+            fail(world, actions, player, id, c, time, rng);
+            return;
+        }
+        c.until = time + info->duration;
+        return;
+    }
+    case Sched::DropBody:
+        // TASK_STOP_MOVING, TASK_DROP_BODY, TASK_WAIT 0.5, TASK_WAIT_RANDOM 0.25.
+        drop_body(world, id, c);
+        actions.loop(world, id, idle_activity(c), time);
+        c.until = time + 0.5f + uniform(rng, 0.0f, 0.25f);
+        return;
     }
     (void)at;
 }
 
 void Tzimisce::fail(sim::World& world, NpcActions& actions, sim::Player& player, sim::EntityId id,
                     Creation& c, float time, std::mt19937& rng) {
+    // TaskFail (0x103ba350): a body it could not get to is passed over for
+    // 20 s.
+    if (c.finding) {
+        if (c.pickup != sim::kNoEntity) {
+            c.shunned[c.pickup] = time + kShun;
+        }
+        c.finding = false;
+        if (!c.carrying) {
+            c.pickup = sim::kNoEntity;
+        }
+        c.shunned_find = 0;
+    }
     // Each schedule's TASK_SET_FAIL_SCHEDULE.
     switch (c.sched) {
+    case Sched::FindBody:
+    case Sched::FindBodyWalk:
+        begin(world, actions, player, id, c, Sched::RepeatFindBody, time, rng);
+        return;
+    case Sched::ChaseLkpBody:
+        begin(world, actions, player, id, c, Sched::FaceThrowTargetForced, time, rng);
+        return;
+    case Sched::RepeatFindBody:
+    case Sched::FaceThrowTarget:
+    case Sched::FaceThrowTargetFake:
+    case Sched::FaceThrowTargetForced:
+    case Sched::ThrowBody:
+    case Sched::ThrowBodyFake:
+    case Sched::DropBody:
+        begin(world, actions, player, id, c, c.carrying ? Sched::DropBody : Sched::MeleeIdle, time, rng);
+        return;
     case Sched::ChaseFailed:
         begin(world, actions, player, id, c, Sched::Standoff, time, rng);
         return;
@@ -756,8 +997,9 @@ std::optional<bool> Tzimisce::walk(sim::World& world, NpcActions& actions, sim::
     if (!e) {
         return std::nullopt;
     }
-    const auto there =
-        npc_walk_to(world, actions, graph(), *e, c.walk, goal, run ? "ACT_RUN" : "ACT_WALK", reach, time, dt);
+    // Carrying, every way is walked with the body (ACT_WALK_BODY_L).
+    const char* act = c.carrying ? "ACT_WALK_BODY_L" : run ? "ACT_RUN" : "ACT_WALK";
+    const auto there = npc_walk_to(world, actions, graph(), *e, c.walk, goal, act, reach, time, dt);
     if (there && !*there) {
         // A walk that gets nowhere fails (OpenBL's: the original's
         // navigator gives up on a blocked way).
@@ -867,7 +1109,7 @@ void Tzimisce::run(sim::World& world, NpcActions& actions, sim::Player& player, 
                 return;
             }
             if (*there) {
-                actions.loop(world, id, "ACT_IDLE", time);
+                actions.loop(world, id, idle_activity(c), time);
                 c.walk = {};
                 c.step = 1;
             }
@@ -931,7 +1173,7 @@ void Tzimisce::run(sim::World& world, NpcActions& actions, sim::Player& player, 
             say(world, id, "finds no way to the player");
             fail(world, actions, player, id, c, time, rng);
         } else if (*there) {
-            actions.loop(world, id, "ACT_IDLE", time);
+            actions.loop(world, id, idle_activity(c), time);
             finish();
         }
         return;
@@ -954,7 +1196,7 @@ void Tzimisce::run(sim::World& world, NpcActions& actions, sim::Player& player, 
         if (!there) {
             fail(world, actions, player, id, c, time, rng);
         } else if (*there) {
-            actions.loop(world, id, "ACT_IDLE", time);
+            actions.loop(world, id, idle_activity(c), time);
             c.until = time + 1.0f;
             ++c.step;
         }
@@ -1006,13 +1248,13 @@ void Tzimisce::run(sim::World& world, NpcActions& actions, sim::Player& player, 
                 if (c.sched == Sched::HuntInvestigate) {
                     // TASK_PLAY_SEQUENCE ACT_IDLE: its idle once through.
                     const auto info = actions.sequence(world, id, "ACT_IDLE");
-                    actions.loop(world, id, "ACT_IDLE", time);
+                    actions.loop(world, id, idle_activity(c), time);
                     c.until = time + (info && info->duration > 0.05f ? info->duration : 1.0f);
                 } else {
                     // HUNT_SETUP: TASK_FIND_HUNT_PATROL_TARGET,
                     // MADE_HUNT_PATH, TASK_WAIT 1. HUNT:
                     // TASK_NEXT_PATROL_POINT_HUNT.
-                    actions.loop(world, id, "ACT_IDLE", time);
+                    actions.loop(world, id, idle_activity(c), time);
                     c.made_hunt_path = true;
                     c.until = time + (c.sched == Sched::HuntSetup ? 1.0f : 0.0f);
                 }
@@ -1041,7 +1283,7 @@ void Tzimisce::run(sim::World& world, NpcActions& actions, sim::Player& player, 
         if (c.step == 0) {
             face(c.known, kTurnIdle);
             if (time >= c.until) {
-                actions.loop(world, id, "ACT_IDLE", time);
+                actions.loop(world, id, idle_activity(c), time);
                 c.until = time + c.turn_yaw;
                 c.step = 1;
             }
@@ -1051,12 +1293,305 @@ void Tzimisce::run(sim::World& world, NpcActions& actions, sim::Player& player, 
             finish();
         }
         return;
+    case Sched::FindBody:
+    case Sched::FindBodyWalk: {
+        const Body* b = body(c.pickup);
+        if (!b || !c.goal) {
+            fail(world, actions, player, id, c, time, rng);
+            return;
+        }
+        if (c.step == 0) {
+            // TASK_SET_TOLERANCE_DISTANCE 80, the run (or walk) there.
+            const auto there =
+                walk(world, actions, id, c, *c.goal, c.sched == Sched::FindBody, 80.0f, time, dt);
+            if (!there) {
+                fail(world, actions, player, id, c, time, rng);
+            } else if (*there) {
+                actions.loop(world, id, idle_activity(c), time);
+                c.walk = {};
+                c.step = 1;
+            }
+            return;
+        }
+        if (c.step == 1) {
+            // TASK_FACE_PICKUP_TARGET, then TASK_PICKUP_BODY: its pickup
+            // (the grab is its event 2040's).
+            if (face(b->origin, kTurnOther)) {
+                const auto info = actions.sequence(world, id, "ACT_PICKUP_BODY_NORMAL_L");
+                if (!info ||
+                    !actions.play(world, id, {"ACT_PICKUP_BODY_NORMAL_L"}, time, std::nullopt, false)) {
+                    fail(world, actions, player, id, c, time, rng);
+                    return;
+                }
+                c.until = time + info->duration;
+                c.step = 2;
+            }
+            return;
+        }
+        if (time >= c.until) {
+            finish();
+        }
+        return;
+    }
+    case Sched::RepeatFindBody:
+        finish(); // TASK_STOP_MOVING.
+        return;
+    case Sched::ChaseLkpBody: {
+        const auto there = walk(world, actions, id, c, c.known, true, kChaseTolerance, time, dt);
+        if (!there) {
+            fail(world, actions, player, id, c, time, rng);
+        } else if (*there || time >= c.until) {
+            actions.loop(world, id, idle_activity(c), time);
+            finish();
+        }
+        return;
+    }
+    case Sched::FaceThrowTarget:
+    case Sched::FaceThrowTargetFake: {
+        // TASK_FACE_THROW_TARGET: turned to where it last saw the player;
+        // facing them with a clear throw, or after a second facing them
+        // without one, it throws (or feints).
+        const Sched next = c.sched == Sched::FaceThrowTarget ? Sched::ThrowBody : Sched::ThrowBodyFake;
+        const bool facing = facing_throw_target(world, id, c, player);
+        if (c.step == 0 && c.throw_los && facing) {
+            begin(world, actions, player, id, c, next, time, rng);
+            return;
+        }
+        c.step = 1;
+        face(c.known, kTurnIdle);
+        if (facing_throw_target(world, id, c, player) && (c.throw_los || time >= c.fail_at)) {
+            begin(world, actions, player, id, c, next, time, rng);
+        }
+        return;
+    }
+    case Sched::FaceThrowTargetForced:
+        // TASK_FACE_THROW_TARGET_FORCED: turned until it faces them, then the throw.
+        if (facing_throw_target(world, id, c, player)) {
+            begin(world, actions, player, id, c, Sched::ThrowBody, time, rng);
+            return;
+        }
+        face(c.known, kTurnIdle);
+        return;
+    case Sched::ThrowBody:
+    case Sched::ThrowBodyFake:
+        if (c.step == 0) {
+            // ThrowStartTurn (0x103bf440): turned to the player at a yaw
+            // speed of 20 (200 degrees a second) as it throws.
+            if (c.enemy) {
+                face(feet, kThrowTurn);
+            }
+            if (time >= c.until) {
+                actions.loop(world, id, idle_activity(c), time);
+                // TASK_WAIT 0.25 and TASK_WAIT_RANDOM 0.2; the feint's 0.3 and 0.5.
+                c.until = time + (c.sched == Sched::ThrowBody ? 0.25f + uniform(rng, 0.0f, 0.2f)
+                                                              : 0.3f + uniform(rng, 0.0f, 0.5f));
+                c.step = 1;
+            }
+            return;
+        }
+        if (time >= c.until) {
+            if (c.sched == Sched::ThrowBodyFake) {
+                begin(world, actions, player, id, c, Sched::FaceThrowTargetForced, time, rng);
+            } else {
+                finish();
+            }
+        }
+        return;
+    case Sched::DropBody:
+        if (time >= c.until) {
+            finish();
+        }
+        return;
     }
 }
 
-void Tzimisce::event(sim::World& world, sim::EntityId id, Creation& c, std::int32_t number) {
-    // HandleAnimEvent (0x103ba410): its voice by the event, its swish.
+std::optional<Tzimisce::Sched> Tzimisce::select_find_body(sim::World& world, const sim::Player& player,
+                                                          sim::EntityId id, Creation& c, float time,
+                                                          std::mt19937& rng) {
+    // SelectFindBodySchedule (0x103bc4e0).
+    const sim::Entity* e = world.entity(id);
+    if (!e) {
+        return std::nullopt;
+    }
+    const auto failed = [&]() -> std::optional<Sched> {
+        c.shunned_find = 2;
+        c.just_found = false;
+        return std::nullopt;
+    };
+    const bool unreach = !c.enemy || unreachable(c, player);
+    if (!unreach &&
+        (!too_far(world, id, c) || c.shunned_find != 0 || roll(rng) >= (c.just_found ? 55 : 85))) {
+        return failed();
+    }
+    if (!find_body(world, id, c, time)) {
+        return failed();
+    }
+    const formats::Vec3 at = e->position();
+    const Body* b = body(c.pickup);
+    const float body_d = distance(b->origin, at);
+    if (!unreach) {
+        // Not one farther than the player, nor one well behind it on the
+        // way to them (more than 120 degrees off, nearer than a fifth of
+        // their distance squared).
+        const float enemy_d = distance(c.known, at);
+        const float off = angle_diff(yaw_to(at, c.known), yaw_to(at, b->origin));
+        if (body_d > enemy_d || (std::abs(off) > 120.0f && body_d * body_d < 0.2f * enemy_d * enemy_d)) {
+            c.pickup = sim::kNoEntity;
+            return std::nullopt;
+        }
+    }
+    c.finding = true;
+    c.just_found = true;
+    say(world, id, "goes for a body");
+    return body_d < 300.0f ? Sched::FindBodyWalk : Sched::FindBody;
+}
+
+const Tzimisce::Body* Tzimisce::body(sim::EntityId id) const {
+    for (const Body& b : bodies_) {
+        if (b.id == id) {
+            return &b;
+        }
+    }
+    return nullptr;
+}
+
+bool Tzimisce::find_body(const sim::World& world, sim::EntityId id, Creation& c, float time) const {
+    // FindBody (0x103be180, tzimisce_pickup 1): the nearest body at rest
+    // within 1024 units, not passed over; then ChooseGrabBone (0x103be3d0):
+    // of its forearms and feet, the one nearest.
+    c.pickup = sim::kNoEntity;
+    const sim::Entity* e = world.entity(id);
+    if (!e) {
+        return false;
+    }
+    const formats::Vec3 at = e->position();
+    float best = kBodyReach + 1.0f;
+    for (const Body& b : bodies_) {
+        const auto shun = c.shunned.find(b.id);
+        if (shun != c.shunned.end() && time < shun->second) {
+            continue;
+        }
+        const float d = distance(b.origin, at);
+        if (b.resting && d <= kBodyReach && d < best) {
+            best = d;
+            c.pickup = b.id;
+        }
+    }
+    const Body* b = body(c.pickup);
+    if (!b) {
+        return false;
+    }
+    float nearest = kBodyReach + 1.0f;
+    bool found = false;
+    for (int i = 0; i < 4; ++i) {
+        if (b->grab[i] && distance(*b->grab[i], at) < nearest) {
+            nearest = distance(*b->grab[i], at);
+            c.pickup_at = *b->grab[i];
+            c.grab_bone = i;
+            found = true;
+        }
+    }
+    if (!found) {
+        c.pickup = sim::kNoEntity;
+    }
+    return found;
+}
+
+bool Tzimisce::throw_los(const sim::World& world, sim::EntityId id, const sim::Player& player) const {
+    // HasThrowLOS (0x103be630): a line from its eyes 80 units to its right
+    // (tzimisce_throw_pos_y -80) to the player's eyes, through no wall.
+    // *OpenBL's:* past every prop (its filter hits no entity of the kinds
+    // 0x83e names, not read).
+    const sim::Entity* e = world.entity(id);
+    if (!e) {
+        return false;
+    }
+    const float y = e->yaw() / kDegrees;
+    const formats::Vec3 at = e->position();
+    const formats::Vec3 start{at[0] - std::sin(y) * kThrowPosY, at[1] + std::cos(y) * kThrowPosY,
+                              at[2] + kEyeHeight};
+    constexpr std::int32_t kMask = sim::contents::Solid | sim::contents::Window | sim::contents::Grate |
+                                   sim::contents::Moveable | sim::contents::SkipProps;
+    return world.trace(start, player.eye(), {0, 0, 0}, {0, 0, 0}, kMask, id).fraction >= 1.0f;
+}
+
+formats::Vec3 Tzimisce::lead(const Creation& c, const sim::Player& player) const {
+    // The lead (0x102c36d0) at tzimisce_throw_power's speed: its time is a
+    // second at any distance, and the aim is where it remembers the player
+    // plus half a second of their way over the ground.
+    const formats::Vec3 v = player.velocity();
+    return {c.known[0] + v[0] * 0.5f, c.known[1] + v[1] * 0.5f, c.known[2]};
+}
+
+bool Tzimisce::facing_throw_target(const sim::World& world, sim::EntityId id, const Creation& c,
+                                   const sim::Player& player) const {
+    // FacingThrowTarget (0x103be8e0): no enemy, yes; else the lead within
+    // 20 degrees of its facing.
+    const sim::Entity* e = world.entity(id);
+    if (!c.enemy || !e) {
+        return true;
+    }
+    const formats::Vec3 aim = lead(c, player);
+    return std::abs(angle_diff(yaw_to(e->position(), aim), e->yaw())) <= kThrowCone;
+}
+
+void Tzimisce::pick_up(sim::World& world, sim::EntityId id, Creation& c, float time, std::mt19937& rng) {
+    // PickupBody (0x103bef20): within 160 units, held by its grab bone to
+    // the creation's hand; it must throw it in 7.5 to 10 s.
+    const sim::Entity* e = world.entity(id);
+    const Body* b = body(c.pickup);
+    if (!e || !b || distance(e->position(), b->origin) >= kDropDistance) {
+        return;
+    }
+    c.finding = false;
+    c.carrying = true;
+    c.body_timer = time + uniform(rng, 7.5f, 10.0f);
+    say(world, id, "picks up a body");
+}
+
+void Tzimisce::throw_body(sim::World& world, sim::EntityId id, Creation& c, const sim::Player& player) {
+    // ThrowBody (0x103bea90): at the player led, 48 units up; no damage of
+    // its own (CRagdollProp's damage hooks answer no).
+    const sim::Entity* e = world.entity(id);
+    const Body* b = body(c.pickup);
+    if (b && e && c.enemy) {
+        formats::Vec3 aim = lead(c, player);
+        aim[2] += 48.0f;
+        body_events_.push_back({BodyEvent::Kind::Throw, b->id, throw_velocity(b->origin, aim, e->yaw())});
+        say(world, id, "throws the body at the player");
+    } else if (b) {
+        body_events_.push_back({BodyEvent::Kind::Drop, b->id, {}});
+    }
+    c.pickup = sim::kNoEntity;
+    c.carrying = false;
+}
+
+void Tzimisce::drop_body(sim::World& world, sim::EntityId id, Creation& c) {
+    // DropBody (0x103bf170): let go; it falls.
+    (void)world;
+    (void)id;
+    if (c.carrying && c.pickup != sim::kNoEntity) {
+        body_events_.push_back({BodyEvent::Kind::Drop, c.pickup, {}});
+    }
+    c.pickup = sim::kNoEntity;
+    c.carrying = false;
+}
+
+void Tzimisce::event(sim::World& world, sim::EntityId id, Creation& c, std::int32_t number,
+                     const sim::Player& player, float time, std::mt19937& rng) {
+    // HandleAnimEvent (0x103ba410): its voice by the event, its swish, the
+    // pickup and the throw.
     switch (number) {
+    case 2040:
+        if (!c.carrying) {
+            pick_up(world, id, c, time, rng);
+        }
+        return;
+    case 3005:
+        if (c.carrying) {
+            throw_body(world, id, c, player);
+        }
+        return;
     case 2:
         if (c.state == State::Idle) {
             sound(world, id, "SPI_IDLE");
@@ -1108,6 +1643,22 @@ void Tzimisce::die(sim::World& world, NpcActions& actions, sim::EntityId id, Cre
     (void)actions;
     sound(world, id, "SPI_DIES");
     say(world, id, "dies");
+    // Event_Killed (0x103be010): what it carries let go, and every ragdoll
+    // within 150 units removed.
+    const sim::EntityId carried = c.carrying ? c.pickup : sim::kNoEntity;
+    drop_body(world, id, c);
+    if (const sim::Entity* e = world.entity(id)) {
+        for (const Body& b : bodies_) {
+            if (b.id != carried && distance(b.origin, e->position()) <= kKillReach) {
+                body_events_.push_back({BodyEvent::Kind::Remove, b.id, {}});
+            }
+        }
+        if (carried != sim::kNoEntity) {
+            if (const Body* b = body(carried); b && distance(b->origin, e->position()) <= kKillReach) {
+                body_events_.push_back({BodyEvent::Kind::Remove, carried, {}});
+            }
+        }
+    }
 }
 
 std::vector<NpcBlow> Tzimisce::update(sim::World& world, NpcActions& actions, sim::Player& player, float time,
@@ -1144,7 +1695,7 @@ std::vector<NpcBlow> Tzimisce::update(sim::World& world, NpcActions& actions, si
     // Its model's events (HandleAnimEvent).
     for (const NpcActions::ModelEvent& ev : actions.take_model_events()) {
         if (const auto it = creations_.find(ev.npc); it != creations_.end() && !it->second.dead_seen) {
-            event(world, ev.npc, it->second, ev.id);
+            event(world, ev.npc, it->second, ev.id, player, time, rng);
         }
     }
     for (auto it = creations_.begin(); it != creations_.end();) {
@@ -1183,7 +1734,7 @@ std::vector<NpcBlow> Tzimisce::update(sim::World& world, NpcActions& actions, si
             c.next_think = time + kThink;
             gather(world, player, id, c, time);
             world.perception().set_fighting(id, c.state == State::Combat);
-            if (const auto state = ideal_state(world, player, id, c); state && *state != c.state) {
+            if (const auto state = ideal_state(world, player, id, c, time); state && *state != c.state) {
                 c.state = *state;
                 c.made_hunt_path = c.made_hunt_path && c.state == State::Hunting;
                 choose(world, actions, player, id, c, time, rng);

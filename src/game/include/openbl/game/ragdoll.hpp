@@ -14,6 +14,7 @@
 #include <array>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace openbl::game {
@@ -46,8 +47,23 @@ public:
     // the ragdoll's root body the impulse at the point struck, kg·units/s):
     // woken, moving and turning by it.
     void push(const formats::Vec3& at, const formats::Vec3& impulse);
+    // Where the body of `bone` puts the bone's origin (the original's
+    // GetPhysObjectForBone and the object's position); nothing if the bone
+    // has no body of its own.
+    std::optional<formats::Vec3> bone_origin(std::string_view bone) const;
+    // Held by `bone`'s body with its origin at `at` until released, as a
+    // phys_animlink holds it to a carrier's bone (the first Tzimisce
+    // creation's hand): that body goes where it is held, the rest hangs
+    // from it. Called each frame with the hand's place; false if the bone
+    // has no body. *OpenBL's:* only its place is held, not its turn.
+    bool hold(std::string_view bone, const formats::Vec3& at);
+    void release() { held_.reset(); }
+    bool held() const { return held_.has_value(); }
+    // Every body set moving at `velocity`, not turning, and released (the
+    // creation's throw: the ragdoll's velocity set as a whole).
+    void launch(const formats::Vec3& velocity);
 
-private:
+  private:
     using Vec3 = std::array<float, 3>;
     using Quat = std::array<float, 4>; // x, y, z, w.
     struct Body {
@@ -82,6 +98,12 @@ private:
     float still_ = 0; // Seconds every body has stayed within reach of its anchor.
     std::vector<Vec3> anchors_; // Where each body was when it last went anywhere.
     bool asleep_ = false;
+    struct Held {
+        std::size_t body = 0;
+        Vec3 from{}, to{}; // The bone origin's place at the last step's end, and where it is now held.
+    };
+    std::optional<Held> held_;
+    std::int32_t body_for(std::string_view bone) const;
 };
 
 } // namespace openbl::game
