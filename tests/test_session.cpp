@@ -495,6 +495,8 @@ TEST_CASE("Options: the key bindings, and config.cfg written and read back") {
     s.windowed = false;
     s.fov = 90.0f;
     s.antialias = 3;
+    s.fps_max = 144.0f;
+    s.vsync = false;
     const std::string text = game::config_text(b, s);
     CHECK(text.find("unbindall") != std::string::npos);
     CHECK(text.find("bind \"w\" \"+jump\"") != std::string::npos);
@@ -517,6 +519,17 @@ TEST_CASE("Options: the key bindings, and config.cfg written and read back") {
     back.run("mat_antialias \"16\"", &read);
     CHECK(game::msaa_samples(read) == 8);
     CHECK(game::msaa_samples(game::Settings{}) == 4);
+    // The frame rate limit: the original's fps_max, 300 by default, held to
+    // engine.dll's 0.1..1000; 0 (or below) is none.
+    CHECK(text.find("fps_max \"144\"") != std::string::npos);
+    CHECK(text.find("mat_vsync \"0\"") != std::string::npos);
+    CHECK(game::frame_interval(game::Settings{}) == doctest::Approx(1.0 / 300.0));
+    back.run("fps_max \"5000\"", &read);
+    CHECK(game::frame_interval(read) == doctest::Approx(0.001));
+    back.run("fps_max \"0.01\"", &read);
+    CHECK(game::frame_interval(read) == doctest::Approx(10.0));
+    back.run("fps_max \"-1\"", &read);
+    CHECK(game::frame_interval(read) == 0.0);
 
     // What they turn into: the gamma ramp's exponent (1 at the default), the
     // LOD metric's stretch (1 at High, 2 at Low).

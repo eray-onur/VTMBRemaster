@@ -9720,6 +9720,34 @@ private:
     float owed_ = 0.0f; // Clock time not yet stepped (negative: stepped ahead of it).
 };
 
+// The options' frame rate limit (fps_max): a frame starts no sooner than
+// the limit's interval after the one before, on a schedule, so the rate
+// holds on average; a frame later than a whole interval starts the
+// schedule again from now. The original's frame filter (engine.dll
+// 0x2008ba30) spins, skipping frames until the interval has passed;
+// OpenBL's sleeps through most of it.
+class FrameLimiter {
+public:
+    // Before a frame: waits out what is left of `interval` seconds (0: none).
+    void wait(double interval) {
+        using Clock = std::chrono::steady_clock;
+        if (interval <= 0.0) {
+            next_.reset();
+            return;
+        }
+        const auto period = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(interval));
+        auto now = Clock::now();
+        if (next_ && now < *next_) {
+            platform::wait_precisely(std::chrono::duration<double>(*next_ - now).count());
+            now = *next_;
+        }
+        next_ = next_ && now - *next_ < period ? *next_ + period : now + period;
+    }
+
+private:
+    std::optional<std::chrono::steady_clock::time_point> next_; // When the next frame may start.
+};
+
 int run(const Options& options) {
     platform::Window window({"VTMBRemastered Viewer", options.width, options.height});
     auto device = rhi::create_vulkan_device(window, {options.validation, options.vsync});
@@ -10084,6 +10112,9 @@ int run(const Options& options) {
             render_thread.join();
             device->set_output_gamma(game::output_gamma(settings)); // The original's gamma ramp.
             apply_msaa();
+            // Vertical sync (OpenBL's): --no-vsync turns it off for the run,
+            // and capture runs keep it on, as they were made.
+            device->set_vsync(options.vsync && (settings.vsync || options.screenshot || options.shots));
             // The field of view (OpenBL's), horizontal at 4:3 as --fov's;
             // --fov and capture runs keep theirs. A shot's and a track's
             // lenses are their own: the view they give back gets it.
@@ -10517,7 +10548,14 @@ int run(const Options& options) {
         // After a level change, once the new map's first frame has run: the
         // parsed models only the last map used are let go.
         bool trim_models = false;
-        while (window.poll_events()) {
+        // Each frame waits out the frame rate limit before it reads the
+        // input; capture runs go as fast as they can.
+        FrameLimiter frame_limiter;
+        auto next_frame = [&] {
+            frame_limiter.wait(interactive ? game::frame_interval(settings) : 0.0);
+            return window.poll_events();
+        };
+        while (next_frame()) {
             if (trim_models && gfs) {
                 render_thread.join();
                 gfs->trim_models();
@@ -10547,7 +10585,7 @@ int run(const Options& options) {
             // --menu-clicks): keys typed into the window while it records
             // would change what it records.
             platform::Input held_input = interactive ? window.input() : platform::Input{};
-            // Alt+Enter: the whole screen or a window, kept as the options' Run in a window.
+            // Alt+Enter: the whole screen or a window, kept as the options' Fullscreen.
             if (window.fullscreen_toggled() && !fixed_screen) {
                 settings.windowed = !settings.windowed;
                 apply_screen();

@@ -98,6 +98,10 @@ private:
     std::string text_;
 };
 
+// Waits `seconds` as closely as the system allows: short sleeps, then a
+// spin for the last of it (the frame rate limit's; needs a Window made).
+void wait_precisely(double seconds);
+
 struct WindowDesc {
     std::string title = "OpenBL";
     std::uint32_t width = 1600;
@@ -121,7 +125,7 @@ public:
     std::pair<int, int> size() const;
     bool minimized() const;
     void set_title(const std::string& title);
-    // The screen (the options' Resolution and Run in a window; OpenBL's).
+    // The screen (the options' Resolution and Fullscreen; OpenBL's).
     // Sizes are in pixels. The full-screen sizes the window's display
     // offers, largest first, each once; and its desktop's.
     std::vector<std::pair<std::uint32_t, std::uint32_t>> display_sizes() const;

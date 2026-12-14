@@ -40,6 +40,16 @@ const char* const kTabTokens[][2] = {{"GameUI_Keyboard", "Keyboard"}, {"GameUI_M
                                      {"GameUI_Audio", "Audio"},       {"GameUI_Video", "Video"},
                                      {"GameUI_Visual", "Visual"},     {"GameUI_Gameplay", "Gameplay"}};
 
+// A frame rate limit as the Video page lists it: "60"; 0 is Unlimited.
+std::string fps_label(float fps) {
+    if (fps == 0.0f) {
+        return "Unlimited";
+    }
+    char buf[16];
+    std::snprintf(buf, sizeof buf, "%g", fps);
+    return buf;
+}
+
 } // namespace
 
 OptionsDialog::OptionsDialog(render::UiRenderer& ui, const formats::Localization& strings, game::KeyTable keys,
@@ -49,6 +59,15 @@ OptionsDialog::OptionsDialog(render::UiRenderer& ui, const formats::Localization
 
 void OptionsDialog::open(const game::Settings& settings, const game::Bindings& bindings, Tab tab) {
     edited_ = settings;
+    // The frame rate limits, Unlimited last; a limit set by hand in
+    // config.cfg goes among them in its order.
+    fps_values_.assign(std::begin(game::kFrameRateLimits), std::end(game::kFrameRateLimits));
+    if (std::find(fps_values_.begin(), fps_values_.end(), edited_.fps_max) == fps_values_.end()) {
+        fps_values_.insert(std::find_if(fps_values_.begin(), fps_values_.end(),
+                                        [&](float v) { return v == 0.0f || v > edited_.fps_max; }),
+                           edited_.fps_max);
+    }
+    fps_choice_ = static_cast<int>(std::find(fps_values_.begin(), fps_values_.end(), edited_.fps_max) - fps_values_.begin());
     bindings_ = bindings;
     keys_ = game::key_bindings(table_, bindings_);
     capturing_ = false;
@@ -118,19 +137,27 @@ std::vector<OptionsDialog::Control> OptionsDialog::controls() {
                 check(40, 104, "GameUI_EnableCaptions", "View Subtitles", s.subtitles),
                 check(40, 128, "GameUI_DSP", "Environmental Effects", s.environmental_effects),
                 check(40, 160, "GameUI_HiSound", "High Quality Audio", s.high_quality_audio)};
-    case Tab::Video:
+    case Tab::Video: {
+        // OpenBL's: the whole screen or a window (ticked: not windowed),
+        // vertical sync and the field of view, under Bump Mapping;
+        // anti-aliasing and the frame rate limit under Resolution (where the
+        // .res places the Image Quality slider the footage lacks).
+        Control fullscreen = check(340, 100, "", "Fullscreen", s.windowed);
+        fullscreen.inverted = true;
+        std::vector<std::string> limits;
+        for (const float v : fps_values_) {
+            limits.push_back(fps_label(v));
+        }
         return {note("GameUI_NotifyVideo", "Changes to video settings will take\neffect the next time you launch\nVampire: Bloodlines."),
                 combo(40, 76, "GameUI_Resolution", "Resolution", s.resolution, resolutions_),
                 check(340, 76, "GameUI_BumpMapping", "Bump Mapping", s.bump_mapping),
-                // OpenBL's: the window or the whole screen ("Run in a
-                // window" is the game's own, unused, string), and the field
-                // of view, under Bump Mapping.
-                check(340, 100, "GameUI_Windowed", "Run in a window", s.windowed),
-                slider(340, 140, 180, "", "Field of View", s.fov, game::kMinFov, game::kMaxFov,
+                std::move(fullscreen),
+                check(340, 124, "", "Vertical sync", s.vsync),
+                slider(340, 164, 180, "", "Field of View", s.fov, game::kMinFov, game::kMaxFov,
                        std::to_string(static_cast<int>(game::kMinFov)), std::to_string(static_cast<int>(game::kMaxFov))),
-                // OpenBL's: anti-aliasing, under Resolution (where the
-                // .res places the Image Quality slider the footage lacks).
-                combo(40, 140, "", "Anti-aliasing", s.antialias, {"Off", "2x", "4x", "8x"})};
+                combo(40, 140, "", "Anti-aliasing", s.antialias, {"Off", "2x", "4x", "8x"}),
+                combo(40, 204, "", "Frame rate limit", fps_choice_, std::move(limits))};
+    }
     case Tab::Visual:
         return {note("GameUI_NotifyVisual", "Changes to visual settings will take\neffect immediately."),
                 combo(40, 76, "GameUI_Shadows", "Shadows", s.shadows,
@@ -223,6 +250,9 @@ OptionsDialog::Action OptionsDialog::click(float x, float y) {
                 if (inside({box.x, box.y + box.h * static_cast<float>(i + 1), box.w, box.h}, x, y)) {
                     *c.choice = static_cast<int>(i);
                 }
+            }
+            if (c.choice == &fps_choice_ && static_cast<std::size_t>(fps_choice_) < fps_values_.size()) {
+                edited_.fps_max = fps_values_[static_cast<std::size_t>(fps_choice_)];
             }
         }
         dropped_.reset();
@@ -452,7 +482,8 @@ void OptionsDialog::draw() {
             const UiRect cb{r.x + b.w, r.y + std::floor((r.h - b.h) / 2), b.h, b.h};
             // Light inside, the tick black (footage).
             box(ui_, cb, UiColor::rgba8(160, 166, 150));
-            if (*c.check) {
+            const bool ticked = *c.check != c.inverted;
+            if (ticked) {
                 const float u = cb.w / 14.0f;
                 for (int k = 0; k < 7; ++k) {
                     // Down from the left to the low point, then up to the right.
@@ -463,7 +494,7 @@ void OptionsDialog::draw() {
             }
             if (caps) {
                 ui_.text(*caps, r.x + px(0, 0, 33, 0).w, r.y + px(0, 0, 0, 19).h, c.label,
-                         *c.check ? kHighlight : kBright);
+                         ticked ? kHighlight : kBright);
             }
             break;
         }

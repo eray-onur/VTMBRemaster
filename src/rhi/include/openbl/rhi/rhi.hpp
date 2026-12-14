@@ -271,6 +271,10 @@ public:
     virtual void set_msaa(std::uint32_t samples) { (void)samples; }
     virtual std::uint32_t msaa() const { return 1; }
 
+    // Vertical sync (OpenBL's option): frames are shown at the display's
+    // refresh, else as soon as they are done; from the next frame.
+    virtual void set_vsync(bool on) { (void)on; }
+
     // Screenshots: the next end_frame() copies the back buffer, and
     // take_capture() waits for that frame and returns the pixels.
     virtual void request_capture() = 0;

@@ -981,6 +981,14 @@ public:
     }
     std::uint32_t msaa() const override { return static_cast<std::uint32_t>(window_samples_); }
 
+    void set_vsync(bool on) override {
+        // The present mode is the swapchain's: made again at the next frame's start.
+        if (on != options_.vsync) {
+            options_.vsync = on;
+            swapchain_dirty_ = true;
+        }
+    }
+
     // The most samples up to `count` (1, 2, 4 or 8) the device draws colour and depth with.
     VkSampleCountFlagBits supported_samples(std::uint32_t count) const {
         for (const VkSampleCountFlagBits s : {VK_SAMPLE_COUNT_8_BIT, VK_SAMPLE_COUNT_4_BIT, VK_SAMPLE_COUNT_2_BIT}) {

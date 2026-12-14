@@ -44,6 +44,13 @@ struct Settings {
     // mat_antialias, the sample count: the original multisamples only when
     // started with -mat_antialias).
     int antialias = 2;
+    // The frame rate limit: the original's fps_max (engine.dll's "Frame rate
+    // limiter", "300"; 0: none), chosen on the Video page (OpenBL's: the
+    // original has no control for it and keeps it out of config.cfg).
+    float fps_max = 300.0f;
+    // OpenBL's: vertical sync (saved as mat_vsync; the original syncs unless
+    // started with -mat_novsync).
+    bool vsync = true;
     // Visual. Defaults and ranges are client.dll's cvars' and gameui.dll's
     // sliders' (docs/UI.md#options).
     int shadows = 3;               // None, Simple, Complex, Soft (cl_v_shadows "3").
@@ -74,6 +81,16 @@ inline float output_gamma(const Settings& s) {
 
 // The samples a pixel the Anti-aliasing choice asks for: 1, 2, 4 or 8.
 inline std::uint32_t msaa_samples(const Settings& s) { return 1u << std::clamp(s.antialias, 0, 3); }
+
+// The Video page's frame rate limits (OpenBL's choices; 0: Unlimited, last).
+inline constexpr float kFrameRateLimits[] = {30, 60, 75, 90, 120, 144, 165, 240, 300, 0};
+
+// The least time between frames fps_max asks for, in seconds; 0 for none.
+// engine.dll's frame filter (0x2008ba30) holds fps_max to 0.1..1000 and
+// lets a frame run only once 1 / that has passed since the last one.
+inline double frame_interval(const Settings& s) {
+    return s.fps_max > 0.0f ? 1.0 / std::clamp(static_cast<double>(s.fps_max), 0.1, 1000.0) : 0.0;
+}
 
 // The geometric detail's LOD scale: engine.dll (0x200a4500) hands
 // StudioRender 2 - clamp(cl_v_geometric_detail, 0, 5) / 5, which stretches

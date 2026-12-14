@@ -174,6 +174,12 @@ std::filesystem::path user_data_dir() {
     return out;
 }
 
+void wait_precisely(double seconds) {
+    if (seconds > 0.0) {
+        SDL_DelayPrecise(static_cast<Uint64>(seconds * 1e9));
+    }
+}
+
 Window::Window(const WindowDesc& desc) {
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         throw std::runtime_error(std::string("SDL_Init failed: ") + SDL_GetError());

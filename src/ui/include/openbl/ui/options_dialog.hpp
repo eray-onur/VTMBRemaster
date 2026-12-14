@@ -49,6 +49,7 @@ private:
         float x, y, w, h;
         std::string label;
         bool* check = nullptr;
+        bool inverted = false; // Ticked when *check is false.
         float* value = nullptr;
         float lo = 0, hi = 1;
         std::string lo_label, hi_label;
@@ -71,6 +72,10 @@ private:
     std::vector<game::KeyBinding> keys_; // The rows, from bindings_.
     std::vector<std::string> resolutions_;
     game::Settings edited_;
+    // The Frame rate limit's choices (game::kFrameRateLimits, with the
+    // settings' own fps_max if it is not one of them) and the one chosen.
+    std::vector<float> fps_values_;
+    int fps_choice_ = 0;
     bool capturing_ = false;
     Tab tab_ = Tab::Keyboard;
     std::optional<std::size_t> dragging_; // A slider, by its index in controls().
