@@ -79,6 +79,13 @@ The cinematics (56 scenes with a `BaseAnim`, 19 also with `MaleAnim` and `Female
 
 `hide_ents` 1 (`0x100826b0`) hides the characters that would spoil the scene while it plays, and shows them again when it ends or is cancelled. The original takes those that hate the player, or have the player for enemy while fighting. OpenBL takes the NPCs whose `player_reaction` is hatred (`D_HT`). The scene's own actors are never hidden.
 
+## Instanced scenes
+
+The game can also play a `.vcd` on one NPC without a map entity: an instanced `scripted_scene` (`0x102c0520`). The haven newscaster tells his stories this way ([news.md](news.md)). OpenBL makes a `logic_choreographed_scene` for it (`SceneEntity::play_on`):
+- every actor the scene names is that NPC;
+- it is removed when it ends or is cancelled;
+- a save keeps it, and whose it is.
+
 ## Not built
 
 - `force_lod_2` (a networked flag the client was not read for). `force_lod`, without the `_2`, is read by nothing.

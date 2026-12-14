@@ -63,6 +63,18 @@ public:
     // How many times ScriptUnhide has reached it (CBaseEntity::Unhide, which
     // clears EF_NODRAW whatever set it: a zombie not yet out of the ground).
     std::uint32_t unhides() const { return unhides_; }
+    // Its sounds unheard (CBaseEntity's m_bFakeSilence: SetFakeSilence,
+    // vampire.dll 0x100a8fc0, its input 0x100a9120). The original's client
+    // places them at (4096, 4096, 4096) (C_BaseEntity's
+    // GetSoundSpatialization, client.dll 0x100a3010): they play on, out of
+    // hearing (World::sound_position). A haven's newscaster while its TV is
+    // off, a radio switched off.
+    bool fake_silent() const { return fake_silence_; }
+    void set_fake_silence(bool silent) { fake_silence_ = silent; }
+    // Where its sounds come from instead of itself (m_hSoundOverrideEnt:
+    // SetSoundOverrideEnt by name, 0x100a8e00; the client's sound origin,
+    // 0x1009f5d0): a haven's newscaster, heard from its TV. Empty: none.
+    const std::string& sound_override() const { return sound_override_; }
     // An NPC DisableThink 1 holds (Npc::input): it does nothing and keeps
     // what it plays (CAI_BaseNPCTroika::NPCThink leaves at once, 0x10292e58).
     // Read once until the keyvalues change: loops over every entity ask it
@@ -265,6 +277,8 @@ private:
     std::optional<double> next_think_;
     bool hidden_ = false;
     std::uint32_t unhides_ = 0;
+    bool fake_silence_ = false;
+    std::string sound_override_; // m_iszScriptedSoundOverrideEnt: a name.
     bool removed_ = false;
     std::int32_t skin_ = -1;
     std::optional<Animation> animation_;

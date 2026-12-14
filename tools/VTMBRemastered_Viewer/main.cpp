@@ -3061,6 +3061,9 @@ public:
                 for (const auto& [portal, open] : simulation_->portals()) {
                     visibility_->set_portal_open(static_cast<std::uint16_t>(portal), open);
                     main_visibility_->set_portal_open(static_cast<std::uint16_t>(portal), open);
+                    for (const auto& m : monitor_visibility_) {
+                        m->set_portal_open(static_cast<std::uint16_t>(portal), open);
+                    }
                 }
             }
         }
@@ -3099,6 +3102,26 @@ public:
             // whole map: it sees what the player's eyes see instead.
             if (main_visibility_->sees_all_clusters() && walking_ && simulation_->player()) {
                 main_visibility_->update(simulation_->player()->eye(), to_array(projection * view));
+            }
+            // What each monitor's camera sees: its characters are animated
+            // too (record() draws its picture), as a haven's newscaster.
+            const auto& monitors = world_->monitors();
+            while (monitor_visibility_.size() < monitors.size()) {
+                auto& m = monitor_visibility_.emplace_back(std::make_unique<formats::ViewVisibility>(bsp_));
+                for (const formats::BspAreaPortal& portal : bsp_.area_portals) {
+                    const auto it = simulation_->portals().find(portal.key);
+                    m->set_portal_open(portal.key, !area_portals_ || (it != simulation_->portals().end() && it->second));
+                }
+            }
+            monitor_seen_.clear();
+            for (std::size_t i = 0; i < monitors.size(); ++i) {
+                const render::MonitorView& m = monitors[i];
+                const glm::vec3 eye(m.origin[0], m.origin[1], m.origin[2]);
+                const glm::vec3 at(m.look_at[0], m.look_at[1], m.look_at[2]);
+                glm::mat4 p = glm::perspective(glm::radians(m.fov), 1.0f, 2.0f, 65536.0f);
+                p[1][1] *= -1.0f;
+                monitor_visibility_[i]->update(m.origin, to_array(p * glm::lookAt(eye, at, glm::vec3(0, 0, 1))));
+                monitor_seen_.push_back(monitor_visibility_[i].get());
             }
         }
         lap("draw: visibility");
@@ -3178,7 +3201,7 @@ public:
                 }
             }
             lap("draw: characters before update");
-            characters_->update(time, main_visibility_.get());
+            characters_->update(time, main_visibility_.get(), monitor_seen_);
             lap("draw: characters update");
             update_gaze(time);
             handle_anim_events(time);
@@ -3788,6 +3811,8 @@ private:
     // What the view being drawn can see (null with --no-cull), and what the
     // main camera sees (for animating characters).
     std::unique_ptr<formats::ViewVisibility> visibility_, main_visibility_;
+    std::vector<std::unique_ptr<formats::ViewVisibility>> monitor_visibility_; // Each monitor's camera's.
+    std::vector<const formats::ViewVisibility*> monitor_seen_;
     const formats::ViewVisibility* view_visibility(const formats::Vec3& eye, const std::array<float, 16>& m) {
         if (!visibility_) {
             return nullptr;

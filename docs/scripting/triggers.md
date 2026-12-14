@@ -98,4 +98,4 @@ The Bloodlines handler was not read; this is Source's.
 
 ## Not yet
 
-What the census of the Steam maps still finds unhandled, by maps affected: `logic_choreographed_scene` (5), the newscaster's `SetFakeSilence` (5), `env_physimpact` (1,899 calls in 3 maps). Switches, buttons, animated props, `point_teleport` and `env_shake` are in [props.md](props.md); the player's controller NPC in [scripted_sequences.md](scripted_sequences.md#the-players-puppet); the cutscene camera in [camera_tracks.md](camera_tracks.md).
+What the census of the Steam maps still finds unhandled, by maps affected: `logic_choreographed_scene` (5), `env_physimpact` (1,899 calls in 3 maps). Switches, buttons, animated props, `point_teleport` and `env_shake` are in [props.md](props.md); the player's controller NPC in [scripted_sequences.md](scripted_sequences.md#the-players-puppet); the cutscene camera in [camera_tracks.md](camera_tracks.md).

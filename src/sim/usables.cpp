@@ -1,12 +1,14 @@
-// Things the player uses: door knobs, buttons, switches and items lying about.
+// Things the player uses: door knobs, buttons, switches, radios and items lying about.
 
 #include "classes.hpp"
+#include "openbl/formats/keyvalues.hpp"
 #include "openbl/sim/filters.hpp"
 
 #include "openbl/sim/disciplines.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/sound.hpp"
 #include "openbl/sim/terminal_state.hpp"
+#include "openbl/vfs/game_filesystem.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -804,6 +806,114 @@ public:
     EntityId activator_ = kNoEntity;
 };
 
+// prop_radio (CPropRadio, vampire.dll; vtable 0x1048e1c4, datadesc
+// 0x105b41b0): a stereo playing Deb of Night's show (docs/scripting/props.md#radios).
+// Its show is the first "Show" of vdata/system/Radio_Data.txt whose
+// "dependency" (Python) holds (Precache, 0x1022bd60), chosen again whenever
+// the map is loaded or entered again (World::revisit here). It plays from
+// the radio as the map starts (Activate, 0x1022c4a0) and goes on whether
+// the radio is on or off: off, it is unheard (SetFakeSilence, 0x100a8fc0:
+// Entity::fake_silent), so turned on again the show is further along. Its
+// "volume" is clamped to 0.01..1 and its "radius" to 1..10000 (Spawn,
+// 0x1022c220), heard to that radius (0x10228350, soundlevel_for_radius).
+// Spawnflag 1 starts it on.
+// Used (0x1022c680), it turns on if off, off if on; Activate and Deactivate
+// (0x1022c860, 0x1022c920) turn it if it is not that way already. Each turn
+// (SetState, 0x1022c750) plays the switch scheme's on or off of its
+// "soundgroup" (0x1022bf10); no radio names one, and the scheme's folder
+// itself has neither, so none is heard. It glows highlights/default
+// (0x1022c180) with its use_icon (0x1022c0e0), none in any map.
+// OpenBL's: the show loops (the files are radio_loop_N.mp3; whether the
+// original's ends after one play is not known).
+class PropRadio final : public Entity {
+public:
+    PropRadio(EntityId id, formats::BspEntityPairs kv) : Entity(id, std::move(kv)), on_((spawnflags() & 1) != 0) {
+        set_fake_silence(!on_);
+    }
+    float use_radius() const override { return kPropUseRadius; }
+    bool can_use() const override { return true; }
+    void activate(World& world) override { start_show(world); }
+    void revisit(World& world, bool) override { start_show(world); }
+    bool use(World& world, EntityId) override {
+        turn(world, !on_);
+        return true;
+    }
+    bool input(World& world, std::string_view name, std::string_view, EntityId, EntityId) override {
+        if (iequals(name, "Activate")) {
+            if (!on_) {
+                turn(world, true);
+            }
+        } else if (iequals(name, "Deactivate")) {
+            if (on_) {
+                turn(world, false);
+            }
+        } else {
+            return false;
+        }
+        return true;
+    }
+    void restore(World& world, const SavedFields& saved) override {
+        Entity::restore(world, saved);
+        on_ = saved_int(saved, "m_bActivated") != 0;
+    }
+    void save_state(formats::KvNode& out) const override {
+        Entity::save_state(out);
+        formats::add_value(out, "on", on_ ? "1" : "0");
+    }
+    void load_state(World& world, const formats::KvNode& in) override {
+        Entity::load_state(world, in);
+        on_ = formats::value_of(in, "on") == "1";
+    }
+
+private:
+    // The show, from the start (as the original's Activate emits it anew).
+    void start_show(World& world) {
+        world.stop_sound(sound_);
+        sound_ = 0;
+        Sound s;
+        s.path = show(world);
+        if (s.path.empty()) {
+            return;
+        }
+        s.source = id();
+        s.owner = id();
+        s.volume = std::clamp(number("volume", 0.0f), 0.01f, 1.0f);
+        s.soundlevel = soundlevel_for_radius(std::clamp(number("radius", 0.0f), 1.0f, 10000.0f));
+        s.loop = true;
+        sound_ = world.start_sound(std::move(s));
+    }
+    std::string show(World& world) const {
+        const vfs::GameFileSystem* files = world.files();
+        const auto data = files ? files->read("vdata/system/radio_data.txt") : std::nullopt;
+        if (!data) {
+            return {};
+        }
+        const auto doc =
+            formats::parse_keyvalues(std::string_view(reinterpret_cast<const char*>(data->data()), data->size()));
+        for (const formats::KvNode& root : doc.roots) {
+            for (const formats::KvNode& b : root.children) {
+                const formats::KvNode* dependency = b.is_block && iequals(b.key, "Show") ? b.find("dependency") : nullptr;
+                const formats::KvNode* filename = dependency ? b.find("filename") : nullptr;
+                if (filename && world.check_script(dependency->value, {id(), kNoEntity}).value_or(false)) {
+                    return filename->value;
+                }
+            }
+        }
+        return {};
+    }
+    void turn(World& world, bool on) {
+        const std::string_view group = value("soundgroup");
+        world.play_sound(id(), world.scheme_sound(group.empty() ? std::string("usable/switches")
+                                                                : "usable/switches/" + std::string(group),
+                                                  on ? "on" : "off"));
+        on_ = on;
+        set_fake_silence(!on);
+    }
+
+    bool on_;
+    SoundId sound_ = 0;
+};
+
 } // namespace
 
 std::unique_ptr<Entity> make_item(EntityId id, formats::BspEntityPairs kv) {
@@ -821,6 +931,7 @@ void add_usable_classes(EntityClasses& classes) {
     classes["prop_keypad"] = make<Computer>();
     classes["item_container_lock"] = make<Lock>();
     classes["func_button"] = make<FuncButton>();
+    classes["prop_radio"] = make<PropRadio>();
 }
 
 namespace {
@@ -985,7 +1096,9 @@ std::optional<World::UseIcon> World::use_icon(EntityId target) const {
             icon.highlight = "highlights/weapon";
         }
     }
-    if (icon.material.empty()) {
+    // A radio glows with no icon (none in any map): CPropRadio's highlight
+    // (0x1022c180) is always 1, highlights/default. The HUD shows no icon.
+    if (icon.material.empty() && e->classname() != "prop_radio") {
         return std::nullopt;
     }
     return icon;

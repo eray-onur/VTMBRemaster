@@ -102,6 +102,8 @@ The gain at a distance is `engine.dll`'s (Source's `SND_GetGain`, with `snd_refd
 
 It is panned across two speakers as Source does: right = gain (1 + *d*) / 2, left = gain (1 − *d*) / 2, *d* being the listener's right axis dotted with the direction to the sound. Sounds heard everywhere, and sounds on the player itself (the scheme tracks), are in front. OpenBL plays everything at twice those levels, so that a sound in front is at its full volume, and clips the mix as the original's mixer does. The listener is where the view is drawn from (the third-person camera when it is behind the player).
 
+**Heard from elsewhere, or not at all.** Any entity's sounds can be heard from another entity (`SetSoundOverrideEnt`), or play on unheard (`SetFakeSilence`, which puts them at 4096, 4096, 4096). The haven TVs and the stereos work this way ([scripting/news.md](scripting/news.md#fake-silence-and-the-sound-override); `World::sound_position`).
+
 ### Occlusion
 
 A sound behind walls is quieter (`engine.dll` `0x2011a6a8`..`0x2011aec1`; `game::obscured_target`, applied by `game::SoundPlayer`):

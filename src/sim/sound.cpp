@@ -386,6 +386,33 @@ formats::Vec3 World::sound_position(const Sound& sound) const {
     if (!e) {
         return sound.origin;
     }
+    // Unheard (SetFakeSilence): where the original's client puts it
+    // (C_BaseEntity::GetSoundSpatialization, client.dll 0x100a3010), far
+    // out of hearing; it plays on.
+    if (e->fake_silent()) {
+        return {4096.0f, 4096.0f, 4096.0f};
+    }
+    // Heard from another (SetSoundOverrideEnt): from that one's origin
+    // (0x1009f5d0), raised by the middle of its own model's bounds as the
+    // client raises any model's sound (0x100a3128).
+    if (const std::string& name = e->sound_override(); !name.empty()) {
+        const auto found = find_by_name(name);
+        if (const Entity* o = found.empty() ? nullptr : entity(found.front()); o && !o->removed()) {
+            formats::Vec3 at = o->position();
+            const std::string_view model = e->value("model");
+            const auto file = model.empty() || model.starts_with('*')
+                                  ? nullptr
+                                  : model_file(formats::normalize_game_path(model));
+            if (file && file->hull_max[2] > file->hull_min[2]) {
+                for (int i = 0; i < 3; ++i) {
+                    at[i] += (file->hull_min[i] + file->hull_max[i]) * 0.5f;
+                }
+            } else {
+                at[2] += sound.height;
+            }
+            return at;
+        }
+    }
     // A brush entity (a door, a train) is heard from its middle. Its
     // model's box is about its origin: a door with an origin brush (every
     // door that turns) has it at its hinge, and its middle is the box's

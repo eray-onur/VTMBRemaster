@@ -15,6 +15,8 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <map>
 #include <string>
@@ -1038,4 +1040,156 @@ TEST_CASE("Ocean House integration: the basement ghost runs under the pipes to h
     CHECK_FALSE(placed);
     CHECK(furthest > -500.0f); // Past the pipes.
     CHECK(gone);
+}
+
+TEST_CASE("Newscaster integration: a haven's TV news tells one story after another, from the TV when it is on") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    std::string text;
+    // The scene playing on the newscaster, if one is.
+    const auto story = [](const sim::World& world, sim::EntityId anchor) -> const sim::SceneEntity* {
+        for (sim::EntityId id = 0; id < world.entity_count(); ++id) {
+            const auto* s = dynamic_cast<const sim::SceneEntity*>(world.entity(id));
+            if (s && !s->removed() && s->playing() &&
+                std::find(s->actors().begin(), s->actors().end(), anchor) != s->actors().end()) {
+                return s;
+            }
+        }
+        return nullptr;
+    };
+    const auto stem = [](std::string_view path) {
+        std::string s(path);
+        std::replace(s.begin(), s.end(), '\\', '/');
+        s = s.substr(s.find_last_of('/') + 1);
+        return s.substr(0, s.rfind('.'));
+    };
+    {
+        game::Session session(fs, {"Gangrel", false, [](std::string_view) {}, {}});
+        session.start("sm_apartment_1");
+        sim::World& world = session.world();
+        world.spawn_player();
+        session.advance(0.5);
+        const auto found = world.find_by_name("newscaster");
+        REQUIRE(found.size() == 1);
+        const sim::EntityId anchor = found.front();
+        const sim::Entity& n = *world.entity(anchor);
+        CHECK(n.classname() == "npc_VNewscaster");
+        CHECK(session.scripts().eval("IsPCMalk()") == "0"); // The stories' Malkavian takes test it.
+        // The map's logic_auto: silent, heard from the TV.
+        CHECK(n.fake_silent());
+        CHECK(n.sound_override() == "tv_prop");
+
+        // A story plays: a scene on him, his line (the scene's .vcd's own).
+        const sim::SceneEntity* first = story(world, anchor);
+        REQUIRE(first);
+        const std::string told = stem(first->value("SceneFile"));
+        CHECK(told.starts_with("line"));
+        const sim::SoundId said = world.voice(anchor);
+        REQUIRE(said);
+        CHECK(stem(world.sounds().at(said).path) == told);
+        // Unheard while the TV is off, far away; on, from the TV, raised by
+        // the middle of his model's bounds.
+        CHECK(world.sound_position(world.sounds().at(said))[0] == 4096.0f);
+        CHECK(world.fire_input(anchor, "SetFakeSilence", "0", sim::kNoEntity, sim::kNoEntity));
+        const formats::Vec3 tv = world.entity(world.find_by_name("tv_prop").front())->position();
+        const formats::Vec3 heard = world.sound_position(world.sounds().at(said));
+        CHECK(std::hypot(heard[0] - tv[0], heard[1] - tv[1]) < 16.0f); // (The bounds' middle is off his origin.)
+        CHECK(heard[2] > tv[2] + 20.0f);
+        CHECK(heard[2] < tv[2] + 60.0f);
+
+        // At its end the next begins, and the one told is gone.
+        const sim::EntityId first_id = first->id();
+        session.advance(first->end_time() - first->time_in(world) + 0.5);
+        CHECK(world.entity(first_id)->removed());
+        const sim::SceneEntity* next = story(world, anchor);
+        REQUIRE(next);
+        CHECK(next->id() != first_id);
+
+        // Saved mid-story.
+        session.advance(2.0);
+        text = session.save_game({0.0f, 0.0f}, "Haven");
+    }
+    game::Session session(fs, {"Gangrel", false, [](std::string_view) {}, {}});
+    session.load_game(text);
+    session.advance(0.5);
+    sim::World& world = session.world();
+    const sim::EntityId anchor = world.find_by_name("newscaster").front();
+    CHECK_FALSE(world.entity(anchor)->fake_silent()); // As it was left: the TV on.
+    CHECK(world.entity(anchor)->sound_override() == "tv_prop");
+    const sim::SceneEntity* playing = story(world, anchor);
+    REQUIRE(playing);
+    CHECK(playing->time_in(world) > 2.0);
+    // Over, the next.
+    const sim::EntityId was = playing->id();
+    session.advance(playing->end_time() - playing->time_in(world) + 0.5);
+    const sim::SceneEntity* next = story(world, anchor);
+    REQUIRE(next);
+    CHECK(next->id() != was);
+}
+
+TEST_CASE("Newscaster integration: a Malkavian talks back to the pawnshop haven's TV") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {"Malkavian", false, [](std::string_view) {}, {}});
+    session.start("sm_pawnshop_1");
+    sim::World& world = session.world();
+    world.spawn_player();
+    session.advance(0.5);
+    const sim::EntityId caster = world.find_by_name("newscaster").front();
+    // At the start the news has four stories: line1, line11 and line21 of
+    // Newscaster_Main.txt and line301 of the side's. line11 has a take for a
+    // Malkavian (IsPCMalk()), and a Malkavian hears that one.
+    CHECK(session.scripts().eval("IsPCMalk()") == "1");
+    {
+        std::vector<std::string> told;
+        for (int n = 0; n < 16; ++n) {
+            const sim::SceneEntity* playing = nullptr;
+            for (sim::EntityId id = 0; id < world.entity_count(); ++id) {
+                const auto* s = dynamic_cast<const sim::SceneEntity*>(world.entity(id));
+                if (s && !s->removed() && s->playing() && s->actors().size() == 1 && s->actors().front() == caster) {
+                    playing = s;
+                }
+            }
+            REQUIRE(playing);
+            std::string file(playing->value("SceneFile"));
+            std::transform(file.begin(), file.end(), file.begin(), [](unsigned char c) { return std::tolower(c); });
+            told.push_back(file.substr(file.find_last_of("\\/") + 1));
+            if (told.back().starts_with("line11_")) {
+                break;
+            }
+            session.advance(playing->end_time() - playing->time_in(world) + 0.5);
+        }
+        INFO(told.back());
+        CHECK(told.back() == "line11_col_n.vcd");
+    }
+    // The map's logic_auto runs malkTalkToTV() at once; past Story_State 65,
+    // a hidden pedestrian takes the newscaster's name and his trigger opens.
+    REQUIRE(session.scripts().exec("G.Story_State = 65\nG.News_Spoke = 0\nmalkTalkToTV()"));
+    const auto named = world.find_by_name("newscaster");
+    REQUIRE(named.size() == 1);
+    const sim::EntityId malk = named.front();
+    CHECK(world.entity(malk)->classname() == "npc_VPedestrian");
+    CHECK_FALSE(world.entity(malk)->hidden());
+    CHECK(world.entity(caster)->hidden());
+    CHECK(world.find_by_name("newscaster_break") == std::vector<sim::EntityId>{caster});
+
+    // Walking into malk_tv_trigger turns the TV on, and the pedestrian talks
+    // from it.
+    sim::Player& player = *world.player();
+    REQUIRE(player.teleport(world, {-1859.5f, -2565.5f, 160.0f}));
+    for (int i = 0; i < 60 && !session.dialogue(); ++i) {
+        player.move(world, {}, 1.0f / 60.0f);
+        session.advance(1.0 / 60.0);
+    }
+    REQUIRE(session.dialogue());
+    CHECK(session.dialogue()->npc() == malk);
+    CHECK_FALSE(world.entity(malk)->fake_silent());
+    CHECK(world.entity(malk)->sound_override() == "tv_prop");
+    CHECK_FALSE(world.entity(world.find_by_name("tv_screen").front())->hidden());
 }

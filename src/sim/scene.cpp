@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <random>
 #include <string>
 
 namespace openbl::sim {
@@ -50,6 +51,9 @@ void SceneEntity::activate(World& world) {
 }
 
 EntityId SceneEntity::find_actor(World& world, std::string_view name) const {
+    if (owner_ != kNoEntity) {
+        return owner_;
+    }
     // FindNamedEntity (0x10083cd0).
     if (iequals(name, "Player") || iequals(name, "!player")) {
         return world.player() ? world.player()->id() : kNoEntity;
@@ -90,6 +94,15 @@ bool SceneEntity::input(World& world, std::string_view name, std::string_view pa
         cancel(world);
     }
     return Entity::input(world, name, parameter, activator, caller);
+}
+
+void SceneEntity::play_on(World& world, EntityId owner) {
+    owner_ = owner;
+    if (scene_ && !playing_) {
+        start(world);
+    } else if (!scene_) {
+        world.remove(id());
+    }
 }
 
 void SceneEntity::start(World& world) {
@@ -229,6 +242,9 @@ void SceneEntity::finish(World& world) {
     set_next_think(std::nullopt);
     fire_output(world, "OnCompletion", id());
     unhide(world);
+    if (owner_ != kNoEntity) {
+        world.remove(id());
+    }
 }
 
 void SceneEntity::cancel(World& world) {
@@ -242,6 +258,9 @@ void SceneEntity::cancel(World& world) {
     set_next_think(std::nullopt);
     unhide(world);
     fire_output(world, "OnCanceled", id());
+    if (owner_ != kNoEntity) {
+        world.remove(id());
+    }
 }
 
 void SceneEntity::unhide(World& world) {
@@ -254,6 +273,9 @@ void SceneEntity::unhide(World& world) {
 
 void SceneEntity::save_state(formats::KvNode& out) const {
     Entity::save_state(out);
+    if (owner_ != kNoEntity) {
+        formats::add_number(out, "owner", owner_);
+    }
     if (!playing_) {
         return;
     }
@@ -281,6 +303,8 @@ void SceneEntity::save_state(formats::KvNode& out) const {
 
 void SceneEntity::load_state(World& world, const formats::KvNode& in) {
     Entity::load_state(world, in);
+    owner_ = formats::value_of(in, "owner").empty() ? kNoEntity
+                                                    : static_cast<EntityId>(formats::number_of(in, "owner"));
     playing_ = formats::value_of(in, "playing") == "1";
     if (!playing_) {
         return;
@@ -314,8 +338,148 @@ void SceneEntity::load_state(World& world, const formats::KvNode& in) {
     set_next_think(world.time());
 }
 
+namespace {
+
+// npc_VNewscaster (CNPC_VNewscaster, vampire.dll; vtable 0x104bf634): the
+// anchor of the news in a haven's hidden studio, seen on its TV through a
+// point_camera (docs/scripting/news.md). Each think (its NPCThink,
+// 0x103a05b0, then 0x103a0670) it reads its stories once there is a player
+// (0x103a0ab0): vdata/system/Newscaster_Main.txt's and
+// Newscaster_Side.txt's "Story" blocks. A story's "Version"s (four at
+// most, 0x103a07f0) are tried in order and the first whose "dependency"
+// holds, or has none, is the one it tells; a story none of whose versions
+// holds is dropped. Its place in each list starts at random. Then, while
+// it is not playing a scene (0x102c1170), it plays the next story: a
+// number from 0 to the stories in both, main below the main stories'
+// count, else side, each list taken in turn from where it was. A story is
+// its .vcd played as its own scene (0x102c0520, SceneEntity::play_on), so
+// one follows another for as long as the map runs. The stories are read
+// again each time the map is loaded or entered (the original's are not
+// saved): revisit here.
+class Newscaster final : public Entity {
+public:
+    using Entity::Entity;
+
+    void activate(World& world) override {
+        Entity::activate(world);
+        set_next_think(world.time() + kThink);
+    }
+    void revisit(World& world, bool) override {
+        loaded_ = false;
+        main_.clear();
+        side_.clear();
+        if (!next_think()) {
+            set_next_think(world.time() + kThink);
+        }
+    }
+    void think(World& world) override {
+        set_next_think(world.time() + kThink);
+        if (!loaded_) {
+            if (!world.player()) {
+                return;
+            }
+            load(world);
+        }
+        if (const auto* s = dynamic_cast<const SceneEntity*>(world.entity(scene_)); s && !s->removed() && s->playing()) {
+            return;
+        }
+        const std::size_t a = main_.size(), b = side_.size();
+        if (a + b == 0) {
+            return;
+        }
+        const std::size_t r = std::uniform_int_distribution<std::size_t>(0, a + b)(world.sound_rng());
+        if (r < a) {
+            main_at_ = (main_at_ + 1) % a;
+            play(world, main_[main_at_]);
+        } else if (b != 0) {
+            side_at_ = (side_at_ + 1) % b;
+            play(world, side_[side_at_]);
+        }
+    }
+    void save_state(formats::KvNode& out) const override {
+        Entity::save_state(out);
+        if (scene_ != kNoEntity) {
+            formats::add_number(out, "scene", scene_);
+        }
+    }
+    void load_state(World& world, const formats::KvNode& in) override {
+        Entity::load_state(world, in);
+        scene_ = formats::value_of(in, "scene").empty() ? kNoEntity
+                                                        : static_cast<EntityId>(formats::number_of(in, "scene"));
+    }
+
+private:
+    static constexpr double kThink = 0.1;
+
+    void load(World& world) {
+        loaded_ = true;
+        main_ = stories(world, "vdata/system/newscaster_main.txt");
+        side_ = stories(world, "vdata/system/newscaster_side.txt");
+        auto& rng = world.sound_rng();
+        main_at_ = main_.empty() ? 0 : std::uniform_int_distribution<std::size_t>(0, main_.size() - 1)(rng);
+        side_at_ = side_.empty() ? 0 : std::uniform_int_distribution<std::size_t>(0, side_.size() - 1)(rng);
+    }
+    // Each story's version that holds: its .vcd (empty: it names none).
+    std::vector<std::string> stories(World& world, const std::string& file) const {
+        std::vector<std::string> out;
+        const vfs::GameFileSystem* files = world.files();
+        const auto data = files ? files->read(file) : std::nullopt;
+        if (!data) {
+            return out;
+        }
+        const auto doc =
+            formats::parse_keyvalues(std::string_view(reinterpret_cast<const char*>(data->data()), data->size()));
+        for (const formats::KvNode& root : doc.roots) {
+            for (const formats::KvNode& story : root.children) {
+                if (!story.is_block || !iequals(story.key, "Story")) {
+                    continue;
+                }
+                // The first "Version" and every key after it, four at most.
+                int versions = 0;
+                bool from = false;
+                for (const formats::KvNode& v : story.children) {
+                    from = from || iequals(v.key, "Version");
+                    if (!from || versions >= 4) {
+                        continue;
+                    }
+                    ++versions;
+                    const formats::KvNode* dependency = v.find("dependency");
+                    const formats::KvNode* filename = v.find("filename");
+                    if (!dependency || dependency->value.empty() ||
+                        world.check_script(dependency->value, {id(), kNoEntity}).value_or(false)) {
+                        out.push_back(filename ? filename->value : std::string());
+                        break;
+                    }
+                }
+            }
+        }
+        return out;
+    }
+    void play(World& world, const std::string& file) {
+        if (file.empty()) {
+            return;
+        }
+        formats::BspEntityPairs pairs;
+        pairs.emplace_back("classname", "logic_choreographed_scene");
+        pairs.emplace_back("SceneFile", file);
+        scene_ = world.create(std::move(pairs));
+        world.spawn(scene_);
+        if (auto* s = dynamic_cast<SceneEntity*>(world.entity(scene_))) {
+            s->play_on(world, id());
+        }
+    }
+
+    bool loaded_ = false;
+    std::vector<std::string> main_, side_;
+    std::size_t main_at_ = 0, side_at_ = 0;
+    EntityId scene_ = kNoEntity;
+};
+
+} // namespace
+
 void add_scene_classes(EntityClasses& classes) {
     classes["logic_choreographed_scene"] = make<SceneEntity>();
+    classes["npc_vnewscaster"] = make<Newscaster>();
 }
 
 } // namespace openbl::sim

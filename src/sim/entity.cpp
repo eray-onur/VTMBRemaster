@@ -270,6 +270,12 @@ void Entity::restore(World& world, const SavedFields& saved) {
         set_hidden(hidden);
         world.touch();
     }
+    // Its sounds (CBaseEntity's datadesc, 0x100a22f0): unheard, and the name
+    // of what they come from (the handle beside it is found again by it).
+    fake_silence_ = saved_int(saved, "m_bFakeSilence") != 0;
+    if (const auto it = saved.find("m_iszScriptedSoundOverrideEnt"); it != saved.end()) {
+        sound_override_ = it->second->as_string();
+    }
 }
 
 namespace {
@@ -303,6 +309,12 @@ void Entity::save_state(formats::KvNode& out) const {
     }
     if (removed_) {
         formats::add_value(out, "removed", "1");
+    }
+    if (fake_silence_) {
+        formats::add_value(out, "fake_silence", "1");
+    }
+    if (!sound_override_.empty()) {
+        formats::add_value(out, "sound_override", sound_override_);
     }
     if (!spawned_) {
         formats::add_value(out, "unspawned", "1");
@@ -385,6 +397,8 @@ void Entity::load_state(World& world, const formats::KvNode& in) {
     if (const std::string_view hidden = formats::value_of(in, "hidden"); !hidden.empty()) {
         hidden_ = hidden == "1";
     }
+    fake_silence_ = formats::value_of(in, "fake_silence") == "1";
+    sound_override_ = std::string(formats::value_of(in, "sound_override"));
     skin_ = static_cast<std::int32_t>(formats::number_of(in, "skin", skin_));
     motion_.reset();
     if (const std::string text(formats::value_of(in, "motion")); !text.empty()) {
@@ -526,6 +540,17 @@ bool Entity::common_input(World& world, std::string_view name, std::string_view 
     }
     if (iequals(name, "SetDefaultDialogCamera")) {
         set_value("default_camera", std::string(parameter)); // 0x102c2910.
+        return true;
+    }
+    if (iequals(name, "SetFakeSilence")) {
+        // 0x100a9120: an integer, not 0 silent.
+        fake_silence_ = std::atoi(std::string(parameter).c_str()) != 0;
+        return true;
+    }
+    if (iequals(name, "SetSoundOverrideEnt")) {
+        // 0x100a8e00: the name kept, the entity found by it when heard
+        // (World::sound_position); a name nothing has, none.
+        sound_override_ = std::string(parameter);
         return true;
     }
     if (iequals(name, "ScriptHide") || iequals(name, "ScriptUnhide")) {

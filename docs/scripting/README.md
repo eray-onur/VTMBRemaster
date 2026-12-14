@@ -58,7 +58,9 @@ Every name below is imported into `__main__`, so scripts call them bare or as `_
 | `ccmd.NAME = "ARGS"` | Runs the console command NAME with those arguments (`__main__.ccmd.holster = ""`; the Unofficial Patch's `vamputil.py` runs its `cfg/autoexec.cfg` aliases so: `c.Lost = ""`, `c.incVision = ""`, `ccmd.npc_ignore_player = 1`). | The line queues for the game (`PythonHost::take_console_commands`); the CLI's `sim` lists them. The viewer carries out `createplayer` (character creation, [UI.md](../UI.md#character-creation)) and prints the rest as `console: …` |
 | `ccmd.NAME` (read) | Runs the console command NAME with no arguments (`engine.dll` `0x200da640`): `sp_genesisdevice_1`'s trigger runs `ccmd.createplayer`. The original then returns NULL with no exception set, which Python reports as a `SystemError` once the command is queued | Queued the same way; OpenBL returns `None` |
 | `cvar.NAME`, `cvar.NAME = VALUE` | A console variable, read and set (the patch's `cvar.sv_runscale = 1.2`, `cvar.feedvision = 0`, `__main__.cvar.name` for the player's name). | A table (`set_cvar`, `cvar`): reads give what the game or a script set, as a string, and an unknown name raises `AttributeError`; the viewer sets `name` to the character's |
-| `SquadSeesPlayer`, `IsPCMalk`, `OneOfSet`, the `*_Open` flags | Named in the DLL; unused by the shipped scripts or not yet understood. | No |
+| `IsPCMalk()` | 1 if the player is Malkavian, otherwise 0; `None` with no player (`0x10196bb0`: the player's character template against `Player_Malkavian`). Nine news stories test it ([news.md](news.md)). | Yes, by the player's clan |
+| `OneOfSet(which, of)` | 1 for one of `of` choices a frame ([formats/dialogue.md](../formats/dialogue.md)). | Yes |
+| `SquadSeesPlayer`, the `*_Open` flags | Named in the DLL; unused by the shipped scripts or not yet understood. | No |
 
 ## Entities
 

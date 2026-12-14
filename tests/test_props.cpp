@@ -750,3 +750,99 @@ TEST_CASE("Doors integration: a door and its knobs are one thing to use, the kno
     CHECK(aim(at_east) == west);
     CHECK(aim({-2086.0f, -2590.0f, 205.0f}) == west);
 }
+
+TEST_CASE("Props integration: the pawnshop's radio plays Deb of Night's show, on and off, and keeps it in a save") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    std::string text;
+    {
+        game::Session session(fs, {"Gangrel", false, [](std::string_view) {}, {}});
+        session.start("sm_pawnshop_1");
+        sim::World& world = session.world();
+        sim::Player& player = world.spawn_player();
+        session.advance(0.5);
+        // Radio1: spawnflag 1 (on), volume 1, radius 800, facing yaw 14.
+        const auto found = world.find_by_name("Radio1");
+        REQUIRE(found.size() == 1);
+        const sim::EntityId radio = found.front();
+        const auto show = [&]() -> const sim::Sound* {
+            for (const auto& [id, s] : world.sounds()) {
+                if (s.source == radio) {
+                    return &s;
+                }
+            }
+            return nullptr;
+        };
+        // A new game's Story_State is 0: the first show (Story_State < 10).
+        REQUIRE(show());
+        CHECK(show()->path == "radio/radio_loop_1.mp3");
+        CHECK(show()->loop);
+        CHECK(show()->volume == doctest::Approx(1.0f));
+        CHECK(show()->soundlevel == sim::soundlevel_for_radius(800.0f));
+        CHECK_FALSE(world.entity(radio)->fake_silent());
+        const sim::Sound* playing = show();
+
+        // In front of it, looking at it: it glows, with no icon.
+        const formats::Vec3 at = world.entity(radio)->origin();
+        player.teleport(world, {at[0] + 40.0f * std::cos(14.0f / 57.29578f), at[1] + 40.0f * std::sin(14.0f / 57.29578f),
+                                at[2] - 30.0f});
+        session.advance(0.5);
+        const formats::Vec3 eye = player.eye();
+        formats::Vec3 d{at[0] - eye[0], at[1] - eye[1], at[2] + 6.0f - eye[2]};
+        const float len = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+        d = {d[0] / len, d[1] / len, d[2] / len};
+        REQUIRE(world.use_target(player.id(), eye, d) == radio);
+        const auto icon = world.use_icon(radio);
+        REQUIRE(icon);
+        CHECK(icon->material.empty());
+        CHECK(icon->highlight == "highlights/default");
+
+        // Used: off. The show plays on (the same sound), unheard: far away,
+        // where the original's client puts a fake-silent entity's sounds.
+        // Used again, heard again from the radio.
+        const sim::Entity& r = *world.entity(radio);
+        CHECK(world.use(player.id(), eye, d) == radio);
+        REQUIRE(show() == playing);
+        CHECK(r.fake_silent());
+        CHECK(world.sound_position(*show())[0] == 4096.0f);
+        CHECK(world.use(player.id(), eye, d) == radio);
+        REQUIRE(show() == playing);
+        CHECK_FALSE(r.fake_silent());
+        CHECK(world.sound_position(*show())[0] == doctest::Approx(at[0]));
+        // Activate on, nothing; Deactivate off; again, nothing.
+        CHECK(world.fire_input(radio, "Activate", "", sim::kNoEntity, sim::kNoEntity));
+        CHECK_FALSE(r.fake_silent());
+        CHECK(world.fire_input(radio, "Deactivate", "", sim::kNoEntity, sim::kNoEntity));
+        CHECK(r.fake_silent());
+        CHECK(world.fire_input(radio, "Deactivate", "", sim::kNoEntity, sim::kNoEntity));
+        CHECK(r.fake_silent());
+        REQUIRE(show() == playing);
+        CHECK(show()->volume == doctest::Approx(1.0f));
+
+        // Saved off, at Story_State 50.
+        REQUIRE(session.scripts().exec("G.Story_State = 50"));
+        text = session.save_game({0.0f, 0.0f}, "Pawnshop");
+    }
+    // Loaded: still off, and the show picked again by Story_State (45 to 69:
+    // the fourth).
+    game::Session session(fs, {"Gangrel", false, [](std::string_view) {}, {}});
+    session.load_game(text);
+    session.advance(0.5);
+    sim::World& world = session.world();
+    const sim::EntityId radio = world.find_by_name("Radio1").front();
+    const sim::Sound* show = nullptr;
+    for (const auto& [id, s] : world.sounds()) {
+        if (s.source == radio) {
+            CHECK(show == nullptr); // One show.
+            show = &s;
+        }
+    }
+    REQUIRE(show);
+    CHECK(show->path == "radio/radio_loop_4.mp3");
+    CHECK(world.entity(radio)->fake_silent());
+    CHECK(world.fire_input(radio, "Activate", "", sim::kNoEntity, sim::kNoEntity));
+    CHECK_FALSE(world.entity(radio)->fake_silent());
+}

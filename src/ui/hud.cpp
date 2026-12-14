@@ -418,6 +418,9 @@ void Hud::draw_use_icon(const sim::World& world, sim::EntityId use_target, doubl
     use_clock_ = now;
     const bool alive = world.player() && !world.player()->dead();
     auto icon = alive ? world.use_icon(use_target) : std::nullopt;
+    if (icon && icon->material.empty()) {
+        icon.reset(); // It only glows (a radio).
+    }
     if (alive && stealth_target_ != sim::kNoEntity) {
         // A stealth kill offered: its icon first (CBasePlayer's use update
         // asks CStealthKillRules::FindVictim before anything else).

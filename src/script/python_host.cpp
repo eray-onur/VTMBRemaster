@@ -1291,6 +1291,19 @@ PyObject* vampire_OneOfSet(PyObject*, PyObject* args) {
     return PyInt_FromLong(on ? 1 : 0);
 }
 
+PyObject* vampire_IsPCMalk(PyObject*, PyObject*) {
+    // 0x10196bb0: None with no player; else 1 if the player's character
+    // template (GetCharTemplate, 0x10337860) is Player_Malkavian. OpenBL
+    // reads the clan, which that template gives. The news stories and their
+    // Malkavian takes test it (Newscaster_Main.txt, Newscaster_Side.txt).
+    const sim::Player* player = g_host->world ? g_host->world->player() : nullptr;
+    if (!player) {
+        return none();
+    }
+    const sim::Character* pc = player->character();
+    return PyInt_FromLong(pc && pc->current("Clan") == *sim::clan_number("Malkavian") ? 1 : 0);
+}
+
 PyMethodDef vampire_functions[] = {
     {cs("FindEntityByName"), vampire_FindEntityByName, METH_VARARGS,
      cs("FindEntityByName(name) -> the entity so named, or None")},
@@ -1309,6 +1322,7 @@ PyMethodDef vampire_functions[] = {
      cs("CallEntitySpawn(entity): spawns an entity made by CreateEntityNoSpawn")},
     {cs("OneOfSet"), vampire_OneOfSet, METH_VARARGS,
      cs("OneOfSet(which, of) -> 1 for one of `of` choices, changing each frame")},
+    {cs("IsPCMalk"), vampire_IsPCMalk, METH_VARARGS, cs("Returns 1 if the player is Malkavian, otherwise returns 0.")},
     {nullptr, nullptr, 0, nullptr},
 };
 

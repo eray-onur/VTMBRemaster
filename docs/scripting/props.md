@@ -1,6 +1,6 @@
 # Props that do things
 
-Switches, buttons, the props maps animate, the ornaments NPCs hold, and two small neighbours: `point_teleport` and `env_shake`. Read from `vampire.dll`: `CPropSwitch` (vtable `0x104862fc`), `CPropButton` (`0x10489724`), `CDynamicProp` (datadesc `0x1058d53c`) and `COrnamentProp` (`0x1058d7a4`). Code: `src/sim/props.cpp`, `src/sim/effects.cpp`; the client side in `render::PropRenderer::set_entity_pose` and the viewer.
+Switches, buttons, the props maps animate, the ornaments NPCs hold, radios, and two small neighbours: `point_teleport` and `env_shake`. Read from `vampire.dll`: `CPropSwitch` (vtable `0x104862fc`), `CPropButton` (`0x10489724`), `CDynamicProp` (datadesc `0x1058d53c`) and `COrnamentProp` (`0x1058d7a4`). Code: `src/sim/props.cpp`, `src/sim/effects.cpp`; the client side in `render::PropRenderer::set_entity_pose` and the viewer.
 
 ## Switches (`prop_switch`)
 
@@ -135,6 +135,20 @@ Not built: the gibs' bounce sounds (`shootsounds`, the material), as with the ph
 - the break sound (`debris/bust*.wav` by material, files the game does not ship);
 - breaking by a player's touch (spawnflag 2: the toucher's speed times 0.01 at least its health) and by standing on it (spawnflag 4: after `PressureDelay`, whatever its health; `sm_warehouse_1`'s crush boxes);
 - `func_breakable_surf`'s panes.
+
+## Radios (`prop_radio`)
+
+Nine stereos in nine maps play Deb of Night's radio show: `sm_pawnshop_1` and `la_skyline_1` (the havens), `sm_bailbonds_1`, `ch_ramen_1`, `hw_luckystar_1`, `hw_redspot_1`, `la_hub_1`, `la_chantry_1` and `sp_taxiride`. `vampire.dll`'s `CPropRadio` (vtable `0x1048e1c4`, datadesc `0x105b41b0`). Code: `PropRadio` in `src/sim/usables.cpp`. Test: "Props integration: the pawnshop's radio plays Deb of Night's show, on and off, and keeps it in a save" in `tests/test_props.cpp`.
+
+- **The show** is the first `Show` of `vdata/system/Radio_Data.txt` whose `dependency` (Python) holds (`Precache`, `0x1022bd60`): `radio/radio_loop_1.mp3` before `G.Story_State` 10, up to `radio_loop_5.mp3` from 70. It is chosen again whenever the map is loaded or entered.
+- **It plays from the start** (`Activate`, `0x1022c4a0`), whether the radio is on or off. Off, it is unheard, by fake silence ([news.md](news.md#fake-silence-and-the-sound-override)), so a radio turned on again is further into the show.
+- **Its level:** `volume` clamped to 0.01..1, heard to its `radius` clamped to 1..10000 (`Spawn`, `0x1022c220`).
+- **Used** (`0x1022c680`), it turns on if off and off if on. `Activate` and `Deactivate` (`0x1022c860`, `0x1022c920`) turn it if it is not that way already. Spawnflag 1 starts it on.
+- **Each turn** (`SetState`, `0x1022c750`) plays the switch scheme's `on` or `off` of its `soundgroup`. No radio names one, and the scheme's folder has neither file, so nothing is heard.
+- **It glows** `highlights/default` (`0x1022c180`), with no icon: its `use_icon` is 0 in every map.
+- A save keeps whether it is on.
+
+*OpenBL's:* the show loops. The files are `radio_loop_N.mp3`, but whether the original's show ends after one play was not read.
 
 ## Where OpenBL differs
 

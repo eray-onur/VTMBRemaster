@@ -2450,7 +2450,8 @@ void CharacterRenderer::make_blob_group() {
     }
 }
 
-void CharacterRenderer::update(float time, const formats::ViewVisibility* visible) {
+void CharacterRenderer::update(float time, const formats::ViewVisibility* visible,
+                               std::span<const formats::ViewVisibility* const> monitors) {
     ++frame_;
     // Here, not in draw_shadows, which may be recorded beside other
     // renderers' draws: the material system is for this thread alone.
@@ -2477,7 +2478,10 @@ void CharacterRenderer::update(float time, const formats::ViewVisibility* visibl
         // stayed culled where the holder had been (sp_ninesintro's bat, on
         // sabbat2 from where he waits out of sight).
         inst.in_view = inst.owner ? instances_[*inst.owner].in_view
-                                  : !visible || visible->any_leaf(inst.leaves) || !inst.extra_models.empty();
+                                  : !visible || visible->any_leaf(inst.leaves) || !inst.extra_models.empty() ||
+                                        std::any_of(monitors.begin(), monitors.end(), [&](const auto* m) {
+                                            return m && m->any_leaf(inst.leaves);
+                                        });
         if (!inst.in_view) {
             continue;
         }

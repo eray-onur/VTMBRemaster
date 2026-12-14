@@ -55,6 +55,12 @@ public:
     // speak's lead (snd_mixahead): speech starts this much early.
     static constexpr float kSpeechLead = 0.1f;
 
+    // Plays it as an NPC's own scene (vampire.dll's instanced scripted
+    // scene, 0x102c0520, which the newscaster plays its stories with): every
+    // actor of the .vcd is `owner`, whatever the name. OpenBL removes it
+    // when it ends or is cancelled; nothing else refers to it.
+    void play_on(World& world, EntityId owner);
+
 private:
     EntityId find_actor(World& world, std::string_view name) const;
     void start(World& world);
@@ -78,6 +84,7 @@ private:
     };
     std::vector<Pose> saved_;    // Where the actors stood at Start.
     std::vector<EntityId> hid_;  // hide_ents: the characters it hid.
+    EntityId owner_ = kNoEntity; // play_on's: every actor.
 };
 
 } // namespace openbl::sim

@@ -28,6 +28,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -181,7 +182,11 @@ public:
     // Advances every character's animation to `time` (seconds) and computes its skinning matrices.
     // `visible`: the main view's visibility; characters outside its PVS are
     // not animated (their cloth catches up when they come back). Null: all.
-    void update(float time, const formats::ViewVisibility* visible = nullptr);
+    // `monitors`: what the monitors' cameras see (func_monitor screens), whose
+    // characters are animated too: a haven's newscaster, out of the main
+    // view's sight in his hidden studio, is seen on its TV.
+    void update(float time, const formats::ViewVisibility* visible = nullptr,
+                std::span<const formats::ViewVisibility* const> monitors = {});
     // This frame's light styles (LightStyles::values): characters lit by
     // styled lights choose their lights again when one changes.
     void update_lighting(const std::array<float, LightStyles::kCount>& styles);
