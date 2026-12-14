@@ -22,6 +22,7 @@
 // whisper is held, and given with each NPC line, timed to its voice.
 
 #include "openbl/formats/dlg.hpp"
+#include "openbl/formats/vcd.hpp"
 #include "openbl/script/python_host.hpp"
 #include "openbl/sim/world.hpp"
 
@@ -150,5 +151,23 @@ private:
     std::string voices_;
     std::uint64_t said_ = 0;
 };
+
+// A line is played as its scene, the .vcd beside its voice: the talker makes
+// a scripted_scene of it (0x102c0520), whose actors are found by name. The
+// actor whose speak event names the line's sound (its .wav for the .mp3,
+// under sound/) says it. Johnny's lines 151 and 161 have the Mandarin say
+// them, and Johnny ellipses.mp3; 171 and 181 the Mandarin alone. Null where
+// no speak event names it.
+const formats::VcdActor* line_speaker(const formats::VcdScene& scene, std::string_view voice);
+
+// Who says a line that `actor` says in its scene, found as the scene finds
+// its actors (FindNamedEntity, 0x10083cd0): "!dialogpartner" and "!target1"
+// are the talker (the scene's +0x454 and +0x458), "Player" and "!player" the
+// player, anything else the first entity of that name (FindEntityByName,
+// 0x100f7770: case aside, a trailing '*' any ending). The talker where
+// `actor` is empty. *OpenBL's:* also the talker where no entity has the
+// name; the original skips such an actor (0x10082ee0), so its line is not
+// heard (the prostitutes' "Prostitute", Mira's "partygoer_bathroom").
+sim::EntityId line_speaker_entity(const sim::World& world, std::string_view actor, sim::EntityId talker);
 
 } // namespace openbl::game

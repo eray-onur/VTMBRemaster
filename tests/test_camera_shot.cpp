@@ -404,9 +404,15 @@ TEST_CASE("Camera shots: every shot file, and the shots NPCs name") {
     CHECK(session.camera_shot("Stealth_Kill_1")->move_speed == 150.0f);
     CHECK(session.camera_shot("tTherese")->snap_on_shot_change);
     CHECK(session.camera_shot("tJeanette")->snap_on_shot_change);
-    // Names no file defines.
+    // Names no file defines: a stand-in as pc.SetCamera takes one, none as a
+    // conversation's start asks (docs/formats/camera_shots.md#no-camera).
+    // johnny.txt holds only a DialogDefault of its own.
     CHECK(session.camera_shot("Chunk3") == d);
     CHECK(session.camera_shot("ChangDialog") == d);
+    for (const char* name : {"Johnny", "Zhao", "Chunk3", "ChangDialog", "vdata/CameraShots/Gary.txt"}) {
+        INFO(name);
+        CHECK_FALSE(session.camera_shot(name, true));
+    }
     // The bare vectors.
     CHECK(session.camera_shot("NPCFollowMove")->start->offset == formats::Vec3{-60.0f, 0.0f, 72.0f});
     CHECK(session.camera_shot("Stealth_Kill_3"));

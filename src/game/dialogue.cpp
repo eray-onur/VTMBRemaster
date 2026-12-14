@@ -1,6 +1,7 @@
 #include "openbl/game/dialogue.hpp"
 
 #include "openbl/formats/keyvalues.hpp"
+#include "openbl/formats/path.hpp"
 #include "openbl/formats/vdata.hpp"
 #include "openbl/sim/player.hpp"
 
@@ -620,6 +621,43 @@ void Dialogue::end() {
     if (sim::Player* p = world_.player()) {
         p->set_talking(false);
     }
+}
+
+const formats::VcdActor* line_speaker(const formats::VcdScene& scene, std::string_view voice) {
+    // A sound as the scene names it: under sound/, its extension aside.
+    const auto line = [](std::string_view path) {
+        std::string s = formats::normalize_game_path(path);
+        if (s.starts_with("sound/")) {
+            s.erase(0, 6);
+        }
+        if (const std::size_t dot = s.rfind('.'); dot != std::string::npos && s.find('/', dot) == std::string::npos) {
+            s.resize(dot);
+        }
+        return s;
+    };
+    const std::string wanted = line(voice);
+    for (const formats::VcdActor& actor : scene.actors) {
+        for (const formats::VcdChannel& channel : actor.channels) {
+            for (const formats::VcdEvent& event : channel.events) {
+                if (event.type == "speak" && line(event.param) == wanted) {
+                    return &actor;
+                }
+            }
+        }
+    }
+    return nullptr;
+}
+
+sim::EntityId line_speaker_entity(const sim::World& world, std::string_view actor, sim::EntityId talker) {
+    if (actor.empty() || iequals(actor, "!dialogpartner") || iequals(actor, "!target1")) {
+        return talker;
+    }
+    if (iequals(actor, "Player") || iequals(actor, "!player")) {
+        const sim::Player* p = world.player();
+        return p ? p->id() : talker;
+    }
+    const std::vector<sim::EntityId> found = world.find_by_name(actor);
+    return found.empty() ? talker : found.front();
 }
 
 } // namespace openbl::game

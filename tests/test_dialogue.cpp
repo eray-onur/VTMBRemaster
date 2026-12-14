@@ -759,3 +759,90 @@ TEST_CASE("PlayDialogFile: the NPC says the file on its voice, from its eyes, cu
     session.advance(*world.sounds().at(second).end - world.time() + 0.1);
     CHECK(world.voice(doris) == 0);
 }
+
+TEST_CASE("Line speakers: the actor whose speak event names the line, found by name as the scene finds it") {
+    // Johnny's line 151 (ch_glaze_1): the Mandarin says it, Johnny ellipses.mp3.
+    const formats::VcdScene scene = formats::parse_vcd(R"(
+actor "Mandarin"
+{
+  channel "Speech"
+  {
+    event speak "NPC Line"
+    {
+      time 0.000000 3.240635
+      param "character/dlg/chinatown/johnny/line151_col_e.wav"
+    }
+  }
+}
+actor "Johnny"
+{
+  channel "Speech"
+  {
+    event speak "NPC Line"
+    {
+      time 0.000000 1.000000
+      param "character/dlg/ellipses.mp3"
+    }
+  }
+}
+)");
+    // The scene names the .wav; the game plays the .mp3, any case.
+    const formats::VcdActor* said = game::line_speaker(scene, "sound/character/dlg/Chinatown/Johnny/line151_col_e.mp3");
+    REQUIRE(said);
+    CHECK(said->name == "Mandarin");
+    CHECK_FALSE(game::line_speaker(scene, "sound/character/dlg/chinatown/johnny/line161_col_e.mp3"));
+
+    std::map<std::string, std::string, std::less<>> files{{"python/vamputil.py", "import __main__\n"}};
+    script::PythonHost host([&](std::string_view p) -> std::optional<std::string> {
+        const auto it = files.find(p);
+        return it == files.end() ? std::nullopt : std::optional(it->second);
+    }, [](std::string_view) {});
+    formats::BspFile bsp;
+    bsp.entity_pairs = formats::parse_bsp_entity_pairs(R"({ "classname" "worldspawn" }
+        { "classname" "npc_VHumanCombatant" "targetname" "Johnny" "dialogname" "dlg/Chinatown/Johnny.dlg" }
+        { "classname" "npc_VHumanCombatant" "targetname" "Mandarin" }
+        { "classname" "npc_VNewscaster" "targetname" "newscaster" }
+        { "classname" "npc_VPedestrian" "targetname" "prostitute_1" "dialogname" "dlg/Generic/Prostitute.dlg" })");
+    sim::World world(bsp, &host);
+    host.bind(&world);
+    world.start();
+    const sim::EntityId johnny = world.find_by_name("Johnny").front();
+    const sim::EntityId mandarin = world.find_by_name("Mandarin").front();
+    const sim::EntityId newscaster = world.find_by_name("newscaster").front();
+    const sim::EntityId prostitute = world.find_by_name("prostitute_1").front();
+    CHECK(game::line_speaker_entity(world, "Mandarin", johnny) == mandarin);
+    CHECK(game::line_speaker_entity(world, "Johnny", johnny) == johnny);
+    // FindEntityByName: case aside, a trailing '*' any ending.
+    CHECK(game::line_speaker_entity(world, "Newscaster", johnny) == newscaster);
+    CHECK(game::line_speaker_entity(world, "mand*", johnny) == mandarin);
+    // The talker's own names, and none.
+    CHECK(game::line_speaker_entity(world, "!dialogpartner", mandarin) == mandarin);
+    CHECK(game::line_speaker_entity(world, "!target1", mandarin) == mandarin);
+    CHECK(game::line_speaker_entity(world, "", johnny) == johnny);
+    // A name no entity has (the prostitutes' scenes): the talker, OpenBL's.
+    CHECK(game::line_speaker_entity(world, "Prostitute", prostitute) == prostitute);
+}
+
+TEST_CASE("Line speakers integration: the Mandarin says Johnny's lines to him, Doris her own") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const auto speaker = [&](const std::string& voice) -> std::string {
+        const std::string stem = voice.substr(0, voice.rfind('.'));
+        const auto data = fs.read(stem + ".vcd");
+        REQUIRE(data);
+        const formats::VcdScene scene =
+            formats::parse_vcd({reinterpret_cast<const char*>(data->data()), data->size()});
+        const formats::VcdActor* a = game::line_speaker(scene, voice);
+        return a ? a->name : std::string();
+    };
+    for (const int line : {151, 161, 171, 181}) {
+        INFO(line);
+        CHECK(speaker("sound/character/dlg/chinatown/johnny/line" + std::to_string(line) + "_col_e.mp3") ==
+              "Mandarin");
+    }
+    CHECK(speaker("sound/character/dlg/chinatown/johnny/line11_col_e.mp3") == "Johnny");
+    CHECK(speaker("sound/character/dlg/santa monica/doris/line11_col_e.mp3") == "Doris");
+}

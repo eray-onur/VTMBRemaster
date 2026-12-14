@@ -59,7 +59,7 @@ Constraints (the DLLs' defaults for those a shot leaves out in brackets, client.
 
 ## Conversations
 
-A conversation opens with the NPC's `default_camera` keyvalue: a shot's name (`DialogDefault` on 1,784 NPCs, `DialogDefaultWoman` on 30) or a file (`vdata/CameraShots/DialogDefaultWoman.txt` on 24, `Cabbie.txt`, `Mercurio.txt`, …), which stands for its base name as a shot's name (vampire.dll's `SetShot`, 0x1006e130). `Gary.txt` holds only `Gary_Left`, so "Gary" names no shot. Three names the maps use are defined nowhere (`Chunk3`, `ChangDialog`, `Zhao`); OpenBL falls back to `DialogDefault` for them and for NPCs without the key. Several files besides `dialogdefault.txt` define a shot named `DialogDefault` (`dynamic2.txt`, `johnny.txt`, `prince_beat.txt`, …); a name finds the shot in its own file first. A dialogue line can switch shots with `pc.SetCamera("tTherese")` (100 times in the dialogue files: `tTherese` 41, `tJeanette` 39, `Chunk2` 12, …).
+A conversation opens with the NPC's `default_camera` keyvalue: a shot's name (`DialogDefault` on 1,784 NPCs, `DialogDefaultWoman` on 30) or a file (`vdata/CameraShots/DialogDefaultWoman.txt` on 24, `Cabbie.txt`, `Mercurio.txt`, …), which stands for its base name as a shot's name (vampire.dll's `SetShot`, 0x1006e130). `Gary.txt` holds only `Gary_Left`, so "Gary" names no shot. Four more names the maps use are defined nowhere (`Johnny`, `Chunk3`, `ChangDialog`, `Zhao`): `johnny.txt` holds only a `DialogDefault`. The shots are one list, every file's in turn (`0x10072810`, each block a shot under its own name), searched by name (`0x10072a50`, "Camera shot %s not found!"), so a file's name finds nothing. Such a conversation has no camera ([below](#no-camera)). OpenBL takes `DialogDefault` for an NPC without the key. Several files besides `dialogdefault.txt` define a shot named `DialogDefault` (`dynamic2.txt`, `johnny.txt`, `prince_beat.txt`, …); a name finds the shot in its own file first. A dialogue line can switch shots with `pc.SetCamera("tTherese")` (100 times in the dialogue files: `tTherese` 41, `tJeanette` 39, `Chunk2` 12, …).
 
 `DialogDefault` puts the camera 40 units in front of the NPC and 65 above its feet (61 for `DialogDefaultWoman`), looking at its head bone, at 40 degrees: a close-up.
 
@@ -82,9 +82,19 @@ A conversation opens with the NPC's `default_camera` keyvalue: a shot's name (`D
 
 **Not yet:** `ShowHud` under a conversation's shot (a map's shot obeys it: [the maps' cameras](#the-maps-cameras)), `DrawViewmodel` for view models other than the lockpick's.
 
-**OpenBL keeps its fallback.** Where an NPC's `default_camera` names no shot, the original has no camera at all (`CreateNamedShotCamera` gives up, 0x10070506). OpenBL takes `DialogDefault`. `GrappleAttacker` and `GrappleVictim` are the player and its victim during a stealth kill ([scripting/stealth_kills.md](../scripting/stealth_kills.md)), the only grapple with a shot.
+`GrappleAttacker` and `GrappleVictim` are the player and its victim during a stealth kill ([scripting/stealth_kills.md](../scripting/stealth_kills.md)), the only grapple with a shot.
 
 **Framing against the footage.** The original's Doris close-up pitches about 3 degrees down where OpenBL's stays level. With the hold zones that pitch is whatever the camera settled on as it set off, so it depends on where the player and Doris stood. In the footage she stands at the register (her `use_interesting` walks between interesting places, not done yet). In OpenBL she stands at her map origin, 9 units above the floor there (whether the original drops NPCs to the floor is not read).
+
+### No camera
+
+The conversation's start (`0x10178280`) makes the NPC's shot (`CreateNamedShotCamera`, `0x10070470`) and sets it (`SetCamera`, `0x1017cef0`), for every partner but a payphone.
+- **A shot named nowhere.** `CreateNamedShotCamera` gives up (`0x10070506`) and the player's camera is set to none. The conversation is seen from the player's own view: the eyes, or behind the player in third person. This is Johnny's conversation (`ch_glaze_1`, where the TV beside him comes on for the Mandarin's lines), and Zhao's, Gary's (`hw_warrens_5`) and Chunk's (`la_ventruetower_1` and `1b`).
+- **`pc.SetCamera`** brings a shot in later (Gary's `Dynamic1`, Chunk's `Chunk2`). The Python method (`0x10198070`, then `0x1017d020`) takes `DialogDefault` for a name found nowhere.
+- **`pc.RemoveCamera()`** is the player's input `RemoveCamera` (`0x10171f10`). The camera goes (`SetCamera(0)`), a cut to the player's view. A camera track (`+0x19c0`) is let go over 1 s instead (`0x1017d6d0`; [scripting/camera_tracks.md](../scripting/camera_tracks.md)). Only Gary's conversation sends it.
+- **A call on a payphone** has no shot either. It is a grapple, seen in third person ([scripting/feeding.md](../scripting/feeding.md#payphones)).
+
+Code: the viewer's conversation shot. The player is held and the view goes on meanwhile; the keys and the mouse do nothing. Until 2026-12-14 OpenBL took `DialogDefault` for these, so Johnny stayed in close-up throughout, and `RemoveCamera` went back to the NPC's own shot.
 
 ## The maps' cameras
 

@@ -2156,11 +2156,14 @@ public:
                             command_pressed(input, "+moveleft") || command_pressed(input, "+moveright");
         }
         if (payphone_.active()) {
-            cmd.forward = 0; // Hanging up.
+            cmd.forward = 0; // On the phone, and hanging up.
             cmd.side = 0;
             cmd.jump = false;
             cmd.crouch = false;
-            cmd.yaw = payphone_.yaw();
+            // The view turns with the player to the phone, so the third
+            // person's camera is behind it (OpenBL's: the original's turn
+            // of the view in the grapple was not read).
+            camera.yaw = cmd.yaw = payphone_.yaw();
         }
         if (player.feeding() != sim::kNoEntity || feed_animation_.active()) {
             cmd.forward = 0;
@@ -8550,10 +8553,9 @@ private:
     }
 
     // A conversation with a payphone is a call (game::PayphoneCall): picked
-    // up as it begins, hung up as it ends. The conversation stops the walk,
-    // so the body is posed here, seen in third person as any grapple is
-    // (the shot, DialogDefault, looks back at the player from 40 units in
-    // front of the phone).
+    // up as it begins, hung up as it ends. The body is posed here, seen in
+    // third person as any grapple is (client.dll 0x100a5e8c), with no
+    // camera shot (docs/scripting/feeding.md#payphones).
     void update_call() {
         sim::Player* caller = simulation_->player();
         if (!caller) {
@@ -9587,13 +9589,15 @@ game::Face load_face(const vfs::GameFileSystem& gfs, const sim::Entity& npc) {
 // A voice's line: the phonemes beside it (line11_col_e.mp3: line11_col_e.lip),
 // the loud stretches its choreography marks (line11_col_e.vcd, "loud"
 // events), its expression events, and the choreography's events for the
-// body (silence, sequence, gesture), by start. Inactive actors and channels
-// are left out, as the scene leaves them out.
+// body (silence, sequence, gesture), by start: those of the actor that says
+// the line (game::line_speaker), or of every actor where none names it.
+// Inactive actors and channels are left out, as the scene leaves them out.
 struct VoiceLine {
     formats::LipFile lip;
     std::vector<std::pair<float, float>> loud;
     std::vector<game::ExpressionEvent> expressions;
     std::shared_ptr<const std::vector<formats::VcdEvent>> events;
+    std::string actor; // Who says it in its scene; empty: no scene names it.
 };
 VoiceLine voice_line(const vfs::GameFileSystem& gfs, const std::string& voice) {
     const std::string stem = voice.substr(0, voice.rfind('.'));
@@ -9604,7 +9608,14 @@ VoiceLine voice_line(const vfs::GameFileSystem& gfs, const std::string& voice) {
     auto events = std::make_shared<std::vector<formats::VcdEvent>>();
     if (const auto data = gfs.read(stem + ".vcd")) {
         const auto scene = formats::parse_vcd({reinterpret_cast<const char*>(data->data()), data->size()});
+        const formats::VcdActor* speaker = game::line_speaker(scene, voice);
+        if (speaker) {
+            line.actor = speaker->name;
+        }
         for (const auto& actor : scene.actors) {
+            if (speaker && &actor != speaker) {
+                continue;
+            }
             for (const auto& channel : actor.channels) {
                 if (!actor.active || !channel.active) {
                     continue;
@@ -9757,13 +9768,17 @@ int run(const Options& options) {
             std::string path;
             VoiceLine line;
             sim::EntityId npc = sim::kNoEntity;
+            // Who says it: its scene's actor (game::line_speaker_entity),
+            // the Mandarin on Johnny's TV for some of Johnny's lines; else npc.
+            sim::EntityId speaker = sim::kNoEntity;
             float at = 0; // On the scene's clock.
         };
         std::optional<PendingVoice> pending_voice;
         // The voice began after its conversation was over (the line pressed
         // through before it was heard): it is said all the same.
         bool voice_trails = false;
-        sim::EntityId voice_npc = sim::kNoEntity; // Whose voice plays.
+        sim::EntityId voice_npc = sim::kNoEntity; // Whose voice plays: the NPC talked to.
+        sim::EntityId voice_face = sim::kNoEntity; // Whose mouth moves with it (PendingVoice::speaker).
         constexpr float kVoiceDelay = 0.0f;
         // The voiced line's choreography for the body, and whether the player cut it short.
         std::shared_ptr<const std::vector<formats::VcdEvent>> line_events;
@@ -9792,6 +9807,7 @@ int run(const Options& options) {
         std::uint64_t shot_serial_seen = 0;       // The world's shot_serial() last followed,
         const sim::World* shot_world = nullptr;   // and the world (a new map's starts afresh).
         sim::EntityId talk_shot_for = sim::kNoEntity; // The conversation whose shot was set.
+        bool talk_shotless = false; // It has none: the view is the player's (a call, a shot named nowhere).
         game::CameraView player_view;
         // A camera track has the view (docs/scripting/camera_tracks.md): the
         // player's own field of view, to go back to.
@@ -11557,9 +11573,15 @@ int run(const Options& options) {
                         break;
                     }
                 }
-                if (faces.find(next.npc) == faces.end()) {
-                    if (const sim::Entity* npc = session->world().entity(next.npc)) {
-                        faces.emplace(npc->id(), load_face(*gfs, *npc));
+                next.speaker = game::line_speaker_entity(session->world(), next.line.actor, next.npc);
+                if (next.speaker != next.npc) {
+                    std::cout << "line said by " << next.line.actor << std::endl;
+                }
+                for (const sim::EntityId id : {next.npc, next.speaker}) {
+                    if (faces.find(id) == faces.end()) {
+                        if (const sim::Entity* npc = session->world().entity(id)) {
+                            faces.emplace(npc->id(), load_face(*gfs, *npc));
+                        }
                     }
                 }
                 pending_voice = std::move(next);
@@ -11593,10 +11615,22 @@ int run(const Options& options) {
                     std::cout << "voice " << due.path << (voice ? "" : " (not played)") << std::endl;
                     voice_trails = !talk || talk->npc() != due.npc;
                     voice_npc = due.npc;
-                    if (!voice_trails) {
+                    voice_face = due.speaker;
+                    if (!voice_trails && due.speaker == due.npc) {
                         line_events = due.line.events;
+                    } else if (!voice_trails && due.line.events) {
+                        // Another says it: the NPC talked to keeps still
+                        // (its body plays none of the speaker's events);
+                        // the scene's scripts run all the same.
+                        auto scripts = std::make_shared<std::vector<formats::VcdEvent>>();
+                        for (const formats::VcdEvent& ev : *due.line.events) {
+                            if (ev.type == "python") {
+                                scripts->push_back(ev);
+                            }
+                        }
+                        line_events = std::move(scripts);
                     }
-                    if (const auto it = faces.find(due.npc); it != faces.end()) {
+                    if (const auto it = faces.find(due.speaker); it != faces.end()) {
                         it->second.speak(std::chrono::duration<float>(now - start_time).count(), std::move(due.line.lip),
                                          std::move(due.line.loud), std::move(due.line.expressions));
                     }
@@ -11680,7 +11714,7 @@ int run(const Options& options) {
                 }
                 // The one whose voice plays moves its mouth: in the
                 // conversation, or saying its last line after it.
-                const bool says = voice_npc == id && (speaking || (voice_trails && mixer.playing(voice)));
+                const bool says = voice_face == id && (speaking || (voice_trails && mixer.playing(voice)));
                 std::optional<float> voice_time = says ? std::optional(mixer.position(voice)) : std::nullopt;
                 if (!voice_time && world_sounds) {
                     if (const sim::SoundId said = session->world().voice(id); said && world_voiced[id] == said) {
@@ -11733,7 +11767,7 @@ int run(const Options& options) {
                             talk->npc_done_talking();
                         }
                         line_cut = true;
-                        if (const auto f = faces.find(talk->npc()); f != faces.end()) {
+                        if (const auto f = faces.find(line_pending ? talk->npc() : voice_face); f != faces.end()) {
                             f->second.cut();
                         }
                         break;
@@ -11808,6 +11842,15 @@ int run(const Options& options) {
             } else {
                 camera.update(input, std::min(dt, 0.1f));
             }
+            // A conversation without a camera (a call, or a shot named
+            // nowhere) is seen from the player's view, which goes on as the
+            // player stands held: the keys and the mouse do nothing, and a
+            // call's third person comes in behind the player.
+            if (talk && talk_shotless && !shot_camera && scene && scene->walking() && !menu_open && !creating) {
+                static const platform::Input nothing;
+                const Profile::Scope profile("walk");
+                scene->walk(nothing, camera, std::min(dt, 0.1f));
+            }
             // What the scripts ran on the console (createplayer).
             if (scene) {
                 for (const std::string& line : scene->take_console()) {
@@ -11844,8 +11887,10 @@ int run(const Options& options) {
             }
             if (!talk) {
                 talk_shot_for = sim::kNoEntity;
+                talk_shotless = false;
             }
             bool talk_began = talk && talk->npc() != talk_shot_for;
+            bool talk_unshot = false; // pc.RemoveCamera: the conversation's camera goes now.
             if (cine_started && !talk_began) {
                 wanted = session->camera_shot(cine_started->shot, true); // (Found: Session::advance.)
             } else if (cine_ended && talk && shot_camera && shot_cine && !shot_camera->returning()) {
@@ -11855,13 +11900,35 @@ int run(const Options& options) {
                 // a conversation the shot is left below.
                 talk_began = true;
             }
-            if (!wanted && talk && (talk_began || !shot_camera || (requested && !shot_camera->returning()))) {
+            if (!wanted && talk &&
+                (talk_began || (!shot_camera && !talk_shotless) ||
+                 (requested && !(shot_camera && shot_camera->returning())))) {
                 const sim::Entity* npc = session->world().entity(talk->npc());
-                std::string_view name = npc ? npc->value("default_camera") : std::string_view{};
+                const std::string_view name = npc ? npc->value("default_camera") : std::string_view{};
                 if (requested && !requested->empty()) {
-                    name = *requested; // pc.SetCamera; empty (pc.RemoveCamera): its own shot.
+                    // pc.SetCamera (0x1017d020): DialogDefault where the
+                    // name is found nowhere.
+                    wanted = session->camera_shot(*requested);
+                } else if (requested) {
+                    // pc.RemoveCamera, the player's input (0x10171f10):
+                    // SetCamera(0), the camera gone, a cut to the player's
+                    // view. (Only Gary's conversation sends it.)
+                    talk_unshot = true;
+                } else if (npc && game::payphone_class(npc->classname())) {
+                    // A call has no camera (0x10178280 sets one only for a
+                    // partner that is not a CPayphone): it is a grapple,
+                    // seen in third person (docs/scripting/feeding.md#payphones).
+                } else if (name.empty()) {
+                    wanted = session->camera_shot("DialogDefault"); // *OpenBL's*, for an NPC without the key.
+                } else {
+                    // The NPC's default_camera: a shot named nowhere (Johnny's
+                    // "Johnny", Zhao's, Gary's, Chunk3's) makes no camera
+                    // (0x10070470 gives up), and SetCamera(null) leaves the
+                    // conversation to the player's view (docs/formats/camera_shots.md).
+                    wanted = session->camera_shot(name, true);
+                    talk_unshot = !wanted;
                 }
-                wanted = session->camera_shot(name.empty() ? "DialogDefault" : name);
+                talk_shotless = !wanted;
                 talk_shot_for = talk->npc();
                 cine_started.reset();
             } else if (!wanted && !talk && !stealth_shot.empty() && !shot_camera) {
@@ -11913,7 +11980,9 @@ int run(const Options& options) {
                 camera.punch_pitch = camera.punch_yaw = 0.0f; // Its own angles alone.
                 // A map's shot holds until its EndShot (or a conversation's end).
                 const bool cine_holds = shot_cine && session && session->world().cinematic_shot().has_value();
-                if (!talk && stealth_shot.empty() && !shot_camera->returning() && !cine_holds) {
+                // (A conversation's SetCamera(null) takes whatever camera
+                // the player has, a map's too: talk_unshot.)
+                if (((!talk && !cine_holds) || talk_unshot) && stealth_shot.empty() && !shot_camera->returning()) {
                     // Back to the view drawn before (the eyes, or behind the player).
                     game::CameraView back = player_view;
                     if (const sim::Player* player = session->world().player()) {
@@ -11932,7 +12001,7 @@ int run(const Options& options) {
                     // A conversation's camera is gone at its end: a cut
                     // (vampire.dll 0x10178400), and a map's at its EndShot
                     // (0x10070990); a stealth kill's flies back.
-                    shot_camera->leave(back, shot_cut);
+                    shot_camera->leave(back, shot_cut || talk_unshot);
                 }
                 // A map's shot's Named points follow the entities its camera
                 // named; a conversation's and a lock's, the NPC or the lock.
