@@ -162,8 +162,10 @@ formats::Vec3 cover_stand(const sim::CoverHint& hint, const formats::Vec3& floor
 
 // Moves an NPC's body by (dx, dy) over the ground as a walking one goes:
 // stepping aside from someone in the way, up steps, sliding along walls,
-// down to the floor (NpcCombat's and NpcReactions' walking).
-void npc_step(sim::World& world, sim::Entity& e, float dx, float dy);
+// down to the floor (NpcCombat's and NpcReactions' walking). Without
+// aside, it stops where it meets an NPC or the player (an attack's own
+// movement: Source's AutoMovement stops at whoever it meets).
+void npc_step(sim::World& world, sim::Entity& e, float dx, float dy, bool aside = true);
 
 class NpcCombat {
 public:
@@ -422,8 +424,10 @@ public:
         const auto it = fighters_.find(id);
         return it == fighters_.end() ? Brawl::None : it->second.brain.doing;
     }
-    // Who holds the melee's two places.
+    // Who holds the melee's two places (round the player); the second
+    // Tzimisce creation takes them too (game::TzimisceHeadClaw::set_places).
     const MeleePlaces& places() const { return places_; }
+    MeleePlaces& places() { return places_; }
     // How many times NPC `id` has chosen what to do next in the melee: each
     // choice is the end of what it did before (a schedule's end).
     std::uint32_t choices(sim::EntityId id) const {

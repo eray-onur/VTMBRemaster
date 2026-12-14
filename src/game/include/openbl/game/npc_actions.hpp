@@ -183,9 +183,10 @@ public:
     };
     std::vector<ScriptEvent> take_script_events() { return std::exchange(script_events_, {}); }
     // The other animation events of the NPCs a class of its own runs (its
-    // HandleAnimEvent: game::Tzimisce's sounds, pickups and throws), as
-    // their sequences reached them since the last call. Only those of NPCs
-    // watched (watch_events) are kept; footsteps and 1003 are not among them.
+    // HandleAnimEvent: game::Tzimisce's sounds, pickups and throws,
+    // game::TzimisceHeadClaw's shots), as their sequences reached them since
+    // the last call. Only those of NPCs watched (watch_events) are kept;
+    // footsteps and 1003 are not among them.
     struct ModelEvent {
         sim::EntityId npc = sim::kNoEntity;
         std::int32_t id = 0;
@@ -197,6 +198,18 @@ public:
         model_events_.clear();
     }
     std::vector<ModelEvent> take_model_events() { return std::exchange(model_events_, {}); }
+    // Those of the NPCs `mine` owns; the others are left for their own.
+    std::vector<ModelEvent> take_model_events(const std::function<bool(sim::EntityId)>& mine) {
+        std::vector<ModelEvent> out;
+        std::erase_if(model_events_, [&](ModelEvent& ev) {
+            if (!mine(ev.npc)) {
+                return false;
+            }
+            out.push_back(std::move(ev));
+            return true;
+        });
+        return out;
+    }
     // A model read once (by its game path), shared with the embrace's
     // animations; null if it cannot be read.
     std::shared_ptr<const formats::MdlFile> model(const std::string& path);

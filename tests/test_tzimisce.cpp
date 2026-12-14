@@ -6,6 +6,7 @@
 #include "openbl/game/npc_actions.hpp"
 #include "openbl/game/ragdoll.hpp"
 #include "openbl/game/tzimisce.hpp"
+#include "openbl/game/tzimisce_headclaw.hpp"
 #include "openbl/sim/collision.hpp"
 #include "openbl/sim/npc.hpp"
 #include "openbl/sim/player.hpp"
@@ -19,6 +20,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <functional>
 #include <random>
 #include <string>
 #include <vector>
@@ -455,4 +457,242 @@ TEST_CASE(
     REQUIRE(removed.size() == 1);
     CHECK(removed[0].kind == Tzimisce::BodyEvent::Kind::Remove);
     CHECK(removed[0].body == kBody + 1);
+}
+
+// The second creation (npc_VTzimisceHeadClaw, docs/scripting/tzimisce.md#the-second-creation).
+TEST_CASE("Tzimisce: the second creation's choice with its head out") {
+    using H = game::TzimisceHeadClaw;
+    using S = H::Sched;
+    // Holding its place in the melee: the claw.
+    CHECK(H::ranged_choice(true, 500.0f, false, false, 99, true) == S::SwitchToMelee);
+    // Within 100 units, a place to be had: the claw; none: within 150, the
+    // claw and up to the player a quarter of the time, else a shot.
+    CHECK(H::ranged_choice(false, 90.0f, false, false, 99, true) == S::SwitchToMelee);
+    CHECK(H::ranged_choice(false, 90.0f, false, false, 0, false) == S::RangeAttack);
+    CHECK(H::ranged_choice(false, 140.0f, false, false, 24, true) == S::AdvanceForMelee);
+    CHECK(H::ranged_choice(false, 140.0f, false, false, 25, true) == S::RangeAttack);
+    // Unseen: after the player (the nearness unknown), out of reach too, a wait.
+    CHECK(H::ranged_choice(false, 90.0f, true, false, 0, true) == S::ChaseLkp);
+    CHECK(H::ranged_choice(false, 500.0f, true, true, 0, true) == S::WaitForOccluded);
+    // Beyond the head's 1024 units, after them; between, the shot.
+    CHECK(H::ranged_choice(false, 1100.0f, false, false, 0, true) == S::ChaseEnemy);
+    CHECK(H::ranged_choice(false, 500.0f, false, false, 0, true) == S::RangeAttack);
+}
+
+TEST_CASE("Tzimisce integration: the second creation's hull and steps; the player slowed") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    Warrens m(*dir);
+    std::vector<sim::EntityId> claws;
+    for (sim::EntityId id = 0; id < m.world.entity_count(); ++id) {
+        const sim::Entity* e = m.world.entity(id);
+        if (e && !e->removed() && sim::tzimisce_headclaw_class(e->classname())) {
+            claws.push_back(id);
+        }
+    }
+    REQUIRE(claws.size() == 4);
+    const sim::EntityId id = claws.front();
+    const sim::NpcHull hull = sim::npc_hull(*m.world.entity(id));
+    CHECK(hull.maxs[0] == 25.0f);
+    CHECK(hull.maxs[2] == 100.0f);
+
+    // A step: the screen shakes (1.3 within 1024 units), and for 2050 one
+    // of its Foot_Step3 and 4.
+    m.world.take_shakes();
+    sim::play_npc_footstep(m.world, id, 2050);
+    const auto shakes = m.world.take_shakes();
+    REQUIRE(shakes.size() == 1);
+    CHECK(shakes[0].amplitude == doctest::Approx(1.3f));
+    CHECK(shakes[0].radius == 1024.0f);
+    bool step = false;
+    for (const auto& [sid, s] : m.world.sounds()) {
+        step = step || (s.source == id && (s.path.find("Foot_Step3") != std::string::npos ||
+                                           s.path.find("Foot_Step4") != std::string::npos));
+    }
+    CHECK(step);
+
+    // Slowed: Encumbrance 500 over the encumbranceMod of the player's
+    // Strength, a whole number, divides their run.
+    sim::World& world = m.world;
+    sim::Player& player = world.spawn_player();
+    world.advance(0.1);
+    const formats::Vec3 start = player.feet();
+    const auto run = [&] {
+        REQUIRE(player.teleport(world, start));
+        for (int i = 0; i < 60; ++i) {
+            sim::UserCommand cmd;
+            cmd.forward = 1.0f;
+            cmd.yaw = 0.0f;
+            player.move(world, cmd, 1.0f / 60.0f);
+        }
+        return std::hypot(player.feet()[0] - start[0], player.feet()[1] - start[1]);
+    };
+    const float free = run();
+    REQUIRE(player.character());
+    player.character()->add("Encumbrance", 500);
+    const float slowed = run();
+    const int strength = player.character()->current("Strength");
+    const int divisor = 500 / static_cast<int>(m.rules.hand.row(strength).encumbrance);
+    CAPTURE(strength);
+    CAPTURE(free);
+    REQUIRE(divisor > 1);
+    CHECK(slowed < free / static_cast<float>(divisor) * 1.3f);
+    CHECK(slowed > free / static_cast<float>(divisor) * 0.5f);
+}
+
+TEST_CASE("Tzimisce integration: a hw_warrens_4 second creation shoots, slows, charges, claws, and dies") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    Warrens m(*dir);
+    sim::World& world = m.world;
+    sim::Player& player = world.spawn_player();
+    player.unkillable = true;
+    world.advance(0.1);
+    std::vector<sim::EntityId> claws;
+    for (sim::EntityId i = 0; i < world.entity_count(); ++i) {
+        const sim::Entity* e = world.entity(i);
+        if (e && !e->removed() && sim::tzimisce_headclaw_class(e->classname())) {
+            claws.push_back(i);
+        }
+    }
+    REQUIRE(claws.size() == 4);
+
+    // The one with the longest clear run ahead of it; the others gone.
+    constexpr std::int32_t kMask = sim::contents::Solid | sim::contents::Window | sim::contents::Grate |
+                                   sim::contents::Moveable | sim::contents::MonsterClip;
+    sim::EntityId id = sim::kNoEntity;
+    float best = 0.0f, yaw = 0.0f;
+    for (const sim::EntityId c : claws) {
+        const sim::Entity* e = world.entity(c);
+        const float y = e->yaw() / 57.29577951308232f;
+        const formats::Vec3 from{e->position()[0], e->position()[1], e->position()[2] + 4.0f};
+        const formats::Vec3 to{from[0] + std::cos(y) * 700.0f, from[1] + std::sin(y) * 700.0f, from[2]};
+        const sim::Trace t = world.trace(from, to, {-25, -25, 0}, {25, 25, 100}, kMask, c);
+        if (!t.start_solid && t.fraction * 700.0f > best) {
+            best = t.fraction * 700.0f;
+            id = c;
+            yaw = y;
+        }
+    }
+    REQUIRE(id != sim::kNoEntity);
+    CAPTURE(best);
+    REQUIRE(best >= 400.0f);
+    for (const sim::EntityId c : claws) {
+        if (c != id) {
+            world.remove(c);
+        }
+    }
+    const formats::Vec3 home = world.entity(id)->position();
+    const auto ahead = [&](float d) {
+        return formats::Vec3{home[0] + std::cos(yaw) * d, home[1] + std::sin(yaw) * d, home[2] + 2.0f};
+    };
+
+    game::NpcActions actions(m.fs);
+    game::TzimisceHeadClaw hc(m.fs);
+    hc.reset("hw_warrens_4");
+    REQUIRE(hc.graph());
+    std::mt19937 rng(7);
+    float t = 1.0f;
+    std::vector<std::string> log;
+    int bolts = 0, swings = 0, charges = 0;
+    const auto run = [&](float seconds, const std::function<bool()>& until,
+                         const std::function<void()>& each = nullptr) {
+        for (const float end = t + seconds; t < end && !(until && until()); t += 1.0f / 60.0f) {
+            if (each) {
+                each();
+            }
+            world.advance(1.0 / 60.0);
+            for (const game::NpcBlow& b : hc.update(world, actions, player, t, 1.0f / 60.0f, rng, nullptr)) {
+                if (b.attacker == id && b.shot) {
+                    ++bolts;
+                }
+                if (b.attacker == id && b.attack && hc.claw_out(id)) {
+                    ++swings;
+                }
+                if (b.attacker == id && b.attack && b.attack->label == "ChargeAttack") {
+                    ++charges;
+                }
+            }
+            actions.update(world, t);
+            for (std::string& line : hc.take_log()) {
+                log.push_back(std::move(line));
+            }
+        }
+    };
+    const auto said = [&](std::string_view what) {
+        return std::count_if(log.begin(), log.end(),
+                             [&](const std::string& l) { return l.find(what) != std::string::npos; });
+    };
+    const auto all = [&] {
+        std::string s;
+        for (const std::string& l : log) {
+            s += l + "\n";
+        }
+        return s;
+    };
+    const auto encumbrance = [&] { return player.character()->current("Encumbrance"); };
+
+    // 380 units ahead of it: it takes the player for its enemy, its head
+    // out, and shoots it (its event 3031); the bolt strikes them and slows
+    // them for 5 to 8 s; struck from 240 units off or farther, it charges.
+    // (Four times in ten it walks at them instead: until it has fired, it is
+    // put back where it stood whenever it comes within 300 units.)
+    REQUIRE(player.teleport(world, ahead(std::min(best - 20.0f, 380.0f))));
+    player.move(world, {}, 1.0f / 60.0f);
+    REQUIRE(player.character());
+    player.character()->add("Encumbrance", 300); // A new map's first update clears it (OpenBL's).
+    const float home_yaw = world.entity(id)->yaw();
+    run(
+        30.0f, [&] { return said("charges from") > 0; },
+        [&] {
+            sim::Entity* e = world.entity(id);
+            if (said("fires its head") == 0 && std::hypot(e->position()[0] - player.feet()[0],
+                                                          e->position()[1] - player.feet()[1]) < 300.0f) {
+                e->place(world, home, home_yaw);
+            }
+        });
+    INFO(all());
+    CHECK(said("sees the player") >= 1);
+    CHECK(hc.state(id) == game::TzimisceHeadClaw::State::Combat);
+    CHECK(hc.fighting(id));
+    REQUIRE(said("fires its head") >= 1);
+    CHECK(bolts >= 1);
+    CHECK(said("slows the player") >= 1);
+    CHECK(said("charges from") >= 1);
+    REQUIRE(hc.head());
+    CHECK(hc.head_item() == "item_w_tzimisce2_head");
+    if (said("slows the player") > 0 && !hc.slowing().empty()) {
+        CHECK(encumbrance() == 500);
+    }
+
+    // The charge's blow, with the head out (its dice, then the claw).
+    run(3.0f, [&] { return hc.claw_out(id); });
+    CHECK(charges == 1);
+
+    // After the charge, its claw: it comes at the player and swings.
+    run(15.0f, [&] { return swings > 0; });
+    CHECK(hc.claw_out(id));
+    CHECK(said("attacks from") >= 1);
+    CHECK(swings >= 1);
+    REQUIRE(hc.claw());
+
+    // Out of the slow in 8 s at most.
+    run(9.0f, [&] { return hc.slowing().empty(); });
+    CHECK(hc.slowing().empty());
+    CHECK(encumbrance() == 0);
+
+    // Its death ends its slow at once.
+    player.character()->set("Encumbrance", 0);
+    hc.update(world, actions, player, t, 1.0f / 60.0f, rng, nullptr);
+    world.hurt_npc(id, 10000.0f, 0, player.id());
+    run(0.5f, nullptr);
+    CHECK(said("dies") == 1);
+    CHECK(!hc.driving(id));
+    CHECK(!hc.fighting_anyone());
+    CHECK(hc.slowing().empty());
+    CHECK(encumbrance() == 0);
 }

@@ -1693,7 +1693,8 @@ std::vector<NpcBlow> Tzimisce::update(sim::World& world, NpcActions& actions, si
         creations_.emplace(id, std::move(c));
     }
     // Its model's events (HandleAnimEvent).
-    for (const NpcActions::ModelEvent& ev : actions.take_model_events()) {
+    for (const NpcActions::ModelEvent& ev :
+         actions.take_model_events([this](sim::EntityId id) { return creations_.contains(id); })) {
         if (const auto it = creations_.find(ev.npc); it != creations_.end() && !it->second.dead_seen) {
             event(world, ev.npc, it->second, ev.id, player, time, rng);
         }

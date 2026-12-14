@@ -310,9 +310,10 @@ NpcCombat::Fighter* NpcCombat::fighter(sim::World& world, sim::EntityId id) {
         return nullptr;
     }
     if (sim::zombie_class(e->classname()) || sim::werewolf_class(e->classname()) ||
-        sim::tzimisce_creation_class(e->classname())) {
-        // A zombie's, the werewolf's or the first Tzimisce creation's fight
-        // is its own (game::Zombies, game::Werewolf, game::Tzimisce).
+        sim::tzimisce_creation_class(e->classname()) || sim::tzimisce_headclaw_class(e->classname())) {
+        // A zombie's, the werewolf's or the Tzimisce creations' fight is
+        // its own (game::Zombies, game::Werewolf, game::Tzimisce,
+        // game::TzimisceHeadClaw).
         return nullptr;
     }
     const auto item = rules->item_defs.find(e->value("additionalequipment"));
@@ -679,7 +680,7 @@ void NpcCombat::interrupt(sim::EntityId id) {
     }
 }
 
-void npc_step(sim::World& world, sim::Entity& e, float dx, float dy) {
+void npc_step(sim::World& world, sim::Entity& e, float dx, float dy, bool aside) {
     // Its class's hull (a rat's is small); the player never blocks a rat
     // (CNPC_VRat's slot 0x110, 0x103ad6d0, true for the player).
     const sim::NpcHull hull = sim::npc_hull(e);
@@ -703,6 +704,11 @@ void npc_step(sim::World& world, sim::Entity& e, float dx, float dy) {
                 }
             }
         }
+        return;
+    }
+    if (!aside && t.fraction < 1.0f && (t.contents & sim::contents::Monster)) {
+        // An attack's movement: up to them and no further.
+        e.place(world, {t.end[0], t.end[1], p[2]}, e.yaw());
         return;
     }
     if (t.fraction < 0.5f && (t.contents & sim::contents::Monster)) {

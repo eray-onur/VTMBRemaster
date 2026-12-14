@@ -74,6 +74,10 @@ constexpr std::size_t kRatHull = 19; // Its index in the node graphs' hulls.
 // 70 by 70 by 100 (the hull table, 0x10925628).
 constexpr formats::Vec3 kTzimisceHullMins{-35, -35, 0}, kTzimisceHullMaxs{35, 35, 100};
 constexpr std::size_t kTzimisceHull = 10; // Its index in the node graphs' hulls.
+// The second's (npc_VTzimisceHeadClaw): TZIMISCE2_HULL, hull 11, 50 by 50
+// by 100 (the hull table, 0x102d52b0).
+constexpr formats::Vec3 kTzimisce2HullMins{-25, -25, 0}, kTzimisce2HullMaxs{25, 25, 100};
+constexpr std::size_t kTzimisce2Hull = 11; // Its index in the node graphs' hulls.
 struct NpcHull {
     formats::Vec3 mins, maxs;
 };

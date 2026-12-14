@@ -210,6 +210,25 @@ SoundId play_npc_footstep(World& world, EntityId npc, int event) {
             npc, kBodyChannel,
             "character/monster/spiderchick/spi_footstep_indiv_" + std::to_string(n) + ".wav", 1.0f, 75);
     }
+    // The second creation's (CNPC_VTzimisceHeadClaw::HandleAnimEvent,
+    // 0x103c1540: 2050 and 2051): the screen shakes within 1024 units
+    // (amplitude 1.3, frequency 0.2, 0.2 s), and its Footstep (0x103c2640):
+    // for 2050 one of Foot_Step3 and 4, for 2051 of Foot_Step1 and 2, on its
+    // body channel, volume 1, 75 dB.
+    if (!heavy && tzimisce_headclaw_class(e->classname())) {
+        World::Shake shake;
+        shake.origin = e->position();
+        shake.amplitude = 1.3f;
+        shake.frequency = 0.2f;
+        shake.duration = 0.2f;
+        shake.radius = 1024.0f;
+        world.request_shake(shake);
+        const int n = std::uniform_int_distribution<int>(event == 2050 ? 3 : 1,
+                                                         event == 2050 ? 4 : 2)(world.sound_rng());
+        return world.play_on_channel(npc, kBodyChannel,
+                                     "character/monster/TC_FatGuy/Foot_Step" + std::to_string(n) + ".wav",
+                                     1.0f, 75);
+    }
     // A runner's (CNPC_VTzimisceRunner::HandleAnimEvent, 0x103c32c0: 2050
     // and 2051 to its footstep, 0x103c4160): a step, then a breath on the
     // same channel, which cuts the step short at once.

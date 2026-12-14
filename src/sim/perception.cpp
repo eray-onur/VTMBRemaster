@@ -94,6 +94,10 @@ formats::Vec3 npc_eye(const Entity& npc) {
     if (tzimisce_creation_class(npc.classname())) {
         return {o[0], o[1], o[2] + 100.0f};
     }
+    // The second's, 65 (creation2_full.mdl).
+    if (tzimisce_headclaw_class(npc.classname())) {
+        return {o[0], o[1], o[2] + 65.0f};
+    }
     return {o[0], o[1], o[2] + kEyeHeight};
 }
 

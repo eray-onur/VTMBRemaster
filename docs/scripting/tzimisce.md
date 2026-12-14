@@ -5,10 +5,10 @@ Under Hollywood the player fights the Tzimisce's fleshcrafted creations. There a
 | class | template | model | where | page |
 |---|---|---|---|---|
 | `npc_VTzimisce` (the first creation) | `TzimisceCreation1` | `creation1/creation1_full.mdl` | hw_warrens_3 (1), hw_warrens_4 (6) | here |
-| `npc_VTzimisceHeadClaw` (the second) | `TzimisceCreation2` | `creation2/creation2_full.mdl` | hw_warrens_3, hw_warrens_4 | here (not built) |
+| `npc_VTzimisceHeadClaw` (the second) | `TzimisceCreation2` | `creation2/creation2_full.mdl` | hw_warrens_3 (3), hw_warrens_4 (4), la_bradbury_2 (1) | [here](#the-second-creation) |
 | `npc_VTzimisceRunner` (the third) | `TzimisceCreation3` | `creation3/tzim3.mdl` | hw_warrens_3, hw_warrens_4, hw_609_1 | [andrei_blood.md](andrei_blood.md#the-summon-the-piles-the-runners) |
 
-Done so far: the first creation's fight, chase, hiding, hunt, bodies, voice and steps. Not built: the first creation's [obstruction push and face](#not-built), and the [second creation](#the-second-creation-not-built).
+Done so far: the first creation's fight, chase, hiding, hunt, bodies, voice and steps; the second creation's head and claw, its slow, its charge and its steps. Not built: the first creation's [obstruction push and face](#not-built), and a few of the [second's](#not-built-1). Neither has been played against the original yet.
 
 ## The first creation
 
@@ -108,6 +108,96 @@ A thrown body does no damage of its own: `ThrowBody` hurts no one, and a ragdoll
 - **Its obstruction push** (`RunAI`, `0x103bdef0`). A physics object within 24 units ahead of its hull is pushed aside, across its way: its own velocity × 5 (`tzimisce_obstruction_scalar`), and 75 up (`tzimisce_obstruction_z`). OpenBL's NPCs push no physics objects yet.
 - **Its face** (`OnStateChange`, `0x103ba2c0`): the expression `normal` when idle, `angry` in combat, alert or hunting, `dead` at its death. OpenBL's faces are set by dispositions, not by expressions by name.
 
-## The second creation (not built)
+## The second creation
 
-`npc_VTzimisceHeadClaw`: a head it fires that slows the player, a charge, and its claw. Not built yet.
+`CNPC_VTzimisceHeadClaw` (vtable `0x104cc564`), built on `CNPC_VBaseBoss` and the troika NPC. Unlike the first creation it has little AI of its own: its `SelectSchedule` (`0x103c1610`) picks between its two weapons and hands the rest to the troika's melee and ranged selectors (`0x102b6c30`, `0x102b7fc0`), with three schedules of its own. Code: `game::TzimisceHeadClaw` (`src/game/tzimisce_headclaw.cpp`); test: `tests/test_tzimisce.cpp`.
+
+- **Its Spawn** (`0x103c1b90`) forces its template (`TzimisceCreation2`), its relationship to the player (`D_HT 10`: it hates the player whatever the map says) and its occlusion shares (all to the chase).
+- **Its template**, `TzimisceCreation2`: a burning death, the `TC_FatGuy` sound group (its pain and death), Brawl 1, Dodge 3.
+- **Its two weapons** are its template's starting kit (`StartingEquip TzimisceCreation2`). The head is `item_w_tzimisce2_head`: two lethal dice at lethality 12 (`Ranged_Combat`, `DMG_BULLET`), and it fires a projectile. The claw is `item_w_tzimisce2_claw`: one lethal die at lethality 12 (`Close_Combat_Brawl`, `DMG_SUPERCLAWBITE`). It starts with the head out. A blow lands with the dice of the weapon out: the head's for its bolts and for the charge, the claw's for its swings.
+- **Its hull** is `TZIMISCE2_HULL`, 50 by 50 by 100 (hull 11; `GetUsedHullBits` adds 0x800). It walks the node graph's links for that hull.
+- **Its eyes** are its model's eye position, 65 units up (`creation2_full.mdl`).
+- **It walks.** Its model has no `ACT_WALK` or `ACT_RUN`. Its `SetActivity` (`0x103c1cd0`) turns `ACT_WALK` into `ACT_TZ_WALK2` while it has an enemy (`Walk` and `WalkAggressive`). OpenBL also uses that walk for its runs (*inferred*: how the original finds a run on this model was not traced).
+- **It never dodges or blocks** (its `vt+0x510` says no), and it never flees. It is knocked back by the model's own `TC2_KnockBack_*` sequences, and a knockback cuts short what it was doing.
+
+### Its states
+
+The base's states (not read), as for the first creation but without the hunt:
+
+- **Idle**: a new enemy sends it to combat. A blow or a noise sends it to alert, turned to where it came from.
+- **Combat**: lasts while the player is its enemy. With the player lost (a minute unseen) or dead, it goes to alert.
+- **Alert**: seeing the enemy sends it back to combat. *OpenBL's:* a minute without news ends it.
+
+The player is its enemy once it sees them or touches them. Its memory of the player is `game::NpcCombat`'s.
+
+### In combat
+
+`SelectSchedule` in combat:
+
+1. **Struck by its own bolt from 240 units off or farther** (`COND_SHOULD_CHARGE`): the charge. That condition cuts short every one of its schedules (`BuildScheduleTestBits`, `0x103c16f0`).
+2. **The claw out**: the troika's melee selector (below).
+3. **The head out**: while its slow is on the player, it walks at them (`SCHED_TROIKA_MELEE_ADVANCE`), the head still out. It does so four times in ten besides (`RandomInt(0, 100) < 40`). Otherwise, the troika's ranged selector.
+
+**The ranged selector, with the head out** (`0x102b7fc0`, as it goes for this creature):
+
+- Still holding a place in the melee: the claw.
+- The player within 100 units (`COND_TOO_CLOSE_FOR_RANGED`) and a place in the melee to be had: the claw.
+- Within 150 units (the head's least range, `COND_TOO_CLOSE_TO_ATTACK`): it cannot step back (no `ACT_WALKB`). A quarter of the time it takes out the claw and goes at the player (`SCHED_TROIKA_ADVANCE_FOR_MELEE`); otherwise it shoots all the same.
+- Unseen: to where it last saw them (`SCHED_TROIKA_CHASE_ENEMY_LKP`), its occlusion shares being all chase. Unseen and out of reach: it waits for them to show.
+- Farther than 1024 units (the head's greatest range): after them (`SCHED_TROIKA_CHASE_ENEMY`).
+- Otherwise: a shot (`SCHED_TROIKA_FORCED_RANGE_ATTACK1`, which nothing but the player's death or the charge cuts short).
+
+The near ranges count only while it sees the player (Source gathers attack conditions under `COND_SEE_ENEMY`).
+
+**The melee selector, with the claw out** (`0x102b6c30`): first it holds or takes one of the melee's two places, shared with the NPCs that fight the player ([melee.md](melee.md#places)). Its own `EnterMelee` (`0x103c19e0`) takes a place whatever the distance; its `MustLeaveMelee` (`0x103c1b10`) leaves when it is 200 units off with the places full, or when its place was taken. Then:
+
+- With no place to be had: it waits 1 to 3 s.
+- The player unseen: it leaves the melee and takes out its head (`SCHED_TROIKA_SWITCH_TO_RANGED`: the head, then a wait of 1 to 2 s).
+- A swing it can make (`COND_CAN_MELEE_ATTACK1`: facing the player and one of `Attack1` or `Attack2` reaching them, as the troika chooses): it turns to them and swings. Each swing grunts (`Exert_Heavy_1` to `3`, body channel, 75 dB).
+- The player more than 64 units above it for 3 to 4 s, farther than its longest swing by a fifth and 256 units, out of reach, or its walk's 2 to 3 s up: it leaves the melee and takes out the head.
+- Within its swings' reach: it stands half a second, facing them.
+- Otherwise: it walks at them, to within 100 less up to 64 units, for 2 to 3 s.
+
+### Its head
+
+**The shot** (`HeadHandFullAttack`, 2.53 s): it turns to the player and plays the attack. Its event 3031, at about half way, fires the head (`CWeaponRanged`'s fire, `0x102387b0`):
+
+- the sound `Fire_Sluge.wav` (`attack_npc`);
+- one bolt, aimed at where it thinks the player is, at their chest (no lead), off by up to 0.026 each way (Source's spread);
+- the bolt leaves 56 units up (*OpenBL's*, `game::NpcCombat`'s muzzle height).
+
+Then it idles up to a second more. It waits for its next shot, which may come 0.25 s after the last (the head's rate), plus a pause of 0.25 to 0.5 s times the square root of the distance over 120 (`0x102c5730`). Its clip is never emptied, so it never reloads.
+
+**The bolt** (`CVampireProjectile`, `0x101ee850`) flies straight at 1150 units a second, with no gravity, trailing `Tzim2_launch_emitter`. While the player's Celerity is 3 or more it is slower, as other shots are ([disciplines.md](disciplines.md#celerity)). Meeting the world, it is gone, with the impact and hole of the `bullet` group. Meeting the player's box, the player's hitboxes decide its damage, as for any shot ([melee.md](melee.md#a-shots-damage)). Then it tells its creature, which slows them.
+
+**The slow** (`OnProjectileImpact`, `0x103c1d80`):
+
+- The player takes 500 Encumbrance from that creature (`BeginSlowEntity`), unless it already slows them.
+- It lasts 5 to 8 s from this hit; each hit starts it again.
+- `CPlayerMove::SetupMove` (`0x10186120`) divides the player's move by the Encumbrance over the `encumbranceMod` of their Strength (rules.txt's `Physics_Hand`: 50, 60, 70 ... 140). The quotient is a whole number. With one creature's 500, the player moves at a tenth of their speed at Strength 1 and a third at Strength 9 or 10. It does not apply while the physics hand holds something, which has its own slow.
+- Two creatures slow twice over.
+- Each hit plays `Sluge_Hit.wav` on the player's body channel and `Sluge_Affected.wav` on their channel 3, 75 dB.
+- While the slow holds, `Tzim2_player_emitter` runs along the player's spine and `HUD_Tzim2_emitter` runs in the middle of the screen.
+- At its end (`ClearSlow`, `0x103c2230`, each think), or at the creature's death, the Encumbrance comes off, the affected sound stops, and both particles are removed at once.
+- *OpenBL's:* a new map or a loaded game starts with no Encumbrance, since the creatures' slow is not saved with them. A creature removed from the world takes its slow with it. (As read, the original's removal leaves the slow on.)
+
+### The charge
+
+`SCHED_TZIMISCEHEADCLAW_CHARGE`. It turns to the player and walks to within 240 units of them. Then it plays `ChargeAttack` (`ACT_TZHC_CHARGE`, 1.85 s), whose own movement carries it about 370 units, but only up to the player: it runs into them and stops there, as Source's `AutoMovement` stops at whoever it meets (*inferred from the Source SDK*; OpenBL's walking steps aside instead). The charge's blow (0.4 to 0.52 of the sequence) strikes with the head's dice, the weapon still out, and knocks the player back (`ACT_KNOCKBACK_BIGUPPERCUTRIGHT`). Then it takes out its claw. The player's death, or being too far for the melee while it holds a place, cuts the charge short. If there is no way to the player, it stands half a second.
+
+### Its steps
+
+Its walk's events 2050 and 2051 (`HandleAnimEvent`, `0x103c1540`) shake the screen within 1024 units: amplitude 1.3, frequency 0.2, 0.2 s. They also play its `Footstep` (`0x103c2640`) on its body channel, volume 1, 75 dB: for 2050 one of `Foot_Step3` and `4`, for 2051 one of `Foot_Step1` and `2` (`character/monster/TC_FatGuy/`).
+
+### Its death
+
+The base's: its slow ends (`Event_Killed`, `0x103c1d50`), and it gives up its place in the melee. Then the template's burning death, or a body gone limp.
+
+### Not built
+
+- **The muzzle light** its fire asks for (`EF_MUZZLEFLASH`) and the bolt's model (`bolt.mdl`): the bolt is its trail alone.
+- **Its fake reload** (`SCHED_TROIKA_HIDE_AND_FAKE_RELOAD1`, `debug_allow_fake_reload`): whether it ever happens to this creature was not settled.
+- **The hunting walk** of its chase to where it last saw the player (`TASK_WALK_PATH_HUNT`): it goes there, looks about (its idle; its model has no look-around) and waits 10 to 30 s.
+- **The base's `CHASE_ENEMY_FAILED`** (not read): with no way to the player, it waits a second facing them.
+- **`SCHED_TROIKA_RUN_AWAY_FROM_ENEMY`**, which the ranged selector picks while the head is not ready and no place is to be had: OpenBL counts the head as always ready when it chooses.
+- **Its squad** (`squadname`, `SCHED_TROIKA_CHASE_ENEMY_SQUAD`): no squads in OpenBL yet.

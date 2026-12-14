@@ -62,6 +62,7 @@
 #include "openbl/game/payphone_call.hpp"
 #include "openbl/game/rats.hpp"
 #include "openbl/game/tzimisce.hpp"
+#include "openbl/game/tzimisce_headclaw.hpp"
 #include "openbl/game/werewolf.hpp"
 #include "openbl/game/zombies.hpp"
 #include "openbl/sim/zombie.hpp"
@@ -1123,7 +1124,13 @@ public:
         rats_.reset(session.map());
         werewolf_.reset(session.map());
         tzimisce_.reset(session.map());
-        // (The creations' model events: game::Tzimisce watches the map's anew.)
+        tzimisce_headclaw_.reset(session.map());
+        tzimisce_headclaw_.set_places(&npc_combat_.places());
+        // (Their slow's particles are kept alive a moment at a time: left
+        // behind, they end on their own.)
+        slow_effects_.clear();
+        // (The creations' model events: game::Tzimisce and
+        // game::TzimisceHeadClaw watch the map's anew.)
         npc_actions_.unwatch_events();
         places_.set_event_hint([this](sim::EntityId id) { return werewolf_.event_hint(id); });
         places_.reset(npc_combat_.graph(), rats_.graph());
@@ -4210,6 +4217,7 @@ private:
         npc_combat_.provoke(*simulation_, id);
         zombies_.provoke(id);
         tzimisce_.provoke(id);
+        tzimisce_headclaw_.provoke(id);
         // A zombie neither dodges nor blocks, and is not knocked back (its
         // template's Disallow_Knockbacks): it flinches, and dies its own
         // way (game::Zombies).
@@ -4217,8 +4225,11 @@ private:
         // hooks do nothing, and it dies its own way, game::Werewolf. Nor the
         // first Tzimisce creation: its model has no block, dodge, flinch or
         // knockback to play, and unarmed as it is, it does not flee; it dies
-        // limp, game::Tzimisce.)
+        // limp, game::Tzimisce. The second neither dodges nor blocks
+        // (CNPC_VTzimisceHeadClaw's vt+0x510 says no) nor flees, but is
+        // knocked back, game::TzimisceHeadClaw.)
         const bool creation = sim::tzimisce_creation_class(e->classname());
+        const bool headclaw = sim::tzimisce_headclaw_class(e->classname());
         const bool zombie =
             sim::zombie_class(e->classname()) || sim::werewolf_class(e->classname()) || creation;
         sim::MeleeRoll roll;
@@ -4237,7 +4248,7 @@ private:
         const auto& reactions = strike.hit ? &strike.hit->reactions : nullptr;
         // GetRawAttackValue: the weapon feat's value, which throws harder.
         const float raw_attack = static_cast<float>(me->trait(melee_weapon_.feat).value_or(0));
-        if (!zombie && sim::avoids(reaction) && simulation_->can_block(id, player.feet()) &&
+        if (!zombie && !headclaw && sim::avoids(reaction) && simulation_->can_block(id, player.feet()) &&
             !discipline_victims_.doomed(id)) {
             // The NPC dodges or blocks with the weapon it holds; blocked, the
             // attacker recoils.
@@ -4263,7 +4274,7 @@ private:
         const float points = sim::melee_damage(*victim, roll, melee_weapon_.damage);
         const bool killed = simulation_->hurt_npc(id, points, melee_weapon_.damage.bits, player.id());
         criminal_attack(wielded_);
-        if (!killed && !zombie && !npc_combat_.armed(*simulation_, id)) {
+        if (!killed && !zombie && !headclaw && !npc_combat_.armed(*simulation_, id)) {
             npc_reactions_.struck(*simulation_, npc_actions_, id, fight_clock_);
         }
         show_impact(blow_hit, wielded_, points > 0 ? sim::ImpactOutcome::Crit : sim::ImpactOutcome::Soak);
@@ -4281,6 +4292,9 @@ private:
             zombie ? std::string()
                    : npc_actions_.react(*simulation_, id, player.feet(), sim::DefenderReaction::Hit, reactions, {}, killed,
                                         raw_attack, fight_clock_, melee_rng_);
+        if (headclaw && !played.empty()) {
+            tzimisce_headclaw_.interrupt(id);
+        }
         if (killed && characters_ && simulation_->entity(id)->number("cantdropweapons") == 0) {
             characters_->set_weapon(static_cast<std::int32_t>(id), {}); // Dropped.
         }
@@ -4661,7 +4675,8 @@ private:
                 // its attack's event aside): from its gun's muzzle (attachment
                 // "0"), straight ahead the way it faces (OpenBL's: the
                 // original's weapon aims at its enemy; these have none).
-                if (!mine && e && !npc_combat_.fighting(id)) {
+                if (!mine && e && !npc_combat_.fighting(id) &&
+                    !sim::tzimisce_headclaw_class(e->classname())) {
                     const auto muzzle = characters_->attachment_position(ev.entity, "0", true);
                     const formats::Vec3 at = muzzle ? formats::Vec3{(*muzzle)[0], (*muzzle)[1], (*muzzle)[2]}
                                                     : formats::Vec3{e->position()[0], e->position()[1], e->position()[2] + 56.0f};
@@ -5816,6 +5831,83 @@ private:
                 ++it;
             }
         }
+        // The second Tzimisce creation's bolts: their trails
+        // (Tzim2_launch_emitter) where they fly; a bolt gone, its trail
+        // gives off no more and what it gave off lives out its 10 s
+        // (CVampireProjectile's removal, 0x101ee7d0).
+        std::set<std::uint32_t> bolts_flying;
+        for (const game::TzimisceHeadClaw::Bolt& b : tzimisce_headclaw_.bolts()) {
+            bolts_flying.insert(b.number);
+            auto it = bolt_trails_.find(b.number);
+            if (it == bolt_trails_.end()) {
+                const auto index = particles_->add("Tzim2_launch_emitter", b.position);
+                if (!index) {
+                    continue;
+                }
+                it = bolt_trails_.emplace(b.number, *index).first;
+            }
+            particles_->place(it->second, b.position, {});
+        }
+        for (auto it = bolt_trails_.begin(); it != bolt_trails_.end();) {
+            if (!bolts_flying.contains(it->first)) {
+                particles_->stop(it->second);
+                CharacterEffect fx;
+                fx.index = it->second;
+                fx.until = time + 10.0f;
+                fx.fixed = std::array<float, 3>{0, 0, 0}; // (Where it was left.)
+                ending_effects_.push_back(std::move(fx));
+                it = bolt_trails_.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        // Its slow on the player (OnProjectileImpact, 0x103c1d80): each
+        // creature's Tzim2_player_emitter along the player's spine (attach
+        // type 1, the bone's tree) and HUD_Tzim2_emitter in the middle of
+        // the screen (14), removed at once as its slow ends (ClearSlow,
+        // 0x103c2230). Kept alive half a second at a time.
+        {
+            const std::vector<sim::EntityId> slowing = tzimisce_headclaw_.slowing();
+            const auto mine = [&](const std::vector<std::size_t>& fx, std::size_t index) {
+                return std::find(fx.begin(), fx.end(), index) != fx.end();
+            };
+            for (const sim::EntityId creature : slowing) {
+                std::vector<std::size_t>& fx = slow_effects_[creature];
+                if (fx.empty()) {
+                    constexpr std::int32_t kBody = render::CharacterRenderer::kPlayerBody;
+                    if (auto body = start_effect("Tzim2_player_emitter", kBody, "Bip01 Spine", true, {},
+                                                 time + 0.5f)) {
+                        fx.push_back(body->index);
+                        timed_effects_.push_back(std::move(*body));
+                    }
+                    if (auto hud = start_effect("HUD_Tzim2_emitter", kBody, "", false, {}, time + 0.5f,
+                                                CharacterEffect::Screen::Center)) {
+                        fx.push_back(hud->index);
+                        timed_effects_.push_back(std::move(*hud));
+                    }
+                }
+                for (CharacterEffect& e : timed_effects_) {
+                    if (mine(fx, e.index)) {
+                        e.until = time + 0.5f;
+                    }
+                }
+            }
+            for (auto it = slow_effects_.begin(); it != slow_effects_.end();) {
+                if (std::find(slowing.begin(), slowing.end(), it->first) != slowing.end()) {
+                    ++it;
+                    continue;
+                }
+                for (auto e = timed_effects_.begin(); e != timed_effects_.end();) {
+                    if (mine(it->second, e->index)) {
+                        particles_->remove(e->index);
+                        e = timed_effects_.erase(e);
+                    } else {
+                        ++e;
+                    }
+                }
+                it = slow_effects_.erase(it);
+            }
+        }
         // The Chang brothers' energy balls (docs/scripting/melee.md#npcs-throwing):
         // the ball's trail (chang_projectile_emitter) where it flies, its
         // detonation (grenade_frag_emitter and a screen shake: amplitude 25,
@@ -5949,6 +6041,10 @@ private:
             const std::string item = shooter ? std::string(shooter->value("additionalequipment")) : std::string();
             show_impact(surface_hit(h.trace), item, sim::ImpactOutcome::Norm);
             bullet_hole(h.trace, item);
+        }
+        for (const game::NpcCombat::WorldHit& h : tzimisce_headclaw_.take_world_hits()) {
+            show_impact(surface_hit(h.trace), tzimisce_headclaw_.head_item(), sim::ImpactOutcome::Norm);
+            bullet_hole(h.trace, tzimisce_headclaw_.head_item());
         }
         for (const formats::Vec3& at : npc_combat_.take_bursts()) {
             if (const auto index = particles_->add("grenade_frag_emitter", at)) {
@@ -7358,10 +7454,13 @@ private:
             npc_combat_.provoke(*simulation_, id);
             zombies_.provoke(id);
             tzimisce_.provoke(id);
+            tzimisce_headclaw_.provoke(id);
             const bool zombie = sim::zombie_class(e->classname());
             const bool werewolf = sim::werewolf_class(e->classname());
-            // (The first Tzimisce creation: no reaction to play, no flight; game::Tzimisce.)
+            // (The first Tzimisce creation: no reaction to play, no flight;
+            // game::Tzimisce. The second: knocked back, but no flight.)
             const bool creation = sim::tzimisce_creation_class(e->classname());
+            const bool headclaw = sim::tzimisce_headclaw_class(e->classname());
             // The share of the pellets that met it (the damage info's scale).
             // A zombie's head replaces it with zombie_headshot_mod (10)
             // (CNPC_VZombie::TraceAttack, 0x103e0430), and blood bursts from
@@ -7387,7 +7486,8 @@ private:
             }
             const bool killed = simulation_->hurt_npc(id, points, shot_weapon.damage.bits, player.id());
             criminal_attack(readied_gun_);
-            if (!killed && !zombie && !werewolf && !creation && !npc_combat_.armed(*simulation_, id)) {
+            if (!killed && !zombie && !werewolf && !creation && !headclaw &&
+                !npc_combat_.armed(*simulation_, id)) {
                 npc_reactions_.struck(*simulation_, npc_actions_, id, fight_clock_);
             }
             // Each pellet's impact on the hitbox it met (RangedDamage,
@@ -7432,10 +7532,13 @@ private:
                 }
                 // (A flying one is thrown as a blow's is, by the weapon feat:
                 // OpenBL's.)
-                npc_actions_.react(*simulation_, id, player.feet(), sim::DefenderReaction::Hit,
-                                   knockback != sim::ShotKnockback::None ? &kinds : nullptr, {}, killed,
-                                   knockback == sim::ShotKnockback::Flying ? skill : 0.0f,
-                                   fight_clock_, melee_rng_);
+                const std::string played = npc_actions_.react(
+                    *simulation_, id, player.feet(), sim::DefenderReaction::Hit,
+                    knockback != sim::ShotKnockback::None ? &kinds : nullptr, {}, killed,
+                    knockback == sim::ShotKnockback::Flying ? skill : 0.0f, fight_clock_, melee_rng_);
+                if (headclaw && !played.empty()) {
+                    tzimisce_headclaw_.interrupt(id);
+                }
             }
             if (killed && !werewolf && (!zombie || game::Zombies::ragdolls(*e))) {
                 if (characters_) {
@@ -8061,6 +8164,20 @@ private:
             for (const std::string& line : tzimisce_.take_log()) {
                 std::cout << "tzimisce: " << line << "\n";
             }
+            // The second creations (docs/scripting/tzimisce.md#the-second-creation),
+            // in the melee's places with those fighting the player.
+            tzimisce_headclaw_.set_slow_bullets(kSlowBullets[level]);
+            for (const game::NpcBlow& blow :
+                 tzimisce_headclaw_.update(*simulation_, npc_actions_, *player, time, dt, melee_rng_,
+                                           [this](sim::EntityId id) { return zombie_taken(id); })) {
+                resolve_npc_blow(*player, blow);
+            }
+            if (tzimisce_headclaw_.fighting_anyone()) {
+                simulation_->note_combat();
+            }
+            for (const std::string& line : tzimisce_headclaw_.take_log()) {
+                std::cout << "headclaw: " << line << "\n";
+            }
         }
         lap("npcs: werewolf");
         // The cops (docs/scripting/reactions.md#cops): those fighting the
@@ -8454,7 +8571,7 @@ private:
                      (p && p->feeding() == id) || e->think_disabled();
             f.talking = talking(id);
             f.fighting = npc_combat_.fighting(id) || zombies_.driving(id) || werewolf_.driving(id) ||
-                         tzimisce_.driving(id) || andrei_blood_.busy(id);
+                         tzimisce_.driving(id) || tzimisce_headclaw_.driving(id) || andrei_blood_.busy(id);
             // (What an NPC plays at its interesting place is no reaction.)
             f.visiting = places_.driving(id);
             f.reacting = npc_reactions_.handling(id) || rats_.driving(id) || (npc_actions_.reacting(id) && !f.visiting);
@@ -8597,6 +8714,11 @@ private:
     game::Rats rats_{gfs_};
     game::Werewolf werewolf_{gfs_};
     game::Tzimisce tzimisce_{gfs_};
+    game::TzimisceHeadClaw tzimisce_headclaw_{gfs_};
+    // The second creation's bolts in flight: their trails; and its slow on
+    // the player: its particles (the spine's, the screen's) by creature.
+    std::map<std::uint32_t, std::size_t> bolt_trails_;
+    std::map<sim::EntityId, std::vector<std::size_t>> slow_effects_;
     bool grab_view_held_ = false, grabbed_in_third_person_ = false;
     bool grab_pressed_ = false; // A key that shortens the hold, newly pressed since the hold's last tick.
     // The player's powers aimed at others (docs/scripting/disciplines.md#powers-aimed-at-others):
@@ -8834,7 +8956,8 @@ private:
             npc_combat_.provoke(*simulation_, blow.victim, blow.attacker);
             zombies_.provoke(blow.victim);
             tzimisce_.provoke(blow.victim);
-            if (!zombie && !npc_combat_.armed(*simulation_, blow.victim)) {
+            if (!zombie && !sim::tzimisce_headclaw_class(v->classname()) &&
+                !npc_combat_.armed(*simulation_, blow.victim)) {
                 npc_reactions_.struck(*simulation_, npc_actions_, blow.victim, fight_clock_);
             }
         }
@@ -8953,6 +9076,9 @@ private:
         if (!weapon && e && sim::tzimisce_creation_class(e->classname())) {
             weapon = tzimisce_.weapon();
         }
+        if (!weapon && e && sim::tzimisce_headclaw_class(e->classname())) {
+            weapon = tzimisce_headclaw_.weapon(blow.attacker); // Its head's for a bolt and the charge.
+        }
         if (!e || !attacker || !me || !weapon || player.dead()) {
             return;
         }
@@ -8992,7 +9118,9 @@ private:
             // is struck once, by the share of the pellets that met them. The
             // group met does not scale it (the player's TraceAttack,
             // 0x10162c60, scales a damage the dice damage overrides).
-            const std::string item(e->value("additionalequipment"));
+            const std::string item = sim::tzimisce_headclaw_class(e->classname())
+                                         ? tzimisce_headclaw_.item(blow.attacker)
+                                         : std::string(e->value("additionalequipment"));
             std::vector<std::array<formats::Vec3, 2>> lines;
             if (blow.shot) {
                 lines.push_back(*blow.shot);
@@ -9080,8 +9208,9 @@ private:
         const ImpactHit blow_hit = player_blow_hit(player, from);
         const std::string blow_item = sim::zombie_class(e->classname())     ? "item_w_zombie_fists"
                                       : sim::werewolf_class(e->classname()) ? "item_w_werewolf_attacks"
-                                      : sim::tzimisce_creation_class(e->classname())
-                                          ? tzimisce_.weapon_item()
+                                      : sim::tzimisce_creation_class(e->classname()) ? tzimisce_.weapon_item()
+                                      : sim::tzimisce_headclaw_class(e->classname())
+                                          ? tzimisce_headclaw_.item(blow.attacker)
                                           : std::string(e->value("additionalequipment"));
         std::cout << (e->targetname().empty() ? e->classname() : e->targetname()) << " hits you with "
                   << blow.attack->label << ": attack " << roll.attack << " - defence " << roll.defense << " - soak "

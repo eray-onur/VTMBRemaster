@@ -914,6 +914,16 @@ void Player::move(World& world, const UserCommand& given, float dt) {
     // Carrying something heavy slows the player (rules.txt's encumbranceMod).
     if (const auto& c = world.physics().carried(); c && c->encumbrance > 1.0f) {
         wish_speed /= c->encumbrance;
+    } else if (const Character* me = character(); me && me->current("Encumbrance") > 0 && world.rules()) {
+        // Slowed (the stat Encumbrance, which the second Tzimisce creation's
+        // bolt adds to, BeginSlowEntity): CPlayerMove::SetupMove (vampire.dll
+        // 0x10186120) divides the move by the stat over the encumbranceMod of
+        // the player's Strength, a whole number (0: no slow). Not while the
+        // physics hand holds something, which has its own.
+        const int mod = static_cast<int>(world.rules()->hand.row(me->current("Strength")).encumbrance);
+        if (const int n = mod > 0 ? me->current("Encumbrance") / mod : 0; n > 0) {
+            wish_speed /= static_cast<float>(n);
+        }
     }
 
     // Accelerate towards it (in the air only a little).
