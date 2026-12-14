@@ -615,17 +615,20 @@ void Hud::draw_crosshair(const sim::World& world, sim::EntityId use_target, doub
         return;
     }
     // client.dll's ammo element draws it (0x100643e9). A sprite's size
-    // scaled as a 1024x768 layout's, across by the width and down by the
-    // height (the ring's 16 by 16: 20 by 15 at 1280x720), in the screen's
-    // very middle (0x10064a00: x (W - w) / 2, y (H - h) / 2, cut to whole
-    // pixels).
+    // scaled as a 1024x768 layout's, in the screen's very middle
+    // (0x10064a00: x (W - w) / 2, y (H - h) / 2, cut to whole pixels). The
+    // original scales across by the width and down by the height, which
+    // stretches it on a wider screen (the ring's 16 by 16: 20 by 15 at
+    // 1280x720); *OpenBL's:* both by the height, so it keeps its shape (the
+    // same at 4:3).
     const float sw = ui_.width(), sh = ui_.height();
+    const float unit = sh / 768.0f;
     const auto scaled = [&](std::string_view name) -> std::optional<std::pair<float, float>> {
         const auto size = ui_.image_size(name);
         if (!size) {
             return std::nullopt;
         }
-        return std::pair{std::round(sw * size->first / 1024.0f), std::round(sh * size->second / 768.0f)};
+        return std::pair{std::round(unit * size->first), std::round(unit * size->second)};
     };
     const auto middle = [&](std::string_view name, render::UiColor tint) {
         if (const auto size = scaled(name)) {
@@ -659,14 +662,15 @@ void Hud::draw_crosshair(const sim::World& world, sim::EntityId use_target, doub
     }
     // 0x10064700, for pieces 0 to 3: each a quarter turn on from the top
     // (crosshair_rot, 0, turns them all), 200 layout pixels out at a
-    // spread of 99, centred there and turned with it.
+    // spread of 99, centred there and turned with it (*OpenBL's:* as far
+    // across as down, by the height's scale).
     const float out = std::round(200.0f * (static_cast<float>(crosshair_.size) * (1.0f / 99.0f)));
     const float cx = std::trunc(sw * 0.5f), cy = std::trunc(sh * 0.5f);
     for (int k = 0; k < 4; ++k) {
         const float a = static_cast<float>(k) * 1.5707963f;
         const float s = std::sin(a), c = std::cos(a);
-        const float x = std::round(cx - sw / 1024.0f * std::round(-s * out));
-        const float y = std::round(cy - sh / 768.0f * std::round(c * out));
+        const float x = std::round(cx - unit * std::round(-s * out));
+        const float y = std::round(cy - unit * std::round(c * out));
         // Turned a quarter turn the art's width and height swap places.
         const float w = k % 2 == 0 ? piece->first : piece->second, h = k % 2 == 0 ? piece->second : piece->first;
         ui_.image_turned(crosshair_.piece, {x - w * 0.5f, y - h * 0.5f, w, h}, k, tint);
