@@ -8,7 +8,7 @@ Under Hollywood the player fights the Tzimisce's fleshcrafted creations. There a
 | `npc_VTzimisceHeadClaw` (the second) | `TzimisceCreation2` | `creation2/creation2_full.mdl` | hw_warrens_3 (3), hw_warrens_4 (4), la_bradbury_2 (1) | [here](#the-second-creation) |
 | `npc_VTzimisceRunner` (the third) | `TzimisceCreation3` | `creation3/tzim3.mdl` | hw_warrens_3, hw_warrens_4, hw_609_1 | [andrei_blood.md](andrei_blood.md#the-summon-the-piles-the-runners) |
 
-Done so far: the first creation's fight, chase, hiding, hunt, bodies, voice and steps; the second creation's head and claw, its slow, its charge, its backing off, its hunt for the player and its steps. Not built: the first creation's [face](#not-built), and the second's [squad](#not-built-1). Neither has been played against the original yet.
+Done so far: the first creation's fight, chase, hiding, hunt, bodies, voice and steps; the second creation's head and claw, its slow, its charge, its backing off, its hunt for the player and its steps. Not built: the second creation's [squad](#not-built). Neither has been played against the original yet.
 
 ## The first creation
 
@@ -126,9 +126,15 @@ Each think, before its AI, it pushes aside the physics prop in its way (`RunAI`,
 - *OpenBL's:* its velocity is its move since its last think. That slot is `AddVelocity` by its other use (a thrown object's spin, as in HL2's grenade code), not read in `vphysics.dll`.
 - No map has a loose prop near a first creation: `hw_warrens_4`, where all six stand, has none.
 
-### Not built
+### Its face
 
-- **Its face** (`OnStateChange`, `0x103ba2c0`): on a change of state it pulls an expression of `expressions/creation1_full.vfe`: `normal` for idle, `angry` for alert, combat or hunting (state 11), `dead` at its death. It goes through `CBaseCombatCharacter::SetExpression` (`0x10106580`), which ends the expressions under way, and `AddScriptedExpression` (`0x101067e0`): starting now, 0.15 s in, held 0.7 s, 0.15 s out, at full strength. So each change shows on its face for about a second (its flex keys `angry`, `scream`, `dead`; `scream` is never pulled here). Not built because OpenBL drives faces only in conversations and scenes. Expressions outside them (scripts' `SetExpression` too) are not built yet ([ANIMATION.md](../ANIMATION.md#not-done-yet)).
+Its face never changes, in the original as in OpenBL. Its `OnStateChange` (`0x103ba2c0`) pulls an expression on each change of state: `normal` for idle, `angry` for alert, combat or hunting (state 11), `dead` at its death. That goes through `CBaseCombatCharacter::SetExpression` (`0x10106580`): 0.15 s in, held 0.7 s, 0.15 s out, at full strength. But `AddScriptedExpression` (`0x101067e0`) skips a name its character's table lacks (`0x101068ed`), and this one's table lacks all three:
+
+- A character's table is filled from two files (`ReloadExpressionsForMyModel`, `0x10106c40`): `expressions/<model>_expressions.vfe`, the model's name stripped of its folders and extension (`Q_FileBase`, `0x100b6510`), then the shared `expressions/expressions.vfe`.
+- For `creation1_full.mdl` the first is `creation1_full_expressions.vfe`, which does not ship. Its expressions ship as `expressions/creation1_full.vfe`, which nothing loads ([CONTENT_ISSUES.md](../CONTENT_ISSUES.md#6-models-and-particle-effects-referenced-by-maps)).
+- The shared set has no `normal`, `angry` or `dead` (its nearest are `Neutral` and `Anger`).
+
+OpenBL loads faces from the same two files, and pulls nothing either.
 
 ## The second creation
 
