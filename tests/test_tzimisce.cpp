@@ -472,6 +472,17 @@ TEST_CASE("Tzimisce: the second creation's choice with its head out") {
     CHECK(H::ranged_choice(false, 90.0f, false, false, 0, false) == S::RangeAttack);
     CHECK(H::ranged_choice(false, 140.0f, false, false, 24, true) == S::AdvanceForMelee);
     CHECK(H::ranged_choice(false, 140.0f, false, false, 25, true) == S::RangeAttack);
+    // ... that is, when the step back's test fails (its own roll, 75 or
+    // more): it passes for a model without ACT_WALKB, and its step back's
+    // shot is the shot.
+    CHECK(H::ranged_choice(false, 140.0f, false, false, 0, true, false, false, 74) == S::RangeAttack);
+    CHECK(H::ranged_choice(false, 140.0f, false, false, 0, true, false, false, 75) == S::AdvanceForMelee);
+    // Waiting for its next shot: it backs away when the test passes; else
+    // the claw if a place is to be had (no roll), else it runs away.
+    CHECK(H::ranged_choice(false, 140.0f, false, false, 99, true, false, true, 74) == S::BackAway);
+    CHECK(H::ranged_choice(false, 140.0f, false, false, 99, true, false, true, 75) == S::AdvanceForMelee);
+    CHECK(H::ranged_choice(false, 140.0f, false, false, 0, false, false, true, 75) == S::RunAway);
+    CHECK(H::ranged_choice(false, 500.0f, false, false, 0, false, false, true, 0) == S::RangeAttack);
     // Unseen: after the player (the nearness unknown), out of reach too, a wait.
     CHECK(H::ranged_choice(false, 90.0f, true, false, 0, true) == S::ChaseLkp);
     CHECK(H::ranged_choice(false, 500.0f, true, true, 0, true) == S::WaitForOccluded);
@@ -777,7 +788,8 @@ TEST_CASE("Tzimisce integration: a second creation with its shots spent runs for
     REQUIRE(player.teleport(world, {home[0] + std::cos(lane.yaw) * 380.0f,
                                     home[1] + std::sin(lane.yaw) * 380.0f, home[2] + 2.0f}));
     player.move(world, {}, 1.0f / 60.0f);
-    REQUIRE(!hc.graph()->cover_node(world, id, home, player.eye(), game::TzimisceHeadClaw::kCoverReach));
+    REQUIRE(!hc.graph()->cover_node(world, id, home, player.feet(), player.eye(),
+                                    game::TzimisceHeadClaw::kCoverReach));
     run(20.0f, [&] { return said("fakes a reload") > 0; });
     INFO(all());
     CHECK(said("sees the player") == 1);
@@ -800,7 +812,7 @@ TEST_CASE("Tzimisce integration: a second creation with its shots spent runs for
             !player.teleport(world, {n[0], n[1], n[2] + 2.0f})) {
             continue;
         }
-        cover = hc.graph()->cover_node(world, id, world.entity(id)->position(), player.eye(),
+        cover = hc.graph()->cover_node(world, id, world.entity(id)->position(), player.feet(), player.eye(),
                                        game::TzimisceHeadClaw::kCoverReach);
         if (cover) {
             break;
@@ -907,4 +919,139 @@ TEST_CASE("Tzimisce integration: a creation pushes the physics prop in its way a
     tz.update(world, actions, player, 1.2f, 0.1f, rng, nullptr);
     CHECK(std::hypot(b->v[0] - again[0], b->v[1] - again[1]) < 1.0f);
     CHECK(b->v[2] - again[2] == doctest::Approx(75.0f).epsilon(0.02));
+}
+
+TEST_CASE("Tzimisce integration: the directed chase's point, on where the player was going") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    Warrens m(*dir);
+    sim::World& world = m.world;
+    world.spawn_player();
+    world.advance(0.1);
+    const Lane lane = longest_lane(world);
+    const sim::EntityId id = lane.id;
+    game::TzimisceHeadClaw hc(m.fs);
+    hc.reset("hw_warrens_4");
+    REQUIRE(hc.graph());
+    const game::NavGraph& graph = *hc.graph();
+    const formats::Vec3 lkp = world.entity(id)->position();
+    const auto near = graph.nearest_node(world, id, lkp);
+    REQUIRE(near);
+    const formats::Vec3 to{(*near)[0] - lkp[0], (*near)[1] - lkp[1], (*near)[2] - lkp[2]};
+    const float first = std::hypot(to[0], to[1], to[2]);
+    REQUIRE(first > 20.0f);
+    const formats::Vec3 toward{to[0] / first, to[1] / first, to[2] / first};
+
+    // Still: where it was seen.
+    const auto still = graph.directed_point(world, id, lkp, {0, 0, 0}, 2.0f);
+    REQUIRE(still);
+    CHECK((*still)[0] == lkp[0]);
+    CHECK((*still)[1] == lkp[1]);
+
+    // Going toward the nearest node, too slowly to reach it: a point on the
+    // way there, its speed times the time off.
+    const float slow = first * 0.5f;
+    const auto part =
+        graph.directed_point(world, id, lkp, {toward[0] * slow, toward[1] * slow, toward[2] * slow}, 1.0f);
+    REQUIRE(part);
+    CHECK((*part)[0] == doctest::Approx(lkp[0] + to[0] * 0.5f).epsilon(0.001));
+    CHECK((*part)[1] == doctest::Approx(lkp[1] + to[1] * 0.5f).epsilon(0.001));
+
+    // Going away from it: the node behind is walked back past, and the
+    // point lies on along the way the player went, or at that node if no
+    // link leads on.
+    const float fast = 300.0f;
+    const formats::Vec3 back{-toward[0] * fast, -toward[1] * fast, 0.0f};
+    const auto on = graph.directed_point(world, id, lkp, back, 2.0f);
+    REQUIRE(on);
+    const float ahead = ((*on)[0] - lkp[0]) * back[0] + ((*on)[1] - lkp[1]) * back[1];
+    const bool at_node = std::hypot((*on)[0] - (*near)[0], (*on)[1] - (*near)[1]) < 1.0f;
+    CHECK((ahead > 0.0f || at_node));
+
+    // Nowhere near the graph: nothing.
+    CHECK(!graph.directed_point(world, id, {lkp[0] + 20000.0f, lkp[1], lkp[2]}, back, 2.0f));
+}
+
+TEST_CASE("Tzimisce integration: a second creation too close to shoot backs away between its shots") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    Warrens m(*dir);
+    sim::World& world = m.world;
+    sim::Player& player = world.spawn_player();
+    player.unkillable = true;
+    world.advance(0.1);
+    const Lane lane = longest_lane(world);
+    const sim::EntityId id = lane.id;
+    REQUIRE(lane.length >= 400.0f);
+    // Turned about, its lane behind it.
+    const formats::Vec3 home = world.entity(id)->position();
+    const float home_yaw = world.entity(id)->yaw() + 180.0f;
+    world.entity(id)->place(world, home, home_yaw);
+
+    game::NpcActions actions(m.fs);
+    game::TzimisceHeadClaw hc(m.fs);
+    hc.reset("hw_warrens_4");
+    std::mt19937 rng(11);
+    float t = 1.0f;
+    std::vector<std::string> log;
+    const auto said = [&](std::string_view what) {
+        return std::count_if(log.begin(), log.end(),
+                             [&](const std::string& l) { return l.find(what) != std::string::npos; });
+    };
+    const auto all = [&] {
+        std::string s;
+        for (const std::string& l : log) {
+            s += l + "\n";
+        }
+        return s;
+    };
+    const auto off = [&] {
+        const formats::Vec3 at = world.entity(id)->position();
+        return std::hypot(at[0] - player.feet()[0], at[1] - player.feet()[1]);
+    };
+
+    // In sight 120 units before it, so it backs away down its lane. Put
+    // back whenever it walks or goes at the player, so the head's too-close
+    // choices come up. Its head not ready for 30 s: it chooses while
+    // waiting for its next shot (in a fight, its shot's schedule waits that
+    // out; a bolt that strikes the player slows them, and while they are
+    // slowed it walks at them instead).
+    REQUIRE(player.teleport(world, {home[0] - std::cos(lane.yaw) * 120.0f,
+                                    home[1] - std::sin(lane.yaw) * 120.0f, home[2] + 2.0f}));
+    player.move(world, {}, 1.0f / 60.0f);
+    hc.update(world, actions, player, t, 1.0f / 60.0f, rng, nullptr);
+    hc.set_next_shot(id, t + 30.0f);
+    using S = game::TzimisceHeadClaw::Sched;
+    float before = 0.0f, after = 0.0f;
+    bool backing = false;
+    for (const float end = t + 30.0f; t < end; t += 1.0f / 60.0f) {
+        const S s = hc.schedule(id);
+        if (s == S::MeleeAdvance || s == S::AdvanceForMelee || s == S::MeleeAttack1 ||
+            s == S::SwitchToMelee) {
+            world.entity(id)->place(world, home, home_yaw);
+        }
+        if (s == S::BackAway && !backing) {
+            backing = true;
+            before = off();
+        }
+        if (backing && s != S::BackAway) {
+            after = off();
+            break;
+        }
+        world.advance(1.0 / 60.0);
+        hc.update(world, actions, player, t, 1.0f / 60.0f, rng, nullptr);
+        actions.update(world, t);
+        for (std::string& line : hc.take_log()) {
+            log.push_back(std::move(line));
+        }
+    }
+    INFO(all());
+    REQUIRE(said("backs away from the player") == 1);
+    CHECK(said("fires its head") == 0);
+    // Faced about, it walked away from them, 1.5 to 3 s.
+    CHECK(after > before + 30.0f);
 }

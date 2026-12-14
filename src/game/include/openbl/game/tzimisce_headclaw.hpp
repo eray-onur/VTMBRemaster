@@ -118,6 +118,9 @@ class TzimisceHeadClaw {
         WaitForOccluded,
         FakeReload,  // SCHED_TROIKA_HIDE_AND_FAKE_RELOAD1: runs to cover from the player.
         FakeReload2, // SCHED_TROIKA_HIDE_AND_FAKE_RELOAD2: faces them and reloads (ACT_RELOAD_FAST).
+        BackAway,    // SCHED_TROIKA_BACK_AWAY_FROM_ENEMY: faces the player, then walks away from them.
+        RunAway,     // SCHED_TROIKA_RUN_AWAY_FROM_ENEMY: to a node away from them.
+        Standoff,    // SCHED_TROIKA_STANDOFF: stands facing them 2 s.
     };
     State state(sim::EntityId id) const;
     Sched schedule(sim::EntityId id) const;
@@ -126,18 +129,25 @@ class TzimisceHeadClaw {
     // Its shots until a fake reload (-1: not one of them); set, for tests.
     int shots_to_reload(sim::EntityId id) const;
     void set_shots_to_reload(sim::EntityId id, int shots);
+    // Its head's next shot not before `time` (tests: COND_WAITING_ATTACK_TIME).
+    void set_next_shot(sim::EntityId id, float time);
 
     // The ranged selector's choice with the head out (0x102b7fc0, as it
     // goes for this creature): its place in the melee kept, the claw; the
-    // player within 100 units (and a place to be had), the claw; within 150
-    // (the head's least range), a quarter of the time the claw and up to
-    // them, else a shot all the same; unseen, after them (out of reach too,
-    // a wait); farther than 1024, after them; else a shot. `place`: whether
-    // a place in the melee is to be had (EnterMelee takes it). `reload`: its
-    // shots before a fake reload are spent (the reload check, 0x102b8620,
-    // after the melee's two and before the rest).
+    // player within 100 units (and a place to be had), the claw; its shots
+    // spent, a fake reload; within 150 (the head's least range), the step
+    // back's test (0x102b7f40, `step_roll` under 75: its model has no
+    // ACT_WALKB, which the test lets by), else a quarter of the time (`roll`)
+    // the claw and up to the player, else the shot. The step back's shot is
+    // the shot for this creature (its TranslateSchedule). While `waiting`
+    // for its next shot (COND_WAITING_ATTACK_TIME), within 150 it backs away
+    // if the test passes, else the claw if a place is to be had, else it
+    // runs away. Unseen, after them (out of reach too, a wait); farther than
+    // 1024, after them; else a shot. `place`: whether a place in the melee
+    // is to be had (EnterMelee takes it). `reload`: its shots before a fake
+    // reload are spent (the reload check, 0x102b8620).
     static Sched ranged_choice(bool in_melee, float distance, bool occluded, bool unreachable, int roll,
-                               bool place, bool reload = false);
+                               bool place, bool reload = false, bool waiting = false, int step_roll = 99);
 
     // vampire.dll's figures.
     static constexpr float kThink = 0.1f;
@@ -159,7 +169,10 @@ class TzimisceHeadClaw {
     static constexpr float kDiscard = 60.0f; // and given up (COND_LOST_ENEMY) after this long unseen.
     static constexpr float kHeavyDamage = 20.0f;      // A blow of this much is COND_HEAVY_DAMAGE.
     static constexpr float kStuck = 3.0f;             // A walk that gets nowhere this long fails.
-    static constexpr float kCoverReach = 1024.0f;     // Cover is looked for this near (*OpenBL's*).
+    static constexpr float kCoverReach = 1024.0f;     // CoverRadius (0x101a6c20): cover this near.
+    static constexpr float kBackAwayNode = 64.0f;     // FIND_BACKAWAY_FROM_SAVEPOSITION's distance.
+    // A step back without ACT_WALKB: units walked a second of it (*inferred*).
+    static constexpr float kStepBackPace = 40.0f;
     static constexpr float kUnreachableMove = 120.0f; // Unreachable until the player moves this far.
     static constexpr float kBoltReach = 4096.0f;      // A bolt flies this far at most.
 
@@ -206,7 +219,11 @@ class TzimisceHeadClaw {
         // template's NpcFakeReloadCountMin to Max, one off each shot
         // (FireBullets, 0x10268919).
         int fake_reload_count = 0;
-        std::optional<formats::Vec3> cover; // Where its fake reload runs to.
+        std::optional<formats::Vec3> cover; // Where its fake reload, or its failed chase, runs to.
+        // The player's velocity when last seen (AI_EnemyInfo +0x18: zero
+        // when only heard), for the directed chase.
+        formats::Vec3 known_velocity{};
+        std::optional<formats::Vec3> away; // Where it backs or runs away to; the hunt's point.
     };
 
     void gather(sim::World& world, sim::Player& player, sim::EntityId id, Creature& c, float time);

@@ -57,13 +57,35 @@ public:
     std::size_t size() const { return nodes_.size(); }
     const std::vector<formats::Vec3>& nodes() const { return nodes_; }
 
-    // Cover from an enemy whose eyes are at `eye` for NPC `id` at `from`
-    // (TASK_FIND_COVER_FROM_ENEMY; *OpenBL's*: the original's cover search
-    // was not read): of the eight nearest nodes within `reach` that `eye`
-    // cannot see (48 units over them), the nearest it can walk to straight
-    // or by a way. Nothing if none.
+    // Cover for NPC `id` at `from` from an enemy standing at `threat`, its
+    // eyes at `eye` (TASK_FIND_COVER_FROM_ENEMY, the base's StartTask at
+    // 0x10283558). A place is cover if `eye` cannot see the NPC's eyes
+    // there (sim::npc_eye's height). First a place to its side
+    // (FindLateralCover, 0x102784a0): where it stands, then 48 to 240 units
+    // either way across the line from the threat, left before right, that
+    // it can walk to straight. Else the nearest node (FindCoverNode,
+    // 0x10301720): searched outward from the node nearest it, nearest first,
+    // over the links it takes, within `reach`. There `eye` must not see its
+    // sides either (1.4 times its half-width either way). A node whose
+    // squared distance to the threat, times 1.5, is no more than its
+    // squared distance to the NPC is not searched past. Nothing if none.
     std::optional<formats::Vec3> cover_node(const sim::World& world, sim::EntityId id, const formats::Vec3& from,
-                                            const formats::Vec3& eye, float reach) const;
+                                            const formats::Vec3& threat, const formats::Vec3& eye,
+                                            float reach) const;
+
+    // Where an enemy last seen at `lkp`, moving at `velocity`, would be
+    // after `seconds`, along the graph (TASK_GET_DIRECTED_PATH_TO_ENEMY_LKP,
+    // StartTask 0x102a3d48; the pathfinder's 0x10300140). Still, `lkp`
+    // itself. Else from the node nearest `lkp` that NPC `id` could walk to
+    // there: its speed times `seconds` is spent along the links. Each step
+    // goes to the neighbour not yet visited whose direction from `lkp` lies
+    // most along `velocity`, if any lies along it at all. The point is where
+    // that runs out, on a link or at the last node. A first node behind
+    // `lkp` costs twice its distance less (it is walked back past). Nothing
+    // if no node is near.
+    std::optional<formats::Vec3> directed_point(const sim::World& world, sim::EntityId id,
+                                                const formats::Vec3& lkp, const formats::Vec3& velocity,
+                                                float seconds) const;
 
     // A node to back away to (CAI_Pathfinder::FindBackAwayNode, 0x103008f0):
     // from the node nearest NPC `id`, a depth-first walk over the links, each

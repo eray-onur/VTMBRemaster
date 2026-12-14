@@ -8,7 +8,7 @@ Under Hollywood the player fights the Tzimisce's fleshcrafted creations. There a
 | `npc_VTzimisceHeadClaw` (the second) | `TzimisceCreation2` | `creation2/creation2_full.mdl` | hw_warrens_3 (3), hw_warrens_4 (4), la_bradbury_2 (1) | [here](#the-second-creation) |
 | `npc_VTzimisceRunner` (the third) | `TzimisceCreation3` | `creation3/tzim3.mdl` | hw_warrens_3, hw_warrens_4, hw_609_1 | [andrei_blood.md](andrei_blood.md#the-summon-the-piles-the-runners) |
 
-Done so far: the first creation's fight, chase, hiding, hunt, bodies, voice and steps; the second creation's head and claw, its slow, its charge and its steps. Not built: the first creation's [face](#not-built), and a few of the [second's](#not-built-1). Neither has been played against the original yet.
+Done so far: the first creation's fight, chase, hiding, hunt, bodies, voice and steps; the second creation's head and claw, its slow, its charge, its backing off, its hunt for the player and its steps. Not built: the first creation's [face](#not-built), and a few of the [second's](#not-built-1). Neither has been played against the original yet.
 
 ## The first creation
 
@@ -48,7 +48,16 @@ The combat branch of `SelectSchedule` (`0x103bbb21`), in order:
    - nearer: the walk.
    The run (`ACT_RUN`, 227 units a second) or the walk (`ACT_WALK`, 65) goes to the player, then it faces them and swings. The swing is the troika melee's choice among its two attacks, `Whole_Attack01` (weight 60) and `Whole_Attack02` (40): those made from this distance whose swing passes through where the player stands, by their weights.
 
-**The chase's failure** (`SCHED_VTZIMISCE_CHASE_ENEMY_FAILED`): it stops, then runs to cover from the player and waits there 15 to 20 s. With no cover it stands off, facing the player, 2 s at a time. *OpenBL's:* the cover is the nearest node within 1024 units that the player cannot see from their eyes and that a way leads to (the original's cover search was not read).
+**The chase's failure** (`SCHED_VTZIMISCE_CHASE_ENEMY_FAILED`): it stops, then runs to cover from the player and waits there 15 to 20 s. With no cover it stands off, facing the player, 2 s at a time. The cover is the base's ([below](#cover)).
+
+### Cover
+
+`TASK_FIND_COVER_FROM_ENEMY` (the base's `StartTask`, `0x10283558`; `NavGraph::cover_node`), for both creations. A place is cover if the player's eyes cannot see the creature's eyes there (its model's eye height). The search goes in two parts:
+
+1. **To its side** (`FindLateralCover`, `0x102784a0`): where it stands, then 48 to 240 units to either side, across the line from the player, left before right at each step. It must be able to walk there straight.
+2. **A node** (`FindCoverNode`, `0x10301720`): outward over the links it can take from the node nearest it, nearest first, within 1024 units (`CoverRadius`). At a node the player's eyes must not see its sides either: 1.4 times its half-width to either side, at its eyes. The search does not go on past a node whose squared distance to the player, times 1.5, is no more than its squared distance to the creature.
+
+The sight traces pass through characters (the sight mask, `0x2804091`, without `CONTENTS_MONSTER`).
 
 ### Hunting
 
@@ -115,7 +124,7 @@ Each think, before its AI, it pushes aside the physics prop in its way (`RunAI`,
 
 ### Not built
 
-- **Its face** (`OnStateChange`, `0x103ba2c0`): the expression `normal` when idle, `angry` in combat, alert or hunting, `dead` at its death. OpenBL's faces are set by dispositions, not by expressions by name.
+- **Its face** (`OnStateChange`, `0x103ba2c0`): on a change of state it pulls an expression of `expressions/creation1_full.vfe`: `normal` for idle, `angry` for alert, combat or hunting (state 11), `dead` at its death. It goes through `CBaseCombatCharacter::SetExpression` (`0x10106580`), which ends the expressions under way, and `AddScriptedExpression` (`0x101067e0`): starting now, 0.15 s in, held 0.7 s, 0.15 s out, at full strength. So each change shows on its face for about a second (its flex keys `angry`, `scream`, `dead`; `scream` is never pulled here). Not built because OpenBL drives faces only in conversations and scenes. Expressions outside them (scripts' `SetExpression` too) are not built yet ([ANIMATION.md](../ANIMATION.md#not-done-yet)).
 
 ## The second creation
 
@@ -152,12 +161,23 @@ The player is its enemy once it sees them or touches them. Its memory of the pla
 - Still holding a place in the melee: the claw.
 - The player within 100 units (`COND_TOO_CLOSE_FOR_RANGED`) and a place in the melee to be had: the claw.
 - Its shots spent: to cover, to fake a reload ([below](#its-head)).
-- Within 150 units (the head's least range, `COND_TOO_CLOSE_TO_ATTACK`): it cannot step back (no `ACT_WALKB`). A quarter of the time it takes out the claw and goes at the player (`SCHED_TROIKA_ADVANCE_FOR_MELEE`); otherwise it shoots all the same.
+- Within 150 units (the head's least range, `COND_TOO_CLOSE_TO_ATTACK`), its next shot due: three times in four the step back and shot (`SCHED_TROIKA_STEP_BACK_RANGE_ATTACK1`), which its `TranslateSchedule` turns into its plain shot. The step back's test (`0x102b7f40`) turns down only a model whose `ACT_WALKB` is sequence 0, and this one has none at all (-1), so the test lets it by. Otherwise, a quarter of the time it takes out the claw and goes at the player (`SCHED_TROIKA_ADVANCE_FOR_MELEE`); else it shoots all the same.
+- Within 150 units, its next shot not yet due (`COND_WAITING_ATTACK_TIME`: the head's `CanAttack`): three times in four it backs away. Otherwise the claw and up to the player, if a place in the melee is to be had; else it runs away. In a fight its shot's schedule waits out its next shot, and only the player's death cuts that short, so it chooses while waiting only rarely.
 - Unseen: to where it last saw them (`SCHED_TROIKA_CHASE_ENEMY_LKP`), its occlusion shares being all chase. Unseen and out of reach: it waits for them to show.
 - Farther than 1024 units (the head's greatest range): after them (`SCHED_TROIKA_CHASE_ENEMY`).
 - Otherwise: a shot (`SCHED_TROIKA_FORCED_RANGE_ATTACK1`, which nothing but the player's death or the charge cuts short).
 
 The near ranges count only while it sees the player (Source gathers attack conditions under `COND_SEE_ENEMY`).
+
+**Backing away** (`SCHED_TROIKA_BACK_AWAY_FROM_ENEMY`): it stops and faces the player, then steps back for 1.5 to 3 s (`TASK_WAIT_FINISH_SET`, `_ADD_RANDOM`). With no `ACT_WALKB`, the step back (`0x102a68df`) turns it about and walks it away from them. A step it cannot take fails to running away. A new enemy, or a shot or swing it can make, cuts it short. *Inferred:* OpenBL walks it 40 units for each second of the step, straight away from the player, and checks at the start that it can walk that far.
+
+**Running away** (`SCHED_TROIKA_RUN_AWAY_FROM_ENEMY`): it stops and notes where the player is. Then it walks (its run) to a node at least 64 units from there, found over links that lead ever farther from the player (`FindBackAwayNode`, `0x103008f0`). Only a new enemy cuts it short. With no such node, it stands off.
+
+**Standing off** (`SCHED_TROIKA_STANDOFF`): it idles 2 s, facing the player.
+
+**The chase to where it last saw them** (`SCHED_TROIKA_CHASE_ENEMY_LKP`): it walks there. Then it walks on to where the player would be by now (`TASK_GET_DIRECTED_PATH_TO_ENEMY_LKP_RND` 2.5, `0x102a3d48`; `TASK_WALK_PATH_HUNT`). That is their speed when last seen, times 1.25 to 2.5 s, spent along the node graph from the node nearest where they were. Each step goes to the neighbour that lies most along the way they were going, if any lies along it at all. The way back to a first node behind that place, and on past it again, is not counted. A player only heard, or standing still, leaves it where it is. Its hunting walk is its walk (its model has no `ACT_HUNT_WALK`). Then it looks about (its idle: its model has no `ACT_ALERT_FIDGET_AGRO_LOOKAROUND`) 3 to 6 s, idles up to 1 s more, and waits 10 to 30 s. With no node near, the chase fails.
+
+**The chase's failure** (`SCHED_TROIKA_CHASE_ENEMY_FAILED`, after a chase or the claw's advance fails): it stops and waits 0.2 s. Then it walks to [cover](#cover) from the player, faces them, idles and waits 1 s. With no cover, or a way it cannot walk, it stands off. A new enemy, the player dead or lost, or a shot or swing it can make, cuts it short.
 
 **The melee selector, with the claw out** (`0x102b6c30`): first it holds or takes one of the melee's two places, shared with the NPCs that fight the player ([melee.md](melee.md#places)). Its own `EnterMelee` (`0x103c19e0`) takes a place whatever the distance; its `MustLeaveMelee` (`0x103c1b10`) leaves when it is 200 units off with the places full, or when its place was taken. Then:
 
@@ -184,7 +204,7 @@ Then it idles up to a second more. It waits for its next shot, which may come 0.
 - `SCHED_TROIKA_HIDE_AND_FAKE_RELOAD1`: it stops, finds cover from the player and walks there (its walk: it has no run).
 - `_RELOAD2`: it faces the player and plays `ACT_RELOAD_FAST`. Its model has none, so the reload is over at once (*inferred*: how the original's task ends without the sequence was not read).
 - With no cover to be had, it reloads where it stands (`_RELOAD1`'s fail schedule). A heavy blow cuts either short.
-- The cover is *OpenBL's* (`NavGraph::cover_node`, the first creation's search): of the eight nearest nodes within 1024 units that the player's eyes cannot see (48 units over them), the nearest it can walk to.
+- The cover is the base's [search](#cover), from where it stands.
 - In `hw_warrens_4` it can reach only four nodes, all in view of a player in its arena, so there it fakes the reload where it stands. A player outside the arena can leave it a node to hide at.
 
 **The bolt** (`CVampireProjectile`, `0x101ee850`) flies straight at 1150 units a second, with no gravity, trailing `Tzim2_launch_emitter`. The viewer draws its `projectile_model`, `bolt.mdl`, along it, nose first. While the player's Celerity is 3 or more it is slower, as other shots are ([disciplines.md](disciplines.md#celerity)). Meeting the world, it is gone, with the impact and hole of the `bullet` group. Meeting the player's box, the player's hitboxes decide its damage, as for any shot ([melee.md](melee.md#a-shots-damage)). Then it tells its creature, which slows them.
@@ -214,7 +234,6 @@ The base's: its slow ends (`Event_Killed`, `0x103c1d50`), and it gives up its pl
 
 ### Not built
 
-- **The hunting walk** of its chase to where it last saw the player (`TASK_WALK_PATH_HUNT`): it goes there, looks about (its idle; its model has no look-around) and waits 10 to 30 s.
-- **The base's `CHASE_ENEMY_FAILED`** (not read): with no way to the player, it waits a second facing them.
-- **`SCHED_TROIKA_RUN_AWAY_FROM_ENEMY`**, which the ranged selector picks while the head is not ready and no place is to be had: OpenBL counts the head as always ready when it chooses.
+- **The rest of `SCHED_TROIKA_WAIT_FOR_OCCLUDED`**: OpenBL's wait stands facing where it last saw the player until they show. The original's list also steps back and goes on to a look-about schedule (`0xac`), not read through.
+- **`COND_STOP_BACKUP`** (`0x2c`), which keeps the step back's test from passing, and **`COND_WEAPON_BLOCKED_BY_FRIEND`**: where they are set was not read. OpenBL never sets them (it fights alone in `hw_warrens_4`).
 - **Its squad** (`squadname`, `SCHED_TROIKA_CHASE_ENEMY_SQUAD`): no squads in OpenBL yet.

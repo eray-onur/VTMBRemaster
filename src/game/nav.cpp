@@ -3,6 +3,7 @@
 #include "openbl/formats/error.hpp"
 #include "openbl/sim/collision.hpp"
 #include "openbl/sim/npc.hpp"
+#include "openbl/sim/perception.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -75,29 +76,146 @@ NavGraph::NavGraph(formats::AinGraph graph, std::size_t hull) {
 }
 
 std::optional<formats::Vec3> NavGraph::cover_node(const sim::World& world, sim::EntityId id,
-                                                  const formats::Vec3& from, const formats::Vec3& eye,
-                                                  float reach) const {
-    std::vector<std::pair<float, formats::Vec3>> near;
-    for (const formats::Vec3& n : nodes_) {
-        if (const float d = distance(n, from); d <= reach) {
-            near.emplace_back(d, n);
+                                                  const formats::Vec3& from, const formats::Vec3& threat,
+                                                  const formats::Vec3& eye, float reach) const {
+    const sim::Entity* e = world.entity(id);
+    if (!e) {
+        return std::nullopt;
+    }
+    // Its eyes over a place (EyeOffset: standing, its cover activity at a
+    // plain node), and whether the enemy's eyes see them (IsCoverPosition:
+    // the sight mask, characters left out).
+    constexpr std::int32_t kSight = 0x2804091 & ~sim::contents::Monster;
+    const float eye_height = sim::npc_eye(world, *e)[2] - e->position()[2];
+    const auto hidden = [&](const formats::Vec3& at) {
+        const formats::Vec3 eyes{at[0], at[1], at[2] + eye_height};
+        return world.trace(eye, eyes, {0, 0, 0}, {0, 0, 0}, kSight, id).fraction < 1.0f;
+    };
+
+    // FindLateralCover: steps of 48 across the line from the threat.
+    formats::Vec3 away{from[0] - threat[0], from[1] - threat[1], 0.0f};
+    if (const float len = std::hypot(away[0], away[1]); len > 1e-3f) {
+        const formats::Vec3 step{away[1] / len * 48.0f, -away[0] / len * 48.0f, 0.0f};
+        if (hidden(from)) {
+            return from;
+        }
+        for (int i = 1; i <= 5; ++i) {
+            const float k = static_cast<float>(i);
+            for (const float side : {-k, k}) {
+                const formats::Vec3 at{from[0] + step[0] * side, from[1] + step[1] * side, from[2]};
+                if (hidden(at) && clear(world, id, from, at)) {
+                    return at;
+                }
+            }
         }
     }
-    std::sort(near.begin(), near.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
-    int tried = 0;
-    for (const auto& [d, n] : near) {
-        const sim::Trace t = world.trace(eye, {n[0], n[1], n[2] + 48.0f}, {0, 0, 0}, {0, 0, 0}, kMask, id);
-        if (t.fraction >= 1.0f) {
-            continue; // Seen from there.
+
+    // FindCoverNode: outward from its node, nearest first.
+    const auto start = nearest(world, id, from);
+    if (!start) {
+        return std::nullopt;
+    }
+    const float half = sim::npc_hull(*e).maxs[0] * 1.4f;
+    const auto sides_hidden = [&](const formats::Vec3& at) {
+        // Across the threat's line of sight, at its eyes.
+        const formats::Vec3 seen{at[0] - eye[0], at[1] - eye[1], 0.0f};
+        const float len = std::hypot(seen[0], seen[1]);
+        if (len < 1e-3f) {
+            return false;
         }
-        if (++tried > 8) {
-            break;
+        const formats::Vec3 across{-seen[1] / len * half, seen[0] / len * half, 0.0f};
+        for (const float s : {-1.0f, 1.0f}) {
+            const formats::Vec3 to{at[0] + across[0] * s, at[1] + across[1] * s, at[2] + eye_height};
+            if (world.trace(eye, to, {0, 0, 0}, {0, 0, 0}, kSight, id).fraction >= 1.0f) {
+                return false;
+            }
         }
-        if (clear(world, id, from, n) || !path(world, id, from, n).empty()) {
-            return n;
+        return true;
+    };
+    const Links& links = links_for(world, id);
+    const auto squared = [](const formats::Vec3& a, const formats::Vec3& b) {
+        return (a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]) + (a[2] - b[2]) * (a[2] - b[2]);
+    };
+    using Entry = std::pair<float, std::size_t>;
+    std::priority_queue<Entry, std::vector<Entry>, std::greater<>> open;
+    std::vector<bool> visited(nodes_.size(), false);
+    visited[*start] = true;
+    open.emplace(squared(nodes_[*start], from), *start);
+    while (!open.empty()) {
+        const auto [d, n] = open.top();
+        open.pop();
+        if (d < reach * reach && hidden(nodes_[n]) && sides_hidden(nodes_[n])) {
+            return nodes_[n];
+        }
+        for (const auto& [m, length] : links[n]) {
+            (void)length;
+            if (visited[m]) {
+                continue;
+            }
+            visited[m] = true;
+            const float to_me = squared(nodes_[m], from);
+            if (squared(nodes_[m], threat) * 1.5f <= to_me) {
+                continue; // Nearer the threat than it: not past there.
+            }
+            open.emplace(to_me, m);
         }
     }
     return std::nullopt;
+}
+
+std::optional<formats::Vec3> NavGraph::directed_point(const sim::World& world, sim::EntityId id,
+                                                      const formats::Vec3& lkp, const formats::Vec3& velocity,
+                                                      float seconds) const {
+    const float speed =
+        std::sqrt(velocity[0] * velocity[0] + velocity[1] * velocity[1] + velocity[2] * velocity[2]);
+    if (speed < 0.01f) {
+        return lkp;
+    }
+    const auto start = nearest(world, id, lkp);
+    if (!start) {
+        return std::nullopt;
+    }
+    const auto score = [&](std::size_t n) {
+        const formats::Vec3 d{nodes_[n][0] - lkp[0], nodes_[n][1] - lkp[1], nodes_[n][2] - lkp[2]};
+        const float len = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+        return len > 1e-3f ? (d[0] * velocity[0] + d[1] * velocity[1] + d[2] * velocity[2]) / (len * speed)
+                           : 0.0f;
+    };
+    const auto along = [](const formats::Vec3& a, const formats::Vec3& b, float f) {
+        return formats::Vec3{a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f};
+    };
+    float budget = speed * seconds;
+    std::size_t n = *start;
+    const float first = distance(lkp, nodes_[n]);
+    if (score(n) < 0.0f) {
+        budget += 2.0f * first;
+    } else if (first > budget) {
+        return along(lkp, nodes_[n], budget / first);
+    }
+    budget -= first;
+    const Links& links = links_for(world, id);
+    std::vector<bool> visited(nodes_.size(), false);
+    visited[n] = true;
+    for (;;) {
+        std::optional<std::pair<std::size_t, float>> best;
+        float best_score = 0.0f;
+        for (const auto& [m, length] : links[n]) {
+            if (const float s = score(m); !visited[m] && s > best_score) {
+                best_score = s;
+                best = std::pair{m, length};
+            }
+        }
+        if (!best) {
+            return nodes_[n];
+        }
+        const auto [m, cost] = *best;
+        if (cost >= budget) {
+            return along(nodes_[n], nodes_[m], cost > 0.0f ? budget / cost : 0.0f);
+        }
+        budget -= cost;
+        n = m;
+        visited[n] = true;
+    }
 }
 
 const NavGraph::Links& NavGraph::links_for(const sim::World& world, sim::EntityId id) const {

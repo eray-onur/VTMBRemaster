@@ -374,7 +374,7 @@ std::optional<formats::Vec3> Tzimisce::find_cover(const sim::World& world, sim::
     if (!e || !graph_) {
         return std::nullopt;
     }
-    return graph_->cover_node(world, id, e->position(), player.eye(), kCoverReach);
+    return graph_->cover_node(world, id, e->position(), player.feet(), player.eye(), kCoverReach);
 }
 
 std::optional<formats::Vec3> Tzimisce::patrol_point(const sim::World& world, sim::EntityId id,
