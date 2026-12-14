@@ -15,6 +15,7 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cmath>
 
 using namespace openbl;
@@ -845,4 +846,60 @@ TEST_CASE("Line speakers integration: the Mandarin says Johnny's lines to him, D
     }
     CHECK(speaker("sound/character/dlg/chinatown/johnny/line11_col_e.mp3") == "Johnny");
     CHECK(speaker("sound/character/dlg/santa monica/doris/line11_col_e.mp3") == "Doris");
+}
+
+// The Glaze's end (ch_glaze_1): Johnny's OnDeath runs SetJohnnyQuest(),
+// which ends Dragon's Tail where Zhao's 21 began it, and has the Mandarin
+// start talking 1.2 s later (StartPlayerDialogRemote). His first talk
+// opens on 51; "Who are you?" leads to 61, whose action, run once he has
+// said it, begins Come into My Parlor.
+TEST_CASE("Glaze integration: Johnny's death ends Dragon's Tail, the Mandarin's talk after it begins his quest") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    game::Session session(fs, {"Brujah", false, [](std::string_view) {}, {}});
+    session.start("ch_glaze_1");
+    session.advance(0.1);
+    sim::World& world = session.world();
+    sim::Player& player = *world.player();
+    REQUIRE(player.set_quest(world, "Johnny", 1)); // Zhao's 21.
+    world.take_infobars();
+    const sim::EntityId johnny = world.find_by_name("Johnny").front();
+    const sim::EntityId mandarin = world.find_by_name("Mandarin").front();
+
+    REQUIRE(world.kill_npc(johnny, player.id()));
+    for (int i = 0; i < 60 && !session.dialogue(); ++i) {
+        session.advance(0.05);
+    }
+    CHECK(player.quest_state("Johnny") == 3);
+    std::vector<std::string> told;
+    for (const auto& m : world.take_infobars()) {
+        told.push_back(m.text);
+    }
+    MESSAGE("told: " << told.size());
+    CHECK(std::find(told.begin(), told.end(), "Quest Log Updated") != told.end());
+    CHECK(std::find(told.begin(), told.end(), "Quest Complete") != told.end());
+
+    REQUIRE(session.dialogue());
+    game::Dialogue& talk = *session.dialogue();
+    CHECK(talk.npc() == mandarin);
+    CHECK(talk.npc_line() == 51);
+    REQUIRE(talk.replies().size() == 2);
+    CHECK(talk.replies()[0].text == "Who are you?");
+    talk.choose(0);
+    CHECK(talk.npc_line() == 61);
+    CHECK(player.quest_state("Mandarin") == 0); // Not until he has said it.
+    // 61's only reply is (Auto-End): the conversation closes as it is given
+    // (the viewer continues it at once), running 61's action as it goes.
+    REQUIRE(talk.auto_ends());
+    talk.continue_();
+    CHECK(player.quest_state("Mandarin") == 1);
+    CHECK(session.scripts().eval("G.Mandarin_Fu") == "1");
+    told.clear();
+    for (const auto& m : world.take_infobars()) {
+        told.push_back(m.text);
+    }
+    CHECK(std::find(told.begin(), told.end(), "Quest Log Updated") != told.end());
 }

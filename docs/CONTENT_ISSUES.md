@@ -262,6 +262,11 @@ An odd number of `"` makes the KeyValues reader pair the rest of the block wrong
 - `quests_santamonica.txt:271` Lily state 7 ("You have retrieved Lily's belongings"): `"AwardXP" "401"` is a number, not an `experience_table` key. The matching key `Thinned01 | Retrieved Lily's belongings | 101` exists and nothing uses it (the quest's other states use `Thinned02`-`Thinned04`). The XP for getting Lily's belongings is lost. Likely.
 - `quests_hollywood.txt:674` (Barabus 3, `"Success"`) and `quests_santamonica.txt:796` (Slashterpiece 5, `"Failure"`) are capitalised; the file's own comment says they must be lower case. Suspect: the comparison may be case-insensitive.
 - Junky state 6: see 1.7.
+- **The Glaze's quests (`ch_glaze_1`)**:
+  - **Johnny's state 2 goes to the wrong quest.** `chinatown/johnny.dlg` 191 and `chinatown/mandarin.dlg` 41 ("Dispose of Johnny…") run `pc.SetQuest("Mandarin",2)`, though `quests_chinatown.txt` marks Dragon's Tail (`Johnny`) state 2 as "Mandarin 41". So Come into My Parlor appears early at "You have survived the Mandarin's experiments", with its `Mandarin01` award, and Dragon's Tail never reaches state 2. Confirmed (UP sets `"Johnny",2`).
+  - **Johnny's death moves only a quest already begun.** `SetJohnnyQuest()` (`chinatown.py`, run by Johnny's `OnDeath`) sets Dragon's Tail to 3 only when `pc.GetQuestState("Johnny") > 0`, which only Zhao's line 21 sets. Without Zhao, killing Johnny shows nothing. It then awards `Johnny02` ("Stealth Killed Johnny") when `G.Johnny_ShotPlayer` is 0. That flag is set nowhere, so the stealth award comes with any kill, on top of the quest's `Johnny01`. Confirmed (UP keeps the quest test and drops the `Johnny02` award).
+  - **The Mandarin's hostile ending.** After Johnny's death the Mandarin opens on 51. Only 61, reached through "Who are you?", begins Come into My Parlor (`G.Mandarin_Fu = 1`). The route 53 → 73 → 81 can instead end on 83, "I'm coming for you. . .", which sets only `G.Mandarin_Fu = 2` and no quest. The journal then has no entry for the Fu Syndicate until its own scripts set state 2 or 3. Likely intended (UP empties 81's action and 83, so every route goes through 61).
+  - OpenBL runs all three as vanilla does. Test: "Glaze integration: Johnny's death ends Dragon's Tail, the Mandarin's talk after it begins his quest" (`tests/test_dialogue.cpp`).
 
 ---
 

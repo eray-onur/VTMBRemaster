@@ -3265,10 +3265,12 @@ public:
         if (props_ && prop_fade_) {
             props_->update_fades({viewpoint.x, viewpoint.y, viewpoint.z});
         }
-        // The models' levels of detail, from the main camera too.
+        // The models' levels of detail, from the main camera (each monitor
+        // picks its own as record() draws it).
         lod_view_.eye = {viewpoint.x, viewpoint.y, viewpoint.z};
         lod_view_.metric_scale =
             100.0f / std::max(static_cast<float>(device_.frame_height()) * std::abs(projection[1][1]), 1e-3f);
+        record_.lod = lod_view_;
         if (props_) {
             props_->update_lods(lod_view_);
         }
@@ -3402,17 +3404,46 @@ public:
         lap("draw: shadow textures");
         // Monitor pictures first: each camera's view into its monitor's render
         // target, without monitor screens (a target is never drawn while sampled).
+        // Each picks its models' levels of detail from its own camera, as the
+        // original's views do: StudioRender's choice takes r_origin (engine.dll
+        // 0x200a688e), which CRender::ViewSetup3D (0x20078ea0) sets for every
+        // view drawn, the monitors' (client.dll's DrawHighEndMonitors,
+        // 0x101919e0) too. (The Mandarin, 1,500 units from Johnny, is about 60
+        // from the camera that shows him on Johnny's TV.)
+        const bool monitor_lods = r.lod.enabled && !world_->monitors().empty();
         for (const render::MonitorView& monitor : world_->monitors()) {
             const glm::vec3 eye(monitor.origin[0], monitor.origin[1], monitor.origin[2]);
             const glm::vec3 at(monitor.look_at[0], monitor.look_at[1], monitor.look_at[2]);
             glm::mat4 monitor_projection = glm::perspective(glm::radians(monitor.fov), 1.0f, 2.0f, 65536.0f);
             monitor_projection[1][1] *= -1.0f; // Vulkan clip space has +Y down.
+            if (monitor_lods) {
+                render::LodView lod = r.lod;
+                lod.eye = monitor.origin;
+                lod.metric_scale = 100.0f / std::max(static_cast<float>(monitor.target->texture().desc().height) *
+                                                         std::abs(monitor_projection[1][1]),
+                                                     1e-3f);
+                if (props_) {
+                    props_->update_lods(lod);
+                }
+                if (characters_) {
+                    characters_->update_lods(lod);
+                }
+            }
             const float black[4] = {0, 0, 0, 1};
             cmd.begin_render_target(*monitor.target, black);
             View v{monitor_projection, monitor_projection, glm::lookAt(eye, at, glm::vec3(0, 0, 1)), eye};
             v.monitors = v.water = false;
             draw_view(cmd, v);
             cmd.end_render_target();
+        }
+        if (monitor_lods) {
+            // The main camera's back for the views after.
+            if (props_) {
+                props_->update_lods(r.lod);
+            }
+            if (characters_) {
+                characters_->update_lods(r.lod);
+            }
         }
         lap("draw: monitors");
         draw_panel(cmd, r.time); // A UI panel's model (the inventory's, the character screen's).
@@ -3830,6 +3861,7 @@ private:
         float body_cover = 0;          // Obfuscate's highlight over the player's body, how strongly.
         bool view_model_cover = false; // And over the view model and its hands.
         std::vector<render::BeamDraw> beams; // env_beam's and the guns' tracers.
+        render::LodView lod; // The main camera's choice of the models' levels of detail.
     };
     FrameRecord record_;
     float frame_time_ = 0; // The world's clock this frame (advance()'s, for update()).
