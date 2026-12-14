@@ -88,8 +88,10 @@ public:
     // banged open: sim::Entity::animation): posed by `sequence` (its label)
     // at `cycle` (0 to 1). The mesh is posed on the CPU, so the cycle is
     // taken in steps: 60 a second (between its frames too), 256 at most
-    // and 256 in all; each step's mesh is made once and kept. Nothing
-    // happens for a model without that sequence.
+    // and 256 in all; each step's mesh is made once and kept. A model
+    // whose vertices all follow one bone is not stepped: its mesh moves
+    // whole by that bone, at the exact cycle. Nothing happens for a model
+    // without that sequence.
     void set_entity_pose(std::int32_t entity, const std::string& sequence, float cycle);
 
     // The thing the player can use glowing (client.dll's highlights/*, see

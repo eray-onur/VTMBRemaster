@@ -671,6 +671,23 @@ TEST_CASE("MDL integration: a flagged spine's animated rotation is the model's o
     }
 }
 
+TEST_CASE("MDL integration: the courtroom's props each follow one bone of several") {
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem gfs(*game);
+    const auto sole = [&](const char* path) { return mdl_sole_bone(parse_mdl(*gfs.read(path))); };
+    // Played over a 157 s scene each: moved whole by that bone, they follow
+    // the hands holding them each frame (PropRenderer::set_entity_pose).
+    CHECK(sole("models/cinematic/Santa_Monica/Courtroom/Cin_Sheriff_Sword.mdl") == std::optional<std::size_t>{10});
+    CHECK(sole("models/cinematic/Santa_Monica/Courtroom/Cin_Stake.mdl") == std::optional<std::size_t>{11});
+    CHECK(sole("models/cinematic/Santa_Monica/Courtroom/Cin_Cigar.mdl") == std::optional<std::size_t>{1});
+    CHECK(sole("models/cinematic/Santa_Monica/Haven/Cin_Stake.mdl") == std::optional<std::size_t>{0}); // One bone.
+    CHECK_FALSE(sole("models/character/npc/unique/Downtown/Sheriff/Sheriff.mdl")); // Skinned across many.
+}
+
 TEST_CASE("MDL rejects malformed files") {
     auto data = build_mdl(MdlVertexFormat::Float);
     SUBCASE("signature") {

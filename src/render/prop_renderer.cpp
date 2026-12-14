@@ -90,6 +90,9 @@ formats::Vec3 parse_vec3(const formats::BspEntity& e, const char* key) {
 struct PropRenderer::ParsedModel {
     std::shared_ptr<const formats::MdlFile> mdl; // Shared (vfs::GameFileSystem::model).
     formats::VtxFile vtx;
+    // formats::mdl_sole_bone: such a model moves whole by that bone
+    // (set_entity_pose).
+    std::optional<std::size_t> sole_bone;
 };
 
 // A model's vertices and indices as load_model makes them, before the device
@@ -502,6 +505,11 @@ bool PropRenderer::set_entity_model(std::int32_t entity, const std::string& path
         inst.model = model;
         inst.path = normalized;
         inst.pose = "#0";
+        // Its pose now in the new model's mesh: the old one's bone no longer carries it.
+        if (inst.rigid_pose) {
+            inst.rigid_pose.reset();
+            inst.transform = inst.moved ? multiply(transform_matrix(*inst.moved), inst.map_transform) : inst.map_transform;
+        }
         inst.skin = inst.skin < model->skins.size() ? inst.skin : 0;
         inst.envmapped = inst.has_translucent = false;
         for (const Mesh& mesh : model->skins[inst.skin]) {
@@ -544,7 +552,8 @@ std::shared_ptr<const PropRenderer::ParsedModel> PropRenderer::read_files(const 
         auto mdl = assets.model(path);
         const auto vtx_data = mdl ? assets.read(base + ".dx80.vtx") : std::nullopt;
         if (mdl && vtx_data) {
-            return std::make_shared<ParsedModel>(ParsedModel{std::move(mdl), formats::parse_vtx(*vtx_data)});
+            const std::optional<std::size_t> bone = formats::mdl_sole_bone(*mdl);
+            return std::make_shared<ParsedModel>(ParsedModel{std::move(mdl), formats::parse_vtx(*vtx_data), bone});
         }
     } catch (const std::exception&) {
     }
@@ -1137,11 +1146,15 @@ void PropRenderer::set_entity_pose(std::int32_t entity, const std::string& seque
     }
     for (const std::size_t i : found->second) {
         Instance& inst = instances_[i];
-        // A model of one bone moves whole: its mesh as stored, carried by
-        // the bone's pose at this very cycle, so it moves as smoothly as the
-        // frames come rather than in the steps below (sp_ninesintro's taxi
-        // and grenade play 61 and 51 seconds: about four steps a second).
-        if (const auto files = parsed(inst.path); files && files->mdl->bones.size() == 1) {
+        // A model whose vertices all follow one bone moves whole: its mesh
+        // as stored, carried by that bone's pose at this very cycle, so it
+        // moves as smoothly as the frames come rather than in the steps
+        // below (sp_ninesintro's taxi and grenade play 61 and 51 seconds:
+        // about four steps a second; sp_theatre's courtroom sword, stake
+        // and cigar 157: one and a half, hopping from hand to hand). Skinned
+        // by that bone alone, the mesh is just where the original's
+        // renderer, which skins each frame, draws it.
+        if (const auto files = parsed(inst.path); files && files->sole_bone) {
             const formats::MdlFile& mdl = *files->mdl;
             std::optional<std::size_t> played;
             for (std::size_t s = 0; s < mdl.sequences.size(); ++s) {
@@ -1159,7 +1172,8 @@ void PropRenderer::set_entity_pose(std::int32_t entity, const std::string& seque
                 const std::vector<float> params(mdl.pose_parameters.size(), 0.0f);
                 s = formats::mdl_skinning_matrices(
                     mdl.bones, formats::mdl_world_transforms(
-                                   mdl.bones, anim::sample_sequence(mdl, *played, std::clamp(cycle, 0.0f, 1.0f), params)))[0];
+                                   mdl.bones, anim::sample_sequence(mdl, *played, std::clamp(cycle, 0.0f, 1.0f), params)))
+                    [*files->sole_bone];
             } catch (const formats::FormatError&) {
                 continue;
             }

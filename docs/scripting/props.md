@@ -37,6 +37,12 @@ Switches, buttons, the props maps animate, the ornaments NPCs hold, and two smal
 
 **Drawing.** Prop meshes are posed on the CPU, so a playing sequence is shown in steps: 60 a second (the poses between its frames sampled, as the original's renderer blends them) and 256 in all, each step's mesh made once and kept. So a fridge's or a gate's swing is smooth at up to 60 frames a second; sequences longer than about 4 seconds get fewer steps a second. (At 15 a second, as before, the fridge doors visibly stepped.)
 - **A model of one bone** moves as a whole, so it is not stepped. Its stored mesh is carried by the bone's pose, sampled each frame at the sequence's exact cycle (`PropRenderer::set_entity_pose`). `sp_ninesintro`'s cab (`ninesintro_part1_taxi.mdl`, 61 s) and part 2's grenade (`ninesintro_part1_grenade.mdl`, 51 s) would otherwise get about four steps a second. Until 2026-12-13 the cab jerked down the street.
+- **So does a model whose vertices all follow one bone**, whatever other bones it has. Carried by that bone's pose alone, the mesh is exactly where per-vertex skinning would put it. `sp_theatre`'s courtroom props each play a 157 s `scene` (4701 frames at 30 fps):
+  - `Cin_Sheriff_Sword.mdl` has 15 bones, its 436 vertices all on bone 10.
+  - `Cin_Stake.mdl` has 12, its 67 vertices on bone 11.
+  - `Cin_Cigar.mdl` has 2, its 50 vertices on bone 1.
+
+  Stepped, each got 1.6 poses a second, so the sword, the stake and the cigar hopped between the hands meant to hold them. That was fixed 2026-12-14. Which bones a model's vertices follow: `openbl-cli mdl info`.
 - **Where it is drawn.** A pose can carry the mesh far from the prop's origin: the cab's `move` drives it some 2500 units down the street from the spot where its `idle` parks it. So the box it is culled by and the leaves it is seen from follow the pose, and it is lit where it is now, refitted each time it moves 16 units. Until 2026-12-13 the cab was culled at the scene's spot, where it never is, and the cabbie was seen driving nothing.
 
 ## Ornaments (`prop_dynamic_ornament`)

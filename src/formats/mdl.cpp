@@ -1066,6 +1066,29 @@ std::vector<MdlMatrix> mdl_skinning_matrices(const std::vector<MdlBone>& bones, 
     return out;
 }
 
+std::optional<std::size_t> mdl_sole_bone(const MdlFile& mdl) {
+    if (mdl.bones.size() == 1) {
+        return 0;
+    }
+    std::optional<std::size_t> bone;
+    for (const MdlBodyPart& part : mdl.body_parts) {
+        for (const MdlModel& model : part.models) {
+            for (const MdlVertex& v : model.vertices) {
+                for (std::size_t k = 0; k < 3; ++k) {
+                    if (v.weights[k] == 0) {
+                        continue;
+                    }
+                    if (bone && *bone != v.bones[k]) {
+                        return std::nullopt;
+                    }
+                    bone = v.bones[k];
+                }
+            }
+        }
+    }
+    return bone && *bone < mdl.bones.size() ? bone : std::nullopt;
+}
+
 const std::vector<std::array<float, 3>>& mdl_normal_table(int steps) {
     // Recovered from the shipped models by averaging each code's geometric
     // normal over every quantized vertex (docs/formats/models.md).

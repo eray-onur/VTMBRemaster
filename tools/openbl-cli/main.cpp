@@ -34,6 +34,7 @@
 #include <io.h>
 #endif
 #include <charconv>
+#include <map>
 #include <optional>
 #include <span>
 #include <unordered_map>
@@ -990,6 +991,29 @@ int cmd_mdl(const std::vector<std::string_view>& args) {
                 std::cout << "  model '" << mo.name << "': " << mo.vertices.size() << " vertices ("
                           << vertex_format_name(mo.vertex_format) << "), " << mo.meshes.size() << " meshes, " << tris
                           << " triangles\n";
+                // The bones its vertices follow, and how many are blended
+                // across more than one (a model whose vertices each follow
+                // one bone can be moved part by part, rigidly).
+                std::map<std::uint16_t, std::size_t> followed;
+                std::size_t blended = 0;
+                for (const auto& v : mo.vertices) {
+                    std::size_t weighted = 0;
+                    for (std::size_t k = 0; k < 3; ++k) {
+                        if (v.weights[k] > 0) {
+                            ++weighted;
+                            ++followed[v.bones[k]];
+                        }
+                    }
+                    blended += weighted > 1;
+                }
+                if (mdl.bones.size() > 1 && !mo.vertices.empty()) {
+                    std::cout << "    vertices follow";
+                    for (const auto& [bone, count] : followed) {
+                        std::cout << " '" << (bone < mdl.bones.size() ? mdl.bones[bone].name : std::string("?")) << "' ("
+                                  << count << ")";
+                    }
+                    std::cout << "; " << blended << " blended across bones\n";
+                }
                 for (std::size_t i = 0; i < mo.meshes.size(); ++i) {
                     if (mo.meshes[i].material_type != 0) {
                         std::cout << "    mesh " << i << ": material " << mo.meshes[i].material << ", type "

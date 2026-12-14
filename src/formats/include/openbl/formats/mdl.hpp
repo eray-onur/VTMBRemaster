@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -427,5 +428,12 @@ std::vector<MdlMatrix> mdl_skinning_matrices(const std::vector<MdlBone>& bones, 
 
 // The bones' bind pose as a local pose.
 std::vector<MdlBonePose> mdl_bind_pose(const std::vector<MdlBone>& bones);
+
+// The bone every vertex follows wholly, if one does: 0 for a model of one
+// bone; one of several for a model whose vertices all follow the same one
+// (sp_theatre's courtroom sword follows bone 10 of 15). Moved by that
+// bone's skinning matrix alone, such a mesh is just where skinning each
+// vertex would put it.
+std::optional<std::size_t> mdl_sole_bone(const MdlFile& mdl);
 
 } // namespace openbl::formats
