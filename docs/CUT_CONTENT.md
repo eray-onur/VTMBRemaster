@@ -27,3 +27,25 @@ Things the shipped game's data and code hold but never show. They are recorded h
 **Why it never appears.** Nothing calls `0x103f03e0`: no direct call, no call through its jump thunk (`0x10005f79`), no table holding its address. The energy ball's touch (`0x103f00c0`) finds the relief and swaps its model, and stops there. The item is still precached with the brothers (`0x1036ae60`), which is all that is left of the link.
 
 **What does happen** is the relief breaking, which is in the shipped game: [scripting/chang_brothers.md](scripting/chang_brothers.md).
+
+## Emails that delete themselves once read (`autodelete`)
+
+**What it would have been.** An email with `"autodelete" "1"` would have gone from the list once the player had read it. The spam on the havens' computers was meant to go away like this. It never does: a spam you have read stays in the list until you delete it with `[d]elete`.
+
+**What is there:**
+
+| | |
+|---|---|
+| `vdata/HackTerminals/haven_pc.txt` | The havens' computers (`sm_pawnshop_1`, `la_hub_1`, `la_chantry_1`, `la_skyline_1`). Two spams carry `"autodelete" "1"`: "DANG! It's big you know!!!111" from Hung Low, and "DON'T TOUCH THE BUTTER!" (`dependency` `G.Story_State >= 15`). |
+| `hack_example.txt`, `hack_charlimits.txt` | The designers' reference files. `hack_charlimits.txt` gives the field's size: "1 ( must be 0 or 1 )". No map uses either file. |
+
+**Why it never happens.** Nothing reads the key:
+- The string "autodelete" is in neither `vampire.dll` nor `client.dll`.
+- `CPropHacking`'s loader reads only `subject`, `sender`, `body`, `runscript` and `dependency` from an `Email` block.
+- Showing an email (`0x1021bc90`) marks it read (`0x1021a530`) and runs its `runscript` the first time. It deletes nothing.
+- The list (`0x1021bd80`) leaves out only deleted emails (`0x1021a4f0`) and those whose `dependency` fails.
+- The only thing that deletes an email (`0x1021a560`) is the email screen's `d` key (`0x1021bbf0`).
+
+Footage of the pawnshop haven's computer confirms it: "DANG! It's big you know!!!111" is listed again after it was read.
+
+**In OpenBL.** OpenBL acted on the key until 2026-12-14, so these spams vanished once read; `51d3910` removed that. `formats::TerminalEmail` still parses the field, so it can be seen. Computers: [scripting/computers.md](scripting/computers.md).
