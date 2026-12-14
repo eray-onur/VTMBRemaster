@@ -108,7 +108,7 @@ In the fight a blow counts toward his share and does its damage, except the one 
 - *OpenBL's:* a runner made normal where its small hull rested low in a pipe's curved floor is set on the floor its normal hull rests on, up to a step higher. The original sets the size where it stands (`SetHullSizeNormal` `0x10273070`) and leaves the rest to its movement; OpenBL's stepping cannot move a hull that starts in the pipe's sides.
 - *OpenBL's:* the run at a player more than 256 units off gives up after 6 s; the original's has no end but its arrival. It runs at where the player is, not where they were when it began.
 - *OpenBL's:* its idle at the end of that run is the model's first `ACT_IDLE`, not one picked by the weights.
-- The runner's choice has its own ways for an enemy out of sight (`COND_ENEMY_OCCLUDED`: it runs at where it last saw them), out of reach (`COND_ENEMY_UNREACHABLE`) and a dodge (`COND_SHOULD_DODGE`; the template's dodge is 0). OpenBL's runner does there what OpenBL's melee does for any NPC.
+- The runner's choice has its own ways for an enemy out of sight (`COND_ENEMY_OCCLUDED`: it runs at where it last saw them), out of reach (`COND_ENEMY_UNREACHABLE`) and a dodge (`COND_SHOULD_DODGE`; the template's dodge is 0). OpenBL's runner does there what OpenBL's melee does for any NPC ([melee.md](melee.md#out-of-sight-out-of-reach-not-built)).
 
 ## Not built
 

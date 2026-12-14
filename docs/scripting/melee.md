@@ -211,9 +211,22 @@ Each time what it does ends, in this order (a human's; the Chang brothers' own c
 - A schedule's interrupts are looked at ten times a second, as its conditions are gathered; damage ends what the NPC does (the knockback takes over).
 - **The idle's moves are cut short only by a condition come up since it was chosen.** The original's schedule is cut short by one that holds: with the player nearer than its nearest attack it would start over ten times a second, each time to either side. OpenBL lets the move run.
 - **A combat move's direction is turned to** (270° a second), not jumped to; closing in stops 34 units from the player (the hulls meet at 29).
-- `COND_ENEMY_UNREACHABLE` and `COND_ENEMY_OCCLUDED` are OpenBL's own hunt ([Losing the player](#npcs-fighting-back)), which goes on from 2.5 s after sight is lost; an NPC touching the player knows where they are whichever way it faces.
+- `COND_ENEMY_UNREACHABLE` and `COND_ENEMY_OCCLUDED` are OpenBL's own hunt ([Losing the player](#npcs-fighting-back); what the original does instead: [below](#out-of-sight-out-of-reach-not-built)), which goes on from 2.5 s after sight is lost; an NPC touching the player knows where they are whichever way it faces.
 - An NPC and the player moved into each other are moved apart.
 - Whether a blow knocks the player back at all is OpenBL's (below, "Not yet").
+
+### Out of sight, out of reach (not built)
+
+What an NPC does in a fight when it cannot see the player, or cannot get to them, is the original's own choice in every melee class. OpenBL stands in for all of it with one hunt ([Losing the player](#npcs-fighting-back)), and that is wrong for many NPCs. Building it is needed for every fighter, the monsters most of all: a runner whose player stands on a crate, or a monster left behind a door, should not do what a thug does.
+
+What the original has, read so far:
+
+- **The player out of sight** (`COND_ENEMY_OCCLUDED`). Each NPC has five shares that decide what it does then: wait, take cover, walk, flank, chase. They come from the map keys `percent_occluded_wait`, `_cover`, `_walk`, `_flank` and `_chase`, and `Spawn` turns them into cumulative thresholds. 1,872 NPCs in 97 maps set them. Most (1,539) have 10, 30, 10, 20, 30; 111 have 0, 0, 0, 0, 100 (always chase); 26 always wait. The runners' `Spawn` forces always chase, and their melee choice then runs at where they last saw the player (`SCHED_TROIKA_MELEE_ADVANCE_NR_LKP`). OpenBL reads none of the shares: every NPC chases.
+- **The player out of reach** (`COND_ENEMY_UNREACHABLE`). A human's melee choice leaves the melee, then switches to its gun if it has one (`SCHED_TROIKA_SWITCH_TO_RANGED`), or else takes schedule `0x17` (`SCHED_TAKE_COVER_FROM_ENEMY` in Half-Life 2's numbering; the name is not confirmed in this DLL). A runner takes `0x17` without leaving the melee. OpenBL's stand-in: a chase stuck for 4 s hunts where it stands.
+- **The player above** (all melee classes): more than 64 units above the NPC for 3 to 4 s, a human with a gun leaves the melee for it, and a runner runs at them. Not built.
+- **A dodge** (`COND_SHOULD_DODGE`, `SCHED_TROIKA_MELEE_DODGE`). Not built for any NPC.
+
+The first step is to read the human's choices: the occluded reactions behind the five shares, and what schedule `0x17` does. Each monster then needs its own variants checked as it is built. Code to change: `NpcCombat`'s hunt (`src/game/npc_combat.cpp`), the melee choice (`src/game/npc_brawl.cpp`), and the gunmen's choice.
 
 ## Dropped weapons
 
