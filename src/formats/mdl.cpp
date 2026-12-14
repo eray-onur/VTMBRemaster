@@ -16,6 +16,7 @@ namespace {
 constexpr std::size_t kNameOffset = 0x0c;
 constexpr std::size_t kNameSize = 128;
 constexpr std::size_t kLengthOffset = 0x8c;
+constexpr std::size_t kEyeOffset = 0x9c;
 constexpr std::size_t kHullOffset = 0xb4;
 constexpr std::size_t kFlagsOffset = 0xe4;
 constexpr std::size_t kPhonemeFilterOffset = 0xe8;
@@ -96,6 +97,7 @@ public:
         if (u32(kLengthOffset) != data_.size()) {
             in_.fail("length field does not match file size");
         }
+        mdl.eye_position = vec3(kEyeOffset);
         mdl.hull_min = vec3(kHullOffset);
         mdl.hull_max = vec3(kHullOffset + 12);
         mdl.view_min = vec3(kHullOffset + 24);

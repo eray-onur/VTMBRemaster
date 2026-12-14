@@ -126,7 +126,7 @@ std::optional<formats::Vec3> panel_centre(const sim::World& world, std::string_v
 } // namespace
 
 void Werewolf::reset(std::string_view map) {
-    reset(NavGraph::load(files_, map, kHull, true));
+    reset(NavGraph::load(files_, map, kHull));
 }
 
 void Werewolf::reset(std::optional<NavGraph> graph) {

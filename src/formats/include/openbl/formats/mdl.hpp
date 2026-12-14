@@ -361,6 +361,9 @@ struct MdlFile {
     std::int32_t version = 0;
     std::int32_t checksum = 0; // Matches the .vtx checksum.
     std::string name;
+    // Its eyes above its origin (0x9c; zero in models without them): an
+    // NPC's eye offset (vampire.dll's SetDefaultEyeOffset, 0x10274ca0).
+    std::array<float, 3> eye_position{};
     std::array<float, 3> hull_min{};
     std::array<float, 3> hull_max{};
     // The view box (0xcc..0xe3; zero in models without one), which the

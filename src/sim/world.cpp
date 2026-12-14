@@ -2747,6 +2747,7 @@ std::shared_ptr<const World::ModelFile> World::model_file(const std::string& pat
             for (int k = 0; k < 3; ++k) {
                 file->hull_min[k] = mdl.hull_min[k];
                 file->hull_max[k] = mdl.hull_max[k];
+                file->eye[k] = mdl.eye_position[k];
             }
             // Attachments where the bind pose has them: the bone's rest
             // place (the inverse of its pose-to-bone matrix, R^T (x - t))
@@ -2774,6 +2775,14 @@ std::shared_ptr<const World::ModelFile> World::model_file(const std::string& pat
     }
     model_files_.emplace(path, file);
     return file;
+}
+
+std::optional<formats::Vec3> World::model_eye(const std::string& model) const {
+    const auto file = model.empty() ? nullptr : model_file(formats::normalize_game_path(model));
+    if (!file || (file->eye[0] == 0.0f && file->eye[1] == 0.0f && file->eye[2] == 0.0f)) {
+        return std::nullopt;
+    }
+    return file->eye;
 }
 
 std::optional<formats::Vec3> World::attachment_position(EntityId id, std::string_view name) const {

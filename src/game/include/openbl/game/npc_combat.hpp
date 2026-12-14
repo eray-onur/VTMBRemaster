@@ -52,9 +52,9 @@ struct Foe {
     const formats::Vec3& mins() const { return lo; }
     const formats::Vec3& maxs() const { return hi; }
     static Foe of(const sim::Player& player);
-    // An NPC: its class's hull, its eyes 64 units over its feet (as the
-    // senses have them, openbl/sim/perception.hpp).
-    static Foe of(const sim::Entity& npc);
+    // An NPC: its class's hull, its eyes as the senses have them
+    // (sim::npc_eye: its model's eye position).
+    static Foe of(const sim::World& world, const sim::Entity& npc);
 };
 
 // The kickable prop (npc_kickable) an NPC at `at` would kick at the player

@@ -57,9 +57,6 @@ constexpr float kTouch = 34;
 // Over the ground, above this the player's activity is a moving one
 // (SetAnimation, 0x10164b1d).
 constexpr float kMoving = 5;
-// An NPC's eyes above its feet (OpenBL's: a standing human's).
-constexpr float kEyeHeight = 64;
-
 float length(const formats::Vec3& v) {
     return std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
 }
@@ -78,27 +75,6 @@ float cell(const std::vector<std::vector<float>>& grid, int row, int column, flo
     }
     const auto& r = grid[static_cast<std::size_t>(row)];
     return column >= 0 && column < static_cast<int>(r.size()) ? r[static_cast<std::size_t>(column)] : fallback;
-}
-
-formats::Vec3 npc_eye(const Entity& npc) {
-    const formats::Vec3 o = npc.position(); // Where it stands now, not where the map put it.
-    // A runner's model has no eye position, so its eyes are three quarters
-    // up its hull (SetDefaultEyeOffset, 0x10274ca0: the collision box's
-    // mins and maxs added, times 0.75, its normal hull's when it starts): 18
-    // units, below a pipe's roof.
-    if (tzimisce_runner_class(npc.classname())) {
-        return {o[0], o[1], o[2] + (kRunnerHullMins[2] + kRunnerHullMaxs[2]) * 0.75f};
-    }
-    // The first Tzimisce creation's are its model's eye position, 100 units
-    // up (creation1_full.mdl).
-    if (tzimisce_creation_class(npc.classname())) {
-        return {o[0], o[1], o[2] + 100.0f};
-    }
-    // The second's, 65 (creation2_full.mdl).
-    if (tzimisce_headclaw_class(npc.classname())) {
-        return {o[0], o[1], o[2] + 65.0f};
-    }
-    return {o[0], o[1], o[2] + kEyeHeight};
 }
 
 // Where the NPC faces: its yaw (its "angles" and the turn it has made since,
@@ -134,6 +110,27 @@ bool alive_npc(World& world, EntityId id) {
 }
 
 } // namespace
+
+formats::Vec3 npc_eye(const World& world, const Entity& npc) {
+    // SetDefaultEyeOffset (0x10274ca0): its model's eye position (a
+    // citizen's 68.4 units up, the first Tzimisce creation's 100); with none
+    // (zero: the Tzimisce runners'), three quarters of the way up its
+    // collision box, mins and maxs added times 0.75, its normal hull's as
+    // it starts (a runner's 18, below a pipe's roof, crawling or not). Added
+    // to where it stands now, not rotated (Source's EyePosition: the origin
+    // plus the view offset).
+    const formats::Vec3 o = npc.position();
+    formats::Vec3 offset{};
+    if (const auto eye = world.model_eye(std::string(npc.value("model")))) {
+        offset = *eye;
+    } else {
+        const NpcHull hull = npc_hull(npc.classname());
+        for (int k = 0; k < 3; ++k) {
+            offset[k] = (hull.mins[k] + hull.maxs[k]) * 0.75f;
+        }
+    }
+    return {o[0] + offset[0], o[1] + offset[1], o[2] + offset[2]};
+}
 
 std::string_view noise_type_name(NoiseType type) {
     const auto i = static_cast<std::size_t>(type);
@@ -615,7 +612,7 @@ bool Perception::sees_place(World& world, EntityId npc, const formats::Vec3& pla
     }
     const Entity& e = *world.entity(npc);
     const NpcSenses& s = senses_of(world, npc);
-    const formats::Vec3 eye = npc_eye(e);
+    const formats::Vec3 eye = npc_eye(world, e);
     if (length(sub(place, eye)) > kLookDistance || !in_view_cone(eye, npc_forward(e), place, s.fov, 1.0f)) {
         return false;
     }
@@ -728,7 +725,7 @@ bool Perception::sees_player(World& world, EntityId npc, bool line_of_sight) {
     }
     const Entity& e = *world.entity(npc);
     const NpcSenses& s = senses_of(world, npc);
-    const formats::Vec3 eye = npc_eye(e);
+    const formats::Vec3 eye = npc_eye(world, e);
     const formats::Vec3 target = player_centre(*p);
     const float distance = length(sub(target, eye));
     // How far it looks (CAI_Senses::Look), and its seek distance as stealth
@@ -789,7 +786,7 @@ bool Perception::hears(World& world, EntityId npc, const Noise& noise) {
     }
     const Entity& e = *world.entity(npc);
     const NpcSenses& s = senses_of(world, npc);
-    const formats::Vec3 ear = npc_eye(e);
+    const formats::Vec3 ear = npc_eye(world, e);
     float range = s.hearing * noise.volume;
     if (noise.player) {
         // An Obfuscated character's sounds go unheard by those it is hidden

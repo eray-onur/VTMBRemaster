@@ -877,6 +877,9 @@ public:
         std::array<formats::Vec3, 3> axes{};
     };
     std::optional<AttachmentFrame> attachment_frame(EntityId id, std::string_view name) const;
+    // A model's eye position (its header's, above its origin); nullopt if
+    // it has none (zero) or cannot be read.
+    std::optional<formats::Vec3> model_eye(const std::string& model) const;
 
     // Area portals by portalnumber: open or closed (func_areaportal, and the
     // doors they name as their target).
@@ -1160,6 +1163,7 @@ private:
         };
         std::vector<Attachment> attachments;
         formats::Vec3 hull_min{}, hull_max{}; // Its bounds (the header's hull).
+        formats::Vec3 eye{};                  // Its eye position (zero: none).
     };
     mutable std::map<std::string, std::shared_ptr<const ModelFile>, std::less<>> model_files_;
     std::shared_ptr<const ModelFile> model_file(const std::string& path) const;

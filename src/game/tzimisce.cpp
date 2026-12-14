@@ -144,7 +144,7 @@ std::string_view Tzimisce::idle_activity(const Creation& c) {
 }
 
 void Tzimisce::reset(std::string_view map) {
-    reset(NavGraph::load(files_, map, sim::kTzimisceHull, true));
+    reset(NavGraph::load(files_, map, sim::kTzimisceHull));
 }
 
 void Tzimisce::reset(std::optional<NavGraph> graph) {

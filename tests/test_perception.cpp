@@ -1,4 +1,6 @@
 #include "openbl/formats/bsp.hpp"
+#include "openbl/formats/mdl.hpp"
+#include "openbl/formats/path.hpp"
 #include "openbl/game/session.hpp"
 #include "openbl/sim/disciplines.hpp"
 #include "openbl/sim/perception.hpp"
@@ -758,4 +760,42 @@ TEST_CASE("Perception integration: Obfuscate 1 breaks as the player walks, and t
     const auto struck = world.perception().take_cover_broken();
     REQUIRE(struck);
     CHECK(struck->reason == sim::kObfuscateAttackingNotStealth);
+}
+
+TEST_CASE("Perception integration: an NPC's eyes are its model's, or three quarters up its hull") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/sm_warehouse_1.bsp"));
+    sim::World world(bsp);
+    world.set_files(&fs);
+    world.set_rules(&rules);
+    world.set_player_character(sim::Character::from_template(rules, "Player_Brujah", 1));
+    world.start();
+    world.spawn_player();
+    world.advance(0.1);
+    const auto ids = world.find_by_name("thug_outback");
+    REQUIRE(ids.size() == 1);
+    const sim::Entity& thug = *world.entity(ids[0]);
+    // The header's eye position (SetDefaultEyeOffset, 0x10274ca0), added
+    // where it stands.
+    const std::string model = formats::normalize_game_path(thug.value("model"));
+    const auto mdl = formats::parse_mdl(*fs.read(model));
+    REQUIRE(mdl.eye_position[2] > 60.0f);
+    const formats::Vec3 at = thug.position(), eye = sim::npc_eye(world, thug);
+    MESSAGE(model << ": eyes " << mdl.eye_position[2] << " up");
+    for (int k = 0; k < 3; ++k) {
+        CHECK(eye[k] == doctest::Approx(at[k] + mdl.eye_position[k]));
+    }
+    // A model with none (zero): three quarters of the way up its class's hull.
+    CHECK_FALSE(world.model_eye("models/character/monster/tzimisce/creation3/tzim3.mdl"));
+    CHECK_FALSE(world.model_eye("models/no/such.mdl"));
+    CHECK(world.model_eye("models/character/monster/tzimisce/creation1/creation1_full.mdl")->at(2) ==
+          doctest::Approx(100.0f));
+    CHECK(world.model_eye("models/character/monster/tzimisce/creation2/creation2_full.mdl")->at(2) ==
+          doctest::Approx(65.0f).epsilon(0.01));
 }

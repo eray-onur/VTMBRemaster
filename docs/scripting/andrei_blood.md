@@ -80,7 +80,7 @@ Their eyes are 18 units up: their model has no eye position, so `SetDefaultEyeOf
 
 ### Ways
 
-Hull 13 in the maps' node graphs: a link is the pathfinder's when the NPC's capabilities hold the link's move type for its hull. A runner's are the Troika walk and climb and a squad's, no jump, so it takes the graph's walked links for hull 13. `hw_609_1`'s basement has three walked links for runners alone, and eleven they could only jump; `hw_netcafe_1` has 21 links for runners alone, walked or jumped. OpenBL's graph for humans keeps the runners' walked links beside its own (`NavGraph::links_for`).
+Hull 13 in the maps' node graphs: a link is the pathfinder's when the NPC's capabilities hold the link's move type for its hull. A runner's are the Troika walk and climb and a squad's, no jump (no NPC has it: [ai_graphs.md](../formats/ai_graphs.md)), so it takes the graph's walked links for hull 13. `hw_609_1`'s basement has three walked links for runners alone, and eleven they could only jump; `hw_netcafe_1` has 21 links for runners alone, walked or jumped. OpenBL's graph for humans keeps the runners' walked links beside its own (`NavGraph::links_for`).
 
 ### Sounds
 
@@ -113,4 +113,3 @@ In the fight a blow counts toward his share and does its damage, except the one 
 ## Not built
 
 - The runners in the original's other maps (`hw_netcafe_1`, the warrens, `hw_jewelry_1`) are not yet watched in the viewer.
-- Other NPCs' eyes: OpenBL puts every other NPC's 64 units up. The original takes them from the model (`SetDefaultEyeOffset`): a citizen's are 68.4 units up, the werewolf's 158.2.

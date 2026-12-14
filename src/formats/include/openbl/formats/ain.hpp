@@ -28,7 +28,9 @@ struct AinNode {
 struct AinLink {
     std::int32_t source = 0, dest = 0; // Node indices.
     std::int32_t flags = 0;            // 0, or 8192 on a few links.
-    std::vector<std::int32_t> hull_moves; // One per hull: 0 = not traversable; 1 and 2 are move types (unverified).
+    // One per hull: 0 = not for it; bit 1 walked, bit 2 jumped (as the
+    // NPC's capabilities: game::NavGraph).
+    std::vector<std::int32_t> hull_moves;
 };
 
 struct AinGraph {

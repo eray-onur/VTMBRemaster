@@ -24,6 +24,7 @@ All integers are little-endian. "rel" means an offset relative to the start of t
 | 0x08 | `i32` | checksum (equals the `.vtx` checksum) |
 | 0x0c | `char[128]` | name |
 | 0x8c | `i32` | file length |
+| 0x9c | `f32[3]` | eye position: an NPC's eyes above its origin, zero in models without them (`vampire.dll`'s `SetDefaultEyeOffset`, `0x10274ca0`, reads it through `0x10428310`) |
 | 0xb4 | `f32[3]`, `f32[3]` | bounds min/max (see note below) |
 | 0xe4 | `i32` | flags |
 | 0xe8 | `f32, f32` | lip-sync phoneme filter: the shortest and longest window a phoneme is blended over, in seconds (0.065 and 0.1 on most characters; Doris 0.08 and 0.1) |

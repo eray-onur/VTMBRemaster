@@ -132,7 +132,7 @@ TzimisceHeadClaw::Sched TzimisceHeadClaw::ranged_choice(bool in_melee, float dis
 }
 
 void TzimisceHeadClaw::reset(std::string_view map) {
-    reset(NavGraph::load(files_, map, sim::kTzimisce2Hull, true));
+    reset(NavGraph::load(files_, map, sim::kTzimisce2Hull));
 }
 
 void TzimisceHeadClaw::reset(std::optional<NavGraph> graph) {

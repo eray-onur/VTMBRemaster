@@ -1,6 +1,7 @@
 #include "openbl/game/npc_combat.hpp"
 
 #include "openbl/sim/npc.hpp"
+#include "openbl/sim/perception.hpp"
 #include "openbl/sim/zombie.hpp"
 
 #include "openbl/formats/keyvalues.hpp"
@@ -122,10 +123,9 @@ Foe Foe::of(const sim::Player& player) {
     return {player.id(), true, player.feet(), player.eye(), player.mins(), player.maxs()};
 }
 
-Foe Foe::of(const sim::Entity& npc) {
+Foe Foe::of(const sim::World& world, const sim::Entity& npc) {
     const sim::NpcHull hull = sim::npc_hull(npc);
-    const formats::Vec3 at = npc.position();
-    return {npc.id(), false, at, {at[0], at[1], at[2] + 64.0f}, hull.mins, hull.maxs};
+    return {npc.id(), false, npc.position(), sim::npc_eye(world, npc), hull.mins, hull.maxs};
 }
 
 bool NpcCombat::hates_player(const sim::World& world, sim::EntityId id) const {
@@ -209,7 +209,7 @@ bool NpcCombat::choose_foe(sim::World& world, sim::EntityId id, Fighter& f, cons
             const sim::Entity& o = *world.entity(x);
             const formats::Vec3 to = o.position();
             const float d = std::hypot(to[0] - at[0], to[1] - at[1]);
-            if (d < nearest && d <= kSight && sees_npc(world, id, e, Foe::of(o))) {
+            if (d < nearest && d <= kSight && sees_npc(world, id, e, Foe::of(world, o))) {
                 nearest = d;
                 best = x;
             }
@@ -262,7 +262,7 @@ void NpcCombat::join_followers_fights(sim::World& world, float time) {
         }
         const sim::Entity* e = world.entity(a);
         Fighter* f = fighter(world, a);
-        if (!f || !e || !sees_npc(world, a, *e, Foe::of(*world.entity(b)))) {
+        if (!f || !e || !sees_npc(world, a, *e, Foe::of(world, *world.entity(b)))) {
             return;
         }
         if (!f->hostile) {
@@ -789,8 +789,8 @@ namespace {
 // Whether an NPC's way to the player is clear (0x102a11d0, before it runs
 // up in a melee): a box twice its hull across and 12 units tall, from its
 // eyes to the player's, meets nothing on the way but them.
-bool way_clear(sim::World& world, sim::EntityId id, const formats::Vec3& at, const Foe& player) {
-    const formats::Vec3 eye{at[0], at[1], at[2] + 64.0f};
+bool way_clear(sim::World& world, sim::EntityId id, const Foe& player) {
+    const formats::Vec3 eye = sim::npc_eye(world, *world.entity(id));
     const formats::Vec3 lo{sim::kNpcHullMins[0] * 2.0f, sim::kNpcHullMins[1] * 2.0f, -6.0f};
     const formats::Vec3 hi{sim::kNpcHullMaxs[0] * 2.0f, sim::kNpcHullMaxs[1] * 2.0f, 6.0f};
     const sim::Trace t = world.trace(eye, player.eye(), lo, hi, kMask, id);
@@ -939,7 +939,7 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
             if (!alive_npc(world, b.victim)) {
                 lo = hi = {1e9f, 1e9f, 1e9f}; // Gone: it meets the world alone.
             } else {
-                const Foe v = Foe::of(*world.entity(b.victim));
+                const Foe v = Foe::of(world, *world.entity(b.victim));
                 lo = {v.feet()[0] + v.mins()[0], v.feet()[1] + v.mins()[1], v.feet()[2] + v.mins()[2]};
                 hi = {v.feet()[0] + v.maxs()[0], v.feet()[1] + v.maxs()[1], v.feet()[2] + v.maxs()[2]};
             }
@@ -1093,7 +1093,7 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
             world.perception().set_fighting(id, false);
             continue;
         }
-        const Foe foe = f.foe == sim::kNoEntity ? Foe::of(player) : Foe::of(*world.entity(f.foe));
+        const Foe foe = f.foe == sim::kNoEntity ? Foe::of(player) : Foe::of(world, *world.entity(f.foe));
         const formats::Vec3 target = foe.feet();
         const std::string foe_name = foe.player ? std::string("the player") : name_of(*world.entity(f.foe));
         const formats::Vec3 at = e->position();
@@ -1243,12 +1243,11 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
         // that cannot get at them, a gunman without a clear shot or a
         // fighter out of reach whose way to them is blocked, looks for one
         // in the way.
-        const bool kick_may_look = f.kick_prop == sim::kNoEntity && f.cover.hint == sim::kNoEntity &&
-                                   time >= f.next_kick_look && sees && !throwing &&
-                                   !may_throw && !(f.ranged && (f.reload_due || f.reloading)) &&
-                                   e->value("allow_kick_hint_use") == "1" &&
-                                   (f.ranged ? !shooting
-                                             : distance > kReach + 8.0f && !way_clear(world, id, at, foe));
+        const bool kick_may_look =
+            f.kick_prop == sim::kNoEntity && f.cover.hint == sim::kNoEntity && time >= f.next_kick_look &&
+            sees && !throwing && !may_throw && !(f.ranged && (f.reload_due || f.reloading)) &&
+            e->value("allow_kick_hint_use") == "1" &&
+            (f.ranged ? !shooting : distance > kReach + 8.0f && !way_clear(world, id, foe));
         if (kick_think(world, actions, foe, id, f, *e, time, dt, kick_may_look)) {
             continue;
         }

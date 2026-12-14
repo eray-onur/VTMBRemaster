@@ -24,14 +24,14 @@ float distance(const formats::Vec3& a, const formats::Vec3& b) {
 
 } // namespace
 
-std::optional<NavGraph> NavGraph::load(const vfs::GameFileSystem& files, std::string_view map, std::size_t hull,
-                                       bool ground_only) {
+std::optional<NavGraph> NavGraph::load(const vfs::GameFileSystem& files, std::string_view map,
+                                       std::size_t hull) {
     const auto data = files.read("maps/graphs/" + std::string(map) + ".ain");
     if (!data) {
         return std::nullopt;
     }
     try {
-        NavGraph g(formats::parse_ain({reinterpret_cast<const char*>(data->data()), data->size()}), hull, ground_only);
+        NavGraph g(formats::parse_ain({reinterpret_cast<const char*>(data->data()), data->size()}), hull);
         if (g.size() == 0) {
             return std::nullopt;
         }
@@ -41,18 +41,22 @@ std::optional<NavGraph> NavGraph::load(const vfs::GameFileSystem& files, std::st
     }
 }
 
-NavGraph::NavGraph(formats::AinGraph graph, std::size_t hull, bool ground_only) {
+NavGraph::NavGraph(formats::AinGraph graph, std::size_t hull) {
     nodes_.reserve(graph.nodes.size());
     for (const formats::AinNode& n : graph.nodes) {
         nodes_.push_back(n.origin);
     }
-    const auto links = [&](std::size_t h, bool ground) {
+    // A link is the pathfinder's when the NPC's capabilities (CapabilitiesGet,
+    // 0x1026db30: its own and its weapon's) hold its move type for the hull
+    // (0x102fd658). No NPC has the jump (bit 2): CapabilitiesAdd (0x1026dc00)
+    // is never given it, and nothing else sets them. So every NPC takes the
+    // links it walks (bit 1) and none it could only jump.
+    const auto links = [&](std::size_t h) {
         Links out(nodes_.size());
         for (const formats::AinLink& l : graph.links) {
             const auto a = static_cast<std::size_t>(l.source), b = static_cast<std::size_t>(l.dest);
-            // 0 for the hull: not for it.
             if (a >= nodes_.size() || b >= nodes_.size() || h >= l.hull_moves.size() ||
-                l.hull_moves[h] == 0 || (ground && (l.hull_moves[h] & 1) == 0)) {
+                (l.hull_moves[h] & 1) == 0) {
                 continue;
             }
             const float length = distance(nodes_[a], nodes_[b]);
@@ -61,15 +65,12 @@ NavGraph::NavGraph(formats::AinGraph graph, std::size_t hull, bool ground_only) 
         }
         return out;
     };
-    links_ = links(hull, ground_only);
-    // The runners' (CNPC_VTzimisceRunner, hull 13): a link is the
-    // pathfinder's when the NPC's capabilities hold its move type for the
-    // hull (0x102fd658); a runner's are the Troika walk and climb and a
-    // squad's (Spawn, 0x103c3b30), so it takes the walked links only. In
-    // hw_609_1's basement three walked links are the runners' alone (and
-    // eleven they could only jump); in hw_netcafe_1 21 links, walked or jumped.
+    links_ = links(hull);
+    // The runners' (CNPC_VTzimisceRunner, hull 13). In hw_609_1's basement
+    // three walked links are the runners' alone (and eleven they could only
+    // jump); in hw_netcafe_1 21 links, walked or jumped.
     if (hull == 0) {
-        runner_links_ = links(sim::kRunnerHull, true);
+        runner_links_ = links(sim::kRunnerHull);
     }
 }
 

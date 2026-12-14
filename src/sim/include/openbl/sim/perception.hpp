@@ -167,6 +167,11 @@ struct SneakReading {
 bool in_view_cone(const formats::Vec3& eye, const formats::Vec3& forward, const formats::Vec3& target, float fov,
                   float cone_scale = 1);
 
+// An NPC's eyes, where it stands now (SetDefaultEyeOffset, 0x10274ca0):
+// its model's eye position, or three quarters up its class's hull if its
+// model has none.
+formats::Vec3 npc_eye(const World& world, const Entity& npc);
+
 // Obfuscate's cover (vampire.dll 0x10146e20, 0x10147710): what the player
 // does each moment, as bits (named by infobartypes.txt's
 // Obfuscate_Failed_* messages, 30 on, in their order); a level's mask

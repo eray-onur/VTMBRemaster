@@ -841,6 +841,9 @@ TEST_CASE("Melee integration: an NPC finds its way to the player by the node gra
     // to in a straight line, the way there a detour (half again as long):
     // up the stairs, through an office door he opens and past a patrolling
     // thug he steps around. Without the graph he stops 141 units short.
+    // (The links he could only jump are not his: the way is the long one
+    // round by the offices, some 1,300 units, 30 s with the time he takes
+    // at the foot of the stairs.)
     const auto length = [](const std::vector<formats::Vec3>& way, formats::Vec3 from) {
         float sum = 0;
         for (const formats::Vec3& p : way) {
@@ -873,7 +876,7 @@ TEST_CASE("Melee integration: an NPC finds its way to the player by the node gra
     std::mt19937 rng(7);
     combat.provoke(world, thug);
     float nearest = 1e9f;
-    for (int i = 1; i <= 60 * 20; ++i) {
+    for (int i = 1; i <= 60 * 30; ++i) {
         const float t = i / 60.0f;
         combat.update(world, actions, player, t, rng);
         world.advance(1.0 / 60.0); // Doors swing.

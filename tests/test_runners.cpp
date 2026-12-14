@@ -1,3 +1,4 @@
+#include "openbl/formats/ain.hpp"
 #include "openbl/formats/bsp.hpp"
 #include "openbl/formats/mdl.hpp"
 #include "openbl/formats/phy.hpp"
@@ -86,6 +87,37 @@ TEST_CASE("Runners integration: their ways take the runner hull's walked links")
     CHECK(way[1] == b);
     const auto other = graph->path(m.world, man, a, b);
     CHECK((other.empty() || other.size() > 3 || other[1] != b));
+}
+
+TEST_CASE("Runners integration: no NPC's way takes a link it could only jump") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    Map609 m(*dir);
+    // Two nodes on the basement's floor, a man's walk apart, and one link
+    // between them: a way takes it if it is walked (bit 1, alone or with the
+    // jump), never if it could only be jumped (2): no NPC has the jump.
+    const formats::Vec3 a{-463.0f, 345.0f, -250.0f}, b{-455.0f, 288.0f, -250.0f};
+    const sim::EntityId man = m.make("npc_VHuman", a);
+    for (const std::int32_t moves : {1, 2, 3}) {
+        CAPTURE(moves);
+        formats::AinGraph ain;
+        for (const formats::Vec3& at : {a, b}) {
+            formats::AinNode n;
+            n.origin = at;
+            ain.nodes.push_back(n);
+        }
+        formats::AinLink link;
+        link.source = 0;
+        link.dest = 1;
+        link.hull_moves.assign(sim::kRunnerHull + 1, 0);
+        link.hull_moves[0] = moves;
+        ain.links.push_back(link);
+        const game::NavGraph graph(std::move(ain));
+        const auto way = graph.path(m.world, man, a, b);
+        CHECK(way.empty() == (moves == 2));
+    }
 }
 
 TEST_CASE("Runners integration: a trigger_small_hull makes a runner small and crawling until it leaves") {
