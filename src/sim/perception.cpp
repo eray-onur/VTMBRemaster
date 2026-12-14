@@ -2,6 +2,7 @@
 
 #include "openbl/sim/collision.hpp"
 #include "openbl/sim/damage.hpp"
+#include "openbl/sim/npc.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/reactions.hpp"
 #include "openbl/sim/stealth_kill.hpp"
@@ -81,6 +82,13 @@ float cell(const std::vector<std::vector<float>>& grid, int row, int column, flo
 
 formats::Vec3 npc_eye(const Entity& npc) {
     const formats::Vec3 o = npc.position(); // Where it stands now, not where the map put it.
+    // A runner's model has no eye position, so its eyes are three quarters
+    // up its hull (SetDefaultEyeOffset, 0x10274ca0: the collision box's
+    // mins and maxs added, times 0.75, its normal hull's when it starts): 18
+    // units, below a pipe's roof.
+    if (tzimisce_runner_class(npc.classname())) {
+        return {o[0], o[1], o[2] + (kRunnerHullMins[2] + kRunnerHullMaxs[2]) * 0.75f};
+    }
     return {o[0], o[1], o[2] + kEyeHeight};
 }
 

@@ -2999,6 +2999,8 @@ public:
                     states[i].sequence = shown->label;
                     states[i].sequence_cycle = shown->start_cycle;
                     key = (std::uint64_t{2} << 32) | shown->number;
+                } else if (sim::tzimisce_runner_class(e->classname()) && e->value("small_hull") == "1") {
+                    states[i].sequence = "ACT_TZ_IDLE2"; // A runner small in a pipe idles crawling.
                 }
                 if (auto it = sequence_stamps_.find(i); it == sequence_stamps_.end()) {
                     if (key != 0) {

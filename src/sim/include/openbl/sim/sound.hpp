@@ -122,9 +122,21 @@ bool npc_female(const World& world, EntityId npc);
 // the surface under it, one at random, at its template's
 // NormalFootfallVol and heard NormalFootfallDist away (HeavyFootfall*;
 // footstep_npc_use_templates 1), else footstep_normal_vol 0.5 over
-// footstep_normal_dist 256 (heavy: 0.85 over 512). Andrei's normal ones
-// are his own (docs/scripting/andrei.md#sounds-and-splashes).
-SoundId play_npc_footstep(World& world, EntityId npc, bool heavy);
+// footstep_normal_dist 256 (heavy: 0.85 over 512). `event` is the
+// animation event's number. Andrei's normal ones are his own
+// (docs/scripting/andrei.md#sounds-and-splashes), and so are a runner's
+// (docs/scripting/andrei_blood.md#sounds): for 2050 one of its
+// foot_steps_3 and _4, for 2051 of _1 and _2, then one of Breath1 to 4, on
+// its body channel, volume 1, 75 dB (attenuation 0.8): the breath stops
+// the step at once, as the original's engine has it.
+SoundId play_npc_footstep(World& world, EntityId npc, int event);
+// The original's body channel (CHAN_BODY): an entity's sounds on it cut
+// each other short (World::play_on_channel).
+inline constexpr int kBodyChannel = 4;
+// A runner's grunt as it attacks (TASK_MELEE_ATTACK1 and 2's start,
+// 0x103c35d0, to 0x103c3ff0): one of Exert_Heavy_1 to 3 on its body
+// channel, volume 1, 75 dB.
+SoundId play_runner_exert(World& world, EntityId npc);
 // Its sound `name` (sndscheme_char.txt: "pain", "death", "riled", ...),
 // as CVSoundScheme::Play (0x101f5950) plays it: one of variants 1 to the
 // sound's MaxRange, on its voice channel (a new line cuts the last; the

@@ -20,7 +20,9 @@ public:
     // The map's graph for hull `hull` (0, a human's; sim::kRatHull, a
     // rat's): its links that hull can take. Nothing if it has none or no nodes.
     // `ground_only`: only the links the hull walks (move type 1), not those it
-    // can only jump (2).
+    // can only jump (2). A human's graph also keeps the runners' links (hull
+    // sim::kRunnerHull, walked: a runner has no jump capability), and gives
+    // them to a runner's ways.
     static std::optional<NavGraph> load(const vfs::GameFileSystem& files, std::string_view map, std::size_t hull = 0,
                                         bool ground_only = false);
     explicit NavGraph(formats::AinGraph graph, std::size_t hull = 0, bool ground_only = false);
@@ -68,8 +70,13 @@ private:
     std::optional<std::size_t> nearest(const sim::World& world, sim::EntityId id, const formats::Vec3& at,
                                        const std::vector<formats::Vec3>* not_these = nullptr) const;
 
+    using Links = std::vector<std::vector<std::pair<std::size_t, float>>>; // Per node: neighbour, length.
+    // The links NPC `id` takes: a runner's, or the graph's hull's.
+    const Links& links_for(const sim::World& world, sim::EntityId id) const;
+
     std::vector<formats::Vec3> nodes_;
-    std::vector<std::vector<std::pair<std::size_t, float>>> links_; // Per node: neighbour, length.
+    Links links_;
+    Links runner_links_; // In a human's graph.
 };
 
 } // namespace openbl::game

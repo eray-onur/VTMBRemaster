@@ -6,6 +6,7 @@
 #include "openbl/formats/path.hpp"
 #include "openbl/game/melee.hpp"
 #include "openbl/sim/collision.hpp"
+#include "openbl/sim/npc.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -14,6 +15,28 @@ namespace openbl::game {
 namespace {
 
 constexpr float kDegrees = 57.29577951308232f;
+
+// A runner small in a pipe (docs/scripting/andrei_blood.md#the-pipes) crawls:
+// its idle, fidget, walk and run are its crawling ones (CNPC_VTzimisceRunner's
+// SetActivity and NPC_EarlyTranslateActivity, 0x103c3d80 and 0x103c3e10).
+std::string_view crawl_activity(const sim::Entity& e, std::string_view activity) {
+    if (!sim::tzimisce_runner_class(e.classname()) || e.value("small_hull") != "1") {
+        return activity;
+    }
+    if (formats::iequals(activity, "ACT_IDLE") || formats::iequals(activity, "ACT_DISPOSITION")) {
+        return "ACT_TZ_IDLE2";
+    }
+    if (formats::iequals(activity, "ACT_FIDGET")) {
+        return "ACT_TZ_FIDGET2";
+    }
+    if (formats::iequals(activity, "ACT_WALK")) {
+        return "ACT_TZ_WALK2";
+    }
+    if (formats::iequals(activity, "ACT_RUN")) {
+        return "ACT_TZ_RUN2";
+    }
+    return activity;
+}
 // The cycle of the flying knockback's landing (knockback_flyinggut_land_back)
 // a dead NPC stays at: lying on its back.
 constexpr float kDeathHold = 30.0f / 59.0f;
@@ -167,8 +190,10 @@ void NpcActions::arm(sim::EntityId id, std::string suffix) {
     }
 }
 
-std::optional<NpcActions::Sequence> NpcActions::find_for(sim::EntityId id, const std::string& model,
+std::optional<NpcActions::Sequence> NpcActions::find_for(const sim::Entity& e, const std::string& model,
                                                          std::string_view activity) {
+    activity = crawl_activity(e, activity);
+    const sim::EntityId id = e.id();
     const auto armed = armed_.find(id);
     if (armed != armed_.end() && activity.size() > 4 && formats::iequals(activity.substr(0, 4), "ACT_")) {
         const std::string& suffix = armed->second;
@@ -209,6 +234,11 @@ std::optional<NpcActions::Sequence> NpcActions::find_for(sim::EntityId id, const
             }
         }
     }
+    // None for ACT_RUN: ACT_WALK (ResolveActivityToSequence, 0x1027232e). A
+    // runner's model tags its run ACT_WALK and has no ACT_RUN.
+    if (formats::iequals(activity, "ACT_RUN")) {
+        return find_for(e, model, "ACT_WALK");
+    }
     return std::nullopt;
 }
 
@@ -218,7 +248,7 @@ std::string NpcActions::weapon_activity(const sim::World& world, sim::EntityId i
         return {};
     }
     const std::string model = formats::normalize_game_path(e->value("model"));
-    const auto translated = find_for(id, model, activity);
+    const auto translated = find_for(*e, model, activity);
     const auto plain = find(model, activity);
     if (!translated || (plain && plain->file == translated->file && plain->index == translated->index)) {
         return {};
@@ -229,7 +259,7 @@ std::string NpcActions::weapon_activity(const sim::World& world, sim::EntityId i
 std::optional<NpcActions::SequenceInfo> NpcActions::sequence(const sim::World& world, sim::EntityId id,
                                                              std::string_view activity) {
     const sim::Entity* e = world.entity(id);
-    const auto s = e ? find_for(id, formats::normalize_game_path(e->value("model")), activity) : std::nullopt;
+    const auto s = e ? find_for(*e, formats::normalize_game_path(e->value("model")), activity) : std::nullopt;
     if (!s) {
         return std::nullopt;
     }
@@ -286,7 +316,7 @@ std::optional<NpcActions::SequenceInfo> NpcActions::weighted(const sim::World& w
 
 float NpcActions::ground_speed(const sim::World& world, sim::EntityId id, std::string_view activity, float move_yaw) {
     const sim::Entity* e = world.entity(id);
-    const auto s = e ? find_for(id, formats::normalize_game_path(e->value("model")), activity) : std::nullopt;
+    const auto s = e ? find_for(*e, formats::normalize_game_path(e->value("model")), activity) : std::nullopt;
     if (!s) {
         return 0.0f;
     }
@@ -317,7 +347,7 @@ std::optional<NpcActions::FoundSequence> NpcActions::find_sequence(const sim::Wo
     if (!e) {
         return std::nullopt;
     }
-    const auto s = find_for(id, formats::normalize_game_path(e->value("model")), name);
+    const auto s = find_for(*e, formats::normalize_game_path(e->value("model")), name);
     if (!s) {
         return std::nullopt;
     }
@@ -329,7 +359,7 @@ std::optional<bool> NpcActions::loops(const sim::World& world, sim::EntityId id,
     if (!e) {
         return std::nullopt;
     }
-    const auto s = find_for(id, formats::normalize_game_path(e->value("model")), name);
+    const auto s = find_for(*e, formats::normalize_game_path(e->value("model")), name);
     if (!s) {
         return std::nullopt;
     }
@@ -338,7 +368,7 @@ std::optional<bool> NpcActions::loops(const sim::World& world, sim::EntityId id,
 
 bool NpcActions::has(const sim::World& world, sim::EntityId id, std::string_view activity) {
     const sim::Entity* e = world.entity(id);
-    return e && find_for(id, formats::normalize_game_path(e->value("model")), activity).has_value();
+    return e && find_for(*e, formats::normalize_game_path(e->value("model")), activity).has_value();
 }
 
 void NpcActions::start(Actor& actor, std::size_t step, float time) {
@@ -466,14 +496,17 @@ bool NpcActions::fly(sim::World& world, sim::Entity& e, Actor& a, float time) {
 }
 
 bool NpcActions::loop(sim::World& world, sim::EntityId id, std::string_view activity, float time) {
-    if (const auto it = actors_.find(id); it != actors_.end() && formats::iequals(it->second.looping, activity)) {
-        return true;
-    }
     const sim::Entity* e = world.entity(id);
     if (!e) {
         return false;
     }
-    auto s = find_for(id, formats::normalize_game_path(e->value("model")), activity);
+    // (A runner made small or normal again starts its other walk.)
+    activity = crawl_activity(*e, activity);
+    if (const auto it = actors_.find(id);
+        it != actors_.end() && formats::iequals(it->second.looping, activity)) {
+        return true;
+    }
+    auto s = find_for(*e, formats::normalize_game_path(e->value("model")), activity);
     if (!s) {
         return false;
     }
@@ -532,7 +565,7 @@ bool NpcActions::play(sim::World& world, sim::EntityId id, const std::vector<std
     const std::string model = formats::normalize_game_path(e->value("model"));
     Actor actor;
     for (const std::string& activity : activities) {
-        if (auto s = find_for(id, model, activity)) {
+        if (auto s = find_for(*e, model, activity)) {
             actor.chain.push_back(std::move(*s));
         }
     }
@@ -564,7 +597,7 @@ void NpcActions::footsteps(sim::World& world, sim::EntityId id, const Sequence& 
                         script_events_.push_back({id, std::atoi(ev.options.c_str())});
                     }
                 } else {
-                    sim::play_npc_footstep(world, id, ev.id >= 2052);
+                    sim::play_npc_footstep(world, id, ev.id);
                 }
             }
         }
@@ -691,6 +724,13 @@ std::string NpcActions::react(sim::World& world, sim::EntityId id, const formats
             direction = "BACK";
         }
         return thrown("ACT_KNOCKBACK_FLYING_INTO_" + direction, kDeathHold);
+    }
+    if (sim::tzimisce_runner_class(e->classname())) {
+        // A runner's every knockback is its uppercut: each knockback goes
+        // through the NPC's +0x500 (GetKnockbackActivity's, 0x10344f80,
+        // among them), and the runner's (0x103c43f0) swaps in
+        // ACT_KNOCKBACK_BIGUPPERCUT, its model's only one.
+        knockback = "ACT_KNOCKBACK_BIGUPPERCUT";
     }
     if (std::string_view(knockback).starts_with("ACT_KNOCKBACK_FLYING_INTO")) {
         return thrown(knockback, std::nullopt);

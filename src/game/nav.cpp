@@ -2,6 +2,7 @@
 
 #include "openbl/formats/error.hpp"
 #include "openbl/sim/collision.hpp"
+#include "openbl/sim/npc.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -45,18 +46,36 @@ NavGraph::NavGraph(formats::AinGraph graph, std::size_t hull, bool ground_only) 
     for (const formats::AinNode& n : graph.nodes) {
         nodes_.push_back(n.origin);
     }
-    links_.resize(nodes_.size());
-    for (const formats::AinLink& l : graph.links) {
-        const auto a = static_cast<std::size_t>(l.source), b = static_cast<std::size_t>(l.dest);
-        // 0 for the hull: not for it.
-        if (a >= nodes_.size() || b >= nodes_.size() || hull >= l.hull_moves.size() || l.hull_moves[hull] == 0 ||
-            (ground_only && (l.hull_moves[hull] & 1) == 0)) {
-            continue;
+    const auto links = [&](std::size_t h, bool ground) {
+        Links out(nodes_.size());
+        for (const formats::AinLink& l : graph.links) {
+            const auto a = static_cast<std::size_t>(l.source), b = static_cast<std::size_t>(l.dest);
+            // 0 for the hull: not for it.
+            if (a >= nodes_.size() || b >= nodes_.size() || h >= l.hull_moves.size() ||
+                l.hull_moves[h] == 0 || (ground && (l.hull_moves[h] & 1) == 0)) {
+                continue;
+            }
+            const float length = distance(nodes_[a], nodes_[b]);
+            out[a].emplace_back(b, length);
+            out[b].emplace_back(a, length);
         }
-        const float length = distance(nodes_[a], nodes_[b]);
-        links_[a].emplace_back(b, length);
-        links_[b].emplace_back(a, length);
+        return out;
+    };
+    links_ = links(hull, ground_only);
+    // The runners' (CNPC_VTzimisceRunner, hull 13): a link is the
+    // pathfinder's when the NPC's capabilities hold its move type for the
+    // hull (0x102fd658); a runner's are the Troika walk and climb and a
+    // squad's (Spawn, 0x103c3b30), so it takes the walked links only. In
+    // hw_609_1's basement three walked links are the runners' alone (and
+    // eleven they could only jump); in hw_netcafe_1 21 links, walked or jumped.
+    if (hull == 0) {
+        runner_links_ = links(sim::kRunnerHull, true);
     }
+}
+
+const NavGraph::Links& NavGraph::links_for(const sim::World& world, sim::EntityId id) const {
+    const sim::Entity* e = world.entity(id);
+    return e && !runner_links_.empty() && sim::tzimisce_runner_class(e->classname()) ? runner_links_ : links_;
 }
 
 bool NavGraph::clear(const sim::World& world, sim::EntityId id, const formats::Vec3& from, const formats::Vec3& to) {
@@ -160,12 +179,13 @@ std::optional<formats::Vec3> NavGraph::back_away_node(const sim::World& world, s
     if (!start) {
         return std::nullopt;
     }
+    const Links& links = links_for(world, id);
     std::vector<bool> visited(nodes_.size(), false);
     visited[*start] = true;
     std::optional<formats::Vec3> found;
     const auto walk = [&](auto& self, std::size_t n) -> bool {
         const float here = distance(nodes_[n], from);
-        for (const auto& [m, length] : links_[n]) {
+        for (const auto& [m, length] : links[n]) {
             (void)length;
             const float there = distance(nodes_[m], from);
             if (visited[m] || there <= here || distance(nodes_[m], me) >= there) {
@@ -205,6 +225,7 @@ std::vector<formats::Vec3> NavGraph::path(const sim::World& world, sim::EntityId
         return false;
     };
     // A* over the links, by their lengths.
+    const Links& links = links_for(world, id);
     const float inf = std::numeric_limits<float>::infinity();
     std::vector<float> cost(nodes_.size(), inf);
     std::vector<std::size_t> came(nodes_.size(), nodes_.size());
@@ -218,7 +239,7 @@ std::vector<formats::Vec3> NavGraph::path(const sim::World& world, sim::EntityId
         if (n == *goal) {
             break;
         }
-        for (const auto& [m, length] : links_[n]) {
+        for (const auto& [m, length] : links[n]) {
             if (kept_off(n, m)) {
                 continue;
             }

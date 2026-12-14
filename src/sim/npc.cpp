@@ -75,7 +75,7 @@ Npc::Npc(EntityId id, formats::BspEntityPairs kv) : Entity(id, std::move(kv)) {
 std::optional<float> Npc::floor_under(const World& world, const Entity& e, float reach, bool step_out) {
     // Source's "pizza box": the hull's width, no height (CAI_MoveProbe's
     // FloorPoint). Those without an upright hull (rats, the prone) a small one.
-    const float half = npc_solid_class(e.classname()) ? kNpcHullMaxs[0] : 4.0f;
+    const float half = npc_solid_class(e.classname()) ? npc_hull(e).maxs[0] : 4.0f;
     const formats::Vec3 mins{-half, -half, 0.0f}, maxs{half, half, 0.0f};
     // What NPCs stand on, not each other.
     constexpr std::int32_t mask =
@@ -559,6 +559,37 @@ bool andrei_blood_class(std::string_view classname) {
 
 bool tzimisce_runner_class(std::string_view classname) {
     return formats::iequals(classname, "npc_VTzimisceRunner");
+}
+
+void Npc::notify_small(World& world) {
+    if (!tzimisce_runner_class(classname())) {
+        return;
+    }
+    set_value("small_hull", "1");
+    small_at_ = world.time();
+}
+
+void Npc::notify_normal(World& world) {
+    if (!tzimisce_runner_class(classname()) || world.time() == small_at_) {
+        return;
+    }
+    set_value("small_hull", "0");
+    // Its normal hull where the small one rested low in a pipe's curved
+    // floor would stand in the pipe's sides: it is set on the floor the
+    // normal one rests on, up to a step higher. OpenBL's: the original sets
+    // the size where it stands (SetHullSizeNormal, 0x10273070) and leaves
+    // the rest to its movement.
+    constexpr std::int32_t mask =
+        contents::Solid | contents::Window | contents::Grate | contents::Moveable | contents::MonsterClip;
+    const NpcHull hull = npc_hull(*this);
+    const formats::Vec3 p = position();
+    if (!world.trace(p, p, hull.mins, hull.maxs, mask, id()).start_solid) {
+        return;
+    }
+    const Trace t = world.trace({p[0], p[1], p[2] + 18.0f}, p, hull.mins, hull.maxs, mask, id());
+    if (!t.start_solid && t.fraction < 1.0f) {
+        place(world, t.end, yaw());
+    }
 }
 
 } // namespace openbl::sim

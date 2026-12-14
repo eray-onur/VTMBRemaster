@@ -32,7 +32,9 @@ NPCs touch the triggers whose spawnflag 2 lets them, as Source's `PassesTriggerF
 
 **How.** NPCs only move when the game places them (`Entity::place`), which notes them; as the clock advances, the noted NPCs are checked against the NPC triggers (23 at most in a map), and those already inside are checked again. Code: `World::touch_npcs`.
 
-Not built: the triggers for pushables and physics props (spawnflag 8: 15 or so), `trigger_small_hull`, `trigger_push`, `trigger_discipline_context`.
+**Pipes** (`trigger_small_hull`, `CSmallHullTrigger`: 46 in 5 maps, `hw_609_1`, `hw_jewelry_1`, `hw_netcafe_1`, `hw_warrens_1` and `_2`). Its touches (`vampire.dll` `0x101cbda0`, `0x101cbde0`) tell every NPC that it came in or went out, whatever the spawnflags, which only say whose touch fires the outputs. Only the Tzimisce runners make anything of it: they shrink to crawl through the pipes ([andrei_blood.md](andrei_blood.md#the-pipes)). NPCs touch triggers by their own hull. Code: `TriggerSmallHull` in `src/sim/triggers.cpp`; test: `tests/test_runners.cpp`.
+
+Not built: the triggers for pushables and physics props (spawnflag 8: 15 or so), `trigger_push`, `trigger_discipline_context`.
 
 ## Carrying something (`trigger_inventory_check`)
 

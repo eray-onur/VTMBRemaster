@@ -44,6 +44,7 @@ add_executable(openbl_tests
     test_pickle.cpp
     test_player_view.cpp
     test_rope.cpp
+    test_runners.cpp
     test_sav.cpp
     test_session.cpp
     test_signs.cpp

@@ -415,6 +415,8 @@ public:
         WaitCircle,    // SCHED_TROIKA_WAIT_FOR_MELEE: no place; circling at the combat move distance.
         WaitCheer,     // ..._WAIT_FOR_MELEE_CHEER: no place; standing by.
         WaitAdvance,   // ..._WAIT_FOR_MELEE_ADVANCE: no place; running up to circling distance.
+        WaitStill,     // A runner's wait where the others circle: standing facing the player.
+        AdvanceNear,   // SCHED_VTZIMISCERUNNER_ADVANCE_ON_POTENTIAL_ENEMY: a runner running near.
     };
     Brawl brawl(sim::EntityId id) const {
         const auto it = fighters_.find(id);
@@ -470,6 +472,7 @@ private:
         float next_think = 0; // Its conditions are gathered ten times a second.
         bool stepback = false; // COND_SHOULD_STEPBACK.
         std::string cheer;    // The activity it stands by with.
+        bool breaks = false;  // A runner's wait: cut short by an attack it can make.
         std::uint32_t choices = 0;
         bool blocked = false;
     };

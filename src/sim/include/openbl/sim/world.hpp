@@ -328,6 +328,13 @@ public:
     SoundId say(EntityId speaker, Sound sound);
     // What `speaker` is saying now; 0: nothing.
     SoundId voice(EntityId speaker) const;
+    // A sound on `source`'s channel `channel` (CHAN_BODY 4, ...). The
+    // original's engine gives an entity one sound a channel
+    // (SND_PickDynamicChannel, engine.dll 0x20119250): a new one stops the
+    // last, unless the last is the same sound still playing, which goes on
+    // (and is returned).
+    SoundId play_on_channel(EntityId source, int channel, std::string path, float volume = 1.0f,
+                            int soundlevel = 75);
     // The last thing each speaker said (over or not: voice() tells).
     const std::map<EntityId, SoundId>& voices() const { return voices_; }
     // What NPCs see and hear of the player (openbl/sim/perception.hpp), run
@@ -959,6 +966,7 @@ private:
         struct Npc {
             EntityId id = 0;
             formats::Vec3 at{};
+            NpcHull hull{kNpcHullMins, kNpcHullMaxs};
         };
         std::vector<Brush> brushes;
         std::vector<Prop> props;
@@ -1150,6 +1158,7 @@ private:
     const vfs::GameFileSystem* files_ = nullptr;
     std::map<SoundId, Sound> sounds_;
     std::map<EntityId, SoundId> voices_; // say()'s, by speaker.
+    std::map<std::pair<EntityId, int>, SoundId> channels_; // play_on_channel()'s.
     Perception perception_;
     PlayerActs acts_;
     Reactions reactions_;
@@ -1195,7 +1204,7 @@ const EntityClasses& entity_classes();
 EntityId spawn_from_maker(World& world, EntityId maker, bool force);
 // Andrei's summon in hw_609_1 (TASK_VANDREIBLOOD_SUMMON_HEADRUNNER,
 // 0x1035d547): the npc_maker_fleshpile nearest `from` under 1024 units makes
-// a runner if it may (docs/scripting/andrei_blood.md#the-flesh-piles).
+// a runner if it may (docs/scripting/andrei_blood.md#the-summon-the-piles-the-runners).
 // kNoEntity if none is that near or it may not.
 EntityId summon_from_fleshpile(World& world, const formats::Vec3& from);
 // The flesh piles' runners alive (Andrei's m_iActiveRunnerCount).

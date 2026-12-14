@@ -4,6 +4,7 @@
 #include "classes.hpp"
 #include "openbl/sim/character.hpp"
 #include "openbl/sim/filters.hpp"
+#include "openbl/sim/npc.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/triggers.hpp"
 
@@ -528,6 +529,40 @@ private:
     int percent_ = 0;
 };
 
+// trigger_small_hull (CSmallHullTrigger, vtable 0x10482a8c): the runners'
+// pipes (docs/scripting/andrei_blood.md#the-pipes). Every NPC touching it
+// is told, whatever the spawnflags (StartTouch 0x101cbda0: the base's, then
+// NotifyChangeSizeSmall; EndTouch 0x101cbde0: the base's, then, unless the
+// toucher is being removed, NotifyChangeSizeNormal); the spawnflags only
+// say whose touch fires its outputs (CBaseTrigger::StartTouch 0x101c5590).
+// Only a runner makes anything of it (Npc::notify_small). hw_609_1 has one
+// for the player alone (spawnflags 1) in the pipe upstairs: it shrinks the
+// runners all the same.
+class TriggerSmallHull final : public Trigger {
+public:
+    using Trigger::Trigger;
+    bool sees_all_npcs() const override { return true; }
+    bool active_for_npcs() const override { return enabled() && !hidden() && !removed(); }
+    void start_touch(World& world, EntityId activator) override {
+        Npc* npc = dynamic_cast<Npc*>(world.entity(activator));
+        if (!npc || Trigger::active_for_npcs()) {
+            Trigger::start_touch(world, activator);
+        }
+        if (npc) {
+            npc->notify_small(world);
+        }
+    }
+    void end_touch(World& world, EntityId activator) override {
+        Npc* npc = dynamic_cast<Npc*>(world.entity(activator));
+        if (!npc || Trigger::active_for_npcs()) {
+            Trigger::end_touch(world, activator);
+        }
+        if (npc && !npc->removed()) {
+            npc->notify_normal(world);
+        }
+    }
+};
+
 } // namespace
 
 void add_trigger_classes(EntityClasses& classes) {
@@ -539,6 +574,7 @@ void add_trigger_classes(EntityClasses& classes) {
     classes["trigger_multiple"] = make<TriggerMultiple>();
     classes["trigger_once"] = make<TriggerOnce>();
     classes["trigger_player_activity_level"] = make<TriggerPlayerActivityLevel>();
+    classes["trigger_small_hull"] = make<TriggerSmallHull>();
     classes["trigger_stealth_mod"] = make<TriggerStealthMod>();
     classes["trigger_teleport"] = make<TriggerTeleport>();
 }

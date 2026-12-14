@@ -485,8 +485,13 @@ void World::touch_npcs() {
             if (!active || !present(id)) {
                 return false;
             }
-            const formats::Vec3 p = entity(id)->position();
-            return collision_->trace_moved(model, pose, p, p, kNpcHullMins, kNpcHullMaxs, contents::Any).start_solid &&
+            // By its hull as it is now (Source touches by the collision
+            // box, the hull's: a runner small in a pipe touches by its 6 by 6).
+            const Entity& e = *entity(id);
+            const formats::Vec3 p = e.position();
+            const NpcHull hull = npc_hull(e);
+            return collision_->trace_moved(model, pose, p, p, hull.mins, hull.maxs, contents::Any)
+                       .start_solid &&
                    t.accepts(*this, id);
         };
         // Those inside: still there (touching), or gone.
@@ -1753,7 +1758,7 @@ void World::build_trace_focus() {
         if (const auto c = npc_characters_.find(id); c != npc_characters_.end() && dead(c->second)) {
             continue;
         }
-        focus_.all_npcs.push_back({id, e.position()});
+        focus_.all_npcs.push_back({id, e.position(), npc_hull(e)});
     }
     focus_.table = true;
 }
@@ -1794,9 +1799,9 @@ void World::focus_traces(const formats::Vec3& lo, const formats::Vec3& hi) {
         }
     }
     for (const TraceFocus::Npc& n : focus_.all_npcs) {
-        if (n.at[0] + kNpcHullMaxs[0] >= lo[0] && n.at[0] + kNpcHullMins[0] <= hi[0] &&
-            n.at[1] + kNpcHullMaxs[1] >= lo[1] && n.at[1] + kNpcHullMins[1] <= hi[1] &&
-            n.at[2] + kNpcHullMaxs[2] >= lo[2] && n.at[2] + kNpcHullMins[2] <= hi[2]) {
+        if (n.at[0] + n.hull.maxs[0] >= lo[0] && n.at[0] + n.hull.mins[0] <= hi[0] &&
+            n.at[1] + n.hull.maxs[1] >= lo[1] && n.at[1] + n.hull.mins[1] <= hi[1] &&
+            n.at[2] + n.hull.maxs[2] >= lo[2] && n.at[2] + n.hull.mins[2] <= hi[2]) {
             focus_.npcs.push_back(n);
         }
     }
@@ -2203,7 +2208,7 @@ void World::trace_npcs(const formats::Vec3& start, const formats::Vec3& end, con
     if (focus_.active) {
         for (const TraceFocus::Npc& n : focus_.npcs) {
             if (n.id != ignore) {
-                sweep_box(start, end, mins, maxs, n.at, kNpcHullMins, kNpcHullMaxs, n.id, best);
+                sweep_box(start, end, mins, maxs, n.at, n.hull.mins, n.hull.maxs, n.id, best);
             }
         }
     } else {
@@ -2215,8 +2220,11 @@ void World::trace_npcs(const formats::Vec3& start, const formats::Vec3& end, con
             // The dead stop nothing: asked only of one in the way (its
             // health is stats looked up by name, and nearly every sweep
             // passes nearly every NPC by).
+            // By its own hull (Source's collision box): a runner's 24 units,
+            // not a man's 72.
             Trace hit = best;
-            sweep_box(start, end, mins, maxs, e.position(), kNpcHullMins, kNpcHullMaxs, id, hit);
+            const NpcHull hull = npc_hull(e);
+            sweep_box(start, end, mins, maxs, e.position(), hull.mins, hull.maxs, id, hit);
             if (!(hit.fraction < best.fraction)) {
                 continue;
             }
@@ -2570,7 +2578,8 @@ bool World::explode(std::string_view params, const formats::Vec3& origin, Entity
                 if (!c || dead(*c)) {
                     continue;
                 }
-                if (const auto points = reaches(id, nearest(e.position(), kNpcHullMins, kNpcHullMaxs))) {
+                const NpcHull hull = npc_hull(e);
+                if (const auto points = reaches(id, nearest(e.position(), hull.mins, hull.maxs))) {
                     const int taken = roll_damage(*c, DiceDamage{DamageKind::Lethal, static_cast<int>(*points), bits},
                                                   sound_rng_);
                     hurt_npc(id, static_cast<float>(taken), bits, inflictor);
@@ -2838,13 +2847,11 @@ bool scurrying_class(std::string_view classname) {
 }
 
 NpcHull npc_hull(const Entity& e) {
-    if (e.value("small_hull") == "1") {
-        if (werewolf_class(e.classname())) {
-            return {kWerewolfSmallHullMins, kWerewolfSmallHullMaxs};
-        }
-        if (tzimisce_runner_class(e.classname())) {
-            return {kRunnerSmallHullMins, kRunnerSmallHullMaxs};
-        }
+    // (The class first: the key is looked for only on the two that shrink.)
+    const bool wolf = werewolf_class(e.classname());
+    if ((wolf || tzimisce_runner_class(e.classname())) && e.value("small_hull") == "1") {
+        return wolf ? NpcHull{kWerewolfSmallHullMins, kWerewolfSmallHullMaxs}
+                    : NpcHull{kRunnerSmallHullMins, kRunnerSmallHullMaxs};
     }
     return npc_hull(e.classname());
 }

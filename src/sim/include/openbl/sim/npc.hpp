@@ -142,6 +142,17 @@ public:
     BloodBoss& blood_boss() { return blood_boss_; }
     const BloodBoss& blood_boss() const { return blood_boss_; }
 
+    // A trigger_small_hull's touch starting and ending
+    // (docs/scripting/andrei_blood.md#the-pipes). A runner
+    // (CNPC_VTzimisceRunner) is made small (NotifyChangeSizeSmall,
+    // 0x103c3cd0: "small_hull" 1, its small hull, its crawling activities)
+    // and normal again (NotifyChangeSizeNormal, 0x103c3d10), but not at the
+    // very time it was made small: one pipe's trigger left as the next is
+    // entered. Other NPCs make nothing of it (CBaseCombatCharacter's,
+    // 0x103415f0, is empty).
+    void notify_small(World& world);
+    void notify_normal(World& world);
+
     void save_state(formats::KvNode& out) const override;
     void load_state(World& world, const formats::KvNode& in) override;
 
@@ -168,6 +179,7 @@ private:
     EntityId transform_partner_ = kNoEntity;
     bool transform_double_ = false;
     BloodBoss blood_boss_;
+    double small_at_ = -1; // When it was last made small (this+0x6674).
 };
 
 // npc_VAndreiBlood: Andrei's class in hw_609_1.

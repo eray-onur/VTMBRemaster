@@ -524,7 +524,7 @@ std::vector<HudTimerReading> hud_timers(const World& world) {
 // in one to two seconds.
 //
 // npc_maker_fleshpile (CNPCMaker_Fleshpile, vtable 0x1049ffe4; hw_609_1's
-// pipe mouths; docs/scripting/andrei_blood.md#the-flesh-piles): its own
+// pipe mouths; docs/scripting/andrei_blood.md#the-summon-the-piles-the-runners): its own
 // think (CNPCMaker_FleshpileMakerThink, 0x1034c8b0) makes nothing. Its
 // runners come one at a time as Andrei summons them (summon_from_fleshpile):
 // its MakeNPC (0x1034c2d0) wants him in the map and fewer than two of the

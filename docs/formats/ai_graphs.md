@@ -46,7 +46,7 @@ WCLookup:         0 1 2 3 …
 | zone | index into the zone list |
 | link count | number of links that start or end at this node (always matches the link list) |
 
-**Link record** (3 + H tokens): source node, destination node, flags (0, or 8192 on a few links), then one value per hull: 0 means the hull cannot use the link, 1 and 2 are probably move types such as walk and jump (unverified).
+**Link record** (3 + H tokens): source node, destination node, flags (0, or 8192 on a few links), then one value per hull: the move types by which that hull can take the link, 0 for none, 1 walked, 2 jumped. The pathfinder takes a link when the NPC's capabilities hold its move type for the NPC's hull (`vampire.dll` `0x102fd658`). The Tzimisce runners (hull 13) have no jump, so they take the walked links alone ([andrei_blood.md](../scripting/andrei_blood.md#ways)).
 
 Steam release totals: 11,305 nodes and 29,075 links. Some maps have zero nodes.
 

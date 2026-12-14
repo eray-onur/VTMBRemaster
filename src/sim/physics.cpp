@@ -1670,7 +1670,8 @@ void PhysicsProps::advance(World& world, double seconds) {
             if (const Character* c = world.character(n); c && dead(*c)) {
                 continue;
             }
-            characters_.push_back({n, e->position(), kNpcHullMins, kNpcHullMaxs});
+            const NpcHull hull = npc_hull(*e); // (Its own: a runner's is 24 units high.)
+            characters_.push_back({n, e->position(), hull.mins, hull.maxs});
         }
         // A body held to another moves it: both are stepped.
         for (const Constraint& c : constraints_) {
@@ -2090,6 +2091,7 @@ void PhysicsProps::shove_by_npcs(World& world, double seconds) {
             continue;
         }
         const formats::Vec3 at = e->position();
+        const NpcHull hull = npc_hull(*e);
         const auto [it, fresh] = npc_places_.try_emplace(id, at);
         const formats::Vec3 was = it->second;
         it->second = at;
@@ -2111,7 +2113,7 @@ void PhysicsProps::shove_by_npcs(World& world, double seconds) {
                     lo = std::min(lo, v);
                     hi = std::max(hi, v);
                 }
-                overlaps = hi >= at[k] + kNpcHullMins[k] - 1.0f && lo <= at[k] + kNpcHullMaxs[k] + 1.0f;
+                overlaps = hi >= at[k] + hull.mins[k] - 1.0f && lo <= at[k] + hull.maxs[k] + 1.0f;
             }
             if (!overlaps) {
                 continue;

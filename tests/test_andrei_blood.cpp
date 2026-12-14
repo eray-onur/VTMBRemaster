@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <random>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -68,7 +69,8 @@ TEST_CASE("Andrei in 609 King's Way integration: he vanishes, summons runners, a
     REQUIRE(player.teleport(world, {-100.0f, -100.0f, -255.0f}));
     player.move(world, {}, 1.0f / 60.0f);
 
-    std::vector<std::string> log;
+    std::vector<std::string> log, runner_log;
+    std::set<sim::SoundId> grunts;
     int runner_blows = 0, most_runners = 0;
     bool tried_hidden = false;
     std::vector<sim::EntityId> runners;
@@ -89,6 +91,16 @@ TEST_CASE("Andrei in 609 King's Way integration: he vanishes, summons runners, a
                 log.push_back(std::move(line));
             }
             blood.take_effects();
+            for (std::string& line : combat.take_log()) {
+                if (line.starts_with("npc_VTzimisceRunner")) {
+                    runner_log.push_back(std::move(line));
+                }
+            }
+            for (const auto& [sound, s] : world.sounds()) {
+                if (s.path.find("TC_Runner/Exert_Heavy_") != std::string::npos) {
+                    grunts.insert(sound);
+                }
+            }
             most_runners = std::max(most_runners, sim::fleshpile_runners(world));
             for (const sim::EntityId r : world.find_by_class("npc_VTzimisceRunner")) {
                 if (std::find(runners.begin(), runners.end(), r) == runners.end()) {
@@ -153,6 +165,27 @@ TEST_CASE("Andrei in 609 King's Way integration: he vanishes, summons runners, a
         CHECK(combat.armed(world, r));
     }
     CHECK(runner_blows >= 1);
+    // Their own choice in the melee: no step back, no leaving it, no
+    // circling (they stand where the others circle); a grunt with each
+    // attack.
+    {
+        std::string lines;
+        for (const std::string& l : runner_log) {
+            lines += l + "\n";
+        }
+        INFO(lines);
+        const auto runners_said = [&](std::string_view what) {
+            return std::count_if(runner_log.begin(), runner_log.end(),
+                                 [&](const std::string& l) { return l.find(what) != std::string::npos; });
+        };
+        CHECK(runners_said("attacks from") >= 1);
+        CHECK(runners_said("steps back") == 0);
+        CHECK(runners_said("leaves the melee") == 0);
+        CHECK(runners_said("circling") == 0);
+        CHECK(runners_said("moves about the player") == 0);
+        CHECK(runners_said("goes round a friend") == 0);
+        CHECK(!grunts.empty());
+    }
 
     // The blow that would kill him: once he is back in sight, he only
     // starts dying; his next schedule is his death, a last vanishing, and

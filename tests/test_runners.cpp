@@ -1,0 +1,238 @@
+#include "openbl/formats/bsp.hpp"
+#include "openbl/game/nav.hpp"
+#include "openbl/game/npc_actions.hpp"
+#include "openbl/sim/collision.hpp"
+#include "openbl/sim/npc.hpp"
+#include "openbl/sim/perception.hpp"
+#include "openbl/sim/player.hpp"
+#include "openbl/sim/sound.hpp"
+#include "openbl/sim/world.hpp"
+#include "openbl/vfs/game_filesystem.hpp"
+#include "test_support.hpp"
+
+#include <doctest/doctest.h>
+
+#include <array>
+#include <filesystem>
+#include <random>
+#include <string>
+#include <vector>
+
+using namespace openbl;
+
+namespace {
+
+constexpr const char* kRunnerModel = "models/character/monster/tzimisce/creation3/tzim3.mdl";
+
+struct Map609 {
+    explicit Map609(const std::filesystem::path& dir)
+        : fs(dir), rules(sim::Rules::load(fs)), bsp(formats::parse_bsp(*fs.read("maps/hw_609_1.bsp"))),
+          world(bsp) {
+        world.set_rules(&rules);
+        world.set_files(&fs);
+        world.set_player_character(sim::Character::from_template(rules, "Player_Brujah", 1));
+        world.start();
+        world.spawn_player();
+        world.advance(0.1);
+    }
+    sim::EntityId make(const std::string& classname, const formats::Vec3& at) {
+        const sim::EntityId id = world.create(
+            {{"classname", classname},
+             {"origin", std::to_string(at[0]) + " " + std::to_string(at[1]) + " " + std::to_string(at[2])},
+             {"angles", "0 0 0"},
+             {"model", kRunnerModel}});
+        world.spawn(id);
+        return id;
+    }
+    // The middle of brush model `index`'s volume (a trigger's), where its
+    // entity puts it.
+    formats::Vec3 middle(sim::EntityId trigger) const {
+        const sim::Entity& t = *world.entity(trigger);
+        const auto index = static_cast<std::size_t>(std::stoi(std::string(t.value("model")).substr(1)));
+        const formats::BspModel& m = bsp.models[index];
+        const formats::Vec3 o = t.origin();
+        return {o[0] + (m.mins[0] + m.maxs[0]) * 0.5f, o[1] + (m.mins[1] + m.maxs[1]) * 0.5f,
+                o[2] + (m.mins[2] + m.maxs[2]) * 0.5f};
+    }
+    vfs::GameFileSystem fs;
+    sim::Rules rules;
+    formats::BspFile bsp;
+    sim::World world;
+};
+
+} // namespace
+
+TEST_CASE("Runners integration: their ways take the runner hull's walked links") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    Map609 m(*dir);
+    const auto graph = game::NavGraph::load(m.fs, "hw_609_1");
+    REQUIRE(graph);
+    // In the basement a link from the southeast to the northeast is hull
+    // 13's alone (move type 1): a runner's way takes it, a man's cannot.
+    const formats::Vec3 a{341.0f, -419.0f, -250.0f}, b{168.0f, 290.0f, -250.0f};
+    const sim::EntityId runner = m.make("npc_VTzimisceRunner", a);
+    const sim::EntityId man = m.make("npc_VHuman", a);
+    const auto way = graph->path(m.world, runner, a, b);
+    REQUIRE(way.size() == 3);
+    CHECK(way[0] == a);
+    CHECK(way[1] == b);
+    const auto other = graph->path(m.world, man, a, b);
+    CHECK((other.empty() || other.size() > 3 || other[1] != b));
+}
+
+TEST_CASE("Runners integration: a trigger_small_hull makes a runner small and crawling until it leaves") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    Map609 m(*dir);
+    game::NpcActions actions(m.fs);
+    std::vector<sim::EntityId> pipes = m.world.find_by_class("trigger_small_hull");
+    REQUIRE(pipes.size() == 5);
+    const sim::EntityId runner = m.make("npc_VTzimisceRunner", {0.0f, 0.0f, -250.0f});
+    auto* npc = dynamic_cast<sim::Npc*>(m.world.entity(runner));
+    REQUIRE(npc);
+    float t = 1.0f;
+    // Out of the pipes, its own walk and idle; asked to run, its walk (its
+    // model tags its run ACT_WALK and has no ACT_RUN).
+    CHECK(npc->value("small_hull") != "1");
+    REQUIRE(actions.loop(m.world, runner, "ACT_RUN", t));
+    CHECK(actions.playing(runner)->activity == "ACT_WALK");
+    CHECK(actions.ground_speed(m.world, runner, "ACT_RUN") > 400.0f);
+    // Every pipe's trigger shrinks it: the basement's (spawnflags 2) and
+    // the one upstairs for the player alone (spawnflags 1).
+    for (const sim::EntityId pipe : pipes) {
+        CAPTURE(m.world.entity(pipe)->spawnflags());
+        npc->place(m.world, m.middle(pipe), 0.0f);
+        m.world.advance(0.05);
+        CHECK(npc->value("small_hull") == "1");
+        const sim::NpcHull hull = sim::npc_hull(*npc);
+        CHECK(hull.maxs[0] == doctest::Approx(3.0f));
+        // Its crawl: ACT_WALK, ACT_RUN, ACT_IDLE and ACT_FIDGET as its
+        // ACT_TZ_*2; a walk started big is started anew.
+        REQUIRE(actions.loop(m.world, runner, "ACT_RUN", t));
+        CHECK(actions.playing(runner)->activity == "ACT_TZ_RUN2");
+        REQUIRE(actions.loop(m.world, runner, "ACT_WALK", t));
+        CHECK(actions.playing(runner)->activity == "ACT_TZ_WALK2");
+        REQUIRE(actions.loop(m.world, runner, "ACT_IDLE", t));
+        CHECK(actions.playing(runner)->activity == "ACT_TZ_IDLE2");
+        REQUIRE(actions.loop(m.world, runner, "ACT_FIDGET", t));
+        CHECK(actions.playing(runner)->activity == "ACT_TZ_FIDGET2");
+        // Out of it again: its own size and walk.
+        npc->place(m.world, {0.0f, 0.0f, -250.0f}, 0.0f);
+        m.world.advance(0.05);
+        CHECK(npc->value("small_hull") == "0");
+        CHECK(sim::npc_hull(*npc).maxs[0] == doctest::Approx(12.0f));
+        REQUIRE(actions.loop(m.world, runner, "ACT_WALK", t));
+        CHECK(actions.playing(runner)->activity == "ACT_WALK");
+    }
+    // Made small and normal at the same time (one pipe left as the next is
+    // entered), it stays small.
+    npc->notify_small(m.world);
+    npc->notify_normal(m.world);
+    CHECK(npc->value("small_hull") == "1");
+    m.world.advance(0.05);
+    npc->notify_normal(m.world);
+    CHECK(npc->value("small_hull") == "0");
+    // Others make nothing of it.
+    const sim::EntityId man = m.make("npc_VHuman", {0.0f, 0.0f, -250.0f});
+    auto* human = dynamic_cast<sim::Npc*>(m.world.entity(man));
+    human->place(m.world, m.middle(pipes.back()), 0.0f);
+    m.world.advance(0.05);
+    CHECK(human->value("small_hull") != "1");
+}
+
+TEST_CASE("Runners integration: every knockback its uppercut; its steps a breath, its attacks a grunt") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    Map609 m(*dir);
+    game::NpcActions actions(m.fs);
+    std::mt19937 rng(3);
+    const sim::EntityId runner = m.make("npc_VTzimisceRunner", {0.0f, 0.0f, -250.0f});
+    // Struck from any side, whatever the blow's hit record names.
+    const std::array<std::vector<std::string>, 4> reactions{
+        std::vector<std::string>{"ACT_KNOCKBACK_SMALL_HIGH_BACK"}, {}, {}, {}};
+    for (const formats::Vec3 from :
+         {formats::Vec3{100, 0, -250}, formats::Vec3{-100, 0, -250}, formats::Vec3{0, 100, -250}}) {
+        CHECK(actions.react(m.world, runner, from, sim::DefenderReaction::Hit, &reactions, "", false, 10.0f,
+                            1.0f, rng) == "knockback");
+        actions.stop(m.world, runner);
+    }
+    const auto own = [&] {
+        std::vector<std::string> out;
+        for (const auto& [id, s] : m.world.sounds()) {
+            if (s.source == runner) {
+                out.push_back(s.path);
+            }
+        }
+        return out;
+    };
+    // A step on event 2050 or 2051, then a breath on the same channel, which
+    // stops it.
+    for (const int event : {2050, 2051}) {
+        sim::play_npc_footstep(m.world, runner, event);
+        const auto heard = own();
+        REQUIRE(heard.size() == 1);
+        CHECK(heard[0].find("TC_Runner/Breath") != std::string::npos);
+    }
+    // The grunt as it attacks cuts the breath short.
+    sim::play_runner_exert(m.world, runner);
+    const auto heard = own();
+    REQUIRE(heard.size() == 1);
+    CHECK(heard[0].find("TC_Runner/Exert_Heavy_") != std::string::npos);
+}
+
+TEST_CASE("Runners integration: low eyes and a low body; grown back on a pipe's curved floor") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    Map609 m(*dir);
+    sim::Player& player = *m.world.player();
+    REQUIRE(player.teleport(m.world, {150.0f, -235.0f, -255.0f}));
+    // In the basement's east pipe, facing the room: its eyes are 18 units
+    // up (its model has none of its own), under the pipe's roof, and it
+    // sees the player.
+    const sim::EntityId runner = m.make("npc_VTzimisceRunner", {450.0f, -235.0f, -240.0f});
+    m.world.entity(runner)->face(m.world, 180.0f);
+    bool seen = false;
+    for (int i = 0; i < 20 && !seen; ++i) {
+        m.world.advance(0.05);
+        const sim::Awareness* a = m.world.perception().awareness(runner);
+        seen = a && a->sees;
+    }
+    CHECK(seen);
+    // Traces meet its own hull, 24 units high, not a man's.
+    const sim::EntityId other = m.make("npc_VTzimisceRunner", {0.0f, 0.0f, -250.0f});
+    const formats::Vec3 at = m.world.entity(other)->position();
+    constexpr std::int32_t mask = sim::contents::Monster;
+    const sim::Trace over = m.world.trace({at[0] - 100, at[1], at[2] + 40}, {at[0] + 100, at[1], at[2] + 40},
+                                          {0, 0, 0}, {0, 0, 0}, mask, sim::kNoEntity);
+    CHECK(over.fraction == doctest::Approx(1.0f));
+    const sim::Trace into = m.world.trace({at[0] - 100, at[1], at[2] + 12}, {at[0] + 100, at[1], at[2] + 12},
+                                          {0, 0, 0}, {0, 0, 0}, mask, sim::kNoEntity);
+    CHECK(into.fraction < 1.0f);
+    CHECK(into.entity == static_cast<std::int32_t>(other));
+    // Small at the bottom of the pipe's mouth, where a normal hull would
+    // stand in its curved sides: grown back, it stands on the curve.
+    auto* npc = dynamic_cast<sim::Npc*>(m.world.entity(other));
+    npc->notify_small(m.world);
+    constexpr std::int32_t solid = sim::contents::Solid | sim::contents::MonsterClip;
+    const sim::Trace floor = m.world.trace({341, -227, -230}, {341, -227, -300}, sim::kRunnerSmallHullMins,
+                                           sim::kRunnerSmallHullMaxs, solid, other);
+    REQUIRE(floor.fraction < 1.0f);
+    npc->place(m.world, floor.end, 180.0f);
+    const formats::Vec3 low = npc->position();
+    REQUIRE(m.world.trace(low, low, sim::kRunnerHullMins, sim::kRunnerHullMaxs, solid, other).start_solid);
+    m.world.advance(0.05);
+    npc->notify_normal(m.world);
+    const formats::Vec3 high = npc->position();
+    CHECK(high[2] > low[2]);
+    CHECK(high[2] < low[2] + 18.0f);
+    CHECK(!m.world.trace(high, high, sim::kRunnerHullMins, sim::kRunnerHullMaxs, solid, other).start_solid);
+}

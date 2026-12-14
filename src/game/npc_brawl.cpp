@@ -7,10 +7,14 @@
 // the melee weapon's attack condition (0x103ea7e0), ChooseMeleeAttackSequence
 // (0x10347180), the tasks' StartTask and RunTask cases (0x102a6ab7,
 // 0x102a6bf7, 0x102a7185, 0x102abd3b, 0x102abdb8) and the schedules' texts.
+// The runners' own (CNPC_VTzimisceRunner's SelectSchedule, its
+// SelectScheduleMeleeCombat and its tasks, 0x103c3310, 0x103c4430,
+// 0x103c35d0 and 0x103c3870; docs/scripting/andrei_blood.md#the-runners).
 
 #include "openbl/game/npc_combat.hpp"
 
 #include "openbl/sim/collision.hpp"
+#include "openbl/sim/npc.hpp"
 #include "openbl/sim/sound.hpp"
 
 #include <algorithm>
@@ -28,6 +32,12 @@ constexpr std::int32_t kWorld = sim::contents::Solid | sim::contents::Window | s
 constexpr float kFloorBelow = 36.0f; // A move ends over a floor no further down than this.
 constexpr float kTouching = 34.0f;   // Nearer the player than this it closes in no further (the hulls meet at 29).
 constexpr float kVeer = 270.0f;      // Degrees a second a combat move's direction turns to a new one (OpenBL's).
+// A runner farther than this over the ground from the player, about to
+// wait or idle, runs to within it (0x104cdce8)...
+constexpr float kRunnerNear = 256.0f;
+// ... or for this long at most: the original's run has no end but its
+// arrival (OpenBL's).
+constexpr float kRunnerNearGiveUp = 6.0f;
 
 std::string name_of(const sim::Entity& e) {
     return e.targetname().empty() ? e.classname() : e.targetname();
@@ -274,9 +284,15 @@ std::optional<float> NpcCombat::brawl_think(sim::World& world, NpcActions& actio
     const bool can = cond == Cond::CanAttack;
     const bool far = cond == Cond::TooFarForMelee || cond == Cond::TooFarToAttack;
 
-    // The Chang brothers' own choice has no step back and no leaving.
+    // The Chang brothers' own choice has no step back and no leaving; nor
+    // has a runner's (its GatherConditions, 0x103c35a0, clears
+    // COND_SHOULD_STEPBACK and COND_SHOULD_KICK; it never asks whether it
+    // must leave).
     const bool brother = f.throws;
-    const std::string stepback = brother ? std::string() : first_of(world, actions, id, activity_chain("ACT_STEPBACK", f.suffix));
+    const bool runner = sim::tzimisce_runner_class(e.classname());
+    const std::string stepback = brother || runner
+                                     ? std::string()
+                                     : first_of(world, actions, id, activity_chain("ACT_STEPBACK", f.suffix));
     const bool think = time >= b.next_think;
     if (think) {
         b.next_think = time + 0.1f;
@@ -421,12 +437,31 @@ std::optional<float> NpcCombat::brawl_think(sim::World& world, NpcActions& actio
     case Brawl::WaitAdvance:
         over = flat <= b.tolerance + 8.0f;
         break;
+    case Brawl::WaitStill:
+        over = time >= b.until || (b.breaks && think && can);
+        break;
+    case Brawl::AdvanceNear:
+        over = flat <= b.tolerance + 8.0f || time >= b.until;
+        break;
     }
     const auto running = [&]() -> std::optional<float> {
-        return b.doing == Brawl::Advance || b.doing == Brawl::WaitAdvance ? std::optional(b.tolerance) : std::nullopt;
+        return b.doing == Brawl::Advance || b.doing == Brawl::WaitAdvance || b.doing == Brawl::AdvanceNear
+                   ? std::optional(b.tolerance)
+                   : std::nullopt;
     };
     if (!over) {
         return running();
+    }
+    if (b.doing == Brawl::AdvanceNear && flat <= b.tolerance + 8.0f) {
+        // The run's schedule goes on: facing the player, its idle played
+        // once through (TASK_PLAY_SEQUENCE_FACE_ENEMY ACT_IDLE; OpenBL's
+        // the model's first ACT_IDLE, not one by the weights).
+        const auto idle = actions.sequence(world, id, "ACT_IDLE");
+        b.until = time + (idle && idle->duration > 0.05f ? idle->duration : 1.0f);
+        b.breaks = false;
+        b.cheer = "ACT_IDLE";
+        b.doing = Brawl::WaitStill;
+        return std::nullopt;
     }
 
     // Its own SelectSchedule first (game::Andrei's): a move of its own.
@@ -473,11 +508,49 @@ std::optional<float> NpcCombat::brawl_think(sim::World& world, NpcActions& actio
             }
         }
     };
+    // A runner's wait where the others circle (its StartTask and RunTask
+    // for TASK_MELEE_CIRCLE_ENEMY, TASK_CIRCLE_ENEMY and _FULLCYCLE): its
+    // idle, turned to face the player, until the wait is out.
+    const auto stand_wait = [&](float seconds, bool breaks, std::string_view what) {
+        b.until = time + seconds;
+        b.breaks = breaks;
+        b.cheer = "ACT_IDLE";
+        begin(Brawl::WaitStill, what);
+    };
+    // About to wait or idle (SCHED_TROIKA_MELEE_IDLE, ..._WAIT_FOR_MELEE,
+    // ..._WAIT_FOR_MELEE_ADVANCE), a runner farther than 256 units over the
+    // ground runs at the player instead
+    // (SCHED_VTZIMISCERUNNER_ADVANCE_ON_POTENTIAL_ENEMY, uninterrupted).
+    const auto runner_near = [&] {
+        if (flat <= kRunnerNear) {
+            return false;
+        }
+        b.tolerance = kRunnerNear;
+        b.until = time + kRunnerNearGiveUp;
+        begin(Brawl::AdvanceNear, "runs nearer");
+        return true;
+    };
     if (!b.placed) {
         // CanEnterMelee (0x10385ab0): a place of its own, a free one, or
-        // that of one farther from the player.
+        // that of one farther from the player. (A runner's asks the
+        // manager alone, 0x103c3960: no frenzy, no timers.)
         const std::vector<sim::EntityId> before = places_of(f).members();
         b.placed = places_of(f).add(id, distance_of);
+        if (!b.placed && runner) {
+            // No place: from more than 200 units beyond circling distance
+            // it runs up to it and up to 128 more (its own
+            // SCHED_VTZIMISCERUNNER_WAIT_FOR_MELEE_ADVANCE), else it stands
+            // 1 to 3 s.
+            if (!runner_near()) {
+                if (distance > kCombatMove + 200.0f) {
+                    b.tolerance = kCombatMove + uniform(rng, 0.0f, 128.0f);
+                    begin(Brawl::WaitAdvance, "waits its turn, coming nearer");
+                } else {
+                    stand_wait(1.0f + uniform(rng, 0.0f, 2.0f), false, "waits its turn, standing by");
+                }
+            }
+            return running();
+        }
         if (!b.placed) {
             wait_out();
             return running();
@@ -490,7 +563,8 @@ std::optional<float> NpcCombat::brawl_think(sim::World& world, NpcActions& actio
                 }
             }
         }
-    } else if (!brother && ((distance >= kCombatMove * 2.0f && !places_of(f).has_room()) || !places_of(f).member(id))) {
+    } else if (!brother && !runner &&
+               ((distance >= kCombatMove * 2.0f && !places_of(f).has_room()) || !places_of(f).member(id))) {
         // MustLeaveMelee (0x10385d70), for one with no gun to turn to: 200
         // units off with the places full, or its place taken.
         places_of(f).remove(id);
@@ -521,6 +595,9 @@ std::optional<float> NpcCombat::brawl_think(sim::World& world, NpcActions& actio
         // is the swing's end, 0x103e9e00).
         f.fighter.start(*attack, time);
         actions.play(world, id, {attack->label}, time);
+        if (runner) {
+            sim::play_runner_exert(world, id); // (TASK_MELEE_ATTACK1's start.)
+        }
         if (!sim::play_item_sound(world, e.value("additionalequipment"), "attack_npc", id)) {
             sim::play_item_sound(world, e.value("additionalequipment"), "swish", id);
         }
@@ -540,6 +617,15 @@ std::optional<float> NpcCombat::brawl_think(sim::World& world, NpcActions& actio
     } else {
         b.high_at = -1.0f;
     }
+    if (!far && runner) {
+        // A runner's SCHED_TROIKA_MELEE_IDLE is always the standing one
+        // (its TranslateSchedule, 0x103c3560).
+        if (!runner_near()) {
+            b.until = time + 0.5f;
+            begin(Brawl::StandStill, "stands facing the player");
+        }
+        return running();
+    }
     if (!far) {
         // In reach with nothing to strike with yet: SCHED_TROIKA_MELEE_IDLE,
         // four combat moves of half a second to a second.
@@ -554,6 +640,12 @@ std::optional<float> NpcCombat::brawl_think(sim::World& world, NpcActions& actio
         return std::nullopt;
     }
     if (!advance_next && friend_between(world, id, e, target, flat)) {
+        if (runner) {
+            // SCHED_TROIKA_MELEE_CIRCLE_ADVANCE_NR's two circlings, each a
+            // wait of 0.5 to 1 s standing, until it can strike.
+            stand_wait(2.0f * (0.5f + uniform(rng, 0.0f, 0.5f)), true, "waits for a friend in its way");
+            return std::nullopt;
+        }
         if (brother) {
             b.blocked = true; // His own teleport (game::ChangBrothers); he advances until it takes him.
         } else {
@@ -637,6 +729,11 @@ void NpcCombat::brawl_act(sim::World& world, NpcActions& actions, const Foe& pla
         break;
     case Brawl::StandStill:
         loop_first(world, actions, id, time, {"ACT_READY_" + f.suffix, "ACT_IDLE_" + f.suffix, "ACT_IDLE"});
+        break;
+    case Brawl::WaitStill:
+        if (!actions.loop(world, id, b.cheer, time)) {
+            actions.stop(world, id);
+        }
         break;
     default:
         break;

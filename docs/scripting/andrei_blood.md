@@ -2,7 +2,7 @@
 
 The fight in the basement of `hw_609_1`: Andrei in his own shape (`npc_VAndreiBlood`, `vampire.dll`'s `CNPC_VAndreiBlood` on `CNPC_VVampireBoss`), the runners he summons (`npc_VTzimisceRunner`, `CNPC_VTzimisceRunner`) and the flesh piles they come out of (`npc_maker_fleshpile`, `CNPCMaker_Fleshpile`). His beast form, fought later in `la_bradbury_3`, is another class: [andrei.md](andrei.md).
 
-Read from the DLL: `SelectSchedule` `0x1035d010`, `StartTask` `0x1035d1b0`, `RunTask` `0x1035d8b0`, `SelectTeleportNode` `0x1035ddd0`, `PositionClearForTeleport` `0x1035e030`, the summon test `0x1035e920`, `RunAI` `0x1035e980`, `OnTakeDamage_Alive` `0x1035e6d0`, `InputTriggerCombat` `0x1035dd00`, `StartBloodEmitter` `0x1035e1a0`, `StartSummonEmitter` `0x1035e3c0`, `FacePlayerAdvance` `0x1035e5f0`, `Spawn` `0x1035cc20`, `Activate` `0x1035dc30`; the runner's `Spawn` `0x103c3b30`, `Precache` `0x103c31e0`, `SelectSchedule` `0x103c3310` and `SelectScheduleMeleeCombat` `0x103c4430`; the pile's `MakeNPC` and `DeathNotice`. Code: `game::AndreiBlood` (his schedules), `sim::NpcMaker` (the piles), `sim::Npc` (the runners' forced keys, his `BloodBoss` state), `World::hurt_npc` (his damage); the runners fight in `game::NpcCombat` ([melee.md](melee.md)). Tests: `tests/test_andrei_blood.cpp`.
+Read from the DLL: `SelectSchedule` `0x1035d010`, `StartTask` `0x1035d1b0`, `RunTask` `0x1035d8b0`, `SelectTeleportNode` `0x1035ddd0`, `PositionClearForTeleport` `0x1035e030`, the summon test `0x1035e920`, `RunAI` `0x1035e980`, `OnTakeDamage_Alive` `0x1035e6d0`, `InputTriggerCombat` `0x1035dd00`, `StartBloodEmitter` `0x1035e1a0`, `StartSummonEmitter` `0x1035e3c0`, `FacePlayerAdvance` `0x1035e5f0`, `Spawn` `0x1035cc20`, `Activate` `0x1035dc30`; the runner's `Spawn` `0x103c3b30`, `Precache` `0x103c31e0`, `GatherConditions` `0x103c35a0`, `SelectSchedule` `0x103c3310`, `SelectScheduleMeleeCombat` `0x103c4430`, `TranslateSchedule` `0x103c3560`, `StartTask` `0x103c35d0`, `RunTask` `0x103c3870`, `HandleAnimEvent` `0x103c32c0`, its footstep `0x103c4160` and exertion `0x103c3ff0`, its knockbacks `0x103c43b0` and `0x103c43f0`, `NotifyChangeSizeSmall` `0x103c3cd0` and `NotifyChangeSizeNormal` `0x103c3d10`, `SetActivity` `0x103c3d80`, `NPC_EarlyTranslateActivity` `0x103c3e10`; `trigger_small_hull`'s touches `0x101cbda0` and `0x101cbde0`; `SetDefaultEyeOffset` `0x10274ca0`; `ResolveActivityToSequence` `0x10272130`; the pathfinder's link test `0x102fd658`; the pile's `MakeNPC` and `DeathNotice`. Code: `game::AndreiBlood` (his schedules), `sim::NpcMaker` (the piles), `sim::Npc` (the runners' forced keys and size, his `BloodBoss` state), `World::hurt_npc` (his damage); the runners fight in `game::NpcCombat` ([melee.md](melee.md); their own choice in `npc_brawl.cpp`), find their ways in `game::NavGraph`, and crawl in `game::NpcActions`. Tests: `tests/test_andrei_blood.cpp`, `tests/test_runners.cpp`.
 
 Not yet checked against footage of the original fight.
 
@@ -45,7 +45,50 @@ The sounds are `character/boss/andrei/*.wav` on his voice channel at 75 dB. A ne
 
 **The summon** (`sim::summon_from_fleshpile`): the pile nearest him (3D) within 1024 units, which makes a runner only while Andrei lives, fewer than two of the piles' runners are alive, and no player or NPC stands within 34 units of where it would put it (a box at the pile's height, down to the floor when it may drop). The runner gets the pile's copied keys (model, template, reaction, perception, the `pl_*` keys, `additionalequipment`, `squadname`, …), its place and facing, no name but `NPCTargetname`, spawnflags 4 and 0x200 when it fades; `OnSpawnNPC` fires. A runner that dies frees its place.
 
-**The runners** (`npc_VTzimisceRunner`: these and the 69 the maps place in `hw_609_1`'s house, `hw_netcafe_1` and the warrens). Their `Spawn` forces the template `TzimisceCreation3`, hatred of the player (`D_HT 10`, whatever the map says) and every occlusion level to "chase". Hull 13: 24 by 24 by 24 (small: 6 by 6 by 24). Their weapon is their template's starting kit, `item_w_tzimisce3_claw` alone (`1 Aggravated Close_Combat_Brawl DMG_SUPERCLAWBITE`, `BaseLethality` 12, `Attack_Rate` 0.9); its `Excluded_Equipment` table requires `ClawedForm`, so they may hold nothing else, not even empty hands. OpenBL puts the claws in their `additionalequipment` (no map gives a runner one). They have no attack code of their own: they fight the Troika melee ([melee.md](melee.md)), with the model's plain `ACT_MELEE_ATTACK` sequences (the claws name no `anim_prefix`): bites and jumps from up to 173 units, and the long leaps (`Rocket1` to `Rocket3`) from 136 to 677 units, so a runner leaves its pipe in one bound at the player. The melee's room and attack traces use their own hull.
+**The runners** (`npc_VTzimisceRunner`: these and the 69 the maps place in `hw_609_1`'s house, `hw_netcafe_1` and the warrens). Their `Spawn` forces the template `TzimisceCreation3`, hatred of the player (`D_HT 10`, whatever the map says) and every occlusion level to "chase". Hull 13: 24 by 24 by 24 (small: 6 by 6 by 24). Their weapon is their template's starting kit, `item_w_tzimisce3_claw` alone (`1 Aggravated Close_Combat_Brawl DMG_SUPERCLAWBITE`, `BaseLethality` 12, `Attack_Rate` 0.9); its `Excluded_Equipment` table requires `ClawedForm`, so they may hold nothing else, not even empty hands. OpenBL puts the claws in their `additionalequipment` (no map gives a runner one). They have no attack code of their own: they fight the Troika melee ([melee.md](melee.md)), with the model's plain `ACT_MELEE_ATTACK` sequences (the claws name no `anim_prefix`): bites and jumps from up to 173 units, and the long leaps (`Rocket1` to `Rocket3`) from 136 to 677 units, so a runner leaves its pipe in one bound at the player. The melee's room and attack traces use their own hull. Their choice in the melee is their own (below).
+
+## The runners
+
+### Their choice in the melee
+
+The Troika melee's, less what a runner never does (`GatherConditions`, `SelectSchedule`, `SelectScheduleMeleeCombat`, `TranslateSchedule`, `StartTask`, `RunTask`):
+
+- No kick and no step back (`GatherConditions` clears `COND_SHOULD_KICK` and `COND_SHOULD_STEPBACK`), and it never leaves the melee (it never asks `MustLeaveMelee`).
+- Taking a place asks the manager alone: no frenzy, no timers.
+- No place: from more than 200 units beyond the combat-move distance it runs up to that distance plus up to 128 units (its own `SCHED_VTZIMISCERUNNER_WAIT_FOR_MELEE_ADVANCE`); else it waits 1 to 3 s.
+- In reach with nothing to strike with: always the standing idle (`SCHED_TROIKA_MELEE_IDLE` is translated to `..._STAND_STILL`), half a second facing the player; no combat moves.
+- Where the Troika schedules circle (the waits, the way round a friend), it stands in its idle, turned to face the player, for the wait: 1 to 3 s waiting for a place, twice 0.5 to 1 s round a friend (cut short when it can strike).
+- About to wait or idle more than 256 units over the ground from the player, it runs at them instead, to within 256, uninterrupted, then faces them and plays its idle once (`SCHED_VTZIMISCERUNNER_ADVANCE_ON_POTENTIAL_ENEMY`).
+- Every knockback is its uppercut, `ACT_KNOCKBACK_BIGUPPERCUT`, whatever the blow's hit record names: all knockbacks go through the NPC's `+0x500`, and the runner's swaps it in.
+
+### Running
+
+The model tags both its walk and its run `ACT_WALK` (425 units/s) and has no `ACT_RUN`; asked to run, a runner walks, as any NPC asked for an `ACT_RUN` its model lacks (`ResolveActivityToSequence` falls back to `ACT_WALK`).
+
+### The pipes
+
+`trigger_small_hull`: five in `hw_609_1`, others in `hw_jewelry_1`, `hw_netcafe_1`, `hw_warrens_1` and `_2`. Its touch tells every NPC, whatever the spawnflags (they only say whose touch fires its outputs: `hw_609_1`'s trigger in the upstairs pipe is the player's alone, and shrinks runners all the same).
+
+- A runner touching one is made small: hull 6 by 6 by 24, and its idle, fidget, walk and run are its crawling ones (`ACT_TZ_IDLE2`, `ACT_TZ_FIDGET2`, `ACT_TZ_WALK2`, `ACT_TZ_RUN2`; 402 units/s).
+- Leaving one it is made normal again, unless it was made small at that very time (one pipe's trigger left as the next is entered), or is being removed. Other NPCs make nothing of it.
+- NPCs touch triggers by their own hull, a small runner by its 6 by 6.
+- The basement's piles stand in the pipes' mouths, inside the triggers: a runner is small as it is made, and grows as it comes out.
+
+### Eyes and body
+
+Their eyes are 18 units up: their model has no eye position, so `SetDefaultEyeOffset` puts them three quarters of the way up the hull. A runner in a pipe sees out of it. Traces meet a runner's own hull, 24 units high: it stops neither sight lines nor shots above it.
+
+### Ways
+
+Hull 13 in the maps' node graphs: a link is the pathfinder's when the NPC's capabilities hold the link's move type for its hull. A runner's are the Troika walk and climb and a squad's, no jump, so it takes the graph's walked links for hull 13. `hw_609_1`'s basement has three walked links for runners alone, and eleven they could only jump; `hw_netcafe_1` has 21 links for runners alone, walked or jumped. OpenBL's graph for humans keeps the runners' walked links beside its own (`NavGraph::links_for`).
+
+### Sounds
+
+`character/monster/TC_Runner/`, volume 1, 75 dB, all on their body channel, 4:
+
+- On animation event 2050 a step (`foot_steps_3` or `_4`), on 2051 another (`_1` or `_2`), then at once a breath (`Breath1` to `4`). The engine gives an entity one sound a channel, and a new one stops the last, so the breath cuts the step short at once: what is heard is the breath. Events 2052 and 2053, heavy steps, are anyone's.
+- As it begins an attack, a grunt (`Exert_Heavy_1` to `3`), which cuts short the breath, as the next breath cuts it.
+- Their pain and death are their sound scheme's, `TC_Runner`.
 
 ## Damage and death
 
@@ -62,10 +105,12 @@ In the fight a blow counts toward his share and does its damage, except the one 
 - *OpenBL's:* the blow that would kill him is found by the points it deals. The original tests its raw damage, before soak and filters.
 - *OpenBL's:* a loaded game rolls his share of blows anew, and he is never untouchable just after a load; whether he is activated or dying, and his blow count, are saved.
 - The original's runner that dies after Andrei is gone writes into freed memory (`DeathNotice` through the pile's stale pointer to him). OpenBL counts the piles' living runners instead.
+- *OpenBL's:* a runner made normal where its small hull rested low in a pipe's curved floor is set on the floor its normal hull rests on, up to a step higher. The original sets the size where it stands (`SetHullSizeNormal` `0x10273070`) and leaves the rest to its movement; OpenBL's stepping cannot move a hull that starts in the pipe's sides.
+- *OpenBL's:* the run at a player more than 256 units off gives up after 6 s; the original's has no end but its arrival. It runs at where the player is, not where they were when it began.
+- *OpenBL's:* its idle at the end of that run is the model's first `ACT_IDLE`, not one picked by the weights.
+- The runner's choice has its own ways for an enemy out of sight (`COND_ENEMY_OCCLUDED`: it runs at where it last saw them), out of reach (`COND_ENEMY_UNREACHABLE`) and a dodge (`COND_SHOULD_DODGE`; the template's dodge is 0). OpenBL's runner does there what OpenBL's melee does for any NPC.
 
 ## Not built
 
-- `trigger_small_hull`: the pipes' triggers shrink a runner to its small hull and switch it to its crawling activities (`ACT_TZ_WALK2`, `ACT_TZ_RUN2`, `ACT_TZ_IDLE2`). The runners come out of the basement's pipes without it.
-- The runner's own melee choice (`SelectSchedule` `0x103c3310`, `SelectScheduleMeleeCombat` `0x103c4430`): its run at an enemy more than 256 units off (`ADVANCE_ON_POTENTIAL_ENEMY`), no kick or step back, every knockback the big uppercut (`0x103c43b0`). OpenBL runs the Troika melee as for others.
-- The runners' footsteps and breath (animation events 2050 and 2051, `HandleAnimEvent` `0x103c32c0`) and their exertion sounds.
-- The runners' own node graph (hull 13): they find their ways on the human one.
+- The runners in the original's other maps (`hw_netcafe_1`, the warrens, `hw_jewelry_1`) are not yet watched in the viewer.
+- Other NPCs' eyes: OpenBL puts every other NPC's 64 units up. The original takes them from the model (`SetDefaultEyeOffset`): a citizen's are 68.4 units up, the werewolf's 158.2.

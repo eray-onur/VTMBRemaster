@@ -203,6 +203,8 @@ Each time what it does ends, in this order (a human's; the Chang brothers' own c
 
 **The combat move** (`ACT_COMBATMOVE_<weapon>`; the shared `combatmove` of `meleeshared_onehand.mdl` for most): a looping sequence blended by `move_yaw` (the direction of travel against the facing, to the right positive), 35 units a second forward and 46 sideways, the NPC facing the player throughout. Room for a move is asked first (`0x102a1650`: 40 units a second ahead and 64 to the side, for the move's time; OpenBL also asks for a floor under its end). A weapon's activities fall back as the weapon classes' activity tables do: the Chang blade's on the katana's, then the shared one-handed ones.
 
+**The Tzimisce runners** (`npc_VTzimisceRunner`) choose for themselves. They have no kick, step back or leaving, and no combat moves. They stand facing the player where others circle, and run at a player more than 256 units off. Every knockback is their uppercut ([andrei_blood.md](andrei_blood.md#their-choice-in-the-melee)).
+
 **Where OpenBL differs.**
 
 - The melee kick (`SCHED_TROIKA_MELEE_KICK`) is not built. Its condition asks a flag of the weapon held that was not traced to any weapon, and in play NPCs are seen to kick only at doors (the door schedules, also not built: OpenBL's NPCs open them).

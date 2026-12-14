@@ -214,7 +214,10 @@ private:
     };
     std::optional<Sequence> find(const std::string& model, std::string_view activity);
     // find, for NPC `id`: its weapon's form of the activity first.
-    std::optional<Sequence> find_for(sim::EntityId id, const std::string& model, std::string_view activity);
+    // `activity` for NPC `e` (of `model`): a small runner's crawl, its
+    // weapon's, then its own; ACT_RUN as ACT_WALK where the model has no run.
+    std::optional<Sequence> find_for(const sim::Entity& e, const std::string& model,
+                                     std::string_view activity);
     // `fn(file, index)` for the model's sequences, depth first through its
     // includes as the renderer finds them, until it returns true.
     template <typename Fn> void each_sequence(const std::string& model, Fn&& fn);

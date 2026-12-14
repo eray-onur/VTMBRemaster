@@ -12,6 +12,7 @@
 #include "openbl/formats/vmt.hpp"
 #include "openbl/formats/zip.hpp"
 #include "openbl/formats/wav.hpp"
+#include "openbl/sim/npc.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/world.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
@@ -177,10 +178,31 @@ std::string character_sound_folder(const World& world, EntityId npc) {
     return "character/" + own;
 }
 
-SoundId play_npc_footstep(World& world, EntityId npc, bool heavy) {
+SoundId play_runner_exert(World& world, EntityId npc) {
+    const int n = std::uniform_int_distribution<int>(1, 3)(world.sound_rng());
+    return world.play_on_channel(
+        npc, kBodyChannel, "character/monster/TC_Runner/Exert_Heavy_" + std::to_string(n) + ".wav", 1.0f, 75);
+}
+
+SoundId play_npc_footstep(World& world, EntityId npc, int event) {
     const Entity* e = world.entity(npc);
     if (!e) {
         return 0;
+    }
+    const bool heavy = event >= 2052;
+    // A runner's (CNPC_VTzimisceRunner::HandleAnimEvent, 0x103c32c0: 2050
+    // and 2051 to its footstep, 0x103c4160): a step, then a breath on the
+    // same channel, which cuts the step short at once.
+    if (!heavy && tzimisce_runner_class(e->classname())) {
+        const std::string folder = "character/monster/TC_Runner/";
+        auto& rng = world.sound_rng();
+        const int step =
+            std::uniform_int_distribution<int>(event == 2050 ? 3 : 1, event == 2050 ? 4 : 2)(rng);
+        world.play_on_channel(npc, kBodyChannel, folder + "foot_steps_" + std::to_string(step) + ".wav", 1.0f,
+                              75);
+        const int breath = std::uniform_int_distribution<int>(1, 4)(rng);
+        return world.play_on_channel(npc, kBodyChannel, folder + "Breath" + std::to_string(breath) + ".wav",
+                                     1.0f, 75);
     }
     // Andrei's (CNPC_VSabbatLeader::HandleAnimEvent, 0x103a7000: events 2050
     // and 2051 to his FootstepSound, 0x103aa5e0, whatever his form): one of
@@ -338,6 +360,24 @@ SoundId World::say(EntityId speaker, Sound sound) {
     }
     const SoundId id = start_sound(std::move(sound));
     voices_[speaker] = id;
+    return id;
+}
+
+SoundId World::play_on_channel(EntityId source, int channel, std::string path, float volume, int soundlevel) {
+    if (path.empty()) {
+        return 0;
+    }
+    const auto key = std::pair(source, channel);
+    if (const auto it = channels_.find(key); it != channels_.end()) {
+        if (const auto playing = sounds_.find(it->second); playing != sounds_.end()) {
+            if (formats::iequals(playing->second.path, path)) {
+                return it->second; // (0x2011930c.)
+            }
+            stop_sound(it->second);
+        }
+    }
+    const SoundId id = play_sound(source, std::move(path), volume, soundlevel);
+    channels_[key] = id;
     return id;
 }
 
