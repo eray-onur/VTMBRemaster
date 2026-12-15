@@ -98,6 +98,13 @@ public:
     // charge's blows take (docs/ORIGINAL_ISSUES.md).
     const sim::MeleeWeapon* weapon(sim::EntityId id) const;
     const std::string& item(sim::EntityId id) const;
+    // Her spit's weapon and item: a spit that strikes takes their dice and
+    // impact whatever she holds by then (*inferred*: the projectile's own,
+    // its weapon's; the base's damage path not read through).
+    const sim::MeleeWeapon* spit_weapon() const { return spit_ ? &*spit_ : nullptr; }
+    const std::string& spit_item() const { return spit_item_; }
+    // What a spit trails as it flies (its weapon's projectile_particles).
+    const std::string& spit_particles() const { return spit_particles_; }
     // Whether she may dodge or block a blow from `from` (WasMeleeBlocked,
     // docs/scripting/melee.md): alive, holding a melee weapon (hers only
     // while a tentacle's blow is under way: IsHoldingMeleeWeapon), her
@@ -106,10 +113,12 @@ public:
     bool blocks(sim::World& world, sim::EntityId id, const formats::Vec3& from) const;
     const NavGraph* graph() const { return graph_ ? &*graph_ : nullptr; }
 
-    // A particle effect to play: on her, over her body's bones (`tree`,
-    // attach type 1), at one of them (`bone`, attach type 2) or at her
-    // place (0), or at a spot in the world (`at`, the troika's 0x102c41d0:
-    // a temp entity where it is put), for `seconds`.
+    // A particle effect to play: on a character (`on`: her, or one her
+    // spit struck), over its body's bones (`tree`, attach type 1), at one
+    // of them (`bone`, attach type 2) or at its place (0); in the middle of
+    // the player's view (`screen`, attach type 14); or at a spot in the
+    // world (`at`, the troika's 0x102c41d0: a temp entity where it is
+    // put), for `seconds`.
     struct Effect {
         std::string name;
         sim::EntityId on = sim::kNoEntity;
@@ -117,6 +126,7 @@ public:
         float seconds = 3.0f;
         std::string bone;
         std::optional<formats::Vec3> at;
+        bool screen = false;
     };
     std::vector<Effect> take_effects() { return std::exchange(effects_, {}); }
     // "MingXiao2 changes into the monster", "...'s tentacle 2 is severed".
@@ -126,7 +136,7 @@ public:
     enum class State { Idle, Combat };
     // Her schedules (SCHED_VMING_XIAO_*; IdleStand the base's
     // SCHED_IDLE_STAND). Not built yet: the back tentacles' throws, the
-    // spit, the proxies' closing in, the pickup, her death.
+    // proxies' closing in, the pickup, her death.
     enum class Sched {
         None,
         IdleStand,
@@ -138,11 +148,33 @@ public:
         HoldDistanceFailed,
         HitInHead,
         HitInTentacle,
+        Spit, // ATTACK_SPIT.
     };
     State state(sim::EntityId id) const;
     Sched schedule(sim::EntityId id) const;
     // The tentacle whose blow is chosen or under way; -1 none.
     int tentacle(sim::EntityId id) const;
+
+    // Her spit in flight, or stuck on whom it struck (CVampireProjectile_
+    // MingXiaoSpit): drawn as its trail (its weapon's projectile_particles;
+    // its projectile_model, w_null.mdl, draws nothing).
+    struct Spit {
+        std::uint32_t number = 0; // New for each.
+        sim::EntityId attacker = sim::kNoEntity;
+        formats::Vec3 position{}, direction{};
+        float speed = 0, left = 0;
+        // Stuck on a character (projectile_sticks: the base's Touch,
+        // 0x101eec30, sets it on them): whom, where on them (from their
+        // place), and when it comes off with its slow (its Think, 0x103f1b60).
+        sim::EntityId stuck_on = sim::kNoEntity;
+        formats::Vec3 offset{};
+        float until = 0;
+    };
+    const std::vector<Spit>& spits() const { return spits_; }
+    // Where her spit met the world: its impact (its weapon's impact group).
+    std::vector<NpcCombat::WorldHit> take_world_hits() { return std::exchange(world_hits_, {}); }
+    // How much slower shots fly (the player's Celerity, game::kSlowBullets).
+    void set_slow_bullets(float divisor) { slow_bullets_ = divisor; }
 
     // vampire.dll's figures.
     static constexpr float kThink = 0.1f;
@@ -157,6 +189,27 @@ public:
     static constexpr float kLosBlock = 1.0f;     // A node found is not found again this long.
     static constexpr float kDirectedAhead = 2.0f; // TASK_GET_DIRECTED_PATH_TO_ENEMY_LKP 2.0.
     static constexpr int kMovementLevel = 75;     // movement.wav: attenuation 0.8.
+    // Where her weapon's lines and shots leave from, above the place asked
+    // about (Weapon_ShootPosition, 0x103338c0: the active weapon's
+    // muzzleflash attachment, which w_null.mdl has none of, else
+    // m_HackedGunPos, which NPCInit sets to 0 0 55, 0x10298e18).
+    static constexpr float kShootHeight = 55.0f;
+    // COND_VMING_XIAO_CAN_ATTACK_SPIT (GatherConditions): the player farther
+    // than this; her two lines of fire beside the player's body target,
+    // this much of their width off either side.
+    static constexpr float kSpitReach = 200.0f, kSpitSide = 0.3f;
+    // Her aim (her own, 0x10395d00): the base's target this much higher.
+    static constexpr float kSpitAimUp = 20.0f;
+    // Her spit's spread each way (SpreadAngle 3, as the second Tzimisce
+    // creation's head); how far it flies at most (as that head's bolt); the
+    // slow on whom it strikes (BeginSlowEntity, 500) and how long it lasts
+    // (its Touch, 0x103f1950: 7 s).
+    static constexpr float kSpitSpread = 0.026148f, kSpitReachMax = 4096.0f;
+    static constexpr float kSpitSlow = 500.0f, kSpitSlowSeconds = 7.0f;
+    // The vomit on whom it strikes and in the player's view gives off for
+    // its definitions' 210 frames (7 s at 30 a second, as the slow); *OpenBL's:*
+    // taken away this long after, what it gave off faded.
+    static constexpr float kSpitEffectSeconds = 9.0f;
     // OpenBL's (as game::Tzimisce's).
     static constexpr float kFreeKnowledge = 2.5f; // The player's true place this long after sight,
     static constexpr float kDiscard = 60.0f;      // and given up after this long unseen.
@@ -209,12 +262,17 @@ private:
         float rate = 1;
         sim::SoundId movement = 0;
         bool dead_seen = false;
+        // COND_VMING_XIAO_CAN_ATTACK_SPIT; her spit's next shot not before
+        // (its weapon's next attack; *inferred:* Attack_Rate after the last).
+        bool can_spit = false;
+        float weapon_next = 0;
     };
 
     void events(sim::World& world, sim::Npc& npc, const BonePosition& bone_position);
     void severed(sim::World& world, sim::Npc& ming, int tentacle, bool made, const BonePosition& bone_position);
 
-    void gather(sim::World& world, sim::Player& player, sim::EntityId id, Fight& f, float time);
+    void gather(sim::World& world, sim::Player& player, sim::EntityId id, Fight& f, float time,
+                std::mt19937& rng);
     bool interrupted(const Fight& f) const;
     Sched select(sim::World& world, const sim::Player& player, sim::EntityId id, Fight& f, std::mt19937& rng);
     void begin(sim::World& world, NpcActions& actions, sim::Player& player, sim::EntityId id, Fight& f,
@@ -251,15 +309,32 @@ private:
     // to where the player was (FindLosNode), locked a second.
     std::optional<formats::Vec3> los_place(const sim::World& world, sim::EntityId id, const Fight& f,
                                            const sim::Player& player, float time);
-    // Her weapon's line from `from` (her eyes, moved there) to `to`
-    // (WeaponLOSCondition, 0x1024f3d0): MASK_SHOT, past herself; clear, or
-    // meeting the player.
+    // Her weapon's line as if she stood at `place` (CWeaponRanged's
+    // WeaponLOSCondition, 0x1024f330: from her shoot position there, then
+    // 0x1024f3d0) to `to`: MASK_SHOT, past herself; clear, or meeting the
+    // player.
     bool shot_clear(const sim::World& world, sim::EntityId id, const sim::Player& player,
-                    const formats::Vec3& from, const formats::Vec3& to) const;
-    void event(sim::World& world, sim::EntityId id, Fight& f, std::int32_t number,
-               const std::string& options);
+                    const formats::Vec3& place, const formats::Vec3& to) const;
+    void event(sim::World& world, const sim::Player& player, sim::EntityId id, Fight& f, std::int32_t number,
+               const std::string& options, float time, std::mt19937& rng);
     void ensure_moves(const sim::Entity& e, Fight& f);
     void say(const sim::World& world, sim::EntityId id, std::string_view what);
+    // COND_VMING_XIAO_CAN_ATTACK_SPIT (GatherConditions, 0x10394ef5).
+    bool can_spit(const sim::World& world, sim::EntityId id, const Fight& f, const sim::Player& player,
+                  float time, std::mt19937& rng) const;
+    // The player's body target (BodyTarget, 0x10174e60, noisy): their place
+    // raised by their view's height times 0.5 to 1.
+    formats::Vec3 body_target(const sim::Player& player, const formats::Vec3& at, std::mt19937& rng) const;
+    // Her spit's shot (its event 3031, after the vomit at her mouth: the
+    // base hands it to her ranged weapon, CWeaponRanged 0x102387b0).
+    void spit(sim::World& world, const sim::Player& player, sim::EntityId id, Fight& f, float time,
+              std::mt19937& rng);
+    // Her spits on along their lines, and those stuck on someone.
+    void fly(sim::World& world, sim::Player& player, float time, float dt, std::vector<NpcBlow>& blows);
+    // Her spit stuck on `on` (its Touch): its slow and its effects.
+    void stick(sim::World& world, sim::Player& player, Spit& s, sim::EntityId on, float time);
+    // Its slow off whom it held (its Think, 0x103f1b60: EndSlowEntity).
+    void unstick(sim::World& world, sim::Player& player, const Spit& s);
 
     const vfs::GameFileSystem& files_;
     std::optional<NavGraph> graph_;
@@ -268,7 +343,16 @@ private:
     std::map<std::size_t, float> locked_nodes_; // FindLosNode's locks, until.
     std::optional<sim::MeleeWeapon> melee_, spit_;
     std::string melee_item_, spit_item_;
+    // Her spit's projectile_velocity and projectile_particles, and its
+    // shots' Attack_Rate.
+    float spit_speed_ = 750.0f, spit_rate_ = 0.25f;
+    std::string spit_particles_;
     bool weapons_read_ = false;
+    std::vector<Spit> spits_;
+    std::uint32_t spit_number_ = 0;
+    std::vector<NpcCombat::WorldHit> world_hits_;
+    float slow_bullets_ = 1.0f;
+    bool fresh_ = true; // A new map or a loaded game: no slow of hers is left.
     std::vector<Effect> effects_;
     std::vector<std::string> log_;
 };

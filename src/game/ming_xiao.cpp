@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 
 namespace openbl::game {
 
@@ -201,7 +202,13 @@ void MingXiao::reset(std::optional<NavGraph> graph) {
     spit_.reset();
     melee_item_.clear();
     spit_item_.clear();
+    spit_speed_ = 750.0f;
+    spit_rate_ = 0.25f;
+    spit_particles_.clear();
     weapons_read_ = false;
+    spits_.clear();
+    world_hits_.clear();
+    fresh_ = true;
     effects_.clear();
     log_.clear();
 }
@@ -500,7 +507,8 @@ void MingXiao::loop(sim::World& world, NpcActions& actions, sim::EntityId id, Fi
     actions.loop(world, id, activity, time, rate);
 }
 
-void MingXiao::gather(sim::World& world, sim::Player& player, sim::EntityId id, Fight& f, float time) {
+void MingXiao::gather(sim::World& world, sim::Player& player, sim::EntityId id, Fight& f, float time,
+                      std::mt19937& rng) {
     const sim::Entity* e = world.entity(id);
     const auto* npc = dynamic_cast<const sim::Npc*>(e);
     if (!npc) {
@@ -569,9 +577,10 @@ void MingXiao::gather(sim::World& world, sim::Player& player, sim::EntityId id, 
     }
     // Her own conditions (GatherConditions, 0x10394e40): CAN_ATTACK_* and
     // the spit's cleared each think; outside the idle state, each tentacle
-    // that could strike at all and does from where she stands, and
-    // MELEE_HELPLESS when none could at all.
+    // that could strike at all and does from where she stands,
+    // MELEE_HELPLESS when none could at all, then her spit.
     f.can_attack.fill(false);
+    f.can_spit = false;
     if (f.state == State::Idle) {
         return;
     }
@@ -586,14 +595,57 @@ void MingXiao::gather(sim::World& world, sim::Player& player, sim::EntityId id, 
         f.helpless = true;
         say(world, id, "is helpless (no tentacle can strike)");
     }
+    f.can_spit = can_spit(world, id, f, player, time, rng);
+}
+
+bool MingXiao::can_spit(const sim::World& world, sim::EntityId id, const Fight& f, const sim::Player& player,
+                        float time, std::mt19937& rng) const {
+    // COND_VMING_XIAO_CAN_ATTACK_SPIT (0x10394ef5): the player farther than
+    // 200 units (m_flPlayerDistance, origin to origin), no proxy of hers in
+    // the way (m_bBlockedByFriend), her ranged weapon and an enemy, its next
+    // shot due (0x10252450), her spit's time come (m_flSpitAttackTimer), and
+    // her weapon's two lines from her place (WeaponLOSCondition) to the
+    // player's body target moved 0.3 of their width to either side, across
+    // the way from her.
+    const auto* npc = dynamic_cast<const sim::Npc*>(world.entity(id));
+    const sim::MingXiaoState* state = npc ? npc->ming_xiao() : nullptr;
+    if (!state || !spit_ || !f.enemy || player.dead()) {
+        return false;
+    }
+    const formats::Vec3 at = npc->position(), feet = player.feet();
+    if (distance(at, feet) <= kSpitReach || state->blocked_by_friend || time < f.weapon_next ||
+        world.time() < state->spit_timer) {
+        return false;
+    }
+    const formats::Vec3 target = body_target(player, feet, rng);
+    formats::Vec3 side{target[1] - at[1], at[0] - target[0], 0};
+    const float across = std::hypot(side[0], side[1]);
+    if (across > 0.0f) {
+        side = {side[0] / across, side[1] / across, 0};
+    }
+    const float off = (player.maxs()[0] - player.mins()[0]) * kSpitSide;
+    for (const float way : {1.0f, -1.0f}) {
+        const formats::Vec3 to{target[0] + side[0] * off * way, target[1] + side[1] * off * way, target[2]};
+        if (!shot_clear(world, id, player, at, to)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+formats::Vec3 MingXiao::body_target(const sim::Player& player, const formats::Vec3& at,
+                                    std::mt19937& rng) const {
+    const float view = player.eye()[2] - player.feet()[2];
+    return {at[0], at[1], at[2] + view * uniform(rng, 0.5f, 1.0f)};
 }
 
 bool MingXiao::interrupted(const Fight& f) const {
-    // The schedules' interrupts (scheds.txt): her tentacles' blows (and the
-    // spit, not built yet) cut the chase, the circling and the waits short;
-    // the chase also the sight of the player. The blows, the charge and the
-    // hits run to their end.
-    const bool attack = std::any_of(f.can_attack.begin(), f.can_attack.end(), [](bool b) { return b; });
+    // The schedules' interrupts (scheds.txt): her tentacles' blows and the
+    // spit cut the chase, the circling and the waits short; the chase also
+    // the sight of the player. The blows, the charge, the spit and the hits
+    // run to their end.
+    const bool attack =
+        f.can_spit || std::any_of(f.can_attack.begin(), f.can_attack.end(), [](bool b) { return b; });
     switch (f.sched) {
     case Sched::None:
         return true;
@@ -609,6 +661,7 @@ bool MingXiao::interrupted(const Fight& f) const {
     case Sched::Charge:
     case Sched::HitInHead:
     case Sched::HitInTentacle:
+    case Sched::Spit:
         return false;
     }
     return false;
@@ -634,7 +687,10 @@ MingXiao::Sched MingXiao::select(sim::World& world, const sim::Player& player, s
             return Sched::TentacleAttack;
         }
     }
-    // (Then the spit: not built yet.) The player out of sight: after them.
+    // Then her spit; the player out of sight: after them.
+    if (f.can_spit) {
+        return Sched::Spit;
+    }
     if (f.occluded) {
         return Sched::ChaseLkp;
     }
@@ -677,20 +733,15 @@ std::optional<formats::Vec3> MingXiao::los_place(const sim::World& world, sim::E
     for (auto it = locked_nodes_.begin(); it != locked_nodes_.end();) {
         it = it->second <= time ? locked_nodes_.erase(it) : std::next(it);
     }
-    const formats::Vec3 eyes = sim::npc_eye(world, *e), at = e->position();
-    const formats::Vec3 eye_offset{eyes[0] - at[0], eyes[1] - at[1], eyes[2] - at[2]};
     const formats::Vec3 view{player.eye()[0] - player.feet()[0], player.eye()[1] - player.feet()[1],
                              player.eye()[2] - player.feet()[2]};
     const formats::Vec3 threat_eye{f.known[0] + view[0], f.known[1] + view[1], f.known[2] + view[2]};
     // IsValidShootPosition (0x1028b0b0): she holds no hint, so any node.
-    // TestShootPosition (0x1026fbe0): her weapon's line from there.
+    // TestShootPosition (0x1026fbe0): her weapon's line as if she stood on
+    // the node (its place for her hull, 0x102fb0d0).
     const auto node = graph_->los_node(
         world, id, f.known, kLosMin, kLosMax, [&](std::size_t n) { return locked_nodes_.contains(n); },
-        [&](const formats::Vec3& place) {
-            const formats::Vec3 from{place[0] + eye_offset[0], place[1] + eye_offset[1],
-                                     place[2] + eye_offset[2]};
-            return shot_clear(world, id, player, from, threat_eye);
-        });
+        [&](const formats::Vec3& place) { return shot_clear(world, id, player, place, threat_eye); });
     if (!node) {
         return std::nullopt;
     }
@@ -699,11 +750,13 @@ std::optional<formats::Vec3> MingXiao::los_place(const sim::World& world, sim::E
 }
 
 bool MingXiao::shot_clear(const sim::World& world, sim::EntityId id, const sim::Player& player,
-                          const formats::Vec3& from, const formats::Vec3& to) const {
-    // WeaponLOSCondition (0x1024f3d0): a line through what stops a shot,
+                          const formats::Vec3& place, const formats::Vec3& to) const {
+    // CWeaponRanged's WeaponLOSCondition (0x1024f330): from her shoot
+    // position at `place` (Weapon_ShootPosition, 0x103338c0: 55 units up),
+    // a line through what stops a shot (0x1024f3d0: MASK_SHOT, 0x46004003),
     // past herself: clear, or meeting her enemy (or a character she hates:
-    // OpenBL's NPCs hate only the player). *Inferred:* the line starts at
-    // her eyes moved there (her shoot position).
+    // OpenBL's NPCs hate only the player).
+    const formats::Vec3 from{place[0], place[1], place[2] + kShootHeight};
     const sim::Trace t = world.trace(from, to, {0, 0, 0}, {0, 0, 0}, kShot, id);
     return t.fraction >= 1.0f || (t.entity >= 0 && static_cast<sim::EntityId>(t.entity) == player.id());
 }
@@ -723,8 +776,10 @@ void MingXiao::begin(sim::World& world, NpcActions& actions, sim::Player& player
                                              "keeps her distance",
                                              "waits, with no room",
                                              "reels from a blow to the head",
-                                             "reels from a lost tentacle"};
-    if (s != f.sched || s == Sched::TentacleAttack || s == Sched::HitInTentacle || s == Sched::HitInHead) {
+                                             "reels from a lost tentacle",
+                                             "spits"};
+    if (s != f.sched || s == Sched::TentacleAttack || s == Sched::HitInTentacle || s == Sched::HitInHead ||
+        s == Sched::Spit) {
         say(world, id, kNames[static_cast<int>(s)]);
     }
     f.sched = s;
@@ -749,6 +804,7 @@ void MingXiao::begin(sim::World& world, NpcActions& actions, sim::Player& player
         return;
     case Sched::TentacleAttack:
     case Sched::Charge:
+    case Sched::Spit:
         // TASK_FACE_ENEMY first.
         loop(world, actions, id, f, "ACT_IDLE", time);
         return;
@@ -1040,6 +1096,37 @@ void MingXiao::run(sim::World& world, NpcActions& actions, sim::Player& player, 
         strike(world, player, id, f, time, dt, blows);
         return;
     }
+    case Sched::Spit: {
+        if (f.step == 0) {
+            // TASK_FACE_ENEMY, then TASK_VMING_XIAO_ATTACK_SPIT's start: her
+            // ranged weapon made active, ACT_RANGE_ATTACK1 played (its event
+            // 3031 spits), her next spit not before her spit delay from now
+            // (0x10397f70).
+            if (!face()) {
+                return;
+            }
+            auto* npc = dynamic_cast<sim::Npc*>(e);
+            sim::MingXiaoState* state = npc ? npc->ming_xiao() : nullptr;
+            f.melee_up = false;
+            const float rate = set_activity(world, id, f, "ACT_RANGE_ATTACK1");
+            const auto info = actions.sequence(world, id, "ACT_RANGE_ATTACK1");
+            if (!state || !info ||
+                !actions.play(world, id, {"ACT_RANGE_ATTACK1"}, time, std::nullopt, false, rate)) {
+                finish();
+                return;
+            }
+            state->spit_timer = world.time() + sim::ming_xiao_spit_delay(rules, *state);
+            f.until = time + info->duration / rate;
+            f.step = 1;
+            return;
+        }
+        // Its RunTask: turned to the enemy as it plays; done as it ends.
+        face();
+        if (time >= f.until) {
+            finish();
+        }
+        return;
+    }
     case Sched::ChaseLkp: {
         if (!f.goal) {
             // TASK_GET_DIRECTED_PATH_TO_ENEMY_LKP 2.0: where they were going.
@@ -1117,9 +1204,8 @@ void MingXiao::run(sim::World& world, NpcActions& actions, sim::Player& player, 
     }
 }
 
-void MingXiao::event(sim::World& world, sim::EntityId id, Fight& f, std::int32_t number,
-                     const std::string& options) {
-    (void)f;
+void MingXiao::event(sim::World& world, const sim::Player& player, sim::EntityId id, Fight& f,
+                     std::int32_t number, const std::string& options, float time, std::mt19937& rng) {
     // HandleAnimEvent (0x10392a70) passes the rest to the troika's. Her
     // Rear_Up's 1005 (SCRIPT_EVENT_SENTENCE): a sentence of the group named
     // (MX_CHARGE_ROAR: exert_heavy_1 to 3), as Source's base plays it
@@ -1128,6 +1214,182 @@ void MingXiao::event(sim::World& world, sim::EntityId id, Fight& f, std::int32_t
     if (number == 1005 && !options.empty()) {
         sim::play_sentence(world, id, options, 1.0f, 80);
     }
+    // Her Spit Attack's 3031: Ming_xiao_vomit_emitter at her mouth
+    // (0x102c42a0 at Bip01 MouthRoot, attach type 2), then the base's, which
+    // hands it to the weapon she holds: her spit's shot.
+    if (number == 3031) {
+        effects_.push_back({"Ming_xiao_vomit_emitter", id, false, 3.0f, "Bip01 MouthRoot", std::nullopt});
+        if (!f.melee_up) {
+            spit(world, player, id, f, time, rng);
+        }
+    }
+}
+
+void MingXiao::spit(sim::World& world, const sim::Player& player, sim::EntityId id, Fight& f, float time,
+                    std::mt19937& rng) {
+    // Her ranged weapon's shot (CWeaponRanged, 0x102387b0): its attack_npc
+    // sound and one spit (FireBullets: its projectile,
+    // vampireprojectile_mingxiaospit) from her shoot position, her place 55
+    // units up (Weapon_ShootPosition), aimed by her own aim (0x10395d00):
+    // the base's target (0x10278650: where she last knew the player, raised
+    // as their body target is above their place) 20 units higher; off by
+    // the spread each way. Its next shot not before Attack_Rate from now
+    // (*inferred*: the weapon's write not read).
+    const sim::Entity* e = world.entity(id);
+    if (!e || !spit_) {
+        return;
+    }
+    f.weapon_next = time + spit_rate_;
+    sim::play_item_sound(world, spit_item_, "attack_npc", id);
+    const formats::Vec3 at = e->position();
+    const formats::Vec3 muzzle{at[0], at[1], at[2] + kShootHeight};
+    formats::Vec3 target = body_target(player, f.known, rng);
+    target[2] += kSpitAimUp;
+    formats::Vec3 aim{target[0] - muzzle[0], target[1] - muzzle[1], target[2] - muzzle[2]};
+    const float len = std::max(std::sqrt(aim[0] * aim[0] + aim[1] * aim[1] + aim[2] * aim[2]), 1e-3f);
+    aim = {aim[0] / len, aim[1] / len, aim[2] / len};
+    formats::Vec3 right{aim[1], -aim[0], 0};
+    const float rl = std::max(std::hypot(right[0], right[1]), 1e-3f);
+    right = {right[0] / rl, right[1] / rl, 0};
+    const formats::Vec3 up{right[1] * aim[2] - right[2] * aim[1], right[2] * aim[0] - right[0] * aim[2],
+                           right[0] * aim[1] - right[1] * aim[0]};
+    // Source's spread: two halves of a unit's worth each way, added.
+    const float x = uniform(rng, -0.5f, 0.5f) + uniform(rng, -0.5f, 0.5f);
+    const float y = uniform(rng, -0.5f, 0.5f) + uniform(rng, -0.5f, 0.5f);
+    formats::Vec3 dir{};
+    for (int k = 0; k < 3; ++k) {
+        dir[k] = aim[k] + x * kSpitSpread * right[k] + y * kSpitSpread * up[k];
+    }
+    const float dl = std::sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
+    dir = {dir[0] / dl, dir[1] / dl, dir[2] / dl};
+    Spit s;
+    s.number = ++spit_number_;
+    s.attacker = id;
+    s.position = muzzle;
+    s.direction = dir;
+    // Its speed, divided while the player's Celerity slows the shots.
+    s.speed = spit_speed_ / std::max(slow_bullets_, 1.0f);
+    s.left = kSpitReachMax;
+    spits_.push_back(s);
+    say(world, id, "spits at the player");
+}
+
+void MingXiao::fly(sim::World& world, sim::Player& player, float time, float dt,
+                   std::vector<NpcBlow>& blows) {
+    // Her spits (CVampireProjectile's flight, PerformCustomPhysics
+    // 0x101ee850, as the second Tzimisce creation's bolts): on along their
+    // lines at their speed. One that meets the player's box, or another
+    // character's hull before it, strikes them (the player's hitboxes then
+    // decide the damage: NpcBlow::shot) and sticks on them (its Touch). One
+    // that meets the world first leaves its impact there (its Touch, not
+    // having struck anyone: Ming_xiao_vomit_impact_emitter where it is) and
+    // is gone (*OpenBL's*: the base's Touch leaves a sticking projectile in
+    // the world a while, its removal not read; it draws nothing there).
+    const formats::Vec3 feet = player.feet();
+    const formats::Vec3 lo{feet[0] + player.mins()[0], feet[1] + player.mins()[1],
+                           feet[2] + player.mins()[2]};
+    const formats::Vec3 hi{feet[0] + player.maxs()[0], feet[1] + player.maxs()[1],
+                           feet[2] + player.maxs()[2]};
+    constexpr std::int32_t kSpitMask = sim::contents::Solid | sim::contents::Moveable;
+    const auto shot_line = [](const Spit& s, float on) {
+        return std::array<formats::Vec3, 2>{s.position, formats::Vec3{s.position[0] + s.direction[0] * on,
+                                                                      s.position[1] + s.direction[1] * on,
+                                                                      s.position[2] + s.direction[2] * on}};
+    };
+    for (auto it = spits_.begin(); it != spits_.end();) {
+        Spit& s = *it;
+        if (s.stuck_on != sim::kNoEntity) {
+            // Its Think (0x103f1b60): at its time the slow is off whom it
+            // holds, and it is gone. Till then it goes where they go.
+            if (time >= s.until) {
+                unstick(world, player, s);
+                it = spits_.erase(it);
+                continue;
+            }
+            const sim::Entity* on = world.entity(s.stuck_on);
+            const std::optional<formats::Vec3> base =
+                s.stuck_on == player.id() ? std::optional<formats::Vec3>(feet)
+                : on && !on->removed()    ? std::optional<formats::Vec3>(on->position())
+                                          : std::nullopt;
+            if (base) {
+                s.position = {(*base)[0] + s.offset[0], (*base)[1] + s.offset[1], (*base)[2] + s.offset[2]};
+            }
+            ++it;
+            continue;
+        }
+        const float step = std::min(s.speed * dt, s.left);
+        const formats::Vec3 to{s.position[0] + s.direction[0] * step, s.position[1] + s.direction[1] * step,
+                               s.position[2] + s.direction[2] * step};
+        const sim::Trace wall = world.trace(s.position, to, {0, 0, 0}, {0, 0, 0}, kSpitMask, s.attacker);
+        const auto t = player.dead() ? std::nullopt : line_box(s.position, s.direction, step, lo, hi);
+        const sim::Trace body =
+            world.trace(s.position, to, {0, 0, 0}, {0, 0, 0}, sim::contents::Monster, s.attacker);
+        const auto victim = static_cast<sim::EntityId>(body.entity);
+        if (body.fraction < wall.fraction && body.entity >= 0 && victim != player.id() &&
+            world.character(victim) && (!t || body.fraction * step < *t)) {
+            blows.push_back({s.attacker, nullptr, nullptr, std::nullopt,
+                             shot_line(s, body.fraction * step + 64.0f), victim});
+            const float on = body.fraction * step;
+            s.position = {s.position[0] + s.direction[0] * on, s.position[1] + s.direction[1] * on,
+                          s.position[2] + s.direction[2] * on};
+            stick(world, player, s, victim, time);
+            ++it;
+            continue;
+        }
+        if (t && *t <= wall.fraction * step) {
+            // The line on through the player's box, for their hitboxes.
+            blows.push_back({s.attacker, nullptr, nullptr, std::nullopt, shot_line(s, step + 64.0f)});
+            s.position = {s.position[0] + s.direction[0] * *t, s.position[1] + s.direction[1] * *t,
+                          s.position[2] + s.direction[2] * *t};
+            stick(world, player, s, player.id(), time);
+            ++it;
+            continue;
+        }
+        s.left -= step;
+        if (wall.fraction < 1.0f || s.left <= 0) {
+            if (wall.fraction < 1.0f && !wall.start_solid) {
+                effects_.push_back({"Ming_xiao_vomit_impact_emitter", s.attacker, false, 3.0f, {}, wall.end});
+                world_hits_.push_back({s.attacker, wall});
+                say(world, s.attacker, "misses: her spit meets the world");
+            }
+            it = spits_.erase(it);
+            continue;
+        }
+        s.position = to;
+        ++it;
+    }
+}
+
+void MingXiao::stick(sim::World& world, sim::Player& player, Spit& s, sim::EntityId on, float time) {
+    // Its Touch (0x103f1950) on a combat character, holding no one yet: its
+    // Think in 7 s; them slowed (BeginSlowEntity, 0x103326b0: their
+    // Encumbrance 500 more); Ming_xiao_vomit_player_emitter over their body
+    // (0x101d26b0, attach type 1) and, the player, Ming_xiao_hud_vomit_emitter
+    // in their view (0x101d2780, attach type 14); then the base's, which
+    // sticks it on them (projectile_sticks).
+    const bool me = on == player.id();
+    const sim::Entity* e = world.entity(on);
+    const formats::Vec3 base = me ? player.feet() : e ? e->position() : s.position;
+    s.stuck_on = on;
+    s.offset = {s.position[0] - base[0], s.position[1] - base[1], s.position[2] - base[2]};
+    s.until = time + kSpitSlowSeconds;
+    if (sim::Character* c = me ? player.character() : world.character(on)) {
+        c->add("Encumbrance", static_cast<int>(kSpitSlow));
+    }
+    effects_.push_back({"Ming_xiao_vomit_player_emitter", on, true, kSpitEffectSeconds});
+    if (me) {
+        effects_.push_back(
+            {"Ming_xiao_hud_vomit_emitter", on, false, kSpitEffectSeconds, {}, std::nullopt, true});
+    }
+    const std::string whom = me ? "the player" : e ? name_of(*e) : "someone";
+    say(world, s.attacker, "slows " + whom + " with her spit");
+}
+
+void MingXiao::unstick(sim::World& world, sim::Player& player, const Spit& s) {
+    // EndSlowEntity (0x103327f0): their Encumbrance 500 less.
+    if (sim::Character* c = s.stuck_on == player.id() ? player.character() : world.character(s.stuck_on)) {
+        c->add("Encumbrance", -static_cast<int>(kSpitSlow));
+    }
 }
 
 std::vector<NpcBlow> MingXiao::update(sim::World& world, NpcActions& actions, sim::Player& player, float time,
@@ -1135,6 +1397,13 @@ std::vector<NpcBlow> MingXiao::update(sim::World& world, NpcActions& actions, si
                                       const std::function<bool(sim::EntityId)>& taken,
                                       const BonePosition& bone_position) {
     std::vector<NpcBlow> blows;
+    if (std::exchange(fresh_, false)) {
+        // OpenBL's (as game::TzimisceHeadClaw's): a new map or a loaded game
+        // starts unslowed (her spits are not carried over nor saved).
+        if (sim::Character* me = player.character(); me && me->current("Encumbrance") > 0) {
+            me->set("Encumbrance", 0);
+        }
+    }
     // Her weapons, once.
     if (!weapons_read_ && world.rules()) {
         for (const sim::EntityId id : world.find_by_class("npc_VMingXiao")) {
@@ -1147,6 +1416,18 @@ std::vector<NpcBlow> MingXiao::update(sim::World& world, NpcActions& actions, si
             spit_ = weapon_of(*world.rules(), ranged);
             melee_item_ = melee;
             spit_item_ = ranged;
+            if (const auto def = world.rules()->item_defs.find(ranged);
+                def != world.rules()->item_defs.end()) {
+                spit_speed_ = def->second.projectile_velocity;
+                spit_particles_ = def->second.projectile_particles;
+                if (!def->second.activations.empty()) {
+                    const std::string_view rate =
+                        formats::vdata_field(def->second.activations[def->second.primary()], "Attack_Rate");
+                    if (!rate.empty()) {
+                        spit_rate_ = static_cast<float>(std::atof(std::string(rate).c_str()));
+                    }
+                }
+            }
             weapons_read_ = true;
             break;
         }
@@ -1173,7 +1454,7 @@ std::vector<NpcBlow> MingXiao::update(sim::World& world, NpcActions& actions, si
     for (const NpcActions::ModelEvent& ev :
          actions.take_model_events([this](sim::EntityId id) { return fights_.contains(id); })) {
         if (const auto it = fights_.find(ev.npc); it != fights_.end() && !it->second.dead_seen) {
-            event(world, ev.npc, it->second, ev.id, ev.options);
+            event(world, player, ev.npc, it->second, ev.id, ev.options, time, rng);
         }
     }
     for (auto it = fights_.begin(); it != fights_.end();) {
@@ -1246,7 +1527,7 @@ std::vector<NpcBlow> MingXiao::update(sim::World& world, NpcActions& actions, si
         }
         if (time >= f.next_think) {
             f.next_think = time + kThink;
-            gather(world, player, id, f, time);
+            gather(world, player, id, f, time, rng);
             world.perception().set_fighting(id, f.state == State::Combat);
             // SelectIdealState (0x103945a0): combat with an enemy, else idle.
             const State ideal = f.enemy && !f.lost && !player.dead() ? State::Combat : State::Idle;
@@ -1264,6 +1545,7 @@ std::vector<NpcBlow> MingXiao::update(sim::World& world, NpcActions& actions, si
             begin(world, actions, player, id, f, select(world, player, id, f, rng), time, rng);
         }
     }
+    fly(world, player, time, dt, blows);
     return blows;
 }
 

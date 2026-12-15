@@ -670,7 +670,10 @@ TEST_CASE("Ming Xiao's fight: once the monster she strikes with her tentacles, c
             world.advance(1.0 / 60.0);
             for (const game::NpcBlow& b :
                  fight.update(world, actions, player, t, 1.0f / 60.0f, rng, nullptr)) {
-                REQUIRE(b.attack);
+                if (!b.attack) {
+                    CHECK(b.shot); // Her spit (the next case).
+                    continue;
+                }
                 const sim::MeleeWeapon* w = fight.weapon(id);
                 REQUIRE(w);
                 if (b.attack->label == "charge_attack") {
@@ -827,4 +830,159 @@ TEST_CASE("Ming Xiao's fight: the line-of-sight node is the nearest to her with 
     CHECK_FALSE(graph->los_node(
         world, id, threat, 65.0f, 1024.0f, [](std::size_t) { return false; },
         [](const formats::Vec3&) { return false; }));
+}
+
+TEST_CASE("Ming Xiao's fight: she spits at the player beyond her tentacles' reach, and her spit sticks on "
+          "them and slows them for 7 s") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const Rules rules = Rules::load(fs);
+    const formats::BspFile bsp = formats::parse_bsp(*fs.read("maps/ch_temple_4.bsp"));
+    World world(bsp);
+    world.set_files(&fs);
+    world.set_rules(&rules);
+    world.start();
+    Player& player = world.spawn_player();
+    player.unkillable = true;
+    const EntityId id = world.find("MingXiao2").front();
+    auto* ming = dynamic_cast<Npc*>(world.entity(id));
+    REQUIRE(ming);
+    world.advance(0.1);
+    REQUIRE(world.fire_input(id, "StartTransformation", {}, kNoEntity, kNoEntity));
+    world.advance(2.2);
+    REQUIRE(ming->ming_transformed());
+    MingXiaoState* state = ming->ming_xiao();
+    REQUIRE(state);
+    // Her first spit not before SpitAttackTime (15 s with her six
+    // tentacles) from her spawn.
+    CHECK(state->spit_timer > world.time() + 10.0);
+    state->spit_timer = world.time(); // (Due now.)
+
+    game::NpcActions actions(fs);
+    game::MingXiao fight(fs);
+    fight.reset("ch_temple_4");
+    std::mt19937 rng(11);
+    float t = 1.0f;
+    std::vector<std::string> log;
+    std::vector<game::MingXiao::Effect> effects;
+    int shots = 0, others = 0;
+    const auto run = [&](float seconds) {
+        for (const float end = t + seconds; t < end; t += 1.0f / 60.0f) {
+            world.advance(1.0 / 60.0);
+            for (const game::NpcBlow& b :
+                 fight.update(world, actions, player, t, 1.0f / 60.0f, rng, nullptr)) {
+                if (!b.attack && b.shot && b.victim == kNoEntity) {
+                    ++shots;
+                } else {
+                    ++others;
+                }
+            }
+            actions.update(world, t);
+            for (std::string& line : fight.take_log()) {
+                log.push_back(std::move(line));
+            }
+            for (game::MingXiao::Effect& fx : fight.take_effects()) {
+                effects.push_back(std::move(fx));
+            }
+        }
+    };
+    const auto said = [&](std::string_view what) {
+        return std::count_if(log.begin(), log.end(),
+                             [&](const std::string& l) { return l.find(what) != std::string::npos; });
+    };
+    const auto all = [&] {
+        std::string s;
+        for (const std::string& l : log) {
+            s += l + "\n";
+        }
+        return s;
+    };
+    const auto played = [&](std::string_view name) {
+        return std::find_if(effects.begin(), effects.end(),
+                            [&](const game::MingXiao::Effect& fx) { return fx.name == name; });
+    };
+
+    // The way from her with the most room: the player 350 units down it,
+    // past her front tentacles' 300 (her back ones throw only what they
+    // carry), with her lines of fire clear.
+    constexpr std::int32_t kMask =
+        contents::Solid | contents::Window | contents::Grate | contents::Moveable | contents::MonsterClip;
+    const formats::Vec3 home = ming->position();
+    float best = 0.0f, yaw = 0.0f;
+    for (int i = 0; i < 32; ++i) {
+        const float y = static_cast<float>(i) * 11.25f / 57.29577951308232f;
+        const formats::Vec3 from{home[0], home[1], home[2] + 4.0f};
+        const formats::Vec3 to{from[0] + std::cos(y) * 600.0f, from[1] + std::sin(y) * 600.0f, from[2]};
+        const Trace tr = world.trace(from, to, {-16, -16, 0}, {16, 16, 72}, kMask, id);
+        if (!tr.start_solid && tr.fraction * 600.0f > best) {
+            best = tr.fraction * 600.0f;
+            yaw = y;
+        }
+    }
+    CAPTURE(best);
+    REQUIRE(best >= 380.0f);
+    ming->face(world, yaw * 57.29577951308232f);
+    REQUIRE(player.teleport(
+        world, {home[0] + std::cos(yaw) * 350.0f, home[1] + std::sin(yaw) * 350.0f, home[2] + 2.0f}));
+    player.move(world, {}, 1.0f / 60.0f);
+    Character* me = player.character();
+    REQUIRE(me);
+    const int encumbrance = me->current("Encumbrance");
+    CHECK(encumbrance == 0);
+
+    // She spits: Spit Attack (ACT_RANGE_ATTACK1), its 3031 the vomit at her
+    // mouth and the shot; her next spit 15 s off.
+    for (int i = 0; i < 40 && said("spits at the player") == 0; ++i) {
+        run(0.1f);
+    }
+    INFO(all());
+    REQUIRE(said("spits at the player") == 1);
+    CHECK(said("strikes with tentacle") == 0);
+    CHECK(state->spit_timer > world.time() + 13.0);
+    const auto mouth = played("Ming_xiao_vomit_emitter");
+    REQUIRE(mouth != effects.end());
+    CHECK(mouth->on == id);
+    CHECK(mouth->bone == "Bip01 MouthRoot");
+    REQUIRE(fight.spits().size() == 1);
+    const game::MingXiao::Spit spit = fight.spits().front();
+    CHECK(spit.speed == doctest::Approx(750.0f));
+    CHECK(spit.position[2] == doctest::Approx(home[2] + 55.0f).epsilon(0.02));
+    CHECK(fight.spit_particles() == "Ming_xiao_vomit_projectile_emitter");
+
+    // 350 units at 750 a second: it strikes the player and sticks on them,
+    // its dice the spit's, its slow on them (Encumbrance 500 more), the
+    // vomit over their body and in their view.
+    run(1.0f);
+    CHECK(shots == 1);
+    CHECK(others == 0);
+    CHECK(said("slows the player with her spit") == 1);
+    CHECK(me->current("Encumbrance") == encumbrance + 500);
+    REQUIRE(fight.spits().size() == 1);
+    CHECK(fight.spits().front().stuck_on == player.id());
+    const auto body = played("Ming_xiao_vomit_player_emitter");
+    REQUIRE(body != effects.end());
+    CHECK(body->on == player.id());
+    CHECK(body->tree);
+    const auto view = played("Ming_xiao_hud_vomit_emitter");
+    REQUIRE(view != effects.end());
+    CHECK(view->screen);
+    REQUIRE(fight.spit_weapon());
+    CHECK(fight.spit_item() == "item_w_mingxiao_spit");
+
+    // Stuck, it goes where they go.
+    REQUIRE(player.teleport(
+        world, {home[0] + std::cos(yaw) * 330.0f, home[1] + std::sin(yaw) * 330.0f, home[2] + 2.0f}));
+    run(0.1f);
+    REQUIRE(fight.spits().size() == 1);
+    const formats::Vec3 held = fight.spits().front().position;
+    const formats::Vec3 feet = player.feet();
+    CHECK(std::hypot(held[0] - feet[0], held[1] - feet[1]) < 40.0f);
+
+    // 7 s after it struck, the slow is off and it is gone.
+    run(7.0f);
+    CHECK(fight.spits().empty());
+    CHECK(me->current("Encumbrance") == encumbrance);
 }

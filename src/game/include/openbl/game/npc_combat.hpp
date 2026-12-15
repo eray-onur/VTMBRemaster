@@ -167,6 +167,12 @@ formats::Vec3 cover_stand(const sim::CoverHint& hint, const formats::Vec3& floor
 // movement: Source's AutoMovement stops at whoever it meets).
 void npc_step(sim::World& world, sim::Entity& e, float dx, float dy, bool aside = true);
 
+// Where along `dir` (a unit vector) from `from`, within `length`, the
+// segment enters the box [lo, hi]; nothing if it misses (a projectile
+// meeting the player's box).
+std::optional<float> line_box(const formats::Vec3& from, const formats::Vec3& dir, float length,
+                              const formats::Vec3& lo, const formats::Vec3& hi);
+
 class NpcCombat {
 public:
     explicit NpcCombat(const vfs::GameFileSystem& files) : files_(files) {}

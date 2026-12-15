@@ -132,7 +132,7 @@ Where OpenBL differs, and what is not built yet:
 Once she is the monster, `game::MingXiao` runs her fight: her own conditions, states and schedules on the troika's. Before her change, OpenBL's conversation and scripts keep her. The double of her change and her proxies are left out (proxies: not built yet). Nothing else fights for her: `game::NpcCombat` and `game::NpcReactions` leave the class alone.
 
 **Each think** (0.1 s), as `CAI_BaseNPC` runs it:
-1. **Her conditions.** The player is her enemy once she hates them (her change's `D_HT`) or they strike her. She sees them as `sim::Perception` does, or when they touch her. `COND_ENEMY_OCCLUDED` is set when the line from her eyes to the player's (the sight mask, past her) is not clear and does not meet them (`FVisible`, whatever her facing). Then her own (`GatherConditions`, `0x10394e40`), outside the idle state: for each tentacle, `CAN_ATTACK_*` when it can strike at all and one of its blows is made from where she stands. When none can strike at all, `MELEE_HELPLESS`, which nothing clears.
+1. **Her conditions.** The player is her enemy once she hates them (her change's `D_HT`) or they strike her. She sees them as `sim::Perception` does, or when they touch her. `COND_ENEMY_OCCLUDED` is set when the line from her eyes to the player's (the sight mask, past her) is not clear and does not meet them (`FVisible`, whatever her facing). Then her own (`GatherConditions`, `0x10394e40`), outside the idle state: for each tentacle, `CAN_ATTACK_*` when it can strike at all and one of its blows is made from where she stands. When none can strike at all, `MELEE_HELPLESS`, which nothing clears. Then `CAN_ATTACK_SPIT` when she can spit (below).
 2. **Her state** (`SelectIdealState`, `0x103945a0`): combat with an enemy, else idle. A new state picks a schedule.
 3. **Her schedule's interrupts** (below). One met picks a schedule. A schedule over picks the next at once.
 
@@ -145,7 +145,7 @@ Once she is the monster, `game::MingXiao` runs her fight: her own conditions, st
 **Her choice in combat** (`SelectSchedule`, `0x103941e0`), the first that applies:
 1. A back tentacle's throw (not built yet).
 2. The first tentacle, 0 to 5, that can strike: `TENTACLE_ATTACK_*`.
-3. The spit (not built yet).
+3. She can spit: `ATTACK_SPIT`.
 4. The player occluded: `CHASE_ENEMY_LKP`.
 5. A prop to pick up, a proxy closing in (not built yet).
 6. Cornered (`ming_xiao_charge`, 1): the player within 120 units.
@@ -162,6 +162,7 @@ Once she is the monster, `game::MingXiao` runs her fight: her own conditions, st
 | `HOLD_DISTANCE` | Her ideal range plus up to 50 (`TASK_ADD_SPECIAL_DISTANCE_ACCUM_RND`). She circles the player (`TASK_CIRCLE_ENEMY`, `0x102a6c6c`) for 1 to 3 s. | any tentacle's blow, the spit |
 | `HOLD_DISTANCE_FAILED`, `CHASE_ENEMY_LKP_FAILED` | Faces the player, `ACT_IDLE`, 0.5 to 1 s. | any tentacle's blow, the spit |
 | `CHASE_ENEMY_LKP` | Runs (tolerance 24) to a node she could shoot the player from. None: `_FAILED`. Then she runs on to where they were heading (`TASK_GET_DIRECTED_PATH_TO_ENEMY_LKP` 2.0; a failure just ends it). | seeing the player, any blow, the spit |
+| `ATTACK_SPIT` | Faces the player, then [her spit](#her-spit). | nothing |
 | `HIT_IN_HEAD`, `HIT_IN_TENTACLE` | Forced by [her damage](#her-damage) whatever she was doing. One pass of `ACT_HIT_HEAD` (`hit_yaw` −90 to 90) or `ACT_HIT_TORSO`. Then she faces the player, idle for 0.5 to 1.5 s or 0.25 to 0.75 s. | nothing |
 
 **`hit_yaw` for the tentacle's hit** (`0x1039332c`) is the yaw from the lost tentacle's bone to her origin in the world (`UTIL_VecToYaw`, 0 to 360), negated, −15 to 15 off. It is not taken against her facing, so the reel's direction is wrong for most facings. Kept ([ORIGINAL_ISSUES.md](../ORIGINAL_ISSUES.md)).
@@ -172,6 +173,8 @@ Once she is the monster, `game::MingXiao` runs her fight: her own conditions, st
 - While it plays (`0x10393930`) she keeps turning to the player. Once it is over, her spit (`item_w_mingxiao_spit`) is active again.
 
 **Her weapons.** A tentacle's blow lands with her melee weapon's dice. The charge's blows land with the spit's, since she holds the spit then. Kept ([ORIGINAL_ISSUES.md](../ORIGINAL_ISSUES.md)).
+
+**Her shoot position.** Her weapon's lines and shots leave from 55 units above the place in question (`Weapon_ShootPosition`, `0x103338c0`). It would use the active weapon's `muzzleflash` attachment, but her spit's `w_null.mdl` has no bones. So it falls back on `m_HackedGunPos`, which `NPCInit` sets to 0 0 55 (`0x10298e18`). Her ranged weapon's `WeaponLOSCondition` (`CWeaponRanged`, `0x1024f330`) takes the place she would stand, adds that, and traces from there (`0x1024f3d0`).
 
 **Blocking** (`WasMeleeBlocked`, [melee.md](melee.md)). She may dodge or block only while she holds her melee weapon, during a tentacle's blow. Her vt+0x510 is the troika's (`0x1014f7f0`), which always says yes. The blow must come from in front of her, and her reaction must say so. Her model has nothing to play for it. She has no flinch, knockback or flight either: her damage forces her own hits.
 
@@ -189,14 +192,44 @@ Once she is the monster, `game::MingXiao` runs her fight: her own conditions, st
 **The chase's node** (`TASK_GET_PATH_TO_ENEMY_LKP_LOS`, `0x102844d1`, through `FindLos`):
 - `FindLosNode` (`0x10302e50`) searches outward from the node nearest her, nearest her first, over the links she takes, skipping her own node. Locked nodes are skipped too.
 - A node qualifies when it is more than 65 and less than 1024 from where she last knew the player. Those are the least and the most of her spit's ranges (65 to 300, 150 to 1024), within `m_flDistTooFar` (1024).
-- From the node, her weapon's line must be clear (`WeaponLOSCondition`, `0x1024f3d0`): `MASK_SHOT`, past her, from her eyes moved to the node, to the player's eyes over their last known place. Clear, or meeting the player.
+- From the node, her weapon's line must be clear (`TestShootPosition`, `0x1026fbe0`, with the node's place, `0x102fb0d0`): `MASK_SHOT`, past her, from her shoot position on the node to the player's eyes over their last known place. Clear, or meeting the player.
 - She holds no hint, so any node is a valid shoot position (`IsValidShootPosition`, `0x1028b0b0`).
 - The node found is locked for a second.
+
+### Her spit
+
+**Can she spit** (`COND_VMING_XIAO_CAN_ATTACK_SPIT`, `GatherConditions` after her tentacles, `0x10394ef5`):
+- The player is more than 200 units off, origin to origin, and no proxy of hers is in the way.
+- She has her ranged weapon and an enemy. Its next shot is due (`0x10252450`; *inferred:* `Attack_Rate`, 0.25 s, after the last, the weapon's write not read). Her spit's time has come (`m_flSpitAttackTimer`).
+- Two lines of her weapon, from her place, are clear to the player's body target moved 0.3 of the player's width to either side, across the way from her. The body target (`BodyTarget`, `0x10174e60`) is their place raised by their view's height times 0.5 to 1.
+
+**The attack** (`TASK_VMING_XIAO_ATTACK_SPIT`):
+- Her ranged weapon becomes active, and `ACT_RANGE_ATTACK1` (`Spit Attack`) plays at her general rate.
+- Her next spit is due her spit delay from now ([her state](#her-state)).
+- She keeps turning to the player while it plays, and the schedule ends with it.
+
+**Its event 3031** (`0x10392a70`): `Ming_xiao_vomit_emitter` at `Bip01 MouthRoot` (attach type 2), then the base's. The base hands it to her ranged weapon (`CWeaponRanged`, `0x102387b0`): its `attack_npc` sound (`spit_ball.wav`) and one projectile.
+- It leaves from her shoot position.
+- Her aim is her own (`0x10395d00`): the base's target, 20 units higher. The base's target (`0x10278650`) is where she last knew the player, raised as their body target is above their place.
+- So a still, standing player is aimed at 52 to 84 units above their feet. Aimed above their box's 72, about three spits in eight, it passes over them (worked out from the figures, not seen in play).
+- Its spread (`SpreadAngle` 3) is as other shots'.
+
+**The projectile** (`vampireprojectile_mingxiaospit`, `CVampireProjectile_MingXiaoSpit`, vtable `0x104e3284`):
+- It flies straight at `projectile_velocity` (750 units a second), with no gravity. It trails `Ming_xiao_vomit_projectile_emitter` (`projectile_particles`), and its `w_null.mdl` draws nothing. The player's Celerity slows it, as it does other shots ([disciplines.md](disciplines.md#celerity)).
+- Meeting the player's box, or another character's hull first, it strikes them. The player's hitboxes decide its damage, as for any shot ([melee.md](melee.md#a-shots-damage)), with the spit's dice.
+- Its `Touch` (`0x103f1950`) then sticks it on them (`projectile_sticks`), and it goes where they go.
+- That `Touch` also slows them for 7 s: `BeginSlowEntity` (`0x103326b0`) adds 500 to their `Encumbrance`, which divides the player's moves ([tzimisce.md](tzimisce.md#its-line-of-fire)).
+- It plays `Ming_xiao_vomit_player_emitter` over their body (`0x101d26b0`, attach type 1). On the player it also plays `Ming_xiao_hud_vomit_emitter` in the middle of their view (`0x101d2780`, attach type 14). Both give off for their 210 frames, 7 s.
+- At 7 s its `Think` (`0x103f1b60`) takes the 500 off (`EndSlowEntity`, `0x103327f0`) and removes it. Each spit slows on its own, so two stuck spits take 1000.
+- Meeting the world first, it plays `Ming_xiao_vomit_impact_emitter` where it is, with the impact and hole of its `bullet` group (`impact_snd_group`).
+
+### In OpenBL
 
 OpenBL's code:
 - `game::MingXiao::update`, called by the viewer each frame. It returns her blows, resolved as other NPCs' are.
 - `game::NavGraph::los_node`; `sim::kMingXiaoHull`; `game::NpcActions::set_pose`, which carries `hit_yaw` to the renderer (`render::EntityState::poses`).
-- Tests: "Ming Xiao's fight: her rates…", "…once the monster she strikes…" and "…the line-of-sight node…" in `tests/test_ming_xiao.cpp`.
+- Her spit: `game::MingXiao::spits` (in flight, or stuck on whom it struck), `take_world_hits`, `spit_weapon` and `spit_item`. The viewer draws the trails, resolves the spits' blows as shots, and shows their impacts on the world. Her 3031 is hers alone: the viewer's shot for a scripted gunman's 3030 to 3044 passes her by.
+- Tests: "Ming Xiao's fight: her rates…", "…once the monster she strikes…", "…the line-of-sight node…" and "…she spits at the player…" in `tests/test_ming_xiao.cpp`.
 
 Where OpenBL differs:
 - *OpenBL's,* as `game::Tzimisce`:
@@ -205,7 +238,10 @@ Where OpenBL differs:
   - circling turns to its new way at 270° a second.
 - *OpenBL's:* a schedule's failure with no fail schedule of its own picks again (the base's `SCHED_FAIL`).
 - *OpenBL's:* she dies as OpenBL's NPCs do. Her own death is not built yet.
-- *Inferred:* the shot's line from a node starts at her eyes moved there (her shoot position).
+- *OpenBL's:* a spit meeting the world is gone at once. The base's `Touch` (`0x101eec30`) leaves a sticking projectile there until a removal time not read. It draws nothing there.
+- *OpenBL's:* the vomit effects are taken away 9 s after they start, what they gave off faded.
+- *OpenBL's,* as `game::TzimisceHeadClaw`: a new map or a loaded game starts with the player's `Encumbrance` at 0. Her spits are not saved.
+- *Inferred:* a spit takes its weapon's dice and impact whatever she holds when it lands. The base's damage path for a projectile was not read through.
 - *Inferred:* the 1005 sentence plays at volume 1, `SNDLVL_TALKING` (80). The base's handler was not read through.
 
 Leads not acted on:
@@ -213,7 +249,11 @@ Leads not acted on:
 - The nodes' hull offsets, which `FindLosNode` may add to a node's place for her hull. OpenBL uses the node's own place.
 - The links' runtime flag `0x1000` and the search's `nSearchRandomizer`. OpenBL takes neither.
 - `WeaponLOSCondition`'s look through a breakable in the way. OpenBL counts it as blocking.
+- Who plays the spit's `projectile_impact_sound` (`spit_ball_impact.wav`). The field (item info `+0x50070`) is read nowhere found. OpenBL plays none. `spit_ball_loop_in_air.wav` is not named in vampire.dll at all.
+- Whether a slowed NPC moves slower. `BeginSlowEntity` also adds to the character's float at `+0x10a8`, and OpenBL's NPCs do not read `Encumbrance`.
+- The base's target is 30 units lower for a player whose stat 11 of their stat block 3 is 5 (`0x102787a8`). Which stat that is was not found: the blocks' numbering is not stats.txt's order (`BeginSlowEntity`'s `Encumbrance` is stat 26 of block 0, the 34th of `Attributes`). If block 3 is `Active_Disciplines` in order, it is `Active_Protean` 5, the war form on all fours. OpenBL never lowers it.
+- The spit weapon's magazine (1, reload 2.5 s) for an NPC. Her 9 s or more between spits leave it moot.
 
 ## Not built yet
 
-The rest of her fight, in the order it will be built: the spit, the severed tentacle's life and the grub, the proxies, the regrowth, the throws (and pickups), her death, her health bar, and the rest (screen shakes, slime trails, Blood Boil's boss schedules).
+The rest of her fight, in the order it will be built: the severed tentacle's life and the grub, the proxies, the regrowth, the throws (and pickups), her death, her health bar, and the rest (screen shakes, slime trails, Blood Boil's boss schedules).

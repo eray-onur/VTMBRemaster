@@ -689,6 +689,26 @@ void NpcCombat::interrupt(sim::EntityId id) {
     }
 }
 
+std::optional<float> line_box(const formats::Vec3& from, const formats::Vec3& dir, float length,
+                              const formats::Vec3& lo, const formats::Vec3& hi) {
+    float t0 = 0, t1 = length;
+    for (int k = 0; k < 3 && t0 <= t1; ++k) {
+        if (std::abs(dir[k]) < 1e-6f) {
+            if (from[k] < lo[k] || from[k] > hi[k]) {
+                return std::nullopt;
+            }
+            continue;
+        }
+        float a = (lo[k] - from[k]) / dir[k], b = (hi[k] - from[k]) / dir[k];
+        if (a > b) {
+            std::swap(a, b);
+        }
+        t0 = std::max(t0, a);
+        t1 = std::min(t1, b);
+    }
+    return t0 <= t1 ? std::optional(t0) : std::nullopt;
+}
+
 void npc_step(sim::World& world, sim::Entity& e, float dx, float dy, bool aside) {
     // Its class's hull (a rat's is small); the player never blocks a rat
     // (CNPC_VRat's slot 0x110, 0x103ad6d0, true for the player).

@@ -4788,7 +4788,7 @@ private:
                 // "0"), straight ahead the way it faces (OpenBL's: the
                 // original's weapon aims at its enemy; these have none).
                 if (!mine && e && !npc_combat_.fighting(id) &&
-                    !sim::tzimisce_headclaw_class(e->classname())) {
+                    !sim::tzimisce_headclaw_class(e->classname()) && !sim::ming_xiao_class(e->classname())) {
                     const auto muzzle = characters_->attachment_position(ev.entity, "0", true);
                     const formats::Vec3 at = muzzle ? formats::Vec3{(*muzzle)[0], (*muzzle)[1], (*muzzle)[2]}
                                                     : formats::Vec3{e->position()[0], e->position()[1], e->position()[2] + 56.0f};
@@ -5983,6 +5983,37 @@ private:
                 ++it;
             }
         }
+        // Ming Xiao's spits: their trails (their weapon's projectile_particles)
+        // where they fly, and on whom they stick, where they are held; a spit
+        // gone, what its trail gave off lives out its 10 s.
+        std::set<std::uint32_t> spits_flying;
+        for (const game::MingXiao::Spit& sp : ming_xiao_.spits()) {
+            spits_flying.insert(sp.number);
+            auto it = spit_trails_.find(sp.number);
+            if (it == spit_trails_.end()) {
+                const auto index = ming_xiao_.spit_particles().empty()
+                                       ? std::nullopt
+                                       : particles_->add(ming_xiao_.spit_particles(), sp.position);
+                if (!index) {
+                    continue;
+                }
+                it = spit_trails_.emplace(sp.number, *index).first;
+            }
+            particles_->place(it->second, sp.position, {});
+        }
+        for (auto it = spit_trails_.begin(); it != spit_trails_.end();) {
+            if (!spits_flying.contains(it->first)) {
+                particles_->stop(it->second);
+                CharacterEffect fx;
+                fx.index = it->second;
+                fx.until = time + 10.0f;
+                fx.fixed = std::array<float, 3>{0, 0, 0}; // (Where it was left.)
+                ending_effects_.push_back(std::move(fx));
+                it = spit_trails_.erase(it);
+            } else {
+                ++it;
+            }
+        }
         // Projectiles in flight drawn as their models (CVampireProjectile's
         // SetModel: the gun's projectile_model, bullet01.mdl unless it says;
         // the head's bolt.mdl), facing along their flight. Each model's
@@ -6234,6 +6265,10 @@ private:
         for (const game::NpcCombat::WorldHit& h : tzimisce_headclaw_.take_world_hits()) {
             show_impact(surface_hit(h.trace), tzimisce_headclaw_.head_item(), sim::ImpactOutcome::Norm);
             bullet_hole(h.trace, tzimisce_headclaw_.head_item());
+        }
+        for (const game::NpcCombat::WorldHit& h : ming_xiao_.take_world_hits()) {
+            show_impact(surface_hit(h.trace), ming_xiao_.spit_item(), sim::ImpactOutcome::Norm);
+            bullet_hole(h.trace, ming_xiao_.spit_item());
         }
         for (const formats::Vec3& at : npc_combat_.take_bursts()) {
             if (const auto index = particles_->add("grenade_frag_emitter", at)) {
@@ -8389,6 +8424,7 @@ private:
             lap("npcs: crouchers");
             // Ming Xiao's fight (docs/scripting/ming_xiao.md).
             // (Her bones as last drawn, read without waiting for the drawing.)
+            ming_xiao_.set_slow_bullets(kSlowBullets[level]);
             for (const game::NpcBlow& blow : ming_xiao_.update(
                      *simulation_, npc_actions_, *player, time, dt, melee_rng_,
                      [this](sim::EntityId id) { return zombie_taken(id); },
@@ -8397,7 +8433,11 @@ private:
                                     ? characters_.peek()->bone_position(static_cast<std::int32_t>(id), bone)
                                     : std::nullopt;
                      })) {
-                resolve_npc_blow(*player, blow);
+                if (blow.victim != sim::kNoEntity) {
+                    resolve_blow_on_npc(blow); // Her spit on another in its way.
+                } else {
+                    resolve_npc_blow(*player, blow);
+                }
             }
             if (ming_xiao_.fighting_anyone()) {
                 simulation_->note_combat();
@@ -8414,9 +8454,13 @@ private:
                 const auto fit = fx.tree             ? CharacterEffect::Fit::BoneOrigin
                                  : !fx.bone.empty() ? CharacterEffect::Fit::Bone
                                                     : CharacterEffect::Fit::Origin;
-                if (auto started = start_effect(fx.name, static_cast<std::int32_t>(fx.on),
-                                                fx.tree ? "Bip01" : fx.bone, fx.tree, {}, time + fx.seconds,
-                                                CharacterEffect::Screen::No, fit)) {
+                // (Her spit's on the player: on their body, or in their view.)
+                const std::int32_t on = fx.on == player->id() ? render::CharacterRenderer::kPlayerBody
+                                                              : static_cast<std::int32_t>(fx.on);
+                if (auto started = start_effect(fx.name, on, fx.tree ? "Bip01" : fx.bone, fx.tree, {},
+                                                time + fx.seconds,
+                                                fx.screen ? CharacterEffect::Screen::Center : CharacterEffect::Screen::No,
+                                                fit)) {
                     timed_effects_.push_back(std::move(*started));
                 }
             }
@@ -9053,6 +9097,7 @@ private:
     // The second creation's bolts in flight: their trails; and its slow on
     // the player: its particles (the spine's, the screen's) by creature.
     std::map<std::uint32_t, std::size_t> bolt_trails_;
+    std::map<std::uint32_t, std::size_t> spit_trails_; // Ming Xiao's spits' trails, by number.
     // Projectiles' models drawn: by model, the prop renderer's numbers for
     // them (below -1, so no entity's); the next number to give.
     std::map<std::string, std::vector<std::int32_t>> projectile_models_;
@@ -9202,13 +9247,18 @@ private:
         if (!weapon && e && sim::tzimisce_headclaw_class(e->classname())) {
             weapon = tzimisce_headclaw_.weapon(blow.attacker); // Its head's, for a bolt.
         }
+        const bool ming = e && sim::ming_xiao_class(e->classname());
+        if (!weapon && ming && !blow.attack) {
+            weapon = ming_xiao_.spit_weapon(); // Her spit's.
+        }
         if (!e || !v || !attacker || !victim || !weapon || sim::dead(*victim) || blow.blast) {
             return;
         }
         simulation_->note_combat();
         const auto name = [](const sim::Entity& x) { return x.targetname().empty() ? x.classname() : x.targetname(); };
         const std::string item(sim::tzimisce_headclaw_class(e->classname()) ? tzimisce_headclaw_.head_item()
-                                                                              : e->value("additionalequipment"));
+                               : ming                                        ? ming_xiao_.spit_item()
+                                                                             : e->value("additionalequipment"));
         const formats::Vec3 from = e->position(), at = v->position();
         const bool creation = sim::tzimisce_creation_class(v->classname()); // (As the player's blows.)
         const bool zombie = sim::zombie_class(v->classname()) || sim::werewolf_class(v->classname()) ||
@@ -9426,7 +9476,8 @@ private:
             weapon = tzimisce_headclaw_.weapon(blow.attacker); // Its head's for a bolt and the charge.
         }
         if (!weapon && e && sim::ming_xiao_class(e->classname())) {
-            weapon = ming_xiao_.weapon(blow.attacker); // Her tentacles', or her spit's for the charge.
+            // Her tentacles', or her spit's for the charge and a spit.
+            weapon = blow.attack ? ming_xiao_.weapon(blow.attacker) : ming_xiao_.spit_weapon();
         }
         if (!e || !attacker || !me || !weapon || player.dead()) {
             return;
@@ -9469,6 +9520,8 @@ private:
             // 0x10162c60, scales a damage the dice damage overrides).
             const std::string item = sim::tzimisce_headclaw_class(e->classname())
                                          ? tzimisce_headclaw_.item(blow.attacker)
+                                     : sim::ming_xiao_class(e->classname())
+                                         ? ming_xiao_.spit_item()
                                          : std::string(e->value("additionalequipment"));
             std::vector<std::array<formats::Vec3, 2>> lines;
             if (blow.shot) {
