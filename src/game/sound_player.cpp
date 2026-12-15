@@ -151,8 +151,12 @@ std::vector<SpatialPass::Change> SpatialPass::update(const sim::World& world, co
     }
     const formats::Vec3& start = l.position;
     const formats::Vec3 end{start[0] + d[0] * 1200.0f, start[1] + d[1] * 1200.0f, start[2] + d[2] * 1200.0f};
-    // The world alone (CTraceFilterWorldOnly), mask 0x4091.
-    const sim::Trace t = world.collision().trace(0, start, end, {0, 0, 0}, {0, 0, 0}, 0x4091);
+    // The world alone (CTraceFilterWorldOnly, 0x2011b701), mask 0x4091: the
+    // map's brushes and displacements. engine.dll's TraceRay returns before
+    // the static props for a world-only filter (0x2006a8b9), so they are left
+    // out too.
+    const sim::Trace t =
+        world.collision().trace(0, start, end, {0, 0, 0}, {0, 0, 0}, 0x4091 | sim::contents::SkipProps);
     float dist = 1200.0f;
     if (t.fraction < 1.0f || t.all_solid || t.start_solid) {
         const float dx = t.end[0] - start[0], dy = t.end[1] - start[1], dz = t.end[2] - start[2];

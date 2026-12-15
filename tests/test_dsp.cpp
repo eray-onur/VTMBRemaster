@@ -183,3 +183,33 @@ TEST_CASE("DSP: the spatial pass in the open: both sides at 600, the right pushe
         CHECK(pass.update(world, listener, 1.5 + i * 0.01).empty());
     }
 }
+
+TEST_CASE("DSP: the spatial pass's world-only traces pass through a static prop") {
+    // engine.dll's TraceRay leaves the static props out of a world-only trace
+    // (0x2006a8b9): a box prop 60 units to the listener's right is no wall,
+    // and both sides hear the open (the right pushed to 900 as above).
+    formats::BspFile bsp;
+    sim::World world(bsp);
+    const std::vector<formats::Vec3> points{{-200, -100, -100}, {200, -100, -100}, {200, -60, -100},
+                                            {-200, -60, -100},  {-200, -100, 100}, {200, -100, 100},
+                                            {200, -60, 100},    {-200, -60, 100}};
+    const std::vector<std::array<std::uint32_t, 3>> triangles{{0, 2, 1}, {0, 3, 2}, {4, 5, 6}, {4, 6, 7},
+                                                              {0, 1, 5}, {0, 5, 4}, {1, 2, 6}, {1, 6, 5},
+                                                              {2, 3, 7}, {2, 7, 6}, {3, 0, 4}, {3, 4, 7}};
+    // The world owns its collision (not a const object): a prop added here
+    // as the map's static props are.
+    auto& collision = const_cast<sim::Collision&>(world.collision());
+    collision.add_hull(points, triangles);
+    REQUIRE(collision.hull_count() == 1);
+    // A trace that meets the props stops at it: the prop is there.
+    CHECK(collision.trace(0, {0, 0, 0}, {0, -1200, 0}, {0, 0, 0}, {0, 0, 0}, 0x4091).fraction < 0.1f);
+    game::SpatialPass pass;
+    game::Listener listener; // At the origin, its right -y.
+    std::vector<game::SpatialPass::Change> changes;
+    for (int i = 0; i < 6; ++i) {
+        changes = pass.update(world, listener, 1.0 + i * 0.01);
+    }
+    REQUIRE(changes.size() == 2);
+    CHECK(changes[0].value == doctest::Approx(0.0f));
+    CHECK(changes[1].value == doctest::Approx(-0.5f));
+}
