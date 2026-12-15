@@ -110,6 +110,9 @@ Npc::Npc(EntityId id, formats::BspEntityPairs kv) : Entity(id, std::move(kv)) {
     if (ming_xiao_class(classname())) {
         ming_.emplace();
     }
+    if (ming_xiao_tentacle_class(classname())) {
+        ming_tentacle_.emplace();
+    }
 }
 
 void Npc::spawn(World& world) {
@@ -641,6 +644,12 @@ void Npc::save_state(formats::KvNode& out) const {
         formats::add_value(b, "blocked_by_friend", m.blocked_by_friend ? "1" : "0");
         formats::add_number(b, "coordinate_id", m.coordinate_id);
         formats::add_value(b, "played_death_anim", m.played_death_anim ? "1" : "0");
+        formats::add_number(b, "last_hit_group", m.last_hit_group);
+    }
+    if (ming_tentacle_) {
+        formats::KvNode& t = formats::add_block(out, "ming_tentacle");
+        formats::add_number(t, "mother", ming_tentacle_->mother);
+        formats::add_number(t, "tentacle_id", ming_tentacle_->tentacle_id);
     }
     if (croucher_) {
         formats::KvNode& c = formats::add_block(out, "croucher");
@@ -722,6 +731,11 @@ void Npc::load_state(World& world, const formats::KvNode& in) {
         m.blocked_by_friend = formats::value_of(*b, "blocked_by_friend") == "1";
         m.coordinate_id = static_cast<int>(formats::number_of(*b, "coordinate_id", m.coordinate_id));
         m.played_death_anim = formats::value_of(*b, "played_death_anim") == "1";
+        m.last_hit_group = static_cast<std::int32_t>(formats::number_of(*b, "last_hit_group", 0));
+    }
+    if (const formats::KvNode* t = formats::block_of(in, "ming_tentacle"); t && ming_tentacle_) {
+        ming_tentacle_->mother = static_cast<EntityId>(formats::number_of(*t, "mother", kNoEntity));
+        ming_tentacle_->tentacle_id = static_cast<int>(formats::number_of(*t, "tentacle_id", -1));
     }
     // A save from before the crouchers keeps what the map and its spawn gave.
     if (const formats::KvNode* c = formats::block_of(in, "croucher"); c && croucher_) {

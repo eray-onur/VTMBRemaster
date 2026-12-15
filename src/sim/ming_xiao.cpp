@@ -1,9 +1,12 @@
 #include "openbl/sim/ming_xiao.hpp"
 
 #include "openbl/formats/vdata.hpp"
+#include "openbl/sim/npc.hpp"
+#include "openbl/sim/world.hpp"
 
 #include <algorithm>
 #include <cstdlib>
+#include <initializer_list>
 #include <string>
 
 namespace openbl::sim {
@@ -102,6 +105,165 @@ float ming_xiao_spit_delay(const MingXiaoRules& rules, const MingXiaoState& stat
         return rules.proxy_spit_time;
     }
     return std::max(0.0f, rules.spit_time.at(state.connected));
+}
+
+std::string_view ming_xiao_tentacle_bone(int tentacle) {
+    static constexpr std::string_view kBones[kMingTentacles] = {
+        "Bip01 R Forearm",         "Bip01 L Forearm",         "Bip01 R ForearmPiercing",
+        "Bip01 L ForearmPiercing", "Bip01 R ForearmThrowing", "Bip01 L ForearmThrowing"};
+    return tentacle >= 0 && tentacle < kMingTentacles ? kBones[tentacle] : kBones[0];
+}
+
+int ming_xiao_struck_tentacle(const MingXiaoRules& rules, const MingXiaoState& state, bool melee,
+                              std::mt19937& rng) {
+    // The first of `order` still on, else her body.
+    const auto first_on = [&](std::initializer_list<int> order) {
+        for (const int t : order) {
+            if (state.connected_tentacle(t)) {
+                return t;
+            }
+        }
+        return -1;
+    };
+    if (melee) { // 0x103952b0
+        switch (state.last_hit_group) {
+        case 1:
+            return -2;
+        case 4:
+            return first_on({1, 3, 5});
+        case 5:
+            return first_on({0, 2, 4});
+        case 6:
+            return first_on({5});
+        case 7:
+            return first_on({4});
+        case 8:
+            return first_on({3, 5});
+        case 9:
+            return first_on({2, 4});
+        default: // The body (2, 3) or no group.
+            if (std::uniform_int_distribution<int>(0, 99)(rng) < rules.melee_tentacle_hit_percent) {
+                return first_on({1, 0, 3, 2, 5, 4});
+            }
+            return -1;
+        }
+    }
+    switch (state.last_hit_group) {
+    case 1:
+        return -2;
+    case 4:
+        return 1;
+    case 5:
+        return 0;
+    case 6:
+        return 5;
+    case 7:
+        return 4;
+    case 8:
+        return 3;
+    case 9:
+        return 2;
+    default: // 2, 3 and the rest: her body.
+        return -1;
+    }
+}
+
+float ming_xiao_body_damage(const MingXiaoRules& rules, float damage) {
+    // (int)damage / NohitDamageDivide, at most 1 taken as 1, else made whole.
+    // *OpenBL's:* a divisor of 0 or less divides nothing.
+    if (rules.nohit_damage_divide <= 0) {
+        return damage;
+    }
+    const float share = static_cast<float>(static_cast<int>(damage)) / rules.nohit_damage_divide;
+    return share <= 1.0f ? 1.0f : static_cast<float>(static_cast<int>(share));
+}
+
+namespace {
+
+// Sever (0x10397410), the part that is the simulation's: the tentacle she
+// lost last, and gone from her mask, her count, her body and her ideal
+// range once the maker can make the severed tentacle (it always can, made
+// as it is with force). game::MingXiao plays the rest out from the event:
+// the burst, the severed tentacle put where there is room for it.
+void sever(World& world, Npc& npc, MingXiaoState& state, int tentacle) {
+    state.last_lost = tentacle;
+    bool made = false;
+    for (const EntityId maker : world.find_by_name(kMingTentacleMaker)) {
+        const Entity* e = world.entity(maker);
+        if (e && !e->removed() && formats::iequals(e->classname(), "npc_maker")) {
+            made = true;
+            break;
+        }
+    }
+    if (made) {
+        state.severed_mask |= 1u << tentacle;
+        --state.connected;
+        npc.ming_xiao_body(world);
+        state.ideal_range = ming_xiao_ideal_range(state);
+    }
+    state.events.push_back({MingXiaoState::Event::Kind::Severed, tentacle, {}, made});
+}
+
+} // namespace
+
+MingXiaoHurt ming_xiao_take_damage(World& world, Npc& npc, float points, const HurtFrom& from) {
+    MingXiaoState* state = npc.ming_xiao();
+    if (!state) {
+        return {points, std::nullopt};
+    }
+    // TraceAttack's m_LastHitGroup, before (any character's).
+    if (from.group) {
+        state->last_hit_group = *from.group;
+    }
+    if (state->proxy()) {
+        return {points, std::nullopt};
+    }
+    const MingXiaoRules rules = world.rules() ? world.rules()->ming_xiao : MingXiaoRules{};
+    const int tentacle = ming_xiao_struck_tentacle(rules, *state, from.melee, world.sound_rng());
+    // The number her code goes by: dice damage's points (GetDmg), else the
+    // plain damage, a melee weapon's times MeleeDamageScalar (the dice's
+    // product is put in the float, never read again).
+    const float plain = from.melee ? points * rules.melee_damage_scalar : points;
+    const float damage = from.dice ? static_cast<float>(static_cast<int>(points)) : plain;
+    // Where it struck: the damage position, else her middle.
+    formats::Vec3 at = npc.position();
+    if (from.at) {
+        at = *from.at;
+    } else {
+        const NpcHull hull = npc_hull(npc);
+        for (int k = 0; k < 3; ++k) {
+            at[k] += (hull.mins[k] + hull.maxs[k]) * 0.5f;
+        }
+    }
+    MingXiaoHurt hurt{plain, std::nullopt};
+    if (tentacle >= 0 && state->connected_tentacle(tentacle)) {
+        float& hp = state->hit_points[static_cast<std::size_t>(tentacle)];
+        hp -= damage;
+        if (hp <= 0) {
+            sever(world, npc, *state, tentacle);
+        }
+        state->events.push_back({MingXiaoState::Event::Kind::TentacleStruck, tentacle, at, false});
+        // Her own floater of the tentacle's damage (0x1023e4b0), unless she
+        // is dying (+0x63d8, her death's start: not built yet), and the
+        // blow's own damage made nothing (0x101c2b10: no floater from the
+        // base either).
+        hurt.floater = static_cast<int>(damage);
+        hurt.health = 0;
+    } else if (tentacle >= 0) {
+        hurt.health = ming_xiao_body_damage(rules, damage); // A severed tentacle's group.
+    } else if (tentacle == -2 && state->connected <= 2) {
+        state->events.push_back({MingXiaoState::Event::Kind::HeadStruck, -2, at, false});
+    } else {
+        hurt.health = ming_xiao_body_damage(rules, damage);
+    }
+    // The base applies dice damage again from the sheet (CVDmg_t::Apply,
+    // 0x101fb200, at 0x10330687), whatever her code made of the number:
+    // a weapon's blow takes its whole points from her health wherever it
+    // lands (docs/ORIGINAL_ISSUES.md).
+    if (from.dice) {
+        hurt.health = points;
+    }
+    return hurt;
 }
 
 } // namespace openbl::sim

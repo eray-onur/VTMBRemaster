@@ -26,6 +26,20 @@ struct HitboxHit {
 // the model's.
 std::optional<HitboxHit> trace_hitboxes(const formats::MdlFile& mdl, const std::vector<formats::MdlMatrix>& bones,
                                         const formats::Vec3& start, const formats::Vec3& end);
+// The same through the model's set `set` (nothing if it has no such set).
+std::optional<HitboxHit> trace_hitbox_set(const formats::MdlFile& mdl, std::size_t set,
+                                          const std::vector<formats::MdlMatrix>& bones,
+                                          const formats::Vec3& start, const formats::Vec3& end);
+// Ming Xiao's monster (CNPC_VMingXiao::TestHitboxes, 0x10399fe0): its first
+// set (her body), then the set of each tentacle still on (set i + 1 for
+// tentacle i, bit i of `severed` clear), the first set the line meets
+// winning; nothing: the line passes her by. The original asks it once she
+// has changed and her model has seven sets or more; before, her box takes
+// the shot (docs/scripting/ming_xiao.md#her-damage).
+std::optional<HitboxHit> trace_ming_xiao_hitboxes(const formats::MdlFile& mdl,
+                                                  const std::vector<formats::MdlMatrix>& bones,
+                                                  const formats::Vec3& start, const formats::Vec3& end,
+                                                  std::uint32_t severed);
 
 // What the group struck does to a shot's damage on an NPC (vampire.dll's
 // TraceAttack, 0x10266780): the head times sk_npc_head (2), the chest,

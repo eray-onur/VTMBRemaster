@@ -8,11 +8,34 @@ namespace openbl::game {
 
 std::optional<HitboxHit> trace_hitboxes(const formats::MdlFile& mdl, const std::vector<formats::MdlMatrix>& bones,
                                         const formats::Vec3& start, const formats::Vec3& end) {
-    if (mdl.hitbox_sets.empty() || bones.size() != mdl.bones.size()) {
+    return trace_hitbox_set(mdl, 0, bones, start, end);
+}
+
+std::optional<HitboxHit> trace_ming_xiao_hitboxes(const formats::MdlFile& mdl,
+                                                  const std::vector<formats::MdlMatrix>& bones,
+                                                  const formats::Vec3& start, const formats::Vec3& end,
+                                                  std::uint32_t severed) {
+    if (auto hit = trace_hitbox_set(mdl, 0, bones, start, end)) {
+        return hit;
+    }
+    for (std::size_t t = 0; t < 6; ++t) {
+        if ((severed & (1u << t)) == 0) {
+            if (auto hit = trace_hitbox_set(mdl, t + 1, bones, start, end)) {
+                return hit;
+            }
+        }
+    }
+    return std::nullopt;
+}
+
+std::optional<HitboxHit> trace_hitbox_set(const formats::MdlFile& mdl, std::size_t set,
+                                          const std::vector<formats::MdlMatrix>& bones,
+                                          const formats::Vec3& start, const formats::Vec3& end) {
+    if (set >= mdl.hitbox_sets.size() || bones.size() != mdl.bones.size()) {
         return std::nullopt;
     }
     std::optional<HitboxHit> best;
-    for (const formats::MdlHitbox& box : mdl.hitbox_sets.front().hitboxes) {
+    for (const formats::MdlHitbox& box : mdl.hitbox_sets[set].hitboxes) {
         if (box.bone < 0 || static_cast<std::size_t>(box.bone) >= bones.size()) {
             continue;
         }

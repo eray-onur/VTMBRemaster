@@ -5,15 +5,23 @@
 // sim::Npc holds her state (MingXiaoState) and saves it; game::MingXiao
 // runs the fight on it.
 
+#include "openbl/formats/bsp.hpp"
 #include "openbl/formats/keyvalues.hpp"
 #include "openbl/sim/script_host.hpp"
 
 #include <array>
 #include <cstdint>
 #include <limits>
+#include <optional>
+#include <random>
 #include <string_view>
+#include <vector>
 
 namespace openbl::sim {
+
+class Npc;
+class World;
+struct HurtFrom;
 
 // npc_VMingXiao: Ming Xiao, the double of her change, and her proxies.
 bool ming_xiao_class(std::string_view classname);
@@ -65,6 +73,19 @@ struct MingXiaoRules {
 // left, 4 back right, 5 back left.
 inline constexpr int kMingTentacles = 6;
 
+// The bone each tentacle grows from (her table at 0x106433ac, looked up at
+// 0x10398680): 0 "Bip01 R Forearm", 1 "Bip01 L Forearm", 2 and 3 the
+// "...ForearmPiercing", 4 and 5 the "...ForearmThrowing"; any other number
+// the first. Its burst plays there as it is severed, and the severed
+// tentacle is put by it.
+std::string_view ming_xiao_tentacle_bone(int tentacle);
+// The maker of her severed tentacles (an npc_maker by that name; 0x10390d00).
+inline constexpr std::string_view kMingTentacleMaker = "TentacleGenerator";
+// MING_XIAO_TENTACLE_HULL (hull 17, 0x102d5a90): a severed tentacle's, and
+// the space her Sever looks for to put one in.
+inline constexpr formats::Vec3 kMingTentacleHullMins{-13, -13, 0};
+inline constexpr formats::Vec3 kMingTentacleHullMaxs{13, 13, 30};
+
 // CNPC_VMingXiao's own fields (its datadesc, 0x10642e88), as her Spawn
 // (0x103927a0) sets them. Times are the world's.
 struct MingXiaoState {
@@ -97,6 +118,33 @@ struct MingXiaoState {
     // m_iCoordinateTentacleID: CoordinateTroops' turn. m_bPlayedDeathAnim.
     int coordinate_id = 0;
     bool played_death_anim = false;
+    // m_LastHitGroup (CBaseCombatCharacter's, +0x1594): the hit group the
+    // last traced blow on her met. Of all the NPCs only her damage code
+    // reads it, so OpenBL keeps it here.
+    std::int32_t last_hit_group = 0;
+
+    // What her damage did, for game::MingXiao to play out (kept until it
+    // takes them; not saved).
+    struct Event {
+        enum class Kind {
+            // A tentacle still on struck: Ming_xiao_tentacle_damage_emitter
+            // where the blow landed (`at`), facing as she does.
+            TentacleStruck,
+            // Sever (0x10397410): SCHED_HIT_IN_TENTACLE, the prop it carries
+            // dropped, Ming_xiao_tentacle_burst_emitter at its bone, and the
+            // severed tentacle made by it (`made`: her mask already says it
+            // is gone; without the maker nothing is made and it stays on).
+            Severed,
+            // Her head struck with two tentacles on or fewer:
+            // SCHED_HIT_IN_HEAD and the prop she carries dropped.
+            HeadStruck,
+        };
+        Kind kind = Kind::TentacleStruck;
+        int tentacle = -1;
+        formats::Vec3 at{};
+        bool made = false;
+    };
+    std::vector<Event> events;
 
     MingXiaoState() {
         proxies.fill(kNoEntity);
@@ -112,6 +160,14 @@ struct MingXiaoState {
     std::int32_t body() const { return static_cast<std::int32_t>(severed_mask); }
 };
 
+// A severed tentacle's own fields (CNPC_VMingXiaoTentacle's datadesc,
+// 0x106474f0) as her Sever sets them: m_hMingXiao, whose it is, and
+// m_iTentacleID, which of hers it was.
+struct MingXiaoTentacleState {
+    EntityId mother = kNoEntity;
+    int tentacle_id = -1;
+};
+
 // Her ideal range (0x103986b0): 400 for each front tentacle connected and
 // 300 for each middle one, over twice their number; 300 with none.
 float ming_xiao_ideal_range(const MingXiaoState& state);
@@ -125,5 +181,31 @@ float ming_xiao_attack_delay(const MingXiaoRules& rules, const MingXiaoState& st
 // Her time between spits (0x10397f70): a proxy's ProxySpitAttackTime, else
 // SpitAttackTime by her tentacles, at least 0.
 float ming_xiao_spit_delay(const MingXiaoRules& rules, const MingXiaoState& state);
+
+// The tentacle a blow struck (0x10395650): -2 her head, -1 her body, else
+// the tentacle, on or not. By her last hit group: 1 the head, 2 and 3 the
+// body, 4 to 9 a tentacle's (4 front left, 5 front right, 6 back left, 7
+// back right, 8 middle left, 9 middle right), any other the body. A melee
+// weapon's blow (0x103952b0): the head the head; an arm's group the first
+// tentacle still on from it back along that side (4: 1, 3, 5; 5: 0, 2, 4;
+// 8: 3, 5; 9: 2, 4; 6 and 7 only their own), else the body; the body or no
+// group, a roll of 0 to 99 under MeleeTentacleHitPercent the first still on
+// of 1, 0, 3, 2, 5, 4, else the body.
+int ming_xiao_struck_tentacle(const MingXiaoRules& rules, const MingXiaoState& state, bool melee,
+                              std::mt19937& rng);
+// What her body takes of `damage` not on a tentacle still on (0x10395750):
+// its whole points over NohitDamageDivide, whole points again, at least 1.
+float ming_xiao_body_damage(const MingXiaoRules& rules, float damage);
+
+// Her damage code (OnTakeDamage_Alive, 0x10395ae0, before the base's): `points` of
+// damage that came as `from` says; what her health takes is returned, and
+// `floater` set when her code floats a number of its own in place of the
+// base's (docs/scripting/ming_xiao.md#her-damage). A proxy's goes to the base
+// as it is. World::hurt_npc asks it.
+struct MingXiaoHurt {
+    float health = 0;
+    std::optional<int> floater;
+};
+MingXiaoHurt ming_xiao_take_damage(World& world, Npc& npc, float points, const HurtFrom& from);
 
 } // namespace openbl::sim

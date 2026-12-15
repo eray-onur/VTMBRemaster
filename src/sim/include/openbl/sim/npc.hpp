@@ -152,6 +152,11 @@ public:
     // Her body value from her severed mask (0x10398800), so a severed
     // tentacle is not drawn.
     void ming_xiao_body(World& world);
+    // A severed tentacle's (npc_VMingXiaoTentacle): whose and which, saved.
+    MingXiaoTentacleState* ming_xiao_tentacle() { return ming_tentacle_ ? &*ming_tentacle_ : nullptr; }
+    const MingXiaoTentacleState* ming_xiao_tentacle() const {
+        return ming_tentacle_ ? &*ming_tentacle_ : nullptr;
+    }
     double transform_start() const { return transform_start_; }
     EntityId transform_partner() const { return transform_partner_; }
     bool transform_double() const { return transform_double_; }
@@ -260,6 +265,7 @@ private:
     double small_at_ = -1; // When it was last made small (this+0x6674).
     std::optional<Croucher> croucher_; // A ghoul croucher's; none for every other class.
     std::optional<MingXiaoState> ming_; // npc_VMingXiao's; none for every other class.
+    std::optional<MingXiaoTentacleState> ming_tentacle_; // npc_VMingXiaoTentacle's.
 };
 
 // TweakParam ("SQUAD stern"; InputTweakParam, 0x1029ea40), every NPC's, the

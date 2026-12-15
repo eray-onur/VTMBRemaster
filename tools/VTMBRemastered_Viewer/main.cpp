@@ -152,7 +152,7 @@ namespace {
 constexpr const char* kUsage =
     "usage: VTMBRemastered_Viewer [--game DIR] [--mod NAME]... [--map NAME] [--show TARGETNAME]... [--input TARGET,INPUT[,PARAM[,DELAY]]]... [--walk] [--third-person] [--clan NAME] [--female] [--npc-sequence NAME] [--pose NAME=VALUE]... [--flex CONTROLLER=VALUE]... [--pos X Y Z] [--angles PITCH YAW] [--fov DEG] [--size WxH] [--msaa N]\n"
     "                     [--light-scale F] [--fullbright] [--no-fog] [--no-water] [--no-envmap] [--no-bump] [--no-sprites] [--no-ropes] [--no-detail-props] [--no-cull] [--no-area-portals] [--no-prop-fade] [--no-cloth] [--no-shadows] [--no-light-styles] [--no-props] [--no-characters] [--screenshot out.png [--frames N | --capture-at SECONDS] [--hold KEY[@SECONDS[-UNTIL]],...] [--click SECONDS,...] [--wheel SECONDS,...] [--turn DEG/S]] [--time T] [--sequence N [--fps F]] [--shots FILE --out DIR]\n"
-    "                     [--validation] [--no-vsync] [--no-hud] [--dialogue-npc-lines] [--talk NAME [--pick N,...]] [--load SAVE] [--give ITEM]... [--hurt AMOUNT[,BITS[,SECONDS]]]... [--hurt-npc NAME,AMOUNT[,SECONDS]]... [--zombie-grab SECONDS]";
+    "                     [--validation] [--no-vsync] [--no-hud] [--dialogue-npc-lines] [--talk NAME [--pick N,...]] [--load SAVE] [--give ITEM]... [--hurt AMOUNT[,BITS[,SECONDS]]]... [--hurt-npc NAME,AMOUNT[,SECONDS[,GROUP]]]... [--zombie-grab SECONDS]";
 
 // A rough profile of the frame: the time each named part of it took,
 // summed over the run and printed with a capture ("frames: ..."), for
@@ -196,7 +196,8 @@ struct Options {
     // --hurt AMOUNT[,BITS[,SECONDS]]: plain damage to the player (Source's
     // hurtme) at the start, or at that scene time (screenshot runs).
     std::vector<std::string> hurts;
-    // --hurt-npc NAME,AMOUNT[,SECONDS]: plain damage to the NPCs of that name (else class) at that scene time (screenshot runs).
+    // --hurt-npc NAME,AMOUNT[,SECONDS[,GROUP]]: plain damage to the NPCs of that name (else class) at that scene time
+    // (screenshot runs); with GROUP, as a blow traced onto that hit group (Ming Xiao's tentacles).
     std::vector<std::string> npc_hurts;
     // --zombie-grab SECONDS: at that scene time the nearest zombie out of the
     // ground is put before the player and grabs them (screenshot runs).
@@ -4349,7 +4350,10 @@ private:
             return;
         }
         const float points = sim::melee_damage(*victim, roll, melee_weapon_.damage);
-        const bool killed = simulation_->hurt_npc(id, points, melee_weapon_.damage.bits, player.id());
+        // (Dice from a melee weapon, its swing's trace meeting the box, no
+        // hitbox: hit group 0.)
+        const bool killed = simulation_->hurt_npc(id, points, melee_weapon_.damage.bits, player.id(),
+                                                  {true, true, 0, blow_hit.point});
         criminal_attack(wielded_);
         if (!killed && !zombie && !headclaw && !npc_combat_.armed(*simulation_, id)) {
             npc_reactions_.struck(*simulation_, npc_actions_, id, fight_clock_);
@@ -5656,14 +5660,16 @@ private:
         // player's screen burning at its foot and sides as long; freezing
         // (DMG_FREEZE) and shocks (DMG_SHOCK) their body effects, and for the
         // player theirs on the screen; each with its sound.
+        // Points float up over an NPC (never the player, nor the
+        // invincible): docs/UI.md#damage-floaters.
+        for (const sim::World::Floater& f : simulation_->take_floaters()) {
+            if (const sim::Entity* hit = player && f.victim == player->id() ? nullptr : simulation_->entity(f.victim);
+                hit && sim::npc_character_class(hit->classname()) && hit->number("invincible") == 0) {
+                floaters_.hit(f.victim, f.points, time);
+            }
+        }
         for (const sim::World::DamageEvent& d : simulation_->take_damage_events()) {
             const bool mine = player && d.victim == player->id();
-            // Its points float up over an NPC (never the player, nor the
-            // invincible): docs/UI.md#damage-floaters.
-            if (const sim::Entity* hit = mine ? nullptr : simulation_->entity(d.victim);
-                hit && sim::npc_character_class(hit->classname()) && hit->number("invincible") == 0) {
-                floaters_.hit(d.victim, static_cast<int>(d.points), time);
-            }
             const std::int32_t body =
                 mine ? render::CharacterRenderer::kPlayerBody : static_cast<std::int32_t>(d.victim);
             auto effect = [&](const char* definition, float seconds, CharacterEffect::Screen screen) {
@@ -7519,7 +7525,16 @@ private:
                 if (!bones || !mdl || mdl->hitbox_sets.empty()) {
                     break; // (Not posed yet: its box.)
                 }
-                if (const auto hit = game::trace_hitboxes(*mdl, *bones, from, p.end)) {
+                // Ming Xiao's (her TestHitboxes): her body's set, then her
+                // tentacles' still on; before her change, her box.
+                const auto* ming = dynamic_cast<const sim::Npc*>(p.e);
+                const sim::MingXiaoState* tentacles = ming ? ming->ming_xiao() : nullptr;
+                if (tentacles && (!ming->ming_transformed() || mdl->hitbox_sets.size() < 7)) {
+                    break;
+                }
+                if (const auto hit = tentacles ? game::trace_ming_xiao_hitboxes(*mdl, *bones, from, p.end,
+                                                                                 tentacles->severed_mask)
+                                               : game::trace_hitboxes(*mdl, *bones, from, p.end)) {
                     p.group = hit->group;
                     p.bone = hit->bone;
                     p.at = formats::Vec3{from[0] + (p.end[0] - from[0]) * hit->fraction,
@@ -7640,7 +7655,10 @@ private:
             if (last.group > 0 && last.group < 8) {
                 std::cout << kGroups[last.group];
             }
-            const bool killed = simulation_->hurt_npc(id, points, shot_weapon.damage.bits, player.id());
+            // (Dice; the last pellet's hit group and place, as TraceAttack
+            // leaves them for the damage.)
+            const bool killed = simulation_->hurt_npc(id, points, shot_weapon.damage.bits, player.id(),
+                                                      {true, false, last.group, last.at ? *last.at : last.t.end});
             criminal_attack(readied_gun_);
             if (!killed && !zombie && !werewolf && !creation && !headclaw &&
                 !npc_combat_.armed(*simulation_, id)) {
@@ -8096,9 +8114,14 @@ private:
             if (named.empty()) {
                 named = simulation_->find_by_class(spec.substr(0, c1));
             }
+            const auto c3 = c2 == std::string::npos ? c2 : spec.find(',', c2 + 1);
+            sim::HurtFrom from;
+            if (c3 != std::string::npos) {
+                from.group = std::atoi(spec.c_str() + c3 + 1);
+            }
             for (const sim::EntityId id : named) {
                 const bool died = simulation_->hurt_npc(id, static_cast<float>(std::atof(spec.c_str() + c1 + 1)), 0,
-                                                        by ? by->id() : sim::kNoEntity);
+                                                        by ? by->id() : sim::kNoEntity, from);
                 std::cout << "hurt-npc: " << spec.substr(0, c1) << (died ? " dies" : " hurt") << std::endl;
             }
         }
@@ -8262,12 +8285,26 @@ private:
             }
             lap("npcs: crouchers");
             // Ming Xiao's fight (docs/scripting/ming_xiao.md).
-            ming_xiao_.update(*simulation_);
+            // (Her bones as last drawn, read without waiting for the drawing.)
+            ming_xiao_.update(*simulation_, [this](sim::EntityId id, std::string_view bone) {
+                return characters_ ? characters_.peek()->bone_position(static_cast<std::int32_t>(id), bone)
+                                   : std::nullopt;
+            });
             for (const game::MingXiao::Effect& fx : ming_xiao_.take_effects()) {
-                const auto fit = fx.tree ? CharacterEffect::Fit::BoneOrigin : CharacterEffect::Fit::Origin;
-                if (auto started =
-                        start_effect(fx.name, static_cast<std::int32_t>(fx.on), fx.tree ? "Bip01" : "",
-                                     fx.tree, {}, time + fx.seconds, CharacterEffect::Screen::No, fit)) {
+                if (fx.at) { // Where it was put, not following her.
+                    if (const auto index = particles_ ? particles_->add(fx.name, *fx.at) : std::nullopt) {
+                        timed_effects_.push_back(CharacterEffect{*index, 0, {}, false, CharacterEffect::Screen::No,
+                                                                 {0, 0, 0}, time + fx.seconds});
+                        timed_effects_.back().fixed = *fx.at;
+                    }
+                    continue;
+                }
+                const auto fit = fx.tree             ? CharacterEffect::Fit::BoneOrigin
+                                 : !fx.bone.empty() ? CharacterEffect::Fit::Bone
+                                                    : CharacterEffect::Fit::Origin;
+                if (auto started = start_effect(fx.name, static_cast<std::int32_t>(fx.on),
+                                                fx.tree ? "Bip01" : fx.bone, fx.tree, {}, time + fx.seconds,
+                                                CharacterEffect::Screen::No, fit)) {
                     timed_effects_.push_back(std::move(*started));
                 }
             }
@@ -9136,7 +9173,9 @@ private:
             }
         }
         const float points = shot_hit ? shot_hit->damage : sim::melee_damage(*victim, roll, weapon->damage);
-        const bool killed = simulation_->hurt_npc(blow.victim, points, weapon->damage.bits, blow.attacker);
+        // (Dice; a blow's or a shot's through the hull: hit group 0.)
+        const bool killed = simulation_->hurt_npc(blow.victim, points, weapon->damage.bits, blow.attacker,
+                                                  {true, !blow.shot, 0, point});
         show_impact(hit, item,
                     points <= 0 ? sim::ImpactOutcome::Soak : blow.attack ? sim::ImpactOutcome::Crit : sim::ImpactOutcome::Norm);
         if (blow.shot) {

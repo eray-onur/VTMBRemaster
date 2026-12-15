@@ -1233,7 +1233,7 @@ std::vector<EntityId> World::struck_flashing() const {
     return out;
 }
 
-bool World::hurt_npc(EntityId id, float points, int bits, EntityId attacker) {
+bool World::hurt_npc(EntityId id, float points, int bits, EntityId attacker, const HurtFrom& from) {
     Character* c = character(id);
     Entity* e = entity(id);
     if (!c || !e || dead(*c)) {
@@ -1268,7 +1268,26 @@ bool World::hurt_npc(EntityId id, float points, int bits, EntityId attacker) {
         npc->disturb(*this, attacker);
         npc->croucher_exited(*this);
     }
+    // Ming Xiao (CNPC_VMingXiao::OnTakeDamage_Alive, 0x10395ae0): her
+    // tentacles take what strikes them, her body a share
+    // (docs/scripting/ming_xiao.md#her-damage).
+    std::optional<int> own_floater;
+    if (auto* npc = dynamic_cast<Npc*>(e); npc && npc->ming_xiao()) {
+        const MingXiaoHurt hurt = ming_xiao_take_damage(*this, *npc, points, from);
+        points = hurt.health;
+        own_floater = hurt.floater;
+    }
     note_struck(id);
+    // Its points float over it (the base's, 0x1033058b), unless a boss's
+    // code floated its own in their place; a blow soaked to nothing floats
+    // nothing (docs/UI.md#damage-floaters).
+    if (own_floater) {
+        if (*own_floater > 0) {
+            note_floater({id, *own_floater});
+        }
+    } else if (points > 0) {
+        note_floater({id, static_cast<int>(points)});
+    }
     if (points > 0) {
         note_damage({id, points, bits, attacker});
         make_noise(NoiseType::NpcTakeDamage, e->origin(), id);
@@ -2763,7 +2782,10 @@ bool World::explode(std::string_view params, const formats::Vec3& origin, Entity
                 if (const auto points = reaches(id, nearest(e.position(), hull.mins, hull.maxs))) {
                     const int taken = roll_damage(*c, DiceDamage{DamageKind::Lethal, static_cast<int>(*points), bits},
                                                   sound_rng_);
-                    hurt_npc(id, static_cast<float>(taken), bits, inflictor);
+                    // (Dice, struck where it went off: RadiusDamage's
+                    // damage position.)
+                    hurt_npc(id, static_cast<float>(taken), bits, inflictor,
+                             {true, false, std::nullopt, origin});
                 }
             } else if (const PhysicsProps::Body* b = physics_.body(id); b && p->value("damage_breakables") != "0") {
                 formats::Vec3 lo{1e30f, 1e30f, 1e30f}, hi{-1e30f, -1e30f, -1e30f};

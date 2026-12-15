@@ -7,7 +7,7 @@ In the temple the player finds Ming Xiao. Once she has talked, she changes into 
 - `game::MingXiao` runs the rest (`src/game/ming_xiao.cpp`);
 - tests: `tests/test_ming_xiao.cpp`.
 
-This page is being written as the fight is built. Built so far: [her change](#her-change), [her body groups](#her-body-groups) and [her state](#her-state). None of it has been playtested yet.
+This page is being written as the fight is built. Built so far: [her change](#her-change), [her body groups](#her-body-groups), [her state](#her-state) and [her damage](#her-damage). None of it has been playtested yet.
 
 ## The map
 
@@ -41,7 +41,7 @@ OpenBL does the change: `sim::Npc` takes the input (the relationship, the double
 
 The monster (`models/character/monster/MingXiao/MingXiao.mdl`) has seven body parts: `Body`, then one per tentacle, `tentacle_right_front`, `_Left_front`, `_right_mid`, `_left_mid`, `_right_back` and `_left_back`. Each tentacle part has two models, the tentacle and an empty one, so the parts' bases are 1, 2, 4 … 32 and bit *i* of her body value (`m_nBody`) shows tentacle *i*'s empty model. The order is her tentacle indices'. She keeps her body value equal to her mask of severed tentacles (`0x10398800`); `debug_tentacle_mask`, when 0 or more, overrides it.
 
-OpenBL draws body groups as the original does ([RENDERING.md](../RENDERING.md#body-groups)): `sim::Entity::body` carries the value, the frame's snapshot hands it to the renderer, and it is saved. Nothing sets her mask yet: that comes with the severing, below. Test: "Ming Xiao's monster: bit i of the body value hides tentacle i" in `tests/test_ming_xiao.cpp`.
+OpenBL draws body groups as the original does ([RENDERING.md](../RENDERING.md#body-groups)): `sim::Entity::body` carries the value, the frame's snapshot hands it to the renderer, and it is saved. Her mask changes as her tentacles are [severed](#her-damage). Test: "Ming Xiao's monster: bit i of the body value hides tentacle i" in `tests/test_ming_xiao.cpp`.
 
 ## Her state
 
@@ -68,6 +68,65 @@ OpenBL keeps all of this on her `sim::Npc` (`Npc::ming_xiao`, `sim::MingXiaoStat
 
 - Not carried over: `debug_tentacle_mask`, which overrides her body value when 0 or more (OpenBL has no console variables), and her `+0x1574` of −0.5 (*guess*: her field of view), set by the same `Spawn`.
 
+## Her damage
+
+`OnTakeDamage_Alive` (`0x10395ae0`) passes a proxy's damage to the base as it is. Ming's own goes through three steps first, before her change as after it.
+
+**Her hitboxes** (`TestHitboxes`, `0x10399fe0`). The monster has seven hitbox sets: `Body` (her body, head and arm roots, hit groups 1 to 9), then one per tentacle: `FrontRight` (group 5), `FrontLeft` (4), `MidRight` (9), `MidLeft` (8), `BackRight` (7) and `BackLeft` (6). Once she has changed, a shot is traced against the `Body` set, then against the set of each tentacle still on. The first set it meets wins, and a shot that meets none passes her by. Before her change, or with a model of fewer than seven sets, her box takes the shot, with no hit group.
+
+**Which tentacle** (`0x10395650`) goes by the hit group the blow's trace met (`m_LastHitGroup`). Damage that traces nothing keeps the last group.
+- **Not a melee weapon's blow** (a shot, or any other damage):
+  - group 1: her head;
+  - groups 2 and 3: her body;
+  - groups 4 to 9: tentacles 1, 0, 5, 4, 3, 2, on or not;
+  - any other group: her body.
+- **A melee weapon's blow** (the weapon's flags `0x18000`; `0x103952b0`):
+  - group 1: her head;
+  - an arm's group: the first tentacle still on, going back along that side (4: 1, 3, 5; 5: 0, 2, 4; 8: 3, 5; 9: 2, 4; 6 and 7 only their own), else her body;
+  - her body or no group: a roll of 0 to 99 under `MeleeTentacleHitPercent` (35) strikes the first still on of 1, 0, 3, 2, 5, 4, else her body.
+  - A swing traces no hitboxes, so its group is 0 and about a third of the blows land on a tentacle.
+
+**What it does** (`0x10395750`). The blow's number is a weapon's points after soak, or plain damage's amount (a melee weapon's times `MeleeDamageScalar`).
+- **A tentacle still on:**
+  - it loses that many hit points; at 0 or less it is severed (below);
+  - `Ming_xiao_tentacle_damage_emitter` plays where the blow landed, facing as she does;
+  - the number floats over her ([UI.md](../UI.md#damage-floaters)) in place of the base's floater;
+  - the blow's own damage becomes 0.
+- **A severed tentacle's group, her body, or her head while more than two tentacles are on:** her health takes a share, the number's whole points over `NohitDamageDivide` (3), made whole, at least 1.
+- **Her head with two tentacles on or fewer:**
+  - `SCHED_HIT_IN_HEAD` (`0x16b`);
+  - the prop she carries is dropped;
+  - the whole blow lands.
+- **Then the base.** It applies a weapon's damage again from the sheet (`CVDmg_t::Apply` at `0x10330687`), whatever her code made of it.
+  - So **every weapon's blow takes its whole points from her health**, wherever it lands. Only plain damage (a thrown prop, a power) gets the shares above.
+  - OpenBL keeps this as the original plays it ([ORIGINAL_ISSUES.md](../ORIGINAL_ISSUES.md)). Applying her number instead is a one-line change.
+
+**Sever** (`0x10397410`):
+1. She has lost that tentacle last. `SCHED_HIT_IN_TENTACLE` (`0x16c`) starts, and the prop the tentacle carries is dropped.
+2. `Ming_xiao_tentacle_burst_emitter` plays at the tentacle's bone (attach type 2), for tentacles 0 to 5:
+   - `Bip01 R Forearm`, `Bip01 L Forearm`;
+   - `Bip01 R ForearmPiercing`, `Bip01 L ForearmPiercing`;
+   - `Bip01 R ForearmThrowing`, `Bip01 L ForearmThrowing`.
+3. A place is found for the severed tentacle. The bone where it is now, if `MING_XIAO_TENTACLE_HULL` (hull 17, 26 × 26 × 30) is clear of brushes and props there (`IsAreaClear`, `MASK_NPCSOLID_BRUSHONLY`). Otherwise eight points round it at its height, 20 units out, then 40 and so on: +x+y, +x, +x−y, −y, −x−y, −x, −x+y, +y.
+4. `TentacleGenerator` makes it (`MakeNPC`, forced), put there facing as she does. It is tossed away from her middle at a tenth of 100 units a second, plus −10 to 10 across and 5 to 20 up. It is told its tentacle, its Ming and her enemy.
+5. Only then is the tentacle gone: her severed list, mask, count, body value (so its model is hidden) and ideal range change. If the maker makes nothing, the tentacle stays on with no hit points left, and the next blow on it severs it again.
+
+OpenBL's code:
+- `sim::ming_xiao_take_damage` (called by `World::hurt_npc`, which is told how the damage came as `sim::HurtFrom`) picks the tentacle, works out the numbers and marks the loss.
+- `game::MingXiao` plays the effects and makes the severed tentacle by her bone as last drawn.
+- The shots' hitboxes: `game::trace_ming_xiao_hitboxes`.
+- Tests: "Ming Xiao: which tentacle a blow strikes…" and "Ming Xiao: blows on her tentacles…" in `tests/test_ming_xiao.cpp`.
+
+Where OpenBL differs, and what is not built yet:
+- *OpenBL's:* the loss is marked as the blow lands, but the severed tentacle is made when `game::MingXiao` next runs (the same frame or the next). The damage arrives from inside the explosions' and the physics' loops, where making an entity is not safe. The loss is marked only when the map has the maker, as the original's outcome has it.
+- *OpenBL's:* the severed tentacle stands on the floor under its place at once, as OpenBL's NPCs that are put somewhere do (`Npc::land`). It is not tossed, and it does not fall.
+- *OpenBL's:* the place is looked for 1,024 times at most. The original looks for ever, with a warning after 32 tries.
+- *OpenBL's:* only a melee weapon's blow counts as melee. The original asks what the attacker holds, so an explosion or a thrown prop of the player's counts as melee while a melee weapon is in hand.
+- Not built yet:
+  - her dying (`+0x63d8`, set as her death starts), which keeps her floater off;
+  - the two schedules and the props dropped (her choice and her throws);
+  - the severed tentacle's own life, and her enemy handed to it (next).
+
 ## Not built yet
 
-Her fight after the change, in the order it will be built: the damage routing to her tentacles, her choice and attacks (the four front and middle tentacles, the spit, the charge, holding her distance), the severed tentacle and the grub, the proxies, the regrowth, the throws, her death, her health bar, and the rest (screen shakes, slime trails, her movement sound, Blood Boil's boss schedules). Until then, after her change OpenBL's generic NPC combat takes her.
+Her fight after the change, in the order it will be built: her choice and attacks (the four front and middle tentacles, the spit, the charge, holding her distance), the severed tentacle's life and the grub, the proxies, the regrowth, the throws, her death, her health bar, and the rest (screen shakes, slime trails, her movement sound, Blood Boil's boss schedules). Until then, after her change OpenBL's generic NPC combat takes her.

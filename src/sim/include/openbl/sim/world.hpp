@@ -132,6 +132,22 @@ struct LevelChange {
     formats::Vec3 offset{};
 };
 
+// How damage came to an NPC (World::hurt_npc), for the damage code that asks
+// (Ming Xiao's, docs/scripting/ming_xiao.md#her-damage).
+struct HurtFrom {
+    // A CVDmg_t's (weapons, explosions: dice against soak), which the base
+    // applies again from the sheet whatever a boss's code made of the
+    // number (0x10330687); false: plain damage, the number as it is.
+    bool dice = false;
+    // A melee weapon's blow (the weapon's flags 0x18000, vtable +0x5a0).
+    bool melee = false;
+    // The hit group the blow's trace met (TraceAttack's m_LastHitGroup); none
+    // for damage that traces nothing (the last one stays).
+    std::optional<std::int32_t> group;
+    // Where it struck (the damage position); none: the victim's middle.
+    std::optional<formats::Vec3> at;
+};
+
 // A model's collision shape for traces: its .phy's pieces (VPhysics), else
 // its box.
 struct PropShape {
@@ -507,6 +523,21 @@ public:
         discipline_hits_.on_damage(*this, event.victim); // ShouldRemove_OnTakeDamage.
     }
     std::vector<DamageEvent> take_damage_events() { return std::exchange(damage_events_, {}); }
+    // A number to float over an NPC (docs/UI.md#damage-floaters): the
+    // server's queue (0x1023e4b0), which the base damage code fills with the
+    // points taken and a boss's code with its own (Ming Xiao's tentacles).
+    // The latest 64 are kept until taken.
+    struct Floater {
+        EntityId victim = kNoEntity;
+        int points = 0;
+    };
+    void note_floater(const Floater& floater) {
+        if (floaters_.size() >= 64) {
+            floaters_.erase(floaters_.begin());
+        }
+        floaters_.push_back(floater);
+    }
+    std::vector<Floater> take_floaters() { return std::exchange(floaters_, {}); }
     // A character that died burning to ash (Character::burning_death;
     // CBaseCombatCharacter::CreateCorpse, vampire.dll 0x1032c0e0, and
     // CBaseAnimating::BurnModel, 0x10090580; docs/scripting/damage.md#burning-death),
@@ -755,7 +786,8 @@ public:
     // Hurt, the NPC fires OnDamaged; killed, OnDeath (`attacker` the activator)
     // and drops its weapon (drop_weapon).
     // Returns whether it died of it; nothing happens to an NPC already dead.
-    bool hurt_npc(EntityId id, float points, int bits, EntityId attacker);
+    // `from` says how it came, for Ming Xiao's damage code (HurtFrom).
+    bool hurt_npc(EntityId id, float points, int bits, EntityId attacker, const HurtFrom& from = {});
     // An NPC killed outright, as the original's stealth kill kills
     // (CBasePlayer 0x10165d90: Event_Killed, then Event_Dying, never
     // TakeDamage): its death as hurt_npc's (OnDeath, the death sound, the
@@ -1235,6 +1267,7 @@ private:
     mutable std::map<std::string, std::optional<SoundFile>, std::less<>> sound_files_;
     std::optional<double> last_combat_;
     std::vector<DamageEvent> damage_events_;
+    std::vector<Floater> floaters_;
     std::vector<Burning> burnings_;
     std::map<EntityId, std::pair<double, StruckFlash>> struck_; // When, and how (note_struck).
     mutable std::optional<formats::SurfaceProperties> surface_properties_;

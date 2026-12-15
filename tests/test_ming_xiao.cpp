@@ -14,6 +14,8 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <cmath>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -294,4 +296,211 @@ TEST_CASE("Ming Xiao: she spawns with six tentacles of TentacleHPInitial, kept i
     CHECK(m->charge_ready == 12.5);
     CHECK(m->spit_timer == doctest::Approx(ming->spit_timer));
     CHECK(m->tentacle_id == -1);
+}
+
+TEST_CASE("Ming Xiao: which tentacle a blow strikes, by her last hit group") {
+    MingXiaoRules rules; // The code's defaults.
+    MingXiaoState ming;
+    std::mt19937 rng(1);
+    // A shot's (0x10395650): straight from the group, the tentacle on or not.
+    const int shots[][2] = {{0, -1}, {1, -2}, {2, -1}, {3, -1}, {4, 1},  {5, 0},
+                            {6, 5},  {7, 4},  {8, 3},  {9, 2},  {10, -1}};
+    for (const auto& [group, tentacle] : shots) {
+        ming.last_hit_group = group;
+        CHECK(ming_xiao_struck_tentacle(rules, ming, false, rng) == tentacle);
+    }
+    ming.severed_mask = 1u << 1;
+    ming.last_hit_group = 4;
+    CHECK(ming_xiao_struck_tentacle(rules, ming, false, rng) == 1);
+    // A melee weapon's (0x103952b0): an arm's group, back along its side to
+    // the first still on.
+    CHECK(ming_xiao_struck_tentacle(rules, ming, true, rng) == 3);
+    ming.severed_mask |= 1u << 3;
+    CHECK(ming_xiao_struck_tentacle(rules, ming, true, rng) == 5);
+    ming.severed_mask |= 1u << 5;
+    CHECK(ming_xiao_struck_tentacle(rules, ming, true, rng) == -1);
+    ming.last_hit_group = 5;
+    CHECK(ming_xiao_struck_tentacle(rules, ming, true, rng) == 0);
+    ming.last_hit_group = 7;
+    CHECK(ming_xiao_struck_tentacle(rules, ming, true, rng) == 4);
+    ming.last_hit_group = 6;
+    CHECK(ming_xiao_struck_tentacle(rules, ming, true, rng) == -1);
+    ming.last_hit_group = 9;
+    CHECK(ming_xiao_struck_tentacle(rules, ming, true, rng) == 2);
+    ming.last_hit_group = 8;
+    CHECK(ming_xiao_struck_tentacle(rules, ming, true, rng) == -1);
+    ming.last_hit_group = 1;
+    CHECK(ming_xiao_struck_tentacle(rules, ming, true, rng) == -2);
+    // The body or no group: under MeleeTentacleHitPercent of 100, the first
+    // still on of 1, 0, 3, 2, 5, 4.
+    rules.melee_tentacle_hit_percent = 100;
+    for (const int group : {0, 2, 3}) {
+        ming.last_hit_group = group;
+        CHECK(ming_xiao_struck_tentacle(rules, ming, true, rng) == 0);
+    }
+    ming.severed_mask = 0b111111;
+    CHECK(ming_xiao_struck_tentacle(rules, ming, true, rng) == -1);
+    ming.severed_mask = 0;
+    rules.melee_tentacle_hit_percent = 0;
+    CHECK(ming_xiao_struck_tentacle(rules, ming, true, rng) == -1);
+    rules.melee_tentacle_hit_percent = 20;
+    int tentacle_hits = 0;
+    for (int n = 0; n < 1000; ++n) {
+        tentacle_hits += ming_xiao_struck_tentacle(rules, ming, true, rng) == 1 ? 1 : 0;
+    }
+    CHECK(tentacle_hits > 150);
+    CHECK(tentacle_hits < 250);
+
+    // Her body's share (NohitDamageDivide 4): whole points over it, made
+    // whole, at least 1.
+    rules = {};
+    CHECK(ming_xiao_body_damage(rules, 10) == 2);
+    CHECK(ming_xiao_body_damage(rules, 9.9f) == 2);
+    CHECK(ming_xiao_body_damage(rules, 8) == 2);
+    CHECK(ming_xiao_body_damage(rules, 7) == 1);
+    CHECK(ming_xiao_body_damage(rules, 4) == 1);
+    CHECK(ming_xiao_body_damage(rules, 0) == 1);
+    CHECK(ming_xiao_body_damage(rules, 400) == 100);
+}
+
+TEST_CASE("Ming Xiao: blows on her tentacles take their hit points and sever them; her body takes a share") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const Rules rules = Rules::load(fs);
+    const MingXiaoRules& r = rules.ming_xiao;
+    const formats::BspFile bsp = formats::parse_bsp(*fs.read("maps/ch_temple_4.bsp"));
+    World world(bsp);
+    world.set_files(&fs);
+    world.set_rules(&rules);
+    world.start();
+    const auto found = world.find("MingXiao2");
+    REQUIRE(found.size() == 1);
+    const EntityId id = found.front();
+    auto* npc = dynamic_cast<Npc*>(world.entity(id));
+    REQUIRE(npc);
+    MingXiaoState* ming = npc->ming_xiao();
+    REQUIRE(ming);
+    Character* sheet = world.character(id);
+    REQUIRE(sheet);
+    const auto health = [&] { return sheet->current("Health"); }; // The damage taken.
+    world.take_floaters();
+    using Kind = MingXiaoState::Event::Kind;
+
+    // Plain damage on tentacle 0 (front right, hit group 5): its hit
+    // points, her own floater of it, nothing on her health.
+    const formats::Vec3 at{10, 20, 30};
+    CHECK_FALSE(world.hurt_npc(id, 30, 0, kNoEntity, {false, false, 5, at}));
+    CHECK(ming->hit_points[0] == r.tentacle_hp_initial - 30);
+    CHECK(health() == 0);
+    auto floaters = world.take_floaters();
+    REQUIRE(floaters.size() == 1);
+    CHECK(floaters[0].victim == id);
+    CHECK(floaters[0].points == 30);
+    REQUIRE(ming->events.size() == 1);
+    CHECK(ming->events[0].kind == Kind::TentacleStruck);
+    CHECK(ming->events[0].tentacle == 0);
+    CHECK(ming->events[0].at == at);
+    // Dice: the tentacle's hit points, and her health takes it all the
+    // same (the base applies dice damage again).
+    world.hurt_npc(id, 20, 0, kNoEntity, {true, false, 5, at});
+    CHECK(ming->hit_points[0] == r.tentacle_hp_initial - 50);
+    CHECK(health() == 20);
+    CHECK(world.take_floaters().front().points == 20);
+    // Plain on her body (hit group 2): a share, floated.
+    world.hurt_npc(id, 30, 0, kNoEntity, {false, false, 2, at});
+    CHECK(health() == 30);
+    CHECK(world.take_floaters().front().points == 10);
+    // Damage that traces nothing goes by the last group (her body).
+    world.hurt_npc(id, 9, 0, kNoEntity, {});
+    CHECK(health() == 33);
+    // Her head, with more than two tentacles on: a share too.
+    world.hurt_npc(id, 30, 0, kNoEntity, {false, false, 1, at});
+    CHECK(health() == 43);
+    // A melee weapon's plain damage is MeleeDamageScalar times (rules.txt's 1).
+    world.hurt_npc(id, 30, 0, kNoEntity, {false, true, 1, at});
+    CHECK(health() == 43 + static_cast<int>(ming_xiao_body_damage(r, 30 * r.melee_damage_scalar)));
+    const int before_sever = health();
+
+    // What is left of tentacle 0 severs it: gone from her mask, her count,
+    // her body value and her ideal range.
+    ming->events.clear();
+    world.hurt_npc(id, r.tentacle_hp_initial - 50, 0, kNoEntity, {false, false, 5, at});
+    CHECK(ming->hit_points[0] <= 0);
+    CHECK(ming->severed_mask == 1);
+    CHECK(ming->connected == 5);
+    CHECK(npc->body() == 1);
+    CHECK(ming->last_lost == 0);
+    CHECK(ming->ideal_range == doctest::Approx(1000.0f / 6.0f));
+    REQUIRE(ming->events.size() == 2);
+    CHECK(ming->events[0].kind == Kind::Severed);
+    CHECK(ming->events[0].made);
+    CHECK(ming->events[0].tentacle == 0);
+    CHECK(ming->events[1].kind == Kind::TentacleStruck);
+    CHECK(health() == before_sever);
+
+    // game::MingXiao makes the severed tentacle by her (with no pose, from
+    // her middle) and plays the burst and the blow's effect.
+    const std::size_t tentacles = world.find_by_class("npc_VMingXiaoTentacle").size();
+    game::MingXiao fight;
+    fight.update(world);
+    CHECK(ming->events.empty());
+    CHECK(world.find_by_class("npc_VMingXiaoTentacle").size() == tentacles + 1);
+    const EntityId child = ming->severed[0];
+    REQUIRE(child != kNoEntity);
+    const auto* severed = dynamic_cast<const Npc*>(world.entity(child));
+    REQUIRE(severed);
+    REQUIRE(severed->ming_xiao_tentacle());
+    CHECK(severed->ming_xiao_tentacle()->mother == id);
+    CHECK(severed->ming_xiao_tentacle()->tentacle_id == 0);
+    CHECK(model_of(*severed).ends_with("mingxiao_tenticle.mdl"));
+    const formats::Vec3 her = npc->position(), its = severed->position();
+    CHECK(std::hypot(its[0] - her[0], its[1] - her[1]) < 100.0f);
+    const auto effects = fight.take_effects();
+    REQUIRE(effects.size() == 2);
+    CHECK(effects[0].name == "Ming_xiao_tentacle_burst_emitter");
+    CHECK(effects[0].bone == "Bip01 R Forearm");
+    CHECK_FALSE(effects[0].at);
+    CHECK(effects[1].name == "Ming_xiao_tentacle_damage_emitter");
+    REQUIRE(effects[1].at);
+    CHECK(*effects[1].at == at);
+    // Struck where it was: her body's share.
+    world.hurt_npc(id, 30, 0, kNoEntity, {false, false, 5, at});
+    CHECK(health() == before_sever + 10);
+
+    // Two tentacles on at most: her head takes the whole blow.
+    for (const int group : {4, 9, 8}) {
+        world.hurt_npc(id, 1000, 0, kNoEntity, {false, false, group, at});
+    }
+    CHECK(ming->connected == 2);
+    CHECK(ming->severed_mask == 0b1111);
+    CHECK(ming->ideal_range == 300);
+    ming->events.clear();
+    const int before_head = health();
+    world.hurt_npc(id, 30, 0, kNoEntity, {false, false, 1, at});
+    CHECK(health() == before_head + 30);
+    REQUIRE(ming->events.size() == 1);
+    CHECK(ming->events[0].kind == Kind::HeadStruck);
+
+    // Saved: her last hit group, and whose the severed tentacle is.
+    formats::KvNode saved;
+    saved.is_block = true;
+    world.save_state(saved);
+    World again(bsp);
+    again.set_files(&fs);
+    again.set_rules(&rules);
+    again.start();
+    again.load_state(saved);
+    const auto* loaded = dynamic_cast<const Npc*>(again.entity(id));
+    REQUIRE(loaded);
+    REQUIRE(loaded->ming_xiao());
+    CHECK(loaded->ming_xiao()->last_hit_group == 1);
+    CHECK(loaded->ming_xiao()->severed[0] == child);
+    const auto* kept = dynamic_cast<const Npc*>(again.entity(child));
+    REQUIRE(kept);
+    REQUIRE(kept->ming_xiao_tentacle());
+    CHECK(kept->ming_xiao_tentacle()->mother == id);
+    CHECK(kept->ming_xiao_tentacle()->tentacle_id == 0);
 }
