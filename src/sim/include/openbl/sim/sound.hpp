@@ -68,6 +68,10 @@ int soundlevel_for_radius(float radius);
 inline constexpr std::size_t kPrimaryActivation = static_cast<std::size_t>(-1);
 SoundId play_item_sound(World& world, std::string_view item, std::string_view name, EntityId source,
                         std::size_t activation = kPrimaryActivation);
+// The same heard from a point: a thrown weapon's own (WeaponSound with no
+// owner plays from the weapon; an energy ball's "botch" where it bursts).
+SoundId play_item_sound_at(World& world, std::string_view item, std::string_view name, const formats::Vec3& at,
+                           std::size_t activation = kPrimaryActivation);
 
 // What a weapon's blows sound like on what they hit: its
 // "impact_snd_group" (fist, blade, metal, wood, bullet); fist if none.

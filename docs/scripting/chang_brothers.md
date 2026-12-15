@@ -81,9 +81,12 @@ If the other brother dies while one waits, the one comes back as from a teleport
 - **A brother's moves wait for his blow to finish**; the original's schedules are not interrupted either, but its blows are schedules too.
 - The emitters play where the brother stands, not on his attachments (`chang_powerup_emitter`, `chang_spine_emitter` on the united attack are left out).
 
+## The reliefs
+
+The ten carved reliefs round the chamber's wall are all named `ChangCoffin01` in the map (`prop_dynamic`, `models/scenery/misc/relief/reliefstatue.mdl`, skins 0 to 4, `solid` 6). "Coffin" is the developers' name for them; there are no coffins as such. An energy ball that touches anything breaks the nearest relief within 80 units, once: it takes one of `relief_damaged.mdl`, `relief_damaged2.mdl` and `relief_damaged3.mdl` at random and no more damage, and stays solid. The details are in [melee.md](melee.md#npcs-throwing); the code is `game::break_relief`. Until 2026-12-15 this page said a broken relief stops being solid: the touch clears its `m_takedamage` (`+0x1fc`), not its solidity.
+
+**The ghost is cut content, and never appears:** breaking a relief spawns nothing. Not to be built. The details are in [CUT_CONTENT.md](../CUT_CONTENT.md#the-chang-brothers-ghost-sp_giovanni_5).
+
 ## Not built
 
-- **The reliefs a ball breaks.** The ten carved reliefs round the chamber's wall are named `ChangCoffin01` in the map (`prop_dynamic`, `models/scenery/misc/relief/reliefstatue.mdl`): "coffin" is the developers' name for them, and there are no coffins as such. An energy ball that touches anything looks for the nearest solid entity within 80 units whose name begins `changcoffin` (`0x103f0200`, `0x103f01b0`), makes it no longer solid and swaps its model for one of `relief_damaged.mdl`, `relief_damaged2.mdl` and `relief_damaged3.mdl` at random (the ball's touch, `0x103f00c0`).
-- **The ghost is cut content, and never appears:** breaking a relief spawns nothing. Not to be built. The details are in [CUT_CONTENT.md](../CUT_CONTENT.md#the-chang-brothers-ghost-sp_giovanni_5).
-- The ball's falloff with distance, its light and its sound (see [melee.md](melee.md#npcs-throwing)).
 - The debug cvars `changbros_force_united_attack`, `_teleport`, `_ledge_attack`.

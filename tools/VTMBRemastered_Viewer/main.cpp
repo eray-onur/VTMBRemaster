@@ -6016,9 +6016,9 @@ private:
         }
         // Projectiles in flight drawn as their models (CVampireProjectile's
         // SetModel: the gun's projectile_model, bullet01.mdl unless it says;
-        // the head's bolt.mdl), facing along their flight. Each model's
-        // instances are kept under numbers of their own below -1 and hidden
-        // when not in use.
+        // the head's bolt.mdl), facing along their flight; the energy balls
+        // (changball.mdl) facing as thrown. Each model's instances are kept
+        // under numbers of their own below -1 and hidden when not in use.
         {
             std::map<std::string, std::vector<std::pair<formats::Vec3, formats::Vec3>>> flying;
             for (const game::NpcCombat::Bullet& b : npc_combat_.bullets()) {
@@ -6029,6 +6029,16 @@ private:
                 if (const auto def = defs.find(tzimisce_headclaw_.head_item()); def != defs.end()) {
                     for (const game::TzimisceHeadClaw::Bolt& b : tzimisce_headclaw_.bolts()) {
                         flying[def->second.projectile_model].emplace_back(b.position, b.direction);
+                    }
+                }
+            }
+            // The Chang brothers' energy balls: the item's playermodel
+            // (changball.mdl), facing as thrown.
+            if (!npc_combat_.balls().empty() && simulation_->rules()) {
+                const auto& defs = simulation_->rules()->item_defs;
+                if (const auto def = defs.find("item_w_chang_energy_ball"); def != defs.end()) {
+                    for (const game::NpcCombat::EnergyBall& b : npc_combat_.balls()) {
+                        flying[def->second.world_model].emplace_back(b.position, b.facing);
                     }
                 }
             }
@@ -6130,10 +6140,11 @@ private:
         }
         // The Chang brothers' energy balls (docs/scripting/melee.md#npcs-throwing):
         // the ball's trail (chang_projectile_emitter) where it flies, its
-        // detonation (grenade_frag_emitter and a screen shake: amplitude 25,
-        // frequency 150, a second, within 256 units) where it ends, and the
-        // charge in the thrower's hand (chang_ball_charge_emitter on Bip01
-        // R Hand) until it leaves.
+        // detonation (grenade_frag_emitter, its light and a screen shake:
+        // amplitude 25, frequency 150, a second, within 256 units) where it
+        // ends (below, with the other hits), and the charge in the
+        // thrower's hand (chang_ball_charge_emitter on Bip01 R Hand) until it
+        // leaves.
         std::set<std::uint32_t> balls_flying;
         for (const game::NpcCombat::EnergyBall& b : npc_combat_.balls()) {
             balls_flying.insert(b.number);
@@ -6271,6 +6282,13 @@ private:
             bullet_hole(h.trace, ming_xiao_.spit_item());
         }
         for (const formats::Vec3& at : npc_combat_.take_bursts()) {
+            // The detonation's light (0x103ef780's TE_DynamicLight): 255 180
+            // 100, exponent 0, the ball's radius (256, its +0x910),
+            // grenade_lighttime (3 s) and grenade_lightdecay (2000 a second).
+            if (combat_effects_) {
+                dynamic_lights_.add({at[0], at[1], at[2]}, 255, 180, 100, 0, game::NpcCombat::kBallRadius, 3.0f, 2000.0f,
+                                    time, render::kTempEntityLightKey);
+            }
             if (const auto index = particles_->add("grenade_frag_emitter", at)) {
                 timed_effects_.push_back(CharacterEffect{*index, 0, {}, false, CharacterEffect::Screen::No,
                                                          {0, 0, 0}, time + 2.0f});
@@ -9485,8 +9503,10 @@ private:
         sim::MeleeRoll roll = sim::roll_melee(*attacker, *me, *weapon, melee_rng_);
         if (blow.blast) {
             // An energy ball's detonation catching the player: the ball's
-            // dice (10 aggravated, DMG_BLAST), whose blast throws them away
-            // from the thrower (the damage effects). Or a boss's blast
+            // dice (10 aggravated, DMG_BLAST) less RadiusDamage's falloff
+            // (sim::World::radius_damage; the NPCs in reach were hurt
+            // there), whose blast throws them away from the thrower (the
+            // damage effects). Or a boss's blast
             // (CausePlayerAOEDamage, 0x103c7230: Andrei's charge, the Chang
             // brothers' united attack), whose knockback the player always
             // takes, facing as they were.

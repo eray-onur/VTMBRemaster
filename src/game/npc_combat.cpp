@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <limits>
 
 namespace openbl::game {
 namespace {
@@ -508,6 +509,7 @@ void NpcCombat::launch_ball(const sim::Entity& e, sim::EntityId id, const sim::D
     b.position = {at[0] + c * 40.0f - s * 10.0f, at[1] + s * 40.0f + c * 10.0f, at[2] + 50.0f};
     const float level = kBallSpeed * 0.70710678f;
     b.velocity = {c * level, s * level, level};
+    b.facing = {c * 0.70710678f, s * 0.70710678f, 0.70710678f};
     b.launched = time;
     b.last_think = time;
     b.next_think = time + kBallThink;
@@ -546,6 +548,51 @@ std::string blast_knockback(const formats::Vec3& player, float player_yaw, const
     return side == 1   ? "ACT_KNOCKBACK_BIGUPPERCUTLEFT"
            : side == 3 ? "ACT_KNOCKBACK_BIGUPPERCUTRIGHT"
                        : "ACT_KNOCKBACK_BIGUPPERCUT";
+}
+
+sim::EntityId break_relief(sim::World& world, const formats::Vec3& at, std::mt19937& rng) {
+    static constexpr std::string_view kBroken = "models/scenery/misc/relief/relief_damaged";
+    static constexpr float kReach = 80.0f; // 0x104e15f8.
+    // The search (0x103f0200): the entities whose bounds meet the sphere
+    // (CEntitySphereQuery) that take damage, are solid (IsSolid) and are
+    // named so (_strnicmp, 11 letters, 0x103f01b0); the nearest by origin.
+    sim::EntityId nearest = sim::kNoEntity;
+    float best = std::numeric_limits<float>::max();
+    for (const sim::EntityId id : world.find_by_name("changcoffin*")) {
+        const sim::Entity* e = world.entity(id);
+        if (!e || e->hidden() || formats::normalize_game_path(std::string(e->value("model"))).starts_with(kBroken)) {
+            continue;
+        }
+        const auto box = world.prop_box(id); // None: not solid.
+        if (!box) {
+            continue;
+        }
+        float d = 0;
+        for (int k = 0; k < 3; ++k) {
+            const float c = std::clamp(at[k], box->first[k], box->second[k]) - at[k];
+            d += c * c;
+        }
+        if (d > kReach * kReach) {
+            continue;
+        }
+        const formats::Vec3 origin = e->origin();
+        const float dd = (origin[0] - at[0]) * (origin[0] - at[0]) + (origin[1] - at[1]) * (origin[1] - at[1]) +
+                         (origin[2] - at[2]) * (origin[2] - at[2]);
+        if (dd < best) {
+            best = dd;
+            nearest = id;
+        }
+    }
+    if (nearest == sim::kNoEntity) {
+        return sim::kNoEntity;
+    }
+    // The touch (0x103f00c0): m_takedamage none, and one of three models
+    // by RandomInt(0, 2) through its SetModel (vt+0x1a4).
+    static constexpr const char* kModels[] = {"models/scenery/misc/relief/relief_damaged.mdl",
+                                              "models/scenery/misc/relief/relief_damaged2.mdl",
+                                              "models/scenery/misc/relief/relief_damaged3.mdl"};
+    world.set_model(nearest, kModels[std::uniform_int_distribution<int>(0, 2)(rng)]);
+    return nearest;
 }
 
 std::string gun_class(std::string_view item, std::string_view anim_prefix) {
@@ -1000,30 +1047,38 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
     // for its first 0.65 s each is steered toward the player's waist, 5000
     // units/s^2 times the time since its last think, then flies straight;
     // its speed held between 800 and 1400. Touching the world or the
-    // player it stops (its touch, 0x103f00c0) and detonates at its next
-    // think (0x103ef780: grenade_frag_emitter, a light, a screen shake, the
-    // game rules' RadiusDamage over 256 units): the player within reach, in
-    // clear line from the burst, takes the ball's dice damage.
+    // player it stops (its touch, 0x103f00c0), breaking the relief nearest
+    // (break_relief), and detonates at its next think (0x103ef780:
+    // grenade_frag_emitter, a light, the botch sound, a screen shake, and
+    // the game rules' RadiusDamage over 256 units with the ball's dice, no
+    // class spared: sim::World::radius_damage). It hurts the NPCs and props
+    // in reach, either brother too, and the player by the blow it gives,
+    // which the viewer resolves.
     for (auto it = balls_.begin(); it != balls_.end();) {
         EnergyBall& b = *it;
+        if (b.removed_at >= 0) {
+            it = time >= b.removed_at ? balls_.erase(it) : std::next(it);
+            continue;
+        }
         if (b.touched || time - b.launched > kBallLife) {
             if (!b.touched || time >= b.next_think) {
                 bursts_.push_back(b.position);
-                const formats::Vec3 centre{player_feet[0], player_feet[1], player_feet[2] + 36.0f};
-                const float reach = std::sqrt((centre[0] - b.position[0]) * (centre[0] - b.position[0]) +
-                                              (centre[1] - b.position[1]) * (centre[1] - b.position[1]) +
-                                              (centre[2] - b.position[2]) * (centre[2] - b.position[2]));
-                if (reach <= kBallRadius) {
-                    const sim::Trace line = world.trace(b.position, centre, {0, 0, 0}, {0, 0, 0},
-                                                        sim::contents::Solid | sim::contents::Moveable, b.attacker);
-                    if (line.fraction >= 1.0f || line.start_solid) {
-                        blows.push_back({b.attacker, nullptr, nullptr, b.damage});
-                    }
+                // WeaponSound(13): the ball's "botch", weapons/grenade/explode.wav.
+                sim::play_item_sound_at(world, "item_w_chang_energy_ball", "botch", b.position);
+                sim::World::Blast blast;
+                blast.origin = b.position;
+                blast.radius = kBallRadius;
+                blast.dice = static_cast<float>(b.damage.dice);
+                blast.kind = b.damage.kind;
+                blast.bits = b.damage.bits;
+                blast.attacker = b.attacker;
+                if (const auto dice = world.radius_damage(blast, false)) {
+                    blows.push_back({b.attacker, nullptr, nullptr, sim::DiceDamage{b.damage.kind, *dice, b.damage.bits}});
                 }
-                it = balls_.erase(it);
-            } else {
-                ++it;
+                b.touched = true;
+                b.removed_at = time + kBallLinger;
             }
+            ++it;
             continue;
         }
         if (time >= b.next_think) {
@@ -1070,6 +1125,11 @@ std::vector<NpcBlow> NpcCombat::update(sim::World& world, NpcActions& actions, c
             b.position = {b.position[0] + dir[0] * back, b.position[1] + dir[1] * back, b.position[2] + dir[2] * back};
         } else {
             b.position = to;
+        }
+        if (b.touched) {
+            if (const sim::EntityId relief = break_relief(world, b.position, rng); relief != sim::kNoEntity) {
+                log_.push_back("an energy ball breaks a relief: " + std::string(world.entity(relief)->value("model")));
+            }
         }
         ++it;
     }

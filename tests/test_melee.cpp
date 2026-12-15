@@ -1550,8 +1550,10 @@ TEST_CASE("Melee integration: a Chang brother throws energy balls at the player 
         for (const game::NpcBlow& b : combat.update(world, actions, player, t, rng)) {
             if (b.blast) {
                 ++bursts_on_me;
-                // The ball item's Dmg: 10 aggravated dice, a blast.
-                CHECK(b.blast->dice == 10);
+                // The ball item's Dmg: 10 aggravated dice, a blast, less its
+                // falloff (at least 1).
+                CHECK(b.blast->dice >= 1);
+                CHECK(b.blast->dice <= 10);
                 CHECK(b.blast->kind == sim::DamageKind::Aggravated);
                 CHECK((b.blast->bits & sim::damage_bits::Blast) != 0);
             } else {
@@ -1591,6 +1593,159 @@ TEST_CASE("Melee integration: a Chang brother throws energy balls at the player 
     CHECK(bursts_on_me >= 1);
     MESSAGE(bursts << " detonations, " << bursts_on_me << " catching the player, " << blows
                    << " blows hand to hand, in 12 s");
+}
+
+TEST_CASE("Melee integration: a blast's falloff, its line, the NPCs it hurts, and the reliefs a ball breaks") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/sp_giovanni_5.bsp"));
+    sim::World world(bsp);
+    world.set_rules(&rules);
+    world.set_player_character(sim::Character::from_template(rules, "Player_Brujah", 1));
+    world.start();
+    world.load_prop_collision(fs);
+    sim::Player& player = world.spawn_player();
+    world.advance(0.1);
+    for (const sim::EntityId relay : world.find_by_name("Relay_Start_Combat")) {
+        world.fire_input(relay, "Trigger", {}, sim::kNoEntity, sim::kNoEntity);
+    }
+    world.advance(0.1);
+    // The player in the arena, somewhere with a way open for 260 units at
+    // their middle.
+    const float view = player.eye()[2] - player.feet()[2];
+    std::optional<formats::Vec3> open;
+    const formats::Vec3 arena = world.entity(world.find_by_name("ChangBrosBlade").at(0))->position();
+    for (int p = 0; p < 32 && !open; ++p) {
+        const float pr = static_cast<float>(p % 8) * 45.0f / 57.29578f, reach = 100.0f + 60.0f * (p / 8);
+        if (!player.teleport(world, {arena[0] + reach * std::cos(pr), arena[1] + reach * std::sin(pr), arena[2]})) {
+            continue;
+        }
+        player.move(world, {}, 1.0f / 60.0f);
+        const formats::Vec3 at = player.feet();
+        for (int k = 0; k < 16 && !open; ++k) {
+            const float r = static_cast<float>(k) * 22.5f / 57.29578f;
+            const formats::Vec3 d{std::cos(r), std::sin(r), 0};
+            const formats::Vec3 from{at[0], at[1], at[2] + view * 0.75f};
+            const sim::Trace t = world.collision().trace(0, from, {from[0] + d[0] * 260, from[1] + d[1] * 260, from[2]},
+                                                         {-8, -8, -8}, {8, 8, 8}, sim::contents::Solid);
+            if (t.fraction == 1.0f) {
+                open = d;
+            }
+        }
+    }
+    REQUIRE(open);
+    const formats::Vec3 feet = player.feet();
+    const auto blast_at = [&](const formats::Vec3& at, float dice) {
+        sim::World::Blast b;
+        b.origin = at;
+        b.radius = 256.0f;
+        b.dice = dice;
+        b.kind = sim::DamageKind::Aggravated;
+        b.bits = sim::damage_bits::Blast;
+        return b;
+    };
+    const auto ahead = [&](float units) {
+        return formats::Vec3{feet[0] + (*open)[0] * units, feet[1] + (*open)[1] * units, feet[2] + view * 0.75f};
+    };
+    // 128 units off at three quarters of their height: the body target is
+    // half to all the way up (0x10174e60), so 128 to 129 units away: 10
+    // less 128 * 10 / 256, truncated, 5 (or 4 at the farthest).
+    for (int i = 0; i < 8; ++i) {
+        const auto dice = world.radius_damage(blast_at(ahead(128), 10), false);
+        REQUIRE(dice);
+        CHECK(*dice >= 4);
+        CHECK(*dice <= 5);
+    }
+    // At the edge, the box in reach and the target not: at least 1.
+    {
+        const auto dice = world.radius_damage(blast_at(ahead(250), 10), false);
+        REQUIRE(dice);
+        CHECK(*dice == 1);
+    }
+    // Beyond reach of the box: nothing.
+    CHECK_FALSE(world.radius_damage(blast_at(ahead(280), 10), false));
+    // A blast the world stands between misses them, unless it goes through
+    // walls; one inside the player's box, right on them, is whole.
+    {
+        const auto dice = world.radius_damage(blast_at({feet[0], feet[1], feet[2] + view * 0.75f}, 10), false);
+        REQUIRE(dice);
+        CHECK(*dice >= 9);
+    }
+    // (Wherever in the arena a wall of the map stands between the player's
+    // middle, from half to all their height, and a blast in reach: the
+    // map's brushes, not its static props, which a line through the world
+    // alone passes, CEngineTrace::TraceRay, engine.dll 0x2006a8b9.)
+    constexpr std::int32_t kWorld = sim::contents::Solid | sim::contents::SkipProps;
+    bool walled = false;
+    for (int p = 0; p < 48 && !walled; ++p) {
+        const float pr = static_cast<float>(p % 8) * 45.0f / 57.29578f, reach = 100.0f + 60.0f * (p / 8);
+        if (!player.teleport(world, {arena[0] + reach * std::cos(pr), arena[1] + reach * std::sin(pr), arena[2]})) {
+            continue;
+        }
+        player.move(world, {}, 1.0f / 60.0f);
+        const formats::Vec3 here = player.feet();
+        const auto blocked = [&](const formats::Vec3& at, float share) {
+            const formats::Vec3 to{here[0], here[1], here[2] + view * share};
+            return world.collision().trace(0, at, to, {0, 0, 0}, {0, 0, 0}, kWorld).fraction < 1.0f;
+        };
+        for (int k = 0; k < 16 && !walled; ++k) {
+            const float r = static_cast<float>(k) * 22.5f / 57.29578f;
+            const formats::Vec3 d{std::cos(r), std::sin(r), 0};
+            const formats::Vec3 from{here[0], here[1], here[2] + view * 0.75f};
+            const sim::Trace t = world.collision().trace(
+                0, from, {from[0] + d[0] * 150, from[1] + d[1] * 150, from[2]}, {0, 0, 0}, {0, 0, 0}, kWorld);
+            if (t.fraction == 1.0f) {
+                continue;
+            }
+            for (float beyond = 8; beyond <= 96 && !walled; beyond += 8) {
+                const formats::Vec3 at{t.end[0] + d[0] * beyond, t.end[1] + d[1] * beyond, t.end[2]};
+                if (world.collision().trace(0, at, at, {0, 0, 0}, {0, 0, 0}, kWorld).start_solid ||
+                    !blocked(at, 0.5f) || !blocked(at, 0.75f) || !blocked(at, 1.0f)) {
+                    continue;
+                }
+                CHECK_FALSE(world.radius_damage(blast_at(at, 10), false));
+                sim::World::Blast through = blast_at(at, 10);
+                through.through_walls = true;
+                CHECK(world.radius_damage(through, false));
+                walled = true;
+            }
+        }
+    }
+    CHECK(walled);
+    // NPCs in reach are hurt, the blast's own attacker too.
+    const sim::EntityId blade = world.find_by_name("ChangBrosBlade").at(0);
+    const sim::Character* brother = world.character(blade);
+    REQUIRE(brother);
+    const int before = sim::hit_points(*brother);
+    {
+        const formats::Vec3 at = world.entity(blade)->position();
+        for (int i = 0; i < 4; ++i) {
+            sim::World::Blast b = blast_at({at[0] + 30, at[1], at[2] + 40}, 20);
+            b.attacker = blade;
+            b.players = false;
+            world.radius_damage(b);
+        }
+    }
+    CHECK(sim::hit_points(*brother) < before);
+    // A ball touching by a relief breaks it, the nearest by origin among
+    // those within 80 units, and no ball breaks it again.
+    const std::vector<sim::EntityId> reliefs = world.find_by_name("changcoffin*");
+    CHECK(reliefs.size() == 10);
+    REQUIRE_FALSE(reliefs.empty());
+    const sim::EntityId relief = reliefs.front();
+    REQUIRE(world.prop_box(relief));
+    const formats::Vec3 o = world.entity(relief)->origin();
+    std::mt19937 rng(3);
+    CHECK(game::break_relief(world, {o[0], o[1], o[2] + 40}, rng) == relief);
+    CHECK(std::string_view(world.entity(relief)->value("model")).starts_with("models/scenery/misc/relief/relief_damaged"));
+    CHECK(game::break_relief(world, {o[0], o[1], o[2] + 40}, rng) == sim::kNoEntity);
+    // Nowhere near one, none.
+    CHECK(game::break_relief(world, ahead(0), rng) == sim::kNoEntity);
 }
 
 TEST_CASE("Melee integration: under Celerity, bullets fly slowly enough to step out of their way") {

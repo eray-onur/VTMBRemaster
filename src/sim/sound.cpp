@@ -50,6 +50,31 @@ SoundId play_item_sound(World& world, std::string_view item, std::string_view na
     return files ? world.play_sound(source, world.pick_sound(*files)) : 0;
 }
 
+SoundId play_item_sound_at(World& world, std::string_view item, std::string_view name, const formats::Vec3& at,
+                           std::size_t activation) {
+    const Rules* rules = world.rules();
+    if (!rules) {
+        return 0;
+    }
+    const auto it = rules->item_defs.find(std::string(item));
+    if (it == rules->item_defs.end()) {
+        return 0;
+    }
+    const std::vector<std::string>* files =
+        it->second.sound(name, activation == kPrimaryActivation ? it->second.primary() : activation);
+    if (!files) {
+        return 0;
+    }
+    Sound s;
+    s.path = world.pick_sound(*files);
+    if (s.path.empty()) {
+        return 0;
+    }
+    s.origin = at;
+    s.soundlevel = 75;
+    return world.start_sound(std::move(s));
+}
+
 std::string impact_group(const World& world, std::string_view item) {
     if (const Rules* rules = world.rules()) {
         if (const auto it = rules->item_defs.find(std::string(item));

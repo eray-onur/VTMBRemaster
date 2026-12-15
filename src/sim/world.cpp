@@ -2725,90 +2725,24 @@ bool World::explode(std::string_view params, const formats::Vec3& origin, Entity
     if (fx.light || !fx.particle.empty()) {
         request_explosion_effect(fx);
     }
-    // Damage (flag 2): the game rules' RadiusDamage (0x10128850), a blast's
-    // (and a burn's with flag 64), from the explosion to the nearest point of
-    // each thing within dmg_radius it may hurt (damage_players,
-    // damage_npcs, damage_breakables) that a line reaches unless flag 512
-    // says through walls: the amount less the distance times the amount
-    // over the radius, at least 1, as so many dice of lethal damage.
+    // Damage (flag 2): a blast (and a burn's with flag 64) of dmg_amount
+    // dice over dmg_radius, of what damage_players, damage_npcs and
+    // damage_breakables let it hurt, through walls with flag 512.
     const float amount = number("dmg_amount"), radius = number("dmg_radius");
     if ((flags & 2) && amount > 0 && radius > 0) {
-        const int bits = damage_bits::Blast | ((flags & 64) ? damage_bits::Burn : 0);
-        const bool through_walls = (flags & 512) != 0;
-        const float falloff = amount / radius;
-        const auto reaches = [&](EntityId id, const formats::Vec3& spot) -> std::optional<float> {
-            float d = 0;
-            for (int k = 0; k < 3; ++k) {
-                d += (spot[k] - origin[k]) * (spot[k] - origin[k]);
-            }
-            d = std::sqrt(d);
-            if (d > radius) {
-                return std::nullopt;
-            }
-            if (!through_walls) {
-                const Trace t = trace(origin, spot, {0, 0, 0}, {0, 0, 0}, contents::Solid | contents::Debris, inflictor);
-                if (t.fraction < 1.0f && t.entity != static_cast<std::int32_t>(id)) {
-                    return std::nullopt;
-                }
-                if (t.start_solid) {
-                    d = 0;
-                }
-            }
-            return std::max(1.0f, amount - d * falloff);
-        };
-        const auto nearest = [&](const formats::Vec3& at, const formats::Vec3& lo, const formats::Vec3& hi) {
-            formats::Vec3 p2{};
-            for (int k = 0; k < 3; ++k) {
-                p2[k] = std::clamp(origin[k], at[k] + lo[k], at[k] + hi[k]);
-            }
-            return p2;
-        };
-        if (player_ && p->value("damage_players") != "0" && !player_->dead()) {
-            if (const auto points = reaches(player_->id(), nearest(player_->feet(), player_->mins(), player_->maxs()))) {
-                player_->hurt(*this, DiceDamage{DamageKind::Lethal, static_cast<int>(*points), bits}, inflictor);
-            }
-        }
-        for (EntityId id = 0; id < entities_.size(); ++id) {
-            Entity& e = *entities_[id];
-            if (e.removed() || e.hidden() || id == inflictor) {
-                continue;
-            }
-            if (npc_solid_class(e.classname()) && p->value("damage_npcs") != "0") {
-                Character* c = character(id);
-                if (!c || dead(*c)) {
-                    continue;
-                }
-                const NpcHull hull = npc_hull(e);
-                if (const auto points = reaches(id, nearest(e.position(), hull.mins, hull.maxs))) {
-                    const int taken = roll_damage(*c, DiceDamage{DamageKind::Lethal, static_cast<int>(*points), bits},
-                                                  sound_rng_);
-                    // (Dice, struck where it went off: RadiusDamage's
-                    // damage position.)
-                    hurt_npc(id, static_cast<float>(taken), bits, inflictor,
-                             {true, false, std::nullopt, origin});
-                }
-            } else if (const PhysicsProps::Body* b = physics_.body(id); b && p->value("damage_breakables") != "0") {
-                formats::Vec3 lo{1e30f, 1e30f, 1e30f}, hi{-1e30f, -1e30f, -1e30f};
-                for (std::size_t i = 0; i < b->points.size(); ++i) {
-                    const formats::Vec3 c = PhysicsProps::corner(*b, i);
-                    for (int k = 0; k < 3; ++k) {
-                        lo[k] = std::min(lo[k], c[k]);
-                        hi[k] = std::max(hi[k], c[k]);
-                    }
-                }
-                if (const auto points = reaches(id, nearest({0, 0, 0}, lo, hi))) {
-                    damage(id, {std::floor(*points), bits, origin, inflictor});
-                }
-            } else if (e.breakable() && p->value("damage_breakables") != "0") {
-                // The rest that breaks (a container with health: its flag
-                // 0x20000000), by the box about its shape.
-                if (const auto box = prop_box(id)) {
-                    if (const auto points = reaches(id, nearest({0, 0, 0}, box->first, box->second))) {
-                        damage(id, {std::floor(*points), bits, origin, inflictor});
-                    }
-                }
-            }
-        }
+        Blast blast;
+        blast.origin = origin;
+        blast.radius = radius;
+        blast.dice = amount;
+        blast.kind = DamageKind::Lethal;
+        blast.bits = damage_bits::Blast | ((flags & 64) ? damage_bits::Burn : 0);
+        blast.inflictor = inflictor;
+        blast.attacker = inflictor;
+        blast.players = p->value("damage_players") != "0";
+        blast.npcs = p->value("damage_npcs") != "0";
+        blast.breakables = p->value("damage_breakables") != "0";
+        blast.through_walls = (flags & 512) != 0;
+        radius_damage(blast);
     }
     if (flags & 8) {
         Shake s;
@@ -2833,6 +2767,153 @@ bool World::explode(std::string_view params, const formats::Vec3& origin, Entity
         start_sound(std::move(s));
     }
     return true;
+}
+
+std::optional<int> World::radius_damage(const Blast& blast, bool hurt_player) {
+    // CSingleplayRules::RadiusDamage (0x10128850): for each thing whose
+    // bounds meet the sphere (CEntitySphereQuery) that takes damage and is
+    // solid. A blast in water (the point's contents, MASK_WATER) skips the
+    // dry (water level 0); one out of it, those under water (level 3).
+    // Each one's body target (BodyTarget, vt+0x314, noisy) must be reached
+    // by a line through the world alone (CTraceFilterWorldOnly, mask 1),
+    // unless through walls; a line begun inside the world counts no
+    // distance. The dice less the distance to that target times the dice
+    // over the radius (0x10128b43), at least 1, truncated (0x10431320),
+    // land as the blast's TraceAttack, the bits unchanged.
+    const formats::Vec3& origin = blast.origin;
+    const float radius = blast.radius;
+    if (radius <= 0) {
+        return std::nullopt;
+    }
+    const float falloff = blast.dice / radius;
+    const auto in_water = [&](const formats::Vec3& at) {
+        return trace(at, at, {0, 0, 0}, {0, 0, 0}, contents::Water).start_solid;
+    };
+    const bool wet = in_water(origin);
+    const auto meets = [&](const formats::Vec3& lo, const formats::Vec3& hi) {
+        float d = 0;
+        for (int k = 0; k < 3; ++k) {
+            const float c = std::clamp(origin[k], lo[k], hi[k]) - origin[k];
+            d += c * c;
+        }
+        return d <= radius * radius;
+    };
+    // *OpenBL's:* an NPC's and a prop's water level by the player's rule
+    // (Player::check_water): an inch above its bottom, its middle, its eyes.
+    const auto water_level = [&](const formats::Vec3& lo, const formats::Vec3& hi, const formats::Vec3& eye) {
+        const formats::Vec3 middle{(lo[0] + hi[0]) * 0.5f, (lo[1] + hi[1]) * 0.5f, (lo[2] + hi[2]) * 0.5f};
+        if (!in_water({middle[0], middle[1], lo[2] + 1.0f})) {
+            return 0;
+        }
+        if (!in_water(middle)) {
+            return 1;
+        }
+        return in_water(eye) ? 3 : 2;
+    };
+    const auto dice_at = [&](const formats::Vec3& target, int level) -> std::optional<int> {
+        if (wet ? level == 0 : level == 3) {
+            return std::nullopt;
+        }
+        float d = 0;
+        for (int k = 0; k < 3; ++k) {
+            d += (target[k] - origin[k]) * (target[k] - origin[k]);
+        }
+        d = std::sqrt(d);
+        if (!blast.through_walls) {
+            const Trace t = collision_->trace(0, origin, target, {0, 0, 0}, {0, 0, 0},
+                                              contents::Solid | contents::SkipProps);
+            if (t.fraction < 1.0f) {
+                return std::nullopt;
+            }
+            if (t.start_solid) {
+                d = 0;
+            }
+        }
+        return static_cast<int>(std::max(blast.dice - d * falloff, 1.0f));
+    };
+    const auto uniform = [&](float lo, float hi) { return std::uniform_real_distribution<float>(lo, hi)(sound_rng_); };
+    std::optional<int> taken_by_player;
+    if (player_ && blast.players && !player_->dead()) {
+        const formats::Vec3 feet = player_->feet();
+        const formats::Vec3 lo{feet[0] + player_->mins()[0], feet[1] + player_->mins()[1], feet[2] + player_->mins()[2]};
+        const formats::Vec3 hi{feet[0] + player_->maxs()[0], feet[1] + player_->maxs()[1], feet[2] + player_->maxs()[2]};
+        if (meets(lo, hi)) {
+            // CBasePlayer::BodyTarget (0x10174e60), noisy: the feet raised
+            // by the view's height times 0.5 to 1.
+            const float view = player_->eye()[2] - feet[2];
+            taken_by_player = dice_at({feet[0], feet[1], feet[2] + view * uniform(0.5f, 1.0f)}, player_->water_level());
+            if (taken_by_player && hurt_player) {
+                player_->hurt(*this, DiceDamage{blast.kind, *taken_by_player, blast.bits}, blast.attacker);
+            }
+        }
+    }
+    for (EntityId id = 0; id < entities_.size(); ++id) {
+        Entity& e = *entities_[id];
+        if (e.removed() || e.hidden() || id == blast.inflictor) {
+            continue;
+        }
+        if (npc_solid_class(e.classname())) {
+            Character* c = character(id);
+            if (!blast.npcs || !c || dead(*c)) {
+                continue;
+            }
+            const NpcHull hull = npc_hull(e);
+            const formats::Vec3 at = e.position();
+            const formats::Vec3 lo{at[0] + hull.mins[0], at[1] + hull.mins[1], at[2] + hull.mins[2]};
+            const formats::Vec3 hi{at[0] + hull.maxs[0], at[1] + hull.maxs[1], at[2] + hull.maxs[2]};
+            if (!meets(lo, hi)) {
+                continue;
+            }
+            // CAI_BaseNPC::BodyTarget (0x102789c0), noisy: from a quarter of
+            // the way down from its middle to its origin up to its eyes, by
+            // two draws of 0 to 0.5 (a bell curve).
+            const formats::Vec3 middle{(lo[0] + hi[0]) * 0.5f, (lo[1] + hi[1]) * 0.5f, (lo[2] + hi[2]) * 0.5f};
+            const formats::Vec3 eye = npc_eye(*this, e);
+            const float r = uniform(0.0f, 0.5f) + uniform(0.0f, 0.5f);
+            formats::Vec3 target{};
+            for (int k = 0; k < 3; ++k) {
+                const float low = middle[k] - (middle[k] - at[k]) * 0.25f;
+                target[k] = low + (eye[k] - low) * r;
+            }
+            if (const auto dice = dice_at(target, water_level(lo, hi, eye))) {
+                const int taken = roll_damage(*c, DiceDamage{blast.kind, *dice, blast.bits}, sound_rng_);
+                // (Dice, struck where it went off: RadiusDamage's damage
+                // position.)
+                hurt_npc(id, static_cast<float>(taken), blast.bits, blast.attacker, {true, false, std::nullopt, origin});
+            }
+            continue;
+        }
+        if (!blast.breakables) {
+            continue;
+        }
+        // The rest that breaks: a physics body by its points' bounds; a
+        // container with health (its flag 0x20000000) by the box about its
+        // shape. CBaseEntity::BodyTarget (0x1009f2c0): its middle
+        // (WorldSpaceCenter).
+        std::optional<std::pair<formats::Vec3, formats::Vec3>> box;
+        if (const PhysicsProps::Body* b = physics_.body(id)) {
+            formats::Vec3 lo{1e30f, 1e30f, 1e30f}, hi{-1e30f, -1e30f, -1e30f};
+            for (std::size_t i = 0; i < b->points.size(); ++i) {
+                const formats::Vec3 corner = PhysicsProps::corner(*b, i);
+                for (int k = 0; k < 3; ++k) {
+                    lo[k] = std::min(lo[k], corner[k]);
+                    hi[k] = std::max(hi[k], corner[k]);
+                }
+            }
+            box = std::pair{lo, hi};
+        } else if (e.breakable()) {
+            box = prop_box(id);
+        }
+        if (!box || !meets(box->first, box->second)) {
+            continue;
+        }
+        const formats::Vec3 middle{(box->first[0] + box->second[0]) * 0.5f, (box->first[1] + box->second[1]) * 0.5f,
+                                   (box->first[2] + box->second[2]) * 0.5f};
+        if (const auto dice = dice_at(middle, water_level(box->first, box->second, middle))) {
+            damage(id, {static_cast<float>(*dice), blast.bits, origin, blast.attacker});
+        }
+    }
+    return taken_by_player;
 }
 
 bool World::convert_to_physics(EntityId id, bool debris, bool restoring) {

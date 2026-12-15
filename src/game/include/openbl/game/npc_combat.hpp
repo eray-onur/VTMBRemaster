@@ -114,6 +114,15 @@ NpcBlow boss_blast(const sim::World& world, sim::EntityId boss, const formats::V
 // (in front or behind) ACT_KNOCKBACK_BIGUPPERCUT.
 std::string blast_knockback(const formats::Vec3& player, float player_yaw, const formats::Vec3& centre);
 
+// An energy ball touching something at `at` breaks the nearest of the Chang
+// brothers' reliefs (the ball's touch, 0x103f00c0, and its search,
+// 0x103f0200): of the solid entities named changcoffin* (any case) whose
+// bounds meet the 80 units round it, the one whose origin is nearest takes
+// one of relief_damaged.mdl, _damaged2 and _damaged3 at random, and no more
+// damage, so no ball finds it again (*OpenBL's:* known by that model; the
+// original clears its m_takedamage). The relief broken, if any.
+sim::EntityId break_relief(sim::World& world, const formats::Vec3& at, std::mt19937& rng);
+
 // The weapon class NPC models name a gun's activities by
 // (ACT_RANGE_ATTACK_SMITH for the .38): by the item, else its anim_prefix
 // in capitals. OpenBL's table, from the activities the models have.
@@ -301,20 +310,28 @@ public:
     // each leaves the hand up at 45 degrees at 800 units a second, is
     // steered toward the player's waist for its first 0.65 s (5000
     // units/s^2, every 0.1 s), its speed held between 800 and 1400; it
-    // stops on what it touches and detonates at its next think, hurting
-    // the player within 256 units in clear line of it.
+    // stops on what it touches, breaking the relief nearest
+    // (break_relief), and detonates at its next think: a blast over 256
+    // units (sim::World::radius_damage).
     struct EnergyBall {
         std::uint32_t number = 0; // New for each ball.
         sim::EntityId attacker = sim::kNoEntity;
         formats::Vec3 position{}, velocity{};
+        // Its model's forward (changball.mdl): as it was thrown, which its
+        // steering never turns (the launch's spin draws are thrown away).
+        formats::Vec3 facing{};
         float launched = 0;   // When it left the hand.
         float last_think = 0; // Its last think, and the next.
         float next_think = 0;
         bool touched = false; // Stopped on something: it detonates at its next think.
+        // Detonated: still there (drawn, under its light) until then, a
+        // tenth of a second on (its vt+0x1dc, 0x1024f7f0); before, -1.
+        float removed_at = -1;
         sim::DiceDamage damage;
     };
     const std::vector<EnergyBall>& balls() const { return balls_; }
-    // Where energy balls detonated since the last call.
+    // Where energy balls detonated since the last call (the viewer's
+    // grenade_frag_emitter, light, sound and shake).
     std::vector<formats::Vec3> take_bursts() { return std::exchange(bursts_, {}); }
     // The NPCs' hitscan shots since the last call, each from the muzzle to
     // where it meets the world or the player (or 8192 units on): their
@@ -384,6 +401,7 @@ public:
     static constexpr float kBallAimUp = 40.0f;      // Above the target's feet.
     static constexpr float kBallRadius = 256.0f;    // Its detonation's reach.
     static constexpr float kBallLife = 8.0f;        // OpenBL's: seconds before one that touched nothing detonates.
+    static constexpr float kBallLinger = 0.1f;      // Seconds it is still there after (0x1024f813).
     static constexpr float kThrowRange = 180.0f;    // Farther than this it throws rather than closes in.
     static constexpr float kThrowSeconds = 1.5f;    // RangedAttack01: 45 frames.
     static constexpr float kThrowRelease = 0.591f;  // The cycle at which the ball leaves the hand.

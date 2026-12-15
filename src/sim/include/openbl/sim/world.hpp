@@ -9,6 +9,7 @@
 #include "openbl/sim/character.hpp"
 #include "openbl/sim/collision.hpp"
 #include "openbl/sim/cops.hpp"
+#include "openbl/sim/damage.hpp"
 #include "openbl/sim/entity.hpp"
 #include "openbl/sim/discipline_targets.hpp"
 #include "openbl/sim/frenzy.hpp"
@@ -505,6 +506,28 @@ public:
     // particles, shake and sound as its spawnflags choose. False if `params`
     // names no params_explosion.
     bool explode(std::string_view params, const formats::Vec3& origin, EntityId inflictor);
+    // A blast: the game rules' RadiusDamage (0x10128850), which a
+    // params_explosion and an energy ball set off
+    // (docs/scripting/damage.md#blasts).
+    struct Blast {
+        formats::Vec3 origin{};
+        float radius = 0;
+        float dice = 0; // Its damage: dice (a params_explosion's dmg_amount may have a fraction).
+        DamageKind kind = DamageKind::Lethal;
+        int bits = 0;
+        EntityId inflictor = kNoEntity; // What went off (not hurt by it).
+        EntityId attacker = kNoEntity;  // Whose blast it is.
+        bool players = true, npcs = true, breakables = true; // What it may hurt.
+        bool through_walls = false;     // Its last argument: no line needed.
+    };
+    // Hurts each thing the blast may hurt whose bounds meet its sphere and
+    // whose body target (BodyTarget, noisy) a line through the world alone
+    // reaches from it (unless through walls), skipping the dry for a blast
+    // in water and those under water for one out of it: the dice less the
+    // distance to that target times the dice over the radius, at least 1,
+    // truncated. The dice the player is to take (none: the blast misses
+    // them); with `hurt_player` false, the caller hurts them.
+    std::optional<int> radius_damage(const Blast& blast, bool hurt_player = true);
     SoundSchemes& sound_schemes() { return sound_schemes_; }
     const SoundSchemes& sound_schemes() const { return sound_schemes_; }
     // The game says the player is fighting (striking, struck, or an NPC
