@@ -11676,8 +11676,10 @@ int run(const Options& options) {
                     }
                 }
             }
-            if (inventory && session && !menu_open && !terminal && (!session->dialogue() || inventory->shopping()) &&
-                session->world().player() &&
+            // The inventory (slot6, I): not while a character is made (see the
+            // character screen below).
+            if (inventory && session && !menu_open && !creating && !terminal &&
+                (!session->dialogue() || inventory->shopping()) && session->world().player() &&
                 session->world().player()->character()) {
                 if (command_pressed(input, "slot6") && !inventory->shopping()) {
                     inventory_open = !inventory_open;
@@ -11743,8 +11745,12 @@ int run(const Options& options) {
                 }
             }
             // The character screen: C opens and closes it, L opens its quest
-            // log; the mouse picks its tabs.
-            if (sheet && session && !menu_open && !session->dialogue() && !terminal) {
+            // log; the mouse picks its tabs. Not while a character is made:
+            // creation's panel and its pop-ups have the keys, so no binding
+            // runs. (+chareditor and +questlog, client.dll 0x10173520 and
+            // 0x10173570, do not check: either would put the panel back in
+            // its in-game mode, [panel+0x274] = 0, where createplayer set 1.)
+            if (sheet && session && !menu_open && !creating && !session->dialogue() && !terminal) {
                 const bool editor = command_pressed(input, "+chareditor"), log = command_pressed(input, "+questlog");
                 if (editor || log) {
                     inventory_open = false;
