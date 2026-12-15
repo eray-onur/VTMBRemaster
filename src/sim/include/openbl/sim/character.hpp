@@ -13,6 +13,7 @@
 #include "openbl/formats/vdata.hpp"
 #include "openbl/sim/physics.hpp"
 #include "openbl/sim/follower.hpp"
+#include "openbl/sim/ming_xiao.hpp"
 #include "openbl/sim/zombie.hpp"
 
 #include <algorithm>
@@ -132,6 +133,8 @@ struct Rules {
     ZombieGrabRules zombie_grab;
     // rules.txt's Npc_Follower_Info: how near followers keep to their boss.
     FollowerRules followers;
+    // rules.txt's Ming_Xiao_Info: Ming Xiao's fight (openbl/sim/ming_xiao.hpp).
+    MingXiaoRules ming_xiao;
     // rules_tables.txt: number tables by name (Barter_Buy_Adjustment, ...),
     // then feats.txt's (Inspection_Vision_Distances, ...).
     std::vector<formats::RuleTable> tables;

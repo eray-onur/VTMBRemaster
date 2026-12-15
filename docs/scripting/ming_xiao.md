@@ -7,7 +7,7 @@ In the temple the player finds Ming Xiao. Once she has talked, she changes into 
 - `game::MingXiao` runs the rest (`src/game/ming_xiao.cpp`);
 - tests: `tests/test_ming_xiao.cpp`.
 
-This page is being written as the fight is built. Built so far: [her change](#her-change) and [her body groups](#her-body-groups). None of it has been playtested yet.
+This page is being written as the fight is built. Built so far: [her change](#her-change), [her body groups](#her-body-groups) and [her state](#her-state). None of it has been playtested yet.
 
 ## The map
 
@@ -43,6 +43,31 @@ The monster (`models/character/monster/MingXiao/MingXiao.mdl`) has seven body pa
 
 OpenBL draws body groups as the original does ([RENDERING.md](../RENDERING.md#body-groups)): `sim::Entity::body` carries the value, the frame's snapshot hands it to the renderer, and it is saved. Nothing sets her mask yet: that comes with the severing, below. Test: "Ming Xiao's monster: bit i of the body value hides tentacle i" in `tests/test_ming_xiao.cpp`.
 
+## Her state
+
+Her own fields (the datadesc at `0x10642e88`) as her `Spawn` (`0x103927a0`) sets them, before her change:
+
+- **Her tentacles**, numbered 0 front right, 1 front left, 2 middle right, 3 middle left, 4 back right, 5 back left. Each has `TentacleHPInitial` hit points, no attack timer and no regrowth due (`FLT_MAX`). All six are connected, the severed mask is 0, and her body value follows the mask.
+- **Her first spit** is not before her spit delay (`0x10397f70`): `SpitAttackTime`, its base plus its delta for each tentacle lost, at least 0. A proxy uses `ProxySpitAttackTime`.
+- **Her ideal range** (`0x103986b0`), at which `HOLD_DISTANCE` circles the player: 400 for each front tentacle still on and 300 for each middle one, divided by twice their number (175 with all four); 300 with none.
+- No proxy, no parent, no proxy due; mode, charge time and her "blocked by a friend" all cleared.
+
+**`Ming_Xiao_Info`** in `rules.txt` (read at `0x101e72dd`) sets her numbers. The code's defaults are mostly the values the shipped file has commented out (`TentacleHPInitial` 200, `ThrowChance` 60, `NohitDamageDivide` 4…); the file sets 100, 30, 3 and so on. Each `TentacleCountDependent` value is a base plus its delta times the tentacles she has lost.
+
+**Her tentacles' times** (`GetAttackDelay`, `0x103983d0`), by the player's distance (the troika's distance to the closest player, `+0x6264`):
+
+| Tentacles | Over the split | Within it | Then |
+|---|---|---|---|
+| Front (0, 1) | `FrontAttackTimeMediumRange` (over 150) | `FrontAttackTimeShortRange` | × max(0, `AttackTimeScalar`) |
+| Middle (2, 3) | `MiddleAttackTimeMediumRange` (over 150) | `MiddleAttackTimeShortRange` | × max(0, `AttackTimeScalar`) |
+| Back (4, 5) | `ThrowAttackTimeFar` (over 200) | `ThrowAttackTimeNear` | at least 0 |
+
+Any other tentacle gets 20. For the front tentacles the original also reads `FrontAttackTimeLongRange` when the player is over 200, and throws it away, so the long range time is never used.
+
+OpenBL keeps all of this on her `sim::Npc` (`Npc::ming_xiao`, `sim::MingXiaoState`), saved with her. A regrowth not due is written as -1. Tests: "Ming Xiao: her tentacles' times…" and "Ming Xiao: she spawns with six tentacles…" in `tests/test_ming_xiao.cpp`.
+
+- Not carried over: `debug_tentacle_mask`, which overrides her body value when 0 or more (OpenBL has no console variables), and her `+0x1574` of −0.5 (*guess*: her field of view), set by the same `Spawn`.
+
 ## Not built yet
 
-Her fight after the change, in the order it will be built: her tentacles' hit points and the damage routing, her choice and attacks (the four front and middle tentacles, the spit, the charge, holding her distance), the severed tentacle and the grub, the proxies, the regrowth, the throws, her death, her health bar, and the rest (screen shakes, slime trails, her movement sound, Blood Boil's boss schedules). Until then, after her change OpenBL's generic NPC combat takes her.
+Her fight after the change, in the order it will be built: the damage routing to her tentacles, her choice and attacks (the four front and middle tentacles, the spit, the charge, holding her distance), the severed tentacle and the grub, the proxies, the regrowth, the throws, her death, her health bar, and the rest (screen shakes, slime trails, her movement sound, Blood Boil's boss schedules). Until then, after her change OpenBL's generic NPC combat takes her.

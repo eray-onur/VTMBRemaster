@@ -9,6 +9,7 @@
 
 #include "openbl/sim/entity.hpp"
 #include "openbl/sim/follower.hpp"
+#include "openbl/sim/ming_xiao.hpp"
 #include "openbl/sim/patrol.hpp"
 
 #include <optional>
@@ -115,7 +116,8 @@ public:
     // Its follower_type's distances (rules.txt's Npc_Follower_Info).
     FollowerType follower_type(const World& world) const;
 
-    // A ghoul croucher rolls its unaware pose (its Spawn, 0x1037b040).
+    // A ghoul croucher rolls its unaware pose (its Spawn, 0x1037b040);
+    // Ming Xiao sets her tentacles up (hers, 0x103927a0).
     void spawn(World& world) override;
     // Stood on the floor under it as it starts (the maps place nearly all
     // of them some units up: docs/scripting/movement.md#npcs-start-on-the-floor).
@@ -141,6 +143,15 @@ public:
     std::string morph_model() const;
     // Ming Xiao's change done (m_bHasTransformed, +0x6678: her SET_AS_MONSTER).
     bool ming_transformed() const { return ming_transformed_; }
+    // Ming Xiao's fight (npc_VMingXiao: her, the double of her change and
+    // her proxies; docs/scripting/ming_xiao.md): her tentacles, timers and
+    // brood, saved with her. game::MingXiao changes it, on the simulation
+    // thread; ming_xiao_body after her severed mask changes.
+    MingXiaoState* ming_xiao() { return ming_ ? &*ming_ : nullptr; }
+    const MingXiaoState* ming_xiao() const { return ming_ ? &*ming_ : nullptr; }
+    // Her body value from her severed mask (0x10398800), so a severed
+    // tentacle is not drawn.
+    void ming_xiao_body(World& world);
     double transform_start() const { return transform_start_; }
     EntityId transform_partner() const { return transform_partner_; }
     bool transform_double() const { return transform_double_; }
@@ -248,6 +259,7 @@ private:
     BloodBoss blood_boss_;
     double small_at_ = -1; // When it was last made small (this+0x6674).
     std::optional<Croucher> croucher_; // A ghoul croucher's; none for every other class.
+    std::optional<MingXiaoState> ming_; // npc_VMingXiao's; none for every other class.
 };
 
 // TweakParam ("SQUAD stern"; InputTweakParam, 0x1029ea40), every NPC's, the

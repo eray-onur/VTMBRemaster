@@ -4,6 +4,7 @@
 #include "openbl/game/ming_xiao.hpp"
 #include "openbl/render/entity_state.hpp"
 #include "openbl/sim/character.hpp"
+#include "openbl/sim/ming_xiao.hpp"
 #include "openbl/sim/npc.hpp"
 #include "openbl/sim/script_host.hpp"
 #include "openbl/sim/world.hpp"
@@ -155,4 +156,142 @@ TEST_CASE("Ming Xiao's monster: bit i of the body value hides tentacle i") {
         CHECK(shown == ((i == 1 || i == 3) ? 1 : 0));
     }
     CHECK(render::body_part_model(body, mdl.body_parts[0].base, 1) == 0);
+}
+
+TEST_CASE("Ming Xiao: her tentacles' times by how many she has left (Ming_Xiao_Info's code defaults)") {
+    // The code's defaults (0x101e72dd), the shipped file's commented-out values.
+    const MingXiaoRules rules;
+    MingXiaoState ming;
+    CHECK(ming_xiao_ideal_range(ming) == doctest::Approx(175)); // (400 + 400 + 300 + 300) / 8.
+    // Front: Medium (5) over 150, else Short (8); middle: Medium (4), Short (1.5).
+    CHECK(ming_xiao_attack_delay(rules, ming, 0, 151) == doctest::Approx(5));
+    CHECK(ming_xiao_attack_delay(rules, ming, 1, 150) == doctest::Approx(8));
+    CHECK(ming_xiao_attack_delay(rules, ming, 2, 300) == doctest::Approx(4));
+    CHECK(ming_xiao_attack_delay(rules, ming, 3, 100) == doctest::Approx(1.5));
+    // Back: the throws, far over 200 (16), near (30).
+    CHECK(ming_xiao_attack_delay(rules, ming, 4, 201) == doctest::Approx(16));
+    CHECK(ming_xiao_attack_delay(rules, ming, 5, 200) == doctest::Approx(30));
+    CHECK(ming_xiao_attack_delay(rules, ming, 6, 100) == doctest::Approx(20));
+    CHECK(ming_xiao_spit_delay(rules, ming) == doctest::Approx(15));
+    // Both front tentacles gone: two lost.
+    ming.severed_mask = 0b11;
+    ming.connected = 4;
+    CHECK_FALSE(ming.connected_tentacle(0));
+    CHECK(ming.connected_tentacle(2));
+    CHECK(ming.body() == 3);
+    CHECK(ming_xiao_ideal_range(ming) == doctest::Approx(150)); // 600 / 4.
+    CHECK(ming_xiao_attack_delay(rules, ming, 3, 100) == doctest::Approx(1.5 * 0.6));
+    CHECK(ming_xiao_attack_delay(rules, ming, 4, 300) == doctest::Approx(10)); // 16 - 3 * 2.
+    CHECK(ming_xiao_attack_delay(rules, ming, 5, 100) == doctest::Approx(16)); // 30 - 7 * 2.
+    CHECK(ming_xiao_spit_delay(rules, ming) == doctest::Approx(13));
+    // The four that strike gone: 300.
+    ming.severed_mask = 0b1111;
+    ming.connected = 2;
+    CHECK(ming_xiao_ideal_range(ming) == doctest::Approx(300));
+    // All six: the scalar and the throw times held at 0.
+    ming.severed_mask = 0b111111;
+    ming.connected = 0;
+    CHECK(ming_xiao_attack_delay(rules, ming, 2, 100) == doctest::Approx(0));
+    CHECK(ming_xiao_attack_delay(rules, ming, 4, 100) == doctest::Approx(0));
+    CHECK(ming_xiao_spit_delay(rules, ming) == doctest::Approx(9));
+    // A proxy's spit: ProxySpitAttackTime.
+    ming.tentacle_id = 2;
+    CHECK(ming.proxy());
+    CHECK(ming_xiao_spit_delay(rules, ming) == doctest::Approx(16));
+}
+
+TEST_CASE("Ming Xiao: she spawns with six tentacles of TentacleHPInitial, kept in saves") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const Rules rules = Rules::load(fs);
+    // rules.txt's Ming_Xiao_Info, as shipped.
+    const MingXiaoRules& r = rules.ming_xiao;
+    CHECK(r.tentacle_hp_initial == 100);
+    CHECK(r.tentacle_hp_regrown == 80);
+    CHECK(r.throw_chance == 30);
+    CHECK(r.charge_reset_desperate == 2);
+    CHECK(r.nohit_damage_divide == 3);
+    CHECK(r.melee_tentacle_hit_percent == 35);
+    CHECK(r.front_time_short == 6);
+    CHECK(r.middle_time_short == doctest::Approx(2.5));
+    CHECK(r.speed_general.base == doctest::Approx(1.5));
+    CHECK(r.speed_general.delta == doctest::Approx(-0.1));
+    CHECK(r.proxy_respawn.base == 8);
+    CHECK(r.throw_near.delta == -5);
+
+    const formats::BspFile bsp = formats::parse_bsp(*fs.read("maps/ch_temple_4.bsp"));
+    World world(bsp);
+    world.set_files(&fs);
+    world.set_rules(&rules);
+    world.start();
+    const auto found = world.find("MingXiao2");
+    REQUIRE(found.size() == 1);
+    const EntityId id = found.front();
+    auto* npc = dynamic_cast<Npc*>(world.entity(id));
+    REQUIRE(npc);
+    MingXiaoState* ming = npc->ming_xiao();
+    REQUIRE(ming);
+    // Her Spawn (0x103927a0).
+    CHECK_FALSE(ming->proxy());
+    CHECK(ming->connected == 6);
+    CHECK(ming->severed_mask == 0);
+    CHECK(npc->body() == 0);
+    for (int i = 0; i < kMingTentacles; ++i) {
+        CHECK(ming->hit_points[static_cast<std::size_t>(i)] == 100);
+        CHECK(ming->severed[static_cast<std::size_t>(i)] == kNoEntity);
+        CHECK(ming->regrow_timers[static_cast<std::size_t>(i)] == MingXiaoState::kNever);
+    }
+    CHECK(ming->spit_timer == doctest::Approx(world.time() + 15));
+    CHECK(ming->ideal_range == doctest::Approx(175));
+    // No other NPC has her state.
+    for (const EntityId other : world.ids_of<Npc>()) {
+        const auto* o = static_cast<const Npc*>(world.entity(other));
+        CHECK((o->ming_xiao() != nullptr) == formats::iequals(o->classname(), "npc_VMingXiao"));
+    }
+
+    // Two tentacles gone; her body value follows her mask.
+    ming->severed_mask = 0b100100;
+    ming->connected = 4;
+    ming->hit_points[2] = -5;
+    ming->hit_points[3] = 42.5f;
+    ming->regrow_timers[5] = 61.25;
+    ming->severed[2] = 1234;
+    ming->proxy_registered[2] = true;
+    ming->last_lost = 5;
+    ming->charge_ready = 12.5;
+    npc->ming_xiao_body(world);
+    CHECK(npc->body() == 0b100100);
+
+    formats::KvNode saved;
+    saved.is_block = true;
+    world.save_state(saved);
+    World again(bsp);
+    again.set_files(&fs);
+    again.set_rules(&rules);
+    again.start();
+    again.load_state(saved);
+    const auto* loaded = dynamic_cast<const Npc*>(again.entity(id));
+    REQUIRE(loaded);
+    const MingXiaoState* m = loaded->ming_xiao();
+    REQUIRE(m);
+    CHECK(m->severed_mask == 0b100100);
+    CHECK(m->connected == 4);
+    CHECK(loaded->body() == 0b100100);
+    CHECK(m->hit_points[2] == -5);
+    CHECK(m->hit_points[3] == 42.5f);
+    CHECK(m->hit_points[0] == 100);
+    CHECK(m->regrow_timers[5] == 61.25);
+    CHECK(m->regrow_timers[0] == MingXiaoState::kNever);
+    CHECK(m->severed[2] == 1234);
+    CHECK(m->severed[1] == kNoEntity);
+    CHECK(m->proxies[2] == kNoEntity);
+    CHECK(m->proxy_registered[2]);
+    CHECK_FALSE(m->proxy_registered[1]);
+    CHECK(m->last_lost == 5);
+    CHECK(m->charge_ready == 12.5);
+    CHECK(m->spit_timer == doctest::Approx(ming->spit_timer));
+    CHECK(m->tentacle_id == -1);
 }

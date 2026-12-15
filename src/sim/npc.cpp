@@ -11,12 +11,15 @@
 #include "openbl/sim/zombie.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <random>
+#include <sstream>
 #include <string>
 #include <tuple>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -104,12 +107,33 @@ Npc::Npc(EntityId id, formats::BspEntityPairs kv) : Entity(id, std::move(kv)) {
         }
         croucher_ = c;
     }
+    if (ming_xiao_class(classname())) {
+        ming_.emplace();
+    }
 }
 
 void Npc::spawn(World& world) {
     Entity::spawn(world);
     if (croucher_) {
         croucher_->unaware = std::uniform_int_distribution<int>(0, 3)(world.sound_rng()); // RandomInt(0, 3).
+    }
+    // CNPC_VMingXiao::Spawn (0x103927a0): not a proxy, not changed, nothing
+    // severed; her first spit not before her spit delay; each tentacle with
+    // TentacleHPInitial and no regrowth due; all six on, her body value from
+    // that, and her ideal range.
+    if (ming_) {
+        const MingXiaoRules rules = world.rules() ? world.rules()->ming_xiao : MingXiaoRules{};
+        ming_.emplace();
+        ming_->spit_timer = world.time() + ming_xiao_spit_delay(rules, *ming_);
+        ming_->hit_points.fill(rules.tentacle_hp_initial);
+        ming_->ideal_range = ming_xiao_ideal_range(*ming_);
+        ming_xiao_body(world);
+    }
+}
+
+void Npc::ming_xiao_body(World& world) {
+    if (ming_) {
+        set_body(world, ming_->body());
     }
 }
 
@@ -581,6 +605,43 @@ void Npc::save_state(formats::KvNode& out) const {
         formats::add_value(out, "blood_dying", blood_boss_.dying ? "1" : "0");
         formats::add_number(out, "blood_hits", blood_boss_.hits);
     }
+    if (ming_) {
+        const MingXiaoState& m = *ming_;
+        formats::KvNode& b = formats::add_block(out, "ming_xiao");
+        const auto list = [](const auto& values) { // As add_number writes each.
+            std::string text;
+            for (const auto v : values) {
+                char number[40];
+                std::snprintf(number, sizeof number, "%.17g", static_cast<double>(v));
+                text += (text.empty() ? "" : " ") + std::string(number);
+            }
+            return text;
+        };
+        // A regrowth not due is -1 (FLT_MAX in the original, which its
+        // save and restore, +0x1f8 and +0x1fc, keep as it is).
+        std::array<double, kMingTentacles> regrow{};
+        for (std::size_t i = 0; i < regrow.size(); ++i) {
+            regrow[i] = m.regrow_timers[i] == MingXiaoState::kNever ? -1.0 : m.regrow_timers[i];
+        }
+        formats::add_number(b, "parent", m.parent);
+        formats::add_number(b, "tentacle_id", m.tentacle_id);
+        formats::add_value(b, "proxy_registered", list(m.proxy_registered));
+        formats::add_value(b, "proxies", list(m.proxies));
+        formats::add_number(b, "proxy_ready", m.proxy_ready);
+        formats::add_value(b, "severed", list(m.severed));
+        formats::add_number(b, "spit_timer", m.spit_timer);
+        formats::add_value(b, "attack_timers", list(m.attack_timers));
+        formats::add_value(b, "hit_points", list(m.hit_points));
+        formats::add_value(b, "regrow_timers", list(regrow));
+        formats::add_number(b, "connected", m.connected);
+        formats::add_number(b, "severed_mask", m.severed_mask);
+        formats::add_number(b, "last_lost", m.last_lost);
+        formats::add_number(b, "ideal_range", m.ideal_range);
+        formats::add_number(b, "charge_ready", m.charge_ready);
+        formats::add_value(b, "blocked_by_friend", m.blocked_by_friend ? "1" : "0");
+        formats::add_number(b, "coordinate_id", m.coordinate_id);
+        formats::add_value(b, "played_death_anim", m.played_death_anim ? "1" : "0");
+    }
     if (croucher_) {
         formats::KvNode& c = formats::add_block(out, "croucher");
         formats::add_value(c, "disturbed", croucher_->disturbed ? "1" : "0");
@@ -628,6 +689,40 @@ void Npc::load_state(World& world, const formats::KvNode& in) {
     blood_boss_.activated = formats::value_of(in, "blood_activated") == "1";
     blood_boss_.dying = formats::value_of(in, "blood_dying") == "1";
     blood_boss_.hits = in.find("blood_hits") ? static_cast<int>(formats::number_of(in, "blood_hits")) : 0;
+    // A save from before her state keeps what her spawn gave.
+    if (const formats::KvNode* b = formats::block_of(in, "ming_xiao"); b && ming_) {
+        MingXiaoState& m = *ming_;
+        const auto list = [&](std::string_view key, auto& out) {
+            std::istringstream text{std::string(formats::value_of(*b, key))};
+            for (auto& v : out) {
+                double d = 0;
+                if (text >> d) {
+                    v = static_cast<std::remove_reference_t<decltype(v)>>(d);
+                }
+            }
+        };
+        m.parent = static_cast<EntityId>(formats::number_of(*b, "parent", m.parent));
+        m.tentacle_id = static_cast<int>(formats::number_of(*b, "tentacle_id", m.tentacle_id));
+        list("proxy_registered", m.proxy_registered);
+        list("proxies", m.proxies);
+        m.proxy_ready = formats::number_of(*b, "proxy_ready", m.proxy_ready);
+        list("severed", m.severed);
+        m.spit_timer = formats::number_of(*b, "spit_timer", m.spit_timer);
+        list("attack_timers", m.attack_timers);
+        list("hit_points", m.hit_points);
+        list("regrow_timers", m.regrow_timers);
+        for (double& t : m.regrow_timers) {
+            t = t < 0 ? MingXiaoState::kNever : t;
+        }
+        m.connected = static_cast<int>(formats::number_of(*b, "connected", m.connected));
+        m.severed_mask = static_cast<std::uint32_t>(formats::number_of(*b, "severed_mask", m.severed_mask));
+        m.last_lost = static_cast<int>(formats::number_of(*b, "last_lost", m.last_lost));
+        m.ideal_range = static_cast<float>(formats::number_of(*b, "ideal_range", m.ideal_range));
+        m.charge_ready = formats::number_of(*b, "charge_ready", m.charge_ready);
+        m.blocked_by_friend = formats::value_of(*b, "blocked_by_friend") == "1";
+        m.coordinate_id = static_cast<int>(formats::number_of(*b, "coordinate_id", m.coordinate_id));
+        m.played_death_anim = formats::value_of(*b, "played_death_anim") == "1";
+    }
     // A save from before the crouchers keeps what the map and its spawn gave.
     if (const formats::KvNode* c = formats::block_of(in, "croucher"); c && croucher_) {
         croucher_->disturbed = formats::value_of(*c, "disturbed") == "1";
