@@ -3,7 +3,7 @@
 The maps watch the player through two kinds of camera:
 
 - **Unseen cameras** are NPCs with no body: `npc_VCamera` and `npc_VCameraSecurity` (`vampire.dll`'s `CNPC_VCamera` and `CNPC_VCameraSecurity`, `NPC_VCamera.cpp`). They are a squad's eyes. OpenBL builds them as `sim::NpcCamera` (`openbl/sim/npc_camera.hpp`).
-- **Security cameras** are visible props that pan: `security_camera` (`CSecCamera`), in `la_museum_1`, the Ventrue tower and `sm_medical_1`. An `npc_VCameraSecurity` sees through one. Neither is built yet (see [leads](#leads-not-built)).
+- **Security cameras** are visible props that pan: `security_camera` (`CSecCamera`, a breakable prop), in `la_museum_1`, the Ventrue tower and `sm_medical_1`. An `npc_VCameraSecurity` sees through one. OpenBL builds them as `sim::SecurityCamera` (`openbl/sim/security_camera.hpp`).
 
 Tests: `tests/test_cameras.cpp`. The addresses below are `vampire.dll`'s.
 
@@ -59,13 +59,102 @@ It keeps the enemy until the memory forgets them: 60 s unseen by anyone in its s
 
 **Saves** keep whether a camera has its enemy (`enemy`) and when it last saw the player itself (`seen_at`), so a loaded camera does not find the player again.
 
+## The security cameras
+
+### In the maps
+
+18 `security_camera`s:
+
+- **`la_museum_1`, 6** (`securitycam.mdl`). They look 512 to 1024 units, pan 90 degrees in 5 s and pause 2 s, and are tipped 15 degrees down. `sec_cam_3` sweeps 180 degrees in 15 s without a pause and breaks at one point of damage; the rest take 10. Finding the player, each triggers `alert_event` and enables a guard maker (`last_sec_cam_6` spawns one). Broken, each kills its `npc_VCameraSecurity` (`sec_cam_N_npc`; the map has none for `last_sec_cam_6`), and three set their guard makers going too.
+- **`la_ventruetower_1` and `1b`, 5 each** (`cam.mdl`). Spawnflag 1: they never look. They only pan, -90 degrees, and break at one point.
+- **`sm_medical_1`, 2** (`cam.mdl`). With health 0 they take no damage. Finding the player, each starts its guard's `aiscripted_schedule` (`StartSchedule`).
+
+All are `solid` 6 (their `.phy`) and cast no shadow.
+
+### What one is
+
+- **A breakable prop.** It is drawn as the props are, and is solid by its model's `.phy` (`World::load_prop_collision`), so shots, swings and blasts reach it. With `health` it takes damage, without it only fires its events (`OnHealthChanged`). At 0 it breaks: its sound stops (`Break`, `0x1020c7f0`), then `OnBreak`, its gibs and its `explosion_params`, and it is gone (CBreakableProp's, `0x1018fb90`). `Break`, `SetHealth`, `AddHealth` and `RemoveHealth` work as on the physics props ([physics](physics.md#breaking)).
+- **Two angles.** Its first is the map's `angles`; its second has `rotdegrees` more yaw. It turns at the whole degrees of `rotdegrees` over `turntime`, flying free (`MOVETYPE_NOCLIP`; its `Spawn`, `0x1020c0d0`).
+- **Its skin** shows its state: 0 at rest, 2 zooming in, 1 alarmed.
+
+### Its round
+
+It thinks every tenth of a second, starting a tenth after the map starts, its first state due at once (`Activate`, `0x1020c250`). While on, its state moves on when its timer is due (`UpdateState`, `0x1020c3d0`; `SetState`, `0x1020c4f0`):
+
+| State | What it does | Then |
+|---|---|---|
+| 0, paused at its first angle | waits `pausetime` | 2 |
+| 2, panning to its second | turns there, its pan sound playing | `OnPanToEnd`, then 1 |
+| 1, paused at its second | waits `pausetime` | 3 |
+| 3, panning to its first | turns there, its pan sound playing | `OnPanToStart`, then 0 |
+| 4, zooming in | stops where it is; `zoom_in`, its zoom-in sound, skin 2, for `zoom_time` | 6 if it sees the player still, else 5 |
+| 5, zooming out | `zoom_out`, its zoom-out sound, for `zoom_time` | 8 |
+| 8, back to work | skin 0; turns to its second angle, its pan sound playing | 1 |
+| 6, alarmed | stops; `OnPlayerDiscovered` (the player the activator), its alarm, skin 1; off, spotted | |
+| 7, off | stops; its sound stopped, skin 0; not spotted | |
+
+A pan ends when the turn does: `MoveDone` (`0x1020c850`) stops its sound, sets it at its final angles and moves its state on at once. Its pan outputs have the camera as their activator. An `AngularMove` already at its goal is done at once, before its state's timer is set; so a camera back to work from where it paused at its second angle goes straight on to pan back, its pause skipped, as in the original.
+
+It looks once a quarter of a second has passed since its last look (`m_nLookTimer`): every third think. Seeing the player, unless it is zooming in or alarmed, it zooms in, whatever it was doing.
+
+**Inputs:** `Enable` turns it on and back to work (state 8); `Disable` turns it off where it is (7); `Toggle` does the one it is not.
+
+### Its look
+
+`LookForPlayer` (`0x1020cd30`) sees the player when all of these hold:
+
+- It is not spawnflag 1.
+- The player is not hidden by [Obfuscate](perception.md#obfuscate) (the power in force and its cover holding, `0x10146a80`).
+- Across the ground, from its origin to the player's, they are within its `radius` and not in its `blindspot`.
+- They are in its cone (`InViewCone`, `0x1020cc60`): the way from it to the player's eyes, flat, against the way it faces, pitch and all, beats the cosine of half its `fieldofview`. A camera tipped down 15 degrees sees a narrower cone: the museum's 45 degrees become about 34.
+- Nothing opaque lies between its origin and the player's eyes (`MASK_OPAQUE`: windows and characters do not hide them).
+
+It does not use the player's stealth: its sight is all or nothing.
+
+### Its zoom
+
+Zooming in or out, its sequence plays at `1 / zoom_time` (`StudioFrameAdvance`, `0x1008f120`). Played to its end, the camera holds `zoom_idle` (zooming in) or `idle` (zooming out). `cam.mdl` has no zoom sequences: the original warns "Security Camera no sequence named" and plays its first, as OpenBL does.
+
+The original never resets the cycle, so it carries on from one sequence to the next:
+
+- Only the first zoom in after the map starts plays.
+- Every zoom out is at its end at once: the `idle`'s end.
+- Every later zoom in is at its end at once too, since the frame advance makes up the time since the last one.
+
+OpenBL keeps the cycle and the frame advance as the original does, so its cameras do the same. For the client to draw it, the camera's `animation` is its sequence moving on at that rate while it zooms, else held where it stopped (`Entity::Animation::held`).
+
+### Its sounds
+
+It plays one sound at a time, each stopping the last (`PlaySound`, `0x1020c9a0`), on `CHAN_ITEM`:
+
+- The alarm (`alarmsnd`) plays at full volume, heard to twice its `radius`.
+- The pan, zoom-in and zoom-out sounds play at 0.6, heard to 1.25 times its `radius`.
+
+### Its unseen camera
+
+An `npc_VCameraSecurity` is an [unseen camera](#the-unseen-cameras) that sees through its `linked_camera`. `GetLinkedCamera` (`0x10369e70`) finds that camera by name: the first entity of the name, if it is a security camera.
+
+- **Its cone** is the camera's (`FInViewCone`, `0x10369fb0`).
+- **Its line of sight** is the camera having spotted the player (state 6) and seeing them still (`FVisible`, `0x10369ff0`, `0x1020cd00`). So it sees the player only once its camera has sounded the alarm.
+- **Its own seek distance** (`vision`, 512 to 1024 in the museum), by the player's stealth, still applies.
+
+Seeing the player, it takes them for its enemy and tells its squad, as every unseen camera does: the museum's four in `squad_basement` bring the basement's guards. Once it has had its camera, it removes itself when that camera is gone.
+
+**Threading** ([decision 7](../ARCHITECTURE.md)): the camera thinks in the world's time order, as every entity does, and writes only itself. Its outputs and sounds go through the world as any entity's do. The `npc_VCameraSecurity`'s look reads it during the perception's look.
+
+**Saves** keep a camera's state, timers, angles, turn, sound, sequence and cycle, health, and whether it is on and has spotted the player. A sound that loops plays again when the save is loaded. None of the maps' camera sounds loops, not even the alarm (`Security_Alarm.wav` has no cue or sampler chunk), so in practice none restarts.
+
 ## Differences from the original
 
 - **Only the player is an enemy.** The original's camera takes for its enemy anyone it hates. `ch_zhaos_1`'s eyes and the Tong's cameras hate each other's side, but OpenBL's NPCs do not fight NPCs, so they wait for that ([leads](#leads-not-built)). `npc_VCameraSecurity` takes only the player in the original too (vt+0x750, `0x1036a030`).
 - **A neutral camera takes no enemy.** `SquadNewEnemy` hands the enemy to every member whatever its disposition. A neutral camera so handed the player would fire `OnFoundPlayer` in the original. None of the 28 neutral cameras has an output, so nothing changes.
+- **No PVS test.** A security camera's look also asks that the player be in its PVS (`0x101d1800`). OpenBL's leaves that to the line of sight, which a clear line passes anyway (*OpenBL's*).
+- **When an `npc_VCameraSecurity` notices its camera is gone.** The original's asks for its camera only when the player is within its seek distance; OpenBL's asks at each look, so it is removed at once (*OpenBL's*). It has no outputs, so nothing else changes.
+- **Its timing.** The original's clock ticks 66 times a second, so its thinks fall a few milliseconds after their tenths, and a pan ends before the think due with it. OpenBL's runs each think at its exact time, and ends a turn before a think due at the same moment, which comes out the same.
 
 ## Leads not built
 
-- **`npc_VCameraSecurity`** (5, all in `la_museum_1`) and the `security_camera` props it sees through. `GetLinkedCamera` (`0x10369e70`) finds its `linked_camera` by name. Once it has found one it removes itself when that one is gone. Its `FInViewCone` (vt+0x5ac, `0x10369fb0`) is the linked camera's cone (`0x1020cc60`). Its `FVisible` (vt+0x324, `0x10369ff0`) asks that the linked camera has spotted the player (+0x7d8) and still sees them (`0x1020cd00`). Its own seek distance still applies.
+- **A security camera from an original save.** Its state, angles and timers (`m_nState`, `m_flStateTimer`, ...) are not read, so it starts its round again. OpenBL's own saves keep them.
+- **The breakable props' other inputs on a security camera** (`FadeOutKill` and the rest): no map sends them.
 - **NPCs as enemies:** `ch_zhaos_1`'s eyes on the Tong and the Tong's cameras on Zhao wait for NPCs fighting NPCs.
 - **What a neutral member does with an enemy `SquadNewEnemy` forced on it** is not read. `sp_giovanni_2a`'s `MainHall_Guards` (9 neutral members), `sp_giovanni_3`'s `Zombies2` (4 neutral zombie makers), `ch_fulab_1`'s `guards` (2) and `ch_lotus_1`'s `tongBase` share a squad with a camera that hates the player. OpenBL's neutral members never take the player for an enemy.

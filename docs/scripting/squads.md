@@ -79,7 +79,7 @@ What each controller does with it:
   - `COND_SQUAD_SEE_ENEMY` interrupts its idle, alert, last-known-place chase and waits.
   - Its occluded choice takes `ChaseSquad` (`SCHED_TROIKA_CHASE_ENEMY_SQUAD`: tolerance 24, a run at the player; failing, `ChaseFailed`).
 - **Zombies:** a hating zombie takes the player for its enemy when its squad remembers them, reports what it sees, and reports a strike.
-- **Unseen cameras** (`sim::NpcCamera`, [cameras](cameras.md)): a hating camera takes the player for its enemy when it sees them or its squad remembers them, fires `OnFoundPlayer`, and reports what it sees. Cameras join their squads with the NPCs, in id order.
+- **Unseen cameras** (`sim::NpcCamera`, [cameras](cameras.md)): a hating camera takes the player for its enemy when it sees them or its squad remembers them, fires `OnFoundPlayer`, and reports what it sees. Cameras join their squads with the NPCs, in id order. An `npc_VCameraSecurity` sees through its security camera, once that has spotted the player ([cameras](cameras.md#its-unseen-camera)).
 - **Not in squads:** the first creation, `game::Tzimisce` (its class never joins).
 
 ### Entities and script
@@ -129,7 +129,6 @@ Who makes one oblivious:
 
 Each of these needs gameplay OpenBL has not built yet.
 
-- **`npc_VCameraSecurity`**, which sees through a `security_camera`, is not built ([cameras](cameras.md#leads-not-built)). `npc_VCamera` is.
 - **A neutral member given an enemy.** `SquadNewEnemy` (`0x103161a0`) hands the enemy to every listed member that does not see it, whatever its disposition. What a neutral NPC does with it is not read ([cameras](cameras.md#leads-not-built)): `sp_giovanni_2a`'s `MainHall_Guards` and `sp_giovanni_3`'s `Zombies2` share a squad with a camera that hates the player.
 - **Other `SquadNewEnemy` callers.** The ghoul croucher's `GatherConditions` (`0x1037b570`) once it is disturbed (`m_bWasDisturbed`, +0x6666; an undisturbed one given `COND_NEW_ENEMY` calls `OnDisturbed`, `0x1037b6e0`), in `la_malkavian_2` to `_4`'s squads. Ming Xiao (`0x10397380`, from `0x1039777e` and `0x10397d72`) gives her enemy to a tentacle and passes it to her squad. The dog (`0x10374e50`), in no shipped map. The croucher's waking, Ming Xiao's fight and the dog are not built; the shared memory already wakes a croucher's squadmates with it.
 - **Blocked doors.** A member that finds a door blocked (`m_hBlockedDoor`, +0x5d28; `m_hCondHitByDoor`, +0x5d2c) tells its squad, unless the squad has that door already (`0x1027de00`, `0x1027dfb0`: marks of 5 or 20 s). The squad keeps the door 15 s (+0x70 and +0x74; set at `0x10316660`, read at `0x103166b0`), and paths through it cost -2, impassable, to every member (`0x102984a0`); `0x102b7370` checks it for condition 0x59. OpenBL's NPCs open doors (`open_for`, `npc_walk`'s door ahead) but have no blocked door.

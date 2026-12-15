@@ -29,6 +29,7 @@ add_library(openbl_sim
     reactions.cpp
     scene.cpp
     scripted.cpp
+    security_camera.cpp
     signs.cpp
     squads.cpp
     sound.cpp

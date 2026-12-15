@@ -92,13 +92,16 @@ public:
     // Model entities that play their sequences (a switch thrown, a prop's
     // SetAnimation): `sequence` from `started` over `seconds`, again and
     // again if it `loops`, else then `then` (empty: held at its end). For
-    // the client to pose it by.
+    // the client to pose it by. From `held` on (when not negative) it
+    // stands still where it had got to then (a security camera's zoom cut
+    // short).
     struct Animation {
         std::string sequence;
         double started = 0;
         float seconds = 0;
         std::string then;
         bool loops = false;
+        double held = -1;
     };
     const std::optional<Animation>& animation() const { return animation_; }
     // An ornament (prop_dynamic_ornament): whom it is worn or held by, its

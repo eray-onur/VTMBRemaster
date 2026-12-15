@@ -3,6 +3,7 @@
 #include "openbl/sim/npc_camera.hpp"
 #include "openbl/sim/perception.hpp"
 #include "openbl/sim/player.hpp"
+#include "openbl/sim/security_camera.hpp"
 #include "openbl/sim/squads.hpp"
 #include "openbl/sim/world.hpp"
 #include "openbl/vfs/game_filesystem.hpp"
@@ -198,4 +199,309 @@ TEST_CASE("Cameras integration: the warehouse's camera finds the player, and its
     }
     CHECK(camera->has_enemy());
     CHECK(count("stealth failed.Trigger()") == 2);
+}
+
+TEST_CASE("Cameras: a security camera pans and pauses, zooms on the player, sounds its alarm, and breaks") {
+    const auto bsp = map_from(R"(
+{ "classname" "worldspawn" }
+{ "classname" "info_player_start" "origin" "-1000 0 0" }
+{ "classname" "logic_relay" "targetname" "end" }
+{ "classname" "logic_relay" "targetname" "start" }
+{ "classname" "logic_relay" "targetname" "broke" }
+{ "classname" "security_camera" "targetname" "cam" "origin" "0 0 100" "angles" "0 0 0" "turntime" "2"
+  "pausetime" "1" "rotdegrees" "90" "radius" "500" "blindspot" "64" "fieldofview" "40" "zoom_time" "1.5"
+  "pansnd" "pan.wav" "zoominsnd" "in.wav" "zoomoutsnd" "out.wav" "alarmsnd" "alarm.wav" "health" "10"
+  "OnPanToEnd" "end,Trigger,,0,-1,," "OnPanToStart" "start,Trigger,,0,-1,,"
+  "OnPlayerDiscovered" "!activator,FireUser1,,0,-1,," "OnBreak" "broke,Trigger,,0,-1,," }
+{ "classname" "security_camera" "targetname" "blind" "origin" "0 0 100" "angles" "0 0 0" "turntime" "2"
+  "pausetime" "1" "rotdegrees" "90" "radius" "500" "blindspot" "64" "fieldofview" "40" "spawnflags" "1" }
+)");
+    sim::World world(bsp);
+    std::vector<std::pair<std::string, sim::EntityId>> inputs;
+    world.set_trace([&](const sim::TraceEntry& t) {
+        if (!t.script) {
+            inputs.emplace_back(std::string(t.target) + "." + std::string(t.input), t.entity);
+        }
+    });
+    const auto count = [&](std::string_view what) {
+        return std::count_if(inputs.begin(), inputs.end(), [&](const auto& i) { return i.first == what; });
+    };
+    world.start();
+    sim::Player& player = world.spawn_player();
+    const sim::EntityId id = named(world, "cam");
+    auto* cam = dynamic_cast<sim::SecurityCamera*>(world.entity(id));
+    auto* blind = dynamic_cast<sim::SecurityCamera*>(world.entity(named(world, "blind")));
+    REQUIRE(cam);
+    REQUIRE(blind);
+    // Spawned on, paused at its first angle; its first think, a tenth on,
+    // pans it to its second (rotdegrees more yaw) over turntime.
+    CHECK(cam->enabled());
+    CHECK(cam->state() == 0);
+    CHECK(cam->breakable());
+    world.advance(0.1);
+    CHECK(cam->state() == 2);
+    world.advance(1.0); // 1.1 s: half way.
+    CHECK(cam->angles_at(world.time())[1] == doctest::Approx(45.0f));
+    world.advance(1.1); // 2.2: there at 2.1.
+    CHECK(cam->state() == 1);
+    CHECK(cam->angles_at(world.time())[1] == doctest::Approx(90.0f));
+    CHECK(count("end.Trigger") == 1);
+    CHECK(world.entity(id)->motion());
+    // Paused pausetime, it pans back (3.1 to 5.1).
+    world.advance(1.0);
+    CHECK(cam->state() == 3);
+    world.advance(2.0);
+    CHECK(cam->state() == 0);
+    CHECK(cam->angles_at(world.time())[1] == doctest::Approx(0.0f));
+    CHECK(count("start.Trigger") == 1);
+    CHECK_FALSE(world.entity(id)->motion()); // Back where the map has it.
+
+    // The player before it: it stops and zooms in (skin 2).
+    REQUIRE(player.teleport(world, {200, 0, 0}));
+    CHECK(cam->looks_at_player(world));
+    CHECK_FALSE(blind->looks_at_player(world)); // Spawnflag 1: it never looks.
+    for (int i = 0; i < 4 && cam->state() != 4; ++i) {
+        world.advance(0.1);
+    }
+    CHECK(cam->state() == 4);
+    CHECK(world.entity(id)->skin() == 2);
+    CHECK(blind->state() != 4);
+    // Seen still when the zoom is done: the alarm, the player the activator
+    // (skin 1, off, spotted).
+    world.advance(1.5);
+    world.advance(0.1);
+    CHECK(cam->state() == 6);
+    CHECK(cam->spotted());
+    CHECK_FALSE(cam->enabled());
+    CHECK(world.entity(id)->skin() == 1);
+    REQUIRE(count("!activator.FireUser1") == 1);
+    CHECK(std::find_if(inputs.begin(), inputs.end(), [](const auto& i) {
+              return i.first == "!activator.FireUser1";
+          })->second == player.id());
+    CHECK(cam->watches_player(world));
+    // In its blind spot, behind it, or past its radius, it does not see them.
+    REQUIRE(player.teleport(world, {30, 0, 0}));
+    CHECK_FALSE(cam->looks_at_player(world));
+    REQUIRE(player.teleport(world, {-200, 0, 0}));
+    CHECK_FALSE(cam->watches_player(world));
+    REQUIRE(player.teleport(world, {600, 0, 0}));
+    CHECK_FALSE(cam->looks_at_player(world));
+    // Alarmed, it stays so.
+    world.advance(3.0);
+    CHECK(cam->state() == 6);
+
+    // Disabled: off, skin 0, not spotted. Enabled: it pans to its second angle.
+    world.fire_input(id, "Disable", "", sim::kNoEntity, sim::kNoEntity);
+    world.advance(0.1);
+    CHECK(cam->state() == 7);
+    CHECK_FALSE(cam->spotted());
+    CHECK(world.entity(id)->skin() == 0);
+    // The player before it again, enabled: it zooms in at its next look...
+    REQUIRE(player.teleport(world, {200, 0, 0}));
+    world.fire_input(id, "Toggle", "", sim::kNoEntity, sim::kNoEntity);
+    world.advance(0.05);
+    CHECK(cam->enabled());
+    CHECK(cam->state() == 8);
+    for (int i = 0; i < 4 && cam->state() != 4; ++i) {
+        world.advance(0.1);
+    }
+    CHECK(cam->state() == 4);
+    // ...and the player gone when it is done, it zooms out, then pans on to
+    // its second angle and pauses there (no OnPanToEnd).
+    REQUIRE(player.teleport(world, {-1000, 0, 0}));
+    world.advance(1.6);
+    CHECK(cam->state() == 5);
+    world.advance(1.6);
+    CHECK(cam->state() == 8);
+    world.advance(2.1);
+    CHECK(cam->state() == 1);
+    CHECK(cam->angles_at(world.time())[1] == doctest::Approx(90.0f));
+    CHECK(count("end.Trigger") == 1);
+    CHECK(count("!activator.FireUser1") == 1);
+
+    // Saved and loaded, it carries on as it was.
+    formats::KvNode saved;
+    cam->save_state(saved);
+    sim::World again(bsp);
+    again.start();
+    auto* loaded = dynamic_cast<sim::SecurityCamera*>(again.entity(id));
+    REQUIRE(loaded);
+    loaded->load_state(again, saved);
+    CHECK(loaded->state() == 1);
+    CHECK(loaded->angles_at(again.time())[1] == doctest::Approx(90.0f));
+
+    // Struck for its health, it breaks: OnBreak, and it is gone.
+    CHECK(world.damage(id, {5, 0, {}, player.id()}));
+    world.advance(0.1);
+    CHECK_FALSE(world.entity(id)->removed());
+    CHECK(world.damage(id, {5, 0, {}, player.id()}));
+    world.advance(0.1);
+    CHECK(count("broke.Trigger") == 1);
+    CHECK(world.entity(id)->removed());
+}
+
+TEST_CASE("Cameras integration: the museum's cameras zoom, alarm and break; unseen ones see through them") {
+    const auto dir = test::game_dir();
+    if (!dir) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const sim::Rules rules = sim::Rules::load(fs);
+    const auto bsp = formats::parse_bsp(*fs.read("maps/la_museum_1.bsp"));
+    sim::World world(bsp);
+    world.set_files(&fs);
+    world.set_rules(&rules);
+    world.load_prop_collision(fs);
+    world.set_player_character(sim::Character::from_template(rules, "Player_Brujah", 1));
+    std::vector<std::string> inputs;
+    world.set_trace([&](const sim::TraceEntry& t) {
+        if (!t.script) {
+            inputs.push_back(std::string(t.target) + "." + std::string(t.input) + "(" +
+                             std::string(t.parameter) + ")");
+        }
+    });
+    const auto count = [&](std::string_view what) {
+        return std::count(inputs.begin(), inputs.end(), std::string(what));
+    };
+    const auto sound = [&](sim::EntityId source, std::string_view path) -> const sim::Sound* {
+        for (const auto& [sid, s] : world.sounds()) {
+            if (s.source == source && s.path == path) {
+                return &s;
+            }
+        }
+        return nullptr;
+    };
+    world.start();
+    sim::Player& player = world.spawn_player();
+    const formats::Vec3 start = player.feet();
+    const sim::EntityId id = named(world, "sec_cam_1"), npc = named(world, "sec_cam_1_npc");
+    auto* cam = dynamic_cast<sim::SecurityCamera*>(world.entity(id));
+    auto* eyes = dynamic_cast<sim::NpcCamera*>(world.entity(npc));
+    REQUIRE(cam);
+    REQUIRE(eyes);
+    CHECK(eyes->linked_camera(world) == cam);
+    // Solid by its model's .phy: shots and swings meet it.
+    CHECK(world.prop_box(id));
+
+    // The player on the floor before a camera, in its sight.
+    const auto before = [&](sim::EntityId camera) {
+        const formats::Vec3 at = world.entity(camera)->origin();
+        const float r =
+            static_cast<sim::SecurityCamera*>(world.entity(camera))->angles_at(world.time())[1] / 57.29578f;
+        for (const float d : {250.0f, 300.0f, 200.0f, 350.0f, 150.0f, 400.0f, 450.0f, 500.0f, 100.0f}) {
+            const formats::Vec3 over{at[0] + d * std::cos(r), at[1] + d * std::sin(r), at[2]};
+            const sim::Trace floor = world.trace(over, {over[0], over[1], over[2] - 400}, {0, 0, 0},
+                                                 {0, 0, 0}, sim::contents::Solid, camera);
+            if (floor.fraction >= 1.0f || floor.start_solid) {
+                continue;
+            }
+            if (player.teleport(world, {over[0], over[1], floor.end[2] + 1}) &&
+                static_cast<sim::SecurityCamera*>(world.entity(camera))->looks_at_player(world)) {
+                MESSAGE("player " << d << " units before " << world.entity(camera)->targetname());
+                return true;
+            }
+        }
+        return false;
+    };
+    REQUIRE(before(id));
+
+    // Its first look: it stops and zooms in, its zoom_in played over
+    // zoom_time, its zoom sound at 0.6 to 1.25 times its radius.
+    world.advance(0.1);
+    CHECK(world.squads().squad_of(npc) == "squad_basement");
+    CHECK(cam->state() == 4);
+    CHECK(world.entity(id)->skin() == 2);
+    const sim::Sound* zoom = sound(id, "environmental/electronic/security_camera_zoom_in.wav");
+    REQUIRE(zoom);
+    CHECK(zoom->volume == doctest::Approx(0.6f));
+    CHECK(zoom->soundlevel == sim::soundlevel_for_radius(1.25f * 512.0f));
+    REQUIRE(world.entity(id)->animation());
+    CHECK(world.entity(id)->animation()->sequence == "zoom_in");
+    CHECK(world.entity(id)->animation()->held < 0);
+    CHECK(world.entity(id)->animation()->seconds == doctest::Approx(1.5f));
+    // Its unseen camera sees nothing through it yet.
+    world.advance(0.1);
+    REQUIRE(world.perception().awareness(npc));
+    CHECK_FALSE(world.perception().awareness(npc)->sees);
+    CHECK_FALSE(eyes->has_enemy());
+
+    // Seen still when the zoom is done: the alarm (the guards' maker, the
+    // museum's alert), at full volume to twice its radius; the zoom played
+    // to its end, held zoomed in.
+    for (int i = 0; i < 18 && cam->state() == 4; ++i) {
+        world.advance(0.1);
+    }
+    CHECK(cam->state() == 6);
+    CHECK(cam->spotted());
+    CHECK(world.entity(id)->skin() == 1);
+    CHECK(count("guard_maker_1.Enable()") == 1);
+    CHECK(count("alert_event.Trigger()") >= 1);
+    const sim::Sound* alarm = sound(id, "Environmental/Machines/Security_Alarm.wav");
+    REQUIRE(alarm);
+    CHECK(alarm->volume == doctest::Approx(1.0f));
+    CHECK(alarm->soundlevel == sim::soundlevel_for_radius(2.0f * 512.0f));
+    CHECK(world.entity(id)->animation()->sequence == "zoom_idle");
+
+    // Now its unseen camera sees the player through it, takes them for its
+    // enemy, and its squad knows: the basement's guard has them.
+    world.advance(0.1);
+    world.advance(0.1);
+    CHECK(world.perception().awareness(npc)->sees);
+    CHECK(eyes->has_enemy());
+    CHECK(world.squads().recall(named(world, "npc_guard_b2"), player.id()));
+
+    // Shot for its health: its alarm stops, OnBreak kills its unseen camera.
+    CHECK(world.damage(id, {10, 2, player.eye(), player.id()}));
+    world.advance(0.1);
+    CHECK(world.entity(id)->removed());
+    CHECK(count("sec_cam_1_npc.Kill()") == 1);
+    world.advance(0.1);
+    CHECK(world.entity(npc)->removed());
+    CHECK_FALSE(sound(id, "Environmental/Machines/Security_Alarm.wav"));
+
+    // Another's camera gone by other means (Kill: no OnBreak), its unseen
+    // camera removes itself.
+    const sim::EntityId cam2 = named(world, "sec_cam_2"), npc2 = named(world, "sec_cam_2_npc");
+    world.fire_input(cam2, "Kill", "", sim::kNoEntity, sim::kNoEntity);
+    world.advance(0.1);
+    world.advance(0.1);
+    CHECK(world.entity(npc2)->removed());
+
+    // A zoom the player slips away from: zoomed out, it pans on. The cycle
+    // carried over, the zoom out was at its end at once (the idle's end),
+    // and so is the next zoom in.
+    const sim::EntityId id4 = named(world, "sec_cam_4");
+    auto* cam4 = dynamic_cast<sim::SecurityCamera*>(world.entity(id4));
+    REQUIRE(cam4);
+    // (Once it faces where the player can stand.)
+    bool placed = false;
+    for (int i = 0; i < 24 && !placed; ++i) {
+        placed = before(id4);
+        if (!placed) {
+            REQUIRE(player.teleport(world, start));
+            world.advance(0.5);
+        }
+    }
+    REQUIRE(placed);
+    for (int i = 0; i < 4 && cam4->state() != 4; ++i) {
+        world.advance(0.1);
+    }
+    REQUIRE(cam4->state() == 4);
+    CHECK(world.entity(id4)->animation()->sequence == "zoom_in");
+    REQUIRE(player.teleport(world, start));
+    world.advance(1.6);
+    CHECK(cam4->state() == 5);
+    CHECK(world.entity(id4)->animation()->sequence == "idle");
+    world.advance(1.6);
+    CHECK(cam4->state() == 8);
+    REQUIRE(world.entity(id4)->animation());
+    CHECK(world.entity(id4)->animation()->held >= 0);
+    REQUIRE(before(id4)); // Where it faces as it pans on.
+    for (int i = 0; i < 4 && cam4->state() != 4; ++i) {
+        world.advance(0.1);
+    }
+    REQUIRE(cam4->state() == 4);
+    CHECK(world.entity(id4)->animation()->sequence == "zoom_idle");
+    CHECK(count("guard_maker_2.Enable()") == 0);
 }

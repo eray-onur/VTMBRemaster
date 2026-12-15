@@ -3114,7 +3114,9 @@ public:
                     continue;
                 }
                 const sim::Entity::Animation& a = *e->animation();
-                const auto elapsed = static_cast<float>(simulation_->time() - a.started);
+                // Held: where it had got to then.
+                const double at = a.held >= 0 ? std::min(simulation_->time(), a.held) : simulation_->time();
+                const auto elapsed = static_cast<float>(at - a.started);
                 std::string_view sequence = a.sequence;
                 float cycle = 1.0f;
                 if (a.seconds > 0 && a.loops) {

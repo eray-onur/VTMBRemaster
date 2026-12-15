@@ -349,6 +349,9 @@ void Entity::save_state(formats::KvNode& out) const {
         if (animation_->loops) {
             formats::add_value(a, "loops", "1");
         }
+        if (animation_->held >= 0) {
+            formats::add_number(a, "held", animation_->held);
+        }
     }
     if (keyvalues_changed_) {
         formats::KvNode& kv = formats::add_block(out, "keyvalues");
@@ -417,9 +420,12 @@ void Entity::load_state(World& world, const formats::KvNode& in) {
     }
     animation_.reset();
     if (const formats::KvNode* a = formats::block_of(in, "animation")) {
-        animation_ = Animation{std::string(formats::value_of(*a, "sequence")), formats::number_of(*a, "started"),
+        animation_ = Animation{std::string(formats::value_of(*a, "sequence")),
+                               formats::number_of(*a, "started"),
                                static_cast<float>(formats::number_of(*a, "seconds")),
-                               std::string(formats::value_of(*a, "then")), formats::value_of(*a, "loops") == "1"};
+                               std::string(formats::value_of(*a, "then")),
+                               formats::value_of(*a, "loops") == "1",
+                               formats::number_of(*a, "held", -1)};
     }
     if (formats::value_of(in, "removed") == "1") {
         world.remove(id_);

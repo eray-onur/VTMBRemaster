@@ -2527,12 +2527,13 @@ std::size_t World::load_prop_collision(const vfs::GameFileSystem& files) {
         // by the entity they are attached to, as Romero his shotgun).
         // (Nor the maps' ragdolls: their bodies are the client's, game::Ragdoll.)
         // Containers too, by their .phy whatever their "solid" says
-        // (CItemContainer::Spawn, 0x10209350: SOLID_VPHYSICS).
+        // (CItemContainer::Spawn, 0x10209350: SOLID_VPHYSICS). And the
+        // security cameras, breakable props (docs/scripting/cameras.md).
         const bool container = cls.starts_with("item_container") && cls != "item_container_lock";
-        if (!model.ends_with(".mdl") ||
-            (!container && (!cls.starts_with("prop_") || cls.starts_with("prop_doorknob") ||
-                            cls.starts_with("prop_dynamic_ornament") || cls == "prop_ragdoll" ||
-                            e.value("solid") == "0"))) {
+        const bool prop = cls.starts_with("prop_") || cls == "security_camera";
+        if (!model.ends_with(".mdl") || (!container && (!prop || cls.starts_with("prop_doorknob") ||
+                                                        cls.starts_with("prop_dynamic_ornament") ||
+                                                        cls == "prop_ragdoll" || e.value("solid") == "0"))) {
             continue;
         }
         // Solid 2: its box; otherwise (6, VPhysics, and prop_physics) its .phy.

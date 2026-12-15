@@ -158,13 +158,14 @@ PropRenderer::PropRenderer(rhi::Device& device, MaterialSystem& materials, const
         add_instance(bsp, lighting, path, origin, angles, skin, lighting_origin, static_prop, pose, false);
     };
 
-    // The model entities drawn here.
+    // The model entities drawn here: props, and the security cameras.
     const auto drawn_entity = [](const formats::BspEntity& e) {
         auto cls = e.find("classname");
         auto model = e.find("model");
         // Ornaments are worn: drawn on whoever has them (CharacterRenderer::set_ornament);
         // the maps' ragdolls lie as their ragdolls do (CharacterRenderer::set_ragdoll).
-        return cls != e.end() && model != e.end() && cls->second.starts_with("prop_") &&
+        return cls != e.end() && model != e.end() &&
+               (cls->second.starts_with("prop_") || cls->second == "security_camera") &&
                formats::normalize_game_path(model->second).ends_with(".mdl") &&
                cls->second != "prop_dynamic_ornament" && cls->second != "prop_ragdoll";
     };

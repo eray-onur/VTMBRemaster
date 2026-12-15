@@ -452,6 +452,8 @@ bool grab_with_hand(World& world, EntityId id, EntityId activator) {
     return world.physics().grab(world, id, at);
 }
 
+} // namespace
+
 // A prop that moves (docs/scripting/physics.md): its body is the world's
 // (World::physics, made with its collision); these are the inputs the maps
 // send it. It is also a breakable prop (CBreakableProp, datadesc
@@ -521,6 +523,8 @@ void spawn_prop_gibs(World& world, const Entity& prop, EntityId breaker) {
         }
     }
 }
+
+namespace {
 
 class PhysicsProp final : public Entity {
 public:

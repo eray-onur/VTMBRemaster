@@ -6,6 +6,7 @@
 #include "openbl/sim/npc_camera.hpp"
 #include "openbl/sim/player.hpp"
 #include "openbl/sim/reactions.hpp"
+#include "openbl/sim/security_camera.hpp"
 #include "openbl/sim/stealth_kill.hpp"
 #include "openbl/sim/world.hpp"
 
@@ -116,6 +117,19 @@ bool looking_camera(World& world, EntityId id) {
     const Entity* e = world.entity(id);
     return e && !e->removed() && !e->hidden() && !e->think_disabled() && camera_npc_class(e->classname()) &&
            dynamic_cast<const NpcCamera*>(e);
+}
+
+// An npc_VCameraSecurity looks through its security camera: true for one,
+// with `through` that camera (null if it has none: it sees nothing).
+bool looks_through(const World& world, const Entity& npc, const SecurityCamera*& through) {
+    through = nullptr;
+    if (!security_camera_npc_class(npc.classname())) {
+        return false;
+    }
+    if (const auto* camera = dynamic_cast<const NpcCamera*>(&npc)) {
+        through = camera->linked_camera(world);
+    }
+    return true;
 }
 
 } // namespace
@@ -642,6 +656,11 @@ bool Perception::player_in_view_cone(World& world, EntityId npc) {
         return false;
     }
     const Entity& e = *world.entity(npc);
+    // An npc_VCameraSecurity's cone is its camera's (0x10369fb0), on the
+    // player's eyes.
+    if (const SecurityCamera* through = nullptr; looks_through(world, e, through)) {
+        return through && through->in_view_cone(world, p->eye());
+    }
     return in_view_cone(npc_eye(world, e), npc_forward(e), player_centre(*p), senses_of(world, npc).fov,
                         stealth_.cone);
 }
@@ -773,12 +792,20 @@ bool Perception::sees_player(World& world, EntityId npc, bool line_of_sight) {
         }
         a.close = distance <= 0.7f * seek;
     }
-    if (!in_view_cone(eye, npc_forward(e), target, s.fov, stealth_.cone)) {
+    // An npc_VCameraSecurity sees through its security camera: in that
+    // one's cone (its FInViewCone, 0x10369fb0), and only once that has
+    // spotted the player and sees them still (its FVisible, 0x10369ff0).
+    if (const SecurityCamera* through = nullptr; looks_through(world, e, through)) {
+        if (!through || !through->in_view_cone(world, p->eye()) ||
+            (line_of_sight && !through->watches_player(world))) {
+            return false;
+        }
+    } else if (!in_view_cone(eye, npc_forward(e), target, s.fov, stealth_.cone)) {
         return false;
     }
     // In clear sight: nothing between, or what the line meets the player
     // itself (FVisible: the trace's entity the target).
-    if (line_of_sight) {
+    if (line_of_sight && !security_camera_npc_class(e.classname())) {
         const Trace t = world.trace(eye, target, {0, 0, 0}, {0, 0, 0}, kSightMask, npc);
         if (t.fraction < 1 && !t.start_solid && !within(t.end, *p)) {
             return false;
