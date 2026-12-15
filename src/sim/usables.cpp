@@ -679,7 +679,11 @@ public:
         // (vampire.dll's m_iCashAmount; Interface/InfoBar/Money_Gained.wav).
         const auto def = world.rules() ? world.rules()->item_defs.find(classname())
                                        : decltype(world.rules()->item_defs.end()){};
-        if (classname().starts_with("item_m_") && number("starting_money") > 0) {
+        // Gained, not added to what they carry (below).
+        const auto carried = c->items.find(classname());
+        const bool had = carried != c->items.end() && carried->second > 0;
+        const bool money = classname().starts_with("item_m_") && number("starting_money") > 0;
+        if (money) {
             c->money += static_cast<int>(number("starting_money"));
             player->infobar(world, "money_gained", std::to_string(static_cast<int>(number("starting_money"))));
         } else if (world.rules() && def != world.rules()->item_defs.end() && keeps_rounds(def->second)) {
@@ -711,9 +715,40 @@ public:
         }
         // Its "pickup" sound, from the player (the item goes now).
         play_item_sound(world, classname(), "pickup", player->id());
+        // An item new to them is told at the top centre (0x10174245):
+        // "Item Gained: " and its printname (UIHudFeedbackStrs' Name3, cut
+        // at 63 characters), Item_Gained's notice. One they carried already
+        // (a second blood pack, its stack grown) and a gun they own (its
+        // rounds taken) leave the pickup before it; so does money.
+        if (!had && !money) {
+            world.infobar("Item_Gained", item_gained_text(world));
+        }
         fire_output(world, "OnPlayerPickup", activator);
         world.remove(id());
         return true;
+    }
+
+private:
+    std::string item_gained_text(const World& world) const {
+        std::string name = classname();
+        std::string text = "Item Gained: %s";
+        if (const Rules* rules = world.rules()) {
+            if (const auto def = rules->item_defs.find(classname());
+                def != rules->item_defs.end() && !def->second.print_name.empty()) {
+                name = def->second.print_name;
+            }
+            if (const auto it = rules->name_tables.find("UIHudFeedbackStrs");
+                it != rules->name_tables.end() && it->second.size() > 3) {
+                text = it->second[3];
+            }
+        }
+        if (const auto at = text.find("%s"); at != std::string::npos) {
+            text.replace(at, 2, name);
+        }
+        if (text.size() > 63) { // Its buffer's 63 characters (_snprintf, 0x10174272).
+            text.resize(63);
+        }
+        return text;
     }
 };
 

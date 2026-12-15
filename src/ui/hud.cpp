@@ -20,9 +20,13 @@ namespace {
 using render::UiColor;
 using render::UiRect;
 
-// How long a message line stays, and how long it takes to fade at the end.
-constexpr double kMessageSeconds = 6.0;
+// The top left's message lines, client.dll's CHudChat and its six
+// CHudChatLines ("ChatLine%02i"): a line stays hud_saytext_time (12 s; no
+// cfg changes it) and fades over its last second; its first 5 s it flashes
+// and carries a red tick (draw_messages).
+constexpr double kMessageSeconds = 12.0;
 constexpr double kMessageFade = 1.0;
+constexpr double kMessageFlash = 5.0;
 constexpr std::size_t kMaxLines = 6;
 // The centred infobar notice (client.dll's CHudInfoBar, 0x10056910): held
 // 4 s, its alpha to 210 of 255 at 420 a second; a FilterMultiple type's
@@ -681,14 +685,27 @@ void Hud::draw_messages(const sim::World* world, double now) {
     while (!lines_.empty() && now - lines_.front().shown > kMessageSeconds) {
         lines_.pop_front();
     }
-    const render::UiFont* font = ui_.font("HudFont");
+    // CHudChatLine's scheme fonts (ApplySchemeSettings, 0x100f1440): the
+    // text in "Copperplate" by the mode ("Copperplate_800" at 1280x720,
+    // Vamp_Small 14), the tick in "Marlett" as named, whatever the mode (14,
+    // a symbol font; the scheme's "Marlett_800" is 11).
+    const render::UiFont* font = ui_.font("Copperplate");
     if (!font) {
         return;
     }
+    const render::UiFont* marlett = ui_.scheme_font("Marlett");
+    // Where the lines fall, measured on footage of the original at 1280x720
+    // (its layout is not in code): the first line's text from x 13, its
+    // baseline at 15, a line every 19 pixels; the tick's glyph (4 wide, 9
+    // tall) at x 9..12 and y 12..20, its baseline 9 below the text's (the
+    // line draws it at (0, 4) of its panel, the text after it). Other sizes
+    // move the lines by the height; the fonts keep their files' sizes.
     const float s = ui_.height() / 720.0f;
-    float y = std::round(14.0f * s) + font->ascent();
+    const float x = std::round(13.0f * s);
+    const float pitch = std::round(19.0f * s);
+    float y = std::round(15.0f * s);
     // While powers are on, a status line first: "CELERITY (1)  POTENCE (2)"
-    // (its place and font are the messages', not measured).
+    // (OpenBL's place for it: the first line's).
     const sim::Player* player = world ? world->player() : nullptr;
     if (const sim::Character* c = player ? player->character() : nullptr) {
         std::string status;
@@ -703,17 +720,39 @@ void Hud::draw_messages(const sim::World* world, double now) {
             status += (status.empty() ? "" : "  ") + name + " (" + std::to_string(a.level) + ")";
         }
         if (!status.empty()) {
-            ui_.text(*font, std::round(16.0f * s) + 1, y + 1, status, {0, 0, 0, 0.8f});
-            ui_.text(*font, std::round(16.0f * s), y, status, {1, 1, 1, 1});
-            y += font->line_height();
+            ui_.text(*font, x, y, status, {1, 1, 1, 1});
+            y += pitch;
         }
     }
+    // The line's paint (0x100f14d0), in 0..255 as there: its first 5 s
+    // (t = age / 5) the text flashes toward white eight times, k = (1 - t)
+    // * max(cos(16 pi t), 0) of the way (base + (255 - base) * k, cut to an
+    // integer), and the tick is drawn red, (a, 0, 0) at alpha a for a = (1
+    // - t) * 192 + 63; its last second its colour and alpha both go down
+    // with the time left; in between it is drawn in its colour. No shadow.
+    constexpr double kTwoPi = 6.283185307179586;
     for (const Line& line : lines_) {
-        const double left = kMessageSeconds - (now - line.shown);
-        const float alpha = static_cast<float>(std::clamp(left / kMessageFade, 0.0, 1.0));
-        ui_.text(*font, std::round(16.0f * s) + 1, y + 1, line.text, {0, 0, 0, alpha * 0.8f}); // Shadow.
-        ui_.text(*font, std::round(16.0f * s), y, line.text, {line.colour.r, line.colour.g, line.colour.b, alpha});
-        y += font->line_height();
+        const double age = now - line.shown, left = kMessageSeconds - age;
+        const float base[3] = {line.colour.r * 255.0f, line.colour.g * 255.0f, line.colour.b * 255.0f};
+        render::UiColor colour = line.colour;
+        colour.a = 1.0f;
+        if (age < kMessageFlash) {
+            const double t = age / kMessageFlash;
+            const double k = (1.0 - t) * std::clamp(std::cos(t * 8.0 * kTwoPi), 0.0, 1.0);
+            float* rgb[3] = {&colour.r, &colour.g, &colour.b};
+            for (int i = 0; i < 3; ++i) {
+                *rgb[i] = std::trunc(base[i] + (255.0f - base[i]) * static_cast<float>(k)) / 255.0f;
+            }
+            if (marlett) {
+                const float a = std::clamp(std::trunc(static_cast<float>((1.0 - t) * 192.0 + 63.0)), 0.0f, 255.0f) / 255.0f;
+                ui_.text(*marlett, x - 4.0f, y + 9.0f, "4", {a, 0, 0, a}); // Marlett's "4" is a right arrowhead.
+            }
+        } else if (left < kMessageFade) {
+            const float f = static_cast<float>(std::max(left, 0.0) / kMessageFade);
+            colour = {base[0] * f / 255.0f, base[1] * f / 255.0f, base[2] * f / 255.0f, f};
+        }
+        ui_.text(*font, x, y, line.text, colour);
+        y += pitch;
     }
 }
 

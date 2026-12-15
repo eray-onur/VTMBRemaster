@@ -16,6 +16,7 @@
 #include <cmath>
 #include <cstdio>
 #include <span>
+#include <utility>
 
 namespace openbl::render {
 
@@ -113,6 +114,15 @@ void UiRenderer::load_scheme() {
                 }
                 if (const auto* w = first->find("weight")) {
                     font.weight = std::atoi(w->value.c_str());
+                }
+                // vgui's FONTFLAG_* bits, by the keys the scheme uses.
+                static constexpr std::pair<const char*, int> kFlags[] = {
+                    {"italic", 0x1},     {"underline", 0x2},   {"strikeout", 0x4}, {"symbol", 0x8},
+                    {"antialias", 0x10}, {"dropshadow", 0x80}, {"additive", 0x100}, {"outline", 0x200}};
+                for (const auto& [key, bit] : kFlags) {
+                    if (const auto* v = first->find(key); v && std::atoi(v->value.c_str()) != 0) {
+                        font.flags |= bit;
+                    }
                 }
                 scheme_fonts_[lower(f.key)] = font;
             }
@@ -361,19 +371,20 @@ const UiFont* UiRenderer::font(std::string_view name) {
             bucket = w;
         }
     }
+    // The mode's size if the scheme has one, else the name's own.
     const std::string key = lower(name) + "_" + std::to_string(bucket);
+    return scheme_font(scheme_fonts_.contains(key) ? std::string_view(key) : name);
+}
+
+const UiFont* UiRenderer::scheme_font(std::string_view name) {
+    const std::string key = lower(name);
     if (const auto it = fonts_.find(key); it != fonts_.end()) {
         return it->second.get();
     }
     auto& slot = fonts_[key];
-    auto def = scheme_fonts_.find(key);
-    if (def == scheme_fonts_.end()) {
-        def = scheme_fonts_.find(lower(name));
+    if (const auto def = scheme_fonts_.find(key); def != scheme_fonts_.end()) {
+        load_font(slot, def->second.face, def->second.tall, def->second.weight, def->second.flags);
     }
-    if (def == scheme_fonts_.end()) {
-        return nullptr;
-    }
-    load_font(slot, def->second.face, def->second.tall, def->second.weight);
     return slot.get();
 }
 
@@ -387,7 +398,8 @@ const UiFont* UiRenderer::face(std::string_view face, int tall, int weight) {
     return slot.get();
 }
 
-void UiRenderer::load_font(std::unique_ptr<UiFont>& slot, std::string_view face_name, int wanted, int weight) {
+void UiRenderer::load_font(std::unique_ptr<UiFont>& slot, std::string_view face_name, int wanted, int weight,
+                           int flags) {
     std::string face = lower(face_name);
     std::replace(face.begin(), face.end(), ' ', '_');
     // The file of that face, weight and size; or the nearest size there is,
@@ -399,7 +411,7 @@ void UiRenderer::load_font(std::unique_ptr<UiFont>& slot, std::string_view face_
                 continue;
             }
             char file[128];
-            std::snprintf(file, sizeof(file), "%s_%02d_%03d_000", face.c_str(), tall, weight);
+            std::snprintf(file, sizeof(file), "%s_%02d_%03d_%03d", face.c_str(), tall, weight, flags);
             const auto data = files_.read(std::string("materials/fonts/") + file + ".fnt");
             if (!data || slot) {
                 continue;

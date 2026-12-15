@@ -2102,18 +2102,41 @@ TEST_CASE("Guns integration: an NPC's dropped gun, picked up; one the player has
     const int rounds = static_cast<int>(world.entity(first)->number("rounds"));
     CHECK(rounds >= 1);
     CHECK(rounds <= 3);
-    // Not had: it joins the items with them in its magazine.
+    // Not had: it joins the items with them in its magazine, and the top
+    // centre says so (Item_Gained: "Item Gained: " and its printname).
+    world.take_infobars();
     CHECK(world.entity(first)->use(world, player.id()));
     CHECK(world.entity(first)->removed());
     CHECK(c.items["item_w_thirtyeight"] == 1);
     CHECK(c.magazines["item_w_thirtyeight"] == rounds);
-    // Had: its rounds join the ammunition, and the gun is gone.
+    {
+        const auto said = world.take_infobars();
+        REQUIRE(said.size() == 1);
+        CHECK(said[0].type == "Item_Gained");
+        CHECK_FALSE(said[0].hud); // The centred notice, not a top-left line.
+        CHECK(said[0].text == "Item Gained: " + thirtyeight.print_name);
+    }
+    // Had: its rounds join the ammunition, and the gun is gone; nothing is
+    // gained.
     const EntityId second = gunman_drops();
     const int more = static_cast<int>(world.entity(second)->number("rounds"));
+    world.take_infobars();
     CHECK(world.entity(second)->use(world, player.id()));
     CHECK(world.entity(second)->removed());
     CHECK(c.items["item_w_thirtyeight"] == 1);
     CHECK(c.ammo["item_w_thirtyeight"] == more);
+    CHECK(infobar_texts(world).empty());
+    // A blood pack is gained once: a second only grows the stack.
+    c.items.erase("item_g_bloodpack");
+    for (const int had : {0, 1}) {
+        const EntityId pack = world.create({{"classname", "item_g_bloodpack"}, {"origin", "0 0 0"}});
+        world.spawn(pack);
+        CHECK(world.entity(pack)->use(world, player.id()));
+        CHECK(c.items["item_g_bloodpack"] == had + 1);
+        CHECK(infobar_texts(world) ==
+              (had ? std::vector<std::string>{}
+                   : std::vector<std::string>{"Item Gained: " + rules.item_defs.at("item_g_bloodpack").print_name}));
+    }
     // Up to the cap (128): what does not fit stays in it, where it lies.
     c.ammo["item_w_thirtyeight"] = 127;
     const EntityId third = gunman_drops();

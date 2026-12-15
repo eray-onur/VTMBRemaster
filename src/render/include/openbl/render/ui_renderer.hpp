@@ -92,6 +92,10 @@ public:
     // A scheme font by name, sized for the screen; null if the scheme or the
     // font file lacks it.
     const UiFont* font(std::string_view name);
+    // A scheme font by its exact name, whatever the screen: what the
+    // original asks for without the mode's suffix ("Marlett", 14, where
+    // "Marlett_800" is 11).
+    const UiFont* scheme_font(std::string_view name);
     // A bitmap font by face and size in pixels ("Vamp_Small", 14), for
     // screens whose fonts the scheme does not name; the nearest size within
     // four pixels. Null if there is none.
@@ -119,6 +123,10 @@ private:
     struct SchemeFont {
         std::string face;
         int tall = 0, weight = 0;
+        // vgui's font flags, as the scheme sets them: "underline" 2,
+        // "symbol" 8 (Marlett). The font files are named by them
+        // (marlett_14_000_008.fnt).
+        int flags = 0;
     };
     // How a quad blends: over what is drawn (alpha), added, or opaque
     // ("$translucent" "0": the art's colour where its alpha is clear too).
@@ -143,7 +151,7 @@ private:
     const rhi::Pipeline& pipeline(Blend blend) const;
     void push(const rhi::Texture* texture, Blend blend, const UiRect& rect, const UiRect& uv, UiColor color);
     void load_scheme();
-    void load_font(std::unique_ptr<UiFont>& slot, std::string_view face, int tall, int weight);
+    void load_font(std::unique_ptr<UiFont>& slot, std::string_view face, int tall, int weight, int flags = 0);
 
     rhi::Device& device_;
     const vfs::GameFileSystem& files_;
