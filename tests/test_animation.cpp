@@ -212,6 +212,53 @@ TEST_CASE("Animation integration: a gesture over an idle, stretched to its event
     CHECK_FALSE(player.gesturing());
 }
 
+TEST_CASE("Animation integration: a gun's shot laid over the player's aim moves the arms, and is gone after it") {
+    auto game = test::game_dir();
+    if (!game) {
+        MESSAGE("OPENBL_GAME_DIR not set; skipping");
+        return;
+    }
+    const vfs::GameFileSystem gfs(*game);
+    // The player's sequences are in the body's includes.
+    std::shared_ptr<const MdlFile> file;
+    std::vector<std::string> stack{"models/character/pc/male/brujah/armor0/brujah_male_armor_0.mdl"};
+    std::size_t aim = 0, shot = 0;
+    while (!stack.empty() && !file) {
+        const auto f = gfs.model(stack.back());
+        stack.pop_back();
+        if (!f) {
+            continue;
+        }
+        for (std::size_t s = 0; s < f->sequences.size(); ++s) {
+            aim = iequals(f->sequences[s].activity_name, "ACT_AIM_GLOCK") ? s : aim;
+            shot = iequals(f->sequences[s].activity_name, "ACT_RANGE_ATTACK_LAYER_GLOCK") ? s : shot;
+        }
+        if (shot != 0) {
+            file = f;
+        }
+        for (const std::string& inc : f->include_models) {
+            stack.push_back(inc);
+        }
+    }
+    REQUIRE(file);
+    const float length = anim::sequence_duration(*file, file->sequences[shot]);
+    CHECK(length == doctest::Approx(15.0f / 30.0f).epsilon(0.05)); // 15 frames at 30.
+    CHECK((file->sequences[shot].flags & sequence_flags::Snap) != 0); // No blend in or out.
+    anim::AnimationPlayer aiming(file->bones), shooting(file->bones);
+    aiming.play(file, aim, 0.0f);
+    shooting.play(file, aim, 0.0f);
+    shooting.gesture(file, shot, 1.0f, length);
+    float most = 0.0f;
+    for (const float t : {1.05f, 1.1f, 1.2f}) {
+        most = std::max(most, pose_distance(shooting.pose(t), aiming.pose(t)));
+    }
+    // The upper body takes the shot's two-handed pose (some 50 degrees at
+    // the upper arms and hands from the aim's one-handed one).
+    CHECK(most > 0.05f);
+    CHECK(pose_distance(shooting.pose(1.0f + length + 0.01f), aiming.pose(1.0f + length + 0.01f)) < 1e-4f);
+    CHECK_FALSE(shooting.gesturing());
+}
+
 // Source's SelectWeightedSequence, as NPCs pick their idle among misc.mdl's
 // ACT_IDLE sequences (fidget01..03 weight 1, idle01 weight 30).
 TEST_CASE("Animation: sequences picked by weight") {

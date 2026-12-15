@@ -2701,8 +2701,8 @@ public:
             animation.speed = npc_actions_.ground_speed(*simulation_, puppet, animation.sequence);
         }
         // A move that takes the whole body (a stealth kill, the embrace, a
-        // knockdown, a scene's, the war form's change...) ends the reload's
-        // layer, and one that has run out is gone. *OpenBL's*: of the
+        // knockdown, a scene's, the war form's change...) ends the gun's layer
+        // (a reload's or a shot's), and one that has run out is gone. *OpenBL's*: of the
         // original's special states' animators, one is read clearing the
         // player's layer (0x10165330); the others are not read.
         if (body_layer_ && (fight_clock_ >= body_layer_->start + body_layer_->seconds || stealth_body || call_body_ ||
@@ -2751,8 +2751,8 @@ public:
                 body_->speed = 0.0f;
                 body_->rate = 1.0f;
             }
-            // The reload over it, from its start (seen from the first
-            // person's view or not).
+            // The gun's layer over it (a reload's or a shot's), from its
+            // start (seen from the first person's view or not).
             if (body_layer_) {
                 body_->layer = body_layer_->name;
                 body_->layer_start = body_layer_->start;
@@ -7304,14 +7304,18 @@ private:
         }
         return it->second;
     }
-    // The body's reload (SetAnimation's PLAYER_RELOAD, vampire.dll
-    // 0x10164e62, from the reload's start, 0x10254d08): ACT_RELOAD_LAYER
-    // through the gun's table (ACT_RELOAD_LAYER_GLOCK), laid over whatever
-    // the body stands or moves in, at the player's time scale (the layer's
-    // rate, 0x1015fc1c). The same layer still playing is not begun again
-    // (0x1015fbb0 is asked not to restart it), so the Ithaca's shells share
-    // one until it ends. It readies nothing: only attacks do (0x1016498a).
-    void reload_layer(const sim::Character* c) {
+    // A layer over whatever the body stands or moves in (SetNormalAnimation's
+    // layer, vampire.dll 0x101646e9): `activity` through the gun's table, on
+    // the player's one overlay layer (0x1015fbb0), so it takes the place of
+    // the one before, at the player's time scale (the layer's rate,
+    // 0x1015fc1c). Unless asked to `restart`, the same layer still playing
+    // is not begun again.
+    // - The reload's (SetAnimation's PLAYER_RELOAD, 0x10164e62, from the
+    //   reload's start, 0x10254d08, not restarting): ACT_RELOAD_LAYER_GLOCK.
+    //   The Ithaca's shells share one until it ends. It readies nothing.
+    // - The shot's (PLAYER_ATTACK1 with a gun, 0x10164dfc, from each shot,
+    //   CWeaponRanged 0x10238661, restarting): ACT_RANGE_ATTACK_LAYER_GLOCK.
+    void body_layer(const sim::Character* c, std::string_view activity, bool restart) {
         const std::string& model = moves_model();
         if (model.empty()) {
             return;
@@ -7321,8 +7325,8 @@ private:
             body_activities_model_ = model;
         }
         const std::string name =
-            game::first_present(game::player_weapon_activities(readied_gun_, "ACT_RELOAD_LAYER"), body_activities_);
-        if (name.empty() || (body_layer_ && formats::iequals(body_layer_->name, name) &&
+            game::first_present(game::player_weapon_activities(readied_gun_, activity), body_activities_);
+        if (name.empty() || (!restart && body_layer_ && formats::iequals(body_layer_->name, name) &&
                              fight_clock_ < body_layer_->start + body_layer_->seconds)) {
             return;
         }
@@ -7393,7 +7397,7 @@ private:
         }
         const char* activity = reload_began_ ? "ACT_VM_RELOAD_BEGIN" : "ACT_VM_RELOAD";
         view_activity(activity);
-        reload_layer(c); // And the body's, in step: seen whichever way the camera is.
+        body_layer(c, "ACT_RELOAD_LAYER", false); // And the body's, in step: seen whichever way the camera is.
         sim::play_item_sound(*simulation_, readied_gun_, "reload", player.id());
         next_shot_ = std::max(next_shot_, fight_clock_ + view_seconds(activity, c));
         reload_until_ = next_shot_;
@@ -7510,7 +7514,6 @@ private:
         const sim::Character* shooter = player.character();
         const float wait = gun_rate_ / (shooter ? sim::celerity_rate(*shooter) : 1.0f);
         next_shot_ = (pressed ? fight_clock_ : std::max(next_shot_, fight_clock_ - wait)) + wait;
-        last_attack_ = fight_clock_; // Readied for 5 s (0x1015fdf0).
         simulation_->note_combat();
         int& rounds = magazine(readied_gun_);
         // Under water too (docs/scripting/melee.md#under-water).
@@ -7544,6 +7547,13 @@ private:
         simulation_->perception().note_player_action(sim::kObfuscateAttacking |
                                                      sim::kObfuscateAttackingNotStealth);
         view_activity(rounds > 0 ? "ACT_VM_PRIMARYATTACK" : "ACT_VM_EMPTIED");
+        // Then the owner's SetAnimation(PLAYER_ATTACK1) (0x10238661): the
+        // gun readied for 5 s (0x1016498a stamps the time, 0x1015fdf0) and
+        // the shot laid over the body from now. Only a shot: the dry fire
+        // above (HandleFireOnEmpty, 0x10238230) calls neither, so an empty
+        // gun's click readies nothing.
+        last_attack_ = fight_clock_;
+        body_layer(shooter, "ACT_RANGE_ATTACK1_LAYER", true);
         // Each of its Ammo_Fired pellets (FireBullets, 0x10268900; 8 for the
         // shotguns) scattered on its own by the player's ranged accuracy
         // (0x10268170 takes the player's for the shot, not the gun's
@@ -7825,7 +7835,7 @@ private:
     game::ActivitySet hands_activities_;
     std::string hands_activities_model_, hands_translated_gun_;
     std::map<std::string, std::string, std::less<>> hands_translated_;
-    // The body's reload layer (reload_layer): its sequence, when it began
+    // The body's gun layer (body_layer): its sequence, when it began
     // (fight_clock_) and how long it lasts on that clock.
     struct BodyLayer {
         std::string name;

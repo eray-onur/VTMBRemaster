@@ -1992,7 +1992,7 @@ void CharacterRenderer::set_player_body(const std::optional<PlayerBody>& body, f
     // (vampire.dll 0x10164637: the speed over the sequence's own, not
     // clamped.)
     inst.player->set_rate(time, state.moving && ground > 0.0f && body->speed > 0.0f ? body->speed / ground : body->rate);
-    // The layer over it (the gun's reload): the player's overlay layer
+    // The layer over it (the gun's reload or shot): the player's overlay layer
     // (vampire.dll 0x1015fbb0, advanced at 0x10098830), placed by its start
     // whenever it is first seen, so the third-person body is as far through
     // the reload as the view model and the sound are. A layer gone (or not

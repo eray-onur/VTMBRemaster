@@ -141,7 +141,7 @@ struct PlayerBody {
     std::vector<std::string> extra_models;
     std::string rename_from, rename_to;
     // A layer over what it plays (Source's overlay layer: the gun's reload,
-    // ACT_RELOAD_LAYER_GLOCK), by label or activity: begun at `layer_start`
+    // ACT_RELOAD_LAYER_GLOCK, or shot), by label or activity: begun at `layer_start`
     // (on the clock the body is drawn on) and lasting `layer_seconds`. It
     // is placed by that start, so a body first seen part-way through shows
     // it as far along as it is. Its weight eases in and out over a fifth of

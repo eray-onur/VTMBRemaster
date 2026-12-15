@@ -585,6 +585,31 @@ TEST_CASE("Reloading's other models: the hands' sequence and the body's layer, t
     CHECK(game::sequence_seconds(fs, body, "no_such_activity") == 0.0f);
 }
 
+TEST_CASE("A shot's layer: ACT_RANGE_ATTACK1_LAYER through the gun's table, its rows without the 1") {
+    using V = std::vector<std::string>;
+    CHECK(game::player_weapon_activities("item_w_glock_17c", "ACT_RANGE_ATTACK1_LAYER") ==
+          V{"ACT_RANGE_ATTACK_LAYER_GLOCK", "ACT_RANGE_ATTACK_LAYER_PISTOL", "ACT_RANGE_ATTACK1_LAYER"});
+    CHECK(game::player_weapon_activities("item_w_uzi", "ACT_RANGE_ATTACK1_LAYER") ==
+          V{"ACT_RANGE_ATTACK_LAYER_SUBMACHINEGUN", "ACT_RANGE_ATTACK1_LAYER"});
+    CHECK(game::player_weapon_activities("item_w_ithaca_m_37", "ACT_RANGE_ATTACK1_LAYER").front() ==
+          "ACT_RANGE_ATTACK_LAYER_M37");
+
+    auto dir = test::game_dir();
+    if (!dir) {
+        return;
+    }
+    const vfs::GameFileSystem fs(*dir);
+    const std::string body = "models/character/pc/male/brujah/armor0/brujah_male_armor_0.mdl";
+    const game::ActivitySet have = game::model_activities(fs, body);
+    for (const char* gun : {"item_w_glock_17c", "item_w_ithaca_m_37", "item_w_uzi"}) {
+        const std::string layer =
+            game::first_present(game::player_weapon_activities(gun, "ACT_RANGE_ATTACK1_LAYER"), have);
+        CAPTURE(gun);
+        CHECK(layer.starts_with("ACT_RANGE_ATTACK_LAYER_"));
+        CHECK(game::sequence_seconds(fs, body, layer) > 0.0f);
+    }
+}
+
 TEST_CASE("The bob: the eyes rise and fall with the speed across the ground, and the gun drifts") {
     // At 200 units a second the bob is 2 at most: 2 * (0.3 + 0.7 sin).
     game::ViewBob bob;

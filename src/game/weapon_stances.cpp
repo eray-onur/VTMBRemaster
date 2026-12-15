@@ -94,11 +94,13 @@ constexpr Special kSpecials[] = {
 
 // The activities the tables cover for the body (each table has a row for
 // each; other activities pass untranslated here). ACT_RELOAD_LAYER is the
-// reload laid over the stance (SetAnimation's PLAYER_RELOAD, 0x10164e62):
-// only the guns' tables have rows for it.
-constexpr std::string_view kStanceActivities[] = {"ACT_IDLE",         "ACT_AIM",         "ACT_WALK",  "ACT_RUN",
-                                                  "ACT_WALK_RELAXED", "ACT_RUN_RELAXED", "ACT_SNEAK", "ACT_CROUCH",
-                                                  "ACT_RELOAD_LAYER"};
+// reload laid over the stance (SetAnimation's PLAYER_RELOAD, 0x10164e62),
+// ACT_RANGE_ATTACK1_LAYER the shot (its PLAYER_ATTACK1 with a gun,
+// 0x10164dfc): only the guns' and the thrown weapons' tables have rows for
+// them, the shot's named ACT_RANGE_ATTACK_LAYER_GLOCK (no 1).
+constexpr std::string_view kStanceActivities[] = {"ACT_IDLE",         "ACT_AIM",         "ACT_WALK",   "ACT_RUN",
+                                                  "ACT_WALK_RELAXED", "ACT_RUN_RELAXED", "ACT_SNEAK",  "ACT_CROUCH",
+                                                  "ACT_RELOAD_LAYER", "ACT_RANGE_ATTACK1_LAYER"};
 
 // The player's own translation (NPC_TranslateActivity, 0x101647a0).
 std::string player_translate(std::string_view activity) {
@@ -144,6 +146,8 @@ std::vector<std::string> player_weapon_activities(std::string_view item, std::st
         for (const std::string& table : tables) {
             if (same(activity, "ACT_AIM")) {
                 add((t.gun ? "ACT_AIM_" : "ACT_READY_") + table);
+            } else if (same(activity, "ACT_RANGE_ATTACK1_LAYER")) {
+                add("ACT_RANGE_ATTACK_LAYER_" + table);
             } else {
                 add(std::string(activity) + "_" + table);
             }
